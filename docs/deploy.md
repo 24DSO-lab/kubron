@@ -29,24 +29,29 @@ echo "k1:$(openssl rand -base64 32)"
 запятую, если их несколько); затем `kubron-server rekey` перешифрует записи новым ключом.
 Прежний ключ можно убирать только после `rekey`.
 
-## Публичный URL для входа через браузер
+## Публичный URL и вход через OIDC
 
-Для OIDC-сценария `browser-callback` серверу нужен внешний адрес, на который IdP вернёт браузер.
-Задайте `KUBRON_PUBLIC_URL` как публичный origin Kubron:
+`KUBRON_PUBLIC_URL` — внешний origin Kubron, на который IdP возвращает браузер. Он используется
+для двух независимых потоков: входа пользователя в сам Kubron через SSO и browser-callback при
+входе пользователя в Kubernetes-кластер. Подробная настройка пользовательского SSO и IdP:
+[docs/sso.md](sso.md).
 
-```sh
-KUBRON_PUBLIC_URL=https://kubron.example.com
+Для веб-SSO redirect URI в IdP должен быть точно:
+
+```text
+<KUBRON_PUBLIC_URL>/auth/sso/callback
 ```
 
-В production разрешён только `https`. Схема `http` допускается исключительно для локальной разработки
-с `localhost`, доменом в зоне `.localhost` или loopback IP (например, `http://127.0.0.1:8080`).
-Значение должно быть абсолютным URL без пути, учётных данных, query-параметров и fragment.
-Пустое значение означает, что `browser-callback` не настроен; сервер проверяет URL при старте и завершает
-запуск с ошибкой при небезопасном или некорректном значении. В текущем патче добавлена валидация конфигурации;
-сам HTTP callback будет подключён следующим этапом B.3.
+Например, `https://kubron.example.com/auth/sso/callback`. Для browser-callback при входе в кластер
+используется отдельный URI `<KUBRON_PUBLIC_URL>/auth/cluster/callback`.
 
-В Docker передайте переменную окружения через `-e KUBRON_PUBLIC_URL=...`. В Helm используйте
-`kubron.extraEnv`, например:
+Задайте `KUBRON_PUBLIC_URL` как абсолютный публичный origin без пути, учётных данных, query или
+fragment. В production разрешён только `https`; `http` допускается исключительно для локальной
+разработки с localhost или loopback IP. Значение должно совпадать с адресом, по которому браузер
+открывает Kubron, а не с внутренним адресом Service/Pod.
+
+В Docker передайте переменную окружения. В Helm для SSO используйте `sso.publicURL`; если нужен
+только cluster browser-callback без пользовательского SSO, используйте `kubron.extraEnv`:
 
 ```yaml
 kubron:
@@ -55,9 +60,7 @@ kubron:
       value: "https://kubron.example.com"
 ```
 
-Адрес должен совпадать с origin, доступным браузеру пользователя, и указывать на тот же сервер,
-который принимает callback. TLS завершается на обратном прокси; настройте прокси на передачу
-запросов callback без изменения query-параметров.
+TLS завершается на обратном прокси. Настройте его на передачу callback-запросов без изменения query-параметров.
 
 ## Вход пользователя Google в GKE (необязательно)
 
