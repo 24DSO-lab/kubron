@@ -29,6 +29,15 @@ test('SSO-only login shows the provider button, localized error, and removes the
   await expect(page.getByRole('alert')).toBeVisible()
   await expect(page).toHaveURL(/keep=1/)
   await expect(page).not.toHaveURL(/sso_error/)
+
+  await page.route('**/auth/sso/login', route => route.fulfill({
+    status: 200,
+    contentType: 'text/plain',
+    body: 'SSO route reached',
+  }))
+  await page.getByRole('button', { name: 'Войти через SSO' }).click()
+  await expect(page).toHaveURL(/\\/auth\\/sso\\/login$/)
+  await expect(page.getByText('SSO route reached')).toBeVisible()
 })
 
 test('SSO can coexist with local password login; first setup does not show SSO', async ({ page }) => {
