@@ -211,7 +211,7 @@ expect_fail 'rbac.profile=custom requires' --set secrets.existingSecret=s --set 
 expect_fail 'requires rbac.profile=custom' --set secrets.existingSecret=s --set inCluster.enabled=true --set rbac.create=true --set rbac.existingClusterRole=view
 expect_fail 'tokenLength' --set secrets.existingSecret=s --set setup.tokenLength=8
 expect_fail 'clusterAddrPolicy' --set secrets.existingSecret=s --set kubron.clusterAddrPolicy=loose
-expect_fail 'sso.issuer is required' --set sso.enabled=true --set sso.publicURL=https://kubron.example.com --set sso.clientId=kubron
+expect_fail 'sso.issuer is required' --set secrets.existingSecret=s --set sso.enabled=true --set sso.publicURL=https://kubron.example.com --set sso.clientId=kubron
 expect_fail 'sso.publicURL is required' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.clientId=kubron --set sso.clientSecret.existingSecret=oidc
 expect_fail 'sso.clientSecret.existingSecret is required' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.publicURL=https://kubron.example.com --set sso.clientId=kubron
 expect_fail 'must be an HTTPS origin' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.publicURL=https://kubron.example.com/path --set sso.clientId=kubron --set sso.clientSecret.existingSecret=oidc
