@@ -24,6 +24,8 @@ var publicMethods = map[string]bool{
 	"AuthStatus":     true,
 	"SetupAdmin":     true,
 	"Login":          true,
+	"LoginSSO":       true,
+	"CancelSSOLogin": true,
 	"Logout":         true,
 	"CurrentUser":    true,
 	"ChangePassword": true,

@@ -23,7 +23,7 @@ const needsSetup = ref(false)
 /** Первичная настройка по сети требует токен (KUBRON_SETUP_TOKEN, сервисный режим) */
 const setupTokenRequired = ref(false)
 const user = ref<UserInfo | null>(null)
-/** Есть только в веб-режиме; десктопный AuthStatus этого поля не содержит. */
+/** Публичные параметры OIDC, если вход настроен в текущей оболочке. */
 const sso = ref<SsoInfo | null>(null)
 const fatalError = ref('')
 /** Через сколько минут без действий сессия завершается; 0 — не завершается */
@@ -120,6 +120,25 @@ export function useAuth() {
     await refreshIdleTimeout()
   }
 
+  async function loginSSO() {
+    user.value = (await callApp('LoginSSO')) as UserInfo
+    notice.value = ''
+    await refreshIdleTimeout()
+  }
+
+  async function cancelSSOLogin() {
+    await callApp('CancelSSOLogin')
+  }
+
+  async function refreshSSO() {
+    try {
+      const status = await callApp('AuthStatus')
+      sso.value = (status.sso as SsoInfo | undefined) ?? null
+    } catch {
+      // Keep the last known capability if a status refresh fails.
+    }
+  }
+
   /** Администратор: время автовыхода в минутах, 0 — выключить */
   async function setIdleTimeout(minutes: number) {
     idleTimeoutMinutes.value = await callApp('SetIdleTimeout', minutes)
@@ -154,6 +173,9 @@ export function useAuth() {
     init,
     setup,
     login,
+    loginSSO,
+    cancelSSOLogin,
+    refreshSSO,
     logout,
     changePassword,
     setIdleTimeout,
