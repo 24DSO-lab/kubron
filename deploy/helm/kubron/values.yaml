@@ -130,6 +130,31 @@ kubron:
   # Дополнительные переменные окружения (список как в container.env). Например, KUBRON_PUBLIC_URL для OIDC browser-callback.
   extraEnv: []
 
+# ── Единый вход OIDC (SSO) ───────────────────────────────────────────────────
+# Включает браузерный вход через IdP. Client secret никогда не хранится в values/ConfigMap:
+# он читается из существующего Kubernetes Secret через secretKeyRef.
+sso:
+  enabled: false
+  # Публичный origin Kubron; должен совпадать с KUBRON_PUBLIC_URL и хостом Ingress.
+  publicURL: ""
+  issuer: ""
+  clientId: ""
+  clientSecret:
+    existingSecret: ""
+    key: KUBRON_OIDC_CLIENT_SECRET
+  scopes: [openid, profile, email]
+  usernameClaim: preferred_username
+  groupsClaim: groups
+  adminGroups: []
+  operatorGroups: []
+  defaultRole: user
+  autoCreate: true
+  linkExisting: false
+  disableLocalLogin: false
+  buttonLabel: ""
+  # Путь к CA bundle внутри контейнера; смонтируйте его через extraVolumes/extraVolumeMounts.
+  caFile: ""
+
 # ── Port-forward в браузере (ADR-0017) ───────────────────────────────────────
 # В сервисе порт на хосте не открывается: каждый поток живёт на своём origin {id}.pf.<baseDomain>. Для этого нужны
 # DNS-запись *.pf.<baseDomain>, wildcard-сертификат (добавьте *.pf.<baseDomain> в ingress.tls) и правило Ingress для
