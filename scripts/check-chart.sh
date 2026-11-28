@@ -48,6 +48,7 @@ logv="$tmp/logging-values.yaml"
 opr="$tmp/rbac-operator-values.yaml"
 cus="$tmp/rbac-custom-values.yaml"
 res="$tmp/restricted-values.yaml"
+sso="$tmp/sso-values.yaml"
 has() { grep -qE -- "$2" "$1" || fail "$3"; }
 hasnt() { ! grep -qE -- "$2" "$1" || fail "$3"; }
 
@@ -124,6 +125,20 @@ grep -q 'port: metrics' <<<"$np" || fail "NetworkPolicy rule for the metrics por
 # правило для порта метрик идёт отдельным пунктом и не берёт источники правила основного порта
 rule="$(grep -A8 'port: metrics' <<<"$np")"
 ! grep -q 'ingress-nginx' <<<"$rule" || fail "the metrics port must not be reachable from the ingress namespace"
+# OIDC SSO: настройки не попадают в Secret/ConfigMap с секретом; client secret только через secretKeyRef.
+hasnt "$min" 'KUBRON_OIDC_ISSUER' "OIDC must be disabled by default"
+has   "$sso" 'KUBRON_OIDC_ISSUER: "https://id.example.com/realms/kubron"' "sso.issuer must set KUBRON_OIDC_ISSUER"
+has   "$sso" 'KUBRON_PUBLIC_URL: "https://kubron.example.com"' "sso.publicURL must set KUBRON_PUBLIC_URL"
+has   "$sso" 'KUBRON_OIDC_ADMIN_GROUPS: "kubron-admins"' "sso.adminGroups must map to KUBRON_OIDC_ADMIN_GROUPS"
+has   "$sso" 'KUBRON_OIDC_DISABLE_LOCAL_LOGIN: "1"' "sso.disableLocalLogin must disable local password login"
+has   "$sso" 'name: KUBRON_OIDC_CLIENT_SECRET' "OIDC client secret env is missing"
+has   "$sso" 'name: kubron-oidc' "OIDC client secret must use the configured existing Secret"
+hasnt "$sso" 'kubron-oidc-client-secret' "OIDC client secret value must never be rendered"
+expect_fail 'sso.issuer is required' --set sso.enabled=true --set sso.publicURL=https://kubron.example.com --set sso.clientId=kubron
+expect_fail 'sso.publicURL is required' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.clientId=kubron --set sso.clientSecret.existingSecret=oidc
+expect_fail 'sso.clientSecret.existingSecret is required' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.publicURL=https://kubron.example.com --set sso.clientId=kubron
+expect_fail 'must be an HTTPS origin' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.publicURL=https://kubron.example.com/path --set sso.clientId=kubron --set sso.clientSecret.existingSecret=oidc
+
 # Журнал: по умолчанию ничего не добавляется; аудит в stdout и уровень включаются значениями
 hasnt "$min" 'KUBRON_AUDIT_STDOUT' "audit to stdout enabled by default"
 hasnt "$min" 'KUBRON_LOG_LEVEL' "log level set by default"
