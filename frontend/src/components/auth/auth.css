@@ -67,3 +67,22 @@
   padding: 6px 8px;
 }
 .auth-link:hover { color: var(--text); text-decoration: underline; }
+
+.auth-sso { display: flex; flex-direction: column; gap: 14px; margin-bottom: 14px; }
+.auth-sso-button {
+  width: 100%;
+  min-height: 40px;
+  padding: 10px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+}
+.auth-sso-button:hover:not(:disabled) { background: rgba(var(--accent-rgb), 0.12); }
+.auth-sso-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.auth-sso-divider { display: flex; align-items: center; gap: 12px; color: var(--text-subtle); font-size: 12px; }
+.auth-sso-divider::before, .auth-sso-divider::after { content: ''; flex: 1; height: 1px; background: var(--surface-0); }
