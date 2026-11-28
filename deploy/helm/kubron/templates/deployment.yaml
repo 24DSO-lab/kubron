@@ -98,6 +98,13 @@ spec:
                   name: {{ include "kubron.setupSecretName" . }}
                   key: {{ include "kubron.setupTokenKey" . | quote }}
             {{- end }}
+            {{- if .Values.sso.enabled }}
+            - name: KUBRON_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "sso.clientSecret.existingSecret is required when sso.enabled=true" .Values.sso.clientSecret.existingSecret }}
+                  key: {{ required "sso.clientSecret.key is required when sso.enabled=true" .Values.sso.clientSecret.key | quote }}
+            {{- end }}
             {{- with .Values.kubron.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

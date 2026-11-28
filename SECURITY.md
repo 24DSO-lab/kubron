@@ -28,7 +28,8 @@ Please include:
 ## Scope
 
 In scope: the Kubron desktop app, the web server (`cmd/kubron-server`),
-local authentication and roles, the audit log and the handling of kubeconfig and tokens.
+local authentication and roles (including OIDC sign-in, identity linking, group-to-role mapping and callback handling),
+the audit log and the handling of kubeconfig, tokens and OIDC client secrets.
 
 Out of scope: vulnerabilities in third-party dependencies that are already fixed
 upstream (Dependabot tracks these), and issues that require an already compromised

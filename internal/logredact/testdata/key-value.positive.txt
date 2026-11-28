@@ -13,3 +13,5 @@ DATABASE_PASSWORD='⟦x y z⟧'
 accessToken: ⟦abc⟧
 %%%
 aws_session_token=⟦FwoGZXIvYXdzEBYaDExample⟧
+%%%
+KUBRON_OIDC_CLIENT_SECRET=⟦kubron-oidc-client-secret-control-value⟧

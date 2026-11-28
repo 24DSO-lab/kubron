@@ -243,6 +243,17 @@ func TestRedactIsIdempotentAndComplete(t *testing.T) {
 		}
 	}
 }
+func TestOIDCClientSecretIsRedacted(t *testing.T) {
+	t.Parallel()
+	const secret = "kubron-oidc-client-secret-control-value"
+	res, err := Redact([]byte("KUBRON_OIDC_CLIENT_SECRET=" + secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(res.Text, secret) || res.Replacements == 0 {
+		t.Fatalf("OIDC client secret was not redacted: %+v", res)
+	}
+}
 
 // Несколько категорий в одном фрагменте скрываются все.
 func TestRedactMixedFragment(t *testing.T) {
