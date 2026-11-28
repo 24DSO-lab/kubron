@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **OIDC web sign-in:** the web server now supports browser OIDC login and callback, creates standard Kubron sessions, exposes SSO capabilities in `AuthStatus`, and can disable local password login.
 - **SSO sign-in screen:** the web login page now offers the configured identity provider, supports SSO-only deployments, and displays localized, sanitized sign-in errors.
 - **Desktop SSO:** the Wails app can sign in through the system browser with Authorization Code + PKCE and a one-time loopback callback; administrators configure the public OIDC client and group-to-role mapping in local settings.
+- **SSO deployment:** added the OIDC setup guide for Keycloak, Authentik and Microsoft Entra ID, Helm `sso.*` values with Secret-backed client credentials, and Compose examples.
 
 ## [1.3.0] - 2026-11-26
 
