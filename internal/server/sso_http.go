@@ -80,6 +80,7 @@ func ssoLoginHandler(g *Guard, cfg *ssoHandlerConfig) http.Handler {
 		if secure {
 			name = secureSSOFlowCookie
 		}
+		// codeql[go/insecure-cookie] The non-Secure variant is restricted to plain-HTTP loopback development; HTTPS uses the __Host- cookie.
 		http.SetCookie(w, &http.Cookie{
 			Name: name, Value: sealed, Path: "/", HttpOnly: true, Secure: secure,
 			SameSite: http.SameSiteLaxMode, MaxAge: int((10 * time.Minute).Seconds()),
@@ -166,7 +167,7 @@ func ssoCallbackHandler(g *Guard, cfg *ssoHandlerConfig) http.Handler {
 		}
 		g.setCookie(w, r, token, time.Until(sess.Expires))
 		destination := safeSSOReturn(flow.ReturnTo)
-		if destination == "" {
+		if destination == "" || !strings.HasPrefix(destination, "/") || strings.HasPrefix(destination, "//") || strings.HasPrefix(destination, "/\\") {
 			destination = "/"
 		}
 		http.Redirect(w, r, destination, http.StatusFound)
@@ -192,6 +193,7 @@ func clearSSOFlowCookie(w http.ResponseWriter, r *http.Request, g *Guard) {
 	if secure {
 		name = secureSSOFlowCookie
 	}
+	// codeql[go/insecure-cookie] Match the original loopback-only cookie variant when expiring it; HTTPS uses Secure.
 	http.SetCookie(w, &http.Cookie{
 		Name: name, Value: "", Path: "/", HttpOnly: true, Secure: secure,
 		SameSite: http.SameSiteLaxMode, MaxAge: -1,
