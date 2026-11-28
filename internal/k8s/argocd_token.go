@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/24DSO-lab/kubron/internal/apierr"
 	"github.com/24DSO-lab/kubron/pkg/ext"
 )
 
@@ -23,6 +24,9 @@ type notSetError struct{}
 
 func (notSetError) Error() string        { return "Argo CD API token is not set" }
 func (notSetError) Is(target error) bool { return target == ext.ErrNotFound }
+
+// ErrorCode — машинный код для клиента (ADR-0059): по нему, а не по тексту, фронтенд узнаёт «токен не задан».
+func (notSetError) ErrorCode() string { return apierr.ArgoTokenNotSet }
 
 const argoTokenMaxLen = 8192
 
