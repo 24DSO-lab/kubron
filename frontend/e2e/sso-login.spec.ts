@@ -36,7 +36,7 @@ test('SSO-only login shows the provider button, localized error, and removes the
     body: 'SSO route reached',
   }))
   await page.getByRole('button', { name: 'Войти через SSO' }).click()
-  await expect(page).toHaveURL(/\\/auth\\/sso\\/login$/)
+  await expect(page).toHaveURL(/\/auth\/sso\/login$/)
   await expect(page.getByText('SSO route reached')).toBeVisible()
 })
 
