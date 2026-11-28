@@ -24,6 +24,14 @@ export const Perm = {
 
 export type Permission = (typeof Perm)[keyof typeof Perm]
 
+/** Публичные параметры входа через OIDC, которые сервер добавляет в AuthStatus. */
+export interface SsoInfo {
+  enabled: boolean
+  label: string
+  loginUrl: string
+  localLoginDisabled: boolean
+}
+
 /** Пользователь из Go (internal/auth.UserInfo) */
 export interface UserInfo {
   id: string

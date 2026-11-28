@@ -3,7 +3,7 @@
 
 import { computed, readonly, ref } from 'vue'
 import { callApp, onSessionLost, setSetupToken } from '../resources/wails'
-import type { Permission, UserInfo } from '../types/auth'
+import type { Permission, SsoInfo, UserInfo } from '../types/auth'
 import { errorText } from './errorText'
 import { t } from '../i18n'
 import { loadCapabilities } from './useCapabilities'
@@ -23,6 +23,8 @@ const needsSetup = ref(false)
 /** Первичная настройка по сети требует токен (KUBRON_SETUP_TOKEN, сервисный режим) */
 const setupTokenRequired = ref(false)
 const user = ref<UserInfo | null>(null)
+/** Есть только в веб-режиме; десктопный AuthStatus этого поля не содержит. */
+const sso = ref<SsoInfo | null>(null)
 const fatalError = ref('')
 /** Через сколько минут без действий сессия завершается; 0 — не завершается */
 const idleTimeoutMinutes = ref(0)
@@ -86,6 +88,7 @@ export function useAuth() {
       needsSetup.value = !!st.needsSetup
       setupTokenRequired.value = !!(st as unknown as Record<string, unknown>).setupTokenRequired
       user.value = (st.user as UserInfo | null) ?? null
+      sso.value = (st.sso as SsoInfo | undefined) ?? null
       fatalError.value = ''
     } catch (e) {
       fatalError.value = errorText(e)
@@ -143,6 +146,7 @@ export function useAuth() {
   return {
     screen: readonly(screen),
     user: readonly(user),
+    sso: readonly(sso),
     setupTokenRequired: readonly(setupTokenRequired),
     fatalError: readonly(fatalError),
     idleTimeoutMinutes: readonly(idleTimeoutMinutes),

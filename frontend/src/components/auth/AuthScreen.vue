@@ -56,7 +56,16 @@
       <template v-else-if="mode === 'login'">
         <h1>{{ $t('auth.login.title') }}</h1>
         <p v-if="auth.notice.value" class="auth-notice" role="status">{{ auth.notice.value }}</p>
-        <form class="auth-form" @submit.prevent="submitLogin">
+        <p v-if="ssoErrorKey" class="auth-error" role="alert">{{ $t(ssoErrorKey) }}</p>
+        <div v-if="auth.sso.value?.enabled" class="auth-sso">
+          <button ref="ssoButton" class="auth-sso-button" type="button" :disabled="busy" @click="beginSSO">
+            {{ busy ? $t('auth.login.ssoRedirecting') : (auth.sso.value.label || $t('auth.login.sso')) }}
+          </button>
+          <div v-if="!auth.sso.value.localLoginDisabled" class="auth-sso-divider">
+            <span>{{ $t('auth.login.or') }}</span>
+          </div>
+        </div>
+        <form v-if="!auth.sso.value?.localLoginDisabled" class="auth-form" @submit.prevent="submitLogin">
           <label class="auth-field">
             <span>{{ $t('auth.fields.username') }}</span>
             <input ref="firstInput" v-model="username" autocomplete="username" :disabled="busy" required />
@@ -92,6 +101,7 @@
 import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorText } from '../../composables/errorText'
+import { ssoErrorMessageKey } from '../../composables/ssoLogin'
 import { useAuth } from '../../composables/useAuth'
 import LanguageSwitcher from '../LanguageSwitcher.vue'
 import ChangePasswordForm from './ChangePasswordForm.vue'
@@ -108,6 +118,8 @@ const setupToken = ref('')
 const busy = ref(false)
 const error = ref('')
 const firstInput = ref<HTMLInputElement | null>(null)
+const ssoButton = ref<HTMLButtonElement | null>(null)
+const ssoErrorKey = ref('')
 
 // Ошибки и поля не переходят между режимами; фокус — на первое поле
 watch(
@@ -118,10 +130,33 @@ watch(
     confirm.value = ''
     setupToken.value = ''
     await nextTick()
-    firstInput.value?.focus()
+    if (props.mode === 'login') {
+      consumeSSOError()
+      if (auth.sso.value?.enabled) ssoButton.value?.focus()
+      else firstInput.value?.focus()
+    } else {
+      firstInput.value?.focus()
+    }
   },
   { immediate: true },
 )
+
+function consumeSSOError() {
+  const url = new URL(window.location.href)
+  const values = url.searchParams.getAll('sso_error')
+  if (values.length > 0) {
+    ssoErrorKey.value = values.length === 1 ? ssoErrorMessageKey(values[0]) : ''
+    url.searchParams.delete('sso_error')
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  }
+}
+
+function beginSSO() {
+  const sso = auth.sso.value
+  if (!sso?.enabled || busy.value) return
+  busy.value = true
+  window.location.assign(sso.loginUrl)
+}
 
 async function submitSetup() {
   error.value = ''
