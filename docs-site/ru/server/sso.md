@@ -1,0 +1,119 @@
+# Единый вход через OpenID Connect
+
+Kubron поддерживает стандартный OpenID Connect Authorization Code Flow с PKCE в веб-сервере и десктопном приложении. Подойдут Keycloak, Authentik, Microsoft Entra ID и другие совместимые IdP.
+
+## Настройка веб-сервера
+
+Зарегистрируйте OIDC-клиент типа **confidential / web application** с включённым Authorization Code Flow. Redirect URI должен точно совпадать с:
+
+```text
+<KUBRON_PUBLIC_URL>/auth/sso/callback
+```
+
+Например: `https://kubron.example.com/auth/sso/callback`. `KUBRON_PUBLIC_URL` — публичный HTTPS origin Kubron без пути, query, fragment и учётных данных. Не используйте внутренний адрес Service или Pod.
+
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `KUBRON_PUBLIC_URL` | — | Публичный HTTPS origin; обязателен при включённом SSO. |
+| `KUBRON_OIDC_ISSUER` | — | Точный issuer URL из OIDC discovery. |
+| `KUBRON_OIDC_CLIENT_ID` | — | Client ID веб-клиента. |
+| `KUBRON_OIDC_CLIENT_SECRET` | — | Секрет confidential-клиента; передавайте через Kubernetes Secret или secret manager. |
+| `KUBRON_OIDC_SCOPES` | `openid profile email` | OIDC scopes через пробел. |
+| `KUBRON_OIDC_USERNAME_CLAIM` | `preferred_username` | Claim ID-токена, используемый как имя пользователя Kubron. |
+| `KUBRON_OIDC_GROUPS_CLAIM` | `groups` | Claim ID-токена со списком групп. |
+| `KUBRON_OIDC_ADMIN_GROUPS` | — | Группы через запятую для роли `admin`. |
+| `KUBRON_OIDC_OPERATOR_GROUPS` | — | Группы через запятую для роли `operator`. |
+| `KUBRON_OIDC_DEFAULT_ROLE` | `user` | Роль по умолчанию: `admin`, `operator` или `user`. |
+| `KUBRON_OIDC_AUTO_CREATE` | `true` | Создавать passwordless-пользователя для новой identity. |
+| `KUBRON_OIDC_LINK_EXISTING` | `false` | Связывать identity с локальной записью по совпадающему username. |
+| `KUBRON_OIDC_DISABLE_LOCAL_LOGIN` | `false` | Отключить вход по паролю в веб-интерфейсе. |
+| `KUBRON_OIDC_BUTTON_LABEL` | — | Необязательная подпись кнопки входа. |
+| `KUBRON_OIDC_CA_FILE` | — | Путь к дополнительному PEM CA bundle для закрытого IdP. |
+
+Полный справочник есть в разделе [конфигурации сервера](/ru/server/configuration). Для Helm используйте блок `sso.*` и ссылку на существующий Secret:
+
+```yaml
+sso:
+  enabled: true
+  publicURL: https://kubron.example.com
+  issuer: https://id.example.com/realms/kubron
+  clientId: kubron-web
+  clientSecret:
+    existingSecret: kubron-oidc
+    key: client-secret
+  adminGroups: [kubron-admins]
+  operatorGroups: [kubron-operators]
+  defaultRole: user
+  autoCreate: true
+```
+
+Создайте Secret отдельно в namespace релиза. Чарт передаёт секрет через `secretKeyRef`; значение не попадает в ConfigMap и отрендеренный values:
+
+```sh
+kubectl -n kubron create secret generic kubron-oidc \
+  --from-literal=client-secret='ВАШ_CLIENT_SECRET'
+```
+
+## Настройка IdP
+
+### Keycloak
+
+- Создайте OIDC Client с включённой Client authentication (confidential client) и Standard Flow.
+- В Valid redirect URIs укажите точный callback Kubron.
+- Добавьте protocol mapper **Group Membership** с именем claim `groups`, включите его в ID token и выключите **Full group path**, если сопоставляете короткие имена групп.
+- Для имени пользователя используйте `preferred_username`.
+
+### Authentik
+
+- Создайте confidential OAuth2/OpenID Provider с Authorization Code Flow и точным callback URI.
+- Создайте связанное Application и сохраните Client ID/Client Secret в конфигурации сервера.
+- Добавьте scope mapping, который возвращает группы пользователя массивом строк в claim `groups` внутри ID token. Для другого имени настройте `KUBRON_OIDC_GROUPS_CLAIM`.
+- Для имени используйте `preferred_username` или укажите фактический claim явно.
+
+### Microsoft Entra ID
+
+- Создайте App registration и добавьте платформу **Web** с точным callback URI.
+- Создайте client secret и сохраните его в Kubernetes Secret или secret manager.
+- Добавьте group claims в ID token. В manifest приложения параметр `groupMembershipClaims` может быть `ApplicationGroup` (рекомендуется для ограниченного набора назначенных групп), `SecurityGroup` или `All`.
+- У Entra ID есть лимит количества групп в JWT. При превышении вместо массива `groups` возвращаются claims переполнения. Kubron не обращается к Microsoft Graph для разрешения overage: назначайте ограниченный набор групп и проверяйте содержимое ID token.
+- Username по умолчанию берётся из `preferred_username`. Если вместо групп используются app roles, задайте `KUBRON_OIDC_GROUPS_CLAIM=roles` и сопоставляйте точные значения ролей.
+
+## Учётные записи и роли
+
+Ключ внешней identity — пара `(issuer, sub)`. Username и email — атрибуты, а не идентификаторы. По умолчанию Kubron не объединяет внешнюю identity с существующим локальным пользователем.
+
+- При `KUBRON_OIDC_AUTO_CREATE=true` новая identity получает passwordless-учётную запись.
+- `KUBRON_OIDC_LINK_EXISTING=true` разрешает связывание по совпадающему username. Это риск захвата локальной записи, если пользователи могут сами выбирать или менять имя в IdP. Включайте только при строгом административном контроле уникальных имён.
+- Сопоставление групп точное. Сначала проверяются группы администраторов, затем операторов; иначе применяется роль по умолчанию.
+- Если настроены группы ролей, IdP становится источником истины при каждом входе. Kubron защищает последнего активного администратора от понижения роли.
+- До включения SSO создайте первого локального администратора обычным способом.
+
+## Безопасность и эксплуатация
+
+- Проверяются PKCE S256, state, nonce, issuer, audience, срок действия и подпись ID token.
+- Состояние входа зашифровано в короткоживущей HttpOnly cookie с SameSite=Lax; для HTTPS cookie Secure.
+- Запросы discovery, token и JWKS выполняются через сетевой клиент Kubron с SSRF-защитой. В веб-режиме требуется HTTPS; проверяются endpoint и перенаправления, proxy из окружения не используются.
+- Все реплики должны иметь одинаковый стабильный `KUBRON_SECRET_KEY`: из него выводится ключ шифрования cookie потока входа. Без него используется случайный ключ процесса; режим допустим только для одной реплики, а перезапуск аннулирует незавершённый вход.
+- Не помещайте client secret в Git, Helm values, ConfigMap, аргументы командной строки или тикеты.
+- Для аварийного возврата к парольному входу задайте `KUBRON_OIDC_DISABLE_LOCAL_LOGIN=0` (или удалите переменную) и перезапустите сервер.
+
+Для закрытого IdP проверьте egress NetworkPolicy к issuer и всем hostname authorization/token/JWKS из discovery. При `kubron.clusterAddrPolicy: strict` явно разрешите адрес IdP.
+
+## Диагностика
+
+| Симптом | Что проверить |
+|---|---|
+| Несовпадение issuer (`iss mismatch`) | Значения issuer в конфигурации, discovery и claim `iss` ID token должны совпадать точно. |
+| IdP отклоняет redirect URI | Проверьте внешний HTTPS origin и точный callback URI в настройках IdP. |
+| Провайдер недоступен | DNS, TLS/CA, egress NetworkPolicy и доступность discovery/token/JWKS из Pod. |
+| Нет username | Claim имени или допустимый local-part email; имя Kubron должно соответствовать правилам 3–32 символа. |
+| Пустые группы или неверная роль | Имя claim, содержимое ID token, точные group ID/имена и overage в Entra. |
+| Пользователь не создан | Auto-create, наличие первого локального пользователя, конфликт username и LinkExisting. |
+
+Проверяйте структурированные журналы `kubron-server` и события входа в IdP. Kubron не должен записывать authorization code, токены, client secret или полный callback URL. Не публикуйте callback URL с одноразовым `code`.
+
+## Desktop
+
+Для Desktop создайте отдельный public OIDC client без client secret. В настройках Kubron задайте issuer, client ID, claims и сопоставление ролей. В IdP зарегистрируйте loopback redirect, который показывает интерфейс: `http://127.0.0.1:<port>/callback`. Authentik может требовать regex вида `^http://127\\.0\\.0\\.1:[0-9]+/callback$`.
+
+Desktop использует системный браузер и PKCE; настройки хранятся локально. Переменные окружения веб-сервера не настраивают вход Desktop.
