@@ -75,7 +75,7 @@ kubectl -n kubron create secret generic kubron-oidc \
 - Создайте App registration и добавьте платформу **Web** с точным callback URI.
 - Создайте client secret и сохраните его в Kubernetes Secret или secret manager.
 - Добавьте group claims в ID token. В manifest приложения параметр `groupMembershipClaims` может быть `ApplicationGroup` (рекомендуется для ограниченного набора назначенных групп), `SecurityGroup` или `All`.
-- У Entra ID есть лимит количества групп в JWT. При превышении вместо массива `groups` возвращаются claims переполнения. Kubron не обращается к Microsoft Graph для разрешения overage: назначайте ограниченный набор групп и проверяйте содержимое ID token.
+- Entra ID ограничивает group claims в JWT 200 группами. При превышении вместо массива `groups` возвращаются claims переполнения. Kubron не обращается к Microsoft Graph для разрешения overage: назначайте ограниченный набор групп и проверяйте содержимое ID token.
 - Username по умолчанию берётся из `preferred_username`. Если вместо групп используются app roles, задайте `KUBRON_OIDC_GROUPS_CLAIM=roles` и сопоставляйте точные значения ролей.
 
 ## Учётные записи и роли
