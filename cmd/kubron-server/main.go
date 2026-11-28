@@ -9,7 +9,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -70,8 +69,10 @@ func main() {
 			fatal("OIDC configuration", err)
 		}
 		if cfg.SecretKey != "" {
-			key := sha256.Sum256([]byte(cfg.SecretKey))
-			ssoFlowKey = key[:]
+			ssoFlowKey, err = sso.DeriveFlowKey([]byte(cfg.SecretKey))
+			if err != nil {
+				fatal("OIDC flow key", err)
+			}
 		} else {
 			slog.Warn("sso: KUBRON_SECRET_KEY is not configured; flow cookies are only valid on this process")
 		}
