@@ -1125,6 +1125,20 @@
   "failedToSaveMappedRole": "не удалось сохранить роль, полученную от SSO: {p0}",
   "kubronOIDCConfig": "KUBRON_OIDC: {p0}",
   "kubronPublicURLRequiredForOIDC": "Для входа через OIDC необходимо задать KUBRON_PUBLIC_URL",
-  "kubronOIDCDisableLocalLoginRequiresOIDC": "KUBRON_OIDC_DISABLE_LOCAL_LOGIN требует включённого входа через OIDC"
-
+  "kubronOIDCDisableLocalLoginRequiresOIDC": "KUBRON_OIDC_DISABLE_LOCAL_LOGIN требует включённого входа через OIDC",
+  "desktopOIDCNotConfigured": "Вход через OIDC в десктопном приложении не настроен",
+  "desktopOIDCInProgress": "Вход через OIDC в десктопном приложении уже выполняется",
+  "desktopOIDCCallbackInvalid": "Ответ локального OIDC callback недействителен",
+  "desktopOIDCApplicationNil": "Приложение не инициализировано",
+  "desktopOIDCReadSettings": "Не удалось прочитать настройки OIDC десктопа: {p0}",
+  "desktopOIDCCreateSettingsDirectory": "Не удалось создать каталог настроек десктопа: {p0}",
+  "desktopOIDCCreateSettings": "Не удалось создать файл настроек OIDC десктопа: {p0}",
+  "desktopOIDCSecureSettings": "Не удалось защитить файл настроек OIDC десктопа: {p0}",
+  "desktopOIDCWriteSettings": "Не удалось записать настройки OIDC десктопа: {p0}",
+  "desktopOIDCSyncSettings": "Не удалось синхронизировать настройки OIDC десктопа: {p0}",
+  "desktopOIDCCloseSettings": "Не удалось закрыть файл настроек OIDC десктопа: {p0}",
+  "desktopOIDCReplaceSettings": "Не удалось заменить настройки OIDC десктопа: {p0}",
+  "desktopOIDCStartCallback": "Не удалось запустить локальный OIDC callback: {p0}",
+  "desktopOIDCCallbackServerStopped": "Локальный OIDC callback остановился: {p0}",
+  "desktopOIDCTimeout": "Время ожидания входа через OIDC в десктопном приложении истекло"
 }

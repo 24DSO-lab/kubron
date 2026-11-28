@@ -61,6 +61,12 @@
           <button ref="ssoButton" class="auth-sso-button" type="button" :disabled="busy" @click="beginSSO">
             {{ busy ? $t('auth.login.ssoRedirecting') : (auth.sso.value.label || $t('auth.login.sso')) }}
           </button>
+          <button
+            v-if="busy && !auth.sso.value.loginUrl"
+            class="auth-link"
+            type="button"
+            @click="cancelSSO"
+          >{{ $t('auth.login.ssoCancel') }}</button>
           <div v-if="!auth.sso.value.localLoginDisabled" class="auth-sso-divider">
             <span>{{ $t('auth.login.or') }}</span>
           </div>
@@ -151,11 +157,36 @@ function consumeSSOError() {
   }
 }
 
-function beginSSO() {
+let ssoCancelRequested = false
+
+async function beginSSO() {
   const sso = auth.sso.value
   if (!sso?.enabled || busy.value) return
+  error.value = ''
+  if (sso.loginUrl) {
+    busy.value = true
+    window.location.assign(sso.loginUrl)
+    return
+  }
   busy.value = true
-  window.location.assign(sso.loginUrl)
+  ssoCancelRequested = false
+  try {
+    await auth.loginSSO()
+  } catch (e) {
+    if (!ssoCancelRequested) error.value = errorText(e)
+  } finally {
+    busy.value = false
+    ssoCancelRequested = false
+  }
+}
+
+async function cancelSSO() {
+  ssoCancelRequested = true
+  try {
+    await auth.cancelSSOLogin()
+  } catch {
+    // The active LoginSSO call reports its own result.
+  }
 }
 
 async function submitSetup() {

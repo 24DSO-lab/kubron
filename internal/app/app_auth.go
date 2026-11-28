@@ -352,6 +352,7 @@ func (a *App) AuthStatus() (*auth.Status, error) {
 		return nil, a.authUnavailable()
 	}
 	st := a.auth.Status()
+	st.SSO = a.desktopSSOStatus()
 	return &st, nil
 }
 

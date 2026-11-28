@@ -69,7 +69,7 @@ type UserInfo struct {
 	LastLoginAt        string       `json:"lastLoginAt"`
 }
 
-// SSOStatus — public SSO metadata added by the web server layer only.
+// SSOStatus — public SSO metadata added by the active shell when OIDC sign-in is configured.
 type SSOStatus struct {
 	Enabled            bool   `json:"enabled"`
 	Label              string `json:"label"`

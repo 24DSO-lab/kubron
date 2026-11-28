@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -348,5 +349,16 @@ func TestProviderRetriesDiscoveryAfterTemporaryFailure(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("discovery calls = %d", calls)
+	}
+}
+
+func TestBeginContextHonorsCancellation(t *testing.T) {
+	f := newFakeIDP(t)
+	defer f.close()
+	p := f.provider(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := p.BeginContext(ctx, "http://127.0.0.1:43210/callback"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("BeginContext error = %v", err)
 	}
 }

@@ -24,7 +24,7 @@ export const Perm = {
 
 export type Permission = (typeof Perm)[keyof typeof Perm]
 
-/** Публичные параметры входа через OIDC, которые сервер добавляет в AuthStatus. */
+/** Публичные параметры входа через OIDC, которые активная оболочка добавляет в AuthStatus. */
 export interface SsoInfo {
   enabled: boolean
   label: string

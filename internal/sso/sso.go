@@ -359,14 +359,17 @@ func defaultRole(role string) string {
 	return role
 }
 
-func (p *Provider) provider(_ context.Context) (*gooidc.Provider, error) {
+func (p *Provider) provider(ctx context.Context) (*gooidc.Provider, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.discovered != nil {
 		return p.discovered, nil
 	}
-	ctx := gooidc.ClientContext(context.Background(), p.httpClient)
-	provider, err := gooidc.NewProvider(ctx, p.cfg.Issuer)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	providerCtx := gooidc.ClientContext(ctx, p.httpClient)
+	provider, err := gooidc.NewProvider(providerCtx, p.cfg.Issuer)
 	if err != nil {
 		return nil, ErrProvider
 	}
@@ -410,17 +413,32 @@ func randomToken(bytes int) (string, error) {
 }
 
 func (p *Provider) Begin(redirectURL string) (string, FlowState, error) {
+	return p.BeginContext(context.Background(), redirectURL)
+}
+
+// BeginContext starts an authorization flow and lets the caller cancel discovery with its operation context.
+func (p *Provider) BeginContext(ctx context.Context, redirectURL string) (string, FlowState, error) {
 	if p == nil || p.cfg.Issuer == "" {
 		return "", FlowState{}, ErrDisabled
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	parentCtx := ctx
+	discoveryCtx, cancel := context.WithTimeout(parentCtx, idpnet.DefaultTimeout)
+	defer cancel()
 	redirect, err := url.Parse(redirectURL)
 	if err != nil || !validRedirect(redirect, p.cfg.Desktop) {
 		return "", FlowState{}, ErrInvalidRedirect
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), idpnet.DefaultTimeout)
-	defer cancel()
-	provider, err := p.provider(ctx)
+	provider, err := p.provider(discoveryCtx)
 	if err != nil {
+		if parentCtx.Err() != nil {
+			return "", FlowState{}, parentCtx.Err()
+		}
+		return "", FlowState{}, err
+	}
+	if err := parentCtx.Err(); err != nil {
 		return "", FlowState{}, err
 	}
 	state, err := randomToken(32)
@@ -460,14 +478,23 @@ func (p *Provider) Complete(ctx context.Context, flow FlowState, query url.Value
 	if code == "" {
 		return Identity{}, ErrMissingCode
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	provider, err := p.provider(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return Identity{}, ctx.Err()
+		}
 		return Identity{}, err
 	}
 	ctx = gooidc.ClientContext(ctx, p.httpClient)
 	oauth := oauth2.Config{ClientID: p.cfg.ClientID, ClientSecret: p.cfg.ClientSecret, Endpoint: provider.Endpoint(), RedirectURL: flow.RedirectURL, Scopes: p.cfg.Scopes}
 	token, err := oauth.Exchange(ctx, code, oauth2.VerifierOption(flow.Verifier))
 	if err != nil {
+		if ctx.Err() != nil {
+			return Identity{}, ctx.Err()
+		}
 		return Identity{}, ErrAuthorization
 	}
 	rawIDToken, ok := token.Extra("id_token").(string)
@@ -476,6 +503,9 @@ func (p *Provider) Complete(ctx context.Context, flow FlowState, query url.Value
 	}
 	idToken, err := provider.Verifier(&gooidc.Config{ClientID: p.cfg.ClientID}).Verify(ctx, rawIDToken)
 	if err != nil {
+		if ctx.Err() != nil {
+			return Identity{}, ctx.Err()
+		}
 		return Identity{}, ErrIDToken
 	}
 	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(flow.Nonce)) != 1 {

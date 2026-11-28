@@ -1125,6 +1125,20 @@
   "failedToSaveMappedRole": "无法保存 SSO 映射角色：{p0}",
   "kubronOIDCConfig": "KUBRON_OIDC: {p0}",
   "kubronPublicURLRequiredForOIDC": "启用 OIDC 登录时必须设置 KUBRON_PUBLIC_URL",
-  "kubronOIDCDisableLocalLoginRequiresOIDC": "设置 KUBRON_OIDC_DISABLE_LOCAL_LOGIN 需要先启用 OIDC 登录"
-
+  "kubronOIDCDisableLocalLoginRequiresOIDC": "设置 KUBRON_OIDC_DISABLE_LOCAL_LOGIN 需要先启用 OIDC 登录",
+  "desktopOIDCNotConfigured": "尚未配置桌面 OIDC 登录",
+  "desktopOIDCInProgress": "桌面 OIDC 登录已在进行中",
+  "desktopOIDCCallbackInvalid": "本地 OIDC 回调无效",
+  "desktopOIDCApplicationNil": "应用尚未初始化",
+  "desktopOIDCReadSettings": "无法读取桌面 OIDC 设置：{p0}",
+  "desktopOIDCCreateSettingsDirectory": "无法创建桌面设置目录：{p0}",
+  "desktopOIDCCreateSettings": "无法创建桌面 OIDC 设置文件：{p0}",
+  "desktopOIDCSecureSettings": "无法保护桌面 OIDC 设置文件：{p0}",
+  "desktopOIDCWriteSettings": "无法写入桌面 OIDC 设置：{p0}",
+  "desktopOIDCSyncSettings": "无法同步桌面 OIDC 设置：{p0}",
+  "desktopOIDCCloseSettings": "无法关闭桌面 OIDC 设置文件：{p0}",
+  "desktopOIDCReplaceSettings": "无法替换桌面 OIDC 设置：{p0}",
+  "desktopOIDCStartCallback": "无法启动本地 OIDC 回调：{p0}",
+  "desktopOIDCCallbackServerStopped": "本地 OIDC 回调服务器已停止：{p0}",
+  "desktopOIDCTimeout": "桌面 OIDC 登录等待超时"
 }

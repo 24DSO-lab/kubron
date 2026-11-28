@@ -1125,6 +1125,20 @@
   "failedToSaveMappedRole": "failed to save mapped role: {p0}",
   "kubronOIDCConfig": "KUBRON_OIDC: {p0}",
   "kubronPublicURLRequiredForOIDC": "KUBRON_PUBLIC_URL is required when OIDC sign-in is enabled",
-  "kubronOIDCDisableLocalLoginRequiresOIDC": "KUBRON_OIDC_DISABLE_LOCAL_LOGIN requires OIDC sign-in to be enabled"
-
+  "kubronOIDCDisableLocalLoginRequiresOIDC": "KUBRON_OIDC_DISABLE_LOCAL_LOGIN requires OIDC sign-in to be enabled",
+  "desktopOIDCNotConfigured": "desktop OIDC sign-in is not configured",
+  "desktopOIDCInProgress": "a desktop OIDC sign-in is already in progress",
+  "desktopOIDCCallbackInvalid": "desktop OIDC callback is invalid",
+  "desktopOIDCApplicationNil": "application is nil",
+  "desktopOIDCReadSettings": "read desktop OIDC settings: {p0}",
+  "desktopOIDCCreateSettingsDirectory": "create desktop settings directory: {p0}",
+  "desktopOIDCCreateSettings": "create desktop OIDC settings: {p0}",
+  "desktopOIDCSecureSettings": "secure desktop OIDC settings: {p0}",
+  "desktopOIDCWriteSettings": "write desktop OIDC settings: {p0}",
+  "desktopOIDCSyncSettings": "sync desktop OIDC settings: {p0}",
+  "desktopOIDCCloseSettings": "close desktop OIDC settings: {p0}",
+  "desktopOIDCReplaceSettings": "replace desktop OIDC settings: {p0}",
+  "desktopOIDCStartCallback": "start desktop OIDC callback: {p0}",
+  "desktopOIDCCallbackServerStopped": "desktop OIDC callback server stopped: {p0}",
+  "desktopOIDCTimeout": "desktop OIDC sign-in timed out"
 }

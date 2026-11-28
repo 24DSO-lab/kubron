@@ -266,6 +266,10 @@ var allowedMethods = []string{
 
 // deniedMethods — методы, которые в веб-режиме недоступны намеренно.
 var deniedMethods = map[string]string{
+	"CancelSSOLogin":         "cancels the native desktop OIDC loopback flow; web sign-in uses the HTTP callback",
+	"GetDesktopSSOSettings":  "native OIDC settings are local to the desktop; web OIDC is configured by the server operator",
+	"LoginSSO":               "opens the system browser and a loopback listener on the desktop; web sign-in uses /auth/sso/login",
+	"SaveDesktopSSOSettings": "native OIDC settings are local to the desktop; web OIDC is configured by the server operator",
 	"PickKubeconfigFile":     "the native file picker is available only on desktop (capabilities.fileDialog)",
 	"GetGKEOAuth":            "the Google OAuth client of the desktop; the web server takes it from KUBRON_GKE_OAUTH_CLIENT_ID and KUBRON_GKE_OAUTH_CLIENT_SECRET",
 	"SaveGKEOAuth":           "the Google OAuth client of the desktop; the web server takes it from KUBRON_GKE_OAUTH_CLIENT_ID and KUBRON_GKE_OAUTH_CLIENT_SECRET",

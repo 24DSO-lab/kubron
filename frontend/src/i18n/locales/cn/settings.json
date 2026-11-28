@@ -38,5 +38,29 @@
     "confirmUninstall": "确认移除",
     "degraded": "指标组件运行异常",
     "reinstall": "重新安装"
+  },
+  "sso": {
+    "title": "OpenID Connect 登录",
+    "description": "配置此桌面应用安装使用的身份提供商。",
+    "issuer": "Issuer URL",
+    "clientId": "公共 Client ID",
+    "usernameClaim": "用户名 Claim",
+    "groupsClaim": "群组 Claim",
+    "adminGroups": "管理员群组",
+    "operatorGroups": "运维人员群组",
+    "defaultRole": "默认角色",
+    "buttonLabel": "登录按钮文本",
+    "redirectTitle": "Redirect URI",
+    "redirect": "http://127.0.0.1:<port>/callback",
+    "redirectHint": "在身份提供商中注册端口可变的 loopback URI。在 Authentik 中可使用正则表达式：^http://127\\.0\\.0\\.1:[0-9]+/callback$。",
+    "publicClient": "Kubron 是原生公共客户端。不支持也不会保存 client secret；授权使用 PKCE (S256)。",
+    "save": "保存 SSO 设置",
+    "saved": "SSO 设置已保存。",
+    "disabled": "将 Issuer 和 Client ID 都留空即可禁用桌面 SSO。",
+    "loading": "正在加载 SSO 设置…",
+    "error": "无法加载 SSO 设置。",
+    "roleUser": "用户",
+    "roleOperator": "运维人员",
+    "roleAdmin": "管理员"
   }
 }

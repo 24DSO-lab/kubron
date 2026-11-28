@@ -51,7 +51,7 @@ func (p *Platform) OpenURL(url string) {
 	}
 }
 
-// Capabilities десктопа: локальные возможности доступны, SSO в десктопе нет.
+// Capabilities десктопа: локальные возможности доступны; SSO-флаг ядро включает при настроенном OIDC-провайдере.
 func (p *Platform) Capabilities() app.Capabilities {
 	return app.Capabilities{
 		FileDialog:      true,

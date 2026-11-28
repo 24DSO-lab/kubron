@@ -38,5 +38,29 @@
     "confirmUninstall": "Confirm removal",
     "degraded": "The metrics stack is not working",
     "reinstall": "Reinstall"
+  },
+  "sso": {
+    "title": "OpenID Connect sign-in",
+    "description": "Configure the identity provider used by this desktop installation.",
+    "issuer": "Issuer URL",
+    "clientId": "Public client ID",
+    "usernameClaim": "Username claim",
+    "groupsClaim": "Groups claim",
+    "adminGroups": "Administrator groups",
+    "operatorGroups": "Operator groups",
+    "defaultRole": "Default role",
+    "buttonLabel": "Sign-in button label",
+    "redirectTitle": "Redirect URI",
+    "redirect": "http://127.0.0.1:<port>/callback",
+    "redirectHint": "Register the loopback URI with a variable port in your identity provider. In Authentik, use a regular expression such as ^http://127\\.0\\.0\\.1:[0-9]+/callback$.",
+    "publicClient": "Kubron is a native public client. No client secret is stored or supported; authorization uses PKCE (S256).",
+    "save": "Save SSO settings",
+    "saved": "SSO settings saved.",
+    "disabled": "Leave both issuer and client ID empty to disable desktop SSO.",
+    "loading": "Loading SSO settings…",
+    "error": "Could not load SSO settings.",
+    "roleUser": "User",
+    "roleOperator": "Operator",
+    "roleAdmin": "Admin"
   }
 }
