@@ -176,6 +176,12 @@ go run ./cmd/kubron-server --listen 127.0.0.1:8080
 
 > Listening on a non-loopback address requires `KUBRON_ALLOW_REMOTE=1` and a TLS proxy in front.
 
+## Single sign-on
+
+The Web server and Desktop app support OpenID Connect SSO with Authorization Code + PKCE. Configure
+Keycloak, Authentik, Microsoft Entra ID or another compatible provider using the
+[SSO deployment guide](docs/sso.md).
+
 ## Roadmap
 
 - [x] Desktop app (Wails + Go + Vue) with local auth and audit log
