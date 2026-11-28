@@ -29,10 +29,10 @@ data:
   {{- $issuer := required "sso.issuer is required when sso.enabled=true" .Values.sso.issuer }}
   {{- $clientID := required "sso.clientId is required when sso.enabled=true" .Values.sso.clientId }}
   {{- $publicURL := required "sso.publicURL is required when sso.enabled=true" .Values.sso.publicURL }}
-  {{- if not (regexMatch "^https://[^/]+/?$" $publicURL) }}
+  {{- if not (regexMatch "^https://(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?$" $publicURL) }}
   {{- fail "sso.publicURL must be an HTTPS origin without a path, query or fragment" }}
   {{- end }}
-  {{- if not (regexMatch "^https://[^/]+" $issuer) }}
+  {{- if not (regexMatch "^https://[^/?#@]+(/[^?#]*)?$" $issuer) }}
   {{- fail "sso.issuer must use HTTPS in the web server" }}
   {{- end }}
   KUBRON_PUBLIC_URL: {{ $publicURL | quote }}
