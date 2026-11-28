@@ -243,7 +243,6 @@ func TestRedactIsIdempotentAndComplete(t *testing.T) {
 		}
 	}
 }
-
 func TestOIDCClientSecretIsRedacted(t *testing.T) {
 	t.Parallel()
 	const secret = "kubron-oidc-client-secret-control-value"
