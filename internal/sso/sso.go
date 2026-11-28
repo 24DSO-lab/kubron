@@ -202,6 +202,7 @@ type FlowState struct {
 	Nonce       string    `json:"n"`
 	Verifier    string    `json:"v"`
 	RedirectURL string    `json:"r"`
+	ReturnTo    string    `json:"return_to,omitempty"`
 	CreatedAt   time.Time `json:"t"`
 }
 
@@ -213,6 +214,15 @@ type flowPayload struct {
 var processKeyOnce sync.Once
 var processKey []byte
 var processKeyErr error
+
+// DeriveFlowKey derives the shared OIDC flow-cookie key from the server master secret.
+// HKDF provides domain separation from other uses of the same master secret.
+func DeriveFlowKey(key []byte) ([]byte, error) {
+	if len(key) == 0 {
+		return nil, ErrFlowInvalid
+	}
+	return flowEncryptionKey(key)
+}
 
 func flowEncryptionKey(key []byte) ([]byte, error) {
 	if len(key) == 0 {
