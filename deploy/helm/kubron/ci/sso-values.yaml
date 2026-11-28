@@ -1,9 +1,6 @@
 secrets:
   existingSecret: kubron-secrets
 
-secrets:
-  existingSecret: kubron-secrets
-
 sso:
   enabled: true
   publicURL: https://kubron.example.com
