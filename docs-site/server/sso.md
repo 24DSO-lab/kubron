@@ -77,7 +77,7 @@ kubectl -n kubron create secret generic kubron-oidc \
 - Create an App registration and add the **Web** platform with the exact callback URI.
 - Create a client secret and store it in a Kubernetes Secret or secret manager.
 - Add group claims to the ID token. In the app manifest, `groupMembershipClaims` can be set to `ApplicationGroup` (recommended for a limited assigned set), `SecurityGroup` or `All`.
-- Entra ID has a JWT group overage limit. When it is exceeded, the token contains overage metadata instead of the `groups` array. Kubron does not query Microsoft Graph to resolve overage, so assign a limited set of groups and verify that the ID token contains `groups`.
+- Entra ID limits group claims in JWTs to 200 groups. When it is exceeded, the token contains overage metadata instead of the `groups` array. Kubron does not query Microsoft Graph to resolve overage, so assign a limited set of groups and verify that the ID token contains `groups`.
 - The default username claim is `preferred_username`. If you map app roles rather than groups, set `KUBRON_OIDC_GROUPS_CLAIM=roles` and map the exact role values.
 
 ## Identity, roles and account linking
