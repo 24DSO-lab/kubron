@@ -11,11 +11,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/24DSO-lab/kubron/internal/apierr"
 )
 
 // Ошибки отдаются во фронтенд как текст (Wails), поэтому сообщения — на языке интерфейса.
 var (
-	ErrNotAuthenticated       = errors.New("authentication required")
+	ErrNotAuthenticated       = apierr.WithCode(apierr.Unauthenticated, errors.New("authentication required"))
 	ErrForbidden              = errors.New("insufficient permissions for this action")
 	ErrInvalidCredentials     = errors.New("invalid username or password")
 	ErrAccountDisabled        = errors.New("account is disabled")
