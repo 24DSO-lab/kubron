@@ -133,7 +133,10 @@ has   "$sso" 'KUBRON_OIDC_ADMIN_GROUPS: "kubron-admins"' "sso.adminGroups must m
 has   "$sso" 'KUBRON_OIDC_DISABLE_LOCAL_LOGIN: "1"' "sso.disableLocalLogin must disable local password login"
 has   "$sso" 'name: KUBRON_OIDC_CLIENT_SECRET' "OIDC client secret env is missing"
 has   "$sso" 'name: kubron-oidc' "OIDC client secret must use the configured existing Secret"
-hasnt "$sso" 'kubron-oidc-client-secret' "OIDC client secret value must never be rendered"
+hasnt "$sso" '^  KUBRON_OIDC_CLIENT_SECRET:' "OIDC client secret must not appear in the ConfigMap"
+oidc_secret_ref="$(grep -A5 'name: KUBRON_OIDC_CLIENT_SECRET' "$sso")"
+grep -q 'secretKeyRef:' <<<"$oidc_secret_ref" || fail "OIDC client secret must be injected through secretKeyRef"
+grep -q 'key: "client-secret"' <<<"$oidc_secret_ref" || fail "OIDC client secret must use the configured Secret key"
 
 # Журнал: по умолчанию ничего не добавляется; аудит в stdout и уровень включаются значениями
 hasnt "$min" 'KUBRON_AUDIT_STDOUT' "audit to stdout enabled by default"
@@ -212,8 +215,8 @@ expect_fail 'requires rbac.profile=custom' --set secrets.existingSecret=s --set 
 expect_fail 'tokenLength' --set secrets.existingSecret=s --set setup.tokenLength=8
 expect_fail 'clusterAddrPolicy' --set secrets.existingSecret=s --set kubron.clusterAddrPolicy=loose
 expect_fail 'sso.issuer is required' --set secrets.existingSecret=s --set sso.enabled=true --set sso.publicURL=https://kubron.example.com --set sso.clientId=kubron
-expect_fail 'sso.publicURL is required' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.clientId=kubron --set sso.clientSecret.existingSecret=oidc
-expect_fail 'sso.clientSecret.existingSecret is required' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.publicURL=https://kubron.example.com --set sso.clientId=kubron
-expect_fail 'must be an HTTPS origin' --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.publicURL=https://kubron.example.com/path --set sso.clientId=kubron --set sso.clientSecret.existingSecret=oidc
+expect_fail 'sso.publicURL is required' --set secrets.existingSecret=s --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.clientId=kubron --set sso.clientSecret.existingSecret=oidc
+expect_fail 'sso.clientSecret.existingSecret is required' --set secrets.existingSecret=s --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.publicURL=https://kubron.example.com --set sso.clientId=kubron
+expect_fail 'must be an HTTPS origin' --set secrets.existingSecret=s --set sso.enabled=true --set sso.issuer=https://id.example.com --set sso.publicURL=https://kubron.example.com/path --set sso.clientId=kubron --set sso.clientSecret.existingSecret=oidc
 
 echo "OK: chart checks passed"
