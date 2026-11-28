@@ -8,6 +8,7 @@
 import { closeEvents, connectEvents, flushSubscriptions } from './events.web'
 import { t } from '../i18n'
 import { BUILD_HEADER, BUILD_ID, reloadForNewBuild } from './build'
+import { ApiError } from './apiError'
 
 const CSRF_HEADER = 'X-CSRF-Token'
 /** Токен первичной настройки сервисного режима (internal/server/setup.go); уходит только с SetupAdmin. */
@@ -19,9 +20,9 @@ const PUBLIC_METHODS = new Set(['AuthStatus', 'SetupAdmin', 'Login', 'GetCapabil
 const PRE_LOGIN_METHODS = new Set(['AuthStatus', 'SetupAdmin', 'Login', 'Logout', 'CurrentUser'])
 
 /** Ошибка вызова с машинным кодом сервера (unauthenticated, forbidden, method_denied, …). */
-export class RpcError extends Error {
-  constructor(message: string, readonly code: string, readonly status: number) {
-    super(message)
+export class RpcError extends ApiError {
+  constructor(message: string, code: string, status: number) {
+    super(message, code, status)
     this.name = 'RpcError'
   }
 }
