@@ -3,7 +3,7 @@
 - Статус: In Progress
 - Дата: 2026-11-28
 - Область: authentication / identity
-- Связано: ADR-0004, ADR-0007, ADR-0011, ADR-0016, ADR-0018; промпт `docs/prompts/sso/01-adr-and-sso-core.md`
+- Связано: ADR-0004, ADR-0007, ADR-0011, ADR-0016, ADR-0018
 
 ## Контекст
 
