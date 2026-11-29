@@ -75,7 +75,7 @@ Apache-2.0 licensed, with a public `pkg/ext` API for extensions. The interface i
 Kubron is honest about where it is:
 
 - **Builds are not code-signed yet.** Windows SmartScreen and macOS Gatekeeper will ask you to confirm the first launch. The [Desktop guide](/guide/desktop) shows exactly how, and how to verify the files instead.
-- **Kubron supports OIDC single sign-on.** Web and Desktop can authenticate users through an OpenID Connect provider such as Keycloak, Authentik or Microsoft Entra ID. Local password sign-in can remain enabled as a fallback. See [Single sign-on (OIDC)](/server/sso) for setup and usage.
+- **Kubron supports OIDC single sign-on.** Web and Desktop can authenticate users through an OpenID Connect provider such as Keycloak, Authentik or Microsoft Entra ID. Local password sign-in can remain enabled as a fallback. See [Single sign-on (OIDC)](/features/sso) for setup and usage.
 - **GitOps covers Argo CD and Flux CD.** Flux has no diff or rollback in Kubron: roll back through Git. More tools and code-signed builds are on the roadmap.
 - **Desktop builds target 64-bit systems:** Windows x64, Linux x64 and macOS (universal, Apple Silicon and Intel).
 - **Web is self-hosted.** Read the [production requirements](/server/) before exposing it to users.
