@@ -45,8 +45,12 @@ func TestLoadConfigDefaultsAndValidation(t *testing.T) {
 		t.Fatal("query in issuer accepted")
 	}
 	env["KUBRON_OIDC_ISSUER"] = "http://127.0.0.1:8080"
+	// The web server never accepts a plain-HTTP issuer, and the environment cannot switch that off.
 	env["KUBRON_DESKTOP_MODE"] = "true"
-	if _, err := LoadConfig(func(k string) string { return env[k] }); err != nil {
+	if _, err := LoadConfig(func(k string) string { return env[k] }); err == nil {
+		t.Fatal("loopback HTTP issuer accepted by the web server configuration")
+	}
+	if err := validateIssuer("http://127.0.0.1:8080", true); err != nil {
 		t.Fatalf("desktop loopback issuer rejected: %v", err)
 	}
 	env["KUBRON_OIDC_ISSUER"] = "http://example.test"
@@ -112,12 +116,26 @@ func TestRoleFor(t *testing.T) {
 	}{
 		{groups: []string{"ops"}, role: "operator", mapped: true},
 		{groups: []string{"ops", "platform-admins"}, role: "admin", mapped: true},
-		{groups: []string{"developers"}, role: "user", mapped: false},
+		// Mapping is configured and the claim is present, so the provider is authoritative: no match
+		// means the default role, and an existing admin or operator is demoted.
+		{groups: []string{"developers"}, role: "user", mapped: true},
+		{groups: []string{}, role: "user", mapped: true},
+		// An absent claim (nil) is not evidence of group removal: the role must be left unchanged.
+		{groups: nil, role: "user", mapped: false},
 	}
 	for _, tc := range cases {
 		role, mapped := p.RoleFor(tc.groups)
 		if role != tc.role || mapped != tc.mapped {
 			t.Errorf("RoleFor(%v) = %q, %v", tc.groups, role, mapped)
+		}
+	}
+}
+
+func TestRoleForWithoutMappingNeverOverridesRole(t *testing.T) {
+	p := &Provider{cfg: Config{DefaultRole: "operator"}}
+	for _, groups := range [][]string{nil, {}, {"platform-admins"}} {
+		if role, mapped := p.RoleFor(groups); role != "operator" || mapped {
+			t.Errorf("RoleFor(%v) = %q, %v", groups, role, mapped)
 		}
 	}
 }

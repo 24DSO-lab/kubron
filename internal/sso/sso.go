@@ -51,6 +51,14 @@ var (
 	ErrInvalidRedirect = errors.New("OIDC redirect URL is invalid")
 )
 
+// ConfigError describes which setting is invalid. It unwraps to ErrInvalidConfig so callers can use errors.Is.
+type ConfigError struct{ Problem string }
+
+func (e *ConfigError) Error() string { return ErrInvalidConfig.Error() + ": " + e.Problem }
+func (e *ConfigError) Unwrap() error { return ErrInvalidConfig }
+
+func invalidConfig(problem string) error { return &ConfigError{Problem: problem} }
+
 type Config struct {
 	Issuer            string
 	ClientID          string
@@ -75,15 +83,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	linkExisting, err := parseEnvBool(getenv("KUBRON_OIDC_LINK_EXISTING"))
 	if err != nil {
-		return Config{}, ErrInvalidConfig
+		return Config{}, invalidConfig("KUBRON_OIDC_LINK_EXISTING must be a boolean")
 	}
 	disableLocalLogin, err := parseEnvBool(getenv("KUBRON_OIDC_DISABLE_LOCAL_LOGIN"))
 	if err != nil {
-		return Config{}, ErrInvalidConfig
-	}
-	desktop, err := parseEnvBool(getenv("KUBRON_DESKTOP_MODE"))
-	if err != nil {
-		return Config{}, ErrInvalidConfig
+		return Config{}, invalidConfig("KUBRON_OIDC_DISABLE_LOCAL_LOGIN must be a boolean")
 	}
 	cfg := Config{
 		Issuer:            strings.TrimSpace(getenv("KUBRON_OIDC_ISSUER")),
@@ -100,13 +104,13 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		DisableLocalLogin: disableLocalLogin,
 		ButtonLabel:       strings.TrimSpace(getenv("KUBRON_OIDC_BUTTON_LABEL")),
 		CAFile:            strings.TrimSpace(getenv("KUBRON_OIDC_CA_FILE")),
-		// Desktop builds set this process-mode flag before loading configuration.
-		Desktop: desktop,
+		// Desktop is deliberately never taken from the environment: it relaxes the transport and SSRF
+		// policy, so only the native application sets it explicitly (see app.desktopSSOProvider).
 	}
 	if raw := strings.TrimSpace(getenv("KUBRON_OIDC_AUTO_CREATE")); raw != "" {
 		v, err := strconv.ParseBool(raw)
 		if err != nil {
-			return Config{}, ErrInvalidConfig
+			return Config{}, invalidConfig("KUBRON_OIDC_AUTO_CREATE must be a boolean")
 		}
 		cfg.AutoCreate = v
 	}
@@ -124,23 +128,18 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	if cfg.Issuer == "" {
 		if cfg.ClientID != "" || cfg.ClientSecret != "" {
-			return Config{}, ErrInvalidConfig
+			return Config{}, invalidConfig("KUBRON_OIDC_ISSUER is required when KUBRON_OIDC_CLIENT_ID or KUBRON_OIDC_CLIENT_SECRET is set")
 		}
 		return cfg, nil
 	}
 	if cfg.ClientID == "" {
-		return Config{}, ErrInvalidConfig
+		return Config{}, invalidConfig("KUBRON_OIDC_CLIENT_ID is required when KUBRON_OIDC_ISSUER is set")
 	}
 	if err := validateIssuer(cfg.Issuer, cfg.Desktop); err != nil {
-		return Config{}, ErrInvalidConfig
+		return Config{}, invalidConfig("KUBRON_OIDC_ISSUER must be an https URL without credentials, query or fragment")
 	}
 	if !validRole(cfg.DefaultRole) {
-		return Config{}, ErrInvalidConfig
-	}
-	for _, scope := range cfg.Scopes {
-		if strings.ContainsAny(scope, " \t\r\n") {
-			return Config{}, ErrInvalidConfig
-		}
+		return Config{}, invalidConfig("KUBRON_OIDC_DEFAULT_ROLE must be admin, operator or user")
 	}
 	return cfg, nil
 }
@@ -194,7 +193,9 @@ type Identity struct {
 	Email         string
 	EmailVerified bool
 	Name          string
-	Groups        []string
+	// Groups is nil when the identity provider sent no groups claim at all, and non-nil (possibly empty)
+	// when the claim was present. Role mapping relies on this: an absent claim must not revoke a role.
+	Groups []string
 }
 
 type FlowState struct {
@@ -329,7 +330,7 @@ func NewProvider(cfg Config) (*Provider, error) {
 	if cfg.CAFile != "" {
 		b, err := os.ReadFile(cfg.CAFile)
 		if err != nil {
-			return nil, ErrInvalidConfig
+			return nil, invalidConfig("KUBRON_OIDC_CA_FILE cannot be read")
 		}
 		ca = b
 	}
@@ -361,13 +362,17 @@ func defaultRole(role string) string {
 
 func (p *Provider) provider(ctx context.Context) (*gooidc.Provider, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.discovered != nil {
-		return p.discovered, nil
+	cached := p.discovered
+	p.mu.Unlock()
+	if cached != nil {
+		return cached, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Discovery runs without the lock: a slow identity provider must not queue every sign-in behind
+	// one request. Concurrent cold-start callers may each discover once; every call is bounded by its
+	// own context, and the first successful result is kept.
 	providerCtx := gooidc.ClientContext(ctx, p.httpClient)
 	provider, err := gooidc.NewProvider(providerCtx, p.cfg.Issuer)
 	if err != nil {
@@ -377,8 +382,12 @@ func (p *Provider) provider(ctx context.Context) (*gooidc.Provider, error) {
 	if !validEndpoint(endpoint.AuthURL, p.cfg.Desktop) || !validEndpoint(endpoint.TokenURL, p.cfg.Desktop) {
 		return nil, ErrProvider
 	}
-	p.discovered = provider
-	return provider, nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.discovered == nil {
+		p.discovered = provider
+	}
+	return p.discovered, nil
 }
 
 func validEndpoint(raw string, desktop bool) bool {
@@ -520,11 +529,24 @@ func (p *Provider) Complete(ctx context.Context, flow FlowState, query url.Value
 		return Identity{}, ErrIDToken
 	}
 	identity.Email = claimString(claims, "email")
-	identity.Username = normalizeUsername(claimString(claims, p.cfg.UsernameClaim), identity.Email)
+	// Providers such as Entra ID do not send email_verified at all, so an absent claim is accepted;
+	// an explicit false means the address is unconfirmed and must not name an account. When existing
+	// local accounts may be linked by name, the name must come from the username claim itself: an
+	// email local part is not an identifier the provider vouches for.
+	emailUsable := !p.cfg.LinkExisting
+	if raw, present := claims["email_verified"]; present {
+		identity.EmailVerified = claimBool(raw)
+		emailUsable = emailUsable && identity.EmailVerified
+	}
+	candidate := claimString(claims, p.cfg.UsernameClaim)
+	fallbackEmail := ""
+	if emailUsable {
+		fallbackEmail = identity.Email
+	}
+	identity.Username = normalizeUsername(candidate, fallbackEmail)
 	if identity.Username == "" {
 		return Identity{}, ErrNoUsername
 	}
-	identity.EmailVerified, _ = claims["email_verified"].(bool)
 	identity.Name = claimString(claims, "name")
 	identity.Groups = claimStrings(claims[p.cfg.GroupsClaim])
 	return identity, nil
@@ -558,15 +580,45 @@ func claimStrings(v any) []string {
 		}
 		return out
 	case []string:
-		return append([]string(nil), values...)
+		return append([]string{}, values...)
+	case string:
+		// Some providers send a single group as a plain string.
+		out := splitList(values)
+		if out == nil {
+			out = []string{}
+		}
+		return out
 	default:
 		return nil
 	}
 }
 
+func claimBool(v any) bool {
+	switch value := v.(type) {
+	case bool:
+		return value
+	case string:
+		// Amazon Cognito and a few others serialize booleans as strings.
+		return strings.EqualFold(strings.TrimSpace(value), "true")
+	default:
+		return false
+	}
+}
+
+// RoleFor maps IdP groups to a Kubron role. The second result reports whether the identity provider is
+// authoritative for the role on this sign-in: that holds whenever group mapping is configured and the
+// groups claim was present, so a user removed from a privileged group is demoted to the default role.
+// With no mapping configured, or with the claim absent (nil groups), the existing role is left alone.
 func (p *Provider) RoleFor(groups []string) (string, bool) {
 	if p == nil {
 		return "user", false
+	}
+	fallback := defaultRole(p.cfg.DefaultRole)
+	if len(p.cfg.AdminGroups) == 0 && len(p.cfg.OperatorGroups) == 0 {
+		return fallback, false
+	}
+	if groups == nil {
+		return fallback, false
 	}
 	for _, group := range groups {
 		if contains(p.cfg.AdminGroups, group) {
@@ -578,7 +630,7 @@ func (p *Provider) RoleFor(groups []string) (string, bool) {
 			return "operator", true
 		}
 	}
-	return defaultRole(p.cfg.DefaultRole), false
+	return fallback, true
 }
 
 func contains(values []string, target string) bool {
