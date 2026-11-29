@@ -175,7 +175,10 @@ func (a *App) SaveAppSettings(settings *k8s.KubronConfig) error {
 	if err := a.authz(auth.PermRead); err != nil {
 		return err
 	}
-	return k8s.SaveKubronConfig(settings)
+	if settings == nil {
+		return errors.New("settings are required")
+	}
+	return k8s.SetLastActiveCluster(settings.LastActiveCluster)
 }
 
 func (a *App) GetActiveContext() string {
