@@ -278,7 +278,7 @@ rbac:
 
 ### Публичный URL для входа через браузер
 
-Для входа в сам Kubron через OIDC SSO и для `browser-callback` при входе в Kubernetes-кластер используется публичный origin `KUBRON_PUBLIC_URL`, но callback URI у этих потоков разные. Инструкция по пользовательскому SSO, Keycloak, Authentik и Entra ID: [Единый вход (OIDC)](/ru/server/sso). Для cluster browser-callback серверу нужен адрес, на который провайдер вернёт браузер:
+Для входа в сам Kubron через OIDC SSO и для `browser-callback` при входе в Kubernetes-кластер используется публичный origin `KUBRON_PUBLIC_URL`, но callback URI у этих потоков разные. Инструкция по пользовательскому SSO, Keycloak, Authentik и Entra ID: [Единый вход (OIDC)](/ru/features/sso). Для cluster browser-callback серверу нужен адрес, на который провайдер вернёт браузер:
 
 ```bash
 KUBRON_PUBLIC_URL=https://kubron.example.com
