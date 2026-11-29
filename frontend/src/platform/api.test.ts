@@ -29,7 +29,9 @@ describe('callApp: потеря сессии определяется по ко�
     bindings.ListNodes = fail(envelope('unauthenticated', 'authentication required'))
     const err = await call('ListNodes').catch(e => e)
     expect(lost).toHaveBeenCalledTimes(1)
-    expect(err).toBeInstanceOf(ApiError)
+    if (!(err instanceof ApiError)) {
+      throw new Error(`expected ApiError, got ${String(err)}`)
+    }
     expect(err.message).toBe('authentication required')
   })
 
