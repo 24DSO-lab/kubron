@@ -66,6 +66,10 @@ In PostgreSQL-backed Web team mode, a cluster belongs to one team and the user's
 - Inactivity can end a session automatically; interactive resources such as terminals and port-forwards are closed with the session.
 - Web sessions use protected cookies, CSRF validation and Origin checks. On HTTPS deployments, the session cookie is HttpOnly, Secure and SameSite=Lax.
 
+## Single sign-on (OIDC)
+
+The Web edition and Desktop app support OpenID Connect single sign-on. Administrators can map identity-provider groups to Kubron roles (`admin`, `operator` and `user`); local password sign-in can remain enabled as a fallback. Web uses server-side OIDC configuration, while Desktop has its own provider settings and uses the system browser with PKCE. See [Single sign-on (OIDC)](/features/sso) for provider setup, account provisioning, role mapping and troubleshooting.
+
 ## Secrets at rest
 
 In PostgreSQL-backed Web service mode, kubeconfigs and sensitive Helm repository credentials are encrypted before they are stored. The server's encryption key must be protected and backed up separately from the database; losing it makes encrypted credentials unrecoverable. See [server configuration](/server/configuration) and [deployment guidance](/server/deploy).
@@ -82,4 +86,4 @@ Server operators can disable Pod exec, node shell or port-forward for all users.
 
 ## Privacy and extensions
 
-Kubron does not send product telemetry and does not require an account with a Kubron-hosted SaaS provider. It includes local user accounts for application access. The public Go extension API is available for integrations; organization SSO/OIDC is not part of the currently available built-in sign-in flow.
+Kubron does not send product telemetry and does not require an account with a Kubron-hosted SaaS provider. Application access supports local accounts and OIDC single sign-on. The public Go extension API is available for integrations.

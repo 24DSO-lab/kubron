@@ -10,7 +10,7 @@
  * или неверное число/тип аргументов ловится в `vue-tsc`, а не в рантайме.
  * Динамический импорт и проверка наличия функции оставлены на случай устаревших биндингов.
  */
-import { NOT_AUTHENTICATED_MESSAGE } from '../i18n/backendErrors'
+import { ERROR_CODES, hasErrorCode, normalizeError } from './apiError'
 
 type AppApi = typeof import('../../wailsjs/go/main/App')
 
@@ -19,11 +19,8 @@ export type AppMethod = {
   [K in keyof AppApi]: AppApi[K] extends (...args: any[]) => Promise<any> ? K : never
 }[keyof AppApi]
 
-/** Текст ошибки бэкенда «нет сессии» (auth.ErrNotAuthenticated), см. i18n/backendErrors.ts */
-export const NOT_AUTHENTICATED = NOT_AUTHENTICATED_MESSAGE
-
 /** Методы, для которых «нет сессии» — штатный ответ (до входа), а не признак истёкшей сессии */
-const PRE_LOGIN_METHODS = new Set<string>(['AuthStatus', 'SetupAdmin', 'Login', 'Logout', 'CurrentUser'])
+const PRE_LOGIN_METHODS = new Set<string>(['AuthStatus', 'SetupAdmin', 'Login', 'LoginSSO', 'CancelSSOLogin', 'Logout', 'CurrentUser'])
 
 let sessionLostHandler: (() => void) | null = null
 
@@ -49,9 +46,10 @@ export async function callApp<K extends AppMethod>(
   try {
     return await invoke(String(fn), args) as Awaited<ReturnType<AppApi[K]>>
   } catch (e) {
-    const text = typeof e === 'string' ? e : (e as { message?: string } | null)?.message ?? ''
-    if (text.includes(NOT_AUTHENTICATED) && !PRE_LOGIN_METHODS.has(String(fn))) sessionLostHandler?.()
-    throw e
+    // Решения — по коду ошибки, не по тексту (ADR-0059). Десктоп: код приходит в конверте, разбираем его здесь.
+    const err = normalizeError(e)
+    if (hasErrorCode(err, ERROR_CODES.unauthenticated) && !PRE_LOGIN_METHODS.has(String(fn))) sessionLostHandler?.()
+    throw err
   }
 }
 

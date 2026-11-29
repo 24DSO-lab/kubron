@@ -14,29 +14,10 @@
 import { DEFAULT_LOCALE } from './languages'
 import { i18n, t } from './index'
 
-/** Сообщения, по которым фронтенд принимает решения. Это не перевод: тексты должны совпадать с Go */
-/** auth.ErrNotAuthenticated */
-export const NOT_AUTHENTICATED_MESSAGE = 'authentication required'
-/** k8s.ErrArgoTokenNotSet */
-export const ARGO_TOKEN_NOT_SET_MESSAGE = 'Argo CD API token is not set'
-
-/** credential.ErrAnswerRejected, ErrChallengeExpired, ErrInvalidGrant (internal/credential/contract.go) */
-export const ANSWER_REJECTED_MESSAGE = 'the credentials were rejected'
-export const CHALLENGE_EXPIRED_MESSAGE = 'the sign-in request has expired'
-export const INVALID_GRANT_MESSAGE = 'the saved sign-in is no longer valid'
-/** credential.ErrInvalidAnswer: плохой ввод (пустое поле, не токен). Не неверный пароль: поля остаются заполненными */
-export const INVALID_ANSWER_MESSAGE = 'the value could not be used'
-/** credential.ErrServiceUnavailable: сервис входа (IdP, сеть) недоступен. Не неверный пароль */
-export const SERVICE_UNAVAILABLE_MESSAGE = 'the sign-in service is unavailable'
-
-export const isAnswerRejected = (message: string) => message.includes(ANSWER_REJECTED_MESSAGE)
-export const isInvalidAnswer = (message: string) => message.includes(INVALID_ANSWER_MESSAGE)
-export const isServiceUnavailable = (message: string) => message.includes(SERVICE_UNAVAILABLE_MESSAGE)
-export const isChallengeExpired = (message: string) => message.includes(CHALLENGE_EXPIRED_MESSAGE)
-export const isInvalidGrant = (message: string) => message.includes(INVALID_GRANT_MESSAGE)
-
-export const isNotAuthenticated = (message: string) => message.includes(NOT_AUTHENTICATED_MESSAGE)
-export const isArgoTokenMissing = (message: string) => message.includes(ARGO_TOKEN_NOT_SET_MESSAGE)
+/*
+ * Решения клиента (потеря сессии, отклонённые учётные данные, токен Argo CD не задан) принимаются по коду
+ * ошибки (platform/apiError.ts, ADR-0059), а не по подстроке текста. Здесь остаётся только перевод.
+ */
 
 interface Template {
   key: string

@@ -38,5 +38,29 @@
     "confirmUninstall": "Подтвердить удаление",
     "degraded": "Стек метрик неработоспособен",
     "reinstall": "Переустановить"
+  },
+  "sso": {
+    "title": "Вход через OpenID Connect",
+    "description": "Настройте поставщика учётных записей для этой установки десктопного приложения.",
+    "issuer": "URL издателя (Issuer)",
+    "clientId": "Публичный Client ID",
+    "usernameClaim": "Claim имени пользователя",
+    "groupsClaim": "Claim групп",
+    "adminGroups": "Группы администраторов",
+    "operatorGroups": "Группы операторов",
+    "defaultRole": "Роль по умолчанию",
+    "buttonLabel": "Подпись кнопки входа",
+    "redirectTitle": "Redirect URI",
+    "redirect": "http://127.0.0.1:<port>/callback",
+    "redirectHint": "Зарегистрируйте loopback URI с переменным портом в настройках IdP. Для Authentik используйте регулярное выражение: ^http://127\\.0\\.0\\.1:[0-9]+/callback$.",
+    "publicClient": "Kubron — нативный публичный клиент. Client secret не поддерживается и не сохраняется; используется PKCE (S256).",
+    "save": "Сохранить настройки SSO",
+    "saved": "Настройки SSO сохранены.",
+    "disabled": "Чтобы отключить SSO, оставьте пустыми поля Issuer и Client ID.",
+    "loading": "Загрузка настроек SSO…",
+    "error": "Не удалось загрузить настройки SSO.",
+    "roleUser": "Пользователь",
+    "roleOperator": "Оператор",
+    "roleAdmin": "Администратор"
   }
 }

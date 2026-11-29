@@ -352,6 +352,7 @@ func (a *App) AuthStatus() (*auth.Status, error) {
 		return nil, a.authUnavailable()
 	}
 	st := a.auth.Status()
+	st.SSO = a.desktopSSOStatus()
 	return &st, nil
 }
 
@@ -369,6 +370,15 @@ func (a *App) Login(username, password string) (*auth.UserInfo, error) {
 		return nil, a.authUnavailable()
 	}
 	return a.auth.Login(a.baseContext(), username, password)
+}
+
+// LoginSSO opens the current application view's session for an identity already verified by an external IdP.
+// It is a package function, not an App method, so it is not exposed through Wails bindings or RPC.
+func LoginSSO(v *App, id auth.ExternalIdentity, pol auth.ExternalPolicy) (*auth.UserInfo, error) {
+	if v == nil || v.auth == nil {
+		return nil, auth.ErrNotAuthenticated
+	}
+	return v.auth.LoginExternal(v.baseContext(), id, pol)
 }
 
 // Logout закрывает сессию.

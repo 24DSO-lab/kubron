@@ -122,7 +122,7 @@ import { useI18n } from 'vue-i18n'
 import { callApp } from '../../../resources/wails'
 import { can } from '../../../composables/useAuth'
 import { errorText } from '../../../composables/errorText'
-import { isArgoTokenMissing } from '../../../i18n/backendErrors'
+import { ERROR_CODES, hasErrorCode } from '../../../platform/apiError'
 import { Perm } from '../../../types/auth'
 import type { ArgoApplicationInfo, ArgoAPIStatus, ArgoDiff, ArgoDiffState, ArgoResourceDiff } from '../../../types/argocd'
 
@@ -158,9 +158,6 @@ const error = ref('')
 const diff = ref<ArgoDiff | null>(null)
 const onlyChanged = ref(true)
 const open = ref<Set<string>>(new Set())
-
-// Бэкенд возвращает ErrArgoTokenNotSet текстом: так вкладка возвращается к форме, если токен удалили снаружи
-const rawMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 async function loadStatus() {
   try {
@@ -230,7 +227,8 @@ async function load() {
     open.value = new Set()
   } catch (e: any) {
     if (my !== seq) return
-    if (isArgoTokenMissing(rawMessage(e))) configured.value = false
+    // ErrArgoTokenNotSet распознаётся по коду: так вкладка возвращается к форме, если токен удалили снаружи
+    if (hasErrorCode(e, ERROR_CODES.argoTokenNotSet)) configured.value = false
     else error.value = errorText(e)
   } finally {
     if (my === seq) loading.value = false

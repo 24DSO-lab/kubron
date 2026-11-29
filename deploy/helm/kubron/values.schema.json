@@ -359,6 +359,35 @@
         }
       }
     },
+    "sso": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "publicURL": { "type": "string" },
+        "issuer": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": { "type": "string" },
+            "key": { "type": "string", "minLength": 1 }
+          }
+        },
+        "scopes": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "usernameClaim": { "type": "string", "minLength": 1 },
+        "groupsClaim": { "type": "string", "minLength": 1 },
+        "adminGroups": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "operatorGroups": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "defaultRole": { "type": "string", "enum": ["admin", "operator", "user"] },
+        "autoCreate": { "type": "boolean" },
+        "linkExisting": { "type": "boolean" },
+        "disableLocalLogin": { "type": "boolean" },
+        "buttonLabel": { "type": "string" },
+        "caFile": { "type": "string" }
+      }
+    },
     "containerPort": {
       "type": "integer",
       "minimum": 1,

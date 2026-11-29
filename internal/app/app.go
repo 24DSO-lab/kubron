@@ -54,6 +54,8 @@ type App struct {
 	interactive InteractivePolicy
 	// broker — вход в кластеры (ADR-0018); nil — старый путь без вызовов. conn — состояние входов этого вида.
 	broker credential.Broker
+	// desktopSSO — локальные настройки и активный native OIDC flow (только Wails).
+	desktopSSO *desktopSSOState
 	// gkeOAuth — хранилище настройки OAuth-клиента Google (только десктоп); gkeOAuthActive — клиент, с которым
 	// собран запущенный broker.
 	// readiness — Upgrade Readiness (ADR-0025); readinessErr — почему сервис не создан. Виды веб-сессий делят сервис.
@@ -86,12 +88,13 @@ func NewApp(p Platform) *App {
 	}
 	mgr := k8s.NewManager()
 	a := &App{
-		platform:  p,
-		k8sMgr:    mgr,
-		pfMgr:     k8s.NewPortForwardManager(mgr),
-		conn:      signin.NewState(),
-		rev:       &revocations{},
-		bugReport: newBugReportService(),
+		platform:   p,
+		k8sMgr:     mgr,
+		pfMgr:      k8s.NewPortForwardManager(mgr),
+		conn:       signin.NewState(),
+		rev:        &revocations{},
+		bugReport:  newBugReportService(),
+		desktopSSO: &desktopSSOState{settings: defaultDesktopSSOSettings()},
 	}
 	a.pfMgr.SetObserver(a.portForwardObserver())
 	a.configureTerminals()
@@ -100,6 +103,7 @@ func NewApp(p Platform) *App {
 
 // shutdown вызывается Wails при закрытии приложения: гасим все port-forward туннели.
 func (a *App) shutdown(_ context.Context) {
+	a.CancelSSOLogin()
 	a.pfMgr.StopAll()
 	// Release what the sign-in providers hold (the loopback listener of a browser sign-in on the desktop).
 	if c, ok := a.broker.(interface{ Close() error }); ok {
@@ -147,6 +151,7 @@ func (a *App) GetCapabilities() Capabilities {
 		c.Debug = false
 	}
 	c.BugReport = a.bugReportCapability(c.BugReport)
+	c.SSO = a.desktopSSOEnabled()
 	c.Teams = a.dir != nil // команды есть там, где хранилище умеет их хранить, а не в оболочке
 	c.InCluster = c.Teams && k8s.InClusterAvailable()
 	return c

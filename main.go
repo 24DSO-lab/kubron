@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/24DSO-lab/kubron/internal/apierr"
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/k8s"
@@ -52,6 +53,9 @@ func main() {
 				slog.Error("app: не удалось подготовить каталог Kubron", "error", err)
 			}
 			setupDesktopBroker(ctx, a.App, platform)
+			if err := app.InitDesktopSSO(a.App); err != nil {
+				slog.Warn("desktop OIDC sign-in is unavailable", "error", err.Error())
+			}
 			setupDesktopUpdates(ctx, a.App, os.Getenv)
 			setupDesktopIncidents(ctx, a.App, os.Getenv)
 			app.OnStartup(a.App)(ctx)
@@ -63,6 +67,10 @@ func main() {
 			}
 		},
 		OnShutdown: app.OnShutdown(a.App),
+		// Код ошибки для решений клиента (ADR-0059). Wails отдаёт ошибку метода строкой, а JS-рантайм превращает
+		// не-строку в Error("[object Object]"), поэтому код едет внутри строки-конверта (apierr.Envelope);
+		// platform/apiError.ts разбирает её обратно в {code, message}.
+		ErrorFormatter: func(err error) any { return apierr.Envelope(err) },
 		Bind: []interface{}{
 			a,
 		},

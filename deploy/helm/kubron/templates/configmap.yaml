@@ -25,6 +25,43 @@ data:
   KUBRON_UPDATE_CHECK: "off"
   {{- end }}
   KUBRON_TRUST_PROXY: {{ include "kubron.trustProxy" . | quote }}
+  {{- if .Values.sso.enabled }}
+  {{- $issuer := required "sso.issuer is required when sso.enabled=true" .Values.sso.issuer }}
+  {{- $clientID := required "sso.clientId is required when sso.enabled=true" .Values.sso.clientId }}
+  {{- $publicURL := required "sso.publicURL is required when sso.enabled=true" .Values.sso.publicURL }}
+  {{- if not (regexMatch "^https://(\\[[0-9A-Fa-f:]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?$" $publicURL) }}
+  {{- fail "sso.publicURL must be an HTTPS origin without a path, query or fragment" }}
+  {{- end }}
+  {{- if not (regexMatch "^https://[^/?#@]+(/[^?#]*)?$" $issuer) }}
+  {{- fail "sso.issuer must use HTTPS in the web server" }}
+  {{- end }}
+  KUBRON_PUBLIC_URL: {{ $publicURL | quote }}
+  KUBRON_OIDC_ISSUER: {{ $issuer | quote }}
+  KUBRON_OIDC_CLIENT_ID: {{ $clientID | quote }}
+  KUBRON_OIDC_SCOPES: {{ join " " .Values.sso.scopes | quote }}
+  KUBRON_OIDC_USERNAME_CLAIM: {{ .Values.sso.usernameClaim | quote }}
+  KUBRON_OIDC_GROUPS_CLAIM: {{ .Values.sso.groupsClaim | quote }}
+  {{- with .Values.sso.adminGroups }}
+  KUBRON_OIDC_ADMIN_GROUPS: {{ join "," . | quote }}
+  {{- end }}
+  {{- with .Values.sso.operatorGroups }}
+  KUBRON_OIDC_OPERATOR_GROUPS: {{ join "," . | quote }}
+  {{- end }}
+  KUBRON_OIDC_DEFAULT_ROLE: {{ .Values.sso.defaultRole | quote }}
+  KUBRON_OIDC_AUTO_CREATE: {{ .Values.sso.autoCreate | toString | quote }}
+  {{- if .Values.sso.linkExisting }}
+  KUBRON_OIDC_LINK_EXISTING: "1"
+  {{- end }}
+  {{- if .Values.sso.disableLocalLogin }}
+  KUBRON_OIDC_DISABLE_LOCAL_LOGIN: "1"
+  {{- end }}
+  {{- with .Values.sso.buttonLabel }}
+  KUBRON_OIDC_BUTTON_LABEL: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.sso.caFile }}
+  KUBRON_OIDC_CA_FILE: {{ . | quote }}
+  {{- end }}
+  {{- end }}
   {{- with (include "kubron.allowedHosts" .) }}
   KUBRON_ALLOWED_HOSTS: {{ . | quote }}
   {{- end }}

@@ -5,15 +5,15 @@ hero:
   name: Kubron
   text: Kubernetes, under control.
 
-  tagline: A private Kubernetes Operations Workspace for desktop and web. Manage clusters, workloads, Helm and GitOps from one focused workspace.
+  tagline: A Kubernetes operations workspace for DevOps and SRE engineers. Manage multiple clusters, troubleshoot workloads, and run Helm and GitOps workflows from one place.
 
   actions:
     - theme: brand
+      text: Choose your edition
+      link: /guide/getting-started
+    - theme: alt
       text: Download Kubron
       link: https://github.com/24DSO-lab/kubron/releases
-    - theme: alt
-      text: Get started
-      link: /guide/getting-started
     - theme: alt
       text: View on GitHub
       link: https://github.com/24DSO-lab/kubron

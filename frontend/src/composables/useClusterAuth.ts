@@ -4,7 +4,7 @@
 import { computed, ref } from 'vue'
 import * as api from '../platform/credential'
 import { errorText } from './errorText'
-import { isAnswerRejected, isChallengeExpired, isInvalidGrant } from '../i18n/backendErrors'
+import { ERROR_CODES, hasErrorCode } from '../platform/apiError'
 import { pollIntervalMs, secondsLeft } from '../components/credential/challengeView'
 import type { Challenge, ChallengeValues, ConnectResult } from '../types/credential'
 import type { Unsubscribe } from '../platform/events'
@@ -118,8 +118,7 @@ export function createClusterAuth(deps: ClusterAuthDeps) {
       applyResult(clusterId.value, res)
     } catch (e) {
       if (challenge.value?.id !== challengeId) return
-      const message = e instanceof Error ? e.message : String(e)
-      if (isChallengeExpired(message) || isInvalidGrant(message)) {
+      if (hasErrorCode(e, ERROR_CODES.challengeExpired) || hasErrorCode(e, ERROR_CODES.grantInvalid)) {
         error.value = errorText(e)
         return stopTimersKeepDialog()
       }
@@ -160,12 +159,12 @@ export function createClusterAuth(deps: ClusterAuthDeps) {
     try {
       applyResult(clusterId.value, await deps.api.answerChallenge(c.id, values))
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e)
       error.value = errorText(e)
-      // Неверный пароль: поля очищаются. Плохой ввод (isInvalidAnswer) и недоступность сервиса входа
-      // (isServiceUnavailable) не очищают введённое: диалог остаётся открытым с понятным текстом ошибки.
-      if (isAnswerRejected(message)) attempt.value++ // повтор на том же вызове
-      else if (isChallengeExpired(message) || isInvalidGrant(message)) stopTimersKeepDialog()
+      // Неверный пароль: поля очищаются. Плохой ввод (answer_invalid) и недоступность сервиса входа
+      // (auth_service_unavailable) не очищают введённое: диалог остаётся открытым с понятным текстом ошибки.
+      // Решения принимаются по коду ошибки, не по тексту (ADR-0059).
+      if (hasErrorCode(e, ERROR_CODES.credentialRejected)) attempt.value++ // повтор на том же вызове
+      else if (hasErrorCode(e, ERROR_CODES.challengeExpired) || hasErrorCode(e, ERROR_CODES.grantInvalid)) stopTimersKeepDialog()
     } finally {
       if (challenge.value) busy.value = false
     }

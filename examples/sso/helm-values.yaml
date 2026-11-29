@@ -1,0 +1,17 @@
+sso:
+  enabled: true
+  publicURL: https://kubron.example.com
+  issuer: https://id.example.com/realms/kubron
+  clientId: kubron-web
+  clientSecret:
+    existingSecret: kubron-oidc
+    key: client-secret
+  scopes: [openid, profile, email]
+  usernameClaim: preferred_username
+  groupsClaim: groups
+  adminGroups: [kubron-admins]
+  operatorGroups: [kubron-operators]
+  defaultRole: user
+  autoCreate: true
+  linkExisting: false
+  disableLocalLogin: false

@@ -381,15 +381,17 @@ async function handleReinstall() {
 }
 
 async function saveRefreshSettings() {
-  await appSettings.saveSettings({
+  appSettings.saveSettings({
     autoRefreshInterval: refreshInterval.value,
   })
+  // Поле показывает то, что действительно сохранено (значение выше предела или мусор приведены к допустимому)
+  refreshInterval.value = appSettings.settings.value.autoRefreshInterval
 }
 
 onMounted(async () => {
   fetchStatus()
-  await appSettings.loadSettings()
-  refreshInterval.value = appSettings.settings.value.autoRefreshInterval || 10
+  appSettings.loadSettings()
+  refreshInterval.value = appSettings.settings.value.autoRefreshInterval // 0 — «выключено», не «по умолчанию»
   settingsLoaded.value = true
 })
 </script>

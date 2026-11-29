@@ -5,15 +5,15 @@ hero:
   name: Kubron
   text: Kubernetes под контролем.
 
-  tagline: "Kubernetes Operations Workspace в двух версиях: Desktop-приложение и самостоятельно разворачиваемая Web-версия. Кластеры, ресурсы, Helm и GitOps — в одном месте."
+  tagline: "Рабочее пространство для DevOps- и SRE-инженеров: управляйте несколькими Kubernetes-кластерами, диагностируйте проблемы и работайте с Helm и GitOps в одном интерфейсе. Доступны Desktop- и self-hosted Web-версии."
 
   actions:
     - theme: brand
+      text: Выбрать версию
+      link: /ru/guide/getting-started
+    - theme: alt
       text: Скачать Kubron
       link: https://github.com/24DSO-lab/kubron/releases
-    - theme: alt
-      text: Начать работу
-      link: /ru/guide/getting-started
     - theme: alt
       text: GitHub
       link: https://github.com/24DSO-lab/kubron

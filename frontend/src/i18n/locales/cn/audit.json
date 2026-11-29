@@ -58,6 +58,8 @@
     "SetIdleTimeout": "闲置自动退出设置",
     "ChangePassword": "修改密码",
     "CreateUser": "创建用户",
+    "CreateExternalUser": "创建 SSO 账户",
+    "LinkExternal": "关联 SSO 账户",
     "UpdateUserRole": "更改角色",
     "SetUserDisabled": "禁用 / 启用",
     "ResetUserPassword": "重置密码",

@@ -12,7 +12,7 @@ It is written in **Go** and uses [Wails](https://wails.io) with a **Vue 3** inte
 |---|---|---|
 | What it is | A native app for Windows, Linux and macOS | The same interface served over HTTP for a team |
 | Who uses it | One person on their own machine | Several people through a browser |
-| Accounts | One local administrator, created on first launch | Local users, roles and teams stored in PostgreSQL |
+| Accounts | Local administrator and optional OIDC identities | Local users, roles and teams stored in PostgreSQL; OIDC identities can sign in too |
 | Where kubeconfigs live | On your machine, readable only by you | In PostgreSQL, encrypted with your key |
 | Who runs it | You, nothing to deploy | Your team operates the server. Kubron is not a hosted SaaS |
 | Needs | Nothing besides the app | PostgreSQL 14+, a TLS reverse proxy, an encryption key |
@@ -75,7 +75,7 @@ Apache-2.0 licensed, with a public `pkg/ext` API for extensions. The interface i
 Kubron is honest about where it is:
 
 - **Builds are not code-signed yet.** Windows SmartScreen and macOS Gatekeeper will ask you to confirm the first launch. The [Desktop guide](/guide/desktop) shows exactly how, and how to verify the files instead.
-- **Sign-in to Kubron itself uses local accounts.** Organization SSO/OIDC for Kubron's own login is not built in yet; cluster sign-in through an identity provider is supported.
+- **Kubron supports OIDC single sign-on.** Web and Desktop can authenticate users through an OpenID Connect provider such as Keycloak, Authentik or Microsoft Entra ID. Local password sign-in can remain enabled as a fallback. See [Single sign-on (OIDC)](/features/sso) for setup and usage.
 - **GitOps covers Argo CD and Flux CD.** Flux has no diff or rollback in Kubron: roll back through Git. More tools and code-signed builds are on the roadmap.
 - **Desktop builds target 64-bit systems:** Windows x64, Linux x64 and macOS (universal, Apple Silicon and Intel).
 - **Web is self-hosted.** Read the [production requirements](/server/) before exposing it to users.

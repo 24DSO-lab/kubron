@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/apierr"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/streamid"
 )
@@ -39,8 +40,8 @@ type rpcResponse struct {
 type retryAfterError interface{ RetryAfterSeconds() int }
 
 // MapError переводит ошибку метода в HTTP-статус и машинный код (единый формат ошибок, задача 1.3).
-// Текст сообщения остаётся прежним: фронтенд показывает его так же, как в десктопе, а по тексту
-// «требуется вход в систему» распознаёт потерю сессии.
+// Текст сообщения остаётся прежним: фронтенд показывает его так же, как в десктопе, а решения (потеря сессии,
+// отклонённые учётные данные) принимает по коду, не по тексту (ADR-0059).
 func MapError(err error) (status int, code string) {
 	var bad *BadArgsError
 	var limited retryAfterError
@@ -61,6 +62,10 @@ func MapError(err error) (status int, code string) {
 		return http.StatusBadRequest, "bad_request"
 	case errors.As(err, &limited):
 		return http.StatusTooManyRequests, "rate_limited"
+	case apierr.CodeOf(err) != "":
+		// Ошибка с кодом для клиента (ADR-0059): статус прежний (внутренняя ошибка), а код отдельный, чтобы фронтенд
+		// не распознавал её по тексту.
+		return http.StatusInternalServerError, apierr.CodeOf(err)
 	default:
 		return http.StatusInternalServerError, "error"
 	}
@@ -94,6 +99,10 @@ func RPCHandler(d *Dispatcher, g *Guard) http.Handler {
 		// Первичная настройка — единственный анонимный RPC, который создаёт привилегированного пользователя.
 		// В сервисном режиме токен проверяется до диспетчеризации и до вызова App.SetupAdmin.
 		if method == "SetupAdmin" && g != nil && !g.checkSetup(w, r) {
+			return
+		}
+		if method == "Login" && g != nil && g.DisableLocalLogin {
+			writeError(w, http.StatusForbidden, "local_login_disabled", auth.ErrLocalLoginDisabled.Error())
 			return
 		}
 
@@ -251,6 +260,9 @@ func (g *Guard) afterCall(w http.ResponseWriter, r *http.Request, method string,
 			}
 			if cp.NeedsSetup && g.Setup != nil { // экран настройки запросит токен
 				cp.SetupTokenRequired, changed = true, true
+			}
+			if g.SSOStatus != nil {
+				cp.SSO, changed = g.SSOStatus, true
 			}
 			if changed {
 				return &cp, nil
