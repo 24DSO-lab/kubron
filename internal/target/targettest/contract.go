@@ -89,7 +89,7 @@ func Run(t *testing.T, newBackend func(t *testing.T) target.Backend) {
 		_, err = b.CreateGroup(ctx, bad)
 		is(t, err, target.ErrInvalid)
 		bad = ValidGroup("g1", orgA)
-		bad.GroupContent.Selector = target.SelectorDefinition{}
+		bad.Selector = target.SelectorDefinition{}
 		_, err = b.CreateGroup(ctx, bad)
 		is(t, err, target.ErrInvalid)
 	})
