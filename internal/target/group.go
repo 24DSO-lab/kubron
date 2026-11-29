@@ -9,8 +9,8 @@ import (
 )
 
 // Sharing — отдельная ACL/visibility metadata (ADR-0054 п.7). Sharing не добавляет grants, delegation,
-// Kubernetes RBAC и право изменять группу: получатель лишь ВИДИТ группу. Получатели — только
-// scope'ы той же Organization, что и владелец группы.
+// Kubernetes RBAC и право изменять группу: получатель лишь ВИДИТ группу. Получатели — только scope'ы той же
+// Organization, что и владелец группы.
 type Sharing struct {
 	SharedWith []OwnerScope
 }
