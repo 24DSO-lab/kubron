@@ -8,7 +8,7 @@ The extension contracts are currently marked **unstable**. `ext.APIVersion` (cur
 
 ## What is shipped today
 
-All of Kubron, including local users, roles, the audit log, emergency administrator access and built-in OIDC single sign-on, is Apache-2.0 in this repository (ADR-0013). Web and Desktop support OIDC sign-in; see the [SSO guide](/server/sso) for configuration and usage. The extension contracts remain a separate way to extend or replace sign-in and storage without changing the core.
+All of Kubron, including local users, roles, the audit log, emergency administrator access and built-in OIDC single sign-on, is Apache-2.0 in this repository (ADR-0013). Web and Desktop support OIDC sign-in; see the [SSO guide](/features/sso) for configuration and usage. The extension contracts remain a separate way to extend or replace sign-in and storage without changing the core.
 
 The server does not yet load external modules at run time. Today the contracts are implemented inside the repository: the PostgreSQL store implements the storage interfaces, and the Wails and web shells implement `Platform`. The `Registry` and the example module exist so the public contract is proven to compile and work as a separate module.
 
