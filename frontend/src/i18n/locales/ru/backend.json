@@ -1101,6 +1101,9 @@
   "deleteProvisioningChallenge": "ошибка удаления challenge подготовки учётных данных: {p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: результат подготовки не является терминальным",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: для операции подготовки уже записан нетерминальный результат",
+
+  "settingsAreRequired": "необходимо указать настройки",
+
   "autonomyInvalid": "autonomy: некорректные данные",
   "autonomyNotFound": "autonomy: не найдено",
   "autonomyRevisionConflict": "autonomy: конфликт ревизии",
@@ -1141,4 +1144,5 @@
   "desktopOIDCStartCallback": "Не удалось запустить локальный OIDC callback: {p0}",
   "desktopOIDCCallbackServerStopped": "Локальный OIDC callback остановился: {p0}",
   "desktopOIDCTimeout": "Время ожидания входа через OIDC в десктопном приложении истекло"
+
 }
