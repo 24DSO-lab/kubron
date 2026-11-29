@@ -1100,5 +1100,5 @@
   "deleteProvisioningChallenge": "删除凭据配置挑战失败：{p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: 凭据配置结果尚非终态",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: 凭据配置操作已有非终态结果",
-  "settingsAreRequired": "必须提供应用程序设置。"
+  "settingsAreRequired": "必须提供设置"
 }
