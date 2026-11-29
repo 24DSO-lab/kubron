@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { callApp, onSessionLost } from './api'
+import { ApiError } from './apiError'
 
 // Десктопная ветка invoke берёт метод из привязок Wails. Подменяем привязки: ADR-0010 разрешает такой доступ
 // только из src/platform, а тест лежит рядом.
 const bindings: Record<string, (...a: unknown[]) => Promise<unknown>> = {}
 vi.mock('../../wailsjs/go/main/App', () => bindings)
-
-import { callApp, onSessionLost } from './api'
-import { ApiError } from './apiError'
 
 // Эти тесты проверяют динамическую маршрутизацию по имени Wails-метода, а не его compile-time контракт.
 const call = (method: string) =>
