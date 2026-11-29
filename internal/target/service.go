@@ -207,7 +207,7 @@ func (s *Service) adminTarget(ctx context.Context, actor Actor, id string, act A
 }
 
 // UpdateGroup меняет содержимое по CAS: stale writer получает ErrStaleRevision; успех увеличивает revision
-// ровно на 1. Owner неизменен (в запросе его нет).
+// ровно на 1. Owner неизменяем (в запросе его нет).
 func (s *Service) UpdateGroup(ctx context.Context, actor Actor, id string, expected uint64, c GroupContent) (Group, error) {
 	g, err := s.adminTarget(ctx, actor, id, AdminGroupUpdate, expected)
 	if err != nil {
