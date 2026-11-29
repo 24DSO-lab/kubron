@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Session no longer drops on unrelated errors:** the interface used to treat any error whose text contained "authentication required" as a lost session, so a container registry or git error with the same words (for example, a wrong OCI registry password) could sign the user out. Lost sessions, rejected credentials and a missing Argo CD token are now recognized by a stable error code instead of the message text.
+
+### Changed
+
+- **Error codes for client decisions (ADR-0059):** backend errors that the interface reacts to carry a machine-readable code in both Web and Desktop. Error messages and their translations are unchanged.
+
 ## [1.3.0] - 2026-11-26
 
 ### Added
