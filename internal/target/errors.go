@@ -91,7 +91,6 @@ func limitExceeded(field string) error {
 	return &Error{Kind: KindInvalid, Reason: string(ReasonSelectorLimitExceeded), Field: field}
 }
 
-func notFound() error    { return &Error{Kind: KindNotFound} }
 func forbidden() error   { return &Error{Kind: KindForbidden} }
 func unavailable() error { return &Error{Kind: KindUnavailable} }
 
