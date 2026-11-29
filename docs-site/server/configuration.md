@@ -64,7 +64,7 @@ Durations use Go syntax (`30s`, `15m`, `12h`). Boolean variables accept `1`, `tr
 When OIDC is enabled, `KUBRON_PUBLIC_URL` is required and the IdP redirect URI is
 `<KUBRON_PUBLIC_URL>/auth/sso/callback`. For deployments with multiple replicas, set the same
 `KUBRON_SECRET_KEY` on every replica so the encrypted sign-in flow cookie can be read by any replica.
-See the [OIDC SSO guide](/server/sso) for Keycloak, Authentik and Microsoft Entra setup, role mapping,
+See the [OIDC SSO guide](/features/sso) for Keycloak, Authentik and Microsoft Entra setup, role mapping,
 security considerations and troubleshooting.
 
 ### Access limits
