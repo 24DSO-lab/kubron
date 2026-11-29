@@ -1074,14 +1074,12 @@
   "identityForbidden": "identity: доступ запрещён",
   "identityRevoked": "identity: отозвана",
   "identityDependencyUnavailable": "identity: зависимость недоступна",
-
   "authorizationNotFound": "authorization: не найдено",
   "authorizationRevisionConflict": "authorization: конфликт ревизии",
   "authorizationInvalid": "authorization: некорректно",
   "authorizationForbidden": "authorization: доступ запрещён",
   "authorizationRevoked": "authorization: отозвано",
   "authorizationDependencyUnavailable": "authorization: зависимость недоступна",
-
   "credentialBindingCannotBeUsed": "учётная привязка не может быть использована",
   "credentialAssignmentNotConfirmed": "назначение учётных данных не подтверждено",
   "credentialSetupNotAuthorized": "настройка учётных данных не разрешена",
@@ -1101,6 +1099,6 @@
   "provisioningAlreadyHasNonFailedOutcome": "{p0}: для подготовки уже записан результат, отличный от ошибки",
   "deleteProvisioningChallenge": "ошибка удаления challenge подготовки учётных данных: {p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: результат подготовки не является терминальным",
-  "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: для операции подготовки уже записан нетерминальный результат"
-
+  "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: для операции подготовки уже записан нетерминальный результат",
+  "settingsAreRequired": "Необходимо передать настройки приложения."
 }
