@@ -14,11 +14,15 @@
 [![Downloads](https://img.shields.io/github/downloads/24DSO-lab/kubron/total)](https://github.com/24DSO-lab/kubron/releases)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/24DSO-lab/kubron/badge)](https://scorecard.dev/viewer/?uri=github.com/24DSO-lab/kubron)
 
-[Download](#download) · [Features](#features) · [Documentation](#documentation) · [Build from source](#build-from-source) · [Server mode](#server-mode) · [Roadmap](#roadmap)
+[Download](#download) · [Features](#features) · [Documentation](https://kubron.pages.dev/) · [Build from source](#build-from-source) · [Server mode](#server-mode) · [Русский](README.ru.md)
 
 </div>
 
-Kubron is an open-source **Kubernetes Operations Workspace** for desktop and web, built with **Go**, **Wails** and **Vue**. Bring cluster visibility, troubleshooting and day-to-day operations together with Helm and GitOps built in. No telemetry or mandatory account. In desktop mode, kubeconfig stays on your machine; web mode stores it encrypted on the server.
+Kubron is an open-source **Kubernetes Operations Workspace** for desktop and web, built with **Go**, **Wails** and **Vue**. Manage clusters, investigate workload issues, and work with Helm and GitOps from one place — without switching between disconnected tools. Choose a local desktop app or a self-hosted web workspace for your team. There is no telemetry or mandatory cloud account. In desktop mode, kubeconfig stays on your machine; in web mode, kubeconfig is stored encrypted on your server.
+
+<p align="center">
+  <img src="docs-site/public/images/kubron-demo.gif" alt="Kubron demo: cluster dashboard, pods and Argo CD applications" width="100%">
+</p>
 
 <p align="center">
   <img src="docs/images/screenshots/overview.png" alt="Kubron cluster overview: node and pod counts, CPU and memory usage, pods closest to their limits, workloads, recent changes, blockers and certificate expiry" width="100%">
@@ -42,6 +46,18 @@ Kubron is an open-source **Kubernetes Operations Workspace** for desktop and web
 <img src="docs/images/screenshots/gitops-applications.png" alt="Kubron GitOps applications list with sync and health status" width="100%">
 
 </details>
+
+
+## Choose your workspace
+
+| Desktop | Web / self-hosted |
+|---|---|
+| Runs locally on your workstation | Runs on infrastructure you control |
+| Uses your local kubeconfig; it does not upload it to a Kubron service | Stores kubeconfigs encrypted at rest on your server |
+| Best for individual engineers who want a native desktop workflow | Best for teams that need a shared, multi-user workspace |
+| No Kubron account or hosted control plane required | Local users, roles, permissions and audit log |
+
+**Get started:** [download the desktop app](#download) or follow the [server deployment guide](docs/deploy.md).
 
 ## Why Kubron
 
@@ -98,7 +114,7 @@ Kubron is an open-source **Kubernetes Operations Workspace** for desktop and web
 - **Flux CD** — Kustomizations and HelmReleases with state, revision, managed resources and release history, plus sources, notifications and image automation (read-only); reconcile, suspend, resume and delete with confirmation. Flux 2.3 or newer; no diff or rollback (use Git)
 
 ### Security & access control
-- **Architecture and security decisions** — [ADR index](docs/adr/README.md) (including [password hashing](docs/adr/0019-password-hashing.md) and [HTTP security](docs/adr/0020-http-security.md)) and [implementation decisions](docs/decisions/README.md) such as the [OIDC browser callback](docs/decisions/2026-11-04-oidc-browser-callback.md)
+- **Architecture and security decisions** — [ADR index](docs/adr/README.md), including [password hashing](docs/adr/0019-password-hashing.md) and [HTTP security](docs/adr/0020-http-security.md)
 - **Local users & roles** — `admin`, `operator` and `user` roles built on fine-grained permissions (read, secrets, operate, write, exec, port-forward, cluster and user management, audit)
 - **Safe defaults** — Argon2id password hashing (old PBKDF2 hashes are upgraded on the next login), lockout after failed attempts, auto-logout on inactivity that closes terminals and port forwards
 - **Audit log** — track who did what, with log rotation
@@ -143,15 +159,6 @@ wails build                   # production build into build/bin
 
 On Linux add `-tags webkit2_41` to `wails dev` / `wails build` (WebKitGTK 4.1, as in CI and releases).
 
-## Documentation
-
-- **User guides** (PDF): Helm — [English](docs/DOCS/EN/Kubron-Helm-User-Guide-EN.pdf), [Русский](docs/DOCS/RU/Kubron-Helm-User-Guide.pdf); GitOps — [English](docs/DOCS/EN/Kubron-ArgoCD-User-Guide-EN.pdf), [Русский](docs/DOCS/RU/Kubron-ArgoCD-User-Guide.pdf)
-- **Server deployment** (Russian) — [docs/deploy.md](docs/deploy.md), [high availability](docs/ha.md), [backup and restore](docs/backup.md), [logging](docs/logging.md), [metrics](docs/metrics.md), [HTTP security](docs/http-security.md)
-- **Server security** (Russian) — [threat model](docs/threat-model.md), [security review](docs/security-review.md)
-- **Cluster sign-in** (Russian) — [which dialogs you will see and what to do](docs/cluster-sign-in.md); [manual cloud sign-in lab](docs/authentication-lab.md)
-- **Documentation map and project status** — [docs/README.md](docs/README.md) (open work is in [docs/tickets](docs/tickets); closed work stays in the git history and the [changelog](CHANGELOG.md))
-- **Localization** — [docs/i18n.md](docs/i18n.md), [ADR-0014](docs/adr/0014-i18n.md)
-- **Releasing** — [docs/releasing.md](docs/releasing.md), [supply chain (ADR-0021)](docs/adr/0021-release-supply-chain.md)
 
 ## Server mode
 
@@ -176,28 +183,14 @@ go run ./cmd/kubron-server --listen 127.0.0.1:8080
 
 > Listening on a non-loopback address requires `KUBRON_ALLOW_REMOTE=1` and a TLS proxy in front.
 
+
 ## Single sign-on
 
 The Web server and Desktop app support OpenID Connect SSO with Authorization Code + PKCE. Configure
 Keycloak, Authentik, Microsoft Entra ID or another compatible provider using the
 [SSO deployment guide](docs/sso.md).
 
-## Roadmap
 
-- [x] Desktop app (Wails + Go + Vue) with local auth and audit log
-- [x] Helm releases management
-- [x] GitOps applications management
-- [ ] Support for more GitOps tools
-- [x] Web mode with multi-user support, teams and session auth
-- [x] High availability for the server (more than one replica)
-- [x] Shared, persistent Helm catalog in server mode
-- [x] Publish the signed container image and Helm chart to a registry
-- [x] HTTP port-forward and terminals in web mode
-- [ ] Independent review and pentest of the cluster sign-in flows (credential broker, AKS, EKS, GKE); the review and pentest of 2026-11-03 cover the rest of the server ([status](docs/security-review.md))
-- [ ] Code-signed Windows and macOS builds
-- [ ] SSO/OIDC login for organizations
-
-Have an idea? Open a [feature request](https://github.com/24DSO-lab/kubron/issues/new/choose).
 
 ## License
 

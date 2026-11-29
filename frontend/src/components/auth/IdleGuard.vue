@@ -17,8 +17,8 @@
 
 <script lang="ts" setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { callApp, NOT_AUTHENTICATED } from '../../resources/wails'
-import { errorText } from '../../composables/errorText'
+import { callApp } from '../../resources/wails'
+import { ERROR_CODES, hasErrorCode } from '../../platform/apiError'
 import { useAuth } from '../../composables/useAuth'
 
 /**
@@ -55,7 +55,7 @@ function report(force = false) {
   lastReport = now
   callApp('ReportActivity').catch(e => {
     // Бэкенд уже завершил сессию — выходим и мы
-    if (errorText(e).includes(NOT_AUTHENTICATED)) auth.logout('expired')
+    if (hasErrorCode(e, ERROR_CODES.unauthenticated)) auth.logout('expired')
   })
 }
 

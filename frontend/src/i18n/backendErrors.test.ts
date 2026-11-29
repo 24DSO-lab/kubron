@@ -3,14 +3,10 @@
 
 import { beforeAll, describe, expect, it } from 'vitest'
 import { setLocale } from './index'
-import {
-  ARGO_TOKEN_NOT_SET_MESSAGE,
-  NOT_AUTHENTICATED_MESSAGE,
-  isArgoTokenMissing,
-  isNotAuthenticated,
-  resetBackendErrorCache,
-  translateBackendError,
-} from './backendErrors'
+import { resetBackendErrorCache, translateBackendError } from './backendErrors'
+
+// Только для перевода: решения клиента принимаются по коду ошибки (platform/apiError.ts, ADR-0059)
+const NOT_AUTHENTICATED_MESSAGE = 'authentication required'
 
 describe('перевод ошибок бэкенда', () => {
   beforeAll(async () => {
@@ -62,11 +58,5 @@ describe('перевод ошибок бэкенда', () => {
     await setLocale('en', { persist: false })
     expect(translateBackendError(NOT_AUTHENTICATED_MESSAGE)).toBe(NOT_AUTHENTICATED_MESSAGE)
     await setLocale('ru', { persist: false })
-  })
-
-  it('решения принимаются по английскому тексту, а не по переводу', () => {
-    expect(isNotAuthenticated(`call failed: ${NOT_AUTHENTICATED_MESSAGE}`)).toBe(true)
-    expect(isArgoTokenMissing(ARGO_TOKEN_NOT_SET_MESSAGE)).toBe(true)
-    expect(isArgoTokenMissing(translateBackendError(ARGO_TOKEN_NOT_SET_MESSAGE))).toBe(false)
   })
 })

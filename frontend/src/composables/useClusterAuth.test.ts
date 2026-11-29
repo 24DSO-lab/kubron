@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthCancelledError, createClusterAuth, type ClusterAuthDeps } from './useClusterAuth'
 import type { Challenge, ConnectResult } from '../types/credential'
+import { ApiError, ERROR_CODES } from '../platform/apiError'
 
 const SECRET = 'S3CR3T-control-string-7f3a'
 const future = () => new Date(Date.now() + 600_000).toISOString()
@@ -57,7 +58,7 @@ describe('connect', () => {
   it('плохой ввод: диалог открыт, ошибка у поля, поля не очищаются', async () => {
     const { auth } = setup({
       connectCluster: vi.fn(async () => asChallenge(challenge({ kind: 'manual-token' }))),
-      answerChallenge: vi.fn(async () => { throw new Error('the value could not be used') }),
+      answerChallenge: vi.fn(async () => { throw new ApiError('the value could not be used', ERROR_CODES.answerInvalid) }),
     })
     void auth.connect('k1').catch(() => {})
     await vi.advanceTimersByTimeAsync(0)
@@ -71,7 +72,7 @@ describe('connect', () => {
   it('сервис входа недоступен: не «неверный пароль», диалог открыт', async () => {
     const { auth } = setup({
       connectCluster: vi.fn(async () => asChallenge(challenge())),
-      answerChallenge: vi.fn(async () => { throw new Error('the sign-in service is unavailable') }),
+      answerChallenge: vi.fn(async () => { throw new ApiError('the sign-in service is unavailable', ERROR_CODES.authServiceUnavailable) }),
     })
     void auth.connect('k1').catch(() => {})
     await vi.advanceTimersByTimeAsync(0)
@@ -85,7 +86,7 @@ describe('connect', () => {
   it('отклонённый ответ: тот же вызов, ошибка и счётчик повторов', async () => {
     const { auth } = setup({
       connectCluster: vi.fn(async () => asChallenge(challenge())),
-      answerChallenge: vi.fn(async () => { throw new Error('the credentials were rejected') }),
+      answerChallenge: vi.fn(async () => { throw new ApiError('the credentials were rejected', ERROR_CODES.credentialRejected) }),
     })
     void auth.connect('k1').catch(() => {})
     await vi.advanceTimersByTimeAsync(0)
@@ -140,7 +141,7 @@ describe('опрос device-code', () => {
   })
 
   it('истёкший вызов на сервере останавливает опрос с ошибкой', async () => {
-    const poll = vi.fn(async () => { throw new Error('the sign-in request has expired') })
+    const poll = vi.fn(async () => { throw new ApiError('the sign-in request has expired', ERROR_CODES.challengeExpired) })
     const { auth } = setup({
       connectCluster: vi.fn(async () => asChallenge(challenge({ kind: 'device-code', poll: true, intervalSec: 1 }))),
       pollChallenge: poll,
@@ -197,7 +198,7 @@ describe('секреты не остаются на клиенте', () => {
 
     const { auth, api } = setup({
       connectCluster: vi.fn(async () => asChallenge(challenge())),
-      answerChallenge: vi.fn(async () => { throw new Error('the credentials were rejected') }),
+      answerChallenge: vi.fn(async () => { throw new ApiError('the credentials were rejected', ERROR_CODES.credentialRejected) }),
     })
     void auth.connect('k1').catch(() => {})
     await vi.advanceTimersByTimeAsync(0)

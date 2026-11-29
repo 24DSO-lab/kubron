@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/24DSO-lab/kubron/internal/apierr"
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/k8s"
@@ -66,6 +67,10 @@ func main() {
 			}
 		},
 		OnShutdown: app.OnShutdown(a.App),
+		// Код ошибки для решений клиента (ADR-0059). Wails отдаёт ошибку метода строкой, а JS-рантайм превращает
+		// не-строку в Error("[object Object]"), поэтому код едет внутри строки-конверта (apierr.Envelope);
+		// platform/apiError.ts разбирает её обратно в {code, message}.
+		ErrorFormatter: func(err error) any { return apierr.Envelope(err) },
 		Bind: []interface{}{
 			a,
 		},
