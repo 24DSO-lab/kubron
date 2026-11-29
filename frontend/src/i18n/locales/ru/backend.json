@@ -1100,5 +1100,5 @@
   "deleteProvisioningChallenge": "ошибка удаления challenge подготовки учётных данных: {p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: результат подготовки не является терминальным",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: для операции подготовки уже записан нетерминальный результат",
-  "settingsAreRequired": "Необходимо передать настройки приложения."
+  "settingsAreRequired": "необходимо указать настройки"
 }
