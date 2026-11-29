@@ -88,7 +88,7 @@ func (a *App) finishConnect(clusterID string) error {
 			config = &k8s.KubronConfig{}
 		}
 		config.LastActiveCluster = clusterID
-		_ = k8s.SaveKubronConfig(config) // remembering the last cluster is not critical
+		_ = k8s.SetLastActiveCluster(clusterID) // remembering the last cluster is not critical
 	}
 	return a.k8sMgr.TestConnection()
 }
