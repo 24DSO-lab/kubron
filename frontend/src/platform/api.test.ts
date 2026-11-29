@@ -9,11 +9,11 @@ const bindings: Record<string, (...a: unknown[]) => Promise<unknown>> = {}
 vi.mock('../../wailsjs/go/main/App', () => bindings)
 
 import { callApp, onSessionLost } from './api'
+import { ApiError } from './apiError'
 
 // Эти тесты проверяют динамическую маршрутизацию по имени Wails-метода, а не его compile-time контракт.
 const call = (method: string) =>
   (callApp as unknown as (fn: string, ...args: unknown[]) => Promise<unknown>)(method)
-import { ApiError } from './apiError'
 
 const envelope = (code: string, message: string) => JSON.stringify({ v: 1, code, message })
 const fail = (text: string) => async () => { throw new Error(text) }
