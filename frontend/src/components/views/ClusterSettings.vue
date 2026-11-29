@@ -63,7 +63,6 @@
 
     <!-- OAuth-клиент Google для GKE: настройка десктопа, в вебе его задаёт администратор сервера -->
     <GKEOAuthSettings v-if="capabilities.fileDialog" />
-    <DesktopSSOSettings v-if="capabilities.fileDialog && canManageUsers" />
 
     <!-- App Settings -->
     <div class="settings-card">
@@ -322,7 +321,6 @@ import { can } from '../../composables/useAuth'
 import { Perm } from '../../types/auth'
 import MyConnections from '../credential/MyConnections.vue'
 import GKEOAuthSettings from '../credential/GKEOAuthSettings.vue'
-import DesktopSSOSettings from '../auth/DesktopSSOSettings.vue'
 import { useCapabilities } from '../../composables/useCapabilities'
 
 const props = defineProps<{
@@ -334,7 +332,6 @@ const { capabilities } = useCapabilities()
 
 // Установка и удаление стека метрик изменяют кластер
 const canModify = computed(() => can(Perm.Write))
-const canManageUsers = computed(() => can(Perm.UsersManage))
 
 const {
   status,
@@ -384,15 +381,17 @@ async function handleReinstall() {
 }
 
 async function saveRefreshSettings() {
-  await appSettings.saveSettings({
+  appSettings.saveSettings({
     autoRefreshInterval: refreshInterval.value,
   })
+  // Поле показывает то, что действительно сохранено (значение выше предела или мусор приведены к допустимому)
+  refreshInterval.value = appSettings.settings.value.autoRefreshInterval
 }
 
 onMounted(async () => {
   fetchStatus()
-  await appSettings.loadSettings()
-  refreshInterval.value = appSettings.settings.value.autoRefreshInterval || 10
+  appSettings.loadSettings()
+  refreshInterval.value = appSettings.settings.value.autoRefreshInterval // 0 — «выключено», не «по умолчанию»
   settingsLoaded.value = true
 })
 </script>
