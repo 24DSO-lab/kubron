@@ -68,7 +68,7 @@ In PostgreSQL-backed Web team mode, a cluster belongs to one team and the user's
 
 ## Single sign-on (OIDC)
 
-The Web edition and Desktop app support OpenID Connect single sign-on. Administrators can map identity-provider groups to Kubron roles (`admin`, `operator` and `user`); local password sign-in can remain enabled as a fallback. Web uses server-side OIDC configuration, while Desktop has its own provider settings and uses the system browser with PKCE. See [Single sign-on (OIDC)](/server/sso) for provider setup, account provisioning, role mapping and troubleshooting.
+The Web edition and Desktop app support OpenID Connect single sign-on. Administrators can map identity-provider groups to Kubron roles (`admin`, `operator` and `user`); local password sign-in can remain enabled as a fallback. Web uses server-side OIDC configuration, while Desktop has its own provider settings and uses the system browser with PKCE. See [Single sign-on (OIDC)](/features/sso) for provider setup, account provisioning, role mapping and troubleshooting.
 
 ## Secrets at rest
 
