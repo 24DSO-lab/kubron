@@ -1,7 +1,7 @@
 # ADR-0059: Универсальный OIDC-вход и ядро SSO
 
-- Статус: In Progress
-- Дата: 2026-11-28
+- Статус: Implemented
+- Дата: 2026-11-29
 - Область: authentication / identity
 - Связано: ADR-0004, ADR-0007, ADR-0011, ADR-0016, ADR-0018
 
