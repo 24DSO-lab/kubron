@@ -278,7 +278,7 @@ Users sign in to clusters through a dialog (see [Connecting to Kubernetes](/feat
 
 ### Public URL for browser sign-in
 
-For Kubron user SSO and the separate Kubernetes-cluster `browser-callback` flow, the server uses `KUBRON_PUBLIC_URL`; each flow has its own callback URI. See the [OIDC SSO guide](/server/sso) for Keycloak, Authentik and Microsoft Entra setup. For cluster `browser-callback`, set the public origin of Kubron:
+For Kubron user SSO and the separate Kubernetes-cluster `browser-callback` flow, the server uses `KUBRON_PUBLIC_URL`; each flow has its own callback URI. See the [OIDC SSO guide](/features/sso) for Keycloak, Authentik and Microsoft Entra setup. For cluster `browser-callback`, set the public origin of Kubron:
 
 ```bash
 KUBRON_PUBLIC_URL=https://kubron.example.com
