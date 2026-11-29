@@ -64,7 +64,7 @@ Web-версия (`kubron-server`) настраивается переменны
 При включённом OIDC обязателен `KUBRON_PUBLIC_URL`; redirect URI в IdP:
 `<KUBRON_PUBLIC_URL>/auth/sso/callback`. В установке с несколькими репликами задайте одинаковый
 `KUBRON_SECRET_KEY` на каждой: он используется для шифрования cookie потока входа.
-Подробная [инструкция по OIDC SSO](/ru/server/sso) описывает Keycloak, Authentik, Microsoft Entra,
+Подробная [инструкция по OIDC SSO](/ru/features/sso) описывает Keycloak, Authentik, Microsoft Entra,
 сопоставление ролей, безопасность и диагностику.
 
 ### Ограничения доступа
