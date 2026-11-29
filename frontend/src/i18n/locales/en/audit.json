@@ -58,6 +58,8 @@
     "SetIdleTimeout": "Auto sign-out setting",
     "ChangePassword": "Password change",
     "CreateUser": "User creation",
+    "CreateExternalUser": "SSO account created",
+    "LinkExternal": "SSO account linked",
     "UpdateUserRole": "Role change",
     "SetUserDisabled": "Block / unblock",
     "ResetUserPassword": "Password reset",

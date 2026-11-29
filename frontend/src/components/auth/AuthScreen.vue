@@ -104,7 +104,7 @@
 </template>
 
 <script lang="ts" setup>
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorText } from '../../composables/errorText'
 import { ssoErrorMessageKey } from '../../composables/ssoLogin'
@@ -158,6 +158,14 @@ function consumeSSOError() {
 }
 
 let ssoCancelRequested = false
+
+// Returning with "Back" from the identity provider restores this page from the back/forward cache with
+// the redirect state frozen; without this the SSO button would stay disabled until a reload.
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) busy.value = false
+}
+onMounted(() => window.addEventListener('pageshow', onPageShow))
+onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow))
 
 async function beginSSO() {
   const sso = auth.sso.value
