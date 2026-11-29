@@ -25,7 +25,7 @@ Kubron поддерживает стандартный OpenID Connect Authorizat
 | `KUBRON_OIDC_OPERATOR_GROUPS` | — | Группы через запятую для роли `operator`. |
 | `KUBRON_OIDC_DEFAULT_ROLE` | `user` | Роль по умолчанию: `admin`, `operator` или `user`. |
 | `KUBRON_OIDC_AUTO_CREATE` | `true` | Создавать passwordless-пользователя для новой identity. |
-| `KUBRON_OIDC_LINK_EXISTING` | `false` | Связывать identity с локальной записью по совпадающему username. |
+| `KUBRON_OIDC_LINK_EXISTING` | `false` | Связывать identity с локальной записью по значению username claim. При включении имя берётся только из username claim, без замены на email. |
 | `KUBRON_OIDC_DISABLE_LOCAL_LOGIN` | `false` | Отключить вход по паролю в веб-интерфейсе. |
 | `KUBRON_OIDC_BUTTON_LABEL` | — | Необязательная подпись кнопки входа. |
 | `KUBRON_OIDC_CA_FILE` | — | Путь к дополнительному PEM CA bundle для закрытого IdP. |
@@ -85,7 +85,9 @@ kubectl -n kubron create secret generic kubron-oidc \
 - При `KUBRON_OIDC_AUTO_CREATE=true` новая identity получает passwordless-учётную запись.
 - `KUBRON_OIDC_LINK_EXISTING=true` разрешает связывание по совпадающему username. Это риск захвата локальной записи, если пользователи могут сами выбирать или менять имя в IdP. Включайте только при строгом административном контроле уникальных имён.
 - Сопоставление групп точное. Сначала проверяются группы администраторов, затем операторов; иначе применяется роль по умолчанию.
-- Если настроены группы ролей, IdP становится источником истины при каждом входе. Kubron защищает последнего активного администратора от понижения роли.
+- Если настроены группы ролей и claim с группами есть в ID token, IdP — источник истины для роли при каждом входе: пользователь без совпавшей группы получает роль по умолчанию, поэтому удаление из привилегированной группы понижает роль. Если claim с группами в токене отсутствует (например, overage в Entra ID), роль не меняется. Kubron защищает последнего активного администратора от понижения роли.
+- Если username claim отсутствует или недопустим, используется local-part `email`, кроме случая явного `email_verified=false`; провайдеры без этого claim (например, Entra ID) допускаются. При `KUBRON_OIDC_LINK_EXISTING=true` эта замена отключена: имя берётся только из username claim, а если его нет или оно недопустимо, вход отклоняется. Так local-part email не может занять имя существующей локальной записи.
+- При `KUBRON_OIDC_DISABLE_LOCAL_LOGIN=true` на новой установке локальный администратор из первичной настройки не сможет войти по паролю. Заранее задайте `KUBRON_OIDC_ADMIN_GROUPS` или включайте флаг после первого входа через SSO.
 - До включения SSO создайте первого локального администратора обычным способом.
 
 ## Безопасность и эксплуатация
@@ -106,7 +108,7 @@ kubectl -n kubron create secret generic kubron-oidc \
 | Несовпадение issuer (`iss mismatch`) | Значения issuer в конфигурации, discovery и claim `iss` ID token должны совпадать точно. |
 | IdP отклоняет redirect URI | Проверьте внешний HTTPS origin и точный callback URI в настройках IdP. |
 | Провайдер недоступен | DNS, TLS/CA, egress NetworkPolicy и доступность discovery/token/JWKS из Pod. |
-| Нет username | Claim имени или допустимый local-part email; имя Kubron должно соответствовать правилам 3–32 символа. |
+| Нет username | Claim имени или допустимый local-part email (при `email_verified=false` не используется); имя Kubron должно соответствовать правилам 3–32 символа. |
 | Пустые группы или неверная роль | Имя claim, содержимое ID token, точные group ID/имена и overage в Entra. |
 | Пользователь не создан | Auto-create, наличие первого локального пользователя, конфликт username и LinkExisting. |
 
@@ -116,4 +118,4 @@ kubectl -n kubron create secret generic kubron-oidc \
 
 Для Desktop создайте отдельный public OIDC client без client secret. В настройках Kubron задайте issuer, client ID, claims и сопоставление ролей. В IdP зарегистрируйте loopback redirect, который показывает интерфейс: `http://127.0.0.1:<port>/callback`. Authentik может требовать regex вида `^http://127\\.0\\.0\\.1:[0-9]+/callback$`.
 
-Desktop использует системный браузер и PKCE; настройки хранятся локально. Переменные окружения веб-сервера не настраивают вход Desktop.
+Desktop использует системный браузер и PKCE; настройки хранятся локально. Переменные окружения веб-сервера не настраивают вход Desktop. Привязка существующей локальной записи по имени в Desktop не поддерживается: если локальный пользователь с таким именем уже есть, вход через SSO будет отклонён, поэтому используйте username claim, дающий другое имя, или создайте отдельную учётную запись.

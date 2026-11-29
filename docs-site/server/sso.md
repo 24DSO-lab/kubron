@@ -27,7 +27,7 @@ Configure these server variables:
 | `KUBRON_OIDC_OPERATOR_GROUPS` | — | Comma-separated groups mapped to `operator`. |
 | `KUBRON_OIDC_DEFAULT_ROLE` | `user` | Fallback role: `admin`, `operator` or `user`. |
 | `KUBRON_OIDC_AUTO_CREATE` | `true` | Automatically create passwordless users for new identities. |
-| `KUBRON_OIDC_LINK_EXISTING` | `false` | Link an identity to a local account with the same username. |
+| `KUBRON_OIDC_LINK_EXISTING` | `false` | Link an identity to a local account with the same username claim value. When enabled, the name comes only from the username claim, with no email fallback. |
 | `KUBRON_OIDC_DISABLE_LOCAL_LOGIN` | `false` | Disable password login in the Web UI. |
 | `KUBRON_OIDC_BUTTON_LABEL` | — | Optional sign-in button label. |
 | `KUBRON_OIDC_CA_FILE` | — | Path to an additional PEM CA bundle for a private IdP. |
@@ -87,7 +87,9 @@ The stable external identity key is `(issuer, sub)`. Username and email are attr
 - With `KUBRON_OIDC_AUTO_CREATE=true`, a new external identity gets a passwordless Kubron account.
 - `KUBRON_OIDC_LINK_EXISTING=true` permits linking by matching username. This is risky if users can choose or change their IdP username. Enable it only when the IdP is trusted and usernames are unique and administrator-controlled.
 - Group matching is exact. Administrator groups take precedence over operator groups; otherwise the configured default role applies.
-- When role groups are configured, the IdP is the source of truth for role changes at every sign-in. Kubron protects the last active administrator from demotion.
+- When role groups are configured and the groups claim is present in the ID token, the IdP is the source of truth for the role at every sign-in: a user with no matching group gets the default role, so removal from a privileged group demotes them. If the groups claim is missing from the token entirely (for example Entra ID overage), the role is left unchanged. Kubron protects the last active administrator from demotion.
+- If the username claim is missing or invalid, the email local part is used unless the IdP explicitly sent `email_verified=false`; providers without that claim (such as Entra ID) are accepted. With `KUBRON_OIDC_LINK_EXISTING=true` this fallback is disabled: the name comes only from the username claim, and sign-in is rejected if it is missing or invalid, so an email local part can never take over an existing local account.
+- With `KUBRON_OIDC_DISABLE_LOCAL_LOGIN=true` on a fresh install, the local administrator created by first-run setup cannot sign in with a password. Configure `KUBRON_OIDC_ADMIN_GROUPS` beforehand, or enable the flag after your first SSO sign-in.
 - Create the first local administrator before enabling SSO.
 
 ## Security and operations
@@ -108,7 +110,7 @@ For private IdP deployments, ensure egress NetworkPolicy allows the issuer and t
 | Issuer mismatch | The configured issuer, discovery issuer and ID-token `iss` must match exactly. |
 | Redirect URI rejected | Check the external HTTPS origin and exact callback URI registered in the IdP. |
 | Provider unavailable | Check DNS, TLS/CA, egress policy and access to discovery/token/JWKS endpoints from the Pod. |
-| Username missing | Check the configured username claim or a valid email local-part; Kubron usernames must satisfy its 3–32 character policy. |
+| Username missing | Check the configured username claim or a valid email local-part (not used when `email_verified=false`); Kubron usernames must satisfy its 3–32 character policy. |
 | Empty groups / wrong role | Check the claim name, ID-token contents and exact group IDs/names; for Entra, check group overage. |
 | User not provisioned | Check auto-create, initial administrator setup, username conflicts and account-link policy. |
 
@@ -118,4 +120,4 @@ Inspect structured `kubron-server` logs and the IdP's sign-in events. Kubron mus
 
 Desktop uses a separate public OIDC client with no client secret. Configure issuer, client ID, claims and role mapping in Kubron's administrator settings. Register the loopback redirect shown by the app: `http://127.0.0.1:<port>/callback`. Authentik may require a regular-expression redirect such as `^http://127\\.0\\.0\\.1:[0-9]+/callback$`.
 
-Desktop uses the system browser and PKCE; its settings are local to the machine. Web server environment variables do not configure Desktop sign-in.
+Desktop uses the system browser and PKCE; its settings are local to the machine. Web server environment variables do not configure Desktop sign-in. Desktop does not link existing local accounts by name: if a local user with the same name already exists, SSO sign-in is rejected as not provisioned, so use a username claim that yields a different name or create a separate account.
