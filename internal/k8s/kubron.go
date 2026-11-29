@@ -5,19 +5,24 @@ package k8s
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/clusterhealth"
 )
 
+// KubronConfig — настройки десктопа в config.json: только последний подключённый кластер. Личные настройки
+// интерфейса (тема, язык, интервал автообновления) хранятся в браузере и сюда не попадают (ADR-0061); поля
+// theme и autoRefreshInterval из старых файлов при чтении игнорируются, а при следующей записи пропадают.
 type KubronConfig struct {
-	LastActiveCluster   string `json:"lastActiveCluster"`
-	Theme               string `json:"theme"`
-	AutoRefreshInterval int    `json:"autoRefreshInterval"` // секунды, 0 = выключено
+	LastActiveCluster string `json:"lastActiveCluster"`
 }
 
 type ClusterMeta struct {
@@ -95,24 +100,43 @@ func InitKubronDir() error {
 	return nil
 }
 
+// LoadKubronConfig читает config.json. Нет файла — пустая настройка без ошибки; нечитаемый или повреждённый
+// файл — ошибка, чтобы вызывающий не принял значения по умолчанию за сохранённые.
 func LoadKubronConfig() (*KubronConfig, error) {
 	data, err := os.ReadFile(getConfigPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return &KubronConfig{}, nil
+	}
 	if err != nil {
-		return &KubronConfig{Theme: "dark"}, nil
+		return nil, err
 	}
 	var config KubronConfig
 	if err := json.Unmarshal(data, &config); err != nil {
-		return &KubronConfig{Theme: "dark"}, nil
+		return nil, err
 	}
 	return &config, nil
 }
 
-func SaveKubronConfig(config *KubronConfig) error {
+// configMu сериализует чтение-изменение-запись config.json внутри процесса.
+var configMu sync.Mutex
+
+// SetLastActiveCluster запоминает последний подключённый кластер (только десктоп; в вебе он у каждой сессии свой).
+// Запись атомарная: при сбое остаётся прежний файл, а не наполовину записанный. Повреждённый файл заменяется:
+// в нём нет ничего, кроме этой настройки.
+func SetLastActiveCluster(clusterID string) error {
+	configMu.Lock()
+	defer configMu.Unlock()
+	config, err := LoadKubronConfig()
+	if err != nil {
+		slog.Warn("settings: the saved settings could not be read and will be replaced", "error", err)
+		config = &KubronConfig{}
+	}
+	config.LastActiveCluster = clusterID
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(getConfigPath(), data, 0600)
+	return writeFileAtomic(getConfigPath(), data, 0600)
 }
 
 // SaveClusterMeta сохраняет метаданные кластера (kubeconfig не меняется).
