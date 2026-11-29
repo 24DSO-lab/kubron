@@ -20,7 +20,7 @@ export type AppMethod = {
 }[keyof AppApi]
 
 /** Методы, для которых «нет сессии» — штатный ответ (до входа), а не признак истёкшей сессии */
-const PRE_LOGIN_METHODS = new Set<string>(['AuthStatus', 'SetupAdmin', 'Login', 'Logout', 'CurrentUser'])
+const PRE_LOGIN_METHODS = new Set<string>(['AuthStatus', 'SetupAdmin', 'Login', 'LoginSSO', 'CancelSSOLogin', 'Logout', 'CurrentUser'])
 
 let sessionLostHandler: (() => void) | null = null
 

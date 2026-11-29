@@ -58,6 +58,8 @@
     "SetIdleTimeout": "Настройка автовыхода",
     "ChangePassword": "Смена пароля",
     "CreateUser": "Создание пользователя",
+    "CreateExternalUser": "Создание SSO-пользователя",
+    "LinkExternal": "Привязка SSO-учётной записи",
     "UpdateUserRole": "Смена роли",
     "SetUserDisabled": "Блокировка / разблокировка",
     "ResetUserPassword": "Сброс пароля",

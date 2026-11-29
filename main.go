@@ -53,6 +53,9 @@ func main() {
 				slog.Error("app: не удалось подготовить каталог Kubron", "error", err)
 			}
 			setupDesktopBroker(ctx, a.App, platform)
+			if err := app.InitDesktopSSO(a.App); err != nil {
+				slog.Warn("desktop OIDC sign-in is unavailable", "error", err.Error())
+			}
 			setupDesktopUpdates(ctx, a.App, os.Getenv)
 			setupDesktopIncidents(ctx, a.App, os.Getenv)
 			app.OnStartup(a.App)(ctx)

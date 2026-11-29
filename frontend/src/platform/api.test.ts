@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { callApp, onSessionLost } from './api'
+import { ApiError } from './apiError'
 
 // Десктопная ветка invoke берёт метод из привязок Wails. Подменяем привязки: ADR-0010 разрешает такой доступ
 // только из src/platform, а тест лежит рядом.
 const bindings: Record<string, (...a: unknown[]) => Promise<unknown>> = {}
 vi.mock('../../wailsjs/go/main/App', () => bindings)
 
-import { callApp, onSessionLost } from './api'
-import { ApiError } from './apiError'
+// Эти тесты проверяют динамическую маршрутизацию по имени Wails-метода, а не его compile-time контракт.
+const call = (method: string) =>
+  (callApp as unknown as (fn: string, ...args: unknown[]) => Promise<unknown>)(method)
 
 const envelope = (code: string, message: string) => JSON.stringify({ v: 1, code, message })
 const fail = (text: string) => async () => { throw new Error(text) }
@@ -24,9 +27,11 @@ beforeEach(() => {
 describe('callApp: потеря сессии определяется по коду, не по тексту (ADR-0059)', () => {
   it('ошибка с кодом unauthenticated вызывает обработчик и приходит как ApiError', async () => {
     bindings.ListNodes = fail(envelope('unauthenticated', 'authentication required'))
-    const err = await callApp('ListNodes' as never).catch(e => e)
+    const err = await call('ListNodes').catch(e => e)
     expect(lost).toHaveBeenCalledTimes(1)
-    expect(err).toBeInstanceOf(ApiError)
+    if (!(err instanceof ApiError)) {
+      throw new Error(`expected ApiError, got ${String(err)}`)
+    }
     expect(err.message).toBe('authentication required')
   })
 
@@ -34,21 +39,21 @@ describe('callApp: потеря сессии определяется по ко�
     // Реестры контейнеров и git отвечают именно так; раньше includes() принимал это за потерю сессии.
     const foreign = 'login to registry ghcr.io failed: unauthorized: authentication required'
     bindings.AddHelmRepo = fail(envelope('error', foreign))
-    await callApp('AddHelmRepo' as never).catch(() => {})
+    await call('AddHelmRepo').catch(() => {})
     bindings.AddHelmRepo = fail(foreign) // и необёрнутая строка
-    await callApp('AddHelmRepo' as never).catch(() => {})
+    await call('AddHelmRepo').catch(() => {})
     expect(lost).not.toHaveBeenCalled()
   })
 
   it('методы до входа не считают нет-сессии потерей сессии', async () => {
     bindings.CurrentUser = fail(envelope('unauthenticated', 'authentication required'))
-    await callApp('CurrentUser' as never).catch(() => {})
+    await call('CurrentUser').catch(() => {})
     expect(lost).not.toHaveBeenCalled()
   })
 
   it('ошибка без конверта пробрасывается как есть', async () => {
     const original = new Error('something else')
     bindings.ListNodes = async () => { throw original }
-    expect(await callApp('ListNodes' as never).catch(e => e)).toBe(original)
+    expect(await call('ListNodes').catch(e => e)).toBe(original)
   })
 })

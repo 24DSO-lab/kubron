@@ -63,6 +63,7 @@
 
     <!-- OAuth-клиент Google для GKE: настройка десктопа, в вебе его задаёт администратор сервера -->
     <GKEOAuthSettings v-if="capabilities.fileDialog" />
+    <DesktopSSOSettings v-if="capabilities.fileDialog && canManageUsers" />
 
     <!-- App Settings -->
     <div class="settings-card">
@@ -321,6 +322,7 @@ import { can } from '../../composables/useAuth'
 import { Perm } from '../../types/auth'
 import MyConnections from '../credential/MyConnections.vue'
 import GKEOAuthSettings from '../credential/GKEOAuthSettings.vue'
+import DesktopSSOSettings from '../auth/DesktopSSOSettings.vue'
 import { useCapabilities } from '../../composables/useCapabilities'
 
 const props = defineProps<{
@@ -332,6 +334,7 @@ const { capabilities } = useCapabilities()
 
 // Установка и удаление стека метрик изменяют кластер
 const canModify = computed(() => can(Perm.Write))
+const canManageUsers = computed(() => can(Perm.UsersManage))
 
 const {
   status,

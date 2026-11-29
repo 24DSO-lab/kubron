@@ -15,6 +15,7 @@
 | Документ | О чём |
 |---|---|
 | [deploy.md](deploy.md) | Развёртывание kubron-server: образ, Helm-чарт, переменные, сетевая политика |
+| [sso.md](sso.md) | OIDC SSO: Keycloak, Authentik, Entra ID, роли, Helm и модель безопасности |
 | [ha.md](ha.md), [ha-sessions.md](ha-sessions.md) | Высокая доступность: несколько реплик, сессии в PostgreSQL |
 | [lifecycle-readiness.md](lifecycle-readiness.md) | Готовность к обновлению Kubernetes: что проверяется, coverage, матрица API и порядок её обновления |
 | [baseline.md](baseline.md) | Baseline конфигурации и дрейф: правила, хранение, retention, переменные |

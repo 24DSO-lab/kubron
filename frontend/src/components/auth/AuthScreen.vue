@@ -56,7 +56,22 @@
       <template v-else-if="mode === 'login'">
         <h1>{{ $t('auth.login.title') }}</h1>
         <p v-if="auth.notice.value" class="auth-notice" role="status">{{ auth.notice.value }}</p>
-        <form class="auth-form" @submit.prevent="submitLogin">
+        <p v-if="ssoErrorKey" class="auth-error" role="alert">{{ $t(ssoErrorKey) }}</p>
+        <div v-if="auth.sso.value?.enabled" class="auth-sso">
+          <button ref="ssoButton" class="auth-sso-button" type="button" :disabled="busy" @click="beginSSO">
+            {{ busy ? $t('auth.login.ssoRedirecting') : (auth.sso.value.label || $t('auth.login.sso')) }}
+          </button>
+          <button
+            v-if="busy && !auth.sso.value.loginUrl"
+            class="auth-link"
+            type="button"
+            @click="cancelSSO"
+          >{{ $t('auth.login.ssoCancel') }}</button>
+          <div v-if="!auth.sso.value.localLoginDisabled" class="auth-sso-divider">
+            <span>{{ $t('auth.login.or') }}</span>
+          </div>
+        </div>
+        <form v-if="!auth.sso.value?.localLoginDisabled" class="auth-form" @submit.prevent="submitLogin">
           <label class="auth-field">
             <span>{{ $t('auth.fields.username') }}</span>
             <input ref="firstInput" v-model="username" autocomplete="username" :disabled="busy" required />
@@ -89,9 +104,10 @@
 </template>
 
 <script lang="ts" setup>
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorText } from '../../composables/errorText'
+import { ssoErrorMessageKey } from '../../composables/ssoLogin'
 import { useAuth } from '../../composables/useAuth'
 import LanguageSwitcher from '../LanguageSwitcher.vue'
 import ChangePasswordForm from './ChangePasswordForm.vue'
@@ -108,6 +124,8 @@ const setupToken = ref('')
 const busy = ref(false)
 const error = ref('')
 const firstInput = ref<HTMLInputElement | null>(null)
+const ssoButton = ref<HTMLButtonElement | null>(null)
+const ssoErrorKey = ref('')
 
 // Ошибки и поля не переходят между режимами; фокус — на первое поле
 watch(
@@ -118,10 +136,66 @@ watch(
     confirm.value = ''
     setupToken.value = ''
     await nextTick()
-    firstInput.value?.focus()
+    if (props.mode === 'login') {
+      consumeSSOError()
+      if (auth.sso.value?.enabled) ssoButton.value?.focus()
+      else firstInput.value?.focus()
+    } else {
+      firstInput.value?.focus()
+    }
   },
   { immediate: true },
 )
+
+function consumeSSOError() {
+  const url = new URL(window.location.href)
+  const values = url.searchParams.getAll('sso_error')
+  if (values.length > 0) {
+    ssoErrorKey.value = values.length === 1 ? ssoErrorMessageKey(values[0]) : ''
+    url.searchParams.delete('sso_error')
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+  }
+}
+
+let ssoCancelRequested = false
+
+// Returning with "Back" from the identity provider restores this page from the back/forward cache with
+// the redirect state frozen; without this the SSO button would stay disabled until a reload.
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) busy.value = false
+}
+onMounted(() => window.addEventListener('pageshow', onPageShow))
+onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow))
+
+async function beginSSO() {
+  const sso = auth.sso.value
+  if (!sso?.enabled || busy.value) return
+  error.value = ''
+  if (sso.loginUrl) {
+    busy.value = true
+    window.location.assign(sso.loginUrl)
+    return
+  }
+  busy.value = true
+  ssoCancelRequested = false
+  try {
+    await auth.loginSSO()
+  } catch (e) {
+    if (!ssoCancelRequested) error.value = errorText(e)
+  } finally {
+    busy.value = false
+    ssoCancelRequested = false
+  }
+}
+
+async function cancelSSO() {
+  ssoCancelRequested = true
+  try {
+    await auth.cancelSSOLogin()
+  } catch {
+    // The active LoginSSO call reports its own result.
+  }
+}
 
 async function submitSetup() {
   error.value = ''

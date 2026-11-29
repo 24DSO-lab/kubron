@@ -3,7 +3,7 @@
 
 import { computed, readonly, ref } from 'vue'
 import { callApp, onSessionLost, setSetupToken } from '../resources/wails'
-import type { Permission, UserInfo } from '../types/auth'
+import type { Permission, SsoInfo, UserInfo } from '../types/auth'
 import { errorText } from './errorText'
 import { t } from '../i18n'
 import { loadCapabilities } from './useCapabilities'
@@ -23,6 +23,8 @@ const needsSetup = ref(false)
 /** Первичная настройка по сети требует токен (KUBRON_SETUP_TOKEN, сервисный режим) */
 const setupTokenRequired = ref(false)
 const user = ref<UserInfo | null>(null)
+/** Публичные параметры OIDC, если вход настроен в текущей оболочке. */
+const sso = ref<SsoInfo | null>(null)
 const fatalError = ref('')
 /** Через сколько минут без действий сессия завершается; 0 — не завершается */
 const idleTimeoutMinutes = ref(0)
@@ -86,6 +88,7 @@ export function useAuth() {
       needsSetup.value = !!st.needsSetup
       setupTokenRequired.value = !!(st as unknown as Record<string, unknown>).setupTokenRequired
       user.value = (st.user as UserInfo | null) ?? null
+      sso.value = (st.sso as SsoInfo | undefined) ?? null
       fatalError.value = ''
     } catch (e) {
       fatalError.value = errorText(e)
@@ -117,6 +120,25 @@ export function useAuth() {
     await refreshIdleTimeout()
   }
 
+  async function loginSSO() {
+    user.value = (await callApp('LoginSSO')) as UserInfo
+    notice.value = ''
+    await refreshIdleTimeout()
+  }
+
+  async function cancelSSOLogin() {
+    await callApp('CancelSSOLogin')
+  }
+
+  async function refreshSSO() {
+    try {
+      const status = await callApp('AuthStatus')
+      sso.value = (status.sso as SsoInfo | undefined) ?? null
+    } catch {
+      // Keep the last known capability if a status refresh fails.
+    }
+  }
+
   /** Администратор: время автовыхода в минутах, 0 — выключить */
   async function setIdleTimeout(minutes: number) {
     idleTimeoutMinutes.value = await callApp('SetIdleTimeout', minutes)
@@ -143,6 +165,7 @@ export function useAuth() {
   return {
     screen: readonly(screen),
     user: readonly(user),
+    sso: readonly(sso),
     setupTokenRequired: readonly(setupTokenRequired),
     fatalError: readonly(fatalError),
     idleTimeoutMinutes: readonly(idleTimeoutMinutes),
@@ -150,6 +173,9 @@ export function useAuth() {
     init,
     setup,
     login,
+    loginSSO,
+    cancelSSOLogin,
+    refreshSSO,
     logout,
     changePassword,
     setIdleTimeout,

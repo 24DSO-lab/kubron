@@ -33,7 +33,8 @@ async function mockRpc(page: Page, replies: Record<string, Reply>): Promise<Mock
     const r = replies[method]
     const out = typeof r === 'function' ? (r as (a: unknown[]) => unknown)(args) : r
     if (out && typeof out === 'object' && 'error' in (out as object)) {
-      return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { code: 'error', message: (out as { error: string }).error } }) })
+      const failure = out as { error: string; code?: string }
+      return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: { code: failure.code ?? 'error', message: failure.error } }) })
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ result: out ?? null }) })
   })
@@ -59,7 +60,7 @@ test('credentials: неверный пароль, повтор, затем вх�
   let attempt = 0
   const mock = await openClusterWithMocks(page, {
     ConnectCluster: { status: 'challenge', challenge: { id: 'c1', kind: 'credentials', expiresAt: future() } },
-    AnswerChallenge: () => (++attempt === 1 ? { error: 'the credentials were rejected' } : { status: 'connected' }),
+    AnswerChallenge: () => (++attempt === 1 ? { code: 'credential_rejected', error: 'the credentials were rejected' } : { status: 'connected' }),
   })
   await expect(dialog(page)).toHaveAttribute('data-kind', 'credentials')
   await page.getByTestId('field-username').fill('vasya')
