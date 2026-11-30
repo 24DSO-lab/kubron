@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Improved
+
+- **Helm installation progress:** group created resources by kind, summarize readiness waits and repeated resource statuses, and keep raw Helm output available on demand.
+
 ### Fixed
 
 - **Helm installation diagnostics:** repeated readiness timeout messages are summarized instead of flooding the operation panel; the install dialog can expand the live log, and operation history separates the concise error summary from the raw error and Helm output.
