@@ -80,6 +80,7 @@
     "duration": "Duration",
     "loading": "Loading…",
     "emptyLog": "Helm log for this operation is empty.",
+    "progressSummary": "Progress summary",
     "errorSummary": "Error summary",
     "rawError": "Show raw error",
     "helmLog": "Helm output",
