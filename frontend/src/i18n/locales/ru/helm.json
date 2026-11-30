@@ -80,6 +80,7 @@
     "duration": "Длительность",
     "loading": "Загрузка…",
     "emptyLog": "Журнал Helm для этой операции пуст.",
+    "progressSummary": "Сводка прогресса",
     "errorSummary": "Краткая причина ошибки",
     "rawError": "Показать исходную ошибку",
     "helmLog": "Вывод Helm",
