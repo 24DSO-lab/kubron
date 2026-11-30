@@ -68,7 +68,7 @@ export function helmPhaseLabel(phase: string): string {
   if (phase === 'Applying changes and waiting for readiness…') return t('helm.ops_panel.applyingWait')
   if (phase === 'Uninstalling release…') return t('helm.ops_panel.uninstalling')
   if (phase === 'Canceling…') return t('helm.ops_panel.canceling')
-  const rollback = phase.match(/^Rolling back to revision (\\d+)…$/)
+  const rollback = phase.match(/^Rolling back to revision (\d+)…$/)
   if (rollback) return t('helm.ops_panel.rollbackToRevision', { revision: rollback[1] })
   return phase
 }
