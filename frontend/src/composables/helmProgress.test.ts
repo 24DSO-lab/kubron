@@ -51,7 +51,7 @@ describe('summarizeHelmProgress', () => {
   })
 
   it('returns an empty summary for unrelated or empty log lines', () => {
-    expect(summarizeHelmProgress(['', 'installing chart']).toEqual({
+    expect(summarizeHelmProgress(['', 'installing chart'])).toEqual({
       createdCount: 0,
       createdByKind: [],
       expectedCount: null,
