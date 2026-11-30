@@ -166,6 +166,14 @@
     "installBtn": "Install",
     "showLog": "Show all {count} log lines",
     "hideLog": "Show latest lines",
+    "createdResources": "Created {count} resources",
+    "waitingForResources": "Waiting for {count} resources to become ready",
+    "statusUnknown": "status not reported yet",
+    "statusProgressing": "still progressing",
+    "clusterScope": "cluster-wide",
+    "unknownStatusNote": "Unknown is not a failure reason; Helm has not received a definitive status for this resource.",
+    "moreWaitingResources": "and {count} more resources are still being checked",
+    "rawHelmLog": "Show raw Helm output",
     "nsBad2": "invalid namespace name"
   },
   "upgrade": {
