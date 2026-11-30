@@ -171,7 +171,7 @@ func TestResolveChartURL(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"oci://registry-1.docker.io/bitnamicharts/flux":       "oci://registry-1.docker.io/bitnamicharts/flux",
+		"oci://registry-1.docker.io/bitnamicharts/flux":        "oci://registry-1.docker.io/bitnamicharts/flux",
 		"oci://registry-1.docker.io/bitnamicharts/flux:2.4.36": "oci://registry-1.docker.io/bitnamicharts/flux",
 		"OCI://registry.example.com/team/charts/flux":          "oci://registry.example.com/team/charts/flux",
 		"OCI://registry.example.com/team/charts/flux:1.2.3":    "oci://registry.example.com/team/charts/flux",
