@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Improved
 
-- **Helm installation progress:** group created resources by kind, summarize readiness waits and repeated resource statuses, and keep raw Helm output available on demand.
+- **Helm installation progress:** group created resources by kind, summarize readiness waits and repeated resource statuses, collect Pod/container states and related Kubernetes Warning Events after a readiness timeout, and keep raw Helm output available on demand.
 
 ### Fixed
 
