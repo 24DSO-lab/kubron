@@ -67,7 +67,7 @@
 
       <div v-if="liveOp && (busy || liveOp.error)" class="hi-live">
         <div class="hi-live-head">
-          <span>{{ liveOp.phase }}</span>
+          <span>{{ helmPhaseLabel(liveOp.phase) }}</span>
           <button v-if="liveOp.cancelable && !liveOp.done" type="button" class="btn" @click="cancelHelmOp(liveOp.opId)">{{ $t('helm.install.cancelInstall') }}</button>
         </div>
         <section v-if="liveSummary.createdCount" class="hi-progress-section">
@@ -135,7 +135,7 @@ import { useI18n } from 'vue-i18n'
 import MonacoEditor from '../resource/MonacoEditor.vue'
 import MonacoReadonly from '../resource/MonacoReadonly.vue'
 import { callApp } from '../../resources/wails'
-import { cancelHelmOp, emptyHelmProgressSummary, helmOps, runHelmOp } from '../../composables/useHelmOps'
+import { cancelHelmOp, emptyHelmProgressSummary, helmOps, helmPhaseLabel, runHelmOp } from '../../composables/useHelmOps'
 import { useK8s } from '../../composables/useK8s'
 import { useNotifications } from '../../composables/useNotifications'
 import { errorText } from '../../composables/errorText'
