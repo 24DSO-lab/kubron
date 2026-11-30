@@ -80,6 +80,7 @@
     "duration": "时长",
     "loading": "加载中…",
     "emptyLog": "此操作的 Helm 日志为空。",
+    "progressSummary": "进度摘要",
     "errorSummary": "错误摘要",
     "rawError": "显示原始错误",
     "helmLog": "Helm 输出",
