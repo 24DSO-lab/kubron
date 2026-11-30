@@ -6,7 +6,8 @@ import { t, te } from '../i18n'
 import { onEvent } from '../platform/events'
 import { callApp } from '../resources/wails'
 import { errorText } from './errorText'
-export { summarizeHelmProgress } from './helmProgress'
+import { emptyHelmProgressSummary, mergeHelmProgressSummary } from './helmProgress'
+export { emptyHelmProgressSummary, mergeHelmProgressSummary, summarizeHelmProgress } from './helmProgress'
 export type { HelmProgressDiagnostic, HelmProgressResource, HelmProgressSummary } from './helmProgress'
 
 /** Событие бэкенда с прогрессом Helm-операции (internal/k8s/helm_progress.go) */
@@ -24,6 +25,7 @@ export interface HelmOp {
   release: string
   phase: string
   lines: string[]
+  progressSummary: import('./helmProgress').HelmProgressSummary
   startedAt: number
   /** Время с момента запуска по данным бэкенда (мс); интерфейс считает своё из startedAt */
   elapsedMs: number
@@ -87,7 +89,7 @@ function onProgress(p: any) {
   if (!o) {
     // операция запущена не из этого окна (или событие обогнало регистрацию)
     o = {
-      opId: p.opId, op: p.op, namespace: p.namespace, release: p.release, phase: '', lines: [],
+      opId: p.opId, op: p.op, namespace: p.namespace, release: p.release, phase: '', lines: [], progressSummary: emptyHelmProgressSummary(),
       startedAt: Date.now() - (p.elapsedMs || 0), elapsedMs: 0, cancelable: !!p.cancelable, done: false, error: '',
     }
     helmOps.value.push(o)
@@ -95,6 +97,7 @@ function onProgress(p: any) {
   }
   if (p.phase) o.phase = p.phase
   if (Array.isArray(p.lines) && p.lines.length) {
+    o.progressSummary = mergeHelmProgressSummary(o.progressSummary, p.lines)
     o.lines.push(...p.lines)
     if (o.lines.length > MAX_LINES) o.lines.splice(0, o.lines.length - MAX_LINES)
   }
@@ -143,7 +146,7 @@ export async function runHelmOp<T>(meta: RunMeta, fn: (opId: string) => Promise<
   startHelmOps()
   const opId = newOpId()
   helmOps.value.push({
-    opId, op: meta.op, namespace: meta.namespace, release: meta.release, phase: t('helm.ops_panel.starting'), lines: [],
+    opId, op: meta.op, namespace: meta.namespace, release: meta.release, phase: t('helm.ops_panel.starting'), lines: [], progressSummary: emptyHelmProgressSummary(),
     startedAt: Date.now(), elapsedMs: 0, cancelable: !!meta.cancelable, done: false, error: '',
   })
   onStart?.(opId)
