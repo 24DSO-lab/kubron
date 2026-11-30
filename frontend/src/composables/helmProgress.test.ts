@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest'
-import { summarizeHelmProgress } from './helmProgress'
+import { emptyHelmProgressSummary, mergeHelmProgressSummary, summarizeHelmProgress } from './helmProgress'
 
 describe('summarizeHelmProgress', () => {
   it('groups created resources by kind and counts expected resources', () => {
@@ -52,6 +52,34 @@ describe('summarizeHelmProgress', () => {
     ])
     expect(summary.diagnostics).toEqual([])
     expect(summary.diagnosticNotes).toEqual([])
+  })
+
+  it('accumulates progress across batches even when the live log is trimmed', () => {
+    const first = mergeHelmProgressSummary(emptyHelmProgressSummary(), [
+      'Created resource via patch namespace=flux name=flux-deployment gvk=apps/v1, Kind=Deployment',
+      'waiting for resource namespace=flux name=flux-automation-controller kind=Deployment expectedStatus=Current actualStatus=Unknown',
+    ])
+    const second = mergeHelmProgressSummary(first, [
+      'waiting for resource namespace=flux name=flux-automation-controller kind=Deployment expectedStatus=Current actualStatus=InProgress',
+      'Kubernetes container diagnostic namespace=flux pod=flux-automation-controller-abc container=manager state=CrashLoopBackOff restarts=3',
+    ])
+
+    expect(second.createdCount).toBe(1)
+    expect(second.createdByKind).toEqual([{ kind: 'Deployment', count: 1 }])
+    expect(second.waitingResources).toEqual([{
+      namespace: 'flux',
+      name: 'flux-automation-controller',
+      kind: 'Deployment',
+      actualStatus: 'InProgress',
+      occurrences: 2,
+    }])
+    expect(second.diagnostics).toEqual([{
+      type: 'container',
+      namespace: 'flux',
+      name: 'flux-automation-controller-abc/manager',
+      reason: 'CrashLoopBackOff',
+      message: 'restarts=3',
+    }])
   })
 
   it('parses Kubernetes container, Pod and Warning Event findings', () => {
