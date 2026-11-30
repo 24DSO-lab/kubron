@@ -174,6 +174,10 @@
     "unknownStatusNote": "Unknown 并不代表失败；Helm 尚未收到该资源的确定状态。",
     "moreWaitingResources": "还有 {count} 个资源正在检查",
     "rawHelmLog": "显示原始 Helm 输出",
+    "kubernetesFindings": "Kubernetes 诊断结果",
+    "diagnosticContainer": "容器",
+    "diagnosticPod": "Pod",
+    "diagnosticEvent": "警告事件",
     "nsBad2": "命名空间名称无效"
   },
   "upgrade": {
