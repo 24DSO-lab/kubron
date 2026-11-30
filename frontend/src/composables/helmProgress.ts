@@ -9,22 +9,34 @@ export interface HelmProgressResource {
   occurrences: number
 }
 
+export interface HelmProgressDiagnostic {
+  type: 'container' | 'pod' | 'event'
+  namespace: string
+  name: string
+  reason: string
+  message: string
+}
+
 export interface HelmProgressSummary {
   createdCount: number
   createdByKind: Array<{ kind: string; count: number }>
   expectedCount: number | null
   waitingResources: HelmProgressResource[]
+  diagnostics: HelmProgressDiagnostic[]
+  diagnosticNotes: string[]
 }
 
 /** Parse Helm's structured slog lines into a compact, user-oriented progress summary. */
 export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
   const created = new Map<string, number>()
   const waiting = new Map<string, HelmProgressResource>()
+  const diagnostics: HelmProgressDiagnostic[] = []
+  const diagnosticNotes: string[] = []
   let expectedCount: number | null = null
   let createdCount = 0
 
   for (const line of lines) {
-    const createdMatch = line.match(/^Created resource via patch namespace=(.*?) name=(\S+) gvk=.*?, Kind=(.+)$/)
+    const createdMatch = line.match(/^Created resource via patch namespace=(.*?) name=(\\S+) gvk=.*?, Kind=(.+)$/)
     if (createdMatch) {
       createdCount++
       const kind = createdMatch[3].trim()
@@ -32,13 +44,13 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
       continue
     }
 
-    const countMatch = line.match(/^waiting for resources count=(\d+)/)
+    const countMatch = line.match(/^waiting for resources count=(\\d+)/)
     if (countMatch) {
       expectedCount = Number(countMatch[1])
       continue
     }
 
-    const waitMatch = line.match(/^waiting for resource namespace=(.*?) name=(\S+) kind=(\S+) expectedStatus=(\S+) actualStatus=(\S+)$/)
+    const waitMatch = line.match(/^waiting for resource namespace=(.*?) name=(\\S+) kind=(\\S+) expectedStatus=(\\S+) actualStatus=(\\S+)$/)
     if (waitMatch) {
       const [, namespace, name, kind, , actualStatus] = waitMatch
       const key = [namespace, kind, name].join('/')
@@ -50,6 +62,47 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
         actualStatus,
         occurrences: (previous?.occurrences ?? 0) + 1,
       })
+      continue
+    }
+
+    const containerDiagnostic = line.match(/^Kubernetes container diagnostic namespace=(\\S+) pod=(\\S+) container=(\\S+) state=(\\S+) restarts=(\\d+)$/)
+    if (containerDiagnostic) {
+      diagnostics.push({
+        type: 'container',
+        namespace: containerDiagnostic[1],
+        name: containerDiagnostic[2] + '/' + containerDiagnostic[3],
+        reason: containerDiagnostic[4],
+        message: 'restarts=' + containerDiagnostic[5],
+      })
+      continue
+    }
+
+    const podDiagnostic = line.match(/^Kubernetes pod diagnostic namespace=(\\S+) name=(\\S+) status=(\\S+) ready=(\\S+) node=(.*)$/)
+    if (podDiagnostic) {
+      diagnostics.push({
+        type: 'pod',
+        namespace: podDiagnostic[1],
+        name: podDiagnostic[2],
+        reason: podDiagnostic[3],
+        message: 'ready=' + podDiagnostic[4] + (podDiagnostic[5] ? ' node=' + podDiagnostic[5] : ''),
+      })
+      continue
+    }
+
+    const eventDiagnostic = line.match(/^Kubernetes warning diagnostic namespace=(\\S+) object=(\\S+) reason=(\\S+) count=(\\d+) message=(.*)$/)
+    if (eventDiagnostic) {
+      diagnostics.push({
+        type: 'event',
+        namespace: eventDiagnostic[1],
+        name: eventDiagnostic[2],
+        reason: eventDiagnostic[3],
+        message: eventDiagnostic[5] + (Number(eventDiagnostic[4]) > 1 ? ' (×' + eventDiagnostic[4] + ')' : ''),
+      })
+      continue
+    }
+
+    if (line.startsWith('Kubernetes diagnostics unavailable') || line.startsWith('Kubernetes diagnostics:')) {
+      diagnosticNotes.push(line)
     }
   }
 
@@ -63,5 +116,7 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
       const statusOrder = (status: string) => status === 'Unknown' ? 0 : status === 'InProgress' ? 1 : 2
       return statusOrder(a.actualStatus) - statusOrder(b.actualStatus) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)
     }),
+    diagnostics,
+    diagnosticNotes,
   }
 }
