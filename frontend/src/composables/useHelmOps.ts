@@ -61,6 +61,18 @@ export function helmOpLabel(op: string): string {
   return te(key) ? t(key) : op
 }
 
+/** Resolve backend phase identifiers into localized UI labels. */
+export function helmPhaseLabel(phase: string): string {
+  if (phase === 'Loading chart…') return t('helm.ops_panel.loadingChart')
+  if (phase === 'Installing and waiting for readiness…') return t('helm.ops_panel.installingWait')
+  if (phase === 'Applying changes and waiting for readiness…') return t('helm.ops_panel.applyingWait')
+  if (phase === 'Uninstalling release…') return t('helm.ops_panel.uninstalling')
+  if (phase === 'Canceling…') return t('helm.ops_panel.canceling')
+  const rollback = phase.match(/^Rolling back to revision (\\d+)…$/)
+  if (rollback) return t('helm.ops_panel.rollbackToRevision', { revision: rollback[1] })
+  return phase
+}
+
 /** Активные и недавно завершённые операции (завершённые без ошибки скрываются сами) */
 export const helmOps = ref<HelmOp[]>([])
 
