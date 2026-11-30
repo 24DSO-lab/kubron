@@ -267,7 +267,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .hi-progress-section li { margin: 3px 0; overflow-wrap: anywhere; }
 .hi-resource-status { color: var(--warn); }
 .hi-diagnostics { padding-top: 8px; border-top: 1px solid var(--surface-0); }
-.hi-diagnostic-hint { margin: 4px 0 8px; padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--surface-1); color: var(--text-muted); }
+.hi-diagnostic-hint { margin: 4px 0 8px; padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--surface-0); color: var(--text-muted); }
 .hi-diagnostic-type { color: var(--text-muted); margin-right: 6px; }
 .hi-diagnostics li { overflow-wrap: anywhere; }
 .hi-live-raw { margin-top: 8px; font-size: 12px; }
