@@ -170,10 +170,29 @@ func TestResolveChartURL(t *testing.T) {
 			t.Errorf("%q: got %q, %v (want %q)", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"oci://x/y", "file:///etc/passwd", "ftp://x/y"} {
+	for _, in := range []string{
+		"oci://registry-1.docker.io/bitnamicharts/flux",
+		"OCI://registry.example.com/team/charts/flux",
+	} {
+		got, err := resolveChartURL("https://r.io/stable", in)
+		if err != nil || !strings.EqualFold(got, in) {
+			t.Errorf("%q: got %q, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"file:///etc/passwd", "ftp://x/y", "oci://", "oci:///charts/flux", "oci://registry.example.com", "oci://user:pass@registry.example.com/charts/flux", "oci://registry.example.com/charts/../flux", "oci://registry.example.com/charts/flux?tag=1.0.0", "oci://registry.example.com/charts/flux#fragment"} {
 		if _, err := resolveChartURL("https://r.io/stable", bad); err == nil {
 			t.Errorf("%q must be rejected", bad)
 		}
+	}
+}
+
+func TestParseOCIChartURL(t *testing.T) {
+	r, chart, err := parseOCIChartURL("oci://registry-1.docker.io/bitnamicharts/flux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.URL != "oci://registry-1.docker.io/bitnamicharts" || chart != "flux" || len(r.Charts) != 1 || r.Charts[0] != chart {
+		t.Fatalf("unexpected OCI reference: repo=%+v chart=%q", r, chart)
 	}
 }
 
