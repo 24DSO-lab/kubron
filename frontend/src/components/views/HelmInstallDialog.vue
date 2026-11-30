@@ -135,7 +135,7 @@ import { useI18n } from 'vue-i18n'
 import MonacoEditor from '../resource/MonacoEditor.vue'
 import MonacoReadonly from '../resource/MonacoReadonly.vue'
 import { callApp } from '../../resources/wails'
-import { cancelHelmOp, helmOps, runHelmOp, summarizeHelmProgress } from '../../composables/useHelmOps'
+import { cancelHelmOp, emptyHelmProgressSummary, helmOps, runHelmOp } from '../../composables/useHelmOps'
 import { useK8s } from '../../composables/useK8s'
 import { useNotifications } from '../../composables/useNotifications'
 import { errorText } from '../../composables/errorText'
@@ -167,7 +167,7 @@ const error = ref('')
 const pressedOverlay = ref(false)
 const activeOpId = ref('')
 const liveOp = computed(() => helmOps.value.find(o => o.opId === activeOpId.value))
-const liveSummary = computed(() => summarizeHelmProgress(liveOp.value?.lines ?? []))
+const liveSummary = computed(() => liveOp.value?.progressSummary ?? emptyHelmProgressSummary())
 
 const namespaceNames = computed(() => (namespaces.value ?? []).map(n => n.name))
 const nameBad = computed(() => releaseName.value !== '' && (releaseName.value.length > 53 || !RELEASE.test(releaseName.value)))
