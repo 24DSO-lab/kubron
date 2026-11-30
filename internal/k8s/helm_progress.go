@@ -314,7 +314,7 @@ func (t *helmTracker) collectDiagnostics() {
 				continue
 			}
 			add(fmt.Sprintf("Kubernetes warning diagnostic namespace=%s object=%s reason=%s count=%d message=%s",
-				event.Namespace, event.Object, event.Reason, event.Count, event.Message))
+				event.Namespace, event.Object, event.Reason, event.Count, strings.Join(strings.Fields(event.Message), " ")))
 		}
 	}
 
