@@ -70,7 +70,10 @@
           <span>{{ liveOp.phase }}</span>
           <button v-if="liveOp.cancelable && !liveOp.done" type="button" class="btn" @click="cancelHelmOp(liveOp.opId)">{{ $t('helm.install.cancelInstall') }}</button>
         </div>
-        <pre v-if="liveOp.lines.length" class="hi-live-log">{{ liveOp.lines.slice(-6).join('\n') }}</pre>
+        <pre v-if="liveOp.lines.length" class="hi-live-log">{{ (liveLogExpanded ? liveOp.lines : liveOp.lines.slice(-6)).join('\n') }}</pre>
+        <button v-if="liveOp.lines.length > 6" type="button" class="hi-live-more" @click="liveLogExpanded = !liveLogExpanded">
+          {{ liveLogExpanded ? $t('helm.install.hideLog') : $t('helm.install.showLog', { count: liveOp.lines.length }) }}
+        </button>
       </div>
 
       <p v-if="error" class="form-error hi-error">{{ error }}</p>
@@ -128,6 +131,7 @@ const busy = ref(false)
 const error = ref('')
 const pressedOverlay = ref(false)
 const activeOpId = ref('')
+const liveLogExpanded = ref(false)
 const liveOp = computed(() => helmOps.value.find(o => o.opId === activeOpId.value))
 
 const namespaceNames = computed(() => (namespaces.value ?? []).map(n => n.name))
@@ -216,7 +220,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .hi-error { margin: 0 20px; white-space: pre-wrap; max-height: 20vh; overflow: auto; }
 .hi-live { margin: 0 20px; padding: 8px 10px; border: 1px solid var(--surface-0); border-radius: 6px; font-size: 13px; color: var(--text-muted); }
 .hi-live-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.hi-live-log { margin: 6px 0 0; padding: 6px 8px; background: #12141f; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.4; color: var(--gray-400); white-space: pre-wrap; max-height: 120px; overflow: auto; }
+.hi-live-more { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.hi-live-log { margin: 6px 0 0; padding: 6px 8px; background: #12141f; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.4; color: var(--gray-400); white-space: pre-wrap; max-height: 320px; overflow: auto; }
 .hi-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--surface-0); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .hi-primary { background: var(--blue-strong); color: #fff; }
