@@ -18,7 +18,7 @@
       <div v-for="o in running" :key="o.opId" class="ho-run">
         <span class="ho-spin" aria-hidden="true">⟳</span>
         <strong>{{ helmOpLabel(o.op) }} {{ o.release }}</strong>
-        <span class="ho-muted">{{ o.namespace }} · {{ o.phase }}</span>
+        <span class="ho-muted">{{ o.namespace }} · {{ helmPhaseLabel(o.phase) }}</span>
       </div>
     </section>
 
@@ -121,7 +121,7 @@ import { callApp } from '../../resources/wails'
 import { askConfirm } from '../../resources/confirm'
 import { can } from '../../composables/useAuth'
 import { useNotifications } from '../../composables/useNotifications'
-import { HELM_OPS, compactHelmError, helmOpLabel, helmJournalTick, helmOps, startHelmOps, summarizeHelmProgress } from '../../composables/useHelmOps'
+import { HELM_OPS, compactHelmError, helmOpLabel, helmJournalTick, helmOps, helmPhaseLabel, startHelmOps, summarizeHelmProgress } from '../../composables/useHelmOps'
 
 const { t } = useI18n()
 import { Perm } from '../../types/auth'
