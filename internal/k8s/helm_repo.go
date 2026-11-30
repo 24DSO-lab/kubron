@@ -686,7 +686,7 @@ func resolveChartURL(repoURL, ref string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return ociRef(&oci, chart), nil
+		return strings.TrimSuffix(oci.URL, "/") + "/" + chart, nil
 	}
 
 	base, err := url.Parse(repoURL + "/")
