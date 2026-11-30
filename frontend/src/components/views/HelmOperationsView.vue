@@ -85,6 +85,19 @@
                     <p v-if="detailSummary.waitingResources.length > 10" class="ho-muted">{{ $t('helm.install.moreWaitingResources', { count: detailSummary.waitingResources.length - 10 }) }}</p>
                     <p v-if="detailSummary.waitingResources.some(resource => resource.actualStatus === 'Unknown')" class="ho-muted">{{ $t('helm.install.unknownStatusNote') }}</p>
                   </template>
+                  <section v-if="detailSummary.diagnostics.length || detailSummary.diagnosticNotes.length" class="ho-diagnostics">
+                    <strong>{{ $t('helm.install.kubernetesFindings') }}</strong>
+                    <ul v-if="detailSummary.diagnostics.length">
+                      <li v-for="(diagnostic, index) in detailSummary.diagnostics" :key="diagnostic.type + '/' + diagnostic.name + '/' + index">
+                        <span class="ho-muted">{{ diagnostic.type === 'container' ? $t('helm.install.diagnosticContainer') : diagnostic.type === 'pod' ? $t('helm.install.diagnosticPod') : $t('helm.install.diagnosticEvent') }}</span>
+                        <code>{{ diagnostic.name }}</code>
+                        <strong>{{ diagnostic.reason }}</strong>
+                        <span v-if="diagnostic.message"> — {{ diagnostic.message }}</span>
+                        <span class="ho-muted"> · {{ diagnostic.namespace }}</span>
+                      </li>
+                    </ul>
+                    <p v-for="note in detailSummary.diagnosticNotes" :key="note" class="ho-muted">{{ note }}</p>
+                  </section>
                   <details class="ho-raw-log">
                     <summary>{{ $t('helm.install.rawHelmLog') }}</summary>
                     <pre class="ho-log">{{ detail.log.map((line, index) => String(index + 1).padStart(3, '0') + '  ' + line).join('\n') }}</pre>
@@ -247,5 +260,8 @@ onBeforeUnmount(() => clearTimeout(debounce))
 .ho-summary-line { margin: 4px 0; color: var(--text); font-size: 12px; }
 .ho-waiting-list { margin: 6px 0; padding-left: 18px; font-size: 12px; }
 .ho-waiting-list li { margin: 4px 0; overflow-wrap: anywhere; }
+.ho-diagnostics { margin: 10px 0; padding: 8px 0; border-top: 1px solid var(--surface-0); font-size: 12px; }
+.ho-diagnostics ul { margin: 6px 0; padding-left: 18px; }
+.ho-diagnostics li { margin: 4px 0; overflow-wrap: anywhere; }
 .ho-raw-log { margin-top: 8px; color: var(--text-muted); font-size: 12px; }
 </style>
