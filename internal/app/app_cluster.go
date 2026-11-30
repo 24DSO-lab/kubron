@@ -164,23 +164,6 @@ func (a *App) GetLastActiveCluster() string {
 	return config.LastActiveCluster
 }
 
-func (a *App) GetAppSettings() (*k8s.KubronConfig, error) {
-	if err := a.authz(auth.PermRead); err != nil {
-		return nil, err
-	}
-	return k8s.LoadKubronConfig()
-}
-
-func (a *App) SaveAppSettings(settings *k8s.KubronConfig) error {
-	if err := a.authz(auth.PermRead); err != nil {
-		return err
-	}
-	if settings == nil {
-		return errors.New("settings are required")
-	}
-	return k8s.SetLastActiveCluster(settings.LastActiveCluster)
-}
-
 func (a *App) GetActiveContext() string {
 	if a.authz(auth.PermRead) != nil {
 		return ""
