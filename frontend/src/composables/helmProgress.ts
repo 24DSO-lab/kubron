@@ -26,6 +26,59 @@ export interface HelmProgressSummary {
   diagnosticNotes: string[]
 }
 
+export function emptyHelmProgressSummary(): HelmProgressSummary {
+  return {
+    createdCount: 0,
+    createdByKind: [],
+    expectedCount: null,
+    waitingResources: [],
+    diagnostics: [],
+    diagnosticNotes: [],
+  }
+}
+
+export function mergeHelmProgressSummary(current: HelmProgressSummary, lines: string[]): HelmProgressSummary {
+  const update = summarizeHelmProgress(lines)
+  const createdByKind = new Map(current.createdByKind.map(item => [item.kind, item.count]))
+  for (const item of update.createdByKind) {
+    createdByKind.set(item.kind, (createdByKind.get(item.kind) ?? 0) + item.count)
+  }
+
+  const waiting = new Map(current.waitingResources.map(item => [
+    [item.namespace, item.kind, item.name].join('/'),
+    { ...item },
+  ]))
+  for (const item of update.waitingResources) {
+    const key = [item.namespace, item.kind, item.name].join('/')
+    const previous = waiting.get(key)
+    waiting.set(key, {
+      ...item,
+      occurrences: (previous?.occurrences ?? 0) + item.occurrences,
+    })
+  }
+
+  const diagnosticKeys = new Set(current.diagnostics.map(item => [item.type, item.name, item.reason, item.message].join('/')))
+  const diagnostics = [...current.diagnostics]
+  for (const item of update.diagnostics) {
+    const key = [item.type, item.name, item.reason, item.message].join('/')
+    if (!diagnosticKeys.has(key)) {
+      diagnosticKeys.add(key)
+      diagnostics.push(item)
+    }
+  }
+
+  return {
+    createdCount: current.createdCount + update.createdCount,
+    createdByKind: [...createdByKind.entries()]
+      .map(([kind, count]) => ({ kind, count }))
+      .sort((a, b) => b.count - a.count || a.kind.localeCompare(b.kind)),
+    expectedCount: update.expectedCount ?? current.expectedCount,
+    waitingResources: [...waiting.values()],
+    diagnostics,
+    diagnosticNotes: [...new Set([...current.diagnosticNotes, ...update.diagnosticNotes])],
+  }
+}
+
 /** Parse Helm's structured slog lines into a compact, user-oriented progress summary. */
 export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
   const created = new Map<string, number>()
