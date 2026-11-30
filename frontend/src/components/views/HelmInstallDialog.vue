@@ -65,7 +65,7 @@
         </div>
       </div>
 
-      <div v-if="busy && liveOp && step === 'preview'" class="hi-live">
+      <div v-if="liveOp && (busy || liveOp.error)" class="hi-live">
         <div class="hi-live-head">
           <span>{{ liveOp.phase }}</span>
           <button v-if="liveOp.cancelable && !liveOp.done" type="button" class="btn" @click="cancelHelmOp(liveOp.opId)">{{ $t('helm.install.cancelInstall') }}</button>
@@ -91,6 +91,19 @@
           <p v-if="liveSummary.waitingResources.length > 6" class="hi-hint">
             {{ $t('helm.install.moreWaitingResources', { count: liveSummary.waitingResources.length - 6 }) }}
           </p>
+        </section>
+        <section v-if="liveSummary.diagnostics.length || liveSummary.diagnosticNotes.length" class="hi-progress-section hi-diagnostics">
+          <strong>{{ $t('helm.install.kubernetesFindings') }}</strong>
+          <ul v-if="liveSummary.diagnostics.length">
+            <li v-for="(diagnostic, index) in liveSummary.diagnostics" :key="diagnostic.type + '/' + diagnostic.name + '/' + index">
+              <span class="hi-diagnostic-type">{{ $t('helm.install.diagnostic' + diagnostic.type.charAt(0).toUpperCase() + diagnostic.type.slice(1)) }}</span>
+              <code>{{ diagnostic.name }}</code>
+              <strong>{{ diagnostic.reason }}</strong>
+              <span v-if="diagnostic.message"> — {{ diagnostic.message }}</span>
+              <span class="hi-hint"> · {{ diagnostic.namespace }}</span>
+            </li>
+          </ul>
+          <p v-for="note in liveSummary.diagnosticNotes" :key="note" class="hi-hint">{{ note }}</p>
         </section>
         <details v-if="liveOp.lines.length" class="hi-live-raw">
           <summary>{{ $t('helm.install.rawHelmLog') }}</summary>
@@ -248,6 +261,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .hi-progress-section ul { margin: 4px 0; padding-left: 18px; }
 .hi-progress-section li { margin: 3px 0; overflow-wrap: anywhere; }
 .hi-resource-status { color: var(--warn); }
+.hi-diagnostics { padding-top: 8px; border-top: 1px solid var(--surface-0); }
+.hi-diagnostic-type { color: var(--text-muted); margin-right: 6px; }
+.hi-diagnostics li { overflow-wrap: anywhere; }
 .hi-live-raw { margin-top: 8px; font-size: 12px; }
 .hi-live-raw summary { cursor: pointer; color: var(--accent); }
 .hi-live-log { margin: 6px 0 0; padding: 6px 8px; background: #12141f; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.4; color: var(--gray-400); white-space: pre-wrap; max-height: 320px; overflow: auto; }
