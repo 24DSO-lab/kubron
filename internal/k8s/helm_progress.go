@@ -275,7 +275,7 @@ func (t *helmTracker) collectDiagnostics() {
 		add(fmt.Sprintf("Kubernetes diagnostics unavailable for Pods in namespace=%s: %v", t.ns, podErr))
 	} else {
 		for _, pod := range pods {
-			notReady := pod.Status != "Running" && pod.Status != "Succeeded"
+			notReady := pod.Status != "Running" && pod.Status != "Succeeded" && pod.Status != "Completed"
 			if ready := strings.Split(pod.Ready, "/"); len(ready) == 2 && ready[0] != ready[1] {
 				notReady = true
 			}
