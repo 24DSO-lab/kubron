@@ -7,6 +7,7 @@ import { onEvent } from '../platform/events'
 import { callApp } from '../resources/wails'
 import { errorText } from './errorText'
 import { emptyHelmProgressSummary, mergeHelmProgressSummary } from './helmProgress'
+import type { HelmProgressSummary } from './helmProgress'
 export { emptyHelmProgressSummary, mergeHelmProgressSummary, summarizeHelmProgress } from './helmProgress'
 export type { HelmProgressDiagnostic, HelmProgressResource, HelmProgressSummary } from './helmProgress'
 
@@ -25,7 +26,7 @@ export interface HelmOp {
   release: string
   phase: string
   lines: string[]
-  progressSummary: import('./helmProgress').HelmProgressSummary
+  progressSummary: HelmProgressSummary
   startedAt: number
   /** Время с момента запуска по данным бэкенда (мс); интерфейс считает своё из startedAt */
   elapsedMs: number
