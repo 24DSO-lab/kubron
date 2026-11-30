@@ -271,6 +271,9 @@ func (t *helmTracker) collectDiagnostics() {
 	} else {
 		for _, pod := range pods {
 			notReady := pod.Status != "Running" && pod.Status != "Succeeded"
+			if ready := strings.Split(pod.Ready, "/"); len(ready) == 2 && ready[0] != ready[1] {
+				notReady = true
+			}
 			for _, container := range pod.Containers {
 				if container.IsEphemeral {
 					continue
