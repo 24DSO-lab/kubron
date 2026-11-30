@@ -39,15 +39,15 @@ export const HELM_OPS = ['install', 'upgrade', 'rollback', 'uninstall'] as const
 /** Collapse repeated Helm readiness messages while preserving the original error in the details view. */
 export function compactHelmError(value: string): string {
   if (!value) return ''
-  const pattern = /waiting for resource namespace=\\S+ name=\\S+ kind=\\S+ expectedStatus=\\S+ actualStatus=\\S+/g
+  const pattern = /waiting for resource namespace=\S+ name=\S+ kind=\S+ expectedStatus=\S+ actualStatus=\S+/g
   const matches = value.match(pattern) ?? []
-  const prefix = value.replace(pattern, '').replace(/\\s+/g, ' ').trim()
+  const prefix = value.replace(pattern, '').replace(/\s+/g, ' ').trim()
   const unique = [...new Set(matches)]
   const repeated = unique.map(line => {
     const count = matches.filter(item => item === line).length
     return count > 1 ? line + ' (×' + count + ')' : line
   })
-  return [prefix, ...repeated].filter(Boolean).join('\\n')
+  return [prefix, ...repeated].filter(Boolean).join('\n')
 }
 
 /** Подпись операции на языке интерфейса. Считается при вызове (в рендере), а не при загрузке модуля */
