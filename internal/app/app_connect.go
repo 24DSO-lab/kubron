@@ -83,11 +83,6 @@ func (a *App) finishConnect(clusterID string) error {
 		return err
 	}
 	if a.sessionID == "" {
-		config, _ := k8s.LoadKubronConfig()
-		if config == nil {
-			config = &k8s.KubronConfig{}
-		}
-		config.LastActiveCluster = clusterID
 		_ = k8s.SetLastActiveCluster(clusterID) // remembering the last cluster is not critical
 	}
 	return a.k8sMgr.TestConnection()
