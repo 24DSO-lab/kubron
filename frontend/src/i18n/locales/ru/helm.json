@@ -247,6 +247,12 @@
     "upgrade": "Обновление",
     "rollback": "Откат",
     "uninstall": "Удаление",
+    "loadingChart": "Загрузка Chart…",
+    "installingWait": "Установка и ожидание готовности…",
+    "applyingWait": "Применение изменений и ожидание готовности…",
+    "rollbackToRevision": "Откат к ревизии {revision}…",
+    "uninstalling": "Удаление релиза…",
+    "canceling": "Отмена…",
     "starting": "Запуск…"
   },
   "namespace_select": {
