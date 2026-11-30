@@ -96,7 +96,7 @@
           <strong>{{ $t('helm.install.kubernetesFindings') }}</strong>
           <ul v-if="liveSummary.diagnostics.length">
             <li v-for="(diagnostic, index) in liveSummary.diagnostics" :key="diagnostic.type + '/' + diagnostic.name + '/' + index">
-              <span class="hi-diagnostic-type">{{ $t('helm.install.diagnostic' + diagnostic.type.charAt(0).toUpperCase() + diagnostic.type.slice(1)) }}</span>
+              <span class="hi-diagnostic-type">{{ diagnostic.type === 'container' ? $t('helm.install.diagnosticContainer') : diagnostic.type === 'pod' ? $t('helm.install.diagnosticPod') : $t('helm.install.diagnosticEvent') }}</span>
               <code>{{ diagnostic.name }}</code>
               <strong>{{ diagnostic.reason }}</strong>
               <span v-if="diagnostic.message"> — {{ diagnostic.message }}</span>
