@@ -26,6 +26,20 @@ export interface HelmProgressSummary {
   diagnosticNotes: string[]
 }
 
+/** Collapse identical log records while retaining the number of occurrences. */
+export function compactHelmLog(lines: string[]): string[] {
+  const counts = new Map<string, number>()
+  const order: string[] = []
+  for (const line of lines) {
+    if (!counts.has(line)) order.push(line)
+    counts.set(line, (counts.get(line) ?? 0) + 1)
+  }
+  return order.map(line => {
+    const count = counts.get(line) ?? 1
+    return count > 1 ? line + ' (×' + count + ')' : line
+  })
+}
+
 export function emptyHelmProgressSummary(): HelmProgressSummary {
   return {
     createdCount: 0,
