@@ -67,8 +67,28 @@
                   </details>
                 </section>
                 <section v-if="detail.log && detail.log.length" class="ho-log-block">
-                  <strong>{{ $t('helm.operations.helmLog') }}</strong>
-                  <pre class="ho-log">{{ detail.log.map((line, index) => String(index + 1).padStart(3, '0') + '  ' + line).join('\n') }}</pre>
+                  <strong>{{ $t('helm.operations.progressSummary') }}</strong>
+                  <template v-if="detailSummary.createdCount">
+                    <p class="ho-summary-line">{{ $t('helm.install.createdResources', { count: detailSummary.createdCount }) }}</p>
+                    <p class="ho-summary-line">{{ detailSummary.createdByKind.map(item => item.kind + ': ' + item.count).join(' · ') }}</p>
+                  </template>
+                  <template v-if="detailSummary.expectedCount !== null">
+                    <p class="ho-summary-line">{{ $t('helm.install.waitingForResources', { count: detailSummary.expectedCount }) }}</p>
+                    <ul v-if="detailSummary.waitingResources.length" class="ho-waiting-list">
+                      <li v-for="resource in detailSummary.waitingResources.slice(0, 10)" :key="resource.namespace + '/' + resource.kind + '/' + resource.name">
+                        <code>{{ resource.kind }} {{ resource.name }}</code>
+                        — {{ resource.actualStatus === 'Unknown' ? $t('helm.install.statusUnknown') : resource.actualStatus === 'InProgress' ? $t('helm.install.statusProgressing') : resource.actualStatus }}
+                        <span class="ho-muted">{{ resource.namespace || $t('helm.install.clusterScope') }}</span>
+                        <span v-if="resource.occurrences > 1" class="ho-muted"> (×{{ resource.occurrences }})</span>
+                      </li>
+                    </ul>
+                    <p v-if="detailSummary.waitingResources.length > 10" class="ho-muted">{{ $t('helm.install.moreWaitingResources', { count: detailSummary.waitingResources.length - 10 }) }}</p>
+                    <p v-if="detailSummary.waitingResources.some(resource => resource.actualStatus === 'Unknown')" class="ho-muted">{{ $t('helm.install.unknownStatusNote') }}</p>
+                  </template>
+                  <details class="ho-raw-log">
+                    <summary>{{ $t('helm.install.rawHelmLog') }}</summary>
+                    <pre class="ho-log">{{ detail.log.map((line, index) => String(index + 1).padStart(3, '0') + '  ' + line).join('\n') }}</pre>
+                  </details>
                 </section>
                 <p v-else-if="!detail.error" class="ho-muted">{{ $t('helm.operations.emptyLog') }}</p>
               </template>
@@ -88,7 +108,7 @@ import { callApp } from '../../resources/wails'
 import { askConfirm } from '../../resources/confirm'
 import { can } from '../../composables/useAuth'
 import { useNotifications } from '../../composables/useNotifications'
-import { HELM_OPS, compactHelmError, helmOpLabel, helmJournalTick, helmOps, startHelmOps } from '../../composables/useHelmOps'
+import { HELM_OPS, compactHelmError, helmOpLabel, helmJournalTick, helmOps, startHelmOps, summarizeHelmProgress } from '../../composables/useHelmOps'
 
 const { t } = useI18n()
 import { Perm } from '../../types/auth'
@@ -119,6 +139,7 @@ const openId = ref('')
 const detail = ref<Rec | null>(null)
 const detailLoading = ref(false)
 const detailError = ref('')
+const detailSummary = computed(() => summarizeHelmProgress(detail.value?.log ?? []))
 
 function formatTime(iso: string) {
   const d = new Date(iso)
@@ -222,5 +243,9 @@ onBeforeUnmount(() => clearTimeout(debounce))
 .ho-error-block > strong, .ho-log-block > strong { display: block; margin-bottom: 6px; font-size: 12px; color: var(--text); }
 .ho-error-summary { margin: 0; padding: 8px 10px; border-left: 3px solid var(--danger); background: rgba(var(--danger-rgb), 0.08); color: var(--red-soft); font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ho-raw-error { margin-top: 6px; color: var(--text-muted); font-size: 12px; }
-.ho-raw-error summary { cursor: pointer; }
+.ho-raw-error summary, .ho-raw-log summary { cursor: pointer; }
+.ho-summary-line { margin: 4px 0; color: var(--text); font-size: 12px; }
+.ho-waiting-list { margin: 6px 0; padding-left: 18px; font-size: 12px; }
+.ho-waiting-list li { margin: 4px 0; overflow-wrap: anywhere; }
+.ho-raw-log { margin-top: 8px; color: var(--text-muted); font-size: 12px; }
 </style>
