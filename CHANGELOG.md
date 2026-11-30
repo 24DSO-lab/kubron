@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-
 ### Added
+
+- **Helm OCI index URLs:** Chart Catalog can now download chart packages from `oci://` URLs published in a traditional Helm `index.yaml`, including README and values, while reusing the existing OCI registry client and its network protections.
 
 - **Single sign-on:** sign-in through standard OpenID Connect (Keycloak, Authentik, Microsoft Entra ID and any compatible IdP) in Web and Desktop, using Authorization Code + PKCE.
 - **OIDC web sign-in:** the web server now supports browser OIDC login and callback, creates standard Kubron sessions, exposes SSO capabilities in `AuthStatus`, and can disable local password login.

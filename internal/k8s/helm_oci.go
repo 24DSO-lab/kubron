@@ -718,7 +718,7 @@ func loadHelmChart(ctx context.Context, sc *helmScope, repoName, chartName, vers
 	if err != nil {
 		return nil, err
 	}
-	return downloadHelmChart(ctx, e, cv)
+	return downloadHelmChart(ctx, sc, e, cv)
 }
 
 // helmPackageFromChart собирает карточку чарта по самому архиву (метаданные из Chart.yaml).

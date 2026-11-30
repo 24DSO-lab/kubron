@@ -675,15 +675,23 @@ func (m *Manager) GetHelmChartVersions(repoName, chartName string) ([]HelmChartV
 	return out, nil
 }
 
-// resolveChartURL превращает ссылку из index.yaml (может быть относительной) в абсолютную http(s).
+// resolveChartURL превращает ссылку из index.yaml (может быть относительной) в абсолютный HTTP(S) или OCI URL.
 func resolveChartURL(repoURL, ref string) (string, error) {
-	base, err := url.Parse(repoURL + "/")
-	if err != nil {
-		return "", err
-	}
 	r, err := url.Parse(ref)
 	if err != nil {
 		return "", fmt.Errorf("invalid chart URL: %w", err)
+	}
+	if strings.EqualFold(r.Scheme, "oci") {
+		oci, chart, err := parseOCIChartURL(ref)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSuffix(oci.URL, "/") + "/" + chart, nil
+	}
+
+	base, err := url.Parse(repoURL + "/")
+	if err != nil {
+		return "", err
 	}
 	abs := base.ResolveReference(r)
 	if abs.Scheme != "http" && abs.Scheme != "https" {
@@ -691,6 +699,33 @@ func resolveChartURL(repoURL, ref string) (string, error) {
 	}
 	abs.User = nil
 	return abs.String(), nil
+}
+
+// parseOCIChartURL validates an absolute OCI chart reference and separates its registry path from the chart name.
+func parseOCIChartURL(raw string) (ociRepo, string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ociRepo{}, "", fmt.Errorf("invalid OCI chart URL: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "oci") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return ociRepo{}, "", errors.New("invalid OCI chart URL")
+	}
+	path := strings.Trim(u.Path, "/")
+	parts := strings.Split(path, "/")
+	if path == "" {
+		return ociRepo{}, "", errors.New("OCI chart URL has no chart name")
+	}
+	for _, part := range parts {
+		if err := validateHelmOCIChartName(part); err != nil {
+			return ociRepo{}, "", fmt.Errorf("invalid OCI chart URL: %w", err)
+		}
+	}
+	chart := parts[len(parts)-1]
+	base := "oci://" + strings.ToLower(u.Host)
+	if len(parts) > 1 {
+		base += "/" + strings.Join(parts[:len(parts)-1], "/")
+	}
+	return ociRepo{URL: base, PlainHTTP: ociLoopbackHost(u.Host), Charts: []string{chart}}, chart, nil
 }
 
 // lookupHelmChartVersion находит запись чарта в индексе репозитория (version == "" — последняя).
@@ -713,11 +748,33 @@ func lookupHelmChartVersion(sc *helmScope, repoName, chartName, version string) 
 	return e, cv, nil
 }
 
-// downloadHelmChart скачивает архив чарта (с лимитом размера), сверяет digest из index.yaml и разбирает чарт.
-func downloadHelmChart(ctx context.Context, e *repo.Entry, cv *repo.ChartVersion) (*chartv2.Chart, error) {
+// downloadHelmChart downloads a chart with size limits; HTTP archives are checked against the index digest, OCI layers by the registry client.
+func downloadHelmChart(ctx context.Context, sc *helmScope, e *repo.Entry, cv *repo.ChartVersion) (*chartv2.Chart, error) {
 	chartURL, err := resolveChartURL(e.URL, cv.URLs[0])
 	if err != nil {
 		return nil, err
+	}
+	if strings.HasPrefix(chartURL, "oci://") {
+		oci, chart, err := parseOCIChartURL(chartURL)
+		if err != nil {
+			return nil, err
+		}
+		// OCI credentials are scoped to a registry host, not to an individual chart path.
+		if repos, err := sc.repos(); err == nil {
+			for _, configured := range repos {
+				if configured.Kind != helmKindOCI {
+					continue
+				}
+				credentials := ociFromRecord(configured)
+				if ociRepoHost(credentials) == ociRepoHost(oci) && credentials.Username != "" {
+					oci.Username = credentials.Username
+					oci.Password = credentials.Password
+					oci.PlainHTTP = credentials.PlainHTTP
+					break
+				}
+			}
+		}
+		return sc.ociPull(ctx, oci, chart, cv.Version)
 	}
 	data, err := helmGet(ctx, e, chartURL, helmChartMaxBytes)
 	if err != nil {
@@ -761,7 +818,7 @@ func (m *Manager) GetHelmChartPackage(repoName, chartName, version string) (*Hel
 		return cached, nil
 	}
 
-	c, err := downloadHelmChart(context.Background(), e, cv)
+	c, err := downloadHelmChart(context.Background(), sc, e, cv)
 	if err != nil {
 		return nil, err
 	}
