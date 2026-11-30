@@ -172,14 +172,16 @@ func TestResolveChartURL(t *testing.T) {
 	}
 	for _, in := range []string{
 		"oci://registry-1.docker.io/bitnamicharts/flux",
+		"oci://registry-1.docker.io/bitnamicharts/flux:2.4.36",
 		"OCI://registry.example.com/team/charts/flux",
+		"OCI://registry.example.com/team/charts/flux:1.2.3",
 	} {
 		got, err := resolveChartURL("https://r.io/stable", in)
 		if err != nil || !strings.EqualFold(got, in) {
 			t.Errorf("%q: got %q, %v", in, got, err)
 		}
 	}
-	for _, bad := range []string{"file:///etc/passwd", "ftp://x/y", "oci://", "oci:///charts/flux", "oci://registry.example.com", "oci://user:pass@registry.example.com/charts/flux", "oci://registry.example.com/charts/../flux", "oci://registry.example.com/charts/flux?tag=1.0.0", "oci://registry.example.com/charts/flux#fragment"} {
+	for _, bad := range []string{"file:///etc/passwd", "ftp://x/y", "oci://", "oci:///charts/flux", "oci://registry.example.com", "oci://user:pass@registry.example.com/charts/flux", "oci://registry.example.com/charts/../flux", "oci://registry.example.com/charts/flux?tag=1.0.0", "oci://registry.example.com/charts/flux#fragment", "oci://registry.example.com/charts/:2.4.36", "oci://registry.example.com/charts/flux:"} {
 		if _, err := resolveChartURL("https://r.io/stable", bad); err == nil {
 			t.Errorf("%q must be rejected", bad)
 		}
