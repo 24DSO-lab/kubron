@@ -166,6 +166,14 @@
     "installBtn": "Установить",
     "showLog": "Показать все строки журнала ({count})",
     "hideLog": "Показать последние строки",
+    "createdResources": "Создано ресурсов: {count}",
+    "waitingForResources": "Ожидаем готовности ресурсов: {count}",
+    "statusUnknown": "статус пока не получен",
+    "statusProgressing": "в процессе",
+    "clusterScope": "уровень кластера",
+    "unknownStatusNote": "Unknown не является причиной ошибки: Helm пока не получил определённый статус этого ресурса.",
+    "moreWaitingResources": "и ещё {count} ресурсов проверяются",
+    "rawHelmLog": "Показать исходный вывод Helm",
     "nsBad2": "некорректный namespace"
   },
   "upgrade": {
