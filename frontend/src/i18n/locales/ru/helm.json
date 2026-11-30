@@ -179,7 +179,8 @@
     "diagnosticContainer": "Контейнер",
     "diagnosticPod": "Pod",
     "diagnosticEvent": "Предупреждение Kubernetes",
-    "nsBad2": "некорректный namespace"
+    "nsBad2": "некорректный namespace",
+    "imagePullHint": "Kubernetes не может загрузить один или несколько образов контейнеров. Точная причина (реестр, имя образа, авторизация или сеть) указана в предупреждающих событиях ниже."
   },
   "upgrade": {
     "noWritePerm": "Изменение values требует права на запись",
