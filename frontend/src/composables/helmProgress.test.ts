@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest'
-import { emptyHelmProgressSummary, mergeHelmProgressSummary, summarizeHelmProgress } from './helmProgress'
+import { compactHelmLog, emptyHelmProgressSummary, mergeHelmProgressSummary, summarizeHelmProgress } from './helmProgress'
 
 describe('summarizeHelmProgress', () => {
   it('groups created resources by kind and counts expected resources', () => {
@@ -123,5 +123,25 @@ describe('summarizeHelmProgress', () => {
       diagnostics: [],
       diagnosticNotes: [],
     })
+  })
+})
+
+describe('compactHelmLog', () => {
+  it('groups identical records and keeps their first-seen order', () => {
+    expect(compactHelmLog([
+      'waiting for resources count=124',
+      'waiting for resource namespace=flux name=source-controller kind=Deployment expectedStatus=Current actualStatus=InProgress',
+      'waiting for resources count=124',
+      'waiting for resource namespace=flux name=source-controller kind=Deployment expectedStatus=Current actualStatus=InProgress',
+      'Created resource via patch namespace=flux name=source-controller gvk=apps/v1, Kind=Deployment',
+    ])).toEqual([
+      'waiting for resources count=124 (×2)',
+      'waiting for resource namespace=flux name=source-controller kind=Deployment expectedStatus=Current actualStatus=InProgress (×2)',
+      'Created resource via patch namespace=flux name=source-controller gvk=apps/v1, Kind=Deployment',
+    ])
+  })
+
+  it('returns an empty list for an empty log', () => {
+    expect(compactHelmLog([])).toEqual([])
   })
 })
