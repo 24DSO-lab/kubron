@@ -301,6 +301,7 @@ func (t *helmTracker) collectDiagnostics() {
 	if eventErr != nil {
 		add(fmt.Sprintf("Kubernetes diagnostics unavailable for Events in namespace=%s: %v", t.ns, eventErr))
 	} else {
+		relatedWarningEvents := 0
 		for _, event := range events {
 			if event.Type != "Warning" {
 				continue
@@ -313,8 +314,12 @@ func (t *helmTracker) collectDiagnostics() {
 			if !relevant {
 				continue
 			}
+			relatedWarningEvents++
 			add(fmt.Sprintf("Kubernetes warning diagnostic namespace=%s object=%s reason=%s count=%d message=%s",
 				event.Namespace, event.Object, event.Reason, event.Count, strings.Join(strings.Fields(event.Message), " ")))
+		}
+		if relatedWarningEvents == 0 {
+			add(fmt.Sprintf("Kubernetes diagnostics: no related Warning Events found in namespace=%s", t.ns))
 		}
 	}
 
