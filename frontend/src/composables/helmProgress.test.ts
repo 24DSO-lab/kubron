@@ -22,6 +22,8 @@ describe('summarizeHelmProgress', () => {
     ])
     expect(summary.expectedCount).toBe(124)
     expect(summary.waitingResources).toEqual([])
+    expect(summary.diagnostics).toEqual([])
+    expect(summary.diagnosticNotes).toEqual([])
   })
 
   it('deduplicates repeated readiness messages and keeps the latest status', () => {
@@ -48,6 +50,40 @@ describe('summarizeHelmProgress', () => {
         occurrences: 2,
       },
     ])
+    expect(summary.diagnostics).toEqual([])
+    expect(summary.diagnosticNotes).toEqual([])
+  })
+
+  it('parses Kubernetes container, Pod and Warning Event findings', () => {
+    const summary = summarizeHelmProgress([
+      'Kubernetes container diagnostic namespace=flux pod=flux-source-controller-abc container=manager state=ImagePullBackOff restarts=0',
+      'Kubernetes pod diagnostic namespace=flux name=flux-source-controller-abc status=Pending ready=0/1 node=',
+      'Kubernetes warning diagnostic namespace=flux object=Pod/flux-source-controller-abc reason=Failed count=2 message=Failed to pull image',
+    ])
+
+    expect(summary.diagnostics).toEqual([
+      {
+        type: 'container',
+        namespace: 'flux',
+        name: 'flux-source-controller-abc/manager',
+        reason: 'ImagePullBackOff',
+        message: 'restarts=0',
+      },
+      {
+        type: 'pod',
+        namespace: 'flux',
+        name: 'flux-source-controller-abc',
+        reason: 'Pending',
+        message: 'ready=0/1',
+      },
+      {
+        type: 'event',
+        namespace: 'flux',
+        name: 'Pod/flux-source-controller-abc',
+        reason: 'Failed',
+        message: 'Failed to pull image (×2)',
+      },
+    ])
   })
 
   it('returns an empty summary for unrelated or empty log lines', () => {
@@ -56,6 +92,8 @@ describe('summarizeHelmProgress', () => {
       createdByKind: [],
       expectedCount: null,
       waitingResources: [],
+      diagnostics: [],
+      diagnosticNotes: [],
     })
   })
 })
