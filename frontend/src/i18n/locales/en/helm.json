@@ -179,7 +179,8 @@
     "diagnosticContainer": "Container",
     "diagnosticPod": "Pod",
     "diagnosticEvent": "Warning event",
-    "nsBad2": "invalid namespace name"
+    "nsBad2": "invalid namespace name",
+    "imagePullHint": "Kubernetes cannot pull one or more container images. Check the Warning Events below for the exact registry, image, authentication, or network error."
   },
   "upgrade": {
     "noWritePerm": "Changing values requires write permission",

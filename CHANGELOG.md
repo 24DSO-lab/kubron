@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Improved
 
-- **Helm installation progress:** group created resources by kind, summarize readiness waits and repeated resource statuses, collect Pod/container states and related Kubernetes Warning Events after a readiness timeout, and keep raw Helm output available on demand.
+- **Helm installation progress:** group created resources by kind, summarize readiness waits and repeated resource statuses, collect Pod/container states and related Kubernetes Warning Events after a readiness timeout, explain image-pull failures, and keep raw Helm output available on demand.
 
 ### Fixed
 
-- **Helm installation diagnostics:** repeated readiness timeout messages are summarized instead of flooding the operation panel; the install dialog can expand the live log, and operation history separates the concise error summary from the raw error and Helm output.
+- **Helm installation diagnostics:** repeated readiness timeout messages are summarized instead of flooding the operation panel; the install dialog can expand the live log, scroll its content independently while keeping controls visible, and operation history separates the concise error summary from the raw error and Helm output.
 
 ### Added
 

@@ -263,12 +263,21 @@ func (t *helmTracker) collectDiagnostics() {
 	affectedPods := make(map[string]bool)
 	diagnosticCount := 0
 	const maxDiagnostics = 20
+	const maxResourceDiagnostics = 12 // reserve room for the Warning Events that explain failures
+	resourceDiagnosticCount := 0
 	add := func(line string) {
 		if diagnosticCount >= maxDiagnostics {
 			return
 		}
 		t.addLine(line)
 		diagnosticCount++
+	}
+	addResource := func(line string) {
+		if resourceDiagnosticCount >= maxResourceDiagnostics {
+			return
+		}
+		add(line)
+		resourceDiagnosticCount++
 	}
 
 	if podErr != nil {
@@ -286,13 +295,13 @@ func (t *helmTracker) collectDiagnostics() {
 				if container.State != "" && container.State != "running" && container.State != "unknown" && container.State != "Completed" {
 					notReady = true
 					affectedPods[pod.Name] = true
-					add(fmt.Sprintf("Kubernetes container diagnostic namespace=%s pod=%s container=%s state=%s restarts=%d",
+					addResource(fmt.Sprintf("Kubernetes container diagnostic namespace=%s pod=%s container=%s state=%s restarts=%d",
 						pod.Namespace, pod.Name, container.Name, container.State, container.RestartCount))
 				}
 			}
 			if notReady {
 				affectedPods[pod.Name] = true
-				add(fmt.Sprintf("Kubernetes pod diagnostic namespace=%s name=%s status=%s ready=%s node=%s",
+				addResource(fmt.Sprintf("Kubernetes pod diagnostic namespace=%s name=%s status=%s ready=%s node=%s",
 					pod.Namespace, pod.Name, pod.Status, pod.Ready, pod.Node))
 			}
 		}
@@ -301,6 +310,7 @@ func (t *helmTracker) collectDiagnostics() {
 	if eventErr != nil {
 		add(fmt.Sprintf("Kubernetes diagnostics unavailable for Events in namespace=%s: %v", t.ns, eventErr))
 	} else {
+		relatedWarningEvents := 0
 		for _, event := range events {
 			if event.Type != "Warning" {
 				continue
@@ -313,8 +323,12 @@ func (t *helmTracker) collectDiagnostics() {
 			if !relevant {
 				continue
 			}
+			relatedWarningEvents++
 			add(fmt.Sprintf("Kubernetes warning diagnostic namespace=%s object=%s reason=%s count=%d message=%s",
 				event.Namespace, event.Object, event.Reason, event.Count, strings.Join(strings.Fields(event.Message), " ")))
+		}
+		if relatedWarningEvents == 0 {
+			add(fmt.Sprintf("Kubernetes diagnostics: no related Warning Events found in namespace=%s", t.ns))
 		}
 	}
 

@@ -11,6 +11,7 @@
         <button type="button" class="hi-close" :aria-label="$t('common.close')" :disabled="busy" @click="close">✕</button>
       </header>
 
+      <div class="hi-content">
       <div v-if="step === 'form'" class="hi-body">
         <div class="hi-fields">
           <label class="hi-field">{{ $t('helm.install.releaseName') }}
@@ -94,6 +95,7 @@
         </section>
         <section v-if="liveSummary.diagnostics.length || liveSummary.diagnosticNotes.length" class="hi-progress-section hi-diagnostics">
           <strong>{{ $t('helm.install.kubernetesFindings') }}</strong>
+          <p v-if="imagePullIssue" class="hi-diagnostic-hint">{{ $t('helm.install.imagePullHint') }}</p>
           <ul v-if="liveSummary.diagnostics.length">
             <li v-for="(diagnostic, index) in liveSummary.diagnostics" :key="diagnostic.type + '/' + diagnostic.name + '/' + index">
               <span class="hi-diagnostic-type">{{ diagnostic.type === 'container' ? $t('helm.install.diagnosticContainer') : diagnostic.type === 'pod' ? $t('helm.install.diagnosticPod') : $t('helm.install.diagnosticEvent') }}</span>
@@ -112,6 +114,7 @@
       </div>
 
       <p v-if="error" class="form-error hi-error">{{ error }}</p>
+      </div>
 
       <footer class="hi-foot">
         <template v-if="step === 'form'">
@@ -168,6 +171,7 @@ const pressedOverlay = ref(false)
 const activeOpId = ref('')
 const liveOp = computed(() => helmOps.value.find(o => o.opId === activeOpId.value))
 const liveSummary = computed(() => liveOp.value?.progressSummary ?? emptyHelmProgressSummary())
+const imagePullIssue = computed(() => liveSummary.value.diagnostics.some(d => d.reason === 'ImagePullBackOff' || d.reason === 'ErrImagePull'))
 
 const namespaceNames = computed(() => (namespaces.value ?? []).map(n => n.name))
 const nameBad = computed(() => releaseName.value !== '' && (releaseName.value.length > 53 || !RELEASE.test(releaseName.value)))
@@ -230,12 +234,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 <style scoped>
 .hi-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; padding: 24px; }
-.hi-dialog { width: min(1100px, 100%); max-height: 100%; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--surface-0); border-radius: 10px; text-align: left; }
-.hi-head { display: flex; justify-content: space-between; align-items: flex-start; padding: 16px 20px; border-bottom: 1px solid var(--surface-0); }
+.hi-dialog { width: min(1100px, 100%); height: min(900px, calc(100dvh - 48px)); max-height: calc(100dvh - 48px); min-height: 0; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--surface-0); border-radius: 10px; text-align: left; }
+.hi-head { display: flex; justify-content: space-between; align-items: flex-start; padding: 16px 20px; border-bottom: 1px solid var(--surface-0); flex: 0 0 auto; }
+.hi-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .hi-title { font-size: 18px; color: var(--accent); font-weight: 600; }
 .hi-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .hi-close { background: transparent; border: 0; color: var(--text-muted); font-size: 16px; cursor: pointer; }
-.hi-body { padding: 16px 20px; overflow: auto; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.hi-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; min-height: 0; }
 .hi-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
 .hi-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-muted); }
 .hi-field .form-input { padding: 8px 10px; }
@@ -262,12 +267,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .hi-progress-section li { margin: 3px 0; overflow-wrap: anywhere; }
 .hi-resource-status { color: var(--warn); }
 .hi-diagnostics { padding-top: 8px; border-top: 1px solid var(--surface-0); }
+.hi-diagnostic-hint { margin: 4px 0 8px; padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--surface-0); color: var(--text-muted); }
 .hi-diagnostic-type { color: var(--text-muted); margin-right: 6px; }
 .hi-diagnostics li { overflow-wrap: anywhere; }
 .hi-live-raw { margin-top: 8px; font-size: 12px; }
 .hi-live-raw summary { cursor: pointer; color: var(--accent); }
 .hi-live-log { margin: 6px 0 0; padding: 6px 8px; background: #12141f; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.4; color: var(--gray-400); white-space: pre-wrap; max-height: 320px; overflow: auto; }
-.hi-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--surface-0); }
+.hi-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--surface-0); flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .hi-overlay { padding: 12px; }
+  .hi-dialog { width: 100%; height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); }
+  .hi-head, .hi-body, .hi-foot { padding-left: 14px; padding-right: 14px; }
+  .hi-editors, .hi-fields { grid-template-columns: 1fr; }
+  .hi-check { grid-column: auto; }
+  .hi-live, .hi-error { margin-left: 14px; margin-right: 14px; }
+}
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .hi-primary { background: var(--blue-strong); color: #fff; }
 </style>
