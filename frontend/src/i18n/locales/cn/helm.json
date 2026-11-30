@@ -166,6 +166,14 @@
     "installBtn": "安装",
     "showLog": "显示全部 {count} 行日志",
     "hideLog": "显示最近的日志行",
+    "createdResources": "已创建资源：{count}",
+    "waitingForResources": "正在等待 {count} 个资源就绪",
+    "statusUnknown": "尚未报告状态",
+    "statusProgressing": "仍在处理中",
+    "clusterScope": "集群级资源",
+    "unknownStatusNote": "Unknown 并不代表失败；Helm 尚未收到该资源的确定状态。",
+    "moreWaitingResources": "还有 {count} 个资源正在检查",
+    "rawHelmLog": "显示原始 Helm 输出",
     "nsBad2": "命名空间名称无效"
   },
   "upgrade": {
