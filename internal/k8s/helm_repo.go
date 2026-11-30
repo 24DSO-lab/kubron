@@ -759,6 +759,21 @@ func downloadHelmChart(ctx context.Context, sc *helmScope, e *repo.Entry, cv *re
 		if err != nil {
 			return nil, err
 		}
+		// OCI credentials are scoped to a registry host, not to an individual chart path.
+		if repos, err := sc.repos(); err == nil {
+			for _, configured := range repos {
+				if configured.Kind != helmKindOCI {
+					continue
+				}
+				credentials := ociFromRecord(configured)
+				if ociRepoHost(credentials) == ociRepoHost(oci) && credentials.Username != "" {
+					oci.Username = credentials.Username
+					oci.Password = credentials.Password
+					oci.PlainHTTP = credentials.PlainHTTP
+					break
+				}
+			}
+		}
 		return sc.ociPull(ctx, oci, chart, cv.Version)
 	}
 	data, err := helmGet(ctx, e, chartURL, helmChartMaxBytes)
