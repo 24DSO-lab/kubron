@@ -6,11 +6,15 @@ import { t, te } from '../i18n'
 import { onEvent } from '../platform/events'
 import { callApp } from '../resources/wails'
 import { errorText } from './errorText'
+import { emptyHelmProgressSummary, mergeHelmProgressSummary } from './helmProgress'
+import type { HelmProgressSummary } from './helmProgress'
+export { emptyHelmProgressSummary, mergeHelmProgressSummary, summarizeHelmProgress } from './helmProgress'
+export type { HelmProgressDiagnostic, HelmProgressResource, HelmProgressSummary } from './helmProgress'
 
 /** Событие бэкенда с прогрессом Helm-операции (internal/k8s/helm_progress.go) */
 const HELM_PROGRESS = 'helm:progress'
 
-const MAX_LINES = 200
+const MAX_LINES = 1000
 const AUTO_DISMISS_MS = 6000
 
 export type HelmOpKind = 'install' | 'upgrade' | 'rollback' | 'uninstall'
@@ -22,6 +26,7 @@ export interface HelmOp {
   release: string
   phase: string
   lines: string[]
+  progressSummary: HelmProgressSummary
   startedAt: number
   /** Время с момента запуска по данным бэкенда (мс); интерфейс считает своё из startedAt */
   elapsedMs: number
@@ -56,6 +61,18 @@ export function helmOpLabel(op: string): string {
   return te(key) ? t(key) : op
 }
 
+/** Resolve backend phase identifiers into localized UI labels. */
+export function helmPhaseLabel(phase: string): string {
+  if (phase === 'Loading chart…') return t('helm.ops_panel.loadingChart')
+  if (phase === 'Installing and waiting for readiness…') return t('helm.ops_panel.installingWait')
+  if (phase === 'Applying changes and waiting for readiness…') return t('helm.ops_panel.applyingWait')
+  if (phase === 'Uninstalling release…') return t('helm.ops_panel.uninstalling')
+  if (phase === 'Canceling…') return t('helm.ops_panel.canceling')
+  const rollback = phase.match(/^Rolling back to revision (\d+)…$/)
+  if (rollback) return t('helm.ops_panel.rollbackToRevision', { revision: rollback[1] })
+  return phase
+}
+
 /** Активные и недавно завершённые операции (завершённые без ошибки скрываются сами) */
 export const helmOps = ref<HelmOp[]>([])
 
@@ -85,7 +102,7 @@ function onProgress(p: any) {
   if (!o) {
     // операция запущена не из этого окна (или событие обогнало регистрацию)
     o = {
-      opId: p.opId, op: p.op, namespace: p.namespace, release: p.release, phase: '', lines: [],
+      opId: p.opId, op: p.op, namespace: p.namespace, release: p.release, phase: '', lines: [], progressSummary: emptyHelmProgressSummary(),
       startedAt: Date.now() - (p.elapsedMs || 0), elapsedMs: 0, cancelable: !!p.cancelable, done: false, error: '',
     }
     helmOps.value.push(o)
@@ -93,6 +110,7 @@ function onProgress(p: any) {
   }
   if (p.phase) o.phase = p.phase
   if (Array.isArray(p.lines) && p.lines.length) {
+    o.progressSummary = mergeHelmProgressSummary(o.progressSummary, p.lines)
     o.lines.push(...p.lines)
     if (o.lines.length > MAX_LINES) o.lines.splice(0, o.lines.length - MAX_LINES)
   }
@@ -141,7 +159,7 @@ export async function runHelmOp<T>(meta: RunMeta, fn: (opId: string) => Promise<
   startHelmOps()
   const opId = newOpId()
   helmOps.value.push({
-    opId, op: meta.op, namespace: meta.namespace, release: meta.release, phase: t('helm.ops_panel.starting'), lines: [],
+    opId, op: meta.op, namespace: meta.namespace, release: meta.release, phase: t('helm.ops_panel.starting'), lines: [], progressSummary: emptyHelmProgressSummary(),
     startedAt: Date.now(), elapsedMs: 0, cancelable: !!meta.cancelable, done: false, error: '',
   })
   onStart?.(opId)

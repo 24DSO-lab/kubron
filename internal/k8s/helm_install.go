@@ -144,6 +144,7 @@ func (m *Manager) helmInstall(ctx context.Context, req HelmInstallRequest, dryRu
 	rel, err := in.RunWithContext(ctx, chrt, vals)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
+			tr.collectDiagnostics()
 			return nil, fmt.Errorf("install of %s/%s did not finish within %s", req.Namespace, req.ReleaseName, helmInstallTimeout)
 		}
 		return nil, fmt.Errorf("install %s/%s: %w", req.Namespace, req.ReleaseName, err)

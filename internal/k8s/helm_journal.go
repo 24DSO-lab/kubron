@@ -19,7 +19,7 @@ import (
 // Это операционный журнал, а не аудит: кто выполнил действие, фиксирует журнал аудита.
 const (
 	helmJournalMax      = 200
-	helmJournalLogLines = 80
+	helmJournalLogLines = 200
 )
 
 // HelmOperationRecord — завершённая операция.
