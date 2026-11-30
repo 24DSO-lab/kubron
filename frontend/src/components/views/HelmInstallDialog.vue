@@ -142,6 +142,7 @@ import { cancelHelmOp, emptyHelmProgressSummary, helmOps, helmPhaseLabel, runHel
 import { useK8s } from '../../composables/useK8s'
 import { useNotifications } from '../../composables/useNotifications'
 import { errorText } from '../../composables/errorText'
+import { compactHelmLog } from '../../composables/helmProgress'
 
 interface InstallResult { releaseName: string; namespace: string; revision: number; status: string; manifest: string; notes: string }
 
@@ -171,6 +172,7 @@ const pressedOverlay = ref(false)
 const activeOpId = ref('')
 const liveOp = computed(() => helmOps.value.find(o => o.opId === activeOpId.value))
 const liveSummary = computed(() => liveOp.value?.progressSummary ?? emptyHelmProgressSummary())
+const compactLiveLog = computed(() => compactHelmLog(liveOp.value?.lines ?? []))
 const imagePullIssue = computed(() => liveSummary.value.diagnostics.some(d => d.reason === 'ImagePullBackOff' || d.reason === 'ErrImagePull'))
 
 const namespaceNames = computed(() => (namespaces.value ?? []).map(n => n.name))
