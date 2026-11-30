@@ -39,15 +39,15 @@ export function emptyHelmProgressSummary(): HelmProgressSummary {
 
 export function mergeHelmProgressSummary(current: HelmProgressSummary, lines: string[]): HelmProgressSummary {
   const update = summarizeHelmProgress(lines)
-  const createdByKind = new Map(current.createdByKind.map(item => [item.kind, item.count]))
+  const createdByKind = new Map<string, number>(current.createdByKind.map(item => [item.kind, item.count] as const))
   for (const item of update.createdByKind) {
     createdByKind.set(item.kind, (createdByKind.get(item.kind) ?? 0) + item.count)
   }
 
-  const waiting = new Map(current.waitingResources.map(item => [
+  const waiting = new Map<string, HelmProgressResource>(current.waitingResources.map(item => [
     [item.namespace, item.kind, item.name].join('/'),
     { ...item },
-  ]))
+  ] as const))
   for (const item of update.waitingResources) {
     const key = [item.namespace, item.kind, item.name].join('/')
     const previous = waiting.get(key)
