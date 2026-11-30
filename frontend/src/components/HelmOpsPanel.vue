@@ -11,25 +11,18 @@
         <button v-if="o.done" type="button" class="ho-btn" :aria-label="$t('helm.ops_panel.close')" @click="dismissHelmOp(o.opId)">✕</button>
       </div>
       <div class="ho-phase">{{ o.error ? $t('helm.ops_panel.error') : o.done ? $t('helm.ops_panel.done') : o.phase }}<span class="ho-ns"> · {{ o.namespace }}</span></div>
-      <pre v-if="o.error" class="ho-log ho-error">{{ o.error }}</pre>
-      <template v-else-if="o.lines.length">
-        <pre class="ho-log">{{ (expanded[o.opId] ? o.lines.slice(-30) : o.lines.slice(-3)).join('\n') }}</pre>
-        <button type="button" class="ho-more" @click="expanded[o.opId] = !expanded[o.opId]">
-          {{ expanded[o.opId] ? $t('helm.ops_panel.hideLog') : $t('helm.ops_panel.showLog') }}
-        </button>
-      </template>
+      <p v-if="o.error" class="ho-error-summary">{{ compactHelmError(o.error) }}</p>
     </div>
   </div>
 </template>
 
 <script lang="ts" setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { cancelHelmOp, dismissHelmOp, helmOpLabel, helmOps, startHelmOps, type HelmOp } from '../composables/useHelmOps'
+import { cancelHelmOp, compactHelmError, dismissHelmOp, helmOpLabel, helmOps, startHelmOps, type HelmOp } from '../composables/useHelmOps'
 
 const { t } = useI18n()
 
-const expanded = reactive<Record<string, boolean>>({})
 const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -62,6 +55,6 @@ onBeforeUnmount(() => clearInterval(timer))
 .ho-phase { margin-top: 4px; font-size: 12px; color: var(--text-muted); }
 .ho-ns { color: var(--text-subtle); }
 .ho-log { margin: 6px 0 0; padding: 6px 8px; background: #12141f; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.4; color: var(--gray-400); white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
-.ho-error { color: var(--red-soft); }
+.ho-error-summary { margin: 6px 0 0; color: var(--red-soft); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 5.2em; overflow: hidden; }
 .ho-more { margin-top: 4px; background: none; border: 0; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
 </style>

@@ -80,6 +80,9 @@
     "duration": "时长",
     "loading": "加载中…",
     "emptyLog": "此操作的 Helm 日志为空。",
+    "errorSummary": "错误摘要",
+    "rawError": "显示原始错误",
+    "helmLog": "Helm 输出",
     "confirmClear": "清空 Helm 操作历史？审计日志不受影响。",
     "cleared": "操作历史已清空",
     "clearError": "清空：{message}"
@@ -161,6 +164,8 @@
     "installingWait": "安装并等待中…",
     "installing": "安装中…",
     "installBtn": "安装",
+    "showLog": "显示全部 {count} 行日志",
+    "hideLog": "显示最近的日志行",
     "nsBad2": "命名空间名称无效"
   },
   "upgrade": {

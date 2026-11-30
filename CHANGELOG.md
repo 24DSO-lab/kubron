@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Helm installation diagnostics:** repeated readiness timeout messages are summarized instead of flooding the operation panel; the install dialog can expand the live log, and operation history separates the concise error summary from the raw error and Helm output.
+
 ### Added
 
 - **Helm OCI index URLs:** Chart Catalog can now download chart packages from `oci://` URLs published in a traditional Helm `index.yaml`, including README and values, while reusing the existing OCI registry client and its network protections.

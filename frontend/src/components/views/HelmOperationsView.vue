@@ -58,8 +58,18 @@
             <td colspan="7">
               <p v-if="detailLoading" class="ho-muted">{{ $t('helm.operations.loading') }}</p>
               <template v-else-if="detail">
-                <pre v-if="detail.error" class="ho-log ho-err">{{ detail.error }}</pre>
-                <pre v-if="detail.log && detail.log.length" class="ho-log">{{ detail.log.join('\n') }}</pre>
+                <section v-if="detail.error" class="ho-error-block">
+                  <strong>{{ $t('helm.operations.errorSummary') }}</strong>
+                  <pre class="ho-error-summary">{{ compactHelmError(detail.error) }}</pre>
+                  <details class="ho-raw-error">
+                    <summary>{{ $t('helm.operations.rawError') }}</summary>
+                    <pre class="ho-log ho-err">{{ detail.error }}</pre>
+                  </details>
+                </section>
+                <section v-if="detail.log && detail.log.length" class="ho-log-block">
+                  <strong>{{ $t('helm.operations.helmLog') }}</strong>
+                  <pre class="ho-log">{{ detail.log.map((line, index) => String(index + 1).padStart(3, '0') + '  ' + line).join('\n') }}</pre>
+                </section>
                 <p v-else-if="!detail.error" class="ho-muted">{{ $t('helm.operations.emptyLog') }}</p>
               </template>
               <p v-else-if="detailError" class="form-error">{{ detailError }}</p>
@@ -78,7 +88,7 @@ import { callApp } from '../../resources/wails'
 import { askConfirm } from '../../resources/confirm'
 import { can } from '../../composables/useAuth'
 import { useNotifications } from '../../composables/useNotifications'
-import { HELM_OPS, helmOpLabel, helmJournalTick, helmOps, startHelmOps } from '../../composables/useHelmOps'
+import { HELM_OPS, compactHelmError, helmOpLabel, helmJournalTick, helmOps, startHelmOps } from '../../composables/useHelmOps'
 
 const { t } = useI18n()
 import { Perm } from '../../types/auth'
@@ -208,4 +218,9 @@ onBeforeUnmount(() => clearTimeout(debounce))
 .ho-detail td { background: var(--bg-sunken); }
 .ho-log { margin: 0 0 8px; padding: 8px 10px; background: #12141f; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.45; color: var(--gray-400); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
 .ho-err { color: var(--red-soft); }
+.ho-error-block, .ho-log-block { margin-bottom: 12px; }
+.ho-error-block > strong, .ho-log-block > strong { display: block; margin-bottom: 6px; font-size: 12px; color: var(--text); }
+.ho-error-summary { margin: 0; padding: 8px 10px; border-left: 3px solid var(--danger); background: rgba(var(--danger-rgb), 0.08); color: var(--red-soft); font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ho-raw-error { margin-top: 6px; color: var(--text-muted); font-size: 12px; }
+.ho-raw-error summary { cursor: pointer; }
 </style>
