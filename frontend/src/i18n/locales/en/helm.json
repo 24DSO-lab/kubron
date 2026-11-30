@@ -80,6 +80,9 @@
     "duration": "Duration",
     "loading": "Loading…",
     "emptyLog": "Helm log for this operation is empty.",
+    "errorSummary": "Error summary",
+    "rawError": "Show raw error",
+    "helmLog": "Helm output",
     "confirmClear": "Clear Helm operations history? The audit log is not affected.",
     "cleared": "Operations history cleared",
     "clearError": "Clear: {message}"
@@ -161,6 +164,8 @@
     "installingWait": "Installing and waiting…",
     "installing": "Installing…",
     "installBtn": "Install",
+    "showLog": "Show all {count} log lines",
+    "hideLog": "Show latest lines",
     "nsBad2": "invalid namespace name"
   },
   "upgrade": {
