@@ -233,6 +233,88 @@ func (t *helmTracker) addLine(s string) {
 	t.mu.Unlock()
 }
 
+// collectDiagnostics reads namespace Pods and warning Events after a readiness timeout.
+// Diagnostic collection is best-effort and must never replace the original Helm error.
+func (t *helmTracker) collectDiagnostics() {
+	if t == nil || t.m == nil || t.ns == "" {
+		return
+	}
+
+	var pods []PodInfo
+	var events []EventInfo
+	var podErr, eventErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		pods, podErr = t.m.GetPods([]string{t.ns})
+	}()
+	go func() {
+		defer wg.Done()
+		events, eventErr = t.m.GetEvents([]string{t.ns})
+	}()
+	wg.Wait()
+
+	affectedPods := make(map[string]bool)
+	diagnosticCount := 0
+	const maxDiagnostics = 20
+	add := func(line string) {
+		if diagnosticCount >= maxDiagnostics {
+			return
+		}
+		t.addLine(line)
+		diagnosticCount++
+	}
+
+	if podErr != nil {
+		add(fmt.Sprintf("Kubernetes diagnostics unavailable for Pods in namespace=%s: %v", t.ns, podErr))
+	} else {
+		for _, pod := range pods {
+			notReady := pod.Status != "Running" && pod.Status != "Succeeded"
+			for _, container := range pod.Containers {
+				if container.IsEphemeral {
+					continue
+				}
+				if container.State != "" && container.State != "running" && container.State != "unknown" {
+					notReady = true
+					affectedPods[pod.Name] = true
+					add(fmt.Sprintf("Kubernetes container diagnostic namespace=%s pod=%s container=%s state=%s restarts=%d",
+						pod.Namespace, pod.Name, container.Name, container.State, container.RestartCount))
+				}
+			}
+			if notReady {
+				affectedPods[pod.Name] = true
+				add(fmt.Sprintf("Kubernetes pod diagnostic namespace=%s name=%s status=%s ready=%s node=%s",
+					pod.Namespace, pod.Name, pod.Status, pod.Ready, pod.Node))
+			}
+		}
+	}
+
+	if eventErr != nil {
+		add(fmt.Sprintf("Kubernetes diagnostics unavailable for Events in namespace=%s: %v", t.ns, eventErr))
+	} else {
+		for _, event := range events {
+			if event.Type != "Warning" {
+				continue
+			}
+			// Prefer events related to Pods that are not ready or names belonging to this release.
+			relevant := event.InvolvedKind == "Pod" && affectedPods[event.InvolvedName]
+			if !relevant && t.rel != "" {
+				relevant = event.InvolvedName == t.rel || strings.HasPrefix(event.InvolvedName, t.rel+"-")
+			}
+			if !relevant {
+				continue
+			}
+			add(fmt.Sprintf("Kubernetes warning diagnostic namespace=%s object=%s reason=%s count=%d message=%s",
+				event.Namespace, event.Object, event.Reason, event.Count, event.Message))
+		}
+	}
+
+	if diagnosticCount == 0 {
+		add(fmt.Sprintf("Kubernetes diagnostics: no non-ready Pods or related Warning Events found in namespace=%s", t.ns))
+	}
+}
+
 // note задаёт краткое описание операции для журнала («к ревизии 3», «podinfo 6.5.0»).
 func (t *helmTracker) note(detail string) {
 	if t == nil {
