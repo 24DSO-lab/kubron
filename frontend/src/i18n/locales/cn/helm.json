@@ -247,6 +247,12 @@
     "upgrade": "升级",
     "rollback": "回滚",
     "uninstall": "卸载",
+    "loadingChart": "正在加载 Chart…",
+    "installingWait": "正在安装并等待就绪…",
+    "applyingWait": "正在应用更改并等待就绪…",
+    "rollbackToRevision": "正在回滚到修订版本 {revision}…",
+    "uninstalling": "正在卸载 Release…",
+    "canceling": "正在取消…",
     "starting": "开始中…"
   },
   "namespace_select": {
