@@ -107,10 +107,14 @@
           </ul>
           <p v-for="note in liveSummary.diagnosticNotes" :key="note" class="hi-hint">{{ note }}</p>
         </section>
-        <details v-if="liveOp.lines.length" class="hi-live-raw">
-          <summary>{{ $t('helm.install.rawHelmLog') }}</summary>
-          <pre class="hi-live-log">{{ liveOp.lines.join('\n') }}</pre>
-        </details>
+        <section v-if="compactLiveLog.length" class="hi-live-raw">
+          <strong>{{ $t('helm.install.compactHelmLog') }}</strong>
+          <pre class="hi-live-log">{{ compactLiveLog.join('\n') }}</pre>
+          <details>
+            <summary>{{ $t('helm.install.rawHelmLog') }}</summary>
+            <pre class="hi-live-log">{{ liveOp.lines.join('\n') }}</pre>
+          </details>
+        </section>
       </div>
 
       <p v-if="error" class="form-error hi-error">{{ error }}</p>
