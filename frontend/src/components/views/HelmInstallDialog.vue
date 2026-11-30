@@ -70,10 +70,32 @@
           <span>{{ liveOp.phase }}</span>
           <button v-if="liveOp.cancelable && !liveOp.done" type="button" class="btn" @click="cancelHelmOp(liveOp.opId)">{{ $t('helm.install.cancelInstall') }}</button>
         </div>
-        <pre v-if="liveOp.lines.length" class="hi-live-log">{{ (liveLogExpanded ? liveOp.lines : liveOp.lines.slice(-6)).join('\n') }}</pre>
-        <button v-if="liveOp.lines.length > 6" type="button" class="hi-live-more" @click="liveLogExpanded = !liveLogExpanded">
-          {{ liveLogExpanded ? $t('helm.install.hideLog') : $t('helm.install.showLog', { count: liveOp.lines.length }) }}
-        </button>
+        <section v-if="liveSummary.createdCount" class="hi-progress-section">
+          <strong>{{ $t('helm.install.createdResources', { count: liveSummary.createdCount }) }}</strong>
+          <p>{{ liveSummary.createdByKind.map(item => item.kind + ': ' + item.count).join(' · ') }}</p>
+        </section>
+        <section v-if="liveSummary.expectedCount !== null" class="hi-progress-section">
+          <strong>{{ $t('helm.install.waitingForResources', { count: liveSummary.expectedCount }) }}</strong>
+          <ul v-if="liveSummary.waitingResources.length">
+            <li v-for="resource in liveSummary.waitingResources.slice(0, 6)" :key="resource.namespace + '/' + resource.kind + '/' + resource.name">
+              <code>{{ resource.kind }} {{ resource.name }}</code>
+              <span class="hi-resource-status"> — {{ resource.actualStatus === 'Unknown' ? $t('helm.install.statusUnknown') : resource.actualStatus === 'InProgress' ? $t('helm.install.statusProgressing') : resource.actualStatus }}</span>
+              <span v-if="resource.namespace"> · {{ resource.namespace }}</span>
+              <span v-else> · {{ $t('helm.install.clusterScope') }}</span>
+              <span v-if="resource.occurrences > 1" class="hi-hint"> (×{{ resource.occurrences }})</span>
+            </li>
+          </ul>
+          <p v-if="liveSummary.waitingResources.some(resource => resource.actualStatus === 'Unknown')" class="hi-hint">
+            {{ $t('helm.install.unknownStatusNote') }}
+          </p>
+          <p v-if="liveSummary.waitingResources.length > 6" class="hi-hint">
+            {{ $t('helm.install.moreWaitingResources', { count: liveSummary.waitingResources.length - 6 }) }}
+          </p>
+        </section>
+        <details v-if="liveOp.lines.length" class="hi-live-raw">
+          <summary>{{ $t('helm.install.rawHelmLog') }}</summary>
+          <pre class="hi-live-log">{{ liveOp.lines.join('\n') }}</pre>
+        </details>
       </div>
 
       <p v-if="error" class="form-error hi-error">{{ error }}</p>
@@ -100,7 +122,7 @@ import { useI18n } from 'vue-i18n'
 import MonacoEditor from '../resource/MonacoEditor.vue'
 import MonacoReadonly from '../resource/MonacoReadonly.vue'
 import { callApp } from '../../resources/wails'
-import { cancelHelmOp, helmOps, runHelmOp } from '../../composables/useHelmOps'
+import { cancelHelmOp, helmOps, runHelmOp, summarizeHelmProgress } from '../../composables/useHelmOps'
 import { useK8s } from '../../composables/useK8s'
 import { useNotifications } from '../../composables/useNotifications'
 import { errorText } from '../../composables/errorText'
@@ -131,8 +153,8 @@ const busy = ref(false)
 const error = ref('')
 const pressedOverlay = ref(false)
 const activeOpId = ref('')
-const liveLogExpanded = ref(false)
 const liveOp = computed(() => helmOps.value.find(o => o.opId === activeOpId.value))
+const liveSummary = computed(() => summarizeHelmProgress(liveOp.value?.lines ?? []))
 
 const namespaceNames = computed(() => (namespaces.value ?? []).map(n => n.name))
 const nameBad = computed(() => releaseName.value !== '' && (releaseName.value.length > 53 || !RELEASE.test(releaseName.value)))
@@ -220,7 +242,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .hi-error { margin: 0 20px; white-space: pre-wrap; max-height: 20vh; overflow: auto; }
 .hi-live { margin: 0 20px; padding: 8px 10px; border: 1px solid var(--surface-0); border-radius: 6px; font-size: 13px; color: var(--text-muted); }
 .hi-live-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.hi-live-more { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.hi-progress-section { margin-top: 8px; color: var(--text); font-size: 12px; }
+.hi-progress-section strong { display: block; margin-bottom: 4px; }
+.hi-progress-section p { margin: 3px 0; color: var(--text-muted); }
+.hi-progress-section ul { margin: 4px 0; padding-left: 18px; }
+.hi-progress-section li { margin: 3px 0; overflow-wrap: anywhere; }
+.hi-resource-status { color: var(--warn); }
+.hi-live-raw { margin-top: 8px; font-size: 12px; }
+.hi-live-raw summary { cursor: pointer; color: var(--accent); }
 .hi-live-log { margin: 6px 0 0; padding: 6px 8px; background: #12141f; border-radius: 4px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.4; color: var(--gray-400); white-space: pre-wrap; max-height: 320px; overflow: auto; }
 .hi-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--surface-0); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
