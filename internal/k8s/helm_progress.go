@@ -64,8 +64,9 @@ type helmTracker struct {
 	started time.Time
 	cancel  context.CancelFunc // nil — операцию нельзя отменить
 
-	cluster string     // имя кластера: в записи журнала
-	sc      *helmScope // область журнала (команда кластера); nil — журнал недоступен
+	cluster string            // имя кластера: в записи журнала
+	conn    *ClusterConnection // подключение, на котором началась операция
+	sc      *helmScope          // область журнала (команда кластера); nil — журнал недоступен
 
 	mu       sync.Mutex
 	phase    string
@@ -89,6 +90,7 @@ func (m *Manager) beginHelmOp(ctx context.Context, opID, op, ns, rel string, can
 	t := &helmTracker{m: m, opID: opID, op: op, ns: ns, rel: rel, started: time.Now(), stop: make(chan struct{})}
 	if conn, err := m.GetActiveConnection(); err == nil {
 		t.cluster = conn.Name
+		t.conn = conn
 	}
 	t.sc, _ = m.helmScope() // без области операция выполняется, но в журнал не попадает
 	if cancelable {
@@ -236,9 +238,12 @@ func (t *helmTracker) addLine(s string) {
 // collectDiagnostics reads namespace Pods and warning Events after a readiness timeout.
 // Diagnostic collection is best-effort and must never replace the original Helm error.
 func (t *helmTracker) collectDiagnostics() {
-	if t == nil || t.m == nil || t.ns == "" {
+	if t == nil || t.conn == nil || t.ns == "" {
 		return
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
 	var pods []PodInfo
 	var events []EventInfo
@@ -247,11 +252,11 @@ func (t *helmTracker) collectDiagnostics() {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		pods, podErr = t.m.GetPods([]string{t.ns})
+		pods, podErr = listPods(ctx, t.conn, t.ns)
 	}()
 	go func() {
 		defer wg.Done()
-		events, eventErr = t.m.GetEvents([]string{t.ns})
+		events, eventErr = listEvents(ctx, t.conn, t.ns)
 	}()
 	wg.Wait()
 
