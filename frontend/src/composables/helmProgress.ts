@@ -36,7 +36,7 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
   let createdCount = 0
 
   for (const line of lines) {
-    const createdMatch = line.match(/^Created resource via patch namespace=(.*?) name=(\\S+) gvk=.*?, Kind=(.+)$/)
+    const createdMatch = line.match(/^Created resource via patch namespace=(.*?) name=(\S+) gvk=.*?, Kind=(.+)$/)
     if (createdMatch) {
       createdCount++
       const kind = createdMatch[3].trim()
@@ -44,13 +44,13 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
       continue
     }
 
-    const countMatch = line.match(/^waiting for resources count=(\\d+)/)
+    const countMatch = line.match(/^waiting for resources count=(\d+)/)
     if (countMatch) {
       expectedCount = Number(countMatch[1])
       continue
     }
 
-    const waitMatch = line.match(/^waiting for resource namespace=(.*?) name=(\\S+) kind=(\\S+) expectedStatus=(\\S+) actualStatus=(\\S+)$/)
+    const waitMatch = line.match(/^waiting for resource namespace=(.*?) name=(\S+) kind=(\S+) expectedStatus=(\S+) actualStatus=(\S+)$/)
     if (waitMatch) {
       const [, namespace, name, kind, , actualStatus] = waitMatch
       const key = [namespace, kind, name].join('/')
@@ -65,7 +65,7 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
       continue
     }
 
-    const containerDiagnostic = line.match(/^Kubernetes container diagnostic namespace=(\\S+) pod=(\\S+) container=(\\S+) state=(\\S+) restarts=(\\d+)$/)
+    const containerDiagnostic = line.match(/^Kubernetes container diagnostic namespace=(\S+) pod=(\S+) container=(\S+) state=(\S+) restarts=(\d+)$/)
     if (containerDiagnostic) {
       diagnostics.push({
         type: 'container',
@@ -77,7 +77,7 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
       continue
     }
 
-    const podDiagnostic = line.match(/^Kubernetes pod diagnostic namespace=(\\S+) name=(\\S+) status=(\\S+) ready=(\\S+) node=(.*)$/)
+    const podDiagnostic = line.match(/^Kubernetes pod diagnostic namespace=(\S+) name=(\S+) status=(\S+) ready=(\S+) node=(.*)$/)
     if (podDiagnostic) {
       diagnostics.push({
         type: 'pod',
@@ -89,7 +89,7 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
       continue
     }
 
-    const eventDiagnostic = line.match(/^Kubernetes warning diagnostic namespace=(\\S+) object=(\\S+) reason=(\\S+) count=(\\d+) message=(.*)$/)
+    const eventDiagnostic = line.match(/^Kubernetes warning diagnostic namespace=(\S+) object=(\S+) reason=(\S+) count=(\d+) message=(.*)$/)
     if (eventDiagnostic) {
       diagnostics.push({
         type: 'event',
