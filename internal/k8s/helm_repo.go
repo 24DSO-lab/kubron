@@ -725,7 +725,7 @@ func parseOCIChartURL(raw string) (ociRepo, string, error) {
 	if len(parts) > 1 {
 		base += "/" + strings.Join(parts[:len(parts)-1], "/")
 	}
-	return ociRepo{URL: base, Charts: []string{chart}}, chart, nil
+	return ociRepo{URL: base, PlainHTTP: ociLoopbackHost(u.Host), Charts: []string{chart}}, chart, nil
 }
 
 // lookupHelmChartVersion находит запись чарта в индексе репозитория (version == "" — последняя).
@@ -748,7 +748,7 @@ func lookupHelmChartVersion(sc *helmScope, repoName, chartName, version string) 
 	return e, cv, nil
 }
 
-// downloadHelmChart скачивает архив чарта (с лимитом размера), сверяет digest из index.yaml и разбирает чарт.
+// downloadHelmChart downloads a chart with size limits; HTTP archives are checked against the index digest, OCI layers by the registry client.
 func downloadHelmChart(ctx context.Context, sc *helmScope, e *repo.Entry, cv *repo.ChartVersion) (*chartv2.Chart, error) {
 	chartURL, err := resolveChartURL(e.URL, cv.URLs[0])
 	if err != nil {
