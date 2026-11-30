@@ -278,7 +278,7 @@ func (t *helmTracker) collectDiagnostics() {
 				if container.IsEphemeral {
 					continue
 				}
-				if container.State != "" && container.State != "running" && container.State != "unknown" {
+				if container.State != "" && container.State != "running" && container.State != "unknown" && container.State != "Completed" {
 					notReady = true
 					affectedPods[pod.Name] = true
 					add(fmt.Sprintf("Kubernetes container diagnostic namespace=%s pod=%s container=%s state=%s restarts=%d",
