@@ -247,6 +247,12 @@
     "upgrade": "Upgrade",
     "rollback": "Rollback",
     "uninstall": "Uninstall",
+    "loadingChart": "Loading chart…",
+    "installingWait": "Installing and waiting for readiness…",
+    "applyingWait": "Applying changes and waiting for readiness…",
+    "rollbackToRevision": "Rolling back to revision {revision}…",
+    "uninstalling": "Uninstalling release…",
+    "canceling": "Canceling…",
     "starting": "Starting…"
   },
   "namespace_select": {
