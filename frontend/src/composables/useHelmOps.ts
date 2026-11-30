@@ -73,7 +73,7 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
   let createdCount = 0
 
   for (const line of lines) {
-    const createdMatch = line.match(/^Created resource via patch namespace=(.*?) name=(\\S+) gvk=.*?, Kind=(.+)$/)
+    const createdMatch = line.match(/^Created resource via patch namespace=(.*?) name=(\S+) gvk=.*?, Kind=(.+)$/)
     if (createdMatch) {
       createdCount++
       const kind = createdMatch[3].trim()
@@ -87,7 +87,7 @@ export function summarizeHelmProgress(lines: string[]): HelmProgressSummary {
       continue
     }
 
-    const waitMatch = line.match(/^waiting for resource namespace=(.*?) name=(\\S+) kind=(\\S+) expectedStatus=(\\S+) actualStatus=(\\S+)$/)
+    const waitMatch = line.match(/^waiting for resource namespace=(.*?) name=(\S+) kind=(\S+) expectedStatus=(\S+) actualStatus=(\S+)$/)
     if (waitMatch) {
       const [, namespace, name, kind, , actualStatus] = waitMatch
       const key = [namespace, kind, name].join('/')
