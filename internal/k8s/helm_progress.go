@@ -64,9 +64,9 @@ type helmTracker struct {
 	started time.Time
 	cancel  context.CancelFunc // nil — операцию нельзя отменить
 
-	cluster string            // имя кластера: в записи журнала
-	conn    *ClusterConnection // подключение, на котором началась операция
-	sc      *helmScope          // область журнала (команда кластера); nil — журнал недоступен
+	cluster string
+	conn    *ClusterConnection
+	sc      *helmScope
 
 	mu       sync.Mutex
 	phase    string
