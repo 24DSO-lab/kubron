@@ -715,12 +715,23 @@ func parseOCIChartURL(raw string) (ociRepo, string, error) {
 	if path == "" {
 		return ociRepo{}, "", errors.New("OCI chart URL has no chart name")
 	}
+	// OCI references may include an explicit tag in the final path segment:
+	// oci://registry.example.com/charts/flux:2.4.36. The tag is a version,
+	// not part of the Helm chart name; Helm pull receives the index version.
+	last := parts[len(parts)-1]
+	if tagAt := strings.LastIndexByte(last, ':'); tagAt >= 0 {
+		if tagAt == 0 || tagAt == len(last)-1 || strings.Contains(last[tagAt+1:], ":") {
+			return ociRepo{}, "", errors.New("invalid OCI chart URL")
+		}
+		last = last[:tagAt]
+		parts[len(parts)-1] = last
+	}
+	chart := last
 	for _, part := range parts {
 		if err := validateHelmOCIChartName(part); err != nil {
 			return ociRepo{}, "", fmt.Errorf("invalid OCI chart URL: %w", err)
 		}
 	}
-	chart := parts[len(parts)-1]
 	base := "oci://" + strings.ToLower(u.Host)
 	if len(parts) > 1 {
 		base += "/" + strings.Join(parts[:len(parts)-1], "/")
