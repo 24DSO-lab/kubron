@@ -10,7 +10,7 @@
         <button v-if="!o.done && o.cancelable" type="button" class="ho-btn" @click="cancelHelmOp(o.opId)">{{ $t('helm.ops_panel.cancel') }}</button>
         <button v-if="o.done" type="button" class="ho-btn" :aria-label="$t('helm.ops_panel.close')" @click="dismissHelmOp(o.opId)">✕</button>
       </div>
-      <div class="ho-phase">{{ o.error ? $t('helm.ops_panel.error') : o.done ? $t('helm.ops_panel.done') : o.phase }}<span class="ho-ns"> · {{ o.namespace }}</span></div>
+      <div class="ho-phase">{{ o.error ? $t('helm.ops_panel.error') : o.done ? $t('helm.ops_panel.done') : helmPhaseLabel(o.phase) }}<span class="ho-ns"> · {{ o.namespace }}</span></div>
       <p v-if="!o.done && progressSummary(o).createdCount" class="ho-progress-summary">{{ $t('helm.install.createdResources', { count: progressSummary(o).createdCount }) }}</p>
       <p v-if="!o.done && progressSummary(o).expectedCount !== null" class="ho-progress-summary">{{ $t('helm.install.waitingForResources', { count: progressSummary(o).expectedCount }) }}</p>
       <p v-if="o.error" class="ho-error-summary">{{ compactHelmError(o.error) }}</p>
@@ -21,7 +21,7 @@
 <script lang="ts" setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { cancelHelmOp, compactHelmError, dismissHelmOp, helmOpLabel, helmOps, startHelmOps, type HelmOp } from '../composables/useHelmOps'
+import { cancelHelmOp, compactHelmError, dismissHelmOp, helmOpLabel, helmOps, helmPhaseLabel, startHelmOps, type HelmOp } from '../composables/useHelmOps'
 
 const { t } = useI18n()
 
