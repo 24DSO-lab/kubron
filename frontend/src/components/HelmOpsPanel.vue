@@ -21,14 +21,14 @@
 <script lang="ts" setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { cancelHelmOp, compactHelmError, dismissHelmOp, helmOpLabel, helmOps, startHelmOps, summarizeHelmProgress, type HelmOp } from '../composables/useHelmOps'
+import { cancelHelmOp, compactHelmError, dismissHelmOp, helmOpLabel, helmOps, startHelmOps, type HelmOp } from '../composables/useHelmOps'
 
 const { t } = useI18n()
 
 const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | undefined
 
-function progressSummary(o: HelmOp) { return summarizeHelmProgress(o.lines) }
+function progressSummary(o: HelmOp) { return o.progressSummary }
 
 function elapsed(o: HelmOp) {
   const ms = o.done && o.elapsedMs ? o.elapsedMs : now.value - o.startedAt
