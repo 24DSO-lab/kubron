@@ -95,6 +95,7 @@
         </section>
         <section v-if="liveSummary.diagnostics.length || liveSummary.diagnosticNotes.length" class="hi-progress-section hi-diagnostics">
           <strong>{{ $t('helm.install.kubernetesFindings') }}</strong>
+          <p v-if="imagePullIssue" class="hi-diagnostic-hint">{{ $t('helm.install.imagePullHint') }}</p>
           <ul v-if="liveSummary.diagnostics.length">
             <li v-for="(diagnostic, index) in liveSummary.diagnostics" :key="diagnostic.type + '/' + diagnostic.name + '/' + index">
               <span class="hi-diagnostic-type">{{ diagnostic.type === 'container' ? $t('helm.install.diagnosticContainer') : diagnostic.type === 'pod' ? $t('helm.install.diagnosticPod') : $t('helm.install.diagnosticEvent') }}</span>
@@ -170,6 +171,7 @@ const pressedOverlay = ref(false)
 const activeOpId = ref('')
 const liveOp = computed(() => helmOps.value.find(o => o.opId === activeOpId.value))
 const liveSummary = computed(() => liveOp.value?.progressSummary ?? emptyHelmProgressSummary())
+const imagePullIssue = computed(() => liveSummary.value.diagnostics.some(d => d.reason === 'ImagePullBackOff' || d.reason === 'ErrImagePull'))
 
 const namespaceNames = computed(() => (namespaces.value ?? []).map(n => n.name))
 const nameBad = computed(() => releaseName.value !== '' && (releaseName.value.length > 53 || !RELEASE.test(releaseName.value)))
@@ -265,6 +267,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .hi-progress-section li { margin: 3px 0; overflow-wrap: anywhere; }
 .hi-resource-status { color: var(--warn); }
 .hi-diagnostics { padding-top: 8px; border-top: 1px solid var(--surface-0); }
+.hi-diagnostic-hint { margin: 4px 0 8px; padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--surface-1); color: var(--text-muted); }
 .hi-diagnostic-type { color: var(--text-muted); margin-right: 6px; }
 .hi-diagnostics li { overflow-wrap: anywhere; }
 .hi-live-raw { margin-top: 8px; font-size: 12px; }
