@@ -36,7 +36,6 @@ export const helmJournalTick = ref(0)
 /** Виды операций Helm в порядке показа в фильтрах */
 export const HELM_OPS = ['install', 'upgrade', 'rollback', 'uninstall'] as const
 
-/** Подпись операции на языке интерфейса. Считается при вызове (в рендере), а не при загрузке модуля */
 /** Collapse repeated Helm readiness messages while preserving the original error in the details view. */
 export function compactHelmError(value: string): string {
   if (!value) return ''
@@ -51,6 +50,7 @@ export function compactHelmError(value: string): string {
   return [prefix, ...repeated].filter(Boolean).join('\\n')
 }
 
+/** Подпись операции на языке интерфейса. Считается при вызове (в рендере), а не при загрузке модуля */
 export function helmOpLabel(op: string): string {
   const key = `helm.ops_panel.${op}`
   return te(key) ? t(key) : op
