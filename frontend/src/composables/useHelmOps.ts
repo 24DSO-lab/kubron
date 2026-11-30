@@ -12,7 +12,7 @@ export type { HelmProgressResource, HelmProgressSummary } from './helmProgress'
 /** Событие бэкенда с прогрессом Helm-операции (internal/k8s/helm_progress.go) */
 const HELM_PROGRESS = 'helm:progress'
 
-const MAX_LINES = 200
+const MAX_LINES = 1000
 const AUTO_DISMISS_MS = 6000
 
 export type HelmOpKind = 'install' | 'upgrade' | 'rollback' | 'uninstall'
