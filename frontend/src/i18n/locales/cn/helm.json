@@ -179,7 +179,8 @@
     "diagnosticContainer": "容器",
     "diagnosticPod": "Pod",
     "diagnosticEvent": "警告事件",
-    "nsBad2": "命名空间名称无效"
+    "nsBad2": "命名空间名称无效",
+    "imagePullHint": "Kubernetes 无法拉取一个或多个容器镜像。请查看下方 Warning Events，了解镜像仓库、镜像名称、认证或网络方面的具体错误。"
   },
   "upgrade": {
     "noWritePerm": "更改值需要写权限",
