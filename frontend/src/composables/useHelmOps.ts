@@ -7,7 +7,7 @@ import { onEvent } from '../platform/events'
 import { callApp } from '../resources/wails'
 import { errorText } from './errorText'
 export { summarizeHelmProgress } from './helmProgress'
-export type { HelmProgressResource, HelmProgressSummary } from './helmProgress'
+export type { HelmProgressDiagnostic, HelmProgressResource, HelmProgressSummary } from './helmProgress'
 
 /** Событие бэкенда с прогрессом Helm-операции (internal/k8s/helm_progress.go) */
 const HELM_PROGRESS = 'helm:progress'
