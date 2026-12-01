@@ -1,0 +1,331 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/target"
+)
+
+// Критичный аудит защищённых мутаций Target и Autonomy (ADR-0038, Lane C п.7).
+//
+// Порядок для каждой мутации: (1) intent записывается durable, (2) только после его подтверждения выполняется
+// мутация, (3) записывается outcome. Если intent записать нельзя, мутация НЕ выполняется (fail closed). Если
+// мутация выполнена, а outcome записать не удалось, результат мутации возвращается как есть (откатить её уже
+// нельзя), а intent остаётся «ожидающим» — его увидит ListPending и сверит владелец восстановления.
+//
+// Intent и outcome содержат только непрозрачные идентификаторы, вид действия, ожидаемую и итоговую revision и
+// SHA-256 канонического запроса: ни имён, ни селекторов, ни ограничений, ни секретов в журнал не попадает.
+//
+// Обёртки стоят ПОД проверкой полномочий (target.Service авторизует до обращения к Backend) и над
+// хранилищем: аудируются только запросы, прошедшие авторизацию. Публикация snapshot'а не
+// аудируется: это производный неизменяемый результат разрешения, а не изменение защищённой конфигурации.
+
+const outcomeTimeout = 5 * time.Second
+
+type criticalWriter struct {
+	rec   audit.CriticalRecorder
+	now   func() time.Time
+	newID func(prefix string) (string, error)
+}
+
+func newCriticalWriter(rec audit.CriticalRecorder) criticalWriter {
+	return criticalWriter{rec: rec, now: time.Now, newID: randomID}
+}
+
+func randomID(prefix string) (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return prefix + hex.EncodeToString(b[:]), nil
+}
+
+// mutation описывает защищаемую мутацию для intent.
+type mutation struct {
+	actorKind, actorID               string
+	orgID, teamID                    string
+	action, resourceType, resourceID string
+	expected                         uint64
+	request                          any // канонизируется и хэшируется; в журнал не попадает
+}
+
+// begin записывает intent. Возвращает finish, который обязан быть вызван ровно один раз после мутации.
+// Любая ошибка — мутацию выполнять нельзя.
+func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err error, revision uint64), err error) {
+	raw, err := json.Marshal(m.request)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	eventID, err := w.newID("ev-")
+	if err != nil {
+		return nil, err
+	}
+	mutationID, err := w.newID("mut-")
+	if err != nil {
+		return nil, err
+	}
+	in := audit.CriticalIntent{
+		EventID: eventID, MutationID: mutationID, RequestDigest: hex.EncodeToString(sum[:]),
+		ActorKind: m.actorKind, ActorID: m.actorID, OrgID: m.orgID, TeamID: m.teamID,
+		Action: m.action, ResourceType: m.resourceType, ResourceID: m.resourceID,
+		ExpectedRevision: m.expected, OccurredAt: w.now(),
+	}
+	if err := w.rec.AppendIntent(ctx, in); err != nil {
+		return nil, err
+	}
+	return func(mutErr error, revision uint64) {
+		result, reason := classifyOutcome(mutErr)
+		if result != audit.CriticalSucceeded {
+			revision = 0
+		}
+		// Запрос мог быть отменён уже после мутации: исход всё равно нужно записать, но не бесконечно долго.
+		octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
+		defer cancel()
+		_ = w.rec.AppendOutcome(octx, audit.CriticalOutcome{
+			EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: w.now(),
+		})
+	}, nil
+}
+
+// classifyOutcome отделяет «точно не выполнено» от «исход неизвестен»: только Unknown требует сверки.
+func classifyOutcome(err error) (audit.CriticalResult, string) {
+	switch {
+	case err == nil:
+		return audit.CriticalSucceeded, "ok"
+	case errors.Is(err, target.ErrNotFound), errors.Is(err, autonomy.ErrNotFound):
+		return audit.CriticalFailed, "not_found"
+	case errors.Is(err, target.ErrStaleRevision), errors.Is(err, target.ErrAlreadyExists), errors.Is(err, autonomy.ErrConflict):
+		return audit.CriticalFailed, "conflict"
+	case errors.Is(err, target.ErrInvalid), errors.Is(err, autonomy.ErrInvalid):
+		return audit.CriticalFailed, "invalid"
+	case errors.Is(err, target.ErrForbidden), errors.Is(err, autonomy.ErrForbidden):
+		return audit.CriticalFailed, "forbidden"
+	default:
+		return audit.CriticalUnknown, "unavailable" // недоступность хранилища: мутация могла примениться
+	}
+}
+
+// ---------- Target ----------
+
+// groupOwnerLookup — возможность backend'а Target вернуть владельца группы без проверки видимости (запрос
+// Update/Deactivate его не содержит, а intent обязан его записать). Её реализуют File и PostgreSQL backend'ы.
+type groupOwnerLookup interface {
+	GroupOwner(ctx context.Context, id string) (target.OwnerScope, error)
+}
+
+type auditedTarget struct {
+	target.Backend
+	owners groupOwnerLookup
+	w      criticalWriter
+}
+
+// NewAuditedTargetBackend оборачивает target.Backend критичным аудитом мутаций групп (create/update/deactivate).
+// Backend без GroupOwner отклоняется сразу: неаудируемую мутацию «по умолчанию» не допускаем.
+func NewAuditedTargetBackend(inner target.Backend, rec audit.CriticalRecorder) (target.Backend, error) {
+	owners, ok := inner.(groupOwnerLookup)
+	if !ok || rec == nil {
+		return nil, target.ErrUnavailable
+	}
+	return auditedTarget{Backend: inner, owners: owners, w: newCriticalWriter(rec)}, nil
+}
+
+func teamOf(o target.OwnerScope) string {
+	if o.Kind == target.OwnerTeam {
+		return o.TeamID
+	}
+	return ""
+}
+
+func (a auditedTarget) intent(owner target.OwnerScope, actor target.Actor, action target.AdminAction, id string, expected uint64, request any) mutation {
+	return mutation{
+		actorKind: string(actor.Kind), actorID: actor.ID, orgID: owner.OrgID, teamID: teamOf(owner),
+		action: string(action), resourceType: "target_group", resourceID: id, expected: expected, request: request,
+	}
+}
+
+// CreateGroup реализует target.Backend.
+func (a auditedTarget) CreateGroup(ctx context.Context, g target.Group) (target.Group, error) {
+	finish, err := a.w.begin(ctx, a.intent(g.Owner, g.CreatedBy, target.AdminGroupCreate, g.ID, 0, g))
+	if err != nil {
+		return target.Group{}, mapTargetAuditErr(err)
+	}
+	out, err := a.Backend.CreateGroup(ctx, g)
+	finish(err, out.Revision)
+	return out, err
+}
+
+// UpdateGroup реализует target.Backend.
+func (a auditedTarget) UpdateGroup(ctx context.Context, req target.UpdateGroupRequest) (target.Group, error) {
+	owner, err := a.owners.GroupOwner(ctx, req.ID)
+	if err != nil {
+		return target.Group{}, err // нет группы (или недоступно): мутации нет — аудировать нечего
+	}
+	finish, err := a.w.begin(ctx, a.intent(owner, req.Actor, target.AdminGroupUpdate, req.ID, req.ExpectedRevision, req))
+	if err != nil {
+		return target.Group{}, mapTargetAuditErr(err)
+	}
+	out, err := a.Backend.UpdateGroup(ctx, req)
+	finish(err, out.Revision)
+	return out, err
+}
+
+// DeactivateGroup реализует target.Backend.
+func (a auditedTarget) DeactivateGroup(ctx context.Context, req target.DeactivateGroupRequest) (target.Group, error) {
+	owner, err := a.owners.GroupOwner(ctx, req.ID)
+	if err != nil {
+		return target.Group{}, err
+	}
+	finish, err := a.w.begin(ctx, a.intent(owner, req.Actor, target.AdminGroupDeactivate, req.ID, req.ExpectedRevision, req))
+	if err != nil {
+		return target.Group{}, mapTargetAuditErr(err)
+	}
+	out, err := a.Backend.DeactivateGroup(ctx, req)
+	finish(err, out.Revision)
+	return out, err
+}
+
+// mapTargetAuditErr: некорректный intent (значения не проходят правила журнала) — ErrInvalid, любой сбой записи
+// — ErrUnavailable. Текст причины наружу не уходит.
+func mapTargetAuditErr(err error) error {
+	if errors.Is(err, audit.ErrCriticalInvalid) {
+		return target.ErrInvalid
+	}
+	return target.ErrUnavailable
+}
+
+// ---------- Autonomy ----------
+
+type auditedAutonomy struct {
+	AutonomyRepos
+	w criticalWriter
+}
+
+// NewAuditedAutonomyRepos оборачивает репозитории Autonomy критичным аудитом мутаций Policy/Profile/Binding.
+func NewAuditedAutonomyRepos(inner AutonomyRepos, rec audit.CriticalRecorder) (AutonomyRepos, error) {
+	if inner == nil || rec == nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	return auditedAutonomy{AutonomyRepos: inner, w: newCriticalWriter(rec)}, nil
+}
+
+func autonomyIntent(o autonomy.OwnerScope, actorKind, actorID, action, resourceType, id string, expected uint64, request any) mutation {
+	return mutation{
+		actorKind: actorKind, actorID: actorID, orgID: o.OrganizationID, teamID: o.TeamID,
+		action: action, resourceType: resourceType, resourceID: id, expected: expected, request: request,
+	}
+}
+
+func mapAutonomyAuditErr(err error) error {
+	if errors.Is(err, audit.ErrCriticalInvalid) {
+		return autonomy.ErrInvalid
+	}
+	return autonomy.ErrUnavailable
+}
+
+// Policy
+
+func (a auditedAutonomy) CreatePolicy(ctx context.Context, v autonomy.Policy) error {
+	finish, err := a.w.begin(ctx, autonomyIntent(v.Owner, v.Provenance.CreatedByKind, v.Provenance.CreatedByID, "autonomy-policy-create", "autonomy_policy", v.ID, 0, v))
+	if err != nil {
+		return mapAutonomyAuditErr(err)
+	}
+	err = a.AutonomyRepos.CreatePolicy(ctx, v)
+	finish(err, v.Revision)
+	return err
+}
+
+func (a auditedAutonomy) UpdatePolicy(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, next autonomy.Policy) (autonomy.Policy, error) {
+	finish, err := a.w.begin(ctx, autonomyIntent(o, next.Provenance.UpdatedByKind, next.Provenance.UpdatedByID, "autonomy-policy-update", "autonomy_policy", id, expected, next))
+	if err != nil {
+		return autonomy.Policy{}, mapAutonomyAuditErr(err)
+	}
+	out, err := a.AutonomyRepos.UpdatePolicy(ctx, o, id, expected, next)
+	finish(err, out.Revision)
+	return out, err
+}
+
+func (a auditedAutonomy) DeactivatePolicy(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, meta autonomy.MutationMeta) (autonomy.Policy, error) {
+	finish, err := a.w.begin(ctx, autonomyIntent(o, meta.ActorKind, meta.ActorID, "autonomy-policy-deactivate", "autonomy_policy", id, expected, meta))
+	if err != nil {
+		return autonomy.Policy{}, mapAutonomyAuditErr(err)
+	}
+	out, err := a.AutonomyRepos.DeactivatePolicy(ctx, o, id, expected, meta)
+	finish(err, out.Revision)
+	return out, err
+}
+
+// Profile
+
+func (a auditedAutonomy) CreateProfile(ctx context.Context, v autonomy.Profile) error {
+	finish, err := a.w.begin(ctx, autonomyIntent(v.Owner, v.Provenance.CreatedByKind, v.Provenance.CreatedByID, "autonomy-profile-create", "autonomy_profile", v.ID, 0, v))
+	if err != nil {
+		return mapAutonomyAuditErr(err)
+	}
+	err = a.AutonomyRepos.CreateProfile(ctx, v)
+	finish(err, v.Revision)
+	return err
+}
+
+func (a auditedAutonomy) UpdateProfile(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, next autonomy.Profile) (autonomy.Profile, error) {
+	finish, err := a.w.begin(ctx, autonomyIntent(o, next.Provenance.UpdatedByKind, next.Provenance.UpdatedByID, "autonomy-profile-update", "autonomy_profile", id, expected, next))
+	if err != nil {
+		return autonomy.Profile{}, mapAutonomyAuditErr(err)
+	}
+	out, err := a.AutonomyRepos.UpdateProfile(ctx, o, id, expected, next)
+	finish(err, out.Revision)
+	return out, err
+}
+
+func (a auditedAutonomy) DeactivateProfile(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, meta autonomy.MutationMeta) (autonomy.Profile, error) {
+	finish, err := a.w.begin(ctx, autonomyIntent(o, meta.ActorKind, meta.ActorID, "autonomy-profile-deactivate", "autonomy_profile", id, expected, meta))
+	if err != nil {
+		return autonomy.Profile{}, mapAutonomyAuditErr(err)
+	}
+	out, err := a.AutonomyRepos.DeactivateProfile(ctx, o, id, expected, meta)
+	finish(err, out.Revision)
+	return out, err
+}
+
+// Binding
+
+func (a auditedAutonomy) CreateBinding(ctx context.Context, v autonomy.Binding) error {
+	finish, err := a.w.begin(ctx, autonomyIntent(v.Owner, v.Provenance.CreatedByKind, v.Provenance.CreatedByID, "autonomy-binding-create", "autonomy_binding", v.ID, 0, v))
+	if err != nil {
+		return mapAutonomyAuditErr(err)
+	}
+	err = a.AutonomyRepos.CreateBinding(ctx, v)
+	finish(err, v.Revision)
+	return err
+}
+
+func (a auditedAutonomy) UpdateBinding(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, next autonomy.Binding) (autonomy.Binding, error) {
+	finish, err := a.w.begin(ctx, autonomyIntent(o, next.Provenance.UpdatedByKind, next.Provenance.UpdatedByID, "autonomy-binding-update", "autonomy_binding", id, expected, next))
+	if err != nil {
+		return autonomy.Binding{}, mapAutonomyAuditErr(err)
+	}
+	out, err := a.AutonomyRepos.UpdateBinding(ctx, o, id, expected, next)
+	finish(err, out.Revision)
+	return out, err
+}
+
+func (a auditedAutonomy) DeactivateBinding(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, meta autonomy.MutationMeta) (autonomy.Binding, error) {
+	finish, err := a.w.begin(ctx, autonomyIntent(o, meta.ActorKind, meta.ActorID, "autonomy-binding-deactivate", "autonomy_binding", id, expected, meta))
+	if err != nil {
+		return autonomy.Binding{}, mapAutonomyAuditErr(err)
+	}
+	out, err := a.AutonomyRepos.DeactivateBinding(ctx, o, id, expected, meta)
+	finish(err, out.Revision)
+	return out, err
+}
