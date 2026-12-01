@@ -27,10 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Auto-refresh interval is personal (ADR-0061):** in Web mode the interval was stored in one file shared by all users, and any signed-in user, even with the read-only role, could change it, for example to one second for everyone. The interval is now stored in your browser, like the theme and the language. Setting it to 0 now really turns auto-refresh off (it used to return to 10 seconds after a reload). The interval you saved before is reset to the default (10 seconds) once.
 - **Session no longer drops on unrelated errors:** the interface used to treat any error whose text contained "authentication required" as a lost session, so a container registry or git error with the same words (for example, a wrong OCI registry password) could sign the user out. Lost sessions, rejected credentials and a missing Argo CD token are now recognized by a stable error code instead of the message text.
 
 ### Changed
 
+- **Desktop settings file:** `config.json` now keeps only the last connected cluster and is written atomically, so a crash or two writes at once can no longer leave a damaged file. The `GetAppSettings` and `SaveAppSettings` API methods are removed.
 - **Error codes for client decisions (ADR-0059):** backend errors that the interface reacts to carry a machine-readable code in both Web and Desktop. Error messages and their translations are unchanged.
 
 
