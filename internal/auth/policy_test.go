@@ -213,9 +213,7 @@ var mutatingPrefixes = []string{
 }
 
 // Изменяющие по имени методы, которым чтения достаточно (с обоснованием).
-var mutatingButReadOK = map[string]string{
-	"SaveAppSettings": "theme and refresh interval are personal UI settings, not cluster resources",
-}
+var mutatingButReadOK = map[string]string{}
 
 var permByIdent = map[string]Permission{
 	"PermRead":          PermRead,
