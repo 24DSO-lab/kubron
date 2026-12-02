@@ -20,38 +20,36 @@ type Catalog struct {
 	actions    map[Ref]ActionDefinition
 }
 
-func New() *Catalog {
-	return &Catalog{operations: make(map[Ref]OperationDefinition), actions: make(map[Ref]ActionDefinition)}
+// New builds the immutable catalog from trusted definitions supplied by application code.
+// All definitions are validated and copied before the catalog becomes visible to callers.
+func New(definitions ...Definition) (*Catalog, error) {
+	c := &Catalog{operations: make(map[Ref]OperationDefinition), actions: make(map[Ref]ActionDefinition)}
+	for _, definition := range definitions {
+		if err := definition.validate(); err != nil {
+			return nil, err
+		}
+		if definition.Action != nil {
+			def := cloneAction(*definition.Action)
+			key := Ref{ID: def.ID, Version: def.Version}
+			if _, exists := c.actions[key]; exists {
+				return nil, ErrAlreadyRegistered
+			}
+			c.actions[key] = def
+			continue
+		}
+		def := cloneOperation(*definition.Operation)
+		key := Ref{ID: def.ID, Version: def.Version}
+		if _, exists := c.operations[key]; exists {
+			return nil, ErrAlreadyRegistered
+		}
+		c.operations[key] = def
+	}
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
-// RegisterOperation and RegisterAction are trusted initialization APIs. Exact versions are immutable;
-// registering a new version preserves every historical definition.
-func (c *Catalog) RegisterOperation(def OperationDefinition) error {
-	if err := (Definition{Operation: &def}).validate(); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	key := Ref{ID: def.ID, Version: def.Version}
-	if _, ok := c.operations[key]; ok {
-		return ErrAlreadyRegistered
-	}
-	c.operations[key] = cloneOperation(def)
-	return nil
-}
-func (c *Catalog) RegisterAction(def ActionDefinition) error {
-	if err := (Definition{Action: &def}).validate(); err != nil {
-		return err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	key := Ref{ID: def.ID, Version: def.Version}
-	if _, ok := c.actions[key]; ok {
-		return ErrAlreadyRegistered
-	}
-	c.actions[key] = cloneAction(def)
-	return nil
-}
 func (c *Catalog) Action(ref Ref) (ActionDefinition, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

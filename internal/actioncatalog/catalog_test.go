@@ -11,6 +11,18 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
+func mustCatalog(t *testing.T, definitions ...Definition) *Catalog {
+	t.Helper()
+	catalog, err := New(definitions...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
+func actionDefinition(def ActionDefinition) Definition       { return Definition{Action: &def} }
+func operationDefinition(def OperationDefinition) Definition { return Definition{Operation: &def} }
+
 func sampleAction(id string, version uint64) ActionDefinition {
 	return ActionDefinition{
 		ID: id, Version: version, Execution: ExecutionMutating,
@@ -23,21 +35,10 @@ func sampleAction(id string, version uint64) ActionDefinition {
 }
 
 func TestCatalogVersionRegistrationOrderIndependent(t *testing.T) {
-	a, b := New(), New()
 	action := sampleAction("deployment.scale", 1)
 	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action.ID, Version: 1}}}
-	if err := a.RegisterAction(action); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.RegisterOperation(op); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.RegisterOperation(op); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.RegisterAction(action); err != nil {
-		t.Fatal(err)
-	}
+	a := mustCatalog(t, actionDefinition(action), operationDefinition(op))
+	b := mustCatalog(t, operationDefinition(op), actionDefinition(action))
 	av, err := a.Version()
 	if err != nil {
 		t.Fatal(err)
@@ -52,24 +53,27 @@ func TestCatalogVersionRegistrationOrderIndependent(t *testing.T) {
 }
 
 func TestCatalogVersionChangesAndHistoricalVersionsRemain(t *testing.T) {
-	c := New()
-	if err := c.RegisterAction(sampleAction("deployment.scale", 1)); err != nil {
+	defV1 := sampleAction("deployment.scale", 1)
+	defV2 := sampleAction("deployment.scale", 2)
+	c1 := mustCatalog(t, actionDefinition(defV1))
+	c2 := mustCatalog(t, actionDefinition(defV1), actionDefinition(defV2))
+	before, err := c1.Version()
+	if err != nil {
 		t.Fatal(err)
 	}
-	before, _ := c.Version()
-	if err := c.RegisterAction(sampleAction("deployment.scale", 2)); err != nil {
+	after, err := c2.Version()
+	if err != nil {
 		t.Fatal(err)
 	}
-	after, _ := c.Version()
 	if before == after {
 		t.Fatal("adding a definition version did not change catalog digest")
 	}
 	for _, version := range []uint64{1, 2} {
-		if _, err := c.Action(Ref{ID: "deployment.scale", Version: version}); err != nil {
+		if _, err := c2.Action(Ref{ID: "deployment.scale", Version: version}); err != nil {
 			t.Fatalf("version %d not resolvable: %v", version, err)
 		}
 	}
-	if err := c.RegisterAction(sampleAction("deployment.scale", 1)); !errors.Is(err, ErrAlreadyRegistered) {
+	if _, err := New(actionDefinition(defV1), actionDefinition(defV1)); !errors.Is(err, ErrAlreadyRegistered) {
 		t.Fatalf("duplicate registration: %v", err)
 	}
 }
@@ -104,11 +108,8 @@ func TestNormalizeDefaultsAndStrictValidation(t *testing.T) {
 }
 
 func TestDefinitionAndLookupAreImmutableCopies(t *testing.T) {
-	c := New()
 	def := sampleAction("deployment.scale", 1)
-	if err := c.RegisterAction(def); err != nil {
-		t.Fatal(err)
-	}
+	c := mustCatalog(t, actionDefinition(def))
 	def.InputSchema.Properties["namespace"] = Schema{Version: 1, Type: TypeBoolean}
 	loaded, err := c.Action(Ref{ID: "deployment.scale", Version: 1})
 	if err != nil {
@@ -125,17 +126,14 @@ func TestDefinitionAndLookupAreImmutableCopies(t *testing.T) {
 }
 
 func TestMutatingActionHasNoExecutionAdapter(t *testing.T) {
-	c := New()
-	if err := c.RegisterAction(sampleAction("deployment.scale", 1)); err != nil {
-		t.Fatal(err)
-	}
+	c := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)))
 	if _, err := c.ExecutionAdapter(Ref{ID: "deployment.scale", Version: 1}); !errors.Is(err, ErrExecutionUnavailable) {
 		t.Fatalf("mutating action unexpectedly has adapter: %v", err)
 	}
 }
 
 func TestUnknownActionRejected(t *testing.T) {
-	c := New()
+	c := mustCatalog(t)
 	if _, err := c.ValidateInput(Ref{ID: "not.registered", Version: 1}, map[string]any{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected unknown action rejection, got %v", err)
 	}
@@ -158,5 +156,12 @@ func TestUnsupportedSchemaVersionFailsClosed(t *testing.T) {
 	s.Version = 99
 	if _, err := Normalize(s, map[string]any{"replicas": int64(1)}); !errors.Is(err, ErrUnsupportedSchema) {
 		t.Fatalf("expected unsupported schema error, got %v", err)
+	}
+}
+
+func TestCatalogRejectsDanglingOperationReference(t *testing.T) {
+	op := OperationDefinition{ID: "workload.inspect", Version: 1, ActionRefs: []Ref{{ID: "missing.action", Version: 1}}}
+	if _, err := New(operationDefinition(op)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected dangling action reference rejection, got %v", err)
 	}
 }
