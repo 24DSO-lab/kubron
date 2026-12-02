@@ -1,6 +1,6 @@
 # ADR-0056: Детерминированная оценка Autonomy Policy
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-02)
 - Дата: 2026-11-28
 - Область: Phase 2 — Target & Policy Foundation
 - Связано: ADR-0035, ADR-0037, ADR-0040, ADR-0042, ADR-0044, ADR-0053, ADR-0055
