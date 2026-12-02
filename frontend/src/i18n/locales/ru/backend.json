@@ -1155,5 +1155,7 @@
   "planApprovalNotApplicable": "план: согласование неприменимо",
   "planCanonicalJSONError": "{p0}: ошибка канонизации JSON",
   "planTrailingJSONError": "{p0}: лишние данные после JSON",
-  "planPayloadEncodingError": "{p0}: ошибка кодирования содержимого плана"
+  "planPayloadEncodingError": "{p0}: ошибка кодирования содержимого плана",
+
+  "logStreamOwnerMissing": "владелец потока логов не указан"
 }
