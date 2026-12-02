@@ -1104,9 +1104,7 @@
   "deleteProvisioningChallenge": "delete provisioning challenge: {p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: provisioning outcome is not terminal",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: provisioning intent already has a non-terminal outcome",
-
   "settingsAreRequired": "settings are required",
-
   "autonomyInvalid": "autonomy: invalid",
   "autonomyNotFound": "autonomy: not found",
   "autonomyRevisionConflict": "autonomy: revision conflict",
@@ -1146,6 +1144,16 @@
   "desktopOIDCReplaceSettings": "replace desktop OIDC settings: {p0}",
   "desktopOIDCStartCallback": "start desktop OIDC callback: {p0}",
   "desktopOIDCCallbackServerStopped": "desktop OIDC callback server stopped: {p0}",
-  "desktopOIDCTimeout": "desktop OIDC sign-in timed out"
-
+  "desktopOIDCTimeout": "desktop OIDC sign-in timed out",
+  "planInvalid": "plan: invalid",
+  "planNotFound": "plan: not found",
+  "planConflict": "plan: conflict",
+  "planDependencyUnavailable": "plan: dependency unavailable",
+  "planScopeForbidden": "plan: scope forbidden",
+  "planDraftNotCommitted": "plan: draft is not committed",
+  "planCommittedPayloadImmutable": "plan: committed payload is immutable",
+  "planApprovalNotApplicable": "plan: approval is not applicable",
+  "planCanonicalJSONError": "{p0}: canonical json",
+  "planTrailingJSONError": "{p0}: trailing json",
+  "planPayloadEncodingError": "{p0}: payload encoding"
 }
