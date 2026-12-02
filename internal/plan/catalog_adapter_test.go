@@ -44,8 +44,14 @@ func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {
 	var normalized map[string]any
 	decoder := json.NewDecoder(strings.NewReader(string(got.Actions[0].CanonicalInputs)))
 	decoder.UseNumber()
-	if err := decoder.Decode(&normalized); err != nil { t.Fatal(err) }
+	if err := decoder.Decode(&normalized); err != nil {
+		t.Fatal(err)
+	}
 	_, reverseDigest, err := actioncatalog.NormalizeAndDigest(schema, normalized)
-	if err != nil { t.Fatal(err) }
-	if reverseDigest != got.Actions[0].InputDigest { t.Fatalf("B-to-A digest mismatch: %s != %s", reverseDigest, got.Actions[0].InputDigest) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reverseDigest != got.Actions[0].InputDigest {
+		t.Fatalf("B-to-A digest mismatch: %s != %s", reverseDigest, got.Actions[0].InputDigest)
+	}
 }
