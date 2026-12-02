@@ -47,7 +47,8 @@ func scopedListTimeout[T any](
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	// Родитель — контекст вида: при Close (конец сессии) незавершённый список обрывается, а не дочитывается впустую.
+	ctx, cancel := context.WithTimeout(m.baseCtx(), timeout)
 	defer cancel()
 
 	canAll := false

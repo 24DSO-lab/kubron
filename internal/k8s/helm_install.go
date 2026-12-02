@@ -166,7 +166,7 @@ func (m *Manager) helmInstall(ctx context.Context, req HelmInstallRequest, dryRu
 
 // PreviewHelmInstall — dry-run установки: манифест и notes, без изменений в кластере.
 func (m *Manager) PreviewHelmInstall(req HelmInstallRequest) (*HelmInstallResult, error) {
-	return m.helmInstall(context.Background(), req, true)
+	return m.helmInstall(m.baseCtx(), req, true)
 }
 
 // InstallHelmChart устанавливает чарт; блокируется до завершения (при Wait — до 5 минут).

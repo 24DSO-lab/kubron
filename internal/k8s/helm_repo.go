@@ -412,7 +412,7 @@ func (m *Manager) AddHelmRepo(name, rawURL, username, password string, insecureT
 	}
 	rec := &HelmRepoRecord{Name: name, Kind: helmKindHTTP, URL: u, Username: username, Password: password, InsecureTLS: insecureTLS}
 
-	tmp, _, err := downloadHelmIndex(context.Background(), sc, entryOf(*rec))
+	tmp, _, err := downloadHelmIndex(m.baseCtx(), sc, entryOf(*rec))
 	if err != nil {
 		return fmt.Errorf("repository %q is unavailable: %w", name, err)
 	}
@@ -575,7 +575,7 @@ func (m *Manager) SearchHelmCharts(query, repoName string) (*HelmCatalogResult, 
 		if e.Kind != helmKindHTTP || (repoName != "" && e.Name != repoName) {
 			continue
 		}
-		idx, _, err := loadHelmIndexOrFetch(context.Background(), sc, e.Name)
+		idx, _, err := loadHelmIndexOrFetch(m.baseCtx(), sc, e.Name)
 		if err != nil {
 			continue // индекс не скачан или повреждён: виден в списке репозиториев
 		}
@@ -650,7 +650,7 @@ func (m *Manager) GetHelmChartVersions(repoName, chartName string) ([]HelmChartV
 	if _, err := helmRepoEntry(sc, repoName); err != nil {
 		return nil, err
 	}
-	idx, _, err := loadHelmIndexOrFetch(context.Background(), sc, repoName)
+	idx, _, err := loadHelmIndexOrFetch(m.baseCtx(), sc, repoName)
 	if err != nil {
 		return nil, fmt.Errorf("index of repository %q is unavailable: %w", repoName, err)
 	}
@@ -829,7 +829,7 @@ func (m *Manager) GetHelmChartPackage(repoName, chartName, version string) (*Hel
 		return cached, nil
 	}
 
-	c, err := downloadHelmChart(context.Background(), sc, e, cv)
+	c, err := downloadHelmChart(m.baseCtx(), sc, e, cv)
 	if err != nil {
 		return nil, err
 	}
