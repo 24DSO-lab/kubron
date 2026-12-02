@@ -4,9 +4,9 @@
 package plan
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
@@ -41,4 +41,11 @@ func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {
 	if err := got.Actions[0].Validate(); err != nil {
 		t.Fatal(err)
 	}
+	var normalized map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(got.Actions[0].CanonicalInputs)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&normalized); err != nil { t.Fatal(err) }
+	_, reverseDigest, err := actioncatalog.NormalizeAndDigest(schema, normalized)
+	if err != nil { t.Fatal(err) }
+	if reverseDigest != got.Actions[0].InputDigest { t.Fatalf("B-to-A digest mismatch: %s != %s", reverseDigest, got.Actions[0].InputDigest) }
 }
