@@ -1,6 +1,6 @@
 # ADR-0058: Границы Phase 2 и критерии завершения Target & Policy Foundation
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-02)
 - Дата: 2026-11-28
 - Область: roadmap / delivery governance
 - Связано: ADR-0039, ADR-0041, ADR-0042, ADR-0052, ADR-0053…0057
