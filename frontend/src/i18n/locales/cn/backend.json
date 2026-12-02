@@ -1166,7 +1166,7 @@
   "actioncatalog: unsupported schema version": "actioncatalog：不支持的 schema 版本",
   "actioncatalog: execution is unavailable": "actioncatalog：执行功能不可用",
   "{p0}: operation action reference": "{p0}：Operation 的 Action 引用",
-  "{p0}：Operation 中的 Action 顺序无效": "{p0}：Operation 中的 Action 顺序无效",
+  "{p0}: operation action order": "{p0}：Operation 中的 Action 顺序无效",
   "actioncatalog: canonicalize: {p0}": "actioncatalog：规范化失败：{p0}",
   "actioncatalog: canonicalize input: {p0}": "actioncatalog：规范化输入失败：{p0}"
 
