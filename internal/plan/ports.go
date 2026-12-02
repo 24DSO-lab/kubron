@@ -50,7 +50,8 @@ type CommitRepository interface {
 	CommitPlan(ctx context.Context, request CommitRequest) (CommitReceipt, error)
 	GetCommitByIdempotency(ctx context.Context, owner OwnerScope, key string) (CommitReceipt, error)
 	GetPlan(ctx context.Context, owner OwnerScope, id string) (Plan, error)
-	// AppendApproval appends exactly one event; on error it MUST guarantee no append occurred.\n\tAppendApproval(ctx context.Context, owner OwnerScope, event ApprovalEvent) error
+	// AppendApproval appends exactly one event; on error it MUST guarantee no append occurred.
+	AppendApproval(ctx context.Context, owner OwnerScope, event ApprovalEvent) error
 	ListApprovals(ctx context.Context, owner OwnerScope, planID string) ([]ApprovalEvent, error)
 }
 
