@@ -1144,6 +1144,21 @@
   "desktopOIDCReplaceSettings": "无法替换桌面 OIDC 设置：{p0}",
   "desktopOIDCStartCallback": "无法启动本地 OIDC 回调：{p0}",
   "desktopOIDCCallbackServerStopped": "本地 OIDC 回调服务器已停止：{p0}",
+
+  "planInvalid": "plan：无效",
+  "planNotFound": "plan：未找到",
+  "planConflict": "plan：冲突",
+  "planDependencyUnavailable": "plan：依赖不可用",
+  "planScopeForbidden": "plan：无权访问此范围",
+  "planDraftNotCommitted": "plan：草稿尚未提交",
+  "planCommittedPayloadImmutable": "plan：已提交的内容不可修改",
+  "planApprovalNotApplicable": "plan：此计划不适用审批",
+  "planCanonicalJSONError": "{p0}：规范化 JSON 失败",
+  "planTrailingJSONError": "{p0}：JSON 后存在多余数据",
+  "planPayloadEncodingError": "{p0}：计划内容编码失败",
+
+  "logStreamOwnerMissing": "未指定日志流所有者",
+
   "desktopOIDCTimeout": "桌面 OIDC 登录等待超时",
   "actioncatalog: invalid definition or input": "actioncatalog：定义或输入无效",
   "actioncatalog: definition not found": "actioncatalog：未找到定义",
@@ -1153,4 +1168,5 @@
   "{p0}: operation action reference": "{p0}：Operation 的 Action 引用",
   "actioncatalog: canonicalize: {p0}": "actioncatalog：规范化失败：{p0}",
   "actioncatalog: canonicalize input: {p0}": "actioncatalog：规范化输入失败：{p0}"
+
 }

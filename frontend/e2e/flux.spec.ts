@@ -65,9 +65,14 @@ async function newClient(browser: Browser): Promise<Client> {
 
 async function connect(c: Client, clusterName: string): Promise<void> {
   const list = await result<{ id: string; displayName: string }[]>(c, 'GetClusterStatuses')
-  const cluster = list.find(x => x.displayName === clusterName)
-  expect(cluster, `кластер ${clusterName} виден пользователю`).toBeTruthy()
-  await result(c, 'ConnectCluster', [cluster!.id])
+  expect(list.some(x => x.displayName === clusterName), `кластер ${clusterName} виден пользователю`).toBe(true)
+
+  // Обновляем страницу после API-login и подключаем кластер через реальный UI flow.
+  await c.page.reload()
+  const clusterButton = c.page.getByRole('button', { name: clusterName, exact: true })
+  await expect(clusterButton).toBeVisible()
+  await clusterButton.click()
+  await expect(c.page.getByTestId('nav-group-flux')).toBeVisible({ timeout: 30000 })
 }
 
 const kustomizations = (c: Client) => result<FluxObject[]>(c, 'GetFluxKustomizations', [[NS]])
@@ -95,7 +100,6 @@ async function openView(page: Page, view: string): Promise<void> {
 
 /** Список открыт, объект выбран: справа панель деталей с действиями */
 async function selectObject(page: Page, view: string, name: string): Promise<void> {
-  await page.goto('/')
   await openView(page, view)
   await expect(row(page, name)).toBeVisible()
   await row(page, name).click()
@@ -143,7 +147,6 @@ test('раздел Flux виден в кластере с Flux', async () => {
   expect(status.controllers.kustomize).toBe(true)
   expect(status.controllers.helm).toBe(true)
 
-  await admin.page.goto('/')
   await expect(admin.page.getByTestId('nav-group-flux')).toBeVisible()
 })
 
@@ -161,6 +164,7 @@ test('в кластере без Flux раздела нет', async () => {
     await expect(admin.page.getByTestId('nav-item-flux-kustomizations')).toHaveCount(0)
   } finally {
     await admin.page.unroute('**/api/rpc/GetFluxStatus')
+    await connect(admin, 'flux-kind')
   }
 })
 
@@ -169,7 +173,6 @@ test('списки Kustomization и HelmRelease содержат тестовы�
   expect(findObject(ks, 'e2e-podinfo'), 'Kustomization e2e-podinfo в RPC').toBeTruthy()
   expect(findObject(await helmReleases(admin), 'e2e-podinfo'), 'HelmRelease e2e-podinfo в RPC').toBeTruthy()
 
-  await admin.page.goto('/')
   await openView(admin.page, 'flux-kustomizations')
   await expect(row(admin.page, 'e2e-podinfo')).toBeVisible()
   await openView(admin.page, 'flux-helmreleases')

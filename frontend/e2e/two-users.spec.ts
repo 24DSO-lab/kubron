@@ -162,7 +162,7 @@ test('события и логи доходят только владельцу'
   expect(await bob.page.evaluate(() => (window as unknown as { __ev: string[] }).__ev.length)).toBe(0)
 
   // Остановить поток чужой сессии нельзя: у bob своих потоков нет, у администратора поток продолжает работать
-  await call(bob, 'StopLogStream', [streamId])
+  expect((await call(bob, 'StopLogStream', [streamId])).status()).toBe(200)
   const before = await logDataCount(admin)
   await expect.poll(() => logDataCount(admin), { timeout: 10000, intervals: [250] }).toBeGreaterThan(before)
   await call(admin, 'StopLogStream', [streamId])
