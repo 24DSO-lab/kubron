@@ -42,6 +42,11 @@ func validStreamID(id string) bool {
 	return true
 }
 
+// logStreamKey isolates an untrusted client stream ID by its authenticated owner.
+func logStreamKey(ownerID, streamID string) string {
+	return ownerID + "\x00" + streamID
+}
+
 // ─── Терминал ───
 
 // eventTerminalOutput — вывод терминала событиями (десктоп).
@@ -124,12 +129,14 @@ func (l *logStreams) stopAll() {
 
 // StartLogStream запускает follow-поток логов контейнера. Данные уходят событиями
 // logs:data:<id> (пачками раз в 100 мс, только целые строки), конец — logs:end:<id>.
+// ownerID берётся из аутентифицированной сессии вызывающей стороны, не из запроса.
 // Фронтенд должен подписаться на события ДО вызова.
-func (m *Manager) StartLogStream(streamID, namespace, pod, container string, tail int64) error {
-
+func (m *Manager) StartLogStream(ownerID, streamID, namespace, pod, container string, tail int64) error {
+	if ownerID == "" {
+		return errors.New("log stream owner is not specified")
+	}
 	if !validStreamID(streamID) {
 		return errors.New("log stream ID is not specified")
-
 	}
 	conn, err := m.GetActiveConnection()
 	if err != nil {
@@ -141,7 +148,7 @@ func (m *Manager) StartLogStream(streamID, namespace, pod, container string, tai
 	opts := &corev1.PodLogOptions{Container: container, TailLines: &tail, Timestamps: true, Follow: true}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	connectTimer := time.AfterFunc(logConnectWait, cancel) // подключение не должно висеть вечно
+	connectTimer := time.AfterFunc(logConnectWait, cancel)
 	stream, err := conn.Client.CoreV1().Pods(namespace).GetLogs(pod, opts).Stream(ctx)
 	connectTimer.Stop()
 	if err != nil {
@@ -149,19 +156,24 @@ func (m *Manager) StartLogStream(streamID, namespace, pod, container string, tai
 		return fmt.Errorf("failed to get logs: %w", err)
 	}
 	entry := &logEntry{cancel: cancel}
-	if !m.logs.add(streamID, entry, m.Limits().LogStreams) {
+	key := logStreamKey(ownerID, streamID)
+	if !m.logs.add(key, entry, m.Limits().LogStreams) {
 		cancel()
-		stream.Close()
-
+		_ = stream.Close()
 		return fmt.Errorf("too many open log streams (maximum %d)", m.Limits().LogStreams)
-
 	}
-	go m.pumpLogs(ctx, streamID, entry, stream)
+	go m.pumpLogs(ctx, key, streamID, entry, stream)
 	return nil
 }
 
-func (m *Manager) StopLogStream(streamID string) { m.logs.stop(streamID) }
-func (m *Manager) StopAllLogStreams()            { m.logs.stopAll() }
+// StopLogStream stops only the stream created by the same authenticated owner.
+func (m *Manager) StopLogStream(ownerID, streamID string) {
+	if ownerID == "" {
+		return
+	}
+	m.logs.stop(logStreamKey(ownerID, streamID))
+}
+func (m *Manager) StopAllLogStreams() { m.logs.stopAll() }
 
 // splitComplete делит буфер на целые строки и неполный хвост: так UTF-8 и строки не рвутся между событиями.
 func splitComplete(b []byte) (send, rest []byte) {
@@ -172,8 +184,8 @@ func splitComplete(b []byte) (send, rest []byte) {
 	return b[:i+1], b[i+1:]
 }
 
-func (m *Manager) pumpLogs(ctx context.Context, id string, entry *logEntry, stream io.ReadCloser) {
-	defer m.logs.remove(id, entry)
+func (m *Manager) pumpLogs(ctx context.Context, key, eventID string, entry *logEntry, stream io.ReadCloser) {
+	defer m.logs.remove(key, entry)
 	defer entry.cancel()
 	defer stream.Close()
 
@@ -192,7 +204,7 @@ func (m *Manager) pumpLogs(ctx context.Context, id string, entry *logEntry, stre
 				}
 			}
 			if err != nil {
-				readErr = err // читается только после close(chunks)
+				readErr = err
 				return
 			}
 		}
@@ -208,7 +220,7 @@ func (m *Manager) pumpLogs(ctx context.Context, id string, entry *logEntry, stre
 			send, rest = pending, nil
 		}
 		if len(send) > 0 {
-			m.emit(EventLogsData+id, string(send))
+			m.emit(EventLogsData+eventID, string(send))
 		}
 		pending = append(pending[:0], rest...)
 	}
@@ -224,7 +236,7 @@ func (m *Manager) pumpLogs(ctx context.Context, id string, entry *logEntry, stre
 				if readErr != nil && !errors.Is(readErr, io.EOF) && ctx.Err() == nil {
 					reason = readErr.Error()
 				}
-				m.emit(EventLogsEnd+id, reason)
+				m.emit(EventLogsEnd+eventID, reason)
 				return
 			}
 			pending = append(pending, c...)
