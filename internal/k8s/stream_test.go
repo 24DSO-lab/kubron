@@ -20,3 +20,30 @@ func TestSplitComplete(t *testing.T) {
 		}
 	}
 }
+
+func TestLogStreamsAreScopedToOwner(t *testing.T) {
+	var aliceStopped, bobStopped bool
+	streams := logStreams{}
+
+	alice := &logEntry{cancel: func() { aliceStopped = true }}
+	bob := &logEntry{cancel: func() { bobStopped = true }}
+	aliceKey := logStreamKey("alice-session", "shared-id")
+	bobKey := logStreamKey("bob-session", "shared-id")
+
+	if !streams.add(aliceKey, alice, 10) || !streams.add(bobKey, bob, 10) {
+		t.Fatal("different owners must be able to use the same public stream ID")
+	}
+
+	streams.stop(bobKey)
+	if bobStopped != true {
+		t.Fatal("stopping Bob's stream must cancel Bob's stream")
+	}
+	if aliceStopped {
+		t.Fatal("stopping Bob's stream must not cancel Alice's stream")
+	}
+
+	streams.stop(aliceKey)
+	if !aliceStopped {
+		t.Fatal("Alice must be able to stop her own stream")
+	}
+}
