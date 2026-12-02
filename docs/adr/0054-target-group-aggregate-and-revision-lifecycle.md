@@ -1,6 +1,6 @@
 # ADR-0054: Target Group aggregate и жизненный цикл Revision
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-02)
 - Дата: 2026-11-28
 - Область: Phase 2 — Target & Policy Foundation
 - Связано: ADR-0026, ADR-0037, ADR-0040, ADR-0041, ADR-0053
