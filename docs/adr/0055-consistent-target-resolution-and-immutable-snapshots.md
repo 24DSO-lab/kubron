@@ -1,6 +1,6 @@
 # ADR-0055: Согласованное разрешение целей и immutable Target Snapshots
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-02)
 - Дата: 2026-11-28
 - Область: Phase 2 — Target & Policy Foundation
 - Связано: ADR-0040, ADR-0041, ADR-0044, ADR-0045, ADR-0053, ADR-0054
