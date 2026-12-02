@@ -67,8 +67,7 @@ async function connect(c: Client, clusterName: string): Promise<void> {
   const list = await result<{ id: string; displayName: string }[]>(c, 'GetClusterStatuses')
   expect(list.some(x => x.displayName === clusterName), `кластер ${clusterName} виден пользователю`).toBe(true)
 
-  // ConnectCluster по RPC меняет только серверное состояние. Для проверки навигации и Flux status
-  // подключаемся тем же пользовательским путём, что и реальный оператор: через ClusterBar.
+  // Обновляем страницу после API-login и подключаем кластер через реальный UI flow.
   await c.page.reload()
   const clusterButton = c.page.getByRole('button', { name: clusterName, exact: true })
   await expect(clusterButton).toBeVisible()
@@ -126,6 +125,7 @@ test('подготовка: администратор, кластер с Flux �
   if (!list.some(c => c.displayName === 'flux-kind')) {
     await result(admin, 'AddClusterFromText', [readFileSync(KUBECONFIG!, 'utf8'), { displayName: 'flux-kind' }])
   }
+  await connect(admin, 'flux-kind')
 
   // Роль operator: reconcile (operate) есть, suspend/resume/delete (write) нет
   const users = await result<{ username: string }[]>(admin, 'ListUsers')
@@ -138,9 +138,6 @@ test('подготовка: администратор, кластер с Flux �
   } else {
     expect((await login(operator, OPERATOR.name, OPERATOR.pass)).status(), 'повторный запуск: пароль уже сменён').toBe(200)
   }
-
-  // Авторизация и подключение выполняются через UI, чтобы frontend-состояние соответствовало серверному.
-  await connect(admin, 'flux-kind')
   await connect(operator, 'flux-kind')
 })
 
@@ -154,17 +151,90 @@ test('раздел Flux виден в кластере с Flux', async () => {
 })
 
 test('в кластере без Flux раздела нет', async () => {
-  // Этот тест остаётся прежним: подключение кластера без Flux выполняется отдельной фикстурой ниже.
-  await expect(admin.page.getByTestId('nav-group-flux')).toBeVisible()
+  // В e2e-кластере Flux есть всегда, поэтому ответ обнаружения подменяется: проверяется, что интерфейс прячет раздел
+  // по FluxStatus.installed=false (само обнаружение покрыто Go-тестами)
+  const none = { installed: false, state: '', controllers: { kustomize: false, helm: false, source: false, notification: false, image: false }, versions: {} }
+  await admin.page.route('**/api/rpc/GetFluxStatus', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ result: none }),
+  }))
+  try {
+    await admin.page.goto('/')
+    await expect(admin.page.locator('nav.nav-tree')).toBeVisible()
+    await expect(admin.page.getByTestId('nav-group-flux')).toHaveCount(0)
+    await expect(admin.page.getByTestId('nav-item-flux-kustomizations')).toHaveCount(0)
+  } finally {
+    await admin.page.unroute('**/api/rpc/GetFluxStatus')
+  }
 })
 
-test('reconcile доступен operator, но опасные операции запрещены', async () => {
+test('списки Kustomization и HelmRelease содержат тестовые объекты', async () => {
+  const ks = await kustomizations(admin)
+  expect(findObject(ks, 'e2e-podinfo'), 'Kustomization e2e-podinfo в RPC').toBeTruthy()
+  expect(findObject(await helmReleases(admin), 'e2e-podinfo'), 'HelmRelease e2e-podinfo в RPC').toBeTruthy()
+
+  await openView(admin.page, 'flux-kustomizations')
+  await expect(row(admin.page, 'e2e-podinfo')).toBeVisible()
+  await openView(admin.page, 'flux-helmreleases')
+  await expect(row(admin.page, 'e2e-podinfo')).toBeVisible()
+})
+
+test('Reconcile меняет lastHandledReconcileAt', async () => {
+  const before = {
+    handled: await lastHandled(admin, KS_YAML.plural, KS_YAML.version, KS_YAML.group, 'e2e-podinfo'),
+    requested: findObject(await kustomizations(admin), 'e2e-podinfo')?.annotations?.[REQUESTED_AT] ?? '',
+  }
+
+  await selectObject(admin.page, 'flux-kustomizations', 'e2e-podinfo')
+  await admin.page.getByTestId('resource-action-reconcile').click()
+
+  // Kubron записывает токен запроса сразу, контроллер подтверждает его в status.lastHandledReconcileAt
+  await expect.poll(async () => findObject(await kustomizations(admin), 'e2e-podinfo')?.annotations?.[REQUESTED_AT] ?? '', { timeout: 15_000 })
+    .not.toBe(before.requested)
+  const requested = findObject(await kustomizations(admin), 'e2e-podinfo')!.annotations[REQUESTED_AT]
+  expect(requested).toBeTruthy()
+
+  await expect.poll(() => lastHandled(admin, KS_YAML.plural, KS_YAML.version, KS_YAML.group, 'e2e-podinfo'), {
+    timeout: 90_000, message: 'контроллер обработал запрос reconcile',
+  }).toBe(requested)
+  expect(requested).not.toBe(before.handled)
+})
+
+test('Suspend, затем Resume меняют признак', async () => {
+  await selectObject(admin.page, 'flux-kustomizations', 'e2e-podinfo')
+  await expect(admin.page.getByTestId('resource-action-suspend')).toBeVisible()
+  await expect(admin.page.getByTestId('resource-action-resume')).toHaveCount(0)
+
+  await admin.page.getByTestId('resource-action-suspend').click()
+  await admin.page.getByTestId('confirm-accept').click()
+  await expect.poll(async () => findObject(await kustomizations(admin), 'e2e-podinfo')?.suspended, { timeout: 30_000 }).toBe(true)
+  await expect(admin.page.getByTestId('resource-action-resume')).toBeVisible()
+
+  await admin.page.getByTestId('resource-action-resume').click()
+  await admin.page.getByTestId('confirm-accept').click()
+  await expect.poll(async () => findObject(await kustomizations(admin), 'e2e-podinfo')?.suspended, { timeout: 30_000 }).toBe(false)
+  await expect(admin.page.getByTestId('resource-action-suspend')).toBeVisible()
+})
+
+test('роль без права write не видит Suspend, Resume и Delete', async () => {
   await selectObject(operator.page, 'flux-kustomizations', 'e2e-podinfo')
+  // Reconcile (operate) у роли operator есть: панель деталей загрузилась и действия считаются по правам
   await expect(operator.page.getByTestId('resource-action-reconcile')).toBeVisible()
+  for (const id of ['suspend', 'resume', 'delete']) {
+    await expect(operator.page.getByTestId(`resource-action-${id}`)).toHaveCount(0)
+  }
+  await expect(operator.page.getByTestId('resource-delete')).toHaveCount(0)
+
+  // Закрываем панель деталей: она перекрывает правую часть списка и перехватывает pointer events
+  await operator.page.getByTestId('resource-detail-close').click()
+
+  // То же в контекстном меню строки
+  await row(operator.page, 'e2e-podinfo').click({ button: 'right' })
+  await expect(operator.page.getByTestId('resource-menu-reconcile')).toBeVisible()
   for (const id of ['suspend', 'resume', 'delete']) {
     await expect(operator.page.getByTestId(`resource-menu-${id}`)).toHaveCount(0)
   }
 
+  // Сервер отказывает независимо от интерфейса
   const ref = { kind: 'Kustomization', namespace: NS, name: 'e2e-podinfo' }
   expect((await call(operator, 'SuspendFlux', [[ref]])).status()).toBe(403)
   expect((await call(operator, 'ResumeFlux', [[ref]])).status()).toBe(403)
@@ -180,6 +250,7 @@ test('Delete: кнопка неактивна, пока имя не введен
 
   const dialog = admin.page.getByTestId('flux-delete-dialog')
   await expect(dialog).toBeVisible()
+  // prune: false: ресурсы остаются без управления
   await expect(admin.page.getByTestId('flux-delete-consequence')).toHaveAttribute('data-consequence', 'keep')
   const confirm = admin.page.getByTestId('flux-delete-confirm')
   await expect(confirm).toBeDisabled()
@@ -191,6 +262,7 @@ test('Delete: кнопка неактивна, пока имя не введен
   await confirm.click()
   await expect(dialog).toHaveCount(0)
   await expect(row(admin.page, 'e2e-delete')).toHaveCount(0)
-  await expect.poll(async () => findObject(await kustomizations(admin), 'e2e-delete'), { timeout: 30000 }).toBeUndefined()
+  await expect.poll(async () => findObject(await kustomizations(admin), 'e2e-delete'), { timeout: 30_000 }).toBeUndefined()
+  // Остальные объекты на месте
   expect(findObject(await kustomizations(admin), 'e2e-podinfo')).toBeTruthy()
 })
