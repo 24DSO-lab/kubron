@@ -1145,6 +1145,7 @@
   "desktopOIDCStartCallback": "start desktop OIDC callback: {p0}",
   "desktopOIDCCallbackServerStopped": "desktop OIDC callback server stopped: {p0}",
   "desktopOIDCTimeout": "desktop OIDC sign-in timed out",
+
   "planInvalid": "plan: invalid",
   "planNotFound": "plan: not found",
   "planConflict": "plan: conflict",
@@ -1157,5 +1158,15 @@
   "planTrailingJSONError": "{p0}: trailing json",
   "planPayloadEncodingError": "{p0}: payload encoding",
 
-  "logStreamOwnerMissing": "log stream owner is not specified"
+  "logStreamOwnerMissing": "log stream owner is not specified",
+
+  "actioncatalog: invalid definition or input": "actioncatalog: invalid definition or input",
+  "actioncatalog: definition not found": "actioncatalog: definition not found",
+  "actioncatalog: definition already registered": "actioncatalog: definition already registered",
+  "actioncatalog: unsupported schema version": "actioncatalog: unsupported schema version",
+  "actioncatalog: execution is unavailable": "actioncatalog: execution is unavailable",
+  "{p0}: operation action reference": "{p0}: operation action reference",
+  "actioncatalog: canonicalize: {p0}": "actioncatalog: canonicalize: {p0}",
+  "actioncatalog: canonicalize input: {p0}": "actioncatalog: canonicalize input: {p0}"
+
 }

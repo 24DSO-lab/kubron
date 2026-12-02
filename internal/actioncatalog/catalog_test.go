@@ -1,0 +1,187 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package actioncatalog
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+func ptr[T any](v T) *T { return &v }
+
+func mustCatalog(t *testing.T, definitions ...Definition) *Catalog {
+	t.Helper()
+	catalog, err := New(definitions...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
+func actionDefinition(def ActionDefinition) Definition       { return Definition{Action: &def} }
+func operationDefinition(def OperationDefinition) Definition { return Definition{Operation: &def} }
+
+func sampleAction(id string, version uint64) ActionDefinition {
+	return ActionDefinition{
+		ID: id, Version: version, Execution: ExecutionMutating,
+		Risk: Risk{Score: 40, Level: "medium", Impact: "workload", BlastRadius: "namespace"},
+		InputSchema: Schema{Version: 1, Type: TypeObject, Properties: map[string]Schema{
+			"namespace": {Version: 1, Type: TypeString, HasDefault: true, Default: "default", MinLength: ptr(uint32(1)), MaxLength: ptr(uint32(63))},
+			"replicas":  {Version: 1, Type: TypeInteger, Minimum: ptr(int64(0)), Maximum: ptr(int64(20))},
+		}, Required: []string{"replicas"}},
+	}
+}
+
+func TestCatalogVersionRegistrationOrderIndependent(t *testing.T) {
+	action := sampleAction("deployment.scale", 1)
+	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action.ID, Version: 1}}}
+	a := mustCatalog(t, actionDefinition(action), operationDefinition(op))
+	b := mustCatalog(t, operationDefinition(op), actionDefinition(action))
+	av, err := a.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bv, err := b.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if av != bv {
+		t.Fatalf("registration order changed digest: %s != %s", av, bv)
+	}
+}
+
+func TestCatalogVersionChangesAndHistoricalVersionsRemain(t *testing.T) {
+	defV1 := sampleAction("deployment.scale", 1)
+	defV2 := sampleAction("deployment.scale", 2)
+	c1 := mustCatalog(t, actionDefinition(defV1))
+	c2 := mustCatalog(t, actionDefinition(defV1), actionDefinition(defV2))
+	before, err := c1.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := c2.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Fatal("adding a definition version did not change catalog digest")
+	}
+	for _, version := range []uint64{1, 2} {
+		if _, err := c2.Action(Ref{ID: "deployment.scale", Version: version}); err != nil {
+			t.Fatalf("version %d not resolvable: %v", version, err)
+		}
+	}
+	if _, err := New(actionDefinition(defV1), actionDefinition(defV1)); !errors.Is(err, ErrAlreadyRegistered) {
+		t.Fatalf("duplicate registration: %v", err)
+	}
+}
+
+func TestNormalizeDefaultsAndStrictValidation(t *testing.T) {
+	s := sampleAction("deployment.scale", 1).InputSchema
+	got, err := Normalize(s, map[string]any{"replicas": int64(3)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["namespace"] != "default" {
+		t.Fatalf("default not applied: %#v", got)
+	}
+	if got["replicas"] != json.Number("3") {
+		t.Fatalf("unexpected normalized integer: %#v", got["replicas"])
+	}
+	cases := map[string]map[string]any{
+		"unknown":            {"replicas": int64(1), "extra": true},
+		"missing":            {},
+		"wrong type":         {"replicas": "3"},
+		"below minimum":      {"replicas": int64(-1)},
+		"above maximum":      {"replicas": int64(21)},
+		"fractional integer": {"replicas": 1.5},
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Normalize(s, input); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected strict validation error, got %v", err)
+			}
+		})
+	}
+}
+
+func TestDefinitionAndLookupAreImmutableCopies(t *testing.T) {
+	def := sampleAction("deployment.scale", 1)
+	c := mustCatalog(t, actionDefinition(def))
+	def.InputSchema.Properties["namespace"] = Schema{Version: 1, Type: TypeBoolean}
+	loaded, err := c.Action(Ref{ID: "deployment.scale", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.InputSchema.Properties["namespace"] = Schema{Version: 1, Type: TypeBoolean}
+	again, err := c.Action(Ref{ID: "deployment.scale", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.InputSchema.Properties["namespace"].Type != TypeString {
+		t.Fatal("caller mutated registered definition")
+	}
+}
+
+func TestMutatingActionHasNoExecutionAdapter(t *testing.T) {
+	c := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)))
+	if _, err := c.ExecutionAdapter(Ref{ID: "deployment.scale", Version: 1}); !errors.Is(err, ErrExecutionUnavailable) {
+		t.Fatalf("mutating action unexpectedly has adapter: %v", err)
+	}
+}
+
+func TestUnknownActionRejected(t *testing.T) {
+	c := mustCatalog(t)
+	if _, err := c.ValidateInput(Ref{ID: "not.registered", Version: 1}, map[string]any{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected unknown action rejection, got %v", err)
+	}
+}
+
+func TestInputDigestNormalizesDefaults(t *testing.T) {
+	s := sampleAction("deployment.scale", 1).InputSchema
+	_, without, d1 := NormalizeAndDigest(s, map[string]any{"replicas": int64(3)})
+	_, with, d2 := NormalizeAndDigest(s, map[string]any{"namespace": "default", "replicas": int64(3)})
+	if d1 != nil || d2 != nil {
+		t.Fatalf("digest errors: %v, %v", d1, d2)
+	}
+	if without != with {
+		t.Fatalf("defaulted and explicit equivalent inputs differ: %s != %s", without, with)
+	}
+}
+
+func TestUnsupportedSchemaVersionFailsClosed(t *testing.T) {
+	s := sampleAction("deployment.scale", 1).InputSchema
+	s.Version = 99
+	if _, err := Normalize(s, map[string]any{"replicas": int64(1)}); !errors.Is(err, ErrUnsupportedSchema) {
+		t.Fatalf("expected unsupported schema error, got %v", err)
+	}
+}
+
+func TestCatalogRejectsDanglingOperationReference(t *testing.T) {
+	op := OperationDefinition{ID: "workload.inspect", Version: 1, ActionRefs: []Ref{{ID: "missing.action", Version: 1}}}
+	if _, err := New(operationDefinition(op)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected dangling action reference rejection, got %v", err)
+	}
+}
+
+func TestNumberNormalizationIsExactAndCanonical(t *testing.T) {
+	schema := Schema{Version: 1, Type: TypeObject, Properties: map[string]Schema{
+		"ratio": {Version: 1, Type: TypeNumber},
+	}}
+	one, digestOne, err := NormalizeAndDigest(schema, map[string]any{"ratio": json.Number("1.0")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, digestTwo, err := NormalizeAndDigest(schema, map[string]any{"ratio": json.Number("1.00")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one["ratio"] != json.Number("1") || two["ratio"] != json.Number("1") || digestOne != digestTwo {
+		t.Fatalf("equivalent decimal inputs were not canonicalized: %#v %#v", one, two)
+	}
+	if _, err := Normalize(schema, map[string]any{"ratio": json.Number("9007199254740993")}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unsafe numeric magnitude was accepted: %v", err)
+	}
+}
