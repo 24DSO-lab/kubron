@@ -169,10 +169,10 @@ func TestNewTargetServiceFromAFileStore(t *testing.T) {
 	if _, err := NewTargetService(unknownStore{}, fakeReader{}, LocalIdentity{}); err == nil {
 		t.Fatal("an unknown store must be refused")
 	}
-	if _, err := NewAuditedAutonomy(st); err != nil {
+	if _, err := NewAutonomyService(st, LocalIdentity{}); err != nil {
 		t.Fatalf("autonomy on a file store: %v", err)
 	}
-	if _, err := NewAuditedAutonomy(unknownStore{}); err == nil {
+	if _, err := NewAutonomyService(unknownStore{}, LocalIdentity{}); err == nil {
 		t.Fatal("autonomy on an unknown store must be refused")
 	}
 }

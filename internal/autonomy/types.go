@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package autonomy defines versioned autonomy constraints and deterministic, fail-closed evaluation.
-// It deliberately has no storage, transport, Kubernetes, authorization, or execution dependencies.
+// The domain types and the evaluator deliberately have no storage, transport, Kubernetes, or execution
+// dependencies. Mutations go through Service (service.go), which reaches storage and authorization only through
+// the Repos and Access ports, so the package stays free of concrete adapters.
 package autonomy
 
 import (

@@ -244,16 +244,16 @@ func mapTargetAuditErr(err error) error {
 // ---------- Autonomy ----------
 
 type auditedAutonomy struct {
-	AutonomyRepos
+	autonomyRepos
 	w criticalWriter
 }
 
-// NewAuditedAutonomyRepos оборачивает репозитории Autonomy критичным аудитом мутаций Policy/Profile/Binding.
-func NewAuditedAutonomyRepos(inner AutonomyRepos, rec audit.CriticalRecorder) (AutonomyRepos, error) {
+// newAuditedAutonomyRepos оборачивает репозитории Autonomy критичным аудитом мутаций Policy/Profile/Binding.
+func newAuditedAutonomyRepos(inner autonomyRepos, rec audit.CriticalRecorder) (autonomyRepos, error) {
 	if inner == nil || rec == nil {
 		return nil, autonomy.ErrUnavailable
 	}
-	return auditedAutonomy{AutonomyRepos: inner, w: newCriticalWriter(rec)}, nil
+	return auditedAutonomy{autonomyRepos: inner, w: newCriticalWriter(rec)}, nil
 }
 
 func autonomyIntent(o autonomy.OwnerScope, actorKind, actorID, action, resourceType, id string, expected uint64, request any) mutation {
@@ -277,7 +277,7 @@ func (a auditedAutonomy) CreatePolicy(ctx context.Context, v autonomy.Policy) er
 	if err != nil {
 		return mapAutonomyAuditErr(err)
 	}
-	err = a.AutonomyRepos.CreatePolicy(ctx, v)
+	err = a.autonomyRepos.CreatePolicy(ctx, v)
 	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
@@ -287,7 +287,7 @@ func (a auditedAutonomy) UpdatePolicy(ctx context.Context, o autonomy.OwnerScope
 	if err != nil {
 		return autonomy.Policy{}, mapAutonomyAuditErr(err)
 	}
-	out, err := a.AutonomyRepos.UpdatePolicy(ctx, o, id, expected, next)
+	out, err := a.autonomyRepos.UpdatePolicy(ctx, o, id, expected, next)
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -296,7 +296,7 @@ func (a auditedAutonomy) DeactivatePolicy(ctx context.Context, o autonomy.OwnerS
 	if err != nil {
 		return autonomy.Policy{}, mapAutonomyAuditErr(err)
 	}
-	out, err := a.AutonomyRepos.DeactivatePolicy(ctx, o, id, expected, meta)
+	out, err := a.autonomyRepos.DeactivatePolicy(ctx, o, id, expected, meta)
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -307,7 +307,7 @@ func (a auditedAutonomy) CreateProfile(ctx context.Context, v autonomy.Profile) 
 	if err != nil {
 		return mapAutonomyAuditErr(err)
 	}
-	err = a.AutonomyRepos.CreateProfile(ctx, v)
+	err = a.autonomyRepos.CreateProfile(ctx, v)
 	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
@@ -317,7 +317,7 @@ func (a auditedAutonomy) UpdateProfile(ctx context.Context, o autonomy.OwnerScop
 	if err != nil {
 		return autonomy.Profile{}, mapAutonomyAuditErr(err)
 	}
-	out, err := a.AutonomyRepos.UpdateProfile(ctx, o, id, expected, next)
+	out, err := a.autonomyRepos.UpdateProfile(ctx, o, id, expected, next)
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -326,7 +326,7 @@ func (a auditedAutonomy) DeactivateProfile(ctx context.Context, o autonomy.Owner
 	if err != nil {
 		return autonomy.Profile{}, mapAutonomyAuditErr(err)
 	}
-	out, err := a.AutonomyRepos.DeactivateProfile(ctx, o, id, expected, meta)
+	out, err := a.autonomyRepos.DeactivateProfile(ctx, o, id, expected, meta)
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -337,7 +337,7 @@ func (a auditedAutonomy) CreateBinding(ctx context.Context, v autonomy.Binding) 
 	if err != nil {
 		return mapAutonomyAuditErr(err)
 	}
-	err = a.AutonomyRepos.CreateBinding(ctx, v)
+	err = a.autonomyRepos.CreateBinding(ctx, v)
 	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
@@ -347,7 +347,7 @@ func (a auditedAutonomy) UpdateBinding(ctx context.Context, o autonomy.OwnerScop
 	if err != nil {
 		return autonomy.Binding{}, mapAutonomyAuditErr(err)
 	}
-	out, err := a.AutonomyRepos.UpdateBinding(ctx, o, id, expected, next)
+	out, err := a.autonomyRepos.UpdateBinding(ctx, o, id, expected, next)
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -356,6 +356,6 @@ func (a auditedAutonomy) DeactivateBinding(ctx context.Context, o autonomy.Owner
 	if err != nil {
 		return autonomy.Binding{}, mapAutonomyAuditErr(err)
 	}
-	out, err := a.AutonomyRepos.DeactivateBinding(ctx, o, id, expected, meta)
+	out, err := a.autonomyRepos.DeactivateBinding(ctx, o, id, expected, meta)
 	return settle(finish, out, err, out.Revision)
 }

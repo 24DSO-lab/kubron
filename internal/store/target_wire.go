@@ -25,9 +25,9 @@ import (
 // доверенный ownership resolver и Access. Интерфейс Store намеренно не расширяется: у него есть реализации и
 // заглушки вне этого пакета, а Phase 2 подключается постепенно; фабрики ниже определяют реализацию по типу Store.
 
-// AutonomyRepos — три репозитория Autonomy одного хранилища и выборки текущих версий по owner'у (последние не
+// autonomyRepos — три репозитория Autonomy одного хранилища и выборки текущих версий по owner'у (последние не
 // входят в контракты Lane B, но нужны сервисному слою: evaluator получает уже выбранные агрегаты).
-type AutonomyRepos interface {
+type autonomyRepos interface {
 	autonomy.PolicyRepository
 	autonomy.ProfileRepository
 	autonomy.BindingRepository
@@ -80,8 +80,8 @@ func OpenTargetBackend(st Store) (target.Backend, error) {
 	return b, nil
 }
 
-// OpenAutonomyRepos возвращает репозитории Autonomy хранилища (File — каталог autonomy, PostgreSQL — pgstore).
-func OpenAutonomyRepos(st Store) (AutonomyRepos, error) {
+// openAutonomyRepos возвращает НЕаудируемые репозитории Autonomy хранилища (File — каталог autonomy, PostgreSQL — pgstore).
+func openAutonomyRepos(st Store) (autonomyRepos, error) {
 	if p, ok := st.(pgBackend); ok {
 		return p.s.AutonomyRepositories(), nil
 	}
@@ -263,6 +263,13 @@ func (a targetAccess) AuthorizeGroupAdmin(ctx context.Context, actor target.Acto
 	if err != nil {
 		return err
 	}
+	return a.authorizeOwnerAdmin(uid, owner)
+}
+
+// authorizeOwnerAdmin — общее правило «кто вправе изменять объекты владельца»: им пользуются и Target Group, и
+// Autonomy Policy/Profile/Binding (ADR-0053/0056/0057), чтобы модели авторизации не расходились. uid — уже
+// проверенный идентификатор пользователя из серверной сессии. Ошибки — target.ErrForbidden/ErrUnavailable.
+func (a targetAccess) authorizeOwnerAdmin(uid string, owner target.OwnerScope) error {
 	if owner.Validate() != nil {
 		return target.ErrForbidden
 	}

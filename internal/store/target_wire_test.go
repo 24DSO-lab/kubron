@@ -305,11 +305,11 @@ func TestFactoriesReuseOneFileInstancePerDirectory(t *testing.T) {
 	if b1 != b2 {
 		t.Fatal("two file backends on one directory: one would lose the other's writes")
 	}
-	r1, err := OpenAutonomyRepos(st)
+	r1, err := openAutonomyRepos(st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r2, _ := OpenAutonomyRepos(st); r1 != r2 {
+	if r2, _ := openAutonomyRepos(st); r1 != r2 {
 		t.Fatal("two autonomy repositories on one directory")
 	}
 	c1, err := OpenCriticalRecorder(st)
@@ -330,7 +330,7 @@ func TestFactoriesRejectUnknownStores(t *testing.T) {
 	if _, err := OpenTargetBackend(unknownStore{}); !errors.Is(err, target.ErrUnavailable) {
 		t.Fatalf("target = %v, want unavailable", err)
 	}
-	if _, err := OpenAutonomyRepos(unknownStore{}); err == nil {
+	if _, err := openAutonomyRepos(unknownStore{}); err == nil {
 		t.Fatal("autonomy: an unknown store must be refused")
 	}
 	if _, err := OpenCriticalRecorder(unknownStore{}); err == nil {

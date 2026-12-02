@@ -86,7 +86,7 @@ func newAuditedFixture(t *testing.T) auditedFixture {
 			t.Fatal(err)
 		}
 	}
-	ra, err := NewAuditedAutonomyRepos(innerA, rec)
+	ra, err := newAuditedAutonomyRepos(innerA, rec)
 	if err != nil {
 		t.Fatal(err)
 	}

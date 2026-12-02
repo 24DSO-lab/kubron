@@ -261,9 +261,9 @@ func TestAuditedTargetRefusesBackendsWithoutOwnerLookup(t *testing.T) {
 
 // ---------- Autonomy ----------
 
-func newAutonomy(t *testing.T) AutonomyRepos {
+func newAutonomy(t *testing.T) autonomyRepos {
 	t.Helper()
-	r, err := OpenAutonomyRepos(NewFile(t.TempDir()))
+	r, err := openAutonomyRepos(NewFile(t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func auMeta(exp uint64) autonomy.MutationMeta {
 func TestAuditedAutonomyRecordsEveryMutationKind(t *testing.T) {
 	ctx := context.Background()
 	rec := newRecorder(t)
-	r, err := NewAuditedAutonomyRepos(newAutonomy(t), rec)
+	r, err := newAuditedAutonomyRepos(newAutonomy(t), rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestAuditedAutonomyDoesNotMutateWithoutADurableIntent(t *testing.T) {
 	ctx := context.Background()
 	rec := newRecorder(t)
 	inner := newAutonomy(t)
-	r, _ := NewAuditedAutonomyRepos(inner, rec)
+	r, _ := newAuditedAutonomyRepos(inner, rec)
 	rec.failIntent = true
 	if err := r.CreateProfile(ctx, auProfile("pr1")); !errors.Is(err, autonomy.ErrUnavailable) {
 		t.Fatalf("create without an intent = %v, want unavailable", err)
@@ -359,7 +359,7 @@ func TestAuditedAutonomyDoesNotMutateWithoutADurableIntent(t *testing.T) {
 func TestAuditedAutonomyClosesDefiniteFailuresAndKeepsUnknownOnesPending(t *testing.T) {
 	ctx := context.Background()
 	rec := newRecorder(t)
-	r, _ := NewAuditedAutonomyRepos(newAutonomy(t), rec)
+	r, _ := newAuditedAutonomyRepos(newAutonomy(t), rec)
 	if err := r.CreateProfile(ctx, auProfile("pr1")); err != nil {
 		t.Fatal(err)
 	}
