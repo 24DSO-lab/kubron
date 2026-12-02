@@ -19,6 +19,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/replicaevents"
 	"github.com/24DSO-lab/kubron/internal/signin"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/update"
 )
 
@@ -74,6 +75,11 @@ type App struct {
 	// дочерний контекст, который отменяет ReleaseView. nil — без отмены (тесты). См. opCtx.
 	base   context.Context
 	cancel context.CancelFunc
+
+	// target — Target Service вида (ADR-0053…0055, ADR-0058); targetErr — почему он не собран. Принадлежит виду:
+	// читатель кластеров вызывает beginOp именно этого вида. См. initTarget.
+	target    *target.Service
+	targetErr error
 }
 
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:
@@ -127,6 +133,7 @@ func (a *App) startup(ctx context.Context) {
 		go a.auth.RunIdleWatcher(ctx, 10*time.Second)
 	}
 	a.initReadiness(a.store)
+	a.initTarget()
 	go a.runBugReportRetry(ctx) // reports that could not be delivered wait in the outbox (desktop only)
 }
 
