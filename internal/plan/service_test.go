@@ -15,7 +15,7 @@ import (
 )
 
 type testAuthorizer struct {
-	mu sync.Mutex
+	mu    sync.Mutex
 	owner OwnerScope
 	err   error
 	calls int
@@ -406,7 +406,9 @@ func TestAppendApprovalRevocationRequiresEarlierApproval(t *testing.T) {
 				revoke.RevokesEventID = tc.target
 			}
 			_, err := s.AppendApproval(context.Background(), ActorRef{Kind: "user", ID: "owner"}, owner, "revoke-"+tc.name, revoke)
-			if !errors.Is(err, ErrApproval) { t.Fatalf("expected ErrApproval, got %v", err) }
+			if !errors.Is(err, ErrApproval) {
+				t.Fatalf("expected ErrApproval, got %v", err)
+			}
 			if commits.appendCalls != 0 || len(commits.events) != len(tc.history) || auditLog.intents != 0 {
 				t.Fatalf("invalid revoke reached persistence/audit: calls=%d events=%d intents=%d", commits.appendCalls, len(commits.events), auditLog.intents)
 			}
@@ -421,11 +423,15 @@ func TestAppendApprovalValidRevokePreservesAppendOnlyHistory(t *testing.T) {
 	s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, &testAudit{})
 	actor := ActorRef{Kind: "user", ID: "reviewer"}
 	approved, err := s.AppendApproval(context.Background(), actor, owner, "approve-key", approvalRequest(plan))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	revoke := ApprovalEvent{PlanID: plan.ID, PlanDigest: plan.Digest, Decision: DecisionRevoke, RevokesEventID: approved.ID,
 		Scope: []string{}, TargetDigest: plan.Payload.Target.SnapshotDigest, PolicyRef: plan.Payload.Policy.PolicyRef,
 		PolicyRevision: plan.Payload.Policy.PolicyRevision, Risk: plan.Payload.Policy.Risk}
-	if _, err := s.AppendApproval(context.Background(), ActorRef{Kind:"user", ID:"owner"}, owner, "revoke-key", revoke); err != nil { t.Fatal(err) }
+	if _, err := s.AppendApproval(context.Background(), ActorRef{Kind: "user", ID: "owner"}, owner, "revoke-key", revoke); err != nil {
+		t.Fatal(err)
+	}
 	if len(commits.events) != 2 || commits.events[0].ID != approved.ID || commits.events[0].Decision != DecisionApprove || commits.events[1].Decision != DecisionRevoke {
 		t.Fatalf("approval history was rewritten instead of appended: %+v", commits.events)
 	}
@@ -442,7 +448,7 @@ func TestAppendApprovalConcurrentRevocationsAreSerialized(t *testing.T) {
 		e := ApprovalEvent{PlanID: plan.ID, PlanDigest: plan.Digest, Decision: DecisionRevoke, RevokesEventID: approved.ID,
 			Scope: []string{}, TargetDigest: plan.Payload.Target.SnapshotDigest, PolicyRef: plan.Payload.Policy.PolicyRef,
 			PolicyRevision: plan.Payload.Policy.PolicyRevision, Risk: plan.Payload.Policy.Risk}
-		_, err := s.AppendApproval(context.Background(), ActorRef{Kind:"user", ID:"owner"}, owner, key, e)
+		_, err := s.AppendApproval(context.Background(), ActorRef{Kind: "user", ID: "owner"}, owner, key, e)
 		return err
 	}
 	start := make(chan struct{})
@@ -454,9 +460,17 @@ func TestAppendApprovalConcurrentRevocationsAreSerialized(t *testing.T) {
 	first, second := <-results, <-results
 	successes, rejected := 0, 0
 	for _, err := range []error{first, second} {
-		if err == nil { successes++ } else if errors.Is(err, ErrApproval) { rejected++ } else { t.Fatalf("unexpected concurrent result: %v", err) }
+		if err == nil {
+			successes++
+		} else if errors.Is(err, ErrApproval) {
+			rejected++
+		} else {
+			t.Fatalf("unexpected concurrent result: %v", err)
+		}
 	}
-	if successes != 1 || rejected != 1 { t.Fatalf("expected one winning revoke and one rejected transition, got success=%d rejected=%d", successes, rejected) }
+	if successes != 1 || rejected != 1 {
+		t.Fatalf("expected one winning revoke and one rejected transition, got success=%d rejected=%d", successes, rejected)
+	}
 	if len(commits.events) != 2 || commits.events[0].Decision != DecisionApprove || commits.events[1].Decision != DecisionRevoke {
 		t.Fatalf("expected exactly one appended revoke: %+v", commits.events)
 	}
