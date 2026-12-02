@@ -76,7 +76,14 @@ type ApprovalReceipt struct {
 	RequestDigest string
 }
 
-// ListApprovals MUST return events in durable append order, oldest first.
+// ListApprovals MUST return events in durable append order, oldest first. The returned stream is a snapshot only; callers MUST NOT use it as the concurrency guard for AppendApproval.
+// CommitRepository owns the durable append order for Plan approval events.
+// AppendApproval MUST atomically enforce idempotency and, for DecisionRevoke, verify that
+// RevokesEventID identifies an earlier event in the same owner/Plan/digest stream, that the
+// referenced event is DecisionApprove, and that it has not already been revoked or expired.
+// This validation and the append MUST share one serialization boundary (transaction or equivalent);
+// a prior ListApprovals read is not sufficient. Invalid transitions return ErrApproval and append
+// nothing. Approval events are append-only: implementations MUST never rewrite or delete history.
 type CommitRepository interface {
 	CommitPlan(ctx context.Context, request CommitRequest) (CommitReceipt, error)
 	GetCommitByIdempotency(ctx context.Context, owner OwnerScope, key string) (CommitReceipt, error)

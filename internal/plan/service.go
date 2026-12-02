@@ -278,6 +278,15 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 	if err := event.Validate(); err != nil {
 		return ApprovalEvent{}, err
 	}
+	if event.Decision == DecisionRevoke {
+		existing, listErr := s.commits.ListApprovals(ctx, owner, event.PlanID)
+		if listErr != nil {
+			return ApprovalEvent{}, normalize(listErr)
+		}
+		if err := validateApprovalRevocation(p, existing, event); err != nil {
+			return ApprovalEvent{}, err
+		}
+	}
 
 	intent := audit.CriticalIntent{
 		EventID: event.AuditEventID, MutationID: event.ID, RequestDigest: requestDigest,

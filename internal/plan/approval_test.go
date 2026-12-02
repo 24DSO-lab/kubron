@@ -71,3 +71,22 @@ func TestEffectiveApprovalRequiresDurableAppendOrder(t *testing.T) {
 		t.Fatal("out-of-order event list must be rejected")
 	}
 }
+
+func TestEffectiveApprovalRejectsMultipleRevocationsOfOneApproval(t *testing.T) {
+	p := committedPlan(t)
+	now := time.Now().UTC()
+	approved := ApprovalEvent{ID: "approval-once", AuditEventID: "audit-approval-once", PlanID: p.ID, PlanDigest: p.Digest, Owner: p.Owner,
+		Approver: ActorRef{Kind: "user", ID: "reviewer"}, Decision: DecisionApprove, Scope: []string{},
+		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
+		Risk: p.Payload.Policy.Risk, OccurredAt: now}
+	first := ApprovalEvent{ID: "revoke-once-a", AuditEventID: "audit-revoke-once-a", PlanID: p.ID, PlanDigest: p.Digest, Owner: p.Owner,
+		Approver: ActorRef{Kind: "user", ID: "owner"}, Decision: DecisionRevoke, RevokesEventID: approved.ID,
+		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
+		Risk: p.Payload.Policy.Risk, OccurredAt: now.Add(time.Second)}
+	second := first
+	second.ID, second.AuditEventID = "revoke-once-b", "audit-revoke-once-b"
+	second.OccurredAt = now.Add(2 * time.Second)
+	if _, err := EffectiveApproval(p, []ApprovalEvent{approved, first, second}, now.Add(3*time.Second)); err == nil {
+		t.Fatal("multiple revocations of the same approval must be rejected")
+	}
+}

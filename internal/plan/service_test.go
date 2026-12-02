@@ -6,19 +6,24 @@ package plan
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 )
 
 type testAuthorizer struct {
+	mu sync.Mutex
 	owner OwnerScope
 	err   error
 	calls int
 }
 
 func (a *testAuthorizer) ResolveOwnerAndAuthorizePlan(_ context.Context, _ ActorRef, _ OwnerScope, _ string) (OwnerScope, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.calls++
 	return a.owner, a.err
 }
@@ -66,6 +71,7 @@ func (d *testDrafts) UpdateDraft(_ context.Context, _ OwnerScope, _ string, _ ui
 }
 
 type testCommits struct {
+	mu                  sync.Mutex
 	plan                Plan
 	planReads           int
 	listReads           int
@@ -83,10 +89,14 @@ func (c *testCommits) GetCommitByIdempotency(context.Context, OwnerScope, string
 	return CommitReceipt{}, ErrNotFound
 }
 func (c *testCommits) GetPlan(_ context.Context, _ OwnerScope, _ string) (Plan, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.planReads++
 	return c.plan, nil
 }
 func (c *testCommits) GetApprovalByIdempotency(_ context.Context, _ OwnerScope, key string) (ApprovalReceipt, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.approvalReads++
 	if r, ok := c.receipts[key]; ok {
 		return r, nil
@@ -94,6 +104,8 @@ func (c *testCommits) GetApprovalByIdempotency(_ context.Context, _ OwnerScope, 
 	return ApprovalReceipt{}, ErrNotFound
 }
 func (c *testCommits) AppendApproval(_ context.Context, _ OwnerScope, key, digest string, event ApprovalEvent) (ApprovalReceipt, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.appendCalls++
 	if c.receipts == nil {
 		c.receipts = map[string]ApprovalReceipt{}
@@ -103,6 +115,11 @@ func (c *testCommits) AppendApproval(_ context.Context, _ OwnerScope, key, diges
 			return ApprovalReceipt{}, ErrConflict
 		}
 		return old, nil
+	}
+	if event.Decision == DecisionRevoke {
+		if err := validateApprovalRevocation(c.plan, c.events, event); err != nil {
+			return ApprovalReceipt{}, err
+		}
 	}
 	r := ApprovalReceipt{Event: event, RequestDigest: digest}
 	c.receipts[key] = r
@@ -114,21 +131,28 @@ func (c *testCommits) AppendApproval(_ context.Context, _ OwnerScope, key, diges
 	return r, nil
 }
 func (c *testCommits) ListApprovals(context.Context, OwnerScope, string) ([]ApprovalEvent, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.listReads++
 	return append([]ApprovalEvent(nil), c.events...), nil
 }
 
 type testAudit struct {
+	mu              sync.Mutex
 	outcomes        map[string]audit.CriticalOutcome
 	failOutcomeOnce bool
 	intents         int
 }
 
 func (a *testAudit) AppendIntent(_ context.Context, in audit.CriticalIntent) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.intents++
 	return nil
 }
 func (a *testAudit) AppendOutcome(_ context.Context, out audit.CriticalOutcome) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.failOutcomeOnce {
 		a.failOutcomeOnce = false
 		return errors.New("audit fsync failed")
@@ -140,6 +164,8 @@ func (a *testAudit) AppendOutcome(_ context.Context, out audit.CriticalOutcome) 
 	return nil
 }
 func (a *testAudit) GetOutcome(_ context.Context, _ string, id string) (audit.CriticalOutcome, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if out, ok := a.outcomes[id]; ok {
 		return out, nil
 	}
@@ -187,7 +213,7 @@ func TestCreateDraftReplacesClientSecurityFieldsWithTrustedFacts(t *testing.T) {
 	s := testService(t, authz, drafts, &testCommits{}, facts, &testAudit{})
 	client := validPayload()
 	client.Target = TargetBinding{SnapshotRef: "attacker", SnapshotDigest: Digest([]byte("attacker"))}
-	client.Policy = PolicyDecision{PolicyRef: "attacker", PolicyRevision: 999, Decision: "allow", Risk: 0}
+	client.Policy = PolicyDecision{PolicyRef: "attacker", PolicyRevision: 999, Decision: string(autonomy.Assisted), Risk: 0}
 	client.Approvals = ApprovalRequirements{Quorum: 0}
 	client.Revisions = RevisionVector{FenceDomain: "fake", FenceRevision: 999, Items: []Revision{{Domain: "fake", Ref: "fake", Value: 999}}}
 	client.Expiry = ExpiryConstraints{CommitExpiresAt: time.Unix(1, 0)}
@@ -321,5 +347,117 @@ func approvalRequest(p Plan) ApprovalEvent {
 		PlanID: p.ID, PlanDigest: p.Digest, Decision: DecisionApprove, Scope: []string{},
 		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef,
 		PolicyRevision: p.Payload.Policy.PolicyRevision, Risk: p.Payload.Policy.Risk,
+	}
+}
+
+func TestAppendApprovalRevocationRequiresEarlierApproval(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	plan := committedPlan(t)
+	approve := approvalRequest(plan)
+	approve.ID, approve.AuditEventID = "approval-original", "audit-original"
+	approve.Approver = ActorRef{Kind: "user", ID: "reviewer"}
+	approve.OccurredAt = time.Now().UTC()
+	base := func() ApprovalEvent {
+		return ApprovalEvent{PlanID: plan.ID, PlanDigest: plan.Digest, Owner: owner, Approver: ActorRef{Kind: "user", ID: "owner"},
+			Decision: DecisionRevoke, RevokesEventID: approve.ID, Scope: []string{}, TargetDigest: plan.Payload.Target.SnapshotDigest,
+			PolicyRef: plan.Payload.Policy.PolicyRef, PolicyRevision: plan.Payload.Policy.PolicyRevision, Risk: plan.Payload.Policy.Risk,
+			OccurredAt: approve.OccurredAt.Add(time.Second)}
+	}
+	revokeOfOther := approve
+	revokeOfOther.ID, revokeOfOther.AuditEventID = "prior-revoke", "audit-prior-revoke"
+	revokeOfOther.Decision = DecisionRevoke
+	revokeOfOther.RevokesEventID = approve.ID
+	revokeOfOther.OccurredAt = approve.OccurredAt.Add(time.Second)
+	cases := []struct {
+		name    string
+		history []ApprovalEvent
+		target  string
+	}{
+		{name: "unknown_reference", target: "missing-approval"},
+		{name: "reject_reference", history: []ApprovalEvent{func() ApprovalEvent {
+			e := approve
+			e.Decision = DecisionReject
+			return e
+		}()}},
+		{name: "revoke_reference", history: []ApprovalEvent{approve, revokeOfOther}, target: revokeOfOther.ID},
+		{name: "different_plan", history: []ApprovalEvent{func() ApprovalEvent {
+			e := approve
+			e.PlanID = "other-plan"
+			return e
+		}()}},
+		{name: "different_digest", history: []ApprovalEvent{func() ApprovalEvent {
+			e := approve
+			e.PlanDigest = Digest([]byte("other"))
+			return e
+		}()}},
+		{name: "different_owner", history: []ApprovalEvent{func() ApprovalEvent {
+			e := approve
+			e.Owner = OwnerScope{Kind: OwnerOrganization, OrganizationID: "other-org"}
+			return e
+		}()}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			commits := &testCommits{plan: plan, events: append([]ApprovalEvent(nil), tc.history...)}
+			auditLog := &testAudit{}
+			s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, auditLog)
+			revoke := base()
+			if tc.target != "" {
+				revoke.RevokesEventID = tc.target
+			}
+			_, err := s.AppendApproval(context.Background(), ActorRef{Kind: "user", ID: "owner"}, owner, "revoke-"+tc.name, revoke)
+			if !errors.Is(err, ErrApproval) { t.Fatalf("expected ErrApproval, got %v", err) }
+			if commits.appendCalls != 0 || len(commits.events) != len(tc.history) || auditLog.intents != 0 {
+				t.Fatalf("invalid revoke reached persistence/audit: calls=%d events=%d intents=%d", commits.appendCalls, len(commits.events), auditLog.intents)
+			}
+		})
+	}
+}
+
+func TestAppendApprovalValidRevokePreservesAppendOnlyHistory(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	plan := committedPlan(t)
+	commits := &testCommits{plan: plan}
+	s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, &testAudit{})
+	actor := ActorRef{Kind: "user", ID: "reviewer"}
+	approved, err := s.AppendApproval(context.Background(), actor, owner, "approve-key", approvalRequest(plan))
+	if err != nil { t.Fatal(err) }
+	revoke := ApprovalEvent{PlanID: plan.ID, PlanDigest: plan.Digest, Decision: DecisionRevoke, RevokesEventID: approved.ID,
+		Scope: []string{}, TargetDigest: plan.Payload.Target.SnapshotDigest, PolicyRef: plan.Payload.Policy.PolicyRef,
+		PolicyRevision: plan.Payload.Policy.PolicyRevision, Risk: plan.Payload.Policy.Risk}
+	if _, err := s.AppendApproval(context.Background(), ActorRef{Kind:"user", ID:"owner"}, owner, "revoke-key", revoke); err != nil { t.Fatal(err) }
+	if len(commits.events) != 2 || commits.events[0].ID != approved.ID || commits.events[0].Decision != DecisionApprove || commits.events[1].Decision != DecisionRevoke {
+		t.Fatalf("approval history was rewritten instead of appended: %+v", commits.events)
+	}
+}
+
+func TestAppendApprovalConcurrentRevocationsAreSerialized(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	plan := committedPlan(t)
+	commits := &testCommits{plan: plan}
+	s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, &testAudit{})
+	approved, err := s.AppendApproval(context.Background(), ActorRef{Kind: "user", ID: "reviewer"}, owner, "approve-concurrent", approvalRequest(plan))
+	if err != nil { t.Fatal(err) }
+	revoke := func(key string) error {
+		e := ApprovalEvent{PlanID: plan.ID, PlanDigest: plan.Digest, Decision: DecisionRevoke, RevokesEventID: approved.ID,
+			Scope: []string{}, TargetDigest: plan.Payload.Target.SnapshotDigest, PolicyRef: plan.Payload.Policy.PolicyRef,
+			PolicyRevision: plan.Payload.Policy.PolicyRevision, Risk: plan.Payload.Policy.Risk}
+		_, err := s.AppendApproval(context.Background(), ActorRef{Kind:"user", ID:"owner"}, owner, key, e)
+		return err
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, key := range []string{"revoke-concurrent-a", "revoke-concurrent-b"} {
+		go func(k string) { <-start; results <- revoke(k) }(key)
+	}
+	close(start)
+	first, second := <-results, <-results
+	successes, rejected := 0, 0
+	for _, err := range []error{first, second} {
+		if err == nil { successes++ } else if errors.Is(err, ErrApproval) { rejected++ } else { t.Fatalf("unexpected concurrent result: %v", err) }
+	}
+	if successes != 1 || rejected != 1 { t.Fatalf("expected one winning revoke and one rejected transition, got success=%d rejected=%d", successes, rejected) }
+	if len(commits.events) != 2 || commits.events[0].Decision != DecisionApprove || commits.events[1].Decision != DecisionRevoke {
+		t.Fatalf("expected exactly one appended revoke: %+v", commits.events)
 	}
 }
