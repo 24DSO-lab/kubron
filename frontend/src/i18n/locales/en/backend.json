@@ -1155,5 +1155,7 @@
   "planApprovalNotApplicable": "plan: approval is not applicable",
   "planCanonicalJSONError": "{p0}: canonical json",
   "planTrailingJSONError": "{p0}: trailing json",
-  "planPayloadEncodingError": "{p0}: payload encoding"
+  "planPayloadEncodingError": "{p0}: payload encoding",
+
+  "logStreamOwnerMissing": "log stream owner is not specified"
 }
