@@ -76,6 +76,7 @@ func NewSessionView(root *App, source string) *App {
 	v.base, v.cancel = context.WithCancel(root.baseContext())
 	v.configureTerminals()
 	v.configurePortForward() // владелец потоков пока неизвестен: режим proxy включается в BindView
+	v.initTarget()           // читатель Target вызывает beginOp этого вида, а не корня: действует от сессии владельца
 	if root.auth == nil {
 		return &v
 	}

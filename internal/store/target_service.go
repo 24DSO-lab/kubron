@@ -33,18 +33,3 @@ func buildTargetService(backend target.Backend, rec audit.CriticalRecorder, owne
 	}
 	return target.NewService(target.Deps{Backend: audited, Owners: owners, Reader: reader, Access: access})
 }
-
-// NewAuditedAutonomy возвращает репозитории Autonomy хранилища с критичным аудитом мутаций. Сервисного слоя
-// Autonomy в Lane B нет, поэтому мутации (с авторизацией владельца) вызывает будущий слой над этими репозиториями;
-// аудит и durability к этому моменту уже обеспечены.
-func NewAuditedAutonomy(st Store) (AutonomyRepos, error) {
-	repos, err := OpenAutonomyRepos(st)
-	if err != nil {
-		return nil, err
-	}
-	rec, err := OpenCriticalRecorder(st)
-	if err != nil {
-		return nil, err
-	}
-	return NewAuditedAutonomyRepos(repos, rec)
-}

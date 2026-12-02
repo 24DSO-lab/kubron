@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/target/targettest"
 )
@@ -168,10 +169,23 @@ func TestNewTargetServiceFromAFileStore(t *testing.T) {
 	if _, err := NewTargetService(unknownStore{}, fakeReader{}, LocalIdentity{}); err == nil {
 		t.Fatal("an unknown store must be refused")
 	}
-	if _, err := NewAuditedAutonomy(st); err != nil {
+	if _, err := NewAutonomyService(st, LocalIdentity{}); err != nil {
 		t.Fatalf("autonomy on a file store: %v", err)
 	}
-	if _, err := NewAuditedAutonomy(unknownStore{}); err == nil {
+	if _, err := NewAutonomyService(unknownStore{}, LocalIdentity{}); err == nil {
 		t.Fatal("autonomy on an unknown store must be refused")
+	}
+}
+
+func TestALostCriticalOutcomeReachesTheServiceCallerAsUnknown(t *testing.T) {
+	ctx := context.Background()
+	f := newService(t, true)
+	f.rec.failOutcome = true
+	g, err := f.svc.CreateGroup(ctx, f.me, target.CreateGroupInput{Owner: localOwner, Content: targettest.ValidContent("web")})
+	if !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("err = %v, want audit.ErrOutcomeUnknown through the real service", err)
+	}
+	if errors.Is(err, target.ErrUnavailable) || g.ID != "" {
+		t.Fatalf("an unknown outcome must not look like a storage error or return a group: %+v, %v", g, err)
 	}
 }
