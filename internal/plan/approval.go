@@ -48,7 +48,8 @@ func (e ApprovalEvent) Validate() error {
 	default: return invalid("approval_decision")
 	}
 	if !e.ExpiresAt.IsZero() && !e.ExpiresAt.After(e.OccurredAt) { return invalid("approval_expiry") }
-	for _, s := range e.Scope { if !validID(s) { return invalid("approval_scope") } }
+	seenScope := map[string]bool{}
+	for _, s := range e.Scope { if !validID(s) || seenScope[s] { return invalid("approval_scope") }; seenScope[s] = true }
 	return nil
 }
 
@@ -142,6 +143,12 @@ func ValidateApprovalForPlan(p Plan, e ApprovalEvent) error {
 	if e.PlanID!=p.ID || e.PlanDigest!=p.Digest || !e.Owner.Equal(p.Owner) ||
 		e.TargetDigest!=p.Payload.Target.SnapshotDigest || e.PolicyRef!=p.Payload.Policy.PolicyRef ||
 		e.PolicyRevision!=p.Payload.Policy.PolicyRevision || e.Risk!=p.Payload.Policy.Risk { return ErrApproval }
+	if p.Payload.Approvals.Quorum == 0 { return ErrApproval }
+	if !e.ExpiresAt.IsZero() {
+		limit := p.Payload.Expiry.CommitExpiresAt
+		if !p.Payload.Expiry.ApprovalExpiresAt.IsZero() { limit = p.Payload.Expiry.ApprovalExpiresAt }
+		if e.ExpiresAt.After(limit) { return ErrApproval }
+	}
 	if e.Decision==DecisionApprove {
 		r:=p.Payload.Approvals
 		if r.RequireApproverDistinctFromInitiator && e.Approver==p.Payload.Provenance.Initiator { return ErrApproval }

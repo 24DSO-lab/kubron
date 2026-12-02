@@ -299,6 +299,7 @@ func (p Plan) Validate() error {
 	if !validID(p.ID) || !validDigest(p.Digest) || p.CommittedAt.IsZero() || !validID(p.AuditEventID) { return invalid("plan") }
 	if err := p.Owner.Validate(); err != nil { return err }
 	if err := p.Payload.Validate(); err != nil { return err }
+	if !p.CommittedAt.Before(p.Payload.Expiry.CommitExpiresAt) { return invalid("plan_expired_at_commit") }
 	got, err := PayloadDigest(p.Payload)
 	if err != nil || got != p.Digest { return invalid("plan_digest") }
 	return nil

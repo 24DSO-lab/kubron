@@ -14,16 +14,16 @@ func committedPlan(t *testing.T) Plan {
 }
 func TestApprovalQuorumAndSeparationOfDuties(t *testing.T){
 	p:=committedPlan(t);now:=time.Now().UTC()
-	event:=ApprovalEvent{ID:"approval-1",PlanID:p.ID,PlanDigest:p.Digest,Owner:p.Owner,Approver:p.Payload.Provenance.Initiator,Decision:DecisionApprove,
+	event:=ApprovalEvent{ID:"approval-1",AuditEventID:"audit-ap-1",PlanID:p.ID,PlanDigest:p.Digest,Owner:p.Owner,Approver:p.Payload.Provenance.Initiator,Decision:DecisionApprove,
 		Scope:[]string{},TargetDigest:p.Payload.Target.SnapshotDigest,PolicyRef:p.Payload.Policy.PolicyRef,PolicyRevision:p.Payload.Policy.PolicyRevision,Risk:p.Payload.Policy.Risk,OccurredAt:now}
 	got,err:=EffectiveApproval(p,[]ApprovalEvent{event},now);if err!=nil{t.Fatal(err)}
 	if got.State!=ApprovalPending{t.Fatalf("initiator must not approve own Plan: %s",got.State)}
-	event.ID="approval-2";event.Approver=ActorRef{Kind:"user",ID:"reviewer"}
+	event.ID="approval-2";event.AuditEventID="audit-ap-2";event.Approver=ActorRef{Kind:"user",ID:"reviewer"}
 	got,err=EffectiveApproval(p,[]ApprovalEvent{event},now);if err!=nil{t.Fatal(err)}
 	if got.State!=ApprovalApproved{t.Fatalf("expected approved, got %s",got.State)}
 }
 func TestApprovalRejectsWrongPlanDigest(t *testing.T){
-	p:=committedPlan(t);e:=ApprovalEvent{ID:"approval-1",PlanID:p.ID,PlanDigest:Digest([]byte("wrong")),Owner:p.Owner,Approver:ActorRef{Kind:"user",ID:"reviewer"},
+	p:=committedPlan(t);e:=ApprovalEvent{ID:"approval-1",AuditEventID:"audit-ap-1",PlanID:p.ID,PlanDigest:Digest([]byte("wrong")),Owner:p.Owner,Approver:ActorRef{Kind:"user",ID:"reviewer"},
 		Decision:DecisionApprove,TargetDigest:p.Payload.Target.SnapshotDigest,PolicyRef:p.Payload.Policy.PolicyRef,PolicyRevision:1,Risk:10,OccurredAt:time.Now()}
 	if _,err:=EffectiveApproval(p,[]ApprovalEvent{e},time.Now());err==nil{t.Fatal("expected digest mismatch")}
 }
