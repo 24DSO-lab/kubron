@@ -130,8 +130,8 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, owner Owne
 	if err:=s.begin(ctx,actor,owner,ActionApprovalAppend);err!=nil{return err}
 	p,err:=s.commits.GetPlan(ctx,owner,event.PlanID);if err!=nil{return normalize(err)}
 	event.Owner=owner;event.Approver=actor
-	if err:=ValidateApprovalForPlan(p,event);err!=nil{return err}
 	if event.OccurredAt.IsZero(){event.OccurredAt=s.clock().UTC().Round(0)}
+	if err:=ValidateApprovalForPlan(p,event);err!=nil{return err}
 	if err:=event.Validate();err!=nil{return err}
 	return normalize(s.commits.AppendApproval(ctx,owner,event))
 }
@@ -155,6 +155,7 @@ func (s *Service) appendAuditOutcome(ctx context.Context,eventID string,result a
 	return nil
 }
 func (s *Service) confirmAudit(ctx context.Context,eventID string,p Plan)error{
+	if eventID == "" || p.AuditEventID != eventID { return audit.ErrOutcomeUnknown }
 	got,err:=s.audit.GetOutcome(context.WithoutCancel(ctx),p.Owner.OrganizationID,eventID)
 	if err==nil { if got.Result!=audit.CriticalSucceeded{return audit.ErrOutcomeUnknown};return nil }
 	if !errors.Is(err,audit.ErrCriticalNotFound){return audit.ErrOutcomeUnknown}
