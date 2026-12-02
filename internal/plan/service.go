@@ -6,6 +6,7 @@ package plan
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -126,14 +127,27 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 }
 
 // AppendApproval appends a decision after authorization; the repository must never update or delete prior events.
-func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, owner OwnerScope, event ApprovalEvent) error {
-	if err:=s.begin(ctx,actor,owner,ActionApprovalAppend);err!=nil{return err}
-	p,err:=s.commits.GetPlan(ctx,owner,event.PlanID);if err!=nil{return normalize(err)}
+func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, owner OwnerScope, event ApprovalEvent) (ApprovalEvent,error) {
+	if err:=s.begin(ctx,actor,owner,ActionApprovalAppend);err!=nil{return ApprovalEvent{},err}
+	p,err:=s.commits.GetPlan(ctx,owner,event.PlanID);if err!=nil{return ApprovalEvent{},normalize(err)}
+	event.ID,err=newID("apv");if err!=nil{return ApprovalEvent{},ErrUnavailable}
+	event.AuditEventID,err=newID("aud");if err!=nil{return ApprovalEvent{},ErrUnavailable}
 	event.Owner=owner;event.Approver=actor
-	if event.OccurredAt.IsZero(){event.OccurredAt=s.clock().UTC().Round(0)}
-	if err:=ValidateApprovalForPlan(p,event);err!=nil{return err}
-	if err:=event.Validate();err!=nil{return err}
-	return normalize(s.commits.AppendApproval(ctx,owner,event))
+	event.OccurredAt=s.clock().UTC().Round(0)
+	if err:=ValidateApprovalForPlan(p,event);err!=nil{return ApprovalEvent{},err}
+	if err:=event.Validate();err!=nil{return ApprovalEvent{},err}
+	body,err:=json.Marshal(event);if err!=nil{return ApprovalEvent{},ErrInvalid}
+	digest:=Digest(body)
+	intent:=audit.CriticalIntent{EventID:event.AuditEventID,MutationID:event.ID,RequestDigest:digest,ActorKind:actor.Kind,ActorID:actor.ID,
+		OrgID:owner.OrganizationID,TeamID:owner.TeamID,Action:ActionApprovalAppend,ResourceType:"plan-approval",ResourceID:event.ID,
+		OccurredAt:event.OccurredAt}
+	if err:=s.audit.AppendIntent(ctx,intent);err!=nil{return ApprovalEvent{},ErrUnavailable}
+	if err:=s.commits.AppendApproval(ctx,owner,event);err!=nil{
+		if auditErr:=s.appendAuditOutcome(ctx,event.AuditEventID,audit.CriticalFailed,0,"approval_append_failed");auditErr!=nil{return ApprovalEvent{},audit.ErrOutcomeUnknown}
+		return ApprovalEvent{},normalize(err)
+	}
+	if err:=s.appendAuditOutcome(ctx,event.AuditEventID,audit.CriticalSucceeded,0,"");err!=nil{return ApprovalEvent{},err}
+	return event,nil
 }
 func (s *Service) ApprovalState(ctx context.Context, owner OwnerScope, planID string) (ApprovalSummary,error) {
 	p,err:=s.commits.GetPlan(ctx,owner,planID);if err!=nil{return ApprovalSummary{},normalize(err)}

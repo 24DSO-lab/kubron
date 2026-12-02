@@ -18,6 +18,7 @@ const (
 
 type ApprovalEvent struct {
 	ID string `json:"id"`
+	AuditEventID string `json:"audit_event_id"`
 	PlanID string `json:"plan_id"`
 	PlanDigest string `json:"plan_digest"`
 	Owner OwnerScope `json:"owner"`
@@ -33,7 +34,7 @@ type ApprovalEvent struct {
 	RevokesEventID string `json:"revokes_event_id,omitempty"`
 }
 func (e ApprovalEvent) Validate() error {
-	if !validID(e.ID) || !validID(e.PlanID) || !validDigest(e.PlanDigest) || !validDigest(e.TargetDigest) ||
+	if !validID(e.ID) || !validID(e.AuditEventID) || !validID(e.PlanID) || !validDigest(e.PlanDigest) || !validDigest(e.TargetDigest) ||
 		!validID(e.PolicyRef) || e.PolicyRevision == 0 || e.Risk > 100 || e.OccurredAt.IsZero() { return invalid("approval_event") }
 	if err := e.Owner.Validate(); err != nil { return err }
 	if err := e.Approver.Validate(); err != nil { return err }
@@ -75,7 +76,9 @@ func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalS
 	req := p.Payload.Approvals
 	out := ApprovalSummary{Required:int(req.Quorum)}
 	if req.Quorum == 0 { out.State = ApprovalNotRequired; return out, nil }
+	if !now.Before(p.Payload.Expiry.CommitExpiresAt) || (!p.Payload.Expiry.ApprovalExpiresAt.IsZero() && !now.Before(p.Payload.Expiry.ApprovalExpiresAt)) { out.State = ApprovalExpired; return out, nil }
 	seen := map[string]bool{}
+	approvalsTarget := map[string]struct{}{}
 	revoked := map[string]bool{}
 	expired := map[string]bool{}
 	active := make([]ApprovalEvent, 0, len(events))
@@ -86,7 +89,13 @@ func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalS
 			e.PolicyRevision != p.Payload.Policy.PolicyRevision || e.Risk != p.Payload.Policy.Risk {
 			return ApprovalSummary{}, ErrApproval
 		}
-		if seen[e.ID] { return ApprovalSummary{}, ErrConflict }; seen[e.ID] = true
+		if seen[e.ID] { return ApprovalSummary{}, ErrConflict }
+		if e.Decision == DecisionRevoke || e.Decision == DecisionExpire {
+			target, ok := seen[e.RevokesEventID]
+			if !ok || !target { return ApprovalSummary{}, ErrApproval }
+			if _, ok := approvalsTarget[e.RevokesEventID]; !ok { return ApprovalSummary{}, ErrApproval }
+		}
+		seen[e.ID] = true
 		switch e.Decision {
 		case DecisionRevoke:
 			revoked[e.RevokesEventID] = true
@@ -94,6 +103,7 @@ func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalS
 			expired[e.RevokesEventID] = true
 		default:
 			active = append(active, e)
+			if e.Decision == DecisionApprove { approvalsTarget[e.ID] = struct{}{} }
 		}
 	}
 	approvals := map[string]ApprovalEvent{}

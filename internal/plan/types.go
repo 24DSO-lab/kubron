@@ -260,6 +260,7 @@ func (p Payload) Validate() error {
 	if err := p.Policy.Validate(); err != nil { return err }
 	if err := p.Approvals.Validate(); err != nil { return err }
 	if err := p.Expiry.Validate(); err != nil { return err }
+	if !p.Expiry.CommitExpiresAt.After(p.Provenance.CreatedAt) { return invalid("commit_expiry_before_creation") }
 	return nil
 }
 func (p Payload) canonical() Payload {
