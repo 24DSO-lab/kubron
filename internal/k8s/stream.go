@@ -42,7 +42,7 @@ func validStreamID(id string) bool {
 	return true
 }
 
-// logStreamKey isolates an untrusted client stream ID by its authenticated owner.
+// logStreamKey isolates a client stream ID by authenticated owner; validated stream IDs cannot contain NUL.
 func logStreamKey(ownerID, streamID string) string {
 	return ownerID + "\x00" + streamID
 }
