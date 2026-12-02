@@ -76,8 +76,8 @@ Lane C фиксирует наблюдавшуюся DelegationRevision в Grant
 ### Idempotency, audit и неизвестный исход
 
 13. Каждый CommitPlan требует непредсказуемый или устойчивый idempotency key в tenant scope и canonical request digest. Уникальность пары tenant + key обеспечивается самим Plan backend.
-14. Повтор с тем же key и тем же digest возвращает тот же committed Plan. Повтор с тем же key, но другим digest возвращает conflict. Повтор никогда не создаёт второй Plan и не повторяет побочные действия.
-15. Critical Audit intent записывается durable до CommitPlan. Plan, revision fence check и idempotency record фиксируются атомарно. После commit записывается durable outcome. Если outcome не подтверждён, вызывающий получает `audit.ErrOutcomeUnknown` и разрешает исход через чтение по idempotency key; автоматический повтор commit без такой сверки запрещён.
+14. Idempotency record хранит tenant scope, key, canonical request digest, Plan ID и ссылку на исходный Critical Audit Event/Mutation. Повтор с тем же key и тем же digest находит тот же committed Plan; повтор с тем же key, но другим digest возвращает conflict. Повтор никогда не создаёт второй Plan и не повторяет commit mutation.
+15. Critical Audit intent записывается durable до CommitPlan. Plan, revision fence check и idempotency record фиксируются атомарно. После commit записывается durable outcome. Если outcome не подтверждён, вызывающий получает `audit.ErrOutcomeUnknown`. Повтор по тому же idempotency key не выполняет commit повторно: он находит исходный Plan и обязан завершить/подтвердить outcome именно исходного Audit Event. Пока outcome не подтверждён, вызывающий снова получает `audit.ErrOutcomeUnknown`, а не Plan как успешный результат. Автоматический повтор commit без такой сверки запрещён.
 16. Ошибка до commit не оставляет committed Plan. Неизвестный результат commit не интерпретируется как отказ или успех: запрос разрешается по idempotency key. Plan Commit не вызывает Kubernetes API и не выполняет Action.
 
 ### Ограничения Phase 3
