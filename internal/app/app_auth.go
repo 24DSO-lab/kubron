@@ -77,6 +77,7 @@ func NewSessionView(root *App, source string) *App {
 	v.configureTerminals()
 	v.configurePortForward() // владелец потоков пока неизвестен: режим proxy включается в BindView
 	v.initTarget()           // читатель Target вызывает beginOp этого вида, а не корня: действует от сессии владельца
+	v.initAutonomy()         // Access Autonomy сверяет actor с сессией именно этого вида, а не корня
 	if root.auth == nil {
 		return &v
 	}

@@ -34,7 +34,7 @@ Target Group может быть динамической, но результа
 
 ### Outcome и безопасные reason codes
 
-Outcome имеет значения `complete` и `partial`; ошибки, при которых нельзя сформировать безопасный report (например, invalid request или storage failure), возвращаются как доменные ошибки. Reason codes — стабильные машинные коды, а не тексты Kubernetes API. Минимальный набор: `cluster_unavailable`, `cluster_not_visible`, `selector_invalid`, `selector_limit_exceeded`, `target_not_found`, `target_identity_incomplete`, `ownership_unresolved`, `group_revision_changed`, `resolution_timeout`. Report не раскрывает имена/метаданные чужих tenant targets.
+Outcome имеет значения `complete` и `partial`; ошибки, при которых нельзя сформировать безопасный report (например, invalid request или storage failure), возвращаются как доменные ошибки. Reason codes — стабильные машинные коды, а не тексты Kubernetes API. Минимальный набор: `cluster_unavailable`, `cluster_not_visible`, `selector_invalid`, `selector_limit_exceeded`, `target_not_found`, `target_identity_incomplete`, `ownership_unresolved`, `group_revision_changed`, `resolution_timeout`. Report не раскрывает имена/метаданные чужих tenant targets. Код `cluster_not_visible` одинаков для неизвестного, чужого, несовместимого по owner scope и недоступного requester'у кластера: причину различать нельзя. Значения кодов не меняются и не переиспользуются.
 
 ## Альтернативы
 

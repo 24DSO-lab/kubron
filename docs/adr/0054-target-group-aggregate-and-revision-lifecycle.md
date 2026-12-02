@@ -25,7 +25,7 @@ ADR-0041 закрепляет семантику Target Group: один неиз
 ### Нормативный контракт агрегата и хранения
 
 - `OwnerScope` имеет ровно два допустимых вида: `Organization(ID)` и `Team(ID)`. Пустые ID, неизвестный kind и implicit/default owner запрещены. В локальном Desktop используется локальный Organization scope, определённый ADR-0053.
-- Backend API агрегата предоставляет атомарные Create, Get, Update(ExpectedRevision), Deactivate(ExpectedRevision) и List в пределах доверенного owner/visibility scope. Общий CRUD и last-write-wins запрещены.
+- Backend API агрегата предоставляет атомарные Create, Get, Update(ExpectedRevision), Deactivate(ExpectedRevision) и List в пределах доверенного owner/visibility scope. Общий CRUD и last-write-wins запрещены. Группа, невидимая requester'у, неотличима от отсутствующей (not found).
 - Конфликт ревизии возвращается как стабильная доменная ошибка conflict/stale_revision; повторное сохранение с тем же ExpectedRevision не может перезаписать более новую версию.
 - Для File backend атомарность обеспечивается сериализацией read-modify-write внутри процесса и durable atomic file replacement. Для PostgreSQL — транзакцией и условным UPDATE по текущей revision. Обе реализации проходят один общий contract suite.
 - Удаление в Phase 2 означает Deactivated tombstone. Повторная активация не входит в Phase 2. Физическое удаление не реализуется, пока существуют snapshots/audit references; retention не может удалять Critical Audit.

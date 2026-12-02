@@ -593,10 +593,10 @@ func TestReasonCodesAreDeterministicAndStable(t *testing.T) {
 }
 
 func TestReasonCodesDocumented(t *testing.T) {
-	doc := readFile(t, "REASONS.md")
+	doc := readFile(t, "../../docs/adr/0055-consistent-target-resolution-and-immutable-snapshots.md")
 	for _, c := range target.ReasonCodes() {
 		if !strings.Contains(doc, "`"+string(c)+"`") {
-			t.Errorf("reason code %q is not documented in REASONS.md", c)
+			t.Errorf("reason code %q is not documented in ADR-0055", c)
 		}
 	}
 }

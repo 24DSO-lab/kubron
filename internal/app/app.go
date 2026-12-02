@@ -10,6 +10,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/clusterhealth"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/incident"
@@ -80,6 +81,11 @@ type App struct {
 	// читатель кластеров вызывает beginOp именно этого вида. См. initTarget.
 	target    *target.Service
 	targetErr error
+
+	// autonomy — сервис мутаций Policy/Profile/Binding вида (ADR-0056, ADR-0057, ADR-0058); autonomyErr — почему он не
+	// собран. Принадлежит виду по той же причине, что и target. См. initAutonomy.
+	autonomy    *autonomy.Service
+	autonomyErr error
 }
 
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:
@@ -134,6 +140,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.initReadiness(a.store)
 	a.initTarget()
+	a.initAutonomy()
 	go a.runBugReportRetry(ctx) // reports that could not be delivered wait in the outbox (desktop only)
 }
 
