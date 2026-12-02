@@ -1,6 +1,6 @@
 # ADR-0045: Atomic Plan Commit и согласованность Revision
 
-- Статус: предложено (требует реализации и concurrency proof)
+- Статус: Accepted
 - Дата: 2026-11-28
 - Связано: ADR-0035, ADR-0037, ADR-0038, ADR-0040…0044; ADR-0035…0038
 
@@ -48,3 +48,40 @@ Lane C фиксирует наблюдавшуюся DelegationRevision в Grant
 - До доказательства linearizability Plan Commit нельзя считать готовым для mutating operations.
 - Contract tests должны моделировать конкурентные изменения каждого revision source между Evaluate и Commit.
 - Отзыв/изменение после Commit всё равно блокирует последующие side effects через revalidation; immutable Plan не является бессрочным разрешением.
+
+
+## Конкретный протокол Revision Fence для Phase 3
+
+### Общая семантика
+
+1. Revision vector остаётся точным описанием версий конкретных объектов. Дополнительно вводится **Organization Revision Fence** — монотонная версия области согласованности, охватывающая все mutable security-relevant facts соответствующей Organization. Для Desktop/File используется отдельный локальный fence с областью `local`.
+2. Fence намеренно coarse-grained в первой реализации: любое изменение Target Group/ownership, Policy/Profile/Binding, Principal/Identity/CredentialBinding, Grant/Delegation или другого факта, влияющего на authorization/effective policy/target scope, увеличивает соответствующий fence. Это может чаще отклонять конкурентный Commit, но не допускает незамеченного изменения. Более мелкое разбиение — отдельная оптимизация, не часть Phase 3.
+3. Fence revision включается в revision vector и canonical Plan digest. Отсутствие fence, невозможность доказать покрытие источника или неизвестная версия обязательного факта означает отказ Commit (fail closed).
+4. Fence — механизм сериализации изменений, а не замена предметным revisions. Plan по-прежнему фиксирует ID и revision каждого конкретного источника, чтобы объяснять, какие именно решения были приняты.
+
+### PostgreSQL / Web
+
+5. Для каждой Organization существует строка fence в общей БД. Любая транзакция, изменяющая охватываемый факт, обязана обновить fence в той же транзакции, что и сам факт. Нельзя обновить доменную запись, а fence — отдельным запросом/транзакцией.
+6. CommitPlan выполняется в одной транзакции PostgreSQL: блокирует fence строку в режиме, несовместимом с изменением fence; читает и проверяет все источники и ожидаемые revisions; проверяет Target Snapshot и актуальные policy/authorization facts; затем записывает immutable Plan и уникальную idempotency запись. Проверка и запись имеют один linearization point.
+7. Все writer paths должны участвовать в протоколе. Предпочтителен DB-enforced механизм (например, триггеры/общий transaction helper), если он гарантирует обновление fence для каждого insert/update/deactivate и не допускает обхода. Для каждой охватываемой таблицы/домена должен быть тест, доказывающий, что изменение меняет fence в той же транзакции.
+8. Конкурентный writer и CommitPlan сериализуются на fence. Если writer завершился до получения fence CommitPlan, commit видит новую revision и отклоняет устаревший vector. Если CommitPlan получил fence первым, writer не может завершить изменение до commit; Plan фиксирует согласованное состояние до этой мутации.
+9. CommitPlan не полагается на последовательное чтение без блокировки, на timestamps, TTL cache или последующую повторную проверку как на доказательство атомарности. Использование только независимых row locks без fence, покрывающего отсутствующие/новые записи (phantom changes), недостаточно.
+
+### Desktop / File
+
+10. File implementation использует один shared per-store Revision Coordinator, общий для всех экземпляров Target, Autonomy, identity/grant/delegation и Plan services в рамках процесса. Все охватываемые мутации получают его эксклюзивную блокировку до изменения доменного файла и удерживают её до подтверждённой durable записи.
+11. CommitPlan получает ту же эксклюзивную блокировку, сверяет весь revision vector/fence, атомарно и durable записывает Plan вместе с idempotency record, и только после этого освобождает блокировку. Все участвующие backend'ы обязаны быть созданы с одним coordinator; отдельные локальные mutex'ы доменов не заменяют его.
+12. File гарантия ограничена одним процессом Desktop, как и остальные File backend guarantees. Multi-process coordination или Desktop daemon не вводятся. Если сервис не может доказать, что все writer paths используют общий coordinator, CommitPlan возвращает unavailable и не создаёт committed Plan.
+
+### Idempotency, audit и неизвестный исход
+
+13. Каждый CommitPlan требует непредсказуемый или устойчивый idempotency key в tenant scope и canonical request digest. Уникальность пары tenant + key обеспечивается самим Plan backend.
+14. Idempotency record хранит tenant scope, key, canonical request digest, Plan ID и ссылку на исходный Critical Audit Event/Mutation. Повтор с тем же key и тем же digest находит тот же committed Plan; повтор с тем же key, но другим digest возвращает conflict. Повтор никогда не создаёт второй Plan и не повторяет commit mutation.
+15. Critical Audit intent записывается durable до CommitPlan. Plan, revision fence check и idempotency record фиксируются атомарно. После commit записывается durable outcome. Если outcome не подтверждён, вызывающий получает `audit.ErrOutcomeUnknown`. Повтор по тому же idempotency key не выполняет commit повторно: он находит исходный Plan и обязан завершить/подтвердить outcome именно исходного Audit Event. Пока outcome не подтверждён, вызывающий снова получает `audit.ErrOutcomeUnknown`, а не Plan как успешный результат. Автоматический повтор commit без такой сверки запрещён.
+16. Ошибка до commit не оставляет committed Plan. Неизвестный результат commit не интерпретируется как отказ или успех: запрос разрешается по idempotency key. Plan Commit не вызывает Kubernetes API и не выполняет Action.
+
+### Ограничения Phase 3
+
+17. В Phase 3 разрешены только источники revisions, для которых доказано участие в Fence. Любой неподключённый обязательный источник блокирует commit; нельзя временно исключить Principal/Identity/Grant/Delegation из vector ради упрощения.
+18. Успешный Commit фиксирует согласованное решение на момент commit, но не даёт бессрочного права на исполнение. Phase 4 и последующие фазы обязаны повторно проверять текущие authorization, policy, identity, delegation и action-specific target preconditions непосредственно перед side effects.
+19. Acceptance tests обязаны моделировать writer-before-commit, commit-before-writer, конкурентное создание/удаление policy/binding (phantom), изменение Target Group, grant/delegation и identity, сбой до/после durable commit, потерю audit outcome, повтор с тем же/другим idempotency digest, а также File coordinator bypass.

@@ -45,3 +45,15 @@ Approval имеет смысл только для конкретного наб
 - Approval storage обязан обеспечивать CAS/atomic state transitions и tenant-scoped reads.
 - Перед каждым side effect выполняется повторная проверка approval, identity, authorization, policy и preconditions.
 - Plan/Approval audit сохраняет references и revisions, но не секреты.
+
+
+## Уточнение жизненного цикла Plan и Approval для Phase 3
+
+1. До Commit существует изменяемый Plan Draft/Preview. Он не является durable authorization artifact, не может быть одобрен и не может быть исполнен. Только успешный Commit создаёт durable immutable Plan.
+2. Committed Plan неизменяем. Его security-relevant payload включает canonical inputs/digest, target snapshot, Operation/Action versions, Catalog Version, Execution Identity references, инициатора/trigger provenance, полный revision vector, policy decision, risk, approval requirements и expiry constraints. Состояние согласования не переписывает payload Plan.
+3. Approval хранится отдельно от Plan и ссылается на точный Plan ID + Plan digest. Approval также фиксирует approver identity, decision time, decision, scope, policy requirements и expiry. Нельзя одобрить только имя операции, Target Group или изменяемую ссылку на selector.
+4. Решения approver'ов append-only: approve/reject/revoke/expire — отдельные записи/события, а не перезапись истории. Текущее эффективное состояние выводится из событий и требований quorum/separation-of-duties. Отзыв и истечение не удаляют исходное решение.
+5. Любое несовпадение digest, target snapshot, identity binding, policy revision или approval scope делает Approval неприменимым. Для изменённого содержания создаётся новый Plan и требуется новое решение.
+6. Approval не является grant, credential, capability token или самостоятельным разрешением на side effect. Он не отменяет повторную authorization/policy/identity/target-precondition проверку перед каждым будущим side effect.
+7. Phase 3 может фиксировать и согласовывать Plan, но не запускает его. Run/Step state machine, leases, scheduler, retries и Kubernetes mutations принадлежат последующим фазам ADR-0046/0047 и ADR-0052.
+8. Approval requirements определяются backend policy decision и Action risk definition. Клиент не может уменьшить quorum, снять separation-of-duties или подменить approver. Для Action, не требующего approval, отсутствие Approval не считается ошибкой; для Action с обязательным approval — отсутствие полного действующего набора означает запрет будущего исполнения.
