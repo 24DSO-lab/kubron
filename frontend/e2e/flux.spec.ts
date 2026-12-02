@@ -164,6 +164,7 @@ test('в кластере без Flux раздела нет', async () => {
     await expect(admin.page.getByTestId('nav-item-flux-kustomizations')).toHaveCount(0)
   } finally {
     await admin.page.unroute('**/api/rpc/GetFluxStatus')
+    await connect(admin, 'flux-kind')
   }
 })
 
