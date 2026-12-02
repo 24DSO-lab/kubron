@@ -6,8 +6,9 @@ package actioncatalog
 import (
 	"encoding/json"
 	"fmt"
-	"math"
+	"math/big"
 	"sort"
+	"strconv"
 	"unicode/utf8"
 )
 
@@ -103,13 +104,18 @@ func normalizeValue(schema Schema, value any, path string) (any, error) {
 		if !ok {
 			return nil, invalid(path)
 		}
-		if schema.Type == TypeInteger && math.Trunc(n) != n {
+		if schema.Type == TypeInteger && !n.IsInt() {
 			return nil, invalid(path)
 		}
-		if schema.Minimum != nil && n < float64(*schema.Minimum) || schema.Maximum != nil && n > float64(*schema.Maximum) {
+		if schema.Minimum != nil && n.Cmp(big.NewRat(*schema.Minimum, 1)) < 0 ||
+			schema.Maximum != nil && n.Cmp(big.NewRat(*schema.Maximum, 1)) > 0 {
 			return nil, invalid(path)
 		}
-		return json.Number(fmt.Sprintf("%.17g", n)), nil
+		canonical, ok := canonicalDecimal(n)
+		if !ok {
+			return nil, invalid(path)
+		}
+		return json.Number(canonical), nil
 	case TypeArray:
 		items, ok := value.([]any)
 		if !ok {
@@ -132,53 +138,109 @@ func normalizeValue(schema Schema, value any, path string) (any, error) {
 		return nil, invalid(path)
 	}
 }
-func exactNumber(value any) (float64, bool) {
+func exactNumber(value any) (*big.Rat, bool) {
 	const maxSafeInteger int64 = 1 << 53
+	var raw string
 	switch v := value.(type) {
 	case json.Number:
-		n, e := v.Float64()
-		return n, e == nil && !math.IsInf(n, 0) && !math.IsNaN(n) && math.Abs(n) <= float64(maxSafeInteger)
+		raw = v.String()
 	case int:
-		iv := int64(v)
-		if iv > maxSafeInteger || iv < -maxSafeInteger {
-			return 0, false
-		}
-		return float64(iv), true
+		raw = strconv.FormatInt(int64(v), 10)
 	case int8:
-		return float64(v), true
+		raw = strconv.FormatInt(int64(v), 10)
 	case int16:
-		return float64(v), true
+		raw = strconv.FormatInt(int64(v), 10)
 	case int32:
-		return float64(v), true
+		raw = strconv.FormatInt(int64(v), 10)
 	case int64:
-		if v > maxSafeInteger || v < -maxSafeInteger {
-			return 0, false
-		}
-		return float64(v), true
+		raw = strconv.FormatInt(v, 10)
 	case uint:
-		if uint64(v) > uint64(maxSafeInteger) {
-			return 0, false
-		}
-		return float64(v), true
+		raw = strconv.FormatUint(uint64(v), 10)
 	case uint8:
-		return float64(v), true
+		raw = strconv.FormatUint(uint64(v), 10)
 	case uint16:
-		return float64(v), true
+		raw = strconv.FormatUint(uint64(v), 10)
 	case uint32:
-		return float64(v), true
+		raw = strconv.FormatUint(uint64(v), 10)
 	case uint64:
-		if v > uint64(maxSafeInteger) {
-			return 0, false
-		}
-		return float64(v), true
+		raw = strconv.FormatUint(v, 10)
 	case float64:
-		if math.IsInf(v, 0) || math.IsNaN(v) || math.Abs(v) > float64(maxSafeInteger) {
-			return 0, false
-		}
-		return v, true
+		raw = strconv.FormatFloat(v, 'g', -1, 64)
 	case float32:
-		return float64(v), true
+		raw = strconv.FormatFloat(float64(v), 'g', -1, 32)
 	default:
-		return 0, false
+		return nil, false
 	}
+	n, ok := new(big.Rat).SetString(raw)
+	if !ok {
+		return nil, false
+	}
+	limit := big.NewRat(maxSafeInteger, 1)
+	abs := new(big.Rat).Abs(n)
+	return n, abs.Cmp(limit) <= 0
+}
+
+// canonicalDecimal returns the exact finite decimal representation of a rational parsed from JSON.
+func canonicalDecimal(value *big.Rat) (string, bool) {
+	numerator := new(big.Int).Set(value.Num())
+	denominator := new(big.Int).Set(value.Denom())
+	two, five := big.NewInt(2), big.NewInt(5)
+	one := big.NewInt(1)
+	countTwo, countFive := 0, 0
+	remainder := new(big.Int)
+	for {
+		q := new(big.Int)
+		q.QuoRem(denominator, two, remainder)
+		if remainder.Sign() != 0 {
+			break
+		}
+		denominator = q
+		countTwo++
+	}
+	for {
+		q := new(big.Int)
+		q.QuoRem(denominator, five, remainder)
+		if remainder.Sign() != 0 {
+			break
+		}
+		denominator = q
+		countFive++
+	}
+	if denominator.Cmp(one) != 0 {
+		return "", false
+	}
+	scale := countTwo
+	if countFive > scale {
+		scale = countFive
+	}
+	if scale > countTwo {
+		numerator.Mul(numerator, new(big.Int).Exp(two, big.NewInt(int64(scale-countTwo)), nil))
+	}
+	if scale > countFive {
+		numerator.Mul(numerator, new(big.Int).Exp(five, big.NewInt(int64(scale-countFive)), nil))
+	}
+	negative := numerator.Sign() < 0
+	digits := new(big.Int).Abs(numerator).String()
+	if scale == 0 {
+		if negative {
+			return "-" + digits, true
+		}
+		return digits, true
+	}
+	for len(digits) <= scale {
+		digits = "0" + digits
+	}
+	point := len(digits) - scale
+	whole, fraction := digits[:point], digits[point:]
+	for len(fraction) > 0 && fraction[len(fraction)-1] == '0' {
+		fraction = fraction[:len(fraction)-1]
+	}
+	result := whole
+	if fraction != "" {
+		result += "." + fraction
+	}
+	if negative {
+		result = "-" + result
+	}
+	return result, true
 }

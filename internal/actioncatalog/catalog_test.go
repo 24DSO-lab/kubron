@@ -165,3 +165,23 @@ func TestCatalogRejectsDanglingOperationReference(t *testing.T) {
 		t.Fatalf("expected dangling action reference rejection, got %v", err)
 	}
 }
+
+func TestNumberNormalizationIsExactAndCanonical(t *testing.T) {
+	schema := Schema{Version: 1, Type: TypeObject, Properties: map[string]Schema{
+		"ratio": {Version: 1, Type: TypeNumber},
+	}}
+	one, digestOne, err := NormalizeAndDigest(schema, map[string]any{"ratio": json.Number("1.0")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, digestTwo, err := NormalizeAndDigest(schema, map[string]any{"ratio": json.Number("1.00")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one["ratio"] != json.Number("1") || two["ratio"] != json.Number("1") || digestOne != digestTwo {
+		t.Fatalf("equivalent decimal inputs were not canonicalized: %#v %#v", one, two)
+	}
+	if _, err := Normalize(schema, map[string]any{"ratio": json.Number("9007199254740993")}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unsafe numeric magnitude was accepted: %v", err)
+	}
+}
