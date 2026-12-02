@@ -278,9 +278,8 @@ func (a ActionInput) Validate() error {
 	if err != nil || !bytes.Equal(c, a.CanonicalInputs) {
 		return invalid("noncanonical_action_input")
 	}
-	if Digest(c) != a.InputDigest {
-		return invalid("action_input_digest")
-	}
+	// actioncatalog.NormalizeAndDigest includes schema and canonicalization versions in its envelope.
+	// CatalogAdapter verifies the digest against the exact trusted schema; it is not Digest(c).
 	return nil
 }
 

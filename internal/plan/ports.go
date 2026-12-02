@@ -17,9 +17,34 @@ type CatalogReader interface {
 	NormalizeOperation(ctx context.Context, operation OperationRef, inputs []ActionInput) (OperationPayload, string, error)
 }
 
-// Authorizer resolves the owner from trusted server context and authorizes before any read/write/audit.
+// Authorizer resolves tenant ownership from trusted server context before repository access.
 type Authorizer interface {
-	AuthorizePlan(ctx context.Context, actor ActorRef, owner OwnerScope, action string) error
+	ResolveOwnerAndAuthorizePlan(ctx context.Context, actor ActorRef, requested OwnerScope, action string) (OwnerScope, error)
+}
+
+// TrustedPlanFactsResolver derives security-relevant Plan fields from server-owned domain state.
+type TrustedPlanFactsResolver interface {
+	ResolvePlanFacts(ctx context.Context, owner OwnerScope, actor ActorRef, operation OperationPayload) (TrustedPlanFacts, error)
+}
+type TrustedPlanFacts struct {
+	Owner      OwnerScope
+	Target     TargetBinding
+	Identities []IdentityBinding
+	Provenance Provenance
+	Revisions  RevisionVector
+	Policy     PolicyDecision
+	Approvals  ApprovalRequirements
+	Expiry     ExpiryConstraints
+}
+
+func (f TrustedPlanFacts) apply(p *Payload) {
+	p.Target = f.Target
+	p.Identities = append([]IdentityBinding(nil), f.Identities...)
+	p.Provenance = f.Provenance
+	p.Revisions = f.Revisions
+	p.Policy = f.Policy
+	p.Approvals = f.Approvals
+	p.Expiry = f.Expiry
 }
 
 // DraftRepository is a storage-neutral CAS contract for mutable previews.
@@ -46,12 +71,18 @@ type CommitReceipt struct {
 	RequestDigest string
 	Replayed      bool
 }
+type ApprovalReceipt struct {
+	Event         ApprovalEvent
+	RequestDigest string
+}
+
+// ListApprovals MUST return events in durable append order, oldest first.
 type CommitRepository interface {
 	CommitPlan(ctx context.Context, request CommitRequest) (CommitReceipt, error)
 	GetCommitByIdempotency(ctx context.Context, owner OwnerScope, key string) (CommitReceipt, error)
 	GetPlan(ctx context.Context, owner OwnerScope, id string) (Plan, error)
-	// AppendApproval appends exactly one event; on error it MUST guarantee no append occurred.
-	AppendApproval(ctx context.Context, owner OwnerScope, event ApprovalEvent) error
+	GetApprovalByIdempotency(ctx context.Context, owner OwnerScope, key string) (ApprovalReceipt, error)
+	AppendApproval(ctx context.Context, owner OwnerScope, key, requestDigest string, event ApprovalEvent) (ApprovalReceipt, error)
 	ListApprovals(ctx context.Context, owner OwnerScope, planID string) ([]ApprovalEvent, error)
 }
 

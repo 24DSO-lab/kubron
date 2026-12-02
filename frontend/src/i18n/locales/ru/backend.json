@@ -1166,6 +1166,7 @@
   "actioncatalog: unsupported schema version": "actioncatalog: неподдерживаемая версия схемы",
   "actioncatalog: execution is unavailable": "actioncatalog: выполнение недоступно",
   "{p0}: operation action reference": "{p0}: ссылка Operation на Action",
+  "{p0}: operation action order": "{p0}: неверный порядок Action в Operation",
   "actioncatalog: canonicalize: {p0}": "actioncatalog: ошибка канонизации: {p0}",
   "actioncatalog: canonicalize input: {p0}": "actioncatalog: ошибка канонизации входных данных: {p0}"
 

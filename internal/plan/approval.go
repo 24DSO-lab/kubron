@@ -93,8 +93,9 @@ type ApprovalSummary struct {
 	Required      int
 }
 
-// EffectiveApproval derives state from append-only events. Input order is the durable append order;
-// events are never rewritten and their IDs must be unique.
+// EffectiveApproval derives state from append-only events. Input order is durable append order
+// (oldest first), as guaranteed by CommitRepository.ListApprovals. Revoke/expire events apply only
+// to earlier approvals; events are never rewritten and their IDs must be unique.
 func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalSummary, error) {
 	if err := p.Validate(); err != nil {
 		return ApprovalSummary{}, err

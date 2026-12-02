@@ -20,12 +20,14 @@ const (
 	ActionDraftUpdate    = "plan-draft-update"
 	ActionCommit         = "plan-commit"
 	ActionApprovalAppend = "plan-approval-append"
+	ActionApprovalRead   = "plan-approval-read"
 )
 
 type ServiceDeps struct {
 	Drafts  DraftRepository
 	Commits CommitRepository
 	Catalog CatalogReader
+	Facts   TrustedPlanFactsResolver
 	Access  Authorizer
 	Audit   CriticalAudit
 	Clock   ServiceClock
@@ -34,24 +36,27 @@ type Service struct {
 	drafts  DraftRepository
 	commits CommitRepository
 	catalog CatalogReader
+	facts   TrustedPlanFactsResolver
 	access  Authorizer
 	audit   CriticalAudit
 	clock   ServiceClock
 }
 
 func NewService(d ServiceDeps) (*Service, error) {
-	if d.Drafts == nil || d.Commits == nil || d.Catalog == nil || d.Access == nil || d.Audit == nil {
+	if d.Drafts == nil || d.Commits == nil || d.Catalog == nil || d.Facts == nil || d.Access == nil || d.Audit == nil {
 		return nil, invalid("service_dependencies")
 	}
 	if d.Clock == nil {
 		d.Clock = time.Now
 	}
-	return &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, access: d.Access, audit: d.Audit, clock: d.Clock}, nil
+	return &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, facts: d.Facts, access: d.Access, audit: d.Audit, clock: d.Clock}, nil
 }
 
 // CreateDraft validates and normalizes through the trusted catalog before storing a mutable preview.
 func (s *Service) CreateDraft(ctx context.Context, actor ActorRef, owner OwnerScope, id string, payload Payload) (Draft, error) {
-	if err := s.begin(ctx, actor, owner, ActionDraftCreate); err != nil {
+	var err error
+	owner, err = s.begin(ctx, actor, owner, ActionDraftCreate)
+	if err != nil {
 		return Draft{}, err
 	}
 	if !validID(id) {
@@ -64,8 +69,14 @@ func (s *Service) CreateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	payload.Operation = op
 	payload.CatalogVersion = catalogVersion
 	payload.CanonicalizationVersion = CanonicalizationVersion
-	payload.Provenance.Initiator = actor
-	payload.Provenance.CreatedAt = s.clock().UTC().Round(0)
+	facts, err := s.facts.ResolvePlanFacts(ctx, owner, actor, op)
+	if err != nil {
+		return Draft{}, normalize(err)
+	}
+	if !facts.Owner.Equal(owner) || facts.Provenance.Initiator != actor {
+		return Draft{}, ErrForbidden
+	}
+	facts.apply(&payload)
 	if err := payload.Validate(); err != nil {
 		return Draft{}, err
 	}
@@ -78,12 +89,17 @@ func (s *Service) CreateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 
 // UpdateDraft is CAS-protected. Draft remains non-authorizing and cannot be approved or executed.
 func (s *Service) UpdateDraft(ctx context.Context, actor ActorRef, owner OwnerScope, id string, expected uint64, payload Payload) (Draft, error) {
-	if err := s.begin(ctx, actor, owner, ActionDraftUpdate); err != nil {
+	var err error
+	owner, err = s.begin(ctx, actor, owner, ActionDraftUpdate)
+	if err != nil {
 		return Draft{}, err
 	}
 	cur, err := s.drafts.GetDraft(ctx, owner, id)
 	if err != nil {
 		return Draft{}, normalize(err)
+	}
+	if !cur.Owner.Equal(owner) {
+		return Draft{}, ErrForbidden
 	}
 	if cur.Revision != expected {
 		return Draft{}, ErrConflict
@@ -95,7 +111,15 @@ func (s *Service) UpdateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	payload.Operation = op
 	payload.CatalogVersion = catalogVersion
 	payload.CanonicalizationVersion = CanonicalizationVersion
+	facts, err := s.facts.ResolvePlanFacts(ctx, owner, actor, op)
+	if err != nil {
+		return Draft{}, normalize(err)
+	}
+	if !facts.Owner.Equal(owner) || facts.Provenance.Initiator != actor {
+		return Draft{}, ErrForbidden
+	}
 	payload.Provenance = cur.Payload.Provenance
+	facts.apply(&payload)
 	if err := payload.Validate(); err != nil {
 		return Draft{}, err
 	}
@@ -106,7 +130,9 @@ func (s *Service) UpdateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 // CommitDraft writes durable audit intent before the atomic repository CommitPlan operation.
 // A lost/unknown outcome never returns a success-shaped Plan; replay reconciles the original audit event.
 func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerScope, draftID string, expectedRevision uint64, idempotencyKey string) (Plan, error) {
-	if err := s.begin(ctx, actor, owner, ActionCommit); err != nil {
+	var err error
+	owner, err = s.begin(ctx, actor, owner, ActionCommit)
+	if err != nil {
 		return Plan{}, err
 	}
 	if !validID(idempotencyKey) {
@@ -115,6 +141,9 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	d, err := s.drafts.GetDraft(ctx, owner, draftID)
 	if err != nil {
 		return Plan{}, normalize(err)
+	}
+	if !d.Owner.Equal(owner) {
+		return Plan{}, ErrForbidden
 	}
 	if d.Revision != expectedRevision {
 		return Plan{}, ErrConflict
@@ -129,7 +158,7 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if err != nil {
 		return Plan{}, err
 	}
-	requestDigest := Digest([]byte(draftID + "\\x00" + fmt.Sprint(expectedRevision) + "\\x00" + digest))
+	requestDigest := Digest([]byte(draftID + "\x00" + fmt.Sprint(expectedRevision) + "\x00" + digest))
 	// Resolve an earlier attempt before writing a new audit intent. This is the only safe
 	// replay path after a caller lost the response to a durable commit.
 	prior, lookupErr := s.commits.GetCommitByIdempotency(ctx, owner, idempotencyKey)
@@ -195,14 +224,44 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	return receipt.Plan, nil
 }
 
-// AppendApproval appends a decision after authorization; the repository must never update or delete prior events.
-func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, owner OwnerScope, event ApprovalEvent) (ApprovalEvent, error) {
-	if err := s.begin(ctx, actor, owner, ActionApprovalAppend); err != nil {
+// AppendApproval appends an idempotent decision after authorization. The owner-scoped key
+// makes an uncertain append recoverable without creating a second event.
+func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedOwner OwnerScope, idempotencyKey string, event ApprovalEvent) (ApprovalEvent, error) {
+	owner, err := s.begin(ctx, actor, requestedOwner, ActionApprovalAppend)
+	if err != nil {
 		return ApprovalEvent{}, err
 	}
+	if !validID(idempotencyKey) {
+		return ApprovalEvent{}, invalid("approval_idempotency_key")
+	}
+	event.Owner, event.Approver = owner, actor
+	event.ID, event.AuditEventID = "", ""
+	event.OccurredAt = time.Time{}
+	requestDigest, err := approvalRequestDigest(event)
+	if err != nil {
+		return ApprovalEvent{}, ErrInvalid
+	}
+
+	prior, lookupErr := s.commits.GetApprovalByIdempotency(ctx, owner, idempotencyKey)
+	if lookupErr == nil {
+		if prior.RequestDigest != requestDigest {
+			return ApprovalEvent{}, ErrConflict
+		}
+		if err := s.confirmApprovalAudit(ctx, prior.Event); err != nil {
+			return ApprovalEvent{}, err
+		}
+		return prior.Event, nil
+	}
+	if !errors.Is(lookupErr, ErrNotFound) {
+		return ApprovalEvent{}, audit.ErrOutcomeUnknown
+	}
+
 	p, err := s.commits.GetPlan(ctx, owner, event.PlanID)
 	if err != nil {
 		return ApprovalEvent{}, normalize(err)
+	}
+	if !p.Owner.Equal(owner) {
+		return ApprovalEvent{}, ErrForbidden
 	}
 	event.ID, err = newID("apv")
 	if err != nil {
@@ -212,8 +271,6 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, owner Owne
 	if err != nil {
 		return ApprovalEvent{}, ErrUnavailable
 	}
-	event.Owner = owner
-	event.Approver = actor
 	event.OccurredAt = s.clock().UTC().Round(0)
 	if err := ValidateApprovalForPlan(p, event); err != nil {
 		return ApprovalEvent{}, err
@@ -221,56 +278,103 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, owner Owne
 	if err := event.Validate(); err != nil {
 		return ApprovalEvent{}, err
 	}
-	body, err := json.Marshal(event)
-	if err != nil {
-		return ApprovalEvent{}, ErrInvalid
+
+	intent := audit.CriticalIntent{
+		EventID: event.AuditEventID, MutationID: event.ID, RequestDigest: requestDigest,
+		ActorKind: actor.Kind, ActorID: actor.ID, OrgID: owner.OrganizationID, TeamID: owner.TeamID,
+		Action: ActionApprovalAppend, ResourceType: "plan-approval", ResourceID: event.ID, OccurredAt: event.OccurredAt,
 	}
-	digest := Digest(body)
-	intent := audit.CriticalIntent{EventID: event.AuditEventID, MutationID: event.ID, RequestDigest: digest, ActorKind: actor.Kind, ActorID: actor.ID,
-		OrgID: owner.OrganizationID, TeamID: owner.TeamID, Action: ActionApprovalAppend, ResourceType: "plan-approval", ResourceID: event.ID,
-		OccurredAt: event.OccurredAt}
 	if err := s.audit.AppendIntent(ctx, intent); err != nil {
 		return ApprovalEvent{}, ErrUnavailable
 	}
-	if err := s.commits.AppendApproval(ctx, owner, event); err != nil {
-		if auditErr := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalFailed, 0, "approval_append_failed"); auditErr != nil {
+
+	receipt, appendErr := s.commits.AppendApproval(ctx, owner, idempotencyKey, requestDigest, event)
+	if appendErr != nil {
+		reconciled, reconcileErr := s.commits.GetApprovalByIdempotency(context.WithoutCancel(ctx), owner, idempotencyKey)
+		if reconcileErr == nil {
+			if reconciled.RequestDigest != requestDigest {
+				return ApprovalEvent{}, ErrConflict
+			}
+			if reconciled.Event.AuditEventID != event.AuditEventID {
+				if err := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
+					return ApprovalEvent{}, audit.ErrOutcomeUnknown
+				}
+			}
+			if err := s.confirmApprovalAudit(ctx, reconciled.Event); err != nil {
+				return ApprovalEvent{}, err
+			}
+			return reconciled.Event, nil
+		}
+		if !errors.Is(reconcileErr, ErrNotFound) {
 			return ApprovalEvent{}, audit.ErrOutcomeUnknown
 		}
-		return ApprovalEvent{}, normalize(err)
+		if err := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalFailed, 0, "approval_append_failed"); err != nil {
+			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		}
+		return ApprovalEvent{}, normalize(appendErr)
 	}
-	if err := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalSucceeded, 0, ""); err != nil {
+	if receipt.RequestDigest != requestDigest || receipt.Event.ID == "" || receipt.Event.AuditEventID == "" {
+		return ApprovalEvent{}, audit.ErrOutcomeUnknown
+	}
+	if receipt.Event.AuditEventID != event.AuditEventID {
+		// Another concurrent request won the same owner-scoped idempotency key.
+		// Close this attempt's unused intent, then reconcile the winner's original audit event.
+		if err := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
+			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		}
+	}
+	if err := s.confirmApprovalAudit(ctx, receipt.Event); err != nil {
 		return ApprovalEvent{}, err
 	}
-	return event, nil
+	return receipt.Event, nil
 }
-func (s *Service) ApprovalState(ctx context.Context, owner OwnerScope, planID string) (ApprovalSummary, error) {
+
+func (s *Service) ApprovalState(ctx context.Context, actor ActorRef, requestedOwner OwnerScope, planID string) (ApprovalSummary, error) {
+	owner, err := s.begin(ctx, actor, requestedOwner, ActionApprovalRead)
+	if err != nil {
+		return ApprovalSummary{}, err
+	}
+	// Authorization and tenant resolution precede every repository read.
 	p, err := s.commits.GetPlan(ctx, owner, planID)
 	if err != nil {
 		return ApprovalSummary{}, normalize(err)
+	}
+	if !p.Owner.Equal(owner) {
+		return ApprovalSummary{}, ErrForbidden
 	}
 	events, err := s.commits.ListApprovals(ctx, owner, planID)
 	if err != nil {
 		return ApprovalSummary{}, normalize(err)
 	}
-	out, err := EffectiveApproval(p, events, s.clock())
-	return out, err
+	return EffectiveApproval(p, events, s.clock())
 }
 
-func (s *Service) begin(ctx context.Context, actor ActorRef, owner OwnerScope, action string) error {
+func approvalRequestDigest(event ApprovalEvent) (string, error) {
+	body, err := json.Marshal(event)
+	if err != nil {
+		return "", err
+	}
+	return Digest(body), nil
+}
+
+func (s *Service) begin(ctx context.Context, actor ActorRef, requestedOwner OwnerScope, action string) (OwnerScope, error) {
 	if ctx.Err() != nil {
-		return ErrUnavailable
+		return OwnerScope{}, ErrUnavailable
 	}
-	if actor.Validate() != nil || owner.Validate() != nil {
-		return ErrForbidden
+	if actor.Validate() != nil || requestedOwner.Validate() != nil {
+		return OwnerScope{}, ErrForbidden
 	}
-	err := s.access.AuthorizePlan(ctx, actor, owner, action)
+	owner, err := s.access.ResolveOwnerAndAuthorizePlan(ctx, actor, requestedOwner, action)
 	if err == nil {
-		return nil
+		if owner.Validate() != nil {
+			return OwnerScope{}, ErrForbidden
+		}
+		return owner, nil
 	}
 	if errors.Is(err, ErrUnavailable) {
-		return ErrUnavailable
+		return OwnerScope{}, ErrUnavailable
 	}
-	return ErrForbidden
+	return OwnerScope{}, ErrForbidden
 }
 func (s *Service) appendAuditOutcome(ctx context.Context, eventID string, result audit.CriticalResult, revision uint64, reason string) error {
 	err := s.audit.AppendOutcome(context.WithoutCancel(ctx), audit.CriticalOutcome{EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: s.clock().UTC().Round(0)})
@@ -279,6 +383,23 @@ func (s *Service) appendAuditOutcome(ctx context.Context, eventID string, result
 	}
 	return nil
 }
+func (s *Service) confirmApprovalAudit(ctx context.Context, event ApprovalEvent) error {
+	if event.AuditEventID == "" || event.ID == "" {
+		return audit.ErrOutcomeUnknown
+	}
+	got, err := s.audit.GetOutcome(context.WithoutCancel(ctx), event.Owner.OrganizationID, event.AuditEventID)
+	if err == nil {
+		if got.Result != audit.CriticalSucceeded {
+			return audit.ErrOutcomeUnknown
+		}
+		return nil
+	}
+	if !errors.Is(err, audit.ErrCriticalNotFound) {
+		return audit.ErrOutcomeUnknown
+	}
+	return s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalSucceeded, 0, "")
+}
+
 func (s *Service) confirmAudit(ctx context.Context, eventID string, p Plan) error {
 	if eventID == "" || p.AuditEventID != eventID {
 		return audit.ErrOutcomeUnknown

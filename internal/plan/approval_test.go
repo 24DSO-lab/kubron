@@ -48,3 +48,26 @@ func TestApprovalRejectsWrongPlanDigest(t *testing.T) {
 		t.Fatal("expected digest mismatch")
 	}
 }
+
+func TestEffectiveApprovalRequiresDurableAppendOrder(t *testing.T) {
+	p := committedPlan(t)
+	now := time.Now().UTC()
+	approved := ApprovalEvent{ID: "approval-ordered", AuditEventID: "audit-ordered", PlanID: p.ID, PlanDigest: p.Digest, Owner: p.Owner,
+		Approver: ActorRef{Kind: "user", ID: "reviewer"}, Decision: DecisionApprove, Scope: []string{},
+		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
+		Risk: p.Payload.Policy.Risk, OccurredAt: now}
+	revoked := ApprovalEvent{ID: "revoke-ordered", AuditEventID: "audit-revoke-ordered", PlanID: p.ID, PlanDigest: p.Digest, Owner: p.Owner,
+		Approver: ActorRef{Kind: "user", ID: "owner"}, Decision: DecisionRevoke, RevokesEventID: approved.ID,
+		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
+		Risk: p.Payload.Policy.Risk, OccurredAt: now.Add(time.Second)}
+	got, err := EffectiveApproval(p, []ApprovalEvent{approved, revoked}, now.Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != ApprovalPending {
+		t.Fatalf("revoked approval should no longer count: %s", got.State)
+	}
+	if _, err := EffectiveApproval(p, []ApprovalEvent{revoked, approved}, now.Add(2*time.Second)); err == nil {
+		t.Fatal("out-of-order event list must be rejected")
+	}
+}
