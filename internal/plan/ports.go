@@ -43,6 +43,7 @@ type CommitRequest struct {
 type CommitReceipt struct {
 	Plan Plan
 	AuditEventID string
+	RequestDigest string
 	Replayed bool
 }
 type CommitRepository interface {

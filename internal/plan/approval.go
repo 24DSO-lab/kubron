@@ -4,7 +4,6 @@
 package plan
 
 import (
-	"errors"
 	"sort"
 	"time"
 )
@@ -139,6 +138,5 @@ func ValidateApprovalForPlan(p Plan, e ApprovalEvent) error {
 		if len(r.AllowedApproverKinds)>0 && !contains(r.AllowedApproverKinds,e.Approver.Kind) { return ErrApproval }
 		if !containsAll(e.Scope,r.RequiredScopes) { return ErrApproval }
 	}
-	if errors.Is(ErrApproval,ErrInvalid) { return ErrApproval }
 	return nil
 }

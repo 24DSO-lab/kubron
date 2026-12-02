@@ -85,7 +85,16 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if d.Payload.Provenance.Initiator!=actor{return Plan{},ErrForbidden}
 	if err:=d.Validate();err!=nil{return Plan{},err}
 	digest,err:=PayloadDigest(d.Payload);if err!=nil{return Plan{},err}
-	requestDigest:=Digest([]byte(draftID+"\x00"+fmt.Sprint(expectedRevision)+"\x00"+digest))
+	requestDigest:=Digest([]byte(draftID+"\\x00"+fmt.Sprint(expectedRevision)+"\\x00"+digest))
+	// Resolve an earlier attempt before writing a new audit intent. This is the only safe
+	// replay path after a caller lost the response to a durable commit.
+	prior, lookupErr := s.commits.GetCommitByIdempotency(ctx, owner, idempotencyKey)
+	if lookupErr == nil {
+		if prior.RequestDigest != requestDigest { return Plan{}, ErrConflict }
+		if err := s.confirmAudit(ctx, prior.AuditEventID, prior.Plan); err != nil { return Plan{}, err }
+		return prior.Plan, nil
+	}
+	if !errors.Is(lookupErr, ErrNotFound) { return Plan{}, audit.ErrOutcomeUnknown }
 	eventID,err:=newID("aud");if err!=nil{return Plan{},ErrUnavailable}
 	planID,err:=newID("pln");if err!=nil{return Plan{},ErrUnavailable}
 	now:=s.clock().UTC().Round(0)
@@ -99,10 +108,19 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		ExpectedRevisions:d.Payload.Revisions.canonical(),Plan:p,AuditEventID:eventID}
 	receipt,err:=s.commits.CommitPlan(ctx,req)
 	if err!=nil {
-		if errors.Is(err,ErrConflict)||errors.Is(err,ErrInvalid)||errors.Is(err,ErrForbidden)||errors.Is(err,ErrNotFound){_ = s.appendAuditOutcome(ctx,eventID,audit.CriticalFailed,0,"commit_rejected");return Plan{},normalize(err)}
-		return Plan{},normalize(err)
+		if errors.Is(err,ErrConflict)||errors.Is(err,ErrInvalid)||errors.Is(err,ErrForbidden)||errors.Is(err,ErrNotFound) {
+			if auditErr:=s.appendAuditOutcome(ctx,eventID,audit.CriticalFailed,0,"commit_rejected");auditErr!=nil{return Plan{},audit.ErrOutcomeUnknown}
+			return Plan{},normalize(err)
+		}
+		// Commit may have crossed its linearization point. Reconcile by tenant + key;
+		// never retry CommitPlan blindly and never return a success-shaped Plan.
+		committed, reconcileErr := s.commits.GetCommitByIdempotency(context.WithoutCancel(ctx), owner, idempotencyKey)
+		if reconcileErr != nil { return Plan{}, audit.ErrOutcomeUnknown }
+		if committed.RequestDigest != requestDigest { return Plan{}, ErrConflict }
+		if confirmErr:=s.confirmAudit(ctx,committed.AuditEventID,committed.Plan);confirmErr!=nil{return Plan{},confirmErr}
+		return committed.Plan,nil
 	}
-	if receipt.AuditEventID=="" || receipt.Plan.ID=="" { return Plan{},audit.ErrOutcomeUnknown }
+	if receipt.AuditEventID=="" || receipt.Plan.ID=="" || receipt.RequestDigest!=requestDigest { return Plan{},audit.ErrOutcomeUnknown }
 	if err:=s.confirmAudit(ctx,receipt.AuditEventID,receipt.Plan);err!=nil{return Plan{},err}
 	return receipt.Plan,nil
 }
@@ -113,7 +131,7 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, owner Owne
 	p,err:=s.commits.GetPlan(ctx,owner,event.PlanID);if err!=nil{return normalize(err)}
 	event.Owner=owner;event.Approver=actor
 	if err:=ValidateApprovalForPlan(p,event);err!=nil{return err}
-	if event.Decision==DecisionApprove && event.OccurredAt.IsZero(){event.OccurredAt=s.clock().UTC().Round(0)}
+	if event.OccurredAt.IsZero(){event.OccurredAt=s.clock().UTC().Round(0)}
 	if err:=event.Validate();err!=nil{return err}
 	return normalize(s.commits.AppendApproval(ctx,owner,event))
 }
