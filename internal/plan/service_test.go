@@ -443,7 +443,9 @@ func TestAppendApprovalConcurrentRevocationsAreSerialized(t *testing.T) {
 	commits := &testCommits{plan: plan}
 	s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, &testAudit{})
 	approved, err := s.AppendApproval(context.Background(), ActorRef{Kind: "user", ID: "reviewer"}, owner, "approve-concurrent", approvalRequest(plan))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	revoke := func(key string) error {
 		e := ApprovalEvent{PlanID: plan.ID, PlanDigest: plan.Digest, Decision: DecisionRevoke, RevokesEventID: approved.ID,
 			Scope: []string{}, TargetDigest: plan.Payload.Target.SnapshotDigest, PolicyRef: plan.Payload.Policy.PolicyRef,
