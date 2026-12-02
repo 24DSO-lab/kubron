@@ -9,92 +9,131 @@ import (
 )
 
 type ApprovalDecision string
+
 const (
 	DecisionApprove ApprovalDecision = "approve"
-	DecisionReject ApprovalDecision = "reject"
-	DecisionRevoke ApprovalDecision = "revoke"
-	DecisionExpire ApprovalDecision = "expire"
+	DecisionReject  ApprovalDecision = "reject"
+	DecisionRevoke  ApprovalDecision = "revoke"
+	DecisionExpire  ApprovalDecision = "expire"
 )
 
 type ApprovalEvent struct {
-	ID string `json:"id"`
-	AuditEventID string `json:"audit_event_id"`
-	PlanID string `json:"plan_id"`
-	PlanDigest string `json:"plan_digest"`
-	Owner OwnerScope `json:"owner"`
-	Approver ActorRef `json:"approver"`
-	Decision ApprovalDecision `json:"decision"`
-	Scope []string `json:"scope"`
-	TargetDigest string `json:"target_digest"`
-	PolicyRef string `json:"policy_ref"`
-	PolicyRevision uint64 `json:"policy_revision"`
-	Risk uint8 `json:"risk"`
-	OccurredAt time.Time `json:"occurred_at"`
-	ExpiresAt time.Time `json:"expires_at,omitempty"`
-	RevokesEventID string `json:"revokes_event_id,omitempty"`
+	ID             string           `json:"id"`
+	AuditEventID   string           `json:"audit_event_id"`
+	PlanID         string           `json:"plan_id"`
+	PlanDigest     string           `json:"plan_digest"`
+	Owner          OwnerScope       `json:"owner"`
+	Approver       ActorRef         `json:"approver"`
+	Decision       ApprovalDecision `json:"decision"`
+	Scope          []string         `json:"scope"`
+	TargetDigest   string           `json:"target_digest"`
+	PolicyRef      string           `json:"policy_ref"`
+	PolicyRevision uint64           `json:"policy_revision"`
+	Risk           uint8            `json:"risk"`
+	OccurredAt     time.Time        `json:"occurred_at"`
+	ExpiresAt      time.Time        `json:"expires_at,omitempty"`
+	RevokesEventID string           `json:"revokes_event_id,omitempty"`
 }
+
 func (e ApprovalEvent) Validate() error {
 	if !validID(e.ID) || !validID(e.AuditEventID) || !validID(e.PlanID) || !validDigest(e.PlanDigest) || !validDigest(e.TargetDigest) ||
-		!validID(e.PolicyRef) || e.PolicyRevision == 0 || e.Risk > 100 || e.OccurredAt.IsZero() { return invalid("approval_event") }
-	if err := e.Owner.Validate(); err != nil { return err }
-	if err := e.Approver.Validate(); err != nil { return err }
+		!validID(e.PolicyRef) || e.PolicyRevision == 0 || e.Risk > 100 || e.OccurredAt.IsZero() {
+		return invalid("approval_event")
+	}
+	if err := e.Owner.Validate(); err != nil {
+		return err
+	}
+	if err := e.Approver.Validate(); err != nil {
+		return err
+	}
 	switch e.Decision {
 	case DecisionApprove, DecisionReject:
-		if e.RevokesEventID != "" { return invalid("approval_revokes_event") }
+		if e.RevokesEventID != "" {
+			return invalid("approval_revokes_event")
+		}
 	case DecisionRevoke:
-		if !validID(e.RevokesEventID) { return invalid("approval_revokes_event") }
+		if !validID(e.RevokesEventID) {
+			return invalid("approval_revokes_event")
+		}
 	case DecisionExpire:
-		if e.RevokesEventID != "" { return invalid("approval_expire_event") }
-	default: return invalid("approval_decision")
+		if e.RevokesEventID != "" {
+			return invalid("approval_expire_event")
+		}
+	default:
+		return invalid("approval_decision")
 	}
-	if !e.ExpiresAt.IsZero() && !e.ExpiresAt.After(e.OccurredAt) { return invalid("approval_expiry") }
+	if !e.ExpiresAt.IsZero() && !e.ExpiresAt.After(e.OccurredAt) {
+		return invalid("approval_expiry")
+	}
 	seenScope := map[string]bool{}
-	for _, s := range e.Scope { if !validID(s) || seenScope[s] { return invalid("approval_scope") }; seenScope[s] = true }
+	for _, s := range e.Scope {
+		if !validID(s) || seenScope[s] {
+			return invalid("approval_scope")
+		}
+		seenScope[s] = true
+	}
 	return nil
 }
 
 type ApprovalState string
+
 const (
 	ApprovalNotRequired ApprovalState = "not_required"
-	ApprovalPending ApprovalState = "pending"
-	ApprovalApproved ApprovalState = "approved"
-	ApprovalRejected ApprovalState = "rejected"
-	ApprovalRevoked ApprovalState = "revoked"
-	ApprovalExpired ApprovalState = "expired"
+	ApprovalPending     ApprovalState = "pending"
+	ApprovalApproved    ApprovalState = "approved"
+	ApprovalRejected    ApprovalState = "rejected"
+	ApprovalRevoked     ApprovalState = "revoked"
+	ApprovalExpired     ApprovalState = "expired"
 )
 
 type ApprovalSummary struct {
-	State ApprovalState
-	ApprovedBy []ActorRef
+	State         ApprovalState
+	ApprovedBy    []ActorRef
 	ApprovedCount int
-	Required int
+	Required      int
 }
 
 // EffectiveApproval derives state from append-only events. Input order is the durable append order;
 // events are never rewritten and their IDs must be unique.
 func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalSummary, error) {
-	if err := p.Validate(); err != nil { return ApprovalSummary{}, err }
+	if err := p.Validate(); err != nil {
+		return ApprovalSummary{}, err
+	}
 	req := p.Payload.Approvals
-	out := ApprovalSummary{Required:int(req.Quorum)}
-	if req.Quorum == 0 { out.State = ApprovalNotRequired; return out, nil }
-	if !now.Before(p.Payload.Expiry.CommitExpiresAt) || (!p.Payload.Expiry.ApprovalExpiresAt.IsZero() && !now.Before(p.Payload.Expiry.ApprovalExpiresAt)) { out.State = ApprovalExpired; return out, nil }
+	out := ApprovalSummary{Required: int(req.Quorum)}
+	if req.Quorum == 0 {
+		out.State = ApprovalNotRequired
+		return out, nil
+	}
+	if !now.Before(p.Payload.Expiry.CommitExpiresAt) || (!p.Payload.Expiry.ApprovalExpiresAt.IsZero() && !now.Before(p.Payload.Expiry.ApprovalExpiresAt)) {
+		out.State = ApprovalExpired
+		return out, nil
+	}
 	seen := map[string]bool{}
 	approvalsTarget := map[string]struct{}{}
 	revoked := map[string]bool{}
 	expired := map[string]bool{}
 	active := make([]ApprovalEvent, 0, len(events))
 	for _, e := range events {
-		if err := e.Validate(); err != nil { return ApprovalSummary{}, err }
+		if err := e.Validate(); err != nil {
+			return ApprovalSummary{}, err
+		}
 		if e.PlanID != p.ID || e.PlanDigest != p.Digest || !e.Owner.Equal(p.Owner) ||
 			e.TargetDigest != p.Payload.Target.SnapshotDigest || e.PolicyRef != p.Payload.Policy.PolicyRef ||
 			e.PolicyRevision != p.Payload.Policy.PolicyRevision || e.Risk != p.Payload.Policy.Risk {
 			return ApprovalSummary{}, ErrApproval
 		}
-		if seen[e.ID] { return ApprovalSummary{}, ErrConflict }
+		if seen[e.ID] {
+			return ApprovalSummary{}, ErrConflict
+		}
 		if e.Decision == DecisionRevoke || e.Decision == DecisionExpire {
 			target, ok := seen[e.RevokesEventID]
-			if !ok || !target { return ApprovalSummary{}, ErrApproval }
-			if _, ok := approvalsTarget[e.RevokesEventID]; !ok { return ApprovalSummary{}, ErrApproval }
+			if !ok || !target {
+				return ApprovalSummary{}, ErrApproval
+			}
+			if _, ok := approvalsTarget[e.RevokesEventID]; !ok {
+				return ApprovalSummary{}, ErrApproval
+			}
 		}
 		seen[e.ID] = true
 		switch e.Decision {
@@ -104,56 +143,121 @@ func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalS
 			expired[e.RevokesEventID] = true
 		default:
 			active = append(active, e)
-			if e.Decision == DecisionApprove { approvalsTarget[e.ID] = struct{}{} }
+			if e.Decision == DecisionApprove {
+				approvalsTarget[e.ID] = struct{}{}
+			}
 		}
 	}
 	approvals := map[string]ApprovalEvent{}
 	rejected := false
 	for _, e := range active {
-		if revoked[e.ID] || expired[e.ID] || (!e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt)) { continue }
-		if e.Decision == DecisionReject { rejected = true; continue }
-		if e.Decision != DecisionApprove { continue }
-		if req.RequireApproverDistinctFromInitiator && e.Approver == p.Payload.Provenance.Initiator { continue }
-		if len(req.AllowedApproverKinds)>0 && !contains(req.AllowedApproverKinds,e.Approver.Kind) { continue }
-		if !containsAll(e.Scope, req.RequiredScopes) { continue }
+		if revoked[e.ID] || expired[e.ID] || (!e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt)) {
+			continue
+		}
+		if e.Decision == DecisionReject {
+			rejected = true
+			continue
+		}
+		if e.Decision != DecisionApprove {
+			continue
+		}
+		if req.RequireApproverDistinctFromInitiator && e.Approver == p.Payload.Provenance.Initiator {
+			continue
+		}
+		if len(req.AllowedApproverKinds) > 0 && !contains(req.AllowedApproverKinds, e.Approver.Kind) {
+			continue
+		}
+		if !containsAll(e.Scope, req.RequiredScopes) {
+			continue
+		}
 		key := e.Approver.Kind + "/" + e.Approver.ID
 		approvals[key] = e
 	}
-	if rejected { out.State = ApprovalRejected; return out,nil }
-	for _, e := range approvals { out.ApprovedBy = append(out.ApprovedBy,e.Approver) }
-	sort.Slice(out.ApprovedBy,func(i,j int)bool{
-		if out.ApprovedBy[i].Kind != out.ApprovedBy[j].Kind { return out.ApprovedBy[i].Kind < out.ApprovedBy[j].Kind }
+	if rejected {
+		out.State = ApprovalRejected
+		return out, nil
+	}
+	for _, e := range approvals {
+		out.ApprovedBy = append(out.ApprovedBy, e.Approver)
+	}
+	sort.Slice(out.ApprovedBy, func(i, j int) bool {
+		if out.ApprovedBy[i].Kind != out.ApprovedBy[j].Kind {
+			return out.ApprovedBy[i].Kind < out.ApprovedBy[j].Kind
+		}
 		return out.ApprovedBy[i].ID < out.ApprovedBy[j].ID
 	})
 	out.ApprovedCount = len(out.ApprovedBy)
-	if out.ApprovedCount >= int(req.Quorum) { out.State = ApprovalApproved } else if out.ApprovedCount == 0 {
+	if out.ApprovedCount >= int(req.Quorum) {
+		out.State = ApprovalApproved
+	} else if out.ApprovedCount == 0 {
 		out.State = ApprovalPending
-		for _, e := range active { if e.Decision == DecisionApprove && !e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt) { out.State=ApprovalExpired; break } }
-	} else { out.State = ApprovalPending }
-	if req.RequireDistinctApprovers && out.ApprovedCount < int(req.Quorum) { out.State = ApprovalPending }
-	return out,nil
+		for _, e := range active {
+			if e.Decision == DecisionApprove && !e.ExpiresAt.IsZero() && !now.Before(e.ExpiresAt) {
+				out.State = ApprovalExpired
+				break
+			}
+		}
+	} else {
+		out.State = ApprovalPending
+	}
+	if req.RequireDistinctApprovers && out.ApprovedCount < int(req.Quorum) {
+		out.State = ApprovalPending
+	}
+	return out, nil
 }
-func contains(in []string, v string) bool { for _, x := range in { if x==v { return true } }; return false }
-func containsAll(have, required []string) bool { for _, x := range required { if !contains(have,x) { return false } }; return true }
+func contains(in []string, v string) bool {
+	for _, x := range in {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+func containsAll(have, required []string) bool {
+	for _, x := range required {
+		if !contains(have, x) {
+			return false
+		}
+	}
+	return true
+}
 
 // ValidateApprovalForPlan checks an individual event against the exact committed Plan.
 func ValidateApprovalForPlan(p Plan, e ApprovalEvent) error {
-	if err:=p.Validate(); err!=nil{return err}
-	if err:=e.Validate(); err!=nil{return err}
-	if e.PlanID!=p.ID || e.PlanDigest!=p.Digest || !e.Owner.Equal(p.Owner) ||
-		e.TargetDigest!=p.Payload.Target.SnapshotDigest || e.PolicyRef!=p.Payload.Policy.PolicyRef ||
-		e.PolicyRevision!=p.Payload.Policy.PolicyRevision || e.Risk!=p.Payload.Policy.Risk { return ErrApproval }
-	if p.Payload.Approvals.Quorum == 0 { return ErrApproval }
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if err := e.Validate(); err != nil {
+		return err
+	}
+	if e.PlanID != p.ID || e.PlanDigest != p.Digest || !e.Owner.Equal(p.Owner) ||
+		e.TargetDigest != p.Payload.Target.SnapshotDigest || e.PolicyRef != p.Payload.Policy.PolicyRef ||
+		e.PolicyRevision != p.Payload.Policy.PolicyRevision || e.Risk != p.Payload.Policy.Risk {
+		return ErrApproval
+	}
+	if p.Payload.Approvals.Quorum == 0 {
+		return ErrApproval
+	}
 	if !e.ExpiresAt.IsZero() {
 		limit := p.Payload.Expiry.CommitExpiresAt
-		if !p.Payload.Expiry.ApprovalExpiresAt.IsZero() { limit = p.Payload.Expiry.ApprovalExpiresAt }
-		if e.ExpiresAt.After(limit) { return ErrApproval }
+		if !p.Payload.Expiry.ApprovalExpiresAt.IsZero() {
+			limit = p.Payload.Expiry.ApprovalExpiresAt
+		}
+		if e.ExpiresAt.After(limit) {
+			return ErrApproval
+		}
 	}
-	if e.Decision==DecisionApprove {
-		r:=p.Payload.Approvals
-		if r.RequireApproverDistinctFromInitiator && e.Approver==p.Payload.Provenance.Initiator { return ErrApproval }
-		if len(r.AllowedApproverKinds)>0 && !contains(r.AllowedApproverKinds,e.Approver.Kind) { return ErrApproval }
-		if !containsAll(e.Scope,r.RequiredScopes) { return ErrApproval }
+	if e.Decision == DecisionApprove {
+		r := p.Payload.Approvals
+		if r.RequireApproverDistinctFromInitiator && e.Approver == p.Payload.Provenance.Initiator {
+			return ErrApproval
+		}
+		if len(r.AllowedApproverKinds) > 0 && !contains(r.AllowedApproverKinds, e.Approver.Kind) {
+			return ErrApproval
+		}
+		if !containsAll(e.Scope, r.RequiredScopes) {
+			return ErrApproval
+		}
 	}
 	return nil
 }
