@@ -25,33 +25,33 @@ type Authorizer interface {
 // DraftRepository is a storage-neutral CAS contract for mutable previews.
 type DraftRepository interface {
 	CreateDraft(ctx context.Context, draft Draft) error
-	GetDraft(ctx context.Context, owner OwnerScope, id string) (Draft,error)
-	UpdateDraft(ctx context.Context, owner OwnerScope, id string, expectedRevision uint64, next Draft) (Draft,error)
+	GetDraft(ctx context.Context, owner OwnerScope, id string) (Draft, error)
+	UpdateDraft(ctx context.Context, owner OwnerScope, id string, expectedRevision uint64, next Draft) (Draft, error)
 }
 
 // CommitRequest is the single semantic CommitPlan operation. The repository must atomically
 // validate every revision source under the shared Revision Fence, write Plan and idempotency record,
 // and return the original receipt on an identical replay.
 type CommitRequest struct {
-	Owner OwnerScope
-	IdempotencyKey string
-	RequestDigest string
+	Owner             OwnerScope
+	IdempotencyKey    string
+	RequestDigest     string
 	ExpectedRevisions RevisionVector
-	Plan Plan
-	AuditEventID string
+	Plan              Plan
+	AuditEventID      string
 }
 type CommitReceipt struct {
-	Plan Plan
-	AuditEventID string
+	Plan          Plan
+	AuditEventID  string
 	RequestDigest string
-	Replayed bool
+	Replayed      bool
 }
 type CommitRepository interface {
-	CommitPlan(ctx context.Context, request CommitRequest) (CommitReceipt,error)
-	GetCommitByIdempotency(ctx context.Context, owner OwnerScope, key string) (CommitReceipt,error)
-	GetPlan(ctx context.Context, owner OwnerScope, id string) (Plan,error)
+	CommitPlan(ctx context.Context, request CommitRequest) (CommitReceipt, error)
+	GetCommitByIdempotency(ctx context.Context, owner OwnerScope, key string) (CommitReceipt, error)
+	GetPlan(ctx context.Context, owner OwnerScope, id string) (Plan, error)
 	// AppendApproval appends exactly one event; on error it MUST guarantee no append occurred.\n\tAppendApproval(ctx context.Context, owner OwnerScope, event ApprovalEvent) error
-	ListApprovals(ctx context.Context, owner OwnerScope, planID string) ([]ApprovalEvent,error)
+	ListApprovals(ctx context.Context, owner OwnerScope, planID string) ([]ApprovalEvent, error)
 }
 
 // RevisionValidator documents the mandatory source-side validation hook for domains
