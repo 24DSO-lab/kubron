@@ -1104,9 +1104,7 @@
   "deleteProvisioningChallenge": "ошибка удаления challenge подготовки учётных данных: {p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: результат подготовки не является терминальным",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: для операции подготовки уже записан нетерминальный результат",
-
   "settingsAreRequired": "необходимо указать настройки",
-
   "autonomyInvalid": "autonomy: некорректные данные",
   "autonomyNotFound": "autonomy: не найдено",
   "autonomyRevisionConflict": "autonomy: конфликт ревизии",
@@ -1146,6 +1144,16 @@
   "desktopOIDCReplaceSettings": "Не удалось заменить настройки OIDC десктопа: {p0}",
   "desktopOIDCStartCallback": "Не удалось запустить локальный OIDC callback: {p0}",
   "desktopOIDCCallbackServerStopped": "Локальный OIDC callback остановился: {p0}",
-  "desktopOIDCTimeout": "Время ожидания входа через OIDC в десктопном приложении истекло"
-
+  "desktopOIDCTimeout": "Время ожидания входа через OIDC в десктопном приложении истекло",
+  "planInvalid": "план: недопустимые данные",
+  "planNotFound": "план: не найден",
+  "planConflict": "план: конфликт изменений",
+  "planDependencyUnavailable": "план: зависимость недоступна",
+  "planScopeForbidden": "план: доступ запрещён для этой области",
+  "planDraftNotCommitted": "план: черновик ещё не зафиксирован",
+  "planCommittedPayloadImmutable": "план: содержимое зафиксированного плана неизменяемо",
+  "planApprovalNotApplicable": "план: согласование неприменимо",
+  "planCanonicalJSONError": "{p0}: ошибка канонизации JSON",
+  "planTrailingJSONError": "{p0}: лишние данные после JSON",
+  "planPayloadEncodingError": "{p0}: ошибка кодирования содержимого плана"
 }
