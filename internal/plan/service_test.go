@@ -42,7 +42,9 @@ func (f *testFacts) ResolvePlanFacts(_ context.Context, owner OwnerScope, actor 
 	f.seenOwner = owner
 	out := f.facts
 	out.Owner = owner
-	if f.wrongOwner { out.Owner = OwnerScope{Kind: OwnerOrganization, OrganizationID: "spoofed-tenant"} }
+	if f.wrongOwner {
+		out.Owner = OwnerScope{Kind: OwnerOrganization, OrganizationID: "spoofed-tenant"}
+	}
 	out.Provenance.Initiator = actor
 	out.Provenance.CreatedAt = time.Now().UTC()
 	return out, nil
