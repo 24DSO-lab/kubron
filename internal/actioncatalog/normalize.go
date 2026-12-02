@@ -57,7 +57,6 @@ func normalizeValue(schema Schema, value any, path string) (any, error) {
 				child := schema.Properties[key]
 				if child.HasDefault {
 					raw = cloneValue(child.Default)
-					exists = true
 				} else if required[key] {
 					return nil, invalid(path + "." + key)
 				} else {
