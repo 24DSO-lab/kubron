@@ -33,8 +33,8 @@ func (c testCatalog) NormalizeOperation(_ context.Context, _ OperationRef, _ []A
 }
 
 type testFacts struct {
-	facts     TrustedPlanFacts
-	seenOwner OwnerScope
+	facts      TrustedPlanFacts
+	seenOwner  OwnerScope
 	wrongOwner bool
 }
 
