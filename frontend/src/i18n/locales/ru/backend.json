@@ -1104,9 +1104,7 @@
   "deleteProvisioningChallenge": "ошибка удаления challenge подготовки учётных данных: {p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: результат подготовки не является терминальным",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: для операции подготовки уже записан нетерминальный результат",
-
   "settingsAreRequired": "необходимо указать настройки",
-
   "autonomyInvalid": "autonomy: некорректные данные",
   "autonomyNotFound": "autonomy: не найдено",
   "autonomyRevisionConflict": "autonomy: конфликт ревизии",
@@ -1146,6 +1144,13 @@
   "desktopOIDCReplaceSettings": "Не удалось заменить настройки OIDC десктопа: {p0}",
   "desktopOIDCStartCallback": "Не удалось запустить локальный OIDC callback: {p0}",
   "desktopOIDCCallbackServerStopped": "Локальный OIDC callback остановился: {p0}",
-  "desktopOIDCTimeout": "Время ожидания входа через OIDC в десктопном приложении истекло"
-
+  "desktopOIDCTimeout": "Время ожидания входа через OIDC в десктопном приложении истекло",
+  "actioncatalog: invalid definition or input": "actioncatalog: недопустимое определение или входные данные",
+  "actioncatalog: definition not found": "actioncatalog: определение не найдено",
+  "actioncatalog: definition already registered": "actioncatalog: определение уже зарегистрировано",
+  "actioncatalog: unsupported schema version": "actioncatalog: неподдерживаемая версия схемы",
+  "actioncatalog: execution is unavailable": "actioncatalog: выполнение недоступно",
+  "{p0}: operation action reference": "{p0}: ссылка Operation на Action",
+  "actioncatalog: canonicalize: {p0}": "actioncatalog: ошибка канонизации: {p0}",
+  "actioncatalog: canonicalize input: {p0}": "actioncatalog: ошибка канонизации входных данных: {p0}"
 }

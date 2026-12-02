@@ -1104,9 +1104,7 @@
   "deleteProvisioningChallenge": "删除凭据配置挑战失败：{p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: 凭据配置结果尚非终态",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: 凭据配置操作已有非终态结果",
-
   "settingsAreRequired": "必须提供设置",
-
   "autonomyInvalid": "autonomy: 无效",
   "autonomyNotFound": "autonomy: 未找到",
   "autonomyRevisionConflict": "autonomy: 版本冲突",
@@ -1146,6 +1144,13 @@
   "desktopOIDCReplaceSettings": "无法替换桌面 OIDC 设置：{p0}",
   "desktopOIDCStartCallback": "无法启动本地 OIDC 回调：{p0}",
   "desktopOIDCCallbackServerStopped": "本地 OIDC 回调服务器已停止：{p0}",
-  "desktopOIDCTimeout": "桌面 OIDC 登录等待超时"
-
+  "desktopOIDCTimeout": "桌面 OIDC 登录等待超时",
+  "actioncatalog: invalid definition or input": "actioncatalog：定义或输入无效",
+  "actioncatalog: definition not found": "actioncatalog：未找到定义",
+  "actioncatalog: definition already registered": "actioncatalog：定义已注册",
+  "actioncatalog: unsupported schema version": "actioncatalog：不支持的 schema 版本",
+  "actioncatalog: execution is unavailable": "actioncatalog：执行功能不可用",
+  "{p0}: operation action reference": "{p0}：Operation 的 Action 引用",
+  "actioncatalog: canonicalize: {p0}": "actioncatalog：规范化失败：{p0}",
+  "actioncatalog: canonicalize input: {p0}": "actioncatalog：规范化输入失败：{p0}"
 }
