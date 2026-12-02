@@ -1,6 +1,6 @@
 # ADR-0053: Доверенный каталог целей и разрешение ownership
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-02)
 - Дата: 2026-11-28
 - Область: Phase 2 — Target & Policy Foundation
 - Связано: ADR-0012, ADR-0035, ADR-0037, ADR-0040, ADR-0041

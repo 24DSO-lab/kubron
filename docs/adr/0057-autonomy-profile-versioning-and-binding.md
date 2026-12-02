@@ -1,6 +1,6 @@
 # ADR-0057: Версионирование Autonomy Profiles и правила binding
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-02)
 - Дата: 2026-11-28
 - Область: Phase 2 — Target & Policy Foundation
 - Связано: ADR-0041, ADR-0042, ADR-0044, ADR-0054, ADR-0056
