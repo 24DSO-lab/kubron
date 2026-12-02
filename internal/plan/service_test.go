@@ -1,0 +1,312 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package plan
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+)
+
+type testAuthorizer struct {
+	owner OwnerScope
+	err   error
+	calls int
+}
+
+func (a *testAuthorizer) ResolveOwnerAndAuthorizePlan(_ context.Context, _ ActorRef, _ OwnerScope, _ string) (OwnerScope, error) {
+	a.calls++
+	return a.owner, a.err
+}
+
+type testCatalog struct {
+	operation OperationPayload
+	version   string
+}
+
+func (c testCatalog) NormalizeOperation(_ context.Context, _ OperationRef, _ []ActionInput) (OperationPayload, string, error) {
+	return c.operation, c.version, nil
+}
+
+type testFacts struct {
+	facts     TrustedPlanFacts
+	seenOwner OwnerScope
+}
+
+func (f *testFacts) ResolvePlanFacts(_ context.Context, owner OwnerScope, actor ActorRef, _ OperationPayload) (TrustedPlanFacts, error) {
+	f.seenOwner = owner
+	out := f.facts
+	out.Provenance.Initiator = actor
+	out.Provenance.CreatedAt = time.Now().UTC()
+	return out, nil
+}
+
+type testDrafts struct {
+	draft Draft
+	reads int
+}
+
+func (d *testDrafts) CreateDraft(_ context.Context, v Draft) error { d.draft = v; return nil }
+func (d *testDrafts) GetDraft(_ context.Context, _ OwnerScope, _ string) (Draft, error) {
+	d.reads++
+	return d.draft, nil
+}
+func (d *testDrafts) UpdateDraft(_ context.Context, _ OwnerScope, _ string, _ uint64, v Draft) (Draft, error) {
+	d.draft = v
+	return v, nil
+}
+
+type testCommits struct {
+	plan                Plan
+	planReads           int
+	listReads           int
+	approvalReads       int
+	appendCalls         int
+	receipts            map[string]ApprovalReceipt
+	events              []ApprovalEvent
+	appendAfterWriteErr bool
+}
+
+func (c *testCommits) CommitPlan(context.Context, CommitRequest) (CommitReceipt, error) {
+	return CommitReceipt{}, ErrUnavailable
+}
+func (c *testCommits) GetCommitByIdempotency(context.Context, OwnerScope, string) (CommitReceipt, error) {
+	return CommitReceipt{}, ErrNotFound
+}
+func (c *testCommits) GetPlan(_ context.Context, _ OwnerScope, _ string) (Plan, error) {
+	c.planReads++
+	return c.plan, nil
+}
+func (c *testCommits) GetApprovalByIdempotency(_ context.Context, _ OwnerScope, key string) (ApprovalReceipt, error) {
+	c.approvalReads++
+	if r, ok := c.receipts[key]; ok {
+		return r, nil
+	}
+	return ApprovalReceipt{}, ErrNotFound
+}
+func (c *testCommits) AppendApproval(_ context.Context, _ OwnerScope, key, digest string, event ApprovalEvent) (ApprovalReceipt, error) {
+	c.appendCalls++
+	if c.receipts == nil {
+		c.receipts = map[string]ApprovalReceipt{}
+	}
+	if old, ok := c.receipts[key]; ok {
+		if old.RequestDigest != digest {
+			return ApprovalReceipt{}, ErrConflict
+		}
+		return old, nil
+	}
+	r := ApprovalReceipt{Event: event, RequestDigest: digest}
+	c.receipts[key] = r
+	c.events = append(c.events, event)
+	if c.appendAfterWriteErr {
+		c.appendAfterWriteErr = false
+		return ApprovalReceipt{}, errors.New("response lost after append")
+	}
+	return r, nil
+}
+func (c *testCommits) ListApprovals(context.Context, OwnerScope, string) ([]ApprovalEvent, error) {
+	c.listReads++
+	return append([]ApprovalEvent(nil), c.events...), nil
+}
+
+type testAudit struct {
+	outcomes        map[string]audit.CriticalOutcome
+	failOutcomeOnce bool
+	intents         int
+}
+
+func (a *testAudit) AppendIntent(_ context.Context, in audit.CriticalIntent) error {
+	a.intents++
+	return nil
+}
+func (a *testAudit) AppendOutcome(_ context.Context, out audit.CriticalOutcome) error {
+	if a.failOutcomeOnce {
+		a.failOutcomeOnce = false
+		return errors.New("audit fsync failed")
+	}
+	if a.outcomes == nil {
+		a.outcomes = map[string]audit.CriticalOutcome{}
+	}
+	a.outcomes[out.EventID] = out
+	return nil
+}
+func (a *testAudit) GetOutcome(_ context.Context, _ string, id string) (audit.CriticalOutcome, error) {
+	if out, ok := a.outcomes[id]; ok {
+		return out, nil
+	}
+	return audit.CriticalOutcome{}, audit.ErrCriticalNotFound
+}
+func (a *testAudit) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
+	return nil, nil
+}
+
+func testService(t *testing.T, authz *testAuthorizer, drafts *testDrafts, commits *testCommits, facts *testFacts, auditLog *testAudit) *Service {
+	t.Helper()
+	p := validPayload()
+	op := p.Operation
+	if authz.owner.OrganizationID == "" {
+		authz.owner = OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-trusted"}
+	}
+	if facts.facts.Target.SnapshotRef == "" {
+		facts.facts = TrustedPlanFacts{Owner: authz.owner, Target: p.Target, Identities: p.Identities, Provenance: p.Provenance, Revisions: p.Revisions, Policy: p.Policy, Approvals: p.Approvals, Expiry: p.Expiry}
+	}
+	s, err := NewService(ServiceDeps{Drafts: drafts, Commits: commits, Catalog: testCatalog{operation: op, version: Digest([]byte("catalog"))}, Facts: facts, Access: authz, Audit: auditLog})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestApprovalStateAuthorizesBeforeAnyRepositoryRead(t *testing.T) {
+	authz := &testAuthorizer{owner: OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}, err: ErrForbidden}
+	commits := &testCommits{}
+	s := testService(t, authz, &testDrafts{}, commits, &testFacts{}, &testAudit{})
+	_, err := s.ApprovalState(context.Background(), ActorRef{Kind: "user", ID: "alice"}, authz.owner, "plan-1")
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected forbidden, got %v", err)
+	}
+	if commits.planReads != 0 || commits.listReads != 0 {
+		t.Fatalf("unauthorized reads: plan=%d list=%d", commits.planReads, commits.listReads)
+	}
+}
+
+func TestCreateDraftReplacesClientSecurityFieldsWithTrustedFacts(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-trusted"}
+	authz := &testAuthorizer{owner: owner}
+	drafts := &testDrafts{}
+	facts := &testFacts{}
+	s := testService(t, authz, drafts, &testCommits{}, facts, &testAudit{})
+	client := validPayload()
+	client.Target = TargetBinding{SnapshotRef: "attacker", SnapshotDigest: Digest([]byte("attacker"))}
+	client.Policy = PolicyDecision{PolicyRef: "attacker", PolicyRevision: 999, Decision: "allow", Risk: 0}
+	client.Approvals = ApprovalRequirements{Quorum: 0}
+	client.Revisions = RevisionVector{FenceDomain: "fake", FenceRevision: 999, Items: []Revision{{Domain: "fake", Ref: "fake", Value: 999}}}
+	client.Expiry = ExpiryConstraints{CommitExpiresAt: time.Unix(1, 0)}
+	client.Provenance = Provenance{Initiator: ActorRef{Kind: "user", ID: "attacker"}, TriggerKind: "attacker", CreatedAt: time.Unix(1, 0)}
+	client.CatalogVersion = Digest([]byte("attacker"))
+	client.CanonicalizationVersion = 999
+	client.Identities = []IdentityBinding{{PrincipalRef: "attacker", PrincipalRevision: 999, CredentialBindingRef: "fake", CredentialBindingRevision: 999, ClusterID: "fake"}}
+	if _, err := s.CreateDraft(context.Background(), ActorRef{Kind: "user", ID: "alice"}, owner, "draft-1", client); err != nil {
+		t.Fatal(err)
+	}
+	got := drafts.draft.Payload
+	if got.Target.SnapshotRef == "attacker" || got.Policy.PolicyRef == "attacker" || got.Approvals.Quorum == 0 || got.Revisions.FenceDomain == "fake" || got.Identities[0].ClusterID == "fake" || got.Provenance.Initiator.ID == "attacker" || got.Provenance.TriggerKind == "attacker" || got.Expiry.CommitExpiresAt.Unix() == 1 || got.CatalogVersion == Digest([]byte("attacker")) || got.CanonicalizationVersion != CanonicalizationVersion {
+		t.Fatal("client-controlled security fields survived trusted server resolution")
+	}
+	if facts.seenOwner != owner {
+		t.Fatalf("facts resolved for wrong tenant: %+v", facts.seenOwner)
+	}
+}
+
+func TestAppendApprovalReconcilesUnknownAuditOutcomeWithoutDuplicate(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	actor := ActorRef{Kind: "user", ID: "reviewer"}
+	commits := &testCommits{plan: committedPlan(t)}
+	auditLog := &testAudit{failOutcomeOnce: true}
+	s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, auditLog)
+	event := ApprovalEvent{PlanID: commits.plan.ID, PlanDigest: commits.plan.Digest, Decision: DecisionApprove,
+		Scope: []string{}, TargetDigest: commits.plan.Payload.Target.SnapshotDigest, PolicyRef: commits.plan.Payload.Policy.PolicyRef,
+		PolicyRevision: commits.plan.Payload.Policy.PolicyRevision, Risk: commits.plan.Payload.Policy.Risk}
+	if _, err := s.AppendApproval(context.Background(), actor, owner, "request-1", event); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("expected unknown audit outcome, got %v", err)
+	}
+	got, err := s.AppendApproval(context.Background(), actor, owner, "request-1", event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID == "" || commits.appendCalls != 1 || len(commits.events) != 1 {
+		t.Fatalf("retry created a duplicate: event=%+v calls=%d events=%d", got, commits.appendCalls, len(commits.events))
+	}
+}
+
+func TestAppendApprovalReconcilesRepositoryErrorAfterDurableAppend(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	commits := &testCommits{plan: committedPlan(t), appendAfterWriteErr: true}
+	s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, &testAudit{})
+	event := ApprovalEvent{PlanID: commits.plan.ID, PlanDigest: commits.plan.Digest, Decision: DecisionApprove,
+		Scope: []string{}, TargetDigest: commits.plan.Payload.Target.SnapshotDigest, PolicyRef: commits.plan.Payload.Policy.PolicyRef,
+		PolicyRevision: commits.plan.Payload.Policy.PolicyRevision, Risk: commits.plan.Payload.Policy.Risk}
+	got, err := s.AppendApproval(context.Background(), ActorRef{Kind: "user", ID: "reviewer"}, owner, "request-2", event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID == "" || commits.appendCalls != 1 || len(commits.events) != 1 {
+		t.Fatal("append was not reconciled idempotently")
+	}
+}
+
+func TestAllServiceReadPathsAuthorizeBeforeRepositoryAccess(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	authz := &testAuthorizer{owner: owner, err: ErrForbidden}
+	drafts := &testDrafts{}
+	commits := &testCommits{}
+	s := newTestService(t, authz, drafts, commits, &testFacts{}, &testAudit{})
+	actor := ActorRef{Kind: "user", ID: "alice"}
+	if _, err := s.UpdateDraft(context.Background(), actor, owner, "draft-1", 1, validPayload()); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("UpdateDraft: %v", err)
+	}
+	if _, err := s.CommitDraft(context.Background(), actor, owner, "draft-1", 1, "commit-key"); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CommitDraft: %v", err)
+	}
+	if _, err := s.AppendApproval(context.Background(), actor, owner, "approval-key", ApprovalEvent{PlanID: "plan-1"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("AppendApproval: %v", err)
+	}
+	if drafts.reads != 0 || commits.planReads != 0 || commits.approvalReads != 0 {
+		t.Fatalf("repository reads before auth: drafts=%d plans=%d idempotency=%d", drafts.reads, commits.planReads, commits.approvalReads)
+	}
+}
+
+func TestAppendApprovalSameKeyDifferentDigestConflicts(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	commits := &testCommits{plan: committedPlan(t)}
+	s := newTestService(t, &testAuthorizer{owner: owner}, &testDraftRepo{}, commits, &testFacts{}, &testAudit{})
+	actor := ActorRef{Kind: "user", ID: "reviewer"}
+	event := approvalRequest(commits.plan)
+	if _, err := s.AppendApproval(context.Background(), actor, owner, "same-key", event); err != nil {
+		t.Fatal(err)
+	}
+	event.Decision = DecisionReject
+	if _, err := s.AppendApproval(context.Background(), actor, owner, "same-key", event); !errors.Is(err, ErrConflict) {
+		t.Fatalf("same key with different digest must conflict, got %v", err)
+	}
+	if commits.appendCalls != 1 || len(commits.events) != 1 {
+		t.Fatal("conflicting retry created another approval event")
+	}
+}
+
+func TestServiceRejectsCrossTenantRepositoryResults(t *testing.T) {
+	tenantA := OwnerScope{Kind: OwnerOrganization, OrganizationID: "tenant-a"}
+	tenantB := OwnerScope{Kind: OwnerOrganization, OrganizationID: "tenant-b"}
+	drafts := &testDrafts{draft: Draft{ID: "draft-1", Owner: tenantB, Revision: 1, Payload: validPayload(), UpdatedAt: time.Now()}}
+	commits := &testCommits{plan: committedPlan(t)}
+	commits.plan.Owner = tenantB
+	s := newTestService(t, &testAuthorizer{owner: tenantA}, drafts, commits, &testFacts{}, &testAudit{})
+	actor := ActorRef{Kind: "user", ID: "alice"}
+	if _, err := s.UpdateDraft(context.Background(), actor, tenantA, "draft-1", 1, validPayload()); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("cross-tenant draft read must be rejected, got %v", err)
+	}
+	if _, err := s.ApprovalState(context.Background(), actor, tenantA, commits.plan.ID); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("cross-tenant plan read must be rejected, got %v", err)
+	}
+	if commits.listReads != 0 {
+		t.Fatal("approval list was read for a cross-tenant Plan")
+	}
+}
+
+func TestCreateDraftRejectsFactsForDifferentTenant(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	drafts := &testDrafts{}
+	facts := &testFacts{wrongOwner: true}
+	s := newTestService(t, &testAuthorizer{owner: owner}, drafts, &testCommitRepo{}, facts, &testAudit{})
+	_, err := s.CreateDraft(context.Background(), ActorRef{Kind: "user", ID: "alice"}, owner, "draft-tenant", validPayload())
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected trusted facts tenant mismatch rejection, got %v", err)
+	}
+	if drafts.draft.ID != "" {
+		t.Fatal("draft persisted with facts from another tenant")
+	}
+}

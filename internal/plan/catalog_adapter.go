@@ -1,0 +1,70 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package plan
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+)
+
+// CatalogAdapter delegates normalization and digesting to Lane A without duplicating its algorithm.
+type CatalogAdapter struct{ Catalog *actioncatalog.Catalog }
+
+func (a CatalogAdapter) NormalizeOperation(ctx context.Context, operation OperationRef, inputs []ActionInput) (OperationPayload, string, error) {
+	if err := ctx.Err(); err != nil {
+		return OperationPayload{}, "", err
+	}
+	if a.Catalog == nil {
+		return OperationPayload{}, "", ErrUnavailable
+	}
+	ref := actioncatalog.Ref{ID: operation.ID, Version: operation.Version}
+	op, err := a.Catalog.Operation(ref)
+	if err != nil {
+		return OperationPayload{}, "", err
+	}
+	if len(inputs) != len(op.ActionRefs) {
+		return OperationPayload{}, "", ErrInvalid
+	}
+	out := OperationPayload{Operation: operation, Actions: make([]ActionInput, 0, len(inputs))}
+	for i, ar := range op.ActionRefs {
+		in := inputs[i]
+		if in.Action.ID != ar.ID || in.Action.Version != ar.Version {
+			return OperationPayload{}, "", fmt.Errorf("%w: operation action order", ErrInvalid)
+		}
+		def, err := a.Catalog.Action(ar)
+		if err != nil {
+			return OperationPayload{}, "", err
+		}
+		dec := json.NewDecoder(bytes.NewReader(in.CanonicalInputs))
+		dec.UseNumber()
+		var raw map[string]any
+		if err := dec.Decode(&raw); err != nil {
+			return OperationPayload{}, "", ErrInvalid
+		}
+		var extra any
+		if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+			return OperationPayload{}, "", ErrInvalid
+		}
+		values, digest, err := actioncatalog.NormalizeAndDigest(def.InputSchema, raw)
+		if err != nil {
+			return OperationPayload{}, "", err
+		}
+		canonical, err := json.Marshal(values)
+		if err != nil {
+			return OperationPayload{}, "", ErrInvalid
+		}
+		out.Actions = append(out.Actions, ActionInput{Action: in.Action, SchemaVersion: def.InputSchema.Version, CanonicalInputs: canonical, InputDigest: digest})
+	}
+	version, err := a.Catalog.Version()
+	if err != nil {
+		return OperationPayload{}, "", err
+	}
+	return out, version, nil
+}

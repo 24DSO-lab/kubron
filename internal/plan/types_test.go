@@ -7,14 +7,20 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 )
 
 func validPayload() Payload {
 	now := time.Now().UTC().Truncate(time.Second)
-	input := json.RawMessage(`{"a":1,"b":"x"}`)
+	schema := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeObject, Properties: map[string]actioncatalog.Schema{
+		"a": {Version: 1, Type: actioncatalog.TypeInteger}, "b": {Version: 1, Type: actioncatalog.TypeString},
+	}, Required: []string{"a", "b"}}
+	values, inputDigest, _ := actioncatalog.NormalizeAndDigest(schema, map[string]any{"a": json.Number("1"), "b": "x"})
+	input, _ := json.Marshal(values)
 	return Payload{
 		CanonicalizationVersion: CanonicalizationVersion,
-		Operation:               OperationPayload{Operation: OperationRef{ID: "op.test", Version: 1}, Actions: []ActionInput{{Action: ActionRef{ID: "act.test", Version: 1}, SchemaVersion: 1, CanonicalInputs: input, InputDigest: Digest(input)}}},
+		Operation:               OperationPayload{Operation: OperationRef{ID: "op.test", Version: 1}, Actions: []ActionInput{{Action: ActionRef{ID: "act.test", Version: 1}, SchemaVersion: 1, CanonicalInputs: input, InputDigest: inputDigest}}},
 		CatalogVersion:          Digest([]byte("catalog")),
 		Target:                  TargetBinding{SnapshotRef: "snap-1", SnapshotDigest: Digest([]byte("snapshot"))},
 		Identities:              []IdentityBinding{{PrincipalRef: "svc-1", PrincipalRevision: 1, CredentialBindingRef: "cred-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
@@ -52,11 +58,11 @@ func TestPayloadDigestBindsSecurityFields(t *testing.T) {
 		t.Fatal("target mutation did not change digest")
 	}
 }
-func TestActionInputRejectsWrongDigest(t *testing.T) {
+func TestActionInputRejectsMalformedDigest(t *testing.T) {
 	p := validPayload()
-	p.Operation.Actions[0].InputDigest = Digest([]byte("wrong"))
+	p.Operation.Actions[0].InputDigest = "sha256:not-hex"
 	if err := p.Validate(); err == nil {
-		t.Fatal("expected invalid input digest")
+		t.Fatal("expected malformed digest rejection")
 	}
 }
 func TestCanonicalJSON(t *testing.T) {
