@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -21,8 +22,15 @@ import (
 //
 // Порядок для каждой мутации: (1) intent записывается durable, (2) только после его подтверждения выполняется
 // мутация, (3) записывается outcome. Если intent записать нельзя, мутация НЕ выполняется (fail closed). Если
-// мутация выполнена, а outcome записать не удалось, результат мутации возвращается как есть (откатить её уже
-// нельзя), а intent остаётся «ожидающим» — его увидит ListPending и сверит владелец восстановления.
+// мутация выполнена, а outcome записать не удалось, вызывающий получает audit.ErrOutcomeUnknown, а не успех:
+// откатить мутацию уже нельзя, повторять её вслепую запрещено (ADR-0038 п.5), intent остаётся «ожидающим» —
+// его увидит ListPending и сверит владелец восстановления. То же для мутации, чей исход хранилище само
+// классифицировало как неизвестный (недоступность после попытки): outcome записывается как unknown, а вызывающий
+// получает audit.ErrOutcomeUnknown вместе с исходной причиной.
+//
+// Различаются четыре состояния: отказ до мутации (intent не записан, мутация не вызывалась — ошибка begin);
+// мутация, которая точно не состоялась (failed подтверждён — исходная ошибка без изменений); мутация, которая могла
+// состояться, но исход не подтверждён (audit.ErrOutcomeUnknown); мутация с подтверждённым outcome succeeded.
 //
 // Intent и outcome содержат только непрозрачные идентификаторы, вид действия, ожидаемую и итоговую revision и
 // SHA-256 канонического запроса: ни имён, ни селекторов, ни ограничений, ни секретов в журнал не попадает.
@@ -61,8 +69,13 @@ type mutation struct {
 }
 
 // begin записывает intent. Возвращает finish, который обязан быть вызван ровно один раз после мутации.
-// Любая ошибка — мутацию выполнять нельзя.
-func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err error, revision uint64), err error) {
+// Любая ошибка begin — мутацию выполнять нельзя.
+//
+// finish записывает outcome и возвращает nil только когда исход подтверждён как succeeded или failed: тогда
+// вызывающий возвращает результат мутации как есть. Любая иная ошибка finish — итоговая ошибка операции: она
+// содержит audit.ErrOutcomeUnknown (и исходную ошибку мутации, если она была), а результат мутации
+// вызывающий наружу не отдаёт. Ошибку finish нельзя игнорировать и нельзя превращать в успех.
+func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err error, revision uint64) error, err error) {
 	raw, err := json.Marshal(m.request)
 	if err != nil {
 		return nil, err
@@ -85,7 +98,7 @@ func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err 
 	if err := w.rec.AppendIntent(ctx, in); err != nil {
 		return nil, err
 	}
-	return func(mutErr error, revision uint64) {
+	return func(mutErr error, revision uint64) error {
 		result, reason := classifyOutcome(mutErr)
 		if result != audit.CriticalSucceeded {
 			revision = 0
@@ -93,10 +106,36 @@ func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err 
 		// Запрос мог быть отменён уже после мутации: исход всё равно нужно записать, но не бесконечно долго.
 		octx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 		defer cancel()
-		_ = w.rec.AppendOutcome(octx, audit.CriticalOutcome{
+		aerr := w.rec.AppendOutcome(octx, audit.CriticalOutcome{
 			EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: w.now(),
 		})
+		switch {
+		case aerr != nil:
+			// Outcome не подтверждён: мутация могла состояться. Intent остаётся pending для сверки; успех не
+			// сообщаем, мутацию не повторяем.
+			unknown := fmt.Errorf("%w: %w", audit.ErrOutcomeUnknown, aerr)
+			if mutErr != nil {
+				return errors.Join(unknown, mutErr)
+			}
+			return unknown
+		case result == audit.CriticalUnknown:
+			// Хранилище не доказало ни успех, ни неудачу: outcome unknown записан, но вызывающему он тоже
+			// неизвестен — отдаём ErrOutcomeUnknown, а не обычную ошибку хранилища.
+			return errors.Join(fmt.Errorf("%w: %s", audit.ErrOutcomeUnknown, reason), mutErr)
+		}
+		return nil
 	}, nil
+}
+
+// settle сводит результат мутации с результатом записи её outcome. Подтверждённый исход (finish вернул nil) —
+// результат и ошибка мутации как есть. Иначе наружу уходит только ошибка finish (audit.ErrOutcomeUnknown): значение,
+// которое вернула мутация, не отдаётся, чтобы неподтверждённая мутация не выглядела успешной.
+func settle[T any](finish func(error, uint64) error, out T, mutErr error, revision uint64) (T, error) {
+	if ferr := finish(mutErr, revision); ferr != nil {
+		var zero T
+		return zero, ferr
+	}
+	return out, mutErr
 }
 
 // classifyOutcome отделяет «точно не выполнено» от «исход неизвестен»: только Unknown требует сверки.
@@ -162,8 +201,7 @@ func (a auditedTarget) CreateGroup(ctx context.Context, g target.Group) (target.
 		return target.Group{}, mapTargetAuditErr(err)
 	}
 	out, err := a.Backend.CreateGroup(ctx, g)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }
 
 // UpdateGroup реализует target.Backend.
@@ -177,8 +215,7 @@ func (a auditedTarget) UpdateGroup(ctx context.Context, req target.UpdateGroupRe
 		return target.Group{}, mapTargetAuditErr(err)
 	}
 	out, err := a.Backend.UpdateGroup(ctx, req)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }
 
 // DeactivateGroup реализует target.Backend.
@@ -192,8 +229,7 @@ func (a auditedTarget) DeactivateGroup(ctx context.Context, req target.Deactivat
 		return target.Group{}, mapTargetAuditErr(err)
 	}
 	out, err := a.Backend.DeactivateGroup(ctx, req)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }
 
 // mapTargetAuditErr: некорректный intent (значения не проходят правила журнала) — ErrInvalid, любой сбой записи
@@ -242,7 +278,7 @@ func (a auditedAutonomy) CreatePolicy(ctx context.Context, v autonomy.Policy) er
 		return mapAutonomyAuditErr(err)
 	}
 	err = a.AutonomyRepos.CreatePolicy(ctx, v)
-	finish(err, v.Revision)
+	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
 
@@ -252,8 +288,7 @@ func (a auditedAutonomy) UpdatePolicy(ctx context.Context, o autonomy.OwnerScope
 		return autonomy.Policy{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.AutonomyRepos.UpdatePolicy(ctx, o, id, expected, next)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }
 
 func (a auditedAutonomy) DeactivatePolicy(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, meta autonomy.MutationMeta) (autonomy.Policy, error) {
@@ -262,8 +297,7 @@ func (a auditedAutonomy) DeactivatePolicy(ctx context.Context, o autonomy.OwnerS
 		return autonomy.Policy{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.AutonomyRepos.DeactivatePolicy(ctx, o, id, expected, meta)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }
 
 // Profile
@@ -274,7 +308,7 @@ func (a auditedAutonomy) CreateProfile(ctx context.Context, v autonomy.Profile) 
 		return mapAutonomyAuditErr(err)
 	}
 	err = a.AutonomyRepos.CreateProfile(ctx, v)
-	finish(err, v.Revision)
+	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
 
@@ -284,8 +318,7 @@ func (a auditedAutonomy) UpdateProfile(ctx context.Context, o autonomy.OwnerScop
 		return autonomy.Profile{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.AutonomyRepos.UpdateProfile(ctx, o, id, expected, next)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }
 
 func (a auditedAutonomy) DeactivateProfile(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, meta autonomy.MutationMeta) (autonomy.Profile, error) {
@@ -294,8 +327,7 @@ func (a auditedAutonomy) DeactivateProfile(ctx context.Context, o autonomy.Owner
 		return autonomy.Profile{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.AutonomyRepos.DeactivateProfile(ctx, o, id, expected, meta)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }
 
 // Binding
@@ -306,7 +338,7 @@ func (a auditedAutonomy) CreateBinding(ctx context.Context, v autonomy.Binding) 
 		return mapAutonomyAuditErr(err)
 	}
 	err = a.AutonomyRepos.CreateBinding(ctx, v)
-	finish(err, v.Revision)
+	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
 
@@ -316,8 +348,7 @@ func (a auditedAutonomy) UpdateBinding(ctx context.Context, o autonomy.OwnerScop
 		return autonomy.Binding{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.AutonomyRepos.UpdateBinding(ctx, o, id, expected, next)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }
 
 func (a auditedAutonomy) DeactivateBinding(ctx context.Context, o autonomy.OwnerScope, id string, expected uint64, meta autonomy.MutationMeta) (autonomy.Binding, error) {
@@ -326,6 +357,5 @@ func (a auditedAutonomy) DeactivateBinding(ctx context.Context, o autonomy.Owner
 		return autonomy.Binding{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.AutonomyRepos.DeactivateBinding(ctx, o, id, expected, meta)
-	finish(err, out.Revision)
-	return out, err
+	return settle(finish, out, err, out.Revision)
 }

@@ -170,7 +170,7 @@ func TestAuditedTargetDoesNotMutateWithoutADurableIntent(t *testing.T) {
 	}
 }
 
-func TestAuditedTargetOutcomeFailureKeepsTheResultAndLeavesPending(t *testing.T) {
+func TestAuditedTargetOutcomeFailureReturnsOutcomeUnknownAndLeavesPending(t *testing.T) {
 	ctx := context.Background()
 	rec := newRecorder(t)
 	inner := newTargetBackend(t)
@@ -180,8 +180,20 @@ func TestAuditedTargetOutcomeFailureKeepsTheResultAndLeavesPending(t *testing.T)
 	b, _ := NewAuditedTargetBackend(inner, rec)
 	rec.failOutcome = true
 	out, err := b.UpdateGroup(ctx, target.UpdateGroupRequest{ID: "g1", ExpectedRevision: 1, Content: targettest.ValidContent("x"), Actor: target.Actor{Kind: target.ActorUser, ID: "u1"}, At: when})
-	if err != nil || out.Revision != 2 {
-		t.Fatalf("a committed mutation must be reported as such: %+v, %v", out, err)
+	// Мутация применилась, но исход не подтверждён: успехом это быть не может (ADR-0038 п.5, п.10).
+	if !errors.Is(err, audit.ErrOutcomeUnknown) || !errors.Is(err, audit.ErrCriticalDurability) {
+		t.Fatalf("an unconfirmed mutation must be reported as ErrOutcomeUnknown, got %+v, %v", out, err)
+	}
+	if out.ID != "" || out.Revision != 0 {
+		t.Fatalf("the result of an unconfirmed mutation must not be returned as a success: %+v", out)
+	}
+	if errors.Is(err, target.ErrUnavailable) || errors.Is(err, target.ErrStaleRevision) {
+		t.Fatalf("an unknown outcome must not look like an ordinary storage error or a conflict: %v", err)
+	}
+	// Сама мутация состоялась и не повторяется.
+	cur, gerr := inner.GetGroup(ctx, target.Viewer{Scopes: []target.OwnerScope{orgA}}, "g1")
+	if gerr != nil || cur.Revision != 2 {
+		t.Fatalf("the mutation must have been applied exactly once: %+v, %v", cur, gerr)
 	}
 	if p := pending(t, rec, "org-a"); len(p) != 1 || p[0].ResourceID != "g1" {
 		t.Fatalf("the unfinished intent must stay pending for reconciliation: %+v", p)
@@ -221,8 +233,8 @@ func TestAuditedTargetJournalContainsNoPayload(t *testing.T) {
 	g.Name = "super-secret-group-name"
 	g.CreatedBy = target.Actor{Kind: target.ActorUser, ID: "u1"}
 	rec.failOutcome = true // оставляем intent в ListPending, чтобы прочитать его
-	if _, err := b.CreateGroup(ctx, g); err != nil {
-		t.Fatal(err)
+	if _, err := b.CreateGroup(ctx, g); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("create with a lost outcome = %v, want ErrOutcomeUnknown", err)
 	}
 	p := pending(t, rec, "org-a")
 	if len(p) != 1 {
@@ -361,8 +373,8 @@ func TestAuditedAutonomyClosesDefiniteFailuresAndKeepsUnknownOnesPending(t *test
 		t.Fatalf("definite failures must be closed: intents=%d outcomes=%d", rec.intents, rec.outcomes)
 	}
 	rec.failOutcome = true
-	if _, err := r.DeactivateProfile(ctx, auOrg, "pr1", 1, auMeta(1)); err != nil {
-		t.Fatal(err)
+	if _, err := r.DeactivateProfile(ctx, auOrg, "pr1", 1, auMeta(1)); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("deactivate with a lost outcome = %v, want ErrOutcomeUnknown", err)
 	}
 	if p := pending(t, rec, "org-a"); len(p) != 1 || p[0].Action != "autonomy-profile-deactivate" {
 		t.Fatalf("an unrecorded outcome must stay pending: %+v", p)
