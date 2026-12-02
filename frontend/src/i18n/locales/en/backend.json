@@ -1166,6 +1166,7 @@
   "actioncatalog: unsupported schema version": "actioncatalog: unsupported schema version",
   "actioncatalog: execution is unavailable": "actioncatalog: execution is unavailable",
   "{p0}: operation action reference": "{p0}: operation action reference",
+  "{p0}: operation action order": "{p0}: operation action order",
   "actioncatalog: canonicalize: {p0}": "actioncatalog: canonicalize: {p0}",
   "actioncatalog: canonicalize input: {p0}": "actioncatalog: canonicalize input: {p0}"
 
