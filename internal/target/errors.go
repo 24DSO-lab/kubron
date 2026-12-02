@@ -3,6 +3,12 @@
 
 package target
 
+import (
+	"errors"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+)
+
 // Kind — категория ошибки домена.
 type Kind string
 
@@ -103,10 +109,16 @@ func conflictReason(reason string) error {
 }
 
 // normalize приводит ошибку зависимости к доменной: *Error сохраняется как есть, всё прочее — недоступность.
+// Исключение — audit.ErrOutcomeUnknown (ADR-0038 п.5): защищённая мутация могла состояться, но её исход не
+// подтверждён. Он не маскируется под обычную недоступность (иначе вызывающий повторит мутацию вслепую) и не
+// заменяется конфликтом revision; наружу уходит сам sentinel без чужого текста.
 // Текст чужих ошибок наружу не передаётся (он может содержать данные другого tenant'а).
 func normalize(err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, audit.ErrOutcomeUnknown) {
+		return audit.ErrOutcomeUnknown
 	}
 	if e, ok := asError(err); ok {
 		return e
