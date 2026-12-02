@@ -1158,5 +1158,7 @@
   "planApprovalNotApplicable": "plan：此计划不适用审批",
   "planCanonicalJSONError": "{p0}：规范化 JSON 失败",
   "planTrailingJSONError": "{p0}：JSON 后存在多余数据",
-  "planPayloadEncodingError": "{p0}：计划内容编码失败"
+  "planPayloadEncodingError": "{p0}：计划内容编码失败",
+
+  "logStreamOwnerMissing": "未指定日志流所有者"
 }
