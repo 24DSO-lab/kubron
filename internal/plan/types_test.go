@@ -10,7 +10,7 @@ import (
 )
 
 func validPayload() Payload {
-	now:=time.Date(2026,12,2,12,0,0,0,time.UTC)
+	now:=time.Now().UTC().Truncate(time.Second)
 	input:=json.RawMessage(`{"a":1,"b":"x"}`)
 	return Payload{
 		CanonicalizationVersion:CanonicalizationVersion,
