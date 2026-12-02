@@ -35,11 +35,14 @@ func (c testCatalog) NormalizeOperation(_ context.Context, _ OperationRef, _ []A
 type testFacts struct {
 	facts     TrustedPlanFacts
 	seenOwner OwnerScope
+	wrongOwner bool
 }
 
 func (f *testFacts) ResolvePlanFacts(_ context.Context, owner OwnerScope, actor ActorRef, _ OperationPayload) (TrustedPlanFacts, error) {
 	f.seenOwner = owner
 	out := f.facts
+	out.Owner = owner
+	if f.wrongOwner { out.Owner = OwnerScope{Kind: OwnerOrganization, OrganizationID: "spoofed-tenant"} }
 	out.Provenance.Initiator = actor
 	out.Provenance.CreatedAt = time.Now().UTC()
 	return out, nil
@@ -244,7 +247,7 @@ func TestAllServiceReadPathsAuthorizeBeforeRepositoryAccess(t *testing.T) {
 	authz := &testAuthorizer{owner: owner, err: ErrForbidden}
 	drafts := &testDrafts{}
 	commits := &testCommits{}
-	s := newTestService(t, authz, drafts, commits, &testFacts{}, &testAudit{})
+	s := testService(t, authz, drafts, commits, &testFacts{}, &testAudit{})
 	actor := ActorRef{Kind: "user", ID: "alice"}
 	if _, err := s.UpdateDraft(context.Background(), actor, owner, "draft-1", 1, validPayload()); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("UpdateDraft: %v", err)
@@ -263,7 +266,7 @@ func TestAllServiceReadPathsAuthorizeBeforeRepositoryAccess(t *testing.T) {
 func TestAppendApprovalSameKeyDifferentDigestConflicts(t *testing.T) {
 	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
 	commits := &testCommits{plan: committedPlan(t)}
-	s := newTestService(t, &testAuthorizer{owner: owner}, &testDraftRepo{}, commits, &testFacts{}, &testAudit{})
+	s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, &testAudit{})
 	actor := ActorRef{Kind: "user", ID: "reviewer"}
 	event := approvalRequest(commits.plan)
 	if _, err := s.AppendApproval(context.Background(), actor, owner, "same-key", event); err != nil {
@@ -284,7 +287,7 @@ func TestServiceRejectsCrossTenantRepositoryResults(t *testing.T) {
 	drafts := &testDrafts{draft: Draft{ID: "draft-1", Owner: tenantB, Revision: 1, Payload: validPayload(), UpdatedAt: time.Now()}}
 	commits := &testCommits{plan: committedPlan(t)}
 	commits.plan.Owner = tenantB
-	s := newTestService(t, &testAuthorizer{owner: tenantA}, drafts, commits, &testFacts{}, &testAudit{})
+	s := testService(t, &testAuthorizer{owner: tenantA}, drafts, commits, &testFacts{}, &testAudit{})
 	actor := ActorRef{Kind: "user", ID: "alice"}
 	if _, err := s.UpdateDraft(context.Background(), actor, tenantA, "draft-1", 1, validPayload()); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("cross-tenant draft read must be rejected, got %v", err)
@@ -301,12 +304,20 @@ func TestCreateDraftRejectsFactsForDifferentTenant(t *testing.T) {
 	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
 	drafts := &testDrafts{}
 	facts := &testFacts{wrongOwner: true}
-	s := newTestService(t, &testAuthorizer{owner: owner}, drafts, &testCommitRepo{}, facts, &testAudit{})
+	s := testService(t, &testAuthorizer{owner: owner}, drafts, &testCommits{}, facts, &testAudit{})
 	_, err := s.CreateDraft(context.Background(), ActorRef{Kind: "user", ID: "alice"}, owner, "draft-tenant", validPayload())
 	if !errors.Is(err, ErrForbidden) {
 		t.Fatalf("expected trusted facts tenant mismatch rejection, got %v", err)
 	}
 	if drafts.draft.ID != "" {
 		t.Fatal("draft persisted with facts from another tenant")
+	}
+}
+
+func approvalRequest(p Plan) ApprovalEvent {
+	return ApprovalEvent{
+		PlanID: p.ID, PlanDigest: p.Digest, Decision: DecisionApprove, Scope: []string{},
+		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef,
+		PolicyRevision: p.Payload.Policy.PolicyRevision, Risk: p.Payload.Policy.Risk,
 	}
 }
