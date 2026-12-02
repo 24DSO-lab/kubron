@@ -17,14 +17,18 @@ const InputCanonicalizationVersion uint32 = 1
 // canonicalization version are included in the digest envelope, so incompatible normalizers cannot collide.
 func NormalizeAndDigest(schema Schema, input map[string]any) (map[string]any, string, error) {
 	normalized, err := Normalize(schema, input)
-	if err != nil { return nil, "", err }
+	if err != nil {
+		return nil, "", err
+	}
 	payload := struct {
 		CanonicalizationVersion uint32         `json:"canonicalizationVersion"`
 		SchemaVersion           uint32         `json:"schemaVersion"`
 		Input                   map[string]any `json:"input"`
 	}{InputCanonicalizationVersion, schema.Version, normalized}
 	encoded, err := json.Marshal(payload)
-	if err != nil { return nil, "", fmt.Errorf("actioncatalog: canonicalize input: %w", err) }
+	if err != nil {
+		return nil, "", fmt.Errorf("actioncatalog: canonicalize input: %w", err)
+	}
 	sum := sha256.Sum256(encoded)
-	return normalized, "sha256:"+hex.EncodeToString(sum[:]), nil
+	return normalized, "sha256:" + hex.EncodeToString(sum[:]), nil
 }
