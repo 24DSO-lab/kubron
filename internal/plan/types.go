@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 )
 
 const (
@@ -191,7 +193,12 @@ type PolicyDecision struct {
 }
 
 func (p PolicyDecision) Validate() error {
-	if !validID(p.PolicyRef) || p.PolicyRevision == 0 || p.Decision == "" || len(p.Decision) > 64 || p.Risk > 100 {
+	if !validID(p.PolicyRef) || p.PolicyRevision == 0 || p.Risk > 100 {
+		return invalid("policy_decision")
+	}
+	switch autonomy.Mode(p.Decision) {
+	case autonomy.Observe, autonomy.Assisted, autonomy.Autonomous:
+	default:
 		return invalid("policy_decision")
 	}
 	if (p.ProfileRef == "") != (p.ProfileRevision == 0) || (p.BindingRef == "") != (p.BindingRevision == 0) {

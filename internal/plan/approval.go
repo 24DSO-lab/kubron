@@ -114,6 +114,7 @@ func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalS
 	approvalsTarget := map[string]struct{}{}
 	revoked := map[string]bool{}
 	expired := map[string]bool{}
+	transitioned := map[string]bool{}
 	active := make([]ApprovalEvent, 0, len(events))
 	for _, e := range events {
 		if err := e.Validate(); err != nil {
@@ -135,6 +136,10 @@ func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalS
 			if _, ok := approvalsTarget[e.RevokesEventID]; !ok {
 				return ApprovalSummary{}, ErrApproval
 			}
+			if transitioned[e.RevokesEventID] {
+				return ApprovalSummary{}, ErrApproval
+			}
+			transitioned[e.RevokesEventID] = true
 		}
 		seen[e.ID] = true
 		switch e.Decision {
@@ -221,6 +226,59 @@ func containsAll(have, required []string) bool {
 		}
 	}
 	return true
+}
+
+// validateApprovalRevocation verifies a revoke against the existing append-only stream.
+// The repository MUST repeat this check atomically with append; this service-side check provides
+// an early rejection but is not the concurrency boundary.
+func validateApprovalRevocation(p Plan, events []ApprovalEvent, event ApprovalEvent) error {
+	if event.Decision != DecisionRevoke {
+		return nil
+	}
+	if err := ValidateApprovalForPlan(p, event); err != nil {
+		return err
+	}
+	seen := make(map[string]struct{}, len(events))
+	approvals := make(map[string]struct{}, len(events))
+	transitioned := make(map[string]struct{}, len(events))
+	targetIndex := -1
+	for i := range events {
+		existing := events[i]
+		if err := ValidateApprovalForPlan(p, existing); err != nil {
+			return ErrApproval
+		}
+		if _, ok := seen[existing.ID]; ok {
+			return ErrConflict
+		}
+		seen[existing.ID] = struct{}{}
+		if existing.ID == event.RevokesEventID {
+			targetIndex = i
+		}
+		switch existing.Decision {
+		case DecisionApprove:
+			approvals[existing.ID] = struct{}{}
+		case DecisionRevoke, DecisionExpire:
+			if _, earlierApproval := approvals[existing.RevokesEventID]; !earlierApproval {
+				return ErrApproval
+			}
+			if _, alreadyTransitioned := transitioned[existing.RevokesEventID]; alreadyTransitioned {
+				return ErrApproval
+			}
+			transitioned[existing.RevokesEventID] = struct{}{}
+		}
+	}
+	if targetIndex < 0 {
+		return ErrApproval
+	}
+	target := events[targetIndex]
+	if target.Decision != DecisionApprove || target.PlanID != event.PlanID || target.PlanDigest != event.PlanDigest ||
+		!target.Owner.Equal(event.Owner) {
+		return ErrApproval
+	}
+	if _, alreadyTransitioned := transitioned[target.ID]; alreadyTransitioned {
+		return ErrApproval
+	}
+	return nil
 }
 
 // ValidateApprovalForPlan checks an individual event against the exact committed Plan.
