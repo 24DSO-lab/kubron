@@ -1104,9 +1104,7 @@
   "deleteProvisioningChallenge": "delete provisioning challenge: {p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: provisioning outcome is not terminal",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: provisioning intent already has a non-terminal outcome",
-
   "settingsAreRequired": "settings are required",
-
   "autonomyInvalid": "autonomy: invalid",
   "autonomyNotFound": "autonomy: not found",
   "autonomyRevisionConflict": "autonomy: revision conflict",
@@ -1146,6 +1144,13 @@
   "desktopOIDCReplaceSettings": "replace desktop OIDC settings: {p0}",
   "desktopOIDCStartCallback": "start desktop OIDC callback: {p0}",
   "desktopOIDCCallbackServerStopped": "desktop OIDC callback server stopped: {p0}",
-  "desktopOIDCTimeout": "desktop OIDC sign-in timed out"
-
+  "desktopOIDCTimeout": "desktop OIDC sign-in timed out",
+  "actioncatalog: invalid definition or input": "actioncatalog: invalid definition or input",
+  "actioncatalog: definition not found": "actioncatalog: definition not found",
+  "actioncatalog: definition already registered": "actioncatalog: definition already registered",
+  "actioncatalog: unsupported schema version": "actioncatalog: unsupported schema version",
+  "actioncatalog: execution is unavailable": "actioncatalog: execution is unavailable",
+  "{p0}: operation action reference": "{p0}: operation action reference",
+  "actioncatalog: canonicalize: {p0}": "actioncatalog: canonicalize: {p0}",
+  "actioncatalog: canonicalize input: {p0}": "actioncatalog: canonicalize input: {p0}"
 }
