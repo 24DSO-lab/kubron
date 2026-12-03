@@ -56,7 +56,7 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 	}
 	for _, component := range components {
 		field := reflect.ValueOf(component.value).Elem().FieldByName("coord")
-		if !field.IsValid() || field.Kind() != reflect.Ptr || field.IsNil() {
+		if !field.IsValid() || field.Kind() != reflect.Pointer || field.IsNil() {
 			t.Fatalf("%s has no injected coordinator", component.name)
 		}
 		if got := field.UnsafePointer(); got != want {
