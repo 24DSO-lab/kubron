@@ -535,3 +535,37 @@ func TestIncompleteRevisionCoordinatorWiringFailsClosed(t *testing.T) {
 		t.Fatalf("Credential store without coordinator = %v, want fail closed", err)
 	}
 }
+
+func TestOpenRepositoriesStagesPlanPersistenceUntilValidatorExists(t *testing.T) {
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "phase3-staged-test"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := OpenRepositories(t.TempDir(), credential.NewSealer(envelope))
+	if err != nil {
+		t.Fatalf("open domain repositories: %v", err)
+	}
+	if store.Plans != nil {
+		t.Fatal("Plan persistence must not open before the trusted validator exists")
+	}
+	coord := store.Coord
+	if err := store.OpenPlans(testRevisionValidator{}, time.Now); err != nil {
+		t.Fatalf("open Plan persistence: %v", err)
+	}
+	if store.Plans == nil || store.Coord != coord {
+		t.Fatal("Plan persistence was not attached to the original graph")
+	}
+	if err := store.OpenPlans(testRevisionValidator{}, time.Now); err == nil {
+		t.Fatal("Plan persistence must only be attached once")
+	}
+}
