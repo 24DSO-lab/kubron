@@ -199,11 +199,8 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 			// an inconsistent state. Never execute the mutation again.
 			return Plan{}, audit.ErrOutcomeUnknown
 		}
-		if errors.Is(outcomeErr, audit.ErrCriticalNotFound) {
-			// The original attempt has no confirmed terminal audit outcome. Do not
-			// execute CommitPlan again; reconciliation must resolve this exact intent first.
-			return Plan{}, audit.ErrOutcomeUnknown
-		}
+		// The original attempt has no confirmed terminal audit outcome. Do not
+		// execute CommitPlan again; reconciliation must resolve this exact intent first.
 		return Plan{}, audit.ErrOutcomeUnknown
 	} else if errors.Is(intentErr, audit.ErrCriticalNotFound) {
 		if err := s.audit.AppendIntent(ctx, intent); err != nil {
