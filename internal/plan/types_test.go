@@ -128,7 +128,7 @@ func TestPolicyDecisionVersionOneNoApplicablePolicy(t *testing.T) {
 }
 
 func TestPolicyDecisionVersionOneRequiresExplicitNoPolicyReason(t *testing.T) {
-	p := PolicyDecision{Version: PolicyDecisionVersion, NoApplicablePolicy: true, Decision: string(autonomy.Observe), Effective: autonomy.EffectiveConstraints{Mode: autonomy.Observe}}
+	p := PolicyDecision{Version: PolicyDecisionVersion, NoApplicablePolicy: true, Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe}}
 	if err := p.Validate(); err == nil {
 		t.Fatal("no-policy decision without explicit reason was accepted")
 	}
@@ -142,7 +142,7 @@ func TestPolicyDecisionVersionOneRequiresExplicitNoPolicyReason(t *testing.T) {
 func TestPolicyDecisionVersionOneRetainsAllAppliedRevisions(t *testing.T) {
 	p := PolicyDecision{
 		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 40,
-		Effective: autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 40},
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 40},
 		Allowed: true,
 		Policies: []PolicyFactRef{{Ref: "org-policy", Revision: 2}, {Ref: "cluster-policy", Revision: 7}},
 		Profiles: []PolicyFactRef{{Ref: "profile-a", Revision: 3}, {Ref: "profile-b", Revision: 5}},
@@ -161,7 +161,7 @@ func TestPolicyDecisionVersionOneRejectsMixedAndDuplicateReferences(t *testing.T
 		},
 		"duplicate reference": {
 			Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted),
-			Effective: autonomy.EffectiveConstraints{Mode: autonomy.Assisted},
+			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted},
 			Policies: []PolicyFactRef{{Ref: "org", Revision: 1}, {Ref: "org", Revision: 1}},
 		},
 		"zero revision": {
@@ -182,7 +182,7 @@ func TestPolicyDecisionCanonicalDigestIsOrderIndependent(t *testing.T) {
 	p := validPayload()
 	p.Policy = PolicyDecision{
 		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 20,
-		Effective: autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20},
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20},
 		Allowed: true,
 		Policies: []PolicyFactRef{{Ref: "z-policy", Revision: 2}, {Ref: "a-policy", Revision: 1}},
 		Profiles: []PolicyFactRef{{Ref: "z-profile", Revision: 4}, {Ref: "a-profile", Revision: 3}},
