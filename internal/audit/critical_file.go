@@ -126,8 +126,8 @@ type FileCriticalRecorder struct {
 }
 
 var (
-	_ CriticalRecorder       = (*FileCriticalRecorder)(nil)
-	_ CriticalIntentReader   = (*FileCriticalRecorder)(nil)
+	_ CriticalRecorder     = (*FileCriticalRecorder)(nil)
+	_ CriticalIntentReader = (*FileCriticalRecorder)(nil)
 )
 
 // OpenCriticalFile открывает (или создаёт) критичный журнал в dir и валидирует его.
