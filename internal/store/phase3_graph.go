@@ -26,11 +26,23 @@ func WithPhase3Graph(base Store, graph *phase3file.Store) Store {
 	return phase3GraphStore{Store: base, graph: graph}
 }
 
+// WithUnavailablePhase3Graph keeps unrelated application storage available while making
+// Phase 3 repository access fail closed. It prevents fallback to independent file backends.
+func WithUnavailablePhase3Graph(base Store) Store {
+	if base == nil {
+		return nil
+	}
+	return phase3GraphStore{Store: base}
+}
+
 // Phase3Graph exposes the already-open graph to store composition code.
 func (s phase3GraphStore) Phase3Graph() *phase3file.Store { return s.graph }
 
 // Clusters places cluster metadata writes on the same durable revision fence.
 func (s phase3GraphStore) Clusters() k8s.ClusterStore {
+	if s.graph == nil {
+		return s.Store.Clusters()
+	}
 	return NewRevisionedClusterStore(s.Store.Clusters(), s.graph.Coord)
 }
 
