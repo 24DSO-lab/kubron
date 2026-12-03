@@ -93,6 +93,9 @@ func (c *Catalog) Validate() error {
 		if action.Recovery.Class != RecoveryCompensationAction {
 			continue
 		}
+		if action.Recovery.CompensationAction == nil {
+			return fmt.Errorf("%w: compensation action reference", ErrInvalid)
+		}
 		compensation := *action.Recovery.CompensationAction
 		if compensation == ref {
 			return fmt.Errorf("%w: self compensation reference", ErrInvalid)
