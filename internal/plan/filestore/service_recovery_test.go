@@ -10,9 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
@@ -140,7 +138,4 @@ func TestCommitAuditOutcomeIsReconciledAfterRestart(t *testing.T) {
 	if pending, err := reopenedRecorder.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("pending intents after reconciliation = %+v, %v", pending, err)
 	}
-	// The catalog fixture deliberately returns the same immutable action payload.
-	_ = actioncatalog.CanonicalizationVersion
-	_ = autonomy.Assisted
 }
