@@ -1168,6 +1168,9 @@
   "{p0}: operation action reference": "{p0}: operation action reference",
   "{p0}: operation action order": "{p0}: operation action order",
   "actioncatalog: canonicalize: {p0}": "actioncatalog: canonicalize: {p0}",
-  "actioncatalog: canonicalize input: {p0}": "actioncatalog: canonicalize input: {p0}"
-
+  "actioncatalog: canonicalize input: {p0}": "actioncatalog: canonicalize input: {p0}",
+  "revisionCoordinatorUnavailable": "revision coordinator unavailable",
+  "nestedRevisionCoordinatorAcquisition": "nested revision coordinator acquisition",
+  "fileJournalUnavailable": "file journal unavailable",
+  "fileJournalUnsafePath": "file journal unsafe path"
 }
