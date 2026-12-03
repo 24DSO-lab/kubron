@@ -80,4 +80,5 @@
 | [0059](0059-machine-error-codes-for-client-decisions.md) | Машинные коды ошибок для решений клиента |
 | [0060](0059-oidc-sign-in.md) | Универсальный OIDC-вход и ядро SSO |
 | [0061](0061-personal-ui-settings-in-the-browser.md) | Личные настройки интерфейса хранятся в браузере |
+| [0062](0062-complete-autonomy-decision-in-plan.md) | Полный снимок Autonomy Decision в immutable Plan |
 
