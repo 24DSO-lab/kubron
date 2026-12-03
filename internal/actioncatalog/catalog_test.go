@@ -287,7 +287,10 @@ func TestSchemaRejectsIgnoredFields(t *testing.T) {
 }
 
 func TestCanonicalizationV1PreservesExistingDefinitionDigest(t *testing.T) {
-	catalog := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)))
+	catalog, err := NewHistorical(actionDefinition(sampleLegacyAction()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := catalog.Version()
 	if err != nil {
 		t.Fatal(err)
@@ -303,8 +306,8 @@ func TestMutatingActionRequiresCompleteSafetyContract(t *testing.T) {
 	cases := map[string]func(*ActionDefinition){
 		"preconditions": func(a *ActionDefinition) { a.Preconditions = nil },
 		"postconditions": func(a *ActionDefinition) { a.Postconditions = nil },
-		"idempotency": func(a *ActionDefinition) { a.Idempotency = ContractRef{} },
-		"verification": func(a *ActionDefinition) { a.Verification = ContractRef{} },
+		"idempotency": func(a *ActionDefinition) { a.Idempotency = nil },
+		"verification": func(a *ActionDefinition) { a.Verification = nil },
 		"reconciliation": func(a *ActionDefinition) { a.Recovery.Reconciliation = ContractRef{} },
 		"retry classification": func(a *ActionDefinition) { a.Retry = "" },
 		"timeout": func(a *ActionDefinition) { a.Budget.TimeoutMillis = 0 },
@@ -353,7 +356,8 @@ func TestActionMetadataCanonicalizesSetFields(t *testing.T) {
 }
 
 func TestCatalogRegistryResolvesHistoricalSnapshots(t *testing.T) {
-	v1 := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)))
+	v1, err := NewHistorical(actionDefinition(sampleLegacyAction()))
+	if err != nil { t.Fatal(err) }
 	v2 := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)), actionDefinition(sampleAction("deployment.scale", 2)))
 	v1Version, err := v1.Version()
 	if err != nil { t.Fatal(err) }
