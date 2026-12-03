@@ -15,8 +15,9 @@ type Deps struct {
 	Backend Backend
 	Owners  OwnershipResolver
 	Reader  ClusterReader
-	Access  Access
-	Clock   Clock
+	Access      Access
+	Consistency ConsistencyBoundary
+	Clock       Clock
 	IDs     IDGenerator
 	Limits  *Limits // nil — DefaultLimits
 }
@@ -27,8 +28,9 @@ type Service struct {
 	backend Backend
 	owners  OwnershipResolver
 	reader  ClusterReader
-	access  Access
-	clock   Clock
+	access      Access
+	consistency ConsistencyBoundary
+	clock       Clock
 	ids     IDGenerator
 	limits  Limits
 }
