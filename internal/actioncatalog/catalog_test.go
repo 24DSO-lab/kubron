@@ -24,23 +24,25 @@ func actionDefinition(def ActionDefinition) Definition       { return Definition
 func operationDefinition(def OperationDefinition) Definition { return Definition{Operation: &def} }
 
 func sampleAction(id string, version uint64) ActionDefinition {
+	idempotency := ContractRef{ID: "deployment.scale.idempotency", Version: 1}
+	verification := ContractRef{ID: "deployment.scale.verify", Version: 1}
 	return ActionDefinition{
-		ID: id, Version: version, Execution: ExecutionMutating,
+		ID: id, Version: version, ContractVersion: SupportedActionContractVersion, Execution: ExecutionMutating,
 		Risk: Risk{Score: 40, Level: "medium", Impact: "workload", BlastRadius: "namespace"},
-		Targets: TargetConstraints{
+		Targets: &TargetConstraints{
 			Scope: ResourceScopeObject,
 			AllowedKinds: []ResourceKind{{Group: "apps", Version: "v1", Kind: "Deployment", Scope: ResourceScopeNamespace}},
 			RequireUID: true, RequireResourceVersion: true,
 		},
-		Authorization: AuthorizationRequirements{RequiredCapabilities: []CapabilityRequirement{{ID: "workload.scale"}}},
+		Authorization: &AuthorizationRequirements{RequiredCapabilities: []CapabilityRequirement{{ID: "workload.scale"}}},
 		Preconditions: []ContractRef{{ID: "deployment.exists", Version: 1}},
 		Postconditions: []ContractRef{{ID: "deployment.replicas", Version: 1}},
 		Retry: RetryAfterReconciliation,
-		Idempotency: ContractRef{ID: "deployment.scale.idempotency", Version: 1},
-		Verification: ContractRef{ID: "deployment.scale.verify", Version: 1},
-		Recovery: RecoveryContract{Class: RecoveryManualReconciliation, Reconciliation: ContractRef{ID: "deployment.scale.reconcile", Version: 1}},
-		Budget: ExecutionBudget{TimeoutMillis: 30000, MaxTargets: 1, MaxRequests: 3},
-		Audit: AuditRequirements{Critical: true, Events: []string{"action.intent", "action.outcome"}},
+		Idempotency: &idempotency,
+		Verification: &verification,
+		Recovery: &RecoveryContract{Class: RecoveryManualReconciliation, Reconciliation: ContractRef{ID: "deployment.scale.reconcile", Version: 1}},
+		Budget: &ExecutionBudget{TimeoutMillis: 30000, MaxTargets: 1, MaxRequests: 3},
+		Audit: &AuditRequirements{Critical: true, Events: []string{"action.intent", "action.outcome"}},
 		InputSchema: Schema{Version: 1, Type: TypeObject, Properties: map[string]Schema{
 			"namespace": {Version: 1, Type: TypeString, HasDefault: true, Default: "default", MinLength: ptr(uint32(1)), MaxLength: ptr(uint32(63))},
 			"replicas":  {Version: 1, Type: TypeInteger, Minimum: ptr(int64(0)), Maximum: ptr(int64(20))},
@@ -48,6 +50,22 @@ func sampleAction(id string, version uint64) ActionDefinition {
 	}
 }
 
+func sampleLegacyAction() ActionDefinition {
+	a := sampleAction("deployment.scale", 1)
+	a.ContractVersion = 0
+	a.Targets = nil
+	a.Authorization = nil
+	a.Preconditions = nil
+	a.Postconditions = nil
+	a.Approvals = nil
+	a.Retry = ""
+	a.Idempotency = nil
+	a.Verification = nil
+	a.Recovery = nil
+	a.Budget = nil
+	a.Audit = nil
+	return a
+}
 func TestCatalogVersionRegistrationOrderIndependent(t *testing.T) {
 	action := sampleAction("deployment.scale", 1)
 	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action.ID, Version: 1}}}
