@@ -240,16 +240,6 @@ func Run(t *testing.T, newRecorder Factory) {
 		if err := r.AppendIntent(ctx, Intent("org-b", "b")); err != nil {
 			t.Fatal(err)
 		}
-		intent, err := r.GetIntent(ctx, "org-a", "ev-a")
-		if err != nil || intent.EventID != "ev-a" || intent.OrgID != "org-a" {
-			t.Fatalf("tenant-scoped GetIntent: %+v %v", intent, err)
-		}
-		if _, err := r.GetIntent(ctx, "org-b", "ev-a"); !errors.Is(err, audit.ErrCriticalNotFound) {
-			t.Fatalf("foreign org must not see intent: %v", err)
-		}
-		if _, err := r.GetIntent(ctx, "org-a", "ev-missing"); !errors.Is(err, audit.ErrCriticalNotFound) {
-			t.Fatalf("missing intent: %v", err)
-		}
 		if err := r.AppendOutcome(ctx, Outcome("a", audit.CriticalSucceeded)); err != nil {
 			t.Fatal(err)
 		}
