@@ -251,11 +251,11 @@ func validateManifest(m manifest,id string) error {
 	if err:=sealManifest(&m); err!=nil || m.Checksum!=want { return ErrUnavailable }
 	seen:=map[string]bool{}
 	for i,e:=range m.Entries {
-		if e.Path=="" || filepath.IsAbs(e.Path) || filepath.Clean(filepath.FromSlash(e.Path))!=filepath.FromSlash(e.Path) || strings.HasPrefix(e.Path,"../") || strings.Contains(e.Path,"\\\\") || seen[e.Path] { return ErrUnavailable }
+		if e.Path=="" || filepath.IsAbs(e.Path) || filepath.Clean(filepath.FromSlash(e.Path))!=filepath.FromSlash(e.Path) || strings.HasPrefix(e.Path,"../") || strings.Contains(e.Path,"\\") || seen[e.Path] { return ErrUnavailable }
 		seen[e.Path]=true
 		if e.Old.Exists && (len(e.Old.SHA256)!=64 || e.Old.Size<0) { return ErrUnavailable }
 		if e.New.Exists {
-			if len(e.New.SHA256)!=64 || e.New.StagedFile!=fmt.Sprintf("staged/%06d.data",i) || e.New.Size<0 { return ErrUnavailable }
+			if len(e.New.SHA256)!=64 || e.StagedFile!=fmt.Sprintf("staged/%06d.data",i) || e.New.Size<0 { return ErrUnavailable }
 		} else if e.StagedFile!="" { return ErrUnavailable }
 	}
 	return nil
