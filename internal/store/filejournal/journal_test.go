@@ -166,7 +166,7 @@ func TestWriteTargetTempRebuildsIncompleteTemp(t *testing.T) {
 	}
 	data := []byte("complete replacement")
 	sum := sha256.Sum256(data)
-	expected := fileState{Exists: true, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
+	expected := state{Exists: true, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
 	if err := writeTargetTemp(path, data, 0o600, expected); err != nil {
 		t.Fatalf("rebuild incomplete temp: %v", err)
 	}
