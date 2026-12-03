@@ -188,6 +188,7 @@ func (j *Journal) rollForward(txDir string, m manifest) error {
 	}
 	marker := filepath.Join(txDir, "COMMITTED")
 	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+		_ = os.Remove(marker+".tmp")
 		if err := writeNewDurable(marker+".tmp", []byte(m.ID), 0o600); err != nil { return ErrUnavailable }
 		if err := os.Rename(marker+".tmp", marker); err != nil { return ErrUnavailable }
 		if err := syncDirectory(txDir); err != nil { return ErrUnavailable }
