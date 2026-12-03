@@ -188,11 +188,11 @@ func TestNumberNormalizationIsExactAndCanonical(t *testing.T) {
 
 func TestActionRiskMetadataUsesTypedCanonicalTokens(t *testing.T) {
 	cases := map[string]func(*ActionDefinition){
-		"empty level": func(a *ActionDefinition) { a.Risk.Level = "" },
-		"whitespace":  func(a *ActionDefinition) { a.Risk.Level = "high risk" },
-		"uppercase":   func(a *ActionDefinition) { a.Risk.Impact = "Workload" },
+		"empty level":       func(a *ActionDefinition) { a.Risk.Level = "" },
+		"whitespace":        func(a *ActionDefinition) { a.Risk.Level = "high risk" },
+		"uppercase":         func(a *ActionDefinition) { a.Risk.Impact = "Workload" },
 		"leading separator": func(a *ActionDefinition) { a.Risk.BlastRadius = "_team" },
-		"too long":    func(a *ActionDefinition) { a.Risk.Level = RiskLevel("a" + string(make([]byte, 64))) },
+		"too long":          func(a *ActionDefinition) { a.Risk.Level = RiskLevel("a" + string(make([]byte, 64))) },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
