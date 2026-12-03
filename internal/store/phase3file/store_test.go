@@ -496,7 +496,7 @@ func TestIncompleteRevisionCoordinatorWiringFailsClosed(t *testing.T) {
 		t.Fatalf("open Credential store: %v", err)
 	}
 	record := credential.Record{Meta: credential.Meta{
-		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "credential-owner"},
+		Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "credential-owner"},
 		Kind: credential.KindOIDC, Principal: "credential-subject",
 	}, Secret: []byte("credential-secret")}
 	if _, err := credentialStore.Put(ctx, record, 0); err == nil {
