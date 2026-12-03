@@ -32,6 +32,16 @@ func (s *Service) PreviewResolution(ctx context.Context, req ResolveRequest) (Re
 // запросом и монотонна, поэтому её смена необратима — возвращается ErrGroupRevisionChanged; число обращений к
 // ClusterReader ограничено MaxQueryBudget, а общее время — Timeout.
 func (s *Service) CreateSnapshot(ctx context.Context, req ResolveRequest) (TargetSnapshot, ResolutionReport, error) {
+	if s.consistency != nil && !s.consistency.Held(ctx) {
+		var snapshot TargetSnapshot
+		var report ResolutionReport
+		err := s.withConsistency(ctx, func(locked context.Context) error {
+			var runErr error
+			snapshot, report, runErr = s.run(locked, req, true)
+			return runErr
+		})
+		return snapshot, report, err
+	}
 	return s.run(ctx, req, true)
 }
 
