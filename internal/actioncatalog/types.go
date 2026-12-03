@@ -232,8 +232,9 @@ func (d Definition) validate() error {
 	}
 	if a.Execution == ExecutionMutating {
 		if len(a.Preconditions) == 0 || len(a.Postconditions) == 0 ||
+			a.Idempotency == nil || a.Verification == nil || a.Recovery == nil ||
 			!validContractRef(*a.Idempotency) || !validContractRef(*a.Verification) ||
-			a.Recovery == nil || !validContractRef(a.Recovery.Reconciliation) ||
+			!validContractRef(a.Recovery.Reconciliation) ||
 			(a.Retry != RetryNever && a.Retry != RetryAfterReconciliation) || !a.Audit.Critical {
 			return invalid("action.mutating_contract")
 		}
