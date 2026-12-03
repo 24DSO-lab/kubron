@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -51,9 +50,6 @@ func TestApplyCommitsAllFilesAndRecoveryIsIdempotent(t *testing.T) {
 }
 
 func TestApplyRejectsUnsafeAndDuplicatePaths(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("directory durability is intentionally unsupported on Windows")
-	}
 	j, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -67,9 +63,6 @@ func TestApplyRejectsUnsafeAndDuplicatePaths(t *testing.T) {
 }
 
 func TestRecoveryRollsForwardEveryPartialReplacement(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("directory durability is intentionally unsupported on Windows")
-	}
 	for replaced := 0; replaced <= 2; replaced++ {
 		t.Run(string(rune('0'+replaced)), func(t *testing.T) {
 			root := t.TempDir()
@@ -153,9 +146,6 @@ func TestRecoveryRollsForwardEveryPartialReplacement(t *testing.T) {
 }
 
 func TestRecoveryFailsClosedOnCorruptIntent(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("directory durability is intentionally unsupported on Windows")
-	}
 	root := t.TempDir()
 	tx := filepath.Join(root, journalDirName, "00112233445566778899aabbccddeeff")
 	if err := os.MkdirAll(tx, 0o700); err != nil {
