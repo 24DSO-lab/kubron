@@ -48,6 +48,22 @@ func (r *countAuditIntents) AppendIntent(ctx context.Context, in audit.CriticalI
 	return r.CriticalRecorder.AppendIntent(ctx, in)
 }
 
+func (r *countAuditIntents) GetIntent(ctx context.Context, orgID, eventID string) (audit.CriticalIntent, error) {
+	reader, ok := r.CriticalRecorder.(audit.CriticalIntentReader)
+	if !ok {
+		return audit.CriticalIntent{}, audit.ErrCriticalRecoveryRequired
+	}
+	return reader.GetIntent(ctx, orgID, eventID)
+}
+
+func (r *failFirstOutcome) GetIntent(ctx context.Context, orgID, eventID string) (audit.CriticalIntent, error) {
+	reader, ok := r.CriticalRecorder.(audit.CriticalIntentReader)
+	if !ok {
+		return audit.CriticalIntent{}, audit.ErrCriticalRecoveryRequired
+	}
+	return reader.GetIntent(ctx, orgID, eventID)
+}
+
 func (r *failFirstOutcome) AppendOutcome(ctx context.Context, out audit.CriticalOutcome) error {
 	if !r.failed {
 		r.failed = true
