@@ -112,3 +112,102 @@ func TestPolicyDecisionValidateAllowlist(t *testing.T) {
 		})
 	}
 }
+
+func TestPolicyDecisionVersionOneNoApplicablePolicy(t *testing.T) {
+	p := PolicyDecision{
+		Version: PolicyDecisionVersion, NoApplicablePolicy: true,
+		Decision: string(autonomy.Observe), ReasonCodes: []string{"no_applicable_policy"},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("valid no-policy Observe decision rejected: %v", err)
+	}
+	if p.PolicyRef != "" || p.PolicyRevision != 0 || len(p.Policies) != 0 {
+		t.Fatal("no-policy decision must not invent policy references")
+	}
+}
+
+func TestPolicyDecisionVersionOneRequiresExplicitNoPolicyReason(t *testing.T) {
+	p := PolicyDecision{Version: PolicyDecisionVersion, NoApplicablePolicy: true, Decision: string(autonomy.Observe)}
+	if err := p.Validate(); err == nil {
+		t.Fatal("no-policy decision without explicit reason was accepted")
+	}
+	p.ReasonCodes = []string{"no_applicable_policy"}
+	p.Decision = string(autonomy.Autonomous)
+	if err := p.Validate(); err == nil {
+		t.Fatal("no-policy decision allowing autonomous mode was accepted")
+	}
+}
+
+func TestPolicyDecisionVersionOneRetainsAllAppliedRevisions(t *testing.T) {
+	p := PolicyDecision{
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 40,
+		Policies: []PolicyFactRef{{Ref: "org-policy", Revision: 2}, {Ref: "cluster-policy", Revision: 7}},
+		Profiles: []PolicyFactRef{{Ref: "profile-a", Revision: 3}, {Ref: "profile-b", Revision: 5}},
+		Bindings: []PolicyFactRef{{Ref: "binding-a", Revision: 4}, {Ref: "binding-b", Revision: 6}},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("complete multi-level decision rejected: %v", err)
+	}
+}
+
+func TestPolicyDecisionVersionOneRejectsMixedAndDuplicateReferences(t *testing.T) {
+	tests := map[string]PolicyDecision{
+		"mixed legacy fields": {
+			Version: PolicyDecisionVersion, PolicyRef: "legacy", PolicyRevision: 1,
+			Decision: string(autonomy.Assisted), Policies: []PolicyFactRef{{Ref: "org", Revision: 1}},
+		},
+		"duplicate reference": {
+			Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted),
+			Policies: []PolicyFactRef{{Ref: "org", Revision: 1}, {Ref: "org", Revision: 1}},
+		},
+		"zero revision": {
+			Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted),
+			Policies: []PolicyFactRef{{Ref: "org", Revision: 0}},
+		},
+	}
+	for name, decision := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := decision.Validate(); err == nil {
+				t.Fatal("invalid policy decision was accepted")
+			}
+		})
+	}
+}
+
+func TestPolicyDecisionCanonicalDigestIsOrderIndependent(t *testing.T) {
+	p := validPayload()
+	p.Policy = PolicyDecision{
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 20,
+		Policies: []PolicyFactRef{{Ref: "z-policy", Revision: 2}, {Ref: "a-policy", Revision: 1}},
+		Profiles: []PolicyFactRef{{Ref: "z-profile", Revision: 4}, {Ref: "a-profile", Revision: 3}},
+		Bindings: []PolicyFactRef{{Ref: "z-binding", Revision: 6}, {Ref: "a-binding", Revision: 5}},
+	}
+	first, err := PayloadDigest(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Policy.Policies[0], p.Policy.Policies[1] = p.Policy.Policies[1], p.Policy.Policies[0]
+	p.Policy.Profiles[0], p.Policy.Profiles[1] = p.Policy.Profiles[1], p.Policy.Profiles[0]
+	p.Policy.Bindings[0], p.Policy.Bindings[1] = p.Policy.Bindings[1], p.Policy.Bindings[0]
+	second, err := PayloadDigest(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Fatalf("policy order changed digest: %s != %s", first, second)
+	}
+}
+
+func TestPolicyDecisionLegacyJSONRemainsReadable(t *testing.T) {
+	const raw = `{"policy_ref":"policy-1","policy_revision":3,"decision":"observe","risk":0}`
+	var decision PolicyDecision
+	if err := json.Unmarshal([]byte(raw), &decision); err != nil {
+		t.Fatal(err)
+	}
+	if err := decision.Validate(); err != nil {
+		t.Fatalf("legacy policy decision rejected: %v", err)
+	}
+	if decision.Version != 0 || decision.PolicyRef != "policy-1" || decision.PolicyRevision != 3 {
+		t.Fatalf("legacy fields were not preserved: %+v", decision)
+	}
+}
