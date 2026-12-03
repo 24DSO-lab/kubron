@@ -80,6 +80,21 @@ func TestRevisionedClusterStoreUsesSharedFence(t *testing.T) {
 	if path := store.KubeconfigPath(meta.ID); path != "/tmp/cluster.kubeconfig" {
 		t.Fatalf("KubeconfigPath = %q", path)
 	}
+	if _, err := store.GetWithRevision(context.Background(), meta.ID); err == nil {
+		t.Fatal("trusted ownership read without the shared boundary must fail")
+	}
+	if err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		got, err := store.GetWithRevision(ctx, meta.ID)
+		if err != nil {
+			return err
+		}
+		if got == nil || got.ID != meta.ID {
+			t.Fatalf("GetWithRevision = %+v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("GetWithRevision under coordinator: %v", err)
+	}
 	if err := store.Delete(meta.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
