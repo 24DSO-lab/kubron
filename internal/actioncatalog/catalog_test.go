@@ -191,7 +191,7 @@ func TestActionRiskMetadataUsesTypedCanonicalTokens(t *testing.T) {
 		"empty level": func(a *ActionDefinition) { a.Risk.Level = "" },
 		"whitespace":  func(a *ActionDefinition) { a.Risk.Level = "high risk" },
 		"uppercase":   func(a *ActionDefinition) { a.Risk.Impact = "Workload" },
-		"underscore":  func(a *ActionDefinition) { a.Risk.BlastRadius = "team_scope" },
+		"leading separator": func(a *ActionDefinition) { a.Risk.BlastRadius = "_team" },
 		"too long":    func(a *ActionDefinition) { a.Risk.Level = RiskLevel("a" + string(make([]byte, 64))) },
 	}
 	for name, mutate := range cases {
