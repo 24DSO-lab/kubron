@@ -153,6 +153,7 @@ type AuditRequirements struct {
 // ActionFacts is a trusted, exact-version view for authorization and policy adapters.
 // It contains catalog facts only; it is not an authorization decision.
 type ActionFacts struct {
+	Historical            bool
 	Operation             Ref
 	Action                Ref
 	Execution             ExecutionClass
