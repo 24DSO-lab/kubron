@@ -5,7 +5,6 @@ package store
 
 import (
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
@@ -24,29 +23,13 @@ func NewTargetService(st Store, reader target.ClusterReader, local LocalIdentity
 	if err != nil {
 		return nil, target.ErrUnavailable
 	}
-	return buildTargetService(backend, rec, NewTargetOwnership(st), reader, NewTargetAccess(st, local), targetConsistency(st))
+	return buildTargetService(backend, rec, NewTargetOwnership(st), reader, NewTargetAccess(st, local))
 }
 
-func buildTargetService(backend target.Backend, rec audit.CriticalRecorder, owners target.OwnershipResolver, reader target.ClusterReader, access target.Access, boundaries ...target.ConsistencyBoundary) (*target.Service, error) {
+func buildTargetService(backend target.Backend, rec audit.CriticalRecorder, owners target.OwnershipResolver, reader target.ClusterReader, access target.Access) (*target.Service, error) {
 	audited, err := NewAuditedTargetBackend(backend, rec)
 	if err != nil {
 		return nil, err
 	}
-	var consistency target.ConsistencyBoundary
-	if len(boundaries) > 0 {
-		consistency = boundaries[0]
-	}
-	return target.NewService(target.Deps{Backend: audited, Owners: owners, Reader: reader, Access: access, Consistency: consistency})
-}
-
-func targetConsistency(st Store) target.ConsistencyBoundary {
-	graphStore, ok := st.(interface{ Phase3Graph() *phase3file.Store })
-	if !ok {
-		return nil
-	}
-	graph := graphStore.Phase3Graph()
-	if graph == nil {
-		return nil
-	}
-	return graph.Coord
+	return target.NewService(target.Deps{Backend: audited, Owners: owners, Reader: reader, Access: access})
 }
