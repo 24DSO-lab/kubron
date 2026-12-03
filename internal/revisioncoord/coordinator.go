@@ -83,7 +83,7 @@ func OpenFile(root string) (*Coordinator, error) {
 	}
 
 	var doc fenceDocument
-	if !atomicfile.DecodeStrict(raw, &doc) || doc.Version != 1 || doc.Domain != "local" {
+	if !atomicfile.DecodeStrict(raw, &doc) || doc.Version != 1 || doc.Domain != "local" || doc.Revision == 0 {
 		return nil, ErrFenceCorrupt
 	}
 	c.fenceRevision = doc.Revision
