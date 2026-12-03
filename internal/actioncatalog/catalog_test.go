@@ -27,6 +27,20 @@ func sampleAction(id string, version uint64) ActionDefinition {
 	return ActionDefinition{
 		ID: id, Version: version, Execution: ExecutionMutating,
 		Risk: Risk{Score: 40, Level: "medium", Impact: "workload", BlastRadius: "namespace"},
+		Targets: TargetConstraints{
+			Scope: ResourceScopeObject,
+			AllowedKinds: []ResourceKind{{Group: "apps", Version: "v1", Kind: "Deployment", Scope: ResourceScopeNamespace}},
+			RequireUID: true, RequireResourceVersion: true,
+		},
+		Authorization: AuthorizationRequirements{RequiredCapabilities: []CapabilityRequirement{{ID: "workload.scale"}}},
+		Preconditions: []ContractRef{{ID: "deployment.exists", Version: 1}},
+		Postconditions: []ContractRef{{ID: "deployment.replicas", Version: 1}},
+		Retry: RetryAfterReconciliation,
+		Idempotency: ContractRef{ID: "deployment.scale.idempotency", Version: 1},
+		Verification: ContractRef{ID: "deployment.scale.verify", Version: 1},
+		Recovery: RecoveryContract{Class: RecoveryManualReconciliation, Reconciliation: ContractRef{ID: "deployment.scale.reconcile", Version: 1}},
+		Budget: ExecutionBudget{TimeoutMillis: 30000, MaxTargets: 1, MaxRequests: 3},
+		Audit: AuditRequirements{Critical: true, Events: []string{"action.intent", "action.outcome"}},
 		InputSchema: Schema{Version: 1, Type: TypeObject, Properties: map[string]Schema{
 			"namespace": {Version: 1, Type: TypeString, HasDefault: true, Default: "default", MinLength: ptr(uint32(1)), MaxLength: ptr(uint32(63))},
 			"replicas":  {Version: 1, Type: TypeInteger, Minimum: ptr(int64(0)), Maximum: ptr(int64(20))},
