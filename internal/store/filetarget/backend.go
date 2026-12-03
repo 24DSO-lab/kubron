@@ -242,7 +242,14 @@ func (b *Backend) enter(ctx context.Context) error {
 
 // CreateGroup реализует target.Backend.
 func (b *Backend) CreateGroup(ctx context.Context, in target.Group) (target.Group, error) {
-	if b.coord == nil { return target.Group{}, target.ErrUnavailable }; if !b.coord.Held(ctx) { var out target.Group; err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.CreateGroup(locked, in); return err }); return out, err }
+	if b.coord == nil {
+		return target.Group{}, target.ErrUnavailable
+	}
+	if !b.coord.Held(ctx) {
+		var out target.Group
+		err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.CreateGroup(locked, in); return err })
+		return out, err
+	}
 	stored, err := in.Created()
 	if err != nil {
 		return target.Group{}, err
@@ -263,7 +270,14 @@ func (b *Backend) CreateGroup(ctx context.Context, in target.Group) (target.Grou
 
 // GetGroup реализует target.Backend.
 func (b *Backend) GetGroup(ctx context.Context, v target.Viewer, id string) (target.Group, error) {
-	if b.coord == nil { return target.Group{}, target.ErrUnavailable }; if !b.coord.Held(ctx) { var out target.Group; err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.GetGroup(locked, v, id); return err }); return out, err }
+	if b.coord == nil {
+		return target.Group{}, target.ErrUnavailable
+	}
+	if !b.coord.Held(ctx) {
+		var out target.Group
+		err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.GetGroup(locked, v, id); return err })
+		return out, err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.enter(ctx); err != nil {
@@ -278,7 +292,14 @@ func (b *Backend) GetGroup(ctx context.Context, v target.Viewer, id string) (tar
 
 // UpdateGroup реализует target.Backend.
 func (b *Backend) UpdateGroup(ctx context.Context, req target.UpdateGroupRequest) (target.Group, error) {
-	if b.coord == nil { return target.Group{}, target.ErrUnavailable }; if !b.coord.Held(ctx) { var out target.Group; err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.UpdateGroup(locked, req); return err }); return out, err }
+	if b.coord == nil {
+		return target.Group{}, target.ErrUnavailable
+	}
+	if !b.coord.Held(ctx) {
+		var out target.Group
+		err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.UpdateGroup(locked, req); return err })
+		return out, err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.enter(ctx); err != nil {
@@ -300,7 +321,18 @@ func (b *Backend) UpdateGroup(ctx context.Context, req target.UpdateGroupRequest
 
 // DeactivateGroup реализует target.Backend.
 func (b *Backend) DeactivateGroup(ctx context.Context, req target.DeactivateGroupRequest) (target.Group, error) {
-	if b.coord == nil { return target.Group{}, target.ErrUnavailable }; if !b.coord.Held(ctx) { var out target.Group; err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.DeactivateGroup(locked, req); return err }); return out, err }
+	if b.coord == nil {
+		return target.Group{}, target.ErrUnavailable
+	}
+	if !b.coord.Held(ctx) {
+		var out target.Group
+		err := b.withCoordinator(ctx, func(locked context.Context) error {
+			var err error
+			out, err = b.DeactivateGroup(locked, req)
+			return err
+		})
+		return out, err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.enter(ctx); err != nil {
@@ -322,7 +354,18 @@ func (b *Backend) DeactivateGroup(ctx context.Context, req target.DeactivateGrou
 
 // ListGroups реализует target.Backend.
 func (b *Backend) ListGroups(ctx context.Context, v target.Viewer, opts target.ListOptions) (target.GroupPage, error) {
-	if b.coord == nil { return target.GroupPage{}, target.ErrUnavailable }; if !b.coord.Held(ctx) { var out target.GroupPage; err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.ListGroups(locked, v, opts); return err }); return out, err }
+	if b.coord == nil {
+		return target.GroupPage{}, target.ErrUnavailable
+	}
+	if !b.coord.Held(ctx) {
+		var out target.GroupPage
+		err := b.withCoordinator(ctx, func(locked context.Context) error {
+			var err error
+			out, err = b.ListGroups(locked, v, opts)
+			return err
+		})
+		return out, err
+	}
 	if opts.Limit <= 0 {
 		return target.GroupPage{}, &target.Error{Kind: target.KindInvalid, Reason: target.ReasonRequestInvalid, Field: "ListOptions.Limit"}
 	}
@@ -357,7 +400,14 @@ func (b *Backend) ListGroups(ctx context.Context, v target.Viewer, opts target.L
 // PublishSnapshot реализует target.Backend: проверка revision группы и запись snapshot'а выполняются под одной
 // блокировкой, а Update/Deactivate берут ту же блокировку — между проверкой и записью группа измениться не может.
 func (b *Backend) PublishSnapshot(ctx context.Context, s target.TargetSnapshot) (target.TargetSnapshot, error) {
-	if b.coord == nil { return target.TargetSnapshot{}, target.ErrUnavailable }; if !b.coord.Held(ctx) { var out target.TargetSnapshot; err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.PublishSnapshot(locked, s); return err }); return out, err }
+	if b.coord == nil {
+		return target.TargetSnapshot{}, target.ErrUnavailable
+	}
+	if !b.coord.Held(ctx) {
+		var out target.TargetSnapshot
+		err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.PublishSnapshot(locked, s); return err })
+		return out, err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.enter(ctx); err != nil {
@@ -390,7 +440,14 @@ func (b *Backend) PublishSnapshot(ctx context.Context, s target.TargetSnapshot) 
 
 // GetSnapshot реализует target.Backend. Повреждённый snapshot — ErrUnavailable, а не «нет такого».
 func (b *Backend) GetSnapshot(ctx context.Context, v target.Viewer, id string) (target.TargetSnapshot, error) {
-	if b.coord == nil { return target.TargetSnapshot{}, target.ErrUnavailable }; if !b.coord.Held(ctx) { var out target.TargetSnapshot; err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.GetSnapshot(locked, v, id); return err }); return out, err }
+	if b.coord == nil {
+		return target.TargetSnapshot{}, target.ErrUnavailable
+	}
+	if !b.coord.Held(ctx) {
+		var out target.TargetSnapshot
+		err := b.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = b.GetSnapshot(locked, v, id); return err })
+		return out, err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.enter(ctx); err != nil {
