@@ -158,3 +158,23 @@ func TestRecoveryFailsClosedOnCorruptIntent(t *testing.T) {
 		t.Fatal("expected corrupt intent to fail closed")
 	}
 }
+func TestWriteTargetTempRebuildsIncompleteTemp(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".journal-test.tmp")
+	if err := os.WriteFile(path, []byte("partial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("complete replacement")
+	sum := sha256.Sum256(data)
+	expected := fileState{Exists: true, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
+	if err := writeTargetTemp(path, data, 0o600, expected); err != nil {
+		t.Fatalf("rebuild incomplete temp: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("replacement temp = %q, want %q", got, data)
+	}
+}
