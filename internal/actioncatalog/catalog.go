@@ -14,6 +14,8 @@ import (
 
 const CanonicalizationVersion uint32 = 1
 
+var ErrCatalogVersionNotFound = fmt.Errorf("actioncatalog: catalog version not found")
+
 type Catalog struct {
 	mu         sync.RWMutex
 	operations map[Ref]OperationDefinition
@@ -87,6 +89,22 @@ func (c *Catalog) Validate() error {
 			}
 		}
 	}
+	for ref, action := range c.actions {
+		if action.Recovery.Class != RecoveryCompensationAction {
+			continue
+		}
+		compensation := *action.Recovery.CompensationAction
+		if compensation == ref {
+			return fmt.Errorf("%w: self compensation reference", ErrInvalid)
+		}
+		target, ok := c.actions[compensation]
+		if !ok {
+			return fmt.Errorf("%w: compensation action reference", ErrNotFound)
+		}
+		if target.Execution != ExecutionMutating {
+			return fmt.Errorf("%w: compensation action must be typed mutating action", ErrInvalid)
+		}
+	}
 	return nil
 }
 
@@ -157,7 +175,79 @@ func cloneOperation(in OperationDefinition) OperationDefinition {
 func cloneAction(in ActionDefinition) ActionDefinition {
 	out := in
 	out.InputSchema = cloneSchema(in.InputSchema)
+	out.Targets.AllowedKinds = append([]ResourceKind(nil), in.Targets.AllowedKinds...)
+	sort.Slice(out.Targets.AllowedKinds, func(i, j int) bool {
+		a, b := out.Targets.AllowedKinds[i], out.Targets.AllowedKinds[j]
+		if a.Group != b.Group { return a.Group < b.Group }
+		if a.Version != b.Version { return a.Version < b.Version }
+		if a.Kind != b.Kind { return a.Kind < b.Kind }
+		return a.Scope < b.Scope
+	})
+	out.Authorization.RequiredCapabilities = append([]CapabilityRequirement(nil), in.Authorization.RequiredCapabilities...)
+	sort.Slice(out.Authorization.RequiredCapabilities, func(i, j int) bool {
+		return out.Authorization.RequiredCapabilities[i].ID < out.Authorization.RequiredCapabilities[j].ID
+	})
+	out.Preconditions = cloneContractRefs(in.Preconditions)
+	out.Postconditions = cloneContractRefs(in.Postconditions)
+	out.Approvals.AllowedApproverKinds = append([]string(nil), in.Approvals.AllowedApproverKinds...)
+	sort.Strings(out.Approvals.AllowedApproverKinds)
+	out.Approvals.RequiredScopes = append([]string(nil), in.Approvals.RequiredScopes...)
+	sort.Strings(out.Approvals.RequiredScopes)
+	out.Audit.Events = append([]string(nil), in.Audit.Events...)
+	sort.Strings(out.Audit.Events)
+	if in.Recovery.CompensationAction != nil {
+		ref := *in.Recovery.CompensationAction
+		out.Recovery.CompensationAction = &ref
+	}
 	return out
+}
+
+func cloneContractRefs(in []ContractRef) []ContractRef {
+	out := append([]ContractRef(nil), in...)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ID != out[j].ID { return out[i].ID < out[j].ID }
+		return out[i].Version < out[j].Version
+	})
+	return out
+}
+
+// Registry is an immutable index of trusted catalog snapshots. Historical snapshots must be
+// supplied by application code at startup; runtime registration and user-defined mutation are absent.
+type Registry struct {
+	catalogs map[string]*Catalog
+}
+
+func NewRegistry(catalogs ...*Catalog) (*Registry, error) {
+	r := &Registry{catalogs: make(map[string]*Catalog, len(catalogs))}
+	for _, catalog := range catalogs {
+		if catalog == nil {
+			return nil, ErrInvalid
+		}
+		if err := catalog.Validate(); err != nil {
+			return nil, err
+		}
+		version, err := catalog.Version()
+		if err != nil {
+			return nil, err
+		}
+		if existing, ok := r.catalogs[version]; ok && existing != catalog {
+			// A SHA-256 collision is not a supported way to alias distinct snapshots.
+			return nil, ErrAlreadyRegistered
+		}
+		r.catalogs[version] = catalog
+	}
+	return r, nil
+}
+
+func (r *Registry) Resolve(version string) (*Catalog, error) {
+	if r == nil {
+		return nil, ErrCatalogVersionNotFound
+	}
+	catalog, ok := r.catalogs[version]
+	if !ok {
+		return nil, ErrCatalogVersionNotFound
+	}
+	return catalog, nil
 }
 func cloneSchema(in Schema) Schema {
 	out := in
