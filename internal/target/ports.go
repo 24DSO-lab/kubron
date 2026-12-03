@@ -65,6 +65,7 @@ type Backend interface {
 // must recognize that context rather than attempting to acquire the lock again.
 type ConsistencyBoundary interface {
 	Held(ctx context.Context) bool
+	Current(ctx context.Context) (uint64, error)
 	WithExclusive(ctx context.Context, fn func(context.Context) error) error
 }
 
