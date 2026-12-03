@@ -84,7 +84,6 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 	}
 }
 
-
 type blockingRevisionValidator struct {
 	entered chan struct{}
 	release chan struct{}
@@ -141,13 +140,13 @@ func validCoordinatorCommit(t *testing.T, now time.Time) plan.CommitRequest {
 			Action: plan.ActionRef{ID: "act.test", Version: 1}, SchemaVersion: 1, CanonicalInputs: input, InputDigest: inputDigest,
 		}}},
 		CatalogVersion: plan.Digest([]byte("catalog")),
-		Target: plan.TargetBinding{SnapshotRef: "snap-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
-		Identities: []plan.IdentityBinding{{PrincipalRef: "svc-1", PrincipalRevision: 1, CredentialBindingRef: "cred-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
-		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}, TriggerKind: "manual", CreatedAt: now},
-		Revisions: plan.RevisionVector{FenceDomain: "org", FenceRevision: 1, Items: []plan.Revision{{Domain: "autonomy-policy", Ref: "policy-coordinator", Value: 1}, {Domain: "identity", Ref: "svc-1", Value: 1}, {Domain: "target", Ref: "snap-1", Value: 1}}},
-		Policy: plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: string(autonomy.Assisted), Risk: 10},
-		Approvals: plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
-		Expiry: plan.ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour), ApprovalExpiresAt: now.Add(30 * time.Minute)},
+		Target:         plan.TargetBinding{SnapshotRef: "snap-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
+		Identities:     []plan.IdentityBinding{{PrincipalRef: "svc-1", PrincipalRevision: 1, CredentialBindingRef: "cred-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
+		Provenance:     plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}, TriggerKind: "manual", CreatedAt: now},
+		Revisions:      plan.RevisionVector{FenceDomain: "org", FenceRevision: 1, Items: []plan.Revision{{Domain: "autonomy-policy", Ref: "policy-coordinator", Value: 1}, {Domain: "identity", Ref: "svc-1", Value: 1}, {Domain: "target", Ref: "snap-1", Value: 1}}},
+		Policy:         plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: string(autonomy.Assisted), Risk: 10},
+		Approvals:      plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
+		Expiry:         plan.ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour), ApprovalExpiresAt: now.Add(30 * time.Minute)},
 	}
 	digest, err := plan.PayloadDigest(payload)
 	if err != nil {
@@ -212,9 +211,9 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 	}
 	policy := autonomy.Policy{
 		ID: "policy-coordinator", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"},
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, AllowedActions: []autonomy.ActionRef{}, MaxRisk: 10},
-		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	mutations := []pendingMutation{
 		startMutation("Target", func(ctx context.Context) error {
@@ -268,7 +267,6 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 		}
 	}
 }
-
 
 type blockingAtomicFS struct {
 	atomicfile.OS
@@ -380,7 +378,6 @@ func TestAutonomyMutationCoordinatorBlocksCommitPlanUntilDurableWrite(t *testing
 	}
 }
 
-
 func TestWriterCancellationWhileWaitingForCommitPlanCoordinator(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	validator := &blockingRevisionValidator{entered: make(chan struct{}), release: make(chan struct{})}
@@ -417,9 +414,9 @@ func TestWriterCancellationWhileWaitingForCommitPlanCoordinator(t *testing.T) {
 	}
 	policy := autonomy.Policy{
 		ID: "policy-cancelled", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"},
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, AllowedActions: []autonomy.ActionRef{}, MaxRisk: 10},
-		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	mutationDone := make(chan error, 1)
 	go func() { mutationDone <- store.Autonomy.CreatePolicy(observed, policy) }()
@@ -446,9 +443,9 @@ func TestIncompleteRevisionCoordinatorWiringFailsClosed(t *testing.T) {
 	}
 	policy := autonomy.Policy{
 		ID: "policy-no-coordinator", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"},
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, AllowedActions: []autonomy.ActionRef{}, MaxRisk: 10},
-		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	targetStore, err := filetarget.Open(t.TempDir(), filetarget.WithRevisionCoordinator(nil))
 	if err != nil {

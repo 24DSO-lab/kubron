@@ -71,15 +71,15 @@ func (d *testDrafts) UpdateDraft(_ context.Context, _ OwnerScope, _ string, _ ui
 }
 
 type testCommits struct {
-	mu                  sync.Mutex
-	plan                Plan
-	planReads           int
-	listReads           int
-	approvalReads       int
-	appendCalls         int
-	receipts            map[string]ApprovalReceipt
-	events              []ApprovalEvent
-	appendAfterWriteErr bool
+	mu                   sync.Mutex
+	plan                 Plan
+	planReads            int
+	listReads            int
+	approvalReads        int
+	appendCalls          int
+	receipts             map[string]ApprovalReceipt
+	events               []ApprovalEvent
+	appendAfterWriteErr  bool
 	appendBeforeWriteErr bool
 }
 
@@ -271,7 +271,6 @@ func TestAppendApprovalReconcilesUnknownAuditOutcomeWithoutDuplicate(t *testing.
 		t.Fatalf("retry created a duplicate: event=%+v calls=%d events=%d", got, commits.appendCalls, len(commits.events))
 	}
 }
-
 
 func TestAppendApprovalIntentWithoutReceiptIsNotReissuedAfterRetry(t *testing.T) {
 	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}

@@ -98,8 +98,9 @@ func TestApprovalCrashAfterIntentBeforeReceiptDoesNotCreateSecondIntent(t *testi
 	if _, err := restarted.AppendApproval(context.Background(), actor, owner, "approval-crash-key", event); !errors.Is(err, audit.ErrOutcomeUnknown) {
 		t.Fatalf("retry after reopen = %v, want ErrOutcomeUnknown", err)
 	}
-	if pending, err := reopenedAudit.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 1 {
-		t.Fatalf("pending after retry = %+v, %v; want original intent only", pending, err)
+	pending, pendingErr := reopenedAudit.ListPending(context.Background(), owner.OrganizationID, 10)
+	if pendingErr != nil || len(pending) != 1 {
+		t.Fatalf("pending after retry = %+v, %v; want original intent only", pending, pendingErr)
 	}
 	if pending[0].EventID == "" || pending[0].MutationID == "" {
 		t.Fatalf("original intent identifiers were not preserved: %+v", pending[0])
@@ -122,6 +123,7 @@ func TestApprovalCrashAfterReceiptBeforeOutcomeReconcilesOriginalOperation(t *te
 		t.Fatalf("open critical audit: %v", err)
 	}
 	store, _, committed, payload, actor, owner := approvalRecoveryFixture(t, root, recorder, now)
+	defer recorder.Close()
 	failingAudit := &failFirstOutcome{CriticalRecorder: recorder}
 	service := newRecoveryService(t, store, failingAudit, now, payload)
 	event := approvalRecoveryEvent(committed)
@@ -169,7 +171,6 @@ func TestApprovalCrashAfterReceiptBeforeOutcomeReconcilesOriginalOperation(t *te
 		t.Fatalf("Approval stream after retry = %+v, %v", events, err)
 	}
 }
-
 
 func TestConcurrentApprovalRetriesConvergeOnOneDurableOperation(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
@@ -222,10 +223,7 @@ func TestConcurrentApprovalRetriesConvergeOnOneDurableOperation(t *testing.T) {
 	if err != nil || len(events) != 1 || events[0].ID != got.ID {
 		t.Fatalf("durable Approval stream = %+v, %v; want exactly one event", events, err)
 	}
-	reader, ok := recorder.(audit.CriticalIntentReader)
-	if !ok {
-		t.Fatal("File Critical Audit recorder lacks CriticalIntentReader")
-	}
+	var reader audit.CriticalIntentReader = recorder
 	intent, err := reader.GetIntent(context.Background(), owner.OrganizationID, got.AuditEventID)
 	if err != nil || intent.MutationID != got.ID {
 		t.Fatalf("durable Critical Audit intent = %+v, %v", intent, err)
