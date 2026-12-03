@@ -271,7 +271,8 @@ func (s *Store) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID
 		var doc approvalDoc;if err:=readJSON(s.path("approvals.json"),&doc);err!=nil{return err}
 		if doc.Version!=formatVersion{return plan.ErrUnavailable}
 		for _,st:=range doc.Streams {if st.PlanID==planID&&sameOwner(st.Owner,owner){out=append([]plan.ApprovalEvent(nil),st.Events...);return nil}}
-		return []plan.ApprovalEvent{},nil
+		out = []plan.ApprovalEvent{}
+		return nil
 	})
 	return
 }
