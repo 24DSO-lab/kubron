@@ -26,6 +26,7 @@ import (
 // Store is the single-process Phase 3 File persistence graph. All components below
 // share Coord; callers must not replace it or open a second coordinator for this root.
 type Store struct {
+	root          string
 	Coord         *revisioncoord.Coordinator
 	Target        *filetarget.Backend
 	Autonomy      *autonomyrepo.File
@@ -73,7 +74,7 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Plans: plans}, nil
+	return &Store{root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Plans: plans}, nil
 }
 
 var _ target.Backend = (*filetarget.Backend)(nil)
