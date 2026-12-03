@@ -31,7 +31,7 @@ func (s phase3GraphStore) Phase3Graph() *phase3file.Store { return s.graph }
 
 // Clusters places cluster metadata writes on the same durable revision fence.
 func (s phase3GraphStore) Clusters() k8s.ClusterStore {
-	return newRevisionedClusterStore(s.Store.Clusters(), s.graph.Coord)
+	return NewRevisionedClusterStore(s.Store.Clusters(), s.graph.Coord)
 }
 
 // BaseStore returns the wrapped application store for capabilities that predate Phase 3.
