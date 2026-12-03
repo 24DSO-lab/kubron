@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -90,6 +91,8 @@ func TestSubprocessCrashDuringRecoveryIsIdempotent(t *testing.T) {
 		"recover_before_target_directory_sync_0",
 		"recover_after_target_directory_durable_0",
 		"recover_after_target_0",
+		"recover_before_existing_target_directory_sync_0",
+		"recover_after_existing_target_directory_durable_0",
 		"recover_after_target_temp_durable_1",
 		"recover_before_target_directory_sync_1",
 		"recover_after_target_directory_durable_1",
@@ -104,7 +107,11 @@ func TestSubprocessCrashDuringRecoveryIsIdempotent(t *testing.T) {
 	} {
 		t.Run(point, func(t *testing.T) {
 			root := newCrashTestStore(t)
-			runCrashProcess(t, root, "apply", "apply_after_intent_durable")
+			applyPoint := "apply_after_intent_durable"
+			if strings.Contains(point, "existing_target") {
+				applyPoint = "apply_after_target_0"
+			}
+			runCrashProcess(t, root, "apply", applyPoint)
 			runCrashProcess(t, root, "recover", point)
 			assertRecoveredState(t, root, 1)
 			if _, err := Open(root); err != nil {
