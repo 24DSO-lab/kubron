@@ -266,7 +266,7 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 				return ErrUnavailable
 			}
 			pathHash := sha256.Sum256([]byte(e.Path))
-			tmp := filepath.Join(filepath.Dir(target), ".journal-"+m.ID+"-"+hex.EncodeToString(pathHash[:8])+".tmp")
+			tmp := filepath.Join(filepath.Dir(target), ".journal-"+m.ID+"-"+hex.EncodeToString(pathHash[:])+".tmp")
 			if err := writeTargetTemp(tmp, data, fs.FileMode(e.Mode), e.New); err != nil {
 				return ErrUnavailable
 			}
