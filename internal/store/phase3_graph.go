@@ -1,0 +1,32 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package store
+
+import (
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+)
+
+// phase3GraphStore composes Phase 3 repositories with the application's existing
+// settings/authentication store without creating another persistence graph.
+type phase3GraphStore struct {
+	Store
+	graph *phase3file.Store
+}
+
+// WithPhase3Graph returns a Store whose Phase 3 repositories are taken from graph.
+// The wrapped Store continues to own unrelated application settings and legacy data.
+func WithPhase3Graph(base Store, graph *phase3file.Store) Store {
+	if base == nil || graph == nil || graph.Coord == nil ||
+		graph.Target == nil || graph.Autonomy == nil || graph.Identity == nil ||
+		graph.Authorization == nil || graph.Credentials == nil {
+		return nil
+	}
+	return phase3GraphStore{Store: base, graph: graph}
+}
+
+// Phase3Graph exposes the already-open graph to store composition code.
+func (s phase3GraphStore) Phase3Graph() *phase3file.Store { return s.graph }
+
+// BaseStore returns the wrapped application store for capabilities that predate Phase 3.
+func (s phase3GraphStore) BaseStore() Store { return s.Store }
