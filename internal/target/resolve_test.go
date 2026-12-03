@@ -619,12 +619,14 @@ func (b testConsistencyBoundary) WithExclusive(ctx context.Context, fn func(cont
 type consistencyOwners struct {
 	target.OwnershipResolver
 	boundary testConsistencyBoundary
+	calls    *int
 }
 
 func (o consistencyOwners) ResolveClusterOwner(ctx context.Context, id string) (target.ClusterOwner, error) {
-	if !o.boundary.Held(ctx) {
+	if *o.calls > 0 && !o.boundary.Held(ctx) {
 		return target.ClusterOwner{}, target.ErrUnavailable
 	}
+	*o.calls++
 	return o.OwnershipResolver.ResolveClusterOwner(ctx, id)
 }
 
@@ -645,9 +647,10 @@ func TestCreateSnapshotHoldsConsistencyBoundaryFromOwnershipThroughPublish(t *te
 	e.reader.Objects["c1"] = []targettestObject{obj("ConfigMap", "default", "cm", "uid-cm", "100")}
 	g := e.group(orgA, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
 	boundary := testConsistencyBoundary{}
+	ownerCalls := 0
 	svc, err := target.NewService(target.Deps{
 		Backend: consistencyBackend{Backend: e.backend, boundary: boundary},
-		Owners: consistencyOwners{OwnershipResolver: e.owners, boundary: boundary},
+		Owners: consistencyOwners{OwnershipResolver: e.owners, boundary: boundary, calls: &ownerCalls},
 		Reader: e.reader, Access: e.access, Consistency: boundary,
 		Clock: target.ClockFunc(func() time.Time { return t0 }), IDs: &targettest.SeqIDs{},
 	})
@@ -666,9 +669,10 @@ func TestCreateSnapshotPreservesDomainErrorAcrossConsistencyBoundary(t *testing.
 	e.reader.Err = map[string]error{"c1": &target.Error{Kind: target.KindUnavailable}}
 	g := e.group(orgA, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
 	boundary := testConsistencyBoundary{}
+	ownerCalls := 0
 	svc, err := target.NewService(target.Deps{
 		Backend: consistencyBackend{Backend: e.backend, boundary: boundary},
-		Owners: consistencyOwners{OwnershipResolver: e.owners, boundary: boundary},
+		Owners: consistencyOwners{OwnershipResolver: e.owners, boundary: boundary, calls: &ownerCalls},
 		Reader: e.reader, Access: e.access, Consistency: boundary,
 		Clock: target.ClockFunc(func() time.Time { return t0 }), IDs: &targettest.SeqIDs{},
 	})
