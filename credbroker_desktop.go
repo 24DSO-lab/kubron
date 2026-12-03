@@ -17,9 +17,9 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
 
-// setupDesktopBroker builds the sign-in broker of the desktop: the master key is in the system keyring (or, with a
-// visible warning, in a 0600 file), the saved sign-ins are in the data directory. If it cannot be built the core
-// keeps the old path, and the reason is logged: a failed keyring is never silent.
+// setupDesktopBroker builds the Desktop sign-in broker and the shared Phase 3 File graph.
+// Credentials are owned by that graph; if keyring or graph initialization fails, Phase 3
+// services remain unavailable rather than falling back to independent repositories.
 func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform.Platform) {
 	dir := k8s.GetKubronDir()
 	baseStore := store.NewFile(dir)
