@@ -134,7 +134,7 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 }
 
 func (s *Store) with(ctx context.Context, fn func(context.Context) error) error {
-	if s == nil || s.coord == nil || s.journal == nil || s.poisoned {
+	if s == nil || s.coord == nil || s.journal == nil {
 		return plan.ErrUnavailable
 	}
 	if s.coord.Held(ctx) {
