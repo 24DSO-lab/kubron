@@ -371,7 +371,6 @@ func TestOpenRejectsSemanticallyCorruptRecoveredState(t *testing.T) {
 	}
 }
 
-
 func TestAppendApprovalRejectsEventIDReuseAcrossPlanStreams(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	s, err := Open(t.TempDir(), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
