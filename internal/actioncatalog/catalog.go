@@ -79,6 +79,7 @@ func (c *Catalog) Action(ref Ref) (ActionDefinition, error) {
 	}
 	return cloneAction(def), nil
 }
+
 // ActionFacts resolves the exact Operation and Action versions and returns immutable trusted facts.
 // It deliberately does not evaluate grants, capabilities, policy, approvals or Kubernetes RBAC.
 func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) {
@@ -101,11 +102,11 @@ func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) 
 		return ActionFacts{}, err
 	}
 	return ActionFacts{
-		Historical: c.historical,
-		Operation: operationRef,
-		Action: actionRef,
-		Execution: action.Execution,
-		Risk: action.Risk,
+		Historical:           c.historical,
+		Operation:            operationRef,
+		Action:               actionRef,
+		Execution:            action.Execution,
+		Risk:                 action.Risk,
 		RequiredCapabilities: actionCapabilities(action),
 	}, nil
 }
@@ -302,7 +303,9 @@ func actionCapabilities(action ActionDefinition) []CapabilityRequirement {
 func cloneContractRefs(in []ContractRef) []ContractRef {
 	out := append([]ContractRef(nil), in...)
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].ID != out[j].ID { return out[i].ID < out[j].ID }
+		if out[i].ID != out[j].ID {
+			return out[i].ID < out[j].ID
+		}
 		return out[i].Version < out[j].Version
 	})
 	return out
