@@ -337,6 +337,11 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 		if readErr != nil || string(markerData) != m.ID {
 			return ErrUnavailable
 		}
+		crashPoint(phase + "_before_existing_committed_marker_directory_sync")
+		if err := syncDirectory(txDir); err != nil {
+			return ErrUnavailable
+		}
+		crashPoint(phase + "_after_existing_committed_marker_directory_durable")
 	}
 	crashPoint(phase + "_before_transaction_cleanup")
 	if err := os.RemoveAll(txDir); err != nil {
