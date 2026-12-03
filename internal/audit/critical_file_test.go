@@ -320,6 +320,31 @@ func TestCritical_SecretsAbsentFromJournalMirrorAndErrors(t *testing.T) {
 
 // --- перезапуск и порядок ---
 
+func TestCritical_GetIntentIsTenantScopedAndSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	r := mustOpen(t, dir)
+	ctx := context.Background()
+	want := mkIntent("org-a", "intent-lookup")
+	if err := r.AppendIntent(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.GetIntent(ctx, "org-a", want.EventID)
+	if err != nil || !sameIntent(got, want) {
+		t.Fatalf("GetIntent = %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := r.GetIntent(ctx, "org-b", want.EventID); !errors.Is(err, ErrCriticalNotFound) {
+		t.Fatalf("cross-tenant lookup must be indistinguishable from missing: %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := mustOpen(t, dir)
+	got, err = reopened.GetIntent(ctx, "org-a", want.EventID)
+	if err != nil || !sameIntent(got, want) {
+		t.Fatalf("GetIntent after restart = %+v, %v; want %+v", got, err, want)
+	}
+}
+
 func TestCritical_RestartKeepsPendingAndOutcomes(t *testing.T) {
 	dir := t.TempDir()
 	populate(t, dir)
