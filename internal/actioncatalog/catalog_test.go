@@ -185,3 +185,69 @@ func TestNumberNormalizationIsExactAndCanonical(t *testing.T) {
 		t.Fatalf("unsafe numeric magnitude was accepted: %v", err)
 	}
 }
+
+
+func TestActionRiskMetadataUsesTypedCanonicalTokens(t *testing.T) {
+	cases := map[string]func(*ActionDefinition){
+		"empty level": func(a *ActionDefinition) { a.Risk.Level = "" },
+		"whitespace":  func(a *ActionDefinition) { a.Risk.Level = "high risk" },
+		"uppercase":   func(a *ActionDefinition) { a.Risk.Impact = "Workload" },
+		"underscore":  func(a *ActionDefinition) { a.Risk.BlastRadius = "team_scope" },
+		"too long":    func(a *ActionDefinition) { a.Risk.Level = RiskLevel("a" + string(make([]byte, 64))) },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			mutate(&def)
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected invalid risk metadata, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCatalogDigestChangesForRiskMetadata(t *testing.T) {
+	before := sampleAction("deployment.inspect", 1)
+	after := before
+	after.Risk.Score++
+	a := mustCatalog(t, actionDefinition(before))
+	b := mustCatalog(t, actionDefinition(after))
+	av, err := a.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bv, err := b.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if av == bv {
+		t.Fatal("security-relevant risk change did not change catalog digest")
+	}
+}
+
+func TestSchemaRejectsIgnoredFields(t *testing.T) {
+	base := Schema{Version: 1, Type: TypeObject, Properties: map[string]Schema{
+		"value": {Version: 1, Type: TypeString},
+	}}
+	cases := map[string]func(*Schema){
+		"additional properties on scalar": func(s *Schema) {
+			child := s.Properties["value"]
+			child.AdditionalProperties = true
+			s.Properties["value"] = child
+		},
+		"default without enable flag": func(s *Schema) {
+			child := s.Properties["value"]
+			child.Default = "silently-ignored"
+			s.Properties["value"] = child
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			schema := cloneSchema(base)
+			mutate(&schema)
+			if _, err := Normalize(schema, map[string]any{"value": "ok"}); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected ignored schema field to be rejected, got %v", err)
+			}
+		})
+	}
+}
