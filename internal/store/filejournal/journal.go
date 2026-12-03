@@ -265,26 +265,8 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 			if parentErr != nil || !parentInfo.IsDir() {
 				return ErrUnavailable
 			}
-			tmpFile, err := os.CreateTemp(filepath.Dir(target), ".journal-"+m.ID+"-*.tmp")
-			if err != nil {
-				return ErrUnavailable
-			}
-			tmp := tmpFile.Name()
-			if err := tmpFile.Chmod(fs.FileMode(e.Mode)); err != nil {
-				_ = tmpFile.Close()
-				_ = os.Remove(tmp)
-				return ErrUnavailable
-			}
-			n, writeErr := tmpFile.Write(data)
-			if writeErr == nil && n != len(data) {
-				writeErr = io.ErrShortWrite
-			}
-			if writeErr == nil {
-				writeErr = tmpFile.Sync()
-			}
-			closeErr := tmpFile.Close()
-			if writeErr != nil || closeErr != nil {
-				_ = os.Remove(tmp)
+			tmp := target + ".journal-" + m.ID + ".tmp"
+			if err := writeTargetTemp(tmp, data, fs.FileMode(e.Mode), e.New); err != nil {
 				return ErrUnavailable
 			}
 			crashPoint(fmt.Sprintf("%s_after_target_temp_durable_%d", phase, i))
@@ -352,6 +334,61 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 		return ErrUnavailable
 	}
 	crashPoint(phase + "_after_cleanup_durable")
+	return nil
+}
+
+
+func writeTargetTemp(path string, data []byte, mode fs.FileMode, expected fileState) error {
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return ErrUnavailable
+		}
+		existing, readErr := os.ReadFile(path)
+		sum := sha256.Sum256(existing)
+		if readErr == nil && int64(len(existing)) == expected.Size && hex.EncodeToString(sum[:]) == expected.SHA256 {
+			f, openErr := os.OpenFile(path, os.O_RDWR, 0)
+			if openErr != nil {
+				return ErrUnavailable
+			}
+			chmodErr := f.Chmod(mode)
+			syncErr := f.Sync()
+			closeErr := f.Close()
+			if chmodErr != nil || syncErr != nil || closeErr != nil {
+				return ErrUnavailable
+			}
+			return nil
+		}
+		if readErr != nil {
+			return ErrUnavailable
+		}
+		if err := os.Remove(path); err != nil {
+			return ErrUnavailable
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ErrUnavailable
+	}
+
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return ErrUnavailable
+	}
+	n, writeErr := f.Write(data)
+	if writeErr == nil && n != len(data) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		writeErr = f.Sync()
+	}
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(path)
+		return ErrUnavailable
+	}
 	return nil
 }
 
