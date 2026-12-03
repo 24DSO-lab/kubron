@@ -350,7 +350,9 @@ func (s *Store) DeleteIfVersion(ctx context.Context, k credential.Key, expectedV
 }
 
 // List implements credential.CredentialStore.
-func (s *Store) List(_ context.Context, ownerID string) ([]credential.Meta, error) {
+func (s *Store) List(ctx context.Context, ownerID string) ([]credential.Meta, error) {
+	if s.coord == nil { return nil, revisioncoord.ErrUnavailable }
+	if !s.coord.Held(ctx) { var out []credential.Meta; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.List(locked,ownerID); return err }); return out, err }
 	d, err := s.load()
 	if err != nil {
 		return nil, err
@@ -469,7 +471,9 @@ type CheckReport struct {
 
 // Verify decrypts every record (legacy and technical) with its own key identity and reports the ones that cannot be
 // read. Nothing is written and no secret is returned. An unreadable record is reported, never treated as absent.
-func (s *Store) Verify(_ context.Context) (CheckReport, error) {
+func (s *Store) Verify(ctx context.Context) (CheckReport, error) {
+	if s.coord == nil { return CheckReport{}, revisioncoord.ErrUnavailable }
+	if !s.coord.Held(ctx) { var out CheckReport; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Verify(locked); return err }); return out, err }
 	d, err := s.load()
 	if err != nil {
 		return CheckReport{}, err
