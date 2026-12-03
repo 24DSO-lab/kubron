@@ -554,4 +554,3 @@ func (s *Store) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID
 	})
 	return
 }
-
