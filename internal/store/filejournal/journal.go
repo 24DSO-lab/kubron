@@ -136,7 +136,7 @@ func (j *Journal) Apply(changes []Change) error {
 			}
 			name := fmt.Sprintf("%06d.data", i)
 			payloadPath := filepath.Join(stagedDir, name)
-			if err := writeNewDurable(payloadPath, c.Data, fs.FileMode(e.Mode)); err != nil {
+			if err := writeNewDurable(payloadPath, c.Data, 0o600); err != nil {
 				return ErrUnavailable
 			}
 			crashPoint(fmt.Sprintf("apply_after_staged_payload_%d", i))
