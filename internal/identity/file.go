@@ -98,6 +98,14 @@ func OpenFile(dir string, opts ...FileOption) (*FileBackend, error) {
 
 // removeStaleTemps удаляет временные файлы прерванной записи. Ошибки удаления не критичны: такие файлы
 // никогда не читаются как состояние.
+func (b *FileBackend) withCoordinator(ctx context.Context, fn func(context.Context) error) error {
+	err := b.coord.WithExclusive(ctx, fn)
+	if errors.Is(err, context.Canceled) {
+		return ErrUnavailable
+	}
+	return err
+}
+
 func (b *FileBackend) removeStaleTemps() {
 	names, err := b.fs.ReadDir(b.dir)
 	if err != nil {
@@ -423,7 +431,7 @@ func (b *FileBackend) guard(ctx context.Context) error {
 func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed bool, err error)) error {
 	if b.coord == nil { return ErrUnavailable }
 	if !b.coord.Held(ctx) {
-		return b.coord.WithExclusive(ctx, func(locked context.Context) error { return b.mutate(locked, fn) })
+		return b.withCoordinator(ctx, func(locked context.Context) error { return b.mutate(locked, fn) })
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -449,7 +457,7 @@ func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed 
 func (b *FileBackend) read(ctx context.Context, fn func(s *snapshot) error) error {
 	if b.coord == nil { return ErrUnavailable }
 	if !b.coord.Held(ctx) {
-		return b.coord.WithExclusive(ctx, func(locked context.Context) error { return b.read(locked, fn) })
+		return b.withCoordinator(ctx, func(locked context.Context) error { return b.read(locked, fn) })
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
