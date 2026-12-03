@@ -3,7 +3,12 @@
 
 package store
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+)
 
 func TestUnavailablePhase3GraphDoesNotOpenIndependentRepositories(t *testing.T) {
 	st := WithUnavailablePhase3Graph(NewFile(t.TempDir()))
@@ -18,5 +23,43 @@ func TestUnavailablePhase3GraphDoesNotOpenIndependentRepositories(t *testing.T) 
 	}
 	if _, ok := phase2Dir(st); !ok {
 		t.Fatal("base application store must remain available for unrelated persistence")
+	}
+}
+
+
+func TestPhase3GraphUsesOneOpenedRepositorySet(t *testing.T) {
+	dir := t.TempDir()
+	graph, err := phase3file.OpenRepositories(dir, credential.NewSealer(nil))
+	if err != nil {
+		t.Fatalf("open Phase 3 graph: %v", err)
+	}
+	st := WithPhase3Graph(NewFile(dir), graph)
+	if st == nil {
+		t.Fatal("composed store is nil")
+	}
+
+	targetBackend, err := OpenTargetBackend(st)
+	if err != nil {
+		t.Fatalf("open Target backend: %v", err)
+	}
+	if targetBackend != graph.Target {
+		t.Fatal("Target service did not receive the graph-owned repository")
+	}
+	autonomyRepos, err := openAutonomyRepos(st)
+	if err != nil {
+		t.Fatalf("open Autonomy repositories: %v", err)
+	}
+	if autonomyRepos != graph.Autonomy {
+		t.Fatal("Autonomy service did not receive the graph-owned repositories")
+	}
+	clusters, ok := st.Clusters().(*RevisionedClusterStore)
+	if !ok {
+		t.Fatal("cluster catalog is not revisioned")
+	}
+	if clusters.coord != graph.Coord {
+		t.Fatal("cluster catalog does not share the graph coordinator")
+	}
+	if got, ok := phase2Dir(st); !ok || got != dir {
+		t.Fatalf("base store directory = %q, %v; want %q, true", got, ok, dir)
 	}
 }
