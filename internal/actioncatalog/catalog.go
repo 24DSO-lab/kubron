@@ -71,6 +71,10 @@ func newCatalog(definitions []Definition, historical bool) (*Catalog, error) {
 	return c, nil
 }
 
+// IsHistorical reports whether this immutable snapshot was constructed for legacy Plan lookup.
+// Historical catalogs can resolve persisted references but must never normalize new Plans.
+func (c *Catalog) IsHistorical() bool { return c != nil && c.historical }
+
 func (c *Catalog) Action(ref Ref) (ActionDefinition, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

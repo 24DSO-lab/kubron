@@ -572,3 +572,45 @@ func TestCompensationCyclesAreRejected(t *testing.T) {
 		t.Fatalf("recursive compensation cycle was accepted: %v", err)
 	}
 }
+
+// TestCriticalAuditEventsUseTheADR0038Protocol rejects arbitrary event-like identifiers.
+func TestCriticalAuditEventsUseTheADR0038Protocol(t *testing.T) {
+	valid := sampleAction("deployment.scale", 1)
+	if _, err := New(actionDefinition(valid)); err != nil {
+		t.Fatalf("protocol intent/outcome events were rejected: %v", err)
+	}
+
+	for _, event := range []string{"action.unknown", "critical.intent", "delete.pod", "action.intent.extra"} {
+		t.Run(event, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			def.Audit.Events = []string{event, "action.outcome"}
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("unregistered critical event %q was accepted: %v", event, err)
+			}
+		})
+	}
+
+	for _, events := range [][]string{{"action.intent"}, {"action.outcome"}, {}} {
+		def := sampleAction("deployment.scale", 1)
+		def.Audit.Events = events
+		if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("mutating action without both intent and outcome was accepted: events=%v err=%v", events, err)
+		}
+	}
+}
+
+// TestNonCriticalAuditEventsRemainExtensible ensures the Critical Audit taxonomy does not
+// become a second registry for ordinary best-effort audit event names.
+func TestNonCriticalAuditEventsRemainExtensible(t *testing.T) {
+	def := sampleAction("deployment.inspect", 1)
+	def.Execution = ExecutionPlanning
+	def.Retry = ""
+	def.Idempotency = nil
+	def.Verification = nil
+	def.Recovery = nil
+	def.Audit.Critical = false
+	def.Audit.Events = []string{"operation.preview"}
+	if _, err := New(actionDefinition(def)); err != nil {
+		t.Fatalf("ordinary non-critical audit event was rejected: %v", err)
+	}
+}

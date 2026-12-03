@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
 )
 
 var (
@@ -16,6 +18,8 @@ var (
 	ErrAlreadyRegistered    = errors.New("actioncatalog: definition already registered")
 	ErrUnsupportedSchema    = errors.New("actioncatalog: unsupported schema version")
 	ErrExecutionUnavailable = errors.New("actioncatalog: execution is unavailable")
+	// ErrHistoricalCatalog prevents historical snapshots from being used to normalize new Plans.
+	ErrHistoricalCatalog = errors.New("actioncatalog: historical catalog is read-only")
 )
 
 const (
@@ -257,11 +261,24 @@ func (d Definition) validate() error {
 		return invalid("action.audit.events")
 	}
 	seenEvents := map[string]bool{}
+	hasIntent, hasOutcome := false, false
 	for _, event := range a.Audit.Events {
 		if !validID(event) || seenEvents[event] {
 			return invalid("action.audit.events")
 		}
+		if a.Audit.Critical && !audit.IsCriticalEventType(event) {
+			return invalid("action.audit.events")
+		}
 		seenEvents[event] = true
+		switch audit.CriticalEventType(event) {
+		case audit.CriticalEventIntent:
+			hasIntent = true
+		case audit.CriticalEventOutcome:
+			hasOutcome = true
+		}
+	}
+	if a.Execution == ExecutionMutating && (!hasIntent || !hasOutcome) {
+		return invalid("action.audit.events")
 	}
 	return nil
 }

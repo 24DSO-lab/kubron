@@ -28,6 +28,28 @@ import (
 	"unicode/utf8"
 )
 
+// CriticalEventType identifies one of the durable records in the ADR-0038 protocol.
+// These are the only critical audit event kinds; domain actions are carried separately
+// by CriticalIntent.Action and are not event types.
+type CriticalEventType string
+
+const (
+	// CriticalEventIntent is the durable intent record that must precede a protected mutation.
+	CriticalEventIntent CriticalEventType = "action.intent"
+	// CriticalEventOutcome is the durable outcome record paired with the intent.
+	CriticalEventOutcome CriticalEventType = "action.outcome"
+)
+
+// IsCriticalEventType reports whether event is one of the durable ADR-0038 record kinds.
+func IsCriticalEventType(event string) bool {
+	switch CriticalEventType(event) {
+	case CriticalEventIntent, CriticalEventOutcome:
+		return true
+	default:
+		return false
+	}
+}
+
 // CriticalResult — исход защищённой мутации.
 type CriticalResult string
 

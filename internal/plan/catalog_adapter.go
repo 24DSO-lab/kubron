@@ -24,6 +24,9 @@ func (a CatalogAdapter) NormalizeOperation(ctx context.Context, operation Operat
 	if a.Catalog == nil {
 		return OperationPayload{}, "", ErrUnavailable
 	}
+	if a.Catalog.IsHistorical() {
+		return OperationPayload{}, "", actioncatalog.ErrHistoricalCatalog
+	}
 	ref := actioncatalog.Ref{ID: operation.ID, Version: operation.Version}
 	op, err := a.Catalog.Operation(ref)
 	if err != nil {
