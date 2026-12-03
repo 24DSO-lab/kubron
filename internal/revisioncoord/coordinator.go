@@ -70,9 +70,12 @@ func OpenFile(root string) (*Coordinator, error) {
 
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		if !c.persistFence(0) {
+		// Revision 1 establishes a new local epoch. It prevents pre-fence
+		// Plans (which could not have observed a durable fence) from being accepted.
+		if !c.persistFence(1) {
 			return nil, ErrFenceCorrupt
 		}
+		c.fenceRevision = 1
 		return c, nil
 	}
 	if err != nil {
