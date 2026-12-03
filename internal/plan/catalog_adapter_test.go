@@ -17,7 +17,7 @@ func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {
 		"name":  {Version: 1, Type: actioncatalog.TypeString},
 		"count": {Version: 1, Type: actioncatalog.TypeInteger, Default: json.Number("3"), HasDefault: true},
 	}, Required: []string{"name"}}
-	catalog, err := actioncatalog.New(
+	catalog, err := actioncatalog.NewHistorical(
 		actioncatalog.Definition{Action: &actioncatalog.ActionDefinition{ID: "action.test", Version: 1, Execution: actioncatalog.ExecutionPlanning, Risk: actioncatalog.Risk{Score: 1, Level: "low", Impact: "low", BlastRadius: "single"}, InputSchema: schema}},
 		actioncatalog.Definition{Operation: &actioncatalog.OperationDefinition{ID: "operation.test", Version: 1, ActionRefs: []actioncatalog.Ref{{ID: "action.test", Version: 1}}}},
 	)
