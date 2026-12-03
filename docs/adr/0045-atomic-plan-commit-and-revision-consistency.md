@@ -1,6 +1,6 @@
 # ADR-0045: Atomic Plan Commit и согласованность Revision
 
-- Статус: Accepted
+- Статус: In Progress
 - Дата: 2026-11-28
 - Связано: ADR-0035, ADR-0037, ADR-0038, ADR-0040…0044; ADR-0035…0038
 
@@ -49,7 +49,6 @@ Lane C фиксирует наблюдавшуюся DelegationRevision в Grant
 - Contract tests должны моделировать конкурентные изменения каждого revision source между Evaluate и Commit.
 - Отзыв/изменение после Commit всё равно блокирует последующие side effects через revalidation; immutable Plan не является бессрочным разрешением.
 
-
 ## Конкретный протокол Revision Fence для Phase 3
 
 ### Общая семантика
@@ -85,3 +84,25 @@ Lane C фиксирует наблюдавшуюся DelegationRevision в Grant
 17. В Phase 3 разрешены только источники revisions, для которых доказано участие в Fence. Любой неподключённый обязательный источник блокирует commit; нельзя временно исключить Principal/Identity/Grant/Delegation из vector ради упрощения.
 18. Успешный Commit фиксирует согласованное решение на момент commit, но не даёт бессрочного права на исполнение. Phase 4 и последующие фазы обязаны повторно проверять текущие authorization, policy, identity, delegation и action-specific target preconditions непосредственно перед side effects.
 19. Acceptance tests обязаны моделировать writer-before-commit, commit-before-writer, конкурентное создание/удаление policy/binding (phantom), изменение Target Group, grant/delegation и identity, сбой до/после durable commit, потерю audit outcome, повтор с тем же/другим idempotency digest, а также File coordinator bypass.
+
+## Статус реализации
+
+**In Progress — File persistence foundation реализована; Phase 3 production integration и PostgreSQL Revision Fence остаются незавершёнными.**
+
+### Реализовано и проверено
+
+- File Revision Coordinator: единый coordinator на экземпляр File store, общий для участвующих Target, Autonomy, Identity, Authorization, CredentialBinding и Plan persistence компонентов.
+- Durable File Journal с восстановлением после прерывания процесса, проверкой целостности и fail-closed поведением при неоднозначном/повреждённом состоянии.
+- Атомарная durable запись Plan и tenant-scoped idempotency record.
+- Approval persistence с атомарной проверкой переходов revoke согласно контракту ADR-0044 и последующим уточнениям Phase 3.
+- Approval Critical Audit recovery: стабильные идентификаторы логической операции, поиск исходного Intent, отсутствие повторного Intent после сбоя до receipt, reconciliation исходного Outcome после durable receipt; неразрешимое состояние остаётся fail-closed через `audit.ErrOutcomeUnknown`.
+- Windows runtime coverage для File Journal, Plan File Store и phase3file; интеграционные тесты сериализации реальных repository writers и CommitPlan read boundary.
+- Проверки после merge PR #336: CI, Windows runtime tests и CodeQL завершились успешно.
+
+### Осталось
+
+- **Lane D:** production integration Plan Service и TrustedPlanFactsResolver в Web/Desktop composition, с доказательством полного dependency graph и fail-closed поведения для отсутствующих источников.
+- **PostgreSQL:** Organization Revision Fence, транзакционная сериализация всех охватываемых writer paths, чтение trusted facts и атомарная запись Plan/idempotency в одной транзакции.
+- Проверка полного Phase 3 production path после завершения интеграции; до этого нельзя считать Phase 3 или весь ADR полностью реализованными.
+
+File implementation не даёт multi-process гарантий и не означает, что Web/PostgreSQL путь готов. Статус ADR станет Implemented только после завершения и проверки оставшихся частей.
