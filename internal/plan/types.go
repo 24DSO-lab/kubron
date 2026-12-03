@@ -180,20 +180,48 @@ func (v RevisionVector) canonical() RevisionVector {
 	return v
 }
 
+// PolicyFactRef binds an applied Autonomy aggregate to the exact immutable revision
+// used by the evaluator. Lists are canonicalized by Ref, then Revision.
+type PolicyFactRef struct {
+	Ref      string `json:"ref"`
+	Revision uint64 `json:"revision"`
+}
+
+func (r PolicyFactRef) Validate() error {
+	if !validID(r.Ref) || r.Revision == 0 {
+		return invalid("policy_fact_ref")
+	}
+	return nil
+}
+
+const PolicyDecisionVersion uint32 = 1
+
 type PolicyDecision struct {
-	PolicyRef       string   `json:"policy_ref"`
-	PolicyRevision  uint64   `json:"policy_revision"`
-	ProfileRef      string   `json:"profile_ref,omitempty"`
-	ProfileRevision uint64   `json:"profile_revision,omitempty"`
-	BindingRef      string   `json:"binding_ref,omitempty"`
-	BindingRevision uint64   `json:"binding_revision,omitempty"`
-	Decision        string   `json:"decision"`
-	Risk            uint8    `json:"risk"`
-	ReasonCodes     []string `json:"reason_codes,omitempty"`
+	// Version 0 is the original single-reference wire representation. It remains
+	// readable so existing immutable Plans retain their original canonical digest.
+	// New Plans must use Version 1 and the complete reference lists below.
+	Version uint32 `json:"version,omitempty"`
+
+	// Legacy fields are retained only for decoding and digest verification of
+	// version-0 Plans. Version-1 decisions must leave them empty.
+	PolicyRef       string `json:"policy_ref,omitempty"`
+	PolicyRevision  uint64 `json:"policy_revision,omitempty"`
+	ProfileRef      string `json:"profile_ref,omitempty"`
+	ProfileRevision uint64 `json:"profile_revision,omitempty"`
+	BindingRef      string `json:"binding_ref,omitempty"`
+	BindingRevision uint64 `json:"binding_revision,omitempty"`
+
+	NoApplicablePolicy bool            `json:"no_applicable_policy,omitempty"`
+	Policies           []PolicyFactRef `json:"policies,omitempty"`
+	Profiles           []PolicyFactRef `json:"profiles,omitempty"`
+	Bindings           []PolicyFactRef `json:"bindings,omitempty"`
+	Decision           string          `json:"decision"`
+	Risk               uint8           `json:"risk"`
+	ReasonCodes        []string        `json:"reason_codes,omitempty"`
 }
 
 func (p PolicyDecision) Validate() error {
-	if !validID(p.PolicyRef) || p.PolicyRevision == 0 || p.Risk > 100 {
+	if p.Risk > 100 {
 		return invalid("policy_decision")
 	}
 	switch autonomy.Mode(p.Decision) {
@@ -201,23 +229,78 @@ func (p PolicyDecision) Validate() error {
 	default:
 		return invalid("policy_decision")
 	}
-	if (p.ProfileRef == "") != (p.ProfileRevision == 0) || (p.BindingRef == "") != (p.BindingRevision == 0) {
-		return invalid("policy_binding")
-	}
-	if p.ProfileRef != "" && !validID(p.ProfileRef) {
-		return invalid("profile_ref")
-	}
-	if p.BindingRef != "" && !validID(p.BindingRef) {
-		return invalid("binding_ref")
+	switch p.Version {
+	case 0:
+		// Backward-compatible validation of the frozen single-policy contract.
+		if p.NoApplicablePolicy || len(p.Policies) != 0 || len(p.Profiles) != 0 || len(p.Bindings) != 0 ||
+			!validID(p.PolicyRef) || p.PolicyRevision == 0 {
+			return invalid("legacy_policy_decision")
+		}
+		if (p.ProfileRef == "") != (p.ProfileRevision == 0) || (p.BindingRef == "") != (p.BindingRevision == 0) {
+			return invalid("policy_binding")
+		}
+		if p.ProfileRef != "" && !validID(p.ProfileRef) {
+			return invalid("profile_ref")
+		}
+		if p.BindingRef != "" && !validID(p.BindingRef) {
+			return invalid("binding_ref")
+		}
+	case PolicyDecisionVersion:
+		if p.PolicyRef != "" || p.PolicyRevision != 0 || p.ProfileRef != "" || p.ProfileRevision != 0 ||
+			p.BindingRef != "" || p.BindingRevision != 0 {
+			return invalid("mixed_policy_decision_versions")
+		}
+		if p.NoApplicablePolicy {
+			if len(p.Policies) != 0 || len(p.Profiles) != 0 || len(p.Bindings) != 0 ||
+				autonomy.Mode(p.Decision) != autonomy.Observe || p.Risk != 0 ||
+				!containsString(p.ReasonCodes, "no_applicable_policy") {
+				return invalid("no_applicable_policy")
+			}
+		} else if len(p.Policies) == 0 {
+			return invalid("policy_references")
+		}
+		if err := validatePolicyFactRefs(p.Policies); err != nil {
+			return err
+		}
+		if err := validatePolicyFactRefs(p.Profiles); err != nil {
+			return err
+		}
+		if err := validatePolicyFactRefs(p.Bindings); err != nil {
+			return err
+		}
+	default:
+		return invalid("policy_decision_version")
 	}
 	for _, x := range p.ReasonCodes {
 		if !validID(x) {
 			return invalid("reason_code")
 		}
 	}
-	p.ReasonCodes = append([]string(nil), p.ReasonCodes...)
-	sort.Strings(p.ReasonCodes)
 	return nil
+}
+
+func validatePolicyFactRefs(refs []PolicyFactRef) error {
+	seen := make(map[string]struct{}, len(refs))
+	for _, ref := range refs {
+		if err := ref.Validate(); err != nil {
+			return err
+		}
+		key := ref.Ref + "/" + fmt.Sprint(ref.Revision)
+		if _, ok := seen[key]; ok {
+			return invalid("duplicate_policy_fact_ref")
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 type ApprovalRequirements struct {
@@ -395,7 +478,21 @@ func (p Payload) canonical() Payload {
 		p.Operation.Actions[i].CanonicalInputs = append(json.RawMessage(nil), p.Operation.Actions[i].CanonicalInputs...)
 	}
 	p.Policy.ReasonCodes = uniqueSorted(p.Policy.ReasonCodes)
+	p.Policy.Policies = canonicalPolicyFactRefs(p.Policy.Policies)
+	p.Policy.Profiles = canonicalPolicyFactRefs(p.Policy.Profiles)
+	p.Policy.Bindings = canonicalPolicyFactRefs(p.Policy.Bindings)
 	return p
+}
+
+func canonicalPolicyFactRefs(in []PolicyFactRef) []PolicyFactRef {
+	out := append([]PolicyFactRef(nil), in...)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Ref != out[j].Ref {
+			return out[i].Ref < out[j].Ref
+		}
+		return out[i].Revision < out[j].Revision
+	})
+	return out
 }
 
 type Draft struct {
