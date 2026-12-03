@@ -397,3 +397,32 @@ func TestAppendApprovalRejectsEventIDReuseAcrossPlanStreams(t *testing.T) {
 		t.Fatalf("second stream after rejected duplicate ID: %+v, %v", events, err)
 	}
 }
+func TestOpenRejectsApprovalIdempotencyDigestMismatch(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	root := t.TempDir()
+	s, err := Open(root, revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := validCommittedPlan(t, now)
+	commitForApprovalTest(t, s, p, "commit-approval-digest")
+	event := approvalFor(p, now, "approval-digest-integrity", plan.DecisionApprove)
+	if _, err := s.AppendApproval(context.Background(), p.Owner, "approval-digest-integrity-key", plan.Digest([]byte("approval-digest-integrity")), event); err != nil {
+		t.Fatal(err)
+	}
+	var doc approvalIdemDoc
+	if err := readJSON(filepath.Join(root, "approval-idempotency.json"), &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc.Records[0].RequestDigest = plan.Digest([]byte("tampered-request"))
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "approval-idempotency.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(root, revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }}); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("Open accepted mismatched Approval idempotency digest: %v", err)
+	}
+}
