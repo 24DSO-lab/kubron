@@ -245,8 +245,6 @@ func writeNewDurable(path string, data []byte, mode fs.FileMode) error {
 	return cerr
 }
 
-func replaceFile(oldPath,newPath string) error { return os.Rename(oldPath,newPath) }
-
 func sealManifest(m *manifest) error {
 	m.Checksum=""
 	b,err:=json.Marshal(m); if err!=nil { return err }
