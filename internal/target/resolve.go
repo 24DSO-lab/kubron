@@ -135,31 +135,11 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 	if err != nil {
 		return TargetSnapshot{}, ResolutionReport{}, err
 	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-
-	var startFence uint64
-	if publish && s.consistency != nil {
-		err := s.withConsistency(ctx, func(locked context.Context) error {
-			var currentErr error
-			startFence, currentErr = s.consistency.Current(locked)
-			if currentErr != nil {
-				return unavailable()
-			}
-			return nil
-		})
-		if err != nil {
-			if cerr := ctxFailure(parent, ctx); cerr != nil {
-				return TargetSnapshot{}, ResolutionReport{}, cerr
-			}
-			return TargetSnapshot{}, ResolutionReport{}, unavailable()
-		}
-	}
-	viewer, err := s.viewer(ctx, req.Actor)
+	viewer, err := s.viewer(parent, req.Actor)
 	if err != nil {
 		return TargetSnapshot{}, ResolutionReport{}, err
 	}
-	g, err := s.backend.GetGroup(ctx, viewer, req.GroupID)
+	g, err := s.backend.GetGroup(parent, viewer, req.GroupID)
 	if err != nil {
 		return TargetSnapshot{}, ResolutionReport{}, normalize(err)
 	}
@@ -172,6 +152,9 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 	if err := g.Selector.Validate(s.limits); err != nil {
 		return TargetSnapshot{}, ResolutionReport{}, err // сохранённый selector не должен превышать пределы
 	}
+
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
 
 	st := &runState{requester: req.Actor, maxTargets: maxTargets, budget: s.limits.MaxQueryBudget}
 	var states []*clusterState
@@ -195,89 +178,58 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 		cs.dropAmbiguous()
 	}
 
-	finish := func(finalCtx context.Context) (TargetSnapshot, ResolutionReport, error) {
-		if publish && s.consistency != nil {
-			current, err := s.consistency.Current(finalCtx)
-			if err != nil {
-				return TargetSnapshot{}, ResolutionReport{}, unavailable()
-			}
-			if current != startFence {
-				return TargetSnapshot{}, ResolutionReport{}, ErrGroupRevisionChanged
-			}
+	// Ownership мог измениться во время resolution: перечитываем доверенный каталог (ADR-0055).
+	for _, cs := range states {
+		if !cs.ok {
+			continue
 		}
-		// Ownership мог измениться во время resolution: перечитываем доверенный каталог
-		// под общей границей и удерживаем её до публикации snapshot.
-		for _, cs := range states {
-			if !cs.ok {
-				continue
-			}
-			co, err := s.owners.ResolveClusterOwner(finalCtx, cs.id)
-			if err != nil {
-				if cerr := ctxFailure(parent, finalCtx); cerr != nil {
-					return TargetSnapshot{}, ResolutionReport{}, cerr
-				}
-				return TargetSnapshot{}, ResolutionReport{}, unavailableReason(string(ReasonOwnershipUnresolved))
-			}
-			if now, serr := co.Scope(); serr != nil || now != cs.owner {
-				return TargetSnapshot{}, ResolutionReport{}, conflictReason(string(ReasonOwnershipUnresolved))
-			}
-		}
-
-		// Revision группы перепроверяется перед сохранением; окончательная гарантия —
-		// атомарная публикация backend'а внутри той же Coordinator boundary.
-		g2, err := s.backend.GetGroup(finalCtx, viewer, req.GroupID)
-		if err != nil {
-			if cerr := ctxFailure(parent, finalCtx); cerr != nil {
-				return TargetSnapshot{}, ResolutionReport{}, cerr
-			}
-			return TargetSnapshot{}, ResolutionReport{}, normalize(err)
-		}
-		if g2.Revision != g.Revision || g2.State != GroupActive {
-			return TargetSnapshot{}, ResolutionReport{}, ErrGroupRevisionChanged
-		}
-
-		rep := s.buildReport(g, states)
-		if !publish {
-			return TargetSnapshot{}, rep, nil
-		}
-		if !rep.IsComplete() {
-			return TargetSnapshot{}, rep, &Error{Kind: KindIncomplete}
-		}
-		id, err := s.newID("ts")
-		if err != nil {
-			return TargetSnapshot{}, rep, err
-		}
-		snap, err := NewSnapshot(rep, id, req.Actor)
-		if err != nil {
-			return TargetSnapshot{}, rep, err
-		}
-		pub, err := s.backend.PublishSnapshot(finalCtx, snap)
-		if err != nil {
-			if cerr := ctxFailure(parent, finalCtx); cerr != nil {
-				return TargetSnapshot{}, rep, cerr
-			}
-			return TargetSnapshot{}, rep, normalize(err)
-		}
-		return pub, rep, nil
-	}
-
-	if publish && s.consistency != nil && !s.consistency.Held(ctx) {
-		var snapshot TargetSnapshot
-		var report ResolutionReport
-		err := s.withConsistency(ctx, func(locked context.Context) error {
-			var finishErr error
-			snapshot, report, finishErr = finish(locked)
-			return finishErr
-		})
+		co, err := s.owners.ResolveClusterOwner(ctx, cs.id)
 		if err != nil {
 			if cerr := ctxFailure(parent, ctx); cerr != nil {
-				return TargetSnapshot{}, report, cerr
+				return TargetSnapshot{}, ResolutionReport{}, cerr
 			}
-			return TargetSnapshot{}, report, err
+			return TargetSnapshot{}, ResolutionReport{}, unavailableReason(string(ReasonOwnershipUnresolved))
 		}
-		return snapshot, report, nil
+		if now, serr := co.Scope(); serr != nil || now != cs.owner {
+			return TargetSnapshot{}, ResolutionReport{}, conflictReason(string(ReasonOwnershipUnresolved))
+		}
 	}
-	return finish(ctx)
+
+	// Revision группы перепроверяется перед сохранением; окончательная гарантия — атомарная публикация.
+	g2, err := s.backend.GetGroup(ctx, viewer, req.GroupID)
+	if err != nil {
+		if cerr := ctxFailure(parent, ctx); cerr != nil {
+			return TargetSnapshot{}, ResolutionReport{}, cerr
+		}
+		return TargetSnapshot{}, ResolutionReport{}, normalize(err)
+	}
+	if g2.Revision != g.Revision || g2.State != GroupActive {
+		return TargetSnapshot{}, ResolutionReport{}, ErrGroupRevisionChanged
+	}
+
+	rep := s.buildReport(g, states)
+	if !publish {
+		return TargetSnapshot{}, rep, nil
+	}
+	if !rep.IsComplete() {
+		return TargetSnapshot{}, rep, &Error{Kind: KindIncomplete}
+	}
+	id, err := s.newID("ts")
+	if err != nil {
+		return TargetSnapshot{}, rep, err
+	}
+	snap, err := NewSnapshot(rep, id, req.Actor)
+	if err != nil {
+		return TargetSnapshot{}, rep, err
+	}
+	pub, err := s.backend.PublishSnapshot(ctx, snap)
+	if err != nil {
+		if cerr := ctxFailure(parent, ctx); cerr != nil {
+			return TargetSnapshot{}, rep, cerr
+		}
+		return TargetSnapshot{}, rep, normalize(err)
+	}
+	return pub, rep, nil
 }
 
 // observeOwner получает доверенный owner кластера и проверяет совместимость с owner'ом группы. Неизвестный,
