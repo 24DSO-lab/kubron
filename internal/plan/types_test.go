@@ -217,3 +217,15 @@ func TestPolicyDecisionLegacyJSONRemainsReadable(t *testing.T) {
 		t.Fatalf("legacy fields were not preserved: %+v", decision)
 	}
 }
+
+func TestPolicyDecisionLegacyCanonicalEncodingIsUnchanged(t *testing.T) {
+	decision := PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 3, Decision: string(autonomy.Observe)}
+	raw, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"policy_ref":"policy-1","policy_revision":3,"decision":"observe","risk":0}`
+	if string(raw) != want {
+		t.Fatalf("legacy encoding changed: got %s, want %s", raw, want)
+	}
+}
