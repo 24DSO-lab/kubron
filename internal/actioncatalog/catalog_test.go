@@ -422,3 +422,33 @@ func TestTargetConstraintsRejectMalformedKinds(t *testing.T) {
 		})
 	}
 }
+
+
+func TestActionFactsRequireExactOperationAndActionVersions(t *testing.T) {
+	action := sampleAction("deployment.scale", 2)
+	action.Risk.Destructive = true
+	op := OperationDefinition{ID: "workload.scale", Version: 3, ActionRefs: []Ref{{ID: action.ID, Version: action.Version}}}
+	catalog := mustCatalog(t, actionDefinition(action), operationDefinition(op))
+	facts, err := catalog.ActionFacts(
+		Ref{ID: op.ID, Version: op.Version},
+		Ref{ID: action.ID, Version: action.Version},
+	)
+	if err != nil { t.Fatal(err) }
+	if facts.Operation != (Ref{ID: op.ID, Version: op.Version}) ||
+		facts.Action != (Ref{ID: action.ID, Version: action.Version}) ||
+		!facts.Risk.Destructive || facts.Execution != ExecutionMutating {
+		t.Fatalf("unexpected exact-version facts: %#v", facts)
+	}
+	facts.RequiredCapabilities[0].ID = "caller.mutated"
+	again, err := catalog.ActionFacts(Ref{ID: op.ID, Version: op.Version}, Ref{ID: action.ID, Version: action.Version})
+	if err != nil { t.Fatal(err) }
+	if again.RequiredCapabilities[0].ID != "workload.scale" {
+		t.Fatal("action facts share mutable capability metadata")
+	}
+	if _, err := catalog.ActionFacts(Ref{ID: op.ID, Version: op.Version + 1}, Ref{ID: action.ID, Version: action.Version}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown Operation version was accepted: %v", err)
+	}
+	if _, err := catalog.ActionFacts(Ref{ID: op.ID, Version: op.Version}, Ref{ID: action.ID, Version: action.Version + 1}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unreferenced Action version was accepted: %v", err)
+	}
+}
