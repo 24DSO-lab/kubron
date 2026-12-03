@@ -238,12 +238,12 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 		for _,r:=range idem.Records {if sameOwner(r.Owner,owner)&&r.Key==key {if r.RequestDigest!=digest{return plan.ErrConflict};for _,st:=range streams.Streams{if st.PlanID==r.PlanID&&sameOwner(st.Owner,owner){for _,e:=range st.Events{if e.ID==r.EventID{out=plan.ApprovalReceipt{Event:e,RequestDigest:digest};return nil}}}};return plan.ErrUnavailable}}
 		var committed *plan.Plan
 		for i:=range plans.Plans {if plans.Plans[i].ID==event.PlanID&&sameOwner(plans.Plans[i].Owner,owner){committed=&plans.Plans[i];break}}
-		if committed==nil||plan.ValidateApprovalForPlan(*committed,event)!=nil{return plan.ApprovalReceipt{},plan.ErrApproval}
+		if committed==nil||plan.ValidateApprovalForPlan(*committed,event)!=nil{return plan.ErrApproval}
 		idx:=-1
 		for i:=range streams.Streams {if streams.Streams[i].PlanID==event.PlanID&&sameOwner(streams.Streams[i].Owner,owner){idx=i;break}}
 		var events []plan.ApprovalEvent
 		if idx>=0 {events=append(events,streams.Streams[idx].Events...)}
-		for _,existing:=range events { if existing.ID==event.ID { return plan.ApprovalReceipt{},plan.ErrConflict } }
+		for _,existing:=range events { if existing.ID==event.ID { return plan.ErrConflict } }
 		if event.Decision==plan.DecisionRevoke {
 			var target *plan.ApprovalEvent
 			transitioned:=map[string]bool{}
