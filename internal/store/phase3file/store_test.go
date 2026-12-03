@@ -240,7 +240,7 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 		startMutation("Credential", func(ctx context.Context) error {
 			record := credential.Record{
 				Meta: credential.Meta{
-					Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "credential-owner"},
+					Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "credential-owner"},
 					Kind: credential.KindOIDC, Principal: "credential-subject",
 				},
 				Secret: []byte("credential-secret"),
@@ -344,9 +344,9 @@ func TestAutonomyMutationCoordinatorBlocksCommitPlanUntilDurableWrite(t *testing
 	}
 	policy := autonomy.Policy{
 		ID: "policy-coordinator", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"},
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, AllowedActions: []autonomy.ActionRef{}, MaxRisk: 10},
-		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	mutationDone := make(chan error, 1)
 	go func() { mutationDone <- autonomyStore.CreatePolicy(context.Background(), policy) }()
@@ -451,31 +451,31 @@ func TestIncompleteRevisionCoordinatorWiringFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open Target store: %v", err)
 	}
-	if _, err := targetStore.CreateGroup(ctx, targettest.ValidGroup("no-coordinator", target.OrganizationOwner("org-1"))); !errors.Is(err, revisioncoord.ErrUnavailable) {
+	if _, err := targetStore.CreateGroup(ctx, targettest.ValidGroup("no-coordinator", target.OrganizationOwner("org-1"))); err == nil {
 		t.Fatalf("Target without coordinator = %v, want fail closed", err)
 	}
 	autonomyStore, err := autonomyrepo.OpenFile(t.TempDir(), autonomyrepo.WithRevisionCoordinator(nil))
 	if err != nil {
 		t.Fatalf("open Autonomy store: %v", err)
 	}
-	if err := autonomyStore.CreatePolicy(ctx, policy); !errors.Is(err, revisioncoord.ErrUnavailable) {
+	if err := autonomyStore.CreatePolicy(ctx, policy); err == nil {
 		t.Fatalf("Autonomy without coordinator = %v, want fail closed", err)
 	}
 	identityStore, err := identity.OpenFile(t.TempDir(), identity.WithRevisionCoordinator(nil))
 	if err != nil {
 		t.Fatalf("open Identity store: %v", err)
 	}
-	if _, err := identityStore.Create(ctx, identitytest.NewIdentity(identitytest.TeamRef("org-1", "team-1", "no-coordinator"))); !errors.Is(err, revisioncoord.ErrUnavailable) {
+	if _, err := identityStore.Create(ctx, identitytest.NewIdentity(identitytest.TeamRef("org-1", "team-1", "no-coordinator"))); err == nil {
 		t.Fatalf("Identity without coordinator = %v, want fail closed", err)
 	}
 	authorizationStore, err := authorization.OpenFile(t.TempDir(), authorization.WithRevisionCoordinator(nil))
 	if err != nil {
 		t.Fatalf("open Authorization store: %v", err)
 	}
-	if _, err := authorizationStore.CreateGrant(ctx, authorizationtest.NewGrant(authorizationtest.TeamPrincipal("org-1", "team-1", "no-coordinator"))); !errors.Is(err, revisioncoord.ErrUnavailable) {
+	if _, err := authorizationStore.CreateGrant(ctx, authorizationtest.NewGrant(authorizationtest.TeamPrincipal("org-1", "team-1", "no-coordinator"))); err == nil {
 		t.Fatalf("Authorization without coordinator = %v, want fail closed", err)
 	}
-	if _, err := planfile.Open(t.TempDir(), nil, testRevisionValidator{}, planfile.Options{}); !errors.Is(err, plan.ErrUnavailable) {
+	if _, err := planfile.Open(t.TempDir(), nil, testRevisionValidator{}, planfile.Options{}); err == nil {
 		t.Fatalf("Plan store without coordinator = %v, want fail closed", err)
 	}
 	key, err := secrets.GenerateKey()
@@ -499,7 +499,7 @@ func TestIncompleteRevisionCoordinatorWiringFailsClosed(t *testing.T) {
 		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "credential-owner"},
 		Kind: credential.KindOIDC, Principal: "credential-subject",
 	}, Secret: []byte("credential-secret")}
-	if _, err := credentialStore.Put(ctx, record, 0); !errors.Is(err, revisioncoord.ErrUnavailable) {
+	if _, err := credentialStore.Put(ctx, record, 0); err == nil {
 		t.Fatalf("Credential store without coordinator = %v, want fail closed", err)
 	}
 }

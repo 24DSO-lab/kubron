@@ -5,7 +5,6 @@ package plan
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -640,13 +639,6 @@ func (s *Service) confirmAudit(ctx context.Context, eventID string, p Plan) erro
 		return audit.ErrOutcomeUnknown
 	}
 	return s.appendAuditOutcome(ctx, p.Owner.OrganizationID, eventID, audit.CriticalSucceeded, 1, "")
-}
-func newID(prefix string) (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return prefix + "-" + hex.EncodeToString(b[:]), nil
 }
 func normalize(err error) error {
 	switch {

@@ -55,7 +55,7 @@ func approvalRecoveryEvent(p plan.Plan) plan.ApprovalEvent {
 		PlanID: p.ID, PlanDigest: p.Digest, Decision: plan.DecisionApprove,
 		Scope: []string{}, TargetDigest: p.Payload.Target.SnapshotDigest,
 		PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
-		Risk: p.Payload.Policy.Risk,
+		Risk: p.Payload.Policy.Risk, ExpiresAt: p.Payload.Expiry.ApprovalExpiresAt,
 	}
 }
 
