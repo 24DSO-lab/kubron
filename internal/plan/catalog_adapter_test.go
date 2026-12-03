@@ -6,24 +6,42 @@ package plan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 )
 
-func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {
+func currentCatalogForAdapterTest(t *testing.T) (*actioncatalog.Catalog, actioncatalog.Schema) {
+	t.Helper()
 	schema := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeObject, Properties: map[string]actioncatalog.Schema{
 		"name":  {Version: 1, Type: actioncatalog.TypeString},
 		"count": {Version: 1, Type: actioncatalog.TypeInteger, Default: json.Number("3"), HasDefault: true},
 	}, Required: []string{"name"}}
+	action := actioncatalog.ActionDefinition{
+		ID: "action.test", Version: 1, ContractVersion: actioncatalog.SupportedActionContractVersion,
+		Execution:     actioncatalog.ExecutionPlanning,
+		Risk:          actioncatalog.Risk{Score: 1, Level: "low", Impact: "low", BlastRadius: "single"},
+		Targets:       &actioncatalog.TargetConstraints{Scope: actioncatalog.ResourceScopeNamespace},
+		Authorization: &actioncatalog.AuthorizationRequirements{},
+		Budget:        &actioncatalog.ExecutionBudget{TimeoutMillis: 1000, MaxTargets: 1, MaxRequests: 1},
+		Audit:         &actioncatalog.AuditRequirements{Events: []string{"action.intent"}},
+		InputSchema:   schema,
+	}
+	op := actioncatalog.OperationDefinition{ID: "operation.test", Version: 1, ActionRefs: []actioncatalog.Ref{{ID: action.ID, Version: action.Version}}}
 	catalog, err := actioncatalog.New(
-		actioncatalog.Definition{Action: &actioncatalog.ActionDefinition{ID: "action.test", Version: 1, Execution: actioncatalog.ExecutionPlanning, Risk: actioncatalog.Risk{Score: 1, Level: "low", Impact: "low", BlastRadius: "single"}, InputSchema: schema}},
-		actioncatalog.Definition{Operation: &actioncatalog.OperationDefinition{ID: "operation.test", Version: 1, ActionRefs: []actioncatalog.Ref{{ID: "action.test", Version: 1}}}},
+		actioncatalog.Definition{Action: &action},
+		actioncatalog.Definition{Operation: &op},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return catalog, schema
+}
+
+func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {
+	catalog, schema := currentCatalogForAdapterTest(t)
 	raw, _ := json.Marshal(map[string]any{"name": "demo"})
 	values, expected, err := actioncatalog.NormalizeAndDigest(schema, map[string]any{"name": "demo"})
 	if err != nil {
@@ -53,5 +71,35 @@ func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {
 	}
 	if reverseDigest != got.Actions[0].InputDigest {
 		t.Fatalf("B-to-A digest mismatch: %s != %s", reverseDigest, got.Actions[0].InputDigest)
+	}
+}
+
+func TestCatalogAdapterRejectsHistoricalCatalogButKeepsReferencesResolvable(t *testing.T) {
+	schema := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeObject, Properties: map[string]actioncatalog.Schema{
+		"name": {Version: 1, Type: actioncatalog.TypeString},
+	}, Required: []string{"name"}}
+	action := actioncatalog.ActionDefinition{
+		ID: "action.test", Version: 1, Execution: actioncatalog.ExecutionPlanning,
+		Risk:        actioncatalog.Risk{Score: 1, Level: "low", Impact: "low", BlastRadius: "single"},
+		InputSchema: schema,
+	}
+	op := actioncatalog.OperationDefinition{ID: "operation.test", Version: 1, ActionRefs: []actioncatalog.Ref{{ID: action.ID, Version: action.Version}}}
+	catalog, err := actioncatalog.NewHistorical(
+		actioncatalog.Definition{Action: &action},
+		actioncatalog.Definition{Operation: &op},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Action(actioncatalog.Ref{ID: "action.test", Version: 1}); err != nil {
+		t.Fatalf("historical Action reference is no longer resolvable: %v", err)
+	}
+	_, _, err = (CatalogAdapter{Catalog: catalog}).NormalizeOperation(
+		context.Background(),
+		OperationRef{ID: "operation.test", Version: 1},
+		[]ActionInput{{Action: ActionRef{ID: "action.test", Version: 1}, SchemaVersion: 1, CanonicalInputs: []byte(`{"name":"demo"}`)}},
+	)
+	if !errors.Is(err, actioncatalog.ErrHistoricalCatalog) {
+		t.Fatalf("ordinary CatalogAdapter bypassed historical catalog restriction: %v", err)
 	}
 }

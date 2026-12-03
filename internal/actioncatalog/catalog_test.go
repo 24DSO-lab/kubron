@@ -24,9 +24,25 @@ func actionDefinition(def ActionDefinition) Definition       { return Definition
 func operationDefinition(def OperationDefinition) Definition { return Definition{Operation: &def} }
 
 func sampleAction(id string, version uint64) ActionDefinition {
+	idempotency := ContractRef{ID: "deployment.scale.idempotency", Version: 1}
+	verification := ContractRef{ID: "deployment.scale.verify", Version: 1}
 	return ActionDefinition{
-		ID: id, Version: version, Execution: ExecutionMutating,
+		ID: id, Version: version, ContractVersion: SupportedActionContractVersion, Execution: ExecutionMutating,
 		Risk: Risk{Score: 40, Level: "medium", Impact: "workload", BlastRadius: "namespace"},
+		Targets: &TargetConstraints{
+			Scope:        ResourceScopeObject,
+			AllowedKinds: []ResourceKind{{Group: "apps", Version: "v1", Kind: "Deployment", Scope: ResourceScopeNamespace}},
+			RequireUID:   true, RequireResourceVersion: true,
+		},
+		Authorization:  &AuthorizationRequirements{RequiredCapabilities: []CapabilityRequirement{{ID: "workload.scale"}}},
+		Preconditions:  []ContractRef{{ID: "deployment.exists", Version: 1}},
+		Postconditions: []ContractRef{{ID: "deployment.replicas", Version: 1}},
+		Retry:          RetryAfterReconciliation,
+		Idempotency:    &idempotency,
+		Verification:   &verification,
+		Recovery:       &RecoveryContract{Class: RecoveryManualReconciliation, Reconciliation: ContractRef{ID: "deployment.scale.reconcile", Version: 1}},
+		Budget:         &ExecutionBudget{TimeoutMillis: 30000, MaxTargets: 1, MaxRequests: 3},
+		Audit:          &AuditRequirements{Critical: true, Events: []string{"action.intent", "action.outcome"}},
 		InputSchema: Schema{Version: 1, Type: TypeObject, Properties: map[string]Schema{
 			"namespace": {Version: 1, Type: TypeString, HasDefault: true, Default: "default", MinLength: ptr(uint32(1)), MaxLength: ptr(uint32(63))},
 			"replicas":  {Version: 1, Type: TypeInteger, Minimum: ptr(int64(0)), Maximum: ptr(int64(20))},
@@ -34,6 +50,22 @@ func sampleAction(id string, version uint64) ActionDefinition {
 	}
 }
 
+func sampleLegacyAction() ActionDefinition {
+	a := sampleAction("deployment.scale", 1)
+	a.ContractVersion = 0
+	a.Targets = nil
+	a.Authorization = nil
+	a.Preconditions = nil
+	a.Postconditions = nil
+	a.Approvals = nil
+	a.Retry = ""
+	a.Idempotency = nil
+	a.Verification = nil
+	a.Recovery = nil
+	a.Budget = nil
+	a.Audit = nil
+	return a
+}
 func TestCatalogVersionRegistrationOrderIndependent(t *testing.T) {
 	action := sampleAction("deployment.scale", 1)
 	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action.ID, Version: 1}}}
@@ -183,5 +215,402 @@ func TestNumberNormalizationIsExactAndCanonical(t *testing.T) {
 	}
 	if _, err := Normalize(schema, map[string]any{"ratio": json.Number("9007199254740993")}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unsafe numeric magnitude was accepted: %v", err)
+	}
+}
+
+func TestActionRiskMetadataUsesTypedCanonicalTokens(t *testing.T) {
+	cases := map[string]func(*ActionDefinition){
+		"empty level":       func(a *ActionDefinition) { a.Risk.Level = "" },
+		"whitespace":        func(a *ActionDefinition) { a.Risk.Level = "high risk" },
+		"uppercase":         func(a *ActionDefinition) { a.Risk.Impact = "Workload" },
+		"leading separator": func(a *ActionDefinition) { a.Risk.BlastRadius = "_team" },
+		"too long":          func(a *ActionDefinition) { a.Risk.Level = RiskLevel("a" + string(make([]byte, 64))) },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			mutate(&def)
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected invalid risk metadata, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCatalogDigestChangesForRiskMetadata(t *testing.T) {
+	before := sampleAction("deployment.inspect", 1)
+	after := before
+	after.Risk.Score++
+	a := mustCatalog(t, actionDefinition(before))
+	b := mustCatalog(t, actionDefinition(after))
+	av, err := a.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bv, err := b.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if av == bv {
+		t.Fatal("security-relevant risk change did not change catalog digest")
+	}
+}
+
+func TestSchemaRejectsIgnoredFields(t *testing.T) {
+	base := Schema{Version: 1, Type: TypeObject, Properties: map[string]Schema{
+		"value": {Version: 1, Type: TypeString},
+	}}
+	cases := map[string]func(*Schema){
+		"additional properties on scalar": func(s *Schema) {
+			child := s.Properties["value"]
+			child.AdditionalProperties = true
+			s.Properties["value"] = child
+		},
+		"default without enable flag": func(s *Schema) {
+			child := s.Properties["value"]
+			child.Default = "silently-ignored"
+			s.Properties["value"] = child
+		},
+		"array bounds on object": func(s *Schema) {
+			s.MinItems = ptr(uint32(1))
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			schema := cloneSchema(base)
+			mutate(&schema)
+			if _, err := Normalize(schema, map[string]any{"value": "ok"}); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected ignored schema field to be rejected, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCanonicalizationV1PreservesExistingDefinitionDigest(t *testing.T) {
+	catalog, err := NewHistorical(actionDefinition(sampleLegacyAction()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := catalog.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "sha256:e94a511aff456eebf619b7e0ad08ddb1d8da38c1febdebc56470fda6c9de5298"
+	if got != want {
+		t.Fatalf("canonicalization v1 digest changed: got %s want %s", got, want)
+	}
+}
+
+func TestMutatingActionRequiresCompleteSafetyContract(t *testing.T) {
+	cases := map[string]func(*ActionDefinition){
+		"preconditions":        func(a *ActionDefinition) { a.Preconditions = nil },
+		"postconditions":       func(a *ActionDefinition) { a.Postconditions = nil },
+		"idempotency":          func(a *ActionDefinition) { a.Idempotency = nil },
+		"verification":         func(a *ActionDefinition) { a.Verification = nil },
+		"reconciliation":       func(a *ActionDefinition) { a.Recovery.Reconciliation = ContractRef{} },
+		"retry classification": func(a *ActionDefinition) { a.Retry = "" },
+		"timeout":              func(a *ActionDefinition) { a.Budget.TimeoutMillis = 0 },
+		"target budget":        func(a *ActionDefinition) { a.Budget.MaxTargets = 0 },
+		"request budget":       func(a *ActionDefinition) { a.Budget.MaxRequests = 0 },
+		"critical audit":       func(a *ActionDefinition) { a.Audit.Critical = false },
+		"audit events":         func(a *ActionDefinition) { a.Audit.Events = nil },
+		"recovery class":       func(a *ActionDefinition) { a.Recovery.Class = "" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			mutate(&def)
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected incomplete mutating contract to fail, got %v", err)
+			}
+		})
+	}
+}
+
+func TestActionMetadataCanonicalizesSetFields(t *testing.T) {
+	a := sampleAction("deployment.scale", 1)
+	b := sampleAction("deployment.scale", 1)
+	b.Targets.AllowedKinds = []ResourceKind{
+		{Group: "batch", Version: "v1", Kind: "Job", Scope: ResourceScopeNamespace},
+		a.Targets.AllowedKinds[0],
+	}
+	a.Targets.AllowedKinds = []ResourceKind{
+		a.Targets.AllowedKinds[0],
+		{Group: "batch", Version: "v1", Kind: "Job", Scope: ResourceScopeNamespace},
+	}
+	a.Authorization.RequiredCapabilities = []CapabilityRequirement{{ID: "workload.scale"}, {ID: "workload.read"}}
+	b.Authorization.RequiredCapabilities = []CapabilityRequirement{{ID: "workload.read"}, {ID: "workload.scale"}}
+	a.Preconditions = []ContractRef{{ID: "target.exists", Version: 1}, {ID: "identity.valid", Version: 2}}
+	b.Preconditions = []ContractRef{{ID: "identity.valid", Version: 2}, {ID: "target.exists", Version: 1}}
+	a.Audit.Events = []string{"action.intent", "action.outcome"}
+	b.Audit.Events = []string{"action.outcome", "action.intent"}
+	ca := mustCatalog(t, actionDefinition(a))
+	cb := mustCatalog(t, actionDefinition(b))
+	av, err := ca.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bv, err := cb.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if av != bv {
+		t.Fatalf("set ordering changed catalog digest: %s != %s", av, bv)
+	}
+}
+
+func TestCatalogRegistryResolvesHistoricalSnapshots(t *testing.T) {
+	v1, err := NewHistorical(actionDefinition(sampleLegacyAction()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2 := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)), actionDefinition(sampleAction("deployment.scale", 2)))
+	v1Version, err := v1.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2Version, err := v2.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewRegistry(v1, v2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := registry.Resolve(v1Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Action(Ref{ID: "deployment.scale", Version: 1}); err != nil {
+		t.Fatalf("historical action version unavailable: %v", err)
+	}
+	current, err := registry.Resolve(v2Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := current.Action(Ref{ID: "deployment.scale", Version: 2}); err != nil {
+		t.Fatalf("current action version unavailable: %v", err)
+	}
+	if _, err := registry.Resolve("sha256:0000000000000000000000000000000000000000000000000000000000000000"); !errors.Is(err, ErrCatalogVersionNotFound) {
+		t.Fatalf("unknown catalog version was not rejected: %v", err)
+	}
+}
+
+func TestCatalogRejectsInvalidCompensationReference(t *testing.T) {
+	def := sampleAction("deployment.scale", 1)
+	def.Recovery.Class = RecoveryCompensationAction
+	def.Recovery.CompensationAction = &Ref{ID: "missing.compensation", Version: 1}
+	if _, err := New(actionDefinition(def)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected missing compensation action to fail closed, got %v", err)
+	}
+}
+
+func TestCatalogDigestChangesForSafetyContract(t *testing.T) {
+	before := sampleAction("deployment.scale", 1)
+	after := sampleAction("deployment.scale", 1)
+	after.Verification.Version++
+	a := mustCatalog(t, actionDefinition(before))
+	b := mustCatalog(t, actionDefinition(after))
+	av, err := a.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bv, err := b.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if av == bv {
+		t.Fatal("safety contract change did not change catalog digest")
+	}
+}
+
+func TestSchemaSetOrderingDoesNotChangeCatalogDigest(t *testing.T) {
+	a := sampleAction("deployment.scale", 1)
+	b := sampleAction("deployment.scale", 1)
+	a.InputSchema.Required = []string{"replicas", "namespace"}
+	b.InputSchema.Required = []string{"namespace", "replicas"}
+	a.InputSchema.Properties["mode"] = Schema{Version: 1, Type: TypeString, Enum: []string{"safe", "fast"}}
+	b.InputSchema.Properties["mode"] = Schema{Version: 1, Type: TypeString, Enum: []string{"fast", "safe"}}
+	ca := mustCatalog(t, actionDefinition(a))
+	cb := mustCatalog(t, actionDefinition(b))
+	av, err := ca.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bv, err := cb.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if av != bv {
+		t.Fatalf("schema set ordering changed catalog digest: %s != %s", av, bv)
+	}
+}
+
+func TestTargetConstraintsRejectMalformedKinds(t *testing.T) {
+	cases := map[string]func(*ActionDefinition){
+		"missing kind":           func(a *ActionDefinition) { a.Targets.AllowedKinds[0].Kind = "" },
+		"invalid group":          func(a *ActionDefinition) { a.Targets.AllowedKinds[0].Group = "apps/" },
+		"invalid version":        func(a *ActionDefinition) { a.Targets.AllowedKinds[0].Version = "v1 beta" },
+		"uid missing for object": func(a *ActionDefinition) { a.Targets.RequireUID = false },
+		"resource version for collection": func(a *ActionDefinition) {
+			a.Targets.Scope = ResourceScopeResource
+			a.Targets.RequireUID = false
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			mutate(&def)
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected invalid target constraints, got %v", err)
+			}
+		})
+	}
+}
+
+func TestActionFactsRequireExactOperationAndActionVersions(t *testing.T) {
+	action := sampleAction("deployment.scale", 2)
+	action.Risk.Destructive = true
+	op := OperationDefinition{ID: "workload.scale", Version: 3, ActionRefs: []Ref{{ID: action.ID, Version: action.Version}}}
+	catalog := mustCatalog(t, actionDefinition(action), operationDefinition(op))
+	facts, err := catalog.ActionFacts(
+		Ref{ID: op.ID, Version: op.Version},
+		Ref{ID: action.ID, Version: action.Version},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Historical || facts.Operation != (Ref{ID: op.ID, Version: op.Version}) ||
+		facts.Action != (Ref{ID: action.ID, Version: action.Version}) ||
+		!facts.Risk.Destructive || facts.Execution != ExecutionMutating {
+		t.Fatalf("unexpected exact-version facts: %#v", facts)
+	}
+	facts.RequiredCapabilities[0].ID = "caller.mutated"
+	again, err := catalog.ActionFacts(Ref{ID: op.ID, Version: op.Version}, Ref{ID: action.ID, Version: action.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.RequiredCapabilities[0].ID != "workload.scale" {
+		t.Fatal("action facts share mutable capability metadata")
+	}
+	if _, err := catalog.ActionFacts(Ref{ID: op.ID, Version: op.Version + 1}, Ref{ID: action.ID, Version: action.Version}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown Operation version was accepted: %v", err)
+	}
+	if _, err := catalog.ActionFacts(Ref{ID: op.ID, Version: op.Version}, Ref{ID: action.ID, Version: action.Version + 1}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unreferenced Action version was accepted: %v", err)
+	}
+}
+
+func TestActionDefinitionCopiesSafetyMetadata(t *testing.T) {
+	def := sampleAction("deployment.scale", 1)
+	catalog := mustCatalog(t, actionDefinition(def))
+	def.Targets.AllowedKinds[0].Kind = "Pod"
+	def.Authorization.RequiredCapabilities[0].ID = "mutated"
+	def.Preconditions[0].ID = "mutated"
+	def.Audit.Events[0] = "mutated"
+	loaded, err := catalog.Action(Ref{ID: "deployment.scale", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Targets.AllowedKinds[0].Kind = "Pod"
+	loaded.Authorization.RequiredCapabilities[0].ID = "mutated"
+	loaded.Preconditions[0].ID = "mutated"
+	loaded.Audit.Events[0] = "mutated"
+	again, err := catalog.Action(Ref{ID: "deployment.scale", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Targets.AllowedKinds[0].Kind != "Deployment" ||
+		again.Authorization.RequiredCapabilities[0].ID != "workload.scale" ||
+		again.Preconditions[0].ID != "deployment.exists" ||
+		again.Audit.Events[0] != "action.intent" {
+		t.Fatalf("caller mutated registered safety metadata: %#v", again)
+	}
+}
+
+func TestHistoricalCatalogIsExplicitlyReadOnlyMetadata(t *testing.T) {
+	legacy := actionDefinition(sampleLegacyAction())
+	if _, err := New(legacy); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("new catalog accepted a legacy definition without typed safety metadata: %v", err)
+	}
+	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: "deployment.scale", Version: 1}}}
+	catalog, err := NewHistorical(legacy, operationDefinition(op))
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := catalog.ActionFacts(
+		Ref{ID: "workload.scale", Version: 1},
+		Ref{ID: "deployment.scale", Version: 1},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !facts.Historical {
+		t.Fatal("legacy catalog facts were not marked historical")
+	}
+	if _, err := catalog.ExecutionAdapter(Ref{ID: "deployment.scale", Version: 1}); !errors.Is(err, ErrExecutionUnavailable) {
+		t.Fatalf("historical action unexpectedly became executable: %v", err)
+	}
+}
+
+func TestNewRejectsLegacyPlanningDefinitions(t *testing.T) {
+	legacy := sampleLegacyAction()
+	legacy.Execution = ExecutionPlanning
+	if _, err := New(actionDefinition(legacy)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("new catalog accepted legacy planning definition without typed safety metadata: %v", err)
+	}
+}
+
+func TestCompensationCyclesAreRejected(t *testing.T) {
+	first := sampleAction("deployment.scale", 1)
+	second := sampleAction("deployment.rollback", 1)
+	first.Recovery.Class = RecoveryCompensationAction
+	first.Recovery.CompensationAction = &Ref{ID: second.ID, Version: second.Version}
+	second.Recovery.Class = RecoveryCompensationAction
+	second.Recovery.CompensationAction = &Ref{ID: first.ID, Version: first.Version}
+	if _, err := New(actionDefinition(first), actionDefinition(second)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("recursive compensation cycle was accepted: %v", err)
+	}
+}
+
+// TestCriticalAuditEventsUseTheADR0038Protocol rejects arbitrary event-like identifiers.
+func TestCriticalAuditEventsUseTheADR0038Protocol(t *testing.T) {
+	valid := sampleAction("deployment.scale", 1)
+	if _, err := New(actionDefinition(valid)); err != nil {
+		t.Fatalf("protocol intent/outcome events were rejected: %v", err)
+	}
+
+	for _, event := range []string{"action.unknown", "critical.intent", "delete.pod", "action.intent.extra"} {
+		t.Run(event, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			def.Audit.Events = []string{event, "action.outcome"}
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("unregistered critical event %q was accepted: %v", event, err)
+			}
+		})
+	}
+
+	for _, events := range [][]string{{"action.intent"}, {"action.outcome"}, {}} {
+		def := sampleAction("deployment.scale", 1)
+		def.Audit.Events = events
+		if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("mutating action without both intent and outcome was accepted: events=%v err=%v", events, err)
+		}
+	}
+}
+
+// TestNonCriticalAuditEventsRemainExtensible ensures the Critical Audit taxonomy does not
+// become a second registry for ordinary best-effort audit event names.
+func TestNonCriticalAuditEventsRemainExtensible(t *testing.T) {
+	def := sampleAction("deployment.inspect", 1)
+	def.Execution = ExecutionPlanning
+	def.Retry = ""
+	def.Idempotency = nil
+	def.Verification = nil
+	def.Recovery = nil
+	def.Audit.Critical = false
+	def.Audit.Events = []string{"operation.preview"}
+	if _, err := New(actionDefinition(def)); err != nil {
+		t.Fatalf("ordinary non-critical audit event was rejected: %v", err)
 	}
 }
