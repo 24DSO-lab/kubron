@@ -139,7 +139,6 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 	return s, nil
 }
 
-
 func ownerKey(owner plan.OwnerScope) string {
 	return string(owner.Kind) + "\x00" + owner.OrganizationID + "\x00" + owner.TeamID
 }
