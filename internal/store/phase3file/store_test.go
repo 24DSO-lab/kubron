@@ -284,6 +284,18 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 			t.Errorf("%s mutation after CommitPlan released coordinator: %v", mutation.name, err)
 		}
 	}
+	if err := store.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		got, err := store.Coord.Current(ctx)
+		if err != nil {
+			return err
+		}
+		if got != 9 {
+			t.Errorf("durable local fence = %d, want 9 after two seed writes and seven protected mutations", got)
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("read durable local fence: %v", err)
+	}
 }
 
 type blockingAtomicFS struct {
