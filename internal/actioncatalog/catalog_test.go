@@ -452,3 +452,27 @@ func TestActionFactsRequireExactOperationAndActionVersions(t *testing.T) {
 		t.Fatalf("unreferenced Action version was accepted: %v", err)
 	}
 }
+
+
+func TestActionDefinitionCopiesSafetyMetadata(t *testing.T) {
+	def := sampleAction("deployment.scale", 1)
+	catalog := mustCatalog(t, actionDefinition(def))
+	def.Targets.AllowedKinds[0].Kind = "Pod"
+	def.Authorization.RequiredCapabilities[0].ID = "mutated"
+	def.Preconditions[0].ID = "mutated"
+	def.Audit.Events[0] = "mutated"
+	loaded, err := catalog.Action(Ref{ID: "deployment.scale", Version: 1})
+	if err != nil { t.Fatal(err) }
+	loaded.Targets.AllowedKinds[0].Kind = "Pod"
+	loaded.Authorization.RequiredCapabilities[0].ID = "mutated"
+	loaded.Preconditions[0].ID = "mutated"
+	loaded.Audit.Events[0] = "mutated"
+	again, err := catalog.Action(Ref{ID: "deployment.scale", Version: 1})
+	if err != nil { t.Fatal(err) }
+	if again.Targets.AllowedKinds[0].Kind != "Deployment" ||
+		again.Authorization.RequiredCapabilities[0].ID != "workload.scale" ||
+		again.Preconditions[0].ID != "deployment.exists" ||
+		again.Audit.Events[0] != "action.intent" {
+		t.Fatalf("caller mutated registered safety metadata: %#v", again)
+	}
+}
