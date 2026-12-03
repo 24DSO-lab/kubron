@@ -349,7 +349,7 @@ func (b *Backend) DeactivateGroup(ctx context.Context, req target.DeactivateGrou
 	if err != nil {
 		return target.Group{}, err
 	}
-	if err := b.commitGroup(next); err != nil {
+	if err := b.commitGroup(ctx, next); err != nil {
 		return target.Group{}, err
 	}
 	return next.Clone(), nil
