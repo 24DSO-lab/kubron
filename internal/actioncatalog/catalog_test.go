@@ -251,3 +251,16 @@ func TestSchemaRejectsIgnoredFields(t *testing.T) {
 		})
 	}
 }
+
+
+func TestCanonicalizationV1PreservesExistingDefinitionDigest(t *testing.T) {
+	catalog := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)))
+	got, err := catalog.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "sha256:e94a511aff456eebf619b7e0ad08ddb1d8da38c1febdebc56470fda6c9de5298"
+	if got != want {
+		t.Fatalf("canonicalization v1 digest changed: got %s want %s", got, want)
+	}
+}
