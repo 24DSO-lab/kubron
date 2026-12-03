@@ -251,6 +251,9 @@ func TestCreateDraftReplacesClientSecurityFieldsWithTrustedFacts(t *testing.T) {
 	if facts.seenOwner != owner {
 		t.Fatalf("facts resolved for wrong tenant: %+v", facts.seenOwner)
 	}
+	if facts.seenTarget != (TargetSelection{SnapshotRef: "attacker"}) {
+		t.Fatalf("resolver did not receive only the caller-selected snapshot reference: %+v", facts.seenTarget)
+	}
 }
 
 func TestAppendApprovalReconcilesUnknownAuditOutcomeWithoutDuplicate(t *testing.T) {
@@ -517,5 +520,16 @@ func TestAppendApprovalConcurrentRevocationsAreSerialized(t *testing.T) {
 	}
 	if len(commits.events) != 2 || commits.events[0].Decision != DecisionApprove || commits.events[1].Decision != DecisionRevoke {
 		t.Fatalf("expected exactly one appended revoke: %+v", commits.events)
+	}
+}
+
+func TestTargetSelectionRequiresValidSnapshotReference(t *testing.T) {
+	for _, ref := range []string{"", "contains spaces", "bad<id"} {
+		if err := (TargetSelection{SnapshotRef: ref}).Validate(); err == nil {
+			t.Fatalf("invalid snapshot reference %q was accepted", ref)
+		}
+	}
+	if err := (TargetSelection{SnapshotRef: "snapshot-1"}).Validate(); err != nil {
+		t.Fatalf("valid snapshot reference rejected: %v", err)
 	}
 }
