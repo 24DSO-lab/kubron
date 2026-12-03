@@ -40,11 +40,13 @@ func (c testCatalog) NormalizeOperation(_ context.Context, _ OperationRef, _ []A
 type testFacts struct {
 	facts      TrustedPlanFacts
 	seenOwner  OwnerScope
+	seenTarget TargetSelection
 	wrongOwner bool
 }
 
-func (f *testFacts) ResolvePlanFacts(_ context.Context, owner OwnerScope, actor ActorRef, _ OperationPayload) (TrustedPlanFacts, error) {
+func (f *testFacts) ResolvePlanFacts(_ context.Context, owner OwnerScope, actor ActorRef, target TargetSelection, _ OperationPayload) (TrustedPlanFacts, error) {
 	f.seenOwner = owner
+	f.seenTarget = target
 	out := f.facts
 	out.Owner = owner
 	if f.wrongOwner {
