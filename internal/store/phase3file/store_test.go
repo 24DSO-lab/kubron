@@ -195,7 +195,9 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 	request := validCoordinatorCommit(t, now)
 	if err := store.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		revision, err := store.Coord.Current(ctx)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		request.ExpectedRevisions.FenceDomain = "local"
 		request.ExpectedRevisions.FenceRevision = revision
 		request.Plan.Payload.Revisions = request.ExpectedRevisions
