@@ -94,7 +94,9 @@ func TestStoreContract(t *testing.T) {
 					t.Fatalf("record %v not found", k)
 				}
 				d.Records[i].SecretEnc, d.Records[i].KeyID = blob, keyID
-				if err := st.save(d); err != nil {
+				if err := st.coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+					return st.save(ctx, d)
+				}); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -215,7 +217,11 @@ func TestRekeyReportsUnreadableRecords(t *testing.T) {
 	}
 	d, _ := st.load()
 	d.Records[st.find(d, bad)].SecretEnc[len(d.Records[st.find(d, bad)].SecretEnc)-1] ^= 1
-	_ = st.save(d)
+	if err := st.coord.WithExclusive(ctx, func(ctx context.Context) error {
+		return st.save(ctx, d)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	rotated, _ := New(path, newSealer(t, newKey(t, "k2"), k1))
 	rep, err := rotated.Rekey(ctx)
 	if !errors.Is(err, credential.ErrRekeyIncomplete) || len(rep.Failed) != 1 || rep.Failed[0] != bad || rep.Changed != 1 {
