@@ -179,7 +179,7 @@ type clusterCatalog interface {
 
 type targetOwnership struct {
 	clusters clusterCatalog
-	coord interface {
+	coord    interface {
 		Held(context.Context) bool
 		WithExclusive(context.Context, func(context.Context) error) error
 	}
