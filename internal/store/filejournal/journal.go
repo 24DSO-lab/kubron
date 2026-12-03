@@ -224,7 +224,7 @@ func (j *Journal) Recover() error {
 }
 
 func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
-	for _, e := range m.Entries {
+	for i, e := range m.Entries {
 		_, target, err := j.target(e.Path)
 		if err != nil {
 			return ErrUnavailable
