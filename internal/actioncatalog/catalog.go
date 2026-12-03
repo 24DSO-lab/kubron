@@ -30,7 +30,7 @@ func New(definitions ...Definition) (*Catalog, error) {
 	return newCatalog(definitions, false)
 }
 
-// NewHistorical builds a read-only catalog snapshot using the original canonicalization-v1
+// NewHistorical builds a non-executable catalog snapshot using the original canonicalization-v1
 // Action shape. It exists only to resolve persisted historical Plan references; new definitions
 // must use New and the current typed safety contract.
 func NewHistorical(definitions ...Definition) (*Catalog, error) {
