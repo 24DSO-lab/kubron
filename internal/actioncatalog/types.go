@@ -254,6 +254,8 @@ func (d Definition) validate() error {
 		default:
 			return invalid("action.recovery")
 		}
+	} else if a.Retry != "" || a.Idempotency.ID != "" || a.Recovery.Class != "" || a.Recovery.CompensationAction != nil {
+		return invalid("action.non_mutating_contract")
 	}
 	if len(a.Audit.Events) > 128 {
 		return invalid("action.audit.events")
