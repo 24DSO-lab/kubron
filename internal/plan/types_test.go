@@ -116,7 +116,7 @@ func TestPolicyDecisionValidateAllowlist(t *testing.T) {
 func TestPolicyDecisionVersionOneNoApplicablePolicy(t *testing.T) {
 	p := PolicyDecision{
 		Version: PolicyDecisionVersion, NoApplicablePolicy: true,
-		Decision: string(autonomy.Observe), Effective: autonomy.EffectiveConstraints{Mode: autonomy.Observe},
+		Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe},
 		ReasonCodes: []string{"no_applicable_policy"},
 	}
 	if err := p.Validate(); err != nil {
