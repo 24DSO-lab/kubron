@@ -690,3 +690,48 @@ func TestCreateSnapshotPreservesDomainErrorAcrossConsistencyBoundary(t *testing.
 	is(t, err, target.ErrIncomplete)
 }
 
+type changingConsistencyBoundary struct {
+	calls int
+}
+
+func (changingConsistencyBoundary) Held(ctx context.Context) bool {
+	return ctx.Value(consistencyTestKey{}) == true
+}
+
+func (b *changingConsistencyBoundary) Current(ctx context.Context) (uint64, error) {
+	if !b.Held(ctx) {
+		return 0, target.ErrUnavailable
+	}
+	b.calls++
+	if b.calls == 1 {
+		return 1, nil
+	}
+	return 2, nil
+}
+
+func (b *changingConsistencyBoundary) WithExclusive(ctx context.Context, fn func(context.Context) error) error {
+	if b.Held(ctx) {
+		return target.ErrUnavailable
+	}
+	return fn(context.WithValue(ctx, consistencyTestKey{}, true))
+}
+
+func TestCreateSnapshotRejectsTrustedFactMutationDuringResolution(t *testing.T) {
+	e := newEnv(t, nil)
+	e.reader.Objects["c1"] = []targettestObject{obj("ConfigMap", "default", "cm", "uid-cm", "100")}
+	g := e.group(orgA, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
+	boundary := &changingConsistencyBoundary{}
+	svc, err := target.NewService(target.Deps{
+		Backend: e.backend, Owners: e.owners, Reader: e.reader, Access: e.access, Consistency: boundary,
+		Clock: target.ClockFunc(func() time.Time { return t0 }), IDs: &targettest.SeqIDs{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = svc.CreateSnapshot(context.Background(), req(g))
+	is(t, err, target.ErrGroupRevisionChanged)
+	if e.backend.SnapshotCount() != 0 {
+		t.Fatal("snapshot was published after the trusted-facts revision changed")
+	}
+}
+
