@@ -552,7 +552,6 @@ func TestHistoricalCatalogIsExplicitlyReadOnlyMetadata(t *testing.T) {
 	}
 }
 
-
 func TestNewKeepsLegacyPlanningCatalogsHistorical(t *testing.T) {
 	legacy := sampleLegacyAction()
 	legacy.Execution = ExecutionPlanning
