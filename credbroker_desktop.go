@@ -22,6 +22,8 @@ import (
 // keeps the old path, and the reason is logged: a failed keyring is never silent.
 func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform.Platform) {
 	dir := k8s.GetKubronDir()
+	baseStore := store.NewFile(dir)
+	app.SetStore(a, store.WithUnavailablePhase3Graph(baseStore))
 	// «Report a problem»: the report goes to the receiver of the project, and one that cannot be delivered waits in this
 	// folder for a connection. It needs neither the master key nor the network, so it is set first.
 	app.SetBugReportOutbox(a, filepath.Join(dir, "bugreports"))
@@ -46,7 +48,7 @@ func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform
 		slog.Error("phase 3: the shared file repository graph cannot be opened", "error", err.Error())
 		return
 	}
-	composed := store.WithPhase3Graph(store.NewFile(dir), graph)
+	composed := store.WithPhase3Graph(baseStore, graph)
 	if composed == nil {
 		slog.Error("phase 3: the shared file repository graph is incomplete")
 		return
