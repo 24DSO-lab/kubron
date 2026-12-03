@@ -405,6 +405,9 @@ func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed 
 	if err != nil {
 		return fmt.Errorf("%w: %s", ErrUnavailable, "encode state")
 	}
+	if _, err := b.coord.Advance(ctx); err != nil {
+		return ErrUnavailable
+	}
 	if err := b.persist(data); err != nil {
 		return err
 	}
