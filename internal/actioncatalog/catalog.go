@@ -61,6 +61,36 @@ func (c *Catalog) Action(ref Ref) (ActionDefinition, error) {
 	}
 	return cloneAction(def), nil
 }
+// ActionFacts resolves the exact Operation and Action versions and returns immutable trusted facts.
+// It deliberately does not evaluate grants, capabilities, policy, approvals or Kubernetes RBAC.
+func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) {
+	op, err := c.Operation(operationRef)
+	if err != nil {
+		return ActionFacts{}, err
+	}
+	found := false
+	for _, ref := range op.ActionRefs {
+		if ref == actionRef {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ActionFacts{}, ErrNotFound
+	}
+	action, err := c.Action(actionRef)
+	if err != nil {
+		return ActionFacts{}, err
+	}
+	return ActionFacts{
+		Operation: operationRef,
+		Action: actionRef,
+		Execution: action.Execution,
+		Risk: action.Risk,
+		RequiredCapabilities: append([]CapabilityRequirement(nil), action.Authorization.RequiredCapabilities...),
+	}, nil
+}
+
 func (c *Catalog) Operation(ref Ref) (OperationDefinition, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
