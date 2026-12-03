@@ -49,23 +49,23 @@ func (r *failFirstOutcome) AppendOutcome(ctx context.Context, out audit.Critical
 func newRecoveryService(t *testing.T, commits *Store, recorder audit.CriticalRecorder, now time.Time, payload plan.Payload) *plan.Service {
 	t.Helper()
 	facts := plan.TrustedPlanFacts{
-		Owner: payloadOwner(),
-		Target: payload.Target,
+		Owner:      payloadOwner(),
+		Target:     payload.Target,
 		Identities: append([]plan.IdentityBinding(nil), payload.Identities...),
 		Provenance: payload.Provenance,
-		Revisions: payload.Revisions,
-		Policy: payload.Policy,
-		Approvals: payload.Approvals,
-		Expiry: payload.Expiry,
+		Revisions:  payload.Revisions,
+		Policy:     payload.Policy,
+		Approvals:  payload.Approvals,
+		Expiry:     payload.Expiry,
 	}
 	svc, err := plan.NewService(plan.ServiceDeps{
-		Drafts: commits,
+		Drafts:  commits,
 		Commits: commits,
 		Catalog: recoveryCatalog{version: payload.CatalogVersion},
-		Facts: recoveryFacts{facts: facts},
-		Access: recoveryAccess{},
-		Audit: recorder,
-		Clock: func() time.Time { return now },
+		Facts:   recoveryFacts{facts: facts},
+		Access:  recoveryAccess{},
+		Audit:   recorder,
+		Clock:   func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatalf("create Plan service: %v", err)
