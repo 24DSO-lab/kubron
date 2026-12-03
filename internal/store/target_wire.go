@@ -65,10 +65,14 @@ func phase2Dir(st Store) (dir string, ok bool) {
 func OpenTargetBackend(st Store) (target.Backend, error) {
 	if graphStore, ok := st.(interface{ Phase3Graph() *phase3file.Store }); ok {
 		graph := graphStore.Phase3Graph()
-		if graph == nil || graph.Target == nil {
+		if graph == nil || graph.Target == nil || graph.Coord == nil {
 			return nil, target.ErrUnavailable
 		}
-		return graph.Target, nil
+		return &revisionedTargetBackend{
+			Backend: graph.Target,
+			coord:   graph.Coord,
+			owners:  NewTargetOwnership(st),
+		}, nil
 	}
 	if p, ok := st.(pgBackend); ok {
 		return p.s.TargetBackend(), nil
