@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -40,7 +41,7 @@ type Store struct {
 	revisions revisionValidator
 	now       func() time.Time
 	mu        sync.Mutex
-	poisoned  bool
+	poisoned  atomic.Bool
 }
 
 type draftDoc struct {
@@ -138,7 +139,7 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 		return plan.ErrUnavailable
 	}
 	if s.coord.Held(ctx) {
-		if s.poisoned {
+		if s.poisoned.Load() {
 			return plan.ErrUnavailable
 		}
 		return fn(ctx)
@@ -226,7 +227,7 @@ func (s *Store) CreateDraft(ctx context.Context, d plan.Draft) error {
 			return err
 		}
 		if err := s.journal.Apply([]filejournal.Change{{Path: "drafts.json", Data: b, Mode: 0o600}}); err != nil {
-			s.poisoned = true
+			s.poisoned.Store(true)
 			return plan.ErrUnavailable
 		}
 		return nil
