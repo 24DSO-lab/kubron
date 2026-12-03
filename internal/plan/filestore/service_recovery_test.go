@@ -147,16 +147,21 @@ func TestFailedCommitIntentIsNotRecreatedAfterRestart(t *testing.T) {
 		t.Fatalf("reopen critical audit: %v", err)
 	}
 	defer reopened.Close()
+	reopenedStore, err := Open(filepath.Join(root, "plans"), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("reopen Plan store: %v", err)
+	}
 	countedAfterRestart := &countAuditIntents{CriticalRecorder: reopened}
-	restartedService := newRecoveryService(t, store, countedAfterRestart, now, payload)
+	restartedCommits := &rejectFirstCommit{CommitRepository: reopenedStore}
+	restartedService := newRecoveryServiceWithRepositories(t, reopenedStore, restartedCommits, countedAfterRestart, now, payload)
 	if _, err := restartedService.CommitDraft(context.Background(), actor, owner, "draft-failed-recovery", 1, "commit-failed-recovery"); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("retry after restart = %v, want original ErrConflict", err)
 	}
 	if countedAfterRestart.intents != 0 {
 		t.Fatalf("retry appended %d new intents, want zero", countedAfterRestart.intents)
 	}
-	if commits.calls != 1 {
-		t.Fatalf("retry executed CommitPlan again: calls=%d", commits.calls)
+	if restartedCommits.calls != 0 {
+		t.Fatalf("retry executed CommitPlan again: calls=%d", restartedCommits.calls)
 	}
 }
 
