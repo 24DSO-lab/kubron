@@ -287,7 +287,7 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 		return fn(ctx)
 	}
 	err := s.coord.WithExclusive(ctx, func(locked context.Context) error {
-		if s.poisoned {
+		if s.poisoned.Load() {
 			return plan.ErrUnavailable
 		}
 		return fn(locked)
@@ -448,7 +448,7 @@ func (s *Store) UpdateDraft(ctx context.Context, owner plan.OwnerScope, id strin
 			return err
 		}
 		if err := s.journal.Apply([]filejournal.Change{{Path: "drafts.json", Data: b, Mode: 0o600}}); err != nil {
-			s.poisoned = true
+			s.poisoned.Store(true)
 			return plan.ErrUnavailable
 		}
 		return nil
@@ -515,7 +515,7 @@ func (s *Store) CommitPlan(ctx context.Context, req plan.CommitRequest) (out pla
 			return e
 		}
 		if e = s.journal.Apply([]filejournal.Change{{Path: "plans.json", Data: pb, Mode: 0o600}, {Path: "idempotency.json", Data: kb, Mode: 0o600}}); e != nil {
-			s.poisoned = true
+			s.poisoned.Store(true)
 			return plan.ErrUnavailable
 		}
 		out = plan.CommitReceipt{Plan: req.Plan, AuditEventID: req.AuditEventID, RequestDigest: req.RequestDigest}
@@ -710,7 +710,7 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 			return e
 		}
 		if e = s.journal.Apply([]filejournal.Change{{Path: "approvals.json", Data: sb, Mode: 0o600}, {Path: "approval-idempotency.json", Data: ib, Mode: 0o600}}); e != nil {
-			s.poisoned = true
+			s.poisoned.Store(true)
 			return plan.ErrUnavailable
 		}
 		out = plan.ApprovalReceipt{Event: event, RequestDigest: digest}
