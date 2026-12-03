@@ -600,3 +600,82 @@ func TestReasonCodesDocumented(t *testing.T) {
 		}
 	}
 }
+
+type consistencyTestKey struct{}
+
+type testConsistencyBoundary struct{}
+
+func (testConsistencyBoundary) Held(ctx context.Context) bool {
+	return ctx.Value(consistencyTestKey{}) == true
+}
+
+func (b testConsistencyBoundary) WithExclusive(ctx context.Context, fn func(context.Context) error) error {
+	if b.Held(ctx) {
+		return target.ErrUnavailable
+	}
+	return fn(context.WithValue(ctx, consistencyTestKey{}, true))
+}
+
+type consistencyOwners struct {
+	target.OwnershipResolver
+	boundary testConsistencyBoundary
+}
+
+func (o consistencyOwners) ResolveClusterOwner(ctx context.Context, id string) (target.ClusterOwner, error) {
+	if !o.boundary.Held(ctx) {
+		return target.ClusterOwner{}, target.ErrUnavailable
+	}
+	return o.OwnershipResolver.ResolveClusterOwner(ctx, id)
+}
+
+type consistencyBackend struct {
+	target.Backend
+	boundary testConsistencyBoundary
+}
+
+func (b consistencyBackend) PublishSnapshot(ctx context.Context, snapshot target.TargetSnapshot) (target.TargetSnapshot, error) {
+	if !b.boundary.Held(ctx) {
+		return target.TargetSnapshot{}, target.ErrUnavailable
+	}
+	return b.Backend.PublishSnapshot(ctx, snapshot)
+}
+
+func TestCreateSnapshotHoldsConsistencyBoundaryFromOwnershipThroughPublish(t *testing.T) {
+	e := newEnv(t, nil)
+	e.reader.Objects["c1"] = []targettestObject{obj("ConfigMap", "default", "cm", "uid-cm", "100")}
+	g := e.group(orgA, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
+	boundary := testConsistencyBoundary{}
+	svc, err := target.NewService(target.Deps{
+		Backend: consistencyBackend{Backend: e.backend, boundary: boundary},
+		Owners: consistencyOwners{OwnershipResolver: e.owners, boundary: boundary},
+		Reader: e.reader, Access: e.access, Consistency: boundary,
+		Clock: target.ClockFunc(func() time.Time { return t0 }), IDs: &targettest.SeqIDs{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _, err := svc.CreateSnapshot(context.Background(), req(g))
+	ok(t, err)
+	if snapshot.ID == "" || e.backend.SnapshotCount() != 1 {
+		t.Fatalf("snapshot was not published under consistency boundary: %+v", snapshot)
+	}
+}
+
+func TestCreateSnapshotPreservesDomainErrorAcrossConsistencyBoundary(t *testing.T) {
+	e := newEnv(t, nil)
+	e.reader.Err = map[string]error{"c1": &target.Error{Kind: target.KindUnavailable}}
+	g := e.group(orgA, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
+	boundary := testConsistencyBoundary{}
+	svc, err := target.NewService(target.Deps{
+		Backend: consistencyBackend{Backend: e.backend, boundary: boundary},
+		Owners: consistencyOwners{OwnershipResolver: e.owners, boundary: boundary},
+		Reader: e.reader, Access: e.access, Consistency: boundary,
+		Clock: target.ClockFunc(func() time.Time { return t0 }), IDs: &targettest.SeqIDs{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = svc.CreateSnapshot(context.Background(), req(g))
+	is(t, err, target.ErrIncomplete)
+}
+
