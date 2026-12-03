@@ -1,0 +1,146 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package filestore
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+)
+
+type recoveryCatalog struct{ version string }
+
+func (c recoveryCatalog) NormalizeOperation(_ context.Context, ref plan.OperationRef, actions []plan.ActionInput) (plan.OperationPayload, string, error) {
+	return plan.OperationPayload{Operation: ref, Actions: actions}, c.version, nil
+}
+
+type recoveryFacts struct{ facts plan.TrustedPlanFacts }
+
+func (r recoveryFacts) ResolvePlanFacts(context.Context, plan.OwnerScope, plan.ActorRef, plan.OperationPayload) (plan.TrustedPlanFacts, error) {
+	return r.facts, nil
+}
+
+type recoveryAccess struct{}
+
+func (recoveryAccess) ResolveOwnerAndAuthorizePlan(_ context.Context, _ plan.ActorRef, requested plan.OwnerScope, _ string) (plan.OwnerScope, error) {
+	return requested, nil
+}
+
+type failFirstOutcome struct {
+	audit.CriticalRecorder
+	failed bool
+}
+
+func (r *failFirstOutcome) AppendOutcome(ctx context.Context, out audit.CriticalOutcome) error {
+	if !r.failed {
+		r.failed = true
+		return errors.New("injected outcome durability failure")
+	}
+	return r.CriticalRecorder.AppendOutcome(ctx, out)
+}
+
+func newRecoveryService(t *testing.T, commits *Store, recorder audit.CriticalRecorder, now time.Time, payload plan.Payload) *plan.Service {
+	t.Helper()
+	facts := plan.TrustedPlanFacts{
+		Owner: payloadOwner(),
+		Target: payload.Target,
+		Identities: append([]plan.IdentityBinding(nil), payload.Identities...),
+		Provenance: payload.Provenance,
+		Revisions: payload.Revisions,
+		Policy: payload.Policy,
+		Approvals: payload.Approvals,
+		Expiry: payload.Expiry,
+	}
+	svc, err := plan.NewService(plan.ServiceDeps{
+		Drafts: commits,
+		Commits: commits,
+		Catalog: recoveryCatalog{version: payload.CatalogVersion},
+		Facts: recoveryFacts{facts: facts},
+		Access: recoveryAccess{},
+		Audit: recorder,
+		Clock: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("create Plan service: %v", err)
+	}
+	return svc
+}
+
+func payloadOwner() plan.OwnerScope {
+	return plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+}
+
+func TestCommitAuditOutcomeIsReconciledAfterRestart(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	root := t.TempDir()
+	owner := payloadOwner()
+	actor := plan.ActorRef{Kind: "user", ID: "owner"}
+	template := validCommittedPlan(t, now)
+	payload := template.Payload
+	payload.Provenance.Initiator = actor
+
+	recorder, err := audit.OpenCriticalFile(filepath.Join(root, "audit"))
+	if err != nil {
+		t.Fatalf("open critical audit: %v", err)
+	}
+	firstStore, err := Open(filepath.Join(root, "plans"), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("open Plan store: %v", err)
+	}
+	service := newRecoveryService(t, firstStore, &failFirstOutcome{CriticalRecorder: recorder}, now, payload)
+	if _, err := service.CreateDraft(context.Background(), actor, owner, "draft-recovery", payload); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	if _, err := service.CommitDraft(context.Background(), actor, owner, "draft-recovery", 1, "commit-recovery"); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("commit with uncertain audit outcome = %v, want ErrOutcomeUnknown", err)
+	}
+	prior, err := firstStore.GetCommitByIdempotency(context.Background(), owner, "commit-recovery")
+	if err != nil || prior.Plan.ID == "" || prior.AuditEventID != prior.Plan.AuditEventID {
+		t.Fatalf("durable Plan after uncertain outcome: %+v, %v", prior, err)
+	}
+	if pending, err := recorder.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 1 || pending[0].EventID != prior.AuditEventID {
+		t.Fatalf("pending audit intent = %+v, %v", pending, err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatalf("close critical audit: %v", err)
+	}
+
+	// New store instances model a process restart. The Plan idempotency index must
+	// locate the committed Plan before a second intent can be created.
+	reopenedRecorder, err := audit.OpenCriticalFile(filepath.Join(root, "audit"))
+	if err != nil {
+		t.Fatalf("reopen critical audit: %v", err)
+	}
+	defer reopenedRecorder.Close()
+	reopenedStore, err := Open(filepath.Join(root, "plans"), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("reopen Plan store: %v", err)
+	}
+	restartedService := newRecoveryService(t, reopenedStore, reopenedRecorder, now, payload)
+	reconciled, err := restartedService.CommitDraft(context.Background(), actor, owner, "draft-recovery", 1, "commit-recovery")
+	if err != nil {
+		t.Fatalf("reconcile commit after restart: %v", err)
+	}
+	if reconciled.ID != prior.Plan.ID || reconciled.AuditEventID != prior.AuditEventID {
+		t.Fatalf("retry created a different Plan or audit event: got %+v, prior %+v", reconciled, prior)
+	}
+	outcome, err := reopenedRecorder.GetOutcome(context.Background(), owner.OrganizationID, prior.AuditEventID)
+	if err != nil || outcome.Result != audit.CriticalSucceeded {
+		t.Fatalf("reconciled audit outcome = %+v, %v", outcome, err)
+	}
+	if pending, err := reopenedRecorder.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("pending intents after reconciliation = %+v, %v", pending, err)
+	}
+	// The catalog fixture deliberately returns the same immutable action payload.
+	_ = actioncatalog.CanonicalizationVersion
+	_ = autonomy.Assisted
+}
