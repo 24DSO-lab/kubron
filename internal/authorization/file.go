@@ -31,6 +31,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+
 	"github.com/24DSO-lab/kubron/internal/identity"
 )
 
@@ -45,6 +47,11 @@ const (
 // FileOption настраивает FileBackend.
 type FileOption func(*FileBackend)
 
+// WithRevisionCoordinator injects the shared per-store revision fence.
+func WithRevisionCoordinator(c *revisioncoord.Coordinator) FileOption {
+	return func(b *FileBackend) { b.coord = c }
+}
+
 // withFS подменяет файловые операции (внутренние тесты: сбои записи/sync).
 func withFS(fs stateFS) FileOption { return func(b *FileBackend) { b.fs = fs } }
 
@@ -52,6 +59,7 @@ func withFS(fs stateFS) FileOption { return func(b *FileBackend) { b.fs = fs } }
 // одном процессе.
 type FileBackend struct {
 	mu     sync.RWMutex
+	coord  *revisioncoord.Coordinator
 	dir    string
 	path   string
 	fs     stateFS
@@ -66,7 +74,7 @@ var (
 
 // OpenFile открывает (или создаёт пустое) хранилище в каталоге dir.
 func OpenFile(dir string, opts ...FileOption) (*FileBackend, error) {
-	b := &FileBackend{dir: dir, path: filepath.Join(dir, authFileName), fs: osFS{}}
+	b := &FileBackend{dir: dir, path: filepath.Join(dir, authFileName), fs: osFS{}, coord: revisioncoord.New()}
 	for _, o := range opts {
 		o(b)
 	}
@@ -369,6 +377,10 @@ func (b *FileBackend) guard(ctx context.Context) error {
 
 // mutate выполняет fn над копией снимка и фиксирует результат на диске; changed=false запись не вызывает.
 func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed bool, err error)) error {
+	if b.coord == nil { return ErrUnavailable }
+	if !b.coord.Held(ctx) {
+		return b.coord.WithExclusive(ctx, func(locked context.Context) error { return b.mutate(locked, fn) })
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.guard(ctx); err != nil {
@@ -391,6 +403,10 @@ func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed 
 }
 
 func (b *FileBackend) read(ctx context.Context, fn func(s *snapshot) error) error {
+	if b.coord == nil { return ErrUnavailable }
+	if !b.coord.Held(ctx) {
+		return b.coord.WithExclusive(ctx, func(locked context.Context) error { return b.read(locked, fn) })
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if err := b.guard(ctx); err != nil {
