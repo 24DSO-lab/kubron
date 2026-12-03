@@ -107,6 +107,7 @@ func (j *Journal) Apply(changes []Change) error {
 	if err := syncDirectory(j.dir); err != nil {
 		return ErrUnavailable
 	}
+	crashPoint("apply_after_transaction_directory_durable")
 
 	entries := make([]entry, 0, len(changes))
 	seen := map[string]struct{}{}
@@ -138,6 +139,7 @@ func (j *Journal) Apply(changes []Change) error {
 			if err := writeNewDurable(payloadPath, c.Data, fs.FileMode(e.Mode)); err != nil {
 				return ErrUnavailable
 			}
+			crashPoint(fmt.Sprintf("apply_after_staged_payload_%d", i))
 			sum := sha256.Sum256(c.Data)
 			e.New = state{Exists: true, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(c.Data))}
 			e.StagedFile = filepath.ToSlash(filepath.Join("staged", name))
@@ -147,9 +149,11 @@ func (j *Journal) Apply(changes []Change) error {
 	if err := syncDirectory(stagedDir); err != nil {
 		return ErrUnavailable
 	}
+	crashPoint("apply_after_staged_directory_durable")
 	if err := syncDirectory(txDir); err != nil {
 		return ErrUnavailable
 	}
+	crashPoint("apply_after_transaction_contents_durable")
 
 	m := manifest{Version: 1, ID: id, Entries: entries}
 	if err := sealManifest(&m); err != nil {
@@ -163,6 +167,7 @@ func (j *Journal) Apply(changes []Change) error {
 	if err := writeNewDurable(tmp, raw, 0o600); err != nil {
 		return ErrUnavailable
 	}
+	crashPoint("apply_after_intent_file_durable")
 	if err := os.Rename(tmp, filepath.Join(txDir, "intent.json")); err != nil {
 		return ErrUnavailable
 	}
@@ -171,6 +176,7 @@ func (j *Journal) Apply(changes []Change) error {
 		j.poisoned = true
 		return ErrUnavailable
 	}
+	crashPoint("apply_after_intent_directory_durable")
 	if err := syncDirectory(j.dir); err != nil {
 		j.poisoned = true
 		return ErrUnavailable
@@ -276,6 +282,7 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 				_ = os.Remove(tmp)
 				return ErrUnavailable
 			}
+			crashPoint(fmt.Sprintf("%s_after_target_temp_durable_%d", phase, i))
 			if err := replaceFile(tmp, target); err != nil {
 				_ = os.Remove(tmp)
 				return ErrUnavailable
@@ -285,9 +292,11 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 				return ErrUnavailable
 			}
 		}
+		crashPoint(fmt.Sprintf("%s_before_target_directory_sync_%d", phase, i))
 		if err := syncDirectory(filepath.Dir(target)); err != nil {
 			return ErrUnavailable
 		}
+		crashPoint(fmt.Sprintf("%s_after_target_directory_durable_%d", phase, i))
 		crashPoint(fmt.Sprintf("%s_after_target_%d", phase, i))
 	}
 	for _, e := range m.Entries {
@@ -307,9 +316,11 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 		if err := writeNewDurable(marker+".tmp", []byte(m.ID), 0o600); err != nil {
 			return ErrUnavailable
 		}
+		crashPoint(phase + "_after_committed_marker_file_durable")
 		if err := os.Rename(marker+".tmp", marker); err != nil {
 			return ErrUnavailable
 		}
+		crashPoint(phase + "_before_committed_marker_directory_sync")
 		if err := syncDirectory(txDir); err != nil {
 			return ErrUnavailable
 		}
@@ -322,12 +333,15 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 			return ErrUnavailable
 		}
 	}
+	crashPoint(phase + "_before_transaction_cleanup")
 	if err := os.RemoveAll(txDir); err != nil {
 		return ErrUnavailable
 	}
+	crashPoint(phase + "_after_transaction_cleanup")
 	if err := syncDirectory(j.dir); err != nil {
 		return ErrUnavailable
 	}
+	crashPoint(phase + "_after_cleanup_durable")
 	return nil
 }
 
