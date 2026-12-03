@@ -185,7 +185,11 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		EventID: eventID, MutationID: planID, RequestDigest: requestDigest, ActorKind: actor.Kind, ActorID: actor.ID,
 		OrgID: owner.OrganizationID, TeamID: owner.TeamID, Action: ActionCommit, ResourceType: "plan", ResourceID: planID, ExpectedRevision: d.Revision, OccurredAt: now,
 	}
-	priorIntent, intentErr := s.audit.GetIntent(ctx, owner.OrganizationID, eventID)
+	intentReader, ok := s.audit.(audit.CriticalIntentReader)
+	if !ok {
+		return Plan{}, audit.ErrOutcomeUnknown
+	}
+	priorIntent, intentErr := intentReader.GetIntent(ctx, owner.OrganizationID, eventID)
 	if intentErr == nil {
 		if !sameCommitIntent(priorIntent, intent) {
 			return Plan{}, ErrConflict
@@ -206,7 +210,7 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		if err := s.audit.AppendIntent(ctx, intent); err != nil {
 			// Another identical request may have durably appended the deterministic
 			// EventID between GetIntent and AppendIntent. Accept only the same intent.
-			stored, lookupErr := s.audit.GetIntent(context.WithoutCancel(ctx), owner.OrganizationID, eventID)
+			stored, lookupErr := intentReader.GetIntent(context.WithoutCancel(ctx), owner.OrganizationID, eventID)
 			if lookupErr != nil || !sameCommitIntent(stored, intent) {
 				return Plan{}, ErrUnavailable
 			}
@@ -351,7 +355,7 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 	if receipt.Event.AuditEventID != event.AuditEventID {
 		// Another concurrent request won the same owner-scoped idempotency key.
 		// Close this attempt's unused intent, then reconcile the winner's original audit event.
-		if err := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
+		if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
 			return ApprovalEvent{}, audit.ErrOutcomeUnknown
 		}
 	}
@@ -481,7 +485,7 @@ func (s *Service) confirmApprovalAudit(ctx context.Context, event ApprovalEvent)
 	if !errors.Is(err, audit.ErrCriticalNotFound) {
 		return audit.ErrOutcomeUnknown
 	}
-	return s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalSucceeded, 0, "")
+	return s.appendAuditOutcome(ctx, event.Owner.OrganizationID, event.AuditEventID, audit.CriticalSucceeded, 0, "")
 }
 
 func (s *Service) confirmAudit(ctx context.Context, eventID string, p Plan) error {
@@ -498,7 +502,7 @@ func (s *Service) confirmAudit(ctx context.Context, eventID string, p Plan) erro
 	if !errors.Is(err, audit.ErrCriticalNotFound) {
 		return audit.ErrOutcomeUnknown
 	}
-	return s.appendAuditOutcome(ctx, eventID, audit.CriticalSucceeded, 1, "")
+	return s.appendAuditOutcome(ctx, p.Owner.OrganizationID, eventID, audit.CriticalSucceeded, 1, "")
 }
 func newID(prefix string) (string, error) {
 	var b [16]byte
