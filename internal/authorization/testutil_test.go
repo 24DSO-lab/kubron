@@ -182,16 +182,6 @@ func (r *recorder) AppendOutcome(c context.Context, out audit.CriticalOutcome) e
 	return nil
 }
 
-func (r *recorder) GetIntent(_ context.Context, orgID, eventID string) (audit.CriticalIntent, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	in, ok := r.intents[eventID]
-	if !ok || in.OrgID != orgID {
-		return audit.CriticalIntent{}, audit.ErrCriticalNotFound
-	}
-	return in, nil
-}
-
 func (r *recorder) GetOutcome(_ context.Context, orgID, eventID string) (audit.CriticalOutcome, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
