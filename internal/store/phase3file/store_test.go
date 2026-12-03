@@ -42,7 +42,7 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 	if store.Coord == nil {
 		t.Fatal("shared coordinator is nil")
 	}
-	want := reflect.ValueOf(store.Coord).Pointer()
+	want := reflect.ValueOf(store.Coord).UnsafePointer()
 	components := []struct {
 		name  string
 		value any
@@ -59,8 +59,8 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 		if !field.IsValid() || field.Kind() != reflect.Ptr || field.IsNil() {
 			t.Fatalf("%s has no injected coordinator", component.name)
 		}
-		if got := field.Pointer(); got != want {
-			t.Fatalf("%s uses coordinator %x, want shared coordinator %x", component.name, got, want)
+		if got := field.UnsafePointer(); got != want {
+			t.Fatalf("%s does not use the shared coordinator instance", component.name)
 		}
 	}
 }
