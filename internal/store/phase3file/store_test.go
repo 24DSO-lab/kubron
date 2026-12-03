@@ -111,7 +111,7 @@ func validCoordinatorCommit(t *testing.T, now time.Time) plan.CommitRequest {
 		"a": {Version: 1, Type: actioncatalog.TypeInteger},
 		"b": {Version: 1, Type: actioncatalog.TypeString},
 	}, Required: []string{"a", "b"}}
-	values, inputDigest, err := actioncatalog.NormalizeAndDigest(schema, map[string]any{"a": 1, "b": "x"})
+	values, inputDigest, err := actioncatalog.NormalizeAndDigest(schema, map[string]any{"a": json.Number("1"), "b": "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
