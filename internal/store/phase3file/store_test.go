@@ -6,6 +6,7 @@ package phase3file
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,19 +15,22 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/authorization/authorizationtest"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/identity/identitytest"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	planfile "github.com/24DSO-lab/kubron/internal/plan/filestore"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
-	"github.com/24DSO-lab/kubron/internal/target"
-	"github.com/24DSO-lab/kubron/internal/target/targettest"
-	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
 	"github.com/24DSO-lab/kubron/internal/store/autonomyrepo"
-	planfile "github.com/24DSO-lab/kubron/internal/plan/filestore"
+	"github.com/24DSO-lab/kubron/internal/store/filetarget"
+	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/target/targettest"
 )
 
 type testRevisionValidator struct{}
@@ -103,7 +107,11 @@ type observedCoordinatorContext struct {
 }
 
 func newObservedCoordinatorContext() *observedCoordinatorContext {
-	return &observedCoordinatorContext{Context: context.Background(), entered: make(chan struct{})}
+	return newObservedCoordinatorContextFrom(context.Background())
+}
+
+func newObservedCoordinatorContextFrom(base context.Context) *observedCoordinatorContext {
+	return &observedCoordinatorContext{Context: base, entered: make(chan struct{})}
 }
 
 func (c *observedCoordinatorContext) Value(key any) any {
@@ -177,9 +185,10 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 		t.Fatalf("seed service principal for Delegation: %v", err)
 	}
 
+	request := validCoordinatorCommit(t, now)
 	commitDone := make(chan error, 1)
 	go func() {
-		_, err := store.Plans.CommitPlan(context.Background(), validCoordinatorCommit(t, now))
+		_, err := store.Plans.CommitPlan(context.Background(), request)
 		commitDone <- err
 	}()
 	<-validator.entered // CommitPlan is inside its trusted-facts boundary while holding Coord.
@@ -334,9 +343,10 @@ func TestAutonomyMutationCoordinatorBlocksCommitPlanUntilDurableWrite(t *testing
 	<-fs.entered // The real mutation has acquired Coord and reached its durable temp-file write.
 
 	commitCtx := newObservedCoordinatorContext()
+	request := validCoordinatorCommit(t, now)
 	commitDone := make(chan error, 1)
 	go func() {
-		_, err := plans.CommitPlan(commitCtx, validCoordinatorCommit(t, now))
+		_, err := plans.CommitPlan(commitCtx, request)
 		commitDone <- err
 	}()
 	<-commitCtx.entered // CommitPlan is waiting for the mutation to release Coord.
@@ -355,5 +365,108 @@ func TestAutonomyMutationCoordinatorBlocksCommitPlanUntilDurableWrite(t *testing
 	}
 	if validator.gotRevision != 1 {
 		t.Fatalf("CommitPlan observed autonomy revision %d, want the durable revision 1", validator.gotRevision)
+	}
+}
+
+
+func TestWriterCancellationWhileWaitingForCommitPlanCoordinator(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	validator := &blockingRevisionValidator{entered: make(chan struct{}), release: make(chan struct{})}
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "phase3-cancel-test"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(t.TempDir(), credential.NewSealer(envelope), validator, func() time.Time { return now })
+	if err != nil {
+		t.Fatalf("open Phase 3 graph: %v", err)
+	}
+	request := validCoordinatorCommit(t, now)
+	commitDone := make(chan error, 1)
+	go func() {
+		_, err := store.Plans.CommitPlan(context.Background(), request)
+		commitDone <- err
+	}()
+	<-validator.entered
+
+	base, cancel := context.WithCancel(context.Background())
+	observed := newObservedCoordinatorContextFrom(base)
+	provenance, err := autonomy.NewProvenance("user", "owner", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := autonomy.Policy{
+		ID: "policy-cancelled", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"},
+		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, AllowedActions: []autonomy.ActionRef{}, MaxRisk: 10},
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+	}
+	mutationDone := make(chan error, 1)
+	go func() { mutationDone <- store.Autonomy.CreatePolicy(observed, policy) }()
+	<-observed.entered
+	cancel()
+	mutationErr := <-mutationDone
+	close(validator.release)
+	if err := <-commitDone; err != nil {
+		t.Fatalf("CommitPlan after cancellation: %v", err)
+	}
+	if !errors.Is(mutationErr, autonomy.ErrUnavailable) {
+		t.Fatalf("waiting writer cancellation = %v, want autonomy.ErrUnavailable", mutationErr)
+	}
+	if _, err := store.Autonomy.GetPolicy(context.Background(), policy.Owner, policy.ID); !errors.Is(err, autonomy.ErrNotFound) {
+		t.Fatalf("cancelled mutation changed durable state: %v", err)
+	}
+}
+
+func TestIncompleteRevisionCoordinatorWiringFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	provenance, err := autonomy.NewProvenance("user", "owner", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := autonomy.Policy{
+		ID: "policy-no-coordinator", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"},
+		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, AllowedActions: []autonomy.ActionRef{}, MaxRisk: 10},
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+	}
+	targetStore, err := filetarget.Open(t.TempDir(), filetarget.WithRevisionCoordinator(nil))
+	if err != nil {
+		t.Fatalf("open Target store: %v", err)
+	}
+	if _, err := targetStore.CreateGroup(ctx, targettest.ValidGroup("no-coordinator", target.OrganizationOwner("org-1"))); !errors.Is(err, revisioncoord.ErrUnavailable) {
+		t.Fatalf("Target without coordinator = %v, want fail closed", err)
+	}
+	autonomyStore, err := autonomyrepo.OpenFile(t.TempDir(), autonomyrepo.WithRevisionCoordinator(nil))
+	if err != nil {
+		t.Fatalf("open Autonomy store: %v", err)
+	}
+	if err := autonomyStore.CreatePolicy(ctx, policy); !errors.Is(err, revisioncoord.ErrUnavailable) {
+		t.Fatalf("Autonomy without coordinator = %v, want fail closed", err)
+	}
+	identityStore, err := identity.OpenFile(t.TempDir(), identity.WithRevisionCoordinator(nil))
+	if err != nil {
+		t.Fatalf("open Identity store: %v", err)
+	}
+	if _, err := identityStore.Create(ctx, identitytest.NewIdentity(identitytest.TeamRef("org-1", "team-1", "no-coordinator"))); !errors.Is(err, revisioncoord.ErrUnavailable) {
+		t.Fatalf("Identity without coordinator = %v, want fail closed", err)
+	}
+	authorizationStore, err := authorization.OpenFile(t.TempDir(), authorization.WithRevisionCoordinator(nil))
+	if err != nil {
+		t.Fatalf("open Authorization store: %v", err)
+	}
+	if _, err := authorizationStore.CreateGrant(ctx, authorizationtest.NewGrant(authorizationtest.TeamPrincipal("org-1", "team-1", "no-coordinator"))); !errors.Is(err, revisioncoord.ErrUnavailable) {
+		t.Fatalf("Authorization without coordinator = %v, want fail closed", err)
+	}
+	if _, err := planfile.Open(t.TempDir(), nil, testRevisionValidator{}, planfile.Options{}); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("Plan store without coordinator = %v, want fail closed", err)
 	}
 }

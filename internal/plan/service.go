@@ -329,6 +329,14 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 		if !sameApprovalIntent(priorIntent, intent) {
 			return ApprovalEvent{}, ErrConflict
 		}
+		if outcome, outcomeErr := s.audit.GetOutcome(ctx, owner.OrganizationID, event.AuditEventID); outcomeErr == nil {
+			if outcome.Result == audit.CriticalFailed {
+				return ApprovalEvent{}, approvalFailureFromReason(outcome.ReasonCode)
+			}
+			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		} else if !errors.Is(outcomeErr, audit.ErrCriticalNotFound) {
+			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		}
 		// An intent without a receipt does not prove whether the append happened.
 		// Preserve the original IDs for reconciliation; never append another event.
 		return ApprovalEvent{}, audit.ErrOutcomeUnknown
@@ -341,7 +349,9 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 	// ID cannot be mapped safely to this idempotency key, so matching pending evidence
 	// blocks a new intent rather than risking a duplicate logical operation.
 	pending, pendingErr := s.audit.ListPending(ctx, owner.OrganizationID, audit.CriticalMaxPending)
-	if pendingErr != nil {
+	if pendingErr != nil || len(pending) >= audit.CriticalMaxPending {
+		// A full page may be truncated; do not create an intent if legacy evidence
+		// cannot be exhaustively ruled out.
 		return ApprovalEvent{}, audit.ErrOutcomeUnknown
 	}
 	for _, candidate := range pending {
@@ -374,6 +384,9 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 			if reconciled.Event.ID != event.ID || reconciled.Event.AuditEventID != event.AuditEventID {
 				return ApprovalEvent{}, audit.ErrOutcomeUnknown
 			}
+			if err := s.verifyApprovalIntent(ctx, reconciled.Event, reconciled.RequestDigest); err != nil {
+				return ApprovalEvent{}, err
+			}
 			if err := s.confirmApprovalAudit(ctx, reconciled.Event); err != nil {
 				return ApprovalEvent{}, err
 			}
@@ -385,7 +398,7 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 		if errors.Is(appendErr, ErrConflict) || errors.Is(appendErr, ErrInvalid) ||
 			errors.Is(appendErr, ErrForbidden) || errors.Is(appendErr, ErrNotFound) ||
 			errors.Is(appendErr, ErrApproval) {
-			if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, "approval_append_failed"); err != nil {
+			if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, approvalFailureReason(appendErr)); err != nil {
 				return ApprovalEvent{}, audit.ErrOutcomeUnknown
 			}
 			return ApprovalEvent{}, normalize(appendErr)
@@ -396,6 +409,9 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 	if receipt.RequestDigest != requestDigest || receipt.Event.ID != event.ID ||
 		receipt.Event.AuditEventID != event.AuditEventID {
 		return ApprovalEvent{}, audit.ErrOutcomeUnknown
+	}
+	if err := s.verifyApprovalIntent(ctx, receipt.Event, receipt.RequestDigest); err != nil {
+		return ApprovalEvent{}, err
 	}
 	if err := s.confirmApprovalAudit(ctx, receipt.Event); err != nil {
 		return ApprovalEvent{}, err
@@ -429,7 +445,9 @@ func sameApprovalIntent(got, want audit.CriticalIntent) bool {
 		got.RequestDigest == want.RequestDigest && got.ActorKind == want.ActorKind &&
 		got.ActorID == want.ActorID && got.OrgID == want.OrgID && got.TeamID == want.TeamID &&
 		got.Action == want.Action && got.ResourceType == want.ResourceType &&
-		got.ResourceID == want.ResourceID && got.ExpectedRevision == want.ExpectedRevision
+		got.ResourceID == want.ResourceID && got.ExpectedRevision == want.ExpectedRevision &&
+		got.PrincipalKind == want.PrincipalKind && got.PrincipalID == want.PrincipalID &&
+		got.ClusterID == want.ClusterID
 }
 
 func (s *Service) verifyApprovalIntent(ctx context.Context, event ApprovalEvent, requestDigest string) error {
@@ -441,10 +459,47 @@ func (s *Service) verifyApprovalIntent(ctx context.Context, event ApprovalEvent,
 	if err != nil {
 		return audit.ErrOutcomeUnknown
 	}
-	if !sameApprovalIntent(intent, approvalCriticalIntent(event, requestDigest)) {
+	want := approvalCriticalIntent(event, requestDigest)
+	if !sameApprovalIntent(intent, want) || !intent.OccurredAt.Equal(want.OccurredAt) {
 		return ErrConflict
 	}
 	return nil
+}
+
+func approvalFailureReason(err error) string {
+	switch {
+	case errors.Is(err, ErrConflict):
+		return "approval_append_conflict"
+	case errors.Is(err, ErrInvalid):
+		return "approval_append_invalid"
+	case errors.Is(err, ErrForbidden):
+		return "approval_append_forbidden"
+	case errors.Is(err, ErrNotFound):
+		return "approval_append_not_found"
+	case errors.Is(err, ErrApproval):
+		return "approval_append_rejected"
+	default:
+		return "approval_append_failed"
+	}
+}
+
+func approvalFailureFromReason(reason string) error {
+	switch reason {
+	case "approval_append_conflict":
+		return ErrConflict
+	case "approval_append_invalid":
+		return ErrInvalid
+	case "approval_append_forbidden":
+		return ErrForbidden
+	case "approval_append_not_found":
+		return ErrNotFound
+	case "approval_append_rejected":
+		return ErrApproval
+	case "approval_append_failed":
+		return ErrUnavailable
+	default:
+		return audit.ErrOutcomeUnknown
+	}
 }
 
 func (s *Service) ApprovalState(ctx context.Context, actor ActorRef, requestedOwner OwnerScope, planID string) (ApprovalSummary, error) {

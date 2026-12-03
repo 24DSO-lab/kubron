@@ -66,9 +66,10 @@ func TestApprovalCrashAfterIntentBeforeReceiptDoesNotCreateSecondIntent(t *testi
 	if err != nil {
 		t.Fatalf("open critical audit: %v", err)
 	}
-	store, service, committed, payload, actor, owner := approvalRecoveryFixture(t, root, recorder, now)
+	store, _, committed, payload, actor, owner := approvalRecoveryFixture(t, root, recorder, now)
+	defer recorder.Close()
 	wrapped := &failBeforeApprovalReceipt{CommitRepository: store, fail: true}
-	service = newRecoveryServiceWithRepositories(t, store, wrapped, recorder, now, payload)
+	service := newRecoveryServiceWithRepositories(t, store, wrapped, recorder, now, payload)
 	event := approvalRecoveryEvent(committed)
 
 	if _, err := service.AppendApproval(context.Background(), actor, owner, "approval-crash-key", event); !errors.Is(err, audit.ErrOutcomeUnknown) {
@@ -105,6 +106,11 @@ func TestApprovalCrashAfterIntentBeforeReceiptDoesNotCreateSecondIntent(t *testi
 	}
 	if _, err := reopenedStore.GetApprovalByIdempotency(context.Background(), owner, "approval-crash-key"); !errors.Is(err, plan.ErrNotFound) {
 		t.Fatalf("retry created a receipt without proof: %v", err)
+	}
+	changed := event
+	changed.Decision = plan.DecisionReject
+	if _, err := restarted.AppendApproval(context.Background(), actor, owner, "approval-crash-key", changed); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("same key with a different digest and pending intent = %v, want ErrConflict", err)
 	}
 }
 
@@ -172,6 +178,7 @@ func TestConcurrentApprovalRetriesConvergeOnOneDurableOperation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open critical audit: %v", err)
 	}
+	defer recorder.Close()
 	store, service, committed, _, actor, owner := approvalRecoveryFixture(t, root, recorder, now)
 	event := approvalRecoveryEvent(committed)
 	start := make(chan struct{})
@@ -189,24 +196,41 @@ func TestConcurrentApprovalRetriesConvergeOnOneDurableOperation(t *testing.T) {
 	}
 	close(start)
 	first, second := <-results, <-results
-	if first.err != nil || second.err != nil {
-		t.Fatalf("concurrent retries: first=%v second=%v", first.err, second.err)
+	successes := 0
+	var original plan.ApprovalEvent
+	for _, res := range []result{first, second} {
+		if res.err == nil {
+			successes++
+			original = res.event
+		} else if !errors.Is(res.err, audit.ErrOutcomeUnknown) {
+			t.Fatalf("unexpected concurrent retry result: %v", res.err)
+		}
 	}
-	if first.event.ID == "" || first.event.ID != second.event.ID ||
-		first.event.AuditEventID == "" || first.event.AuditEventID != second.event.AuditEventID {
-		t.Fatalf("concurrent callers did not converge on original identifiers: first=%+v second=%+v", first.event, second.event)
+	if successes == 0 {
+		t.Fatalf("neither concurrent caller observed the durable receipt: first=%v second=%v", first.err, second.err)
+	}
+	// A caller that raced the Intent before the receipt may safely retry after the
+	// winner completes; it must converge on the same durable IDs.
+	got, err := service.AppendApproval(context.Background(), actor, owner, "approval-concurrent-key", event)
+	if err != nil {
+		t.Fatalf("post-race retry: %v", err)
+	}
+	if got.ID != original.ID || got.AuditEventID != original.AuditEventID {
+		t.Fatalf("retry returned different identifiers: got=%+v original=%+v", got, original)
 	}
 	events, err := store.ListApprovals(context.Background(), owner, committed.ID)
-	if err != nil || len(events) != 1 || events[0].ID != first.event.ID {
+	if err != nil || len(events) != 1 || events[0].ID != got.ID {
 		t.Fatalf("durable Approval stream = %+v, %v; want exactly one event", events, err)
 	}
-	reader := recorder.(audit.CriticalIntentReader)
-	intent, err := reader.GetIntent(context.Background(), owner.OrganizationID, first.event.AuditEventID)
-	if err != nil || intent.MutationID != first.event.ID {
+	reader, ok := recorder.(audit.CriticalIntentReader)
+	if !ok {
+		t.Fatal("File Critical Audit recorder lacks CriticalIntentReader")
+	}
+	intent, err := reader.GetIntent(context.Background(), owner.OrganizationID, got.AuditEventID)
+	if err != nil || intent.MutationID != got.ID {
 		t.Fatalf("durable Critical Audit intent = %+v, %v", intent, err)
 	}
 	if pending, err := recorder.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("pending audit intents = %+v, %v; want none", pending, err)
 	}
-	_ = recorder.Close()
 }
