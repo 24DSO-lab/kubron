@@ -277,10 +277,10 @@ func (d Definition) validateHistorical() error {
 	if d.Operation != nil {
 		return validateOperationDefinition(d.Operation)
 	}
-	if err := validateActionCore(d.Action); err != nil {
+	if err := validateHistoricalActionCore(d.Action); err != nil {
 		return err
 	}
-	if d.Action.ContractVersion != 0 || d.Action.Targets != nil || d.Action.Authorization != nil ||
+	if d.Action.ContractVersion != 0 || d.Action.Risk.Destructive || d.Action.Targets != nil || d.Action.Authorization != nil ||
 		d.Action.Approvals != nil || d.Action.Retry != "" || d.Action.Idempotency != nil ||
 		d.Action.Verification != nil || d.Action.Recovery != nil || d.Action.Budget != nil || d.Action.Audit != nil ||
 		len(d.Action.Preconditions) != 0 || len(d.Action.Postconditions) != 0 {
@@ -301,6 +301,22 @@ func validateOperationDefinition(op *OperationDefinition) error {
 		seen[ref] = true
 	}
 	return nil
+}
+
+func validateHistoricalActionCore(a *ActionDefinition) error {
+	if !validID(a.ID) || a.Version == 0 {
+		return invalid("action.identity")
+	}
+	switch a.Execution {
+	case ExecutionReadOnly, ExecutionPlanning, ExecutionMutating:
+	default:
+		return invalid("action.executionClass")
+	}
+	if a.Risk.Score > 100 || strings.TrimSpace(string(a.Risk.Level)) == "" ||
+		strings.TrimSpace(string(a.Risk.Impact)) == "" || strings.TrimSpace(string(a.Risk.BlastRadius)) == "" {
+		return invalid("action.risk")
+	}
+	return validateSchema(a.InputSchema, true)
 }
 
 func validateActionCore(a *ActionDefinition) error {
