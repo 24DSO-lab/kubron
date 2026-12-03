@@ -1,0 +1,254 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package filejournal implements a single-process write-ahead journal for logical
+// mutations spanning multiple files. A prepared transaction is always rolled forward.
+package filejournal
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	journalDirName = ".file-journal"
+	maxIntentSize  = 8 << 20
+	maxPayloadSize = 64 << 20
+)
+
+var (
+	ErrUnavailable = errors.New("file journal unavailable")
+	ErrUnsafePath  = errors.New("file journal unsafe path")
+)
+
+type Change struct {
+	Path   string
+	Data   []byte
+	Delete bool
+	Mode   fs.FileMode
+}
+
+type state struct {
+	Exists bool   `json:"exists"`
+	SHA256 string `json:"sha256,omitempty"`
+	Size   int64  `json:"size,omitempty"`
+}
+
+type entry struct {
+	Path       string    `json:"path"`
+	Old        state     `json:"old"`
+	New        state     `json:"new"`
+	StagedFile string    `json:"staged_file,omitempty"`
+	Mode       uint32    `json:"mode"`
+}
+
+type manifest struct {
+	Version     int     `json:"version"`
+	ID          string  `json:"id"`
+	Entries     []entry `json:"entries"`
+	Checksum    string  `json:"checksum"`
+}
+
+type Journal struct{ root, dir string }
+
+// Open recovers every prepared transaction before returning a usable journal.
+// Call it during store construction, before publishing any repository.
+func Open(root string) (*Journal, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil { return nil, ErrUnavailable }
+	j := &Journal{root: abs, dir: filepath.Join(abs, journalDirName)}
+	if err := os.MkdirAll(j.dir, 0o700); err != nil { return nil, ErrUnavailable }
+	if err := syncDirectory(abs); err != nil { return nil, ErrUnavailable }
+	if err := j.Recover(); err != nil { return nil, err }
+	return j, nil
+}
+
+// Apply durably applies one logical multi-file operation. The caller must hold the
+// shared Revision Coordinator for the complete call.
+func (j *Journal) Apply(changes []Change) error {
+	if j == nil || len(changes) == 0 { return ErrUnavailable }
+	id, err := transactionID()
+	if err != nil { return ErrUnavailable }
+	txDir := filepath.Join(j.dir, id)
+	stagedDir := filepath.Join(txDir, "staged")
+	if err := os.MkdirAll(stagedDir, 0o700); err != nil { return ErrUnavailable }
+	if err := syncDirectory(j.dir); err != nil { return ErrUnavailable }
+
+	entries := make([]entry, 0, len(changes))
+	seen := map[string]struct{}{}
+	sorted := append([]Change(nil), changes...)
+	sort.Slice(sorted, func(i,j int) bool { return sorted[i].Path < sorted[j].Path })
+	for i, c := range sorted {
+		rel, target, err := j.target(c.Path)
+		if err != nil { return err }
+		if _, ok := seen[rel]; ok { return ErrUnsafePath }
+		seen[rel] = struct{}{}
+		old, err := readState(target)
+		if err != nil { return ErrUnavailable }
+		e := entry{Path: rel, Old: old, Mode: uint32(c.Mode.Perm())}
+		if e.Mode == 0 { e.Mode = 0o600 }
+		if !c.Delete {
+			if len(c.Data) > maxPayloadSize { return ErrUnavailable }
+			name := fmt.Sprintf("%06d.data", i)
+			payloadPath := filepath.Join(stagedDir, name)
+			if err := writeNewDurable(payloadPath, c.Data, fs.FileMode(e.Mode)); err != nil { return ErrUnavailable }
+			sum := sha256.Sum256(c.Data)
+			e.New = state{Exists:true, SHA256:hex.EncodeToString(sum[:]), Size:int64(len(c.Data))}
+			e.StagedFile = filepath.ToSlash(filepath.Join("staged", name))
+		}
+		entries = append(entries, e)
+	}
+	if err := syncDirectory(stagedDir); err != nil { return ErrUnavailable }
+	if err := syncDirectory(txDir); err != nil { return ErrUnavailable }
+
+	m := manifest{Version:1, ID:id, Entries:entries}
+	if err := sealManifest(&m); err != nil { return ErrUnavailable }
+	raw, err := json.Marshal(m)
+	if err != nil || len(raw)>maxIntentSize { return ErrUnavailable }
+	tmp := filepath.Join(txDir, "intent.tmp")
+	if err := writeNewDurable(tmp, raw, 0o600); err != nil { return ErrUnavailable }
+	if err := os.Rename(tmp, filepath.Join(txDir, "intent.json")); err != nil { return ErrUnavailable }
+	if err := syncDirectory(txDir); err != nil { return ErrUnavailable }
+	if err := syncDirectory(j.dir); err != nil { return ErrUnavailable }
+
+	if err := j.rollForward(txDir, m); err != nil { return err }
+	return nil
+}
+
+// Recover is idempotent. An orphan staging directory has no authority because target
+// files are never modified before intent.json is durable.
+func (j *Journal) Recover() error {
+	entries, err := os.ReadDir(j.dir)
+	if err != nil { return ErrUnavailable }
+	for _, de := range entries {
+		if !de.IsDir() || !validTransactionID(de.Name()) { return ErrUnavailable }
+		txDir := filepath.Join(j.dir, de.Name())
+		raw, err := os.ReadFile(filepath.Join(txDir, "intent.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.RemoveAll(txDir); err != nil { return ErrUnavailable }
+			if err := syncDirectory(j.dir); err != nil { return ErrUnavailable }
+			continue
+		}
+		if err != nil || len(raw)>maxIntentSize { return ErrUnavailable }
+		var m manifest
+		if err := decodeStrict(raw, &m); err != nil || validateManifest(m, de.Name()) != nil { return ErrUnavailable }
+		if err := j.rollForward(txDir, m); err != nil { return err }
+	}
+	return nil
+}
+
+func (j *Journal) rollForward(txDir string, m manifest) error {
+	for _, e := range m.Entries {
+		_, target, err := j.target(e.Path)
+		if err != nil { return ErrUnavailable }
+		current, err := readState(target)
+		if err != nil { return ErrUnavailable }
+		if current == e.New { continue }
+		if current != e.Old { return ErrUnavailable }
+		if e.New.Exists {
+			staged := filepath.Join(txDir, filepath.FromSlash(e.StagedFile))
+			data, err := os.ReadFile(staged)
+			if err != nil || int64(len(data)) != e.New.Size { return ErrUnavailable }
+			sum := sha256.Sum256(data)
+			if hex.EncodeToString(sum[:]) != e.New.SHA256 { return ErrUnavailable }
+			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil { return ErrUnavailable }
+			tmp := filepath.Join(filepath.Dir(target), ".journal-"+m.ID+".tmp")
+			if err := writeNewDurable(tmp, data, fs.FileMode(e.Mode)); err != nil { return ErrUnavailable }
+			if err := replaceFile(tmp, target); err != nil { _ = os.Remove(tmp); return ErrUnavailable }
+		} else {
+			if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) { return ErrUnavailable }
+		}
+		if err := syncDirectory(filepath.Dir(target)); err != nil { return ErrUnavailable }
+	}
+	for _, e := range m.Entries {
+		_, target, err := j.target(e.Path)
+		if err != nil { return ErrUnavailable }
+		got, err := readState(target)
+		if err != nil || got != e.New { return ErrUnavailable }
+	}
+	marker := filepath.Join(txDir, "COMMITTED")
+	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
+		if err := writeNewDurable(marker+".tmp", []byte(m.ID), 0o600); err != nil { return ErrUnavailable }
+		if err := os.Rename(marker+".tmp", marker); err != nil { return ErrUnavailable }
+		if err := syncDirectory(txDir); err != nil { return ErrUnavailable }
+	} else if err != nil { return ErrUnavailable }
+	if err := os.RemoveAll(txDir); err != nil { return ErrUnavailable }
+	if err := syncDirectory(j.dir); err != nil { return ErrUnavailable }
+	return nil
+}
+
+func (j *Journal) target(path string) (string,string,error) {
+	if path=="" || filepath.IsAbs(path) || strings.Contains(path,"\\") { return "", "", ErrUnsafePath }
+	clean := filepath.Clean(filepath.FromSlash(path))
+	if clean=="." || clean==".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || clean!=filepath.FromSlash(path) { return "", "", ErrUnsafePath }
+	for p:=j.root; p!=filepath.Dir(p); p=filepath.Dir(p) {
+		if _,err:=os.Lstat(p); err==nil {
+			info,err:=os.Lstat(p); if err!=nil || info.Mode()&os.ModeSymlink!=0 { return "", "", ErrUnsafePath }
+		}
+	}
+	target:=filepath.Join(j.root,clean)
+	if !strings.HasPrefix(target,j.root+string(filepath.Separator)) { return "", "", ErrUnsafePath }
+	if info,err:=os.Lstat(target); err==nil && info.Mode()&os.ModeSymlink!=0 { return "", "", ErrUnsafePath } else if err!=nil && !errors.Is(err,os.ErrNotExist) { return "", "", ErrUnavailable }
+	return filepath.ToSlash(clean),target,nil
+}
+
+func readState(path string) (state,error) {
+	b,err:=os.ReadFile(path)
+	if errors.Is(err,os.ErrNotExist) { return state{},nil }
+	if err!=nil { return state{},err }
+	sum:=sha256.Sum256(b)
+	return state{Exists:true,SHA256:hex.EncodeToString(sum[:]),Size:int64(len(b))},nil
+}
+
+func writeNewDurable(path string, data []byte, mode fs.FileMode) error {
+	f,err:=os.OpenFile(path,os.O_WRONLY|os.O_CREATE|os.O_EXCL,mode)
+	if err!=nil { return err }
+	n,werr:=f.Write(data)
+	if werr==nil && n!=len(data) { werr=io.ErrShortWrite }
+	if werr==nil { werr=f.Sync() }
+	cerr:=f.Close()
+	if werr!=nil { _=os.Remove(path); return werr }
+	return cerr
+}
+
+func replaceFile(oldPath,newPath string) error { return os.Rename(oldPath,newPath) }
+
+func sealManifest(m *manifest) error {
+	m.Checksum=""
+	b,err:=json.Marshal(m); if err!=nil { return err }
+	sum:=sha256.Sum256(b); m.Checksum=hex.EncodeToString(sum[:]); return nil
+}
+func validateManifest(m manifest,id string) error {
+	if m.Version!=1 || m.ID!=id || !validTransactionID(id) || len(m.Entries)==0 { return ErrUnavailable }
+	want:=m.Checksum
+	if err:=sealManifest(&m); err!=nil || m.Checksum!=want { return ErrUnavailable }
+	seen:=map[string]bool{}
+	for _,e:=range m.Entries {
+		if e.Path=="" || seen[e.Path] { return ErrUnavailable }; seen[e.Path]=true
+		if e.New.Exists && (len(e.New.SHA256)!=64 || e.StagedFile=="" || e.New.Size<0) { return ErrUnavailable }
+		if !e.New.Exists && e.StagedFile!="" { return ErrUnavailable }
+	}
+	return nil
+}
+func decodeStrict(raw []byte,v any) error {
+	d:=json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
+	if err:=d.Decode(v); err!=nil { return err }
+	var extra any
+	if err:=d.Decode(&extra); !errors.Is(err,io.EOF) { return ErrUnavailable }
+	return nil
+}
+func transactionID() (string,error) { var b [16]byte; if _,err:=rand.Read(b[:]); err!=nil{return "",err}; return hex.EncodeToString(b[:]),nil }
+func validTransactionID(s string) bool { if len(s)!=32{return false}; _,err:=hex.DecodeString(s); return err==nil }
+
+var _ = fmt.Sprintf
