@@ -377,7 +377,7 @@ func (s *Store) DeleteIfVersion(ctx context.Context, k credential.Key, expectedV
 			return credential.ErrVersionConflict
 		}
 		d.Records = append(d.Records[:i], d.Records[i+1:]...)
-		return s.save(d)
+		return s.save(ctx, d)
 	}
 	return credential.ErrVersionConflict
 }
@@ -477,7 +477,7 @@ func (s *Store) revoke(ctx context.Context, match func(rec) bool) (int, error) {
 	if n == 0 {
 		return 0, nil
 	}
-	return n, s.save(d)
+	return n, s.save(ctx, d)
 }
 
 // Rekey re-encrypts every record with the current master key (and the envelope format). Records that
@@ -513,7 +513,7 @@ func (s *Store) Rekey(ctx context.Context) (credential.RekeyReport, error) {
 		}
 	}
 	if rep.Changed > 0 {
-		if err := s.save(d); err != nil {
+		if err := s.save(ctx, d); err != nil {
 			return rep, err
 		}
 	}
