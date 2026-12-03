@@ -113,6 +113,11 @@ func runCrashProcess(t *testing.T, root, mode, point string) {
 
 func assertRecoveredState(t *testing.T, root string) {
 	t.Helper()
+	// A crash leaves the durable intent for the next process. Reopening the
+	// journal is the recovery boundary; inspect target files only afterwards.
+	if _, err := Open(root); err != nil {
+		t.Fatalf("reopen and recover journal: %v", err)
+	}
 	got := make(map[string]string, 2)
 	for _, name := range []string{"one.json", "two.json"} {
 		data, err := os.ReadFile(filepath.Join(root, name))
