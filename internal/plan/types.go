@@ -310,12 +310,16 @@ func (p PolicyDecision) Validate() error {
 }
 
 func validatePolicyFactRefs(refs []PolicyFactRef) error {
-	seen := make(map[string]struct{}, len(refs))
+	type revisionKey struct {
+		ref string
+		revision uint64
+	}
+	seen := make(map[revisionKey]struct{}, len(refs))
 	for _, ref := range refs {
 		if err := ref.Validate(); err != nil {
 			return err
 		}
-		key := ref.Ref + "/" + fmt.Sprint(ref.Revision)
+		key := revisionKey{ref: ref.Ref, revision: ref.Revision}
 		if _, ok := seen[key]; ok {
 			return invalid("duplicate_policy_fact_ref")
 		}
