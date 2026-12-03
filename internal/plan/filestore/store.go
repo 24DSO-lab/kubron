@@ -156,13 +156,20 @@ func (s *Store) validateState() error {
 	var idem idemDoc
 	var approvals approvalDoc
 	var approvalIdem approvalIdemDoc
-	for path, dst := range map[string]any{
-		"drafts.json": &drafts, "plans.json": &plans, "idempotency.json": &idem,
-		"approvals.json": &approvals, "approval-idempotency.json": &approvalIdem,
-	} {
-		if err := readJSON(s.path(path), dst); err != nil {
-			return plan.ErrUnavailable
-		}
+	if err := readJSON(s.path("drafts.json"), &drafts); err != nil {
+		return plan.ErrUnavailable
+	}
+	if err := readJSON(s.path("plans.json"), &plans); err != nil {
+		return plan.ErrUnavailable
+	}
+	if err := readJSON(s.path("idempotency.json"), &idem); err != nil {
+		return plan.ErrUnavailable
+	}
+	if err := readJSON(s.path("approvals.json"), &approvals); err != nil {
+		return plan.ErrUnavailable
+	}
+	if err := readJSON(s.path("approval-idempotency.json"), &approvalIdem); err != nil {
+		return plan.ErrUnavailable
 	}
 	if drafts.Version != formatVersion || plans.Version != formatVersion || idem.Version != formatVersion ||
 		approvals.Version != formatVersion || approvalIdem.Version != formatVersion {
