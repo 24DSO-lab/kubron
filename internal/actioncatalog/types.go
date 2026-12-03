@@ -18,7 +18,10 @@ var (
 	ErrExecutionUnavailable = errors.New("actioncatalog: execution is unavailable")
 )
 
-const SupportedSchemaVersion uint32 = 1
+const (
+	SupportedSchemaVersion        uint32 = 1
+	SupportedActionContractVersion uint32 = 2
+)
 
 type ExecutionClass string
 
@@ -33,7 +36,7 @@ type RiskImpact string
 type RiskBlastRadius string
 
 type Risk struct {
-	Destructive bool            `json:"destructive"`
+	Destructive bool            `json:"destructive,omitempty"`
 	Score       uint8           `json:"score"`
 	Level       RiskLevel       `json:"level"`
 	Impact      RiskImpact      `json:"impact"`
@@ -162,18 +165,19 @@ type ActionDefinition struct {
 	Version       uint64                    `json:"version"`
 	Execution     ExecutionClass            `json:"executionClass"`
 	Risk          Risk                      `json:"risk"`
-	InputSchema   Schema                    `json:"inputSchema"`
-	Targets       TargetConstraints         `json:"targets"`
-	Authorization AuthorizationRequirements `json:"authorization"`
-	Preconditions []ContractRef             `json:"preconditions,omitempty"`
-	Postconditions []ContractRef            `json:"postconditions,omitempty"`
-	Approvals     ApprovalRequirements      `json:"approvals,omitempty"`
-	Retry         RetryClass                `json:"retry,omitempty"`
-	Idempotency   ContractRef               `json:"idempotency,omitempty"`
-	Verification  ContractRef               `json:"verification,omitempty"`
-	Recovery       RecoveryContract          `json:"recovery,omitempty"`
-	Budget         ExecutionBudget           `json:"budget,omitempty"`
-	Audit          AuditRequirements         `json:"audit,omitempty"`
+	InputSchema    Schema                     `json:"inputSchema"`
+	ContractVersion uint32                     `json:"contractVersion,omitempty"`
+	Targets        *TargetConstraints         `json:"targets,omitempty"`
+	Authorization  *AuthorizationRequirements `json:"authorization,omitempty"`
+	Preconditions  []ContractRef              `json:"preconditions,omitempty"`
+	Postconditions []ContractRef              `json:"postconditions,omitempty"`
+	Approvals      *ApprovalRequirements      `json:"approvals,omitempty"`
+	Retry          RetryClass                 `json:"retry,omitempty"`
+	Idempotency    *ContractRef               `json:"idempotency,omitempty"`
+	Verification   *ContractRef               `json:"verification,omitempty"`
+	Recovery        *RecoveryContract          `json:"recovery,omitempty"`
+	Budget          *ExecutionBudget           `json:"budget,omitempty"`
+	Audit           *AuditRequirements         `json:"audit,omitempty"`
 }
 
 type OperationDefinition struct {
@@ -196,37 +200,20 @@ func (d Definition) validate() error {
 		return invalid("definition")
 	}
 	if d.Operation != nil {
-		if !validID(d.Operation.ID) || d.Operation.Version == 0 || len(d.Operation.ActionRefs) == 0 {
-			return invalid("operation")
-		}
-		seen := map[Ref]bool{}
-		for _, ref := range d.Operation.ActionRefs {
-			if !validID(ref.ID) || ref.Version == 0 || seen[ref] {
-				return invalid("operation.actions")
-			}
-			seen[ref] = true
-		}
-		return nil
+		return validateOperationDefinition(d.Operation)
 	}
 	a := d.Action
-	if !validID(a.ID) || a.Version == 0 {
-		return invalid("action.identity")
-	}
-	switch a.Execution {
-	case ExecutionReadOnly, ExecutionPlanning, ExecutionMutating:
-	default:
-		return invalid("action.executionClass")
-	}
-	if a.Risk.Score > 100 ||
-		!validRiskToken(string(a.Risk.Level)) ||
-		!validRiskToken(string(a.Risk.Impact)) ||
-		!validRiskToken(string(a.Risk.BlastRadius)) {
-		return invalid("action.risk")
-	}
-	if err := validateTargets(a.Targets); err != nil {
+	if err := validateActionCore(a); err != nil {
 		return err
 	}
-	if err := validateAuthorization(a.Authorization); err != nil {
+	if a.ContractVersion != SupportedActionContractVersion || a.Targets == nil ||
+		a.Authorization == nil || a.Budget == nil || a.Audit == nil {
+		return invalid("action.contract_version")
+	}
+	if err := validateTargets(*a.Targets); err != nil {
+		return err
+	}
+	if err := validateAuthorization(*a.Authorization); err != nil {
 		return err
 	}
 	if err := validateContractRefs(a.Preconditions, "action.preconditions"); err != nil {
@@ -235,18 +222,19 @@ func (d Definition) validate() error {
 	if err := validateContractRefs(a.Postconditions, "action.postconditions"); err != nil {
 		return err
 	}
-	if err := validateApprovals(a.Approvals); err != nil {
-		return err
+	if a.Approvals != nil {
+		if err := validateApprovals(*a.Approvals); err != nil {
+			return err
+		}
 	}
-	if err := validateSchema(a.InputSchema, true); err != nil {
-		return err
+	if a.Budget.TimeoutMillis == 0 || a.Budget.MaxTargets == 0 || a.Budget.MaxRequests == 0 {
+		return invalid("action.budget")
 	}
 	if a.Execution == ExecutionMutating {
 		if len(a.Preconditions) == 0 || len(a.Postconditions) == 0 ||
-			!validContractRef(a.Idempotency) || !validContractRef(a.Verification) || !validContractRef(a.Recovery.Reconciliation) ||
-			(a.Retry != RetryNever && a.Retry != RetryAfterReconciliation) ||
-			a.Budget.TimeoutMillis == 0 || a.Budget.MaxTargets == 0 || a.Budget.MaxRequests == 0 ||
-			!a.Audit.Critical {
+			!validContractRef(*a.Idempotency) || !validContractRef(*a.Verification) ||
+			a.Recovery == nil || !validContractRef(a.Recovery.Reconciliation) ||
+			(a.Retry != RetryNever && a.Retry != RetryAfterReconciliation) || !a.Audit.Critical {
 			return invalid("action.mutating_contract")
 		}
 		switch a.Recovery.Class {
@@ -261,7 +249,7 @@ func (d Definition) validate() error {
 		default:
 			return invalid("action.recovery")
 		}
-	} else if a.Retry != "" || a.Idempotency.ID != "" || a.Recovery.Class != "" || a.Recovery.CompensationAction != nil {
+	} else if a.Retry != "" || a.Idempotency != nil || a.Verification != nil || a.Recovery != nil {
 		return invalid("action.non_mutating_contract")
 	}
 	if len(a.Audit.Events) > 128 {
@@ -275,6 +263,60 @@ func (d Definition) validate() error {
 		seenEvents[event] = true
 	}
 	return nil
+}
+
+// validateHistorical permits the original canonicalization-v1 Action shape for read-only lookup
+// of plans created before the typed safety-contract extension. Historical definitions never gain
+// missing metadata by inference and remain non-executable.
+func (d Definition) validateHistorical() error {
+	if (d.Operation == nil) == (d.Action == nil) {
+		return invalid("definition")
+	}
+	if d.Operation != nil {
+		return validateOperationDefinition(d.Operation)
+	}
+	if err := validateActionCore(d.Action); err != nil {
+		return err
+	}
+	if d.Action.ContractVersion != 0 || d.Action.Targets != nil || d.Action.Authorization != nil ||
+		d.Action.Approvals != nil || d.Action.Retry != "" || d.Action.Idempotency != nil ||
+		d.Action.Verification != nil || d.Action.Recovery != nil || d.Action.Budget != nil || d.Action.Audit != nil ||
+		len(d.Action.Preconditions) != 0 || len(d.Action.Postconditions) != 0 {
+		return invalid("historical.action_contract")
+	}
+	return nil
+}
+
+func validateOperationDefinition(op *OperationDefinition) error {
+	if !validID(op.ID) || op.Version == 0 || len(op.ActionRefs) == 0 {
+		return invalid("operation")
+	}
+	seen := map[Ref]bool{}
+	for _, ref := range op.ActionRefs {
+		if !validID(ref.ID) || ref.Version == 0 || seen[ref] {
+			return invalid("operation.actions")
+		}
+		seen[ref] = true
+	}
+	return nil
+}
+
+func validateActionCore(a *ActionDefinition) error {
+	if !validID(a.ID) || a.Version == 0 {
+		return invalid("action.identity")
+	}
+	switch a.Execution {
+	case ExecutionReadOnly, ExecutionPlanning, ExecutionMutating:
+	default:
+		return invalid("action.executionClass")
+	}
+	if a.Risk.Score > 100 ||
+		!validRiskToken(string(a.Risk.Level)) ||
+		!validRiskToken(string(a.Risk.Impact)) ||
+		!validRiskToken(string(a.Risk.BlastRadius)) {
+		return invalid("action.risk")
+	}
+	return validateSchema(a.InputSchema, true)
 }
 
 func validateTargets(t TargetConstraints) error {
