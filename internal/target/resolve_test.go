@@ -609,6 +609,13 @@ func (testConsistencyBoundary) Held(ctx context.Context) bool {
 	return ctx.Value(consistencyTestKey{}) == true
 }
 
+func (b testConsistencyBoundary) Current(ctx context.Context) (uint64, error) {
+	if !b.Held(ctx) {
+		return 0, target.ErrUnavailable
+	}
+	return 1, nil
+}
+
 func (b testConsistencyBoundary) WithExclusive(ctx context.Context, fn func(context.Context) error) error {
 	if b.Held(ctx) {
 		return target.ErrUnavailable
