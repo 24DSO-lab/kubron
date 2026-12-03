@@ -1174,5 +1174,9 @@
   "fileJournalUnavailable": "file journal unavailable",
   "fileJournalUnsafePath": "file journal unsafe path"
 ,
-  "revision fence is unavailable": "revision fence is unavailable"
+  "revision fence is unavailable": "revision fence is unavailable",
+  "actioncatalog: catalog version not found": "actioncatalog: catalog version not found",
+  "{p0}: compensation action reference": "{p0}: compensation action reference",
+  "{p0}: self compensation reference": "{p0}: self compensation reference",
+  "{p0}: compensation action must be typed mutating action": "{p0}: compensation action must be typed mutating action"
 }
