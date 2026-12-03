@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -164,8 +165,11 @@ func (s *Store) UpdateDraft(ctx context.Context, owner plan.OwnerScope, id strin
 func (s *Store) CommitPlan(ctx context.Context, req plan.CommitRequest) (out plan.CommitReceipt, err error) {
 	err=s.with(ctx,func(ctx context.Context) error {
 		s.mu.Lock();defer s.mu.Unlock()
-		if !validKey(req.IdempotencyKey)||req.RequestDigest==""||!sameOwner(req.Owner,req.Plan.Owner)||req.AuditEventID!=req.Plan.AuditEventID{return plan.ErrInvalid}
+		if !validKey(req.IdempotencyKey)||len(req.RequestDigest)!=71||!strings.HasPrefix(req.RequestDigest,"sha256:")||!sameOwner(req.Owner,req.Plan.Owner)||req.AuditEventID!=req.Plan.AuditEventID{return plan.ErrInvalid}
+		if _,err:=hex.DecodeString(req.RequestDigest[7:]);err!=nil{return plan.ErrInvalid}
 		if err:=req.Plan.Validate();err!=nil{return err}
+		expectedBytes,_:=json.Marshal(req.ExpectedRevisions); planBytes,_:=json.Marshal(req.Plan.Payload.Revisions)
+		if !bytes.Equal(expectedBytes,planBytes){return plan.ErrConflict}
 		var plans planDoc; var keys idemDoc
 		if err:=readJSON(s.path("plans.json"),&plans);err!=nil{return err}
 		if err:=readJSON(s.path("idempotency.json"),&keys);err!=nil{return err}
