@@ -6,6 +6,7 @@ package plan
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -174,29 +175,55 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if !errors.Is(lookupErr, ErrNotFound) {
 		return Plan{}, audit.ErrOutcomeUnknown
 	}
-	eventID, err := newID("aud")
-	if err != nil {
-		return Plan{}, ErrUnavailable
-	}
-	planID, err := newID("pln")
-	if err != nil {
-		return Plan{}, ErrUnavailable
-	}
+	// Derive stable IDs from the owner-scoped idempotency key. Concurrent retries and
+	// retries after restart therefore address the same audit intent and the same Plan.
+	eventID := stableCommitID("aud", owner, idempotencyKey)
+	planID := stableCommitID("pln", owner, idempotencyKey)
 	now := s.clock().UTC().Round(0)
 	p := Plan{ID: planID, Owner: owner, Digest: digest, Payload: d.Payload.canonical(), CommittedAt: now, AuditEventID: eventID}
 	intent := audit.CriticalIntent{
 		EventID: eventID, MutationID: planID, RequestDigest: requestDigest, ActorKind: actor.Kind, ActorID: actor.ID,
 		OrgID: owner.OrganizationID, TeamID: owner.TeamID, Action: ActionCommit, ResourceType: "plan", ResourceID: planID, ExpectedRevision: d.Revision, OccurredAt: now,
 	}
-	if err := s.audit.AppendIntent(ctx, intent); err != nil {
-		return Plan{}, ErrUnavailable
+	intentReader, ok := s.audit.(audit.CriticalIntentReader)
+	if !ok {
+		return Plan{}, audit.ErrOutcomeUnknown
+	}
+	priorIntent, intentErr := intentReader.GetIntent(ctx, owner.OrganizationID, eventID)
+	if intentErr == nil {
+		if !sameCommitIntent(priorIntent, intent) {
+			return Plan{}, ErrConflict
+		}
+		outcome, outcomeErr := s.audit.GetOutcome(ctx, owner.OrganizationID, eventID)
+		if outcomeErr == nil {
+			if outcome.Result == audit.CriticalFailed {
+				return Plan{}, commitFailureFromAudit(outcome.ReasonCode)
+			}
+			// A succeeded/unknown outcome without the repository idempotency receipt is
+			// an inconsistent state. Never execute the mutation again.
+			return Plan{}, audit.ErrOutcomeUnknown
+		}
+		// The original attempt has no confirmed terminal audit outcome. Do not
+		// execute CommitPlan again; reconciliation must resolve this exact intent first.
+		return Plan{}, audit.ErrOutcomeUnknown
+	} else if errors.Is(intentErr, audit.ErrCriticalNotFound) {
+		if err := s.audit.AppendIntent(ctx, intent); err != nil {
+			// Another identical request may have durably appended the deterministic
+			// EventID between GetIntent and AppendIntent. Accept only the same intent.
+			stored, lookupErr := intentReader.GetIntent(context.WithoutCancel(ctx), owner.OrganizationID, eventID)
+			if lookupErr != nil || !sameCommitIntent(stored, intent) {
+				return Plan{}, ErrUnavailable
+			}
+		}
+	} else {
+		return Plan{}, audit.ErrOutcomeUnknown
 	}
 	req := CommitRequest{Owner: owner, IdempotencyKey: idempotencyKey, RequestDigest: requestDigest,
 		ExpectedRevisions: d.Payload.Revisions.canonical(), Plan: p, AuditEventID: eventID}
 	receipt, err := s.commits.CommitPlan(ctx, req)
 	if err != nil {
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
-			if auditErr := s.appendAuditOutcome(ctx, eventID, audit.CriticalFailed, 0, "commit_rejected"); auditErr != nil {
+			if auditErr := s.appendAuditOutcome(ctx, owner.OrganizationID, eventID, audit.CriticalFailed, 0, commitFailureReason(err)); auditErr != nil {
 				return Plan{}, audit.ErrOutcomeUnknown
 			}
 			return Plan{}, normalize(err)
@@ -305,7 +332,7 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 				return ApprovalEvent{}, ErrConflict
 			}
 			if reconciled.Event.AuditEventID != event.AuditEventID {
-				if err := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
+				if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
 					return ApprovalEvent{}, audit.ErrOutcomeUnknown
 				}
 			}
@@ -317,7 +344,7 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 		if !errors.Is(reconcileErr, ErrNotFound) {
 			return ApprovalEvent{}, audit.ErrOutcomeUnknown
 		}
-		if err := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalFailed, 0, "approval_append_failed"); err != nil {
+		if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, "approval_append_failed"); err != nil {
 			return ApprovalEvent{}, audit.ErrOutcomeUnknown
 		}
 		return ApprovalEvent{}, normalize(appendErr)
@@ -328,7 +355,7 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 	if receipt.Event.AuditEventID != event.AuditEventID {
 		// Another concurrent request won the same owner-scoped idempotency key.
 		// Close this attempt's unused intent, then reconcile the winner's original audit event.
-		if err := s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
+		if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
 			return ApprovalEvent{}, audit.ErrOutcomeUnknown
 		}
 	}
@@ -385,12 +412,64 @@ func (s *Service) begin(ctx context.Context, actor ActorRef, requestedOwner Owne
 	}
 	return OwnerScope{}, ErrForbidden
 }
-func (s *Service) appendAuditOutcome(ctx context.Context, eventID string, result audit.CriticalResult, revision uint64, reason string) error {
-	err := s.audit.AppendOutcome(context.WithoutCancel(ctx), audit.CriticalOutcome{EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: s.clock().UTC().Round(0)})
-	if err != nil {
-		return fmt.Errorf("%w: %w", audit.ErrOutcomeUnknown, err)
+func (s *Service) appendAuditOutcome(ctx context.Context, orgID, eventID string, result audit.CriticalResult, revision uint64, reason string) error {
+	out := audit.CriticalOutcome{EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: s.clock().UTC().Round(0)}
+	err := s.audit.AppendOutcome(context.WithoutCancel(ctx), out)
+	if err == nil {
+		return nil
 	}
-	return nil
+	// Concurrent identical retries may race to close the same intent. The first
+	// durable outcome wins; an equivalent recorded result is already success.
+	got, getErr := s.audit.GetOutcome(context.WithoutCancel(ctx), orgID, eventID)
+	if getErr == nil && got.Result == out.Result && got.ResourceRevision == out.ResourceRevision && got.ReasonCode == out.ReasonCode {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", audit.ErrOutcomeUnknown, err)
+}
+
+func sameCommitIntent(got, want audit.CriticalIntent) bool {
+	return got.EventID == want.EventID && got.MutationID == want.MutationID &&
+		got.RequestDigest == want.RequestDigest && got.ActorKind == want.ActorKind &&
+		got.ActorID == want.ActorID && got.PrincipalKind == want.PrincipalKind &&
+		got.PrincipalID == want.PrincipalID && got.OrgID == want.OrgID &&
+		got.TeamID == want.TeamID && got.ClusterID == want.ClusterID &&
+		got.Action == want.Action && got.ResourceType == want.ResourceType &&
+		got.ResourceID == want.ResourceID && got.ExpectedRevision == want.ExpectedRevision
+}
+
+func commitFailureReason(err error) string {
+	switch {
+	case errors.Is(err, ErrConflict):
+		return "commit_conflict"
+	case errors.Is(err, ErrInvalid):
+		return "commit_invalid"
+	case errors.Is(err, ErrForbidden):
+		return "commit_forbidden"
+	case errors.Is(err, ErrNotFound):
+		return "commit_not_found"
+	default:
+		return "commit_rejected"
+	}
+}
+
+func commitFailureFromAudit(reason string) error {
+	switch reason {
+	case "commit_conflict":
+		return ErrConflict
+	case "commit_invalid":
+		return ErrInvalid
+	case "commit_forbidden":
+		return ErrForbidden
+	case "commit_not_found":
+		return ErrNotFound
+	default:
+		return ErrUnavailable
+	}
+}
+
+func stableCommitID(prefix string, owner OwnerScope, key string) string {
+	sum := sha256.Sum256([]byte(string(owner.Kind) + "\x00" + owner.OrganizationID + "\x00" + owner.TeamID + "\x00" + key))
+	return prefix + "-" + hex.EncodeToString(sum[:16])
 }
 func (s *Service) confirmApprovalAudit(ctx context.Context, event ApprovalEvent) error {
 	if event.AuditEventID == "" || event.ID == "" {
@@ -406,7 +485,7 @@ func (s *Service) confirmApprovalAudit(ctx context.Context, event ApprovalEvent)
 	if !errors.Is(err, audit.ErrCriticalNotFound) {
 		return audit.ErrOutcomeUnknown
 	}
-	return s.appendAuditOutcome(ctx, event.AuditEventID, audit.CriticalSucceeded, 0, "")
+	return s.appendAuditOutcome(ctx, event.Owner.OrganizationID, event.AuditEventID, audit.CriticalSucceeded, 0, "")
 }
 
 func (s *Service) confirmAudit(ctx context.Context, eventID string, p Plan) error {
@@ -423,7 +502,7 @@ func (s *Service) confirmAudit(ctx context.Context, eventID string, p Plan) erro
 	if !errors.Is(err, audit.ErrCriticalNotFound) {
 		return audit.ErrOutcomeUnknown
 	}
-	return s.appendAuditOutcome(ctx, eventID, audit.CriticalSucceeded, 1, "")
+	return s.appendAuditOutcome(ctx, p.Owner.OrganizationID, eventID, audit.CriticalSucceeded, 1, "")
 }
 func newID(prefix string) (string, error) {
 	var b [16]byte

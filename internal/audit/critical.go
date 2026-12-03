@@ -94,6 +94,12 @@ type CriticalOutcome struct {
 	CompletedAt      time.Time
 }
 
+// CriticalIntentReader provides optional tenant-scoped lookup for workflows that must
+// reconcile a previously written intent before retrying a mutation.
+type CriticalIntentReader interface {
+	GetIntent(ctx context.Context, orgID, eventID string) (CriticalIntent, error)
+}
+
 // CriticalRecorder — контракт критичного журнала (см. Phase 1 Contract Freeze §7.1).
 // GetOutcome и ListPending ограничены организацией: чужие записи не видны и не отличимы от отсутствующих.
 type CriticalRecorder interface {

@@ -125,7 +125,10 @@ type FileCriticalRecorder struct {
 	rec    CriticalRecovery
 }
 
-var _ CriticalRecorder = (*FileCriticalRecorder)(nil)
+var (
+	_ CriticalRecorder     = (*FileCriticalRecorder)(nil)
+	_ CriticalIntentReader = (*FileCriticalRecorder)(nil)
+)
 
 // OpenCriticalFile открывает (или создаёт) критичный журнал в dir и валидирует его.
 // Если журнал неполон или повреждён, возвращается непустой recorder (для Recovery и
@@ -310,6 +313,29 @@ func (r *FileCriticalRecorder) rollbackLocked() error {
 }
 
 // --- чтение ---
+
+// GetIntent реализует CriticalIntentReader.
+func (r *FileCriticalRecorder) GetIntent(ctx context.Context, orgID, eventID string) (CriticalIntent, error) {
+	if err := ctx.Err(); err != nil {
+		return CriticalIntent{}, err
+	}
+	if !validToken(orgID, criticalMaxFieldLen) {
+		return CriticalIntent{}, invalidField("OrgID")
+	}
+	if !validToken(eventID, criticalMaxFieldLen) {
+		return CriticalIntent{}, invalidField("EventID")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.readyLocked(); err != nil {
+		return CriticalIntent{}, err
+	}
+	e, ok := r.entries[eventID]
+	if !ok || e.in.OrgID != orgID {
+		return CriticalIntent{}, ErrCriticalNotFound
+	}
+	return e.in, nil
+}
 
 // GetOutcome реализует CriticalRecorder.
 func (r *FileCriticalRecorder) GetOutcome(ctx context.Context, orgID, eventID string) (CriticalOutcome, error) {
