@@ -80,6 +80,7 @@ type testCommits struct {
 	receipts            map[string]ApprovalReceipt
 	events              []ApprovalEvent
 	appendAfterWriteErr bool
+	appendBeforeWriteErr bool
 }
 
 func (c *testCommits) CommitPlan(context.Context, CommitRequest) (CommitReceipt, error) {
@@ -107,6 +108,10 @@ func (c *testCommits) AppendApproval(_ context.Context, _ OwnerScope, key, diges
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.appendCalls++
+	if c.appendBeforeWriteErr {
+		c.appendBeforeWriteErr = false
+		return ApprovalReceipt{}, errors.New("injected failure before durable approval receipt")
+	}
 	if c.receipts == nil {
 		c.receipts = map[string]ApprovalReceipt{}
 	}
@@ -264,6 +269,29 @@ func TestAppendApprovalReconcilesUnknownAuditOutcomeWithoutDuplicate(t *testing.
 	}
 	if got.ID == "" || commits.appendCalls != 1 || len(commits.events) != 1 {
 		t.Fatalf("retry created a duplicate: event=%+v calls=%d events=%d", got, commits.appendCalls, len(commits.events))
+	}
+}
+
+
+func TestAppendApprovalIntentWithoutReceiptIsNotReissuedAfterRetry(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
+	actor := ActorRef{Kind: "user", ID: "reviewer"}
+	commits := &testCommits{plan: committedPlan(t), appendBeforeWriteErr: true}
+	auditLog := &testAudit{}
+	s := testService(t, &testAuthorizer{owner: owner}, &testDrafts{}, commits, &testFacts{}, auditLog)
+	event := approvalRequest(commits.plan)
+
+	if _, err := s.AppendApproval(context.Background(), actor, owner, "crash-window-key", event); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("first attempt = %v, want ErrOutcomeUnknown", err)
+	}
+	if commits.appendCalls != 1 || auditLog.intents != 1 {
+		t.Fatalf("first attempt calls=%d intents=%d, want 1/1", commits.appendCalls, auditLog.intents)
+	}
+	if _, err := s.AppendApproval(context.Background(), actor, owner, "crash-window-key", event); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("retry with durable intent and no receipt = %v, want ErrOutcomeUnknown", err)
+	}
+	if commits.appendCalls != 1 || auditLog.intents != 1 {
+		t.Fatalf("retry duplicated operation: append calls=%d intents=%d", commits.appendCalls, auditLog.intents)
 	}
 }
 
