@@ -124,4 +124,10 @@ func TestDurableFenceRequiresCoordinatorAndRejectsCorruption(t *testing.T) {
 	if _, err := OpenFile(root); err == nil {
 		t.Fatal("unsupported fence format must fail closed")
 	}
+	if err := os.WriteFile(filepath.Join(root, "revision-fence.json"), []byte(`{"version":1,"domain":"local","revision":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenFile(root); err == nil {
+		t.Fatal("zero fence revision must fail closed")
+	}
 }
