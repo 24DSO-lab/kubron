@@ -150,7 +150,7 @@ func validCoordinatorCommit(t *testing.T, now time.Time) plan.CommitRequest {
 		Target:         plan.TargetBinding{SnapshotRef: "snap-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
 		Identities:     []plan.IdentityBinding{{PrincipalRef: "svc-1", PrincipalRevision: 1, CredentialBindingRef: "cred-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
 		Provenance:     plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}, TriggerKind: "manual", CreatedAt: now},
-		Revisions:      plan.RevisionVector{FenceDomain: "org", FenceRevision: 1, Items: []plan.Revision{{Domain: "autonomy-policy", Ref: "policy-coordinator", Value: 1}, {Domain: "identity", Ref: "svc-1", Value: 1}, {Domain: "target", Ref: "snap-1", Value: 1}}},
+		Revisions:      plan.RevisionVector{FenceDomain: "local", FenceRevision: 0, Items: []plan.Revision{{Domain: "autonomy-policy", Ref: "policy-coordinator", Value: 1}, {Domain: "identity", Ref: "svc-1", Value: 1}, {Domain: "target", Ref: "snap-1", Value: 1}}},
 		Policy:         plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: string(autonomy.Assisted), Risk: 10},
 		Approvals:      plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
 		Expiry:         plan.ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour), ApprovalExpiresAt: now.Add(30 * time.Minute)},
@@ -193,6 +193,17 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 	}
 
 	request := validCoordinatorCommit(t, now)
+	if err := store.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		revision, err := store.Coord.Current(ctx)
+		if err != nil { return err }
+		request.ExpectedRevisions.FenceDomain = "local"
+		request.ExpectedRevisions.FenceRevision = revision
+		request.Plan.Payload.Revisions = request.ExpectedRevisions
+		request.Plan.Digest, err = plan.PayloadDigest(request.Plan.Payload)
+		return err
+	}); err != nil {
+		t.Fatalf("read current fence for commit fixture: %v", err)
+	}
 	commitDone := make(chan error, 1)
 	go func() {
 		_, err := store.Plans.CommitPlan(context.Background(), request)
