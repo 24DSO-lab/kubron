@@ -104,6 +104,75 @@ func payloadOwner() plan.OwnerScope {
 	return plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 }
 
+type ambiguousFirstCommit struct {
+	plan.CommitRepository
+	calls int
+}
+
+func (r *ambiguousFirstCommit) CommitPlan(ctx context.Context, request plan.CommitRequest) (plan.CommitReceipt, error) {
+	r.calls++
+	if r.calls == 1 {
+		return plan.CommitReceipt{}, errors.New("injected ambiguous commit failure")
+	}
+	return r.CommitRepository.CommitPlan(ctx, request)
+}
+
+func TestPendingCommitIntentIsNotReexecutedAfterRestart(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	root := t.TempDir()
+	owner := payloadOwner()
+	actor := plan.ActorRef{Kind: "user", ID: "owner"}
+	template := validCommittedPlan(t, now)
+	payload := template.Payload
+	payload.Provenance.Initiator = actor
+
+	recorder, err := audit.OpenCriticalFile(filepath.Join(root, "audit"))
+	if err != nil {
+		t.Fatalf("open critical audit: %v", err)
+	}
+	store, err := Open(filepath.Join(root, "plans"), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("open Plan store: %v", err)
+	}
+	counted := &countAuditIntents{CriticalRecorder: recorder}
+	commits := &ambiguousFirstCommit{CommitRepository: store}
+	service := newRecoveryServiceWithRepositories(t, store, commits, counted, now, payload)
+	if _, err := service.CreateDraft(context.Background(), actor, owner, "draft-pending-recovery", payload); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	if _, err := service.CommitDraft(context.Background(), actor, owner, "draft-pending-recovery", 1, "commit-pending-recovery"); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("ambiguous first commit = %v, want ErrOutcomeUnknown", err)
+	}
+	if commits.calls != 1 || counted.intents != 1 {
+		t.Fatalf("first attempt commit calls=%d intents=%d, want 1/1", commits.calls, counted.intents)
+	}
+	if pending, err := recorder.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 1 {
+		t.Fatalf("intent should remain pending for reconciliation: %+v, %v", pending, err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatalf("close critical audit: %v", err)
+	}
+
+	reopened, err := audit.OpenCriticalFile(filepath.Join(root, "audit"))
+	if err != nil {
+		t.Fatalf("reopen critical audit: %v", err)
+	}
+	defer reopened.Close()
+	reopenedStore, err := Open(filepath.Join(root, "plans"), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("reopen Plan store: %v", err)
+	}
+	countedAfterRestart := &countAuditIntents{CriticalRecorder: reopened}
+	restartedCommits := &ambiguousFirstCommit{CommitRepository: reopenedStore}
+	restartedService := newRecoveryServiceWithRepositories(t, reopenedStore, restartedCommits, countedAfterRestart, now, payload)
+	if _, err := restartedService.CommitDraft(context.Background(), actor, owner, "draft-pending-recovery", 1, "commit-pending-recovery"); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("retry with unresolved intent = %v, want ErrOutcomeUnknown", err)
+	}
+	if countedAfterRestart.intents != 0 || restartedCommits.calls != 0 {
+		t.Fatalf("retry appended intents=%d and called CommitPlan=%d; both must be zero", countedAfterRestart.intents, restartedCommits.calls)
+	}
+}
+
 func TestFailedCommitIntentIsNotRecreatedAfterRestart(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	root := t.TempDir()
