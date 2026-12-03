@@ -216,7 +216,7 @@ func validateSchema(s Schema, root bool) error {
 
 var (
 	idPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+=-]{0,127}$`)
-	riskPattern = regexp.MustCompile("^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
+	riskPattern = regexp.MustCompile("^[a-z][a-z0-9]*([_-][a-z0-9]+)*$")
 )
 
 func validID(s string) bool { return idPattern.MatchString(s) }
