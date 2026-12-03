@@ -93,6 +93,8 @@ func TestSubprocessCrashDuringRecoveryIsIdempotent(t *testing.T) {
 		"recover_after_target_0",
 		"recover_before_existing_target_directory_sync_0",
 		"recover_after_existing_target_directory_durable_0",
+		"recover_before_existing_target_directory_sync_1",
+		"recover_after_existing_target_directory_durable_1",
 		"recover_after_target_temp_durable_1",
 		"recover_before_target_directory_sync_1",
 		"recover_after_target_directory_durable_1",
@@ -110,6 +112,9 @@ func TestSubprocessCrashDuringRecoveryIsIdempotent(t *testing.T) {
 			applyPoint := "apply_after_intent_durable"
 			if strings.Contains(point, "existing_target") {
 				applyPoint = "apply_after_target_0"
+				if strings.HasSuffix(point, "_1") {
+					applyPoint = "apply_after_target_1"
+				}
 			}
 			runCrashProcess(t, root, "apply", applyPoint)
 			runCrashProcess(t, root, "recover", point)
