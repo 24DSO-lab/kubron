@@ -330,3 +330,27 @@ func TestAppendApprovalRejectsInvalidRevocationTargets(t *testing.T) {
 		})
 	}
 }
+
+
+func TestCommitPlanFailsClosedWhenRevisionSourceIsUnavailable(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	validator := &mutableRevisionValidator{err: errors.New("identity source unavailable")}
+	s, err := Open(t.TempDir(), revisioncoord.New(), validator, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := validCommittedPlan(t, now)
+	req := plan.CommitRequest{
+		Owner: p.Owner, IdempotencyKey: "fail-closed-key", RequestDigest: plan.Digest([]byte("fail-closed-request")),
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}
+	if _, err := s.CommitPlan(context.Background(), req); err == nil {
+		t.Fatal("CommitPlan succeeded while a required revision source was unavailable")
+	}
+	if _, err := s.GetCommitByIdempotency(context.Background(), p.Owner, req.IdempotencyKey); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("failed commit left an idempotency record: %v", err)
+	}
+	if _, err := s.GetPlan(context.Background(), p.Owner, p.ID); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("failed commit left a Plan: %v", err)
+	}
+}
