@@ -103,6 +103,8 @@ type CriticalRecorder interface {
 	// AppendOutcome требует существующий intent; outcome уникален. Повтор идентичного — nil,
 	// отличающегося — ErrCriticalConflict. Ошибка трактуется вызывающим как неизвестный исход.
 	AppendOutcome(ctx context.Context, out CriticalOutcome) error
+	// GetIntent возвращает intent только в пределах организации; чужие и отсутствующие записи неразличимы.
+	GetIntent(ctx context.Context, orgID, eventID string) (CriticalIntent, error)
 	// GetOutcome возвращает ErrCriticalNotFound, пока outcome отсутствует (в т.ч. чужая организация).
 	GetOutcome(ctx context.Context, orgID, eventID string) (CriticalOutcome, error)
 	// ListPending возвращает intent без outcome, старые первыми. limit ≤ 0 → CriticalDefaultPending,
