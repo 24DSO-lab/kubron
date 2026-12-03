@@ -205,3 +205,127 @@ func TestCommitPlanAndApprovalPersistenceAreAtomicAndIdempotent(t *testing.T) {
 		t.Fatalf("approval stream after restart: %+v, %v", events, err)
 	}
 }
+
+
+func approvalFor(p plan.Plan, now time.Time, id string, decision plan.ApprovalDecision) plan.ApprovalEvent {
+	return plan.ApprovalEvent{
+		ID: id, AuditEventID: "audit-" + id, PlanID: p.ID, PlanDigest: p.Digest, Owner: p.Owner,
+		Approver: plan.ActorRef{Kind: "user", ID: "reviewer"}, Decision: decision, Scope: []string{},
+		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef,
+		PolicyRevision: p.Payload.Policy.PolicyRevision, Risk: p.Payload.Policy.Risk,
+		OccurredAt: now, ExpiresAt: now.Add(5 * time.Minute),
+	}
+}
+
+func commitForApprovalTest(t *testing.T, s *Store, p plan.Plan, key string) {
+	t.Helper()
+	req := plan.CommitRequest{
+		Owner: p.Owner, IdempotencyKey: key, RequestDigest: plan.Digest([]byte(key)),
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}
+	if _, err := s.CommitPlan(context.Background(), req); err != nil {
+		t.Fatalf("commit plan %s: %v", p.ID, err)
+	}
+}
+
+func TestAppendApprovalRejectsInvalidRevocationTargets(t *testing.T) {
+	tests := []struct {
+		name string
+		setup func(t *testing.T, s *Store, p plan.Plan, now time.Time, setClock func(time.Time)) string
+	}{
+		{
+			name: "unknown event",
+			setup: func(t *testing.T, s *Store, p plan.Plan, now time.Time, _ func(time.Time)) string {
+				return "does-not-exist"
+			},
+		},
+		{
+			name: "another owner stream",
+			setup: func(t *testing.T, s *Store, p plan.Plan, now time.Time, _ func(time.Time)) string {
+				other := validCommittedPlan(t, now)
+				other.ID, other.Owner, other.AuditEventID = "plan-other-owner", plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-2"}, "audit-other-owner"
+				commitForApprovalTest(t, s, other, "commit-other-owner")
+				event := approvalFor(other, now, "approval-other-owner", plan.DecisionApprove)
+				if _, err := s.AppendApproval(context.Background(), other.Owner, "approval-other-owner-key", plan.Digest([]byte("approval-other-owner")), event); err != nil {
+					t.Fatalf("append foreign-owner approval: %v", err)
+				}
+				return event.ID
+			},
+		},
+		{
+			name: "another plan stream",
+			setup: func(t *testing.T, s *Store, p plan.Plan, now time.Time, _ func(time.Time)) string {
+				other := validCommittedPlan(t, now)
+				other.ID, other.AuditEventID = "plan-other", "audit-other"
+				commitForApprovalTest(t, s, other, "commit-other-plan")
+				event := approvalFor(other, now, "approval-other-plan", plan.DecisionApprove)
+				if _, err := s.AppendApproval(context.Background(), p.Owner, "approval-other-plan-key", plan.Digest([]byte("approval-other-plan")), event); err != nil {
+					t.Fatalf("append other-plan approval: %v", err)
+				}
+				return event.ID
+			},
+		},
+		{
+			name: "different plan digest",
+			setup: func(t *testing.T, s *Store, p plan.Plan, now time.Time, _ func(time.Time)) string {
+				event := approvalFor(p, now, "approval-digest", plan.DecisionApprove)
+				if _, err := s.AppendApproval(context.Background(), p.Owner, "approval-digest-key", plan.Digest([]byte("approval-digest")), event); err != nil {
+					t.Fatalf("append approval: %v", err)
+				}
+				return event.ID + "|digest"
+			},
+		},
+		{
+			name: "non-approval event",
+			setup: func(t *testing.T, s *Store, p plan.Plan, now time.Time, _ func(time.Time)) string {
+				event := approvalFor(p, now, "rejected-event", plan.DecisionReject)
+				if _, err := s.AppendApproval(context.Background(), p.Owner, "rejected-event-key", plan.Digest([]byte("rejected-event")), event); err != nil {
+					t.Fatalf("append reject event: %v", err)
+				}
+				return event.ID
+			},
+		},
+		{
+			name: "expired approval",
+			setup: func(t *testing.T, s *Store, p plan.Plan, now time.Time, setClock func(time.Time)) string {
+				event := approvalFor(p, now, "approval-expired", plan.DecisionApprove)
+				if _, err := s.AppendApproval(context.Background(), p.Owner, "approval-expired-key", plan.Digest([]byte("approval-expired")), event); err != nil {
+					t.Fatalf("append approval: %v", err)
+				}
+				setClock(now.Add(6 * time.Minute))
+				return event.ID
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Second)
+			clockNow := now
+			s, err := Open(t.TempDir(), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return clockNow }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := validCommittedPlan(t, now)
+			commitForApprovalTest(t, s, p, "commit-primary")
+			targetID := tc.setup(t, s, p, now, func(v time.Time) { clockNow = v })
+			revoke := approvalFor(p, clockNow, "revoke-"+strings.ReplaceAll(tc.name, " ", "-"), plan.DecisionRevoke)
+			revoke.RevokesEventID = targetID
+			if strings.HasSuffix(targetID, "|digest") {
+				revoke.RevokesEventID = strings.TrimSuffix(targetID, "|digest")
+				revoke.PlanDigest = plan.Digest([]byte("wrong-plan-digest"))
+			}
+			if _, err := s.AppendApproval(context.Background(), p.Owner, "revoke-"+strings.ReplaceAll(tc.name, " ", "-"), plan.Digest([]byte("revoke-"+tc.name)), revoke); !errors.Is(err, plan.ErrApproval) {
+				t.Fatalf("invalid revocation = %v, want ErrApproval", err)
+			}
+			events, err := s.ListApprovals(context.Background(), p.Owner, p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range events {
+				if event.ID == revoke.ID {
+					t.Fatalf("invalid revoke %q was appended", revoke.ID)
+				}
+			}
+		})
+	}
+}
