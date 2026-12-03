@@ -175,6 +175,13 @@ func validKey(v string) bool {
 	}
 	return !strings.ContainsAny(v, "/\\\x00")
 }
+func validDigest(v string) bool {
+	if len(v) != 71 || !strings.HasPrefix(v, "sha256:") {
+		return false
+	}
+	_, err := hex.DecodeString(v[7:])
+	return err == nil
+}
 func sameOwner(a, b plan.OwnerScope) bool { return a.Equal(b) }
 
 func (s *Store) CreateDraft(ctx context.Context, d plan.Draft) error {
@@ -273,10 +280,7 @@ func (s *Store) CommitPlan(ctx context.Context, req plan.CommitRequest) (out pla
 	err = s.with(ctx, func(ctx context.Context) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if !validKey(req.IdempotencyKey) || len(req.RequestDigest) != 71 || !strings.HasPrefix(req.RequestDigest, "sha256:") || !sameOwner(req.Owner, req.Plan.Owner) || req.AuditEventID != req.Plan.AuditEventID {
-			return plan.ErrInvalid
-		}
-		if _, err := hex.DecodeString(req.RequestDigest[7:]); err != nil {
+		if !validKey(req.IdempotencyKey) || !validDigest(req.RequestDigest) || !sameOwner(req.Owner, req.Plan.Owner) || req.AuditEventID != req.Plan.AuditEventID {
 			return plan.ErrInvalid
 		}
 		if err := req.Plan.Validate(); err != nil {
@@ -427,7 +431,7 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 	err = s.with(ctx, func(ctx context.Context) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if !validKey(key) || digest == "" || !sameOwner(owner, event.Owner) {
+		if !validKey(key) || !validDigest(digest) || !sameOwner(owner, event.Owner) {
 			return plan.ErrInvalid
 		}
 		var plans planDoc
