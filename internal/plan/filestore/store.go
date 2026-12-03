@@ -139,17 +139,6 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 	return s, nil
 }
 
-func approvalRequestDigest(event plan.ApprovalEvent) string {
-	event.ID = ""
-	event.AuditEventID = ""
-	event.OccurredAt = time.Time{}
-	raw, err := json.Marshal(event)
-	if err != nil {
-		return ""
-	}
-	return plan.Digest(raw)
-}
-
 func ownerKey(owner plan.OwnerScope) string {
 	return string(owner.Kind) + "\x00" + owner.OrganizationID + "\x00" + owner.TeamID
 }
@@ -272,9 +261,6 @@ func (s *Store) validateState() error {
 		for _, event := range stream.Events {
 			if event.ID == record.EventID {
 				found = true
-				if approvalRequestDigest(event) != record.RequestDigest {
-					return plan.ErrUnavailable
-				}
 				break
 			}
 		}
