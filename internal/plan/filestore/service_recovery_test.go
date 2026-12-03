@@ -38,6 +38,16 @@ type failFirstOutcome struct {
 	failed bool
 }
 
+type countAuditIntents struct {
+	audit.CriticalRecorder
+	intents int
+}
+
+func (r *countAuditIntents) AppendIntent(ctx context.Context, in audit.CriticalIntent) error {
+	r.intents++
+	return r.CriticalRecorder.AppendIntent(ctx, in)
+}
+
 func (r *failFirstOutcome) AppendOutcome(ctx context.Context, out audit.CriticalOutcome) error {
 	if !r.failed {
 		r.failed = true
@@ -98,8 +108,10 @@ func TestCommitAuditOutcomeIsReconciledAfterRestart(t *testing.T) {
 	if _, err := service.CreateDraft(context.Background(), actor, owner, "draft-recovery", payload); err != nil {
 		t.Fatalf("create draft: %v", err)
 	}
-	if _, err := service.CommitDraft(context.Background(), actor, owner, "draft-recovery", 1, "commit-recovery"); !errors.Is(err, audit.ErrOutcomeUnknown) {
+	if got, err := service.CommitDraft(context.Background(), actor, owner, "draft-recovery", 1, "commit-recovery"); !errors.Is(err, audit.ErrOutcomeUnknown) {
 		t.Fatalf("commit with uncertain audit outcome = %v, want ErrOutcomeUnknown", err)
+	} else if got.ID != "" {
+		t.Fatalf("uncertain commit returned a success-shaped Plan: %+v", got)
 	}
 	prior, err := firstStore.GetCommitByIdempotency(context.Background(), owner, "commit-recovery")
 	if err != nil || prior.Plan.ID == "" || prior.AuditEventID != prior.Plan.AuditEventID {
@@ -123,13 +135,17 @@ func TestCommitAuditOutcomeIsReconciledAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen Plan store: %v", err)
 	}
-	restartedService := newRecoveryService(t, reopenedStore, reopenedRecorder, now, payload)
+	countedRecorder := &countAuditIntents{CriticalRecorder: reopenedRecorder}
+	restartedService := newRecoveryService(t, reopenedStore, countedRecorder, now, payload)
 	reconciled, err := restartedService.CommitDraft(context.Background(), actor, owner, "draft-recovery", 1, "commit-recovery")
 	if err != nil {
 		t.Fatalf("reconcile commit after restart: %v", err)
 	}
 	if reconciled.ID != prior.Plan.ID || reconciled.AuditEventID != prior.AuditEventID {
 		t.Fatalf("retry created a different Plan or audit event: got %+v, prior %+v", reconciled, prior)
+	}
+	if countedRecorder.intents != 0 {
+		t.Fatalf("retry appended %d new audit intents, want zero", countedRecorder.intents)
 	}
 	outcome, err := reopenedRecorder.GetOutcome(context.Background(), owner.OrganizationID, prior.AuditEventID)
 	if err != nil || outcome.Result != audit.CriticalSucceeded {
