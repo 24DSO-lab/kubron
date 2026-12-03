@@ -36,13 +36,11 @@ type Store struct {
 	Plans         *planfile.Store
 }
 
-// Open constructs the complete File persistence graph. The revision validator is
-// mandatory: Plan commits fail closed if the complete trusted revision vector cannot
-// be validated while Coord is held.
-func Open(root string, sealer *credential.Sealer, revisions interface {
-	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
-}, clock func() time.Time) (*Store, error) {
-	if sealer == nil || revisions == nil {
+// OpenRepositories opens all domain repositories around one durable coordinator.
+// Plan persistence is deliberately staged: the trusted facts resolver needs these
+// repositories, while Plan Commit validation must be configured before Plans open.
+func OpenRepositories(root string, sealer *credential.Sealer) (*Store, error) {
+	if root == "" || sealer == nil {
 		return nil, revisioncoord.ErrUnavailable
 	}
 	coord, err := revisioncoord.OpenFile(root)
@@ -69,12 +67,40 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 	if err != nil {
 		return nil, err
 	}
-	validator := localFenceValidator{coord: coord, delegate: revisions}
-	plans, err := planfile.Open(filepath.Join(root, "plans"), coord, validator, planfile.Options{Clock: clock})
+	return &Store{
+		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds,
+	}, nil
+}
+
+// OpenPlans attaches Plan persistence after the trusted source validator has been built.
+// It is a one-time startup operation; missing dependencies and duplicate attachment fail closed.
+func (s *Store) OpenPlans(revisions interface {
+	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
+}, clock func() time.Time) error {
+	if s == nil || s.Coord == nil || s.Plans != nil || revisions == nil || s.root == "" {
+		return plan.ErrUnavailable
+	}
+	validator := localFenceValidator{coord: s.Coord, delegate: revisions}
+	plans, err := planfile.Open(filepath.Join(s.root, "plans"), s.Coord, validator, planfile.Options{Clock: clock})
+	if err != nil {
+		return err
+	}
+	s.Plans = plans
+	return nil
+}
+
+// Open preserves the one-step API for callers that already have a trusted validator.
+func Open(root string, sealer *credential.Sealer, revisions interface {
+	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
+}, clock func() time.Time) (*Store, error) {
+	s, err := OpenRepositories(root, sealer)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Plans: plans}, nil
+	if err := s.OpenPlans(revisions, clock); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 var _ target.Backend = (*filetarget.Backend)(nil)
