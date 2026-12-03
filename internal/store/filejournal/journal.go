@@ -330,24 +330,21 @@ func (j *Journal) target(path string) (string, string, error) {
 		return "", "", ErrUnsafePath
 	}
 	target := filepath.Join(j.root, clean)
-	for p := j.root; p != target; {
-		rel, err := filepath.Rel(j.root, target)
-		if err != nil {
+	rel, err := filepath.Rel(j.root, target)
+	if err != nil {
+		return "", "", ErrUnsafePath
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	p := j.root
+	for i := 0; i < len(parts)-1; i++ {
+		p = filepath.Join(p, parts[i])
+		info, err := os.Lstat(p)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
 			return "", "", ErrUnsafePath
 		}
-		parts := strings.Split(rel, string(filepath.Separator))
-		p = j.root
-		for i := 0; i < len(parts)-1; i++ {
-			p = filepath.Join(p, parts[i])
-			info, err := os.Lstat(p)
-			if err == nil && info.Mode()&os.ModeSymlink != 0 {
-				return "", "", ErrUnsafePath
-			}
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				return "", "", ErrUnsafePath
-			}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", "", ErrUnsafePath
 		}
-		break
 	}
 	if !strings.HasPrefix(target, j.root+string(filepath.Separator)) {
 		return "", "", ErrUnsafePath
