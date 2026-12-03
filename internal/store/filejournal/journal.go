@@ -250,10 +250,13 @@ func validateManifest(m manifest,id string) error {
 	want:=m.Checksum
 	if err:=sealManifest(&m); err!=nil || m.Checksum!=want { return ErrUnavailable }
 	seen:=map[string]bool{}
-	for _,e:=range m.Entries {
-		if e.Path=="" || seen[e.Path] { return ErrUnavailable }; seen[e.Path]=true
-		if e.New.Exists && (len(e.New.SHA256)!=64 || e.StagedFile=="" || e.New.Size<0) { return ErrUnavailable }
-		if !e.New.Exists && e.StagedFile!="" { return ErrUnavailable }
+	for i,e:=range m.Entries {
+		if e.Path=="" || filepath.IsAbs(e.Path) || filepath.Clean(filepath.FromSlash(e.Path))!=filepath.FromSlash(e.Path) || strings.HasPrefix(e.Path,"../") || strings.Contains(e.Path,"\\\\") || seen[e.Path] { return ErrUnavailable }
+		seen[e.Path]=true
+		if e.Old.Exists && (len(e.Old.SHA256)!=64 || e.Old.Size<0) { return ErrUnavailable }
+		if e.New.Exists {
+			if len(e.New.SHA256)!=64 || e.New.StagedFile!=fmt.Sprintf("staged/%06d.data",i) || e.New.Size<0 { return ErrUnavailable }
+		} else if e.StagedFile!="" { return ErrUnavailable }
 	}
 	return nil
 }
