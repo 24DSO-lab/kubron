@@ -25,9 +25,26 @@ type Catalog struct {
 // New builds the immutable catalog from trusted definitions supplied by application code.
 // All definitions are validated and copied before the catalog becomes visible to callers.
 func New(definitions ...Definition) (*Catalog, error) {
+	return newCatalog(definitions, false)
+}
+
+// NewHistorical builds a read-only catalog snapshot using the original canonicalization-v1
+// Action shape. It exists only to resolve persisted historical Plan references; new definitions
+// must use New and the current typed safety contract.
+func NewHistorical(definitions ...Definition) (*Catalog, error) {
+	return newCatalog(definitions, true)
+}
+
+func newCatalog(definitions []Definition, historical bool) (*Catalog, error) {
 	c := &Catalog{operations: make(map[Ref]OperationDefinition), actions: make(map[Ref]ActionDefinition)}
 	for _, definition := range definitions {
-		if err := definition.validate(); err != nil {
+		var err error
+		if historical {
+			err = definition.validateHistorical()
+		} else {
+			err = definition.validate()
+		}
+		if err != nil {
 			return nil, err
 		}
 		if definition.Action != nil {
@@ -87,7 +104,7 @@ func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) 
 		Action: actionRef,
 		Execution: action.Execution,
 		Risk: action.Risk,
-		RequiredCapabilities: append([]CapabilityRequirement(nil), action.Authorization.RequiredCapabilities...),
+		RequiredCapabilities: actionCapabilities(action),
 	}, nil
 }
 
@@ -120,7 +137,7 @@ func (c *Catalog) Validate() error {
 		}
 	}
 	for ref, action := range c.actions {
-		if action.Recovery.Class != RecoveryCompensationAction {
+		if action.Recovery == nil || action.Recovery.Class != RecoveryCompensationAction {
 			continue
 		}
 		if action.Recovery.CompensationAction == nil {
