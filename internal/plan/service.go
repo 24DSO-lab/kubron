@@ -428,7 +428,9 @@ func (s *Service) appendAuditOutcome(ctx context.Context, orgID, eventID string,
 func sameCommitIntent(got, want audit.CriticalIntent) bool {
 	return got.EventID == want.EventID && got.MutationID == want.MutationID &&
 		got.RequestDigest == want.RequestDigest && got.ActorKind == want.ActorKind &&
-		got.ActorID == want.ActorID && got.OrgID == want.OrgID && got.TeamID == want.TeamID &&
+		got.ActorID == want.ActorID && got.PrincipalKind == want.PrincipalKind &&
+		got.PrincipalID == want.PrincipalID && got.OrgID == want.OrgID &&
+		got.TeamID == want.TeamID && got.ClusterID == want.ClusterID &&
 		got.Action == want.Action && got.ResourceType == want.ResourceType &&
 		got.ResourceID == want.ResourceID && got.ExpectedRevision == want.ExpectedRevision
 }
