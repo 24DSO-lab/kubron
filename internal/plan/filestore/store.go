@@ -14,7 +14,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -556,6 +555,3 @@ func (s *Store) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID
 	return
 }
 
-func (s *Store) sortedPlans(in []plan.Plan) {
-	sort.Slice(in, func(i, j int) bool { return in[i].ID < in[j].ID })
-}
