@@ -57,6 +57,10 @@ func (r *failFirstOutcome) AppendOutcome(ctx context.Context, out audit.Critical
 }
 
 func newRecoveryService(t *testing.T, commits *Store, recorder audit.CriticalRecorder, now time.Time, payload plan.Payload) *plan.Service {
+	return newRecoveryServiceWithRepositories(t, commits, commits, recorder, now, payload)
+}
+
+func newRecoveryServiceWithRepositories(t *testing.T, drafts plan.DraftRepository, commits plan.CommitRepository, recorder audit.CriticalRecorder, now time.Time, payload plan.Payload) *plan.Service {
 	t.Helper()
 	facts := plan.TrustedPlanFacts{
 		Owner:      payloadOwner(),
@@ -69,7 +73,7 @@ func newRecoveryService(t *testing.T, commits *Store, recorder audit.CriticalRec
 		Expiry:     payload.Expiry,
 	}
 	svc, err := plan.NewService(plan.ServiceDeps{
-		Drafts:  commits,
+		Drafts:  drafts,
 		Commits: commits,
 		Catalog: recoveryCatalog{version: payload.CatalogVersion},
 		Facts:   recoveryFacts{facts: facts},
@@ -83,8 +87,77 @@ func newRecoveryService(t *testing.T, commits *Store, recorder audit.CriticalRec
 	return svc
 }
 
+type rejectFirstCommit struct {
+	plan.CommitRepository
+	calls int
+}
+
+func (r *rejectFirstCommit) CommitPlan(ctx context.Context, request plan.CommitRequest) (plan.CommitReceipt, error) {
+	r.calls++
+	if r.calls == 1 {
+		return plan.CommitReceipt{}, plan.ErrConflict
+	}
+	return r.CommitRepository.CommitPlan(ctx, request)
+}
+
 func payloadOwner() plan.OwnerScope {
 	return plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+}
+
+func TestFailedCommitIntentIsNotRecreatedAfterRestart(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	root := t.TempDir()
+	owner := payloadOwner()
+	actor := plan.ActorRef{Kind: "user", ID: "owner"}
+	template := validCommittedPlan(t, now)
+	payload := template.Payload
+	payload.Provenance.Initiator = actor
+
+	recorder, err := audit.OpenCriticalFile(filepath.Join(root, "audit"))
+	if err != nil {
+		t.Fatalf("open critical audit: %v", err)
+	}
+	store, err := Open(filepath.Join(root, "plans"), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("open Plan store: %v", err)
+	}
+	counted := &countAuditIntents{CriticalRecorder: recorder}
+	commits := &rejectFirstCommit{CommitRepository: store}
+	service := newRecoveryServiceWithRepositories(t, store, commits, counted, now, payload)
+	if _, err := service.CreateDraft(context.Background(), actor, owner, "draft-failed-recovery", payload); err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	if _, err := service.CommitDraft(context.Background(), actor, owner, "draft-failed-recovery", 1, "commit-failed-recovery"); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("first commit = %v, want ErrConflict", err)
+	}
+	if counted.intents != 1 || commits.calls != 1 {
+		t.Fatalf("first attempt intents=%d commit calls=%d, want 1/1", counted.intents, commits.calls)
+	}
+	if pending, err := recorder.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("failed intent must have a durable outcome: %+v, %v", pending, err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatalf("close critical audit: %v", err)
+	}
+
+	// A new process sees the durable failed outcome. It must return the original
+	// failure without appending an intent or retrying the domain mutation.
+	reopened, err := audit.OpenCriticalFile(filepath.Join(root, "audit"))
+	if err != nil {
+		t.Fatalf("reopen critical audit: %v", err)
+	}
+	defer reopened.Close()
+	countedAfterRestart := &countAuditIntents{CriticalRecorder: reopened}
+	restartedService := newRecoveryService(t, store, countedAfterRestart, now, payload)
+	if _, err := restartedService.CommitDraft(context.Background(), actor, owner, "draft-failed-recovery", 1, "commit-failed-recovery"); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("retry after restart = %v, want original ErrConflict", err)
+	}
+	if countedAfterRestart.intents != 0 {
+		t.Fatalf("retry appended %d new intents, want zero", countedAfterRestart.intents)
+	}
+	if commits.calls != 1 {
+		t.Fatalf("retry executed CommitPlan again: calls=%d", commits.calls)
+	}
 }
 
 func TestCommitAuditOutcomeIsReconciledAfterRestart(t *testing.T) {
