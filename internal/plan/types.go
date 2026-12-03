@@ -507,13 +507,30 @@ func (p Payload) canonical() Payload {
 	for i := range p.Operation.Actions {
 		p.Operation.Actions[i].CanonicalInputs = append(json.RawMessage(nil), p.Operation.Actions[i].CanonicalInputs...)
 	}
-	p.Policy.ReasonCodes = uniqueSorted(p.Policy.ReasonCodes)
-	p.Policy.UnknownInputs = uniqueSorted(p.Policy.UnknownInputs)
-	p.Policy.Effective = canonicalEffectiveConstraints(p.Policy.Effective)
-	p.Policy.Policies = canonicalPolicyFactRefs(p.Policy.Policies)
-	p.Policy.Profiles = canonicalPolicyFactRefs(p.Policy.Profiles)
-	p.Policy.Bindings = canonicalPolicyFactRefs(p.Policy.Bindings)
+	p.Policy = canonicalPolicyDecision(p.Policy)
 	return p
+}
+
+func canonicalPolicyDecision(in PolicyDecision) PolicyDecision {
+	out := in
+	out.ReasonCodes = uniqueSorted(in.ReasonCodes)
+	out.UnknownInputs = uniqueSorted(in.UnknownInputs)
+	out.Effective = canonicalEffectiveConstraints(in.Effective)
+	out.Policies = canonicalPolicyFactRefs(in.Policies)
+	out.Profiles = canonicalPolicyFactRefs(in.Profiles)
+	out.Bindings = canonicalPolicyFactRefs(in.Bindings)
+	return out
+}
+
+func PolicyDecisionDigest(decision PolicyDecision) (string, error) {
+	if err := decision.Validate(); err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(canonicalPolicyDecision(decision))
+	if err != nil {
+		return "", fmt.Errorf("%w: policy decision encoding", ErrInvalid)
+	}
+	return Digest(raw), nil
 }
 
 func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.EffectiveConstraints {
