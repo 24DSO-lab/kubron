@@ -131,9 +131,16 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 	if req.ExpectedRevision == 0 {
 		return TargetSnapshot{}, ResolutionReport{}, invalid("Request.ExpectedRevision")
 	}
+	maxTargets, timeout, err := s.limits.effective(req.Options)
+	if err != nil {
+		return TargetSnapshot{}, ResolutionReport{}, err
+	}
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+
 	var startFence uint64
 	if publish && s.consistency != nil {
-		err := s.withConsistency(parent, func(locked context.Context) error {
+		err := s.withConsistency(ctx, func(locked context.Context) error {
 			var currentErr error
 			startFence, currentErr = s.consistency.Current(locked)
 			if currentErr != nil {
@@ -142,18 +149,17 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 			return nil
 		})
 		if err != nil {
+			if cerr := ctxFailure(parent, ctx); cerr != nil {
+				return TargetSnapshot{}, ResolutionReport{}, cerr
+			}
 			return TargetSnapshot{}, ResolutionReport{}, unavailable()
 		}
 	}
-	maxTargets, timeout, err := s.limits.effective(req.Options)
+	viewer, err := s.viewer(ctx, req.Actor)
 	if err != nil {
 		return TargetSnapshot{}, ResolutionReport{}, err
 	}
-	viewer, err := s.viewer(parent, req.Actor)
-	if err != nil {
-		return TargetSnapshot{}, ResolutionReport{}, err
-	}
-	g, err := s.backend.GetGroup(parent, viewer, req.GroupID)
+	g, err := s.backend.GetGroup(ctx, viewer, req.GroupID)
 	if err != nil {
 		return TargetSnapshot{}, ResolutionReport{}, normalize(err)
 	}
@@ -166,9 +172,6 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 	if err := g.Selector.Validate(s.limits); err != nil {
 		return TargetSnapshot{}, ResolutionReport{}, err // сохранённый selector не должен превышать пределы
 	}
-
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
 
 	st := &runState{requester: req.Actor, maxTargets: maxTargets, budget: s.limits.MaxQueryBudget}
 	var states []*clusterState
