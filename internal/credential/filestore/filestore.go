@@ -119,7 +119,7 @@ func New(path string, sealer *credential.Sealer, options ...Option) (*Store, err
 	return st, nil
 }
 
-func (s *Backend) withCoordinator(ctx context.Context, fn func(context.Context) error) error {
+func (s *Store) withCoordinator(ctx context.Context, fn func(context.Context) error) error {
 	err := s.coord.WithExclusive(ctx, fn)
 	if errors.Is(err, context.Canceled) {
 		return credential.ErrUnavailable
