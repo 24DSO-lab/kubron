@@ -139,6 +139,7 @@ func (c *testCommits) ListApprovals(context.Context, OwnerScope, string) ([]Appr
 
 type testAudit struct {
 	mu              sync.Mutex
+	intentsByID     map[string]audit.CriticalIntent
 	outcomes        map[string]audit.CriticalOutcome
 	failOutcomeOnce bool
 	intents         int
@@ -148,7 +149,19 @@ func (a *testAudit) AppendIntent(_ context.Context, in audit.CriticalIntent) err
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.intents++
+	if a.intentsByID == nil {
+		a.intentsByID = map[string]audit.CriticalIntent{}
+	}
+	a.intentsByID[in.EventID] = in
 	return nil
+}
+func (a *testAudit) GetIntent(_ context.Context, orgID, id string) (audit.CriticalIntent, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if in, ok := a.intentsByID[id]; ok && in.OrgID == orgID {
+		return in, nil
+	}
+	return audit.CriticalIntent{}, audit.ErrCriticalNotFound
 }
 func (a *testAudit) AppendOutcome(_ context.Context, out audit.CriticalOutcome) error {
 	a.mu.Lock()
