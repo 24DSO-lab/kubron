@@ -33,7 +33,7 @@ func (s *phase3ClusterStoreStub) Get(string) (*k8s.ClusterMeta, error) {
 }
 
 func (*phase3ClusterStoreStub) Kubeconfig(string) ([]byte, error) { return nil, nil }
-func (*phase3ClusterStoreStub) KubeconfigPath(string) string     { return "" }
+func (*phase3ClusterStoreStub) KubeconfigPath(string) string      { return "" }
 
 func (s *phase3ClusterStoreStub) Save(meta *k8s.ClusterMeta, _ []byte) error {
 	if s.saveErr != nil {
