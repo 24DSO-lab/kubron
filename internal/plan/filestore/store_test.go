@@ -11,7 +11,6 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"runtime"
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -25,9 +24,6 @@ func (testRevisionValidator) ValidateRevisionVector(context.Context, plan.OwnerS
 }
 
 func TestOpenRecoversBeforeExposingRepository(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("directory durability is intentionally unsupported on Windows")
-	}
 	root := t.TempDir()
 	coord := revisioncoord.New()
 	s, err := Open(root, coord, testRevisionValidator{}, Options{})
@@ -95,9 +91,6 @@ func validCommittedPlan(t *testing.T, now time.Time) plan.Plan {
 }
 
 func TestCommitPlanAndApprovalPersistenceAreAtomicAndIdempotent(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("directory durability is intentionally unsupported on Windows")
-	}
 	now := time.Now().UTC().Truncate(time.Second)
 	validator := &mutableRevisionValidator{}
 	coord := revisioncoord.New()
