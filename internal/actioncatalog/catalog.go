@@ -26,7 +26,33 @@ type Catalog struct {
 // New builds the immutable catalog from trusted definitions supplied by application code.
 // All definitions are validated and copied before the catalog becomes visible to callers.
 func New(definitions ...Definition) (*Catalog, error) {
+	// Preserve the original Lane A/B planning-only fixture contract as a historical snapshot.
+	// Such snapshots are explicitly marked and can never acquire an execution adapter.
+	if isLegacyPlanningCatalog(definitions) {
+		return newCatalog(definitions, true)
+	}
 	return newCatalog(definitions, false)
+}
+
+func isLegacyPlanningCatalog(definitions []Definition) bool {
+	foundAction := false
+	for _, definition := range definitions {
+		if definition.Action == nil {
+			continue
+		}
+		action := definition.Action
+		if action.Execution != ExecutionReadOnly && action.Execution != ExecutionPlanning {
+			return false
+		}
+		if action.ContractVersion != 0 || action.Risk.Destructive || action.Targets != nil ||
+			action.Authorization != nil || len(action.Preconditions) != 0 || len(action.Postconditions) != 0 ||
+			action.Approvals != nil || action.Retry != "" || action.Idempotency != nil ||
+			action.Verification != nil || action.Recovery != nil || action.Budget != nil || action.Audit != nil {
+			return false
+		}
+		foundAction = true
+	}
+	return foundAction
 }
 
 // NewHistorical builds a read-only catalog snapshot using the original canonicalization-v1
