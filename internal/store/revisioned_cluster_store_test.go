@@ -60,7 +60,7 @@ func TestRevisionedClusterStoreRequiresHeldCoordinatorForTrustedReads(t *testing
 		t.Fatal("GetWithRevision without coordinator must fail")
 	}
 	if err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
-		got, err := clusters.(*revisionedClusterStore).GetWithRevision(ctx, "cluster-1")
+		got, err := clusters.GetWithRevision(ctx, "cluster-1")
 		if err != nil {
 			return err
 		}
@@ -78,7 +78,7 @@ func TestRevisionedClusterStoreAdvancesFenceForWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clusters := newRevisionedClusterStore(&phase3ClusterStoreStub{}, coord)
+	clusters := NewRevisionedClusterStore(&phase3ClusterStoreStub{}, coord)
 	meta := &k8s.ClusterMeta{ID: "cluster-1"}
 	if err := clusters.Save(meta, nil); err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestRevisionedClusterStoreAdvancesFenceBeforeFailedWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clusters := newRevisionedClusterStore(&phase3ClusterStoreStub{saveErr: errors.New("disk full")}, coord)
+	clusters := NewRevisionedClusterStore(&phase3ClusterStoreStub{saveErr: errors.New("disk full")}, coord)
 	if err := clusters.Save(&k8s.ClusterMeta{ID: "cluster-1"}, nil); err == nil {
 		t.Fatal("Save must propagate delegate error")
 	}
