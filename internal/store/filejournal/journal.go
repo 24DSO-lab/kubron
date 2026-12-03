@@ -163,7 +163,8 @@ func (j *Journal) rollForward(txDir string, m manifest) error {
 			if err != nil || int64(len(data)) != e.New.Size { return ErrUnavailable }
 			sum := sha256.Sum256(data)
 			if hex.EncodeToString(sum[:]) != e.New.SHA256 { return ErrUnavailable }
-			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil { return ErrUnavailable }
+			parentInfo, parentErr := os.Stat(filepath.Dir(target))
+			if parentErr != nil || !parentInfo.IsDir() { return ErrUnavailable }
 			tmpFile, err := os.CreateTemp(filepath.Dir(target), ".journal-"+m.ID+"-*.tmp")
 			if err != nil { return ErrUnavailable }
 			tmp := tmpFile.Name()
@@ -190,7 +191,10 @@ func (j *Journal) rollForward(txDir string, m manifest) error {
 		if err := writeNewDurable(marker+".tmp", []byte(m.ID), 0o600); err != nil { return ErrUnavailable }
 		if err := os.Rename(marker+".tmp", marker); err != nil { return ErrUnavailable }
 		if err := syncDirectory(txDir); err != nil { return ErrUnavailable }
-	} else if err != nil { return ErrUnavailable }
+	} else if err != nil { return ErrUnavailable } else {
+		markerData, readErr := os.ReadFile(marker)
+		if readErr != nil || string(markerData) != m.ID { return ErrUnavailable }
+	}
 	if err := os.RemoveAll(txDir); err != nil { return ErrUnavailable }
 	if err := syncDirectory(j.dir); err != nil { return ErrUnavailable }
 	return nil
@@ -215,6 +219,8 @@ func (j *Journal) target(path string) (string,string,error) {
 		break
 	}
 	if !strings.HasPrefix(target,j.root+string(filepath.Separator)) { return "", "", ErrUnsafePath }
+	parentInfo,parentErr:=os.Stat(filepath.Dir(target))
+	if parentErr!=nil || !parentInfo.IsDir() { return "", "", ErrUnsafePath }
 	if info,err:=os.Lstat(target); err==nil && info.Mode()&os.ModeSymlink!=0 { return "", "", ErrUnsafePath } else if err!=nil && !errors.Is(err,os.ErrNotExist) { return "", "", ErrUnavailable }
 	return filepath.ToSlash(clean),target,nil
 }
