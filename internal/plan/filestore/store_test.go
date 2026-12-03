@@ -397,7 +397,7 @@ func TestAppendApprovalRejectsEventIDReuseAcrossPlanStreams(t *testing.T) {
 		t.Fatalf("second stream after rejected duplicate ID: %+v, %v", events, err)
 	}
 }
-func TestOpenRejectsApprovalIdempotencyDigestMismatch(t *testing.T) {
+func TestOpenRejectsDanglingApprovalIdempotencyRecord(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	root := t.TempDir()
 	s, err := Open(root, revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
@@ -414,7 +414,7 @@ func TestOpenRejectsApprovalIdempotencyDigestMismatch(t *testing.T) {
 	if err := readJSON(filepath.Join(root, "approval-idempotency.json"), &doc); err != nil {
 		t.Fatal(err)
 	}
-	doc.Records[0].RequestDigest = plan.Digest([]byte("tampered-request"))
+	doc.Records[0].EventID = "missing-event"
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -423,6 +423,6 @@ func TestOpenRejectsApprovalIdempotencyDigestMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Open(root, revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }}); !errors.Is(err, plan.ErrUnavailable) {
-		t.Fatalf("Open accepted mismatched Approval idempotency digest: %v", err)
+		t.Fatalf("Open accepted a dangling Approval idempotency record: %v", err)
 	}
 }
