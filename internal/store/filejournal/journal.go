@@ -344,12 +344,12 @@ func writeTargetTemp(path string, data []byte, mode fs.FileMode, expected fileSt
 		if !info.Mode().IsRegular() {
 			return ErrUnavailable
 		}
+		if err := os.Chmod(path, mode|0o600); err != nil {
+			return ErrUnavailable
+		}
 		existing, readErr := os.ReadFile(path)
 		sum := sha256.Sum256(existing)
 		if readErr == nil && int64(len(existing)) == expected.Size && hex.EncodeToString(sum[:]) == expected.SHA256 {
-			if err := os.Chmod(path, mode|0o200); err != nil {
-				return ErrUnavailable
-			}
 			f, openErr := os.OpenFile(path, os.O_RDWR, 0)
 			if openErr != nil {
 				return ErrUnavailable
