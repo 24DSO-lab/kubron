@@ -303,17 +303,17 @@ func TestCanonicalizationV1PreservesExistingDefinitionDigest(t *testing.T) {
 
 func TestMutatingActionRequiresCompleteSafetyContract(t *testing.T) {
 	cases := map[string]func(*ActionDefinition){
-		"preconditions": func(a *ActionDefinition) { a.Preconditions = nil },
-		"postconditions": func(a *ActionDefinition) { a.Postconditions = nil },
-		"idempotency": func(a *ActionDefinition) { a.Idempotency = nil },
-		"verification": func(a *ActionDefinition) { a.Verification = nil },
-		"reconciliation": func(a *ActionDefinition) { a.Recovery.Reconciliation = ContractRef{} },
+		"preconditions":        func(a *ActionDefinition) { a.Preconditions = nil },
+		"postconditions":       func(a *ActionDefinition) { a.Postconditions = nil },
+		"idempotency":          func(a *ActionDefinition) { a.Idempotency = nil },
+		"verification":         func(a *ActionDefinition) { a.Verification = nil },
+		"reconciliation":       func(a *ActionDefinition) { a.Recovery.Reconciliation = ContractRef{} },
 		"retry classification": func(a *ActionDefinition) { a.Retry = "" },
-		"timeout": func(a *ActionDefinition) { a.Budget.TimeoutMillis = 0 },
-		"target budget": func(a *ActionDefinition) { a.Budget.MaxTargets = 0 },
-		"request budget": func(a *ActionDefinition) { a.Budget.MaxRequests = 0 },
-		"critical audit": func(a *ActionDefinition) { a.Audit.Critical = false },
-		"recovery class": func(a *ActionDefinition) { a.Recovery.Class = "" },
+		"timeout":              func(a *ActionDefinition) { a.Budget.TimeoutMillis = 0 },
+		"target budget":        func(a *ActionDefinition) { a.Budget.MaxTargets = 0 },
+		"request budget":       func(a *ActionDefinition) { a.Budget.MaxRequests = 0 },
+		"critical audit":       func(a *ActionDefinition) { a.Audit.Critical = false },
+		"recovery class":       func(a *ActionDefinition) { a.Recovery.Class = "" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
