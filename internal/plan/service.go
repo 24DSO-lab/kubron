@@ -199,11 +199,12 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 			// an inconsistent state. Never execute the mutation again.
 			return Plan{}, audit.ErrOutcomeUnknown
 		}
-		if !errors.Is(outcomeErr, audit.ErrCriticalNotFound) {
+		if errors.Is(outcomeErr, audit.ErrCriticalNotFound) {
+			// The original attempt has no confirmed terminal audit outcome. Do not
+			// execute CommitPlan again; reconciliation must resolve this exact intent first.
 			return Plan{}, audit.ErrOutcomeUnknown
 		}
-		// A durable pending intent is safe to resume: CommitPlan is itself atomic and
-		// owner-key idempotent. It will return the original receipt if it already committed.
+		return Plan{}, audit.ErrOutcomeUnknown
 	} else if errors.Is(intentErr, audit.ErrCriticalNotFound) {
 		if err := s.audit.AppendIntent(ctx, intent); err != nil {
 			// Another identical request may have durably appended the deterministic
