@@ -225,31 +225,76 @@ func cloneOperation(in OperationDefinition) OperationDefinition {
 func cloneAction(in ActionDefinition) ActionDefinition {
 	out := in
 	out.InputSchema = cloneSchema(in.InputSchema)
-	out.Targets.AllowedKinds = append([]ResourceKind(nil), in.Targets.AllowedKinds...)
-	sort.Slice(out.Targets.AllowedKinds, func(i, j int) bool {
-		a, b := out.Targets.AllowedKinds[i], out.Targets.AllowedKinds[j]
-		if a.Group != b.Group { return a.Group < b.Group }
-		if a.Version != b.Version { return a.Version < b.Version }
-		if a.Kind != b.Kind { return a.Kind < b.Kind }
-		return a.Scope < b.Scope
-	})
-	out.Authorization.RequiredCapabilities = append([]CapabilityRequirement(nil), in.Authorization.RequiredCapabilities...)
-	sort.Slice(out.Authorization.RequiredCapabilities, func(i, j int) bool {
-		return out.Authorization.RequiredCapabilities[i].ID < out.Authorization.RequiredCapabilities[j].ID
-	})
+	if in.Targets != nil {
+		targets := *in.Targets
+		targets.AllowedKinds = append([]ResourceKind(nil), in.Targets.AllowedKinds...)
+		sort.Slice(targets.AllowedKinds, func(i, j int) bool {
+			a, b := targets.AllowedKinds[i], targets.AllowedKinds[j]
+			if a.Group != b.Group {
+				return a.Group < b.Group
+			}
+			if a.Version != b.Version {
+				return a.Version < b.Version
+			}
+			if a.Kind != b.Kind {
+				return a.Kind < b.Kind
+			}
+			return a.Scope < b.Scope
+		})
+		out.Targets = &targets
+	}
+	if in.Authorization != nil {
+		authorization := *in.Authorization
+		authorization.RequiredCapabilities = append([]CapabilityRequirement(nil), in.Authorization.RequiredCapabilities...)
+		sort.Slice(authorization.RequiredCapabilities, func(i, j int) bool {
+			return authorization.RequiredCapabilities[i].ID < authorization.RequiredCapabilities[j].ID
+		})
+		out.Authorization = &authorization
+	}
 	out.Preconditions = cloneContractRefs(in.Preconditions)
 	out.Postconditions = cloneContractRefs(in.Postconditions)
-	out.Approvals.AllowedApproverKinds = append([]string(nil), in.Approvals.AllowedApproverKinds...)
-	sort.Strings(out.Approvals.AllowedApproverKinds)
-	out.Approvals.RequiredScopes = append([]string(nil), in.Approvals.RequiredScopes...)
-	sort.Strings(out.Approvals.RequiredScopes)
-	out.Audit.Events = append([]string(nil), in.Audit.Events...)
-	sort.Strings(out.Audit.Events)
-	if in.Recovery.CompensationAction != nil {
-		ref := *in.Recovery.CompensationAction
-		out.Recovery.CompensationAction = &ref
+	if in.Approvals != nil {
+		approvals := *in.Approvals
+		approvals.AllowedApproverKinds = append([]string(nil), in.Approvals.AllowedApproverKinds...)
+		sort.Strings(approvals.AllowedApproverKinds)
+		approvals.RequiredScopes = append([]string(nil), in.Approvals.RequiredScopes...)
+		sort.Strings(approvals.RequiredScopes)
+		out.Approvals = &approvals
+	}
+	if in.Idempotency != nil {
+		ref := *in.Idempotency
+		out.Idempotency = &ref
+	}
+	if in.Verification != nil {
+		ref := *in.Verification
+		out.Verification = &ref
+	}
+	if in.Recovery != nil {
+		recovery := *in.Recovery
+		if in.Recovery.CompensationAction != nil {
+			ref := *in.Recovery.CompensationAction
+			recovery.CompensationAction = &ref
+		}
+		out.Recovery = &recovery
+	}
+	if in.Budget != nil {
+		budget := *in.Budget
+		out.Budget = &budget
+	}
+	if in.Audit != nil {
+		audit := *in.Audit
+		audit.Events = append([]string(nil), in.Audit.Events...)
+		sort.Strings(audit.Events)
+		out.Audit = &audit
 	}
 	return out
+}
+
+func actionCapabilities(action ActionDefinition) []CapabilityRequirement {
+	if action.Authorization == nil {
+		return nil
+	}
+	return append([]CapabilityRequirement(nil), action.Authorization.RequiredCapabilities...)
 }
 
 func cloneContractRefs(in []ContractRef) []ContractRef {
