@@ -186,7 +186,6 @@ func TestNumberNormalizationIsExactAndCanonical(t *testing.T) {
 	}
 }
 
-
 func TestActionRiskMetadataUsesTypedCanonicalTokens(t *testing.T) {
 	cases := map[string]func(*ActionDefinition){
 		"empty level": func(a *ActionDefinition) { a.Risk.Level = "" },
@@ -254,7 +253,6 @@ func TestSchemaRejectsIgnoredFields(t *testing.T) {
 		})
 	}
 }
-
 
 func TestCanonicalizationV1PreservesExistingDefinitionDigest(t *testing.T) {
 	catalog := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)))
