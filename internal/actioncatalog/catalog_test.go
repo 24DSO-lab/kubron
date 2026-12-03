@@ -313,6 +313,7 @@ func TestMutatingActionRequiresCompleteSafetyContract(t *testing.T) {
 		"target budget":        func(a *ActionDefinition) { a.Budget.MaxTargets = 0 },
 		"request budget":       func(a *ActionDefinition) { a.Budget.MaxRequests = 0 },
 		"critical audit":       func(a *ActionDefinition) { a.Audit.Critical = false },
+		"audit events":         func(a *ActionDefinition) { a.Audit.Events = nil },
 		"recovery class":       func(a *ActionDefinition) { a.Recovery.Class = "" },
 	}
 	for name, mutate := range cases {
@@ -552,25 +553,22 @@ func TestHistoricalCatalogIsExplicitlyReadOnlyMetadata(t *testing.T) {
 	}
 }
 
-func TestNewKeepsLegacyPlanningCatalogsHistorical(t *testing.T) {
+func TestNewRejectsLegacyPlanningDefinitions(t *testing.T) {
 	legacy := sampleLegacyAction()
 	legacy.Execution = ExecutionPlanning
-	op := OperationDefinition{ID: "workload.inspect", Version: 1, ActionRefs: []Ref{{ID: legacy.ID, Version: legacy.Version}}}
-	catalog, err := New(actionDefinition(legacy), operationDefinition(op))
-	if err != nil {
-		t.Fatal(err)
+	if _, err := New(actionDefinition(legacy)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("new catalog accepted legacy planning definition without typed safety metadata: %v", err)
 	}
-	facts, err := catalog.ActionFacts(
-		Ref{ID: op.ID, Version: op.Version},
-		Ref{ID: legacy.ID, Version: legacy.Version},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !facts.Historical {
-		t.Fatal("legacy planning-only catalog was not marked historical")
-	}
-	if _, err := catalog.ExecutionAdapter(Ref{ID: legacy.ID, Version: legacy.Version}); !errors.Is(err, ErrExecutionUnavailable) {
-		t.Fatalf("legacy planning-only Action became executable: %v", err)
+}
+
+func TestCompensationCyclesAreRejected(t *testing.T) {
+	first := sampleAction("deployment.scale", 1)
+	second := sampleAction("deployment.rollback", 1)
+	first.Recovery.Class = RecoveryCompensationAction
+	first.Recovery.CompensationAction = &Ref{ID: second.ID, Version: second.Version}
+	second.Recovery.Class = RecoveryCompensationAction
+	second.Recovery.CompensationAction = &Ref{ID: first.ID, Version: first.Version}
+	if _, err := New(actionDefinition(first), actionDefinition(second)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("recursive compensation cycle was accepted: %v", err)
 	}
 }
