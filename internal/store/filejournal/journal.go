@@ -163,8 +163,15 @@ func (j *Journal) rollForward(txDir string, m manifest) error {
 			sum := sha256.Sum256(data)
 			if hex.EncodeToString(sum[:]) != e.New.SHA256 { return ErrUnavailable }
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil { return ErrUnavailable }
-			tmp := filepath.Join(filepath.Dir(target), ".journal-"+m.ID+".tmp")
-			if err := writeNewDurable(tmp, data, fs.FileMode(e.Mode)); err != nil { return ErrUnavailable }
+			tmpFile, err := os.CreateTemp(filepath.Dir(target), ".journal-"+m.ID+"-*.tmp")
+			if err != nil { return ErrUnavailable }
+			tmp := tmpFile.Name()
+			if err := tmpFile.Chmod(fs.FileMode(e.Mode)); err != nil { _ = tmpFile.Close(); _ = os.Remove(tmp); return ErrUnavailable }
+			n, writeErr := tmpFile.Write(data)
+			if writeErr == nil && n != len(data) { writeErr = io.ErrShortWrite }
+			if writeErr == nil { writeErr = tmpFile.Sync() }
+			closeErr := tmpFile.Close()
+			if writeErr != nil || closeErr != nil { _ = os.Remove(tmp); return ErrUnavailable }
 			if err := replaceFile(tmp, target); err != nil { _ = os.Remove(tmp); return ErrUnavailable }
 		} else {
 			if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) { return ErrUnavailable }
@@ -192,12 +199,20 @@ func (j *Journal) target(path string) (string,string,error) {
 	if path=="" || filepath.IsAbs(path) || strings.Contains(path,"\\") { return "", "", ErrUnsafePath }
 	clean := filepath.Clean(filepath.FromSlash(path))
 	if clean=="." || clean==".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || clean!=filepath.FromSlash(path) { return "", "", ErrUnsafePath }
-	for p:=j.root; p!=filepath.Dir(p); p=filepath.Dir(p) {
-		if _,err:=os.Lstat(p); err==nil {
-			info,err:=os.Lstat(p); if err!=nil || info.Mode()&os.ModeSymlink!=0 { return "", "", ErrUnsafePath }
-		}
-	}
 	target:=filepath.Join(j.root,clean)
+	for p:=j.root; p!=target; {
+		rel,err:=filepath.Rel(j.root,target)
+		if err!=nil { return "", "", ErrUnsafePath }
+		parts:=strings.Split(rel,string(filepath.Separator))
+		p=j.root
+		for i:=0;i<len(parts)-1;i++ {
+			p=filepath.Join(p,parts[i])
+			info,err:=os.Lstat(p)
+			if err==nil && info.Mode()&os.ModeSymlink!=0 { return "", "", ErrUnsafePath }
+			if err!=nil && !errors.Is(err,os.ErrNotExist) { return "", "", ErrUnsafePath }
+		}
+		break
+	}
 	if !strings.HasPrefix(target,j.root+string(filepath.Separator)) { return "", "", ErrUnsafePath }
 	if info,err:=os.Lstat(target); err==nil && info.Mode()&os.ModeSymlink!=0 { return "", "", ErrUnsafePath } else if err!=nil && !errors.Is(err,os.ErrNotExist) { return "", "", ErrUnavailable }
 	return filepath.ToSlash(clean),target,nil
