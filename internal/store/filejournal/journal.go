@@ -60,7 +60,7 @@ type manifest struct {
 	Checksum    string  `json:"checksum"`
 }
 
-type Journal struct{ root, dir string }
+type Journal struct { root, dir string; poisoned bool }
 
 // Open recovers every prepared transaction before returning a usable journal.
 // Call it during store construction, before publishing any repository.
@@ -77,7 +77,7 @@ func Open(root string) (*Journal, error) {
 // Apply durably applies one logical multi-file operation. The caller must hold the
 // shared Revision Coordinator for the complete call.
 func (j *Journal) Apply(changes []Change) error {
-	if j == nil || len(changes) == 0 { return ErrUnavailable }
+	if j == nil || j.poisoned || len(changes) == 0 { return ErrUnavailable }
 	id, err := transactionID()
 	if err != nil { return ErrUnavailable }
 	txDir := filepath.Join(j.dir, id)
@@ -119,16 +119,17 @@ func (j *Journal) Apply(changes []Change) error {
 	tmp := filepath.Join(txDir, "intent.tmp")
 	if err := writeNewDurable(tmp, raw, 0o600); err != nil { return ErrUnavailable }
 	if err := os.Rename(tmp, filepath.Join(txDir, "intent.json")); err != nil { return ErrUnavailable }
-	if err := syncDirectory(txDir); err != nil { return ErrUnavailable }
-	if err := syncDirectory(j.dir); err != nil { return ErrUnavailable }
+	if err := syncDirectory(txDir); err != nil { j.poisoned = true; return ErrUnavailable }
+	if err := syncDirectory(j.dir); err != nil { j.poisoned = true; return ErrUnavailable }
 
-	if err := j.rollForward(txDir, m); err != nil { return err }
+	if err := j.rollForward(txDir, m); err != nil { j.poisoned = true; return err }
 	return nil
 }
 
 // Recover is idempotent. An orphan staging directory has no authority because target
 // files are never modified before intent.json is durable.
 func (j *Journal) Recover() error {
+	if j == nil || j.poisoned { return ErrUnavailable }
 	entries, err := os.ReadDir(j.dir)
 	if err != nil { return ErrUnavailable }
 	for _, de := range entries {
