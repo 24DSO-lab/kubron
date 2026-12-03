@@ -210,12 +210,22 @@ func (d Definition) validate() error {
 		a.Authorization == nil || a.Budget == nil || a.Audit == nil {
 		return invalid("action.contract_version")
 	}
-	if err := validateTargets(*a.Targets); err != nil { return err }
-	if err := validateAuthorization(*a.Authorization); err != nil { return err }
-	if err := validateContractRefs(a.Preconditions, "action.preconditions"); err != nil { return err }
-	if err := validateContractRefs(a.Postconditions, "action.postconditions"); err != nil { return err }
+	if err := validateTargets(*a.Targets); err != nil {
+		return err
+	}
+	if err := validateAuthorization(*a.Authorization); err != nil {
+		return err
+	}
+	if err := validateContractRefs(a.Preconditions, "action.preconditions"); err != nil {
+		return err
+	}
+	if err := validateContractRefs(a.Postconditions, "action.postconditions"); err != nil {
+		return err
+	}
 	if a.Approvals != nil {
-		if err := validateApprovals(*a.Approvals); err != nil { return err }
+		if err := validateApprovals(*a.Approvals); err != nil {
+			return err
+		}
 	}
 	if a.Budget.TimeoutMillis == 0 || a.Budget.MaxTargets == 0 || a.Budget.MaxRequests == 0 {
 		return invalid("action.budget")
@@ -230,7 +240,9 @@ func (d Definition) validate() error {
 		}
 		switch a.Recovery.Class {
 		case RecoveryManualReconciliation:
-			if a.Recovery.CompensationAction != nil { return invalid("action.recovery") }
+			if a.Recovery.CompensationAction != nil {
+				return invalid("action.recovery")
+			}
 		case RecoveryCompensationAction:
 			if a.Recovery.CompensationAction == nil || !validID(a.Recovery.CompensationAction.ID) || a.Recovery.CompensationAction.Version == 0 {
 				return invalid("action.recovery")
@@ -241,10 +253,14 @@ func (d Definition) validate() error {
 	} else if a.Retry != "" || a.Idempotency != nil || a.Verification != nil || a.Recovery != nil {
 		return invalid("action.non_mutating_contract")
 	}
-	if len(a.Audit.Events) > 128 { return invalid("action.audit.events") }
+	if len(a.Audit.Events) > 128 {
+		return invalid("action.audit.events")
+	}
 	seenEvents := map[string]bool{}
 	for _, event := range a.Audit.Events {
-		if !validID(event) || seenEvents[event] { return invalid("action.audit.events") }
+		if !validID(event) || seenEvents[event] {
+			return invalid("action.audit.events")
+		}
 		seenEvents[event] = true
 	}
 	return nil
@@ -254,9 +270,15 @@ func (d Definition) validate() error {
 // of plans created before the typed safety-contract extension. Historical definitions never gain
 // missing metadata by inference and remain non-executable.
 func (d Definition) validateHistorical() error {
-	if (d.Operation == nil) == (d.Action == nil) { return invalid("definition") }
-	if d.Operation != nil { return validateOperationDefinition(d.Operation) }
-	if err := validateHistoricalActionCore(d.Action); err != nil { return err }
+	if (d.Operation == nil) == (d.Action == nil) {
+		return invalid("definition")
+	}
+	if d.Operation != nil {
+		return validateOperationDefinition(d.Operation)
+	}
+	if err := validateHistoricalActionCore(d.Action); err != nil {
+		return err
+	}
 	if d.Action.ContractVersion != 0 || d.Action.Risk.Destructive || d.Action.Targets != nil || d.Action.Authorization != nil ||
 		d.Action.Approvals != nil || d.Action.Retry != "" || d.Action.Idempotency != nil ||
 		d.Action.Verification != nil || d.Action.Recovery != nil || d.Action.Budget != nil || d.Action.Audit != nil ||
@@ -267,20 +289,27 @@ func (d Definition) validateHistorical() error {
 }
 
 func validateOperationDefinition(op *OperationDefinition) error {
-	if !validID(op.ID) || op.Version == 0 || len(op.ActionRefs) == 0 { return invalid("operation") }
+	if !validID(op.ID) || op.Version == 0 || len(op.ActionRefs) == 0 {
+		return invalid("operation")
+	}
 	seen := map[Ref]bool{}
 	for _, ref := range op.ActionRefs {
-		if !validID(ref.ID) || ref.Version == 0 || seen[ref] { return invalid("operation.actions") }
+		if !validID(ref.ID) || ref.Version == 0 || seen[ref] {
+			return invalid("operation.actions")
+		}
 		seen[ref] = true
 	}
 	return nil
 }
 
 func validateHistoricalActionCore(a *ActionDefinition) error {
-	if !validID(a.ID) || a.Version == 0 { return invalid("action.identity") }
+	if !validID(a.ID) || a.Version == 0 {
+		return invalid("action.identity")
+	}
 	switch a.Execution {
 	case ExecutionReadOnly, ExecutionPlanning, ExecutionMutating:
-	default: return invalid("action.executionClass")
+	default:
+		return invalid("action.executionClass")
 	}
 	if a.Risk.Score > 100 || strings.TrimSpace(string(a.Risk.Level)) == "" ||
 		strings.TrimSpace(string(a.Risk.Impact)) == "" || strings.TrimSpace(string(a.Risk.BlastRadius)) == "" {
@@ -290,10 +319,13 @@ func validateHistoricalActionCore(a *ActionDefinition) error {
 }
 
 func validateActionCore(a *ActionDefinition) error {
-	if !validID(a.ID) || a.Version == 0 { return invalid("action.identity") }
+	if !validID(a.ID) || a.Version == 0 {
+		return invalid("action.identity")
+	}
 	switch a.Execution {
 	case ExecutionReadOnly, ExecutionPlanning, ExecutionMutating:
-	default: return invalid("action.executionClass")
+	default:
+		return invalid("action.executionClass")
 	}
 	if a.Risk.Score > 100 || !validRiskToken(string(a.Risk.Level)) ||
 		!validRiskToken(string(a.Risk.Impact)) || !validRiskToken(string(a.Risk.BlastRadius)) {
@@ -305,30 +337,45 @@ func validateActionCore(a *ActionDefinition) error {
 func validateTargets(t TargetConstraints) error {
 	switch t.Scope {
 	case ResourceScopeCluster, ResourceScopeNamespace:
-		if len(t.AllowedKinds) != 0 || t.RequireUID || t.RequireResourceVersion { return invalid("action.targets") }
+		if len(t.AllowedKinds) != 0 || t.RequireUID || t.RequireResourceVersion {
+			return invalid("action.targets")
+		}
 	case ResourceScopeResource:
-		if len(t.AllowedKinds) == 0 || t.RequireUID || t.RequireResourceVersion { return invalid("action.targets") }
+		if len(t.AllowedKinds) == 0 || t.RequireUID || t.RequireResourceVersion {
+			return invalid("action.targets")
+		}
 	case ResourceScopeObject:
-		if len(t.AllowedKinds) == 0 || !t.RequireUID { return invalid("action.targets") }
-	default: return invalid("action.targets.scope")
+		if len(t.AllowedKinds) == 0 || !t.RequireUID {
+			return invalid("action.targets")
+		}
+	default:
+		return invalid("action.targets.scope")
 	}
 	seen := map[ResourceKind]bool{}
 	for _, k := range t.AllowedKinds {
 		if !validAPIToken(k.Version) || !validKubernetesKind(k.Kind) || (k.Group != "" && !validAPIToken(k.Group)) {
 			return invalid("action.targets.kind")
 		}
-		if k.Scope != ResourceScopeNamespace && k.Scope != ResourceScopeCluster { return invalid("action.targets.kind.scope") }
-		if seen[k] { return invalid("action.targets.duplicate_kind") }
+		if k.Scope != ResourceScopeNamespace && k.Scope != ResourceScopeCluster {
+			return invalid("action.targets.kind.scope")
+		}
+		if seen[k] {
+			return invalid("action.targets.duplicate_kind")
+		}
 		seen[k] = true
 	}
 	return nil
 }
 
 func validateAuthorization(a AuthorizationRequirements) error {
-	if len(a.RequiredCapabilities) > 128 { return invalid("action.authorization.capabilities") }
+	if len(a.RequiredCapabilities) > 128 {
+		return invalid("action.authorization.capabilities")
+	}
 	seen := map[string]bool{}
 	for _, capability := range a.RequiredCapabilities {
-		if !validID(capability.ID) || seen[capability.ID] { return invalid("action.authorization.capabilities") }
+		if !validID(capability.ID) || seen[capability.ID] {
+			return invalid("action.authorization.capabilities")
+		}
 		seen[capability.ID] = true
 	}
 	return nil
@@ -339,23 +386,33 @@ func validContractRef(ref ContractRef) bool { return validID(ref.ID) && ref.Vers
 func validateContractRefs(refs []ContractRef, field string) error {
 	seen := map[ContractRef]bool{}
 	for _, ref := range refs {
-		if !validContractRef(ref) || seen[ref] { return invalid(field) }
+		if !validContractRef(ref) || seen[ref] {
+			return invalid(field)
+		}
 		seen[ref] = true
 	}
 	return nil
 }
 
 func validateApprovals(a ApprovalRequirements) error {
-	if a.Quorum > 100 { return invalid("action.approvals.quorum") }
-	if len(a.AllowedApproverKinds) > 128 || len(a.RequiredScopes) > 128 { return invalid("action.approvals.size") }
+	if a.Quorum > 100 {
+		return invalid("action.approvals.quorum")
+	}
+	if len(a.AllowedApproverKinds) > 128 || len(a.RequiredScopes) > 128 {
+		return invalid("action.approvals.size")
+	}
 	seenKinds := map[string]bool{}
 	for _, kind := range a.AllowedApproverKinds {
-		if !validID(kind) || seenKinds[kind] { return invalid("action.approvals.approver_kinds") }
+		if !validID(kind) || seenKinds[kind] {
+			return invalid("action.approvals.approver_kinds")
+		}
 		seenKinds[kind] = true
 	}
 	seenScopes := map[string]bool{}
 	for _, scope := range a.RequiredScopes {
-		if !validID(scope) || seenScopes[scope] { return invalid("action.approvals.scopes") }
+		if !validID(scope) || seenScopes[scope] {
+			return invalid("action.approvals.scopes")
+		}
 		seenScopes[scope] = true
 	}
 	return nil
@@ -365,8 +422,12 @@ func validateSchema(s Schema, root bool) error {
 	if s.Version != SupportedSchemaVersion {
 		return fmt.Errorf("%w: %d", ErrUnsupportedSchema, s.Version)
 	}
-	if s.AdditionalProperties { return invalid("schema.additionalProperties") }
-	if !s.HasDefault && s.Default != nil { return invalid("schema.default") }
+	if s.AdditionalProperties {
+		return invalid("schema.additionalProperties")
+	}
+	if !s.HasDefault && s.Default != nil {
+		return invalid("schema.default")
+	}
 	switch s.Type {
 	case TypeObject:
 		if s.Items != nil || len(s.Enum) > 0 || s.MinLength != nil || s.MaxLength != nil || s.Minimum != nil || s.Maximum != nil || s.MinItems != nil || s.MaxItems != nil {
