@@ -370,3 +370,31 @@ func TestOpenRejectsSemanticallyCorruptRecoveredState(t *testing.T) {
 		t.Fatalf("Open exposed semantically corrupt Plan state: %v", err)
 	}
 }
+
+
+func TestAppendApprovalRejectsEventIDReuseAcrossPlanStreams(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	s, err := Open(t.TempDir(), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := validCommittedPlan(t, now)
+	second := validCommittedPlan(t, now)
+	second.ID, second.AuditEventID = "plan-second", "audit-plan-second"
+	commitForApprovalTest(t, s, first, "commit-first")
+	commitForApprovalTest(t, s, second, "commit-second")
+
+	event := approvalFor(first, now, "approval-global-id", plan.DecisionApprove)
+	if _, err := s.AppendApproval(context.Background(), first.Owner, "approval-first", plan.Digest([]byte("approval-first")), event); err != nil {
+		t.Fatalf("append first approval: %v", err)
+	}
+	event.PlanID = second.ID
+	event.PlanDigest = second.Digest
+	if _, err := s.AppendApproval(context.Background(), second.Owner, "approval-second", plan.Digest([]byte("approval-second")), event); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("reused event ID across streams = %v, want conflict", err)
+	}
+	events, err := s.ListApprovals(context.Background(), second.Owner, second.ID)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("second stream after rejected duplicate ID: %+v, %v", events, err)
+	}
+}
