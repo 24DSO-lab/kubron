@@ -65,6 +65,10 @@ type Journal struct {
 	poisoned  bool
 }
 
+// crashPoint is a no-op in production and is replaced by subprocess tests to terminate
+// the process at durable protocol boundaries.
+var crashPoint = func(string) {}
+
 // Open recovers every prepared transaction before returning a usable journal.
 // Call it during store construction, before publishing any repository.
 func Open(root string) (*Journal, error) {
@@ -162,6 +166,7 @@ func (j *Journal) Apply(changes []Change) error {
 	if err := os.Rename(tmp, filepath.Join(txDir, "intent.json")); err != nil {
 		return ErrUnavailable
 	}
+	crashPoint("apply_before_intent_durable")
 	if err := syncDirectory(txDir); err != nil {
 		j.poisoned = true
 		return ErrUnavailable
@@ -170,8 +175,9 @@ func (j *Journal) Apply(changes []Change) error {
 		j.poisoned = true
 		return ErrUnavailable
 	}
+	crashPoint("apply_after_intent_durable")
 
-	if err := j.rollForward(txDir, m); err != nil {
+	if err := j.rollForward(txDir, m, "apply"); err != nil {
 		j.poisoned = true
 		return err
 	}
@@ -210,14 +216,14 @@ func (j *Journal) Recover() error {
 		if err := decodeStrict(raw, &m); err != nil || validateManifest(m, de.Name()) != nil {
 			return ErrUnavailable
 		}
-		if err := j.rollForward(txDir, m); err != nil {
+		if err := j.rollForward(txDir, m, "recover"); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (j *Journal) rollForward(txDir string, m manifest) error {
+func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 	for _, e := range m.Entries {
 		_, target, err := j.target(e.Path)
 		if err != nil {
@@ -228,6 +234,7 @@ func (j *Journal) rollForward(txDir string, m manifest) error {
 			return ErrUnavailable
 		}
 		if current == e.New {
+			crashPoint(fmt.Sprintf("%s_after_target_%d", phase, i))
 			continue
 		}
 		if current != e.Old {
@@ -281,6 +288,7 @@ func (j *Journal) rollForward(txDir string, m manifest) error {
 		if err := syncDirectory(filepath.Dir(target)); err != nil {
 			return ErrUnavailable
 		}
+		crashPoint(fmt.Sprintf("%s_after_target_%d", phase, i))
 	}
 	for _, e := range m.Entries {
 		_, target, err := j.target(e.Path)
@@ -292,6 +300,7 @@ func (j *Journal) rollForward(txDir string, m manifest) error {
 			return ErrUnavailable
 		}
 	}
+	crashPoint(phase + "_before_committed")
 	marker := filepath.Join(txDir, "COMMITTED")
 	if _, err := os.Stat(marker); errors.Is(err, os.ErrNotExist) {
 		_ = os.Remove(marker + ".tmp")
@@ -304,6 +313,7 @@ func (j *Journal) rollForward(txDir string, m manifest) error {
 		if err := syncDirectory(txDir); err != nil {
 			return ErrUnavailable
 		}
+		crashPoint(phase + "_after_committed")
 	} else if err != nil {
 		return ErrUnavailable
 	} else {
