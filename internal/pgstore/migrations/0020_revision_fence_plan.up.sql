@@ -1,0 +1,64 @@
+-- Copyright 2026 The Kubron Authors
+-- SPDX-License-Identifier: Apache-2.0
+
+CREATE TABLE committed_plans (
+    plan_id text NOT NULL,
+    organization_id text NOT NULL,
+    owner_kind text NOT NULL CHECK (owner_kind IN ('organization','team')),
+    team_id text NOT NULL DEFAULT '',
+    digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
+    audit_event_id text NOT NULL REFERENCES critical_intents(event_id) ON DELETE RESTRICT,
+    document jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (organization_id, owner_kind, team_id, plan_id),
+    CHECK ((owner_kind='team') = (team_id <> ''))
+);
+CREATE TABLE plan_idempotency (
+    organization_id text NOT NULL,
+    owner_kind text NOT NULL CHECK (owner_kind IN ('organization','team')),
+    team_id text NOT NULL DEFAULT '',
+    idempotency_key text NOT NULL CHECK (idempotency_key <> ''),
+    request_digest text NOT NULL CHECK (request_digest ~ '^sha256:[0-9a-f]{64}$'),
+    plan_id text NOT NULL,
+    audit_event_id text NOT NULL REFERENCES critical_intents(event_id) ON DELETE RESTRICT,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (organization_id, owner_kind, team_id, idempotency_key),
+    UNIQUE (organization_id, owner_kind, team_id, plan_id),
+    FOREIGN KEY (organization_id,owner_kind,team_id,plan_id)
+      REFERENCES committed_plans(organization_id,owner_kind,team_id,plan_id) ON DELETE RESTRICT,
+    CHECK ((owner_kind='team') = (team_id <> ''))
+);
+CREATE FUNCTION kubron_immutable_plan() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'committed plans are immutable'; END;
+$$;
+CREATE TRIGGER committed_plans_immutable BEFORE UPDATE OR DELETE ON committed_plans
+ FOR EACH ROW EXECUTE FUNCTION kubron_immutable_plan();
+
+-- Organization-scoped fence. Domain triggers and CommitPlan share this row lock.
+CREATE TABLE organization_revision_fences (
+ organization_id text PRIMARY KEY CHECK (organization_id <> ''),
+ revision bigint NOT NULL CHECK (revision > 0),
+ updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE FUNCTION kubron_advance_org_fence(p_org_id text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+ IF p_org_id IS NULL OR p_org_id='' THEN RAISE EXCEPTION 'missing organization fence' USING ERRCODE='23514'; END IF;
+ INSERT INTO organization_revision_fences(organization_id,revision) VALUES(p_org_id,2)
+ ON CONFLICT(organization_id) DO UPDATE SET revision=organization_revision_fences.revision+1,updated_at=clock_timestamp();
+END; $$;
+CREATE FUNCTION kubron_fence_row_change() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v jsonb; org text; cid text;
+BEGIN
+ IF TG_OP='DELETE' THEN v:=to_jsonb(OLD); ELSE v:=to_jsonb(NEW); END IF;
+ org:=COALESCE(v->>'owner_org_id',v->>'org_id',v->>'organization_id');
+ IF org IS NULL AND v ? 'cluster_id' THEN
+   cid:=v->>'cluster_id'; SELECT org_id INTO org FROM clusters WHERE id::text=cid;
+ END IF;
+ IF org IS NULL OR org='' THEN RAISE EXCEPTION 'unsupported organization fence writer' USING ERRCODE='23514'; END IF;
+ PERFORM kubron_advance_org_fence(org);
+ IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+END; $$;
+CREATE TRIGGER target_groups_revision_fence AFTER INSERT OR UPDATE OR DELETE ON target_groups FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
+CREATE TRIGGER autonomy_heads_revision_fence AFTER INSERT OR UPDATE OR DELETE ON autonomy_heads FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
+CREATE TRIGGER clusters_revision_fence AFTER INSERT OR UPDATE OR DELETE ON clusters FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
+CREATE TRIGGER cluster_credentials_revision_fence AFTER INSERT OR UPDATE OR DELETE ON cluster_credentials FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
