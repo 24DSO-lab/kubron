@@ -45,7 +45,7 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 		return nil, revisioncoord.ErrUnavailable
 	}
 	coord := revisioncoord.New()
-	t, err := filetarget.Open(filepath.Join(root, "targets"), filetarget.WithRevisionCoordinator(coord))
+	t, err := filetarget.Open(filepath.Join(root, "target"), filetarget.WithRevisionCoordinator(coord))
 	if err != nil {
 		return nil, err
 	}
