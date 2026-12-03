@@ -255,10 +255,15 @@ func (d Definition) validate() error {
 			return invalid("action.recovery")
 		}
 	}
+	if len(a.Audit.Events) > 128 {
+		return invalid("action.audit.events")
+	}
+	seenEvents := map[string]bool{}
 	for _, event := range a.Audit.Events {
-		if !validID(event) {
+		if !validID(event) || seenEvents[event] {
 			return invalid("action.audit.events")
 		}
+		seenEvents[event] = true
 	}
 	return nil
 }
@@ -270,7 +275,7 @@ func validateTargets(t TargetConstraints) error {
 			return invalid("action.targets")
 		}
 	case ResourceScopeResource:
-		if len(t.AllowedKinds) == 0 || t.RequireUID {
+		if len(t.AllowedKinds) == 0 || t.RequireUID || t.RequireResourceVersion {
 			return invalid("action.targets")
 		}
 	case ResourceScopeObject:
