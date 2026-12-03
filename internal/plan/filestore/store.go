@@ -235,7 +235,9 @@ func (s *Store) validateState() error {
 			}
 			eventIDs[event.ID] = true
 		}
-		if _, err := plan.EffectiveApproval(p, stream.Events, s.now()); err != nil {
+		// Validate the historical append-only transition sequence independently
+		// of today's clock; expired Plans must remain readable for audit/history.
+		if _, err := plan.EffectiveApproval(p, stream.Events, p.CommittedAt); err != nil {
 			return plan.ErrUnavailable
 		}
 		streamsByKey[key] = stream
