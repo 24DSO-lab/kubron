@@ -86,16 +86,15 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 		"approvals.json": `{"version":1,"streams":[]}`,
 		"approval-idempotency.json": `{"version":1,"records":[]}`,
 	}
+	changes := make([]filejournal.Change,0,len(initial))
 	for name, contents := range initial {
 		path := filepath.Join(abs,name)
 		if _, err := os.Stat(path); errors.Is(err,os.ErrNotExist) {
-			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-			if err != nil { return nil, plan.ErrUnavailable }
-			_, writeErr := f.WriteString(contents)
-			syncErr := f.Sync()
-			closeErr := f.Close()
-			if writeErr != nil || syncErr != nil || closeErr != nil { return nil, plan.ErrUnavailable }
+			changes = append(changes,filejournal.Change{Path:name,Data:[]byte(contents),Mode:0o600})
 		} else if err != nil { return nil, plan.ErrUnavailable }
+	}
+	if len(changes)>0 {
+		if err:=coordinator.WithExclusive(context.Background(),func(context.Context)error{return j.Apply(changes)});err!=nil{return nil,plan.ErrUnavailable}
 	}
 	return s,nil
 }
