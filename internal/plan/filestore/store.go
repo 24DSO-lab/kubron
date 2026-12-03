@@ -131,7 +131,143 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 			return nil, plan.ErrUnavailable
 		}
 	}
+	if err := coordinator.WithExclusive(context.Background(), func(context.Context) error {
+		return s.validateState()
+	}); err != nil {
+		return nil, plan.ErrUnavailable
+	}
 	return s, nil
+}
+
+
+func ownerKey(owner plan.OwnerScope) string {
+	return string(owner.Kind) + "\x00" + owner.OrganizationID + "\x00" + owner.TeamID
+}
+
+func ownerPlanKey(owner plan.OwnerScope, id string) string {
+	return ownerKey(owner) + "\x00" + id
+}
+
+// validateState verifies cross-file invariants after journal recovery and before the
+// repository is exposed. A syntactically valid but semantically inconsistent document
+// is not treated as an empty or partially usable store.
+func (s *Store) validateState() error {
+	var drafts draftDoc
+	var plans planDoc
+	var idem idemDoc
+	var approvals approvalDoc
+	var approvalIdem approvalIdemDoc
+	for path, dst := range map[string]any{
+		"drafts.json": &drafts, "plans.json": &plans, "idempotency.json": &idem,
+		"approvals.json": &approvals, "approval-idempotency.json": &approvalIdem,
+	} {
+		if err := readJSON(s.path(path), dst); err != nil {
+			return plan.ErrUnavailable
+		}
+	}
+	if drafts.Version != formatVersion || plans.Version != formatVersion || idem.Version != formatVersion ||
+		approvals.Version != formatVersion || approvalIdem.Version != formatVersion {
+		return plan.ErrUnavailable
+	}
+
+	draftIDs := make(map[string]bool, len(drafts.Drafts))
+	for _, draft := range drafts.Drafts {
+		if draft.Validate() != nil {
+			return plan.ErrUnavailable
+		}
+		key := ownerPlanKey(draft.Owner, draft.ID)
+		if draftIDs[key] {
+			return plan.ErrUnavailable
+		}
+		draftIDs[key] = true
+	}
+
+	plansByOwnerID := make(map[string]plan.Plan, len(plans.Plans))
+	plansByID := make(map[string]bool, len(plans.Plans))
+	for _, p := range plans.Plans {
+		if p.Validate() != nil || plansByID[p.ID] {
+			return plan.ErrUnavailable
+		}
+		plansByID[p.ID] = true
+		plansByOwnerID[ownerPlanKey(p.Owner, p.ID)] = p
+	}
+
+	idempotencyKeys := make(map[string]bool, len(idem.Records))
+	idempotencyPlans := make(map[string]bool, len(idem.Records))
+	for _, record := range idem.Records {
+		if record.Owner.Validate() != nil {
+			return plan.ErrUnavailable
+		}
+		key := ownerKey(record.Owner) + "\x00" + record.Key
+		p, ok := plansByOwnerID[ownerPlanKey(record.Owner, record.PlanID)]
+		if !validKey(record.Key) || !validDigest(record.RequestDigest) || !validID(record.PlanID) ||
+			!validID(record.AuditEventID) || idempotencyKeys[key] || idempotencyPlans[record.PlanID] ||
+			!ok || p.AuditEventID != record.AuditEventID {
+			return plan.ErrUnavailable
+		}
+		idempotencyKeys[key] = true
+		idempotencyPlans[record.PlanID] = true
+	}
+	if len(idempotencyPlans) != len(plans.Plans) {
+		return plan.ErrUnavailable
+	}
+
+	streamsByKey := make(map[string]approvalStream, len(approvals.Streams))
+	eventIDs := make(map[string]bool)
+	for _, stream := range approvals.Streams {
+		if stream.Owner.Validate() != nil || !validID(stream.PlanID) || len(stream.Events) == 0 {
+			return plan.ErrUnavailable
+		}
+		key := ownerPlanKey(stream.Owner, stream.PlanID)
+		p, ok := plansByOwnerID[key]
+		if !ok || streamsByKey[key].PlanID != "" {
+			return plan.ErrUnavailable
+		}
+		for _, event := range stream.Events {
+			if plan.ValidateApprovalForPlan(p, event) != nil || eventIDs[event.ID] {
+				return plan.ErrUnavailable
+			}
+			eventIDs[event.ID] = true
+		}
+		if _, err := plan.EffectiveApproval(p, stream.Events, s.now()); err != nil {
+			return plan.ErrUnavailable
+		}
+		streamsByKey[key] = stream
+	}
+
+	approvalKeys := make(map[string]bool, len(approvalIdem.Records))
+	approvalEvents := make(map[string]bool, len(approvalIdem.Records))
+	for _, record := range approvalIdem.Records {
+		if record.Owner.Validate() != nil || !validKey(record.Key) || !validDigest(record.RequestDigest) ||
+			!validID(record.PlanID) || !validID(record.EventID) {
+			return plan.ErrUnavailable
+		}
+		key := ownerKey(record.Owner) + "\x00" + record.Key
+		eventKey := ownerPlanKey(record.Owner, record.PlanID) + "\x00" + record.EventID
+		if approvalKeys[key] || approvalEvents[eventKey] {
+			return plan.ErrUnavailable
+		}
+		stream, ok := streamsByKey[ownerPlanKey(record.Owner, record.PlanID)]
+		if !ok {
+			return plan.ErrUnavailable
+		}
+		found := false
+		for _, event := range stream.Events {
+			if event.ID == record.EventID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return plan.ErrUnavailable
+		}
+		approvalKeys[key] = true
+		approvalEvents[eventKey] = true
+	}
+	if len(approvalEvents) != len(eventIDs) {
+		return plan.ErrUnavailable
+	}
+	return nil
 }
 
 func (s *Store) with(ctx context.Context, fn func(context.Context) error) error {
