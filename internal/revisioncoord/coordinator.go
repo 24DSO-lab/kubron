@@ -7,8 +7,8 @@ package revisioncoord
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -17,8 +17,8 @@ import (
 )
 
 var (
-	ErrUnavailable = errors.New("revision coordinator unavailable")
-	ErrNested      = errors.New("nested revision coordinator acquisition")
+	ErrUnavailable  = errors.New("revision coordinator unavailable")
+	ErrNested       = errors.New("nested revision coordinator acquisition")
 	ErrFenceCorrupt = errors.New("revision fence is unavailable")
 )
 
@@ -34,13 +34,13 @@ type fenceDocument struct {
 }
 
 type Coordinator struct {
-	once sync.Once
-	gate chan struct{}
-	mu sync.Mutex
-	fencePath string
+	once          sync.Once
+	gate          chan struct{}
+	mu            sync.Mutex
+	fencePath     string
 	fenceRevision uint64
-	writer atomicfile.Writer
-	poisoned bool
+	writer        atomicfile.Writer
+	poisoned      bool
 }
 
 func New() *Coordinator {
@@ -53,13 +53,17 @@ func New() *Coordinator {
 }
 
 
- // OpenFile opens the durable, process-local fence for one Desktop File graph.
+// OpenFile opens the durable, process-local fence for one Desktop File graph.
  // The fence is stored beside the repositories and is advanced before every
- // security-relevant domain mutation. A missing file is initialized durably;
- // malformed or unsupported state fails closed.
+// security-relevant domain mutation. A missing file is initialized durably;
+// malformed or unsupported state fails closed.
 func OpenFile(root string) (*Coordinator, error) {
-	if root == "" { return nil, ErrUnavailable }
-	if err := os.MkdirAll(root, 0o700); err != nil { return nil, ErrUnavailable }
+	if root == "" {
+		return nil, ErrUnavailable
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, ErrUnavailable
+	}
 	path := filepath.Join(root, "revision-fence.json")
 	c := New()
 	c.fencePath = path
@@ -68,7 +72,9 @@ func OpenFile(root string) (*Coordinator, error) {
 		if !c.persistFence(0) { return nil, ErrFenceCorrupt }
 		return c, nil
 	}
-	if err != nil { return nil, ErrFenceCorrupt }
+	if err != nil {
+		return nil, ErrFenceCorrupt
+	}
 	var doc fenceDocument
 	if !atomicfile.DecodeStrict(raw, &doc) || doc.Version != 1 || doc.Domain != "local" {
 		return nil, ErrFenceCorrupt
@@ -81,10 +87,14 @@ func OpenFile(root string) (*Coordinator, error) {
 // coordinator and before changing a protected domain file. A crash after the
 // advance only creates a conservative revision gap.
 func (c *Coordinator) Advance(ctx context.Context) (uint64, error) {
-	if !c.Held(ctx) { return 0, ErrUnavailable }
+	if !c.Held(ctx) {
+		return 0, ErrUnavailable
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.poisoned || c.fenceRevision == ^uint64(0) { return 0, ErrFenceCorrupt }
+	if c.poisoned || c.fenceRevision == ^uint64(0) {
+		return 0, ErrFenceCorrupt
+	}
 	next := c.fenceRevision + 1
 	if c.fencePath != "" && !c.persistFence(next) {
 		c.poisoned = true
@@ -96,16 +106,22 @@ func (c *Coordinator) Advance(ctx context.Context) (uint64, error) {
 
 // Current returns the current fence while the shared boundary is held.
 func (c *Coordinator) Current(ctx context.Context) (uint64, error) {
-	if !c.Held(ctx) { return 0, ErrUnavailable }
+	if !c.Held(ctx) {
+		return 0, ErrUnavailable
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.poisoned { return 0, ErrFenceCorrupt }
+	if c.poisoned {
+		return 0, ErrFenceCorrupt
+	}
 	return c.fenceRevision, nil
 }
 
 func (c *Coordinator) persistFence(revision uint64) bool {
 	raw, err := json.Marshal(fenceDocument{Version: 1, Domain: "local", Revision: revision})
-	if err != nil { return false }
+	if err != nil {
+		return false
+	}
 	return c.writer.Replace(c.fencePath, raw)
 }
 
