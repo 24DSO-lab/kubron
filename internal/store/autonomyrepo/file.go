@@ -33,13 +33,13 @@ const (
 // отвечает ErrUnavailable до переоткрытия. Повреждённый файл (неизвестные поля, нарушенные инварианты, разорванная
 // цепочка revision, Binding без Profile) не лечится и не отбрасывается: OpenFile возвращает ErrUnavailable.
 type File struct {
-	mu   sync.Mutex
+	mu    sync.Mutex
 	coord *revisioncoord.Coordinator
-	path string
-	w    atomicfile.Writer
-	pol  table[autonomy.Policy]
-	prof table[autonomy.Profile]
-	bind table[autonomy.Binding]
+	path  string
+	w     atomicfile.Writer
+	pol   table[autonomy.Policy]
+	prof  table[autonomy.Profile]
+	bind  table[autonomy.Binding]
 }
 
 var (
@@ -157,12 +157,12 @@ type fileDoc struct {
 // OpenFile открывает (или создаёт пустое) хранилище в каталоге dir.
 func OpenFile(dir string, opts ...Option) (*File, error) {
 	f := &File{
-		path: filepath.Join(dir, fileName),
-		w:    atomicfile.Writer{FS: atomicfile.OS{}},
+		path:  filepath.Join(dir, fileName),
+		w:     atomicfile.Writer{FS: atomicfile.OS{}},
 		coord: revisioncoord.New(),
-		pol:  newTable(PolicyOps),
-		prof: newTable(ProfileOps),
-		bind: newTable(BindingOps),
+		pol:   newTable(PolicyOps),
+		prof:  newTable(ProfileOps),
+		bind:  newTable(BindingOps),
 	}
 	for _, o := range opts {
 		o(f)
@@ -224,7 +224,12 @@ func (f *File) enter(ctx context.Context) error {
 // ---------- общие операции над таблицей ----------
 
 func create[T any](ctx context.Context, f *File, t *table[T], v T, extra func(T) error) error {
-	if f.coord == nil { return autonomy.ErrUnavailable }; if !f.coord.Held(ctx) { return f.withCoordinator(ctx, func(locked context.Context) error { return create(locked, f, t, v, extra) }) }
+	if f.coord == nil {
+		return autonomy.ErrUnavailable
+	}
+	if !f.coord.Held(ctx) {
+		return f.withCoordinator(ctx, func(locked context.Context) error { return create(locked, f, t, v, extra) })
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.enter(ctx); err != nil {
@@ -246,7 +251,15 @@ func create[T any](ctx context.Context, f *File, t *table[T], v T, extra func(T)
 }
 
 func get[T any](ctx context.Context, f *File, t *table[T], owner autonomy.OwnerScope, id string) (T, error) {
-	if f.coord == nil { var zero T; return zero, autonomy.ErrUnavailable }; if !f.coord.Held(ctx) { var out T; err := f.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = get(locked, f, t, owner, id); return err }); return out, err }
+	if f.coord == nil {
+		var zero T
+		return zero, autonomy.ErrUnavailable
+	}
+	if !f.coord.Held(ctx) {
+		var out T
+		err := f.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = get(locked, f, t, owner, id); return err })
+		return out, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var zero T
@@ -261,7 +274,19 @@ func get[T any](ctx context.Context, f *File, t *table[T], owner autonomy.OwnerS
 }
 
 func getRevision[T any](ctx context.Context, f *File, t *table[T], owner autonomy.OwnerScope, id string, rev uint64) (T, error) {
-	if f.coord == nil { var zero T; return zero, autonomy.ErrUnavailable }; if !f.coord.Held(ctx) { var out T; err := f.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = getRevision(locked, f, t, owner, id, rev); return err }); return out, err }
+	if f.coord == nil {
+		var zero T
+		return zero, autonomy.ErrUnavailable
+	}
+	if !f.coord.Held(ctx) {
+		var out T
+		err := f.withCoordinator(ctx, func(locked context.Context) error {
+			var err error
+			out, err = getRevision(locked, f, t, owner, id, rev)
+			return err
+		})
+		return out, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var zero T
@@ -276,7 +301,19 @@ func getRevision[T any](ctx context.Context, f *File, t *table[T], owner autonom
 }
 
 func update[T any](ctx context.Context, f *File, t *table[T], owner autonomy.OwnerScope, id string, expected uint64, next T, extra func(T) error) (T, error) {
-	if f.coord == nil { var zero T; return zero, autonomy.ErrUnavailable }; if !f.coord.Held(ctx) { var out T; err := f.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = update(locked, f, t, owner, id, expected, next, extra); return err }); return out, err }
+	if f.coord == nil {
+		var zero T
+		return zero, autonomy.ErrUnavailable
+	}
+	if !f.coord.Held(ctx) {
+		var out T
+		err := f.withCoordinator(ctx, func(locked context.Context) error {
+			var err error
+			out, err = update(locked, f, t, owner, id, expected, next, extra)
+			return err
+		})
+		return out, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var zero T
@@ -303,7 +340,19 @@ func update[T any](ctx context.Context, f *File, t *table[T], owner autonomy.Own
 }
 
 func deactivate[T any](ctx context.Context, f *File, t *table[T], owner autonomy.OwnerScope, id string, expected uint64, meta autonomy.MutationMeta) (T, error) {
-	if f.coord == nil { var zero T; return zero, autonomy.ErrUnavailable }; if !f.coord.Held(ctx) { var out T; err := f.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = deactivate(locked, f, t, owner, id, expected, meta); return err }); return out, err }
+	if f.coord == nil {
+		var zero T
+		return zero, autonomy.ErrUnavailable
+	}
+	if !f.coord.Held(ctx) {
+		var out T
+		err := f.withCoordinator(ctx, func(locked context.Context) error {
+			var err error
+			out, err = deactivate(locked, f, t, owner, id, expected, meta)
+			return err
+		})
+		return out, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var zero T
@@ -326,7 +375,18 @@ func deactivate[T any](ctx context.Context, f *File, t *table[T], owner autonomy
 }
 
 func list[T any](ctx context.Context, f *File, t *table[T], owner autonomy.OwnerScope, includeDeactivated bool) ([]T, error) {
-	if f.coord == nil { return nil, autonomy.ErrUnavailable }; if !f.coord.Held(ctx) { var out []T; err := f.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = list(locked, f, t, owner, includeDeactivated); return err }); return out, err }
+	if f.coord == nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	if !f.coord.Held(ctx) {
+		var out []T
+		err := f.withCoordinator(ctx, func(locked context.Context) error {
+			var err error
+			out, err = list(locked, f, t, owner, includeDeactivated)
+			return err
+		})
+		return out, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.enter(ctx); err != nil {
