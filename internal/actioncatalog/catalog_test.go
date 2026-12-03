@@ -551,3 +551,23 @@ func TestHistoricalCatalogIsExplicitlyReadOnlyMetadata(t *testing.T) {
 		t.Fatalf("historical action unexpectedly became executable: %v", err)
 	}
 }
+
+
+func TestNewKeepsLegacyPlanningCatalogsHistorical(t *testing.T) {
+	legacy := sampleLegacyAction()
+	legacy.Execution = ExecutionPlanning
+	op := OperationDefinition{ID: "workload.inspect", Version: 1, ActionRefs: []Ref{{ID: legacy.ID, Version: legacy.Version}}}
+	catalog, err := New(actionDefinition(legacy), operationDefinition(op))
+	if err != nil { t.Fatal(err) }
+	facts, err := catalog.ActionFacts(
+		Ref{ID: op.ID, Version: op.Version},
+		Ref{ID: legacy.ID, Version: legacy.Version},
+	)
+	if err != nil { t.Fatal(err) }
+	if !facts.Historical {
+		t.Fatal("legacy planning-only catalog was not marked historical")
+	}
+	if _, err := catalog.ExecutionAdapter(Ref{ID: legacy.ID, Version: legacy.Version}); !errors.Is(err, ErrExecutionUnavailable) {
+		t.Fatalf("legacy planning-only Action became executable: %v", err)
+	}
+}
