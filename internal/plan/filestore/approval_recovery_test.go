@@ -32,22 +32,23 @@ func approvalRecoveryFixture(t *testing.T, root string, recorder audit.CriticalR
 	t.Helper()
 	payload := validCommittedPlan(t, now).Payload
 	owner := payloadOwner()
-	actor := plan.ActorRef{Kind: "user", ID: "approval-owner"}
-	payload.Provenance.Initiator = actor
+	initiator := plan.ActorRef{Kind: "user", ID: "approval-initiator"}
+	approver := plan.ActorRef{Kind: "user", ID: "approval-approver"}
+	payload.Provenance.Initiator = initiator
 
 	store, err := Open(filepath.Join(root, "plans"), revisioncoord.New(), testRevisionValidator{}, Options{Clock: func() time.Time { return now }})
 	if err != nil {
 		t.Fatalf("open Plan store: %v", err)
 	}
 	service := newRecoveryService(t, store, recorder, now, payload)
-	if _, err := service.CreateDraft(context.Background(), actor, owner, "approval-recovery-draft", payload); err != nil {
+	if _, err := service.CreateDraft(context.Background(), initiator, owner, "approval-recovery-draft", payload); err != nil {
 		t.Fatalf("create draft: %v", err)
 	}
-	committed, err := service.CommitDraft(context.Background(), actor, owner, "approval-recovery-draft", 1, "approval-recovery-commit")
+	committed, err := service.CommitDraft(context.Background(), initiator, owner, "approval-recovery-draft", 1, "approval-recovery-commit")
 	if err != nil {
 		t.Fatalf("commit Plan: %v", err)
 	}
-	return store, service, committed, payload, actor, owner
+	return store, service, committed, payload, approver, owner
 }
 
 func approvalRecoveryEvent(p plan.Plan) plan.ApprovalEvent {
