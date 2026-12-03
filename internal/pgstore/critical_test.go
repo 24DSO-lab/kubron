@@ -18,7 +18,9 @@ func TestCriticalRecorderContract(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	criticaltest.Run(t, func(t *testing.T) audit.CriticalRecorder {
-		if _, err := s.pool.Exec(ctx, `TRUNCATE critical_outcomes, critical_intents`); err != nil {
+		// The Plan persistence migration adds restrictive FKs from both Plan tables
+		// to the original Critical Audit intent. Truncate the complete dependent set.
+		if _, err := s.pool.Exec(ctx, `TRUNCATE plan_idempotency, committed_plans, critical_outcomes, critical_intents`); err != nil {
 			t.Fatal(err)
 		}
 		return s.CriticalRecorder()

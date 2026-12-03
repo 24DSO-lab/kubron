@@ -73,4 +73,6 @@ END; $$;
 CREATE TRIGGER target_groups_revision_fence AFTER INSERT OR UPDATE OR DELETE ON target_groups FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 CREATE TRIGGER autonomy_heads_revision_fence AFTER INSERT OR UPDATE OR DELETE ON autonomy_heads FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 CREATE TRIGGER clusters_revision_fence AFTER INSERT OR UPDATE OR DELETE ON clusters FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
-CREATE TRIGGER cluster_credentials_revision_fence AFTER INSERT OR UPDATE OR DELETE ON cluster_credentials FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
+-- BEFORE is required for DELETE: after the parent cluster is deleted, its team/org
+-- can no longer be resolved from cluster_credentials.cluster_id.
+CREATE TRIGGER cluster_credentials_revision_fence BEFORE INSERT OR UPDATE OR DELETE ON cluster_credentials FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
