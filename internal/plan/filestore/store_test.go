@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -353,5 +355,19 @@ func TestCommitPlanFailsClosedWhenRevisionSourceIsUnavailable(t *testing.T) {
 	}
 	if _, err := s.GetPlan(context.Background(), p.Owner, p.ID); !errors.Is(err, plan.ErrNotFound) {
 		t.Fatalf("failed commit left a Plan: %v", err)
+	}
+}
+
+
+func TestOpenRejectsSemanticallyCorruptRecoveredState(t *testing.T) {
+	root := t.TempDir()
+	if _, err := Open(root, revisioncoord.New(), testRevisionValidator{}, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "plans.json"), []byte(\`{"version":1,"plans":[{"id":"broken"}]}\`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(root, revisioncoord.New(), testRevisionValidator{}, Options{}); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("Open exposed semantically corrupt Plan state: %v", err)
 	}
 }
