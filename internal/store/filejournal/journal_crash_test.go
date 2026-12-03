@@ -44,39 +44,73 @@ func TestJournalCrashHelper(t *testing.T) {
 }
 
 func TestSubprocessCrashBoundariesRecoverConsistently(t *testing.T) {
-	for _, point := range []string{
-		"apply_before_intent_durable",
-		"apply_after_intent_durable",
-		"apply_after_target_0",
-		"apply_after_target_1",
-		"apply_before_committed",
-		"apply_after_committed",
-	} {
-		t.Run(point, func(t *testing.T) {
+	// expectedState: -1 means either complete state is valid before intent durability;
+	// 0 means the operation must not be visible; 1 means recovery must roll it forward.
+	tests := []struct {
+		point         string
+		expectedState int
+	}{
+		{"apply_after_transaction_directory_durable", 0},
+		{"apply_after_staged_payload_0", 0},
+		{"apply_after_staged_payload_1", 0},
+		{"apply_after_staged_directory_durable", 0},
+		{"apply_after_transaction_contents_durable", 0},
+		{"apply_after_intent_file_durable", 0},
+		{"apply_before_intent_durable", -1},
+		{"apply_after_intent_directory_durable", 1},
+		{"apply_after_intent_durable", 1},
+		{"apply_after_target_temp_durable_0", 1},
+		{"apply_before_target_directory_sync_0", 1},
+		{"apply_after_target_directory_durable_0", 1},
+		{"apply_after_target_0", 1},
+		{"apply_after_target_temp_durable_1", 1},
+		{"apply_before_target_directory_sync_1", 1},
+		{"apply_after_target_directory_durable_1", 1},
+		{"apply_after_target_1", 1},
+		{"apply_before_committed", 1},
+		{"apply_after_committed_marker_file_durable", 1},
+		{"apply_before_committed_marker_directory_sync", 1},
+		{"apply_after_committed", 1},
+		{"apply_before_transaction_cleanup", 1},
+		{"apply_after_transaction_cleanup", 1},
+		{"apply_after_cleanup_durable", 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.point, func(t *testing.T) {
 			root := newCrashTestStore(t)
-			runCrashProcess(t, root, "apply", point)
-			assertRecoveredState(t, root)
+			runCrashProcess(t, root, "apply", tc.point)
+			assertRecoveredState(t, root, tc.expectedState)
 		})
 	}
 }
 
 func TestSubprocessCrashDuringRecoveryIsIdempotent(t *testing.T) {
 	for _, point := range []string{
+		"recover_after_target_temp_durable_0",
+		"recover_before_target_directory_sync_0",
+		"recover_after_target_directory_durable_0",
 		"recover_after_target_0",
+		"recover_after_target_temp_durable_1",
+		"recover_before_target_directory_sync_1",
+		"recover_after_target_directory_durable_1",
 		"recover_after_target_1",
 		"recover_before_committed",
+		"recover_after_committed_marker_file_durable",
+		"recover_before_committed_marker_directory_sync",
 		"recover_after_committed",
+		"recover_before_transaction_cleanup",
+		"recover_after_transaction_cleanup",
+		"recover_after_cleanup_durable",
 	} {
 		t.Run(point, func(t *testing.T) {
 			root := newCrashTestStore(t)
 			runCrashProcess(t, root, "apply", "apply_after_intent_durable")
 			runCrashProcess(t, root, "recover", point)
-			assertRecoveredState(t, root)
-			// A second independent reopen must be harmless after the interrupted recovery.
+			assertRecoveredState(t, root, 1)
 			if _, err := Open(root); err != nil {
 				t.Fatalf("second reopen: %v", err)
 			}
-			assertRecoveredState(t, root)
+			assertRecoveredState(t, root, 1)
 		})
 	}
 }
@@ -111,7 +145,7 @@ func runCrashProcess(t *testing.T, root, mode, point string) {
 	}
 }
 
-func assertRecoveredState(t *testing.T, root string) {
+func assertRecoveredState(t *testing.T, root string, expectedState int) {
 	t.Helper()
 	// A crash leaves the durable intent for the next process. Reopening the
 	// journal is the recovery boundary; inspect target files only afterwards.
@@ -130,5 +164,11 @@ func assertRecoveredState(t *testing.T, root string) {
 	newState := got["one.json"] == "new-one" && got["two.json"] == "new-two"
 	if !oldState && !newState {
 		t.Fatalf("recovery exposed a mixed transaction state: %#v", got)
+	}
+	if expectedState == 0 && !oldState {
+		t.Fatalf("operation became visible before durable intent: %#v", got)
+	}
+	if expectedState == 1 && !newState {
+		t.Fatalf("durable intent was not rolled forward: %#v", got)
 	}
 }
