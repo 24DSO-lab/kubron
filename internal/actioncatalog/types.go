@@ -71,12 +71,102 @@ type Schema struct {
 	AdditionalProperties bool              `json:"additionalProperties,omitempty"`
 }
 
+// ResourceScope describes the Kubernetes target granularity an Action accepts.
+type ResourceScope string
+
+const (
+	ResourceScopeCluster   ResourceScope = "cluster"
+	ResourceScopeNamespace ResourceScope = "namespace"
+	ResourceScopeResource  ResourceScope = "resource"
+	ResourceScopeObject    ResourceScope = "object"
+)
+
+type ResourceKind struct {
+	Group   string        `json:"group"`
+	Version string        `json:"version"`
+	Kind    string        `json:"kind"`
+	Scope   ResourceScope `json:"scope"`
+}
+
+type TargetConstraints struct {
+	Scope                  ResourceScope `json:"scope"`
+	AllowedKinds           []ResourceKind `json:"allowedKinds,omitempty"`
+	RequireUID             bool           `json:"requireUID,omitempty"`
+	RequireResourceVersion bool           `json:"requireResourceVersion,omitempty"`
+	MaxTargets             uint32         `json:"maxTargets,omitempty"`
+}
+
+type CapabilityRequirement struct {
+	ID string `json:"id"`
+}
+
+// AuthorizationRequirements deliberately contains no app-RBAC permission names.
+// Kubron grants continue to authorize the exact OperationID + ActionID pair (ADR-0037);
+// capability identifiers are descriptive catalog requirements pending a trusted resolver.
+type AuthorizationRequirements struct {
+	RequiredCapabilities []CapabilityRequirement `json:"requiredCapabilities,omitempty"`
+}
+
+type ContractRef struct {
+	ID      string `json:"id"`
+	Version uint64 `json:"version"`
+}
+
+type RetryClass string
+
+const (
+	RetryNever                 RetryClass = "never"
+	RetryAfterReconciliation   RetryClass = "after-reconciliation"
+)
+
+type RecoveryClass string
+
+const (
+	RecoveryManualReconciliation RecoveryClass = "manual-reconciliation"
+	RecoveryCompensationAction   RecoveryClass = "compensation-action"
+)
+
+type RecoveryContract struct {
+	Class             RecoveryClass `json:"class"`
+	Reconciliation    ContractRef   `json:"reconciliation"`
+	CompensationAction *Ref          `json:"compensationAction,omitempty"`
+}
+
+type ApprovalRequirements struct {
+	Quorum                               uint16   `json:"quorum,omitempty"`
+	RequireApproverDistinctFromInitiator bool     `json:"requireApproverDistinctFromInitiator,omitempty"`
+	RequireDistinctApprovers             bool     `json:"requireDistinctApprovers,omitempty"`
+	AllowedApproverKinds                 []string `json:"allowedApproverKinds,omitempty"`
+	RequiredScopes                       []string `json:"requiredScopes,omitempty"`
+}
+
+type ExecutionBudget struct {
+	TimeoutMillis uint32 `json:"timeoutMillis,omitempty"`
+	MaxTargets    uint32 `json:"maxTargets,omitempty"`
+	MaxRequests   uint32 `json:"maxRequests,omitempty"`
+}
+
+type AuditRequirements struct {
+	Critical bool     `json:"critical,omitempty"`
+	Events   []string `json:"events,omitempty"`
+}
+
 type ActionDefinition struct {
 	ID          string         `json:"id"`
 	Version     uint64         `json:"version"`
 	Execution   ExecutionClass `json:"executionClass"`
 	Risk        Risk           `json:"risk"`
-	InputSchema Schema         `json:"inputSchema"`
+	InputSchema   Schema                    `json:"inputSchema"`
+	Targets       TargetConstraints         `json:"targets"`
+	Authorization AuthorizationRequirements `json:"authorization"`
+	Preconditions []ContractRef             `json:"preconditions,omitempty"`
+	Postconditions []ContractRef            `json:"postconditions,omitempty"`
+	Approvals     ApprovalRequirements      `json:"approvals,omitempty"`
+	Retry         RetryClass                `json:"retry,omitempty"`
+	Verification  ContractRef               `json:"verification,omitempty"`
+	Recovery      RecoveryContract          `json:"recovery,omitempty"`
+	Budget        ExecutionBudget           `json:"budget,omitempty"`
+	Audit         AuditRequirements         `json:"audit,omitempty"`
 }
 
 type OperationDefinition struct {
@@ -126,7 +216,134 @@ func (d Definition) validate() error {
 		!validRiskToken(string(a.Risk.BlastRadius)) {
 		return invalid("action.risk")
 	}
-	return validateSchema(a.InputSchema, true)
+	if err := validateTargets(a.Targets); err != nil {
+		return err
+	}
+	if err := validateAuthorization(a.Authorization); err != nil {
+		return err
+	}
+	if err := validateContractRefs(a.Preconditions, "action.preconditions"); err != nil {
+		return err
+	}
+	if err := validateContractRefs(a.Postconditions, "action.postconditions"); err != nil {
+		return err
+	}
+	if err := validateApprovals(a.Approvals); err != nil {
+		return err
+	}
+	if err := validateSchema(a.InputSchema, true); err != nil {
+		return err
+	}
+	if a.Execution == ExecutionMutating {
+		if len(a.Preconditions) == 0 || len(a.Postconditions) == 0 ||
+			!validContractRef(a.Verification) || !validContractRef(a.Recovery.Reconciliation) ||
+			(a.Retry != RetryNever && a.Retry != RetryAfterReconciliation) ||
+			a.Budget.TimeoutMillis == 0 || a.Budget.MaxTargets == 0 || a.Budget.MaxRequests == 0 ||
+			!a.Audit.Critical {
+			return invalid("action.mutating_contract")
+		}
+		switch a.Recovery.Class {
+		case RecoveryManualReconciliation:
+			if a.Recovery.CompensationAction != nil {
+				return invalid("action.recovery")
+			}
+		case RecoveryCompensationAction:
+			if a.Recovery.CompensationAction == nil || !validID(a.Recovery.CompensationAction.ID) || a.Recovery.CompensationAction.Version == 0 {
+				return invalid("action.recovery")
+			}
+		default:
+			return invalid("action.recovery")
+		}
+	} else if a.Retry != "" || a.Verification.ID != "" || a.Recovery.Class != "" ||
+		len(a.Preconditions) > 0 || len(a.Postconditions) > 0 {
+		return invalid("action.read_only_contract")
+	}
+	return nil
+}
+
+func validateTargets(t TargetConstraints) error {
+	switch t.Scope {
+	case ResourceScopeCluster, ResourceScopeNamespace:
+		if len(t.AllowedKinds) != 0 || t.RequireUID || t.RequireResourceVersion {
+			return invalid("action.targets")
+		}
+	case ResourceScopeResource:
+		if len(t.AllowedKinds) == 0 || t.RequireUID {
+			return invalid("action.targets")
+		}
+	case ResourceScopeObject:
+		if len(t.AllowedKinds) == 0 || !t.RequireUID {
+			return invalid("action.targets")
+		}
+	default:
+		return invalid("action.targets.scope")
+	}
+	if t.MaxTargets == 0 {
+		return invalid("action.targets.maxTargets")
+	}
+	seen := map[ResourceKind]bool{}
+	for _, k := range t.AllowedKinds {
+		if k.Version == "" || !validRiskToken(k.Version) || !validRiskToken(k.Kind) ||
+			(k.Group != "" && !validRiskToken(k.Group)) {
+			return invalid("action.targets.kind")
+		}
+		if k.Scope != ResourceScopeNamespace && k.Scope != ResourceScopeCluster {
+			return invalid("action.targets.kind.scope")
+		}
+		if seen[k] {
+			return invalid("action.targets.duplicate_kind")
+		}
+		seen[k] = true
+	}
+	return nil
+}
+
+func validateAuthorization(a AuthorizationRequirements) error {
+	if len(a.RequiredCapabilities) > 128 {
+		return invalid("action.authorization.capabilities")
+	}
+	seen := map[string]bool{}
+	for _, c := range a.RequiredCapabilities {
+		if !validID(c.ID) || seen[c.ID] {
+			return invalid("action.authorization.capabilities")
+		}
+		seen[c.ID] = true
+	}
+	return nil
+}
+
+func validContractRef(r ContractRef) bool { return validID(r.ID) && r.Version > 0 }
+
+func validateContractRefs(refs []ContractRef, field string) error {
+	seen := map[ContractRef]bool{}
+	for _, r := range refs {
+		if !validContractRef(r) || seen[r] {
+			return invalid(field)
+		}
+		seen[r] = true
+	}
+	return nil
+}
+
+func validateApprovals(a ApprovalRequirements) error {
+	if a.Quorum > 100 {
+		return invalid("action.approvals.quorum")
+	}
+	seenKinds := map[string]bool{}
+	for _, kind := range a.AllowedApproverKinds {
+		if !validID(kind) || seenKinds[kind] {
+			return invalid("action.approvals.approver_kinds")
+		}
+		seenKinds[kind] = true
+	}
+	seenScopes := map[string]bool{}
+	for _, scope := range a.RequiredScopes {
+		if !validID(scope) || seenScopes[scope] {
+			return invalid("action.approvals.scopes")
+		}
+		seenScopes[scope] = true
+	}
+	return nil
 }
 
 func validateSchema(s Schema, root bool) error {
