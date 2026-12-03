@@ -216,9 +216,9 @@ type PolicyDecision struct {
 	Profiles           []PolicyFactRef `json:"profiles,omitempty"`
 	Bindings           []PolicyFactRef `json:"bindings,omitempty"`
 	Decision           string                       `json:"decision"`
-	Allowed            bool                         `json:"allowed"`
-	MutatingAllowed    bool                         `json:"mutating_allowed"`
-	Effective          autonomy.EffectiveConstraints `json:"effective"`
+	Allowed            bool                          `json:"allowed,omitempty"`
+	MutatingAllowed    bool                          `json:"mutating_allowed,omitempty"`
+	Effective          *autonomy.EffectiveConstraints `json:"effective,omitempty"`
 	Risk               uint8                        `json:"risk"`
 	ReasonCodes        []string                     `json:"reason_codes,omitempty"`
 	UnknownInputs      []string                     `json:"unknown_inputs,omitempty"`
@@ -257,7 +257,7 @@ func (p PolicyDecision) Validate() error {
 		if p.NoApplicablePolicy {
 			if len(p.Policies) != 0 || len(p.Profiles) != 0 || len(p.Bindings) != 0 ||
 				autonomy.Mode(p.Decision) != autonomy.Observe || p.Risk != 0 || p.Allowed || p.MutatingAllowed ||
-				p.Effective.Mode != autonomy.Observe || p.Effective.MaxRisk != 0 ||
+				(p.Effective == nil || p.Effective.Mode != autonomy.Observe || p.Effective.MaxRisk != 0) ||
 				!containsString(p.ReasonCodes, "no_applicable_policy") {
 				return invalid("no_applicable_policy")
 			}
@@ -276,7 +276,7 @@ func (p PolicyDecision) Validate() error {
 		if p.MutatingAllowed && !p.Allowed {
 			return invalid("policy_mutating_without_allow")
 		}
-		if autonomy.Mode(p.Effective.Mode) != autonomy.Mode(p.Decision) || p.Effective.MaxRisk > 100 {
+		if p.Effective == nil || autonomy.Mode(p.Effective.Mode) != autonomy.Mode(p.Decision) || p.Effective.MaxRisk > 100 {
 			return invalid("policy_effective")
 		}
 		effective := autonomy.Constraints{
@@ -515,7 +515,10 @@ func canonicalPolicyDecision(in PolicyDecision) PolicyDecision {
 	out := in
 	out.ReasonCodes = uniqueSorted(in.ReasonCodes)
 	out.UnknownInputs = uniqueSorted(in.UnknownInputs)
-	out.Effective = canonicalEffectiveConstraints(in.Effective)
+	if in.Effective != nil {
+		effective := canonicalEffectiveConstraints(*in.Effective)
+		out.Effective = &effective
+	}
 	out.Policies = canonicalPolicyFactRefs(in.Policies)
 	out.Profiles = canonicalPolicyFactRefs(in.Profiles)
 	out.Bindings = canonicalPolicyFactRefs(in.Bindings)
