@@ -68,7 +68,7 @@ func OpenFile(root string) (*Coordinator, error) {
 	c := New()
 	c.fencePath = path
 
-	raw, err := os.ReadFile(path)
+	raw, err := (atomicfile.OS{}).ReadFile(path, 4096)
 	if errors.Is(err, os.ErrNotExist) {
 		// Revision 1 establishes a new local epoch. It prevents pre-fence
 		// Plans (which could not have observed a durable fence) from being accepted.
