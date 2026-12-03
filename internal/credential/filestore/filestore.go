@@ -86,7 +86,7 @@ var pathLocks sync.Map // absolute path -> *sync.Mutex
 
 // Store implements credential.CredentialStore on a file.
 type Store struct {
-	coord *revisioncoord.Coordinator
+	coord  *revisioncoord.Coordinator
 	path   string
 	sealer *credential.Sealer
 	now    func() time.Time
@@ -115,14 +115,16 @@ func New(path string, sealer *credential.Sealer, options ...Option) (*Store, err
 		return nil, fmt.Errorf("create credentials directory: %w", err)
 	}
 	st := &Store{path: abs, sealer: sealer, now: time.Now, coord: revisioncoord.New()}
-	for _, option := range options { option(st) }
+	for _, option := range options {
+		option(st)
+	}
 	return st, nil
 }
 
 func (s *Store) withCoordinator(ctx context.Context, fn func(context.Context) error) error {
 	err := s.coord.WithExclusive(ctx, fn)
 	if errors.Is(err, context.Canceled) {
-		return credential.ErrUnavailable
+		return fmt.Errorf("%w: %w", revisioncoord.ErrUnavailable, err)
 	}
 	return err
 }
@@ -253,8 +255,14 @@ func (s *Store) find(d doc, k credential.Key) int {
 
 // Get implements credential.CredentialStore.
 func (s *Store) Get(ctx context.Context, k credential.Key) (credential.Record, error) {
-	if s.coord == nil { return credential.Record{}, revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { var out credential.Record; err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Get(locked,k); return err }); return out, err }
+	if s.coord == nil {
+		return credential.Record{}, revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		var out credential.Record
+		err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Get(locked, k); return err })
+		return out, err
+	}
 	if err := k.ValidateAny(); err != nil {
 		return credential.Record{}, err
 	}
@@ -275,8 +283,14 @@ func (s *Store) Get(ctx context.Context, k credential.Key) (credential.Record, e
 
 // Put implements credential.CredentialStore.
 func (s *Store) Put(ctx context.Context, r credential.Record, expected int64) (credential.Meta, error) {
-	if s.coord == nil { return credential.Meta{}, revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { var out credential.Meta; err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Put(locked,r,expected); return err }); return out, err }
+	if s.coord == nil {
+		return credential.Meta{}, revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		var out credential.Meta
+		err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Put(locked, r, expected); return err })
+		return out, err
+	}
 	if err := r.ValidateAny(); err != nil {
 		return credential.Meta{}, err
 	}
@@ -319,8 +333,12 @@ func (s *Store) Put(ctx context.Context, r credential.Record, expected int64) (c
 
 // Delete implements credential.CredentialStore.
 func (s *Store) Delete(ctx context.Context, k credential.Key) error {
-	if s.coord == nil { return revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { return s.withCoordinator(ctx, func(locked context.Context) error { return s.Delete(locked,k) }) }
+	if s.coord == nil {
+		return revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		return s.withCoordinator(ctx, func(locked context.Context) error { return s.Delete(locked, k) })
+	}
 	if err := k.ValidateAny(); err != nil {
 		return err
 	}
@@ -330,8 +348,12 @@ func (s *Store) Delete(ctx context.Context, k credential.Key) error {
 
 // DeleteIfVersion implements credential.CredentialStore. The version check and deletion share one file lock.
 func (s *Store) DeleteIfVersion(ctx context.Context, k credential.Key, expectedVersion int64) error {
-	if s.coord == nil { return revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { return s.withCoordinator(ctx, func(locked context.Context) error { return s.DeleteIfVersion(locked,k,expectedVersion) }) }
+	if s.coord == nil {
+		return revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		return s.withCoordinator(ctx, func(locked context.Context) error { return s.DeleteIfVersion(locked, k, expectedVersion) })
+	}
 	if err := k.ValidateAny(); err != nil {
 		return err
 	}
@@ -359,8 +381,14 @@ func (s *Store) DeleteIfVersion(ctx context.Context, k credential.Key, expectedV
 
 // List implements credential.CredentialStore.
 func (s *Store) List(ctx context.Context, ownerID string) ([]credential.Meta, error) {
-	if s.coord == nil { return nil, revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { var out []credential.Meta; err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.List(locked,ownerID); return err }); return out, err }
+	if s.coord == nil {
+		return nil, revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		var out []credential.Meta
+		err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.List(locked, ownerID); return err })
+		return out, err
+	}
 	d, err := s.load()
 	if err != nil {
 		return nil, err
@@ -383,8 +411,18 @@ func (s *Store) List(ctx context.Context, ownerID string) ([]credential.Meta, er
 // ListPrincipal implements credential.PrincipalStore: the records of one technical principal, without decrypting.
 // Legacy records never appear here, whatever their owner id.
 func (s *Store) ListPrincipal(ctx context.Context, principal identity.PrincipalRef) ([]credential.Meta, error) {
-	if s.coord == nil { return nil, revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { var out []credential.Meta; err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.ListPrincipal(locked,principal); return err }); return out, err }
+	if s.coord == nil {
+		return nil, revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		var out []credential.Meta
+		err := s.withCoordinator(ctx, func(locked context.Context) error {
+			var err error
+			out, err = s.ListPrincipal(locked, principal)
+			return err
+		})
+		return out, err
+	}
 	if !principal.IsTechnical() || principal.Validate() != nil {
 		return nil, credential.ErrInvalidKey
 	}
@@ -409,8 +447,14 @@ func (s *Store) ListPrincipal(ctx context.Context, principal identity.PrincipalR
 
 // Revoke implements credential.CredentialStore.
 func (s *Store) Revoke(ctx context.Context, f credential.RevokeFilter) (int, error) {
-	if s.coord == nil { return 0, revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { var out int; err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Revoke(locked,f); return err }); return out, err }
+	if s.coord == nil {
+		return 0, revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		var out int
+		err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Revoke(locked, f); return err })
+		return out, err
+	}
 	return s.revoke(ctx, func(r rec) bool { return f.Matches(r.key()) })
 }
 
@@ -436,8 +480,14 @@ func (s *Store) revoke(ctx context.Context, match func(rec) bool) (int, error) {
 // Rekey re-encrypts every record with the current master key (and the envelope format). Records that
 // cannot be read are left untouched and listed in the report; the error is then ErrRekeyIncomplete.
 func (s *Store) Rekey(ctx context.Context) (credential.RekeyReport, error) {
-	if s.coord == nil { return credential.RekeyReport{}, revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { var out credential.RekeyReport; err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Rekey(locked); return err }); return out, err }
+	if s.coord == nil {
+		return credential.RekeyReport{}, revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		var out credential.RekeyReport
+		err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Rekey(locked); return err })
+		return out, err
+	}
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return credential.RekeyReport{}, err
@@ -480,8 +530,14 @@ type CheckReport struct {
 // Verify decrypts every record (legacy and technical) with its own key identity and reports the ones that cannot be
 // read. Nothing is written and no secret is returned. An unreadable record is reported, never treated as absent.
 func (s *Store) Verify(ctx context.Context) (CheckReport, error) {
-	if s.coord == nil { return CheckReport{}, revisioncoord.ErrUnavailable }
-	if !s.coord.Held(ctx) { var out CheckReport; err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Verify(locked); return err }); return out, err }
+	if s.coord == nil {
+		return CheckReport{}, revisioncoord.ErrUnavailable
+	}
+	if !s.coord.Held(ctx) {
+		var out CheckReport
+		err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Verify(locked); return err })
+		return out, err
+	}
 	d, err := s.load()
 	if err != nil {
 		return CheckReport{}, err
