@@ -95,7 +95,7 @@ type CriticalOutcome struct {
 }
 
 // CriticalRecorder — контракт критичного журнала (см. Phase 1 Contract Freeze §7.1).
-// GetOutcome и ListPending ограничены организацией: чужие записи не видны и не отличимы от отсутствующих.
+// GetIntent, GetOutcome и ListPending ограничены организацией: чужие записи не видны и не отличимы от отсутствующих.
 type CriticalRecorder interface {
 	// AppendIntent возвращает nil только после durable-записи. Повтор того же EventID с тем же
 	// содержимым — идемпотентен (nil), с другим — ErrCriticalConflict.
