@@ -103,7 +103,11 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 func (s *Store) with(ctx context.Context, fn func(context.Context) error) error {
 	if s==nil || s.coord==nil || s.journal==nil { return plan.ErrUnavailable }
 	if s.coord.Held(ctx) { return fn(ctx) }
-	return s.coord.WithExclusive(ctx,fn)
+	err := s.coord.WithExclusive(ctx, fn)
+	if errors.Is(err, context.Canceled) {
+		return plan.ErrUnavailable
+	}
+	return err
 }
 func (s *Store) path(name string) string { return filepath.Join(s.root,name) }
 
