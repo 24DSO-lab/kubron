@@ -145,7 +145,7 @@ func validateSchema(s Schema, root bool) error {
 	}
 	switch s.Type {
 	case TypeObject:
-		if s.Items != nil || len(s.Enum) > 0 || s.MinLength != nil || s.MaxLength != nil || s.Minimum != nil || s.Maximum != nil {
+		if s.Items != nil || len(s.Enum) > 0 || s.MinLength != nil || s.MaxLength != nil || s.Minimum != nil || s.Maximum != nil || s.MinItems != nil || s.MaxItems != nil {
 			return invalid("schema.object")
 		}
 		for name, child := range s.Properties {
