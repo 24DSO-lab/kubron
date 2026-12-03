@@ -89,7 +89,7 @@ func Open(dir string, opts ...Option) (*Backend, error) {
 	return b, nil
 }
 
-func (b *FileBackend) withCoordinator(ctx context.Context, fn func(context.Context) error) error {
+func (b *Backend) withCoordinator(ctx context.Context, fn func(context.Context) error) error {
 	err := b.coord.WithExclusive(ctx, fn)
 	if errors.Is(err, context.Canceled) {
 		return target.ErrUnavailable
