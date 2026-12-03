@@ -11,7 +11,6 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/plan"
-	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 )
@@ -64,5 +63,4 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 			t.Fatalf("%s uses coordinator %x, want shared coordinator %x", component.name, got, want)
 		}
 	}
-	var _ *revisioncoord.Coordinator = store.Coord
 }
