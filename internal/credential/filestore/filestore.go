@@ -25,6 +25,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
 
 const (
@@ -85,6 +86,7 @@ var pathLocks sync.Map // absolute path -> *sync.Mutex
 
 // Store implements credential.CredentialStore on a file.
 type Store struct {
+	coord *revisioncoord.Coordinator
 	path   string
 	sealer *credential.Sealer
 	now    func() time.Time
@@ -95,8 +97,16 @@ var (
 	_ credential.PrincipalStore  = (*Store)(nil)
 )
 
+// Option configures the File store.
+type Option func(*Store)
+
+// WithRevisionCoordinator injects the shared per-store security revision fence.
+func WithRevisionCoordinator(c *revisioncoord.Coordinator) Option {
+	return func(s *Store) { s.coord = c }
+}
+
 // New returns a Store that keeps its data in path. The directory is created with mode 0700.
-func New(path string, sealer *credential.Sealer) (*Store, error) {
+func New(path string, sealer *credential.Sealer, options ...Option) (*Store, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve credentials file path: %w", err)
@@ -104,7 +114,9 @@ func New(path string, sealer *credential.Sealer) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
 		return nil, fmt.Errorf("create credentials directory: %w", err)
 	}
-	return &Store{path: abs, sealer: sealer, now: time.Now}, nil
+	st := &Store{path: abs, sealer: sealer, now: time.Now, coord: revisioncoord.New()}
+	for _, option := range options { option(st) }
+	return st, nil
 }
 
 func (s *Store) load() (doc, error) {
@@ -232,7 +244,9 @@ func (s *Store) find(d doc, k credential.Key) int {
 }
 
 // Get implements credential.CredentialStore.
-func (s *Store) Get(_ context.Context, k credential.Key) (credential.Record, error) {
+func (s *Store) Get(ctx context.Context, k credential.Key) (credential.Record, error) {
+	if s.coord == nil { return credential.Record{}, credential.ErrUnavailable }
+	if !s.coord.Held(ctx) { var out credential.Record; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Get(locked,k); return err }); return out, err }
 	if err := k.ValidateAny(); err != nil {
 		return credential.Record{}, err
 	}
@@ -253,6 +267,8 @@ func (s *Store) Get(_ context.Context, k credential.Key) (credential.Record, err
 
 // Put implements credential.CredentialStore.
 func (s *Store) Put(ctx context.Context, r credential.Record, expected int64) (credential.Meta, error) {
+	if s.coord == nil { return credential.Meta{}, credential.ErrUnavailable }
+	if !s.coord.Held(ctx) { var out credential.Meta; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Put(locked,r,expected); return err }); return out, err }
 	if err := r.ValidateAny(); err != nil {
 		return credential.Meta{}, err
 	}
@@ -295,6 +311,8 @@ func (s *Store) Put(ctx context.Context, r credential.Record, expected int64) (c
 
 // Delete implements credential.CredentialStore.
 func (s *Store) Delete(ctx context.Context, k credential.Key) error {
+	if s.coord == nil { return credential.ErrUnavailable }
+	if !s.coord.Held(ctx) { return s.coord.WithExclusive(ctx, func(locked context.Context) error { return s.Delete(locked,k) }) }
 	if err := k.ValidateAny(); err != nil {
 		return err
 	}
@@ -304,6 +322,8 @@ func (s *Store) Delete(ctx context.Context, k credential.Key) error {
 
 // DeleteIfVersion implements credential.CredentialStore. The version check and deletion share one file lock.
 func (s *Store) DeleteIfVersion(ctx context.Context, k credential.Key, expectedVersion int64) error {
+	if s.coord == nil { return credential.ErrUnavailable }
+	if !s.coord.Held(ctx) { return s.coord.WithExclusive(ctx, func(locked context.Context) error { return s.DeleteIfVersion(locked,k,expectedVersion) }) }
 	if err := k.ValidateAny(); err != nil {
 		return err
 	}
@@ -352,7 +372,9 @@ func (s *Store) List(_ context.Context, ownerID string) ([]credential.Meta, erro
 
 // ListPrincipal implements credential.PrincipalStore: the records of one technical principal, without decrypting.
 // Legacy records never appear here, whatever their owner id.
-func (s *Store) ListPrincipal(_ context.Context, principal identity.PrincipalRef) ([]credential.Meta, error) {
+func (s *Store) ListPrincipal(ctx context.Context, principal identity.PrincipalRef) ([]credential.Meta, error) {
+	if s.coord == nil { return nil, credential.ErrUnavailable }
+	if !s.coord.Held(ctx) { var out []credential.Meta; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.ListPrincipal(locked,principal); return err }); return out, err }
 	if !principal.IsTechnical() || principal.Validate() != nil {
 		return nil, credential.ErrInvalidKey
 	}
@@ -377,6 +399,8 @@ func (s *Store) ListPrincipal(_ context.Context, principal identity.PrincipalRef
 
 // Revoke implements credential.CredentialStore.
 func (s *Store) Revoke(ctx context.Context, f credential.RevokeFilter) (int, error) {
+	if s.coord == nil { return 0, credential.ErrUnavailable }
+	if !s.coord.Held(ctx) { var out int; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Revoke(locked,f); return err }); return out, err }
 	return s.revoke(ctx, func(r rec) bool { return f.Matches(r.key()) })
 }
 
@@ -402,6 +426,8 @@ func (s *Store) revoke(ctx context.Context, match func(rec) bool) (int, error) {
 // Rekey re-encrypts every record with the current master key (and the envelope format). Records that
 // cannot be read are left untouched and listed in the report; the error is then ErrRekeyIncomplete.
 func (s *Store) Rekey(ctx context.Context) (credential.RekeyReport, error) {
+	if s.coord == nil { return credential.RekeyReport{}, credential.ErrUnavailable }
+	if !s.coord.Held(ctx) { var out credential.RekeyReport; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Rekey(locked); return err }); return out, err }
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return credential.RekeyReport{}, err
