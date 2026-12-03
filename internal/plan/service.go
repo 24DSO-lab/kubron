@@ -5,8 +5,8 @@ package plan
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -269,10 +269,15 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 		return ApprovalEvent{}, ErrInvalid
 	}
 
+	// The durable receipt is authoritative. When it exists, verify that its original
+	// Critical Audit Intent is still present before completing a missing outcome.
 	prior, lookupErr := s.commits.GetApprovalByIdempotency(ctx, owner, idempotencyKey)
 	if lookupErr == nil {
 		if prior.RequestDigest != requestDigest {
 			return ApprovalEvent{}, ErrConflict
+		}
+		if err := s.verifyApprovalIntent(ctx, prior.Event, prior.RequestDigest); err != nil {
+			return ApprovalEvent{}, err
 		}
 		if err := s.confirmApprovalAudit(ctx, prior.Event); err != nil {
 			return ApprovalEvent{}, err
@@ -290,14 +295,10 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 	if !p.Owner.Equal(owner) {
 		return ApprovalEvent{}, ErrForbidden
 	}
-	event.ID, err = newID("apv")
-	if err != nil {
-		return ApprovalEvent{}, ErrUnavailable
-	}
-	event.AuditEventID, err = newID("aud")
-	if err != nil {
-		return ApprovalEvent{}, ErrUnavailable
-	}
+	// IDs are stable for the logical owner-scoped request. Length-prefix encoding
+	// prevents ambiguous tuples such as ("ab", "c") and ("a", "bc").
+	event.ID = stableApprovalID("apv", owner, idempotencyKey)
+	event.AuditEventID = stableApprovalID("aud", owner, idempotencyKey)
 	event.OccurredAt = s.clock().UTC().Round(0)
 	if err := ValidateApprovalForPlan(p, event); err != nil {
 		return ApprovalEvent{}, err
@@ -315,13 +316,61 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 		}
 	}
 
-	intent := audit.CriticalIntent{
-		EventID: event.AuditEventID, MutationID: event.ID, RequestDigest: requestDigest,
-		ActorKind: actor.Kind, ActorID: actor.ID, OrgID: owner.OrganizationID, TeamID: owner.TeamID,
-		Action: ActionApprovalAppend, ResourceType: "plan-approval", ResourceID: event.ID, OccurredAt: event.OccurredAt,
+	intent := approvalCriticalIntent(event, requestDigest)
+	reader, ok := s.audit.(audit.CriticalIntentReader)
+	if !ok {
+		// Without lookup the service cannot distinguish a fresh request from a
+		// pre-existing intent after restart. Never proceed on an unprovable state.
+		return ApprovalEvent{}, audit.ErrOutcomeUnknown
 	}
+	priorIntent, intentErr := reader.GetIntent(ctx, owner.OrganizationID, event.AuditEventID)
+	if intentErr == nil {
+		if !sameApprovalIntent(priorIntent, intent) {
+			return ApprovalEvent{}, ErrConflict
+		}
+		if outcome, outcomeErr := s.audit.GetOutcome(ctx, owner.OrganizationID, event.AuditEventID); outcomeErr == nil {
+			if outcome.Result == audit.CriticalFailed {
+				return ApprovalEvent{}, approvalFailureFromReason(outcome.ReasonCode)
+			}
+			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		} else if !errors.Is(outcomeErr, audit.ErrCriticalNotFound) {
+			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		}
+		// An intent without a receipt does not prove whether the append happened.
+		// Preserve the original IDs for reconciliation; never append another event.
+		return ApprovalEvent{}, audit.ErrOutcomeUnknown
+	}
+	if !errors.Is(intentErr, audit.ErrCriticalNotFound) {
+		return ApprovalEvent{}, audit.ErrOutcomeUnknown
+	}
+
+	// Detect an intent written by the pre-deterministic implementation. Its random
+	// ID cannot be mapped safely to this idempotency key, so matching pending evidence
+	// blocks a new intent rather than risking a duplicate logical operation.
+	pending, pendingErr := s.audit.ListPending(ctx, owner.OrganizationID, audit.CriticalMaxPending)
+	if pendingErr != nil || len(pending) >= audit.CriticalMaxPending {
+		// A full page may be truncated; do not create an intent if legacy evidence
+		// cannot be exhaustively ruled out.
+		return ApprovalEvent{}, audit.ErrOutcomeUnknown
+	}
+	for _, candidate := range pending {
+		if candidate.EventID != event.AuditEventID &&
+			candidate.OrgID == owner.OrganizationID && candidate.TeamID == owner.TeamID &&
+			candidate.ActorKind == actor.Kind && candidate.ActorID == actor.ID &&
+			candidate.Action == ActionApprovalAppend && candidate.ResourceType == "plan-approval" &&
+			candidate.RequestDigest == requestDigest {
+			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		}
+	}
+
 	if err := s.audit.AppendIntent(ctx, intent); err != nil {
-		return ApprovalEvent{}, ErrUnavailable
+		stored, readErr := reader.GetIntent(context.WithoutCancel(ctx), owner.OrganizationID, event.AuditEventID)
+		if readErr != nil || !sameApprovalIntent(stored, intent) {
+			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		}
+		// AppendIntent may have failed after its durable boundary. Even if the
+		// deterministic intent is visible, this invocation cannot prove it created it.
+		return ApprovalEvent{}, audit.ErrOutcomeUnknown
 	}
 
 	receipt, appendErr := s.commits.AppendApproval(ctx, owner, idempotencyKey, requestDigest, event)
@@ -331,10 +380,11 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 			if reconciled.RequestDigest != requestDigest {
 				return ApprovalEvent{}, ErrConflict
 			}
-			if reconciled.Event.AuditEventID != event.AuditEventID {
-				if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
-					return ApprovalEvent{}, audit.ErrOutcomeUnknown
-				}
+			if reconciled.Event.ID != event.ID || reconciled.Event.AuditEventID != event.AuditEventID {
+				return ApprovalEvent{}, audit.ErrOutcomeUnknown
+			}
+			if err := s.verifyApprovalIntent(ctx, reconciled.Event, reconciled.RequestDigest); err != nil {
+				return ApprovalEvent{}, err
 			}
 			if err := s.confirmApprovalAudit(ctx, reconciled.Event); err != nil {
 				return ApprovalEvent{}, err
@@ -344,25 +394,111 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 		if !errors.Is(reconcileErr, ErrNotFound) {
 			return ApprovalEvent{}, audit.ErrOutcomeUnknown
 		}
-		if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, "approval_append_failed"); err != nil {
-			return ApprovalEvent{}, audit.ErrOutcomeUnknown
+		if errors.Is(appendErr, ErrConflict) || errors.Is(appendErr, ErrInvalid) ||
+			errors.Is(appendErr, ErrForbidden) || errors.Is(appendErr, ErrNotFound) ||
+			errors.Is(appendErr, ErrApproval) {
+			if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, approvalFailureReason(appendErr)); err != nil {
+				return ApprovalEvent{}, audit.ErrOutcomeUnknown
+			}
+			return ApprovalEvent{}, normalize(appendErr)
 		}
-		return ApprovalEvent{}, normalize(appendErr)
-	}
-	if receipt.RequestDigest != requestDigest || receipt.Event.ID == "" || receipt.Event.AuditEventID == "" {
+		// A transient or ambiguous repository error is not proof of failure.
 		return ApprovalEvent{}, audit.ErrOutcomeUnknown
 	}
-	if receipt.Event.AuditEventID != event.AuditEventID {
-		// Another concurrent request won the same owner-scoped idempotency key.
-		// Close this attempt's unused intent, then reconcile the winner's original audit event.
-		if err := s.appendAuditOutcome(ctx, owner.OrganizationID, event.AuditEventID, audit.CriticalFailed, 0, "approval_idempotent_replay"); err != nil {
-			return ApprovalEvent{}, audit.ErrOutcomeUnknown
-		}
+	if receipt.RequestDigest != requestDigest || receipt.Event.ID != event.ID ||
+		receipt.Event.AuditEventID != event.AuditEventID {
+		return ApprovalEvent{}, audit.ErrOutcomeUnknown
+	}
+	if err := s.verifyApprovalIntent(ctx, receipt.Event, receipt.RequestDigest); err != nil {
+		return ApprovalEvent{}, err
 	}
 	if err := s.confirmApprovalAudit(ctx, receipt.Event); err != nil {
 		return ApprovalEvent{}, err
 	}
 	return receipt.Event, nil
+}
+
+func stableApprovalID(prefix string, owner OwnerScope, key string) string {
+	h := sha256.New()
+	for _, part := range []string{string(owner.Kind), owner.OrganizationID, owner.TeamID, key} {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(part)))
+		_, _ = h.Write(size[:])
+		_, _ = h.Write([]byte(part))
+	}
+	return prefix + "-" + hex.EncodeToString(h.Sum(nil))
+}
+
+func approvalCriticalIntent(event ApprovalEvent, requestDigest string) audit.CriticalIntent {
+	return audit.CriticalIntent{
+		EventID: event.AuditEventID, MutationID: event.ID, RequestDigest: requestDigest,
+		ActorKind: event.Approver.Kind, ActorID: event.Approver.ID,
+		OrgID: event.Owner.OrganizationID, TeamID: event.Owner.TeamID,
+		Action: ActionApprovalAppend, ResourceType: "plan-approval", ResourceID: event.ID,
+		OccurredAt: event.OccurredAt,
+	}
+}
+
+func sameApprovalIntent(got, want audit.CriticalIntent) bool {
+	return got.EventID == want.EventID && got.MutationID == want.MutationID &&
+		got.RequestDigest == want.RequestDigest && got.ActorKind == want.ActorKind &&
+		got.ActorID == want.ActorID && got.OrgID == want.OrgID && got.TeamID == want.TeamID &&
+		got.Action == want.Action && got.ResourceType == want.ResourceType &&
+		got.ResourceID == want.ResourceID && got.ExpectedRevision == want.ExpectedRevision &&
+		got.PrincipalKind == want.PrincipalKind && got.PrincipalID == want.PrincipalID &&
+		got.ClusterID == want.ClusterID
+}
+
+func (s *Service) verifyApprovalIntent(ctx context.Context, event ApprovalEvent, requestDigest string) error {
+	reader, ok := s.audit.(audit.CriticalIntentReader)
+	if !ok {
+		return audit.ErrOutcomeUnknown
+	}
+	intent, err := reader.GetIntent(ctx, event.Owner.OrganizationID, event.AuditEventID)
+	if err != nil {
+		return audit.ErrOutcomeUnknown
+	}
+	want := approvalCriticalIntent(event, requestDigest)
+	if !sameApprovalIntent(intent, want) || !intent.OccurredAt.Equal(want.OccurredAt) {
+		return ErrConflict
+	}
+	return nil
+}
+
+func approvalFailureReason(err error) string {
+	switch {
+	case errors.Is(err, ErrConflict):
+		return "approval_append_conflict"
+	case errors.Is(err, ErrInvalid):
+		return "approval_append_invalid"
+	case errors.Is(err, ErrForbidden):
+		return "approval_append_forbidden"
+	case errors.Is(err, ErrNotFound):
+		return "approval_append_not_found"
+	case errors.Is(err, ErrApproval):
+		return "approval_append_rejected"
+	default:
+		return "approval_append_failed"
+	}
+}
+
+func approvalFailureFromReason(reason string) error {
+	switch reason {
+	case "approval_append_conflict":
+		return ErrConflict
+	case "approval_append_invalid":
+		return ErrInvalid
+	case "approval_append_forbidden":
+		return ErrForbidden
+	case "approval_append_not_found":
+		return ErrNotFound
+	case "approval_append_rejected":
+		return ErrApproval
+	case "approval_append_failed":
+		return ErrUnavailable
+	default:
+		return audit.ErrOutcomeUnknown
+	}
 }
 
 func (s *Service) ApprovalState(ctx context.Context, actor ActorRef, requestedOwner OwnerScope, planID string) (ApprovalSummary, error) {
@@ -503,13 +639,6 @@ func (s *Service) confirmAudit(ctx context.Context, eventID string, p Plan) erro
 		return audit.ErrOutcomeUnknown
 	}
 	return s.appendAuditOutcome(ctx, p.Owner.OrganizationID, eventID, audit.CriticalSucceeded, 1, "")
-}
-func newID(prefix string) (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return prefix + "-" + hex.EncodeToString(b[:]), nil
 }
 func normalize(err error) error {
 	switch {

@@ -384,6 +384,8 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./internal/...
       - run: go build ./internal/...
+      - name: Windows File Journal and Plan runtime tests
+        run: go test ./internal/store/filejournal ./internal/plan/filestore ./internal/store/phase3file
 
   # Сообщает, но не блокирует: чужой CVE не должен держать релиз
   vulncheck:
