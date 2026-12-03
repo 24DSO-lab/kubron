@@ -47,13 +47,25 @@ BEGIN
  ON CONFLICT(organization_id) DO UPDATE SET revision=organization_revision_fences.revision+1,updated_at=clock_timestamp();
 END; $$;
 CREATE FUNCTION kubron_fence_row_change() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE v jsonb; org text; cid text;
+DECLARE v jsonb; org text; tid text; cid text;
 BEGIN
  IF TG_OP='DELETE' THEN v:=to_jsonb(OLD); ELSE v:=to_jsonb(NEW); END IF;
  org:=COALESCE(v->>'owner_org_id',v->>'org_id',v->>'organization_id');
- IF org IS NULL AND v ? 'cluster_id' THEN
-   cid:=v->>'cluster_id'; SELECT org_id INTO org FROM clusters WHERE id::text=cid;
+
+ -- Most team-owned rows carry team_id; resolve their organization from the parent team.
+ IF org IS NULL AND v ? 'team_id' THEN
+   tid:=v->>'team_id';
+   SELECT org_id::text INTO org FROM teams WHERE id::text=tid;
  END IF;
+
+ -- Cluster credentials carry cluster_id; clusters are team-owned in the current schema.
+ IF org IS NULL AND v ? 'cluster_id' THEN
+   cid:=v->>'cluster_id';
+   SELECT t.org_id::text INTO org
+     FROM clusters c JOIN teams t ON t.id=c.team_id
+    WHERE c.id::text=cid;
+ END IF;
+
  IF org IS NULL OR org='' THEN RAISE EXCEPTION 'unsupported organization fence writer' USING ERRCODE='23514'; END IF;
  PERFORM kubron_advance_org_fence(org);
  IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;

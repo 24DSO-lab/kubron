@@ -252,8 +252,8 @@ func (r criticalRecorder) ListPending(ctx context.Context, orgID string, limit i
 	return out, nil
 }
 
- // GetIntent implements audit.CriticalIntentReader. The organization predicate keeps
- // cross-tenant event identifiers indistinguishable from missing records.
+// GetIntent implements audit.CriticalIntentReader. The organization predicate keeps
+// cross-tenant event identifiers indistinguishable from missing records.
 func (r criticalRecorder) GetIntent(ctx context.Context, orgID, eventID string) (audit.CriticalIntent, error) {
 	if err := ctx.Err(); err != nil {
 		return audit.CriticalIntent{}, err
