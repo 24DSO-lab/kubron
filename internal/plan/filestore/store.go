@@ -40,6 +40,7 @@ type Store struct {
 	revisions revisionValidator
 	now       func() time.Time
 	mu        sync.Mutex
+	poisoned  bool
 }
 
 type draftDoc struct {
@@ -132,13 +133,21 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 }
 
 func (s *Store) with(ctx context.Context, fn func(context.Context) error) error {
-	if s == nil || s.coord == nil || s.journal == nil {
+	if s == nil || s.coord == nil || s.journal == nil || s.poisoned {
 		return plan.ErrUnavailable
 	}
 	if s.coord.Held(ctx) {
+		if s.poisoned {
+			return plan.ErrUnavailable
+		}
 		return fn(ctx)
 	}
-	err := s.coord.WithExclusive(ctx, fn)
+	err := s.coord.WithExclusive(ctx, func(locked context.Context) error {
+		if s.poisoned {
+			return plan.ErrUnavailable
+		}
+		return fn(locked)
+	})
 	if errors.Is(err, context.Canceled) {
 		return plan.ErrUnavailable
 	}
@@ -211,7 +220,11 @@ func (s *Store) CreateDraft(ctx context.Context, d plan.Draft) error {
 		if err != nil {
 			return err
 		}
-		return s.journal.Apply([]filejournal.Change{{Path: "drafts.json", Data: b, Mode: 0o600}})
+		if err := s.journal.Apply([]filejournal.Change{{Path: "drafts.json", Data: b, Mode: 0o600}}); err != nil {
+			s.poisoned = true
+			return plan.ErrUnavailable
+		}
+		return nil
 	})
 }
 func (s *Store) GetDraft(ctx context.Context, owner plan.OwnerScope, id string) (out plan.Draft, err error) {
@@ -271,7 +284,11 @@ func (s *Store) UpdateDraft(ctx context.Context, owner plan.OwnerScope, id strin
 		if err != nil {
 			return err
 		}
-		return s.journal.Apply([]filejournal.Change{{Path: "drafts.json", Data: b, Mode: 0o600}})
+		if err := s.journal.Apply([]filejournal.Change{{Path: "drafts.json", Data: b, Mode: 0o600}}); err != nil {
+			s.poisoned = true
+			return plan.ErrUnavailable
+		}
+		return nil
 	})
 	return
 }
@@ -335,7 +352,8 @@ func (s *Store) CommitPlan(ctx context.Context, req plan.CommitRequest) (out pla
 			return e
 		}
 		if e = s.journal.Apply([]filejournal.Change{{Path: "plans.json", Data: pb, Mode: 0o600}, {Path: "idempotency.json", Data: kb, Mode: 0o600}}); e != nil {
-			return e
+			s.poisoned = true
+			return plan.ErrUnavailable
 		}
 		out = plan.CommitReceipt{Plan: req.Plan, AuditEventID: req.AuditEventID, RequestDigest: req.RequestDigest}
 		return nil
@@ -529,7 +547,8 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 			return e
 		}
 		if e = s.journal.Apply([]filejournal.Change{{Path: "approvals.json", Data: sb, Mode: 0o600}, {Path: "approval-idempotency.json", Data: ib, Mode: 0o600}}); e != nil {
-			return e
+			s.poisoned = true
+			return plan.ErrUnavailable
 		}
 		out = plan.ApprovalReceipt{Event: event, RequestDigest: digest}
 		return nil
