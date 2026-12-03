@@ -55,8 +55,8 @@ func TestRevisionedClusterStoreRequiresHeldCoordinatorForTrustedReads(t *testing
 		t.Fatal(err)
 	}
 	delegate := &phase3ClusterStoreStub{meta: &k8s.ClusterMeta{ID: "cluster-1"}}
-	clusters := newRevisionedClusterStore(delegate, coord)
-	if _, err := clusters.(*revisionedClusterStore).GetWithRevision(context.Background(), "cluster-1"); err == nil {
+	clusters := NewRevisionedClusterStore(delegate, coord)
+	if _, err := clusters.GetWithRevision(context.Background(), "cluster-1"); err == nil {
 		t.Fatal("GetWithRevision without coordinator must fail")
 	}
 	if err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
