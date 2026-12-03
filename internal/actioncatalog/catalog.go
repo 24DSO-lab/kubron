@@ -165,7 +165,6 @@ func (c *Catalog) Validate() error {
 	return nil
 }
 
-
 // validateCompensationCycles rejects recursive recovery chains. Compensation is a separate typed
 // Action, but a cycle would make the recovery contract impossible to reason about safely.
 func validateCompensationCycles(actions map[Ref]ActionDefinition) error {
