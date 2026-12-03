@@ -84,7 +84,7 @@ func TestRevisionedClusterStoreUsesSharedFence(t *testing.T) {
 		t.Fatalf("Delete: %v", err)
 	}
 
-	if err := coord.WithExclusive(t.Context(), func(ctx context.Context) error {
+	if err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		got, err := coord.Current(ctx)
 		if err != nil {
 			return err
@@ -107,7 +107,7 @@ func TestRevisionedClusterStoreAdvancesFenceBeforeFailedWrite(t *testing.T) {
 	if err := store.Save(&k8s.ClusterMeta{ID: "cluster-1"}, nil); err == nil {
 		t.Fatal("Save must propagate delegate failure")
 	}
-	if err := coord.WithExclusive(t.Context(), func(ctx context.Context) error {
+	if err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		got, err := coord.Current(ctx)
 		if err != nil {
 			return err
