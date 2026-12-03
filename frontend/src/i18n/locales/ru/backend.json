@@ -1173,4 +1173,6 @@
   "nestedRevisionCoordinatorAcquisition": "вложенное получение координатора ревизий",
   "fileJournalUnavailable": "файловый журнал недоступен",
   "fileJournalUnsafePath": "небезопасный путь файлового журнала"
+,
+  "revision fence is unavailable": "ревизионный барьер недоступен"
 }
