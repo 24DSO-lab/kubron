@@ -215,9 +215,13 @@ type PolicyDecision struct {
 	Policies           []PolicyFactRef `json:"policies,omitempty"`
 	Profiles           []PolicyFactRef `json:"profiles,omitempty"`
 	Bindings           []PolicyFactRef `json:"bindings,omitempty"`
-	Decision           string          `json:"decision"`
-	Risk               uint8           `json:"risk"`
-	ReasonCodes        []string        `json:"reason_codes,omitempty"`
+	Decision           string                       `json:"decision"`
+	Allowed            bool                         `json:"allowed"`
+	MutatingAllowed    bool                         `json:"mutating_allowed"`
+	Effective          autonomy.EffectiveConstraints `json:"effective"`
+	Risk               uint8                        `json:"risk"`
+	ReasonCodes        []string                     `json:"reason_codes,omitempty"`
+	UnknownInputs      []string                     `json:"unknown_inputs,omitempty"`
 }
 
 func (p PolicyDecision) Validate() error {
@@ -252,7 +256,8 @@ func (p PolicyDecision) Validate() error {
 		}
 		if p.NoApplicablePolicy {
 			if len(p.Policies) != 0 || len(p.Profiles) != 0 || len(p.Bindings) != 0 ||
-				autonomy.Mode(p.Decision) != autonomy.Observe || p.Risk != 0 ||
+				autonomy.Mode(p.Decision) != autonomy.Observe || p.Risk != 0 || p.Allowed || p.MutatingAllowed ||
+				p.Effective.Mode != autonomy.Observe || p.Effective.MaxRisk != 0 ||
 				!containsString(p.ReasonCodes, "no_applicable_policy") {
 				return invalid("no_applicable_policy")
 			}
@@ -268,12 +273,37 @@ func (p PolicyDecision) Validate() error {
 		if err := validatePolicyFactRefs(p.Bindings); err != nil {
 			return err
 		}
+		if p.MutatingAllowed && !p.Allowed {
+			return invalid("policy_mutating_without_allow")
+		}
+		if autonomy.Mode(p.Effective.Mode) != autonomy.Mode(p.Decision) || p.Effective.MaxRisk > 100 {
+			return invalid("policy_effective")
+		}
+		effective := autonomy.Constraints{
+			ModeCeiling: p.Effective.Mode, AllowedActions: p.Effective.AllowedActions,
+			DeniedActions: p.Effective.DeniedActions, MaxRisk: p.Effective.MaxRisk,
+			RequiredApprovals: p.Effective.RequiredApprovals, Budgets: p.Effective.Budgets,
+			AllowedTimeWindows: p.Effective.AllowedTimeWindows,
+			RequireVerification: p.Effective.RequireVerification, RequireRecovery: p.Effective.RequireRecovery,
+			RequireAudit: p.Effective.RequireAudit,
+		}
+		if effective.Validate() != nil {
+			return invalid("policy_effective")
+		}
+		if p.NoApplicablePolicy && (p.Allowed || p.MutatingAllowed) {
+			return invalid("no_policy_allow")
+		}
 	default:
 		return invalid("policy_decision_version")
 	}
 	for _, x := range p.ReasonCodes {
 		if !validID(x) {
 			return invalid("reason_code")
+		}
+	}
+	for _, x := range p.UnknownInputs {
+		if !validID(x) {
+			return invalid("unknown_input")
 		}
 	}
 	return nil
@@ -478,10 +508,66 @@ func (p Payload) canonical() Payload {
 		p.Operation.Actions[i].CanonicalInputs = append(json.RawMessage(nil), p.Operation.Actions[i].CanonicalInputs...)
 	}
 	p.Policy.ReasonCodes = uniqueSorted(p.Policy.ReasonCodes)
+	p.Policy.UnknownInputs = uniqueSorted(p.Policy.UnknownInputs)
+	p.Policy.Effective = canonicalEffectiveConstraints(p.Policy.Effective)
 	p.Policy.Policies = canonicalPolicyFactRefs(p.Policy.Policies)
 	p.Policy.Profiles = canonicalPolicyFactRefs(p.Policy.Profiles)
 	p.Policy.Bindings = canonicalPolicyFactRefs(p.Policy.Bindings)
 	return p
+}
+
+func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.EffectiveConstraints {
+	out := in
+	out.AllowedActions = append([]autonomy.ActionRef(nil), in.AllowedActions...)
+	out.DeniedActions = append([]autonomy.ActionRef(nil), in.DeniedActions...)
+	sort.Slice(out.AllowedActions, func(i, j int) bool {
+		if out.AllowedActions[i].ID != out.AllowedActions[j].ID {
+			return out.AllowedActions[i].ID < out.AllowedActions[j].ID
+		}
+		return out.AllowedActions[i].Version < out.AllowedActions[j].Version
+	})
+	sort.Slice(out.DeniedActions, func(i, j int) bool {
+		if out.DeniedActions[i].ID != out.DeniedActions[j].ID {
+			return out.DeniedActions[i].ID < out.DeniedActions[j].ID
+		}
+		return out.DeniedActions[i].Version < out.DeniedActions[j].Version
+	})
+	out.RequiredApprovals = uniqueSorted(in.RequiredApprovals)
+	out.Budgets = append([]autonomy.Budget(nil), in.Budgets...)
+	sort.Slice(out.Budgets, func(i, j int) bool {
+		a, b := out.Budgets[i], out.Budgets[j]
+		if a.Period != b.Period { return a.Period < b.Period }
+		if a.MaxExecutions != b.MaxExecutions { return a.MaxExecutions < b.MaxExecutions }
+		return a.MaxConcurrent < b.MaxConcurrent
+	})
+	out.AllowedTimeWindows = append([]autonomy.TimeWindow(nil), in.AllowedTimeWindows...)
+	for i := range out.AllowedTimeWindows {
+		out.AllowedTimeWindows[i].Days = append([]time.Weekday(nil), in.AllowedTimeWindows[i].Days...)
+		sort.Slice(out.AllowedTimeWindows[i].Days, func(a, b int) bool { return out.AllowedTimeWindows[i].Days[a] < out.AllowedTimeWindows[i].Days[b] })
+		out.AllowedTimeWindows[i].Days = compactWeekdays(out.AllowedTimeWindows[i].Days)
+	}
+	sort.Slice(out.AllowedTimeWindows, func(i, j int) bool {
+		a, b := out.AllowedTimeWindows[i], out.AllowedTimeWindows[j]
+		if a.StartMinute != b.StartMinute { return a.StartMinute < b.StartMinute }
+		if a.EndMinute != b.EndMinute { return a.EndMinute < b.EndMinute }
+		for k := 0; k < min(len(a.Days), len(b.Days)); k++ {
+			if a.Days[k] != b.Days[k] { return a.Days[k] < b.Days[k] }
+		}
+		return len(a.Days) < len(b.Days)
+	})
+	return out
+}
+
+func compactWeekdays(in []time.Weekday) []time.Weekday {
+	if len(in) < 2 { return in }
+	n := 1
+	for _, day := range in[1:] {
+		if day != in[n-1] {
+			in[n] = day
+			n++
+		}
+	}
+	return in[:n]
 }
 
 func canonicalPolicyFactRefs(in []PolicyFactRef) []PolicyFactRef {
