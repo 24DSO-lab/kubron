@@ -12,27 +12,27 @@ import (
 
 // Deps — зависимости Service. Все обязательны, кроме Clock/IDs/Limits (есть значения по умолчанию).
 type Deps struct {
-	Backend Backend
-	Owners  OwnershipResolver
-	Reader  ClusterReader
+	Backend     Backend
+	Owners      OwnershipResolver
+	Reader      ClusterReader
 	Access      Access
 	Consistency ConsistencyBoundary
 	Clock       Clock
-	IDs     IDGenerator
-	Limits  *Limits // nil — DefaultLimits
+	IDs         IDGenerator
+	Limits      *Limits // nil — DefaultLimits
 }
 
 // Service — use cases Target domain: управление группами и resolution (preview/snapshot). Не создаёт Plans,
 // Approvals, Run и не выполняет мутаций Kubernetes.
 type Service struct {
-	backend Backend
-	owners  OwnershipResolver
-	reader  ClusterReader
+	backend     Backend
+	owners      OwnershipResolver
+	reader      ClusterReader
 	access      Access
 	consistency ConsistencyBoundary
 	clock       Clock
-	ids     IDGenerator
-	limits  Limits
+	ids         IDGenerator
+	limits      Limits
 }
 
 // NewService проверяет зависимости и пределы.
