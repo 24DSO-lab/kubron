@@ -253,7 +253,7 @@ func (d Definition) validate() error {
 	} else if a.Retry != "" || a.Idempotency != nil || a.Verification != nil || a.Recovery != nil {
 		return invalid("action.non_mutating_contract")
 	}
-	if len(a.Audit.Events) > 128 {
+	if len(a.Audit.Events) == 0 || len(a.Audit.Events) > 128 {
 		return invalid("action.audit.events")
 	}
 	seenEvents := map[string]bool{}
