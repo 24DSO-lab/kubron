@@ -381,3 +381,44 @@ func TestCatalogDigestChangesForSafetyContract(t *testing.T) {
 		t.Fatal("safety contract change did not change catalog digest")
 	}
 }
+
+
+func TestSchemaSetOrderingDoesNotChangeCatalogDigest(t *testing.T) {
+	a := sampleAction("deployment.scale", 1)
+	b := sampleAction("deployment.scale", 1)
+	a.InputSchema.Required = []string{"replicas", "namespace"}
+	b.InputSchema.Required = []string{"namespace", "replicas"}
+	a.InputSchema.Properties["mode"] = Schema{Version: 1, Type: TypeString, Enum: []string{"safe", "fast"}}
+	b.InputSchema.Properties["mode"] = Schema{Version: 1, Type: TypeString, Enum: []string{"fast", "safe"}}
+	ca := mustCatalog(t, actionDefinition(a))
+	cb := mustCatalog(t, actionDefinition(b))
+	av, err := ca.Version()
+	if err != nil { t.Fatal(err) }
+	bv, err := cb.Version()
+	if err != nil { t.Fatal(err) }
+	if av != bv {
+		t.Fatalf("schema set ordering changed catalog digest: %s != %s", av, bv)
+	}
+}
+
+func TestTargetConstraintsRejectMalformedKinds(t *testing.T) {
+	cases := map[string]func(*ActionDefinition){
+		"missing kind": func(a *ActionDefinition) { a.Targets.AllowedKinds[0].Kind = "" },
+		"invalid group": func(a *ActionDefinition) { a.Targets.AllowedKinds[0].Group = "apps/" },
+		"invalid version": func(a *ActionDefinition) { a.Targets.AllowedKinds[0].Version = "v1 beta" },
+		"uid missing for object": func(a *ActionDefinition) { a.Targets.RequireUID = false },
+		"resource version for collection": func(a *ActionDefinition) {
+			a.Targets.Scope = ResourceScopeResource
+			a.Targets.RequireUID = false
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			mutate(&def)
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected invalid target constraints, got %v", err)
+			}
+		})
+	}
+}
