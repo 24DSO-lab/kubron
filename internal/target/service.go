@@ -63,10 +63,14 @@ func (s *Service) withConsistency(ctx context.Context, fn func(context.Context) 
 	if s.consistency == nil || s.consistency.Held(ctx) {
 		return fn(ctx)
 	}
-	if err := s.consistency.WithExclusive(ctx, fn); err != nil {
+	var operationErr error
+	if err := s.consistency.WithExclusive(ctx, func(locked context.Context) error {
+		operationErr = fn(locked)
+		return nil
+	}); err != nil {
 		return unavailable()
 	}
-	return nil
+	return operationErr
 }
 
 // RandomIDs — IDGenerator на crypto/rand: prefix-<32 hex>.
