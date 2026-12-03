@@ -358,13 +358,12 @@ func TestCommitPlanFailsClosedWhenRevisionSourceIsUnavailable(t *testing.T) {
 	}
 }
 
-
 func TestOpenRejectsSemanticallyCorruptRecoveredState(t *testing.T) {
 	root := t.TempDir()
 	if _, err := Open(root, revisioncoord.New(), testRevisionValidator{}, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "plans.json"), []byte(\`{"version":1,"plans":[{"id":"broken"}]}\`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "plans.json"), []byte("{\"version\":1,\"plans\":[{\"id\":\"broken\"}]}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(root, revisioncoord.New(), testRevisionValidator{}, Options{}); !errors.Is(err, plan.ErrUnavailable) {
