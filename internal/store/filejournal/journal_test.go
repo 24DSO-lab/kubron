@@ -11,12 +11,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
 func TestApplyCommitsAllFilesAndRecoveryIsIdempotent(t *testing.T) {
-	if runtime.GOOS=="windows" { t.Skip("directory durability is intentionally unsupported on Windows") }
 	root:=t.TempDir()
 	if err:=os.WriteFile(filepath.Join(root,"one.json"),[]byte("old-one"),0o600);err!=nil{t.Fatal(err)}
 	if err:=os.WriteFile(filepath.Join(root,"two.json"),[]byte("old-two"),0o600);err!=nil{t.Fatal(err)}
