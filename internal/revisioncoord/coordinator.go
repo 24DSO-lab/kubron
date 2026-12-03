@@ -54,7 +54,9 @@ func (c *Coordinator) WithExclusive(ctx context.Context, fn func(context.Context
 	case <-c.gate:
 	}
 	defer func() { c.gate <- struct{}{} }()
-	if err := ctx.Err(); err != nil { return err }
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	locked := context.WithValue(ctx, contextKey{}, c)
 	return fn(locked)
 }
