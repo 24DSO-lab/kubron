@@ -10,7 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -79,9 +79,22 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 	j, err := filejournal.Open(abs); if err != nil { return nil, plan.ErrUnavailable }
 	now := options.Clock; if now == nil { now = time.Now }
 	s := &Store{root:abs, coord:coordinator, journal:j, revisions:validator, now:now}
-	for _, name := range []string{"drafts.json","plans.json","idempotency.json","approvals.json","approval-idempotency.json"} {
-		if _, err := os.Stat(filepath.Join(abs,name)); errors.Is(err,os.ErrNotExist) {
-			if err := os.WriteFile(filepath.Join(abs,name), []byte("{}"), 0o600); err != nil { return nil, plan.ErrUnavailable }
+	initial := map[string]string{
+		"drafts.json": `{"version":1,"drafts":[]}`,
+		"plans.json": `{"version":1,"plans":[]}`,
+		"idempotency.json": `{"version":1,"records":[]}`,
+		"approvals.json": `{"version":1,"streams":[]}`,
+		"approval-idempotency.json": `{"version":1,"records":[]}`,
+	}
+	for name, contents := range initial {
+		path := filepath.Join(abs,name)
+		if _, err := os.Stat(path); errors.Is(err,os.ErrNotExist) {
+			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil { return nil, plan.ErrUnavailable }
+			_, writeErr := f.WriteString(contents)
+			syncErr := f.Sync()
+			closeErr := f.Close()
+			if writeErr != nil || syncErr != nil || closeErr != nil { return nil, plan.ErrUnavailable }
 		} else if err != nil { return nil, plan.ErrUnavailable }
 	}
 	return s,nil
@@ -94,18 +107,12 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 }
 func (s *Store) path(name string) string { return filepath.Join(s.root,name) }
 
-func decode(path string, dst any) error {
-	raw,err:=os.ReadFile(path); if err!=nil{return plan.ErrUnavailable}
-	d:=json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
-	if err:=d.Decode(dst);err!=nil{return plan.ErrUnavailable}
-	var extra any; if err:=d.Decode(&extra); !errors.Is(err,errors.New("EOF")) && err==nil { return plan.ErrUnavailable }
-	return nil
-}
 func readJSON[T any](path string, dst *T) error {
 	raw,err:=os.ReadFile(path); if err!=nil{return plan.ErrUnavailable}
 	d:=json.NewDecoder(bytes.NewReader(raw)); d.DisallowUnknownFields()
 	if err:=d.Decode(dst);err!=nil{return plan.ErrUnavailable}
-	if d.More(){return plan.ErrUnavailable}
+	var extra any
+	if err:=d.Decode(&extra); !errors.Is(err,io.EOF) { return plan.ErrUnavailable }
 	return nil
 }
 func marshal(v any) ([]byte,error) { b,err:=json.Marshal(v); if err!=nil{return nil,plan.ErrUnavailable}; return b,nil }
@@ -160,7 +167,6 @@ func (s *Store) CommitPlan(ctx context.Context, req plan.CommitRequest) (out pla
 		s.mu.Lock();defer s.mu.Unlock()
 		if !validKey(req.IdempotencyKey)||req.RequestDigest==""||!sameOwner(req.Owner,req.Plan.Owner)||req.AuditEventID!=req.Plan.AuditEventID{return plan.ErrInvalid}
 		if err:=req.Plan.Validate();err!=nil{return err}
-		if err:=s.revisions.ValidateRevisionVector(ctx,req.Owner,req.ExpectedRevisions);err!=nil{return err}
 		var plans planDoc; var keys idemDoc
 		if err:=readJSON(s.path("plans.json"),&plans);err!=nil{return err}
 		if err:=readJSON(s.path("idempotency.json"),&keys);err!=nil{return err}
@@ -170,6 +176,7 @@ func (s *Store) CommitPlan(ctx context.Context, req plan.CommitRequest) (out pla
 			for _,p:=range plans.Plans {if p.ID==r.PlanID&&sameOwner(p.Owner,req.Owner){out=plan.CommitReceipt{Plan:p,AuditEventID:r.AuditEventID,RequestDigest:r.RequestDigest,Replayed:true};return nil}}
 			return plan.ErrUnavailable
 		}}
+		if err:=s.revisions.ValidateRevisionVector(ctx,req.Owner,req.ExpectedRevisions);err!=nil{return err}
 		for _,p:=range plans.Plans {if p.ID==req.Plan.ID{return plan.ErrConflict}}
 		plans.Plans=append(plans.Plans,req.Plan)
 		keys.Records=append(keys.Records,idempotency{Owner:req.Owner,Key:req.IdempotencyKey,RequestDigest:req.RequestDigest,PlanID:req.Plan.ID,AuditEventID:req.AuditEventID})
@@ -266,4 +273,3 @@ func (s *Store) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID
 }
 
 func (s *Store) sortedPlans(in []plan.Plan) { sort.Slice(in,func(i,j int)bool{return in[i].ID<in[j].ID}) }
-var _ = fmt.Sprintf
