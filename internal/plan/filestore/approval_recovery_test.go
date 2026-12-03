@@ -163,3 +163,50 @@ func TestApprovalCrashAfterReceiptBeforeOutcomeReconcilesOriginalOperation(t *te
 		t.Fatalf("Approval stream after retry = %+v, %v", events, err)
 	}
 }
+
+
+func TestConcurrentApprovalRetriesConvergeOnOneDurableOperation(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	root := t.TempDir()
+	recorder, err := audit.OpenCriticalFile(filepath.Join(root, "audit"))
+	if err != nil {
+		t.Fatalf("open critical audit: %v", err)
+	}
+	store, service, committed, _, actor, owner := approvalRecoveryFixture(t, root, recorder, now)
+	event := approvalRecoveryEvent(committed)
+	start := make(chan struct{})
+	type result struct {
+		event plan.ApprovalEvent
+		err   error
+	}
+	results := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
+			got, err := service.AppendApproval(context.Background(), actor, owner, "approval-concurrent-key", event)
+			results <- result{event: got, err: err}
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil {
+		t.Fatalf("concurrent retries: first=%v second=%v", first.err, second.err)
+	}
+	if first.event.ID == "" || first.event.ID != second.event.ID ||
+		first.event.AuditEventID == "" || first.event.AuditEventID != second.event.AuditEventID {
+		t.Fatalf("concurrent callers did not converge on original identifiers: first=%+v second=%+v", first.event, second.event)
+	}
+	events, err := store.ListApprovals(context.Background(), owner, committed.ID)
+	if err != nil || len(events) != 1 || events[0].ID != first.event.ID {
+		t.Fatalf("durable Approval stream = %+v, %v; want exactly one event", events, err)
+	}
+	reader := recorder.(audit.CriticalIntentReader)
+	intent, err := reader.GetIntent(context.Background(), owner.OrganizationID, first.event.AuditEventID)
+	if err != nil || intent.MutationID != first.event.ID {
+		t.Fatalf("durable Critical Audit intent = %+v, %v", intent, err)
+	}
+	if pending, err := recorder.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("pending audit intents = %+v, %v; want none", pending, err)
+	}
+	_ = recorder.Close()
+}

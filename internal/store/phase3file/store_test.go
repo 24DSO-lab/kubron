@@ -6,6 +6,8 @@ package phase3file
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
@@ -21,6 +23,10 @@ import (
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/target/targettest"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
+	"github.com/24DSO-lab/kubron/internal/store/autonomyrepo"
+	planfile "github.com/24DSO-lab/kubron/internal/plan/filestore"
 )
 
 type testRevisionValidator struct{}
@@ -129,7 +135,7 @@ func validCoordinatorCommit(t *testing.T, now time.Time) plan.CommitRequest {
 		Target: plan.TargetBinding{SnapshotRef: "snap-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
 		Identities: []plan.IdentityBinding{{PrincipalRef: "svc-1", PrincipalRevision: 1, CredentialBindingRef: "cred-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
 		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}, TriggerKind: "manual", CreatedAt: now},
-		Revisions: plan.RevisionVector{FenceDomain: "org", FenceRevision: 1, Items: []plan.Revision{{Domain: "identity", Ref: "svc-1", Value: 1}, {Domain: "target", Ref: "snap-1", Value: 1}}},
+		Revisions: plan.RevisionVector{FenceDomain: "org", FenceRevision: 1, Items: []plan.Revision{{Domain: "autonomy-policy", Ref: "policy-coordinator", Value: 1}, {Domain: "identity", Ref: "svc-1", Value: 1}, {Domain: "target", Ref: "snap-1", Value: 1}}},
 		Policy: plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: string(autonomy.Assisted), Risk: 10},
 		Approvals: plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
 		Expiry: plan.ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour), ApprovalExpiresAt: now.Add(30 * time.Minute)},
@@ -223,5 +229,115 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 		if err := <-mutation.done; err != nil {
 			t.Errorf("%s mutation after CommitPlan released coordinator: %v", mutation.name, err)
 		}
+	}
+}
+
+
+type blockingAtomicFS struct {
+	atomicfile.OS
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (fs *blockingAtomicFS) CreateTemp(dir string) (atomicfile.TempFile, error) {
+	fs.once.Do(func() {
+		close(fs.entered)
+		<-fs.release
+	})
+	return fs.OS.CreateTemp(dir)
+}
+
+type readAutonomyRevisionValidator struct {
+	path        string
+	gotRevision uint64
+}
+
+func (v *readAutonomyRevisionValidator) ValidateRevisionVector(_ context.Context, _ plan.OwnerScope, expected plan.RevisionVector) error {
+	found := false
+	for _, item := range expected.Items {
+		if item.Domain == "autonomy-policy" && item.Ref == "policy-coordinator" && item.Value == 1 {
+			found = true
+		}
+	}
+	if !found {
+		return plan.ErrConflict
+	}
+	raw, err := os.ReadFile(v.path)
+	if err != nil {
+		return err
+	}
+	var doc struct {
+		Policies [][]autonomy.Policy `json:"policies"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	for _, history := range doc.Policies {
+		if len(history) > 0 && history[len(history)-1].ID == "policy-coordinator" {
+			v.gotRevision = history[len(history)-1].Revision
+			if v.gotRevision != 1 {
+				return plan.ErrConflict
+			}
+			return nil
+		}
+	}
+	return plan.ErrConflict
+}
+
+func TestAutonomyMutationCoordinatorBlocksCommitPlanUntilDurableWrite(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	root := t.TempDir()
+	coord := revisioncoord.New()
+	fs := &blockingAtomicFS{entered: make(chan struct{}), release: make(chan struct{})}
+	autonomyStore, err := autonomyrepo.OpenFile(filepath.Join(root, "autonomy"), autonomyrepo.WithRevisionCoordinator(coord), autonomyrepo.WithFS(fs))
+	if err != nil {
+		t.Fatalf("open autonomy repository: %v", err)
+	}
+	validator := &readAutonomyRevisionValidator{path: filepath.Join(root, "autonomy", "autonomy.json")}
+	plans, err := planfile.Open(filepath.Join(root, "plans"), coord, validator, planfile.Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("open Plan repository: %v", err)
+	}
+	// The same production repository implementations and exact shared coordinator are
+	// used by phase3file.Open; this focused graph adds only a deterministic FS pause.
+	_ = &Store{Coord: coord, Autonomy: autonomyStore, Plans: plans}
+
+	provenance, err := autonomy.NewProvenance("user", "owner", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := autonomy.Policy{
+		ID: "policy-coordinator", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"},
+		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, AllowedActions: []autonomy.ActionRef{}, MaxRisk: 10},
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+	}
+	mutationDone := make(chan error, 1)
+	go func() { mutationDone <- autonomyStore.CreatePolicy(context.Background(), policy) }()
+	<-fs.entered // The real mutation has acquired Coord and reached its durable temp-file write.
+
+	commitCtx := newObservedCoordinatorContext()
+	commitDone := make(chan error, 1)
+	go func() {
+		_, err := plans.CommitPlan(commitCtx, validCoordinatorCommit(t, now))
+		commitDone <- err
+	}()
+	<-commitCtx.entered // CommitPlan is waiting for the mutation to release Coord.
+	select {
+	case err := <-commitDone:
+		close(fs.release)
+		t.Fatalf("CommitPlan passed the mutation's protected durable write: %v", err)
+	default:
+	}
+	close(fs.release)
+	if err := <-mutationDone; err != nil {
+		t.Fatalf("Autonomy mutation: %v", err)
+	}
+	if err := <-commitDone; err != nil {
+		t.Fatalf("CommitPlan after mutation: %v", err)
+	}
+	if validator.gotRevision != 1 {
+		t.Fatalf("CommitPlan observed autonomy revision %d, want the durable revision 1", validator.gotRevision)
 	}
 }
