@@ -12,27 +12,25 @@ import (
 
 // Deps — зависимости Service. Все обязательны, кроме Clock/IDs/Limits (есть значения по умолчанию).
 type Deps struct {
-	Backend     Backend
-	Owners      OwnershipResolver
-	Reader      ClusterReader
-	Access      Access
-	Consistency ConsistencyBoundary
-	Clock       Clock
-	IDs         IDGenerator
-	Limits      *Limits // nil — DefaultLimits
+	Backend Backend
+	Owners  OwnershipResolver
+	Reader  ClusterReader
+	Access  Access
+	Clock   Clock
+	IDs     IDGenerator
+	Limits  *Limits // nil — DefaultLimits
 }
 
 // Service — use cases Target domain: управление группами и resolution (preview/snapshot). Не создаёт Plans,
 // Approvals, Run и не выполняет мутаций Kubernetes.
 type Service struct {
-	backend     Backend
-	owners      OwnershipResolver
-	reader      ClusterReader
-	access      Access
-	consistency ConsistencyBoundary
-	clock       Clock
-	ids         IDGenerator
-	limits      Limits
+	backend Backend
+	owners  OwnershipResolver
+	reader  ClusterReader
+	access  Access
+	clock   Clock
+	ids     IDGenerator
+	limits  Limits
 }
 
 // NewService проверяет зависимости и пределы.
@@ -41,7 +39,7 @@ func NewService(d Deps) (*Service, error) {
 		return nil, invalid("Deps")
 	}
 	s := &Service{backend: d.Backend, owners: d.Owners, reader: d.Reader, access: d.Access,
-		consistency: d.Consistency, clock: d.Clock, ids: d.IDs, limits: DefaultLimits()}
+		clock: d.Clock, ids: d.IDs, limits: DefaultLimits()}
 	if d.Limits != nil {
 		if err := d.Limits.Validate(); err != nil {
 			return nil, err
@@ -55,22 +53,6 @@ func NewService(d Deps) (*Service, error) {
 		s.ids = RandomIDs{}
 	}
 	return s, nil
-}
-
-// withConsistency runs a complete domain operation under the shared trusted-facts boundary.
-// Nested repository calls receive the held context and reuse the same coordinator.
-func (s *Service) withConsistency(ctx context.Context, fn func(context.Context) error) error {
-	if s.consistency == nil || s.consistency.Held(ctx) {
-		return fn(ctx)
-	}
-	var operationErr error
-	if err := s.consistency.WithExclusive(ctx, func(locked context.Context) error {
-		operationErr = fn(locked)
-		return nil
-	}); err != nil {
-		return unavailable()
-	}
-	return operationErr
 }
 
 // RandomIDs — IDGenerator на crypto/rand: prefix-<32 hex>.
@@ -137,15 +119,6 @@ func (s *Service) viewer(ctx context.Context, a Actor) (Viewer, error) {
 
 // CreateGroup создаёт группу. Порядок: форма → авторизация в owner scope → backend.CreateGroup.
 func (s *Service) CreateGroup(ctx context.Context, actor Actor, in CreateGroupInput) (Group, error) {
-	if s.consistency != nil && !s.consistency.Held(ctx) {
-		var out Group
-		err := s.withConsistency(ctx, func(locked context.Context) error {
-			var callErr error
-			out, callErr = s.CreateGroup(locked, actor, in)
-			return callErr
-		})
-		return out, err
-	}
 	if err := mutationActor(actor); err != nil {
 		return Group{}, err
 	}
@@ -236,15 +209,6 @@ func (s *Service) adminTarget(ctx context.Context, actor Actor, id string, act A
 // UpdateGroup меняет содержимое по CAS: stale writer получает ErrStaleRevision; успех увеличивает revision
 // ровно на 1. Owner неизменяем (в запросе его нет).
 func (s *Service) UpdateGroup(ctx context.Context, actor Actor, id string, expected uint64, c GroupContent) (Group, error) {
-	if s.consistency != nil && !s.consistency.Held(ctx) {
-		var out Group
-		err := s.withConsistency(ctx, func(locked context.Context) error {
-			var callErr error
-			out, callErr = s.UpdateGroup(locked, actor, id, expected, c)
-			return callErr
-		})
-		return out, err
-	}
 	g, err := s.adminTarget(ctx, actor, id, AdminGroupUpdate, expected)
 	if err != nil {
 		return Group{}, err
@@ -263,15 +227,6 @@ func (s *Service) UpdateGroup(ctx context.Context, actor Actor, id string, expec
 
 // DeactivateGroup выполняет tombstone-деактивацию по CAS (повторной активации и физического удаления нет).
 func (s *Service) DeactivateGroup(ctx context.Context, actor Actor, id string, expected uint64) (Group, error) {
-	if s.consistency != nil && !s.consistency.Held(ctx) {
-		var out Group
-		err := s.withConsistency(ctx, func(locked context.Context) error {
-			var callErr error
-			out, callErr = s.DeactivateGroup(locked, actor, id, expected)
-			return callErr
-		})
-		return out, err
-	}
 	if _, err := s.adminTarget(ctx, actor, id, AdminGroupDeactivate, expected); err != nil {
 		return Group{}, err
 	}
