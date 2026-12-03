@@ -505,15 +505,16 @@ func TestHistoricalCatalogIsExplicitlyReadOnlyMetadata(t *testing.T) {
 	if _, err := New(legacy); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("new catalog accepted a legacy definition without typed safety metadata: %v", err)
 	}
-	catalog, err := NewHistorical(legacy)
+	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: "deployment.scale", Version: 1}}}
+	catalog, err := NewHistorical(legacy, operationDefinition(op))
 	if err != nil { t.Fatal(err) }
 	facts, err := catalog.ActionFacts(
 		Ref{ID: "workload.scale", Version: 1},
 		Ref{ID: "deployment.scale", Version: 1},
 	)
-	if !errors.Is(err, ErrNotFound) {
-		_ = facts
-		t.Fatalf("unexpected missing operation behavior: %v", err)
+	if err != nil { t.Fatal(err) }
+	if !facts.Historical {
+		t.Fatal("legacy catalog facts were not marked historical")
 	}
 	if _, err := catalog.ExecutionAdapter(Ref{ID: "deployment.scale", Version: 1}); !errors.Is(err, ErrExecutionUnavailable) {
 		t.Fatalf("historical action unexpectedly became executable: %v", err)
