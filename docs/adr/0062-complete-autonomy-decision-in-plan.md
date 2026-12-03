@@ -11,10 +11,10 @@
 
 ## Решение
 
-1. Новые Plan используют версионированное представление `PolicyDecision` (version 1): полный отсортируемый набор `(Ref, Revision)` для каждой применённой Policy, Profile и Binding.
+1. Новые Plan используют версионированное представление `PolicyDecision` (version 1): полный отсортируемый набор `(Ref, Revision)` для каждой применённой Policy, Profile и Binding; фактические `Allowed`, `MutatingAllowed`, `EffectiveConstraints`, `UnknownInputs`, mode, risk и reason codes из Evaluator сохраняются целиком.
 2. Отсутствие применимой Policy представляется явно: `NoApplicablePolicy=true`, пустые списки ссылок, `Decision=Observe`, `Risk=0` и reason code `no_applicable_policy`. Такой результат никогда не разрешает автономное выполнение.
 3. Для version 1 отсутствие Policy и отсутствие ссылок не эквивалентны друг другу: флаг отсутствия и reason code обязательны. Для обычного решения требуется хотя бы одна Policy revision.
-4. Canonical representation сортирует ссылки по Ref и Revision; одинаковый набор фактов даёт одинаковый Plan digest независимо от порядка, возвращённого хранилищем.
+4. Canonical representation сортирует ссылки по Ref и Revision, нормализует списки EffectiveConstraints и explain fields; одинаковый результат Evaluator даёт одинаковый Plan digest независимо от порядка, возвращённого хранилищем.
 5. Version 0 сохраняет прежние одиночные поля только для чтения существующих Plan и проверки их прежнего canonical digest. Version 0 не может представлять новый сценарий отсутствия Policy или несколько агрегатов. Новые Plan должны использовать version 1.
 6. Нельзя синтезировать ID или revision. Любой неизвестный формат, смешение полей разных версий или неполный результат оценки приводит к отказу.
 7. Политики остаются ограничениями, а не источником Grants, Delegations или credentials. Нижестоящий уровень не может расширять вышестоящие разрешения; итоговое решение фиксирует все использованные ревизии для аудита и последующей проверки.
