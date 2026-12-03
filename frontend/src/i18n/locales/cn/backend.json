@@ -1174,5 +1174,9 @@
   "fileJournalUnavailable": "文件日志不可用",
   "fileJournalUnsafePath": "文件日志路径不安全"
 ,
-  "revision fence is unavailable": "版本屏障不可用"
+  "revision fence is unavailable": "版本屏障不可用",
+  "actioncatalog: catalog version not found": "actioncatalog：未找到目录版本",
+  "{p0}: compensation action reference": "{p0}：补偿 Action 引用无效",
+  "{p0}: self compensation reference": "{p0}：Action 不能将自身指定为补偿操作",
+  "{p0}: compensation action must be typed mutating action": "{p0}：补偿 Action 必须是带类型定义的变更操作"
 }
