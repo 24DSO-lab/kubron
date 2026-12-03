@@ -28,11 +28,18 @@ const (
 	ExecutionMutating ExecutionClass = "mutating"
 )
 
+// Risk dimensions are distinct domain types. Their vocabularies remain opaque identifiers:
+// ADR-0043 requires risk class, impact and blast-radius metadata but does not define finite
+// enumerations. Validation therefore enforces canonical token syntax without inventing policy values.
+type RiskLevel string
+type RiskImpact string
+type RiskBlastRadius string
+
 type Risk struct {
-	Score       uint8  `json:"score"`
-	Level       string `json:"level"`
-	Impact      string `json:"impact"`
-	BlastRadius string `json:"blastRadius"`
+	Score       uint8          `json:"score"`
+	Level       RiskLevel      `json:"level"`
+	Impact      RiskImpact     `json:"impact"`
+	BlastRadius RiskBlastRadius `json:"blastRadius"`
 }
 
 type ValueType string
@@ -113,7 +120,10 @@ func (d Definition) validate() error {
 	default:
 		return invalid("action.executionClass")
 	}
-	if a.Risk.Score > 100 || strings.TrimSpace(a.Risk.Level) == "" || strings.TrimSpace(a.Risk.Impact) == "" || strings.TrimSpace(a.Risk.BlastRadius) == "" {
+	if a.Risk.Score > 100 ||
+		!validRiskToken(string(a.Risk.Level)) ||
+		!validRiskToken(string(a.Risk.Impact)) ||
+		!validRiskToken(string(a.Risk.BlastRadius)) {
 		return invalid("action.risk")
 	}
 	return validateSchema(a.InputSchema, true)
@@ -123,13 +133,20 @@ func validateSchema(s Schema, root bool) error {
 	if s.Version != SupportedSchemaVersion {
 		return fmt.Errorf("%w: %d", ErrUnsupportedSchema, s.Version)
 	}
+	// Additional properties are never supported by the typed schema contract. Reject the flag
+	// at every nesting level rather than silently ignoring it for scalar/array schemas.
+	if s.AdditionalProperties {
+		return invalid("schema.additionalProperties")
+	}
+	// A default must be explicitly enabled; otherwise a populated Default would be silently omitted
+	// from normalization and from the catalog digest's effective input semantics.
+	if !s.HasDefault && s.Default != nil {
+		return invalid("schema.default")
+	}
 	switch s.Type {
 	case TypeObject:
 		if s.Items != nil || len(s.Enum) > 0 || s.MinLength != nil || s.MaxLength != nil || s.Minimum != nil || s.Maximum != nil {
 			return invalid("schema.object")
-		}
-		if s.AdditionalProperties {
-			return invalid("schema.additionalProperties")
 		}
 		for name, child := range s.Properties {
 			if !validID(name) {
@@ -197,7 +214,15 @@ func validateSchema(s Schema, root bool) error {
 	return nil
 }
 
-var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+=-]{0,127}$`)
+var (
+	idPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+=-]{0,127}$`)
+	riskPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`)
+)
 
-func validID(s string) bool      { return idPattern.MatchString(s) }
-func invalid(field string) error { return fmt.Errorf("%w: %s", ErrInvalid, field) }
+func validID(s string) bool { return idPattern.MatchString(s) }
+
+// validRiskToken validates the stable, locale-independent token form without constraining
+// the taxonomy to values not enumerated by the accepted ADRs.
+func validRiskToken(s string) bool { return len(s) <= 64 && riskPattern.MatchString(s) }
+
+func invalid(field string) error { return fmt.Errorf("%w: %s", ErrInvalid, strings.TrimSpace(field)) }
