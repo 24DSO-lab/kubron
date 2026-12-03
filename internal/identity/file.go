@@ -30,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
 
 const (
@@ -43,6 +45,12 @@ const (
 
 // FileOption настраивает FileBackend.
 type FileOption func(*FileBackend)
+
+// WithRevisionCoordinator injects the store-wide revision fence. Every participating
+// backend in one File store must receive the exact same coordinator instance.
+func WithRevisionCoordinator(c *revisioncoord.Coordinator) FileOption {
+	return func(b *FileBackend) { b.coord = c }
+}
 
 // WithFileClock задаёт часы Backend'а для UpdatedAt обновлений (по умолчанию time.Now).
 func WithFileClock(now func() time.Time) FileOption {
@@ -59,6 +67,7 @@ func withFS(fs stateFS) FileOption { return func(b *FileBackend) { b.fs = fs } }
 // FileBackend — реализация Backend на файле. Безопасна для параллельных вызовов в одном процессе.
 type FileBackend struct {
 	mu     sync.RWMutex
+	coord  *revisioncoord.Coordinator
 	dir    string
 	path   string
 	fs     stateFS
@@ -71,7 +80,7 @@ var _ Backend = (*FileBackend)(nil)
 
 // OpenFile открывает (или создаёт пустое) хранилище в каталоге dir.
 func OpenFile(dir string, opts ...FileOption) (*FileBackend, error) {
-	b := &FileBackend{dir: dir, path: filepath.Join(dir, identityFileName), fs: osFS{}, now: time.Now}
+	b := &FileBackend{dir: dir, path: filepath.Join(dir, identityFileName), fs: osFS{}, now: time.Now, coord: revisioncoord.New()}
 	for _, o := range opts {
 		o(b)
 	}
@@ -412,6 +421,10 @@ func (b *FileBackend) guard(ctx context.Context) error {
 // mutate выполняет fn над копией снимка и фиксирует результат на диске. changed=false (идемпотентный повтор)
 // запись не вызывает. Память обновляется только после подтверждённой записи.
 func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed bool, err error)) error {
+	if b.coord == nil { return ErrUnavailable }
+	if !b.coord.Held(ctx) {
+		return b.coord.WithExclusive(ctx, func(locked context.Context) error { return b.mutate(locked, fn) })
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.guard(ctx); err != nil {
@@ -434,6 +447,10 @@ func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed 
 }
 
 func (b *FileBackend) read(ctx context.Context, fn func(s *snapshot) error) error {
+	if b.coord == nil { return ErrUnavailable }
+	if !b.coord.Held(ctx) {
+		return b.coord.WithExclusive(ctx, func(locked context.Context) error { return b.read(locked, fn) })
+	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if err := b.guard(ctx); err != nil {
