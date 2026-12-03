@@ -7,14 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"testing"
-
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+	"testing"
 )
 
 type testRevisionValidator struct{}
@@ -93,8 +93,9 @@ func validCommittedPlan(t *testing.T, now time.Time) plan.Plan {
 func TestCommitPlanAndApprovalPersistenceAreAtomicAndIdempotent(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	validator := &mutableRevisionValidator{}
+	root := t.TempDir()
 	coord := revisioncoord.New()
-	s, err := Open(t.TempDir(), coord, validator, Options{Clock: func() time.Time { return now }})
+	s, err := Open(root, coord, validator, Options{Clock: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,23 +124,84 @@ func TestCommitPlanAndApprovalPersistenceAreAtomicAndIdempotent(t *testing.T) {
 		Approver: plan.ActorRef{Kind: "user", ID: "reviewer"}, Decision: plan.DecisionApprove, Scope: []string{},
 		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
 		Risk: p.Payload.Policy.Risk, OccurredAt: now, ExpiresAt: now.Add(20 * time.Minute)}
-	approved, err := s.AppendApproval(context.Background(), p.Owner, "approval-key", plan.Digest([]byte("approval-request")), approval)
+	approvalDigest := plan.Digest([]byte("approval-request"))
+	approved, err := s.AppendApproval(context.Background(), p.Owner, "approval-key", approvalDigest, approval)
 	if err != nil || approved.Event.ID != approval.ID {
 		t.Fatalf("append approval: %+v, %v", approved, err)
 	}
+	replayedApproval, err := s.AppendApproval(context.Background(), p.Owner, "approval-key", approvalDigest, approval)
+	if err != nil || replayedApproval.Event.ID != approval.ID {
+		t.Fatalf("approval idempotent replay: %+v, %v", replayedApproval, err)
+	}
+	if _, err := s.AppendApproval(context.Background(), p.Owner, "approval-key", plan.Digest([]byte("different-approval")), approval); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("approval key/different digest: %v", err)
+	}
+	if _, err := s.AppendApproval(context.Background(), p.Owner, "invalid-digest-key", "not-a-digest", approval); !errors.Is(err, plan.ErrInvalid) {
+		t.Fatalf("invalid approval digest: %v", err)
+	}
+
+	makeRevoke := func(id string, at time.Time) plan.ApprovalEvent {
+		return plan.ApprovalEvent{ID: id, AuditEventID: "audit-" + id, PlanID: p.ID, PlanDigest: p.Digest, Owner: p.Owner,
+			Approver: plan.ActorRef{Kind: "user", ID: "owner"}, Decision: plan.DecisionRevoke, RevokesEventID: approval.ID, Scope: []string{},
+			TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
+			Risk: p.Payload.Policy.Risk, OccurredAt: at}
+	}
+	type revokeResult struct { id string; err error }
+	start := make(chan struct{})
+	results := make(chan revokeResult, 2)
+	var wg sync.WaitGroup
+	for i, event := range []plan.ApprovalEvent{
+		makeRevoke("revoke-1", now.Add(time.Second)),
+		makeRevoke("revoke-2", now.Add(2*time.Second)),
+	} {
+		key := "revoke-key-" + string(rune('1'+i))
+		digest := plan.Digest([]byte(key))
+		wg.Add(1)
+		go func(event plan.ApprovalEvent, key, digest string) {
+			defer wg.Done()
+			<-start
+			_, err := s.AppendApproval(context.Background(), p.Owner, key, digest, event)
+			results <- revokeResult{id: event.ID, err: err}
+		}(event, key, digest)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	succeeded, rejected := 0, 0
+	for result := range results {
+		switch {
+		case result.err == nil:
+			succeeded++
+		case errors.Is(result.err, plan.ErrApproval):
+			rejected++
+		default:
+			t.Fatalf("concurrent revoke %s: %v", result.id, result.err)
+		}
+	}
+	if succeeded != 1 || rejected != 1 {
+		t.Fatalf("concurrent revokes: succeeded=%d rejected=%d", succeeded, rejected)
+	}
 	events, err := s.ListApprovals(context.Background(), p.Owner, p.ID)
-	if err != nil || len(events) != 1 || events[0].ID != approval.ID {
-		t.Fatalf("approval stream: %+v, %v", events, err)
+	if err != nil || len(events) != 2 || events[0].ID != approval.ID {
+		t.Fatalf("append order: %+v, %v", events, err)
 	}
-	revoke := plan.ApprovalEvent{ID: "revoke-1", AuditEventID: "audit-revoke-1", PlanID: p.ID, PlanDigest: p.Digest, Owner: p.Owner,
-		Approver: plan.ActorRef{Kind: "user", ID: "owner"}, Decision: plan.DecisionRevoke, RevokesEventID: approval.ID, Scope: []string{},
-		TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
-		Risk: p.Payload.Policy.Risk, OccurredAt: now.Add(time.Second)}
-	if _, err := s.AppendApproval(context.Background(), p.Owner, "revoke-key", plan.Digest([]byte("revoke-request")), revoke); err != nil {
-		t.Fatalf("valid revoke: %v", err)
+
+	// Reopening with a fresh coordinator simulates a new process. Both durable
+	// idempotency indexes must still resolve to their original records.
+	reopened, err := Open(root, revisioncoord.New(), validator, Options{Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("reopen plan store: %v", err)
 	}
-	revoke.ID, revoke.AuditEventID = "revoke-2", "audit-revoke-2"
-	if _, err := s.AppendApproval(context.Background(), p.Owner, "revoke-key-2", plan.Digest([]byte("revoke-request-2")), revoke); !errors.Is(err, plan.ErrApproval) {
-		t.Fatalf("double revoke: %v", err)
+	commitAfterRestart, err := reopened.GetCommitByIdempotency(context.Background(), p.Owner, "commit-key")
+	if err != nil || commitAfterRestart.Plan.ID != p.ID || commitAfterRestart.AuditEventID != p.AuditEventID {
+		t.Fatalf("commit idempotency after restart: %+v, %v", commitAfterRestart, err)
+	}
+	approvalAfterRestart, err := reopened.GetApprovalByIdempotency(context.Background(), p.Owner, "approval-key")
+	if err != nil || approvalAfterRestart.Event.ID != approval.ID || approvalAfterRestart.RequestDigest != approvalDigest {
+		t.Fatalf("approval idempotency after restart: %+v, %v", approvalAfterRestart, err)
+	}
+	events, err = reopened.ListApprovals(context.Background(), p.Owner, p.ID)
+	if err != nil || len(events) != 2 || events[0].ID != approval.ID {
+		t.Fatalf("approval stream after restart: %+v, %v", events, err)
 	}
 }
