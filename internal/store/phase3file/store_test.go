@@ -19,6 +19,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/authorization/authorizationtest"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
+	credentialfile "github.com/24DSO-lab/kubron/internal/credential/filestore"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/identity/identitytest"
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -235,6 +236,17 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 		}),
 		startMutation("Authorization Delegation", func(ctx context.Context) error {
 			_, err := store.Authorization.CreateDelegation(ctx, authorizationtest.NewDelegation(servicePrincipal, "team-1"))
+			return err
+		}),
+		startMutation("Credential", func(ctx context.Context) error {
+			record := credential.Record{
+				Meta: credential.Meta{
+					Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "credential-owner"},
+					Kind: credential.KindOIDC, Principal: "credential-subject",
+				},
+				Secret: []byte("credential-secret"),
+			}
+			_, err := store.Credentials.Put(ctx, record, 0)
 			return err
 		}),
 	}
@@ -468,5 +480,29 @@ func TestIncompleteRevisionCoordinatorWiringFailsClosed(t *testing.T) {
 	}
 	if _, err := planfile.Open(t.TempDir(), nil, testRevisionValidator{}, planfile.Options{}); !errors.Is(err, plan.ErrUnavailable) {
 		t.Fatalf("Plan store without coordinator = %v, want fail closed", err)
+	}
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "phase3-no-coordinator-test"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentialStore, err := credentialfile.New(t.TempDir(), credential.NewSealer(envelope), credentialfile.WithRevisionCoordinator(nil))
+	if err != nil {
+		t.Fatalf("open Credential store: %v", err)
+	}
+	record := credential.Record{Meta: credential.Meta{
+		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "credential-owner"},
+		Kind: credential.KindOIDC, Principal: "credential-subject",
+	}, Secret: []byte("credential-secret")}
+	if _, err := credentialStore.Put(ctx, record, 0); !errors.Is(err, revisioncoord.ErrUnavailable) {
+		t.Fatalf("Credential store without coordinator = %v, want fail closed", err)
 	}
 }
