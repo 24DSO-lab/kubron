@@ -60,6 +60,14 @@ type Backend interface {
 	GetSnapshot(ctx context.Context, viewer Viewer, id string) (TargetSnapshot, error)
 }
 
+// ConsistencyBoundary serializes a complete Target use case with other trusted-fact writers.
+// Implementations preserve the held boundary in the callback context; nested repository operations
+// must recognize that context rather than attempting to acquire the lock again.
+type ConsistencyBoundary interface {
+	Held(ctx context.Context) bool
+	WithExclusive(ctx context.Context, fn func(context.Context) error) error
+}
+
 // OwnershipResolver — порт доверенного ownership (ADR-0053). Получает ТОЛЬКО ClusterID; OrgID/TeamID клиента
 // не принимаются. Реализует интегратор поверх существующего cluster catalog (k8s.ClusterStore.Get, Directory,
 // pgstore.Store.OrgID); второй каталог кластеров не создаётся. Не оценивает grants/delegation/RBAC, не читает
