@@ -26,7 +26,6 @@ func TestUnavailablePhase3GraphDoesNotOpenIndependentRepositories(t *testing.T) 
 	}
 }
 
-
 func TestPhase3GraphUsesOneOpenedRepositorySet(t *testing.T) {
 	dir := t.TempDir()
 	graph, err := phase3file.OpenRepositories(dir, credential.NewSealer(nil))
