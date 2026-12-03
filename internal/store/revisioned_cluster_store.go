@@ -10,21 +10,21 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
 
-type revisionedClusterStore struct {
+type RevisionedClusterStore struct {
 	delegate k8s.ClusterStore
 	coord    *revisioncoord.Coordinator
 }
 
-var _ k8s.ClusterStore = (*revisionedClusterStore)(nil)
+var _ k8s.ClusterStore = (*RevisionedClusterStore)(nil)
 
-func newRevisionedClusterStore(delegate k8s.ClusterStore, coord *revisioncoord.Coordinator) k8s.ClusterStore {
+func NewRevisionedClusterStore(delegate k8s.ClusterStore, coord *revisioncoord.Coordinator) *RevisionedClusterStore {
 	if delegate == nil || coord == nil {
-		return delegate
+		return nil
 	}
-	return &revisionedClusterStore{delegate: delegate, coord: coord}
+	return &RevisionedClusterStore{delegate: delegate, coord: coord}
 }
 
-func (s *revisionedClusterStore) List() ([]k8s.ClusterMeta, error) {
+func (s *RevisionedClusterStore) List() ([]k8s.ClusterMeta, error) {
 	return s.delegate.List()
 }
 
