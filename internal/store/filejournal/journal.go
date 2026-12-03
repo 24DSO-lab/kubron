@@ -338,7 +338,6 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 	return nil
 }
 
-
 func writeTargetTemp(path string, data []byte, mode fs.FileMode, expected fileState) error {
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() {
