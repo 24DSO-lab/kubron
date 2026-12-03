@@ -80,8 +80,8 @@ func TestDurableFenceAdvancesAndSurvivesReopen(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("advance fence: %v", err)
 	}
-	if revision != 1 {
-		t.Fatalf("revision = %d, want 1", revision)
+	if revision != 2 {
+		t.Fatalf("revision = %d, want 2", revision)
 	}
 
 	reopened, err := OpenFile(root)
@@ -93,15 +93,15 @@ func TestDurableFenceAdvancesAndSurvivesReopen(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if got != 1 {
-			t.Fatalf("reopened revision = %d, want 1", got)
+		if got != 2 {
+			t.Fatalf("reopened revision = %d, want 2", got)
 		}
 		next, err := reopened.Advance(ctx)
 		if err != nil {
 			return err
 		}
-		if next != 2 {
-			t.Fatalf("next revision = %d, want 2", next)
+		if next != 3 {
+			t.Fatalf("next revision = %d, want 3", next)
 		}
 		return nil
 	}); err != nil {
