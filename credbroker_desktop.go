@@ -10,7 +10,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/credential"
-		"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/k8s"
 	wailsplatform "github.com/24DSO-lab/kubron/internal/platform/wails"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
