@@ -320,6 +320,21 @@ func marshal(v any) ([]byte, error) {
 	}
 	return b, nil
 }
+func validID(v string) bool {
+	if v == "" || len(v) > 128 {
+		return false
+	}
+	for i, r := range v {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			continue
+		}
+		if i > 0 && strings.ContainsRune("._:@+=/-", r) {
+			continue
+		}
+		return false
+	}
+	return true
+}
 func validKey(v string) bool {
 	if v == "" || len(v) > 128 {
 		return false
