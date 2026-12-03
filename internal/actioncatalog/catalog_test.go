@@ -456,7 +456,7 @@ func TestActionFactsRequireExactOperationAndActionVersions(t *testing.T) {
 		Ref{ID: action.ID, Version: action.Version},
 	)
 	if err != nil { t.Fatal(err) }
-	if facts.Operation != (Ref{ID: op.ID, Version: op.Version}) ||
+	if facts.Historical || facts.Operation != (Ref{ID: op.ID, Version: op.Version}) ||
 		facts.Action != (Ref{ID: action.ID, Version: action.Version}) ||
 		!facts.Risk.Destructive || facts.Execution != ExecutionMutating {
 		t.Fatalf("unexpected exact-version facts: %#v", facts)
@@ -496,5 +496,26 @@ func TestActionDefinitionCopiesSafetyMetadata(t *testing.T) {
 		again.Preconditions[0].ID != "deployment.exists" ||
 		again.Audit.Events[0] != "action.intent" {
 		t.Fatalf("caller mutated registered safety metadata: %#v", again)
+	}
+}
+
+
+func TestHistoricalCatalogIsExplicitlyReadOnlyMetadata(t *testing.T) {
+	legacy := actionDefinition(sampleLegacyAction())
+	if _, err := New(legacy); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("new catalog accepted a legacy definition without typed safety metadata: %v", err)
+	}
+	catalog, err := NewHistorical(legacy)
+	if err != nil { t.Fatal(err) }
+	facts, err := catalog.ActionFacts(
+		Ref{ID: "workload.scale", Version: 1},
+		Ref{ID: "deployment.scale", Version: 1},
+	)
+	if !errors.Is(err, ErrNotFound) {
+		_ = facts
+		t.Fatalf("unexpected missing operation behavior: %v", err)
+	}
+	if _, err := catalog.ExecutionAdapter(Ref{ID: "deployment.scale", Version: 1}); !errors.Is(err, ErrExecutionUnavailable) {
+		t.Fatalf("historical action unexpectedly became executable: %v", err)
 	}
 }
