@@ -33,6 +33,7 @@ type RiskImpact string
 type RiskBlastRadius string
 
 type Risk struct {
+	Destructive bool            `json:"destructive"`
 	Score       uint8           `json:"score"`
 	Level       RiskLevel       `json:"level"`
 	Impact      RiskImpact      `json:"impact"`
@@ -144,6 +145,16 @@ type ExecutionBudget struct {
 type AuditRequirements struct {
 	Critical bool     `json:"critical,omitempty"`
 	Events   []string `json:"events,omitempty"`
+}
+
+// ActionFacts is a trusted, exact-version view for authorization and policy adapters.
+// It contains catalog facts only; it is not an authorization decision.
+type ActionFacts struct {
+	Operation             Ref
+	Action                Ref
+	Execution             ExecutionClass
+	Risk                  Risk
+	RequiredCapabilities  []CapabilityRequirement
 }
 
 type ActionDefinition struct {
