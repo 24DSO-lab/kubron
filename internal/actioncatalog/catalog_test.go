@@ -240,6 +240,9 @@ func TestSchemaRejectsIgnoredFields(t *testing.T) {
 			child.Default = "silently-ignored"
 			s.Properties["value"] = child
 		},
+		"array bounds on object": func(s *Schema) {
+			s.MinItems = ptr(uint32(1))
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
