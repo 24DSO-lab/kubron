@@ -118,9 +118,10 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 	changes := make([]filejournal.Change, 0, len(initial))
 	for name, contents := range initial {
 		path := filepath.Join(abs, name)
-		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
 			changes = append(changes, filejournal.Change{Path: name, Data: []byte(contents), Mode: 0o600})
-		} else if err != nil {
+		} else if err != nil || !info.Mode().IsRegular() {
 			return nil, plan.ErrUnavailable
 		}
 	}
@@ -156,6 +157,10 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 func (s *Store) path(name string) string { return filepath.Join(s.root, name) }
 
 func readJSON[T any](path string, dst *T) error {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return plan.ErrUnavailable
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return plan.ErrUnavailable
