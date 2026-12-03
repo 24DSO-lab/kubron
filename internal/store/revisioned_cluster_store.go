@@ -28,36 +28,36 @@ func (s *RevisionedClusterStore) List() ([]k8s.ClusterMeta, error) {
 	return s.delegate.List()
 }
 
-func (s *revisionedClusterStore) Get(id string) (*k8s.ClusterMeta, error) {
+func (s *RevisionedClusterStore) Get(id string) (*k8s.ClusterMeta, error) {
 	return s.delegate.Get(id)
 }
 
-func (s *revisionedClusterStore) Kubeconfig(id string) ([]byte, error) {
+func (s *RevisionedClusterStore) Kubeconfig(id string) ([]byte, error) {
 	return s.delegate.Kubeconfig(id)
 }
 
-func (s *revisionedClusterStore) KubeconfigPath(id string) string {
+func (s *RevisionedClusterStore) KubeconfigPath(id string) string {
 	if pather, ok := s.delegate.(interface{ KubeconfigPath(string) string }); ok {
 		return pather.KubeconfigPath(id)
 	}
 	return ""
 }
 
-func (s *revisionedClusterStore) GetWithRevision(ctx context.Context, id string) (*k8s.ClusterMeta, error) {
+func (s *RevisionedClusterStore) GetWithRevision(ctx context.Context, id string) (*k8s.ClusterMeta, error) {
 	if err := s.coord.RequireHeld(ctx); err != nil {
 		return nil, err
 	}
 	return s.delegate.Get(id)
 }
 
-func (s *revisionedClusterStore) ListWithRevision(ctx context.Context) ([]k8s.ClusterMeta, error) {
+func (s *RevisionedClusterStore) ListWithRevision(ctx context.Context) ([]k8s.ClusterMeta, error) {
 	if err := s.coord.RequireHeld(ctx); err != nil {
 		return nil, err
 	}
 	return s.delegate.List()
 }
 
-func (s *revisionedClusterStore) Save(meta *k8s.ClusterMeta, kubeconfig []byte) error {
+func (s *RevisionedClusterStore) Save(meta *k8s.ClusterMeta, kubeconfig []byte) error {
 	return s.coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		if _, err := s.coord.Advance(ctx); err != nil {
 			return revisioncoord.ErrUnavailable
@@ -66,7 +66,7 @@ func (s *revisionedClusterStore) Save(meta *k8s.ClusterMeta, kubeconfig []byte) 
 	})
 }
 
-func (s *revisionedClusterStore) Delete(id string) error {
+func (s *RevisionedClusterStore) Delete(id string) error {
 	return s.coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		if _, err := s.coord.Advance(ctx); err != nil {
 			return revisioncoord.ErrUnavailable
