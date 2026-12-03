@@ -44,7 +44,10 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 	if sealer == nil || revisions == nil {
 		return nil, revisioncoord.ErrUnavailable
 	}
-	coord := revisioncoord.New()
+	coord, err := revisioncoord.OpenFile(root)
+	if err != nil {
+		return nil, err
+	}
 	t, err := filetarget.Open(filepath.Join(root, "target"), filetarget.WithRevisionCoordinator(coord))
 	if err != nil {
 		return nil, err
@@ -65,7 +68,8 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 	if err != nil {
 		return nil, err
 	}
-	plans, err := planfile.Open(filepath.Join(root, "plans"), coord, revisions, planfile.Options{Clock: clock})
+	validator := localFenceValidator{coord: coord, delegate: revisions}
+	plans, err := planfile.Open(filepath.Join(root, "plans"), coord, validator, planfile.Options{Clock: clock})
 	if err != nil {
 		return nil, err
 	}
@@ -73,3 +77,24 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 }
 
 var _ target.Backend = (*filetarget.Backend)(nil)
+
+type localFenceValidator struct {
+	coord *revisioncoord.Coordinator
+	delegate interface {
+		ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
+	}
+}
+
+func (v localFenceValidator) ValidateRevisionVector(ctx context.Context, owner plan.OwnerScope, expected plan.RevisionVector) error {
+	if v.coord == nil || v.delegate == nil || expected.FenceDomain != "local" {
+		return plan.ErrUnavailable
+	}
+	current, err := v.coord.Current(ctx)
+	if err != nil {
+		return plan.ErrUnavailable
+	}
+	if expected.FenceRevision != current {
+		return plan.ErrConflict
+	}
+	return v.delegate.ValidateRevisionVector(ctx, owner, expected)
+}
