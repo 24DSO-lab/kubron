@@ -125,7 +125,10 @@ type FileCriticalRecorder struct {
 	rec    CriticalRecovery
 }
 
-var _ CriticalRecorder = (*FileCriticalRecorder)(nil)
+var (
+	_ CriticalRecorder       = (*FileCriticalRecorder)(nil)
+	_ CriticalIntentReader   = (*FileCriticalRecorder)(nil)
+)
 
 // OpenCriticalFile открывает (или создаёт) критичный журнал в dir и валидирует его.
 // Если журнал неполон или повреждён, возвращается непустой recorder (для Recovery и
@@ -311,7 +314,7 @@ func (r *FileCriticalRecorder) rollbackLocked() error {
 
 // --- чтение ---
 
-// GetIntent реализует CriticalRecorder.
+// GetIntent реализует CriticalIntentReader.
 func (r *FileCriticalRecorder) GetIntent(ctx context.Context, orgID, eventID string) (CriticalIntent, error) {
 	if err := ctx.Err(); err != nil {
 		return CriticalIntent{}, err
