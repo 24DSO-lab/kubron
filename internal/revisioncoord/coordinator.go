@@ -24,15 +24,15 @@ var (
 
 type contextKey struct{}
 
-// Coordinator serializes all operations that participate in a File store's revision
-// fence. Construct exactly one Coordinator per File store and inject that same instance
-// into every participating repository.
 type fenceDocument struct {
 	Version  int    `json:"version"`
 	Domain   string `json:"domain"`
 	Revision uint64 `json:"revision"`
 }
 
+// Coordinator serializes all operations that participate in a File store's revision
+// fence. Construct exactly one Coordinator per File store and inject that same instance
+// into every participating repository.
 type Coordinator struct {
 	once          sync.Once
 	gate          chan struct{}
@@ -52,9 +52,8 @@ func New() *Coordinator {
 	return c
 }
 
-
 // OpenFile opens the durable, process-local fence for one Desktop File graph.
- // The fence is stored beside the repositories and is advanced before every
+// The fence is stored beside the repositories and is advanced before every
 // security-relevant domain mutation. A missing file is initialized durably;
 // malformed or unsupported state fails closed.
 func OpenFile(root string) (*Coordinator, error) {
@@ -64,17 +63,22 @@ func OpenFile(root string) (*Coordinator, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, ErrUnavailable
 	}
+
 	path := filepath.Join(root, "revision-fence.json")
 	c := New()
 	c.fencePath = path
+
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		if !c.persistFence(0) { return nil, ErrFenceCorrupt }
+		if !c.persistFence(0) {
+			return nil, ErrFenceCorrupt
+		}
 		return c, nil
 	}
 	if err != nil {
 		return nil, ErrFenceCorrupt
 	}
+
 	var doc fenceDocument
 	if !atomicfile.DecodeStrict(raw, &doc) || doc.Version != 1 || doc.Domain != "local" {
 		return nil, ErrFenceCorrupt
@@ -90,8 +94,10 @@ func (c *Coordinator) Advance(ctx context.Context) (uint64, error) {
 	if !c.Held(ctx) {
 		return 0, ErrUnavailable
 	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if c.poisoned || c.fenceRevision == ^uint64(0) {
 		return 0, ErrFenceCorrupt
 	}
@@ -109,8 +115,10 @@ func (c *Coordinator) Current(ctx context.Context) (uint64, error) {
 	if !c.Held(ctx) {
 		return 0, ErrUnavailable
 	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if c.poisoned {
 		return 0, ErrFenceCorrupt
 	}
@@ -125,7 +133,9 @@ func (c *Coordinator) persistFence(revision uint64) bool {
 	return c.writer.Replace(c.fencePath, raw)
 }
 
-func (c *Coordinator) valid() bool { return c != nil && c.gate != nil }
+func (c *Coordinator) valid() bool {
+	return c != nil && c.gate != nil
+}
 
 // WithExclusive executes fn while holding the store-wide revision fence. The callback
 // receives a derived context; passing it to nested repository calls lets them detect
