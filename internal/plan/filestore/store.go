@@ -252,9 +252,9 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 			var target *plan.ApprovalEvent
 			transitioned:=map[string]bool{}
 			for i:=range events {e:=events[i];if e.ID==event.RevokesEventID {copy:=e;target=&copy};if e.Decision==plan.DecisionRevoke||e.Decision==plan.DecisionExpire{transitioned[e.RevokesEventID]=true}}
-			if target==nil||target.Decision!=plan.DecisionApprove||target.PlanID!=event.PlanID||target.PlanDigest!=event.PlanDigest||!sameOwner(target.Owner,event.Owner)||transitioned[target.ID]||(!target.ExpiresAt.IsZero()&&!s.now().Before(target.ExpiresAt))||!s.now().Before(committed.Payload.Expiry.CommitExpiresAt)||(!committed.Payload.Expiry.ApprovalExpiresAt.IsZero()&&!s.now().Before(committed.Payload.Expiry.ApprovalExpiresAt)){return plan.ApprovalReceipt{},plan.ErrApproval}
+			if target==nil||target.Decision!=plan.DecisionApprove||target.PlanID!=event.PlanID||target.PlanDigest!=event.PlanDigest||!sameOwner(target.Owner,event.Owner)||transitioned[target.ID]||(!target.ExpiresAt.IsZero()&&!s.now().Before(target.ExpiresAt))||!s.now().Before(committed.Payload.Expiry.CommitExpiresAt)||(!committed.Payload.Expiry.ApprovalExpiresAt.IsZero()&&!s.now().Before(committed.Payload.Expiry.ApprovalExpiresAt)){return plan.ErrApproval}
 		}
-		if !event.ExpiresAt.IsZero()&&!s.now().Before(event.ExpiresAt){return plan.ApprovalReceipt{},plan.ErrApproval}
+		if !event.ExpiresAt.IsZero()&&!s.now().Before(event.ExpiresAt){return plan.ErrApproval}
 		events=append(events,event)
 		if idx<0 {streams.Streams=append(streams.Streams,approvalStream{Owner:owner,PlanID:event.PlanID,Events:events})}else{streams.Streams[idx].Events=events}
 		idem.Records=append(idem.Records,approvalIdem{Owner:owner,Key:key,RequestDigest:digest,EventID:event.ID,PlanID:event.PlanID})
