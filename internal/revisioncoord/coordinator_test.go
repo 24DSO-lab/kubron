@@ -5,9 +5,9 @@ package revisioncoord
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
-	"errors"
 	"sync/atomic"
 	"testing"
 )
@@ -50,7 +50,11 @@ func TestWithExclusiveHonorsCancellation(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{})
 	go func() {
-		_ = c.WithExclusive(context.Background(), func(context.Context) error { close(entered); <-release; return nil })
+		_ = c.WithExclusive(context.Background(), func(context.Context) error {
+			close(entered)
+			<-release
+			return nil
+		})
 	}()
 	<-entered
 	ctx, cancel := context.WithCancel(context.Background())
@@ -64,32 +68,53 @@ func TestWithExclusiveHonorsCancellation(t *testing.T) {
 func TestDurableFenceAdvancesAndSurvivesReopen(t *testing.T) {
 	root := t.TempDir()
 	first, err := OpenFile(root)
-	if err != nil { t.Fatalf("open fence: %v", err) }
+	if err != nil {
+		t.Fatalf("open fence: %v", err)
+	}
+
 	var revision uint64
 	if err := first.WithExclusive(context.Background(), func(ctx context.Context) error {
 		var err error
 		revision, err = first.Advance(ctx)
 		return err
-	}); err != nil { t.Fatalf("advance fence: %v", err) }
-	if revision != 1 { t.Fatalf("revision = %d, want 1", revision) }
+	}); err != nil {
+		t.Fatalf("advance fence: %v", err)
+	}
+	if revision != 1 {
+		t.Fatalf("revision = %d, want 1", revision)
+	}
 
 	reopened, err := OpenFile(root)
-	if err != nil { t.Fatalf("reopen fence: %v", err) }
+	if err != nil {
+		t.Fatalf("reopen fence: %v", err)
+	}
 	if err := reopened.WithExclusive(context.Background(), func(ctx context.Context) error {
 		got, err := reopened.Current(ctx)
-		if err != nil { return err }
-		if got != 1 { t.Fatalf("reopened revision = %d, want 1", got) }
+		if err != nil {
+			return err
+		}
+		if got != 1 {
+			t.Fatalf("reopened revision = %d, want 1", got)
+		}
 		next, err := reopened.Advance(ctx)
-		if err != nil { return err }
-		if next != 2 { t.Fatalf("next revision = %d, want 2", next) }
+		if err != nil {
+			return err
+		}
+		if next != 2 {
+			t.Fatalf("next revision = %d, want 2", next)
+		}
 		return nil
-	}); err != nil { t.Fatal(err) }
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDurableFenceRequiresCoordinatorAndRejectsCorruption(t *testing.T) {
 	root := t.TempDir()
 	c, err := OpenFile(root)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.Advance(context.Background()); err == nil {
 		t.Fatal("Advance without the shared coordinator must fail")
 	}
