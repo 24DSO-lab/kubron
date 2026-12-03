@@ -1168,6 +1168,9 @@
   "{p0}: operation action reference": "{p0}：Operation 的 Action 引用",
   "{p0}: operation action order": "{p0}：Operation 中的 Action 顺序无效",
   "actioncatalog: canonicalize: {p0}": "actioncatalog：规范化失败：{p0}",
-  "actioncatalog: canonicalize input: {p0}": "actioncatalog：规范化输入失败：{p0}"
-
+  "actioncatalog: canonicalize input: {p0}": "actioncatalog：规范化输入失败：{p0}",
+  "revisionCoordinatorUnavailable": "版本协调器不可用",
+  "nestedRevisionCoordinatorAcquisition": "不允许嵌套获取版本协调器",
+  "fileJournalUnavailable": "文件日志不可用",
+  "fileJournalUnsafePath": "文件日志路径不安全"
 }
