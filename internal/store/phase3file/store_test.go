@@ -54,12 +54,19 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := Open(t.TempDir(), credential.NewSealer(envelope), testRevisionValidator{}, time.Now)
+	root := t.TempDir()
+	store, err := Open(root, credential.NewSealer(envelope), testRevisionValidator{}, time.Now)
 	if err != nil {
 		t.Fatalf("open Phase 3 File graph: %v", err)
 	}
 	if store.Coord == nil {
 		t.Fatal("shared coordinator is nil")
+	}
+	if _, err := os.Stat(filepath.Join(root, "target")); err != nil {
+		t.Fatalf("existing target data directory was not opened: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "targets")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected parallel target data directory: %v", err)
 	}
 	want := reflect.ValueOf(store.Coord).UnsafePointer()
 	components := []struct {
