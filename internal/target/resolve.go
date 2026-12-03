@@ -131,6 +131,20 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 	if req.ExpectedRevision == 0 {
 		return TargetSnapshot{}, ResolutionReport{}, invalid("Request.ExpectedRevision")
 	}
+	var startFence uint64
+	if publish && s.consistency != nil {
+		err := s.withConsistency(parent, func(locked context.Context) error {
+			var currentErr error
+			startFence, currentErr = s.consistency.Current(locked)
+			if currentErr != nil {
+				return unavailable()
+			}
+			return nil
+		})
+		if err != nil {
+			return TargetSnapshot{}, ResolutionReport{}, unavailable()
+		}
+	}
 	maxTargets, timeout, err := s.limits.effective(req.Options)
 	if err != nil {
 		return TargetSnapshot{}, ResolutionReport{}, err
@@ -179,6 +193,15 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 	}
 
 	finish := func(finalCtx context.Context) (TargetSnapshot, ResolutionReport, error) {
+		if publish && s.consistency != nil {
+			current, err := s.consistency.Current(finalCtx)
+			if err != nil {
+				return TargetSnapshot{}, ResolutionReport{}, unavailable()
+			}
+			if current != startFence {
+				return TargetSnapshot{}, ResolutionReport{}, ErrGroupRevisionChanged
+			}
+		}
 		// Ownership мог измениться во время resolution: перечитываем доверенный каталог
 		// под общей границей и удерживаем её до публикации snapshot.
 		for _, cs := range states {
