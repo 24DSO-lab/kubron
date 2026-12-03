@@ -187,11 +187,7 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	}
 	priorIntent, intentErr := s.audit.GetIntent(ctx, owner.OrganizationID, eventID)
 	if intentErr == nil {
-		if priorIntent.MutationID != intent.MutationID || priorIntent.RequestDigest != requestDigest ||
-			priorIntent.ActorKind != actor.Kind || priorIntent.ActorID != actor.ID ||
-			priorIntent.OrgID != owner.OrganizationID || priorIntent.TeamID != owner.TeamID ||
-			priorIntent.Action != ActionCommit || priorIntent.ResourceType != "plan" ||
-			priorIntent.ResourceID != planID || priorIntent.ExpectedRevision != d.Revision {
+		if !sameCommitIntent(priorIntent, intent) {
 			return Plan{}, ErrConflict
 		}
 		outcome, outcomeErr := s.audit.GetOutcome(ctx, owner.OrganizationID, eventID)
@@ -210,7 +206,12 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		// owner-key idempotent. It will return the original receipt if it already committed.
 	} else if errors.Is(intentErr, audit.ErrCriticalNotFound) {
 		if err := s.audit.AppendIntent(ctx, intent); err != nil {
-			return Plan{}, ErrUnavailable
+			// Another identical request may have durably appended the deterministic
+			// EventID between GetIntent and AppendIntent. Accept only the same intent.
+			stored, lookupErr := s.audit.GetIntent(context.WithoutCancel(ctx), owner.OrganizationID, eventID)
+			if lookupErr != nil || !sameCommitIntent(stored, intent) {
+				return Plan{}, ErrUnavailable
+			}
 		}
 	} else {
 		return Plan{}, audit.ErrOutcomeUnknown
@@ -422,6 +423,14 @@ func (s *Service) appendAuditOutcome(ctx context.Context, orgID, eventID string,
 		return nil
 	}
 	return fmt.Errorf("%w: %w", audit.ErrOutcomeUnknown, err)
+}
+
+func sameCommitIntent(got, want audit.CriticalIntent) bool {
+	return got.EventID == want.EventID && got.MutationID == want.MutationID &&
+		got.RequestDigest == want.RequestDigest && got.ActorKind == want.ActorKind &&
+		got.ActorID == want.ActorID && got.OrgID == want.OrgID && got.TeamID == want.TeamID &&
+		got.Action == want.Action && got.ResourceType == want.ResourceType &&
+		got.ResourceID == want.ResourceID && got.ExpectedRevision == want.ExpectedRevision
 }
 
 func commitFailureReason(err error) string {
