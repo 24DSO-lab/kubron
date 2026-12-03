@@ -13,3 +13,5 @@ func syncDirectory(path string) error {
 	defer f.Close()
 	return f.Sync()
 }
+
+func replaceFile(oldPath, newPath string) error { return os.Rename(oldPath, newPath) }
