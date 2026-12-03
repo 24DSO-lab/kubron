@@ -94,8 +94,14 @@ type CriticalOutcome struct {
 	CompletedAt      time.Time
 }
 
+// CriticalIntentReader provides optional tenant-scoped lookup for workflows that must
+// reconcile a previously written intent before retrying a mutation.
+type CriticalIntentReader interface {
+	GetIntent(ctx context.Context, orgID, eventID string) (CriticalIntent, error)
+}
+
 // CriticalRecorder — контракт критичного журнала (см. Phase 1 Contract Freeze §7.1).
-// GetIntent, GetOutcome и ListPending ограничены организацией: чужие записи не видны и не отличимы от отсутствующих.
+// GetOutcome и ListPending ограничены организацией: чужие записи не видны и не отличимы от отсутствующих.
 type CriticalRecorder interface {
 	// AppendIntent возвращает nil только после durable-записи. Повтор того же EventID с тем же
 	// содержимым — идемпотентен (nil), с другим — ErrCriticalConflict.
@@ -103,8 +109,6 @@ type CriticalRecorder interface {
 	// AppendOutcome требует существующий intent; outcome уникален. Повтор идентичного — nil,
 	// отличающегося — ErrCriticalConflict. Ошибка трактуется вызывающим как неизвестный исход.
 	AppendOutcome(ctx context.Context, out CriticalOutcome) error
-	// GetIntent возвращает intent только в пределах организации; чужие и отсутствующие записи неразличимы.
-	GetIntent(ctx context.Context, orgID, eventID string) (CriticalIntent, error)
 	// GetOutcome возвращает ErrCriticalNotFound, пока outcome отсутствует (в т.ч. чужая организация).
 	GetOutcome(ctx context.Context, orgID, eventID string) (CriticalOutcome, error)
 	// ListPending возвращает intent без outcome, старые первыми. limit ≤ 0 → CriticalDefaultPending,
