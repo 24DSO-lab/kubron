@@ -372,7 +372,7 @@ func deactivate[T any](ctx context.Context, f *File, t *table[T], owner autonomy
 	if err != nil {
 		return zero, err
 	}
-	if err := f.persist(t.push(k, t.ops.Clone(next))); err != nil {
+	if err := f.persist(ctx, t.push(k, t.ops.Clone(next))); err != nil {
 		return zero, err
 	}
 	return t.ops.Clone(next), nil
