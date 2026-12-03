@@ -666,14 +666,17 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 			}
 		}
 		var events []plan.ApprovalEvent
+		for _, stream := range streams.Streams {
+			for _, existing := range stream.Events {
+				if existing.ID == event.ID {
+					return plan.ErrConflict
+				}
+			}
+		}
 		if idx >= 0 {
 			events = append(events, streams.Streams[idx].Events...)
 		}
-		for _, existing := range events {
-			if existing.ID == event.ID {
-				return plan.ErrConflict
-			}
-		}
+		now := s.now()
 		if event.Decision == plan.DecisionRevoke {
 			var target *plan.ApprovalEvent
 			transitioned := map[string]bool{}
@@ -687,11 +690,11 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 					transitioned[e.RevokesEventID] = true
 				}
 			}
-			if target == nil || target.Decision != plan.DecisionApprove || target.PlanID != event.PlanID || target.PlanDigest != event.PlanDigest || !sameOwner(target.Owner, event.Owner) || transitioned[target.ID] || (!target.ExpiresAt.IsZero() && !s.now().Before(target.ExpiresAt)) || !s.now().Before(committed.Payload.Expiry.CommitExpiresAt) || (!committed.Payload.Expiry.ApprovalExpiresAt.IsZero() && !s.now().Before(committed.Payload.Expiry.ApprovalExpiresAt)) {
+			if target == nil || target.Decision != plan.DecisionApprove || target.PlanID != event.PlanID || target.PlanDigest != event.PlanDigest || !sameOwner(target.Owner, event.Owner) || transitioned[target.ID] || (!target.ExpiresAt.IsZero() && !now.Before(target.ExpiresAt)) || !now.Before(committed.Payload.Expiry.CommitExpiresAt) || (!committed.Payload.Expiry.ApprovalExpiresAt.IsZero() && !now.Before(committed.Payload.Expiry.ApprovalExpiresAt)) {
 				return plan.ErrApproval
 			}
 		}
-		if !event.ExpiresAt.IsZero() && !s.now().Before(event.ExpiresAt) {
+		if !event.ExpiresAt.IsZero() && !now.Before(event.ExpiresAt) {
 			return plan.ErrApproval
 		}
 		events = append(events, event)
