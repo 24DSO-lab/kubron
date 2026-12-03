@@ -36,9 +36,9 @@ type RiskImpact string
 type RiskBlastRadius string
 
 type Risk struct {
-	Score       uint8          `json:"score"`
-	Level       RiskLevel      `json:"level"`
-	Impact      RiskImpact     `json:"impact"`
+	Score       uint8           `json:"score"`
+	Level       RiskLevel       `json:"level"`
+	Impact      RiskImpact      `json:"impact"`
 	BlastRadius RiskBlastRadius `json:"blastRadius"`
 }
 
