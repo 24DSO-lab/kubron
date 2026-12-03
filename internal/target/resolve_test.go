@@ -657,8 +657,8 @@ func TestCreateSnapshotHoldsConsistencyBoundaryFromOwnershipThroughPublish(t *te
 	ownerCalls := 0
 	svc, err := target.NewService(target.Deps{
 		Backend: consistencyBackend{Backend: e.backend, boundary: boundary},
-		Owners: consistencyOwners{OwnershipResolver: e.owners, boundary: boundary, calls: &ownerCalls},
-		Reader: e.reader, Access: e.access, Consistency: boundary,
+		Owners:  consistencyOwners{OwnershipResolver: e.owners, boundary: boundary, calls: &ownerCalls},
+		Reader:  e.reader, Access: e.access, Consistency: boundary,
 		Clock: target.ClockFunc(func() time.Time { return t0 }), IDs: &targettest.SeqIDs{},
 	})
 	if err != nil {
@@ -734,4 +734,3 @@ func TestCreateSnapshotRejectsTrustedFactMutationDuringResolution(t *testing.T) 
 		t.Fatal("snapshot was published after the trusted-facts revision changed")
 	}
 }
-
