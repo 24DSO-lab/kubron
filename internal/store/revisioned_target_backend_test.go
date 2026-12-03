@@ -105,7 +105,7 @@ func TestRevisionedTargetBackendFailsClosedWhenOwnershipIsUnavailable(t *testing
 	backend := &revisionedTargetBackend{
 		Backend: delegate,
 		coord:   coord,
-		owners: snapshotOwnerResolverStub{coord: coord, err: target.ErrUnavailable},
+		owners:  snapshotOwnerResolverStub{coord: coord, err: target.ErrUnavailable},
 	}
 	snapshot := target.TargetSnapshot{
 		ID: "snapshot-1", Owner: owner,
