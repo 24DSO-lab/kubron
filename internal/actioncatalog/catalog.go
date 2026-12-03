@@ -20,6 +20,7 @@ type Catalog struct {
 	mu         sync.RWMutex
 	operations map[Ref]OperationDefinition
 	actions    map[Ref]ActionDefinition
+	historical bool
 }
 
 // New builds the immutable catalog from trusted definitions supplied by application code.
@@ -36,7 +37,7 @@ func NewHistorical(definitions ...Definition) (*Catalog, error) {
 }
 
 func newCatalog(definitions []Definition, historical bool) (*Catalog, error) {
-	c := &Catalog{operations: make(map[Ref]OperationDefinition), actions: make(map[Ref]ActionDefinition)}
+	c := &Catalog{operations: make(map[Ref]OperationDefinition), actions: make(map[Ref]ActionDefinition), historical: historical}
 	for _, definition := range definitions {
 		var err error
 		if historical {
@@ -100,6 +101,7 @@ func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) 
 		return ActionFacts{}, err
 	}
 	return ActionFacts{
+		Historical: c.historical,
 		Operation: operationRef,
 		Action: actionRef,
 		Execution: action.Execution,
