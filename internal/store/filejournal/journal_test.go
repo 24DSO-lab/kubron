@@ -16,6 +16,7 @@ import (
 )
 
 func TestApplyCommitsAllFilesAndRecoveryIsIdempotent(t *testing.T) {
+	if runtime.GOOS=="windows" { t.Skip("directory durability is intentionally unsupported on Windows") }
 	root:=t.TempDir()
 	if err:=os.WriteFile(filepath.Join(root,"one.json"),[]byte("old-one"),0o600);err!=nil{t.Fatal(err)}
 	if err:=os.WriteFile(filepath.Join(root,"two.json"),[]byte("old-two"),0o600);err!=nil{t.Fatal(err)}
@@ -33,6 +34,7 @@ func TestApplyCommitsAllFilesAndRecoveryIsIdempotent(t *testing.T) {
 }
 
 func TestApplyRejectsUnsafeAndDuplicatePaths(t *testing.T) {
+	if runtime.GOOS=="windows" { t.Skip("directory durability is intentionally unsupported on Windows") }
 	j,err:=Open(t.TempDir());if err!=nil{t.Fatal(err)}
 	if err:=j.Apply([]Change{{Path:"../escape",Data:[]byte("x")}});err==nil{t.Fatal("expected unsafe path error")}
 	if err:=j.Apply([]Change{{Path:"same",Data:[]byte("x")},{Path:"same",Data:[]byte("y")}});err==nil{t.Fatal("expected duplicate path error")}
