@@ -5,8 +5,8 @@ package store
 
 import (
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 // NewTargetService собирает target.Service поверх хранилища: backend с критичным аудитом мутаций, доверенный
