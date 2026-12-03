@@ -233,10 +233,7 @@ func NewRegistry(catalogs ...*Catalog) (*Registry, error) {
 		if err != nil {
 			return nil, err
 		}
-		if existing, ok := r.catalogs[version]; ok && existing != catalog {
-			// A SHA-256 collision is not a supported way to alias distinct snapshots.
-			return nil, ErrAlreadyRegistered
-		}
+		// Identical canonical snapshots may be constructed independently; the digest is their identity.
 		r.catalogs[version] = catalog
 	}
 	return r, nil
