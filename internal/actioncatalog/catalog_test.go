@@ -279,3 +279,105 @@ func TestCanonicalizationV1PreservesExistingDefinitionDigest(t *testing.T) {
 		t.Fatalf("canonicalization v1 digest changed: got %s want %s", got, want)
 	}
 }
+
+
+func TestMutatingActionRequiresCompleteSafetyContract(t *testing.T) {
+	cases := map[string]func(*ActionDefinition){
+		"preconditions": func(a *ActionDefinition) { a.Preconditions = nil },
+		"postconditions": func(a *ActionDefinition) { a.Postconditions = nil },
+		"idempotency": func(a *ActionDefinition) { a.Idempotency = ContractRef{} },
+		"verification": func(a *ActionDefinition) { a.Verification = ContractRef{} },
+		"reconciliation": func(a *ActionDefinition) { a.Recovery.Reconciliation = ContractRef{} },
+		"retry classification": func(a *ActionDefinition) { a.Retry = "" },
+		"timeout": func(a *ActionDefinition) { a.Budget.TimeoutMillis = 0 },
+		"target budget": func(a *ActionDefinition) { a.Budget.MaxTargets = 0 },
+		"request budget": func(a *ActionDefinition) { a.Budget.MaxRequests = 0 },
+		"critical audit": func(a *ActionDefinition) { a.Audit.Critical = false },
+		"recovery class": func(a *ActionDefinition) { a.Recovery.Class = "" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			mutate(&def)
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected incomplete mutating contract to fail, got %v", err)
+			}
+		})
+	}
+}
+
+func TestActionMetadataCanonicalizesSetFields(t *testing.T) {
+	a := sampleAction("deployment.scale", 1)
+	b := sampleAction("deployment.scale", 1)
+	b.Targets.AllowedKinds = []ResourceKind{
+		{Group: "batch", Version: "v1", Kind: "Job", Scope: ResourceScopeNamespace},
+		a.Targets.AllowedKinds[0],
+	}
+	a.Targets.AllowedKinds = []ResourceKind{
+		a.Targets.AllowedKinds[0],
+		{Group: "batch", Version: "v1", Kind: "Job", Scope: ResourceScopeNamespace},
+	}
+	a.Authorization.RequiredCapabilities = []CapabilityRequirement{{ID: "workload.scale"}, {ID: "workload.read"}}
+	b.Authorization.RequiredCapabilities = []CapabilityRequirement{{ID: "workload.read"}, {ID: "workload.scale"}}
+	a.Preconditions = []ContractRef{{ID: "target.exists", Version: 1}, {ID: "identity.valid", Version: 2}}
+	b.Preconditions = []ContractRef{{ID: "identity.valid", Version: 2}, {ID: "target.exists", Version: 1}}
+	a.Audit.Events = []string{"action.intent", "action.outcome"}
+	b.Audit.Events = []string{"action.outcome", "action.intent"}
+	ca := mustCatalog(t, actionDefinition(a))
+	cb := mustCatalog(t, actionDefinition(b))
+	av, err := ca.Version()
+	if err != nil { t.Fatal(err) }
+	bv, err := cb.Version()
+	if err != nil { t.Fatal(err) }
+	if av != bv {
+		t.Fatalf("set ordering changed catalog digest: %s != %s", av, bv)
+	}
+}
+
+func TestCatalogRegistryResolvesHistoricalSnapshots(t *testing.T) {
+	v1 := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)))
+	v2 := mustCatalog(t, actionDefinition(sampleAction("deployment.scale", 1)), actionDefinition(sampleAction("deployment.scale", 2)))
+	v1Version, err := v1.Version()
+	if err != nil { t.Fatal(err) }
+	v2Version, err := v2.Version()
+	if err != nil { t.Fatal(err) }
+	registry, err := NewRegistry(v1, v2)
+	if err != nil { t.Fatal(err) }
+	old, err := registry.Resolve(v1Version)
+	if err != nil { t.Fatal(err) }
+	if _, err := old.Action(Ref{ID: "deployment.scale", Version: 1}); err != nil {
+		t.Fatalf("historical action version unavailable: %v", err)
+	}
+	current, err := registry.Resolve(v2Version)
+	if err != nil { t.Fatal(err) }
+	if _, err := current.Action(Ref{ID: "deployment.scale", Version: 2}); err != nil {
+		t.Fatalf("current action version unavailable: %v", err)
+	}
+	if _, err := registry.Resolve("sha256:0000000000000000000000000000000000000000000000000000000000000000"); !errors.Is(err, ErrCatalogVersionNotFound) {
+		t.Fatalf("unknown catalog version was not rejected: %v", err)
+	}
+}
+
+func TestCatalogRejectsInvalidCompensationReference(t *testing.T) {
+	def := sampleAction("deployment.scale", 1)
+	def.Recovery.Class = RecoveryCompensationAction
+	def.Recovery.CompensationAction = &Ref{ID: "missing.compensation", Version: 1}
+	if _, err := New(actionDefinition(def)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected missing compensation action to fail closed, got %v", err)
+	}
+}
+
+func TestCatalogDigestChangesForSafetyContract(t *testing.T) {
+	before := sampleAction("deployment.scale", 1)
+	after := sampleAction("deployment.scale", 1)
+	after.Verification.Version++
+	a := mustCatalog(t, actionDefinition(before))
+	b := mustCatalog(t, actionDefinition(after))
+	av, err := a.Version()
+	if err != nil { t.Fatal(err) }
+	bv, err := b.Version()
+	if err != nil { t.Fatal(err) }
+	if av == bv {
+		t.Fatal("safety contract change did not change catalog digest")
+	}
+}
