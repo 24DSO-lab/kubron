@@ -168,6 +168,14 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open Phase 3 graph: %v", err)
 	}
+	principalForBinding := identitytest.TeamRef("org-1", "team-1", "principal-binding")
+	if _, err := store.Identity.Create(context.Background(), identitytest.NewIdentity(principalForBinding)); err != nil {
+		t.Fatalf("seed principal for CredentialBinding/Grant: %v", err)
+	}
+	servicePrincipal := identitytest.ServiceRef("org-1", "service-coordinator")
+	if _, err := store.Identity.Create(context.Background(), identitytest.NewIdentity(servicePrincipal)); err != nil {
+		t.Fatalf("seed service principal for Delegation: %v", err)
+	}
 
 	commitDone := make(chan error, 1)
 	go func() {
@@ -208,8 +216,16 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 			_, err := store.Identity.Create(ctx, identitytest.NewIdentity(identitytest.TeamRef("org-1", "team-1", "principal-coordinator")))
 			return err
 		}),
-		startMutation("Authorization", func(ctx context.Context) error {
-			_, err := store.Authorization.CreateGrant(ctx, authorizationtest.NewGrant(authorizationtest.TeamPrincipal("org-1", "team-1", "principal-coordinator")))
+		startMutation("CredentialBinding", func(ctx context.Context) error {
+			_, err := store.Identity.PutBinding(ctx, identitytest.NewBinding(principalForBinding, "cluster-1"), 0, "mut-binding", "audit-binding")
+			return err
+		}),
+		startMutation("Authorization Grant", func(ctx context.Context) error {
+			_, err := store.Authorization.CreateGrant(ctx, authorizationtest.NewGrant(principalForBinding))
+			return err
+		}),
+		startMutation("Authorization Delegation", func(ctx context.Context) error {
+			_, err := store.Authorization.CreateDelegation(ctx, authorizationtest.NewDelegation(servicePrincipal, "team-1"))
 			return err
 		}),
 	}
