@@ -42,8 +42,12 @@ func TestPhase3GraphUsesOneOpenedRepositorySet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open Target backend: %v", err)
 	}
-	if targetBackend != graph.Target {
-		t.Fatal("Target service did not receive the graph-owned repository")
+	revisionedTarget, ok := targetBackend.(*revisionedTargetBackend)
+	if !ok {
+		t.Fatal("Target service did not receive the revisioned graph adapter")
+	}
+	if revisionedTarget.Backend != graph.Target || revisionedTarget.coord != graph.Coord || revisionedTarget.owners == nil {
+		t.Fatal("Target adapter is not wired to the graph-owned repository, coordinator, and ownership resolver")
 	}
 	autonomyRepos, err := openAutonomyRepos(st)
 	if err != nil {
