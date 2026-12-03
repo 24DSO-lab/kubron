@@ -245,7 +245,7 @@ func (s *Store) find(d doc, k credential.Key) int {
 
 // Get implements credential.CredentialStore.
 func (s *Store) Get(ctx context.Context, k credential.Key) (credential.Record, error) {
-	if s.coord == nil { return credential.Record{}, credential.ErrUnavailable }
+	if s.coord == nil { return credential.Record{}, revisioncoord.ErrUnavailable }
 	if !s.coord.Held(ctx) { var out credential.Record; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Get(locked,k); return err }); return out, err }
 	if err := k.ValidateAny(); err != nil {
 		return credential.Record{}, err
@@ -267,7 +267,7 @@ func (s *Store) Get(ctx context.Context, k credential.Key) (credential.Record, e
 
 // Put implements credential.CredentialStore.
 func (s *Store) Put(ctx context.Context, r credential.Record, expected int64) (credential.Meta, error) {
-	if s.coord == nil { return credential.Meta{}, credential.ErrUnavailable }
+	if s.coord == nil { return credential.Meta{}, revisioncoord.ErrUnavailable }
 	if !s.coord.Held(ctx) { var out credential.Meta; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Put(locked,r,expected); return err }); return out, err }
 	if err := r.ValidateAny(); err != nil {
 		return credential.Meta{}, err
@@ -311,7 +311,7 @@ func (s *Store) Put(ctx context.Context, r credential.Record, expected int64) (c
 
 // Delete implements credential.CredentialStore.
 func (s *Store) Delete(ctx context.Context, k credential.Key) error {
-	if s.coord == nil { return credential.ErrUnavailable }
+	if s.coord == nil { return revisioncoord.ErrUnavailable }
 	if !s.coord.Held(ctx) { return s.coord.WithExclusive(ctx, func(locked context.Context) error { return s.Delete(locked,k) }) }
 	if err := k.ValidateAny(); err != nil {
 		return err
@@ -322,7 +322,7 @@ func (s *Store) Delete(ctx context.Context, k credential.Key) error {
 
 // DeleteIfVersion implements credential.CredentialStore. The version check and deletion share one file lock.
 func (s *Store) DeleteIfVersion(ctx context.Context, k credential.Key, expectedVersion int64) error {
-	if s.coord == nil { return credential.ErrUnavailable }
+	if s.coord == nil { return revisioncoord.ErrUnavailable }
 	if !s.coord.Held(ctx) { return s.coord.WithExclusive(ctx, func(locked context.Context) error { return s.DeleteIfVersion(locked,k,expectedVersion) }) }
 	if err := k.ValidateAny(); err != nil {
 		return err
@@ -373,7 +373,7 @@ func (s *Store) List(_ context.Context, ownerID string) ([]credential.Meta, erro
 // ListPrincipal implements credential.PrincipalStore: the records of one technical principal, without decrypting.
 // Legacy records never appear here, whatever their owner id.
 func (s *Store) ListPrincipal(ctx context.Context, principal identity.PrincipalRef) ([]credential.Meta, error) {
-	if s.coord == nil { return nil, credential.ErrUnavailable }
+	if s.coord == nil { return nil, revisioncoord.ErrUnavailable }
 	if !s.coord.Held(ctx) { var out []credential.Meta; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.ListPrincipal(locked,principal); return err }); return out, err }
 	if !principal.IsTechnical() || principal.Validate() != nil {
 		return nil, credential.ErrInvalidKey
@@ -399,7 +399,7 @@ func (s *Store) ListPrincipal(ctx context.Context, principal identity.PrincipalR
 
 // Revoke implements credential.CredentialStore.
 func (s *Store) Revoke(ctx context.Context, f credential.RevokeFilter) (int, error) {
-	if s.coord == nil { return 0, credential.ErrUnavailable }
+	if s.coord == nil { return 0, revisioncoord.ErrUnavailable }
 	if !s.coord.Held(ctx) { var out int; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Revoke(locked,f); return err }); return out, err }
 	return s.revoke(ctx, func(r rec) bool { return f.Matches(r.key()) })
 }
@@ -426,7 +426,7 @@ func (s *Store) revoke(ctx context.Context, match func(rec) bool) (int, error) {
 // Rekey re-encrypts every record with the current master key (and the envelope format). Records that
 // cannot be read are left untouched and listed in the report; the error is then ErrRekeyIncomplete.
 func (s *Store) Rekey(ctx context.Context) (credential.RekeyReport, error) {
-	if s.coord == nil { return credential.RekeyReport{}, credential.ErrUnavailable }
+	if s.coord == nil { return credential.RekeyReport{}, revisioncoord.ErrUnavailable }
 	if !s.coord.Held(ctx) { var out credential.RekeyReport; err := s.coord.WithExclusive(ctx, func(locked context.Context) error { var err error; out, err = s.Rekey(locked); return err }); return out, err }
 	unlock, err := s.lock(ctx)
 	if err != nil {
