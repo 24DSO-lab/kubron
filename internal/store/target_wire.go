@@ -18,6 +18,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/store/autonomyrepo"
 	"github.com/24DSO-lab/kubron/internal/store/filetarget"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
@@ -47,6 +48,9 @@ var (
 
 // phase2Dir возвращает каталог данных файловой реализации; ok=false — PostgreSQL.
 func phase2Dir(st Store) (dir string, ok bool) {
+	if wrapped, ok := st.(interface{ BaseStore() Store }); ok {
+		return phase2Dir(wrapped.BaseStore())
+	}
 	switch s := st.(type) {
 	case fileStore:
 		return s.dir, true
@@ -59,6 +63,13 @@ func phase2Dir(st Store) (dir string, ok bool) {
 // OpenTargetBackend возвращает target.Backend хранилища: File — каталог target в каталоге данных, PostgreSQL —
 // pgstore. Неизвестная реализация Store — target.ErrUnavailable (отказ, а не молчаливая подмена).
 func OpenTargetBackend(st Store) (target.Backend, error) {
+	if graphStore, ok := st.(interface{ Phase3Graph() *phase3file.Store }); ok {
+		graph := graphStore.Phase3Graph()
+		if graph == nil || graph.Target == nil {
+			return nil, target.ErrUnavailable
+		}
+		return graph.Target, nil
+	}
 	if p, ok := st.(pgBackend); ok {
 		return p.s.TargetBackend(), nil
 	}
@@ -82,6 +93,13 @@ func OpenTargetBackend(st Store) (target.Backend, error) {
 
 // openAutonomyRepos возвращает НЕаудируемые репозитории Autonomy хранилища (File — каталог autonomy, PostgreSQL — pgstore).
 func openAutonomyRepos(st Store) (autonomyRepos, error) {
+	if graphStore, ok := st.(interface{ Phase3Graph() *phase3file.Store }); ok {
+		graph := graphStore.Phase3Graph()
+		if graph == nil || graph.Autonomy == nil {
+			return nil, autonomy.ErrUnavailable
+		}
+		return graph.Autonomy, nil
+	}
 	if p, ok := st.(pgBackend); ok {
 		return p.s.AutonomyRepositories(), nil
 	}
