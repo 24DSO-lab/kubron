@@ -385,7 +385,9 @@ func (b *FileBackend) guard(ctx context.Context) error {
 
 // mutate выполняет fn над копией снимка и фиксирует результат на диске; changed=false запись не вызывает.
 func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed bool, err error)) error {
-	if b.coord == nil { return ErrUnavailable }
+	if b.coord == nil {
+		return ErrUnavailable
+	}
 	if !b.coord.Held(ctx) {
 		return b.withCoordinator(ctx, func(locked context.Context) error { return b.mutate(locked, fn) })
 	}
@@ -411,7 +413,9 @@ func (b *FileBackend) mutate(ctx context.Context, fn func(s *snapshot) (changed 
 }
 
 func (b *FileBackend) read(ctx context.Context, fn func(s *snapshot) error) error {
-	if b.coord == nil { return ErrUnavailable }
+	if b.coord == nil {
+		return ErrUnavailable
+	}
 	if !b.coord.Held(ctx) {
 		return b.withCoordinator(ctx, func(locked context.Context) error { return b.read(locked, fn) })
 	}
