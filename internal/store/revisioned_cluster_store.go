@@ -10,6 +10,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
 
+// RevisionedClusterStore adapts the legacy cluster catalog to a shared revision fence.
 type RevisionedClusterStore struct {
 	delegate k8s.ClusterStore
 	coord    *revisioncoord.Coordinator
@@ -17,6 +18,7 @@ type RevisionedClusterStore struct {
 
 var _ k8s.ClusterStore = (*RevisionedClusterStore)(nil)
 
+// NewRevisionedClusterStore creates a revision-fenced cluster catalog. It returns nil for missing dependencies.
 func NewRevisionedClusterStore(delegate k8s.ClusterStore, coord *revisioncoord.Coordinator) *RevisionedClusterStore {
 	if delegate == nil || coord == nil {
 		return nil
@@ -43,6 +45,7 @@ func (s *RevisionedClusterStore) KubeconfigPath(id string) string {
 	return ""
 }
 
+// GetWithRevision reads cluster metadata only while the shared coordinator is held.
 func (s *RevisionedClusterStore) GetWithRevision(ctx context.Context, id string) (*k8s.ClusterMeta, error) {
 	if err := s.coord.RequireHeld(ctx); err != nil {
 		return nil, err
@@ -50,6 +53,7 @@ func (s *RevisionedClusterStore) GetWithRevision(ctx context.Context, id string)
 	return s.delegate.Get(id)
 }
 
+// ListWithRevision reads cluster metadata only while the shared coordinator is held.
 func (s *RevisionedClusterStore) ListWithRevision(ctx context.Context) ([]k8s.ClusterMeta, error) {
 	if err := s.coord.RequireHeld(ctx); err != nil {
 		return nil, err
