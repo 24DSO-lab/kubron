@@ -94,19 +94,6 @@ func (r *fakeRec) AppendOutcome(c context.Context, out audit.CriticalOutcome) er
 	return nil
 }
 
-func (r *fakeRec) GetIntent(c context.Context, orgID, eventID string) (audit.CriticalIntent, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if err := c.Err(); err != nil {
-		return audit.CriticalIntent{}, err
-	}
-	in, ok := r.intents[eventID]
-	if !ok || in.OrgID != orgID {
-		return audit.CriticalIntent{}, audit.ErrCriticalNotFound
-	}
-	return in, nil
-}
-
 func (r *fakeRec) GetOutcome(c context.Context, orgID, eventID string) (audit.CriticalOutcome, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
