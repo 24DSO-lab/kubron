@@ -258,7 +258,9 @@ func cloneSchema(in Schema) Schema {
 		}
 	}
 	out.Required = append([]string(nil), in.Required...)
+	sort.Strings(out.Required)
 	out.Enum = append([]string(nil), in.Enum...)
+	sort.Strings(out.Enum)
 	if in.Items != nil {
 		item := cloneSchema(*in.Items)
 		out.Items = &item
