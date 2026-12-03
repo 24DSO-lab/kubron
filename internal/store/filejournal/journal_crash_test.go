@@ -13,6 +13,9 @@ import (
 const crashExitCode = 91
 
 func init() {
+	if os.Getenv("KUBRON_FILEJOURNAL_HELPER") != "1" {
+		return
+	}
 	crashPoint = func(point string) {
 		if os.Getenv("KUBRON_FILEJOURNAL_CRASH_AT") == point {
 			os.Exit(crashExitCode)
