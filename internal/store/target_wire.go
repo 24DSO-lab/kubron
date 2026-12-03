@@ -18,6 +18,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/store/autonomyrepo"
 	"github.com/24DSO-lab/kubron/internal/store/filetarget"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
@@ -47,6 +48,9 @@ var (
 
 // phase2Dir возвращает каталог данных файловой реализации; ok=false — PostgreSQL.
 func phase2Dir(st Store) (dir string, ok bool) {
+	if wrapped, ok := st.(interface{ BaseStore() Store }); ok {
+		return phase2Dir(wrapped.BaseStore())
+	}
 	switch s := st.(type) {
 	case fileStore:
 		return s.dir, true
@@ -59,6 +63,17 @@ func phase2Dir(st Store) (dir string, ok bool) {
 // OpenTargetBackend возвращает target.Backend хранилища: File — каталог target в каталоге данных, PostgreSQL —
 // pgstore. Неизвестная реализация Store — target.ErrUnavailable (отказ, а не молчаливая подмена).
 func OpenTargetBackend(st Store) (target.Backend, error) {
+	if graphStore, ok := st.(interface{ Phase3Graph() *phase3file.Store }); ok {
+		graph := graphStore.Phase3Graph()
+		if graph == nil || graph.Target == nil || graph.Coord == nil {
+			return nil, target.ErrUnavailable
+		}
+		return &revisionedTargetBackend{
+			Backend: graph.Target,
+			coord:   graph.Coord,
+			owners:  NewTargetOwnership(st),
+		}, nil
+	}
 	if p, ok := st.(pgBackend); ok {
 		return p.s.TargetBackend(), nil
 	}
@@ -82,6 +97,13 @@ func OpenTargetBackend(st Store) (target.Backend, error) {
 
 // openAutonomyRepos возвращает НЕаудируемые репозитории Autonomy хранилища (File — каталог autonomy, PostgreSQL — pgstore).
 func openAutonomyRepos(st Store) (autonomyRepos, error) {
+	if graphStore, ok := st.(interface{ Phase3Graph() *phase3file.Store }); ok {
+		graph := graphStore.Phase3Graph()
+		if graph == nil || graph.Autonomy == nil {
+			return nil, autonomy.ErrUnavailable
+		}
+		return graph.Autonomy, nil
+	}
 	if p, ok := st.(pgBackend); ok {
 		return p.s.AutonomyRepositories(), nil
 	}
@@ -161,14 +183,24 @@ type clusterCatalog interface {
 
 type targetOwnership struct {
 	clusters clusterCatalog
-	orgID    string         // "" — локальная область (File/Desktop)
-	dir      auth.Directory // nil — нет Team directory
+	coord    interface {
+		Held(context.Context) bool
+		WithExclusive(context.Context, func(context.Context) error) error
+	}
+	orgID string         // "" — локальная область (File/Desktop)
+	dir   auth.Directory // nil — нет Team directory
 }
 
 // NewTargetOwnership возвращает доверенный target.OwnershipResolver поверх существующего cluster catalog
 // (Store.Clusters) и Directory. Нового каталога не создаёт; OrgID/TeamID из клиентских запросов не принимает.
 func NewTargetOwnership(st Store) target.OwnershipResolver {
-	return targetOwnership{clusters: st.Clusters(), orgID: storeOrg(st), dir: storeDirectory(st)}
+	r := targetOwnership{clusters: st.Clusters(), orgID: storeOrg(st), dir: storeDirectory(st)}
+	if graphStore, ok := st.(interface{ Phase3Graph() *phase3file.Store }); ok {
+		if graph := graphStore.Phase3Graph(); graph != nil {
+			r.coord = graph.Coord
+		}
+	}
+	return r
 }
 
 // ResolveClusterOwner реализует target.OwnershipResolver. Любая неполнота — отказ.
@@ -176,7 +208,28 @@ func (r targetOwnership) ResolveClusterOwner(ctx context.Context, clusterID stri
 	if ctx.Err() != nil || r.clusters == nil {
 		return target.ClusterOwner{}, target.ErrUnavailable
 	}
-	meta, err := r.clusters.Get(clusterID)
+	var meta *k8s.ClusterMeta
+	readOwner := func(readCtx context.Context) error {
+		if revisioned, ok := r.clusters.(interface {
+			GetWithRevision(context.Context, string) (*k8s.ClusterMeta, error)
+		}); ok {
+			if r.coord == nil || !r.coord.Held(readCtx) {
+				return target.ErrUnavailable
+			}
+			var readErr error
+			meta, readErr = revisioned.GetWithRevision(readCtx, clusterID)
+			return readErr
+		}
+		var readErr error
+		meta, readErr = r.clusters.Get(clusterID)
+		return readErr
+	}
+	var err error
+	if r.coord != nil && !r.coord.Held(ctx) {
+		err = r.coord.WithExclusive(ctx, readOwner)
+	} else {
+		err = readOwner(ctx)
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, pgstore.ErrClusterNotFound):
 		return target.ClusterOwner{}, target.ErrNotFound

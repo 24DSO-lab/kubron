@@ -54,12 +54,19 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := Open(t.TempDir(), credential.NewSealer(envelope), testRevisionValidator{}, time.Now)
+	root := t.TempDir()
+	store, err := Open(root, credential.NewSealer(envelope), testRevisionValidator{}, time.Now)
 	if err != nil {
 		t.Fatalf("open Phase 3 File graph: %v", err)
 	}
 	if store.Coord == nil {
 		t.Fatal("shared coordinator is nil")
+	}
+	if _, err := os.Stat(filepath.Join(root, "target")); err != nil {
+		t.Fatalf("existing target data directory was not opened: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "targets")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected parallel target data directory: %v", err)
 	}
 	want := reflect.ValueOf(store.Coord).UnsafePointer()
 	components := []struct {
@@ -143,7 +150,7 @@ func validCoordinatorCommit(t *testing.T, now time.Time) plan.CommitRequest {
 		Target:         plan.TargetBinding{SnapshotRef: "snap-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
 		Identities:     []plan.IdentityBinding{{PrincipalRef: "svc-1", PrincipalRevision: 1, CredentialBindingRef: "cred-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
 		Provenance:     plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}, TriggerKind: "manual", CreatedAt: now},
-		Revisions:      plan.RevisionVector{FenceDomain: "org", FenceRevision: 1, Items: []plan.Revision{{Domain: "autonomy-policy", Ref: "policy-coordinator", Value: 1}, {Domain: "identity", Ref: "svc-1", Value: 1}, {Domain: "target", Ref: "snap-1", Value: 1}}},
+		Revisions:      plan.RevisionVector{FenceDomain: "local", FenceRevision: 1, Items: []plan.Revision{{Domain: "autonomy-policy", Ref: "policy-coordinator", Value: 1}, {Domain: "identity", Ref: "svc-1", Value: 1}, {Domain: "target", Ref: "snap-1", Value: 1}}},
 		Policy:         plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: string(autonomy.Assisted), Risk: 10},
 		Approvals:      plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
 		Expiry:         plan.ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour), ApprovalExpiresAt: now.Add(30 * time.Minute)},
@@ -186,6 +193,19 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 	}
 
 	request := validCoordinatorCommit(t, now)
+	if err := store.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		revision, err := store.Coord.Current(ctx)
+		if err != nil {
+			return err
+		}
+		request.ExpectedRevisions.FenceDomain = "local"
+		request.ExpectedRevisions.FenceRevision = revision
+		request.Plan.Payload.Revisions = request.ExpectedRevisions
+		request.Plan.Digest, err = plan.PayloadDigest(request.Plan.Payload)
+		return err
+	}); err != nil {
+		t.Fatalf("read current fence for commit fixture: %v", err)
+	}
 	commitDone := make(chan error, 1)
 	go func() {
 		_, err := store.Plans.CommitPlan(context.Background(), request)
@@ -265,6 +285,18 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 		if err := <-mutation.done; err != nil {
 			t.Errorf("%s mutation after CommitPlan released coordinator: %v", mutation.name, err)
 		}
+	}
+	if err := store.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		got, err := store.Coord.Current(ctx)
+		if err != nil {
+			return err
+		}
+		if got != 10 {
+			t.Errorf("durable local fence = %d, want 10 after initial epoch, two seed writes and seven protected mutations", got)
+		}
+		return nil
+	}); err != nil {
+		t.Errorf("read durable local fence: %v", err)
 	}
 }
 
@@ -501,5 +533,39 @@ func TestIncompleteRevisionCoordinatorWiringFailsClosed(t *testing.T) {
 	}, Secret: []byte("credential-secret")}
 	if _, err := credentialStore.Put(ctx, record, 0); err == nil {
 		t.Fatalf("Credential store without coordinator = %v, want fail closed", err)
+	}
+}
+
+func TestOpenRepositoriesStagesPlanPersistenceUntilValidatorExists(t *testing.T) {
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "phase3-staged-test"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := OpenRepositories(t.TempDir(), credential.NewSealer(envelope))
+	if err != nil {
+		t.Fatalf("open domain repositories: %v", err)
+	}
+	if store.Plans != nil {
+		t.Fatal("Plan persistence must not open before the trusted validator exists")
+	}
+	coord := store.Coord
+	if err := store.OpenPlans(testRevisionValidator{}, time.Now); err != nil {
+		t.Fatalf("open Plan persistence: %v", err)
+	}
+	if store.Plans == nil || store.Coord != coord {
+		t.Fatal("Plan persistence was not attached to the original graph")
+	}
+	if err := store.OpenPlans(testRevisionValidator{}, time.Now); err == nil {
+		t.Fatal("Plan persistence must only be attached once")
 	}
 }

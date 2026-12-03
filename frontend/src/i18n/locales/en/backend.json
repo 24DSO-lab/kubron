@@ -1173,4 +1173,6 @@
   "nestedRevisionCoordinatorAcquisition": "nested revision coordinator acquisition",
   "fileJournalUnavailable": "file journal unavailable",
   "fileJournalUnsafePath": "file journal unsafe path"
+,
+  "revision fence is unavailable": "revision fence is unavailable"
 }

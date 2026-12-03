@@ -183,7 +183,10 @@ func (b *Backend) groupsBytes(replace target.Group) ([]byte, error) {
 }
 
 // commitGroup durable-записывает состояние с группой g и только потом меняет память.
-func (b *Backend) commitGroup(g target.Group) error {
+func (b *Backend) commitGroup(ctx context.Context, g target.Group) error {
+	if _, err := b.coord.Advance(ctx); err != nil {
+		return target.ErrUnavailable
+	}
 	data, err := b.groupsBytes(g)
 	if err != nil {
 		return target.ErrUnavailable
@@ -262,7 +265,7 @@ func (b *Backend) CreateGroup(ctx context.Context, in target.Group) (target.Grou
 	if _, ok := b.groups[stored.ID]; ok {
 		return target.Group{}, target.ErrAlreadyExists
 	}
-	if err := b.commitGroup(stored); err != nil {
+	if err := b.commitGroup(ctx, stored); err != nil {
 		return target.Group{}, err
 	}
 	return stored.Clone(), nil
@@ -313,7 +316,7 @@ func (b *Backend) UpdateGroup(ctx context.Context, req target.UpdateGroupRequest
 	if err != nil {
 		return target.Group{}, err
 	}
-	if err := b.commitGroup(next); err != nil {
+	if err := b.commitGroup(ctx, next); err != nil {
 		return target.Group{}, err
 	}
 	return next.Clone(), nil
@@ -346,7 +349,7 @@ func (b *Backend) DeactivateGroup(ctx context.Context, req target.DeactivateGrou
 	if err != nil {
 		return target.Group{}, err
 	}
-	if err := b.commitGroup(next); err != nil {
+	if err := b.commitGroup(ctx, next); err != nil {
 		return target.Group{}, err
 	}
 	return next.Clone(), nil
@@ -430,6 +433,9 @@ func (b *Backend) PublishSnapshot(ctx context.Context, s target.TargetSnapshot) 
 	canon := s.Clone()
 	data, err := json.Marshal(snapshotDoc{Version: fileVersion, Snapshot: canon})
 	if err != nil {
+		return target.TargetSnapshot{}, target.ErrUnavailable
+	}
+	if _, err := b.coord.Advance(ctx); err != nil {
 		return target.TargetSnapshot{}, target.ErrUnavailable
 	}
 	if err := b.writeAtomic(b.snapshotsDir(), path, data); err != nil {

@@ -203,7 +203,11 @@ func (f *File) withCoordinator(ctx context.Context, fn func(context.Context) err
 	return err
 }
 
-func (f *File) persist(undo func()) error {
+func (f *File) persist(ctx context.Context, undo func()) error {
+	if _, err := f.coord.Advance(ctx); err != nil {
+		undo()
+		return autonomy.ErrUnavailable
+	}
 	data, err := json.Marshal(fileDoc{
 		Version: fileVersion, Policies: f.pol.flat(), Profiles: f.prof.flat(), Bindings: f.bind.flat(),
 	})
@@ -247,7 +251,7 @@ func create[T any](ctx context.Context, f *File, t *table[T], v T, extra func(T)
 			return err
 		}
 	}
-	return f.persist(t.push(k, t.ops.Clone(v)))
+	return f.persist(ctx, t.push(k, t.ops.Clone(v)))
 }
 
 func get[T any](ctx context.Context, f *File, t *table[T], owner autonomy.OwnerScope, id string) (T, error) {
@@ -333,7 +337,7 @@ func update[T any](ctx context.Context, f *File, t *table[T], owner autonomy.Own
 			return zero, err
 		}
 	}
-	if err := f.persist(t.push(k, t.ops.Clone(next))); err != nil {
+	if err := f.persist(ctx, t.push(k, t.ops.Clone(next))); err != nil {
 		return zero, err
 	}
 	return t.ops.Clone(next), nil
@@ -368,7 +372,7 @@ func deactivate[T any](ctx context.Context, f *File, t *table[T], owner autonomy
 	if err != nil {
 		return zero, err
 	}
-	if err := f.persist(t.push(k, t.ops.Clone(next))); err != nil {
+	if err := f.persist(ctx, t.push(k, t.ops.Clone(next))); err != nil {
 		return zero, err
 	}
 	return t.ops.Clone(next), nil

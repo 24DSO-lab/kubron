@@ -26,6 +26,7 @@ import (
 // Store is the single-process Phase 3 File persistence graph. All components below
 // share Coord; callers must not replace it or open a second coordinator for this root.
 type Store struct {
+	root          string
 	Coord         *revisioncoord.Coordinator
 	Target        *filetarget.Backend
 	Autonomy      *autonomyrepo.File
@@ -35,17 +36,18 @@ type Store struct {
 	Plans         *planfile.Store
 }
 
-// Open constructs the complete File persistence graph. The revision validator is
-// mandatory: Plan commits fail closed if the complete trusted revision vector cannot
-// be validated while Coord is held.
-func Open(root string, sealer *credential.Sealer, revisions interface {
-	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
-}, clock func() time.Time) (*Store, error) {
-	if sealer == nil || revisions == nil {
+// OpenRepositories opens all domain repositories around one durable coordinator.
+// Plan persistence is deliberately staged: the trusted facts resolver needs these
+// repositories, while Plan Commit validation must be configured before Plans open.
+func OpenRepositories(root string, sealer *credential.Sealer) (*Store, error) {
+	if root == "" || sealer == nil {
 		return nil, revisioncoord.ErrUnavailable
 	}
-	coord := revisioncoord.New()
-	t, err := filetarget.Open(filepath.Join(root, "targets"), filetarget.WithRevisionCoordinator(coord))
+	coord, err := revisioncoord.OpenFile(root)
+	if err != nil {
+		return nil, err
+	}
+	t, err := filetarget.Open(filepath.Join(root, "target"), filetarget.WithRevisionCoordinator(coord))
 	if err != nil {
 		return nil, err
 	}
@@ -65,11 +67,61 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 	if err != nil {
 		return nil, err
 	}
-	plans, err := planfile.Open(filepath.Join(root, "plans"), coord, revisions, planfile.Options{Clock: clock})
+	return &Store{
+		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds,
+	}, nil
+}
+
+// OpenPlans attaches Plan persistence after the trusted source validator has been built.
+// It is a one-time startup operation; missing dependencies and duplicate attachment fail closed.
+func (s *Store) OpenPlans(revisions interface {
+	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
+}, clock func() time.Time) error {
+	if s == nil || s.Coord == nil || s.Plans != nil || revisions == nil || s.root == "" {
+		return plan.ErrUnavailable
+	}
+	validator := localFenceValidator{coord: s.Coord, delegate: revisions}
+	plans, err := planfile.Open(filepath.Join(s.root, "plans"), s.Coord, validator, planfile.Options{Clock: clock})
+	if err != nil {
+		return err
+	}
+	s.Plans = plans
+	return nil
+}
+
+// Open preserves the one-step API for callers that already have a trusted validator.
+func Open(root string, sealer *credential.Sealer, revisions interface {
+	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
+}, clock func() time.Time) (*Store, error) {
+	s, err := OpenRepositories(root, sealer)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Plans: plans}, nil
+	if err := s.OpenPlans(revisions, clock); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 var _ target.Backend = (*filetarget.Backend)(nil)
+
+type localFenceValidator struct {
+	coord    *revisioncoord.Coordinator
+	delegate interface {
+		ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
+	}
+}
+
+func (v localFenceValidator) ValidateRevisionVector(ctx context.Context, owner plan.OwnerScope, expected plan.RevisionVector) error {
+	if v.coord == nil || v.delegate == nil || expected.FenceDomain != "local" {
+		return plan.ErrUnavailable
+	}
+	current, err := v.coord.Current(ctx)
+	if err != nil {
+		return plan.ErrUnavailable
+	}
+	if expected.FenceRevision != current {
+		return plan.ErrConflict
+	}
+	return v.delegate.ValidateRevisionVector(ctx, owner, expected)
+}
