@@ -147,7 +147,10 @@ func (s *Store) load() (doc, error) {
 	return d, nil
 }
 
-func (s *Store) save(d doc) error {
+func (s *Store) save(ctx context.Context, d doc) error {
+	if _, err := s.coord.Advance(ctx); err != nil {
+		return revisioncoord.ErrUnavailable
+	}
 	d.Version = formatVersion
 	for _, r := range d.Records {
 		if r.isPrincipal() {
@@ -325,7 +328,7 @@ func (s *Store) Put(ctx context.Context, r credential.Record, expected int64) (c
 	default:
 		return credential.Meta{}, credential.ErrVersionConflict
 	}
-	if err := s.save(d); err != nil {
+	if err := s.save(ctx, d); err != nil {
 		return credential.Meta{}, err
 	}
 	return next.meta(), nil
