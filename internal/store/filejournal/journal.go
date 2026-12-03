@@ -240,6 +240,11 @@ func (j *Journal) rollForward(txDir string, m manifest, phase string) error {
 			return ErrUnavailable
 		}
 		if current == e.New {
+			crashPoint(fmt.Sprintf("%s_before_existing_target_directory_sync_%d", phase, i))
+			if err := syncDirectory(filepath.Dir(target)); err != nil {
+				return ErrUnavailable
+			}
+			crashPoint(fmt.Sprintf("%s_after_existing_target_directory_durable_%d", phase, i))
 			crashPoint(fmt.Sprintf("%s_after_target_%d", phase, i))
 			continue
 		}
