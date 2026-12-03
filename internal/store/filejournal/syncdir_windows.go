@@ -6,8 +6,6 @@
 package filejournal
 
 import (
-	"os"
-
 	"golang.org/x/sys/windows"
 )
 
@@ -31,4 +29,3 @@ func replaceFile(oldPath, newPath string) error {
 	return windows.MoveFileEx(oldName, newName, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
 
-var _ = os.ErrNotExist
