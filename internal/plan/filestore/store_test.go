@@ -147,7 +147,10 @@ func TestCommitPlanAndApprovalPersistenceAreAtomicAndIdempotent(t *testing.T) {
 			TargetDigest: p.Payload.Target.SnapshotDigest, PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
 			Risk: p.Payload.Policy.Risk, OccurredAt: at}
 	}
-	type revokeResult struct { id string; err error }
+	type revokeResult struct {
+		id  string
+		err error
+	}
 	start := make(chan struct{})
 	results := make(chan revokeResult, 2)
 	var wg sync.WaitGroup
@@ -207,7 +210,6 @@ func TestCommitPlanAndApprovalPersistenceAreAtomicAndIdempotent(t *testing.T) {
 	}
 }
 
-
 func approvalFor(p plan.Plan, now time.Time, id string, decision plan.ApprovalDecision) plan.ApprovalEvent {
 	return plan.ApprovalEvent{
 		ID: id, AuditEventID: "audit-" + id, PlanID: p.ID, PlanDigest: p.Digest, Owner: p.Owner,
@@ -231,7 +233,7 @@ func commitForApprovalTest(t *testing.T, s *Store, p plan.Plan, key string) {
 
 func TestAppendApprovalRejectsInvalidRevocationTargets(t *testing.T) {
 	tests := []struct {
-		name string
+		name  string
 		setup func(t *testing.T, s *Store, p plan.Plan, now time.Time, setClock func(time.Time)) string
 	}{
 		{
@@ -330,7 +332,6 @@ func TestAppendApprovalRejectsInvalidRevocationTargets(t *testing.T) {
 		})
 	}
 }
-
 
 func TestCommitPlanFailsClosedWhenRevisionSourceIsUnavailable(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
