@@ -79,7 +79,7 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 var _ target.Backend = (*filetarget.Backend)(nil)
 
 type localFenceValidator struct {
-	coord *revisioncoord.Coordinator
+	coord    *revisioncoord.Coordinator
 	delegate interface {
 		ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
 	}
