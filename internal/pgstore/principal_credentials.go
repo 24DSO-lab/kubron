@@ -17,7 +17,7 @@ var _ credential.PrincipalStore = (*Credentials)(nil)
 func (c *Credentials) getPrincipal(ctx context.Context, k credential.Key) (credential.Record, error) {
 	var (
 		blob []byte
-		m credential.Meta
+		m    credential.Meta
 	)
 	m.Key = k
 	err := c.s.pool.QueryRow(ctx, `
