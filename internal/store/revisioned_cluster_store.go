@@ -45,18 +45,33 @@ func (s *RevisionedClusterStore) KubeconfigPath(id string) string {
 	return ""
 }
 
-// GetWithRevision reads cluster metadata only while the shared coordinator is held.
+// GetWithRevision reads cluster metadata and its shared catalog fence under the same held coordinator.
 func (s *RevisionedClusterStore) GetWithRevision(ctx context.Context, id string) (*k8s.ClusterMeta, error) {
-	if err := s.coord.RequireHeld(ctx); err != nil {
-		return nil, err
+	meta, _, err := s.GetWithFence(ctx, id)
+	return meta, err
+}
+
+// GetWithFence returns the current metadata and exact shared catalog fence while the caller holds the
+// per-store coordinator. Every writer must use this adapter for Save/Delete.
+func (s *RevisionedClusterStore) GetWithFence(ctx context.Context, id string) (*k8s.ClusterMeta, uint64, error) {
+	if s == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil {
+		return nil, 0, revisioncoord.ErrUnavailable
 	}
-	return s.delegate.Get(id)
+	meta, err := s.delegate.Get(id)
+	if err != nil {
+		return nil, 0, err
+	}
+	revision, err := s.coord.Current(ctx)
+	if err != nil || revision == 0 {
+		return nil, 0, revisioncoord.ErrUnavailable
+	}
+	return meta, revision, nil
 }
 
 // ListWithRevision reads cluster metadata only while the shared coordinator is held.
 func (s *RevisionedClusterStore) ListWithRevision(ctx context.Context) ([]k8s.ClusterMeta, error) {
-	if err := s.coord.RequireHeld(ctx); err != nil {
-		return nil, err
+	if s == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil {
+		return nil, revisioncoord.ErrUnavailable
 	}
 	return s.delegate.List()
 }
