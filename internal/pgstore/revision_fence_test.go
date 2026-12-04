@@ -37,7 +37,7 @@ func TestOrganizationRevisionFenceCoversSecurityWriters(t *testing.T) {
 	if _, err := s.pool.Exec(ctx, `INSERT INTO teams (org_id, name) VALUES ($1, 'Fence newly created')`, s.orgID); err != nil {
 		t.Fatal(err)
 	}
-	teamFence = assertFenceAdvanced(t, s, teamFence, "team insert")
+	_ = assertFenceAdvanced(t, s, teamFence, "team insert")
 
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO users (id, org_id, username, password_hash, role, org_role)

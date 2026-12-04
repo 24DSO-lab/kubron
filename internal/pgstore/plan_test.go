@@ -532,7 +532,6 @@ func TestPostgresPlanApprovalRecoversOriginalAuditOutcomeAfterRestart(t *testing
 	}
 }
 
-
 func TestPostgresPlanCommitConcurrentIdempotencyIsAtomic(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
@@ -607,7 +606,6 @@ func TestPostgresPlanCommitConcurrentIdempotencyIsAtomic(t *testing.T) {
 	}
 }
 
-
 func TestPostgresPlanCommitWaitsForFenceWriterAndRejectsStaleVector(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
@@ -671,7 +669,6 @@ func TestPostgresPlanCommitWaitsForFenceWriterAndRejectsStaleVector(t *testing.T
 	}
 }
 
-
 func TestPostgresPlanCommitRollsBackWhenIdempotencyWriteFails(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
@@ -729,7 +726,6 @@ func TestPostgresPlanCommitRollsBackWhenIdempotencyWriteFails(t *testing.T) {
 		t.Fatalf("retry after rolled-back commit: receipt=%+v err=%v", receipt, err)
 	}
 }
-
 
 func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
