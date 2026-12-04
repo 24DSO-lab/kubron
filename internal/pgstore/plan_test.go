@@ -1303,3 +1303,71 @@ func TestPostgresPlanFailsClosedWhenOrganizationFenceIsMissing(t *testing.T) {
 		t.Fatalf("CommitPlan without an organization fence = %v, want unavailable", err)
 	}
 }
+
+func TestPlanRevisionVectorRejectsTeamDelegationForOrganizationOwner(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, _ := pgPlanFixture(t, s, "plan-org-delegation-scope", "audit-plan-org-delegation-scope")
+	delegationID := "delegation-" + p.ID
+	eventID := "audit-" + delegationID
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	if err := s.CriticalRecorder().AppendIntent(ctx, audit.CriticalIntent{
+		EventID: eventID, MutationID: "mutation-" + delegationID, RequestDigest: plan.Digest([]byte(delegationID)),
+		ActorKind: "user", ActorID: "initiator", OrgID: owner.OrganizationID, TeamID: s.teamID,
+		Action: "authorization.delegation.create", ResourceType: "delegation", ResourceID: delegationID,
+		OccurredAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{
+		EventID: eventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	document, err := json.Marshal(map[string]any{
+		"ID": delegationID, "OrgID": owner.OrganizationID, "OwnerTeamID": s.teamID,
+		"ServicePrincipal": map[string]string{
+			"Kind": string(identity.PrincipalService), "ID": p.Payload.Identities[0].PrincipalRef,
+			"OrgID": owner.OrganizationID, "TeamID": "",
+		},
+		"State": "active", "Revision": 1, "ExpiresAt": now.Add(time.Hour).Format(time.RFC3339Nano),
+		"Constraints": map[string]any{}, "LastAuditEventID": eventID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_delegations
+		(delegation_id,org_id,owner_team_id,service_principal_kind,service_principal_id,state,revision,document)
+		VALUES ($1,$2,$3,'service',$4,'active',1,$5::jsonb)`,
+		delegationID, owner.OrganizationID, s.teamID, p.Payload.Identities[0].PrincipalRef, string(document)); err != nil {
+		t.Fatal(err)
+	}
+
+	var fence uint64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
+		owner.OrganizationID).Scan(&fence); err != nil {
+		t.Fatal(err)
+	}
+	items := p.Payload.Revisions.Items
+	p.Payload.Revisions.Items = []plan.Revision{
+		items[0], items[1], {Domain: "delegation", Ref: delegationID, Value: 1}, items[2], items[3],
+	}
+	p.Payload.Revisions.FenceRevision = fence
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var lockedFence uint64
+	if err := tx.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1 FOR UPDATE`,
+		owner.OrganizationID).Scan(&lockedFence); err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePlanRevisionVector(ctx, tx, owner, p); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("organization-owned Plan accepted Team delegation: got %v, want conflict", err)
+	}
+}
+
