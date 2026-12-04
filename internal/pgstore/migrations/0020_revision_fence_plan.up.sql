@@ -78,8 +78,18 @@ BEGIN
  IF TG_OP='UPDATE' AND (old_org IS NULL OR old_org='') THEN
    RAISE EXCEPTION 'unsupported previous organization fence owner' USING ERRCODE='23514';
  END IF;
- PERFORM kubron_advance_org_fence(org);
- IF TG_OP='UPDATE' AND old_org <> org THEN PERFORM kubron_advance_org_fence(old_org); END IF;
+ IF TG_OP='UPDATE' AND old_org <> org THEN
+   -- All cross-organization transfers acquire fence rows in the same order.
+   IF old_org < org THEN
+     PERFORM kubron_advance_org_fence(old_org);
+     PERFORM kubron_advance_org_fence(org);
+   ELSE
+     PERFORM kubron_advance_org_fence(org);
+     PERFORM kubron_advance_org_fence(old_org);
+   END IF;
+ ELSE
+   PERFORM kubron_advance_org_fence(org);
+ END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
 END; $fence_fn$;
 CREATE TRIGGER target_groups_revision_fence AFTER INSERT OR UPDATE OR DELETE ON target_groups FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
