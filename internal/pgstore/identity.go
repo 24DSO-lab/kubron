@@ -334,7 +334,9 @@ func (b *IdentityBackend) UpdateDisplayName(ctx context.Context, ref identity.Pr
 }
 
 func laterIdentityTime(a, b time.Time) time.Time {
-	if b.After(a) { return b }
+	if b.After(a) {
+		return b
+	}
 	return a
 }
 
@@ -377,7 +379,9 @@ func (b *IdentityBackend) PutBinding(ctx context.Context, in identity.Credential
 	if err == nil {
 		if existing.Principal == in.Principal && existing.ClusterID == in.ClusterID &&
 			existing.Revision == 1 && existing.LastMutationID == mutationID && existing.CreatedBy == in.CreatedBy {
-			if e := finishIdentityTx(ctx, tx, nil); e != nil { return identity.CredentialBinding{}, e }
+			if e := finishIdentityTx(ctx, tx, nil); e != nil {
+				return identity.CredentialBinding{}, e
+			}
 			return existing, nil
 		}
 		_ = tx.Rollback(context.Background())
@@ -391,7 +395,9 @@ func (b *IdentityBackend) PutBinding(ctx context.Context, in identity.Credential
 	if err := tx.QueryRow(ctx, `SELECT t.org_id,t.id FROM clusters c JOIN teams t ON t.id=c.team_id WHERE c.id=$1`,
 		in.ClusterID).Scan(&clusterOrg, &clusterTeam); err != nil {
 		_ = tx.Rollback(context.Background())
-		if errors.Is(err, pgx.ErrNoRows) { return identity.CredentialBinding{}, identity.ErrNotFound }
+		if errors.Is(err, pgx.ErrNoRows) {
+			return identity.CredentialBinding{}, identity.ErrNotFound
+		}
 		return identity.CredentialBinding{}, identity.ErrUnavailable
 	}
 	if clusterOrg != owner.OrgID {
@@ -425,7 +431,9 @@ func (b *IdentityBackend) PutBinding(ctx context.Context, in identity.Credential
 		in.ClusterID, string(in.State), in.CreatedAt, string(raw))
 	if err != nil {
 		_ = tx.Rollback(context.Background())
-		if isUnique(err) { return identity.CredentialBinding{}, identity.ErrConflict }
+		if isUnique(err) {
+			return identity.CredentialBinding{}, identity.ErrConflict
+		}
 		return identity.CredentialBinding{}, identity.ErrUnavailable
 	}
 	if err := finishIdentityTx(ctx, tx, nil); err != nil {
@@ -445,7 +453,9 @@ func (b *IdentityBackend) GetBinding(ctx context.Context, principal identity.Pri
 	rows, err := b.s.pool.Query(ctx, `SELECT document FROM identity_credential_bindings
 		WHERE principal_kind=$1 AND principal_id=$2 AND cluster_id=$3
 		ORDER BY created_at DESC,binding_id DESC`, string(principal.Kind), principal.ID, clusterID)
-	if err != nil { return identity.CredentialBinding{}, identity.ErrUnavailable }
+	if err != nil {
+		return identity.CredentialBinding{}, identity.ErrUnavailable
+	}
 	defer rows.Close()
 	live := make([]identity.CredentialBinding, 0, 1)
 	revoked := make([]identity.CredentialBinding, 0, 1)
@@ -455,12 +465,24 @@ func (b *IdentityBackend) GetBinding(ctx context.Context, principal identity.Pri
 		if rows.Scan(&raw) != nil || !strictJSON(raw, &item) || item.Validate() != nil || item.Principal != principal {
 			return identity.CredentialBinding{}, identity.ErrUnavailable
 		}
-		if item.State == identity.BindingRevoked { revoked = append(revoked, item) } else { live = append(live, item) }
+		if item.State == identity.BindingRevoked {
+			revoked = append(revoked, item)
+		} else {
+			live = append(live, item)
+		}
 	}
-	if rows.Err() != nil { return identity.CredentialBinding{}, identity.ErrUnavailable }
-	if len(live) > 1 { return identity.CredentialBinding{}, identity.ErrConflict }
-	if len(live) == 1 { return live[0], nil }
-	if len(revoked) > 0 { return revoked[0], identity.ErrRevoked }
+	if rows.Err() != nil {
+		return identity.CredentialBinding{}, identity.ErrUnavailable
+	}
+	if len(live) > 1 {
+		return identity.CredentialBinding{}, identity.ErrConflict
+	}
+	if len(live) == 1 {
+		return live[0], nil
+	}
+	if len(revoked) > 0 {
+		return revoked[0], identity.ErrRevoked
+	}
 	return identity.CredentialBinding{}, identity.ErrNotFound
 }
 
@@ -468,11 +490,15 @@ func (b *IdentityBackend) ListBindings(ctx context.Context, principal identity.P
 	if b == nil || b.s == nil || b.s.pool == nil || ctx.Err() != nil || principal.Validate() != nil || !principal.IsTechnical() {
 		return nil, identity.ErrInvalid
 	}
-	if _, err := loadIdentity(ctx, b.s.pool, principal, false); err != nil { return nil, err }
+	if _, err := loadIdentity(ctx, b.s.pool, principal, false); err != nil {
+		return nil, err
+	}
 	rows, err := b.s.pool.Query(ctx, `SELECT document FROM identity_credential_bindings
 		WHERE principal_kind=$1 AND principal_id=$2 ORDER BY cluster_id,created_at,binding_id`,
 		string(principal.Kind), principal.ID)
-	if err != nil { return nil, identity.ErrUnavailable }
+	if err != nil {
+		return nil, identity.ErrUnavailable
+	}
 	defer rows.Close()
 	out := make([]identity.CredentialBinding, 0)
 	for rows.Next() {
@@ -483,7 +509,9 @@ func (b *IdentityBackend) ListBindings(ctx context.Context, principal identity.P
 		}
 		out = append(out, item)
 	}
-	if rows.Err() != nil { return nil, identity.ErrUnavailable }
+	if rows.Err() != nil {
+		return nil, identity.ErrUnavailable
+	}
 	return out, nil
 }
 
@@ -499,39 +527,67 @@ func (b *IdentityBackend) transitionBinding(ctx context.Context, id string, expe
 	// rechecked under the row lock before mutation.
 	var orgID string
 	if err := b.s.pool.QueryRow(ctx, `SELECT org_id FROM identity_credential_bindings WHERE binding_id=$1`, id).Scan(&orgID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) { return identity.CredentialBinding{}, identity.ErrNotFound }
+		if errors.Is(err, pgx.ErrNoRows) {
+			return identity.CredentialBinding{}, identity.ErrNotFound
+		}
 		return identity.CredentialBinding{}, identity.ErrUnavailable
 	}
 	tx, err := b.begin(ctx, orgID)
-	if err != nil { return identity.CredentialBinding{}, err }
+	if err != nil {
+		return identity.CredentialBinding{}, err
+	}
 	cur, err := loadIdentityBinding(ctx, tx, id, true)
-	if err != nil { _ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, err }
-	if cur.Principal.OrgID != orgID { _ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, identity.ErrUnavailable }
+	if err != nil {
+		_ = tx.Rollback(context.Background())
+		return identity.CredentialBinding{}, err
+	}
+	if cur.Principal.OrgID != orgID {
+		_ = tx.Rollback(context.Background())
+		return identity.CredentialBinding{}, identity.ErrUnavailable
+	}
 	if cur.LastMutationID == mutationID {
 		if cur.State == next && cur.Revision == expected+1 {
-			if e := finishIdentityTx(ctx, tx, nil); e != nil { return identity.CredentialBinding{}, e }
+			if e := finishIdentityTx(ctx, tx, nil); e != nil {
+				return identity.CredentialBinding{}, e
+			}
 			return cur, nil
 		}
-		_ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, identity.ErrConflict
+		_ = tx.Rollback(context.Background())
+		return identity.CredentialBinding{}, identity.ErrConflict
 	}
 	if cur.Revision != expected {
-		_ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, identity.ErrConflict
+		_ = tx.Rollback(context.Background())
+		return identity.CredentialBinding{}, identity.ErrConflict
 	}
 	if err := identity.ValidateBindingTransition(cur.State, next); err != nil {
 		_ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, err
 	}
 	if next == identity.BindingActive {
 		ident, err := loadIdentity(ctx, tx, cur.Principal, true)
-		if err != nil { _ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, err }
-		if ident.State == identity.IdentityRevoked { _ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, identity.ErrRevoked }
-		if ident.State != identity.IdentityActive { _ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, identity.ErrInvalid }
+		if err != nil {
+		_ = tx.Rollback(context.Background())
+		return identity.CredentialBinding{}, err
+	}
+		if ident.State == identity.IdentityRevoked {
+			_ = tx.Rollback(context.Background())
+			return identity.CredentialBinding{}, identity.ErrRevoked
+		}
+		if ident.State != identity.IdentityActive {
+			_ = tx.Rollback(context.Background())
+			return identity.CredentialBinding{}, identity.ErrInvalid
+		}
 	}
 	cur.State = next
 	cur.Revision++
 	cur.UpdatedAt = laterIdentityTime(time.Now().UTC(), cur.UpdatedAt)
 	cur.LastMutationID, cur.LastAuditEventID = mutationID, auditEventID
-	if err := saveIdentityBinding(ctx, tx, cur); err != nil { _ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, err }
-	if err := finishIdentityTx(ctx, tx, nil); err != nil { return identity.CredentialBinding{}, err }
+	if err := saveIdentityBinding(ctx, tx, cur); err != nil {
+		_ = tx.Rollback(context.Background())
+		return identity.CredentialBinding{}, err
+	}
+	if err := finishIdentityTx(ctx, tx, nil); err != nil {
+		return identity.CredentialBinding{}, err
+	}
 	return cur, nil
 }
 
