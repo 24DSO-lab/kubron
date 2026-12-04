@@ -261,7 +261,7 @@ func (d ActionPolicyDecision) Validate() error {
 		return invalid("action_policy_effective")
 	}
 	if containsString(d.ReasonCodes, "no_applicable_policy") &&
-		(d.Allowed || d.MutatingAllowed || autonomy.Mode(d.Decision) != autonomy.Observe || d.Risk != 0 ||
+		(d.Allowed || d.MutatingAllowed || autonomy.Mode(d.Decision) != autonomy.Observe || d.Risk != 0 || d.Effective.MaxRisk != 0 ||
 			len(d.Policies) != 0 || len(d.Profiles) != 0 || len(d.Bindings) != 0) {
 		return invalid("no_applicable_policy_action")
 	}
@@ -348,7 +348,7 @@ func (p PolicyDecision) Validate() error {
 				return invalid("no_applicable_policy")
 			}
 			for _, action := range p.ActionDecisions {
-				if autonomy.Mode(action.Decision) != autonomy.Observe || action.Allowed || action.MutatingAllowed || action.Risk != 0 {
+				if autonomy.Mode(action.Decision) != autonomy.Observe || action.Allowed || action.MutatingAllowed || action.Risk != 0 || !containsString(action.ReasonCodes, "no_applicable_policy") {
 					return invalid("no_applicable_policy_action")
 				}
 			}

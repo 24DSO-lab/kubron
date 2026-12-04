@@ -88,3 +88,5 @@
 
 
 - [ADR-0067: Exact workload scope and trusted Kubernetes owner chain](0067-exact-workload-scope-and-owner-chain.md)
+
+- [ADR-0068: Per-action autonomy provenance and restrictive Plan composition](0068-per-action-autonomy-provenance.md)
