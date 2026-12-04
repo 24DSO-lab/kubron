@@ -268,6 +268,7 @@ var deniedMethods = map[string]string{
 	"UpdatePlanDraft":        "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
 	"CommitPlanDraft":        "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
 	"GetPlan":                "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
+	"GetPlanDraft":           "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
 	"AppendPlanApproval":     "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
 	"GetPlanApprovalState":   "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
 	"CancelSSOLogin":         "native desktop OIDC login is available only in the desktop application",
