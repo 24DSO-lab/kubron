@@ -22,7 +22,19 @@ import (
 
 // PlanRepository persists immutable Plans and their idempotency receipts in PostgreSQL.
 // The organization fence is the cross-process serialization point shared with domain triggers.
-type PlanRepository struct{ s *Store }
+type PlanRepository struct {
+	s *Store
+	catalogVersion string
+}
+
+// SetCatalogVersion binds this repository view to the server-owned immutable Action Catalog.
+func (r *PlanRepository) SetCatalogVersion(version string) error {
+	if r == nil || r.s == nil || version == "" {
+		return plan.ErrInvalid
+	}
+	r.catalogVersion = version
+	return nil
+}
 
 var _ plan.CommitRepository = (*PlanRepository)(nil)
 
@@ -84,15 +96,19 @@ func decodePlanPrincipalRef(encoded string) (identity.PrincipalRef, error) {
 	return ref, nil
 }
 
-func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
+func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, catalogVersion string) error {
 	targetID := p.Payload.Target.TargetGroupID
 	targetRevision := p.Payload.Target.TargetGroupRevision
 	if targetID == "" || targetRevision == 0 {
 		return plan.ErrUnavailable
 	}
 
+	if catalogVersion == "" || p.Payload.CatalogVersion != catalogVersion {
+		return plan.ErrConflict
+	}
 	expected := map[string]uint64{
 		"target-group/" + targetID: targetRevision,
+		"action-catalog/" + catalogVersion: 1,
 	}
 	switch p.Payload.Policy.Version {
 	case 0:
@@ -526,7 +542,7 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	if fence != req.ExpectedRevisions.FenceRevision {
 		return plan.CommitReceipt{}, plan.ErrConflict
 	}
-	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan); err != nil {
+	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion); err != nil {
 		return plan.CommitReceipt{}, err
 	}
 	if err = validatePlanTargetSnapshot(ctx, tx, req.Owner, req.Plan); err != nil {
