@@ -41,10 +41,10 @@ func TestIdentityBindingSupportsExplicitLocalUserWithoutTechnicalPrincipal(t *te
 		t.Fatalf("valid local-user identity binding rejected: %v", err)
 	}
 	for name, invalidBinding := range map[string]IdentityBinding{
-		"missing user": {Kind: IdentityBindingLocalUser, CredentialVersion: 3, ClusterID: "cluster-1"},
-		"missing credential version": {Kind: IdentityBindingLocalUser, LocalUserID: "user-1", ClusterID: "cluster-1"},
+		"missing user":                 {Kind: IdentityBindingLocalUser, CredentialVersion: 3, ClusterID: "cluster-1"},
+		"missing credential version":   {Kind: IdentityBindingLocalUser, LocalUserID: "user-1", ClusterID: "cluster-1"},
 		"technical principal mixed in": {Kind: IdentityBindingLocalUser, LocalUserID: "user-1", CredentialVersion: 3, ClusterID: "cluster-1", PrincipalRef: "service-1", PrincipalRevision: 1},
-		"unknown kind": {Kind: "system", LocalUserID: "user-1", CredentialVersion: 3, ClusterID: "cluster-1"},
+		"unknown kind":                 {Kind: "system", LocalUserID: "user-1", CredentialVersion: 3, ClusterID: "cluster-1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := invalidBinding.Validate(); err == nil {
