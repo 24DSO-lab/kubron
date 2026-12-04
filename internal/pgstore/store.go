@@ -105,6 +105,22 @@ func (s *Store) Init(ctx context.Context) error {
 	})
 }
 
+// OrganizationRevision reads the current PostgreSQL consistency fence for trusted-facts discovery.
+// It is a read-only snapshot; CommitPlan obtains the same row FOR UPDATE and validates it transactionally.
+func (s *Store) OrganizationRevision(ctx context.Context, orgID string) (uint64, error) {
+	if s == nil || s.pool == nil || orgID == "" || ctx.Err() != nil {
+		return 0, ErrNotInitialized
+	}
+	var revision uint64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, orgID).Scan(&revision); err != nil {
+		return 0, ErrNotInitialized
+	}
+	if revision == 0 {
+		return 0, ErrNotInitialized
+	}
+	return revision, nil
+}
+
 func (s *Store) ready() error {
 	if s.orgID == "" {
 		return ErrNotInitialized
