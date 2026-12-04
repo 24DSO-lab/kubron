@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/jackc/pgx/v5"
@@ -84,6 +85,20 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		"target-group/" + targetID:                      targetRevision,
 		"autonomy-policy/" + p.Payload.Policy.PolicyRef: p.Payload.Policy.PolicyRevision,
 	}
+	identityBindings := make(map[string]plan.IdentityBinding, len(p.Payload.Identities))
+	for _, binding := range p.Payload.Identities {
+		identityKey := "identity/" + binding.PrincipalRef
+		if prior, ok := expected[identityKey]; ok && prior != binding.PrincipalRevision {
+			return plan.ErrConflict
+		}
+		expected[identityKey] = binding.PrincipalRevision
+		bindingKey := "credential-binding/" + binding.CredentialBindingRef
+		if prior, ok := expected[bindingKey]; ok && prior != binding.CredentialBindingRevision {
+			return plan.ErrConflict
+		}
+		expected[bindingKey] = binding.CredentialBindingRevision
+		identityBindings[binding.CredentialBindingRef] = binding
+	}
 	if p.Payload.Policy.ProfileRef != "" {
 		expected["autonomy-profile/"+p.Payload.Policy.ProfileRef] = p.Payload.Policy.ProfileRevision
 	}
@@ -131,6 +146,65 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			if current != item.Value || lifecycle != "active" || ownerKind != string(owner.Kind) {
 				return plan.ErrConflict
 			}
+		case "identity":
+			principalKind := string(identity.PrincipalService)
+			if owner.Kind == plan.OwnerTeam {
+				principalKind = string(identity.PrincipalTeam)
+			}
+			var current uint64
+			var state, auditEventID string
+			err := tx.QueryRow(ctx, `SELECT revision,state,document->>'LastAuditEventID'
+				FROM technical_identities
+				WHERE principal_kind=$1 AND principal_id=$2 AND org_id=$3 AND owner_kind=$4 AND owner_team_id=$5`,
+				principalKind, item.Ref, owner.OrganizationID, string(owner.Kind), owner.TeamID).
+				Scan(&current, &state, &auditEventID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value || state != string(identity.IdentityActive) ||
+				!criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID) {
+				return plan.ErrConflict
+			}
+		case "credential-binding":
+			binding, ok := identityBindings[item.Ref]
+			if !ok {
+				return plan.ErrUnavailable
+			}
+			principalKind := string(identity.PrincipalService)
+			if owner.Kind == plan.OwnerTeam {
+				principalKind = string(identity.PrincipalTeam)
+			}
+			var current uint64
+			var state, storedPrincipalKind, storedPrincipalID, storedOrg, storedTeam, clusterID, auditEventID string
+			err := tx.QueryRow(ctx, `SELECT revision,state,principal_kind,principal_id,org_id,team_id,cluster_id,document->>'LastAuditEventID'
+				FROM identity_credential_bindings WHERE binding_id=$1 AND org_id=$2 AND team_id=$3`,
+				item.Ref, owner.OrganizationID, owner.TeamID).Scan(
+				&current, &state, &storedPrincipalKind, &storedPrincipalID, &storedOrg, &storedTeam, &clusterID, &auditEventID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value || state != string(identity.BindingActive) ||
+				storedPrincipalKind != principalKind || storedPrincipalID != binding.PrincipalRef ||
+				storedOrg != owner.OrganizationID || storedTeam != owner.TeamID || clusterID != binding.ClusterID ||
+				!criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID) {
+				return plan.ErrConflict
+			}
+			var clusterOwned bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(
+				SELECT 1 FROM clusters c JOIN teams t ON t.id=c.team_id
+				WHERE c.id=$1 AND t.org_id=$2 AND ($3='' OR t.id=$3))`,
+				clusterID, owner.OrganizationID, owner.TeamID).Scan(&clusterOwned); err != nil {
+				return plan.ErrUnavailable
+			}
+			if !clusterOwned {
+				return plan.ErrConflict
+			}
 		default:
 			return plan.ErrUnavailable
 		}
@@ -140,6 +214,19 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		return plan.ErrUnavailable
 	}
 	return nil
+}
+
+func criticalOutcomeSucceeded(ctx context.Context, tx pgx.Tx, orgID, eventID string) bool {
+	if eventID == "" {
+		return false
+	}
+	var succeeded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id
+		WHERE o.event_id=$1 AND i.org_id=$2 AND o.result='succeeded')`, eventID, orgID).Scan(&succeeded); err != nil {
+		return false
+	}
+	return succeeded
 }
 
 // validatePlanTargetSnapshot resolves the immutable snapshot row and verifies its canonical content digest.
