@@ -468,6 +468,9 @@ func (b *IdentityBackend) ListBindings(ctx context.Context, principal identity.P
 
 func (b *IdentityBackend) transitionBinding(ctx context.Context, id string, expected uint64, next identity.BindingState,
 	mutationID, auditEventID string) (identity.CredentialBinding, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || ctx.Err() != nil {
+		return identity.CredentialBinding{}, identity.ErrUnavailable
+	}
 	if !identity.ValidID(id) || expected == 0 || !identity.ValidID(mutationID) || !identity.ValidID(auditEventID) {
 		return identity.CredentialBinding{}, identity.ErrInvalid
 	}
