@@ -99,11 +99,17 @@ func (r targetClusterReader) GetObject(ctx context.Context, req target.GetObject
 	defer done()
 	gvk := schema.GroupVersionKind{Group: req.Ref.Group, Version: req.Ref.Version, Kind: req.Ref.Kind}
 	obj, err := o.Reader.Get(cctx, gvk, req.Ref.Namespace, req.Ref.Name)
-	o.End(err)
 	if err != nil {
+		o.End(err)
 		return target.ObservedObject{}, mapTargetReadErr(err)
 	}
-	return observed(cctx, o.Reader, req.Ref.ClusterID, gvk, obj), nil
+	result := observed(cctx, o.Reader, req.Ref.ClusterID, gvk, obj)
+	if result.OwnerChain == nil {
+		o.End(nil, "owner-chain")
+	} else {
+		o.End(nil)
+	}
+	return result, nil
 }
 
 func observed(ctx context.Context, reader opsplatform.Reader, clusterID string, gvk schema.GroupVersionKind, obj *unstructured.Unstructured) target.ObservedObject {
@@ -202,6 +208,7 @@ func (r targetClusterReader) ListObjects(ctx context.Context, req target.ListObj
 		out       []target.ObservedObject
 		truncated bool
 		readErr   error
+		ownerChainPartial bool
 	)
 	seen := map[string]bool{}
 	for _, ns := range namespaces {
@@ -217,12 +224,21 @@ func (r targetClusterReader) ListObjects(ctx context.Context, req target.ListObj
 		}
 		truncated = truncated || res.Truncated
 		for _, item := range res.Items {
-			out = append(out, observed(cctx, o.Reader, req.ClusterID, gvk, &item))
+			observedItem := observed(cctx, o.Reader, req.ClusterID, gvk, &item)
+			if observedItem.OwnerChain == nil {
+				ownerChainPartial = true
+			}
+			out = append(out, observedItem)
 		}
 	}
-	o.End(readErr)
 	if readErr != nil {
+		o.End(readErr)
 		return target.ListObjectsResult{}, mapTargetReadErr(readErr)
+	}
+	if ownerChainPartial {
+		o.End(nil, "owner-chain")
+	} else {
+		o.End(nil)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Namespace != out[j].Namespace {
