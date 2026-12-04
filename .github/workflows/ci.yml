@@ -305,18 +305,20 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/check-migrations.sh
+      - uses: ./.github/actions/linux-build-deps
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/go-build-cache
         with:
           scope: pg
-      - name: Integration tests of the PostgreSQL store
+      - name: Integration tests of the PostgreSQL store and production Web App
         env:
           KUBRON_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/kubron_test?sslmode=disable
         run: |
           psql -c 'CREATE DATABASE kubron_test'
-          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/
+          mkdir -p frontend/dist && touch frontend/dist/.keep
+          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/app/
 
   # Резервная копия восстанавливается (docs/backup.md): данные (пользователь, команда, кластер с секретом) →
   # pg_dump → пустая БД → сервер с тем же ключом входит и расшифровывает секрет; неверный ключ даёт понятную
