@@ -425,7 +425,6 @@ func (p PolicyDecision) Validate() error {
 	return nil
 }
 
- 
 func sameActionPolicyRefs(actions []ActionPolicyDecision, overall []PolicyFactRef, kind string) bool {
 	refs := make(map[string]uint64)
 	for _, action := range actions {
