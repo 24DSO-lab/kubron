@@ -165,14 +165,6 @@ func (a *App) initWebPlan() {
 		fail(plan.ErrUnavailable)
 		return
 	}
-	catalogVersion, err := a.planCatalog.Version()
-	if err != nil { fail(err); return }
-	if err := pg.SetPlanCatalogVersion(catalogVersion); err != nil { fail(err); return }
-	if err := pg.SetPlanActionFactsResolver(func(operationID, actionID string) (bool, error) {
-		facts, err := a.planCatalog.ActionFactsForIDs(operationID, actionID)
-		if err != nil || facts.Historical { return false, plan.ErrUnavailable }
-		return facts.Execution == actioncatalog.ExecutionMutating, nil
-	}); err != nil { fail(err); return }
 	drafts, err := pg.PlanDraftRepository()
 	if err != nil { fail(err); return }
 	commits, err := pg.PlanRepository()
