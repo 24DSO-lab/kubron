@@ -1,13 +1,4 @@
-/
- 
-// SetPlanActionFactsResolver supplies immutable catalog facts needed to revalidate grants inside CommitPlan.
-func (s *Store) SetPlanActionFactsResolver(resolve func(operationID, actionID string) (bool, error)) error {
-	if s == nil || s.pool == nil || resolve == nil {
-		return ErrNotInitialized
-	}
-	s.planActionFactsResolver = resolve
-	return nil
-}/ Copyright 2026 The Kubron Authors
+// Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
 package pgstore
@@ -66,6 +57,15 @@ func (s *Store) SetPlanCatalogVersion(version string) error {
 		return ErrNotInitialized
 	}
 	s.planCatalogVersion = version
+	return nil
+}
+
+// SetPlanActionFactsResolver supplies immutable catalog facts needed to revalidate grants inside CommitPlan.
+func (s *Store) SetPlanActionFactsResolver(resolve func(operationID, actionID string) (bool, error)) error {
+	if s == nil || s.pool == nil || resolve == nil {
+		return ErrNotInitialized
+	}
+	s.planActionFactsResolver = resolve
 	return nil
 }
 
