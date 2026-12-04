@@ -322,6 +322,9 @@ func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profi
 			return nil, nil, nil, err
 		}
 		if applies {
+			if policy.Scope.Kind == autonomy.ScopeWorkload {
+				policy.Scope = scope
+			}
 			applicablePolicies = append(applicablePolicies, policy)
 		}
 	}
@@ -345,6 +348,9 @@ func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profi
 		profile, ok := profileByID[binding.ProfileID]
 		if !ok || profile.Lifecycle != autonomy.Active || !webAutonomyOwnersCompatible(profile.Owner, binding.Owner, targetOwner) {
 			return nil, nil, nil, ErrUnavailable
+		}
+		if binding.Scope.Kind == autonomy.ScopeWorkload {
+			binding.Scope = scope
 		}
 		applicableBindings = append(applicableBindings, binding)
 		applicableProfileIDs[profile.ID] = true
