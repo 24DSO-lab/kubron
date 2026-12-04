@@ -18,6 +18,12 @@
 5. Version 0 сохраняет прежние одиночные поля только для чтения существующих Plan и проверки их прежнего canonical digest. Version 0 не может представлять новый сценарий отсутствия Policy или несколько агрегатов. Новые Plan должны использовать version 1.
 6. Нельзя синтезировать ID или revision. Любой неизвестный формат, смешение полей разных версий или неполный результат оценки приводит к отказу.
 7. Политики остаются ограничениями, а не источником Grants, Delegations или credentials. Нижестоящий уровень не может расширять вышестоящие разрешения; итоговое решение фиксирует все использованные ревизии для аудита и последующей проверки.
+8. Для операции с несколькими Actions сохраняется отдельный полный evaluator result для каждой точной пары Action ID/version. Операционный итог является ограничительной композицией результатов; оценка только первого Action запрещена. Canonicalization сортирует per-Action результаты по ID и version.
+9. Каждый новый TargetSnapshot обязан содержать точное Kubernetes API Resource имя наряду с Group/Version/Kind. Resource нельзя выводить из Kind. Старые snapshots без Resource продолжают читаться для совместимости, но не допускаются к новой object-level authorization; новые resolution без Resource считаются incomplete.
+10. IdentityBinding нового Plan фиксирует также версию credential record. Revision binding и версия зашифрованной credential-записи — разные доменные факты и не заменяют друг друга.
+11. Discovery Policy/Profile/Binding должен быть полным owner-scoped снимком под общим Revision Coordinator. Отсутствие list capability, частичный результат или недоступность источника не эквивалентны пустому набору политик.
+12. Desktop ownership читается через RevisionedClusterStore под тем же shared coordinator, что и Target, Autonomy, Identity, Authorization, Credentials и Plan. Cluster catalog writers обязаны использовать тот же адаптер; fence revision записывается в Plan revision vector. Незащищённый writer означает отказ зависимого Plan.
+
 
 ## Отклонённые альтернативы
 
