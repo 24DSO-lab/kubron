@@ -265,9 +265,15 @@ func (d ActionPolicyDecision) Validate() error {
 			len(d.Policies) != 0 || len(d.Profiles) != 0 || len(d.Bindings) != 0) {
 		return invalid("no_applicable_policy_action")
 	}
-	if err := validatePolicyFactRefs(d.Policies); err != nil { return err }
-	if err := validatePolicyFactRefs(d.Profiles); err != nil { return err }
-	if err := validatePolicyFactRefs(d.Bindings); err != nil { return err }
+	if err := validatePolicyFactRefs(d.Policies); err != nil {
+		return err
+	}
+	if err := validatePolicyFactRefs(d.Profiles); err != nil {
+		return err
+	}
+	if err := validatePolicyFactRefs(d.Bindings); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -425,19 +431,29 @@ func sameActionPolicyRefs(actions []ActionPolicyDecision, overall []PolicyFactRe
 	for _, action := range actions {
 		var values []PolicyFactRef
 		switch kind {
-		case "policy": values = action.Policies
-		case "profile": values = action.Profiles
-		case "binding": values = action.Bindings
-		default: return false
+		case "policy":
+			values = action.Policies
+		case "profile":
+			values = action.Profiles
+		case "binding":
+			values = action.Bindings
+		default:
+			return false
 		}
 		for _, ref := range values {
-			if revision, ok := refs[ref.Ref]; ok && revision != ref.Revision { return false }
+			if revision, ok := refs[ref.Ref]; ok && revision != ref.Revision {
+				return false
+			}
 			refs[ref.Ref] = ref.Revision
 		}
 	}
-	if len(refs) != len(overall) { return false }
+	if len(refs) != len(overall) {
+		return false
+	}
 	for _, ref := range overall {
-		if revision, ok := refs[ref.Ref]; !ok || revision != ref.Revision { return false }
+		if revision, ok := refs[ref.Ref]; !ok || revision != ref.Revision {
+			return false
+		}
 	}
 	return true
 }
@@ -712,8 +728,16 @@ func PolicyDecisionDigest(decision PolicyDecision) (string, error) {
 
 func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.EffectiveConstraints {
 	out := in
-	if in.AllowedActions == nil { out.AllowedActions = nil } else { out.AllowedActions = append(make([]autonomy.ActionRef, 0, len(in.AllowedActions)), in.AllowedActions...) }
-	if in.DeniedActions == nil { out.DeniedActions = nil } else { out.DeniedActions = append(make([]autonomy.ActionRef, 0, len(in.DeniedActions)), in.DeniedActions...) }
+	if in.AllowedActions == nil {
+		out.AllowedActions = nil
+	} else {
+		out.AllowedActions = append(make([]autonomy.ActionRef, 0, len(in.AllowedActions)), in.AllowedActions...)
+	}
+	if in.DeniedActions == nil {
+		out.DeniedActions = nil
+	} else {
+		out.DeniedActions = append(make([]autonomy.ActionRef, 0, len(in.DeniedActions)), in.DeniedActions...)
+	}
 	sort.Slice(out.AllowedActions, func(i, j int) bool {
 		if out.AllowedActions[i].ID != out.AllowedActions[j].ID {
 			return out.AllowedActions[i].ID < out.AllowedActions[j].ID
