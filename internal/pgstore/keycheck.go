@@ -83,10 +83,12 @@ func (s *Store) CheckCredentialKeys(ctx context.Context) error {
 			return err
 		}
 		k.Scope = credential.Scope(scope)
-		if _, err := c.sealer.Open(k, blob, keyID, format); err != nil {
+		plain, err := c.sealer.Open(k, blob, keyID, format)
+		if err != nil {
 			rows.Close()
 			return fmt.Errorf("a stored cluster credential cannot be read with the configured keys: %w", err)
 		}
+		clear(plain)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -108,9 +110,11 @@ func (s *Store) CheckCredentialKeys(ctx context.Context) error {
 		}
 		k.Scope = credential.ScopePrincipal
 		k.Principal = identity.PrincipalRef{Kind: identity.PrincipalKind(kind), ID: id, OrgID: orgID, TeamID: teamID}
-		if _, err := c.sealer.Open(k, blob, keyID, format); err != nil {
+		plain, err := c.sealer.Open(k, blob, keyID, format)
+		if err != nil {
 			return fmt.Errorf("a stored technical credential cannot be read with the configured keys: %w", err)
 		}
+		clear(plain)
 	}
 	return rows.Err()
 }
