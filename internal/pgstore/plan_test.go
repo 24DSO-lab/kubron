@@ -314,7 +314,7 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 	failingAudit := &failOnceOutcomeAudit{
 		CriticalRecorder: baseAudit,
 		CriticalIntentReader: baseAudit.(audit.CriticalIntentReader),
-		fail: true,
+		fail:                 true,
 	}
 	service, err := plan.NewService(plan.ServiceDeps{
 		Drafts: postgresPlanDrafts{draft: draft}, Commits: repo,
