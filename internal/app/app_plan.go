@@ -182,7 +182,7 @@ func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.P
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(storeTimeout)
+	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
 	return svc.UpdateDraft(ctx, actor, owner, id, expectedRevision, payload)
 }
@@ -197,7 +197,7 @@ func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	ctx, cancel := a.opCtx(storeTimeout)
+	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
 	return svc.CommitDraft(ctx, actor, owner, id, expectedRevision, idempotencyKey)
 }
@@ -212,7 +212,7 @@ func (a *App) GetPlan(id string) (plan.Plan, error) {
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	ctx, cancel := a.opCtx(storeTimeout)
+	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
 	return svc.GetPlan(ctx, actor, owner, id)
 }
@@ -228,7 +228,7 @@ func (a *App) AppendPlanApproval(input PlanApprovalInput) (plan.ApprovalEvent, e
 	if err != nil {
 		return plan.ApprovalEvent{}, err
 	}
-	ctx, cancel := a.opCtx(storeTimeout)
+	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
 	committed, err := svc.GetPlan(ctx, actor, owner, input.PlanID)
 	if err != nil {
@@ -262,7 +262,7 @@ func (a *App) GetPlanApprovalState(planID string) (plan.ApprovalSummary, error) 
 	if err != nil {
 		return plan.ApprovalSummary{}, err
 	}
-	ctx, cancel := a.opCtx(storeTimeout)
+	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
 	return svc.ApprovalState(ctx, actor, owner, planID)
 }
