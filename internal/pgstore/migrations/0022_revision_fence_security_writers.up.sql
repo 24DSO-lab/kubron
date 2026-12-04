@@ -37,8 +37,18 @@ BEGIN
     IF TG_OP = 'UPDATE' AND (old_org IS NULL OR old_org = '') THEN
         RAISE EXCEPTION 'unsupported previous team owner fence' USING ERRCODE='23514';
     END IF;
-    PERFORM kubron_advance_org_fence(org);
-    IF TG_OP = 'UPDATE' AND old_org <> org THEN PERFORM kubron_advance_org_fence(old_org); END IF;
+    IF TG_OP = 'UPDATE' AND old_org <> org THEN
+        -- Consistent lock ordering prevents opposite-direction ownership-transfer deadlocks.
+        IF old_org < org THEN
+            PERFORM kubron_advance_org_fence(old_org);
+            PERFORM kubron_advance_org_fence(org);
+        ELSE
+            PERFORM kubron_advance_org_fence(org);
+            PERFORM kubron_advance_org_fence(old_org);
+        END IF;
+    ELSE
+        PERFORM kubron_advance_org_fence(org);
+    END IF;
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
