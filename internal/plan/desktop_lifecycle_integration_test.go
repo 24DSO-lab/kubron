@@ -236,6 +236,10 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	if err != nil {
 		t.Fatalf("authorized GetPlan after restart: %v", err)
 	}
+	replayedAfterRestart, err := service2.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, "lifecycle-commit-key")
+	if err != nil || replayedAfterRestart.ID != committed.ID || replayedAfterRestart.Digest != committed.Digest {
+		t.Fatalf("idempotent Commit replay after restart = %+v, %v", replayedAfterRestart, err)
+	}
 	if reopened.ID != committed.ID || reopened.Digest != committed.Digest ||
 		reopened.Payload.Policy.Version != committed.Payload.Policy.Version ||
 		reopened.Payload.Policy.Decision != committed.Payload.Policy.Decision ||
@@ -297,14 +301,20 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	}
 
 	missingSource := SharedFenceRevisionValidator{Coordinator: graph3.Coord, CurrentUser: func() (*auth.UserInfo, error) { return &user, nil }, RequireLocalUser: true}
-	if err := missingSource.ValidateRevisionVector(ctx, owner, reopened.Payload.Revisions); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("missing catalog revision source = %v, want ErrUnavailable", err)
+	missingErr := graph3.Coord.WithExclusive(ctx, func(locked context.Context) error {
+		return missingSource.ValidateRevisionVector(locked, owner, reopened.Payload.Revisions)
+	})
+	if !errors.Is(missingErr, ErrUnavailable) {
+		t.Fatalf("missing catalog revision source = %v, want ErrUnavailable", missingErr)
 	}
 	unavailableSource := SharedFenceRevisionValidator{
 		Coordinator: graph3.Coord, CurrentUser: func() (*auth.UserInfo, error) { return &user, nil }, RequireLocalUser: true,
 		CatalogVersion: func() (string, error) { return "", errors.New("catalog source unavailable") },
 	}
-	if err := unavailableSource.ValidateRevisionVector(ctx, owner, reopened.Payload.Revisions); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("unavailable catalog revision source = %v, want ErrUnavailable", err)
+	unavailableErr := graph3.Coord.WithExclusive(ctx, func(locked context.Context) error {
+		return unavailableSource.ValidateRevisionVector(locked, owner, reopened.Payload.Revisions)
+	})
+	if !errors.Is(unavailableErr, ErrUnavailable) {
+		t.Fatalf("unavailable catalog revision source = %v, want ErrUnavailable", unavailableErr)
 	}
 }
