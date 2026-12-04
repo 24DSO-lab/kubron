@@ -531,3 +531,78 @@ func TestPostgresPlanApprovalRecoversOriginalAuditOutcomeAfterRestart(t *testing
 		t.Fatalf("second Approval replay changed the original event: %+v, %v", replayed, err)
 	}
 }
+
+
+func TestPostgresPlanCommitConcurrentIdempotencyIsAtomic(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-concurrent-commit", "audit-plan-concurrent-commit")
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "concurrent-plan-commit-key"
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+
+	const workers = 12
+	start := make(chan struct{})
+	type result struct {
+		receipt plan.CommitReceipt
+		err     error
+	}
+	results := make(chan result, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			receipt, err := repo.CommitPlan(ctx, plan.CommitRequest{
+				Owner: owner, IdempotencyKey: key, RequestDigest: requestDigest,
+				ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+			})
+			results <- result{receipt: receipt, err: err}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	created, replayed := 0, 0
+	for result := range results {
+		if result.err != nil {
+			t.Fatalf("concurrent CommitPlan: %v", result.err)
+		}
+		if result.receipt.Plan.ID != p.ID || result.receipt.AuditEventID != p.AuditEventID ||
+			result.receipt.RequestDigest != requestDigest {
+			t.Fatalf("concurrent commit returned a different receipt: %+v", result.receipt)
+		}
+		if result.receipt.Replayed {
+			replayed++
+		} else {
+			created++
+		}
+	}
+	if created != 1 || replayed != workers-1 {
+		t.Fatalf("concurrent commit results: created=%d replayed=%d, want 1 and %d", created, replayed, workers-1)
+	}
+
+	var plans, receipts, intents int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM committed_plans WHERE organization_id=$1 AND plan_id=$2`, owner.OrganizationID, p.ID).Scan(&plans); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM plan_idempotency WHERE organization_id=$1 AND idempotency_key=$2`, owner.OrganizationID, key).Scan(&receipts); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM critical_intents WHERE org_id=$1 AND event_id=$2`, owner.OrganizationID, p.AuditEventID).Scan(&intents); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 1 || receipts != 1 || intents != 1 {
+		t.Fatalf("concurrent commit duplicated durable state: plans=%d receipts=%d intents=%d", plans, receipts, intents)
+	}
+
+	foreignOwner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "different-tenant"}
+	if _, err := repo.GetCommitByIdempotency(ctx, foreignOwner, key); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("foreign tenant Plan receipt lookup = %v, want not found", err)
+	}
+}
