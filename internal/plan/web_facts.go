@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
@@ -322,9 +323,8 @@ func planOwnerFromTarget(owner target.OwnerScope) (OwnerScope, error) {
 
 func encodeTechnicalPrincipal(ref identity.PrincipalRef) (string, error) {
 	if ref.Validate() != nil || !ref.IsTechnical() { return "", ErrUnavailable }
-	raw, err := json.Marshal(ref)
-	if err != nil { return "", ErrUnavailable }
-	return base64.RawURLEncoding.EncodeToString(raw), nil
+	raw := strings.Join([]string{string(ref.Kind), ref.ID, ref.OrgID, ref.TeamID}, "\x00")
+	return base64.RawURLEncoding.EncodeToString([]byte(raw)), nil
 }
 
 func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Context, owner OwnerScope,
