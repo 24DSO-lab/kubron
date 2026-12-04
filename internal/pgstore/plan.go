@@ -116,9 +116,13 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	}
 
 	// The durable intent must precede the protected commit and must describe this exact request.
-	var intentDigest string
-	if err = tx.QueryRow(ctx, `SELECT request_digest FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3`,
-		req.AuditEventID, org, team).Scan(&intentDigest); err != nil || intentDigest != req.RequestDigest {
+	var intentDigest, mutationID, actorKind, actorID, action, resourceType, resourceID string
+	if err = tx.QueryRow(ctx, `SELECT request_digest,mutation_id,actor_kind,actor_id,action,resource_type,resource_id
+		FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3`,
+		req.AuditEventID, org, team).Scan(&intentDigest, &mutationID, &actorKind, &actorID, &action, &resourceType, &resourceID); err != nil ||
+		intentDigest != req.RequestDigest || mutationID != req.Plan.ID ||
+		actorKind != req.Plan.Payload.Provenance.Initiator.Kind || actorID != req.Plan.Payload.Provenance.Initiator.ID ||
+		action != plan.ActionCommit || resourceType != "plan" || resourceID != req.Plan.ID {
 		return plan.CommitReceipt{}, plan.ErrUnavailable
 	}
 	raw, err := json.Marshal(req.Plan)
@@ -285,9 +289,13 @@ func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerSco
 
 	// Every approval has its own durable Critical Audit intent. Its digest must be the
 	// exact append request digest; a missing/foreign intent fails closed.
-	var intentDigest string
-	if err = tx.QueryRow(ctx, `SELECT request_digest FROM critical_intents
-		WHERE event_id=$1 AND org_id=$2 AND team_id=$3`, event.AuditEventID, org, team).Scan(&intentDigest); err != nil || intentDigest != digest {
+	var intentDigest, mutationID, actorKind, actorID, action, resourceType, resourceID string
+	if err = tx.QueryRow(ctx, `SELECT request_digest,mutation_id,actor_kind,actor_id,action,resource_type,resource_id
+		FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3`,
+		event.AuditEventID, org, team).Scan(&intentDigest, &mutationID, &actorKind, &actorID, &action, &resourceType, &resourceID); err != nil ||
+		intentDigest != digest || mutationID != event.ID ||
+		actorKind != event.Approver.Kind || actorID != event.Approver.ID ||
+		action != plan.ActionApprovalAppend || resourceType != "plan-approval" || resourceID != event.ID {
 		return plan.ApprovalReceipt{}, plan.ErrUnavailable
 	}
 
