@@ -433,14 +433,6 @@ func autonomyModelsToPlanRefs[T any](items []T, fields func(T) (string, uint64))
 	return out
 }
 
-func autonomyPolicyRefs(in []autonomy.Revision) []PolicyFactRef {
-	out := make([]PolicyFactRef, 0, len(in))
-	for _, ref := range in {
-		out = append(out, PolicyFactRef{Ref: ref.ID, Revision: ref.Revision})
-	}
-	return out
-}
-
 func desktopSource(count int) autonomy.SourceState {
 	if count == 0 {
 		return autonomy.SourceMissing
