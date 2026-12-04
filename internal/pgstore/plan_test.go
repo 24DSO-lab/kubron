@@ -1447,7 +1447,7 @@ func TestPlanRevisionVectorRejectsTeamDelegationForOrganizationOwner(t *testing.
 		owner.OrganizationID).Scan(&lockedFence); err != nil {
 		t.Fatal(err)
 	}
-	if err := validatePlanRevisionVector(ctx, tx, owner, p); !errors.Is(err, plan.ErrConflict) {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, func(string, string) (bool, error) { return false, nil }); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("organization-owned Plan accepted Team delegation: got %v, want conflict", err)
 	}
 }
