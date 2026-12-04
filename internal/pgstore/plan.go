@@ -413,8 +413,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 					break
 				}
 			}
-			if current != item.Value || state != "active" || owner.Kind != plan.OwnerTeam ||
-				ownerTeamID != owner.TeamID || !matchedService {
+			if current != item.Value || state != "active" || ownerTeamID == "" || !matchedService {
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
