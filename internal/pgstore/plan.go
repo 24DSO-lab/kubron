@@ -786,7 +786,7 @@ func validatePlanTargetSnapshot(ctx context.Context, tx pgx.Tx, owner plan.Owner
 }
 
 func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest) (plan.CommitReceipt, error) {
-	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil ||
+	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil || req.Owner.OrganizationID != r.s.orgID ||
 		req.Plan.Validate() != nil || !req.Plan.Owner.Equal(req.Owner) ||
 		!validPlanIdempotencyKey(req.IdempotencyKey) || !validPlanDigest(req.RequestDigest) || req.AuditEventID == "" ||
 		req.AuditEventID != req.Plan.AuditEventID || req.Plan.Payload.Revisions.FenceDomain != "organization" ||
@@ -934,7 +934,7 @@ func (r *PlanRepository) GetCommitByIdempotency(ctx context.Context, o plan.Owne
 }
 
 func (r *PlanRepository) GetPlan(ctx context.Context, o plan.OwnerScope, id string) (plan.Plan, error) {
-	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || id == "" {
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || o.OrganizationID != r.s.orgID || id == "" {
 		return plan.Plan{}, plan.ErrInvalid
 	}
 	kind, org, team := ownerArgs(o)
