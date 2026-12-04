@@ -334,15 +334,15 @@ func TestDesktopResolverEvaluatesTargetGroupPolicyFromTrustedSnapshot(t *testing
 	provenance := desktopTestProvenance(user, now)
 	policy := autonomy.Policy{
 		ID: "group-policy", Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100},
-		Revision: 11, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    11, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	profile := autonomy.Profile{ID: "org-profile", Owner: owner,
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100},
-		Revision: 17, Lifecycle: autonomy.Active, Provenance: provenance}
+		Revision:    17, Lifecycle: autonomy.Active, Provenance: provenance}
 	binding := autonomy.Binding{ID: "org-binding", ProfileID: profile.ID, Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: target.LocalOrgID},
+		Scope:    autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: target.LocalOrgID},
 		Revision: 18, Lifecycle: autonomy.Active, Provenance: provenance}
 	resolver.d.Autonomy = desktopTestAutonomyFacts([]autonomy.Policy{policy}, []autonomy.Profile{profile}, []autonomy.Binding{binding})
 	facts, err := resolver.ResolvePlanFacts(context.Background(),
@@ -367,7 +367,7 @@ func TestDesktopResolverEvaluatesTargetGroupBindingAndProfile(t *testing.T) {
 		ID: "group-policy", Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100},
-		Revision: 12, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    12, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	profile := autonomy.Profile{
 		ID: "group-profile", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe, MaxRisk: 40},
@@ -375,7 +375,7 @@ func TestDesktopResolverEvaluatesTargetGroupBindingAndProfile(t *testing.T) {
 	}
 	binding := autonomy.Binding{
 		ID: "group-binding", ProfileID: profile.ID, Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
+		Scope:    autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
 		Revision: 14, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	resolver.d.Autonomy = desktopTestAutonomyFacts([]autonomy.Policy{policy}, []autonomy.Profile{profile}, []autonomy.Binding{binding})
@@ -404,13 +404,13 @@ func TestDesktopResolverIgnoresForeignTargetGroupPolicyAndBinding(t *testing.T) 
 	provenance := desktopTestProvenance(user, now)
 	policy := autonomy.Policy{
 		ID: "foreign-group-policy", Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-foreign"},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-foreign"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe, MaxRisk: 100},
-		Revision: 15, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    15, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	binding := autonomy.Binding{
 		ID: "foreign-group-binding", ProfileID: "missing-profile", Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-foreign"},
+		Scope:    autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-foreign"},
 		Revision: 16, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	resolver.d.Autonomy = desktopTestAutonomyFacts([]autonomy.Policy{policy}, nil, []autonomy.Binding{binding})
@@ -441,18 +441,18 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 	name := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeString, MinLength: desktopUint32Ptr(1), MaxLength: desktopUint32Ptr(253)}
 	schema := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeObject,
 		Properties: map[string]actioncatalog.Schema{"kind": kind, "namespace": namespace, "name": name},
-		Required: []string{"kind", "namespace", "name"}}
+		Required:   []string{"kind", "namespace", "name"}}
 	makeAction := func(id string) actioncatalog.ActionDefinition {
 		return actioncatalog.ActionDefinition{
 			ID: id, Version: 1, ContractVersion: actioncatalog.SupportedActionContractVersion,
-			Execution: actioncatalog.ExecutionPlanning,
-			Risk: actioncatalog.Risk{Score: 5, Level: "low", Impact: "diagnostic", BlastRadius: "single-object"},
+			Execution:   actioncatalog.ExecutionPlanning,
+			Risk:        actioncatalog.Risk{Score: 5, Level: "low", Impact: "diagnostic", BlastRadius: "single-object"},
 			InputSchema: schema,
 			Targets: &actioncatalog.TargetConstraints{Scope: actioncatalog.ResourceScopeObject, RequireUID: true,
 				AllowedKinds: []actioncatalog.ResourceKind{{Version: "v1", Kind: "Pod", Resource: "pods", Scope: actioncatalog.ResourceScopeNamespace}}},
 			Authorization: &actioncatalog.AuthorizationRequirements{RequiredLocalPermissions: []string{"read"}},
-			Budget: &actioncatalog.ExecutionBudget{TimeoutMillis: 120000, MaxTargets: 1, MaxRequests: 32},
-			Audit: &actioncatalog.AuditRequirements{Events: []string{"incident.open"}},
+			Budget:        &actioncatalog.ExecutionBudget{TimeoutMillis: 120000, MaxTargets: 1, MaxRequests: 32},
+			Audit:         &actioncatalog.AuditRequirements{Events: []string{"incident.open"}},
 		}
 	}
 	actionA := ActionRef{ID: "incident.open", Version: 1}
@@ -483,20 +483,20 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
 	provenance := desktopTestProvenance(user, now)
 	policyA := autonomy.Policy{ID: "policy-a", Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionA.ID, ActionVersion: actionA.Version},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionA.ID, ActionVersion: actionA.Version},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 80}, Revision: 21, Lifecycle: autonomy.Active, Provenance: provenance}
 	policyB := autonomy.Policy{ID: "policy-b", Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 40}, Revision: 22, Lifecycle: autonomy.Active, Provenance: provenance}
 	profileA := autonomy.Profile{ID: "profile-a", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 70},
 		Revision: 23, Lifecycle: autonomy.Active, Provenance: provenance}
 	bindingA := autonomy.Binding{ID: "binding-a", ProfileID: profileA.ID, Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionA.ID, ActionVersion: actionA.Version},
+		Scope:    autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionA.ID, ActionVersion: actionA.Version},
 		Revision: 24, Lifecycle: autonomy.Active, Provenance: provenance}
 	profileB := autonomy.Profile{ID: "profile-b", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 1},
 		Revision: 25, Lifecycle: autonomy.Active, Provenance: provenance}
 	bindingB := autonomy.Binding{ID: "binding-b", ProfileID: profileB.ID, Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
+		Scope:    autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
 		Revision: 26, Lifecycle: autonomy.Active, Provenance: provenance}
 	resolver.d.Autonomy = desktopTestAutonomyFacts([]autonomy.Policy{policyA, policyB}, []autonomy.Profile{profileA, profileB}, []autonomy.Binding{bindingA, bindingB})
 	facts, err := resolver.ResolvePlanFacts(context.Background(), OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
