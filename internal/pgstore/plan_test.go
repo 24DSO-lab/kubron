@@ -6,6 +6,7 @@ package pgstore
 import (
 	"context"
 	"encoding/json"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -107,6 +109,17 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		binding.ClusterID, string(binding.State), binding.CreatedAt, string(bindingDoc)); err != nil {
 		t.Fatal(err)
 	}
+
+	credentialAuditID := "audit-credential-" + id
+	appendDomainOutcome(credentialAuditID, "credential-mutation-"+id, "credential.put", "credential", bindingID, "cluster-1")
+	credentialKey := credential.Key{ClusterID:"cluster-1", Scope:credential.ScopePrincipal, Principal:principal, BindingID:bindingID}
+	credentialMeta, err := s.Credentials().Put(ctx, credential.Record{
+		Meta:credential.Meta{Key:credentialKey, Kind:credential.KindStatic, LastAuditEventID:credentialAuditID},
+		Secret:[]byte("fixture-only-secret"),
+	}, 0)
+	if err != nil || credentialMeta.Version != 1 {
+		t.Fatalf("create fixture technical credential: %#v, %v", credentialMeta, err)
+	}
 	groupID := "tg-" + id
 	policyID := "policy-" + id
 	visibleScope := planRevisionScopeKey(owner)
@@ -160,16 +173,21 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 			TargetGroupID: groupID, TargetGroupRevision: 1,
 		},
 		Identities: []plan.IdentityBinding{{
-			PrincipalRef: principalID, PrincipalRevision: 1,
-			CredentialBindingRef: bindingID, CredentialBindingRevision: 1, ClusterID: "cluster-1",
+			Kind:plan.IdentityBindingTechnical, PrincipalRef: func() string {
+				raw, _ := json.Marshal(principal)
+				return base64.RawURLEncoding.EncodeToString(raw)
+			}(), PrincipalRevision: 1, CredentialBindingRef: bindingID,
+			CredentialBindingRevision: 1, CredentialVersion: uint64(credentialMeta.Version), ClusterID: "cluster-1",
 		}},
 		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
 		Revisions: plan.RevisionVector{
 			FenceDomain: "organization", FenceRevision: fence,
 			Items: []plan.Revision{
+				{Domain: "action-catalog", Ref: plan.Digest([]byte("catalog")), Value: 1},
 				{Domain: "autonomy-policy", Ref: policyID, Value: 1},
+				{Domain: "credential", Ref: bindingID, Value: uint64(credentialMeta.Version)},
 				{Domain: "credential-binding", Ref: bindingID, Value: 1},
-				{Domain: "identity", Ref: principalID, Value: 1},
+				{Domain: "identity", Ref: base64.RawURLEncoding.EncodeToString(func() []byte { raw, _ := json.Marshal(principal); return raw }()), Value: 1},
 				{Domain: "target-group", Ref: groupID, Value: 1},
 			},
 		},
@@ -179,6 +197,9 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	}
 	digest, err := plan.PayloadDigest(payload)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPlanCatalogVersion(payload.CatalogVersion); err != nil {
 		t.Fatal(err)
 	}
 	p := plan.Plan{ID: id, Owner: owner, Digest: digest, Payload: payload, CommittedAt: now, AuditEventID: auditID}
