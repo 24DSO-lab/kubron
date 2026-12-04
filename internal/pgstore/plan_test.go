@@ -1012,3 +1012,117 @@ func TestPostgresTargetSnapshotsAreImmutable(t *testing.T) {
 		t.Fatal("deleting a published Target Snapshot unexpectedly succeeded")
 	}
 }
+
+
+func TestPostgresPlanCommitSerializesWriterThatStartsAfterFenceLock(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-writer-after-fence", "audit-plan-writer-after-fence")
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+
+	const functionName = "kubron_test_pause_plan_insert"
+	const triggerName = "kubron_test_pause_plan_insert"
+	const lockA, lockB = 78123, 445566
+	if _, err := s.pool.Exec(ctx, `CREATE FUNCTION `+functionName+`() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_advisory_xact_lock(78123, 445566);
+			RETURN NEW;
+		END;
+		$$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `CREATE TRIGGER `+triggerName+` BEFORE INSERT ON committed_plans
+		FOR EACH ROW EXECUTE FUNCTION `+functionName+`()`); err != nil {
+		_, _ = s.pool.Exec(ctx, `DROP FUNCTION `+functionName+`()`)
+		t.Fatal(err)
+	}
+	cleanup := func() {
+		_, _ = s.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON committed_plans`)
+		_, _ = s.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
+	}
+	defer cleanup()
+
+	blocker, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := blocker.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, lockA, lockB); err != nil {
+		_ = blocker.Rollback(ctx)
+		t.Fatal(err)
+	}
+	type commitResult struct {
+		receipt plan.CommitReceipt
+		err     error
+	}
+	commitDone := make(chan commitResult, 1)
+	go func() {
+		receipt, err := repo.CommitPlan(ctx, plan.CommitRequest{
+			Owner: owner, IdempotencyKey: "writer-after-fence-key", RequestDigest: requestDigest,
+			ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+		})
+		commitDone <- commitResult{receipt: receipt, err: err}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waiting int
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname=current_database() AND wait_event='advisory'
+			AND query LIKE 'INSERT INTO committed_plans%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("CommitPlan did not reach the paused committed_plans insert")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	writerDone := make(chan error, 1)
+	go func() {
+		_, err := s.pool.Exec(ctx, `UPDATE target_groups SET revision=revision+1 WHERE id=$1`, p.Payload.Target.TargetGroupID)
+		writerDone <- err
+	}()
+	select {
+	case err := <-writerDone:
+		t.Fatalf("domain writer passed the CommitPlan fence before commit: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-commitDone:
+		if result.err != nil || result.receipt.Plan.ID != p.ID || result.receipt.Replayed {
+			t.Fatalf("Plan commit while writer waits: receipt=%+v err=%v", result.receipt, result.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("CommitPlan did not complete after releasing the test trigger")
+	}
+	select {
+	case err := <-writerDone:
+		if err != nil {
+			t.Fatalf("domain writer after Plan commit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("domain writer did not resume after CommitPlan released the fence")
+	}
+
+	var revision uint64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM target_groups WHERE id=$1`, p.Payload.Target.TargetGroupID).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if revision != p.Payload.Target.TargetGroupRevision+1 {
+		t.Fatalf("target group revision after serialized writer = %d, want %d", revision, p.Payload.Target.TargetGroupRevision+1)
+	}
+	if _, err := repo.GetPlan(ctx, owner, p.ID); err != nil {
+		t.Fatalf("committed Plan missing after later domain mutation: %v", err)
+	}
+}
