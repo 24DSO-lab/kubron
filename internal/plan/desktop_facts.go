@@ -201,10 +201,13 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			return ErrUnavailable
 		}
 
-		policyDecision, policyRefs, profileRefs, bindingRefs := desktopEvaluateAutonomy(
+		policyDecision, policyRefs, profileRefs, bindingRefs, err := desktopEvaluateAutonomy(
 			now, autonomyOwner, scope, snapshot, action.Action, actionFacts,
 			applicablePolicies, applicableProfiles, applicableBindings,
 		)
+		if err != nil {
+			return err
+		}
 		revisionItems := []Revision{
 			{Domain: "phase3-fence", Ref: "local", Value: fence},
 			{Domain: "target-group", Ref: snapshot.GroupID, Value: snapshot.GroupRevision},
@@ -357,7 +360,7 @@ func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope aut
 			Allowed: false, MutatingAllowed: false, Risk: 0, Effective: effective,
 			ReasonCodes: []string{"no_applicable_policy"}, UnknownInputs: []string{"policies"},
 			ActionDecisions: []ActionPolicyDecision{actionDecision},
-		}, nil, nil, nil
+		}, nil, nil, nil, nil
 	}
 	budgetFactsKnown := true
 	for _, policy := range policies {
@@ -384,16 +387,7 @@ func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope aut
 	}
 	results, err := autonomy.EvaluateActions([]autonomy.ActionEvaluation{{Action: autonomy.ActionRef{ID: action.ID, Version: action.Version}, Input: input}})
 	if err != nil || len(results) != 1 {
-		effective := &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0}
-		policyRefs := autonomyModelsToPlanRefs(policies, func(p autonomy.Policy) (string, uint64) { return p.ID, p.Revision })
-		profileRefs := autonomyModelsToPlanRefs(profiles, func(p autonomy.Profile) (string, uint64) { return p.ID, p.Revision })
-		bindingRefs := autonomyModelsToPlanRefs(bindings, func(p autonomy.Binding) (string, uint64) { return p.ID, p.Revision })
-		ad := ActionPolicyDecision{Action: action, Decision: string(autonomy.Observe), Risk: facts.Risk.Score,
-			Effective: effective, ReasonCodes: []string{"policy_unavailable"}, UnknownInputs: []string{"policies"}}
-		decision := PolicyDecision{Version: PolicyDecisionVersion, Decision: string(autonomy.Observe), Risk: facts.Risk.Score,
-			Effective: effective, ReasonCodes: []string{"policy_unavailable"}, UnknownInputs: []string{"policies"},
-			ActionDecisions: []ActionPolicyDecision{ad}, Policies: policyRefs, Profiles: profileRefs, Bindings: bindingRefs}
-		return decision, policyRefs, profileRefs, bindingRefs
+		return PolicyDecision{}, nil, nil, nil, ErrUnavailable
 	}
 	result := results[0].Decision
 	effective := result.Effective
@@ -411,7 +405,7 @@ func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope aut
 	profileRefs := autonomyModelsToPlanRefs(profiles, func(p autonomy.Profile) (string, uint64) { return p.ID, p.Revision })
 	bindingRefs := autonomyModelsToPlanRefs(bindings, func(p autonomy.Binding) (string, uint64) { return p.ID, p.Revision })
 	decision.Policies, decision.Profiles, decision.Bindings = policyRefs, profileRefs, bindingRefs
-	return decision, policyRefs, profileRefs, bindingRefs
+	return decision, policyRefs, profileRefs, bindingRefs, nil
 }
 
 func desktopUserHasPermission(user *auth.UserInfo, required auth.Permission) bool {
