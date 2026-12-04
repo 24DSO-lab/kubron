@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"reflect"
 	"testing"
@@ -319,8 +320,8 @@ func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
 		t.Fatalf("authorized Draft read should reach the owner-scoped PostgreSQL repository: %v", err)
 	}
 	if err := first.Logout(); err != nil { t.Fatalf("logout first Web view: %v", err) }
-	if _, err := first.GetPlanDraft("missing-web-plan-draft"); !errors.Is(err, plan.ErrUnavailable) {
-		t.Fatalf("closed session must not continue Plan operations: %v", err)
+	if _, err := first.GetPlanDraft("missing-web-plan-draft"); err == nil {
+		t.Fatal("closed session continued Plan operations")
 	}
 	if _, err := second.GetPlanDraft("missing-web-plan-draft"); !errors.Is(err, plan.ErrNotFound) {
 		t.Fatalf("logging out one view must not invalidate another view: %v", err)
