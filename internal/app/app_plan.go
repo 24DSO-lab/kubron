@@ -172,6 +172,12 @@ func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
 	if err != nil {
 		return plan.Draft{}, err
 	}
+	if a.webPlan {
+		ctx, cancel := a.opCtx(planOperationTimeout)
+		defer cancel()
+		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
+		if err != nil { return plan.Draft{}, err }
+	}
 	id, err := newPlanDraftID()
 	if err != nil {
 		return plan.Draft{}, err
@@ -196,6 +202,10 @@ func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.P
 	}
 	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
+		if err != nil { return plan.Draft{}, err }
+	}
 	return svc.UpdateDraft(ctx, actor, owner, id, expectedRevision, payload)
 }
 
@@ -214,6 +224,9 @@ func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey
 	}
 	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanCommitDraft(ctx, svc, actor, id, expectedRevision, idempotencyKey)
+	}
 	return svc.CommitDraft(ctx, actor, owner, id, expectedRevision, idempotencyKey)
 }
 
@@ -232,6 +245,9 @@ func (a *App) GetPlanDraft(id string) (plan.Draft, error) {
 	}
 	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanFindDraft(ctx, svc, actor, id)
+	}
 	return svc.GetDraft(ctx, actor, owner, id)
 }
 
@@ -250,6 +266,9 @@ func (a *App) GetPlan(id string) (plan.Plan, error) {
 	}
 	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanFindPlan(ctx, svc, actor, id, auth.PermRead)
+	}
 	return svc.GetPlan(ctx, actor, owner, id)
 }
 
@@ -269,6 +288,9 @@ func (a *App) AppendPlanApproval(input PlanApprovalInput) (plan.ApprovalEvent, e
 	}
 	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanAppendApproval(ctx, svc, actor, input)
+	}
 	committed, err := svc.GetPlan(ctx, actor, owner, input.PlanID)
 	if err != nil {
 		return plan.ApprovalEvent{}, err
@@ -306,5 +328,8 @@ func (a *App) GetPlanApprovalState(planID string) (plan.ApprovalSummary, error) 
 	}
 	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanApprovalState(ctx, svc, actor, planID)
+	}
 	return svc.ApprovalState(ctx, actor, owner, planID)
 }
