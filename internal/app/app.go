@@ -149,7 +149,9 @@ func (a *App) startup(ctx context.Context) {
 	a.initReadiness(a.store)
 	a.initTarget()
 	a.initAutonomy()
-	a.initPlan()
+	if a.planCatalog != nil {
+		a.initPlan()
+	}
 	go a.runBugReportRetry(ctx) // reports that could not be delivered wait in the outbox (desktop only)
 }
 
