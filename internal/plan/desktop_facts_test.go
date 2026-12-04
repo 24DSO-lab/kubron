@@ -181,3 +181,125 @@ func TestDesktopTrustedPlanFactsResolverRejectsStaleTargetGroup(t *testing.T) {
 		t.Fatalf("stale target group error = %v, want ErrConflict", err)
 	}
 }
+
+func TestDesktopApplicableAutonomyPreservesMultipleWorkloadFactsAndRevisions(t *testing.T) {
+	resolver, operation, _, user, now := newDesktopResolverFixture(t, true)
+	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	snapshot := resolver.d.Targets.(desktopTargetStub).snapshot
+	snapshot.Targets[0].OwnerChain = []target.TargetIdentity{
+		{ClusterID: "cluster-1", Group: "apps", Version: "v1", Kind: "ReplicaSet", Resource: "replicasets", Namespace: "default", Name: "api-rs", UID: "rs-uid"},
+		{ClusterID: "cluster-1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "api", UID: "deployment-uid"},
+	}
+	if err := snapshot.Validate(); err != nil {
+		t.Fatalf("snapshot with trusted owner chain is invalid: %v", err)
+	}
+	action := operation.Actions[0].Action
+	scope := autonomy.ScopeRef{
+		Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1",
+		Namespace: "default", ObjectUID: "uid-1", ActionID: action.ID, ActionVersion: action.Version,
+	}
+	provenance := autonomy.Provenance{
+		CreatedByKind: "user", CreatedByID: user.ID, UpdatedByKind: "user", UpdatedByID: user.ID,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	constraints := autonomy.Constraints{ModeCeiling: autonomy.Observe, MaxRisk: 100}
+	workloadScopes := []autonomy.ScopeRef{
+		{Kind: autonomy.ScopeWorkload, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", WorkloadUID: "rs-uid"},
+		{Kind: autonomy.ScopeWorkload, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", WorkloadUID: "deployment-uid"},
+	}
+	policies := []autonomy.Policy{
+		{ID: "policy-rs", Owner: owner, Scope: workloadScopes[0], Constraints: constraints, Revision: 2, Lifecycle: autonomy.Active, Provenance: provenance},
+		{ID: "policy-deployment", Owner: owner, Scope: workloadScopes[1], Constraints: constraints, Revision: 3, Lifecycle: autonomy.Active, Provenance: provenance},
+		{ID: "policy-other-cluster", Owner: owner, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeWorkload, OrganizationID: target.LocalOrgID, ClusterID: "cluster-2", Namespace: "default", Workload: "api"}, Constraints: constraints, Revision: 8, Lifecycle: autonomy.Active, Provenance: provenance},
+		{ID: "policy-other-namespace", Owner: owner, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeWorkload, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "other", Workload: "api"}, Constraints: constraints, Revision: 9, Lifecycle: autonomy.Active, Provenance: provenance},
+	}
+	profiles := []autonomy.Profile{
+		{ID: "profile-rs", Owner: owner, Constraints: constraints, Revision: 4, Lifecycle: autonomy.Active, Provenance: provenance},
+		{ID: "profile-deployment", Owner: owner, Constraints: constraints, Revision: 5, Lifecycle: autonomy.Active, Provenance: provenance},
+	}
+	bindings := []autonomy.Binding{
+		{ID: "binding-rs", ProfileID: "profile-rs", Owner: owner, Scope: workloadScopes[0], Revision: 6, Lifecycle: autonomy.Active, Provenance: provenance},
+		{ID: "binding-deployment", ProfileID: "profile-deployment", Owner: owner, Scope: workloadScopes[1], Revision: 7, Lifecycle: autonomy.Active, Provenance: provenance},
+		{ID: "binding-other-cluster", ProfileID: "missing-profile", Owner: owner, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeWorkload, OrganizationID: target.LocalOrgID, ClusterID: "cluster-2", Namespace: "default", Workload: "api"}, Revision: 10, Lifecycle: autonomy.Active, Provenance: provenance},
+	}
+	matchedPolicies, matchedBindings, matchedProfiles, err := desktopApplicableAutonomy(
+		policies, profiles, bindings, owner, scope, snapshot.GroupID, snapshot.Targets[0],
+	)
+	if err != nil {
+		t.Fatalf("applicable autonomy facts were rejected: %v", err)
+	}
+	if len(matchedPolicies) != 2 || len(matchedBindings) != 2 || len(matchedProfiles) != 2 {
+		t.Fatalf("foreign workload scopes were not filtered or applicable facts were lost: policies=%d bindings=%d profiles=%d",
+			len(matchedPolicies), len(matchedBindings), len(matchedProfiles))
+	}
+	for _, policy := range matchedPolicies {
+		if policy.Scope.Kind != autonomy.ScopeAction || policy.Scope.ActionID != action.ID {
+			t.Fatalf("matched workload policy was not projected to exact action scope: %+v", policy.Scope)
+		}
+	}
+	for _, binding := range matchedBindings {
+		if binding.Scope.Kind != autonomy.ScopeAction || binding.Scope.ActionID != action.ID {
+			t.Fatalf("matched workload binding was not projected to exact action scope: %+v", binding.Scope)
+		}
+	}
+	actionFacts, err := resolver.d.Catalog.ActionFacts(operation.Operation, action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision, policyRefs, profileRefs, bindingRefs, err := desktopEvaluateAutonomy(
+		now, owner, scope, snapshot, action, actionFacts, matchedPolicies, matchedProfiles, matchedBindings,
+	)
+	if err != nil {
+		t.Fatalf("multiple workload facts could not be evaluated: %v", err)
+	}
+	if decision.NoApplicablePolicy || len(policyRefs) != 2 || len(profileRefs) != 2 || len(bindingRefs) != 2 ||
+		len(decision.ActionDecisions) != 1 {
+		t.Fatalf("per-action facts/revisions were lost: decision=%+v policies=%+v profiles=%+v bindings=%+v",
+			decision, policyRefs, profileRefs, bindingRefs)
+	}
+	if err := decision.Validate(); err != nil {
+		t.Fatalf("multi-fact policy decision is invalid: %v", err)
+	}
+	assertPolicyFactRevisions(t, decision.ActionDecisions[0].Policies, map[string]uint64{"policy-rs": 2, "policy-deployment": 3})
+	assertPolicyFactRevisions(t, decision.ActionDecisions[0].Profiles, map[string]uint64{"profile-rs": 4, "profile-deployment": 5})
+	assertPolicyFactRevisions(t, decision.ActionDecisions[0].Bindings, map[string]uint64{"binding-rs": 6, "binding-deployment": 7})
+}
+
+func assertPolicyFactRevisions(t *testing.T, got []PolicyFactRef, want map[string]uint64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("policy fact reference count = %d, want %d: %+v", len(got), len(want), got)
+	}
+	for _, ref := range got {
+		revision, ok := want[ref.Ref]
+		if !ok || revision != ref.Revision {
+			t.Fatalf("policy fact revision mismatch for %q: got %d, want %d", ref.Ref, ref.Revision, revision)
+		}
+		delete(want, ref.Ref)
+	}
+	if len(want) != 0 {
+		t.Fatalf("policy fact references missing: %+v", want)
+	}
+}
+
+func TestDesktopAggregateActionDecisionsFailsClosedOnEmptyAllowlistIntersection(t *testing.T) {
+	effectiveA := autonomy.EffectiveConstraints{
+		Mode: autonomy.Assisted, MaxRisk: 60,
+		AllowedActions: []autonomy.ActionRef{{ID: "action-a", Version: 1}},
+	}
+	effectiveB := autonomy.EffectiveConstraints{
+		Mode: autonomy.Assisted, MaxRisk: 50,
+		AllowedActions: []autonomy.ActionRef{{ID: "action-b", Version: 1}},
+	}
+	actions := []ActionPolicyDecision{
+		{Action: ActionRef{ID: "action-a", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, MutatingAllowed: true, Risk: 20, Effective: &effectiveA, Policies: []PolicyFactRef{{Ref: "policy-a", Revision: 1}}},
+		{Action: ActionRef{ID: "action-b", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, MutatingAllowed: true, Risk: 30, Effective: &effectiveB, Policies: []PolicyFactRef{{Ref: "policy-b", Revision: 2}}},
+	}
+	decision := desktopAggregateActionDecisions(actions, []PolicyFactRef{{Ref: "policy-a", Revision: 1}, {Ref: "policy-b", Revision: 2}}, nil, nil)
+	if decision.Allowed || decision.MutatingAllowed || !containsString(decision.ReasonCodes, "action_allowlist_conflict") {
+		t.Fatalf("empty allowlist intersection was not restrictive: %+v", decision)
+	}
+	if err := decision.Validate(); err != nil {
+		t.Fatalf("restrictive aggregate is invalid: %v", err)
+	}
+}

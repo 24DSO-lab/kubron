@@ -4,7 +4,9 @@
 package target_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -614,5 +616,36 @@ func TestReasonCodesDocumented(t *testing.T) {
 		if !strings.Contains(doc, "`"+string(c)+"`") {
 			t.Errorf("reason code %q is not documented in ADR-0055", c)
 		}
+	}
+}
+
+func TestResolvedTargetJSONPreservesLegacyDigestAndKnownRootState(t *testing.T) {
+	identity := target.TargetIdentity{
+		ClusterID: "cluster-1", Version: "v1", Kind: "Pod", Resource: "pods",
+		Namespace: "default", Name: "api", UID: "pod-uid",
+	}
+	legacyJSON, err := json.Marshal(target.ResolvedTarget{Identity: identity, ResourceVersion: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(legacyJSON, []byte(`"OwnerChain"`)) {
+		t.Fatalf("unavailable legacy owner chain changed the old JSON digest: %s", legacyJSON)
+	}
+
+	rootJSON, err := json.Marshal(target.ResolvedTarget{
+		Identity: identity, ResourceVersion: "1", OwnerChain: []target.TargetIdentity{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(rootJSON, []byte(`"OwnerChain":[]`)) {
+		t.Fatalf("known root owner chain was not serialized distinctly: %s", rootJSON)
+	}
+	var decoded target.ResolvedTarget
+	if err := json.Unmarshal(rootJSON, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.OwnerChain == nil {
+		t.Fatal("known empty owner chain decoded as unavailable")
 	}
 }

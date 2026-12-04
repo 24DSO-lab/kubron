@@ -124,3 +124,13 @@ func AllowedKinds() []schema.GroupKind {
 	}
 	return out
 }
+
+// ResourceFor returns the exact allowlisted Kubernetes API resource and namespace scope for a GVK.
+// It is used to resolve trusted OwnerReferences without inferring plural resource names from Kind.
+func ResourceFor(gvk schema.GroupVersionKind) (resource string, namespaced bool, ok bool) {
+	gvr, info, err := resolve(gvk)
+	if err != nil {
+		return "", false, false
+	}
+	return gvr.Resource, info.namespaced, true
+}

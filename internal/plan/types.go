@@ -231,6 +231,9 @@ type ActionPolicyDecision struct {
 	Effective       *autonomy.EffectiveConstraints `json:"effective,omitempty"`
 	ReasonCodes     []string                       `json:"reason_codes,omitempty"`
 	UnknownInputs   []string                       `json:"unknown_inputs,omitempty"`
+	Policies        []PolicyFactRef                `json:"policies,omitempty"`
+	Profiles        []PolicyFactRef                `json:"profiles,omitempty"`
+	Bindings        []PolicyFactRef                `json:"bindings,omitempty"`
 }
 
 func (d ActionPolicyDecision) Validate() error {
@@ -256,6 +259,20 @@ func (d ActionPolicyDecision) Validate() error {
 	}
 	if effective.Validate() != nil {
 		return invalid("action_policy_effective")
+	}
+	if containsString(d.ReasonCodes, "no_applicable_policy") &&
+		(d.Allowed || d.MutatingAllowed || autonomy.Mode(d.Decision) != autonomy.Observe || d.Risk != 0 || d.Effective.MaxRisk != 0 ||
+			len(d.Policies) != 0 || len(d.Profiles) != 0 || len(d.Bindings) != 0) {
+		return invalid("no_applicable_policy_action")
+	}
+	if err := validatePolicyFactRefs(d.Policies); err != nil {
+		return err
+	}
+	if err := validatePolicyFactRefs(d.Profiles); err != nil {
+		return err
+	}
+	if err := validatePolicyFactRefs(d.Bindings); err != nil {
+		return err
 	}
 	return nil
 }
@@ -353,6 +370,22 @@ func (p PolicyDecision) Validate() error {
 		if err := validatePolicyFactRefs(p.Bindings); err != nil {
 			return err
 		}
+		// Version 1 was emitted only for single-Action Plans and has no per-Action reference lists.
+		if p.Version == PolicyDecisionVersion {
+			for _, action := range p.ActionDecisions {
+				if containsString(action.ReasonCodes, "no_applicable_policy") &&
+					(len(action.Policies)+len(action.Profiles)+len(action.Bindings) != 0 ||
+						action.Allowed || action.MutatingAllowed || autonomy.Mode(action.Decision) != autonomy.Observe ||
+						action.Risk != 0 || action.Effective == nil || action.Effective.MaxRisk != 0) {
+					return invalid("no_applicable_policy_action")
+				}
+			}
+			if !actionPolicyRefsSubset(p.ActionDecisions, p.Policies, "policy") ||
+				!actionPolicyRefsSubset(p.ActionDecisions, p.Profiles, "profile") ||
+				!actionPolicyRefsSubset(p.ActionDecisions, p.Bindings, "binding") {
+				return invalid("action_policy_reference_union")
+			}
+		}
 		if p.MutatingAllowed && !p.Allowed {
 			return invalid("policy_mutating_without_allow")
 		}
@@ -387,6 +420,35 @@ func (p PolicyDecision) Validate() error {
 		}
 	}
 	return nil
+}
+
+func actionPolicyRefsSubset(actions []ActionPolicyDecision, overall []PolicyFactRef, kind string) bool {
+	refs := make(map[string]uint64, len(overall))
+	for _, ref := range overall {
+		if revision, ok := refs[ref.Ref]; ok && revision != ref.Revision {
+			return false
+		}
+		refs[ref.Ref] = ref.Revision
+	}
+	for _, action := range actions {
+		var values []PolicyFactRef
+		switch kind {
+		case "policy":
+			values = action.Policies
+		case "profile":
+			values = action.Profiles
+		case "binding":
+			values = action.Bindings
+		default:
+			return false
+		}
+		for _, ref := range values {
+			if revision, ok := refs[ref.Ref]; !ok || revision != ref.Revision {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func validatePolicyFactRefs(refs []PolicyFactRef) error {
@@ -629,6 +691,9 @@ func canonicalPolicyDecision(in PolicyDecision) PolicyDecision {
 	for i := range out.ActionDecisions {
 		out.ActionDecisions[i].ReasonCodes = uniqueSorted(out.ActionDecisions[i].ReasonCodes)
 		out.ActionDecisions[i].UnknownInputs = uniqueSorted(out.ActionDecisions[i].UnknownInputs)
+		out.ActionDecisions[i].Policies = canonicalPolicyFactRefs(in.ActionDecisions[i].Policies)
+		out.ActionDecisions[i].Profiles = canonicalPolicyFactRefs(in.ActionDecisions[i].Profiles)
+		out.ActionDecisions[i].Bindings = canonicalPolicyFactRefs(in.ActionDecisions[i].Bindings)
 		if in.ActionDecisions[i].Effective != nil {
 			effective := canonicalEffectiveConstraints(*in.ActionDecisions[i].Effective)
 			out.ActionDecisions[i].Effective = &effective

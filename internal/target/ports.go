@@ -75,9 +75,11 @@ type OwnershipResolver interface {
 // ObservedObject — объект, наблюдаемый ClusterReader'ом. UID может оказаться пустым (тогда цель не включается
 // в snapshot: target_identity_incomplete). ResourceVersion хранится отдельно от identity.
 type ObservedObject struct {
-	Group   string
-	Version string
-	Kind    string
+	// OwnerChain is the trusted controller-owner chain, nearest owner first. Nil means unavailable; empty means root.
+	OwnerChain []TargetIdentity
+	Group      string
+	Version    string
+	Kind       string
 	// Resource is the exact Kubernetes API resource name; it must not be inferred from Kind.
 	Resource        string
 	Namespace       string

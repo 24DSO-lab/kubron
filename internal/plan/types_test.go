@@ -202,7 +202,7 @@ func TestPolicyDecisionVersionOneRetainsAllAppliedRevisions(t *testing.T) {
 	p := PolicyDecision{
 		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 40,
 		Effective:       &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 40},
-		ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 40}}},
+		ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 40}, Policies: []PolicyFactRef{{Ref: "org-policy", Revision: 2}, {Ref: "cluster-policy", Revision: 7}}, Profiles: []PolicyFactRef{{Ref: "profile-a", Revision: 3}, {Ref: "profile-b", Revision: 5}}, Bindings: []PolicyFactRef{{Ref: "binding-a", Revision: 4}, {Ref: "binding-b", Revision: 6}}}},
 		Allowed:         true,
 		Policies:        []PolicyFactRef{{Ref: "org-policy", Revision: 2}, {Ref: "cluster-policy", Revision: 7}},
 		Profiles:        []PolicyFactRef{{Ref: "profile-a", Revision: 3}, {Ref: "profile-b", Revision: 5}},
@@ -246,7 +246,7 @@ func TestPolicyDecisionCanonicalDigestIsOrderIndependent(t *testing.T) {
 	p.Policy = PolicyDecision{
 		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 20,
 		Effective:       &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20},
-		ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20}}},
+		ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20}, Policies: []PolicyFactRef{{Ref: "z-policy", Revision: 2}, {Ref: "a-policy", Revision: 1}}, Profiles: []PolicyFactRef{{Ref: "z-profile", Revision: 4}, {Ref: "a-profile", Revision: 3}}, Bindings: []PolicyFactRef{{Ref: "z-binding", Revision: 6}, {Ref: "a-binding", Revision: 5}}}},
 		Allowed:         true,
 		Policies:        []PolicyFactRef{{Ref: "z-policy", Revision: 2}, {Ref: "a-policy", Revision: 1}},
 		Profiles:        []PolicyFactRef{{Ref: "z-profile", Revision: 4}, {Ref: "a-profile", Revision: 3}},
@@ -274,7 +274,7 @@ func TestPolicyDecisionVersionOneRetainsEveryActionDecision(t *testing.T) {
 		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 60},
 		Policies:  []PolicyFactRef{{Ref: "policy-1", Revision: 2}},
 		ActionDecisions: []ActionPolicyDecision{
-			{Action: ActionRef{ID: "act.z", Version: 2}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 60}},
+			{Action: ActionRef{ID: "act.z", Version: 2}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 60}, Policies: []PolicyFactRef{{Ref: "policy-1", Revision: 2}}},
 			{Action: ActionRef{ID: "act.a", Version: 1}, Decision: string(autonomy.Observe), Allowed: false, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe}},
 		},
 	}

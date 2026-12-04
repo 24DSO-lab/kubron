@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -46,6 +47,9 @@ func obj(ns, name, uid, rv string) unstructured.Unstructured {
 }
 
 func (f *fakeKubeReader) Get(ctx context.Context, _ schema.GroupVersionKind, ns, name string) (*unstructured.Unstructured, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if f.block {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -61,6 +65,9 @@ func (f *fakeKubeReader) Get(ctx context.Context, _ schema.GroupVersionKind, ns,
 }
 
 func (f *fakeKubeReader) List(ctx context.Context, _ schema.GroupVersionKind, opts opsplatform.ListOptions) (*opsplatform.ListResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.lastList = opts
 	f.lists = append(f.lists, opts)
 	if f.block {
@@ -110,10 +117,11 @@ func newHarness(kube *fakeKubeReader) *readerHarness {
 		if h.beginErr != nil {
 			return nil, nil, h.beginErr
 		}
+		opCtx, cancel := context.WithCancel(context.Background())
 		op := opsplatform.NewOp(&opsplatform.Op{Initiator: h.user, Reader: kube, StartedAt: time.Now()}, opsplatform.Hooks{
-			End: func(err error, _ ...string) { h.ends.Add(1); h.endErrs = append(h.endErrs, err) },
+			End: func(err error, _ ...string) { h.ends.Add(1); h.endErrs = append(h.endErrs, err); cancel() },
 		})
-		return context.Background(), op, nil
+		return opCtx, op, nil
 	}}
 	return h
 }
@@ -130,8 +138,8 @@ func TestGetObjectReturnsOnlyIdentityThroughThePlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := target.ObservedObject{Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "web", Name: "api", UID: "uid-1", ResourceVersion: "42"}
-	if got != want {
+	want := target.ObservedObject{Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api", UID: "uid-1", ResourceVersion: "42", OwnerChain: []target.TargetIdentity{}}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	// Платформенный путь: право read, нужный кластер, одна операция и ровно один End.
@@ -140,6 +148,40 @@ func TestGetObjectReturnsOnlyIdentityThroughThePlatform(t *testing.T) {
 	}
 	if h.ends.Load() != 1 || h.endErrs[0] != nil {
 		t.Fatalf("End calls = %d %v, want exactly one success", h.ends.Load(), h.endErrs)
+	}
+}
+
+func TestGetObjectCapturesExactControllerOwnerChain(t *testing.T) {
+	pod := obj("web", "api", "pod-uid", "42")
+	rs := obj("web", "api-rs", "rs-uid", "41")
+	deployment := obj("web", "api-deployment", "deployment-uid", "40")
+	controller := true
+	pod.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "api-rs", UID: types.UID("rs-uid"), Controller: &controller,
+	}})
+	rs.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: "apps/v1", Kind: "Deployment", Name: "api-deployment", UID: types.UID("deployment-uid"), Controller: &controller,
+	}})
+	h := newHarness(&fakeKubeReader{objects: map[string]unstructured.Unstructured{
+		"web/api": pod, "web/api-rs": rs, "web/api-deployment": deployment,
+	}})
+	got, err := h.reader.GetObject(context.Background(), target.GetObjectRequest{
+		Requester: u1, Ref: target.ObjectRef{ClusterID: "c1", Group: "", Version: "v1", Kind: "Pod", Namespace: "web", Name: "api"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Resource != "pods" || len(got.OwnerChain) != 2 {
+		t.Fatalf("target resource or owner chain missing: %+v", got)
+	}
+	want := []target.TargetIdentity{
+		{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "ReplicaSet", Resource: "replicasets", Namespace: "web", Name: "api-rs", UID: "rs-uid"},
+		{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api-deployment", UID: "deployment-uid"},
+	}
+	for i := range want {
+		if got.OwnerChain[i] != want[i] {
+			t.Fatalf("owner chain[%d] = %+v, want %+v", i, got.OwnerChain[i], want[i])
+		}
 	}
 }
 

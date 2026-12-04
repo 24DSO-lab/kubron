@@ -24,7 +24,9 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
 
-const formatVersion = 1
+const formatVersion = 2
+
+func validFormatVersion(version int) bool { return version == 1 || version == formatVersion }
 
 type revisionValidator interface {
 	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
@@ -110,11 +112,11 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 	}
 	s := &Store{root: abs, coord: coordinator, journal: j, revisions: validator, now: now}
 	initial := map[string]string{
-		"drafts.json":               `{"version":1,"drafts":[]}`,
-		"plans.json":                `{"version":1,"plans":[]}`,
-		"idempotency.json":          `{"version":1,"records":[]}`,
-		"approvals.json":            `{"version":1,"streams":[]}`,
-		"approval-idempotency.json": `{"version":1,"records":[]}`,
+		"drafts.json":               `{"version":2,"drafts":[]}`,
+		"plans.json":                `{"version":2,"plans":[]}`,
+		"idempotency.json":          `{"version":2,"records":[]}`,
+		"approvals.json":            `{"version":2,"streams":[]}`,
+		"approval-idempotency.json": `{"version":2,"records":[]}`,
 	}
 	changes := make([]filejournal.Change, 0, len(initial))
 	for name, contents := range initial {
@@ -171,8 +173,8 @@ func (s *Store) validateState() error {
 	if err := readJSON(s.path("approval-idempotency.json"), &approvalIdem); err != nil {
 		return plan.ErrUnavailable
 	}
-	if drafts.Version != formatVersion || plans.Version != formatVersion || idem.Version != formatVersion ||
-		approvals.Version != formatVersion || approvalIdem.Version != formatVersion {
+	if !validFormatVersion(drafts.Version) || !validFormatVersion(plans.Version) || !validFormatVersion(idem.Version) ||
+		!validFormatVersion(approvals.Version) || !validFormatVersion(approvalIdem.Version) {
 		return plan.ErrUnavailable
 	}
 
@@ -372,7 +374,7 @@ func (s *Store) CreateDraft(ctx context.Context, d plan.Draft) error {
 		if doc.Version == 0 {
 			doc.Version = formatVersion
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, old := range doc.Drafts {
@@ -400,7 +402,7 @@ func (s *Store) GetDraft(ctx context.Context, owner plan.OwnerScope, id string) 
 		if err := readJSON(s.path("drafts.json"), &doc); err != nil {
 			return err
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, d := range doc.Drafts {
@@ -421,7 +423,7 @@ func (s *Store) UpdateDraft(ctx context.Context, owner plan.OwnerScope, id strin
 		if err := readJSON(s.path("drafts.json"), &doc); err != nil {
 			return err
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		found := false
@@ -481,7 +483,7 @@ func (s *Store) CommitPlan(ctx context.Context, req plan.CommitRequest) (out pla
 		if err := readJSON(s.path("idempotency.json"), &keys); err != nil {
 			return err
 		}
-		if plans.Version != formatVersion || keys.Version != formatVersion {
+		if !validFormatVersion(plans.Version) || !validFormatVersion(keys.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, r := range keys.Records {
@@ -537,7 +539,7 @@ func (s *Store) GetCommitByIdempotency(ctx context.Context, owner plan.OwnerScop
 		if err := readJSON(s.path("plans.json"), &plans); err != nil {
 			return err
 		}
-		if keys.Version != formatVersion || plans.Version != formatVersion {
+		if !validFormatVersion(keys.Version) || !validFormatVersion(plans.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, r := range keys.Records {
@@ -563,7 +565,7 @@ func (s *Store) GetPlan(ctx context.Context, owner plan.OwnerScope, id string) (
 		if err := readJSON(s.path("plans.json"), &doc); err != nil {
 			return err
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, p := range doc.Plans {
@@ -588,7 +590,7 @@ func (s *Store) GetApprovalByIdempotency(ctx context.Context, owner plan.OwnerSc
 		if err := readJSON(s.path("approvals.json"), &streams); err != nil {
 			return err
 		}
-		if idem.Version != formatVersion || streams.Version != formatVersion {
+		if !validFormatVersion(idem.Version) || !validFormatVersion(streams.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, r := range idem.Records {
@@ -629,7 +631,7 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 		if err := readJSON(s.path("approval-idempotency.json"), &idem); err != nil {
 			return err
 		}
-		if plans.Version != formatVersion || streams.Version != formatVersion || idem.Version != formatVersion {
+		if !validFormatVersion(plans.Version) || !validFormatVersion(streams.Version) || !validFormatVersion(idem.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, r := range idem.Records {
@@ -731,7 +733,7 @@ func (s *Store) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID
 		if err := readJSON(s.path("approvals.json"), &doc); err != nil {
 			return err
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, st := range doc.Streams {

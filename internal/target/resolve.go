@@ -43,7 +43,7 @@ type clusterState struct {
 	ok      bool       // ownership подтверждён и совместим: кластер можно читать
 	failed  ReasonCode // причина, остановившая обработку кластера целиком
 	issues  map[ReasonCode]int
-	targets map[TargetIdentity]string // identity → наблюдаемая ResourceVersion
+	targets map[TargetIdentity]ResolvedTarget // identity → наблюдаемые доверенные факты
 	byName  map[nameKey]string
 	byUID   map[string]nameKey
 	ambUID  map[string]struct{}
@@ -52,7 +52,7 @@ type clusterState struct {
 
 func newClusterState(id string) *clusterState {
 	return &clusterState{
-		id: id, issues: map[ReasonCode]int{}, targets: map[TargetIdentity]string{},
+		id: id, issues: map[ReasonCode]int{}, targets: map[TargetIdentity]ResolvedTarget{},
 		byName: map[nameKey]string{}, byUID: map[string]nameKey{},
 		ambUID: map[string]struct{}{}, ambName: map[nameKey]struct{}{},
 	}
@@ -69,8 +69,11 @@ func (c *clusterState) fail(r ReasonCode) {
 
 // add добавляет наблюдаемую цель. Точный дубликат identity схлопывается; конфликт имени с другим UID либо UID с
 // другим именем помечается неоднозначным (обе цели будут исключены): namespace/name никогда не подменяют UID.
-func (c *clusterState) add(t TargetIdentity, rv string) (added bool) {
-	if _, dup := c.targets[t]; dup {
+func (c *clusterState) add(t TargetIdentity, rv string, ownerChain []TargetIdentity) (added bool) {
+	if existing, dup := c.targets[t]; dup {
+		if (existing.OwnerChain == nil) != (ownerChain == nil) || !slices.Equal(existing.OwnerChain, ownerChain) {
+			c.issue(ReasonTargetIdentityIncompl)
+		}
 		return false
 	}
 	nk := nameKey{t.Group, t.Version, t.Kind, t.Resource, t.Namespace, t.Name}
@@ -86,7 +89,7 @@ func (c *clusterState) add(t TargetIdentity, rv string) (added bool) {
 	if _, ok := c.byUID[t.UID]; !ok {
 		c.byUID[t.UID] = nk
 	}
-	c.targets[t] = rv
+	c.targets[t] = ResolvedTarget{Identity: t, ResourceVersion: rv, OwnerChain: slices.Clone(ownerChain)}
 	return true
 }
 
@@ -375,7 +378,7 @@ func (s *Service) admit(cs *clusterState, st *runState, clusterID string, o Obse
 	if _, dup := cs.targets[t]; !dup && st.total >= st.maxTargets {
 		return false
 	}
-	if cs.add(t, o.ResourceVersion) {
+	if cs.add(t, o.ResourceVersion, o.OwnerChain) {
 		st.total++
 	}
 	return true
@@ -407,8 +410,9 @@ func (s *Service) buildReport(g Group, states []*clusterState) ResolutionReport 
 		if cs.ok {
 			rep.Owners = append(rep.Owners, OwnerObservation{ClusterID: cs.id, Owner: cs.owner})
 		}
-		for t, rv := range cs.targets {
-			rep.Targets = append(rep.Targets, ResolvedTarget{Identity: t, ResourceVersion: rv})
+		for _, resolved := range cs.targets {
+			resolved.OwnerChain = slices.Clone(resolved.OwnerChain)
+			rep.Targets = append(rep.Targets, resolved)
 		}
 	}
 	slices.SortFunc(rep.Issues, func(a, b Issue) int {

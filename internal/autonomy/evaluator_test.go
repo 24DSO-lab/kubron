@@ -59,3 +59,15 @@ func TestTimeWindowRejectsOvernightAmbiguity(t *testing.T) {
 		t.Fatal("overnight window must be represented explicitly as bounded windows")
 	}
 }
+
+func TestScopeAppliesWorkloadByExactUID(t *testing.T) {
+	binding := ScopeRef{Kind: ScopeWorkload, OrganizationID: "org", ClusterID: "cluster", Namespace: "default", WorkloadUID: "uid-a"}
+	target := ScopeRef{Kind: ScopeAction, OrganizationID: "org", ClusterID: "cluster", Namespace: "default", WorkloadUID: "uid-a"}
+	if !scopeApplies(binding, target) {
+		t.Fatal("matching workload UID must apply")
+	}
+	target.WorkloadUID = "uid-b"
+	if scopeApplies(binding, target) {
+		t.Fatal("different workload UID must not apply")
+	}
+}

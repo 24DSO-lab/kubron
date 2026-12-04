@@ -350,7 +350,9 @@ func scopeApplies(binding, target ScopeRef) bool {
 	case ScopeNamespace:
 		return binding.ClusterID == target.ClusterID && binding.Namespace == target.Namespace
 	case ScopeWorkload:
-		return binding.ClusterID == target.ClusterID && binding.Namespace == target.Namespace && binding.Workload == target.Workload
+		return binding.ClusterID == target.ClusterID && binding.Namespace == target.Namespace &&
+			((binding.WorkloadUID != "" && binding.WorkloadUID == target.WorkloadUID) ||
+				(binding.WorkloadUID == "" && binding.Workload == target.Workload))
 	case ScopeObject:
 		return binding.ClusterID == target.ClusterID && binding.ObjectUID == target.ObjectUID
 	case ScopeAction:
