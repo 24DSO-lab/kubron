@@ -61,8 +61,8 @@ func compareIdentity(a, b TargetIdentity) int {
 type ResolvedTarget struct {
 	Identity        TargetIdentity
 	ResourceVersion string
-	// OwnerChain contains exact Kubernetes owner identities, nearest owner first.
-	OwnerChain []TargetIdentity `json:"OwnerChain,omitempty"`
+	// OwnerChain contains exact Kubernetes owner identities, nearest owner first. Nil means unavailable; empty means root.
+	OwnerChain []TargetIdentity `json:"OwnerChain"`
 }
 
 // OwnerObservation — каноническое наблюдение владельца кластера из доверенного каталога на момент resolution.
@@ -116,7 +116,9 @@ func (r ResolutionReport) Clone() ResolutionReport {
 	r.Coverage = slices.Clone(r.Coverage)
 	r.Issues = slices.Clone(r.Issues)
 	r.Targets = slices.Clone(r.Targets)
-	for i := range r.Targets { r.Targets[i].OwnerChain = slices.Clone(r.Targets[i].OwnerChain) }
+	for i := range r.Targets {
+		r.Targets[i].OwnerChain = slices.Clone(r.Targets[i].OwnerChain)
+	}
 	r.Owners = slices.Clone(r.Owners)
 	return r
 }
@@ -236,7 +238,9 @@ func (s TargetSnapshot) Validate() error {
 		if !validResourceVersion(t.ResourceVersion) {
 			return invalid("Target.ResourceVersion")
 		}
-		if len(t.OwnerChain) > 8 { return invalid("Target.OwnerChain") }
+		if len(t.OwnerChain) > 8 {
+			return invalid("Target.OwnerChain")
+		}
 		seenOwners := map[string]struct{}{t.Identity.UID: {}}
 		for _, owner := range t.OwnerChain {
 			if err := owner.validate(); err != nil || owner.Resource == "" || owner.ClusterID != t.Identity.ClusterID {
