@@ -60,7 +60,7 @@ func TestRevisionedTargetBackendPreservesGroupOwnerCapability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GroupOwner: %v", err)
 	}
-	if !got.Equal(owner) {
+	if got != owner {
 		t.Fatalf("GroupOwner = %+v, want %+v", got, owner)
 	}
 }
