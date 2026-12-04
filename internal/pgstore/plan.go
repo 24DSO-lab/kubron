@@ -637,7 +637,10 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	if principal.Kind != identity.PrincipalTeam && principal.Kind != identity.PrincipalService {
 		return plan.ErrConflict
 	}
-	now := time.Now().UTC()
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return plan.ErrUnavailable
+	}
 	usedGrants := make(map[string]bool)
 	usedDelegations := make(map[string]bool)
 	for _, actionInput := range p.Payload.Operation.Actions {
