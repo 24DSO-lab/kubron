@@ -86,6 +86,10 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		if user.ID != actor.ID || user.Disabled || user.MustChangePassword {
 			return ErrForbidden
 		}
+		now := r.d.Clock().UTC().Round(0)
+		if now.IsZero() {
+			return ErrUnavailable
+		}
 
 		action := operation.Actions[0]
 		actionFacts, err := r.d.Catalog.ActionFacts(operation.Operation, action.Action)
