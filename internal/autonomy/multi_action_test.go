@@ -17,9 +17,9 @@ func TestEvaluateActionsPreservesExactActionOrderAndFailsClosed(t *testing.T) {
 				Kind: ScopeAction, OrganizationID: "org-local", ClusterID: "cluster-a",
 				ObjectUID: "uid-a", ActionID: action.ID, ActionVersion: action.Version,
 			},
-			TargetOwner: OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-local"},
+			TargetOwner:     OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-local"},
 			ScopeFactsKnown: true,
-			PolicySource: SourceUnavailable,
+			PolicySource:    SourceUnavailable,
 		}
 	}
 
