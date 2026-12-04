@@ -177,7 +177,7 @@ func (a *App) initWebPlan() {
 	a.planCtx, a.planCancel = context.WithCancel(a.baseContext())
 	fail := func(err error) { a.planService, a.planErr, a.webPlan = nil, err, false }
 	pg, ok := a.postgresStore()
-	if !ok || a.auth == nil || a.target == nil || a.autonomy == nil || a.planCatalog == nil {
+	if !ok || !a.sessionView || a.auth == nil || a.target == nil || a.autonomy == nil || a.planCatalog == nil {
 		fail(plan.ErrUnavailable)
 		return
 	}
