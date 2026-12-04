@@ -124,7 +124,9 @@ func observed(ctx context.Context, reader opsplatform.Reader, clusterID string, 
 // resourceForObserved uses the platform's explicit GVK-to-resource allowlist.
 func resourceForObserved(gvk schema.GroupVersionKind) string {
 	resource, _, ok := opsplatform.ResourceFor(gvk)
-	if !ok { return "" }
+	if !ok {
+		return ""
+	}
 	return resource
 }
 
@@ -132,13 +134,17 @@ func resourceForObserved(gvk schema.GroupVersionKind) string {
 // Any missing, inaccessible, cyclic, or ambiguous link yields no chain; it never guesses by Kind or name.
 func resolveOwnerChain(ctx context.Context, reader opsplatform.Reader, clusterID string, child *unstructured.Unstructured) []target.TargetIdentity {
 	const maxOwnerDepth = 8
-	if reader == nil || child == nil { return nil }
+	if reader == nil || child == nil {
+		return nil
+	}
 	current := child
 	seen := map[string]bool{string(child.GetUID()): true}
 	chain := make([]target.TargetIdentity, 0, maxOwnerDepth)
 	for depth := 0; depth < maxOwnerDepth; depth++ {
 		refs := current.GetOwnerReferences()
-		if len(refs) == 0 { return chain }
+		if len(refs) == 0 {
+			return chain
+		}
 		var selected *metav1.OwnerReference
 		controllers := 0
 		for i := range refs {
@@ -147,19 +153,31 @@ func resolveOwnerChain(ctx context.Context, reader opsplatform.Reader, clusterID
 				controllers++
 			}
 		}
-		if controllers > 1 { return nil }
+		if controllers > 1 {
+			return nil
+		}
 		if selected == nil {
-			if len(refs) != 1 { return nil }
+			if len(refs) != 1 {
+				return nil
+			}
 			selected = &refs[0]
 		}
-		if selected.UID == "" || seen[string(selected.UID)] { return nil }
+		if selected.UID == "" || seen[string(selected.UID)] {
+			return nil
+		}
 		gv, err := schema.ParseGroupVersion(selected.APIVersion)
-		if err != nil || selected.Kind == "" || selected.Name == "" { return nil }
+		if err != nil || selected.Kind == "" || selected.Name == "" {
+			return nil
+		}
 		gvk := gv.WithKind(selected.Kind)
 		resource, namespaced, ok := opsplatform.ResourceFor(gvk)
-		if !ok { return nil }
+		if !ok {
+			return nil
+		}
 		ns := ""
-		if namespaced { ns = current.GetNamespace() }
+		if namespaced {
+			ns = current.GetNamespace()
+		}
 		parent, err := reader.Get(ctx, gvk, ns, selected.Name)
 		if err != nil || parent == nil || string(parent.GetUID()) != string(selected.UID) ||
 			parent.GetName() != selected.Name || parent.GetNamespace() != ns {
@@ -174,7 +192,9 @@ func resolveOwnerChain(ctx context.Context, reader opsplatform.Reader, clusterID
 		current = parent
 	}
 	// A chain that exceeds the hard bound is incomplete.
-	if len(current.GetOwnerReferences()) != 0 { return nil }
+	if len(current.GetOwnerReferences()) != 0 {
+		return nil
+	}
 	return chain
 }
 
@@ -205,9 +225,9 @@ func (r targetClusterReader) ListObjects(ctx context.Context, req target.ListObj
 	sort.Strings(namespaces)
 
 	var (
-		out       []target.ObservedObject
-		truncated bool
-		readErr   error
+		out               []target.ObservedObject
+		truncated         bool
+		readErr           error
 		ownerChainPartial bool
 	)
 	seen := map[string]bool{}
