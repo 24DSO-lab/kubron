@@ -30,7 +30,8 @@ func TestBuiltinCatalogContainsOnlySupportedDiagnosticAction(t *testing.T) {
 	if facts.Execution != ExecutionPlanning || facts.Risk.Level != "low" ||
 		len(facts.RequiredLocalPermissions) != 1 || facts.RequiredLocalPermissions[0] != "read" ||
 		len(facts.RequiredCapabilities) != 0 || facts.Targets == nil ||
-		facts.Targets.Scope != ResourceScopeObject || !facts.Targets.RequireUID {
+		facts.Targets.Scope != ResourceScopeObject || !facts.Targets.RequireUID ||
+		facts.Targets.AllowedKinds[0].Resource != "pods" {
 		t.Fatalf("unexpected trusted diagnostic facts: %#v", facts)
 	}
 	if _, err := catalog.ExecutionAdapter(Ref{ID: "incident.open", Version: 1}); !errors.Is(err, ErrExecutionUnavailable) {
@@ -59,5 +60,14 @@ func TestBuiltinCatalogRejectsUnsupportedActionsAndInputs(t *testing.T) {
 	}
 	if values["disableLogs"] != true {
 		t.Fatalf("sensitive log capture must default to disabled: %#v", values)
+	}
+}
+
+ 
+func TestCurrentActionContractRequiresExactTargetResourceName(t *testing.T) {
+	action := sampleAction("deployment.scale", 1)
+	action.Targets.AllowedKinds[0].Resource = ""
+	if _, err := New(Definition{Action: &action}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("current action without exact API resource accepted: %v", err)
 	}
 }
