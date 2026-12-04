@@ -185,7 +185,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	credentialKey := credential.Key{ClusterID: "c1", Scope: credential.ScopeUser, OwnerID: user.ID}
 	if _, err := graph.Credentials.Put(ctx, credential.Record{
 		Meta: credential.Meta{Key: credentialKey, Kind: credential.KindStatic}, Secret: []byte("integration-secret"),
-	}, 0); err != nil { t.Fatalf("persist local user credential: %v", err) }
+	}, 0); err != nil {
+		t.Fatalf("persist local user credential: %v", err)
+	}
 
 	access := &testAuthorizer{owner: owner}
 	service, err := NewService(ServiceDeps{
