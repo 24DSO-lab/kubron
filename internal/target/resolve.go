@@ -308,7 +308,7 @@ func (s *Service) collectMember(ctx, parent context.Context, m ObjectRef, cs *cl
 		}
 		return readFailure(ctx, parent, err, cs)
 	}
-	if obj.Group != m.Group || obj.Version != m.Version || obj.Kind != m.Kind || obj.Resource != m.Resource ||
+	if obj.Group != m.Group || obj.Version != m.Version || obj.Kind != m.Kind || (m.Resource != "" && obj.Resource != m.Resource) ||
 		obj.Namespace != m.Namespace || obj.Name != m.Name {
 		cs.issue(ReasonTargetIdentityIncompl) // reader вернул не тот объект
 		return nil
