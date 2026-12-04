@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -23,6 +24,19 @@ import (
 )
 
 type lifecycleTargetReader struct{ backend target.Backend }
+
+type lifecycleOwners struct{ clusters k8s.ClusterStore }
+
+func (o lifecycleOwners) ResolveClusterOwner(ctx context.Context, clusterID string) (target.ClusterOwner, error) {
+	if ctx.Err() != nil {
+		return target.ClusterOwner{}, target.ErrUnavailable
+	}
+	meta, err := o.clusters.Get(clusterID)
+	if err != nil || meta == nil || meta.ID != clusterID || meta.TeamID != "" {
+		return target.ClusterOwner{}, target.ErrUnavailable
+	}
+	return target.ClusterOwner{OrgID: target.LocalOrgID}, nil
+}
 
 func (r lifecycleTargetReader) GetSnapshot(ctx context.Context, _ target.Actor, id string) (target.TargetSnapshot, error) {
 	return r.backend.GetSnapshot(ctx, target.Viewer{Scopes: []target.OwnerScope{target.OrganizationOwner(target.LocalOrgID)}}, id)
@@ -78,7 +92,7 @@ func lifecycleCatalog(t *testing.T) (*actioncatalog.Catalog, CatalogAdapter, Ope
 }
 
 func openLifecycleGraph(t *testing.T, root string, sealer *credential.Sealer, user auth.UserInfo,
-	catalog *actioncatalog.Catalog, adapter CatalogAdapter, now time.Time) (*phase3file.Store, *DesktopTrustedPlanFactsResolver, *audit.FileCriticalRecorder) {
+	catalog *actioncatalog.Catalog, adapter CatalogAdapter, owners target.OwnershipResolver, now time.Time) (*phase3file.Store, *DesktopTrustedPlanFactsResolver, *audit.FileCriticalRecorder) {
 	t.Helper()
 	graph, err := phase3file.OpenRepositories(root, sealer)
 	if err != nil {
@@ -91,7 +105,7 @@ func openLifecycleGraph(t *testing.T, root string, sealer *credential.Sealer, us
 	}
 	resolver, err := NewDesktopTrustedPlanFactsResolver(DesktopTrustedPlanFactsDeps{
 		Coordinator: graph.Coord, Targets: lifecycleTargetReader{backend: graph.Target},
-		Owners: desktopOwnerStub{}, Credentials: graph.Credentials, Autonomy: graph.Autonomy,
+		Owners: owners, Credentials: graph.Credentials, Autonomy: graph.Autonomy,
 		CurrentUser: current, Catalog: adapter, Clock: func() time.Time { return now },
 	})
 	if err != nil {
@@ -111,6 +125,13 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	ctx := context.Background()
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	root := t.TempDir()
+	k8s.SetKubronDir(root)
+	defer k8s.SetKubronDir("")
+	clusters := k8s.NewFileClusterStore()
+	if err := clusters.Save(&k8s.ClusterMeta{ID: "cluster-1"}, nil); err != nil {
+		t.Fatalf("persist local cluster metadata: %v", err)
+	}
+	owners := lifecycleOwners{clusters: clusters}
 	user := auth.UserInfo{ID: "local-user-1", Permissions: []auth.Permission{auth.PermRead}}
 	actor := ActorRef{Kind: "user", ID: user.ID}
 	reviewer := ActorRef{Kind: "user", ID: "local-reviewer"}
@@ -132,7 +153,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	sealer := credential.NewSealer(envelope)
 	catalog, adapter, operation, catalogVersion := lifecycleCatalog(t)
 
-	graph, resolver, recorder := openLifecycleGraph(t, root, sealer, user, catalog, adapter, now)
+	graph, resolver, recorder := openLifecycleGraph(t, root, sealer, user, catalog, adapter, owners, now)
 	defer func() { _ = recorder.Close() }()
 	group, err := graph.Target.CreateGroup(ctx, targettest.ValidGroup("lifecycle-group", target.OrganizationOwner(target.LocalOrgID)))
 	if err != nil {
@@ -202,7 +223,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	}
 	if err := recorder.Close(); err != nil { t.Fatalf("close Critical Audit before restart: %v", err) }
 
-	graph2, resolver2, recorder2 := openLifecycleGraph(t, root, sealer, user, catalog, adapter, now)
+	graph2, resolver2, recorder2 := openLifecycleGraph(t, root, sealer, user, catalog, adapter, owners, now)
 	defer func() { _ = recorder2.Close() }()
 	service2, err := NewService(ServiceDeps{
 		Drafts: graph2.Plans, Commits: graph2.Plans, Catalog: adapter, Facts: resolver2,
@@ -247,7 +268,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	}
 	if err := recorder2.Close(); err != nil { t.Fatalf("close Critical Audit before second restart: %v", err) }
 
-	graph3, resolver3, recorder3 := openLifecycleGraph(t, root, sealer, user, catalog, adapter, now)
+	graph3, resolver3, recorder3 := openLifecycleGraph(t, root, sealer, user, catalog, adapter, owners, now)
 	defer func() { _ = recorder3.Close() }()
 	service3, err := NewService(ServiceDeps{
 		Drafts: graph3.Plans, Commits: graph3.Plans, Catalog: adapter, Facts: resolver3,
