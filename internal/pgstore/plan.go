@@ -232,7 +232,7 @@ func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerSco
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
 	kind, org, team := ownerArgs(owner)
-	lockKey := org + "\x00" + kind + "\x00" + team + "\x00" + key
+	lockKey := fmt.Sprintf("%d:%s%d:%s%d:%s%d:%s", len(org), org, len(kind), kind, len(team), team, len(key), key)
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
 		return plan.ApprovalReceipt{}, plan.ErrUnavailable
 	}

@@ -63,7 +63,7 @@ func TestOrganizationRevisionFenceCoversSecurityWriters(t *testing.T) {
 		VALUES ($1, 'stable', 'http', 'https://charts.example/')`, s.teamID); err != nil {
 		t.Fatal(err)
 	}
-	fence = assertFenceAdvanced(t, s, fence, "Helm repository insert")
+	_ = assertFenceAdvanced(t, s, fence, "Helm repository insert")
 
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO clusters (id, team_id, display_name, mode)

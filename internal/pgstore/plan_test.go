@@ -31,11 +31,11 @@ func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.
 			Actions: []plan.ActionInput{{
 				Action: plan.ActionRef{ID: "action.test", Version: 1}, SchemaVersion: 1,
 				CanonicalInputs: json.RawMessage(`{"namespace":"default"}`),
-				InputDigest: plan.Digest([]byte("normalized-input")),
+				InputDigest:     plan.Digest([]byte("normalized-input")),
 			}},
 		},
 		CatalogVersion: plan.Digest([]byte("catalog")),
-		Target: plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
+		Target:         plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
 		Identities: []plan.IdentityBinding{{
 			PrincipalRef: "principal-1", PrincipalRevision: 1,
 			CredentialBindingRef: "credential-1", CredentialBindingRevision: 1, ClusterID: "cluster-1",
@@ -45,9 +45,9 @@ func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.
 			FenceDomain: "organization", FenceRevision: fence,
 			Items: []plan.Revision{{Domain: "identity", Ref: "principal-1", Value: 1}},
 		},
-		Policy: plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: "assisted", Risk: 10},
+		Policy:    plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: "assisted", Risk: 10},
 		Approvals: plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
-		Expiry: plan.ExpiryConstraints{CommitExpiresAt: now.Add(2 * time.Hour), ApprovalExpiresAt: now.Add(time.Hour)},
+		Expiry:    plan.ExpiryConstraints{CommitExpiresAt: now.Add(2 * time.Hour), ApprovalExpiresAt: now.Add(time.Hour)},
 	}
 	digest, err := plan.PayloadDigest(payload)
 	if err != nil {
