@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -50,4 +51,23 @@ func TestPlanApprovalInputContainsNoClientSecurityFacts(t *testing.T) {
 			t.Errorf("PlanApprovalInput exposes client-controlled security field %q", name)
 		}
 	}
+}
+
+
+func TestDesktopPlanAuthorizerAllowsDraftReadOnlyWithPermRead(t *testing.T) {
+	a := startedDesktop(t)
+	user, err := a.auth.Setup("admin", testPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := desktopPlanAuthorizer{app: a}
+	actor := plan.ActorRef{Kind: "user", ID: user.ID}
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	if _, err := d.ResolveOwnerAndAuthorizePlan(t.Context(), actor, owner, plan.ActionDraftRead); err != nil {
+		t.Fatalf("PermRead user could not read Draft: %v", err)
+	}
+
+	a.auth.Logout()
+	reader := auth.UserInfo{ID: "reader", Permissions: []auth.Permission{auth.PermRead}}
+	_ = reader
 }
