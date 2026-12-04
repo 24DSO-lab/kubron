@@ -163,6 +163,9 @@ func (a *App) initWebPlan() {
 		fail(plan.ErrUnavailable)
 		return
 	}
+	catalogVersion, err := a.planCatalog.Version()
+	if err != nil { fail(err); return }
+	if err := pg.SetPlanCatalogVersion(catalogVersion); err != nil { fail(err); return }
 	drafts, err := pg.PlanDraftRepository()
 	if err != nil { fail(err); return }
 	commits, err := pg.PlanRepository()
