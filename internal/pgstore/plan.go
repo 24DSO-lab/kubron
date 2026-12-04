@@ -956,7 +956,7 @@ func (r *PlanRepository) GetPlan(ctx context.Context, o plan.OwnerScope, id stri
 // GetApprovalByIdempotency returns the original immutable event for an identical retry.
 // The tenant predicates intentionally make foreign-tenant keys indistinguishable from missing keys.
 func (r *PlanRepository) GetApprovalByIdempotency(ctx context.Context, owner plan.OwnerScope, key string) (plan.ApprovalReceipt, error) {
-	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil || !validPlanIdempotencyKey(key) {
+	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil || owner.OrganizationID != r.s.orgID || !validPlanIdempotencyKey(key) {
 		return plan.ApprovalReceipt{}, plan.ErrInvalid
 	}
 	kind, org, team := ownerArgs(owner)
@@ -1162,7 +1162,7 @@ func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerSco
 
 // ListApprovals returns a validated snapshot in durable append order (oldest first).
 func (r *PlanRepository) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID string) ([]plan.ApprovalEvent, error) {
-	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil || planID == "" {
+	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil || owner.OrganizationID != r.s.orgID || planID == "" {
 		return nil, plan.ErrInvalid
 	}
 	kind, org, team := ownerArgs(owner)
