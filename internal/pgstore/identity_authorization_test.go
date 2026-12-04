@@ -124,7 +124,7 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 		ID: "grant-fence-test", Principal: principal.Ref,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
-		State: authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "grant-create", LastAuditEventID: "audit-grant-create",
 	}
 
@@ -185,7 +185,7 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 		ID: "delegation-fence-test", OrgID: s.orgID, OwnerTeamID: s.teamID, ServicePrincipal: principal.Ref,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
-		State: authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		State:   authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "delegation-create", LastAuditEventID: "audit-delegation-create",
 	}
 	createdDelegation, err := backend.CreateDelegation(ctx, delegation)
@@ -215,7 +215,6 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 	_ = assertFenceAdvanced(t, s, fence, "delegation revocation")
 }
 
-
 // TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources verifies that the
 // Identity, CredentialBinding, Grant and Delegation database triggers acquire the same
 // transaction-scoped fence lock as CommitPlan. A writer that reaches its AFTER trigger
@@ -242,7 +241,7 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 		ID: "phase3-fence-serialization-grant", Principal: principal.Ref,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, ClusterIDs: []string{clusterID}},
-		State: authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "phase3-grant-create", LastAuditEventID: "phase3-grant-audit",
 	}); err != nil {
 		t.Fatal(err)
@@ -250,9 +249,9 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 	if _, err := s.AuthorizationBackend().CreateDelegation(ctx, authorization.Delegation{
 		ID: "phase3-fence-serialization-delegation", OrgID: s.orgID, OwnerTeamID: s.teamID,
 		ServicePrincipal: principal.Ref,
-		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
-		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
-		State: authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		Actions:          []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets:          authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
+		State:            authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "phase3-delegation-create", LastAuditEventID: "phase3-delegation-audit",
 	}); err != nil {
 		t.Fatal(err)
@@ -363,7 +362,7 @@ func TestPostgresPhase3RevisionSourcesRejectIndexedDocumentDivergence(t *testing
 		ID: "phase3-document-consistency-grant", Principal: principal.Ref,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, ClusterIDs: []string{clusterID}},
-		State: authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "phase3-consistency-grant-create", LastAuditEventID: "phase3-consistency-grant-audit",
 	}); err != nil {
 		t.Fatal(err)
@@ -371,9 +370,9 @@ func TestPostgresPhase3RevisionSourcesRejectIndexedDocumentDivergence(t *testing
 	if _, err := s.AuthorizationBackend().CreateDelegation(ctx, authorization.Delegation{
 		ID: "phase3-document-consistency-delegation", OrgID: s.orgID, OwnerTeamID: s.teamID,
 		ServicePrincipal: principal.Ref,
-		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
-		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
-		State: authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		Actions:          []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets:          authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
+		State:            authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "phase3-consistency-delegation-create", LastAuditEventID: "phase3-consistency-delegation-audit",
 	}); err != nil {
 		t.Fatal(err)
