@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/k8s"
@@ -50,10 +51,20 @@ func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform
 		slog.Error("phase 3: the shared file repository graph cannot be opened", "error", err.Error())
 		return
 	}
-	// Plan commits use the same durable fence as target, autonomy, identity, authorization,
-	// credentials and the revisioned cluster catalog. No second coordinator is opened.
-	if err := graph.OpenPlans(plan.SharedFenceRevisionValidator{Coordinator: graph.Coord}, time.Now); err != nil {
-		slog.Error("phase 3: the Plan repository cannot be opened", "error", err.Error())
+	// The catalog is shipped code, not client input. The commit validator also rechecks
+	// the current local RBAC fingerprint and catalog digest, which are outside the file fence.
+	builtinCatalog, catalogErr := actioncatalog.NewBuiltinCatalog()
+	if catalogErr != nil {
+		slog.Error("phase 3: the built-in Action Catalog cannot be initialized", "error", catalogErr.Error())
+	} else {
+		app.SetPlanCatalog(a, builtinCatalog)
+		validator := plan.SharedFenceRevisionValidator{
+			Coordinator: graph.Coord, CurrentUser: a.CurrentUser, RequireLocalUser: true,
+			CatalogVersion: builtinCatalog.Version,
+		}
+		if err := graph.OpenPlans(validator, time.Now); err != nil {
+			slog.Error("phase 3: the Plan repository cannot be opened", "error", err.Error())
+		}
 	}
 	composed := store.WithPhase3Graph(baseStore, graph)
 	if composed == nil {
