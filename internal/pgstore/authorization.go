@@ -171,7 +171,8 @@ func (b *AuthorizationBackend) CreateGrant(ctx context.Context, in authorization
 	current, readErr := loadGrant(ctx, tx, in.ID, true)
 	if readErr == nil {
 		if current.Revision == 1 && current.LastMutationID == in.LastMutationID &&
-			current.CreatedBy == in.CreatedBy && reflect.DeepEqual(normalizedGrant(current), normalizedGrant(in)) {
+			current.LastAuditEventID == in.LastAuditEventID && current.CreatedBy == in.CreatedBy &&
+			reflect.DeepEqual(normalizedGrant(current), normalizedGrant(in)) {
 			if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 				return authorization.Grant{}, err
 			}
@@ -267,6 +268,7 @@ func (b *AuthorizationBackend) UpdateGrant(ctx context.Context, in authorization
 	}
 	if cur.LastMutationID == in.LastMutationID {
 		if cur.Revision == expected+1 && cur.State == authorization.GrantActive &&
+			cur.LastAuditEventID == in.LastAuditEventID &&
 			reflect.DeepEqual(normalizedGrant(cur), normalizedGrant(in)) {
 			if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 				return authorization.Grant{}, err
@@ -319,7 +321,7 @@ func (b *AuthorizationBackend) RevokeGrant(ctx context.Context, id string, expec
 		return authorization.Grant{}, err
 	}
 	if cur.LastMutationID == mutationID {
-		if cur.State == authorization.GrantRevoked && cur.Revision == expected+1 {
+		if cur.State == authorization.GrantRevoked && cur.Revision == expected+1 && cur.LastAuditEventID == auditEventID {
 			if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 				return authorization.Grant{}, err
 			}
@@ -381,7 +383,8 @@ func (b *AuthorizationBackend) CreateDelegation(ctx context.Context, in authoriz
 	current, readErr := loadDelegation(ctx, tx, in.ID, true)
 	if readErr == nil {
 		if current.Revision == 1 && current.LastMutationID == in.LastMutationID &&
-			current.CreatedBy == in.CreatedBy && reflect.DeepEqual(normalizedDelegation(current), normalizedDelegation(in)) {
+			current.LastAuditEventID == in.LastAuditEventID && current.CreatedBy == in.CreatedBy &&
+			reflect.DeepEqual(normalizedDelegation(current), normalizedDelegation(in)) {
 			if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 				return authorization.Delegation{}, err
 			}
@@ -477,6 +480,7 @@ func (b *AuthorizationBackend) UpdateDelegation(ctx context.Context, in authoriz
 	}
 	if cur.LastMutationID == in.LastMutationID {
 		if cur.Revision == expected+1 && cur.State != authorization.DelegationRevoked &&
+			cur.LastAuditEventID == in.LastAuditEventID &&
 			reflect.DeepEqual(normalizedDelegation(cur), normalizedDelegation(in)) {
 			if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 				return authorization.Delegation{}, err
@@ -529,7 +533,7 @@ func (b *AuthorizationBackend) RevokeDelegation(ctx context.Context, id string, 
 		return authorization.Delegation{}, err
 	}
 	if cur.LastMutationID == mutationID {
-		if cur.State == authorization.DelegationRevoked && cur.Revision == expected+1 {
+		if cur.State == authorization.DelegationRevoked && cur.Revision == expected+1 && cur.LastAuditEventID == auditEventID {
 			if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 				return authorization.Delegation{}, err
 			}
