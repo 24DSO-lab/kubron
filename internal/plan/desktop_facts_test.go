@@ -381,3 +381,25 @@ func assertPolicyFactRevisions(t *testing.T, got []PolicyFactRef, want map[strin
 		t.Fatalf("policy fact references missing: %+v", want)
 	}
 }
+
+func TestDesktopAggregateActionDecisionsFailsClosedOnEmptyAllowlistIntersection(t *testing.T) {
+	effectiveA := autonomy.EffectiveConstraints{
+		Mode: autonomy.Assisted, MaxRisk: 60,
+		AllowedActions: []autonomy.ActionRef{{ID: "action-a", Version: 1}},
+	}
+	effectiveB := autonomy.EffectiveConstraints{
+		Mode: autonomy.Assisted, MaxRisk: 50,
+		AllowedActions: []autonomy.ActionRef{{ID: "action-b", Version: 1}},
+	}
+	actions := []ActionPolicyDecision{
+		{Action: ActionRef{ID: "action-a", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, MutatingAllowed: true, Risk: 20, Effective: &effectiveA, Policies: []PolicyFactRef{{Ref: "policy-a", Revision: 1}}},
+		{Action: ActionRef{ID: "action-b", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, MutatingAllowed: true, Risk: 30, Effective: &effectiveB, Policies: []PolicyFactRef{{Ref: "policy-b", Revision: 2}}},
+	}
+	decision := desktopAggregateActionDecisions(actions, []PolicyFactRef{{Ref: "policy-a", Revision: 1}, {Ref: "policy-b", Revision: 2}}, nil, nil)
+	if decision.Allowed || decision.MutatingAllowed || !containsString(decision.ReasonCodes, "action_allowlist_conflict") {
+		t.Fatalf("empty allowlist intersection was not restrictive: %+v", decision)
+	}
+	if err := decision.Validate(); err != nil {
+		t.Fatalf("restrictive aggregate is invalid: %v", err)
+	}
+}
