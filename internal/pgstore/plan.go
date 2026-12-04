@@ -61,7 +61,6 @@ func validPlanIdempotencyKey(value string) bool {
 	return value != "" && len(value) <= 128 && !strings.ContainsAny(value, "/\\\x00")
 }
 
-
 func planRevisionScopeKey(owner plan.OwnerScope) string {
 	if owner.Kind == plan.OwnerTeam {
 		return "t|" + owner.OrganizationID + "|" + owner.TeamID
