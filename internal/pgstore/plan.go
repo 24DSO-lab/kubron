@@ -454,7 +454,6 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		// Historical v0 Plans retain their historical digest and read semantics. New Web Plans are v1.
 		return nil
 	}
-	autonomyOwner := autonomy.OwnerScope{Kind:autonomy.OwnerKind(owner.Kind), OrganizationID:owner.OrganizationID, TeamID:owner.TeamID}
 	var snapshotDoc []byte
 	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
 		return plan.ErrUnavailable
