@@ -114,6 +114,10 @@ func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) 
 		Risk:                     action.Risk,
 		RequiredCapabilities:     actionCapabilities(action),
 		RequiredLocalPermissions: actionLocalPermissions(action),
+		Targets:                  action.Targets,
+		Approvals:                action.Approvals,
+		Budget:                   action.Budget,
+		Audit:                    action.Audit,
 	}, nil
 }
 
