@@ -327,12 +327,12 @@ func TestPolicyDecisionVersionOneRequiresExactPerActionReferenceUnion(t *testing
 		ActionDecisions: []ActionPolicyDecision{
 			{Action: ActionRef{ID: "act.a", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true,
 				Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50},
-				Policies: []PolicyFactRef{{Ref: "policy-a", Revision: 2}},
-				Profiles: []PolicyFactRef{{Ref: "profile-a", Revision: 4}},
-				Bindings: []PolicyFactRef{{Ref: "binding-a", Revision: 5}}},
+				Policies:  []PolicyFactRef{{Ref: "policy-a", Revision: 2}},
+				Profiles:  []PolicyFactRef{{Ref: "profile-a", Revision: 4}},
+				Bindings:  []PolicyFactRef{{Ref: "binding-a", Revision: 5}}},
 			{Action: ActionRef{ID: "act.b", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true,
 				Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50},
-				Policies: []PolicyFactRef{{Ref: "policy-b", Revision: 3}}},
+				Policies:  []PolicyFactRef{{Ref: "policy-b", Revision: 3}}},
 		},
 	}
 	if err := base.Validate(); err != nil {
@@ -340,7 +340,7 @@ func TestPolicyDecisionVersionOneRequiresExactPerActionReferenceUnion(t *testing
 	}
 	tests := map[string]func(*PolicyDecision){
 		"extra policy": func(p *PolicyDecision) { p.Policies = append(p.Policies, PolicyFactRef{Ref: "orphan-policy", Revision: 1}) },
-		"missing policy": func(p *PolicyDecision) { p.Policies = p.Policies[:1] },
+		"missing policy":  func(p *PolicyDecision) { p.Policies = p.Policies[:1] },
 		"missing profile": func(p *PolicyDecision) { p.Profiles = nil },
 		"missing binding": func(p *PolicyDecision) { p.Bindings = nil },
 		"conflicting policy revision across actions": func(p *PolicyDecision) {
@@ -355,8 +355,12 @@ func TestPolicyDecisionVersionOneRequiresExactPerActionReferenceUnion(t *testing
 		"conflicting binding revision across actions": func(p *PolicyDecision) {
 			p.ActionDecisions[1].Bindings = []PolicyFactRef{{Ref: "binding-a", Revision: 9}}
 		},
-		"extra profile": func(p *PolicyDecision) { p.Profiles = append(p.Profiles, PolicyFactRef{Ref: "orphan-profile", Revision: 1}) },
-		"extra binding": func(p *PolicyDecision) { p.Bindings = append(p.Bindings, PolicyFactRef{Ref: "orphan-binding", Revision: 1}) },
+		"extra profile": func(p *PolicyDecision) {
+			p.Profiles = append(p.Profiles, PolicyFactRef{Ref: "orphan-profile", Revision: 1})
+		},
+		"extra binding": func(p *PolicyDecision) {
+			p.Bindings = append(p.Bindings, PolicyFactRef{Ref: "orphan-binding", Revision: 1})
+		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -382,7 +386,7 @@ func TestPolicyDecisionVersionOneLegacyWithoutPerActionReferencesKeepsCanonicalD
 	legacy := PolicyDecision{
 		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Allowed: true, Risk: 10,
 		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50},
-		Policies: []PolicyFactRef{{Ref: "policy-legacy", Revision: 7}},
+		Policies:  []PolicyFactRef{{Ref: "policy-legacy", Revision: 7}},
 		ActionDecisions: []ActionPolicyDecision{{
 			Action: ActionRef{ID: "act.legacy", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true,
 			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50},
