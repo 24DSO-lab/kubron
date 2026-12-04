@@ -289,7 +289,8 @@ func (a *App) webPlanCommitDraft(ctx context.Context, svc *plan.Service, actor p
 func (a *App) webPlanAppendApproval(ctx context.Context, svc *plan.Service, actor plan.ActorRef, input PlanApprovalInput) (plan.ApprovalEvent, error) {
 	committed, err := a.webPlanFindPlan(ctx, svc, actor, input.PlanID, auth.PermOperate)
 	if err != nil { return plan.ApprovalEvent{}, err }
-	event := approvalEventForPlan(committed, input)
+	event, err := approvalEventForPlan(committed, input)
+	if err != nil { return plan.ApprovalEvent{}, err }
 	return svc.AppendApproval(ctx, actor, committed.Owner, input.IdempotencyKey, event)
 }
 
@@ -299,7 +300,7 @@ func (a *App) webPlanApprovalState(ctx context.Context, svc *plan.Service, actor
 	return svc.ApprovalState(ctx, actor, committed.Owner, id)
 }
 
-func approvalEventForPlan(committed plan.Plan, input PlanApprovalInput) plan.ApprovalEvent {
+func approvalEventForPlan(committed plan.Plan, input PlanApprovalInput) (plan.ApprovalEvent, error) {
 	event := plan.ApprovalEvent{
 		PlanID:committed.ID, PlanDigest:committed.Digest, Decision:input.Decision,
 		Scope:append([]string(nil), input.Scope...), TargetDigest:committed.Payload.Target.SnapshotDigest,
@@ -307,10 +308,12 @@ func approvalEventForPlan(committed plan.Plan, input PlanApprovalInput) plan.App
 	}
 	if committed.Payload.Policy.Version == plan.PolicyDecisionVersion {
 		event.PolicyDecisionVersion = plan.PolicyDecisionVersion
-		event.PolicyDecisionDigest, _ = plan.PolicyDecisionDigest(committed.Payload.Policy)
+		digest, err := plan.PolicyDecisionDigest(committed.Payload.Policy)
+		if err != nil { return plan.ApprovalEvent{}, err }
+		event.PolicyDecisionDigest = digest
 	} else {
 		event.PolicyRef = committed.Payload.Policy.PolicyRef
 		event.PolicyRevision = committed.Payload.Policy.PolicyRevision
 	}
-	return event
+	return event, nil
 }
