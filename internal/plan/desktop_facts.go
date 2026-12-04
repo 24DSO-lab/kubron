@@ -192,10 +192,6 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			return err
 		}
 
-		now := r.d.Clock().UTC().Round(0)
-		if now.IsZero() {
-			return ErrUnavailable
-		}
 		catalogVersion, err := r.d.Catalog.Catalog.Version()
 		if err != nil {
 			return ErrUnavailable
