@@ -81,14 +81,19 @@ func (a *App) initPlan() {
 		}
 		if err := pg.SetPlanActionFactsResolver(func(operationID, actionID string) (bool, error) {
 			facts, err := a.planCatalog.ActionFactsForIDs(operationID, actionID)
-			if err != nil || facts.Historical { return false, plan.ErrUnavailable }
+			if err != nil || facts.Historical {
+				return false, plan.ErrUnavailable
+			}
 			return facts.Execution == actioncatalog.ExecutionMutating, nil
 		}); err != nil {
 			fail(err)
 			return
 		}
 		recorder, err := store.OpenCriticalRecorder(a.store)
-		if err != nil { fail(err); return }
+		if err != nil {
+			fail(err)
+			return
+		}
 		a.criticalAudit = recorder
 		a.planService, a.planErr = nil, plan.ErrUnavailable
 		return
@@ -225,7 +230,9 @@ func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.P
 	defer cancel()
 	if a.webPlan {
 		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
-		if err != nil { return plan.Draft{}, err }
+		if err != nil {
+			return plan.Draft{}, err
+		}
 	}
 	return svc.UpdateDraft(ctx, actor, owner, id, expectedRevision, payload)
 }
