@@ -49,6 +49,9 @@ func (r credRow) meta(k credential.Key) credential.Meta {
 
 // Get implements credential.CredentialStore.
 func (c *Credentials) Get(ctx context.Context, k credential.Key) (credential.Record, error) {
+	if k.IsPrincipal() {
+		return c.getPrincipal(ctx, k)
+	}
 	if err := k.Validate(); err != nil {
 		return credential.Record{}, err
 	}
@@ -76,6 +79,9 @@ func (c *Credentials) Get(ctx context.Context, k credential.Key) (credential.Rec
 // Put implements credential.CredentialStore.
 func (c *Credentials) Put(ctx context.Context, rec credential.Record, expected int64) (credential.Meta, error) {
 	k := rec.Key
+	if k.IsPrincipal() {
+		return c.putPrincipal(ctx, rec, expected)
+	}
 	if err := k.Validate(); err != nil {
 		return credential.Meta{}, err
 	}
@@ -125,6 +131,9 @@ func (c *Credentials) Put(ctx context.Context, rec credential.Record, expected i
 
 // Delete implements credential.CredentialStore.
 func (c *Credentials) Delete(ctx context.Context, k credential.Key) error {
+	if k.IsPrincipal() {
+		return c.deletePrincipal(ctx, k, nil)
+	}
 	if err := k.Validate(); err != nil {
 		return err
 	}
@@ -136,6 +145,9 @@ func (c *Credentials) Delete(ctx context.Context, k credential.Key) error {
 // DeleteIfVersion implements credential.CredentialStore. The version predicate makes invalidation safe
 // against a refresh-token rotation committed by another replica.
 func (c *Credentials) DeleteIfVersion(ctx context.Context, k credential.Key, expectedVersion int64) error {
+	if k.IsPrincipal() {
+		return c.deletePrincipal(ctx, k, &expectedVersion)
+	}
 	if err := k.Validate(); err != nil {
 		return err
 	}
@@ -177,6 +189,9 @@ func (c *Credentials) List(ctx context.Context, ownerID string) ([]credential.Me
 
 // Revoke implements credential.CredentialStore.
 func (c *Credentials) Revoke(ctx context.Context, f credential.RevokeFilter) (int, error) {
+	if f.IsPrincipal() {
+		return c.revokePrincipal(ctx, f)
+	}
 	tag, err := c.s.pool.Exec(ctx, `DELETE FROM cluster_credentials
 		WHERE ($1 = '' OR cluster_id = $1) AND ($2 = '' OR owner_id = $2) AND ($3 = '' OR owner_kind = $3)`,
 		f.ClusterID, f.OwnerID, string(f.Scope))
