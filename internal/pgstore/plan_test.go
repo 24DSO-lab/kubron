@@ -1209,3 +1209,51 @@ func TestPostgresPlanCommitSerializesWriterThatStartsAfterFenceLock(t *testing.T
 		t.Fatalf("committed Plan missing after later domain mutation: %v", err)
 	}
 }
+
+
+func TestPostgresPlanAndApprovalRejectAuditOutcomesWrittenBeforeMutation(t *testing.T) {
+	t.Run("plan commit", func(t *testing.T) {
+		s := newTestStore(t, keyString("k1"))
+		ctx := context.Background()
+		p, owner, digest := pgPlanFixture(t, s, "plan-audit-order", "audit-plan-audit-order")
+		appendPlanIntent(t, s, p.AuditEventID, p.ID, digest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+		if err := s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{
+			EventID: p.AuditEventID, Result: audit.CriticalResult("succeeded"),
+			ResourceRevision: 1, CompletedAt: p.CommittedAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		repo, err := s.PlanRepository()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = repo.CommitPlan(ctx, plan.CommitRequest{
+			Owner: owner, IdempotencyKey: "plan-audit-order-key", RequestDigest: digest,
+			ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+		})
+		if !errors.Is(err, plan.ErrConflict) {
+			t.Fatalf("CommitPlan with an already completed audit intent = %v, want conflict", err)
+		}
+	})
+
+	t.Run("approval append", func(t *testing.T) {
+		s := newTestStore(t, keyString("k1"))
+		ctx := context.Background()
+		p, owner, digest := pgPlanFixture(t, s, "plan-approval-audit-order", "audit-plan-approval-audit-order")
+		repo := commitPGPlan(t, s, p, owner, digest, "plan-approval-audit-order-key")
+		event := approvalFixture(p, owner, "approval-audit-order", "audit-approval-audit-order",
+			plan.DecisionApprove, "", time.Now().UTC().Truncate(time.Microsecond))
+		approvalDigest := plan.Digest([]byte("approval-audit-order"))
+		appendApprovalIntent(t, s, event, approvalDigest)
+		if err := s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{
+			EventID: event.AuditEventID, Result: audit.CriticalResult("succeeded"),
+			ResourceRevision: 1, CompletedAt: event.OccurredAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := repo.AppendApproval(ctx, owner, "approval-audit-order-key", approvalDigest, event)
+		if !errors.Is(err, plan.ErrConflict) {
+			t.Fatalf("AppendApproval with an already completed audit intent = %v, want conflict", err)
+		}
+	})
+}
