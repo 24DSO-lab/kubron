@@ -283,4 +283,3 @@ func TestOrganizationRevisionFenceRejectsUnresolvedOwners(t *testing.T) {
 		t.Fatalf("cluster-owned writer with unresolved owner must fail closed, got %v", err)
 	}
 }
-
