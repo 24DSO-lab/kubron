@@ -57,7 +57,7 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 	if err != nil || string(got.Secret) != "opaque-secret" || got.LastAuditEventID != rec.LastAuditEventID {
 		t.Fatalf("second Store did not resolve typed credential: %#v, %v", got.Meta, err)
 	}
-	listed, err := otherStore.(credential.PrincipalStore).ListPrincipal(ctx, principal)
+	listed, err := otherStore.ListPrincipal(ctx, principal)
 	if err != nil || len(listed) != 1 || listed[0].Key != key {
 		t.Fatalf("ListPrincipal lost typed key fields: %#v, %v", listed, err)
 	}
