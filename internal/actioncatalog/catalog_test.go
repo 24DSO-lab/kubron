@@ -615,7 +615,6 @@ func TestNonCriticalAuditEventsRemainExtensible(t *testing.T) {
 	}
 }
 
-
 func TestLocalPermissionsAreValidatedAndPartOfCatalogFacts(t *testing.T) {
 	def := sampleAction("workload.scale", 1)
 	op := OperationDefinition{
