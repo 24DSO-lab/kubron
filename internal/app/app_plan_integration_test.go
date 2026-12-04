@@ -16,8 +16,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/plan"
-	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
+	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -124,7 +124,7 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 		ID: "production-plan-snapshot", GroupID: group.ID, GroupRevision: group.Revision,
 		Owner: owner, RequestedBy: targetActor, ResolvedAt: now,
 		Coverage: []target.ClusterCoverage{{ClusterID: "c1", Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners: []target.OwnerObservation{{ClusterID: "c1", Owner: owner}},
+		Owners:   []target.OwnerObservation{{ClusterID: "c1", Owner: owner}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
 			ClusterID: "c1", Version: "v1", Kind: "Pod", Resource: "pods",
 			Namespace: "default", Name: "api", UID: "pod-uid-production",
