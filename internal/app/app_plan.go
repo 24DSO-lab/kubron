@@ -102,7 +102,7 @@ func (a *App) initPlan() {
 	service, err := plan.NewService(plan.ServiceDeps{
 		Drafts: graph.Plans, Commits: graph.Plans,
 		Catalog: plan.CatalogAdapter{Catalog: a.planCatalog},
-		Facts: facts, Access: desktopPlanAuthorizer{app: a},
+		Facts:   facts, Access: desktopPlanAuthorizer{app: a},
 		Audit: recorder, Clock: time.Now,
 	})
 	if err != nil {
