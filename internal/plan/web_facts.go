@@ -7,8 +7,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"strings"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
@@ -357,10 +357,14 @@ func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profi
 		applicableProfileIDs[profile.ID] = true
 	}
 	profileIDsSorted := make([]string, 0, len(applicableProfileIDs))
-	for id := range applicableProfileIDs { profileIDsSorted = append(profileIDsSorted, id) }
+	for id := range applicableProfileIDs {
+		profileIDsSorted = append(profileIDsSorted, id)
+	}
 	sort.Strings(profileIDsSorted)
 	var applicableProfiles []autonomy.Profile
-	for _, id := range profileIDsSorted { applicableProfiles = append(applicableProfiles, profileByID[id]) }
+	for _, id := range profileIDsSorted {
+		applicableProfiles = append(applicableProfiles, profileByID[id])
+	}
 	sort.Slice(applicablePolicies, func(i, j int) bool { return applicablePolicies[i].ID < applicablePolicies[j].ID })
 	sort.Slice(applicableBindings, func(i, j int) bool { return applicableBindings[i].ID < applicableBindings[j].ID })
 	return applicablePolicies, applicableBindings, applicableProfiles, nil
