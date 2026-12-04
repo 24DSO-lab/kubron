@@ -12,8 +12,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -39,23 +39,27 @@ func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, 
 	default:
 		return identity.ErrForbidden
 	}
-	if err != nil { return identity.ErrForbidden }
+	if err != nil {
+		return identity.ErrForbidden
+	}
 	return nil
 }
 
 type webIdentityClusterOwner struct{ owners target.OwnershipResolver }
 
 func (r webIdentityClusterOwner) ResolveClusterOwner(ctx context.Context, clusterID string) (identity.OwnerScope, error) {
-	if r.owners == nil { return identity.OwnerScope{}, identity.ErrUnavailable }
+	if r.owners == nil {
+		return identity.OwnerScope{}, identity.ErrUnavailable
+	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, clusterID)
 	if err != nil || owner.OrgID == "" || owner.TeamID == "" {
 		return identity.OwnerScope{}, identity.ErrNotFound
 	}
-	return identity.OwnerScope{Kind:identity.OwnerTeam, OrgID:owner.OrgID, TeamID:owner.TeamID}, nil
+	return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
 }
 
 type webAuthorizationOwners struct {
-	app *App
+	app    *App
 	owners target.OwnershipResolver
 }
 
@@ -64,30 +68,40 @@ func (r webAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref auth
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, ref.ClusterID)
-	if err != nil { return authorization.TargetFacts{}, authorization.ErrNotFound }
+	if err != nil {
+		return authorization.TargetFacts{}, authorization.ErrNotFound
+	}
 	meta, err := r.app.store.Clusters().Get(ref.ClusterID)
 	if err != nil || meta == nil || meta.ID != ref.ClusterID {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
-	return authorization.TargetFacts{OrgID:owner.OrgID, TeamID:owner.TeamID, Environment:meta.Environment}, nil
+	return authorization.TargetFacts{OrgID: owner.OrgID, TeamID: owner.TeamID, Environment: meta.Environment}, nil
 }
 
 type webIdentityStateReader struct{ identities *identity.Service }
 
 func (r webIdentityStateReader) GetPrincipalState(ctx context.Context, principal identity.PrincipalRef) (identity.IdentityState, error) {
-	if r.identities == nil { return "", authorization.ErrUnavailable }
+	if r.identities == nil {
+		return "", authorization.ErrUnavailable
+	}
 	resolved, err := r.identities.Resolve(ctx, principal)
-	if err != nil { return "", authorization.ErrNotFound }
+	if err != nil {
+		return "", authorization.ErrNotFound
+	}
 	return resolved.State, nil
 }
 
 type webActionFactsResolver struct{ catalog *actioncatalog.Catalog }
 
 func (r webActionFactsResolver) ResolveActionFacts(ctx context.Context, operationID, actionID string) (authorization.ActionFacts, error) {
-	if ctx.Err() != nil || r.catalog == nil { return authorization.ActionFacts{}, authorization.ErrUnavailable }
+	if ctx.Err() != nil || r.catalog == nil {
+		return authorization.ActionFacts{}, authorization.ErrUnavailable
+	}
 	facts, err := r.catalog.ActionFactsForIDs(operationID, actionID)
-	if err != nil || facts.Historical { return authorization.ActionFacts{}, authorization.ErrNotFound }
-	return authorization.ActionFacts{Destructive:facts.Execution == actioncatalog.ExecutionMutating}, nil
+	if err != nil || facts.Historical {
+		return authorization.ActionFacts{}, authorization.ErrNotFound
+	}
+	return authorization.ActionFacts{Destructive: facts.Execution == actioncatalog.ExecutionMutating}, nil
 }
 
 type webPlanAuthorizer struct{ app *App }
@@ -117,7 +131,10 @@ func (w webPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context, act
 	case plan.OwnerTeam:
 		member := false
 		for _, teamID := range w.app.auth.TeamsWith(required) {
-			if teamID == owner.TeamID { member = true; break }
+			if teamID == owner.TeamID {
+				member = true
+				break
+			}
 		}
 		if !member {
 			return plan.OwnerScope{}, plan.ErrForbidden
@@ -135,16 +152,22 @@ func (w webPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context, act
 }
 
 func (a *App) postgresStore() (*pgstore.Store, bool) {
-	if a == nil || a.store == nil { return nil, false }
+	if a == nil || a.store == nil {
+		return nil, false
+	}
 	p, ok := a.store.(interface{ PostgresStore() *pgstore.Store })
-	if !ok || p.PostgresStore() == nil { return nil, false }
+	if !ok || p.PostgresStore() == nil {
+		return nil, false
+	}
 	return p.PostgresStore(), true
 }
 
 // initWebPlan creates a separate Plan Service for this exact Web session. All persistent
 // repositories and the audit recorder are borrowed from the already-open shared pgstore.Store.
 func (a *App) initWebPlan() {
-	if a.planCancel != nil { a.planCancel() }
+	if a.planCancel != nil {
+		a.planCancel()
+	}
 	a.planCtx, a.planCancel = context.WithCancel(a.baseContext())
 	fail := func(err error) { a.planService, a.planErr, a.webPlan = nil, err, false }
 	pg, ok := a.postgresStore()
@@ -153,78 +176,113 @@ func (a *App) initWebPlan() {
 		return
 	}
 	drafts, err := pg.PlanDraftRepository()
-	if err != nil { fail(err); return }
+	if err != nil {
+		fail(err)
+		return
+	}
 	commits, err := pg.PlanRepository()
-	if err != nil { fail(err); return }
+	if err != nil {
+		fail(err)
+		return
+	}
 	recorder := a.criticalAudit
-	if recorder == nil { fail(plan.ErrUnavailable); return }
+	if recorder == nil {
+		fail(plan.ErrUnavailable)
+		return
+	}
 	outcomes, ok := recorder.(authorization.OutcomeReader)
-	if !ok { fail(plan.ErrUnavailable); return }
+	if !ok {
+		fail(plan.ErrUnavailable)
+		return
+	}
 	owners := store.NewTargetOwnership(a.store)
 	identityService, err := identity.NewService(pg.IdentityBackend(), recorder,
-		webIdentityAdminAuthorizer{app:a}, webIdentityClusterOwner{owners:owners})
-	if err != nil { fail(err); return }
+		webIdentityAdminAuthorizer{app: a}, webIdentityClusterOwner{owners: owners})
+	if err != nil {
+		fail(err)
+		return
+	}
 	authzBackend := pg.AuthorizationBackend()
 	grants, err := authorization.NewEvaluator(authorization.Deps{
-		Grants:authzBackend, Delegations:authzBackend, Owners:webAuthorizationOwners{app:a, owners:owners},
-		Principals:webIdentityStateReader{identities:identityService},
-		Actions:webActionFactsResolver{catalog:a.planCatalog}, Outcomes:outcomes, Clock:authorization.ClockFunc(time.Now),
+		Grants: authzBackend, Delegations: authzBackend, Owners: webAuthorizationOwners{app: a, owners: owners},
+		Principals: webIdentityStateReader{identities: identityService},
+		Actions:    webActionFactsResolver{catalog: a.planCatalog}, Outcomes: outcomes, Clock: authorization.ClockFunc(time.Now),
 	})
-	if err != nil { fail(err); return }
+	if err != nil {
+		fail(err)
+		return
+	}
 	facts, err := plan.NewWebTrustedPlanFactsResolver(plan.WebTrustedPlanFactsDeps{
-		Fence:pg.OrganizationRevision, Targets:a.target, Owners:owners, Identities:identityService,
-		Credentials:pg.Credentials(), Grants:grants, Autonomy:pg.AutonomyRepositories(), Outcomes:outcomes,
-		CurrentUser:a.auth.Current, AuthorizeCluster:a.auth.AuthorizeCluster,
-		Catalog:plan.CatalogAdapter{Catalog:a.planCatalog}, Clock:time.Now,
+		Fence: pg.OrganizationRevision, Targets: a.target, Owners: owners, Identities: identityService,
+		Credentials: pg.Credentials(), Grants: grants, Autonomy: pg.AutonomyRepositories(), Outcomes: outcomes,
+		CurrentUser: a.auth.Current, AuthorizeCluster: a.auth.AuthorizeCluster,
+		Catalog: plan.CatalogAdapter{Catalog: a.planCatalog}, Clock: time.Now,
 	})
-	if err != nil { fail(err); return }
+	if err != nil {
+		fail(err)
+		return
+	}
 	service, err := plan.NewService(plan.ServiceDeps{
-		Drafts:drafts, Commits:commits, Catalog:plan.CatalogAdapter{Catalog:a.planCatalog},
-		Facts:facts, Access:webPlanAuthorizer{app:a}, Audit:recorder, Clock:time.Now,
+		Drafts: drafts, Commits: commits, Catalog: plan.CatalogAdapter{Catalog: a.planCatalog},
+		Facts: facts, Access: webPlanAuthorizer{app: a}, Audit: recorder, Clock: time.Now,
 	})
-	if err != nil { fail(err); return }
+	if err != nil {
+		fail(err)
+		return
+	}
 	a.planService, a.planErr, a.webPlan = service, nil, true
 }
-
 
 func appPlanOwnerFromTarget(owner target.OwnerScope) (plan.OwnerScope, error) {
 	switch owner.Kind {
 	case target.OwnerOrganization:
-		return plan.OwnerScope{Kind:plan.OwnerOrganization, OrganizationID:owner.OrgID}, nil
+		return plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: owner.OrgID}, nil
 	case target.OwnerTeam:
-		return plan.OwnerScope{Kind:plan.OwnerTeam, OrganizationID:owner.OrgID, TeamID:owner.TeamID}, nil
+		return plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: owner.OrgID, TeamID: owner.TeamID}, nil
 	default:
 		return plan.OwnerScope{}, plan.ErrForbidden
 	}
 }
 
 func (a *App) webPlanOwnerForTarget(ctx context.Context, actor plan.ActorRef, snapshotID string) (plan.OwnerScope, error) {
-	if a == nil || a.target == nil { return plan.OwnerScope{}, plan.ErrUnavailable }
-	snapshot, err := a.target.GetSnapshot(ctx, target.Actor{Kind:target.ActorUser, ID:actor.ID}, snapshotID)
-	if err != nil { return plan.OwnerScope{}, plan.ErrForbidden }
+	if a == nil || a.target == nil {
+		return plan.OwnerScope{}, plan.ErrUnavailable
+	}
+	snapshot, err := a.target.GetSnapshot(ctx, target.Actor{Kind: target.ActorUser, ID: actor.ID}, snapshotID)
+	if err != nil {
+		return plan.OwnerScope{}, plan.ErrForbidden
+	}
 	owner, err := appPlanOwnerFromTarget(snapshot.Owner)
-	if err != nil { return plan.OwnerScope{}, err }
+	if err != nil {
+		return plan.OwnerScope{}, err
+	}
 	return owner, nil
 }
 
 func (a *App) webPlanOwnerCandidates(permission auth.Permission) []plan.OwnerScope {
 	pg, ok := a.postgresStore()
-	if !ok || a.auth == nil { return nil }
+	if !ok || a.auth == nil {
+		return nil
+	}
 	var owners []plan.OwnerScope
 	teams := a.auth.TeamsWith(permission)
 	for _, teamID := range teams {
-		owners = append(owners, plan.OwnerScope{Kind:plan.OwnerTeam, OrganizationID:pg.OrgID(), TeamID:teamID})
+		owners = append(owners, plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: teamID})
 	}
 	if _, err := a.auth.Check(auth.PermUsersManage); err == nil {
-		owners = append(owners, plan.OwnerScope{Kind:plan.OwnerOrganization, OrganizationID:pg.OrgID()})
+		owners = append(owners, plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()})
 	}
 	return owners
 }
 
 func (a *App) webPlanCheckClusters(permission auth.Permission, payload plan.Payload) error {
-	if a == nil || a.auth == nil { return plan.ErrForbidden }
+	if a == nil || a.auth == nil {
+		return plan.ErrForbidden
+	}
 	for _, binding := range payload.Identities {
-		if err := a.auth.AuthorizeCluster(permission, binding.ClusterID); err != nil { return plan.ErrForbidden }
+		if err := a.auth.AuthorizeCluster(permission, binding.ClusterID); err != nil {
+			return plan.ErrForbidden
+		}
 	}
 	return nil
 }
@@ -232,9 +290,15 @@ func (a *App) webPlanCheckClusters(permission auth.Permission, payload plan.Payl
 func (a *App) webPlanFindDraft(ctx context.Context, svc *plan.Service, actor plan.ActorRef, id string) (plan.Draft, error) {
 	for _, owner := range a.webPlanOwnerCandidates(auth.PermRead) {
 		draft, err := svc.GetDraft(ctx, actor, owner, id)
-		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) { continue }
-		if err != nil { return plan.Draft{}, err }
-		if err := a.webPlanCheckClusters(auth.PermRead, draft.Payload); err != nil { return plan.Draft{}, err }
+		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) {
+			continue
+		}
+		if err != nil {
+			return plan.Draft{}, err
+		}
+		if err := a.webPlanCheckClusters(auth.PermRead, draft.Payload); err != nil {
+			return plan.Draft{}, err
+		}
 		return draft, nil
 	}
 	return plan.Draft{}, plan.ErrNotFound
@@ -243,9 +307,15 @@ func (a *App) webPlanFindDraft(ctx context.Context, svc *plan.Service, actor pla
 func (a *App) webPlanFindPlan(ctx context.Context, svc *plan.Service, actor plan.ActorRef, id string, permission auth.Permission) (plan.Plan, error) {
 	for _, owner := range a.webPlanOwnerCandidates(permission) {
 		committed, err := svc.GetPlan(ctx, actor, owner, id)
-		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) { continue }
-		if err != nil { return plan.Plan{}, err }
-		if err := a.webPlanCheckClusters(permission, committed.Payload); err != nil { return plan.Plan{}, err }
+		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) {
+			continue
+		}
+		if err != nil {
+			return plan.Plan{}, err
+		}
+		if err := a.webPlanCheckClusters(permission, committed.Payload); err != nil {
+			return plan.Plan{}, err
+		}
 		return committed, nil
 	}
 	return plan.Plan{}, plan.ErrNotFound
@@ -254,7 +324,9 @@ func (a *App) webPlanFindPlan(ctx context.Context, svc *plan.Service, actor plan
 func (a *App) webPlanCommitDraft(ctx context.Context, svc *plan.Service, actor plan.ActorRef, id string, revision uint64, key string) (plan.Plan, error) {
 	for _, owner := range a.webPlanOwnerCandidates(auth.PermOperate) {
 		committed, err := svc.CommitDraft(ctx, actor, owner, id, revision, key)
-		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) { continue }
+		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) {
+			continue
+		}
 		return committed, err
 	}
 	return plan.Plan{}, plan.ErrNotFound
@@ -262,28 +334,36 @@ func (a *App) webPlanCommitDraft(ctx context.Context, svc *plan.Service, actor p
 
 func (a *App) webPlanAppendApproval(ctx context.Context, svc *plan.Service, actor plan.ActorRef, input PlanApprovalInput) (plan.ApprovalEvent, error) {
 	committed, err := a.webPlanFindPlan(ctx, svc, actor, input.PlanID, auth.PermOperate)
-	if err != nil { return plan.ApprovalEvent{}, err }
+	if err != nil {
+		return plan.ApprovalEvent{}, err
+	}
 	event, err := approvalEventForPlan(committed, input)
-	if err != nil { return plan.ApprovalEvent{}, err }
+	if err != nil {
+		return plan.ApprovalEvent{}, err
+	}
 	return svc.AppendApproval(ctx, actor, committed.Owner, input.IdempotencyKey, event)
 }
 
 func (a *App) webPlanApprovalState(ctx context.Context, svc *plan.Service, actor plan.ActorRef, id string) (plan.ApprovalSummary, error) {
 	committed, err := a.webPlanFindPlan(ctx, svc, actor, id, auth.PermRead)
-	if err != nil { return plan.ApprovalSummary{}, err }
+	if err != nil {
+		return plan.ApprovalSummary{}, err
+	}
 	return svc.ApprovalState(ctx, actor, committed.Owner, id)
 }
 
 func approvalEventForPlan(committed plan.Plan, input PlanApprovalInput) (plan.ApprovalEvent, error) {
 	event := plan.ApprovalEvent{
-		PlanID:committed.ID, PlanDigest:committed.Digest, Decision:input.Decision,
-		Scope:append([]string(nil), input.Scope...), TargetDigest:committed.Payload.Target.SnapshotDigest,
-		Risk:committed.Payload.Policy.Risk, ExpiresAt:input.ExpiresAt, RevokesEventID:input.RevokesEventID,
+		PlanID: committed.ID, PlanDigest: committed.Digest, Decision: input.Decision,
+		Scope: append([]string(nil), input.Scope...), TargetDigest: committed.Payload.Target.SnapshotDigest,
+		Risk: committed.Payload.Policy.Risk, ExpiresAt: input.ExpiresAt, RevokesEventID: input.RevokesEventID,
 	}
 	if committed.Payload.Policy.Version == plan.PolicyDecisionVersion {
 		event.PolicyDecisionVersion = plan.PolicyDecisionVersion
 		digest, err := plan.PolicyDecisionDigest(committed.Payload.Policy)
-		if err != nil { return plan.ApprovalEvent{}, err }
+		if err != nil {
+			return plan.ApprovalEvent{}, err
+		}
 		event.PolicyDecisionDigest = digest
 	} else {
 		event.PolicyRef = committed.Payload.Policy.PolicyRef
