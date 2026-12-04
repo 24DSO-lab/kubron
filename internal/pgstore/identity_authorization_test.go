@@ -296,8 +296,9 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := tx.Exec(ctx, `SELECT revision FROM organization_revision_fences
-				WHERE organization_id=$1 FOR UPDATE`, s.orgID); err != nil {
+			var lockedRevision int64
+			if err := tx.QueryRow(ctx, `SELECT revision FROM organization_revision_fences
+				WHERE organization_id=$1 FOR UPDATE`, s.orgID).Scan(&lockedRevision); err != nil {
 				_ = tx.Rollback(ctx)
 				t.Fatal(err)
 			}
