@@ -196,6 +196,35 @@ func (r PolicyFactRef) Validate() error {
 
 const PolicyDecisionVersion uint32 = 1
 
+// ActionPolicyDecision preserves the complete evaluator result for one exact Action version.
+// Operation-level policy is the restrictive composition of these per-action decisions.
+type ActionPolicyDecision struct {
+	Action          ActionRef                       `json:"action"`
+	Decision        string                          `json:"decision"`
+	Allowed         bool                            `json:"allowed"`
+	MutatingAllowed bool                            `json:"mutating_allowed"`
+	Risk            uint8                           `json:"risk"`
+	Effective       *autonomy.EffectiveConstraints  `json:"effective,omitempty"`
+	ReasonCodes     []string                        `json:"reason_codes,omitempty"`
+	UnknownInputs   []string                        `json:"unknown_inputs,omitempty"`
+}
+
+func (d ActionPolicyDecision) Validate() error {
+	if err := d.Action.Validate(); err != nil || d.Risk > 100 {
+		return invalid("action_policy_decision")
+	}
+	switch autonomy.Mode(d.Decision) {
+	case autonomy.Observe, autonomy.Assisted, autonomy.Autonomous:
+	default:
+		return invalid("action_policy_decision")
+	}
+	if d.Effective == nil || d.Effective.Mode != autonomy.Mode(d.Decision) ||
+		d.MutatingAllowed && (!d.Allowed || autonomy.Mode(d.Decision) == autonomy.Observe) {
+		return invalid("action_policy_decision")
+	}
+	return nil
+}
+
 type PolicyDecision struct {
 	// Version 0 is the original single-reference wire representation. It remains
 	// readable so existing immutable Plans retain their original canonical digest.
@@ -222,6 +251,7 @@ type PolicyDecision struct {
 	Risk               uint8                        `json:"risk"`
 	ReasonCodes        []string                     `json:"reason_codes,omitempty"`
 	UnknownInputs      []string                     `json:"unknown_inputs,omitempty"`
+	ActionDecisions    []ActionPolicyDecision       `json:"action_decisions,omitempty"
 }
 
 func (p PolicyDecision) Validate() error {
@@ -250,6 +280,16 @@ func (p PolicyDecision) Validate() error {
 			return invalid("binding_ref")
 		}
 	case PolicyDecisionVersion:
+		if len(p.ActionDecisions) == 0 {
+			return invalid("action_policy_decisions")
+		}
+		seenActions := make(map[ActionRef]bool, len(p.ActionDecisions))
+		for _, action := range p.ActionDecisions {
+			if err := action.Validate(); err != nil || seenActions[action.Action] {
+				return invalid("action_policy_decisions")
+			}
+			seenActions[action.Action] = true
+		}
 		if p.PolicyRef != "" || p.PolicyRevision != 0 || p.ProfileRef != "" || p.ProfileRevision != 0 ||
 			p.BindingRef != "" || p.BindingRevision != 0 {
 			return invalid("mixed_policy_decision_versions")
@@ -526,6 +566,21 @@ func canonicalPolicyDecision(in PolicyDecision) PolicyDecision {
 	out.Policies = canonicalPolicyFactRefs(in.Policies)
 	out.Profiles = canonicalPolicyFactRefs(in.Profiles)
 	out.Bindings = canonicalPolicyFactRefs(in.Bindings)
+	out.ActionDecisions = append([]ActionPolicyDecision(nil), in.ActionDecisions...)
+	for i := range out.ActionDecisions {
+		out.ActionDecisions[i].ReasonCodes = uniqueSorted(out.ActionDecisions[i].ReasonCodes)
+		out.ActionDecisions[i].UnknownInputs = uniqueSorted(out.ActionDecisions[i].UnknownInputs)
+		if in.ActionDecisions[i].Effective != nil {
+			effective := canonicalEffectiveConstraints(*in.ActionDecisions[i].Effective)
+			out.ActionDecisions[i].Effective = &effective
+		}
+	}
+	sort.Slice(out.ActionDecisions, func(i, j int) bool {
+		if out.ActionDecisions[i].Action.ID != out.ActionDecisions[j].Action.ID {
+			return out.ActionDecisions[i].Action.ID < out.ActionDecisions[j].Action.ID
+		}
+		return out.ActionDecisions[i].Action.Version < out.ActionDecisions[j].Action.Version
+	})
 	return out
 }
 
