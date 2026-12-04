@@ -7,10 +7,12 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"time"
 
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	wailsplatform "github.com/24DSO-lab/kubron/internal/platform/wails"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -47,6 +49,11 @@ func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform
 	if err != nil {
 		slog.Error("phase 3: the shared file repository graph cannot be opened", "error", err.Error())
 		return
+	}
+	// Plan commits use the same durable fence as target, autonomy, identity, authorization,
+	// credentials and the revisioned cluster catalog. No second coordinator is opened.
+	if err := graph.OpenPlans(plan.SharedFenceRevisionValidator{Coordinator: graph.Coord}, time.Now); err != nil {
+		slog.Error("phase 3: the Plan repository cannot be opened", "error", err.Error())
 	}
 	composed := store.WithPhase3Graph(baseStore, graph)
 	if composed == nil {
