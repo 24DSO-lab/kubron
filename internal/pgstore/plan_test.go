@@ -1370,4 +1370,3 @@ func TestPlanRevisionVectorRejectsTeamDelegationForOrganizationOwner(t *testing.
 		t.Fatalf("organization-owned Plan accepted Team delegation: got %v, want conflict", err)
 	}
 }
-
