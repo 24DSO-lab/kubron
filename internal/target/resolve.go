@@ -71,7 +71,7 @@ func (c *clusterState) fail(r ReasonCode) {
 // другим именем помечается неоднозначным (обе цели будут исключены): namespace/name никогда не подменяют UID.
 func (c *clusterState) add(t TargetIdentity, rv string, ownerChain []TargetIdentity) (added bool) {
 	if existing, dup := c.targets[t]; dup {
-		if !slices.Equal(existing.OwnerChain, ownerChain) {
+		if (existing.OwnerChain == nil) != (ownerChain == nil) || !slices.Equal(existing.OwnerChain, ownerChain) {
 			c.issue(ReasonTargetIdentityIncompl)
 		}
 		return false
