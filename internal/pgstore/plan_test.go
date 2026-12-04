@@ -606,3 +606,67 @@ func TestPostgresPlanCommitConcurrentIdempotencyIsAtomic(t *testing.T) {
 		t.Fatalf("foreign tenant Plan receipt lookup = %v, want not found", err)
 	}
 }
+
+
+func TestPostgresPlanCommitWaitsForFenceWriterAndRejectsStaleVector(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-fence-race", "audit-plan-fence-race")
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+
+	writerTx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = writerTx.Rollback(context.Background()) }()
+	if _, err := writerTx.Exec(ctx, `UPDATE organization_revision_fences
+		SET revision=revision+1, updated_at=clock_timestamp() WHERE organization_id=$1`, owner.OrganizationID); err != nil {
+		t.Fatal(err)
+	}
+
+	type commitResult struct {
+		receipt plan.CommitReceipt
+		err     error
+	}
+	done := make(chan commitResult, 1)
+	go func() {
+		receipt, err := repo.CommitPlan(ctx, plan.CommitRequest{
+			Owner: owner, IdempotencyKey: "fence-race-key", RequestDigest: requestDigest,
+			ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+		})
+		done <- commitResult{receipt: receipt, err: err}
+	}()
+
+	select {
+	case result := <-done:
+		t.Fatalf("CommitPlan crossed an uncommitted fence writer: receipt=%+v err=%v", result.receipt, result.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if err := writerTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-done:
+		if !errors.Is(result.err, plan.ErrConflict) {
+			t.Fatalf("stale revision vector commit = %v, want conflict", result.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("CommitPlan did not resume after the fence writer committed")
+	}
+
+	var plans, receipts int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM committed_plans WHERE organization_id=$1 AND plan_id=$2`, owner.OrganizationID, p.ID).Scan(&plans); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM plan_idempotency WHERE organization_id=$1 AND idempotency_key=$2`, owner.OrganizationID, "fence-race-key").Scan(&receipts); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 0 || receipts != 0 {
+		t.Fatalf("stale Plan commit left partial state: plans=%d receipts=%d", plans, receipts)
+	}
+}
