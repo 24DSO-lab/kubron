@@ -70,3 +70,19 @@ CREATE TRIGGER technical_identities_revision_fence
 CREATE TRIGGER identity_credential_bindings_revision_fence
     AFTER INSERT OR UPDATE OR DELETE ON identity_credential_bindings
     FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
+
+-- Keep indexed CAS/tenant columns and the canonical domain document inseparable.
+-- Direct SQL writers must update both representations in one statement or fail closed.
+ALTER TABLE technical_identities ADD CONSTRAINT technical_identities_document_consistency CHECK (
+    document->>'Revision' = revision::text AND document->>'State' = state AND
+    document #>> '{Ref,Kind}' = principal_kind AND document #>> '{Ref,ID}' = principal_id AND
+    document #>> '{Ref,OrgID}' = org_id AND document #>> '{Ref,TeamID}' = team_id AND
+    document #>> '{Owner,Kind}' = owner_kind AND document #>> '{Owner,OrgID}' = org_id AND
+    document #>> '{Owner,TeamID}' = owner_team_id
+);
+ALTER TABLE identity_credential_bindings ADD CONSTRAINT identity_bindings_document_consistency CHECK (
+    document->>'Revision' = revision::text AND document->>'State' = state AND
+    document->>'ID' = binding_id AND document #>> '{Principal,Kind}' = principal_kind AND
+    document #>> '{Principal,ID}' = principal_id AND document #>> '{Principal,OrgID}' = org_id AND
+    document #>> '{Principal,TeamID}' = team_id AND document->>'ClusterID' = cluster_id
+);
