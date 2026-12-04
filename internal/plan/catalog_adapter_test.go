@@ -68,6 +68,39 @@ func TestCatalogAdapterResolvesExactActionAuthorizationFacts(t *testing.T) {
 	}
 }
 
+func TestCatalogAdapterKeepsTechnicalCapabilityOnlyFactsResolvable(t *testing.T) {
+	catalog, _ := currentCatalogForAdapterTest(t)
+	action, err := catalog.Action(actioncatalog.Ref{ID: "action.test", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action.Authorization.RequiredLocalPermissions = nil
+	op, err := catalog.Operation(actioncatalog.Ref{ID: "operation.test", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	technicalCatalog, err := actioncatalog.New(
+		actioncatalog.Definition{Action: &action},
+		actioncatalog.Definition{Operation: &op},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := (CatalogAdapter{Catalog: technicalCatalog}).ActionFacts(
+		OperationRef{ID: "operation.test", Version: 1},
+		ActionRef{ID: "action.test", Version: 1},
+	)
+	if err != nil {
+		t.Fatalf("resolve technical-only Action facts: %v", err)
+	}
+	if len(facts.RequiredLocalPermissions) != 0 {
+		t.Fatalf("technical-only Action acquired local permissions: %+v", facts.RequiredLocalPermissions)
+	}
+	if len(facts.RequiredCapabilities) != 0 {
+		t.Fatalf("unexpected capability fixture: %+v", facts.RequiredCapabilities)
+	}
+}
+
 func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {
 	catalog, schema := currentCatalogForAdapterTest(t)
 	raw, _ := json.Marshal(map[string]any{"name": "demo"})
