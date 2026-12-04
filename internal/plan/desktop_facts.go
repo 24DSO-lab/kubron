@@ -212,7 +212,8 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			{Domain: "phase3-fence", Ref: "local", Value: fence},
 			{Domain: "target-group", Ref: snapshot.GroupID, Value: snapshot.GroupRevision},
 			{Domain: "credential-user", Ref: identity.ClusterID, Value: uint64(binding.CredentialVersion)},
-			{Domain: "local-user-rbac", Ref: user.ID, Value: LocalUserRBACRevision(user)},
+			{Domain: "local-user", Ref: user.ID, Value: 1},
+			{Domain: "local-user-rbac", Ref: LocalUserRBACDigest(user), Value: 1},
 			{Domain: "action-catalog", Ref: catalogVersion, Value: 1},
 		}
 		for _, ref := range policyRefs {
