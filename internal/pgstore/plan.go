@@ -467,7 +467,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 	var policies []autonomy.Policy
 	var profiles []autonomy.Profile
 	var bindings []autonomy.Binding
-	rows, err := tx.Query(ctx, `SELECT h.kind,h.id,h.revision,h.lifecycle,r.doc
+	rows, err := tx.Query(ctx, `SELECT h.kind,h.id,h.revision,h.lifecycle,r.doc,h.owner_kind,h.owner_team_id
 		FROM autonomy_heads h JOIN autonomy_revisions r
 		  ON r.kind=h.kind AND r.owner_org_id=h.owner_org_id AND r.owner_team_id=h.owner_team_id
 		 AND r.id=h.id AND r.revision=h.revision
@@ -478,10 +478,16 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		ORDER BY h.kind,h.id`, owner.OrganizationID, string(owner.Kind), owner.TeamID)
 	if err != nil { return plan.ErrUnavailable }
 	for rows.Next() {
-		var kind, id, lifecycle string
+		var kind, id, lifecycle, ownerKind, ownerTeamID string
 		var revision int64
 		var doc []byte
-		if err := rows.Scan(&kind, &id, &revision, &lifecycle, &doc); err != nil {
+		if err := rows.Scan(&kind, &id, &revision, &lifecycle, &doc, &ownerKind, &ownerTeamID); err != nil {
+			rows.Close()
+			return plan.ErrUnavailable
+		}
+		recordOwner := autonomy.OwnerScope{Kind:autonomy.OwnerKind(ownerKind), OrganizationID:owner.OrganizationID, TeamID:ownerTeamID}
+		if !(recordOwner.Kind == autonomy.OwnerOrganization && recordOwner.TeamID == "") &&
+			!(owner.Kind == plan.OwnerTeam && recordOwner.Kind == autonomy.OwnerTeam && recordOwner.TeamID == owner.TeamID) {
 			rows.Close()
 			return plan.ErrUnavailable
 		}
@@ -489,7 +495,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		case "policy":
 			var v autonomy.Policy
 			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
-				v.Owner != autonomyOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
+				v.Owner != recordOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
 				rows.Close()
 				return plan.ErrUnavailable
 			}
