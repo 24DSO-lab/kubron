@@ -173,7 +173,9 @@ func (b *IdentityBackend) Create(ctx context.Context, in identity.Identity) (ide
 	current, readErr := loadIdentity(ctx, tx, in.Ref, true)
 	if readErr == nil {
 		if current.Revision == 1 && current.LastMutationID == in.LastMutationID &&
-			current.Owner == in.Owner && current.DisplayName == in.DisplayName && current.CreatedBy == in.CreatedBy {
+			current.LastAuditEventID == in.LastAuditEventID && current.Owner == in.Owner &&
+			current.DisplayName == in.DisplayName && current.CreatedBy == in.CreatedBy &&
+			current.CreatedAt.Equal(in.CreatedAt) {
 			if err := finishIdentityTx(ctx, tx, nil); err != nil {
 				return identity.Identity{}, err
 			}
@@ -260,7 +262,8 @@ func (b *IdentityBackend) SetState(ctx context.Context, ref identity.PrincipalRe
 	cur, err := loadIdentity(ctx, tx, ref, true)
 	if err == nil {
 		switch {
-		case cur.LastMutationID == mutationID && cur.State == next && cur.Revision == expected+1:
+		case cur.LastMutationID == mutationID && cur.LastAuditEventID == auditEventID &&
+			cur.State == next && cur.Revision == expected+1:
 			err = finishIdentityTx(ctx, tx, nil)
 			return cur, err
 		case cur.LastMutationID == mutationID:
@@ -305,7 +308,7 @@ func (b *IdentityBackend) UpdateDisplayName(ctx context.Context, ref identity.Pr
 		return identity.Identity{}, err
 	}
 	if cur.LastMutationID == mutationID {
-		if cur.DisplayName == displayName && cur.Revision == expected+1 {
+		if cur.DisplayName == displayName && cur.LastAuditEventID == auditEventID && cur.Revision == expected+1 {
 			return cur, finishIdentityTx(ctx, tx, nil)
 		}
 		_ = tx.Rollback(context.Background())
@@ -378,7 +381,9 @@ func (b *IdentityBackend) PutBinding(ctx context.Context, in identity.Credential
 	existing, err := loadIdentityBinding(ctx, tx, in.ID, true)
 	if err == nil {
 		if existing.Principal == in.Principal && existing.ClusterID == in.ClusterID &&
-			existing.Revision == 1 && existing.LastMutationID == mutationID && existing.CreatedBy == in.CreatedBy {
+			existing.Revision == 1 && existing.LastMutationID == mutationID &&
+			existing.LastAuditEventID == auditEventID && existing.CreatedBy == in.CreatedBy &&
+			existing.CreatedAt.Equal(in.CreatedAt) {
 			if e := finishIdentityTx(ctx, tx, nil); e != nil {
 				return identity.CredentialBinding{}, e
 			}
@@ -546,7 +551,7 @@ func (b *IdentityBackend) transitionBinding(ctx context.Context, id string, expe
 		return identity.CredentialBinding{}, identity.ErrUnavailable
 	}
 	if cur.LastMutationID == mutationID {
-		if cur.State == next && cur.Revision == expected+1 {
+		if cur.State == next && cur.LastAuditEventID == auditEventID && cur.Revision == expected+1 {
 			if e := finishIdentityTx(ctx, tx, nil); e != nil {
 				return identity.CredentialBinding{}, e
 			}
