@@ -23,6 +23,15 @@ CREATE TABLE principal_credentials (
     CHECK ((principal_kind = 'team' AND team_id <> '') OR
            (principal_kind = 'service' AND team_id = ''))
 );
+ALTER TABLE identity_credential_bindings
+    ADD CONSTRAINT identity_credential_bindings_exact_key
+    UNIQUE (binding_id, cluster_id, principal_kind, principal_id, org_id, team_id);
+ALTER TABLE principal_credentials
+    ADD CONSTRAINT principal_credentials_binding_fk
+    FOREIGN KEY (binding_id, cluster_id, principal_kind, principal_id, org_id, team_id)
+    REFERENCES identity_credential_bindings (binding_id, cluster_id, principal_kind, principal_id, org_id, team_id)
+    ON DELETE CASCADE;
+
 CREATE INDEX principal_credentials_owner_idx
     ON principal_credentials (org_id, principal_kind, principal_id, team_id);
 CREATE INDEX principal_credentials_key_idx ON principal_credentials (secret_key_id);
