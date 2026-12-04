@@ -26,7 +26,7 @@ import (
 
 func testEncodePrincipalRef(principal identity.PrincipalRef) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{
-		string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
+		string(principal.Kind), principal.ID,
 	}, "\x00")))
 }
 
