@@ -226,7 +226,6 @@ func TestOrganizationRevisionFenceTracksOwnerTransfers(t *testing.T) {
 	}
 }
 
-
 func TestOrganizationRevisionFenceMissingFailsClosedForDomainWriter(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
