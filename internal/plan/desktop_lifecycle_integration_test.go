@@ -176,7 +176,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 			Namespace: "default", Name: "api", UID: "pod-uid-1",
 		}, ResourceVersion: "1"}},
 	}
-	if err := snapshot.Validate(); err != nil { t.Fatalf("validate snapshot: %v", err) }
+	if err := snapshot.Validate(); err != nil {
+		t.Fatalf("validate snapshot: %v", err)
+	}
 	if _, err := graph.Target.PublishSnapshot(ctx, snapshot); err != nil {
 		t.Fatalf("publish file-backed Target Snapshot: %v", err)
 	}
@@ -227,7 +229,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	if pending, err := recorder.ListPending(ctx, owner.OrganizationID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("Critical Audit has unresolved commit intents: %+v, %v", pending, err)
 	}
-	if err := recorder.Close(); err != nil { t.Fatalf("close Critical Audit before restart: %v", err) }
+	if err := recorder.Close(); err != nil {
+		t.Fatalf("close Critical Audit before restart: %v", err)
+	}
 
 	graph2, resolver2, recorder2 := openLifecycleGraph(t, root, sealer, user, catalog, adapter, owners, now)
 	defer func() { _ = recorder2.Close() }()
@@ -274,7 +278,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	if pending, err := recorder2.ListPending(ctx, owner.OrganizationID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("Critical Audit has unresolved approval intents: %+v, %v", pending, err)
 	}
-	if err := recorder2.Close(); err != nil { t.Fatalf("close Critical Audit before second restart: %v", err) }
+	if err := recorder2.Close(); err != nil {
+		t.Fatalf("close Critical Audit before second restart: %v", err)
+	}
 
 	graph3, resolver3, recorder3 := openLifecycleGraph(t, root, sealer, user, catalog, adapter, owners, now)
 	defer func() { _ = recorder3.Close() }()
