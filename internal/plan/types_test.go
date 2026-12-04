@@ -211,12 +211,12 @@ func TestPolicyDecisionCanonicalDigestIsOrderIndependent(t *testing.T) {
 
 func TestPolicyDecisionVersionOneRetainsEveryActionDecision(t *testing.T) {
 	p := PolicyDecision{
-		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Allowed: true,
-		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 60},
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Observe), Allowed: false,
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 60},
 		Policies: []PolicyFactRef{{Ref: "policy-1", Revision: 2}},
 		ActionDecisions: []ActionPolicyDecision{
 			{Action: ActionRef{ID: "act.z", Version: 2}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 60}},
-			{Action: ActionRef{ID: "act.a", Version: 1}, Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe}},
+			{Action: ActionRef{ID: "act.a", Version: 1}, Decision: string(autonomy.Observe), Allowed: false, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe}},
 		},
 	}
 	if err := p.Validate(); err != nil {
