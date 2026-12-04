@@ -111,7 +111,7 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	operation, err := baseCatalog.Operation(actioncatalog.Ref{ID: "incident.investigate", Version: 1})
+	builtinOperation, err := baseCatalog.Operation(actioncatalog.Ref{ID: "incident.investigate", Version: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 	}
 	catalog, err := actioncatalog.New(
 		actioncatalog.Definition{Action: &action},
-		actioncatalog.Definition{Operation: &operation},
+		actioncatalog.Definition{Operation: &builtinOperation},
 	)
 	if err != nil {
 		t.Fatalf("derive approval-enabled test catalog from built-ins: %v", err)
