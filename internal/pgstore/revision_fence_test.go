@@ -127,9 +127,6 @@ func TestOrganizationRevisionFenceTracksOwnerTransfers(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `INSERT INTO organizations (name) VALUES ('Fence Secondary') RETURNING id`).Scan(&secondOrg); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO organization_revision_fences (organization_id, revision) VALUES ($1, 1)`, secondOrg); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.pool.QueryRow(ctx, `INSERT INTO teams (org_id, name) VALUES ($1, 'Secondary') RETURNING id`, secondOrg).Scan(&secondTeam); err != nil {
 		t.Fatal(err)
 	}
