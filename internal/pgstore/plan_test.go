@@ -1210,7 +1210,6 @@ func TestPostgresPlanCommitSerializesWriterThatStartsAfterFenceLock(t *testing.T
 	}
 }
 
-
 func TestPostgresPlanAndApprovalRejectAuditOutcomesWrittenBeforeMutation(t *testing.T) {
 	t.Run("plan commit", func(t *testing.T) {
 		s := newTestStore(t, keyString("k1"))
@@ -1258,7 +1257,6 @@ func TestPostgresPlanAndApprovalRejectAuditOutcomesWrittenBeforeMutation(t *test
 	})
 }
 
-
 func TestPostgresPlanRejectsReusedCredentialBindingAcrossClusters(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
@@ -1284,7 +1282,6 @@ func TestPostgresPlanRejectsReusedCredentialBindingAcrossClusters(t *testing.T) 
 		t.Fatalf("CommitPlan with one credential binding reused across clusters = %v, want conflict", err)
 	}
 }
-
 
 func TestPostgresPlanFailsClosedWhenOrganizationFenceIsMissing(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
