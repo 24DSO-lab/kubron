@@ -250,8 +250,8 @@ func (a *App) AppendPlanApproval(input PlanApprovalInput) (plan.ApprovalEvent, e
 		event.PolicyDecisionVersion = plan.PolicyDecisionVersion
 		event.PolicyDecisionDigest, err = plan.PolicyDecisionDigest(committed.Payload.Policy)
 		if err != nil {
-		return plan.ApprovalEvent{}, err
-	}
+			return plan.ApprovalEvent{}, err
+		}
 	} else {
 		event.PolicyRef = committed.Payload.Policy.PolicyRef
 		event.PolicyRevision = committed.Payload.Policy.PolicyRevision
