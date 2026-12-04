@@ -18,23 +18,23 @@ const (
 )
 
 type ApprovalEvent struct {
-	ID             string           `json:"id"`
-	AuditEventID   string           `json:"audit_event_id"`
-	PlanID         string           `json:"plan_id"`
-	PlanDigest     string           `json:"plan_digest"`
-	Owner          OwnerScope       `json:"owner"`
-	Approver       ActorRef         `json:"approver"`
-	Decision       ApprovalDecision `json:"decision"`
-	Scope          []string         `json:"scope"`
-	TargetDigest   string           `json:"target_digest"`
+	ID                    string           `json:"id"`
+	AuditEventID          string           `json:"audit_event_id"`
+	PlanID                string           `json:"plan_id"`
+	PlanDigest            string           `json:"plan_digest"`
+	Owner                 OwnerScope       `json:"owner"`
+	Approver              ActorRef         `json:"approver"`
+	Decision              ApprovalDecision `json:"decision"`
+	Scope                 []string         `json:"scope"`
+	TargetDigest          string           `json:"target_digest"`
 	PolicyRef             string           `json:"policy_ref,omitempty"`
 	PolicyRevision        uint64           `json:"policy_revision,omitempty"`
 	PolicyDecisionVersion uint32           `json:"policy_decision_version,omitempty"`
 	PolicyDecisionDigest  string           `json:"policy_decision_digest,omitempty"`
 	Risk                  uint8            `json:"risk"`
-	OccurredAt     time.Time        `json:"occurred_at"`
-	ExpiresAt      time.Time        `json:"expires_at,omitempty"`
-	RevokesEventID string           `json:"revokes_event_id,omitempty"`
+	OccurredAt            time.Time        `json:"occurred_at"`
+	ExpiresAt             time.Time        `json:"expires_at,omitempty"`
+	RevokesEventID        string           `json:"revokes_event_id,omitempty"`
 }
 
 func (e ApprovalEvent) Validate() error {
