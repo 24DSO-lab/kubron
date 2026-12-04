@@ -13,7 +13,7 @@ import (
 func TestResolveLocalUserIdentityBindingRequiresOneExactUnexpiredUserCredential(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	valid := credential.Meta{
-		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "user-1"},
+		Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "user-1"},
 		Kind: credential.KindStatic, Version: 7, UpdatedAt: now.Add(-time.Minute), KeyID: "key-1", EncFormat: credential.EncEnvelopeV1,
 	}
 	binding, err := ResolveLocalUserIdentityBinding(ActorRef{Kind: "user", ID: "user-1"}, "cluster-1", []credential.Meta{valid}, now)
@@ -38,10 +38,10 @@ func TestResolveLocalUserIdentityBindingFailsClosedForMissingExpiredAmbiguousOrN
 	team := valid
 	team.Scope = credential.ScopeTeam
 	for name, records := range map[string][]credential.Meta{
-		"missing": nil,
-		"expired": {expired},
-		"ambiguous": {valid, func() credential.Meta { next := valid; next.Version++; return next }()},
-		"non-user scope": {team},
+		"missing":         nil,
+		"expired":         {expired},
+		"ambiguous":       {valid, func() credential.Meta { next := valid; next.Version++; return next }()},
+		"non-user scope":  {team},
 		"invalid version": {func() credential.Meta { next := valid; next.Version = 0; return next }()},
 	} {
 		t.Run(name, func(t *testing.T) {
