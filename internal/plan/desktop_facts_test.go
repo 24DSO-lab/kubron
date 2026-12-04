@@ -18,13 +18,23 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
-type desktopTargetStub struct{ snapshot target.TargetSnapshot }
+type desktopTargetStub struct {
+	snapshot target.TargetSnapshot
+	group    target.Group
+}
 
 func (s desktopTargetStub) GetSnapshot(_ context.Context, _ target.Actor, id string) (target.TargetSnapshot, error) {
 	if id != s.snapshot.ID {
 		return target.TargetSnapshot{}, target.ErrNotFound
 	}
 	return s.snapshot.Canonical(), nil
+}
+
+func (s desktopTargetStub) GetGroup(_ context.Context, _ target.Actor, id string) (target.Group, error) {
+	if id != s.group.ID {
+		return target.Group{}, target.ErrNotFound
+	}
+	return s.group, nil
 }
 
 type desktopOwnerStub struct{}
@@ -100,7 +110,10 @@ func newDesktopResolverFixture(t *testing.T, disableLogs bool) (*DesktopTrustedP
 		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1,
 	}
 	resolver, err := NewDesktopTrustedPlanFactsResolver(DesktopTrustedPlanFactsDeps{
-		Coordinator: coordinator, Targets: desktopTargetStub{snapshot: snapshot},
+		Coordinator: coordinator, Targets: desktopTargetStub{
+			snapshot: snapshot,
+			group: target.Group{ID: "group-1", Owner: target.OrganizationOwner(target.LocalOrgID), State: target.GroupActive, Revision: 2},
+		},
 		Owners: desktopOwnerStub{}, Credentials: desktopCredentialStub{records: []credential.Meta{credentialMeta}},
 		Autonomy: desktopAutonomyStub{}, CurrentUser: func() (*auth.UserInfo, error) { return &user, nil },
 		Catalog: adapter, Clock: func() time.Time { return now },
@@ -154,5 +167,18 @@ func TestDesktopTrustedPlanFactsResolverRequiresExactUserCredential(t *testing.T
 	if _, err := resolver.ResolvePlanFacts(context.Background(), owner, ActorRef{Kind: "user", ID: user.ID},
 		TargetSelection{SnapshotRef: "snapshot-1"}, operation); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("missing credential error = %v, want ErrUnavailable", err)
+	}
+}
+
+ 
+func TestDesktopTrustedPlanFactsResolverRejectsStaleTargetGroup(t *testing.T) {
+	resolver, operation, _, user, _ := newDesktopResolverFixture(t, true)
+	stub := resolver.d.Targets.(desktopTargetStub)
+	stub.group.Revision++
+	resolver.d.Targets = stub
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID}
+	if _, err := resolver.ResolvePlanFacts(context.Background(), owner, ActorRef{Kind: "user", ID: user.ID},
+		TargetSelection{SnapshotRef: "snapshot-1"}, operation); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale target group error = %v, want ErrConflict", err)
 	}
 }
