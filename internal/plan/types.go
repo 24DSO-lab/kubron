@@ -120,6 +120,8 @@ type IdentityBinding struct {
 	PrincipalRevision         uint64 `json:"principal_revision"`
 	CredentialBindingRef      string `json:"credential_binding_ref"`
 	CredentialBindingRevision uint64 `json:"credential_binding_revision"`
+	// CredentialVersion is the exact credential-store record version. Zero is accepted only for legacy Plans.
+	CredentialVersion uint64 `json:"credential_version,omitempty"`
 	ClusterID                 string `json:"cluster_id"`
 }
 
