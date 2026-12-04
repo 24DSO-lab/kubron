@@ -709,15 +709,18 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	}
 
 	allGrants := make([]authorization.Grant, 0)
-	rows, err := tx.Query(ctx, `SELECT document FROM authorization_grants
+	rows, err := tx.Query(ctx, `SELECT grant_id,revision,state,document FROM authorization_grants
 		WHERE org_id=$1 AND principal_kind=$2 AND principal_id=$3 AND team_id=$4 AND state='active'
 		ORDER BY grant_id`, principal.OrgID, string(principal.Kind), principal.ID, principal.TeamID)
 	if err != nil { return plan.ErrUnavailable }
 	for rows.Next() {
+		var id, state string
+		var revision int64
 		var document []byte
-		if err := rows.Scan(&document); err != nil { rows.Close(); return plan.ErrUnavailable }
+		if err := rows.Scan(&id, &revision, &state, &document); err != nil { rows.Close(); return plan.ErrUnavailable }
 		var grant authorization.Grant
-		if !strictJSON(document, &grant) || grant.Validate() != nil || grant.Principal != principal {
+		if !strictJSON(document, &grant) || grant.Validate() != nil || grant.ID != id ||
+			grant.Revision != uint64(revision) || string(grant.State) != state || grant.Principal != principal {
 			rows.Close()
 			return plan.ErrUnavailable
 		}
@@ -728,15 +731,19 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 
 	allDelegations := make([]authorization.Delegation, 0)
 	if principal.Kind == identity.PrincipalService {
-		rows, err = tx.Query(ctx, `SELECT document FROM authorization_delegations
+		rows, err = tx.Query(ctx, `SELECT delegation_id,revision,state,owner_team_id,document FROM authorization_delegations
 			WHERE org_id=$1 AND service_principal_id=$2 AND state='active' ORDER BY delegation_id`,
 			principal.OrgID, principal.ID)
 		if err != nil { return plan.ErrUnavailable }
 		for rows.Next() {
+			var id, state, ownerTeamID string
+			var revision int64
 			var document []byte
-			if err := rows.Scan(&document); err != nil { rows.Close(); return plan.ErrUnavailable }
+			if err := rows.Scan(&id, &revision, &state, &ownerTeamID, &document); err != nil { rows.Close(); return plan.ErrUnavailable }
 			var delegation authorization.Delegation
 			if !strictJSON(document, &delegation) || delegation.Validate() != nil ||
+				delegation.ID != id || delegation.Revision != uint64(revision) ||
+				string(delegation.State) != state || delegation.OwnerTeamID != ownerTeamID ||
 				delegation.ServicePrincipal != principal {
 				rows.Close()
 				return plan.ErrUnavailable
