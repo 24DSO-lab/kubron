@@ -253,6 +253,7 @@ func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profi
 	}
 	policyIDs := make(map[string]bool)
 	profileByID := make(map[string]autonomy.Profile)
+	profileIDs := make(map[string]bool)
 	bindingIDs := make(map[string]bool)
 	for _, profile := range profiles {
 		if profile.Validate() != nil || !allowedOwner(profile.Owner) || profileIDs[profile.ID] {
