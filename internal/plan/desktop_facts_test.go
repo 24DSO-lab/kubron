@@ -469,7 +469,10 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 		t.Fatalf("multi-action catalog: %v", err)
 	}
 	adapter := CatalogAdapter{Catalog: catalog}
-	raw, _ := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
+	raw, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	operation, _, err := adapter.NormalizeOperation(context.Background(), OperationRef{ID: "incident.investigate", Version: 1}, []ActionInput{
 		{Action: actionA, CanonicalInputs: raw}, {Action: actionB, CanonicalInputs: raw},
 	})
