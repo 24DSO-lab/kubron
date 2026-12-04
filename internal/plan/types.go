@@ -115,20 +115,42 @@ func (t TargetBinding) Validate() error {
 	return nil
 }
 
+const (
+	IdentityBindingTechnical = "technical"
+	IdentityBindingLocalUser = "local-user"
+)
+
+// IdentityBinding is an explicit tagged union. The zero Kind preserves the original
+// technical wire representation; local users never masquerade as technical principals.
 type IdentityBinding struct {
-	PrincipalRef              string `json:"principal_ref"`
-	PrincipalRevision         uint64 `json:"principal_revision"`
-	CredentialBindingRef      string `json:"credential_binding_ref"`
-	CredentialBindingRevision uint64 `json:"credential_binding_revision"`
+	Kind                      string `json:"kind,omitempty"`
+	PrincipalRef              string `json:"principal_ref,omitempty"`
+	PrincipalRevision         uint64 `json:"principal_revision,omitempty"`
+	CredentialBindingRef      string `json:"credential_binding_ref,omitempty"`
+	CredentialBindingRevision uint64 `json:"credential_binding_revision,omitempty"`
+	LocalUserID               string `json:"local_user_id,omitempty"`
 	// CredentialVersion is the exact credential-store record version. Zero is accepted only for legacy Plans.
 	CredentialVersion uint64 `json:"credential_version,omitempty"`
 	ClusterID         string `json:"cluster_id"`
 }
 
 func (i IdentityBinding) Validate() error {
-	if !validID(i.PrincipalRef) || i.PrincipalRevision == 0 || !validID(i.CredentialBindingRef) ||
-		i.CredentialBindingRevision == 0 || !validID(i.ClusterID) {
+	if !validID(i.ClusterID) {
 		return invalid("identity_binding")
+	}
+	switch i.Kind {
+	case "", IdentityBindingTechnical:
+		if i.LocalUserID != "" || !validID(i.PrincipalRef) || i.PrincipalRevision == 0 ||
+			!validID(i.CredentialBindingRef) || i.CredentialBindingRevision == 0 {
+			return invalid("identity_binding")
+		}
+	case IdentityBindingLocalUser:
+		if !validID(i.LocalUserID) || i.PrincipalRef != "" || i.PrincipalRevision != 0 ||
+			i.CredentialBindingRef != "" || i.CredentialBindingRevision != 0 || i.CredentialVersion == 0 {
+			return invalid("identity_binding")
+		}
+	default:
+		return invalid("identity_binding_kind")
 	}
 	return nil
 }
