@@ -261,6 +261,26 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	return receipt.Plan, nil
 }
 
+// GetDraft returns a validated mutable Draft after explicit owner-scoped read authorization.
+// Authorization is completed before the repository is consulted.
+func (s *Service) GetDraft(ctx context.Context, actor ActorRef, requestedOwner OwnerScope, draftID string) (Draft, error) {
+	owner, err := s.begin(ctx, actor, requestedOwner, ActionDraftRead)
+	if err != nil {
+		return Draft{}, err
+	}
+	d, err := s.drafts.GetDraft(ctx, owner, draftID)
+	if err != nil {
+		return Draft{}, normalize(err)
+	}
+	if !d.Owner.Equal(owner) {
+		return Draft{}, ErrForbidden
+	}
+	if err := d.Validate(); err != nil {
+		return Draft{}, normalize(err)
+	}
+	return d, nil
+}
+
 // GetPlan returns the complete immutable committed Plan after an explicit read authorization.
 // Authorization is deliberately completed before the repository is consulted.
 func (s *Service) GetPlan(ctx context.Context, actor ActorRef, requestedOwner OwnerScope, planID string) (Plan, error) {
