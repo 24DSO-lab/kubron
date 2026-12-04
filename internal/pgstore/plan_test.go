@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -233,13 +234,21 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 				{Domain: "credential", Ref: bindingID, Value: uint64(credentialMeta.Version)},
 				{Domain: "credential-binding", Ref: bindingID, Value: 1},
 				{Domain: "identity", Ref: base64.RawURLEncoding.EncodeToString(func() []byte { raw, _ := json.Marshal(principal); return raw }()), Value: 1},
-				{Domain: "delegation", Ref: delegationID, Value: 1},
 				{Domain: "target-group", Ref: groupID, Value: 1},
 			},
 		},
 		Policy:    plan.PolicyDecision{PolicyRef: policyID, PolicyRevision: 1, Decision: "assisted", Risk: 10},
 		Approvals: plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
 		Expiry:    plan.ExpiryConstraints{CommitExpiresAt: now.Add(2 * time.Hour), ApprovalExpiresAt: now.Add(time.Hour)},
+	}
+	if delegationID != "" {
+		payload.Revisions.Items = append(payload.Revisions.Items, plan.Revision{Domain:"delegation", Ref:delegationID, Value:1})
+		sort.Slice(payload.Revisions.Items, func(i, j int) bool {
+			if payload.Revisions.Items[i].Domain != payload.Revisions.Items[j].Domain {
+				return payload.Revisions.Items[i].Domain < payload.Revisions.Items[j].Domain
+			}
+			return payload.Revisions.Items[i].Ref < payload.Revisions.Items[j].Ref
+		})
 	}
 	digest, err := plan.PayloadDigest(payload)
 	if err != nil {
