@@ -35,7 +35,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, req ResolveRequest) (Targe
 	return s.run(ctx, req, true)
 }
 
-type nameKey struct{ group, version, kind, ns, name string }
+type nameKey struct{ group, version, kind, resource, ns, name string }
 
 type clusterState struct {
 	id      string
@@ -73,7 +73,7 @@ func (c *clusterState) add(t TargetIdentity, rv string) (added bool) {
 	if _, dup := c.targets[t]; dup {
 		return false
 	}
-	nk := nameKey{t.Group, t.Version, t.Kind, t.Namespace, t.Name}
+	nk := nameKey{t.Group, t.Version, t.Kind, t.Resource, t.Namespace, t.Name}
 	if u, ok := c.byName[nk]; ok && u != t.UID {
 		c.ambName[nk] = struct{}{}
 	}
@@ -308,7 +308,7 @@ func (s *Service) collectMember(ctx, parent context.Context, m ObjectRef, cs *cl
 		}
 		return readFailure(ctx, parent, err, cs)
 	}
-	if obj.Group != m.Group || obj.Version != m.Version || obj.Kind != m.Kind ||
+	if obj.Group != m.Group || obj.Version != m.Version || obj.Kind != m.Kind || obj.Resource != m.Resource ||
 		obj.Namespace != m.Namespace || obj.Name != m.Name {
 		cs.issue(ReasonTargetIdentityIncompl) // reader вернул не тот объект
 		return nil
@@ -365,7 +365,7 @@ func (l LabelSelector) canonicalCopy() LabelSelector {
 // дубликатом. Объект без UID (либо с невалидной identity) не включается: UID не подменяется namespace/name.
 func (s *Service) admit(cs *clusterState, st *runState, clusterID string, o ObservedObject) bool {
 	t := TargetIdentity{
-		ClusterID: clusterID, Group: o.Group, Version: o.Version, Kind: o.Kind,
+		ClusterID: clusterID, Group: o.Group, Version: o.Version, Kind: o.Kind, Resource: o.Resource,
 		Namespace: o.Namespace, Name: o.Name, UID: o.UID,
 	}
 	if t.validate() != nil || !validResourceVersion(o.ResourceVersion) {
