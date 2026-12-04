@@ -75,6 +75,7 @@ func TestCatalogAdapterKeepsTechnicalCapabilityOnlyFactsResolvable(t *testing.T)
 		t.Fatal(err)
 	}
 	action.Authorization.RequiredLocalPermissions = nil
+	action.Authorization.RequiredCapabilities = []actioncatalog.CapabilityRequirement{{ID: "kubernetes.read"}}
 	op, err := catalog.Operation(actioncatalog.Ref{ID: "operation.test", Version: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -96,8 +97,8 @@ func TestCatalogAdapterKeepsTechnicalCapabilityOnlyFactsResolvable(t *testing.T)
 	if len(facts.RequiredLocalPermissions) != 0 {
 		t.Fatalf("technical-only Action acquired local permissions: %+v", facts.RequiredLocalPermissions)
 	}
-	if len(facts.RequiredCapabilities) != 0 {
-		t.Fatalf("unexpected capability fixture: %+v", facts.RequiredCapabilities)
+	if len(facts.RequiredCapabilities) != 1 || facts.RequiredCapabilities[0].ID != "kubernetes.read" {
+		t.Fatalf("technical capability facts were lost: %+v", facts.RequiredCapabilities)
 	}
 }
 
