@@ -15,6 +15,8 @@ type ObjectRef struct {
 	Group     string
 	Version   string
 	Kind      string
+	// Resource is the exact Kubernetes API resource name. Empty is accepted for legacy selectors.
+	Resource  string
 	Namespace string
 	Name      string
 }
@@ -71,7 +73,7 @@ type SelectorDefinition struct {
 }
 
 func (r ObjectRef) key() string {
-	return strings.Join([]string{r.ClusterID, r.Group, r.Version, r.Kind, r.Namespace, r.Name}, "\x00")
+	return strings.Join([]string{r.ClusterID, r.Group, r.Version, r.Kind, r.Resource, r.Namespace, r.Name}, "\x00")
 }
 
 func (r ObjectRef) validate() error {
@@ -86,6 +88,9 @@ func (r ObjectRef) validate() error {
 	}
 	if !validKindName(r.Kind) {
 		return invalidSelector("Selector.Members.Kind")
+	}
+	if r.Resource != "" && !validDNSSubdomain(r.Resource) {
+		return invalidSelector("Selector.Members.Resource")
 	}
 	if r.Namespace != "" && !validDNSLabel(r.Namespace) {
 		return invalidSelector("Selector.Members.Namespace")
