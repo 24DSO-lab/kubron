@@ -139,8 +139,8 @@ func TestCorruptedGroupsFileFailsClosed(t *testing.T) {
 		"truncated":          s[:len(s)/2],
 		"trailing document":  s + s,
 		"trailing garbage":   s + "x",
-		"unknown field":      strings.Replace(s, `"version":1`, `"version":1,"extra":true`, 1),
-		"unknown version":    strings.Replace(s, `"version":1`, `"version":3`, 1),
+		"unknown field":      strings.Replace(s, `"version":2`, `"version":2,"extra":true`, 1),
+		"unknown version":    strings.Replace(s, `"version":2`, `"version":3`, 1),
 		"zero revision":      strings.Replace(s, `"Revision":1`, `"Revision":0`, 1),
 		"bad state":          strings.Replace(s, `"State":"active"`, `"State":"zombie"`, 1),
 		"empty id":           strings.Replace(s, `"ID":"g1"`, `"ID":""`, 1),
@@ -185,7 +185,7 @@ func TestCorruptedSnapshotIsUnavailableNotMissing(t *testing.T) {
 		"trailing":    append(append([]byte{}, good...), 'x'),
 		"wrong id":    []byte(strings.Replace(string(good), `"ID":"s1"`, `"ID":"s2"`, 1)),
 		"no uid":      []byte(strings.Replace(string(good), `"UID":"uid-1"`, `"UID":""`, 1)),
-		"unknown key": []byte(strings.Replace(string(good), `"version":1`, `"version":1,"x":1`, 1)),
+		"unknown key": []byte(strings.Replace(string(good), `"version":2`, `"version":2,"x":1`, 1)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := os.WriteFile(path, body, 0o600); err != nil {
