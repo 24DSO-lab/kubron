@@ -572,6 +572,11 @@ func (p Payload) Validate() error {
 		return err
 	}
 	if p.Policy.Version == PolicyDecisionVersion {
+		for _, identity := range p.Identities {
+			if identity.CredentialVersion == 0 {
+				return invalid("identity_credential_version")
+			}
+		}
 		if len(p.Policy.ActionDecisions) != len(p.Operation.Actions) {
 			return invalid("action_policy_decision_set")
 		}
