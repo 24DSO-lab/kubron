@@ -29,7 +29,7 @@ func TestResolveLocalUserIdentityBindingRequiresOneExactUnexpiredUserCredential(
 func TestResolveLocalUserIdentityBindingFailsClosedForMissingExpiredAmbiguousOrNonUserCredentials(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	valid := credential.Meta{
-		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "user-1"},
+		Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: "user-1"},
 		Kind: credential.KindStatic, Version: 7, UpdatedAt: now.Add(-time.Minute), KeyID: "key-1", EncFormat: credential.EncEnvelopeV1,
 	}
 	expiredAt := now
