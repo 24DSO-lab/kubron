@@ -155,6 +155,9 @@ func newPlanDraftID() (string, error) {
 // CreatePlanDraft creates a mutable preview. Plan.Service replaces all client-supplied
 // security facts with values resolved from the trusted desktop domain graph.
 func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return plan.Draft{}, err
+	}
 	svc, err := a.planServiceForCall()
 	if err != nil {
 		return plan.Draft{}, err
@@ -174,6 +177,9 @@ func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
 
 // UpdatePlanDraft performs a revision-checked update; trusted facts are re-resolved by Plan.Service.
 func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.Payload) (plan.Draft, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return plan.Draft{}, err
+	}
 	svc, err := a.planServiceForCall()
 	if err != nil {
 		return plan.Draft{}, err
@@ -189,6 +195,9 @@ func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.P
 
 // CommitPlanDraft commits a draft using a caller-provided idempotency key.
 func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey string) (plan.Plan, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return plan.Plan{}, err
+	}
 	svc, err := a.planServiceForCall()
 	if err != nil {
 		return plan.Plan{}, err
@@ -204,6 +213,9 @@ func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey
 
 // GetPlan returns the complete immutable committed Plan. It has a dedicated read permission.
 func (a *App) GetPlan(id string) (plan.Plan, error) {
+	if err := a.authz(auth.PermRead); err != nil {
+		return plan.Plan{}, err
+	}
 	svc, err := a.planServiceForCall()
 	if err != nil {
 		return plan.Plan{}, err
@@ -220,6 +232,9 @@ func (a *App) GetPlan(id string) (plan.Plan, error) {
 // AppendPlanApproval derives digest, target and policy bindings from the immutable Plan;
 // the desktop caller can supply only the decision and its user-controlled scope/expiry.
 func (a *App) AppendPlanApproval(input PlanApprovalInput) (plan.ApprovalEvent, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return plan.ApprovalEvent{}, err
+	}
 	svc, err := a.planServiceForCall()
 	if err != nil {
 		return plan.ApprovalEvent{}, err
@@ -254,6 +269,9 @@ func (a *App) AppendPlanApproval(input PlanApprovalInput) (plan.ApprovalEvent, e
 
 // GetPlanApprovalState returns the effective append-only approval state for a committed Plan.
 func (a *App) GetPlanApprovalState(planID string) (plan.ApprovalSummary, error) {
+	if err := a.authz(auth.PermRead); err != nil {
+		return plan.ApprovalSummary{}, err
+	}
 	svc, err := a.planServiceForCall()
 	if err != nil {
 		return plan.ApprovalSummary{}, err
