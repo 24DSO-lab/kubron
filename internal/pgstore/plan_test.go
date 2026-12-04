@@ -46,7 +46,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	snapshot := target.TargetSnapshot{
 		ID: "snapshot-" + id, GroupID: groupID, GroupRevision: 1, Owner: targetOwner,
 		RequestedBy: target.Actor{Kind: target.ActorUser, ID: "initiator"}, ResolvedAt: now,
-		Owners: []target.OwnerObservation{{ClusterID: "cluster-1", Owner: targetOwner}},
+		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: targetOwner}},
 		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 0}},
 	}
 	snapshotDoc, err := json.Marshal(snapshot.Canonical())
