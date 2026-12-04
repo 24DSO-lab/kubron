@@ -31,8 +31,7 @@ func (a CatalogAdapter) ActionFacts(operation OperationRef, action ActionRef) (a
 		return actioncatalog.ActionFacts{}, normalize(err)
 	}
 	if facts.Historical || facts.Operation.ID != operation.ID || facts.Operation.Version != operation.Version ||
-		facts.Action.ID != action.ID || facts.Action.Version != action.Version ||
-		len(facts.RequiredLocalPermissions) == 0 {
+		facts.Action.ID != action.ID || facts.Action.Version != action.Version {
 		return actioncatalog.ActionFacts{}, ErrUnavailable
 	}
 	return facts, nil
