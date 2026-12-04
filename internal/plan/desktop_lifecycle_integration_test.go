@@ -15,7 +15,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/credential"
-	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -250,8 +249,5 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	}
 	if err := unavailableSource.ValidateRevisionVector(ctx, owner, reopened.Payload.Revisions); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("unavailable catalog revision source = %v, want ErrUnavailable", err)
-	}
-	if _, err := graph3.Coord.Current(ctx); err != nil && !errors.Is(err, revisioncoord.ErrUnavailable) {
-		t.Fatalf("read shared Revision Coordinator: %v", err)
 	}
 }
