@@ -197,6 +197,33 @@ func TestOrganizationRevisionFenceTracksOwnerTransfers(t *testing.T) {
 	if afterOld <= beforeOld || afterNew <= beforeNew {
 		t.Fatalf("team-owned writer transfer did not advance both fences: old %d->%d new %d->%d", beforeOld, afterOld, beforeNew, afterNew)
 	}
+
+	var movableTeam string
+	if err := s.pool.QueryRow(ctx, `INSERT INTO teams (org_id,name) VALUES ($1,'Fence movable team') RETURNING id`, s.orgID).Scan(&movableTeam); err != nil {
+		t.Fatal(err)
+	}
+	beforeOld = readOrganizationFence(t, s)
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, secondOrg).Scan(&beforeNew); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE teams SET org_id=$1 WHERE id=$2`, secondOrg, movableTeam); err != nil {
+		t.Fatal(err)
+	}
+	afterOld = readOrganizationFence(t, s)
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, secondOrg).Scan(&afterNew); err != nil {
+		t.Fatal(err)
+	}
+	if afterOld <= beforeOld || afterNew <= beforeNew {
+		t.Fatalf("team ownership transfer did not advance both fences: old %d->%d new %d->%d", beforeOld, afterOld, beforeNew, afterNew)
+	}
+	beforeNew = afterNew
+	if _, err := s.pool.Exec(ctx, `DELETE FROM teams WHERE id=$1`, movableTeam); err != nil {
+		t.Fatal(err)
+	}
+	afterNew = readOrganizationFenceForOrg(t, s, secondOrg)
+	if afterNew <= beforeNew {
+		t.Fatalf("team deletion did not advance organization fence: before=%d after=%d", beforeNew, afterNew)
+	}
 }
 
 
@@ -216,4 +243,15 @@ func TestOrganizationRevisionFenceMissingFailsClosedForDomainWriter(t *testing.T
 	if count != 0 {
 		t.Fatalf("domain writer silently recreated missing organization fence: count=%d", count)
 	}
+}
+
+func readOrganizationFenceForOrg(t *testing.T, s *Store, orgID string) int64 {
+	t.Helper()
+	var revision int64
+	if err := s.pool.QueryRow(context.Background(),
+		`SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, orgID,
+	).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	return revision
 }
