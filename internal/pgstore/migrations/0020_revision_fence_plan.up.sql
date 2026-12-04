@@ -64,17 +64,19 @@ CREATE TABLE organization_revision_fences (
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
-CREATE FUNCTION kubron_advance_org_fence(p_org_id text) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION kubron_advance_org_fence(p_org_id text) RETURNS void LANGUAGE plpgsql AS $
 BEGIN
  IF p_org_id IS NULL OR p_org_id='' THEN
    RAISE EXCEPTION 'missing organization fence' USING ERRCODE='23514';
  END IF;
- INSERT INTO organization_revision_fences(organization_id,revision)
- VALUES(p_org_id,2)
- ON CONFLICT(organization_id) DO UPDATE
- SET revision=organization_revision_fences.revision+1,updated_at=clock_timestamp();
+ UPDATE organization_revision_fences
+ SET revision=revision+1,updated_at=clock_timestamp()
+ WHERE organization_id=p_org_id;
+ IF NOT FOUND THEN
+   RAISE EXCEPTION 'missing organization revision fence' USING ERRCODE='23514';
+ END IF;
 END;
-$$;
+$;
 
 CREATE OR REPLACE FUNCTION kubron_fence_row_change() RETURNS trigger LANGUAGE plpgsql AS $fence_fn$
 DECLARE
