@@ -242,6 +242,7 @@ func TestPolicyDecisionVersionOneRejectsMixedAndDuplicateReferences(t *testing.T
 
 func TestPolicyDecisionCanonicalDigestIsOrderIndependent(t *testing.T) {
 	p := validPayload()
+	p.Identities[0].CredentialVersion = 1
 	p.Policy = PolicyDecision{
 		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 20,
 		Effective:       &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20},
