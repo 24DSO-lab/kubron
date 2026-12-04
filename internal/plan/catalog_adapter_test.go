@@ -40,6 +40,30 @@ func currentCatalogForAdapterTest(t *testing.T) (*actioncatalog.Catalog, actionc
 	return catalog, schema
 }
 
+func TestCatalogAdapterResolvesExactActionAuthorizationFacts(t *testing.T) {
+	catalog, _ := currentCatalogForAdapterTest(t)
+	adapter := CatalogAdapter{Catalog: catalog}
+	facts, err := adapter.ActionFacts(
+		OperationRef{ID: "operation.test", Version: 1},
+		ActionRef{ID: "action.test", Version: 1},
+	)
+	if err != nil {
+		t.Fatalf("resolve exact action facts: %v", err)
+	}
+	if facts.Operation != (actioncatalog.Ref{ID: "operation.test", Version: 1}) ||
+		facts.Action != (actioncatalog.Ref{ID: "action.test", Version: 1}) ||
+		facts.Historical || len(facts.RequiredLocalPermissions) != 1 ||
+		facts.RequiredLocalPermissions[0] != "read" {
+		t.Fatalf("unexpected trusted action facts: %+v", facts)
+	}
+	if _, err := adapter.ActionFacts(
+		OperationRef{ID: "operation.test", Version: 1},
+		ActionRef{ID: "action.other", Version: 1},
+	); !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("non-member action was not rejected: %v", err)
+	}
+}
+
 func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {
 	catalog, schema := currentCatalogForAdapterTest(t)
 	raw, _ := json.Marshal(map[string]any{"name": "demo"})
