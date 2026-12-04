@@ -42,9 +42,9 @@ func NewBuiltinCatalog() (*Catalog, error) {
 		Targets: &TargetConstraints{
 			Scope: ResourceScopeObject, RequireUID: true,
 			AllowedKinds: []ResourceKind{
-				{Group: "", Version: "v1", Kind: "Pod", Scope: ResourceScopeNamespace},
-				{Group: "apps", Version: "v1", Kind: "Deployment", Scope: ResourceScopeNamespace},
-				{Group: "apps", Version: "v1", Kind: "ReplicaSet", Scope: ResourceScopeNamespace},
+				{Group: "", Version: "v1", Kind: "Pod", Resource: "pods", Scope: ResourceScopeNamespace},
+				{Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Scope: ResourceScopeNamespace},
+				{Group: "apps", Version: "v1", Kind: "ReplicaSet", Resource: "replicasets", Scope: ResourceScopeNamespace},
 			},
 		},
 		Authorization: &AuthorizationRequirements{
