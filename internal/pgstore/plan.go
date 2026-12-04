@@ -77,17 +77,30 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	if targetID == "" || targetRevision == 0 {
 		return plan.ErrUnavailable
 	}
-	foundTarget := false
+
+	expected := map[string]uint64{
+		"target-group/"+targetID: targetRevision,
+		"autonomy-policy/"+p.Payload.Policy.PolicyRef: p.Payload.Policy.PolicyRevision,
+	}
+	if p.Payload.Policy.ProfileRef != "" {
+		expected["autonomy-profile/"+p.Payload.Policy.ProfileRef] = p.Payload.Policy.ProfileRevision
+	}
+	if p.Payload.Policy.BindingRef != "" {
+		expected["autonomy-binding/"+p.Payload.Policy.BindingRef] = p.Payload.Policy.BindingRevision
+	}
+	seen := make(map[string]bool, len(expected))
 	for _, item := range p.Payload.Revisions.Items {
+		key := item.Domain + "/" + item.Ref
+		want, required := expected[key]
+		if !required || seen[key] || item.Value != want {
+			return plan.ErrConflict
+		}
 		switch item.Domain {
 		case "target-group":
-			if foundTarget || item.Ref != targetID || item.Value != targetRevision {
-				return plan.ErrConflict
-			}
 			var current uint64
 			err := tx.QueryRow(ctx, `SELECT revision FROM target_groups
 				WHERE id=$1 AND state='active' AND visible_to @> ARRAY[$2]::text[]`,
-				targetID, planRevisionScopeKey(owner)).Scan(&current)
+				item.Ref, planRevisionScopeKey(owner)).Scan(&current)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
 			}
@@ -97,12 +110,28 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			if current != item.Value {
 				return plan.ErrConflict
 			}
-			foundTarget = true
+		case "autonomy-policy", "autonomy-profile", "autonomy-binding":
+			kind := strings.TrimPrefix(item.Domain, "autonomy-")
+			var current uint64
+			var lifecycle, ownerKind string
+			err := tx.QueryRow(ctx, `SELECT revision, lifecycle, owner_kind FROM autonomy_heads
+				WHERE kind=$1 AND owner_org_id=$2 AND owner_team_id=$3 AND id=$4`,
+				kind, owner.OrganizationID, owner.TeamID, item.Ref).Scan(&current, &lifecycle, &ownerKind)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value || lifecycle != "active" || ownerKind != string(owner.Kind) {
+				return plan.ErrConflict
+			}
 		default:
 			return plan.ErrUnavailable
 		}
+		seen[key] = true
 	}
-	if !foundTarget {
+	if len(seen) != len(expected) {
 		return plan.ErrUnavailable
 	}
 	return nil

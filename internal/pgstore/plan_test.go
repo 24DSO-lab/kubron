@@ -27,6 +27,12 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	ctx := context.Background()
 	groupID := "tg-" + id
 	visibleScope := planRevisionScopeKey(owner)
+	if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_heads
+		(kind, owner_kind, owner_org_id, owner_team_id, id, revision, lifecycle, profile_id)
+		VALUES ('policy',$1,$2,$3,'policy-1',1,'active','')`,
+		string(owner.Kind), owner.OrganizationID, owner.TeamID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO target_groups
 		(id, owner_kind, owner_org_id, owner_team_id, state, revision, visible_to, doc)
 		VALUES ($1,$2,$3,$4,'active',1,$5,'{}'::jsonb)`,
@@ -60,7 +66,10 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
 		Revisions: plan.RevisionVector{
 			FenceDomain: "organization", FenceRevision: fence,
-			Items: []plan.Revision{{Domain: "target-group", Ref: groupID, Value: 1}},
+			Items: []plan.Revision{
+				{Domain: "autonomy-policy", Ref: "policy-1", Value: 1},
+				{Domain: "target-group", Ref: groupID, Value: 1},
+			},
 		},
 		Policy:    plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: "assisted", Risk: 10},
 		Approvals: plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
@@ -816,6 +825,62 @@ func TestPostgresPlanCommitFailsClosedForUnsupportedRevisionDomain(t *testing.T)
 	}
 	if count != 0 {
 		t.Fatalf("unsupported revision source persisted a Plan: count=%d", count)
+	}
+}
+
+func TestPostgresPlanCommitValidatesCurrentAutonomyPolicyRevision(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, _ := pgPlanFixture(t, s, "plan-stale-policy", "audit-plan-stale-policy")
+	if _, err := s.pool.Exec(ctx, `UPDATE autonomy_heads SET revision=revision+1
+		WHERE kind='policy' AND owner_org_id=$1 AND owner_team_id='' AND id=$2`,
+		owner.OrganizationID, p.Payload.Policy.PolicyRef); err != nil {
+		t.Fatal(err)
+	}
+	var currentFence uint64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
+		owner.OrganizationID).Scan(&currentFence); err != nil {
+		t.Fatal(err)
+	}
+	p.Payload.Revisions.FenceRevision = currentFence
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	requestDigest := plan.Digest([]byte("stale-autonomy-policy-revision"))
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "stale-policy-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("stale autonomy policy revision commit = %v, want conflict", err)
+	}
+}
+
+func TestPostgresPlanCommitRequiresEveryPayloadRevision(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, _ := pgPlanFixture(t, s, "plan-missing-policy-revision", "audit-plan-missing-policy-revision")
+	p.Payload.Revisions.Items = []plan.Revision{{Domain: "target-group", Ref: p.Payload.Target.TargetGroupID, Value: 1}}
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	requestDigest := plan.Digest([]byte("missing-autonomy-policy-revision"))
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "missing-policy-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("missing autonomy policy revision commit = %v, want unavailable", err)
 	}
 }
 
