@@ -251,7 +251,7 @@ type PolicyDecision struct {
 	Risk               uint8                        `json:"risk"`
 	ReasonCodes        []string                     `json:"reason_codes,omitempty"`
 	UnknownInputs      []string                     `json:"unknown_inputs,omitempty"`
-	ActionDecisions    []ActionPolicyDecision       `json:"action_decisions,omitempty"
+	ActionDecisions    []ActionPolicyDecision       `json:"action_decisions,omitempty"`
 }
 
 func (p PolicyDecision) Validate() error {
