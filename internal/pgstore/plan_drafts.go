@@ -41,7 +41,7 @@ func decodePlanDraft(raw []byte, id, ownerKind, orgID, teamID string, revision i
 }
 
 func (r *PlanDraftRepository) CreateDraft(ctx context.Context, d plan.Draft) error {
-	if r == nil || r.s == nil || r.s.ready() != nil || d.Validate() != nil || d.Revision > uint64(^uint64(0)>>1) {
+	if r == nil || r.s == nil || r.s.ready() != nil || d.Validate() != nil || d.Revision != 1 {
 		return plan.ErrInvalid
 	}
 	doc, err := json.Marshal(d)
