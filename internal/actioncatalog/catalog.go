@@ -290,6 +290,9 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 			if a.Kind != b.Kind {
 				return a.Kind < b.Kind
 			}
+			if a.Resource != b.Resource {
+				return a.Resource < b.Resource
+			}
 			return a.Scope < b.Scope
 		})
 		out.Targets = &targets
