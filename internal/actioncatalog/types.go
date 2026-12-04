@@ -25,7 +25,7 @@ var (
 
 const (
 	SupportedSchemaVersion         uint32 = 1
-	SupportedActionContractVersion uint32 = 3
+	SupportedActionContractVersion uint32 = 4
 )
 
 type ExecutionClass string
