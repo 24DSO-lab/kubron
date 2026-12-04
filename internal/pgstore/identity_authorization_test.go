@@ -332,3 +332,60 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 		})
 	}
 }
+
+
+func TestPostgresPhase3RevisionSourcesRejectIndexedDocumentDivergence(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-document-consistency")
+	const clusterID = "phase3-document-consistency-cluster"
+	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,team_id,display_name,mode)
+		VALUES ($1,$2,'Document consistency cluster','in-cluster')`, clusterID, s.teamID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := s.IdentityBackend().PutBinding(ctx, identity.CredentialBinding{
+		ID: "phase3-document-consistency-binding", Principal: principal.Ref, ClusterID: clusterID,
+		State: identity.BindingPending, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
+		LastMutationID: "phase3-consistency-binding-create", LastAuditEventID: "phase3-consistency-binding-audit",
+	}, 0, "phase3-consistency-binding-create", "phase3-consistency-binding-audit"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AuthorizationBackend().CreateGrant(ctx, authorization.Grant{
+		ID: "phase3-document-consistency-grant", Principal: principal.Ref,
+		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets: authorization.TargetScope{OrgID: s.orgID, ClusterIDs: []string{clusterID}},
+		State: authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		LastMutationID: "phase3-consistency-grant-create", LastAuditEventID: "phase3-consistency-grant-audit",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AuthorizationBackend().CreateDelegation(ctx, authorization.Delegation{
+		ID: "phase3-document-consistency-delegation", OrgID: s.orgID, OwnerTeamID: s.teamID,
+		ServicePrincipal: principal.Ref,
+		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
+		State: authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		LastMutationID: "phase3-consistency-delegation-create", LastAuditEventID: "phase3-consistency-delegation-audit",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{"identity", `UPDATE technical_identities SET state='revoked' WHERE principal_id=$1`, []any{principal.Ref.ID}},
+		{"credential binding", `UPDATE identity_credential_bindings SET state='active' WHERE binding_id=$1`, []any{"phase3-document-consistency-binding"}},
+		{"grant", `UPDATE authorization_grants SET state='revoked' WHERE grant_id=$1`, []any{"phase3-document-consistency-grant"}},
+		{"delegation", `UPDATE authorization_delegations SET state='suspended' WHERE delegation_id=$1`, []any{"phase3-document-consistency-delegation"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := s.pool.Exec(ctx, test.sql, test.args...); err == nil {
+				t.Fatal("indexed security state changed without the canonical document")
+			}
+		})
+	}
+}
