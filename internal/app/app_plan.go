@@ -5,9 +5,6 @@ package app
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -152,11 +149,7 @@ func (a *App) planSession() (plan.ActorRef, plan.OwnerScope, error) {
 }
 
 func newPlanDraftID() (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", errors.Join(plan.ErrUnavailable, err)
-	}
-	return "drf-" + hex.EncodeToString(raw[:]), nil
+	return (target.RandomIDs{}).NewID("plan")
 }
 
 // CreatePlanDraft creates a mutable preview. Plan.Service replaces all client-supplied
