@@ -18,7 +18,7 @@ import (
 type CatalogAdapter struct{ Catalog *actioncatalog.Catalog }
 
 // ActionFacts resolves the exact trusted Action contract referenced by an already-normalized operation.
-	// Historical catalogs are intentionally rejected: their incomplete metadata cannot authorize a new Plan.
+// Historical catalogs are intentionally rejected: their incomplete metadata cannot authorize a new Plan.
 func (a CatalogAdapter) ActionFacts(operation OperationRef, action ActionRef) (actioncatalog.ActionFacts, error) {
 	if a.Catalog == nil || a.Catalog.IsHistorical() {
 		return actioncatalog.ActionFacts{}, ErrUnavailable
