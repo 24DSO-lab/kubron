@@ -391,7 +391,11 @@ func (a *App) Login(username, password string) (*auth.UserInfo, error) {
 	}
 	user, err := a.auth.Login(a.baseContext(), username, password)
 	if err == nil {
-		if a.sessionView { if _, ok := a.postgresStore(); ok { a.initWebPlan() } }
+		if a.sessionView {
+			if _, ok := a.postgresStore(); ok {
+				a.initWebPlan()
+			}
+		}
 	}
 	return user, err
 }
@@ -404,7 +408,11 @@ func LoginSSO(v *App, id auth.ExternalIdentity, pol auth.ExternalPolicy) (*auth.
 	}
 	user, err := v.auth.LoginExternal(v.baseContext(), id, pol)
 	if err == nil {
-		if v.sessionView { if _, ok := v.postgresStore(); ok { v.initWebPlan() } }
+		if v.sessionView {
+			if _, ok := v.postgresStore(); ok {
+				v.initWebPlan()
+			}
+		}
 	}
 	return user, err
 }
