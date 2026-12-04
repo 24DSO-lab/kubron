@@ -24,7 +24,7 @@ func (s desktopTargetStub) GetSnapshot(_ context.Context, _ target.Actor, id str
 	if id != s.snapshot.ID {
 		return target.TargetSnapshot{}, target.ErrNotFound
 	}
-	return s.snapshot.Clone(), nil
+	return s.snapshot.Canonical(), nil
 }
 
 type desktopOwnerStub struct{}
