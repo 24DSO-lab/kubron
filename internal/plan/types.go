@@ -122,7 +122,7 @@ type IdentityBinding struct {
 	CredentialBindingRevision uint64 `json:"credential_binding_revision"`
 	// CredentialVersion is the exact credential-store record version. Zero is accepted only for legacy Plans.
 	CredentialVersion uint64 `json:"credential_version,omitempty"`
-	ClusterID                 string `json:"cluster_id"`
+	ClusterID         string `json:"cluster_id"`
 }
 
 func (i IdentityBinding) Validate() error {
@@ -201,14 +201,14 @@ const PolicyDecisionVersion uint32 = 1
 // ActionPolicyDecision preserves the complete evaluator result for one exact Action version.
 // Operation-level policy is the restrictive composition of these per-action decisions.
 type ActionPolicyDecision struct {
-	Action          ActionRef                       `json:"action"`
-	Decision        string                          `json:"decision"`
-	Allowed         bool                            `json:"allowed"`
-	MutatingAllowed bool                            `json:"mutating_allowed"`
-	Risk            uint8                           `json:"risk"`
-	Effective       *autonomy.EffectiveConstraints  `json:"effective,omitempty"`
-	ReasonCodes     []string                        `json:"reason_codes,omitempty"`
-	UnknownInputs   []string                        `json:"unknown_inputs,omitempty"`
+	Action          ActionRef                      `json:"action"`
+	Decision        string                         `json:"decision"`
+	Allowed         bool                           `json:"allowed"`
+	MutatingAllowed bool                           `json:"mutating_allowed"`
+	Risk            uint8                          `json:"risk"`
+	Effective       *autonomy.EffectiveConstraints `json:"effective,omitempty"`
+	ReasonCodes     []string                       `json:"reason_codes,omitempty"`
+	UnknownInputs   []string                       `json:"unknown_inputs,omitempty"`
 }
 
 func (d ActionPolicyDecision) Validate() error {
@@ -228,7 +228,7 @@ func (d ActionPolicyDecision) Validate() error {
 		ModeCeiling: d.Effective.Mode, AllowedActions: d.Effective.AllowedActions,
 		DeniedActions: d.Effective.DeniedActions, MaxRisk: d.Effective.MaxRisk,
 		RequiredApprovals: d.Effective.RequiredApprovals, Budgets: d.Effective.Budgets,
-		AllowedTimeWindows: d.Effective.AllowedTimeWindows,
+		AllowedTimeWindows:  d.Effective.AllowedTimeWindows,
 		RequireVerification: d.Effective.RequireVerification, RequireRecovery: d.Effective.RequireRecovery,
 		RequireAudit: d.Effective.RequireAudit,
 	}
@@ -253,18 +253,18 @@ type PolicyDecision struct {
 	BindingRef      string `json:"binding_ref,omitempty"`
 	BindingRevision uint64 `json:"binding_revision,omitempty"`
 
-	NoApplicablePolicy bool            `json:"no_applicable_policy,omitempty"`
-	Policies           []PolicyFactRef `json:"policies,omitempty"`
-	Profiles           []PolicyFactRef `json:"profiles,omitempty"`
-	Bindings           []PolicyFactRef `json:"bindings,omitempty"`
-	Decision           string                       `json:"decision"`
-	Allowed            bool                          `json:"allowed,omitempty"`
-	MutatingAllowed    bool                          `json:"mutating_allowed,omitempty"`
+	NoApplicablePolicy bool                           `json:"no_applicable_policy,omitempty"`
+	Policies           []PolicyFactRef                `json:"policies,omitempty"`
+	Profiles           []PolicyFactRef                `json:"profiles,omitempty"`
+	Bindings           []PolicyFactRef                `json:"bindings,omitempty"`
+	Decision           string                         `json:"decision"`
+	Allowed            bool                           `json:"allowed,omitempty"`
+	MutatingAllowed    bool                           `json:"mutating_allowed,omitempty"`
 	Effective          *autonomy.EffectiveConstraints `json:"effective,omitempty"`
-	Risk               uint8                        `json:"risk"`
-	ReasonCodes        []string                     `json:"reason_codes,omitempty"`
-	UnknownInputs      []string                     `json:"unknown_inputs,omitempty"`
-	ActionDecisions    []ActionPolicyDecision       `json:"action_decisions,omitempty"`
+	Risk               uint8                          `json:"risk"`
+	ReasonCodes        []string                       `json:"reason_codes,omitempty"`
+	UnknownInputs      []string                       `json:"unknown_inputs,omitempty"`
+	ActionDecisions    []ActionPolicyDecision         `json:"action_decisions,omitempty"`
 }
 
 func (p PolicyDecision) Validate() error {
@@ -341,7 +341,7 @@ func (p PolicyDecision) Validate() error {
 			ModeCeiling: p.Effective.Mode, AllowedActions: p.Effective.AllowedActions,
 			DeniedActions: p.Effective.DeniedActions, MaxRisk: p.Effective.MaxRisk,
 			RequiredApprovals: p.Effective.RequiredApprovals, Budgets: p.Effective.Budgets,
-			AllowedTimeWindows: p.Effective.AllowedTimeWindows,
+			AllowedTimeWindows:  p.Effective.AllowedTimeWindows,
 			RequireVerification: p.Effective.RequireVerification, RequireRecovery: p.Effective.RequireRecovery,
 			RequireAudit: p.Effective.RequireAudit,
 		}
@@ -369,7 +369,7 @@ func (p PolicyDecision) Validate() error {
 
 func validatePolicyFactRefs(refs []PolicyFactRef) error {
 	type revisionKey struct {
-		ref string
+		ref      string
 		revision uint64
 	}
 	seen := make(map[revisionKey]struct{}, len(refs))
@@ -647,8 +647,12 @@ func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.Ef
 	out.Budgets = append([]autonomy.Budget(nil), in.Budgets...)
 	sort.Slice(out.Budgets, func(i, j int) bool {
 		a, b := out.Budgets[i], out.Budgets[j]
-		if a.Period != b.Period { return a.Period < b.Period }
-		if a.MaxExecutions != b.MaxExecutions { return a.MaxExecutions < b.MaxExecutions }
+		if a.Period != b.Period {
+			return a.Period < b.Period
+		}
+		if a.MaxExecutions != b.MaxExecutions {
+			return a.MaxExecutions < b.MaxExecutions
+		}
 		return a.MaxConcurrent < b.MaxConcurrent
 	})
 	out.AllowedTimeWindows = append([]autonomy.TimeWindow(nil), in.AllowedTimeWindows...)
@@ -659,10 +663,16 @@ func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.Ef
 	}
 	sort.Slice(out.AllowedTimeWindows, func(i, j int) bool {
 		a, b := out.AllowedTimeWindows[i], out.AllowedTimeWindows[j]
-		if a.StartMinute != b.StartMinute { return a.StartMinute < b.StartMinute }
-		if a.EndMinute != b.EndMinute { return a.EndMinute < b.EndMinute }
+		if a.StartMinute != b.StartMinute {
+			return a.StartMinute < b.StartMinute
+		}
+		if a.EndMinute != b.EndMinute {
+			return a.EndMinute < b.EndMinute
+		}
 		for k := 0; k < min(len(a.Days), len(b.Days)); k++ {
-			if a.Days[k] != b.Days[k] { return a.Days[k] < b.Days[k] }
+			if a.Days[k] != b.Days[k] {
+				return a.Days[k] < b.Days[k]
+			}
 		}
 		return len(a.Days) < len(b.Days)
 	})
@@ -670,7 +680,9 @@ func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.Ef
 }
 
 func compactWeekdays(in []time.Weekday) []time.Weekday {
-	if len(in) < 2 { return in }
+	if len(in) < 2 {
+		return in
+	}
 	n := 1
 	for _, day := range in[1:] {
 		if day != in[n-1] {
