@@ -320,7 +320,6 @@ func TestDesktopAggregateActionDecisionsFailsClosedOnEmptyAllowlistIntersection(
 	}
 }
 
-
 func desktopTestAutonomyFacts(policies []autonomy.Policy, profiles []autonomy.Profile, bindings []autonomy.Binding) desktopAutonomyFactsStub {
 	return desktopAutonomyFactsStub{policies: policies, profiles: profiles, bindings: bindings}
 }
@@ -349,7 +348,9 @@ func TestDesktopResolverEvaluatesTargetGroupPolicyFromTrustedSnapshot(t *testing
 	facts, err := resolver.ResolvePlanFacts(context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if facts.Policy.NoApplicablePolicy || len(facts.Policy.Policies) != 1 || facts.Policy.Policies[0] != (PolicyFactRef{Ref: "group-policy", Revision: 11}) {
 		t.Fatalf("Target Group policy was not evaluated and retained: %+v", facts.Policy)
 	}
@@ -381,7 +382,9 @@ func TestDesktopResolverEvaluatesTargetGroupBindingAndProfile(t *testing.T) {
 	facts, err := resolver.ResolvePlanFacts(context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(facts.Policy.Profiles) != 1 || facts.Policy.Profiles[0] != (PolicyFactRef{Ref: "group-profile", Revision: 13}) ||
 		len(facts.Policy.Bindings) != 1 || facts.Policy.Bindings[0] != (PolicyFactRef{Ref: "group-binding", Revision: 14}) {
 		t.Fatalf("Target Group binding/profile was not evaluated and retained: %+v", facts.Policy)
@@ -414,7 +417,9 @@ func TestDesktopResolverIgnoresForeignTargetGroupPolicyAndBinding(t *testing.T) 
 	facts, err := resolver.ResolvePlanFacts(context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !facts.Policy.NoApplicablePolicy || len(facts.Policy.Policies)+len(facts.Policy.Bindings)+len(facts.Policy.Profiles) != 0 {
 		t.Fatalf("foreign Target Group facts affected the Plan: %+v", facts.Policy)
 	}
@@ -422,7 +427,9 @@ func TestDesktopResolverIgnoresForeignTargetGroupPolicyAndBinding(t *testing.T) 
 
 func hasRevision(vector RevisionVector, domain, ref string, revision uint64) bool {
 	for _, item := range vector.Items {
-		if item.Domain == domain && item.Ref == ref && item.Value == revision { return true }
+		if item.Domain == domain && item.Ref == ref && item.Value == revision {
+			return true
+		}
 	}
 	return false
 }
@@ -458,13 +465,17 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 			ActionRefs: []actioncatalog.Ref{{ID: actionA.ID, Version: actionA.Version}, {ID: actionB.ID, Version: actionB.Version}},
 		}},
 	)
-	if err != nil { t.Fatalf("multi-action catalog: %v", err) }
+	if err != nil {
+		t.Fatalf("multi-action catalog: %v", err)
+	}
 	adapter := CatalogAdapter{Catalog: catalog}
 	raw, _ := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
 	operation, _, err := adapter.NormalizeOperation(context.Background(), OperationRef{ID: "incident.investigate", Version: 1}, []ActionInput{
 		{Action: actionA, CanonicalInputs: raw}, {Action: actionB, CanonicalInputs: raw},
 	})
-	if err != nil { t.Fatalf("normalize multi-action operation: %v", err) }
+	if err != nil {
+		t.Fatalf("normalize multi-action operation: %v", err)
+	}
 	resolver.d.Catalog = adapter
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
 	provenance := desktopTestProvenance(user, now)
@@ -487,11 +498,17 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policyA, policyB}, []autonomy.Profile{profileA, profileB}, []autonomy.Binding{bindingA, bindingB})
 	facts, err := resolver.ResolvePlanFacts(context.Background(), OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	decision := facts.Policy
-	if len(decision.ActionDecisions) != 2 { t.Fatalf("got %d action decisions, want 2", len(decision.ActionDecisions)) }
+	if len(decision.ActionDecisions) != 2 {
+		t.Fatalf("got %d action decisions, want 2", len(decision.ActionDecisions))
+	}
 	byAction := map[string]ActionPolicyDecision{}
-	for _, item := range decision.ActionDecisions { byAction[item.Action.ID] = item }
+	for _, item := range decision.ActionDecisions {
+		byAction[item.Action.ID] = item
+	}
 	if len(byAction[actionA.ID].Policies) != 1 || byAction[actionA.ID].Policies[0].Ref != "policy-a" ||
 		len(byAction[actionA.ID].Profiles) != 1 || byAction[actionA.ID].Profiles[0].Ref != "profile-a" ||
 		len(byAction[actionA.ID].Bindings) != 1 || byAction[actionA.ID].Bindings[0].Ref != "binding-a" {
@@ -516,10 +533,19 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 		!hasRevision(facts.Revisions, "autonomy-binding", "binding-b", 26) {
 		t.Fatalf("revision vector lost action-specific autonomy revisions: %+v", facts.Revisions)
 	}
-	if err := decision.Validate(); err != nil { t.Fatalf("multi-action provenance invalid: %v", err) }
+	if err := decision.Validate(); err != nil {
+		t.Fatalf("multi-action provenance invalid: %v", err)
+	}
 }
 
-func ptrAction(action actioncatalog.ActionDefinition) *actioncatalog.ActionDefinition { return &action }
+func ptrAction(action actioncatalog.ActionDefinition) *actioncatalog.ActionDefinition {
 
+	return &action
 
-func desktopUint32Ptr(value uint32) *uint32 { return &value }
+}
+
+func desktopUint32Ptr(value uint32) *uint32 {
+
+	return &value
+
+}
