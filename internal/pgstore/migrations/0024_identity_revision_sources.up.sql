@@ -1,6 +1,27 @@
 -- Copyright 2026 The Kubron Authors
 -- SPDX-License-Identifier: Apache-2.0
 
+-- Backfill and maintain a fence for every organization, including organizations created
+-- after this migration. An organization delete advances its fence before cascading children.
+INSERT INTO organization_revision_fences (organization_id, revision)
+    SELECT id, 1 FROM organizations
+    ON CONFLICT (organization_id) DO NOTHING;
+CREATE FUNCTION kubron_organization_revision_fence() RETURNS trigger LANGUAGE plpgsql AS $
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        PERFORM kubron_advance_org_fence(OLD.id);
+        RETURN OLD;
+    END IF;
+    INSERT INTO organization_revision_fences (organization_id, revision)
+        VALUES (NEW.id, 1) ON CONFLICT (organization_id) DO NOTHING;
+    RETURN NEW;
+END;
+$;
+CREATE TRIGGER organizations_revision_fence_insert
+    AFTER INSERT ON organizations FOR EACH ROW EXECUTE FUNCTION kubron_organization_revision_fence();
+CREATE TRIGGER organizations_revision_fence_delete
+    BEFORE DELETE ON organizations FOR EACH ROW EXECUTE FUNCTION kubron_organization_revision_fence();
+
 -- Durable technical identities and cluster bindings. The JSON document is the domain
 -- record; indexed columns are authoritative for tenant-scoped lookup and revision CAS.
 CREATE TABLE technical_identities (
