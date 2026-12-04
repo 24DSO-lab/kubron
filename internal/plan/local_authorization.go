@@ -5,7 +5,7 @@ package plan
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -57,9 +57,9 @@ func IsLocalAuthorizationFailure(err error) bool {
 // LocalUserRBACRevision fingerprints only authorization-relevant local user state.
 // It is stored in the Plan revision vector and re-read at commit so role/permission
 // changes outside the Phase 3 coordinator cannot leave a stale local authorization.
-func LocalUserRBACRevision(user *auth.UserInfo) uint64 {
+func LocalUserRBACDigest(user *auth.UserInfo) string {
 	if user == nil {
-		return 0
+		return ""
 	}
 	permissions := append([]auth.Permission(nil), user.Permissions...)
 	sort.Slice(permissions, func(i, j int) bool { return permissions[i] < permissions[j] })
@@ -71,12 +71,8 @@ func LocalUserRBACRevision(user *auth.UserInfo) uint64 {
 		MustChangePassword bool
 	}{user.ID, user.Role, permissions, user.Disabled, user.MustChangePassword})
 	if err != nil {
-		return 0
+		return ""
 	}
 	sum := sha256.Sum256(payload)
-	revision := binary.BigEndian.Uint64(sum[:8])
-	if revision == 0 {
-		return 1
-	}
-	return revision
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
