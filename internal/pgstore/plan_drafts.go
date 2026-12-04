@@ -29,7 +29,7 @@ func (s *Store) PlanDraftRepository() (*PlanDraftRepository, error) {
 
 func decodePlanDraft(raw []byte, id, ownerKind, orgID, teamID string, revision int64, updatedAt time.Time) (plan.Draft, error) {
 	var d plan.Draft
-	if err := json.Unmarshal(raw, &d); err != nil || d.Validate() != nil {
+	if !strictJSON(raw, &d) || d.Validate() != nil {
 		return plan.Draft{}, plan.ErrUnavailable
 	}
 	if d.ID != id || string(d.Owner.Kind) != ownerKind || d.Owner.OrganizationID != orgID ||
