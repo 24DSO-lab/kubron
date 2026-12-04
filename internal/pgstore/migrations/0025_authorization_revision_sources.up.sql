@@ -55,5 +55,6 @@ ALTER TABLE authorization_delegations ADD CONSTRAINT authorization_delegations_d
     document->>'OwnerTeamID' IS NOT DISTINCT FROM owner_team_id AND
     document #>> '{ServicePrincipal,Kind}' IS NOT DISTINCT FROM service_principal_kind AND
     document #>> '{ServicePrincipal,ID}' IS NOT DISTINCT FROM service_principal_id AND
-    document #>> '{ServicePrincipal,OrgID}' IS NOT DISTINCT FROM org_id
+    document #>> '{ServicePrincipal,OrgID}' IS NOT DISTINCT FROM org_id AND
+    document #>> '{ServicePrincipal,TeamID}' IS NOT DISTINCT FROM ''
 );
