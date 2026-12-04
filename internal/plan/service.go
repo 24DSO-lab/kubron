@@ -19,6 +19,7 @@ import (
 const (
 	ActionDraftCreate    = "plan-draft-create"
 	ActionDraftUpdate    = "plan-draft-update"
+	ActionDraftRead      = "plan-draft-read"
 	ActionCommit         = "plan-commit"
 	ActionApprovalAppend = "plan-approval-append"
 	ActionApprovalRead   = "plan-approval-read"
