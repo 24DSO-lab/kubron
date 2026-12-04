@@ -24,7 +24,7 @@ func currentCatalogForAdapterTest(t *testing.T) (*actioncatalog.Catalog, actionc
 		Execution:     actioncatalog.ExecutionPlanning,
 		Risk:          actioncatalog.Risk{Score: 1, Level: "low", Impact: "low", BlastRadius: "single"},
 		Targets:       &actioncatalog.TargetConstraints{Scope: actioncatalog.ResourceScopeNamespace},
-		Authorization: &actioncatalog.AuthorizationRequirements{},
+		Authorization: &actioncatalog.AuthorizationRequirements{RequiredLocalPermissions: []string{"read"}},
 		Budget:        &actioncatalog.ExecutionBudget{TimeoutMillis: 1000, MaxTargets: 1, MaxRequests: 1},
 		Audit:         &actioncatalog.AuditRequirements{Events: []string{"action.intent"}},
 		InputSchema:   schema,
