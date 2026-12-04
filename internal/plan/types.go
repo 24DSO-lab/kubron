@@ -224,6 +224,17 @@ func (d ActionPolicyDecision) Validate() error {
 		d.MutatingAllowed && (!d.Allowed || autonomy.Mode(d.Decision) == autonomy.Observe) {
 		return invalid("action_policy_decision")
 	}
+	effective := autonomy.Constraints{
+		ModeCeiling: d.Effective.Mode, AllowedActions: d.Effective.AllowedActions,
+		DeniedActions: d.Effective.DeniedActions, MaxRisk: d.Effective.MaxRisk,
+		RequiredApprovals: d.Effective.RequiredApprovals, Budgets: d.Effective.Budgets,
+		AllowedTimeWindows: d.Effective.AllowedTimeWindows,
+		RequireVerification: d.Effective.RequireVerification, RequireRecovery: d.Effective.RequireRecovery,
+		RequireAudit: d.Effective.RequireAudit,
+	}
+	if effective.Validate() != nil {
+		return invalid("action_policy_effective")
+	}
 	return nil
 }
 
@@ -302,6 +313,11 @@ func (p PolicyDecision) Validate() error {
 				(p.Effective == nil || p.Effective.Mode != autonomy.Observe || p.Effective.MaxRisk != 0) ||
 				!containsString(p.ReasonCodes, "no_applicable_policy") {
 				return invalid("no_applicable_policy")
+			}
+			for _, action := range p.ActionDecisions {
+				if autonomy.Mode(action.Decision) != autonomy.Observe || action.Allowed || action.MutatingAllowed || action.Risk != 0 {
+					return invalid("no_applicable_policy_action")
+				}
 			}
 		} else if len(p.Policies) == 0 {
 			return invalid("policy_references")
@@ -532,6 +548,20 @@ func (p Payload) Validate() error {
 	}
 	if err := p.Policy.Validate(); err != nil {
 		return err
+	}
+	if p.Policy.Version == PolicyDecisionVersion {
+		if len(p.Policy.ActionDecisions) != len(p.Operation.Actions) {
+			return invalid("action_policy_decision_set")
+		}
+		seen := make(map[ActionRef]bool, len(p.Policy.ActionDecisions))
+		for _, decision := range p.Policy.ActionDecisions {
+			seen[decision.Action] = true
+		}
+		for _, action := range p.Operation.Actions {
+			if !seen[action.Action] {
+				return invalid("action_policy_decision_set")
+			}
+		}
 	}
 	if err := p.Approvals.Validate(); err != nil {
 		return err
