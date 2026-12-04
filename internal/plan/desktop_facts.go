@@ -200,7 +200,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			scope := autonomy.ScopeRef{
 				Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID,
 				ClusterID: identity.ClusterID, Namespace: identity.Namespace, ObjectUID: identity.UID,
-				ActionID: action.ID, ActionVersion: action.Version,
+				ActionID: action.ID, ActionVersion: action.Version, TargetGroupID: snapshot.GroupID,
 			}
 			applicablePolicies, applicableBindings, applicableProfiles, err :=
 				desktopApplicableAutonomy(policies, profiles, bindings, autonomyOwner, scope, snapshot.GroupID, resolved)

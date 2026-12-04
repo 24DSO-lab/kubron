@@ -85,8 +85,5 @@
 | [0064](0064-local-user-plan-identity.md) | Явная модель локальной user identity в Plan |
 | [0065](0065-phase3-builtin-diagnostic-catalog.md) | Начальный встроенный каталог диагностических Actions для Phase 3 |
 | [0066](0066-exact-kubernetes-api-resource-in-action-catalog.md) | Точный Kubernetes API Resource в Action target constraints |
-
 | [0067](0067-exact-workload-scope-and-owner-chain.md) | Exact workload scope and trusted Kubernetes owner chain |
-| [0068](0068-per-action-autonomy-provenance.md) | Per-action autonomy provenance and restrictive Plan composition |- [ADR-0067: Exact workload scope and trusted Kubernetes owner chain](0067-exact-workload-scope-and-owner-chain.md)
-
-- [ADR-0068: Per-action autonomy provenance and restrictive Plan composition](0068-per-action-autonomy-provenance.md)
+| [0068](0068-per-action-autonomy-provenance.md) | Per-action autonomy provenance and restrictive Plan composition |

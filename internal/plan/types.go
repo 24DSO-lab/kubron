@@ -370,21 +370,26 @@ func (p PolicyDecision) Validate() error {
 		if err := validatePolicyFactRefs(p.Bindings); err != nil {
 			return err
 		}
-		// Version 1 was emitted only for single-Action Plans and has no per-Action reference lists.
-		if p.Version == PolicyDecisionVersion {
-			for _, action := range p.ActionDecisions {
-				if containsString(action.ReasonCodes, "no_applicable_policy") &&
-					(len(action.Policies)+len(action.Profiles)+len(action.Bindings) != 0 ||
-						action.Allowed || action.MutatingAllowed || autonomy.Mode(action.Decision) != autonomy.Observe ||
-						action.Risk != 0 || action.Effective == nil || action.Effective.MaxRisk != 0) {
-					return invalid("no_applicable_policy_action")
-				}
+		// Version-1 Plans written before per-Action provenance existed have no references
+		// on any ActionDecision. Keep their wire representation and canonical digest unchanged.
+		// Once per-Action references are present, the top-level lists must be the exact union.
+		hasActionReferences := false
+		for _, action := range p.ActionDecisions {
+			if containsString(action.ReasonCodes, "no_applicable_policy") &&
+				(len(action.Policies)+len(action.Profiles)+len(action.Bindings) != 0 ||
+					action.Allowed || action.MutatingAllowed || autonomy.Mode(action.Decision) != autonomy.Observe ||
+					action.Risk != 0 || action.Effective == nil || action.Effective.MaxRisk != 0) {
+				return invalid("no_applicable_policy_action")
 			}
-			if !actionPolicyRefsSubset(p.ActionDecisions, p.Policies, "policy") ||
-				!actionPolicyRefsSubset(p.ActionDecisions, p.Profiles, "profile") ||
-				!actionPolicyRefsSubset(p.ActionDecisions, p.Bindings, "binding") {
-				return invalid("action_policy_reference_union")
+			if len(action.Policies)+len(action.Profiles)+len(action.Bindings) > 0 {
+				hasActionReferences = true
 			}
+		}
+		if hasActionReferences &&
+			(!actionPolicyRefsExactUnion(p.ActionDecisions, p.Policies, "policy") ||
+				!actionPolicyRefsExactUnion(p.ActionDecisions, p.Profiles, "profile") ||
+				!actionPolicyRefsExactUnion(p.ActionDecisions, p.Bindings, "binding")) {
+			return invalid("action_policy_reference_union")
 		}
 		if p.MutatingAllowed && !p.Allowed {
 			return invalid("policy_mutating_without_allow")
@@ -422,14 +427,8 @@ func (p PolicyDecision) Validate() error {
 	return nil
 }
 
-func actionPolicyRefsSubset(actions []ActionPolicyDecision, overall []PolicyFactRef, kind string) bool {
-	refs := make(map[string]uint64, len(overall))
-	for _, ref := range overall {
-		if revision, ok := refs[ref.Ref]; ok && revision != ref.Revision {
-			return false
-		}
-		refs[ref.Ref] = ref.Revision
-	}
+func actionPolicyRefsExactUnion(actions []ActionPolicyDecision, overall []PolicyFactRef, kind string) bool {
+	union := make(map[string]uint64)
 	for _, action := range actions {
 		var values []PolicyFactRef
 		switch kind {
@@ -443,9 +442,25 @@ func actionPolicyRefsSubset(actions []ActionPolicyDecision, overall []PolicyFact
 			return false
 		}
 		for _, ref := range values {
-			if revision, ok := refs[ref.Ref]; !ok || revision != ref.Revision {
+			if revision, ok := union[ref.Ref]; ok && revision != ref.Revision {
 				return false
 			}
+			union[ref.Ref] = ref.Revision
+		}
+	}
+	combined := make(map[string]uint64, len(overall))
+	for _, ref := range overall {
+		if revision, ok := combined[ref.Ref]; ok && revision != ref.Revision {
+			return false
+		}
+		combined[ref.Ref] = ref.Revision
+	}
+	if len(union) != len(combined) {
+		return false
+	}
+	for ref, revision := range union {
+		if combined[ref] != revision {
+			return false
 		}
 	}
 	return true
