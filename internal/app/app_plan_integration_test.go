@@ -100,9 +100,30 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 		t.Fatal(err)
 	}
 	sealer := credential.NewSealer(envelope)
-	catalog, err := actioncatalog.NewBuiltinCatalog()
+	baseCatalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The shipped read-only action intentionally has no approval quorum. Derive a
+	// test-only catalog from the built-in definitions to exercise the public Approval
+	// API without changing production action metadata or its domain contract.
+	action, err := baseCatalog.Action(actioncatalog.Ref{ID: "incident.open", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, err := baseCatalog.Operation(actioncatalog.Ref{ID: "incident.investigate", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action.Approvals = &actioncatalog.ApprovalRequirements{
+		Quorum: 1, RequireApproverDistinctFromInitiator: true, AllowedApproverKinds: []string{"user"},
+	}
+	catalog, err := actioncatalog.New(
+		actioncatalog.Definition{Action: &action},
+		actioncatalog.Definition{Operation: &operation},
+	)
+	if err != nil {
+		t.Fatalf("derive approval-enabled test catalog from built-ins: %v", err)
 	}
 
 	first := openProductionPlanApp(t, root, sealer, catalog, "", lifecyclePassword)
