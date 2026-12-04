@@ -18,9 +18,21 @@ import (
 )
 
 func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.OwnerScope, string) {
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	return pgPlanFixtureForOwner(t, s, id, auditID, owner)
+}
+
+func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner plan.OwnerScope) (plan.Plan, plan.OwnerScope, string) {
 	t.Helper()
 	ctx := context.Background()
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	groupID := "tg-" + id
+	visibleScope := planRevisionScopeKey(owner)
+	if _, err := s.pool.Exec(ctx, `INSERT INTO target_groups
+		(id, owner_kind, owner_org_id, owner_team_id, state, revision, visible_to, doc)
+		VALUES ($1,$2,$3,$4,'active',1,$5,'{}'::jsonb)`,
+		groupID, string(owner.Kind), owner.OrganizationID, owner.TeamID, []string{visibleScope}); err != nil {
+		t.Fatal(err)
+	}
 	var fence uint64
 	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, s.orgID).Scan(&fence); err != nil {
 		t.Fatal(err)
@@ -37,7 +49,10 @@ func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.
 			}},
 		},
 		CatalogVersion: plan.Digest([]byte("catalog")),
-		Target:         plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
+		Target: plan.TargetBinding{
+			SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot")),
+			TargetGroupID: groupID, TargetGroupRevision: 1,
+		},
 		Identities: []plan.IdentityBinding{{
 			PrincipalRef: "principal-1", PrincipalRevision: 1,
 			CredentialBindingRef: "credential-1", CredentialBindingRevision: 1, ClusterID: "cluster-1",
@@ -45,7 +60,7 @@ func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.
 		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
 		Revisions: plan.RevisionVector{
 			FenceDomain: "organization", FenceRevision: fence,
-			Items: []plan.Revision{{Domain: "identity", Ref: "principal-1", Value: 1}},
+			Items: []plan.Revision{{Domain: "target-group", Ref: groupID, Value: 1}},
 		},
 		Policy:    plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: "assisted", Risk: 10},
 		Approvals: plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
@@ -735,8 +750,7 @@ func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T
 		t.Fatal(err)
 	}
 	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
-	p, _, requestDigest := pgPlanFixture(t, s, "plan-team-owner", "audit-plan-team-owner")
-	p.Owner = teamOwner
+	p, _, requestDigest := pgPlanFixtureForOwner(t, s, "plan-team-owner", "audit-plan-team-owner", teamOwner)
 	intent := audit.CriticalIntent{
 		EventID: p.AuditEventID, MutationID: p.ID, RequestDigest: requestDigest,
 		ActorKind: p.Payload.Provenance.Initiator.Kind, ActorID: p.Payload.Provenance.Initiator.ID,
@@ -755,8 +769,7 @@ func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T
 	}
 
 	missingOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: "missing-team"}
-	missing, _, missingDigest := pgPlanFixture(t, s, "plan-missing-team-owner", "audit-plan-missing-team-owner")
-	missing.Owner = missingOwner
+	missing, _, missingDigest := pgPlanFixtureForOwner(t, s, "plan-missing-team-owner", "audit-plan-missing-team-owner", missingOwner)
 	missingIntent := audit.CriticalIntent{
 		EventID: missing.AuditEventID, MutationID: missing.ID, RequestDigest: missingDigest,
 		ActorKind: missing.Payload.Provenance.Initiator.Kind, ActorID: missing.Payload.Provenance.Initiator.ID,
@@ -771,5 +784,68 @@ func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T
 		ExpectedRevisions: missing.Payload.Revisions, Plan: missing, AuditEventID: missing.AuditEventID,
 	}); !errors.Is(err, plan.ErrNotFound) {
 		t.Fatalf("missing team owner commit = %v, want not found", err)
+	}
+}
+
+
+func TestPostgresPlanCommitFailsClosedForUnsupportedRevisionDomain(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, _ := pgPlanFixture(t, s, "plan-unsupported-revision", "audit-plan-unsupported-revision")
+	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items, plan.Revision{
+		Domain: "identity", Ref: "principal-1", Value: 1,
+	})
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	requestDigest := plan.Digest([]byte("unsupported-revision-source"))
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "unsupported-revision-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("unsupported revision source commit = %v, want fail-closed unavailable", err)
+	}
+	var count int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM committed_plans WHERE organization_id=$1 AND plan_id=$2`, owner.OrganizationID, p.ID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("unsupported revision source persisted a Plan: count=%d", count)
+	}
+}
+
+func TestPostgresPlanCommitValidatesCurrentTargetGroupRevision(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, _ := pgPlanFixture(t, s, "plan-stale-target-group", "audit-plan-stale-target-group")
+	if _, err := s.pool.Exec(ctx, `UPDATE target_groups SET revision=revision+1 WHERE id=$1`, p.Payload.Target.TargetGroupID); err != nil {
+		t.Fatal(err)
+	}
+	var currentFence uint64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, owner.OrganizationID).Scan(&currentFence); err != nil {
+		t.Fatal(err)
+	}
+	p.Payload.Revisions.FenceRevision = currentFence
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	requestDigest := plan.Digest([]byte("stale-target-group-revision"))
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "stale-target-group-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("stale target group revision commit = %v, want conflict", err)
 	}
 }

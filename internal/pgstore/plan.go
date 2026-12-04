@@ -61,6 +61,54 @@ func validPlanIdempotencyKey(value string) bool {
 	return value != "" && len(value) <= 128 && !strings.ContainsAny(value, "/\\\x00")
 }
 
+
+func planRevisionScopeKey(owner plan.OwnerScope) string {
+	if owner.Kind == plan.OwnerTeam {
+		return "t|" + owner.OrganizationID + "|" + owner.TeamID
+	}
+	return "o|" + owner.OrganizationID + "|"
+}
+
+// validatePlanRevisionVector resolves the PostgreSQL-owned revision sources supported
+// by this adapter. Unknown domains fail closed until their durable writer participates
+// in the same organization fence and exposes an authoritative revision.
+func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
+	targetID := p.Payload.Target.TargetGroupID
+	targetRevision := p.Payload.Target.TargetGroupRevision
+	if targetID == "" || targetRevision == 0 {
+		return plan.ErrUnavailable
+	}
+	foundTarget := false
+	for _, item := range p.Payload.Revisions.Items {
+		switch item.Domain {
+		case "target-group":
+			if foundTarget || item.Ref != targetID || item.Value != targetRevision {
+				return plan.ErrConflict
+			}
+			var current uint64
+			err := tx.QueryRow(ctx, `SELECT revision FROM target_groups
+				WHERE id=$1 AND state='active' AND visible_to @> ARRAY[$2]::text[]`,
+				targetID, planRevisionScopeKey(owner)).Scan(&current)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value {
+				return plan.ErrConflict
+			}
+			foundTarget = true
+		default:
+			return plan.ErrUnavailable
+		}
+	}
+	if !foundTarget {
+		return plan.ErrUnavailable
+	}
+	return nil
+}
+
 func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest) (plan.CommitReceipt, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil ||
 		req.Plan.Validate() != nil || !req.Plan.Owner.Equal(req.Owner) ||
@@ -132,6 +180,9 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	// must not invalidate an already committed idempotency receipt.
 	if fence != req.ExpectedRevisions.FenceRevision {
 		return plan.CommitReceipt{}, plan.ErrConflict
+	}
+	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan); err != nil {
+		return plan.CommitReceipt{}, err
 	}
 
 	// The durable intent must precede the protected commit and must describe this exact request.
