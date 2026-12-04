@@ -212,6 +212,13 @@ func TestDesktopAutonomyWorkloadScopeUsesExactUIDAndIgnoresOtherScopes(t *testin
 		t.Fatalf("missing owner chain must fail closed: applies=%v err=%v", applies, err)
 	}
 
+	knownRoot := selected
+	knownRoot.OwnerChain = []target.TargetIdentity{}
+	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", knownRoot)
+	if err != nil || applies {
+		t.Fatalf("known root target must not match another workload: applies=%v err=%v", applies, err)
+	}
+
 	knownDifferentChain := selected
 	knownDifferentChain.OwnerChain = []target.TargetIdentity{{ClusterID: "cluster-1", Namespace: "default", UID: "other-workload-uid"}}
 	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", knownDifferentChain)
