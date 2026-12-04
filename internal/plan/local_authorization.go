@@ -4,7 +4,11 @@
 package plan
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"sort"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -48,4 +52,32 @@ func AuthorizeLocalAction(actor ActorRef, current *auth.UserInfo, facts actionca
 // IsLocalAuthorizationFailure reports a deterministic local RBAC denial without inspecting error text.
 func IsLocalAuthorizationFailure(err error) bool {
 	return errors.Is(err, ErrForbidden)
+}
+
+ 
+// LocalUserRBACRevision fingerprints only authorization-relevant local user state.
+// It is stored in the Plan revision vector and re-read at commit so role/permission
+// changes outside the Phase 3 coordinator cannot leave a stale local authorization.
+func LocalUserRBACRevision(user *auth.UserInfo) uint64 {
+	if user == nil {
+		return 0
+	}
+	permissions := append([]auth.Permission(nil), user.Permissions...)
+	sort.Slice(permissions, func(i, j int) bool { return permissions[i] < permissions[j] })
+	payload, err := json.Marshal(struct {
+		ID                 string
+		Role               auth.Role
+		Permissions        []auth.Permission
+		Disabled           bool
+		MustChangePassword bool
+	}{user.ID, user.Role, permissions, user.Disabled, user.MustChangePassword})
+	if err != nil {
+		return 0
+	}
+	sum := sha256.Sum256(payload)
+	revision := binary.BigEndian.Uint64(sum[:8])
+	if revision == 0 {
+		return 1
+	}
+	return revision
 }
