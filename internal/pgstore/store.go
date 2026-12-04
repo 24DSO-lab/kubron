@@ -29,11 +29,11 @@ const opTimeout = 15 * time.Second
 
 // Store — хранилище сервиса на PostgreSQL.
 type Store struct {
-	pool   *pgxpool.Pool
-	keys   *secretbox.Keyring
-	orgID  string
-	teamID string
-	planCatalogVersion string // server-owned immutable Action Catalog digest
+	pool                    *pgxpool.Pool
+	keys                    *secretbox.Keyring
+	orgID                   string
+	teamID                  string
+	planCatalogVersion      string // server-owned immutable Action Catalog digest
 	planActionFactsResolver func(operationID, actionID string) (bool, error)
 
 	accessMu          sync.Mutex
