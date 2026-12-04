@@ -96,7 +96,8 @@ func TestSharedFenceRevisionValidatorRechecksLocalUserAndCatalog(t *testing.T) {
 			FenceDomain: "local", FenceRevision: fence,
 			Items: []Revision{
 				{Domain: "phase3-fence", Ref: "local", Value: fence},
-				{Domain: "local-user-rbac", Ref: user.ID, Value: LocalUserRBACRevision(user)},
+				{Domain: "local-user", Ref: user.ID, Value: 1},
+				{Domain: "local-user-rbac", Ref: LocalUserRBACDigest(user), Value: 1},
 				{Domain: "action-catalog", Ref: catalogVersion, Value: 1},
 			},
 		}
