@@ -47,7 +47,9 @@ func obj(ns, name, uid, rv string) unstructured.Unstructured {
 }
 
 func (f *fakeKubeReader) Get(ctx context.Context, _ schema.GroupVersionKind, ns, name string) (*unstructured.Unstructured, error) {
-	if err := ctx.Err(); err != nil { return nil, err }
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if f.block {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -63,7 +65,9 @@ func (f *fakeKubeReader) Get(ctx context.Context, _ schema.GroupVersionKind, ns,
 }
 
 func (f *fakeKubeReader) List(ctx context.Context, _ schema.GroupVersionKind, opts opsplatform.ListOptions) (*opsplatform.ListResult, error) {
-	if err := ctx.Err(); err != nil { return nil, err }
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.lastList = opts
 	f.lists = append(f.lists, opts)
 	if f.block {
@@ -164,7 +168,9 @@ func TestGetObjectCapturesExactControllerOwnerChain(t *testing.T) {
 	got, err := h.reader.GetObject(context.Background(), target.GetObjectRequest{
 		Requester: u1, Ref: target.ObjectRef{ClusterID: "c1", Group: "", Version: "v1", Kind: "Pod", Namespace: "web", Name: "api"},
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got.Resource != "pods" || len(got.OwnerChain) != 2 {
 		t.Fatalf("target resource or owner chain missing: %+v", got)
 	}
@@ -173,7 +179,9 @@ func TestGetObjectCapturesExactControllerOwnerChain(t *testing.T) {
 		{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api-deployment", UID: "deployment-uid"},
 	}
 	for i := range want {
-		if got.OwnerChain[i] != want[i] { t.Fatalf("owner chain[%d] = %+v, want %+v", i, got.OwnerChain[i], want[i]) }
+		if got.OwnerChain[i] != want[i] {
+			t.Fatalf("owner chain[%d] = %+v, want %+v", i, got.OwnerChain[i], want[i])
+		}
 	}
 }
 
