@@ -321,7 +321,7 @@ func TestDesktopAggregateActionDecisionsFailsClosedOnEmptyAllowlistIntersection(
 }
 
 
-func desktopTestAutonomyFacts(user auth.UserInfo, now time.Time, policies []autonomy.Policy, profiles []autonomy.Profile, bindings []autonomy.Binding) desktopAutonomyFactsStub {
+func desktopTestAutonomyFacts(policies []autonomy.Policy, profiles []autonomy.Profile, bindings []autonomy.Binding) desktopAutonomyFactsStub {
 	return desktopAutonomyFactsStub{policies: policies, profiles: profiles, bindings: bindings}
 }
 
@@ -345,7 +345,7 @@ func TestDesktopResolverEvaluatesTargetGroupPolicyFromTrustedSnapshot(t *testing
 	binding := autonomy.Binding{ID: "org-binding", ProfileID: profile.ID, Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: target.LocalOrgID},
 		Revision: 18, Lifecycle: autonomy.Active, Provenance: provenance}
-	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policy}, []autonomy.Profile{profile}, []autonomy.Binding{binding})
+	resolver.d.Autonomy = desktopTestAutonomyFacts([]autonomy.Policy{policy}, []autonomy.Profile{profile}, []autonomy.Binding{binding})
 	facts, err := resolver.ResolvePlanFacts(context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
