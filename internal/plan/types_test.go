@@ -32,6 +32,26 @@ func validPayload() Payload {
 		Expiry:                  ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour), ApprovalExpiresAt: now.Add(30 * time.Minute)},
 	}
 }
+func TestVersionOnePayloadRequiresExactCredentialVersion(t *testing.T) {
+	payload := validPayload()
+	payload.Policy = PolicyDecision{
+		Version: PolicyDecisionVersion, NoApplicablePolicy: true,
+		Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe},
+		ActionDecisions: []ActionPolicyDecision{{
+			Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Observe),
+			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe},
+		}},
+		ReasonCodes: []string{"no_applicable_policy"},
+	}
+	if err := payload.Validate(); err == nil {
+		t.Fatal("version-one payload without an exact credential version was accepted")
+	}
+	payload.Identities[0].CredentialVersion = 4
+	if err := payload.Validate(); err != nil {
+		t.Fatalf("version-one payload with exact credential version rejected: %v", err)
+	}
+}
+
 func TestIdentityBindingSupportsExplicitLocalUserWithoutTechnicalPrincipal(t *testing.T) {
 	local := IdentityBinding{
 		Kind: IdentityBindingLocalUser, LocalUserID: "user-1",
