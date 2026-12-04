@@ -59,7 +59,6 @@ func (a lifecycleAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context, a
 	return OwnerScope{}, ErrForbidden
 }
 
-
 type lifecycleOwners struct {
 	clusters k8s.ClusterStore
 	coord    *revisioncoord.Coordinator
@@ -323,7 +322,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	defer func() { _ = recorder3.Close() }()
 	service3, err := NewService(ServiceDeps{
 		Drafts: graph3.Plans, Commits: graph3.Plans, Catalog: adapter, Facts: resolver3,
-		Access: &testAuthorizer{owner: owner}, Audit: recorder3, Clock: func() time.Time { return now },
+		Access: access, Audit: recorder3, Clock: func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)
