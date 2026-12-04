@@ -184,6 +184,10 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			return plan.ErrConflict
 		}
 		switch item.Domain {
+		case "action-catalog":
+			if item.Ref != catalogVersion || item.Value != 1 {
+				return plan.ErrConflict
+			}
 		case "target-group":
 			var current uint64
 			err := tx.QueryRow(ctx, `SELECT revision FROM target_groups
