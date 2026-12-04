@@ -209,6 +209,29 @@ func TestPolicyDecisionCanonicalDigestIsOrderIndependent(t *testing.T) {
 	}
 }
 
+func TestPolicyDecisionVersionOneRetainsEveryActionDecision(t *testing.T) {
+	p := PolicyDecision{
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Allowed: true,
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 60},
+		Policies: []PolicyFactRef{{Ref: "policy-1", Revision: 2}},
+		ActionDecisions: []ActionPolicyDecision{
+			{Action: ActionRef{ID: "act.z", Version: 2}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 60}},
+			{Action: ActionRef{ID: "act.a", Version: 1}, Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe}},
+		},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("per-action decisions rejected: %v", err)
+	}
+	canonical := canonicalPolicyDecision(p)
+	if canonical.ActionDecisions[0].Action.ID != "act.a" || canonical.ActionDecisions[1].Action.ID != "act.z" {
+		t.Fatalf("action decisions are not canonical: %+v", canonical.ActionDecisions)
+	}
+	p.ActionDecisions[1].Action = p.ActionDecisions[0].Action
+	if err := p.Validate(); err == nil {
+		t.Fatal("duplicate action decision accepted")
+	}
+}
+
 func TestPolicyDecisionLegacyJSONRemainsReadable(t *testing.T) {
 	const raw = `{"policy_ref":"policy-1","policy_revision":3,"decision":"observe","risk":0}`
 	var decision PolicyDecision
