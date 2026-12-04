@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -140,6 +141,43 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	return nil
 }
 
+// validatePlanTargetSnapshot resolves the immutable snapshot row and verifies its canonical content digest.
+// A caller-supplied snapshot reference is never accepted as proof that the referenced bytes exist or match.
+func validatePlanTargetSnapshot(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
+	var (
+		groupID, ownerKind, ownerOrg, ownerTeam string
+		groupRevision                           int64
+		doc                                     []byte
+	)
+	err := tx.QueryRow(ctx, `SELECT group_id, group_revision, owner_kind, owner_org_id, owner_team_id, doc
+		FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(
+		&groupID, &groupRevision, &ownerKind, &ownerOrg, &ownerTeam, &doc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return plan.ErrConflict
+	}
+	if err != nil {
+		return plan.ErrUnavailable
+	}
+	var snapshot target.TargetSnapshot
+	if !strictJSON(doc, &snapshot) || snapshot.Validate() != nil || snapshot.ID != p.Payload.Target.SnapshotRef ||
+		snapshot.GroupID != groupID || snapshot.GroupRevision != uint64(groupRevision) ||
+		!ownerMatches(snapshot.Owner, ownerKind, ownerOrg, ownerTeam) {
+		return plan.ErrUnavailable
+	}
+	if snapshot.GroupID != p.Payload.Target.TargetGroupID || snapshot.GroupRevision != p.Payload.Target.TargetGroupRevision ||
+		ownerOrg != owner.OrganizationID || ownerTeam != owner.TeamID || string(owner.Kind) != ownerKind {
+		return plan.ErrConflict
+	}
+	canonical, err := json.Marshal(snapshot.Canonical())
+	if err != nil {
+		return plan.ErrUnavailable
+	}
+	if plan.Digest(canonical) != p.Payload.Target.SnapshotDigest {
+		return plan.ErrConflict
+	}
+	return nil
+}
+
 func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest) (plan.CommitReceipt, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil ||
 		req.Plan.Validate() != nil || !req.Plan.Owner.Equal(req.Owner) ||
@@ -213,6 +251,9 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 		return plan.CommitReceipt{}, plan.ErrConflict
 	}
 	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan); err != nil {
+		return plan.CommitReceipt{}, err
+	}
+	if err = validatePlanTargetSnapshot(ctx, tx, req.Owner, req.Plan); err != nil {
 		return plan.CommitReceipt{}, err
 	}
 

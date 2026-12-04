@@ -15,6 +15,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.OwnerScope, string) {
@@ -40,11 +41,28 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		groupID, string(owner.Kind), owner.OrganizationID, owner.TeamID, []string{visibleScope}); err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	targetOwner := target.OwnerScope{Kind: target.OwnerKind(owner.Kind), OrgID: owner.OrganizationID, TeamID: owner.TeamID}
+	snapshot := target.TargetSnapshot{
+		ID: "snapshot-" + id, GroupID: groupID, GroupRevision: 1, Owner: targetOwner,
+		RequestedBy: target.Actor{Kind: target.ActorUser, ID: "initiator"}, ResolvedAt: now,
+		Owners: []target.OwnerObservation{{ClusterID: "cluster-1", Owner: targetOwner}},
+		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 0}},
+	}
+	snapshotDoc, err := json.Marshal(snapshot.Canonical())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO target_snapshots
+		(id, group_id, group_revision, owner_kind, owner_org_id, owner_team_id, doc)
+		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`, snapshot.ID, snapshot.GroupID, snapshot.GroupRevision,
+		string(targetOwner.Kind), targetOwner.OrgID, targetOwner.TeamID, string(snapshotDoc)); err != nil {
+		t.Fatal(err)
+	}
 	var fence uint64
 	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, s.orgID).Scan(&fence); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
 	payload := plan.Payload{
 		CanonicalizationVersion: plan.CanonicalizationVersion,
 		Operation: plan.OperationPayload{
@@ -57,7 +75,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		},
 		CatalogVersion: plan.Digest([]byte("catalog")),
 		Target: plan.TargetBinding{
-			SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot")),
+			SnapshotRef: snapshot.ID, SnapshotDigest: plan.Digest(snapshotDoc),
 			TargetGroupID: groupID, TargetGroupRevision: 1,
 		},
 		Identities: []plan.IdentityBinding{{
