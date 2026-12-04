@@ -21,6 +21,22 @@ type revisionedTargetBackend struct {
 	owners target.OwnershipResolver
 }
 
+// GroupOwner preserves the backend capability required by the Critical Audit wrapper.
+// target.Backend does not include this read-only capability in its public interface, so
+// embedding the interface alone would otherwise hide the concrete File backend method.
+func (b *revisionedTargetBackend) GroupOwner(ctx context.Context, id string) (target.OwnerScope, error) {
+	if b == nil || b.Backend == nil {
+		return target.OwnerScope{}, target.ErrUnavailable
+	}
+	lookup, ok := b.Backend.(interface {
+		GroupOwner(context.Context, string) (target.OwnerScope, error)
+	})
+	if !ok {
+		return target.OwnerScope{}, target.ErrUnavailable
+	}
+	return lookup.GroupOwner(ctx, id)
+}
+
 func (b *revisionedTargetBackend) PublishSnapshot(ctx context.Context, snapshot target.TargetSnapshot) (target.TargetSnapshot, error) {
 	if b == nil || b.Backend == nil || b.coord == nil || b.owners == nil {
 		return target.TargetSnapshot{}, target.ErrUnavailable
