@@ -288,7 +288,9 @@ func (a *App) webPlanCheckClusters(permission auth.Permission, payload plan.Payl
 }
 
 func (a *App) webPlanFindDraft(ctx context.Context, svc *plan.Service, actor plan.ActorRef, id string) (plan.Draft, error) {
-	for _, owner := range a.webPlanOwnerCandidates(auth.PermRead) {
+	owners := a.webPlanOwnerCandidates(auth.PermRead)
+	if len(owners) == 0 { return plan.Draft{}, plan.ErrForbidden }
+	for _, owner := range owners {
 		draft, err := svc.GetDraft(ctx, actor, owner, id)
 		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) {
 			continue
@@ -305,7 +307,9 @@ func (a *App) webPlanFindDraft(ctx context.Context, svc *plan.Service, actor pla
 }
 
 func (a *App) webPlanFindPlan(ctx context.Context, svc *plan.Service, actor plan.ActorRef, id string, permission auth.Permission) (plan.Plan, error) {
-	for _, owner := range a.webPlanOwnerCandidates(permission) {
+	owners := a.webPlanOwnerCandidates(permission)
+	if len(owners) == 0 { return plan.Plan{}, plan.ErrForbidden }
+	for _, owner := range owners {
 		committed, err := svc.GetPlan(ctx, actor, owner, id)
 		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) {
 			continue
@@ -322,7 +326,9 @@ func (a *App) webPlanFindPlan(ctx context.Context, svc *plan.Service, actor plan
 }
 
 func (a *App) webPlanCommitDraft(ctx context.Context, svc *plan.Service, actor plan.ActorRef, id string, revision uint64, key string) (plan.Plan, error) {
-	for _, owner := range a.webPlanOwnerCandidates(auth.PermOperate) {
+	owners := a.webPlanOwnerCandidates(auth.PermOperate)
+	if len(owners) == 0 { return plan.Plan{}, plan.ErrForbidden }
+	for _, owner := range owners {
 		committed, err := svc.CommitDraft(ctx, actor, owner, id, revision, key)
 		if errors.Is(err, plan.ErrNotFound) || errors.Is(err, plan.ErrForbidden) {
 			continue
