@@ -185,8 +185,8 @@ func (a *App) initWebPlan() {
 	if err != nil { fail(err); return }
 	commits, err := pg.PlanRepository()
 	if err != nil { fail(err); return }
-	recorder, err := store.OpenCriticalRecorder(a.store)
-	if err != nil { fail(err); return }
+	recorder := a.criticalAudit
+	if recorder == nil { fail(plan.ErrUnavailable); return }
 	outcomes, ok := recorder.(authorization.OutcomeReader)
 	if !ok { fail(plan.ErrUnavailable); return }
 	owners := store.NewTargetOwnership(a.store)
