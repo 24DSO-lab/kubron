@@ -13,10 +13,10 @@ import (
 // SharedFenceRevisionValidator validates a Desktop/File RevisionVector against the
 // single Phase 3 coordinator and rechecks authorization facts not owned by that fence.
 type SharedFenceRevisionValidator struct {
-	Coordinator     *revisioncoord.Coordinator
-	CurrentUser     func() (*auth.UserInfo, error)
+	Coordinator      *revisioncoord.Coordinator
+	CurrentUser      func() (*auth.UserInfo, error)
 	RequireLocalUser bool
-	CatalogVersion  func() (string, error)
+	CatalogVersion   func() (string, error)
 }
 
 func (v SharedFenceRevisionValidator) ValidateRevisionVector(ctx context.Context, owner OwnerScope, expected RevisionVector) error {
