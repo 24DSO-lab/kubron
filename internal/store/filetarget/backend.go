@@ -44,7 +44,7 @@ const (
 	snapshotsDirName = "target-snapshots"
 	tempPrefix       = ".target-"
 	tempSuffix       = ".tmp"
-	fileVersion      = 1
+	fileVersion      = 2
 
 	maxGroupsFileSize   = 64 << 20
 	maxSnapshotFileSize = 16 << 20
@@ -119,6 +119,8 @@ func (b *Backend) removeStaleTemps(dir string) {
 
 // ---------- формат файлов ----------
 
+func validFileVersion(version int) bool { return version == 1 || version == fileVersion }
+
 type groupsDoc struct {
 	Version int            `json:"version"`
 	Groups  []target.Group `json:"groups"`
@@ -150,7 +152,7 @@ func (b *Backend) load() error {
 		return target.ErrUnavailable
 	}
 	var doc groupsDoc
-	if !decodeStrict(data, &doc) || doc.Version != fileVersion {
+	if !decodeStrict(data, &doc) || !validFileVersion(doc.Version) {
 		return target.ErrUnavailable
 	}
 	for _, g := range doc.Groups {

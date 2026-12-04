@@ -20,7 +20,7 @@ import (
 
 const (
 	fileName    = "autonomy.json"
-	fileVersion = 1
+	fileVersion = 2
 	maxFileSize = 64 << 20
 )
 
@@ -179,7 +179,7 @@ func OpenFile(dir string, opts ...Option) (*File, error) {
 		return nil, autonomy.ErrUnavailable
 	}
 	var doc fileDoc
-	if !atomicfile.DecodeStrict(data, &doc) || doc.Version != fileVersion ||
+	if !atomicfile.DecodeStrict(data, &doc) || doc.Version != 1 && doc.Version != fileVersion ||
 		!f.pol.load(doc.Policies) || !f.prof.load(doc.Profiles) || !f.bind.load(doc.Bindings) {
 		return nil, autonomy.ErrUnavailable
 	}

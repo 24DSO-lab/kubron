@@ -24,7 +24,9 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
 
-const formatVersion = 1
+const formatVersion = 2
+
+func validFormatVersion(version int) bool { return version == 1 || version == formatVersion }
 
 type revisionValidator interface {
 	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
@@ -110,10 +112,10 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 	}
 	s := &Store{root: abs, coord: coordinator, journal: j, revisions: validator, now: now}
 	initial := map[string]string{
-		"drafts.json":               `{"version":1,"drafts":[]}`,
-		"plans.json":                `{"version":1,"plans":[]}`,
-		"idempotency.json":          `{"version":1,"records":[]}`,
-		"approvals.json":            `{"version":1,"streams":[]}`,
+		"drafts.json":               `{"version":2,"drafts":[]}`,
+		"plans.json":                `{"version":2,"plans":[]}`,
+		"idempotency.json":          `{"version":2,"records":[]}`,
+		"approvals.json":            `{"version":2,"streams":[]}`,
 		"approval-idempotency.json": `{"version":1,"records":[]}`,
 	}
 	changes := make([]filejournal.Change, 0, len(initial))
@@ -171,8 +173,8 @@ func (s *Store) validateState() error {
 	if err := readJSON(s.path("approval-idempotency.json"), &approvalIdem); err != nil {
 		return plan.ErrUnavailable
 	}
-	if drafts.Version != formatVersion || plans.Version != formatVersion || idem.Version != formatVersion ||
-		approvals.Version != formatVersion || approvalIdem.Version != formatVersion {
+	if !validFormatVersion(drafts.Version) || !validFormatVersion(plans.Version) || !validFormatVersion(idem.Version) ||
+		!validFormatVersion(approvals.Version) || !validFormatVersion(approvalIdem.Version) {
 		return plan.ErrUnavailable
 	}
 

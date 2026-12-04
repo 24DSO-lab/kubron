@@ -85,7 +85,7 @@ type ScopeRef struct {
 	ClusterID      string
 	Namespace      string
 	Workload       string // legacy name-based scope; not sufficient for trusted Plan matching
-	WorkloadUID    string // exact UID of the workload object
+	WorkloadUID    string `json:"WorkloadUID,omitempty"` // exact UID of the workload object
 	ObjectUID      string
 	ActionID       string
 	ActionVersion  uint64

@@ -218,7 +218,7 @@ func (r PolicyFactRef) Validate() error {
 	return nil
 }
 
-const PolicyDecisionVersion uint32 = 1
+const PolicyDecisionVersion uint32 = 2
 
 // ActionPolicyDecision preserves the complete evaluator result for one exact Action version.
 // Operation-level policy is the restrictive composition of these per-action decisions.
@@ -348,7 +348,7 @@ func (p PolicyDecision) Validate() error {
 				return invalid("no_applicable_policy")
 			}
 			for _, action := range p.ActionDecisions {
-				if autonomy.Mode(action.Decision) != autonomy.Observe || action.Allowed || action.MutatingAllowed || action.Risk != 0 || !containsString(action.ReasonCodes, "no_applicable_policy") {
+				if autonomy.Mode(action.Decision) != autonomy.Observe || action.Allowed || action.MutatingAllowed || action.Risk != 0 {
 					return invalid("no_applicable_policy_action")
 				}
 			}
@@ -370,7 +370,18 @@ func (p PolicyDecision) Validate() error {
 		for _, action := range p.ActionDecisions {
 			if len(action.Policies)+len(action.Profiles)+len(action.Bindings) > 0 { hasActionRefs = true }
 		}
-		if len(p.ActionDecisions) > 1 || hasActionRefs {
+		if p.Version == 1 && len(p.ActionDecisions) > 1 {
+			return invalid("legacy_multi_action_policy_decision")
+		}
+		if p.Version == PolicyDecisionVersion {
+			for _, action := range p.ActionDecisions {
+				if containsString(action.ReasonCodes, "no_applicable_policy") &&
+					(len(action.Policies)+len(action.Profiles)+len(action.Bindings) != 0 ||
+						action.Allowed || action.MutatingAllowed || autonomy.Mode(action.Decision) != autonomy.Observe ||
+						action.Risk != 0 || action.Effective == nil || action.Effective.MaxRisk != 0) {
+					return invalid("no_applicable_policy_action")
+				}
+			}
 			if !sameActionPolicyRefs(p.ActionDecisions, p.Policies, "policy") ||
 				!sameActionPolicyRefs(p.ActionDecisions, p.Profiles, "profile") ||
 				!sameActionPolicyRefs(p.ActionDecisions, p.Bindings, "binding") {

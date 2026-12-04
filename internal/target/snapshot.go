@@ -62,7 +62,7 @@ type ResolvedTarget struct {
 	Identity        TargetIdentity
 	ResourceVersion string
 	// OwnerChain contains exact Kubernetes owner identities, nearest owner first.
-	OwnerChain []TargetIdentity
+	OwnerChain []TargetIdentity `json:"OwnerChain,omitempty"`
 }
 
 // OwnerObservation — каноническое наблюдение владельца кластера из доверенного каталога на момент resolution.
