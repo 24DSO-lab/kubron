@@ -130,12 +130,14 @@ func (c *Credentials) ListPrincipal(ctx context.Context, principal identity.Prin
 	var out []credential.Meta
 	for rows.Next() {
 		var m credential.Meta
-		m.Scope, m.Principal = credential.ScopePrincipal, ""
+		var teamID string
+		m.Scope = credential.ScopePrincipal
 		m.Key = credential.Key{Scope: credential.ScopePrincipal, Principal: principal}
-		if err := rows.Scan(&m.ClusterID, &m.TeamID, &m.BindingID, &m.Kind, &m.Principal,
+		if err := rows.Scan(&m.ClusterID, &teamID, &m.BindingID, &m.Kind, &m.Principal,
 			&m.ExpiresAt, &m.Version, &m.UpdatedAt, &m.KeyID, &m.EncFormat, &m.LastAuditEventID); err != nil {
 			return nil, err
 		}
+		m.Key.Principal.TeamID = teamID
 		if err := m.ValidateAny(); err != nil {
 			return nil, credential.ErrInvalidKey
 		}
@@ -154,11 +156,10 @@ func (c *Credentials) revokePrincipal(ctx context.Context, f credential.RevokeFi
 			f.ClusterID, string(f.Principal.Kind), f.Principal.ID, f.Principal.OrgID, f.Principal.TeamID, f.BindingID)
 		return int(tag.RowsAffected()), err
 	}
-	if f.Scope == credential.ScopeUser || f.Scope == credential.ScopeTeam {
+	if f.Scope == credential.ScopeUser || f.Scope == credential.ScopeTeam || f.OwnerID != "" {
 		return 0, nil
 	}
 	tag, err := c.s.pool.Exec(ctx, `DELETE FROM principal_credentials
-		WHERE ($1='' OR cluster_id=$1) AND ($2='' OR org_id=$2) AND ($3='' OR principal_kind=$3)`,
-		f.ClusterID, f.OwnerID, "")
+		WHERE ($1='' OR cluster_id=$1)`, f.ClusterID)
 	return int(tag.RowsAffected()), err
 }
