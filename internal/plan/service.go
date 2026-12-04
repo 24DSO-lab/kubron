@@ -22,6 +22,7 @@ const (
 	ActionCommit         = "plan-commit"
 	ActionApprovalAppend = "plan-approval-append"
 	ActionApprovalRead   = "plan-approval-read"
+	ActionPlanRead       = "plan-read"
 )
 
 type ServiceDeps struct {
@@ -257,6 +258,26 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		return Plan{}, err
 	}
 	return receipt.Plan, nil
+}
+
+// GetPlan returns the complete immutable committed Plan after an explicit read authorization.
+// Authorization is deliberately completed before the repository is consulted.
+func (s *Service) GetPlan(ctx context.Context, actor ActorRef, requestedOwner OwnerScope, planID string) (Plan, error) {
+	owner, err := s.begin(ctx, actor, requestedOwner, ActionPlanRead)
+	if err != nil {
+		return Plan{}, err
+	}
+	p, err := s.commits.GetPlan(ctx, owner, planID)
+	if err != nil {
+		return Plan{}, normalize(err)
+	}
+	if !p.Owner.Equal(owner) {
+		return Plan{}, ErrForbidden
+	}
+	if err := p.Validate(); err != nil {
+		return Plan{}, normalize(err)
+	}
+	return p, nil
 }
 
 // AppendApproval appends an idempotent decision after authorization. The owner-scoped key

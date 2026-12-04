@@ -36,6 +36,13 @@ var publicMethods = map[string]bool{
 
 // Точные требования для особых методов.
 var exactPermission = map[string]Permission{
+	// Desktop Plan lifecycle: mutation requires operate; immutable reads require read.
+	"CreatePlanDraft":      PermOperate,
+	"UpdatePlanDraft":      PermOperate,
+	"CommitPlanDraft":      PermOperate,
+	"GetPlan":              PermRead,
+	"AppendPlanApproval":   PermOperate,
+	"GetPlanApprovalState": PermRead,
 	// Baseline конфигурации (ADR-0027): просмотр и запуск проверки — read, изменение — baseline.manage.
 	"BaselineKinds":           PermRead,
 	"BaselineList":            PermRead,

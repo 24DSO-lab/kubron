@@ -16,6 +16,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
+const planOperationTimeout = 60 * time.Second
+
 // SetPlanCatalog injects the immutable built-in catalog before application startup.
 func SetPlanCatalog(a *App, catalog *actioncatalog.Catalog) {
 	if a != nil {
@@ -41,8 +43,8 @@ func (d desktopPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context,
 	}
 	required := auth.PermRead
 	switch action {
-	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionApprovalRead:
-	case plan.ActionCommit, plan.ActionApprovalAppend:
+	case plan.ActionApprovalRead, plan.ActionPlanRead:
+	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionCommit, plan.ActionApprovalAppend:
 		required = auth.PermOperate
 	default:
 		return plan.OwnerScope{}, plan.ErrForbidden
@@ -110,4 +112,175 @@ func (a *App) initPlan() {
 		return
 	}
 	a.planService, a.planErr = service, nil
+}
+
+// PlanApprovalInput contains only reviewer-controlled fields. All Plan-derived security
+// bindings are populated from the committed immutable Plan on the server.
+type PlanApprovalInput struct {
+	PlanID         string                `json:"plan_id"`
+	Decision       plan.ApprovalDecision `json:"decision"`
+	Scope          []string              `json:"scope"`
+	ExpiresAt      time.Time             `json:"expires_at,omitempty"`
+	RevokesEventID string                `json:"revokes_event_id,omitempty"`
+	IdempotencyKey string                `json:"idempotency_key"`
+}
+
+func (a *App) planServiceForCall() (*plan.Service, error) {
+	if a == nil || a.planService == nil || a.planErr != nil || a.auth == nil {
+		return nil, plan.ErrUnavailable
+	}
+	return a.planService, nil
+}
+
+func (a *App) planSession() (plan.ActorRef, plan.OwnerScope, error) {
+	if a == nil || a.auth == nil {
+		return plan.ActorRef{}, plan.OwnerScope{}, plan.ErrForbidden
+	}
+	user, err := a.auth.Current()
+	if err != nil || user == nil || user.Disabled || user.MustChangePassword {
+		return plan.ActorRef{}, plan.OwnerScope{}, plan.ErrForbidden
+	}
+	actor := plan.ActorRef{Kind: "user", ID: user.ID}
+	if actor.Validate() != nil {
+		return plan.ActorRef{}, plan.OwnerScope{}, plan.ErrForbidden
+	}
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	return actor, owner, nil
+}
+
+func newPlanDraftID() (string, error) {
+	return (target.RandomIDs{}).NewID("plan")
+}
+
+// CreatePlanDraft creates a mutable preview. Plan.Service replaces all client-supplied
+// security facts with values resolved from the trusted desktop domain graph.
+func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return plan.Draft{}, err
+	}
+	svc, err := a.planServiceForCall()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	id, err := newPlanDraftID()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
+	return svc.CreateDraft(ctx, actor, owner, id, payload)
+}
+
+// UpdatePlanDraft performs a revision-checked update; trusted facts are re-resolved by Plan.Service.
+func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.Payload) (plan.Draft, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return plan.Draft{}, err
+	}
+	svc, err := a.planServiceForCall()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
+	return svc.UpdateDraft(ctx, actor, owner, id, expectedRevision, payload)
+}
+
+// CommitPlanDraft commits a draft using a caller-provided idempotency key.
+func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey string) (plan.Plan, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return plan.Plan{}, err
+	}
+	svc, err := a.planServiceForCall()
+	if err != nil {
+		return plan.Plan{}, err
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		return plan.Plan{}, err
+	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
+	return svc.CommitDraft(ctx, actor, owner, id, expectedRevision, idempotencyKey)
+}
+
+// GetPlan returns the complete immutable committed Plan. It has a dedicated read permission.
+func (a *App) GetPlan(id string) (plan.Plan, error) {
+	if err := a.authz(auth.PermRead); err != nil {
+		return plan.Plan{}, err
+	}
+	svc, err := a.planServiceForCall()
+	if err != nil {
+		return plan.Plan{}, err
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		return plan.Plan{}, err
+	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
+	return svc.GetPlan(ctx, actor, owner, id)
+}
+
+// AppendPlanApproval derives digest, target and policy bindings from the immutable Plan;
+// the desktop caller can supply only the decision and its user-controlled scope/expiry.
+func (a *App) AppendPlanApproval(input PlanApprovalInput) (plan.ApprovalEvent, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return plan.ApprovalEvent{}, err
+	}
+	svc, err := a.planServiceForCall()
+	if err != nil {
+		return plan.ApprovalEvent{}, err
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		return plan.ApprovalEvent{}, err
+	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
+	committed, err := svc.GetPlan(ctx, actor, owner, input.PlanID)
+	if err != nil {
+		return plan.ApprovalEvent{}, err
+	}
+	event := plan.ApprovalEvent{
+		PlanID: committed.ID, PlanDigest: committed.Digest, Decision: input.Decision,
+		Scope: append([]string(nil), input.Scope...), TargetDigest: committed.Payload.Target.SnapshotDigest,
+		Risk: committed.Payload.Policy.Risk, ExpiresAt: input.ExpiresAt, RevokesEventID: input.RevokesEventID,
+	}
+	if committed.Payload.Policy.Version == plan.PolicyDecisionVersion {
+		event.PolicyDecisionVersion = plan.PolicyDecisionVersion
+		event.PolicyDecisionDigest, err = plan.PolicyDecisionDigest(committed.Payload.Policy)
+		if err != nil {
+			return plan.ApprovalEvent{}, err
+		}
+	} else {
+		event.PolicyRef = committed.Payload.Policy.PolicyRef
+		event.PolicyRevision = committed.Payload.Policy.PolicyRevision
+	}
+	return svc.AppendApproval(ctx, actor, owner, input.IdempotencyKey, event)
+}
+
+// GetPlanApprovalState returns the effective append-only approval state for a committed Plan.
+func (a *App) GetPlanApprovalState(planID string) (plan.ApprovalSummary, error) {
+	if err := a.authz(auth.PermRead); err != nil {
+		return plan.ApprovalSummary{}, err
+	}
+	svc, err := a.planServiceForCall()
+	if err != nil {
+		return plan.ApprovalSummary{}, err
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		return plan.ApprovalSummary{}, err
+	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
+	return svc.ApprovalState(ctx, actor, owner, planID)
 }
