@@ -85,6 +85,25 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	if err = tx.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1 FOR UPDATE`, req.Owner.OrganizationID).Scan(&fence); err != nil {
 		return plan.CommitReceipt{}, plan.ErrUnavailable
 	}
+	// The fence row alone is not proof that the requested owner scope still exists.
+	// Resolve it inside the same transaction after taking the fence lock: ownership
+	// transfers advance this fence in their own transaction, so this check is ordered
+	// before or after a transfer rather than racing through it.
+	var ownerExists bool
+	switch req.Owner.Kind {
+	case plan.OwnerOrganization:
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM organizations WHERE id=$1)`, req.Owner.OrganizationID).Scan(&ownerExists)
+	case plan.OwnerTeam:
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM teams WHERE id=$1 AND org_id=$2)`, req.Owner.TeamID, req.Owner.OrganizationID).Scan(&ownerExists)
+	default:
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	if err != nil {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	if !ownerExists {
+		return plan.CommitReceipt{}, plan.ErrNotFound
+	}
 	kind, org, team := ownerArgs(req.Owner)
 	var priorRaw []byte
 	var priorDigest, priorAudit string

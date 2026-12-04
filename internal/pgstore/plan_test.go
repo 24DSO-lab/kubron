@@ -729,3 +729,51 @@ func TestPostgresPlanCommitRollsBackWhenIdempotencyWriteFails(t *testing.T) {
 		t.Fatalf("retry after rolled-back commit: receipt=%+v err=%v", receipt, err)
 	}
 }
+
+
+func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	p, _, requestDigest := pgPlanFixture(t, s, "plan-team-owner", "audit-plan-team-owner")
+	p.Owner = teamOwner
+	intent := audit.CriticalIntent{
+		EventID: p.AuditEventID, MutationID: p.ID, RequestDigest: requestDigest,
+		ActorKind: p.Payload.Provenance.Initiator.Kind, ActorID: p.Payload.Provenance.Initiator.ID,
+		OrgID: teamOwner.OrganizationID, TeamID: teamOwner.TeamID, Action: plan.ActionCommit,
+		ResourceType: "plan", ResourceID: p.ID, OccurredAt: p.CommittedAt,
+	}
+	if err := s.CriticalRecorder().AppendIntent(ctx, intent); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: teamOwner, IdempotencyKey: "team-owner-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	})
+	if err != nil || receipt.Plan.ID != p.ID {
+		t.Fatalf("valid team owner commit: receipt=%+v err=%v", receipt, err)
+	}
+
+	missingOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: "missing-team"}
+	missing, _, missingDigest := pgPlanFixture(t, s, "plan-missing-team-owner", "audit-plan-missing-team-owner")
+	missing.Owner = missingOwner
+	missingIntent := audit.CriticalIntent{
+		EventID: missing.AuditEventID, MutationID: missing.ID, RequestDigest: missingDigest,
+		ActorKind: missing.Payload.Provenance.Initiator.Kind, ActorID: missing.Payload.Provenance.Initiator.ID,
+		OrgID: missingOwner.OrganizationID, TeamID: missingOwner.TeamID, Action: plan.ActionCommit,
+		ResourceType: "plan", ResourceID: missing.ID, OccurredAt: missing.CommittedAt,
+	}
+	if err := s.CriticalRecorder().AppendIntent(ctx, missingIntent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: missingOwner, IdempotencyKey: "missing-team-owner-key", RequestDigest: missingDigest,
+		ExpectedRevisions: missing.Payload.Revisions, Plan: missing, AuditEventID: missing.AuditEventID,
+	}); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("missing team owner commit = %v, want not found", err)
+	}
+}

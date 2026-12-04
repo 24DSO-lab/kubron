@@ -12,8 +12,8 @@ CREATE TRIGGER users_revision_fence_security_update
     FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 
 -- Team ownership changes and deletion invalidate all Plans in the owning organization.
-CREATE TRIGGER teams_revision_fence_delete
-    AFTER DELETE ON teams
+CREATE TRIGGER teams_revision_fence_insert_delete
+    AFTER INSERT OR DELETE ON teams
     FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 CREATE TRIGGER teams_revision_fence_owner_update
     AFTER UPDATE OF org_id ON teams

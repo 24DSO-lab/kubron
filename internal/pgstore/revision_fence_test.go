@@ -33,6 +33,12 @@ func TestOrganizationRevisionFenceCoversSecurityWriters(t *testing.T) {
 	ctx := context.Background()
 	fence := readOrganizationFence(t, s)
 
+	teamFence := readOrganizationFence(t, s)
+	if _, err := s.pool.Exec(ctx, `INSERT INTO teams (org_id, name) VALUES ($1, 'Fence newly created')`, s.orgID); err != nil {
+		t.Fatal(err)
+	}
+	teamFence = assertFenceAdvanced(t, s, teamFence, "team insert")
+
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO users (id, org_id, username, password_hash, role, org_role)
 		VALUES ('fence-user', $1, 'fence-user', 'hash', 'user', 'member')`, s.orgID); err != nil {
