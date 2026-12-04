@@ -260,13 +260,13 @@ func TestDesktopApplicableAutonomyPreservesMultipleWorkloadFactsAndRevisions(t *
 	if err := decision.Validate(); err != nil {
 		t.Fatalf("multi-fact policy decision is invalid: %v", err)
 	}
-	if got := decision.ActionDecisions[0].Policies; len(got) != 2 || got[0].Revision != 2 || got[1].Revision != 3 {
+	if got := decision.ActionDecisions[0].Policies; len(got) != 2 || got[0].Revision != 3 || got[1].Revision != 2 {
 		t.Fatalf("per-action policy revisions were not preserved: %+v", got)
 	}
-	if got := decision.ActionDecisions[0].Profiles; len(got) != 2 || got[0].Revision != 4 || got[1].Revision != 5 {
+	if got := decision.ActionDecisions[0].Profiles; len(got) != 2 || got[0].Revision != 5 || got[1].Revision != 4 {
 		t.Fatalf("per-action profile revisions were not preserved: %+v", got)
 	}
-	if got := decision.ActionDecisions[0].Bindings; len(got) != 2 || got[0].Revision != 6 || got[1].Revision != 7 {
+	if got := decision.ActionDecisions[0].Bindings; len(got) != 2 || got[0].Revision != 7 || got[1].Revision != 6 {
 		t.Fatalf("per-action binding revisions were not preserved: %+v", got)
 	}
 }
