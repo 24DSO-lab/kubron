@@ -146,11 +146,8 @@ func saveDelegation(ctx context.Context, tx pgx.Tx, d authorization.Delegation) 
 
 func (b *AuthorizationBackend) CreateGrant(ctx context.Context, in authorization.Grant) (authorization.Grant, error) {
 	in = in.Canonical()
-	if in.Revision != 0 || in.State != authorization.GrantActive || in.Validate() == nil {
-		// Validate requires a stored revision; the zero-revision create shape is checked below.
-		if in.Revision != 0 || in.State != authorization.GrantActive {
-			return authorization.Grant{}, authorization.ErrInvalid
-		}
+	if in.Revision != 0 || in.State != authorization.GrantActive {
+		return authorization.Grant{}, authorization.ErrInvalid
 	}
 	in.Revision = 1
 	if in.Validate() != nil {
@@ -159,6 +156,17 @@ func (b *AuthorizationBackend) CreateGrant(ctx context.Context, in authorization
 	tx, err := b.begin(ctx, in.Principal.OrgID)
 	if err != nil {
 		return authorization.Grant{}, err
+	}
+	var principalActive bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM technical_identities
+		WHERE principal_kind=$1 AND principal_id=$2 AND org_id=$3 AND team_id=$4 AND state='active')`,
+		string(in.Principal.Kind), in.Principal.ID, in.Principal.OrgID, in.Principal.TeamID).Scan(&principalActive); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Grant{}, authorization.ErrUnavailable
+	}
+	if !principalActive {
+		_ = tx.Rollback(context.Background())
+		return authorization.Grant{}, authorization.ErrNotFound
 	}
 	current, readErr := loadGrant(ctx, tx, in.ID, true)
 	if readErr == nil {
@@ -288,6 +296,9 @@ func (b *AuthorizationBackend) UpdateGrant(ctx context.Context, in authorization
 }
 
 func (b *AuthorizationBackend) RevokeGrant(ctx context.Context, id string, expected uint64, mutationID, auditEventID string) (authorization.Grant, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || ctx.Err() != nil {
+		return authorization.Grant{}, authorization.ErrUnavailable
+	}
 	if !identity.ValidID(id) || expected == 0 || !identity.ValidID(mutationID) || !identity.ValidID(auditEventID) {
 		return authorization.Grant{}, authorization.ErrInvalid
 	}
@@ -350,6 +361,22 @@ func (b *AuthorizationBackend) CreateDelegation(ctx context.Context, in authoriz
 	tx, err := b.begin(ctx, in.OrgID)
 	if err != nil {
 		return authorization.Delegation{}, err
+	}
+	var ownerTeamExists, servicePrincipalActive bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM teams WHERE id=$1 AND org_id=$2)`,
+		in.OwnerTeamID, in.OrgID).Scan(&ownerTeamExists); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Delegation{}, authorization.ErrUnavailable
+	}
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM technical_identities
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND state='active')`,
+		in.ServicePrincipal.ID, in.OrgID).Scan(&servicePrincipalActive); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Delegation{}, authorization.ErrUnavailable
+	}
+	if !ownerTeamExists || !servicePrincipalActive {
+		_ = tx.Rollback(context.Background())
+		return authorization.Delegation{}, authorization.ErrNotFound
 	}
 	current, readErr := loadDelegation(ctx, tx, in.ID, true)
 	if readErr == nil {
@@ -479,6 +506,9 @@ func (b *AuthorizationBackend) UpdateDelegation(ctx context.Context, in authoriz
 }
 
 func (b *AuthorizationBackend) RevokeDelegation(ctx context.Context, id string, expected uint64, mutationID, auditEventID string) (authorization.Delegation, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || ctx.Err() != nil {
+		return authorization.Delegation{}, authorization.ErrUnavailable
+	}
 	if !identity.ValidID(id) || expected == 0 || !identity.ValidID(mutationID) || !identity.ValidID(auditEventID) {
 		return authorization.Delegation{}, authorization.ErrInvalid
 	}
