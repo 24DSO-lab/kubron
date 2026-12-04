@@ -92,16 +92,12 @@ func TestSharedFenceRevisionValidatorRechecksLocalUserAndCatalog(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		catalogRevision, err := catalogDigestRevision(catalogVersion)
-		if err != nil {
-			return err
-		}
 		expected := RevisionVector{
 			FenceDomain: "local", FenceRevision: fence,
 			Items: []Revision{
 				{Domain: "phase3-fence", Ref: "local", Value: fence},
 				{Domain: "local-user-rbac", Ref: user.ID, Value: LocalUserRBACRevision(user)},
-				{Domain: "action-catalog", Ref: "builtin", Value: catalogRevision},
+				{Domain: "action-catalog", Ref: catalogVersion, Value: 1},
 			},
 		}
 		if err := validator.ValidateRevisionVector(ctx, OwnerScope{Kind: OwnerOrganization, OrganizationID: "local"}, expected); err != nil {
