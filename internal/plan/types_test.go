@@ -186,9 +186,9 @@ func TestPolicyDecisionCanonicalDigestIsOrderIndependent(t *testing.T) {
 	p := validPayload()
 	p.Policy = PolicyDecision{
 		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 20,
-		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20},
+		Effective:       &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20},
 		ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20}}},
-		Allowed: true,
+		Allowed:         true,
 		Policies:        []PolicyFactRef{{Ref: "z-policy", Revision: 2}, {Ref: "a-policy", Revision: 1}},
 		Profiles:        []PolicyFactRef{{Ref: "z-profile", Revision: 4}, {Ref: "a-profile", Revision: 3}},
 		Bindings:        []PolicyFactRef{{Ref: "z-binding", Revision: 6}, {Ref: "a-binding", Revision: 5}},
