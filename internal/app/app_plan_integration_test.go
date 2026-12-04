@@ -61,10 +61,25 @@ func openProductionPlanApp(t *testing.T, root string, sealer *credential.Sealer,
 	if err := graph.OpenPlans(validator, time.Now); err != nil {
 		t.Fatalf("OpenPlans with production SharedFenceRevisionValidator: %v", err)
 	}
-	// Use the same production initializers as App.startup. initPlan receives the
-	// already-open graph, the app's Target Service and the current auth session.
+	// Verify the production dependencies before invoking the same initializers as App.startup.
+	if graph.Autonomy == nil || graph.Credentials == nil || graph.Identity == nil || graph.Authorization == nil || graph.Plans == nil {
+		t.Fatalf("production Phase 3 graph is incomplete: %+v", graph)
+	}
+	if _, err := store.OpenCriticalRecorder(st); err != nil {
+		t.Fatalf("open production Critical Audit recorder: %v", err)
+	}
+	local := store.LocalIdentity{CurrentUserID: a.localUserID, CanManageTargets: a.localCanManageTargets}
+	if _, err := store.NewAutonomyService(st, local); err != nil {
+		t.Fatalf("compose production Autonomy Service: %v", err)
+	}
 	a.initTarget()
+	if a.targetErr != nil {
+		t.Fatalf("compose production Target Service: %v", a.targetErr)
+	}
 	a.initAutonomy()
+	if a.autonomyErr != nil {
+		t.Fatalf("compose production Autonomy Service initializer: %v", a.autonomyErr)
+	}
 	a.initPlan()
 	if a.planErr != nil || a.planService == nil {
 		t.Fatalf("production Plan initialization failed: %v", a.planErr)
