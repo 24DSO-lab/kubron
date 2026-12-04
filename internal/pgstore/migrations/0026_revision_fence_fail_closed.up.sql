@@ -49,6 +49,9 @@ BEGIN
     END IF;
     IF org IS NULL OR org = '' THEN
         IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+        -- On INSERT, let the row's cluster foreign key reject a missing parent.
+        -- Existing clusters always resolve here; UPDATE never bypasses the fence.
+        IF TG_OP = 'INSERT' THEN RETURN NEW; END IF;
         RAISE EXCEPTION 'unsupported cluster-owned organization fence' USING ERRCODE='23514';
     END IF;
     IF TG_OP = 'UPDATE' AND (old_org IS NULL OR old_org = '') THEN
