@@ -206,3 +206,128 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 	}
 	_ = assertFenceAdvanced(t, s, fence, "delegation revocation")
 }
+
+
+// TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources verifies that the
+// Identity, CredentialBinding, Grant and Delegation database triggers acquire the same
+// transaction-scoped fence lock as CommitPlan. A writer that reaches its AFTER trigger
+// while the fence is held must not become visible before that transaction commits.
+func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-fence-serialization")
+	const clusterID = "phase3-fence-serialization-cluster"
+	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,team_id,display_name,mode)
+		VALUES ($1,$2,'Fence serialization cluster','in-cluster')`, clusterID, s.teamID); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if _, err := s.IdentityBackend().PutBinding(ctx, identity.CredentialBinding{
+		ID: "phase3-fence-serialization-binding", Principal: principal.Ref, ClusterID: clusterID,
+		State: identity.BindingPending, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
+		LastMutationID: "phase3-binding-create", LastAuditEventID: "phase3-binding-audit",
+	}, 0, "phase3-binding-create", "phase3-binding-audit"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AuthorizationBackend().CreateGrant(ctx, authorization.Grant{
+		ID: "phase3-fence-serialization-grant", Principal: principal.Ref,
+		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets: authorization.TargetScope{OrgID: s.orgID, ClusterIDs: []string{clusterID}},
+		State: authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		LastMutationID: "phase3-grant-create", LastAuditEventID: "phase3-grant-audit",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AuthorizationBackend().CreateDelegation(ctx, authorization.Delegation{
+		ID: "phase3-fence-serialization-delegation", OrgID: s.orgID, OwnerTeamID: s.teamID,
+		ServicePrincipal: principal.Ref,
+		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
+		State: authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		LastMutationID: "phase3-delegation-create", LastAuditEventID: "phase3-delegation-audit",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	writers := []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{
+			name: "technical identity",
+			sql: `UPDATE technical_identities
+				SET revision=revision+1,
+				    document=jsonb_set(document,'{Revision}',to_jsonb(revision+1))
+				WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2`,
+			args: []any{principal.Ref.ID, s.orgID},
+		},
+		{
+			name: "credential binding",
+			sql: `UPDATE identity_credential_bindings
+				SET revision=revision+1,
+				    document=jsonb_set(document,'{Revision}',to_jsonb(revision+1))
+				WHERE binding_id=$1 AND org_id=$2`,
+			args: []any{"phase3-fence-serialization-binding", s.orgID},
+		},
+		{
+			name: "authorization grant",
+			sql: `UPDATE authorization_grants
+				SET revision=revision+1,
+				    document=jsonb_set(document,'{Revision}',to_jsonb(revision+1))
+				WHERE grant_id=$1 AND org_id=$2`,
+			args: []any{"phase3-fence-serialization-grant", s.orgID},
+		},
+		{
+			name: "authorization delegation",
+			sql: `UPDATE authorization_delegations
+				SET revision=revision+1,
+				    document=jsonb_set(document,'{Revision}',to_jsonb(revision+1))
+				WHERE delegation_id=$1 AND org_id=$2`,
+			args: []any{"phase3-fence-serialization-delegation", s.orgID},
+		},
+	}
+
+	for _, writer := range writers {
+		t.Run(writer.name, func(t *testing.T) {
+			before := readOrganizationFence(t, s)
+			tx, err := s.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.Exec(ctx, `SELECT revision FROM organization_revision_fences
+				WHERE organization_id=$1 FOR UPDATE`, s.orgID); err != nil {
+				_ = tx.Rollback(ctx)
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := s.pool.Exec(ctx, writer.sql, writer.args...)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				_ = tx.Rollback(ctx)
+				if err != nil {
+					t.Fatalf("writer failed before fence was released: %v", err)
+				}
+				t.Fatal("security writer bypassed the organization fence lock")
+			case <-time.After(100 * time.Millisecond):
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("writer after fence release: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("security writer did not resume after fence release")
+			}
+			assertFenceAdvanced(t, s, before, writer.name)
+		})
+	}
+}
