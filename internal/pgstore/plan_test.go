@@ -1396,69 +1396,62 @@ func TestPostgresPlanFailsClosedWhenOrganizationFenceIsMissing(t *testing.T) {
 	}
 }
 
-func TestPlanRevisionVectorRejectsTeamDelegationForOrganizationOwner(t *testing.T) {
+func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTarget(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-org-delegation-scope", "audit-plan-org-delegation-scope")
-	delegationID := "delegation-" + p.ID
+	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, owner)
+	if err != nil { t.Fatal(err) }
+	otherTeamID := "other-team-" + p.ID
+	if _, err := s.pool.Exec(ctx, `INSERT INTO teams (id,org_id,name) VALUES ($1,$2,$3)`,
+		otherTeamID, owner.OrganizationID, "Other delegation team"); err != nil { t.Fatal(err) }
+
+	delegationID := "delegation-unrelated-" + p.ID
 	eventID := "audit-" + delegationID
 	now := time.Now().UTC().Truncate(time.Microsecond)
-
 	if err := s.CriticalRecorder().AppendIntent(ctx, audit.CriticalIntent{
-		EventID: eventID, MutationID: "mutation-" + delegationID, RequestDigest: plan.Digest([]byte(delegationID)),
-		ActorKind: "user", ActorID: "initiator", OrgID: owner.OrganizationID, TeamID: s.teamID,
-		Action: "authorization.delegation.create", ResourceType: "delegation", ResourceID: delegationID,
-		OccurredAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
+		EventID:eventID, MutationID:"mutation-"+delegationID, RequestDigest:plan.Digest([]byte(delegationID)),
+		ActorKind:"user", ActorID:"initiator", OrgID:owner.OrganizationID, TeamID:otherTeamID,
+		Action:"authorization.delegation.create", ResourceType:"delegation", ResourceID:delegationID, OccurredAt:now,
+	}); err != nil { t.Fatal(err) }
 	if err := s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{
-		EventID: eventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now,
-	}); err != nil {
-		t.Fatal(err)
+		EventID:eventID, Result:audit.CriticalSucceeded, ResourceRevision:1, CompletedAt:now,
+	}); err != nil { t.Fatal(err) }
+	delegation := authorization.Delegation{
+		ID:delegationID, OrgID:owner.OrganizationID, OwnerTeamID:otherTeamID, ServicePrincipal:principal,
+		Actions:[]authorization.OperationAction{{OperationID:p.Payload.Operation.Operation.ID, ActionID:p.Payload.Operation.Actions[0].Action.ID}},
+		Targets:authorization.TargetScope{OrgID:owner.OrganizationID, TeamIDs:[]string{otherTeamID}},
+		State:authorization.DelegationActive, Revision:1, ExpiresAt:now.Add(time.Hour),
+		CreatedBy:identity.ActorRef{Kind:identity.ActorUser, ID:"initiator"},
+		LastMutationID:"mutation-"+delegationID, LastAuditEventID:eventID,
 	}
-
-	document, err := json.Marshal(map[string]any{
-		"ID": delegationID, "OrgID": owner.OrganizationID, "OwnerTeamID": s.teamID,
-		"ServicePrincipal": map[string]string{
-			"Kind": string(identity.PrincipalService), "ID": p.Payload.Identities[0].PrincipalRef,
-			"OrgID": owner.OrganizationID, "TeamID": "",
-		},
-		"State": "active", "Revision": 1, "ExpiresAt": now.Add(time.Hour).Format(time.RFC3339Nano),
-		"Constraints": map[string]any{}, "LastAuditEventID": eventID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err := delegation.Validate(); err != nil { t.Fatalf("unrelated delegation fixture invalid: %v", err) }
+	document, err := json.Marshal(delegation)
+	if err != nil { t.Fatal(err) }
 	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_delegations
 		(delegation_id,org_id,owner_team_id,service_principal_kind,service_principal_id,state,revision,document)
 		VALUES ($1,$2,$3,'service',$4,'active',1,$5::jsonb)`,
-		delegationID, owner.OrganizationID, s.teamID, p.Payload.Identities[0].PrincipalRef, string(document)); err != nil {
+		delegation.ID, owner.OrganizationID, otherTeamID, principal.ID, string(document)); err != nil {
 		t.Fatal(err)
 	}
-
-	var fence uint64
+	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items, plan.Revision{Domain:"delegation", Ref:delegationID, Value:1})
+	sort.Slice(p.Payload.Revisions.Items, func(i, j int) bool {
+		if p.Payload.Revisions.Items[i].Domain != p.Payload.Revisions.Items[j].Domain {
+			return p.Payload.Revisions.Items[i].Domain < p.Payload.Revisions.Items[j].Domain
+		}
+		return p.Payload.Revisions.Items[i].Ref < p.Payload.Revisions.Items[j].Ref
+	})
 	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
-		owner.OrganizationID).Scan(&fence); err != nil {
-		t.Fatal(err)
-	}
-	items := p.Payload.Revisions.Items
-	p.Payload.Revisions.Items = []plan.Revision{
-		items[0], items[1], {Domain: "delegation", Ref: delegationID, Value: 1}, items[2], items[3],
-	}
-	p.Payload.Revisions.FenceRevision = fence
+		owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil { t.Fatal(err) }
 
 	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	var lockedFence uint64
 	if err := tx.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1 FOR UPDATE`,
-		owner.OrganizationID).Scan(&lockedFence); err != nil {
-		t.Fatal(err)
-	}
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, func(string, string) (bool, error) { return false, nil }); !errors.Is(err, plan.ErrConflict) {
-		t.Fatalf("organization-owned Plan accepted Team delegation: got %v, want conflict", err)
+		owner.OrganizationID).Scan(&lockedFence); err != nil { t.Fatal(err) }
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion,
+		func(string, string) (bool, error) { return false, nil }); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("Plan accepted unrelated Team delegation provenance: got %v, want conflict", err)
 	}
 }
