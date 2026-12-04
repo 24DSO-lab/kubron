@@ -157,7 +157,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		if err != nil {
 			return ErrUnavailable
 		}
-		binding, err := ResolveLocalUserIdentityBinding(actor, identity.ClusterID, credentialRecords, r.d.Clock())
+		binding, err := ResolveLocalUserIdentityBinding(actor, identity.ClusterID, credentialRecords, now)
 		if err != nil {
 			return err
 		}
