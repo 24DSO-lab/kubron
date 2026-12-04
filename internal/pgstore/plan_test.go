@@ -201,21 +201,51 @@ func TestPostgresPlanApprovalRevokeIsSerializedAndAppendOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	revoke := approvalFixture(p, owner, "approval-revoke", "audit-approval-revoke", plan.DecisionRevoke, approved.ID, now.Add(time.Second))
-	revokeDigest := plan.Digest([]byte("revoke-request"))
-	appendApprovalIntent(t, s, revoke, revokeDigest)
-	if _, err := repo.AppendApproval(ctx, owner, "revoke-key", revokeDigest, revoke); err != nil {
-		t.Fatalf("first revoke: %v", err)
-	}
+	revokeA := approvalFixture(p, owner, "approval-revoke-a", "audit-approval-revoke-a", plan.DecisionRevoke, approved.ID, now.Add(time.Second))
+	revokeADigest := plan.Digest([]byte("revoke-a-request"))
+	appendApprovalIntent(t, s, revokeA, revokeADigest)
+	revokeB := approvalFixture(p, owner, "approval-revoke-b", "audit-approval-revoke-b", plan.DecisionRevoke, approved.ID, now.Add(2*time.Second))
+	revokeBDigest := plan.Digest([]byte("revoke-b-request"))
+	appendApprovalIntent(t, s, revokeB, revokeBDigest)
 
-	secondRevoke := approvalFixture(p, owner, "approval-revoke-2", "audit-approval-revoke-2", plan.DecisionRevoke, approved.ID, now.Add(2*time.Second))
-	secondDigest := plan.Digest([]byte("second-revoke-request"))
-	appendApprovalIntent(t, s, secondRevoke, secondDigest)
-	if _, err := repo.AppendApproval(ctx, owner, "revoke-key-2", secondDigest, secondRevoke); !errors.Is(err, plan.ErrApproval) {
-		t.Fatalf("second revoke = %v, want approval transition rejection", err)
+	type appendResult struct{ err error }
+	results := make(chan appendResult, 2)
+	var wg sync.WaitGroup
+	requests := []struct {
+		key    string
+		digest string
+		event  plan.ApprovalEvent
+	}{
+		{key: "revoke-key-a", digest: revokeADigest, event: revokeA},
+		{key: "revoke-key-b", digest: revokeBDigest, event: revokeB},
+	}
+	for _, request := range requests {
+		request := request
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := repo.AppendApproval(ctx, owner, request.key, request.digest, request.event)
+			results <- appendResult{err: err}
+		}()
+	}
+	wg.Wait()
+	close(results)
+	succeeded, rejected := 0, 0
+	for result := range results {
+		switch {
+		case result.err == nil:
+			succeeded++
+		case errors.Is(result.err, plan.ErrApproval):
+			rejected++
+		default:
+			t.Fatalf("unexpected concurrent revoke result: %v", result.err)
+		}
+	}
+	if succeeded != 1 || rejected != 1 {
+		t.Fatalf("concurrent revokes: succeeded=%d rejected=%d, want one of each", succeeded, rejected)
 	}
 	events, err := repo.ListApprovals(ctx, owner, p.ID)
-	if err != nil || len(events) != 2 || events[0].ID != approved.ID || events[1].ID != revoke.ID {
+	if err != nil || len(events) != 2 || events[0].ID != approved.ID || events[1].Decision != plan.DecisionRevoke {
 		t.Fatalf("append-only history: %+v, %v", events, err)
 	}
 }
@@ -391,5 +421,113 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 	replayed, err := recoveredService.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, idempotencyKey)
 	if err != nil || replayed.ID != recovered.ID {
 		t.Fatalf("second replay changed the original Plan: %+v, %v", replayed, err)
+	}
+}
+
+func TestPostgresPlanApprovalRecoversOriginalAuditOutcomeAfterRestart(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-recovery", "audit-plan-approval-recovery")
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "commit-for-approval-recovery")
+	baseAudit := s.CriticalRecorder()
+	if err := baseAudit.AppendOutcome(ctx, audit.CriticalOutcome{
+		EventID: p.AuditEventID, Result: audit.CriticalSucceeded,
+		ResourceRevision: 1, CompletedAt: p.CommittedAt.Add(time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	draftTime := p.Payload.Provenance.CreatedAt
+	draft := plan.Draft{ID: "approval-recovery-draft", Owner: owner, Revision: 1, Payload: p.Payload, UpdatedAt: draftTime}
+	actor := plan.ActorRef{Kind: "user", ID: "approver"}
+	failingAudit := &failOnceOutcomeAudit{
+		CriticalRecorder:     baseAudit,
+		CriticalIntentReader: baseAudit.(audit.CriticalIntentReader),
+		fail:                 true,
+	}
+	service, err := plan.NewService(plan.ServiceDeps{
+		Drafts: postgresPlanDrafts{draft: draft}, Commits: repo,
+		Catalog: postgresPlanCatalog{}, Facts: postgresPlanFacts{},
+		Access: postgresPlanAuthorizer{owner: owner}, Audit: failingAudit,
+		Clock: func() time.Time { return draftTime.Add(2 * time.Second) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := plan.ApprovalEvent{
+		PlanID: p.ID, PlanDigest: p.Digest, Decision: plan.DecisionApprove, Scope: []string{},
+		TargetDigest: p.Payload.Target.SnapshotDigest,
+		PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
+		Risk: p.Payload.Policy.Risk,
+	}
+	const idempotencyKey = "approval-recovery-key"
+	first, err := service.AppendApproval(ctx, actor, owner, idempotencyKey, request)
+	if !errors.Is(err, audit.ErrOutcomeUnknown) || first.ID != "" {
+		t.Fatalf("first approval append must fail closed on unknown audit outcome: event=%+v err=%v", first, err)
+	}
+
+	databaseURL := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	s.Close()
+	reopened, err := Open(ctx, databaseURL, mustKeyring(t, keyString("k1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if _, err := reopened.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopenedRepo, err := reopened.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopenedAudit := reopened.CriticalRecorder()
+	recoveredService, err := plan.NewService(plan.ServiceDeps{
+		Drafts: postgresPlanDrafts{draft: draft}, Commits: reopenedRepo,
+		Catalog: postgresPlanCatalog{}, Facts: postgresPlanFacts{},
+		Access: postgresPlanAuthorizer{owner: owner}, Audit: reopenedAudit,
+		Clock: func() time.Time { return draftTime.Add(3 * time.Second) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := recoveredService.AppendApproval(ctx, actor, owner, idempotencyKey, request)
+	if err != nil || recovered.ID == "" || recovered.AuditEventID == "" {
+		t.Fatalf("retry did not reconcile the original approval: event=%+v err=%v", recovered, err)
+	}
+	receipt, err := reopenedRepo.GetApprovalByIdempotency(ctx, owner, idempotencyKey)
+	if err != nil || receipt.Event.ID != recovered.ID || receipt.Event.AuditEventID != recovered.AuditEventID {
+		t.Fatalf("original Approval receipt was not retained: %+v, %v", receipt, err)
+	}
+	intent, err := reopenedAudit.(audit.CriticalIntentReader).GetIntent(ctx, owner.OrganizationID, recovered.AuditEventID)
+	if err != nil || intent.ResourceID != recovered.ID {
+		t.Fatalf("original Approval Critical Audit intent was not retained: %+v, %v", intent, err)
+	}
+	outcome, err := reopenedAudit.GetOutcome(ctx, owner.OrganizationID, recovered.AuditEventID)
+	if err != nil || outcome.Result != audit.CriticalSucceeded {
+		t.Fatalf("original Approval Critical Audit outcome was not reconciled: %+v, %v", outcome, err)
+	}
+	events, err := reopenedRepo.ListApprovals(ctx, owner, p.ID)
+	if err != nil || len(events) != 1 || events[0].ID != recovered.ID {
+		t.Fatalf("Approval history after recovery: %+v, %v", events, err)
+	}
+	var eventCount, intentCount, outcomeCount int
+	if err := reopened.pool.QueryRow(ctx, `SELECT count(*) FROM plan_approval_events WHERE event_id=$1`, recovered.ID).Scan(&eventCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.pool.QueryRow(ctx, `SELECT count(*) FROM critical_intents WHERE event_id=$1`, recovered.AuditEventID).Scan(&intentCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.pool.QueryRow(ctx, `SELECT count(*) FROM critical_outcomes WHERE event_id=$1`, recovered.AuditEventID).Scan(&outcomeCount); err != nil {
+		t.Fatal(err)
+	}
+	if eventCount != 1 || intentCount != 1 || outcomeCount != 1 {
+		t.Fatalf("Approval recovery duplicated durable records: events=%d intents=%d outcomes=%d", eventCount, intentCount, outcomeCount)
+	}
+	replayed, err := recoveredService.AppendApproval(ctx, actor, owner, idempotencyKey, request)
+	if err != nil || replayed.ID != recovered.ID {
+		t.Fatalf("second Approval replay changed the original event: %+v, %v", replayed, err)
 	}
 }
