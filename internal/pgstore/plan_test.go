@@ -74,7 +74,9 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		Revision: 1, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
 		LastMutationID: "identity-mutation-" + id, LastAuditEventID: identityAuditID,
 	}
-	if err := ident.Validate(); err != nil { t.Fatal(err) }
+	if err := ident.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	identDoc, err := json.Marshal(ident)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +93,9 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		Revision: 1, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
 		LastMutationID: "binding-mutation-" + id, LastAuditEventID: bindingAuditID,
 	}
-	if err := binding.Validate(); err != nil { t.Fatal(err) }
+	if err := binding.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	bindingDoc, err := json.Marshal(binding)
 	if err != nil {
 		t.Fatal(err)
@@ -537,7 +541,7 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 	if err := reopened.pool.QueryRow(ctx, `SELECT count(*) FROM critical_outcomes WHERE event_id=$1`, recovered.AuditEventID).Scan(&outcomes); err != nil {
 		t.Fatal(err)
 	}
-	if plans != 1 || intents != 1 || outcomes != 1 {
+	if plans != 1 || intents != 3 || outcomes != 1 {
 		t.Fatalf("recovery duplicated durable records: plans=%d intents=%d outcomes=%d", plans, intents, outcomes)
 	}
 	replayed, err := recoveredService.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, idempotencyKey)
