@@ -241,7 +241,7 @@ func (s TargetSnapshot) Validate() error {
 		}
 		uids[k] = struct{}{}
 		// Одно имя — один UID: иначе identity неоднозначна, а namespace/name не должны подменять UID.
-		nk := [2]nameKey{{group: t.Identity.ClusterID}, {t.Identity.Group, t.Identity.Version, t.Identity.Kind, t.Identity.Namespace, t.Identity.Name}}
+		nk := [2]nameKey{{group: t.Identity.ClusterID}, {t.Identity.Group, t.Identity.Version, t.Identity.Kind, t.Identity.Resource, t.Identity.Namespace, t.Identity.Name}}
 		if _, dup := names[nk]; dup {
 			return invalid("Snapshot.Targets")
 		}
