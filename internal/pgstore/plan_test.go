@@ -134,7 +134,7 @@ func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
 		t.Fatalf("committed Plan JSON cannot be decoded: %v", err)
 	}
 	if err := decoded.Validate(); err != nil {
-		t.Fatalf("committed Plan is invalid after PostgreSQL JSONB round-trip: %v", err)
+		t.Fatalf("committed Plan is invalid after PostgreSQL bytea round-trip: %v", err)
 	}
 	var lockCheck int
 	lockKey := fmt.Sprintf("%d:%s%d:%s%d:%s%d:%s", len(s.orgID), s.orgID, len(string(owner.Kind)), string(owner.Kind), len(owner.TeamID), owner.TeamID, len("approval-key"), "approval-key")
@@ -216,5 +216,35 @@ func TestPostgresPlanApprovalRevokeIsSerializedAndAppendOnly(t *testing.T) {
 	events, err := repo.ListApprovals(ctx, owner, p.ID)
 	if err != nil || len(events) != 2 || events[0].ID != approved.ID || events[1].ID != revoke.ID {
 		t.Fatalf("append-only history: %+v, %v", events, err)
+	}
+}
+
+func TestPostgresPlanReplaySurvivesLaterFenceAdvance(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-replay-after-fence", "audit-plan-replay-after-fence")
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "replay-after-fence-key")
+
+	stored, err := repo.GetPlan(ctx, owner, p.ID)
+	if err != nil || stored.Digest != p.Digest {
+		t.Fatalf("GetPlan after commit: %+v, %v", stored, err)
+	}
+
+	// A later principal mutation advances the fence. It must not invalidate an
+	// already committed receipt with the same idempotency key and request digest.
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO users (id, org_id, username, password_hash, role, org_role)
+		VALUES ('replay-fence-user', $1, 'replay-fence-user', 'hash', 'user', 'member')`, s.orgID); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "replay-after-fence-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	})
+	if err != nil {
+		t.Fatalf("idempotent replay after fence advance: %v", err)
+	}
+	if !receipt.Replayed || receipt.Plan.ID != p.ID || receipt.AuditEventID != p.AuditEventID {
+		t.Fatalf("replay did not preserve original receipt: %+v", receipt)
 	}
 }
