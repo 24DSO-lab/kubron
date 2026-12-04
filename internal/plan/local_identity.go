@@ -24,7 +24,8 @@ func ResolveLocalUserIdentityBinding(actor ActorRef, clusterID string, records [
 			continue
 		}
 		if record.Scope != credential.ScopeUser || record.OwnerID != actor.ID || record.ValidateAny() != nil ||
-			record.Version <= 0 || record.UpdatedAt.IsZero() || record.KeyID == "" || record.EncFormat == "" {
+			record.Version <= 0 || record.UpdatedAt.IsZero() || !validID(record.KeyID) ||
+			record.EncFormat != credential.EncEnvelopeV1 || !validCredentialKind(record.Kind) {
 			return IdentityBinding{}, ErrUnavailable
 		}
 		if record.ExpiresAt != nil && !record.ExpiresAt.After(now) {
@@ -46,4 +47,14 @@ func ResolveLocalUserIdentityBinding(actor ActorRef, clusterID string, records [
 		return IdentityBinding{}, ErrUnavailable
 	}
 	return binding, nil
+}
+
+func validCredentialKind(kind credential.Kind) bool {
+	switch kind {
+	case credential.KindStatic, credential.KindOIDC, credential.KindEKS, credential.KindGKE,
+		credential.KindAKS, credential.KindExec:
+		return true
+	default:
+		return false
+	}
 }
