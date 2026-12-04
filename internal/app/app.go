@@ -10,6 +10,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/clusterhealth"
@@ -94,6 +95,7 @@ type App struct {
 	planService *plan.Service
 	planErr     error
 	planCatalog *actioncatalog.Catalog
+	criticalAudit audit.CriticalRecorder
 	webPlan     bool
 	planCtx     context.Context
 	planCancel  context.CancelFunc
