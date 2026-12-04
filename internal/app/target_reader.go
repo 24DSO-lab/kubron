@@ -155,7 +155,7 @@ func resolveOwnerChain(ctx context.Context, reader opsplatform.Reader, clusterID
 		ns := ""
 		if namespaced { ns = current.GetNamespace() }
 		parent, err := reader.Get(ctx, gvk, ns, selected.Name)
-		if err != nil || string(parent.GetUID()) != string(selected.UID) ||
+		if err != nil || parent == nil || string(parent.GetUID()) != string(selected.UID) ||
 			parent.GetName() != selected.Name || parent.GetNamespace() != ns {
 			return nil
 		}

@@ -116,6 +116,7 @@ func (r ResolutionReport) Clone() ResolutionReport {
 	r.Coverage = slices.Clone(r.Coverage)
 	r.Issues = slices.Clone(r.Issues)
 	r.Targets = slices.Clone(r.Targets)
+	for i := range r.Targets { r.Targets[i].OwnerChain = slices.Clone(r.Targets[i].OwnerChain) }
 	r.Owners = slices.Clone(r.Owners)
 	return r
 }

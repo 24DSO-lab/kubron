@@ -143,6 +143,36 @@ func TestGetObjectReturnsOnlyIdentityThroughThePlatform(t *testing.T) {
 	}
 }
 
+func TestGetObjectCapturesExactControllerOwnerChain(t *testing.T) {
+	pod := obj("web", "api", "pod-uid", "42")
+	rs := obj("web", "api-rs", "rs-uid", "41")
+	deployment := obj("web", "api", "deployment-uid", "40")
+	controller := true
+	pod.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "api-rs", UID: types.UID("rs-uid"), Controller: &controller,
+	}})
+	rs.SetOwnerReferences([]metav1.OwnerReference{{
+		APIVersion: "apps/v1", Kind: "Deployment", Name: "api", UID: types.UID("deployment-uid"), Controller: &controller,
+	}})
+	h := newHarness(&fakeKubeReader{objects: map[string]unstructured.Unstructured{
+		"web/api": pod, "web/api-rs": rs,
+	}})
+	got, err := h.reader.GetObject(context.Background(), target.GetObjectRequest{
+		Requester: u1, Ref: target.ObjectRef{ClusterID: "c1", Group: "", Version: "v1", Kind: "Pod", Namespace: "web", Name: "api"},
+	})
+	if err != nil { t.Fatal(err) }
+	if got.Resource != "pods" || len(got.OwnerChain) != 2 {
+		t.Fatalf("target resource or owner chain missing: %+v", got)
+	}
+	want := []target.TargetIdentity{
+		{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "ReplicaSet", Resource: "replicasets", Namespace: "web", Name: "api-rs", UID: "rs-uid"},
+		{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api", UID: "deployment-uid"},
+	}
+	for i := range want {
+		if got.OwnerChain[i] != want[i] { t.Fatalf("owner chain[%d] = %+v, want %+v", i, got.OwnerChain[i], want[i]) }
+	}
+}
+
 func TestRequesterMustBeTheSessionUser(t *testing.T) {
 	h := newHarness(&fakeKubeReader{objects: map[string]unstructured.Unstructured{"web/api": obj("web", "api", "u", "1")}})
 	for name, actor := range map[string]target.Actor{

@@ -181,3 +181,31 @@ func TestDesktopTrustedPlanFactsResolverRejectsStaleTargetGroup(t *testing.T) {
 		t.Fatalf("stale target group error = %v, want ErrConflict", err)
 	}
 }
+
+func TestDesktopAutonomyWorkloadScopeUsesExactUIDAndIgnoresOtherScopes(t *testing.T) {
+	base := autonomy.ScopeRef{Kind: autonomy.ScopeWorkload, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", WorkloadUID: "deployment-uid"}
+	selected := target.ResolvedTarget{Identity: target.TargetIdentity{ClusterID: "cluster-1", Namespace: "default", UID: "pod-uid"}}
+	selected.OwnerChain = []target.TargetIdentity{{ClusterID: "cluster-1", Namespace: "default", UID: "deployment-uid"}}
+	applies, err := desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", selected)
+	if err != nil || !applies { t.Fatalf("exact owner UID should apply: applies=%v err=%v", applies, err) }
+
+	otherCluster := base
+	otherCluster.ClusterID = "cluster-2"
+	applies, err = desktopAutonomyScopeApplies(otherCluster, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", target.ResolvedTarget{})
+	if err != nil || applies { t.Fatalf("other-cluster workload must not apply: applies=%v err=%v", applies, err) }
+
+	otherNamespace := base
+	otherNamespace.Namespace = "other"
+	applies, err = desktopAutonomyScopeApplies(otherNamespace, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", target.ResolvedTarget{})
+	if err != nil || applies { t.Fatalf("other-namespace workload must not apply: applies=%v err=%v", applies, err) }
+
+	missingChain := selected
+	missingChain.OwnerChain = nil
+	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", missingChain)
+	if err == nil || applies { t.Fatalf("missing owner chain must fail closed: applies=%v err=%v", applies, err) }
+
+	legacy := base
+	legacy.Workload, legacy.WorkloadUID = "api", ""
+	applies, err = desktopAutonomyScopeApplies(legacy, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", selected)
+	if err == nil || applies { t.Fatalf("legacy name-only scope must fail closed: applies=%v err=%v", applies, err) }
+}
