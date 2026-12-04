@@ -88,10 +88,11 @@ const (
 )
 
 type ResourceKind struct {
-	Group   string        `json:"group"`
-	Version string        `json:"version"`
-	Kind    string        `json:"kind"`
-	Scope   ResourceScope `json:"scope"`
+	Group    string        `json:"group"`
+	Version  string        `json:"version"`
+	Kind     string        `json:"kind"`
+	Resource string        `json:"resource"`
+	Scope    ResourceScope `json:"scope"`
 }
 
 type TargetConstraints struct {
@@ -379,7 +380,7 @@ func validateTargets(t TargetConstraints) error {
 	}
 	seen := map[ResourceKind]bool{}
 	for _, k := range t.AllowedKinds {
-		if !validAPIToken(k.Version) || !validKubernetesKind(k.Kind) || (k.Group != "" && !validAPIToken(k.Group)) {
+		if !validAPIToken(k.Version) || !validKubernetesKind(k.Kind) || !validAPIToken(k.Resource) || (k.Group != "" && !validAPIToken(k.Group)) {
 			return invalid("action.targets.kind")
 		}
 		if k.Scope != ResourceScopeNamespace && k.Scope != ResourceScopeCluster {
