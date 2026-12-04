@@ -39,7 +39,6 @@ func (a *App) detachedCtx(timeout time.Duration) (context.Context, context.Cance
 	return context.WithTimeout(context.WithoutCancel(a.baseContext()), timeout)
 }
 
-
 // planOpCtx bounds a Plan API operation by both the view lifetime and the authenticated session lifetime.
 func (a *App) planOpCtx(timeout time.Duration) (context.Context, context.CancelFunc) {
 	base := a.baseContext()
