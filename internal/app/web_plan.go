@@ -83,7 +83,7 @@ func (r webAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref auth
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, ref.ClusterID)
-	if err != nil { return authorization.TargetFacts{}, authorization.ErrTargetNotAccessible }
+	if err != nil { return authorization.TargetFacts{}, authorization.ErrNotFound }
 	meta, err := r.app.store.Clusters().Get(ref.ClusterID)
 	if err != nil || meta == nil || meta.ID != ref.ClusterID {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
@@ -96,7 +96,7 @@ type webIdentityStateReader struct{ identities *identity.Service }
 func (r webIdentityStateReader) GetPrincipalState(ctx context.Context, principal identity.PrincipalRef) (identity.IdentityState, error) {
 	if r.identities == nil { return "", authorization.ErrUnavailable }
 	resolved, err := r.identities.Resolve(ctx, principal)
-	if err != nil { return "", authorization.ErrPrincipalNotFound }
+	if err != nil { return "", authorization.ErrNotFound }
 	return resolved.State, nil
 }
 
@@ -105,7 +105,7 @@ type webActionFactsResolver struct{ catalog *actioncatalog.Catalog }
 func (r webActionFactsResolver) ResolveActionFacts(ctx context.Context, operationID, actionID string) (authorization.ActionFacts, error) {
 	if ctx.Err() != nil || r.catalog == nil { return authorization.ActionFacts{}, authorization.ErrUnavailable }
 	facts, err := r.catalog.ActionFactsForIDs(operationID, actionID)
-	if err != nil || facts.Historical { return authorization.ActionFacts{}, authorization.ErrActionNotFound }
+	if err != nil || facts.Historical { return authorization.ActionFacts{}, authorization.ErrNotFound }
 	return authorization.ActionFacts{Destructive:facts.Execution == actioncatalog.ExecutionMutating}, nil
 }
 
@@ -197,11 +197,22 @@ func (a *App) initWebPlan() {
 	a.planService, a.planErr, a.webPlan = service, nil, true
 }
 
-func (a *App) webPlanOwnerForTarget(ctx context.Context, actor plan.ActorRef, snapshotID string) (plan.OwnerScope, error) {
+
+func appPlanOwnerFromTarget(owner target.OwnerScope) (plan.OwnerScope, error) {
+	switch owner.Kind {
+	case target.OwnerOrganization:
+		return plan.OwnerScope{Kind:plan.OwnerOrganization, OrganizationID:owner.OrgID}, nil
+	case target.OwnerTeam:
+		return plan.OwnerScope{Kind:plan.OwnerTeam, OrganizationID:owner.OrgID, TeamID:owner.TeamID}, nil
+	default:
+		return plan.OwnerScope{}, plan.ErrForbidden
+	}
+}
+\nfunc (a *App) webPlanOwnerForTarget(ctx context.Context, actor plan.ActorRef, snapshotID string) (plan.OwnerScope, error) {
 	if a == nil || a.target == nil { return plan.OwnerScope{}, plan.ErrUnavailable }
 	snapshot, err := a.target.GetSnapshot(ctx, target.Actor{Kind:target.ActorUser, ID:actor.ID}, snapshotID)
 	if err != nil { return plan.OwnerScope{}, plan.ErrForbidden }
-	owner, err := planOwnerFromTarget(snapshot.Owner)
+	owner, err := appPlanOwnerFromTarget(snapshot.Owner)
 	if err != nil { return plan.OwnerScope{}, err }
 	return owner, nil
 }
