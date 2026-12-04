@@ -715,7 +715,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 				continue
 			}
 			if principal.Kind == identity.PrincipalService && teamID != "" {
-				delegated := false
+				var matchingDelegations []authorization.Delegation
 				for _, delegation := range delegations {
 					if delegation.ServicePrincipal == principal && delegation.OrgID == owner.OrganizationID &&
 						delegation.OwnerTeamID == teamID && delegation.ExpiresAt.After(now) &&
@@ -724,18 +724,16 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 							ClusterID: t.ClusterID, Group: t.Group, Version: t.Version, Resource: t.Resource,
 							Namespace: t.Namespace, Name: t.Name, UID: t.UID,
 						}) && planAuthorizationConstraintsAllow(delegation.Constraints, environment, destructive, now) {
-						delegated = true
-						usedDelegations[delegation.ID] = true
-						break
+						matchingDelegations = append(matchingDelegations, delegation)
 					}
 				}
-				if !delegated {
+				if len(matchingDelegations) != 1 {
 					continue
 				}
+				usedDelegations[matchingDelegations[0].ID] = true
 			}
 			hasGrant = true
 			usedGrants[grant.ID] = true
-			break
 		}
 		if !hasGrant {
 			return plan.ErrConflict
