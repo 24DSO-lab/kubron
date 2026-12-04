@@ -100,6 +100,22 @@ func TestPartialReportNeverBecomesSnapshot(t *testing.T) {
 	is(t, err, target.ErrIncomplete) // coverage/issues всё ещё partial
 }
 
+func TestMissingExactResourceIsExcludedAndNeverInferredFromKind(t *testing.T) {
+	e := newEnv(t, nil)
+	missing := obj("ConfigMap", "default", "cm", "uid-cm", "1")
+	missing.Resource = ""
+	e.reader.Objects["c1"] = []targettestObject{missing}
+	g := e.group(orgA, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
+	rep, err := e.svc.PreviewResolution(context.Background(), req(g))
+	ok(t, err)
+	if rep.Outcome != target.OutcomePartial || covReason(rep, "c1") != target.ReasonTargetIdentityIncompl {
+		t.Fatalf("missing exact API resource must make resolution partial: %+v", rep)
+	}
+	if len(rep.Targets) != 0 {
+		t.Fatalf("target without exact API resource was included: %+v", rep.Targets)
+	}
+}
+
 func TestMissingUIDIsExcludedAndNeverSubstituted(t *testing.T) {
 	e := newEnv(t, nil)
 	e.reader.Objects["c1"] = []targettestObject{
