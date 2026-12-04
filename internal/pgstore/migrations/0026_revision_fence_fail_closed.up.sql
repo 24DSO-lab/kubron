@@ -49,10 +49,11 @@ BEGIN
     END IF;
     IF org IS NULL OR org = '' THEN
         IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
-        -- cluster_credentials has a real FK to clusters. For that one INSERT path,
-        -- let PostgreSQL report the missing parent as 23503; temporary or future
-        -- cluster-owned writers without that FK must still fail closed.
-        IF TG_TABLE_NAME = 'cluster_credentials' AND TG_OP = 'INSERT' THEN
+        -- These concrete credential tables have real FKs to clusters. For their
+        -- INSERT paths, let PostgreSQL report a missing parent as 23503 so the
+        -- repository can preserve its not-found contract. Temporary or future
+        -- cluster-owned writers without those FKs must still fail closed.
+        IF TG_TABLE_NAME IN ('cluster_credentials', 'argo_tokens') AND TG_OP = 'INSERT' THEN
             RETURN NEW;
         END IF;
         RAISE EXCEPTION 'unsupported cluster-owned organization fence' USING ERRCODE='23514';
