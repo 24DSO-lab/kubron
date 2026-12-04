@@ -198,3 +198,22 @@ func TestOrganizationRevisionFenceTracksOwnerTransfers(t *testing.T) {
 		t.Fatalf("team-owned writer transfer did not advance both fences: old %d->%d new %d->%d", beforeOld, afterOld, beforeNew, afterNew)
 	}
 }
+
+
+func TestOrganizationRevisionFenceMissingFailsClosedForDomainWriter(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	if _, err := s.pool.Exec(ctx, `DELETE FROM organization_revision_fences WHERE organization_id=$1`, s.orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO teams (org_id,name) VALUES ($1,'must-not-commit-without-fence')`, s.orgID); err == nil {
+		t.Fatal("domain writer committed after its organization fence disappeared")
+	}
+	var count int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM organization_revision_fences WHERE organization_id=$1`, s.orgID).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("domain writer silently recreated missing organization fence: count=%d", count)
+	}
+}
