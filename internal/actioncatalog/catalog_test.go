@@ -31,7 +31,7 @@ func sampleAction(id string, version uint64) ActionDefinition {
 		Risk: Risk{Score: 40, Level: "medium", Impact: "workload", BlastRadius: "namespace"},
 		Targets: &TargetConstraints{
 			Scope:        ResourceScopeObject,
-			AllowedKinds: []ResourceKind{{Group: "apps", Version: "v1", Kind: "Deployment", Scope: ResourceScopeNamespace}},
+			AllowedKinds: []ResourceKind{{Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Scope: ResourceScopeNamespace}},
 			RequireUID:   true, RequireResourceVersion: true,
 		},
 		Authorization:  &AuthorizationRequirements{RequiredCapabilities: []CapabilityRequirement{{ID: "workload.scale"}}, RequiredLocalPermissions: []string{"operate"}},
