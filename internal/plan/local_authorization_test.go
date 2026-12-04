@@ -13,6 +13,7 @@ import (
 
 func TestAuthorizeLocalActionRequiresMatchingActiveSessionAndRBAC(t *testing.T) {
 	facts := actioncatalog.ActionFacts{
+		Operation:                actioncatalog.Ref{ID: "workload.inspect.op", Version: 1},
 		Action:                   actioncatalog.Ref{ID: "workload.inspect", Version: 1},
 		RequiredLocalPermissions: []string{string(auth.PermRead)},
 	}
@@ -53,10 +54,12 @@ func TestAuthorizeLocalActionFailsClosedForIncompleteOrHistoricalFacts(t *testin
 		name  string
 		facts actioncatalog.ActionFacts
 	}{
-		{name: "no permissions", facts: actioncatalog.ActionFacts{Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}}},
-		{name: "historical catalog", facts: actioncatalog.ActionFacts{Historical: true, Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}, RequiredLocalPermissions: []string{"read"}}},
-		{name: "missing action version", facts: actioncatalog.ActionFacts{Action: actioncatalog.Ref{ID: "workload.inspect"}, RequiredLocalPermissions: []string{"read"}}},
-		{name: "unknown permission", facts: actioncatalog.ActionFacts{Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}, RequiredLocalPermissions: []string{"future.permission"}}},
+		{name: "no permissions", facts: actioncatalog.ActionFacts{Operation: actioncatalog.Ref{ID: "workload.inspect.op", Version: 1}, Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}}},
+		{name: "missing operation", facts: actioncatalog.ActionFacts{Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}, RequiredLocalPermissions: []string{"read"}}},
+		{name: "unsupported technical capabilities", facts: actioncatalog.ActionFacts{Operation: actioncatalog.Ref{ID: "workload.inspect.op", Version: 1}, Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}, RequiredCapabilities: []actioncatalog.CapabilityRequirement{{Name: "kubernetes.read"}}, RequiredLocalPermissions: []string{"read"}}},
+		{name: "historical catalog", facts: actioncatalog.ActionFacts{Historical: true, Operation: actioncatalog.Ref{ID: "workload.inspect.op", Version: 1}, Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}, RequiredLocalPermissions: []string{"read"}}},
+		{name: "missing action version", facts: actioncatalog.ActionFacts{Operation: actioncatalog.Ref{ID: "workload.inspect.op", Version: 1}, Action: actioncatalog.Ref{ID: "workload.inspect"}, RequiredLocalPermissions: []string{"read"}}},
+		{name: "unknown permission", facts: actioncatalog.ActionFacts{Operation: actioncatalog.Ref{ID: "workload.inspect.op", Version: 1}, Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}, RequiredLocalPermissions: []string{"future.permission"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
