@@ -226,8 +226,14 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		case "grant", "authorization-grant":
 			var current uint64
 			var state, principalKind, principalID, teamID, auditEventID string
-			err := tx.QueryRow(ctx, `SELECT revision,state,principal_kind,principal_id,team_id,document->>'LastAuditEventID'
-				FROM authorization_grants WHERE grant_id=$1 AND org_id=$2`,
+			err := tx.QueryRow(ctx, `SELECT g.revision,g.state,g.principal_kind,g.principal_id,g.team_id,g.document->>'LastAuditEventID'
+				FROM authorization_grants g
+				JOIN technical_identities i ON i.principal_kind=g.principal_kind AND i.principal_id=g.principal_id
+					AND i.org_id=g.org_id AND i.team_id=g.team_id AND i.state='active'
+				WHERE g.grant_id=$1 AND g.org_id=$2 AND
+					(g.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
+					(g.document #>> '{Constraints,NotBefore}' IS NULL OR
+					 (g.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
 				item.Ref, owner.OrganizationID).Scan(&current, &state, &principalKind, &principalID, &teamID, &auditEventID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
@@ -255,8 +261,15 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		case "delegation", "authorization-delegation":
 			var current uint64
 			var state, ownerTeamID, auditEventID string
-			err := tx.QueryRow(ctx, `SELECT revision,state,owner_team_id,document->>'LastAuditEventID'
-				FROM authorization_delegations WHERE delegation_id=$1 AND org_id=$2`,
+			err := tx.QueryRow(ctx, `SELECT d.revision,d.state,d.owner_team_id,d.document->>'LastAuditEventID'
+				FROM authorization_delegations d
+				JOIN teams t ON t.id=d.owner_team_id AND t.org_id=d.org_id
+				JOIN technical_identities i ON i.principal_kind='service' AND i.principal_id=d.service_principal_id
+					AND i.org_id=d.org_id AND i.state='active'
+				WHERE d.delegation_id=$1 AND d.org_id=$2 AND
+					(d.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
+					(d.document #>> '{Constraints,NotBefore}' IS NULL OR
+					 (d.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
 				item.Ref, owner.OrganizationID).Scan(&current, &state, &ownerTeamID, &auditEventID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
