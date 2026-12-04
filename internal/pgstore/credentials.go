@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 )
 
@@ -195,7 +196,18 @@ func (c *Credentials) Revoke(ctx context.Context, f credential.RevokeFilter) (in
 	tag, err := c.s.pool.Exec(ctx, `DELETE FROM cluster_credentials
 		WHERE ($1 = '' OR cluster_id = $1) AND ($2 = '' OR owner_id = $2) AND ($3 = '' OR owner_kind = $3)`,
 		f.ClusterID, f.OwnerID, string(f.Scope))
-	return int(tag.RowsAffected()), err
+	if err != nil {
+		return 0, err
+	}
+	n := int(tag.RowsAffected())
+	if f.Scope == "" && f.OwnerID == "" {
+		principalTag, err := c.s.pool.Exec(ctx, `DELETE FROM principal_credentials WHERE ($1='' OR cluster_id=$1)`, f.ClusterID)
+		if err != nil {
+			return n, err
+		}
+		n += int(principalTag.RowsAffected())
+	}
+	return n, nil
 }
 
 // LegacyMigration is the outcome of MigrateLegacyOIDC.
