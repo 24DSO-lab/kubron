@@ -226,7 +226,8 @@ func appPlanOwnerFromTarget(owner target.OwnerScope) (plan.OwnerScope, error) {
 		return plan.OwnerScope{}, plan.ErrForbidden
 	}
 }
-\nfunc (a *App) webPlanOwnerForTarget(ctx context.Context, actor plan.ActorRef, snapshotID string) (plan.OwnerScope, error) {
+
+func (a *App) webPlanOwnerForTarget(ctx context.Context, actor plan.ActorRef, snapshotID string) (plan.OwnerScope, error) {
 	if a == nil || a.target == nil { return plan.OwnerScope{}, plan.ErrUnavailable }
 	snapshot, err := a.target.GetSnapshot(ctx, target.Actor{Kind:target.ActorUser, ID:actor.ID}, snapshotID)
 	if err != nil { return plan.OwnerScope{}, plan.ErrForbidden }
