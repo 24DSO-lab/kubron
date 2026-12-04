@@ -56,6 +56,16 @@ func (a *App) initAuthWith(st store.Store) {
 // endSessionResources останавливает всё, что запущено в сессии: port-forward, терминалы, потоки логов.
 // Пока менеджеры кластеров общие (этап 2, задача 2.3), очищается всё; позже — только ресурсы сессии.
 func (a *App) endSessionResources() {
+	if a.planCancel != nil {
+		a.planCancel()
+		a.planCancel = nil
+		a.planCtx = nil
+	}
+	if a.webPlan {
+		a.planService = nil
+		a.planErr = plan.ErrUnavailable
+		a.webPlan = false
+	}
 	a.pfMgr.StopAll()
 	a.k8sMgr.CloseAllTerminals()
 	a.k8sMgr.StopAllLogStreams()
@@ -376,7 +386,11 @@ func (a *App) Login(username, password string) (*auth.UserInfo, error) {
 	if a.auth == nil {
 		return nil, a.authUnavailable()
 	}
-	return a.auth.Login(a.baseContext(), username, password)
+	user, err := a.auth.Login(a.baseContext(), username, password)
+	if err == nil {
+		if _, ok := a.postgresStore(); ok { a.initWebPlan() }
+	}
+	return user, err
 }
 
 // LoginSSO opens the current application view's session for an identity already verified by an external IdP.
@@ -385,7 +399,11 @@ func LoginSSO(v *App, id auth.ExternalIdentity, pol auth.ExternalPolicy) (*auth.
 	if v == nil || v.auth == nil {
 		return nil, auth.ErrNotAuthenticated
 	}
-	return v.auth.LoginExternal(v.baseContext(), id, pol)
+	user, err := v.auth.LoginExternal(v.baseContext(), id, pol)
+	if err == nil {
+		if _, ok := v.postgresStore(); ok { v.initWebPlan() }
+	}
+	return user, err
 }
 
 // Logout закрывает сессию.
