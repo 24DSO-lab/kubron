@@ -87,6 +87,9 @@ func (a *App) initPlan() {
 			fail(err)
 			return
 		}
+		recorder, err := store.OpenCriticalRecorder(a.store)
+		if err != nil { fail(err); return }
+		a.criticalAudit = recorder
 		a.planService, a.planErr = nil, plan.ErrUnavailable
 		return
 	}
