@@ -27,7 +27,6 @@ func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.
 func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner plan.OwnerScope) (plan.Plan, plan.OwnerScope, string) {
 	t.Helper()
 	ctx := context.Background()
-	ctx := context.Background()
 	clusterTeam := owner.TeamID
 	if clusterTeam == "" {
 		clusterTeam = s.teamID
@@ -105,7 +104,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		groupID, string(owner.Kind), owner.OrganizationID, owner.TeamID, []string{visibleScope}); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now = time.Now().UTC().Truncate(time.Microsecond)
 	targetOwner := target.OwnerScope{Kind: target.OwnerKind(owner.Kind), OrgID: owner.OrganizationID, TeamID: owner.TeamID}
 	snapshot := target.TargetSnapshot{
 		ID: "snapshot-" + id, GroupID: groupID, GroupRevision: 1, Owner: targetOwner,
