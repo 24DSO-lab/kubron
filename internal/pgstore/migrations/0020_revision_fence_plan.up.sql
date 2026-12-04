@@ -8,7 +8,7 @@ CREATE TABLE committed_plans (
     team_id text NOT NULL DEFAULT '',
     digest text NOT NULL CHECK (digest ~ '^sha256:[0-9a-f]{64}$'),
     audit_event_id text NOT NULL REFERENCES critical_intents(event_id) ON DELETE RESTRICT,
-    document jsonb NOT NULL,
+    document bytea NOT NULL,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (organization_id, owner_kind, team_id, plan_id),
     CHECK ((owner_kind='team') = (team_id <> ''))

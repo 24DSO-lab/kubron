@@ -126,7 +126,7 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 		return plan.CommitReceipt{}, plan.ErrInvalid
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO committed_plans (plan_id,organization_id,owner_kind,team_id,digest,audit_event_id,document)
-		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`, req.Plan.ID, org, kind, team, req.Plan.Digest, req.AuditEventID, string(raw))
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`, req.Plan.ID, org, kind, team, req.Plan.Digest, req.AuditEventID, raw)
 	if err != nil {
 		if isUnique(err) {
 			return plan.CommitReceipt{}, plan.ErrConflict
