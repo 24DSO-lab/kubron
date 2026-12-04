@@ -239,10 +239,10 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			},
 			Identities: []IdentityBinding{binding},
 			Provenance: Provenance{Initiator: actor, TriggerKind: "user", TriggerRef: snapshot.ID, CreatedAt: now},
-			Revisions: RevisionVector{FenceDomain: "local", FenceRevision: fence, Items: revisionItems}.canonical(),
-			Policy: policyDecision,
-			Approvals: approval,
-			Expiry: ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)},
+			Revisions:  RevisionVector{FenceDomain: "local", FenceRevision: fence, Items: revisionItems}.canonical(),
+			Policy:     policyDecision,
+			Approvals:  approval,
+			Expiry:     ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)},
 		}
 		return nil
 	})
@@ -371,13 +371,13 @@ func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope aut
 	input := autonomy.Input{
 		At: now, Scope: scope, TargetOwner: owner, ScopeFactsKnown: true,
 		Policies: policies, Profiles: profiles, Bindings: bindings,
-		PolicySource: autonomy.SourceAvailable,
+		PolicySource:  autonomy.SourceAvailable,
 		ProfileSource: desktopSource(len(profiles)), BindingSource: desktopSource(len(bindings)),
 		TargetGroupSource: autonomy.SourceAvailable, TargetGroupID: snapshot.GroupID,
 		TargetGroupRevision: snapshot.GroupRevision,
-		Action: &autonomy.ActionRef{ID: action.ID, Version: action.Version},
-		Mutating: facts.Execution == actioncatalog.ExecutionMutating,
-		Risk: facts.Risk.Score, RiskKnown: true,
+		Action:              &autonomy.ActionRef{ID: action.ID, Version: action.Version},
+		Mutating:            facts.Execution == actioncatalog.ExecutionMutating,
+		Risk:                facts.Risk.Score, RiskKnown: true,
 		ApprovalFactsKnown: true, BudgetFactsKnown: budgetFactsKnown, BudgetAvailable: budgetFactsKnown,
 	}
 	results, err := autonomy.EvaluateActions([]autonomy.ActionEvaluation{{Action: autonomy.ActionRef{ID: action.ID, Version: action.Version}, Input: input}})
@@ -480,4 +480,3 @@ func catalogDigestRevision(version string) (uint64, error) {
 }
 
 var _ TrustedPlanFactsResolver = (*DesktopTrustedPlanFactsResolver)(nil)
-
