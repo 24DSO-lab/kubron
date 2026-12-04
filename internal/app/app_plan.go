@@ -211,6 +211,24 @@ func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey
 	return svc.CommitDraft(ctx, actor, owner, id, expectedRevision, idempotencyKey)
 }
 
+// GetPlanDraft returns a validated mutable Draft through the authorized Plan service.
+func (a *App) GetPlanDraft(id string) (plan.Draft, error) {
+	if err := a.authz(auth.PermRead); err != nil {
+		return plan.Draft{}, err
+	}
+	svc, err := a.planServiceForCall()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
+	return svc.GetDraft(ctx, actor, owner, id)
+}
+
 // GetPlan returns the complete immutable committed Plan. It has a dedicated read permission.
 func (a *App) GetPlan(id string) (plan.Plan, error) {
 	if err := a.authz(auth.PermRead); err != nil {
