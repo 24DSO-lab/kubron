@@ -1179,5 +1179,6 @@
   "{p0}: compensation action reference": "{p0}: ссылка на компенсационное действие",
   "{p0}: self compensation reference": "{p0}: действие не может ссылаться на само себя как на компенсацию",
   "{p0}: compensation action must be typed mutating action": "{p0}: компенсационное действие должно быть типизированным изменяющим действием",
-  "actioncatalog: historical catalog is read-only": "actioncatalog: исторический каталог доступен только для чтения"
+  "actioncatalog: historical catalog is read-only": "actioncatalog: исторический каталог доступен только для чтения",
+  "{p0}: policy decision encoding": "{p0}: ошибка кодирования решения политики"
 }
