@@ -111,4 +111,3 @@ func (a *App) initPlan() {
 	}
 	a.planService, a.planErr = service, nil
 }
-
