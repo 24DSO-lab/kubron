@@ -44,16 +44,16 @@ CREATE TRIGGER authorization_delegations_revision_fence
 -- The JSON document is the domain record; keep its revision, lifecycle and principal
 -- binding equal to the indexed columns used by CAS, tenant filtering and Plan validation.
 ALTER TABLE authorization_grants ADD CONSTRAINT authorization_grants_document_consistency CHECK (
-    document->>'Revision' = revision::text AND document->>'State' = state AND
-    document->>'ID' = grant_id AND document #>> '{Principal,Kind}' = principal_kind AND
-    document #>> '{Principal,ID}' = principal_id AND document #>> '{Principal,OrgID}' = org_id AND
-    document #>> '{Principal,TeamID}' = team_id
+    document->>'Revision' IS NOT DISTINCT FROM revision::text AND document->>'State' IS NOT DISTINCT FROM state AND
+    document->>'ID' IS NOT DISTINCT FROM grant_id AND document #>> '{Principal,Kind}' IS NOT DISTINCT FROM principal_kind AND
+    document #>> '{Principal,ID}' IS NOT DISTINCT FROM principal_id AND document #>> '{Principal,OrgID}' IS NOT DISTINCT FROM org_id AND
+    document #>> '{Principal,TeamID}' IS NOT DISTINCT FROM team_id
 );
 ALTER TABLE authorization_delegations ADD CONSTRAINT authorization_delegations_document_consistency CHECK (
-    document->>'Revision' = revision::text AND document->>'State' = state AND
-    document->>'ID' = delegation_id AND document->>'OrgID' = org_id AND
-    document->>'OwnerTeamID' = owner_team_id AND
-    document #>> '{ServicePrincipal,Kind}' = service_principal_kind AND
-    document #>> '{ServicePrincipal,ID}' = service_principal_id AND
-    document #>> '{ServicePrincipal,OrgID}' = org_id
+    document->>'Revision' IS NOT DISTINCT FROM revision::text AND document->>'State' IS NOT DISTINCT FROM state AND
+    document->>'ID' IS NOT DISTINCT FROM delegation_id AND document->>'OrgID' IS NOT DISTINCT FROM org_id AND
+    document->>'OwnerTeamID' IS NOT DISTINCT FROM owner_team_id AND
+    document #>> '{ServicePrincipal,Kind}' IS NOT DISTINCT FROM service_principal_kind AND
+    document #>> '{ServicePrincipal,ID}' IS NOT DISTINCT FROM service_principal_id AND
+    document #>> '{ServicePrincipal,OrgID}' IS NOT DISTINCT FROM org_id
 );
