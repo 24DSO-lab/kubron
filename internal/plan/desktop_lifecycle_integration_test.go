@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package plan
+package plan_test
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	. "github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
