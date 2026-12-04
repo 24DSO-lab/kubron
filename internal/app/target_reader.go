@@ -153,14 +153,8 @@ func resolveOwnerChain(ctx context.Context, reader opsplatform.Reader, clusterID
 				controllers++
 			}
 		}
-		if controllers > 1 {
+		if controllers != 1 || selected == nil {
 			return nil
-		}
-		if selected == nil {
-			if len(refs) != 1 {
-				return nil
-			}
-			selected = &refs[0]
 		}
 		if selected.UID == "" || seen[string(selected.UID)] {
 			return nil
