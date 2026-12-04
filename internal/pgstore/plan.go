@@ -92,7 +92,10 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	for _, item := range p.Payload.Revisions.Items {
 		key := item.Domain + "/" + item.Ref
 		want, required := expected[key]
-		if !required || seen[key] || item.Value != want {
+		if !required {
+			return plan.ErrUnavailable
+		}
+		if seen[key] || item.Value != want {
 			return plan.ErrConflict
 		}
 		switch item.Domain {
