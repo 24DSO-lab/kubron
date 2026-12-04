@@ -54,35 +54,6 @@ func (r webIdentityClusterOwner) ResolveClusterOwner(ctx context.Context, cluste
 	return identity.OwnerScope{Kind:identity.OwnerTeam, OrgID:owner.OrgID, TeamID:owner.TeamID}, nil
 }
 
-type webAuthorizationAdminAuthorizer struct{ app *App }
-
-func (w webAuthorizationAdminAuthorizer) AuthorizeGrantAdmin(ctx context.Context, actor identity.ActorRef, principal identity.PrincipalRef, action authorization.AdminAction) error {
-	owner, err := principal.Owner()
-	if err != nil { return authorization.ErrForbidden }
-	return webIdentityAdminAuthorizer{app:w.app}.AuthorizeIdentityAdmin(ctx, actor, identity.AdminAction(action), owner)
-}
-
-func (w webAuthorizationAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context, actor identity.ActorRef, teamID string, _ authorization.AdminAction) error {
-	if w.app == nil || w.app.auth == nil {
-		return identity.ErrForbidden
-	}
-	// Organization Admin cannot grant or alter a delegation on behalf of a Team.
-	if _, err := w.app.auth.Check(auth.PermUsersManage); err == nil {
-		return identity.ErrForbidden
-	}
-	return webIdentityAdminAuthorizer{app:w.app}.AuthorizeIdentityAdmin(ctx, actor, identity.AdminAction("delegation"), identity.OwnerScope{
-		Kind:identity.OwnerTeam, OrgID:w.organizationID(), TeamID:teamID,
-	})
-}
-
-func (w webAuthorizationAdminAuthorizer) organizationID() string {
-	if w.app == nil { return "" }
-	if p, ok := w.app.store.(interface{ PostgresStore() *pgstore.Store }); ok && p.PostgresStore() != nil {
-		return p.PostgresStore().OrgID()
-	}
-	return ""
-}
-
 type webAuthorizationOwners struct {
 	app *App
 	owners target.OwnershipResolver
