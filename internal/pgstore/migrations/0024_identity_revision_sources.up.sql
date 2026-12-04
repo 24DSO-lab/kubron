@@ -28,7 +28,7 @@ CREATE TABLE identity_credential_bindings (
     principal_id text NOT NULL,
     org_id text NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
     team_id text NOT NULL DEFAULT '',
-    cluster_id text NOT NULL REFERENCES clusters(id) ON DELETE RESTRICT,
+    cluster_id text NOT NULL,
     state text NOT NULL CHECK (state IN ('pending','active','revoked')),
     revision bigint NOT NULL CHECK (revision > 0),
     created_at timestamptz NOT NULL,
