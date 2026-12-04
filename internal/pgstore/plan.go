@@ -91,9 +91,16 @@ func planRevisionScopeKey(owner plan.OwnerScope) string {
 // by this adapter. Unknown domains fail closed until their durable writer participates
 // in the same organization fence and exposes an authoritative revision.
 func decodePlanPrincipalRef(encoded string) (identity.PrincipalRef, error) {
-	var ref identity.PrincipalRef
 	raw, err := base64.RawURLEncoding.DecodeString(encoded)
-	if err != nil || !strictJSON(raw, &ref) || ref.Validate() != nil || !ref.IsTechnical() {
+	if err != nil {
+		return identity.PrincipalRef{}, plan.ErrUnavailable
+	}
+	parts := strings.Split(string(raw), "\x00")
+	if len(parts) != 4 {
+		return identity.PrincipalRef{}, plan.ErrUnavailable
+	}
+	ref := identity.PrincipalRef{Kind:identity.PrincipalKind(parts[0]), ID:parts[1], OrgID:parts[2], TeamID:parts[3]}
+	if ref.Validate() != nil || !ref.IsTechnical() {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
 	return ref, nil
