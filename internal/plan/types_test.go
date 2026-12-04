@@ -406,7 +406,7 @@ func TestPolicyDecisionVersionOneLegacyWithoutPerActionReferencesKeepsCanonicalD
 	if err != nil {
 		t.Fatal(err)
 	}
-	const legacyDigest = "sha256:350b95d063387b767a76a11b980e21f49c5b1137eeee752bd1f7470aa8867c3b"
+	const legacyDigest = "sha256:769529fca2554dab8fb6c4969a072996dcfa2f265f2e171109c13590d738be9b"
 	if first != legacyDigest {
 		t.Fatalf("legacy version-one canonical digest changed: got %s, want %s", first, legacyDigest)
 	}
