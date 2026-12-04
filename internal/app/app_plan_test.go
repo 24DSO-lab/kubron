@@ -1,0 +1,53 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/target"
+)
+
+func TestDesktopPlanAPIIsExportedAndUsesCurrentSessionIdentity(t *testing.T) {
+	methods := reflect.TypeOf((*App)(nil))
+	for _, name := range []string{
+		"CreatePlanDraft", "UpdatePlanDraft", "CommitPlanDraft", "GetPlan",
+		"AppendPlanApproval", "GetPlanApprovalState",
+	} {
+		if _, ok := methods.MethodByName(name); !ok {
+			t.Errorf("Wails-composed App does not expose %s", name)
+		}
+	}
+
+	a := startedDesktop(t)
+	admin, err := a.auth.Setup("admin", testPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actor != (plan.ActorRef{Kind: "user", ID: admin.ID}) {
+		t.Fatalf("Plan actor was not derived from current session: %+v", actor)
+	}
+	if owner != (plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}) {
+		t.Fatalf("Plan owner was not derived from local organization: %+v", owner)
+	}
+	a.auth.Logout()
+	if _, _, err := a.planSession(); err == nil {
+		t.Fatal("Plan API retained an actor after logout")
+	}
+}
+
+func TestPlanApprovalInputContainsNoClientSecurityFacts(t *testing.T) {
+	typ := reflect.TypeOf(PlanApprovalInput{})
+	for _, name := range []string{"Actor", "Owner", "PolicyDecision", "IdentityBinding", "RevisionVector", "TargetDigest", "PlanDigest"} {
+		if _, ok := typ.FieldByName(name); ok {
+			t.Errorf("PlanApprovalInput exposes client-controlled security field %q", name)
+		}
+	}
+}
