@@ -350,6 +350,12 @@ func TestPolicyDecisionVersionOneRequiresExactPerActionReferenceUnion(t *testing
 		"conflicting policy revision in common list": func(p *PolicyDecision) {
 			p.Policies[1].Revision++
 		},
+		"conflicting profile revision across actions": func(p *PolicyDecision) {
+			p.ActionDecisions[1].Profiles = []PolicyFactRef{{Ref: "profile-a", Revision: 9}}
+		},
+		"conflicting binding revision across actions": func(p *PolicyDecision) {
+			p.ActionDecisions[1].Bindings = []PolicyFactRef{{Ref: "binding-a", Revision: 9}}
+		},
 		"extra profile": func(p *PolicyDecision) { p.Profiles = append(p.Profiles, PolicyFactRef{Ref: "orphan-profile", Revision: 1}) },
 		"extra binding": func(p *PolicyDecision) { p.Bindings = append(p.Bindings, PolicyFactRef{Ref: "orphan-binding", Revision: 1}) },
 	}
