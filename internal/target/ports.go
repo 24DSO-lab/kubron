@@ -78,6 +78,8 @@ type ObservedObject struct {
 	Group           string
 	Version         string
 	Kind            string
+	// Resource is the exact Kubernetes API resource name; it must not be inferred from Kind.
+	Resource        string
 	Namespace       string
 	Name            string
 	UID             string
