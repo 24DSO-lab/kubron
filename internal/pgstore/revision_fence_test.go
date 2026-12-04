@@ -254,3 +254,33 @@ func readOrganizationFenceForOrg(t *testing.T, s *Store, orgID string) int64 {
 	}
 	return revision
 }
+
+func TestOrganizationRevisionFenceRejectsUnresolvedOwners(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+
+	if _, err := s.pool.Exec(ctx, `
+		CREATE TEMP TABLE fence_probe_team_owned (team_id text NOT NULL);
+		CREATE TRIGGER fence_probe_team_owned_fence
+		BEFORE INSERT OR UPDATE OR DELETE ON fence_probe_team_owned
+		FOR EACH ROW EXECUTE FUNCTION kubron_fence_team_owned_row_change();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO fence_probe_team_owned(team_id) VALUES ('missing-team')`); pgCode(err) != "23514" {
+		t.Fatalf("team-owned writer with unresolved owner must fail closed, got %v", err)
+	}
+
+	if _, err := s.pool.Exec(ctx, `
+		CREATE TEMP TABLE fence_probe_cluster_owned (cluster_id text NOT NULL);
+		CREATE TRIGGER fence_probe_cluster_owned_fence
+		BEFORE INSERT OR UPDATE OR DELETE ON fence_probe_cluster_owned
+		FOR EACH ROW EXECUTE FUNCTION kubron_fence_cluster_owned_row_change();
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO fence_probe_cluster_owned(cluster_id) VALUES ('missing-cluster')`); pgCode(err) != "23514" {
+		t.Fatalf("cluster-owned writer with unresolved owner must fail closed, got %v", err)
+	}
+}
+
