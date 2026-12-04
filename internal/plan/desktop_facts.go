@@ -554,9 +554,14 @@ func desktopAggregateActionDecisions(actions []ActionPolicyDecision, policies, p
 		unknown = append(unknown, action.UnknownInputs...)
 	}
 	if allowedSet != nil {
-		effective.AllowedActions = make([]autonomy.ActionRef, 0, len(allowedSet))
-		for ref := range allowedSet {
-			effective.AllowedActions = append(effective.AllowedActions, ref)
+		if len(allowedSet) == 0 {
+			allowed, mutatingAllowed = false, false
+			reasons = append(reasons, "action_allowlist_conflict")
+		} else {
+			effective.AllowedActions = make([]autonomy.ActionRef, 0, len(allowedSet))
+			for ref := range allowedSet {
+				effective.AllowedActions = append(effective.AllowedActions, ref)
+			}
 		}
 	}
 	if windowsSet && len(windows) == 0 {
