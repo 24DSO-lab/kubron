@@ -310,6 +310,55 @@ func (c *Credentials) RekeyCredentials(ctx context.Context) (credential.RekeyRep
 		}
 		rep.Changed += int(tag.RowsAffected())
 	}
+	// Technical records are rekeyed independently from the legacy table. Their typed
+	// principal/binding tuple is reconstructed in full before opening the ciphertext.
+	principalRows, err := c.s.pool.Query(ctx, `SELECT cluster_id,principal_kind,principal_id,org_id,team_id,binding_id,
+		secret_enc,secret_key_id,enc_format FROM principal_credentials`)
+	if err != nil {
+		return rep, err
+	}
+	var principalAll []row
+	for principalRows.Next() {
+		var r row
+		var kind, id, orgID, teamID, bindingID string
+		if err := principalRows.Scan(&r.k.ClusterID, &kind, &id, &orgID, &teamID, &bindingID,
+			&r.blob, &r.keyID, &r.format); err != nil {
+			principalRows.Close()
+			return rep, err
+		}
+		r.k.Scope = credential.ScopePrincipal
+		r.k.Principal = identity.PrincipalRef{Kind: identity.PrincipalKind(kind), ID: id, OrgID: orgID, TeamID: teamID}
+		r.k.BindingID = bindingID
+		principalAll = append(principalAll, r)
+	}
+	principalRows.Close()
+	if err := principalRows.Err(); err != nil {
+		return rep, err
+	}
+	rep.Total += len(principalAll)
+	for _, r := range principalAll {
+		if r.format == credential.EncEnvelopeV1 && r.keyID == cur {
+			continue
+		}
+		out, id, changed, err := c.sealer.Rewrap(r.k, r.blob, r.keyID, r.format)
+		if err != nil {
+			rep.Failed = append(rep.Failed, r.k)
+			continue
+		}
+		if !changed {
+			continue
+		}
+		tag, err := c.s.pool.Exec(ctx, `UPDATE principal_credentials
+			SET secret_enc=$7,secret_key_id=$8,enc_format='envelope-v1'
+			WHERE cluster_id=$1 AND principal_kind=$2 AND principal_id=$3 AND org_id=$4 AND team_id=$5 AND binding_id=$6
+			  AND secret_enc=$9`,
+			r.k.ClusterID, string(r.k.Principal.Kind), r.k.Principal.ID, r.k.Principal.OrgID,
+			r.k.Principal.TeamID, r.k.BindingID, out, id, r.blob)
+		if err != nil {
+			return rep, err
+		}
+		rep.Changed += int(tag.RowsAffected())
+	}
 	if len(rep.Failed) > 0 {
 		return rep, credential.ErrRekeyIncomplete
 	}
