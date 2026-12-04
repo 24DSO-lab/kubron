@@ -189,18 +189,18 @@ func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
 	if err != nil {
 		return plan.Draft{}, err
 	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
 	if a.webPlan {
-		ctx, cancel := a.opCtx(planOperationTimeout)
-		defer cancel()
 		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
-		if err != nil { return plan.Draft{}, err }
+		if err != nil {
+			return plan.Draft{}, err
+		}
 	}
 	id, err := newPlanDraftID()
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
-	defer cancel()
 	return svc.CreateDraft(ctx, actor, owner, id, payload)
 }
 
