@@ -378,7 +378,7 @@ func TestDesktopResolverEvaluatesTargetGroupBindingAndProfile(t *testing.T) {
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
 		Revision: 14, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
-	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policy}, []autonomy.Profile{profile}, []autonomy.Binding{binding})
+	resolver.d.Autonomy = desktopTestAutonomyFacts([]autonomy.Policy{policy}, []autonomy.Profile{profile}, []autonomy.Binding{binding})
 	facts, err := resolver.ResolvePlanFacts(context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
@@ -413,7 +413,7 @@ func TestDesktopResolverIgnoresForeignTargetGroupPolicyAndBinding(t *testing.T) 
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-foreign"},
 		Revision: 16, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
-	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policy}, nil, []autonomy.Binding{binding})
+	resolver.d.Autonomy = desktopTestAutonomyFacts([]autonomy.Policy{policy}, nil, []autonomy.Binding{binding})
 	facts, err := resolver.ResolvePlanFacts(context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
@@ -485,7 +485,7 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 	policyB := autonomy.Policy{ID: "policy-b", Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 40}, Revision: 22, Lifecycle: autonomy.Active, Provenance: provenance}
- 	profileA := autonomy.Profile{ID: "profile-a", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 70},
+	profileA := autonomy.Profile{ID: "profile-a", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 70},
 		Revision: 23, Lifecycle: autonomy.Active, Provenance: provenance}
 	bindingA := autonomy.Binding{ID: "binding-a", ProfileID: profileA.ID, Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionA.ID, ActionVersion: actionA.Version},
@@ -495,7 +495,7 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 	bindingB := autonomy.Binding{ID: "binding-b", ProfileID: profileB.ID, Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
 		Revision: 26, Lifecycle: autonomy.Active, Provenance: provenance}
-	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policyA, policyB}, []autonomy.Profile{profileA, profileB}, []autonomy.Binding{bindingA, bindingB})
+	resolver.d.Autonomy = desktopTestAutonomyFacts([]autonomy.Policy{policyA, policyB}, []autonomy.Profile{profileA, profileB}, []autonomy.Binding{bindingA, bindingB})
 	facts, err := resolver.ResolvePlanFacts(context.Background(), OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
 	if err != nil {
@@ -539,13 +539,9 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 }
 
 func ptrAction(action actioncatalog.ActionDefinition) *actioncatalog.ActionDefinition {
-
 	return &action
-
 }
 
 func desktopUint32Ptr(value uint32) *uint32 {
-
 	return &value
-
 }
