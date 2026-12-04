@@ -502,7 +502,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		case "profile":
 			var v autonomy.Profile
 			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
-				v.Owner != autonomyOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
+				v.Owner != recordOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
 				rows.Close()
 				return plan.ErrUnavailable
 			}
@@ -510,7 +510,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		case "binding":
 			var v autonomy.Binding
 			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
-				v.Owner != autonomyOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
+				v.Owner != recordOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
 				rows.Close()
 				return plan.ErrUnavailable
 			}
