@@ -6,7 +6,7 @@
 INSERT INTO organization_revision_fences (organization_id, revision)
     SELECT id, 1 FROM organizations
     ON CONFLICT (organization_id) DO NOTHING;
-CREATE FUNCTION kubron_organization_revision_fence() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE FUNCTION kubron_organization_revision_fence() RETURNS trigger LANGUAGE plpgsql AS $org_fence$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         PERFORM kubron_advance_org_fence(OLD.id);
@@ -16,7 +16,7 @@ BEGIN
         VALUES (NEW.id, 1) ON CONFLICT (organization_id) DO NOTHING;
     RETURN NEW;
 END;
-$;
+$org_fence$;
 CREATE TRIGGER organizations_revision_fence_insert
     AFTER INSERT ON organizations FOR EACH ROW EXECUTE FUNCTION kubron_organization_revision_fence();
 CREATE TRIGGER organizations_revision_fence_delete
