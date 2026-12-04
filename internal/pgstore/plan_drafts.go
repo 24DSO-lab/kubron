@@ -41,14 +41,14 @@ func decodePlanDraft(raw []byte, id, ownerKind, orgID, teamID string, revision i
 }
 
 func (r *PlanDraftRepository) CreateDraft(ctx context.Context, d plan.Draft) error {
-	if r == nil || r.s == nil || r.s.ready() != nil || d.Validate() != nil {
+	if r == nil || r.s == nil || r.s.ready() != nil || d.Validate() != nil || d.Revision > uint64(^uint64(0)>>1) {
 		return plan.ErrInvalid
 	}
 	doc, err := json.Marshal(d)
 	if err != nil {
 		return plan.ErrInvalid
 	}
-	_, err = r.s.pool.Exec(ctx, `
+	tag, err := r.s.pool.Exec(ctx, `
 		INSERT INTO plan_drafts (draft_id, owner_kind, owner_org_id, owner_team_id, revision, document, updated_at)
 		SELECT $1,$2,$3,NULLIF($4,''),$5,$6,$7
 		WHERE ($2='organization' AND $4='' AND EXISTS (SELECT 1 FROM organizations WHERE id=$3))
@@ -60,6 +60,9 @@ func (r *PlanDraftRepository) CreateDraft(ctx context.Context, d plan.Draft) err
 			return plan.ErrConflict
 		}
 		return plan.ErrUnavailable
+	}
+	if tag.RowsAffected() != 1 {
+		return plan.ErrNotFound
 	}
 	return nil
 }
