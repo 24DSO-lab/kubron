@@ -233,7 +233,8 @@ func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerSco
 
 	kind, org, team := ownerArgs(owner)
 	lockKey := fmt.Sprintf("%d:%s%d:%s%d:%s%d:%s", len(org), org, len(kind), kind, len(team), team, len(key), key)
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+	var lockAcquired int
+	if err = tx.QueryRow(ctx, `SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended($1, 0))) AS held`, lockKey).Scan(&lockAcquired); err != nil {
 		return plan.ApprovalReceipt{}, plan.ErrUnavailable
 	}
 

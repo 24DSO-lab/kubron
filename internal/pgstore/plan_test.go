@@ -116,6 +116,32 @@ func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
 	event := approvalFixture(p, owner, "approval-idem", "audit-approval-idem", plan.DecisionApprove, "", now)
 	digest := plan.Digest([]byte("approval-request"))
 	appendApprovalIntent(t, s, event, digest)
+	var storedDigest string
+	if err := s.pool.QueryRow(ctx, `SELECT request_digest FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3`,
+		event.AuditEventID, s.orgID, "").Scan(&storedDigest); err != nil || storedDigest != digest {
+		t.Fatalf("approval audit intent was not stored: digest=%q err=%v", storedDigest, err)
+	}
+	if err := plan.ValidateApprovalForPlan(p, event); err != nil {
+		t.Fatalf("approval fixture does not match committed Plan: %v", err)
+	}
+	var planRaw []byte
+	if err := s.pool.QueryRow(ctx, `SELECT document FROM committed_plans WHERE organization_id=$1 AND plan_id=$2`, s.orgID, p.ID).Scan(&planRaw); err != nil {
+		t.Fatalf("committed Plan missing: %v", err)
+	}
+	if _, err := decodePlan(planRaw); err != nil {
+		t.Fatalf("committed Plan cannot be decoded: %v", err)
+	}
+	var lockCheck int
+	lockKey := fmt.Sprintf("%d:%s%d:%s%d:%s%d:%s", len(s.orgID), s.orgID, len(string(owner.Kind)), string(owner.Kind), len(owner.TeamID), owner.TeamID, len("approval-key"), "approval-key")
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended($1, 0))) AS held`, lockKey).Scan(&lockCheck); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("advisory lock query failed: %v", err)
+	}
+	_ = tx.Rollback(ctx)
 
 	const workers = 8
 	var wg sync.WaitGroup
