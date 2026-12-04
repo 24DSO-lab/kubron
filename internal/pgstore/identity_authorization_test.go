@@ -61,6 +61,10 @@ func TestPostgresIdentityBackendMutationsAdvanceOrganizationFence(t *testing.T) 
 	if err != nil || updated.Revision != 2 || updated.DisplayName != "Renamed principal" {
 		t.Fatalf("UpdateDisplayName: %+v, %v", updated, err)
 	}
+	if _, err := backend.UpdateDisplayName(ctx, principal.Ref, 1, "Renamed principal",
+		"identity-rename", "audit-identity-rename-different"); !errors.Is(err, identity.ErrConflict) {
+		t.Fatalf("same identity mutation with a different audit event = %v, want conflict", err)
+	}
 	fence = assertFenceAdvanced(t, s, fence, "identity display-name update")
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -165,6 +169,10 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 	updated, err := backend.UpdateGrant(ctx, updatedGrant, 1)
 	if err != nil || updated.Revision != 2 {
 		t.Fatalf("UpdateGrant: %+v, %v", updated, err)
+	}
+	updatedGrant.LastAuditEventID = "audit-grant-update-different"
+	if _, err := backend.UpdateGrant(ctx, updatedGrant, 1); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("same grant mutation with a different audit event = %v, want conflict", err)
 	}
 	fence = assertFenceAdvanced(t, s, fence, "grant update")
 	revokedGrant, err := backend.RevokeGrant(ctx, newGrant.ID, 2, "grant-revoke", "audit-grant-revoke")
@@ -290,6 +298,7 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 	}
 
 	for _, writer := range writers {
+		writer := writer
 		t.Run(writer.name, func(t *testing.T) {
 			before := readOrganizationFence(t, s)
 			tx, err := s.pool.Begin(ctx)
@@ -382,6 +391,7 @@ func TestPostgresPhase3RevisionSourcesRejectIndexedDocumentDivergence(t *testing
 		{"delegation", `UPDATE authorization_delegations SET state='suspended' WHERE delegation_id=$1`, []any{"phase3-document-consistency-delegation"}},
 	}
 	for _, test := range tests {
+		test := test
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := s.pool.Exec(ctx, test.sql, test.args...); err == nil {
 				t.Fatal("indexed security state changed without the canonical document")
