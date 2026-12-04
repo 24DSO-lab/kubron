@@ -331,7 +331,7 @@ func (p PolicyDecision) Validate() error {
 		if p.BindingRef != "" && !validID(p.BindingRef) {
 			return invalid("binding_ref")
 		}
-	case 0, PolicyDecisionVersion:
+	case PolicyDecisionVersion:
 		if len(p.ActionDecisions) == 0 {
 			return invalid("action_policy_decisions")
 		}
@@ -423,25 +423,12 @@ func (p PolicyDecision) Validate() error {
 }
 
 func actionPolicyRefsSubset(actions []ActionPolicyDecision, overall []PolicyFactRef, kind string) bool {
-	refs := make(map[string]uint64)
-	for _, action := range actions {
-		var values []PolicyFactRef
-		switch kind {
-		case "policy":
-			values = action.Policies
-		case "profile":
-			values = action.Profiles
-		case "binding":
-			values = action.Bindings
-		default:
+	refs := make(map[string]uint64, len(overall))
+	for _, ref := range overall {
+		if revision, ok := refs[ref.Ref]; ok && revision != ref.Revision {
 			return false
 		}
-		for _, ref := range values {
-			if revision, ok := refs[ref.Ref]; ok && revision != ref.Revision {
-				return false
-			}
-			refs[ref.Ref] = ref.Revision
-		}
+		refs[ref.Ref] = ref.Revision
 	}
 	for _, action := range actions {
 		var values []PolicyFactRef
