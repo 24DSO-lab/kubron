@@ -74,15 +74,15 @@ CREATE TRIGGER identity_credential_bindings_revision_fence
 -- Keep indexed CAS/tenant columns and the canonical domain document inseparable.
 -- Direct SQL writers must update both representations in one statement or fail closed.
 ALTER TABLE technical_identities ADD CONSTRAINT technical_identities_document_consistency CHECK (
-    document->>'Revision' = revision::text AND document->>'State' = state AND
-    document #>> '{Ref,Kind}' = principal_kind AND document #>> '{Ref,ID}' = principal_id AND
-    document #>> '{Ref,OrgID}' = org_id AND document #>> '{Ref,TeamID}' = team_id AND
-    document #>> '{Owner,Kind}' = owner_kind AND document #>> '{Owner,OrgID}' = org_id AND
-    document #>> '{Owner,TeamID}' = owner_team_id
+    document->>'Revision' IS NOT DISTINCT FROM revision::text AND document->>'State' IS NOT DISTINCT FROM state AND
+    document #>> '{Ref,Kind}' IS NOT DISTINCT FROM principal_kind AND document #>> '{Ref,ID}' IS NOT DISTINCT FROM principal_id AND
+    document #>> '{Ref,OrgID}' IS NOT DISTINCT FROM org_id AND document #>> '{Ref,TeamID}' IS NOT DISTINCT FROM team_id AND
+    document #>> '{Owner,Kind}' IS NOT DISTINCT FROM owner_kind AND document #>> '{Owner,OrgID}' IS NOT DISTINCT FROM org_id AND
+    document #>> '{Owner,TeamID}' IS NOT DISTINCT FROM owner_team_id
 );
 ALTER TABLE identity_credential_bindings ADD CONSTRAINT identity_bindings_document_consistency CHECK (
-    document->>'Revision' = revision::text AND document->>'State' = state AND
-    document->>'ID' = binding_id AND document #>> '{Principal,Kind}' = principal_kind AND
-    document #>> '{Principal,ID}' = principal_id AND document #>> '{Principal,OrgID}' = org_id AND
-    document #>> '{Principal,TeamID}' = team_id AND document->>'ClusterID' = cluster_id
+    document->>'Revision' IS NOT DISTINCT FROM revision::text AND document->>'State' IS NOT DISTINCT FROM state AND
+    document->>'ID' IS NOT DISTINCT FROM binding_id AND document #>> '{Principal,Kind}' IS NOT DISTINCT FROM principal_kind AND
+    document #>> '{Principal,ID}' IS NOT DISTINCT FROM principal_id AND document #>> '{Principal,OrgID}' IS NOT DISTINCT FROM org_id AND
+    document #>> '{Principal,TeamID}' IS NOT DISTINCT FROM team_id AND document->>'ClusterID' IS NOT DISTINCT FROM cluster_id
 );
