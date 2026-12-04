@@ -83,6 +83,13 @@ var allowedMethods = []string{
 	"CordonNode",
 	"CreateResourceYAML",
 	"CreateUser",
+	"CreatePlanDraft",
+	"GetPlanDraft",
+	"UpdatePlanDraft",
+	"CommitPlanDraft",
+	"GetPlan",
+	"AppendPlanApproval",
+	"GetPlanApprovalState",
 	"CurrentUser",
 	"DeleteArgoAPIToken",
 	"DeleteArgoApplication",
@@ -264,13 +271,6 @@ var allowedMethods = []string{
 
 // deniedMethods — методы, которые в веб-режиме недоступны намеренно.
 var deniedMethods = map[string]string{
-	"CreatePlanDraft":        "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
-	"UpdatePlanDraft":        "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
-	"CommitPlanDraft":        "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
-	"GetPlan":                "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
-	"GetPlanDraft":           "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
-	"AppendPlanApproval":     "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
-	"GetPlanApprovalState":   "the immutable Desktop Plan lifecycle is exposed only through the native Wails composition",
 	"CancelSSOLogin":         "native desktop OIDC login is available only in the desktop application",
 	"GetDesktopSSOSettings":  "native desktop OIDC settings are available only in the desktop application",
 	"LoginSSO":               "native desktop OIDC login is available only in the desktop application",
