@@ -109,13 +109,25 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		return TrustedPlanFacts{}, err
 	}
 
-	policiesOwner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(owner.Kind), OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
-	policies, err := r.d.Autonomy.ListPolicies(ctx, policiesOwner, true)
-	if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
-	profiles, err := r.d.Autonomy.ListProfiles(ctx, policiesOwner, true)
-	if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
-	bindings, err := r.d.Autonomy.ListBindings(ctx, policiesOwner, true)
-	if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+	policiesOwner := autonomy.OwnerScope{Kind:autonomy.OwnerKind(owner.Kind), OrganizationID:owner.OrganizationID, TeamID:owner.TeamID}
+	autonomyOwners := []autonomy.OwnerScope{{Kind:autonomy.OwnerOrganization, OrganizationID:owner.OrganizationID}}
+	if owner.Kind == OwnerTeam {
+		autonomyOwners = append(autonomyOwners, autonomy.OwnerScope{Kind:autonomy.OwnerTeam, OrganizationID:owner.OrganizationID, TeamID:owner.TeamID})
+	}
+	var policies []autonomy.Policy
+	var profiles []autonomy.Profile
+	var bindings []autonomy.Binding
+	for _, autonomyOwner := range autonomyOwners {
+		ownerPolicies, err := r.d.Autonomy.ListPolicies(ctx, autonomyOwner, true)
+		if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+		ownerProfiles, err := r.d.Autonomy.ListProfiles(ctx, autonomyOwner, true)
+		if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+		ownerBindings, err := r.d.Autonomy.ListBindings(ctx, autonomyOwner, true)
+		if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+		policies = append(policies, ownerPolicies...)
+		profiles = append(profiles, ownerProfiles...)
+		bindings = append(bindings, ownerBindings...)
+	}
 
 	var actionDecisions []ActionPolicyDecision
 	var actionFactsList []actioncatalog.ActionFacts
@@ -178,7 +190,7 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 			ActionID: action.ID, ActionVersion: action.Version, TargetGroupID: snapshot.GroupID,
 		}
 		applicablePolicies, applicableBindings, applicableProfiles, err :=
-			desktopApplicableAutonomy(policies, profiles, bindings, policiesOwner, scope, snapshot.GroupID, resolved)
+			webApplicableAutonomy(policies, profiles, bindings, policiesOwner, scope, snapshot.GroupID, resolved)
 		if err != nil { return TrustedPlanFacts{}, err }
 		decision, actionPolicyRefs, actionProfileRefs, actionBindingRefs, err := desktopEvaluateAutonomy(
 			now, policiesOwner, scope, snapshot, action, actionFacts,
@@ -227,6 +239,73 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 	}
 	if err := facts.Revisions.Validate(); err != nil { return TrustedPlanFacts{}, ErrUnavailable }
 	return facts, nil
+}
+
+
+func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profile, bindings []autonomy.Binding,
+	targetOwner autonomy.OwnerScope, scope autonomy.ScopeRef, groupID string, resolved target.ResolvedTarget) (
+	[]autonomy.Policy, []autonomy.Binding, []autonomy.Profile, error) {
+	allowedOwner := func(owner autonomy.OwnerScope) bool {
+		if owner.OrganizationID != targetOwner.OrganizationID { return false }
+		if targetOwner.Kind == autonomy.OwnerOrganization { return owner.Kind == autonomy.OwnerOrganization && owner.TeamID == "" }
+		return (owner.Kind == autonomy.OwnerOrganization && owner.TeamID == "") ||
+			(owner.Kind == autonomy.OwnerTeam && owner.TeamID == targetOwner.TeamID)
+	}
+	policyIDs := make(map[string]bool)
+	profileByID := make(map[string]autonomy.Profile)
+	bindingIDs := make(map[string]bool)
+	for _, profile := range profiles {
+		if profile.Validate() != nil || !allowedOwner(profile.Owner) || profileIDs[profile.ID] {
+			return nil, nil, nil, ErrUnavailable
+		}
+		profileByID[profile.ID] = profile
+		profileIDs[profile.ID] = true
+	}
+	var applicablePolicies []autonomy.Policy
+	for _, policy := range policies {
+		if policy.Validate() != nil || !allowedOwner(policy.Owner) || policyIDs[policy.ID] {
+			return nil, nil, nil, ErrUnavailable
+		}
+		policyIDs[policy.ID] = true
+		if policy.Lifecycle != autonomy.Active { continue }
+		applies, err := AutonomyScopeApplies(policy.Scope, scope, groupID, resolved)
+		if err != nil { return nil, nil, nil, err }
+		if applies { applicablePolicies = append(applicablePolicies, policy) }
+	}
+	var applicableBindings []autonomy.Binding
+	applicableProfileIDs := make(map[string]bool)
+	for _, binding := range bindings {
+		if binding.Validate() != nil || !allowedOwner(binding.Owner) || bindingIDs[binding.ID] {
+			return nil, nil, nil, ErrUnavailable
+		}
+		bindingIDs[binding.ID] = true
+		if binding.Lifecycle != autonomy.Active { continue }
+		applies, err := AutonomyScopeApplies(binding.Scope, scope, groupID, resolved)
+		if err != nil { return nil, nil, nil, err }
+		if !applies { continue }
+		profile, ok := profileByID[binding.ProfileID]
+		if !ok || profile.Lifecycle != autonomy.Active || !webAutonomyOwnersCompatible(profile.Owner, binding.Owner, targetOwner) {
+			return nil, nil, nil, ErrUnavailable
+		}
+		applicableBindings = append(applicableBindings, binding)
+		applicableProfileIDs[profile.ID] = true
+	}
+	var applicableProfiles []autonomy.Profile
+	for id := range applicableProfileIDs {
+		applicableProfiles = append(applicableProfiles, profileByID[id])
+	}
+	return applicablePolicies, applicableBindings, applicableProfiles, nil
+}
+
+func webAutonomyOwnersCompatible(profile, binding, targetOwner autonomy.OwnerScope) bool {
+	if profile.OrganizationID != binding.OrganizationID || profile.OrganizationID != targetOwner.OrganizationID {
+		return false
+	}
+	if profile.Kind == autonomy.OwnerOrganization {
+		return profile.TeamID == "" && (binding.Kind == autonomy.OwnerOrganization || binding.Kind == autonomy.OwnerTeam)
+	}
+	return profile.Kind == autonomy.OwnerTeam && binding.Kind == autonomy.OwnerTeam &&
+		profile.TeamID == binding.TeamID && binding.TeamID == targetOwner.TeamID
 }
 
 func planOwnerFromTarget(owner target.OwnerScope) (OwnerScope, error) {
