@@ -149,7 +149,8 @@ type PlanApprovalInput struct {
 }
 
 func (a *App) planServiceForCall() (*plan.Service, error) {
-	if a == nil || a.planService == nil || a.planErr != nil || a.auth == nil {
+	if a == nil || a.planService == nil || a.planErr != nil || a.auth == nil ||
+		(a.webPlan && (a.planCtx == nil || a.planCtx.Err() != nil)) {
 		return nil, plan.ErrUnavailable
 	}
 	return a.planService, nil
@@ -189,7 +190,7 @@ func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
 	if a.webPlan {
 		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
