@@ -44,7 +44,7 @@ func (c *Credentials) getPrincipal(ctx context.Context, k credential.Key) (crede
 
 func (c *Credentials) putPrincipal(ctx context.Context, rec credential.Record, expected int64) (credential.Meta, error) {
 	k := rec.Key
-	if err := rec.Meta.ValidateAny(); err != nil || rec.Scope != credential.ScopePrincipal ||
+	if err := rec.ValidateAny(); err != nil || rec.Scope != credential.ScopePrincipal ||
 		rec.Kind == "" || rec.LastAuditEventID == "" {
 		return credential.Meta{}, credential.ErrInvalidKey
 	}
