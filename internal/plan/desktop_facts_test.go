@@ -473,7 +473,7 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 80}, Revision: 21, Lifecycle: autonomy.Active, Provenance: provenance}
 	policyB := autonomy.Policy{ID: "policy-b", Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
-		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe, MaxRisk: 40}, Revision: 22, Lifecycle: autonomy.Active, Provenance: provenance}
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 40}, Revision: 22, Lifecycle: autonomy.Active, Provenance: provenance}
  	profileA := autonomy.Profile{ID: "profile-a", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 70},
 		Revision: 23, Lifecycle: autonomy.Active, Provenance: provenance}
 	bindingA := autonomy.Binding{ID: "binding-a", ProfileID: profileA.ID, Owner: owner,
