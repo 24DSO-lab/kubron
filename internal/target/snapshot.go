@@ -236,6 +236,7 @@ func (s TargetSnapshot) Validate() error {
 		if !validResourceVersion(t.ResourceVersion) {
 			return invalid("Target.ResourceVersion")
 		}
+		if len(t.OwnerChain) > 8 { return invalid("Target.OwnerChain") }
 		seenOwners := map[string]struct{}{t.Identity.UID: {}}
 		for _, owner := range t.OwnerChain {
 			if err := owner.validate(); err != nil || owner.Resource == "" || owner.ClusterID != t.Identity.ClusterID {

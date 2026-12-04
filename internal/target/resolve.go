@@ -70,7 +70,10 @@ func (c *clusterState) fail(r ReasonCode) {
 // add добавляет наблюдаемую цель. Точный дубликат identity схлопывается; конфликт имени с другим UID либо UID с
 // другим именем помечается неоднозначным (обе цели будут исключены): namespace/name никогда не подменяют UID.
 func (c *clusterState) add(t TargetIdentity, rv string, ownerChain []TargetIdentity) (added bool) {
-	if _, dup := c.targets[t]; dup {
+	if existing, dup := c.targets[t]; dup {
+		if !slices.Equal(existing.OwnerChain, ownerChain) {
+			c.issue(ReasonTargetIdentityIncompl)
+		}
 		return false
 	}
 	nk := nameKey{t.Group, t.Version, t.Kind, t.Resource, t.Namespace, t.Name}

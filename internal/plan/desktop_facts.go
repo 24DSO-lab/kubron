@@ -231,7 +231,8 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		}
 		rawSnapshot, err := json.Marshal(snapshot.Canonical())
 		if err != nil { return ErrUnavailable }
-		approval := desktopApprovalRequirementsForActions(actionFactsList, policyDecision)
+		approval, err := desktopApprovalRequirementsForActions(actionFactsList, policyDecision)
+		if err != nil { return err }
 		facts = TrustedPlanFacts{
 			Owner: owner,
 			Target: TargetBinding{
@@ -543,7 +544,7 @@ func desktopSource(count int) autonomy.SourceState {
 	return autonomy.SourceAvailable
 }
 
-func desktopApprovalRequirementsForActions(actionFacts []actioncatalog.ActionFacts, decision PolicyDecision) ApprovalRequirements {
+func desktopApprovalRequirementsForActions(actionFacts []actioncatalog.ActionFacts, decision PolicyDecision) (ApprovalRequirements, error) {
 	var out ApprovalRequirements
 	var allowedKinds []string
 	hasAllowedKinds := false
@@ -556,7 +557,12 @@ func desktopApprovalRequirementsForActions(actionFacts []actioncatalog.ActionFac
 			next := uniqueSorted(facts.Approvals.AllowedApproverKinds)
 			if !hasAllowedKinds { allowedKinds, hasAllowedKinds = next, true } else {
 				set := map[string]bool{}; for _, value := range next { set[value] = true }
-				filtered := []string{}; for _, value := range allowedKinds { if set[value] { filtered = append(filtered, value) } }; allowedKinds = filtered
+				filtered := []string{}
+				for _, value := range allowedKinds {
+					if set[value] { filtered = append(filtered, value) }
+				}
+				allowedKinds = filtered
+				if len(allowedKinds) == 0 { return ApprovalRequirements{}, ErrUnavailable }
 			}
 		}
 		out.RequiredScopes = append(out.RequiredScopes, facts.Approvals.RequiredScopes...)
@@ -565,7 +571,7 @@ func desktopApprovalRequirementsForActions(actionFacts []actioncatalog.ActionFac
 	if decision.Effective != nil {
 		out.RequiredScopes = append(out.RequiredScopes, decision.Effective.RequiredApprovals...)
 	}
-	return out.canonical()
+	return out.canonical(), nil
 }
 
 var _ TrustedPlanFactsResolver = (*DesktopTrustedPlanFactsResolver)(nil)

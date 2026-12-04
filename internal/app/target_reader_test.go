@@ -146,7 +146,7 @@ func TestGetObjectReturnsOnlyIdentityThroughThePlatform(t *testing.T) {
 func TestGetObjectCapturesExactControllerOwnerChain(t *testing.T) {
 	pod := obj("web", "api", "pod-uid", "42")
 	rs := obj("web", "api-rs", "rs-uid", "41")
-	deployment := obj("web", "api", "deployment-uid", "40")
+	deployment := obj("web", "api-deployment", "deployment-uid", "40")
 	controller := true
 	pod.SetOwnerReferences([]metav1.OwnerReference{{
 		APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "api-rs", UID: types.UID("rs-uid"), Controller: &controller,
