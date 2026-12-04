@@ -732,8 +732,8 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	allDelegations := make([]authorization.Delegation, 0)
 	if principal.Kind == identity.PrincipalService {
 		rows, err = tx.Query(ctx, `SELECT delegation_id,revision,state,owner_team_id,document FROM authorization_delegations
-			WHERE org_id=$1 AND service_principal_id=$2 AND state='active' ORDER BY delegation_id`,
-			principal.OrgID, principal.ID)
+			WHERE org_id=$1 AND service_principal_id=$2 AND owner_team_id=$3 AND state='active' ORDER BY delegation_id`,
+			principal.OrgID, principal.ID, teamID)
 		if err != nil { return plan.ErrUnavailable }
 		for rows.Next() {
 			var id, state, ownerTeamID string
