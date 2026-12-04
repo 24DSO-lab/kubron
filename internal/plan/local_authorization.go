@@ -54,7 +54,6 @@ func IsLocalAuthorizationFailure(err error) bool {
 	return errors.Is(err, ErrForbidden)
 }
 
- 
 // LocalUserRBACRevision fingerprints only authorization-relevant local user state.
 // It is stored in the Plan revision vector and re-read at commit so role/permission
 // changes outside the Phase 3 coordinator cannot leave a stale local authorization.
