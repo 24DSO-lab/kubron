@@ -112,7 +112,7 @@ func newDesktopResolverFixture(t *testing.T, disableLogs bool) (*DesktopTrustedP
 	resolver, err := NewDesktopTrustedPlanFactsResolver(DesktopTrustedPlanFactsDeps{
 		Coordinator: coordinator, Targets: desktopTargetStub{
 			snapshot: snapshot,
-			group: target.Group{ID: "group-1", Owner: target.OrganizationOwner(target.LocalOrgID), State: target.GroupActive, Revision: 2},
+			group:    target.Group{ID: "group-1", Owner: target.OrganizationOwner(target.LocalOrgID), State: target.GroupActive, Revision: 2},
 		},
 		Owners: desktopOwnerStub{}, Credentials: desktopCredentialStub{records: []credential.Meta{credentialMeta}},
 		Autonomy: desktopAutonomyStub{}, CurrentUser: func() (*auth.UserInfo, error) { return &user, nil },
@@ -170,7 +170,6 @@ func TestDesktopTrustedPlanFactsResolverRequiresExactUserCredential(t *testing.T
 	}
 }
 
- 
 func TestDesktopTrustedPlanFactsResolverRejectsStaleTargetGroup(t *testing.T) {
 	resolver, operation, _, user, _ := newDesktopResolverFixture(t, true)
 	stub := resolver.d.Targets.(desktopTargetStub)
