@@ -332,13 +332,20 @@ func desktopTestProvenance(user auth.UserInfo, now time.Time) autonomy.Provenanc
 func TestDesktopResolverEvaluatesTargetGroupPolicyFromTrustedSnapshot(t *testing.T) {
 	resolver, operation, _, user, now := newDesktopResolverFixture(t, true)
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	provenance := desktopTestProvenance(user, now)
 	policy := autonomy.Policy{
 		ID: "group-policy", Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100},
-		Revision: 11, Lifecycle: autonomy.Active, Provenance: desktopTestProvenance(user, now),
+		Revision: 11, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
-	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policy}, nil, nil)
+	profile := autonomy.Profile{ID: "org-profile", Owner: owner,
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100},
+		Revision: 17, Lifecycle: autonomy.Active, Provenance: provenance}
+	binding := autonomy.Binding{ID: "org-binding", ProfileID: profile.ID, Owner: owner,
+		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: target.LocalOrgID},
+		Revision: 18, Lifecycle: autonomy.Active, Provenance: provenance}
+	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policy}, []autonomy.Profile{profile}, []autonomy.Binding{binding})
 	facts, err := resolver.ResolvePlanFacts(context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
@@ -423,8 +430,8 @@ func hasRevision(vector RevisionVector, domain, ref string, revision uint64) boo
 func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrictively(t *testing.T) {
 	resolver, _, _, user, now := newDesktopResolverFixture(t, true)
 	kind := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeString, Enum: []string{"Pod"}}
-	namespace := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeString, MinLength: uint32Ptr(1), MaxLength: uint32Ptr(63)}
-	name := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeString, MinLength: uint32Ptr(1), MaxLength: uint32Ptr(253)}
+	namespace := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeString, MinLength: desktopUint32Ptr(1), MaxLength: desktopUint32Ptr(63)}
+	name := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeString, MinLength: desktopUint32Ptr(1), MaxLength: desktopUint32Ptr(253)}
 	schema := actioncatalog.Schema{Version: 1, Type: actioncatalog.TypeObject,
 		Properties: map[string]actioncatalog.Schema{"kind": kind, "namespace": namespace, "name": name},
 		Required: []string{"kind", "namespace", "name"}}
@@ -467,12 +474,17 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 	policyB := autonomy.Policy{ID: "policy-b", Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe, MaxRisk: 40}, Revision: 22, Lifecycle: autonomy.Active, Provenance: provenance}
-	profile := autonomy.Profile{ID: "profile-a", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 70},
+ 	profileA := autonomy.Profile{ID: "profile-a", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 70},
 		Revision: 23, Lifecycle: autonomy.Active, Provenance: provenance}
-	binding := autonomy.Binding{ID: "binding-a", ProfileID: profile.ID, Owner: owner,
+	bindingA := autonomy.Binding{ID: "binding-a", ProfileID: profileA.ID, Owner: owner,
 		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionA.ID, ActionVersion: actionA.Version},
 		Revision: 24, Lifecycle: autonomy.Active, Provenance: provenance}
-	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policyA, policyB}, []autonomy.Profile{profile}, []autonomy.Binding{binding})
+	profileB := autonomy.Profile{ID: "profile-b", Owner: owner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 1},
+		Revision: 25, Lifecycle: autonomy.Active, Provenance: provenance}
+	bindingB := autonomy.Binding{ID: "binding-b", ProfileID: profileB.ID, Owner: owner,
+		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", ObjectUID: "uid-1", ActionID: actionB.ID, ActionVersion: actionB.Version},
+		Revision: 26, Lifecycle: autonomy.Active, Provenance: provenance}
+	resolver.d.Autonomy = desktopTestAutonomyFacts(user, now, []autonomy.Policy{policyA, policyB}, []autonomy.Profile{profileA, profileB}, []autonomy.Binding{bindingA, bindingB})
 	facts, err := resolver.ResolvePlanFacts(context.Background(), OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID},
 		ActorRef{Kind: "user", ID: user.ID}, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
 	if err != nil { t.Fatal(err) }
@@ -486,19 +498,22 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 		t.Fatalf("first action provenance incorrect: %+v", byAction[actionA.ID])
 	}
 	if len(byAction[actionB.ID].Policies) != 1 || byAction[actionB.ID].Policies[0].Ref != "policy-b" ||
-		len(byAction[actionB.ID].Profiles)+len(byAction[actionB.ID].Bindings) != 0 {
+		len(byAction[actionB.ID].Profiles) != 1 || byAction[actionB.ID].Profiles[0].Ref != "profile-b" ||
+		len(byAction[actionB.ID].Bindings) != 1 || byAction[actionB.ID].Bindings[0].Ref != "binding-b" {
 		t.Fatalf("second action provenance incorrect: %+v", byAction[actionB.ID])
 	}
 	if decision.Allowed || decision.MutatingAllowed || decision.Decision != string(autonomy.Observe) {
 		t.Fatalf("denied action was not restrictively composed: %+v", decision)
 	}
 	assertPolicyFactRevisions(t, decision.Policies, map[string]uint64{"policy-a": 21, "policy-b": 22})
-	assertPolicyFactRevisions(t, decision.Profiles, map[string]uint64{"profile-a": 23})
-	assertPolicyFactRevisions(t, decision.Bindings, map[string]uint64{"binding-a": 24})
+	assertPolicyFactRevisions(t, decision.Profiles, map[string]uint64{"profile-a": 23, "profile-b": 25})
+	assertPolicyFactRevisions(t, decision.Bindings, map[string]uint64{"binding-a": 24, "binding-b": 26})
 	if !hasRevision(facts.Revisions, "autonomy-policy", "policy-a", 21) ||
 		!hasRevision(facts.Revisions, "autonomy-policy", "policy-b", 22) ||
 		!hasRevision(facts.Revisions, "autonomy-profile", "profile-a", 23) ||
-		!hasRevision(facts.Revisions, "autonomy-binding", "binding-a", 24) {
+		!hasRevision(facts.Revisions, "autonomy-profile", "profile-b", 25) ||
+		!hasRevision(facts.Revisions, "autonomy-binding", "binding-a", 24) ||
+		!hasRevision(facts.Revisions, "autonomy-binding", "binding-b", 26) {
 		t.Fatalf("revision vector lost action-specific autonomy revisions: %+v", facts.Revisions)
 	}
 	if err := decision.Validate(); err != nil { t.Fatalf("multi-action provenance invalid: %v", err) }
@@ -506,3 +521,5 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 
 func ptrAction(action actioncatalog.ActionDefinition) *actioncatalog.ActionDefinition { return &action }
 
+
+func desktopUint32Ptr(value uint32) *uint32 { return &value }
