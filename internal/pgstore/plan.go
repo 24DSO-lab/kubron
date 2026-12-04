@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/jackc/pgx/v5"
@@ -285,7 +286,10 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 		return plan.CommitReceipt{}, plan.ErrUnavailable
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return plan.CommitReceipt{}, plan.ErrUnavailable
+		// PostgreSQL may have committed even when the client lost the COMMIT response.
+		// The caller must reconcile through the durable idempotency receipt, never retry
+		// the mutation as a fresh operation.
+		return plan.CommitReceipt{}, audit.ErrOutcomeUnknown
 	}
 	return plan.CommitReceipt{Plan: req.Plan, AuditEventID: req.AuditEventID, RequestDigest: req.RequestDigest}, nil
 }
@@ -524,7 +528,9 @@ func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerSco
 		return plan.ApprovalReceipt{}, plan.ErrUnavailable
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+		// The append may already be durable. Reconcile by the tenant-scoped
+		// idempotency key before attempting any new append.
+		return plan.ApprovalReceipt{}, audit.ErrOutcomeUnknown
 	}
 	return plan.ApprovalReceipt{Event: event, RequestDigest: digest}, nil
 }
