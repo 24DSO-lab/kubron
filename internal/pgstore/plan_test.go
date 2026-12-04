@@ -433,7 +433,7 @@ func (postgresPlanCatalog) NormalizeOperation(_ context.Context, operation plan.
 
 type postgresPlanFacts struct{}
 
-func (postgresPlanFacts) ResolvePlanFacts(_ context.Context, owner plan.OwnerScope, actor plan.ActorRef, _ plan.OperationPayload) (plan.TrustedPlanFacts, error) {
+func (postgresPlanFacts) ResolvePlanFacts(_ context.Context, owner plan.OwnerScope, actor plan.ActorRef, _ plan.TargetSelection, _ plan.OperationPayload) (plan.TrustedPlanFacts, error) {
 	return plan.TrustedPlanFacts{Owner: owner, Provenance: plan.Provenance{Initiator: actor}}, nil
 }
 
