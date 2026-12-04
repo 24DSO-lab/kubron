@@ -46,7 +46,7 @@ BEGIN
  INSERT INTO organization_revision_fences(organization_id,revision) VALUES(p_org_id,2)
  ON CONFLICT(organization_id) DO UPDATE SET revision=organization_revision_fences.revision+1,updated_at=clock_timestamp();
 END; $$;
-CREATE OR REPLACE FUNCTION kubron_fence_row_change() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION kubron_fence_row_change() RETURNS trigger LANGUAGE plpgsql AS $fence_fn$
 DECLARE v jsonb; old_v jsonb; org text; old_org text; tid text; cid text;
 BEGIN
  IF TG_OP='DELETE' THEN v:=to_jsonb(OLD); ELSE v:=to_jsonb(NEW); END IF;
@@ -81,7 +81,7 @@ BEGIN
  PERFORM kubron_advance_org_fence(org);
  IF TG_OP='UPDATE' AND old_org <> org THEN PERFORM kubron_advance_org_fence(old_org); END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
-END; $;
+END; $fence_fn$;
 CREATE TRIGGER target_groups_revision_fence AFTER INSERT OR UPDATE OR DELETE ON target_groups FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 CREATE TRIGGER autonomy_heads_revision_fence AFTER INSERT OR UPDATE OR DELETE ON autonomy_heads FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 CREATE TRIGGER clusters_revision_fence AFTER INSERT OR UPDATE OR DELETE ON clusters FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();

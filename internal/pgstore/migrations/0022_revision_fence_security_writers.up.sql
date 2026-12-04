@@ -21,7 +21,7 @@ CREATE TRIGGER teams_revision_fence_owner_update
 
 -- Team-owned rows resolve their organization through teams. During a cascading DELETE
 -- the parent can already be invisible; the parent writer has its own fence trigger.
-CREATE OR REPLACE FUNCTION kubron_fence_team_owned_row_change() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION kubron_fence_team_owned_row_change() RETURNS trigger LANGUAGE plpgsql AS $fence_fn$
 DECLARE v jsonb; old_v jsonb; org text; old_org text;
 BEGIN
     IF TG_OP = 'DELETE' THEN v := to_jsonb(OLD); ELSE v := to_jsonb(NEW); END IF;
@@ -42,7 +42,7 @@ BEGIN
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
-$;
+$fence_fn$;
 
 CREATE TRIGGER memberships_revision_fence
     BEFORE INSERT OR UPDATE OR DELETE ON memberships
@@ -56,7 +56,7 @@ CREATE TRIGGER helm_repositories_revision_fence
 
 -- Argo CD tokens are cluster-owned credentials; cluster deletion already advances the
 -- fence, so a cascade may safely skip when the parent cluster is no longer visible.
-CREATE OR REPLACE FUNCTION kubron_fence_cluster_owned_row_change() RETURNS trigger LANGUAGE plpgsql AS $
+CREATE OR REPLACE FUNCTION kubron_fence_cluster_owned_row_change() RETURNS trigger LANGUAGE plpgsql AS $fence_fn$
 DECLARE v jsonb; old_v jsonb; cid text; old_cid text; org text; old_org text;
 BEGIN
     IF TG_OP = 'DELETE' THEN v := to_jsonb(OLD); ELSE v := to_jsonb(NEW); END IF;
@@ -79,7 +79,7 @@ BEGIN
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
-$;
+$fence_fn$;
 
 CREATE TRIGGER argo_tokens_revision_fence
     BEFORE INSERT OR UPDATE OR DELETE ON argo_tokens
