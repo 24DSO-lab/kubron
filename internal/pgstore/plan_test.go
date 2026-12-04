@@ -670,3 +670,62 @@ func TestPostgresPlanCommitWaitsForFenceWriterAndRejectsStaleVector(t *testing.T
 		t.Fatalf("stale Plan commit left partial state: plans=%d receipts=%d", plans, receipts)
 	}
 }
+
+
+func TestPostgresPlanCommitRollsBackWhenIdempotencyWriteFails(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-idempotency-rollback", "audit-plan-idempotency-rollback")
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+
+	const functionName = "kubron_test_reject_plan_idempotency"
+	const triggerName = "kubron_test_reject_plan_idempotency"
+	if _, err := s.pool.Exec(ctx, `CREATE FUNCTION `+functionName+`() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.idempotency_key = 'rollback-plan-key' THEN
+				RAISE EXCEPTION 'injected idempotency failure';
+			END IF;
+			RETURN NEW;
+		END;
+		$$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `CREATE TRIGGER `+triggerName+` BEFORE INSERT ON plan_idempotency
+		FOR EACH ROW EXECUTE FUNCTION `+functionName+`()`); err != nil {
+		_, _ = s.pool.Exec(ctx, `DROP FUNCTION `+functionName+`()`)
+		t.Fatal(err)
+	}
+	dropTrigger := func() {
+		_, _ = s.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS `+triggerName+` ON plan_idempotency`)
+		_, _ = s.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS `+functionName+`()`)
+	}
+	defer dropTrigger()
+
+	request := plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "rollback-plan-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}
+	if _, err := repo.CommitPlan(ctx, request); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("injected idempotency write failure = %v, want unavailable", err)
+	}
+	var plans, receipts int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM committed_plans WHERE organization_id=$1 AND plan_id=$2`, owner.OrganizationID, p.ID).Scan(&plans); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM plan_idempotency WHERE organization_id=$1 AND idempotency_key=$2`, owner.OrganizationID, request.IdempotencyKey).Scan(&receipts); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 0 || receipts != 0 {
+		t.Fatalf("failed idempotency write left partial Plan state: plans=%d receipts=%d", plans, receipts)
+	}
+
+	dropTrigger()
+	receipt, err := repo.CommitPlan(ctx, request)
+	if err != nil || receipt.Plan.ID != p.ID || receipt.Replayed {
+		t.Fatalf("retry after rolled-back commit: receipt=%+v err=%v", receipt, err)
+	}
+}
