@@ -188,6 +188,7 @@ func ReleaseView(v *App) {
 	if v == nil {
 		return
 	}
+	v.sessionView = false
 	if v.cancel != nil {
 		v.cancel() // незавершённые обращения вида к провайдерам входа не должны пережить сессию
 	}
