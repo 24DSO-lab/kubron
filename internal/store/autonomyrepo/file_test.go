@@ -200,7 +200,7 @@ func TestCorruptedFileFailsClosed(t *testing.T) {
 		"trailing document":         s + s,
 		"trailing garbage":          s + "x",
 		"unknown field":             strings.Replace(s, `"version":1`, `"version":1,"extra":1`, 1),
-		"unknown version":           strings.Replace(s, `"version":1`, `"version":2`, 1),
+		"unknown version":           strings.Replace(s, `"version":1`, `"version":3`, 1),
 		"revision gap":              strings.Replace(s, `"Revision":2`, `"Revision":3`, 1),
 		"revision restart":          strings.Replace(s, `"Revision":2`, `"Revision":1`, 1),
 		"invalid aggregate":         strings.Replace(s, `"MaxRisk":40`, `"MaxRisk":200`, 1),
