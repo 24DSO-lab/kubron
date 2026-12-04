@@ -116,7 +116,7 @@ func Open(root string, coordinator *revisioncoord.Coordinator, validator revisio
 		"plans.json":                `{"version":2,"plans":[]}`,
 		"idempotency.json":          `{"version":2,"records":[]}`,
 		"approvals.json":            `{"version":2,"streams":[]}`,
-		"approval-idempotency.json": `{"version":1,"records":[]}`,
+		"approval-idempotency.json": `{"version":2,"records":[]}`,
 	}
 	changes := make([]filejournal.Change, 0, len(initial))
 	for name, contents := range initial {
