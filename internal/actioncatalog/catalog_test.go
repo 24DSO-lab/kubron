@@ -31,10 +31,10 @@ func sampleAction(id string, version uint64) ActionDefinition {
 		Risk: Risk{Score: 40, Level: "medium", Impact: "workload", BlastRadius: "namespace"},
 		Targets: &TargetConstraints{
 			Scope:        ResourceScopeObject,
-			AllowedKinds: []ResourceKind{{Group: "apps", Version: "v1", Kind: "Deployment", Scope: ResourceScopeNamespace}},
+			AllowedKinds: []ResourceKind{{Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Scope: ResourceScopeNamespace}},
 			RequireUID:   true, RequireResourceVersion: true,
 		},
-		Authorization:  &AuthorizationRequirements{RequiredCapabilities: []CapabilityRequirement{{ID: "workload.scale"}}},
+		Authorization:  &AuthorizationRequirements{RequiredCapabilities: []CapabilityRequirement{{ID: "workload.scale"}}, RequiredLocalPermissions: []string{"operate"}},
 		Preconditions:  []ContractRef{{ID: "deployment.exists", Version: 1}},
 		Postconditions: []ContractRef{{ID: "deployment.replicas", Version: 1}},
 		Retry:          RetryAfterReconciliation,
@@ -331,12 +331,12 @@ func TestActionMetadataCanonicalizesSetFields(t *testing.T) {
 	a := sampleAction("deployment.scale", 1)
 	b := sampleAction("deployment.scale", 1)
 	b.Targets.AllowedKinds = []ResourceKind{
-		{Group: "batch", Version: "v1", Kind: "Job", Scope: ResourceScopeNamespace},
+		{Group: "batch", Version: "v1", Kind: "Job", Resource: "jobs", Scope: ResourceScopeNamespace},
 		a.Targets.AllowedKinds[0],
 	}
 	a.Targets.AllowedKinds = []ResourceKind{
 		a.Targets.AllowedKinds[0],
-		{Group: "batch", Version: "v1", Kind: "Job", Scope: ResourceScopeNamespace},
+		{Group: "batch", Version: "v1", Kind: "Job", Resource: "jobs", Scope: ResourceScopeNamespace},
 	}
 	a.Authorization.RequiredCapabilities = []CapabilityRequirement{{ID: "workload.scale"}, {ID: "workload.read"}}
 	b.Authorization.RequiredCapabilities = []CapabilityRequirement{{ID: "workload.read"}, {ID: "workload.scale"}}
@@ -612,5 +612,53 @@ func TestNonCriticalAuditEventsRemainExtensible(t *testing.T) {
 	def.Audit.Events = []string{"operation.preview"}
 	if _, err := New(actionDefinition(def)); err != nil {
 		t.Fatalf("ordinary non-critical audit event was rejected: %v", err)
+	}
+}
+
+func TestLocalPermissionsAreValidatedAndPartOfCatalogFacts(t *testing.T) {
+	def := sampleAction("workload.scale", 1)
+	op := OperationDefinition{
+		ID: "workload.scale.op", Version: 1,
+		ActionRefs: []Ref{{ID: "workload.scale", Version: 1}},
+	}
+	catalog := mustCatalog(t, actionDefinition(def), operationDefinition(op))
+	facts, err := catalog.ActionFacts(
+		Ref{ID: "workload.scale.op", Version: 1},
+		Ref{ID: "workload.scale", Version: 1},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(facts.RequiredLocalPermissions) != 1 || facts.RequiredLocalPermissions[0] != "operate" {
+		t.Fatalf("local permission facts were not exposed: %+v", facts.RequiredLocalPermissions)
+	}
+
+	changed := sampleAction("workload.scale", 1)
+	changed.Authorization.RequiredLocalPermissions = []string{"write"}
+	other := mustCatalog(t, actionDefinition(changed))
+	before, _ := catalog.Version()
+	after, _ := other.Version()
+	if before == after {
+		t.Fatal("local permission change did not change catalog digest")
+	}
+}
+
+func TestAuthorizationRequiresExplicitLocalPermission(t *testing.T) {
+	def := sampleAction("workload.scale", 1)
+	def.Authorization.RequiredLocalPermissions = nil
+	if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("missing local RBAC requirement was accepted: %v", err)
+	}
+
+	def = sampleAction("workload.scale", 1)
+	def.Authorization.RequiredLocalPermissions = []string{"operate", "operate"}
+	if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("duplicate local RBAC requirement was accepted: %v", err)
+	}
+
+	def = sampleAction("workload.scale", 1)
+	def.Authorization.RequiredLocalPermissions = []string{"not.a.real.permission"}
+	if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown local RBAC requirement was accepted: %v", err)
 	}
 }

@@ -32,6 +32,64 @@ func validPayload() Payload {
 		Expiry:                  ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour), ApprovalExpiresAt: now.Add(30 * time.Minute)},
 	}
 }
+func TestVersionOnePayloadRequiresExactCredentialVersion(t *testing.T) {
+	payload := validPayload()
+	payload.Policy = PolicyDecision{
+		Version: PolicyDecisionVersion, NoApplicablePolicy: true,
+		Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe},
+		ActionDecisions: []ActionPolicyDecision{{
+			Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Observe),
+			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe},
+		}},
+		ReasonCodes: []string{"no_applicable_policy"},
+	}
+	if err := payload.Validate(); err == nil {
+		t.Fatal("version-one payload without an exact credential version was accepted")
+	}
+	payload.Identities[0].CredentialVersion = 4
+	if err := payload.Validate(); err != nil {
+		t.Fatalf("version-one payload with exact credential version rejected: %v", err)
+	}
+}
+
+func TestIdentityBindingSupportsExplicitLocalUserWithoutTechnicalPrincipal(t *testing.T) {
+	local := IdentityBinding{
+		Kind: IdentityBindingLocalUser, LocalUserID: "user-1",
+		CredentialVersion: 3, ClusterID: "cluster-1",
+	}
+	if err := local.Validate(); err != nil {
+		t.Fatalf("valid local-user identity binding rejected: %v", err)
+	}
+	for name, invalidBinding := range map[string]IdentityBinding{
+		"missing user":                 {Kind: IdentityBindingLocalUser, CredentialVersion: 3, ClusterID: "cluster-1"},
+		"missing credential version":   {Kind: IdentityBindingLocalUser, LocalUserID: "user-1", ClusterID: "cluster-1"},
+		"technical principal mixed in": {Kind: IdentityBindingLocalUser, LocalUserID: "user-1", CredentialVersion: 3, ClusterID: "cluster-1", PrincipalRef: "service-1", PrincipalRevision: 1},
+		"unknown kind":                 {Kind: "system", LocalUserID: "user-1", CredentialVersion: 3, ClusterID: "cluster-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := invalidBinding.Validate(); err == nil {
+				t.Fatal("invalid identity binding was accepted")
+			}
+		})
+	}
+}
+
+func TestLegacyTechnicalIdentityBindingWireShapeRemainsUnchanged(t *testing.T) {
+	binding := IdentityBinding{
+		PrincipalRef: "svc-1", PrincipalRevision: 1,
+		CredentialBindingRef: "cred-1", CredentialBindingRevision: 1,
+		ClusterID: "cluster-1",
+	}
+	raw, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"principal_ref":"svc-1","principal_revision":1,"credential_binding_ref":"cred-1","credential_binding_revision":1,"cluster_id":"cluster-1"}`
+	if string(raw) != want {
+		t.Fatalf("legacy identity binding encoding changed: got %s, want %s", raw, want)
+	}
+}
+
 func TestPayloadDigestDeterministicAcrossRevisionOrder(t *testing.T) {
 	p := validPayload()
 	a, err := PayloadDigest(p)
@@ -110,5 +168,151 @@ func TestPolicyDecisionValidateAllowlist(t *testing.T) {
 				t.Fatalf("unsupported decision %q accepted", decision)
 			}
 		})
+	}
+}
+
+func TestPolicyDecisionVersionOneNoApplicablePolicy(t *testing.T) {
+	p := PolicyDecision{
+		Version: PolicyDecisionVersion, NoApplicablePolicy: true,
+		Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe},
+		ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe}}},
+		ReasonCodes:     []string{"no_applicable_policy"},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("valid no-policy Observe decision rejected: %v", err)
+	}
+	if p.PolicyRef != "" || p.PolicyRevision != 0 || len(p.Policies) != 0 {
+		t.Fatal("no-policy decision must not invent policy references")
+	}
+}
+
+func TestPolicyDecisionVersionOneRequiresExplicitNoPolicyReason(t *testing.T) {
+	p := PolicyDecision{Version: PolicyDecisionVersion, NoApplicablePolicy: true, Decision: string(autonomy.Observe), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe}}
+	if err := p.Validate(); err == nil {
+		t.Fatal("no-policy decision without explicit reason was accepted")
+	}
+	p.ReasonCodes = []string{"no_applicable_policy"}
+	p.Decision = string(autonomy.Autonomous)
+	if err := p.Validate(); err == nil {
+		t.Fatal("no-policy decision allowing autonomous mode was accepted")
+	}
+}
+
+func TestPolicyDecisionVersionOneRetainsAllAppliedRevisions(t *testing.T) {
+	p := PolicyDecision{
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 40,
+		Effective:       &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 40},
+		ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 40}}},
+		Allowed:         true,
+		Policies:        []PolicyFactRef{{Ref: "org-policy", Revision: 2}, {Ref: "cluster-policy", Revision: 7}},
+		Profiles:        []PolicyFactRef{{Ref: "profile-a", Revision: 3}, {Ref: "profile-b", Revision: 5}},
+		Bindings:        []PolicyFactRef{{Ref: "binding-a", Revision: 4}, {Ref: "binding-b", Revision: 6}},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("complete multi-level decision rejected: %v", err)
+	}
+}
+
+func TestPolicyDecisionVersionOneRejectsMixedAndDuplicateReferences(t *testing.T) {
+	tests := map[string]PolicyDecision{
+		"mixed legacy fields": {
+			Version: PolicyDecisionVersion, PolicyRef: "legacy", PolicyRevision: 1,
+			Decision: string(autonomy.Assisted), Policies: []PolicyFactRef{{Ref: "org", Revision: 1}},
+		},
+		"duplicate reference": {
+			Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted),
+			ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted}}},
+			Effective:       &autonomy.EffectiveConstraints{Mode: autonomy.Assisted},
+			Policies:        []PolicyFactRef{{Ref: "org", Revision: 1}, {Ref: "org", Revision: 1}},
+		},
+		"zero revision": {
+			Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted),
+			ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted}}},
+			Policies:        []PolicyFactRef{{Ref: "org", Revision: 0}},
+		},
+	}
+	for name, decision := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := decision.Validate(); err == nil {
+				t.Fatal("invalid policy decision was accepted")
+			}
+		})
+	}
+}
+
+func TestPolicyDecisionCanonicalDigestIsOrderIndependent(t *testing.T) {
+	p := validPayload()
+	p.Identities[0].CredentialVersion = 1
+	p.Policy = PolicyDecision{
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Risk: 20,
+		Effective:       &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20},
+		ActionDecisions: []ActionPolicyDecision{{Action: ActionRef{ID: "act.test", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 20}}},
+		Allowed:         true,
+		Policies:        []PolicyFactRef{{Ref: "z-policy", Revision: 2}, {Ref: "a-policy", Revision: 1}},
+		Profiles:        []PolicyFactRef{{Ref: "z-profile", Revision: 4}, {Ref: "a-profile", Revision: 3}},
+		Bindings:        []PolicyFactRef{{Ref: "z-binding", Revision: 6}, {Ref: "a-binding", Revision: 5}},
+	}
+	first, err := PayloadDigest(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Policy.Policies[0], p.Policy.Policies[1] = p.Policy.Policies[1], p.Policy.Policies[0]
+	p.Policy.Profiles[0], p.Policy.Profiles[1] = p.Policy.Profiles[1], p.Policy.Profiles[0]
+	p.Policy.Bindings[0], p.Policy.Bindings[1] = p.Policy.Bindings[1], p.Policy.Bindings[0]
+	second, err := PayloadDigest(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Fatalf("policy order changed digest: %s != %s", first, second)
+	}
+}
+
+func TestPolicyDecisionVersionOneRetainsEveryActionDecision(t *testing.T) {
+	p := PolicyDecision{
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Observe), Allowed: false,
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 60},
+		Policies:  []PolicyFactRef{{Ref: "policy-1", Revision: 2}},
+		ActionDecisions: []ActionPolicyDecision{
+			{Action: ActionRef{ID: "act.z", Version: 2}, Decision: string(autonomy.Assisted), Allowed: true, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 60}},
+			{Action: ActionRef{ID: "act.a", Version: 1}, Decision: string(autonomy.Observe), Allowed: false, Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe}},
+		},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("per-action decisions rejected: %v", err)
+	}
+	canonical := canonicalPolicyDecision(p)
+	if canonical.ActionDecisions[0].Action.ID != "act.a" || canonical.ActionDecisions[1].Action.ID != "act.z" {
+		t.Fatalf("action decisions are not canonical: %+v", canonical.ActionDecisions)
+	}
+	p.ActionDecisions[1].Action = p.ActionDecisions[0].Action
+	if err := p.Validate(); err == nil {
+		t.Fatal("duplicate action decision accepted")
+	}
+}
+
+func TestPolicyDecisionLegacyJSONRemainsReadable(t *testing.T) {
+	const raw = `{"policy_ref":"policy-1","policy_revision":3,"decision":"observe","risk":0}`
+	var decision PolicyDecision
+	if err := json.Unmarshal([]byte(raw), &decision); err != nil {
+		t.Fatal(err)
+	}
+	if err := decision.Validate(); err != nil {
+		t.Fatalf("legacy policy decision rejected: %v", err)
+	}
+	if decision.Version != 0 || decision.PolicyRef != "policy-1" || decision.PolicyRevision != 3 {
+		t.Fatalf("legacy fields were not preserved: %+v", decision)
+	}
+}
+
+func TestPolicyDecisionLegacyCanonicalEncodingIsUnchanged(t *testing.T) {
+	decision := PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 3, Decision: string(autonomy.Observe)}
+	raw, err := json.Marshal(decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"policy_ref":"policy-1","policy_revision":3,"decision":"observe","risk":0}`
+	if string(raw) != want {
+		t.Fatalf("legacy encoding changed: got %s, want %s", raw, want)
 	}
 }

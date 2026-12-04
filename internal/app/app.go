@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -16,6 +17,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/incident"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/pfproxy"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/readiness"
 	"github.com/24DSO-lab/kubron/internal/replicaevents"
 	"github.com/24DSO-lab/kubron/internal/signin"
@@ -86,6 +88,12 @@ type App struct {
 	// собран. Принадлежит виду по той же причине, что и target. См. initAutonomy.
 	autonomy    *autonomy.Service
 	autonomyErr error
+
+	// planService is the Desktop/File immutable planning service. It remains unavailable unless
+	// the shared Phase 3 graph, built-in catalog, local session and trusted facts resolver are ready.
+	planService *plan.Service
+	planErr     error
+	planCatalog *actioncatalog.Catalog
 }
 
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:
@@ -141,6 +149,9 @@ func (a *App) startup(ctx context.Context) {
 	a.initReadiness(a.store)
 	a.initTarget()
 	a.initAutonomy()
+	if a.planCatalog != nil {
+		a.initPlan()
+	}
 	go a.runBugReportRetry(ctx) // reports that could not be delivered wait in the outbox (desktop only)
 }
 

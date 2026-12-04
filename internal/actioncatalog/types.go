@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
 )
 
 var (
@@ -24,7 +25,7 @@ var (
 
 const (
 	SupportedSchemaVersion         uint32 = 1
-	SupportedActionContractVersion uint32 = 2
+	SupportedActionContractVersion uint32 = 4
 )
 
 type ExecutionClass string
@@ -87,10 +88,11 @@ const (
 )
 
 type ResourceKind struct {
-	Group   string        `json:"group"`
-	Version string        `json:"version"`
-	Kind    string        `json:"kind"`
-	Scope   ResourceScope `json:"scope"`
+	Group    string        `json:"group"`
+	Version  string        `json:"version"`
+	Kind     string        `json:"kind"`
+	Resource string        `json:"resource"`
+	Scope    ResourceScope `json:"scope"`
 }
 
 type TargetConstraints struct {
@@ -108,6 +110,9 @@ type CapabilityRequirement struct {
 // Capability identifiers are descriptive requirements; they are not client-supplied facts.
 type AuthorizationRequirements struct {
 	RequiredCapabilities []CapabilityRequirement `json:"requiredCapabilities,omitempty"`
+	// RequiredLocalPermissions are Kubron RBAC permissions required when the initiator is a local user.
+	// They never grant technical principals access and never replace Kubron Grants/Delegations.
+	RequiredLocalPermissions []string `json:"requiredLocalPermissions,omitempty"`
 }
 
 type ContractRef struct {
@@ -157,12 +162,17 @@ type AuditRequirements struct {
 // ActionFacts is a trusted, exact-version view for authorization and policy adapters.
 // It contains catalog facts only; it is not an authorization decision.
 type ActionFacts struct {
-	Historical           bool
-	Operation            Ref
-	Action               Ref
-	Execution            ExecutionClass
-	Risk                 Risk
-	RequiredCapabilities []CapabilityRequirement
+	Historical               bool
+	Operation                Ref
+	Action                   Ref
+	Execution                ExecutionClass
+	Risk                     Risk
+	RequiredCapabilities     []CapabilityRequirement
+	RequiredLocalPermissions []string
+	Targets                  *TargetConstraints
+	Approvals                *ApprovalRequirements
+	Budget                   *ExecutionBudget
+	Audit                    *AuditRequirements
 }
 type ActionDefinition struct {
 	ID              string                     `json:"id"`
@@ -370,7 +380,7 @@ func validateTargets(t TargetConstraints) error {
 	}
 	seen := map[ResourceKind]bool{}
 	for _, k := range t.AllowedKinds {
-		if !validAPIToken(k.Version) || !validKubernetesKind(k.Kind) || (k.Group != "" && !validAPIToken(k.Group)) {
+		if !validAPIToken(k.Version) || !validKubernetesKind(k.Kind) || !validAPIToken(k.Resource) || (k.Group != "" && !validAPIToken(k.Group)) {
 			return invalid("action.targets.kind")
 		}
 		if k.Scope != ResourceScopeNamespace && k.Scope != ResourceScopeCluster {
@@ -388,12 +398,22 @@ func validateAuthorization(a AuthorizationRequirements) error {
 	if len(a.RequiredCapabilities) > 128 {
 		return invalid("action.authorization.capabilities")
 	}
+	if len(a.RequiredLocalPermissions) == 0 || len(a.RequiredLocalPermissions) > 128 {
+		return invalid("action.authorization.local_permissions")
+	}
 	seen := map[string]bool{}
 	for _, capability := range a.RequiredCapabilities {
 		if !validID(capability.ID) || seen[capability.ID] {
 			return invalid("action.authorization.capabilities")
 		}
 		seen[capability.ID] = true
+	}
+	seenPermissions := map[string]bool{}
+	for _, permission := range a.RequiredLocalPermissions {
+		if !validID(permission) || !auth.KnownPermission(auth.Permission(permission)) || seenPermissions[permission] {
+			return invalid("action.authorization.local_permissions")
+		}
+		seenPermissions[permission] = true
 	}
 	return nil
 }

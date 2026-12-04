@@ -1,0 +1,183 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package plan
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+	"github.com/24DSO-lab/kubron/internal/target"
+)
+
+type desktopTargetStub struct {
+	snapshot target.TargetSnapshot
+	group    target.Group
+}
+
+func (s desktopTargetStub) GetSnapshot(_ context.Context, _ target.Actor, id string) (target.TargetSnapshot, error) {
+	if id != s.snapshot.ID {
+		return target.TargetSnapshot{}, target.ErrNotFound
+	}
+	return s.snapshot.Canonical(), nil
+}
+
+func (s desktopTargetStub) GetGroup(_ context.Context, _ target.Actor, id string) (target.Group, error) {
+	if id != s.group.ID {
+		return target.Group{}, target.ErrNotFound
+	}
+	return s.group, nil
+}
+
+type desktopOwnerStub struct{}
+
+func (desktopOwnerStub) ResolveClusterOwner(context.Context, string) (target.ClusterOwner, error) {
+	return target.ClusterOwner{OrgID: target.LocalOrgID}, nil
+}
+
+type desktopCredentialStub struct{ records []credential.Meta }
+
+func (s desktopCredentialStub) List(context.Context, string) ([]credential.Meta, error) {
+	return append([]credential.Meta(nil), s.records...), nil
+}
+
+type desktopAutonomyStub struct{}
+
+func (desktopAutonomyStub) ListPolicies(context.Context, autonomy.OwnerScope, bool) ([]autonomy.Policy, error) {
+	return nil, nil
+}
+func (desktopAutonomyStub) ListProfiles(context.Context, autonomy.OwnerScope, bool) ([]autonomy.Profile, error) {
+	return nil, nil
+}
+func (desktopAutonomyStub) ListBindings(context.Context, autonomy.OwnerScope, bool) ([]autonomy.Binding, error) {
+	return nil, nil
+}
+
+func newDesktopResolverFixture(t *testing.T, disableLogs bool) (*DesktopTrustedPlanFactsResolver, OperationPayload, string, auth.UserInfo, time.Time) {
+	t.Helper()
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	user := auth.UserInfo{ID: "user-1", Role: auth.Role("admin"), Permissions: []auth.Permission{auth.PermRead}}
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := CatalogAdapter{Catalog: catalog}
+	raw, err := json.Marshal(map[string]any{
+		"kind": "Pod", "namespace": "default", "name": "api", "disableLogs": disableLogs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, version, err := adapter.NormalizeOperation(context.Background(),
+		OperationRef{ID: "incident.investigate", Version: 1},
+		[]ActionInput{{Action: ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: raw}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := target.TargetSnapshot{
+		ID: "snapshot-1", GroupID: "group-1", GroupRevision: 2,
+		Owner:       target.OrganizationOwner(target.LocalOrgID),
+		RequestedBy: target.Actor{Kind: target.ActorUser, ID: user.ID},
+		ResolvedAt:  now,
+		Coverage:    []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners:      []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner(target.LocalOrgID)}},
+		Targets: []target.ResolvedTarget{{
+			Identity: target.TargetIdentity{
+				ClusterID: "cluster-1", Version: "v1", Kind: "Pod", Resource: "pods",
+				Namespace: "default", Name: "api", UID: "uid-1",
+			},
+			ResourceVersion: "1",
+		}},
+	}
+	if err := snapshot.Validate(); err != nil {
+		t.Fatalf("fixture snapshot invalid: %v", err)
+	}
+	coordinator, err := revisioncoord.OpenFile(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentialMeta := credential.Meta{
+		Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: user.ID},
+		Kind: credential.KindStatic, Version: 1, UpdatedAt: now,
+		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1,
+	}
+	resolver, err := NewDesktopTrustedPlanFactsResolver(DesktopTrustedPlanFactsDeps{
+		Coordinator: coordinator, Targets: desktopTargetStub{
+			snapshot: snapshot,
+			group:    target.Group{ID: "group-1", Owner: target.OrganizationOwner(target.LocalOrgID), State: target.GroupActive, Revision: 2},
+		},
+		Owners: desktopOwnerStub{}, Credentials: desktopCredentialStub{records: []credential.Meta{credentialMeta}},
+		Autonomy: desktopAutonomyStub{}, CurrentUser: func() (*auth.UserInfo, error) { return &user, nil },
+		Catalog: adapter, Clock: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolver, operation, version, user, now
+}
+
+func TestDesktopTrustedPlanFactsResolverBuildsCompleteLocalDiagnosticFacts(t *testing.T) {
+	resolver, operation, catalogVersion, user, _ := newDesktopResolverFixture(t, true)
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID}
+	actor := ActorRef{Kind: "user", ID: user.ID}
+	facts, err := resolver.ResolvePlanFacts(context.Background(), owner, actor, TargetSelection{SnapshotRef: "snapshot-1"}, operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.Owner != owner || len(facts.Identities) != 1 ||
+		facts.Identities[0].Kind != IdentityBindingLocalUser || facts.Identities[0].CredentialVersion != 1 ||
+		facts.Policy.Version != PolicyDecisionVersion || !facts.Policy.NoApplicablePolicy {
+		t.Fatalf("unexpected resolved facts: %+v", facts)
+	}
+	payload := Payload{
+		CanonicalizationVersion: CanonicalizationVersion,
+		Operation:               operation, CatalogVersion: catalogVersion,
+	}
+	facts.apply(&payload)
+	if err := payload.Validate(); err != nil {
+		t.Fatalf("resolved facts do not form a valid Plan payload: %v", err)
+	}
+}
+
+func TestDesktopTrustedPlanFactsResolverFailsClosedForTechnicalActorAndLogCapture(t *testing.T) {
+	resolver, operation, _, user, _ := newDesktopResolverFixture(t, false)
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID}
+	if _, err := resolver.ResolvePlanFacts(context.Background(), owner, ActorRef{Kind: "service", ID: "service-1"},
+		TargetSelection{SnapshotRef: "snapshot-1"}, operation); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("technical actor error = %v, want ErrForbidden", err)
+	}
+	if _, err := resolver.ResolvePlanFacts(context.Background(), owner, ActorRef{Kind: "user", ID: user.ID},
+		TargetSelection{SnapshotRef: "snapshot-1"}, operation); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("log capture without diagnostics.logs error = %v, want ErrForbidden", err)
+	}
+}
+
+func TestDesktopTrustedPlanFactsResolverRequiresExactUserCredential(t *testing.T) {
+	resolver, operation, _, user, _ := newDesktopResolverFixture(t, true)
+	resolver.d.Credentials = desktopCredentialStub{}
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID}
+	if _, err := resolver.ResolvePlanFacts(context.Background(), owner, ActorRef{Kind: "user", ID: user.ID},
+		TargetSelection{SnapshotRef: "snapshot-1"}, operation); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("missing credential error = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestDesktopTrustedPlanFactsResolverRejectsStaleTargetGroup(t *testing.T) {
+	resolver, operation, _, user, _ := newDesktopResolverFixture(t, true)
+	stub := resolver.d.Targets.(desktopTargetStub)
+	stub.group.Revision++
+	resolver.d.Targets = stub
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID}
+	if _, err := resolver.ResolvePlanFacts(context.Background(), owner, ActorRef{Kind: "user", ID: user.ID},
+		TargetSelection{SnapshotRef: "snapshot-1"}, operation); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale target group error = %v, want ErrConflict", err)
+	}
+}

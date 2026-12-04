@@ -80,4 +80,9 @@
 | [0059](0059-machine-error-codes-for-client-decisions.md) | Машинные коды ошибок для решений клиента |
 | [0060](0059-oidc-sign-in.md) | Универсальный OIDC-вход и ядро SSO |
 | [0061](0061-personal-ui-settings-in-the-browser.md) | Личные настройки интерфейса хранятся в браузере |
+| [0062](0062-complete-autonomy-decision-in-plan.md) | Полный снимок Autonomy Decision в immutable Plan |
+| [0063](0063-local-user-action-authorization.md) | Явные Kubron RBAC требования для локального пользователя в Action Catalog |
+| [0064](0064-local-user-plan-identity.md) | Явная модель локальной user identity в Plan |
+| [0065](0065-phase3-builtin-diagnostic-catalog.md) | Начальный встроенный каталог диагностических Actions для Phase 3 |
+| [0066](0066-exact-kubernetes-api-resource-in-action-catalog.md) | Точный Kubernetes API Resource в Action target constraints |
 

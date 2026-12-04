@@ -63,6 +63,10 @@ func (s *Service) CreateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if !validID(id) {
 		return Draft{}, invalid("draft_id")
 	}
+	selection := TargetSelection{SnapshotRef: payload.Target.SnapshotRef}
+	if err := selection.Validate(); err != nil {
+		return Draft{}, err
+	}
 	op, catalogVersion, err := s.catalog.NormalizeOperation(ctx, payload.Operation.Operation, payload.Operation.Actions)
 	if err != nil {
 		return Draft{}, normalize(err)
@@ -70,7 +74,7 @@ func (s *Service) CreateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	payload.Operation = op
 	payload.CatalogVersion = catalogVersion
 	payload.CanonicalizationVersion = CanonicalizationVersion
-	facts, err := s.facts.ResolvePlanFacts(ctx, owner, actor, op)
+	facts, err := s.facts.ResolvePlanFacts(ctx, owner, actor, selection, op)
 	if err != nil {
 		return Draft{}, normalize(err)
 	}
@@ -105,6 +109,10 @@ func (s *Service) UpdateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if cur.Revision != expected {
 		return Draft{}, ErrConflict
 	}
+	selection := TargetSelection{SnapshotRef: payload.Target.SnapshotRef}
+	if err := selection.Validate(); err != nil {
+		return Draft{}, err
+	}
 	op, catalogVersion, err := s.catalog.NormalizeOperation(ctx, payload.Operation.Operation, payload.Operation.Actions)
 	if err != nil {
 		return Draft{}, normalize(err)
@@ -112,7 +120,7 @@ func (s *Service) UpdateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	payload.Operation = op
 	payload.CatalogVersion = catalogVersion
 	payload.CanonicalizationVersion = CanonicalizationVersion
-	facts, err := s.facts.ResolvePlanFacts(ctx, owner, actor, op)
+	facts, err := s.facts.ResolvePlanFacts(ctx, owner, actor, selection, op)
 	if err != nil {
 		return Draft{}, normalize(err)
 	}

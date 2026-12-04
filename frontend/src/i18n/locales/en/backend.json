@@ -1179,5 +1179,11 @@
   "{p0}: compensation action reference": "{p0}: compensation action reference",
   "{p0}: self compensation reference": "{p0}: self compensation reference",
   "{p0}: compensation action must be typed mutating action": "{p0}: compensation action must be typed mutating action",
-  "actioncatalog: historical catalog is read-only": "actioncatalog: historical catalog is read-only"
+  "actioncatalog: historical catalog is read-only": "actioncatalog: historical catalog is read-only",
+  "{p0}: policy decision encoding": "{p0}: policy decision encoding",
+  "{p0}: action evaluations": "{p0}: action evaluations",
+  "{p0}: action reference": "{p0}: action reference",
+  "{p0}: duplicate action reference": "{p0}: duplicate action reference",
+  "{p0}: action scope does not match exact action reference": "{p0}: action scope does not match exact action reference",
+  "{p0}: conflicting action input": "{p0}: conflicting action input"
 }

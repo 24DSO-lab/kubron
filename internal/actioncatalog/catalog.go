@@ -107,12 +107,17 @@ func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) 
 		return ActionFacts{}, err
 	}
 	return ActionFacts{
-		Historical:           c.historical,
-		Operation:            operationRef,
-		Action:               actionRef,
-		Execution:            action.Execution,
-		Risk:                 action.Risk,
-		RequiredCapabilities: actionCapabilities(action),
+		Historical:               c.historical,
+		Operation:                operationRef,
+		Action:                   actionRef,
+		Execution:                action.Execution,
+		Risk:                     action.Risk,
+		RequiredCapabilities:     actionCapabilities(action),
+		RequiredLocalPermissions: actionLocalPermissions(action),
+		Targets:                  action.Targets,
+		Approvals:                action.Approvals,
+		Budget:                   action.Budget,
+		Audit:                    action.Audit,
 	}, nil
 }
 
@@ -285,6 +290,9 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 			if a.Kind != b.Kind {
 				return a.Kind < b.Kind
 			}
+			if a.Resource != b.Resource {
+				return a.Resource < b.Resource
+			}
 			return a.Scope < b.Scope
 		})
 		out.Targets = &targets
@@ -292,6 +300,8 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 	if in.Authorization != nil {
 		authorization := *in.Authorization
 		authorization.RequiredCapabilities = append([]CapabilityRequirement(nil), in.Authorization.RequiredCapabilities...)
+		authorization.RequiredLocalPermissions = append([]string(nil), in.Authorization.RequiredLocalPermissions...)
+		sort.Strings(authorization.RequiredLocalPermissions)
 		sort.Slice(authorization.RequiredCapabilities, func(i, j int) bool {
 			return authorization.RequiredCapabilities[i].ID < authorization.RequiredCapabilities[j].ID
 		})
@@ -334,6 +344,13 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 		out.Audit = &audit
 	}
 	return out
+}
+
+func actionLocalPermissions(action ActionDefinition) []string {
+	if action.Authorization == nil {
+		return nil
+	}
+	return append([]string(nil), action.Authorization.RequiredLocalPermissions...)
 }
 
 func actionCapabilities(action ActionDefinition) []CapabilityRequirement {

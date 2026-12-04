@@ -18,27 +18,41 @@ const (
 )
 
 type ApprovalEvent struct {
-	ID             string           `json:"id"`
-	AuditEventID   string           `json:"audit_event_id"`
-	PlanID         string           `json:"plan_id"`
-	PlanDigest     string           `json:"plan_digest"`
-	Owner          OwnerScope       `json:"owner"`
-	Approver       ActorRef         `json:"approver"`
-	Decision       ApprovalDecision `json:"decision"`
-	Scope          []string         `json:"scope"`
-	TargetDigest   string           `json:"target_digest"`
-	PolicyRef      string           `json:"policy_ref"`
-	PolicyRevision uint64           `json:"policy_revision"`
-	Risk           uint8            `json:"risk"`
-	OccurredAt     time.Time        `json:"occurred_at"`
-	ExpiresAt      time.Time        `json:"expires_at,omitempty"`
-	RevokesEventID string           `json:"revokes_event_id,omitempty"`
+	ID                    string           `json:"id"`
+	AuditEventID          string           `json:"audit_event_id"`
+	PlanID                string           `json:"plan_id"`
+	PlanDigest            string           `json:"plan_digest"`
+	Owner                 OwnerScope       `json:"owner"`
+	Approver              ActorRef         `json:"approver"`
+	Decision              ApprovalDecision `json:"decision"`
+	Scope                 []string         `json:"scope"`
+	TargetDigest          string           `json:"target_digest"`
+	PolicyRef             string           `json:"policy_ref,omitempty"`
+	PolicyRevision        uint64           `json:"policy_revision,omitempty"`
+	PolicyDecisionVersion uint32           `json:"policy_decision_version,omitempty"`
+	PolicyDecisionDigest  string           `json:"policy_decision_digest,omitempty"`
+	Risk                  uint8            `json:"risk"`
+	OccurredAt            time.Time        `json:"occurred_at"`
+	ExpiresAt             time.Time        `json:"expires_at,omitempty"`
+	RevokesEventID        string           `json:"revokes_event_id,omitempty"`
 }
 
 func (e ApprovalEvent) Validate() error {
 	if !validID(e.ID) || !validID(e.AuditEventID) || !validID(e.PlanID) || !validDigest(e.PlanDigest) || !validDigest(e.TargetDigest) ||
-		!validID(e.PolicyRef) || e.PolicyRevision == 0 || e.Risk > 100 || e.OccurredAt.IsZero() {
+		e.Risk > 100 || e.OccurredAt.IsZero() {
 		return invalid("approval_event")
+	}
+	switch e.PolicyDecisionVersion {
+	case 0:
+		if !validID(e.PolicyRef) || e.PolicyRevision == 0 || e.PolicyDecisionDigest != "" {
+			return invalid("approval_policy_binding")
+		}
+	case PolicyDecisionVersion:
+		if e.PolicyRef != "" || e.PolicyRevision != 0 || !validDigest(e.PolicyDecisionDigest) {
+			return invalid("approval_policy_binding")
+		}
+	default:
+		return invalid("approval_policy_version")
 	}
 	if err := e.Owner.Validate(); err != nil {
 		return err
@@ -121,8 +135,8 @@ func EffectiveApproval(p Plan, events []ApprovalEvent, now time.Time) (ApprovalS
 			return ApprovalSummary{}, err
 		}
 		if e.PlanID != p.ID || e.PlanDigest != p.Digest || !e.Owner.Equal(p.Owner) ||
-			e.TargetDigest != p.Payload.Target.SnapshotDigest || e.PolicyRef != p.Payload.Policy.PolicyRef ||
-			e.PolicyRevision != p.Payload.Policy.PolicyRevision || e.Risk != p.Payload.Policy.Risk {
+			e.TargetDigest != p.Payload.Target.SnapshotDigest || !approvalPolicyBindingMatches(p.Payload.Policy, e) ||
+			e.Risk != p.Payload.Policy.Risk {
 			return ApprovalSummary{}, ErrApproval
 		}
 		if seen[e.ID] {
@@ -290,8 +304,8 @@ func ValidateApprovalForPlan(p Plan, e ApprovalEvent) error {
 		return err
 	}
 	if e.PlanID != p.ID || e.PlanDigest != p.Digest || !e.Owner.Equal(p.Owner) ||
-		e.TargetDigest != p.Payload.Target.SnapshotDigest || e.PolicyRef != p.Payload.Policy.PolicyRef ||
-		e.PolicyRevision != p.Payload.Policy.PolicyRevision || e.Risk != p.Payload.Policy.Risk {
+		e.TargetDigest != p.Payload.Target.SnapshotDigest || !approvalPolicyBindingMatches(p.Payload.Policy, e) ||
+		e.Risk != p.Payload.Policy.Risk {
 		return ErrApproval
 	}
 	if p.Payload.Approvals.Quorum == 0 {
@@ -319,4 +333,19 @@ func ValidateApprovalForPlan(p Plan, e ApprovalEvent) error {
 		}
 	}
 	return nil
+}
+
+func approvalPolicyBindingMatches(decision PolicyDecision, event ApprovalEvent) bool {
+	switch decision.Version {
+	case 0:
+		return event.PolicyDecisionVersion == 0 &&
+			event.PolicyRef == decision.PolicyRef && event.PolicyRevision == decision.PolicyRevision &&
+			event.PolicyDecisionDigest == ""
+	case PolicyDecisionVersion:
+		digest, err := PolicyDecisionDigest(decision)
+		return err == nil && event.PolicyDecisionVersion == PolicyDecisionVersion &&
+			event.PolicyRef == "" && event.PolicyRevision == 0 && event.PolicyDecisionDigest == digest
+	default:
+		return false
+	}
 }

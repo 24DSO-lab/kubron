@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// TargetIdentity — идентичность Kubernetes-объекта (ADR-0040): ClusterID, GVK, namespace/name и UID.
+// TargetIdentity — идентичность Kubernetes-объекта (ADR-0040): ClusterID, GVR, Kind, namespace/name и UID. Resource — точное API resource имя и не выводится из Kind.
 // ResourceVersion сюда намеренно НЕ входит: это наблюдаемая версия, а не идентичность. Тип сравним (==) и
 // пригоден как ключ карты. После delete/recreate новый UID — другая идентичность при тех же namespace/name.
 type TargetIdentity struct {
@@ -17,6 +17,8 @@ type TargetIdentity struct {
 	Group     string
 	Version   string
 	Kind      string
+	// Resource is the exact Kubernetes API resource name; legacy snapshots may leave it empty.
+	Resource  string
 	Namespace string
 	Name      string
 	UID       string
@@ -26,7 +28,8 @@ func (t TargetIdentity) validate() error {
 	if !validID(t.ClusterID) {
 		return invalid("Target.ClusterID")
 	}
-	if !validAPIGroup(t.Group) || !validAPIVersion(t.Version) || !validKindName(t.Kind) {
+	if !validAPIGroup(t.Group) || !validAPIVersion(t.Version) || !validKindName(t.Kind) ||
+		(t.Resource != "" && !validDNSSubdomain(t.Resource)) {
 		return invalid("Target.GVK")
 	}
 	if t.Namespace != "" && !validDNSLabel(t.Namespace) {
@@ -44,7 +47,7 @@ func (t TargetIdentity) validate() error {
 func compareIdentity(a, b TargetIdentity) int {
 	for _, p := range [][2]string{
 		{a.ClusterID, b.ClusterID}, {a.Group, b.Group}, {a.Version, b.Version}, {a.Kind, b.Kind},
-		{a.Namespace, b.Namespace}, {a.Name, b.Name}, {a.UID, b.UID},
+		{a.Resource, b.Resource}, {a.Namespace, b.Namespace}, {a.Name, b.Name}, {a.UID, b.UID},
 	} {
 		if c := strings.Compare(p[0], p[1]); c != 0 {
 			return c
@@ -239,7 +242,7 @@ func (s TargetSnapshot) Validate() error {
 		}
 		uids[k] = struct{}{}
 		// Одно имя — один UID: иначе identity неоднозначна, а namespace/name не должны подменять UID.
-		nk := [2]nameKey{{group: t.Identity.ClusterID}, {t.Identity.Group, t.Identity.Version, t.Identity.Kind, t.Identity.Namespace, t.Identity.Name}}
+		nk := [2]nameKey{{group: t.Identity.ClusterID}, {t.Identity.Group, t.Identity.Version, t.Identity.Kind, t.Identity.Resource, t.Identity.Namespace, t.Identity.Name}}
 		if _, dup := names[nk]; dup {
 			return invalid("Snapshot.Targets")
 		}

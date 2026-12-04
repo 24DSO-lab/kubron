@@ -24,7 +24,8 @@ func currentCatalogForAdapterTest(t *testing.T) (*actioncatalog.Catalog, actionc
 		Execution:     actioncatalog.ExecutionPlanning,
 		Risk:          actioncatalog.Risk{Score: 1, Level: "low", Impact: "low", BlastRadius: "single"},
 		Targets:       &actioncatalog.TargetConstraints{Scope: actioncatalog.ResourceScopeNamespace},
-		Authorization: &actioncatalog.AuthorizationRequirements{},
+		Authorization: &actioncatalog.AuthorizationRequirements{RequiredLocalPermissions: []string{"read"}},
+		Approvals:     &actioncatalog.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
 		Budget:        &actioncatalog.ExecutionBudget{TimeoutMillis: 1000, MaxTargets: 1, MaxRequests: 1},
 		Audit:         &actioncatalog.AuditRequirements{Events: []string{"action.intent"}},
 		InputSchema:   schema,
@@ -38,6 +39,66 @@ func currentCatalogForAdapterTest(t *testing.T) (*actioncatalog.Catalog, actionc
 		t.Fatal(err)
 	}
 	return catalog, schema
+}
+
+func TestCatalogAdapterResolvesExactActionAuthorizationFacts(t *testing.T) {
+	catalog, _ := currentCatalogForAdapterTest(t)
+	adapter := CatalogAdapter{Catalog: catalog}
+	facts, err := adapter.ActionFacts(
+		OperationRef{ID: "operation.test", Version: 1},
+		ActionRef{ID: "action.test", Version: 1},
+	)
+	if err != nil {
+		t.Fatalf("resolve exact action facts: %v", err)
+	}
+	if facts.Operation != (actioncatalog.Ref{ID: "operation.test", Version: 1}) ||
+		facts.Action != (actioncatalog.Ref{ID: "action.test", Version: 1}) ||
+		facts.Historical || len(facts.RequiredLocalPermissions) != 1 ||
+		facts.RequiredLocalPermissions[0] != "read" || facts.Targets == nil ||
+		facts.Targets.Scope != actioncatalog.ResourceScopeNamespace || facts.Approvals == nil ||
+		facts.Approvals.Quorum != 1 || facts.Budget == nil || facts.Budget.TimeoutMillis != 1000 ||
+		facts.Audit == nil || len(facts.Audit.Events) != 1 {
+		t.Fatalf("unexpected trusted action facts: %+v", facts)
+	}
+	if _, err := adapter.ActionFacts(
+		OperationRef{ID: "operation.test", Version: 1},
+		ActionRef{ID: "action.other", Version: 1},
+	); !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("non-member action was not rejected: %v", err)
+	}
+}
+
+func TestCatalogAdapterPreservesTechnicalCapabilityFacts(t *testing.T) {
+	catalog, _ := currentCatalogForAdapterTest(t)
+	action, err := catalog.Action(actioncatalog.Ref{ID: "action.test", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action.Authorization.RequiredCapabilities = []actioncatalog.CapabilityRequirement{{ID: "kubernetes.read"}}
+	op, err := catalog.Operation(actioncatalog.Ref{ID: "operation.test", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	technicalCatalog, err := actioncatalog.New(
+		actioncatalog.Definition{Action: &action},
+		actioncatalog.Definition{Operation: &op},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := (CatalogAdapter{Catalog: technicalCatalog}).ActionFacts(
+		OperationRef{ID: "operation.test", Version: 1},
+		ActionRef{ID: "action.test", Version: 1},
+	)
+	if err != nil {
+		t.Fatalf("resolve Action facts with technical requirements: %v", err)
+	}
+	if len(facts.RequiredLocalPermissions) != 1 || facts.RequiredLocalPermissions[0] != "read" {
+		t.Fatalf("local authorization facts were lost: %+v", facts.RequiredLocalPermissions)
+	}
+	if len(facts.RequiredCapabilities) != 1 || facts.RequiredCapabilities[0].ID != "kubernetes.read" {
+		t.Fatalf("technical capability facts were lost: %+v", facts.RequiredCapabilities)
+	}
 }
 
 func TestCatalogAdapterInputDigestCompatibleWithLaneA(t *testing.T) {

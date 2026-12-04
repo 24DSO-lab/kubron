@@ -22,9 +22,22 @@ type Authorizer interface {
 	ResolveOwnerAndAuthorizePlan(ctx context.Context, actor ActorRef, requested OwnerScope, action string) (OwnerScope, error)
 }
 
+// TargetSelection is an untrusted reference to the immutable snapshot selected by the caller.
+// It carries no ownership, digest, group, or revision assertion.
+type TargetSelection struct {
+	SnapshotRef string
+}
+
+func (s TargetSelection) Validate() error {
+	if !validID(s.SnapshotRef) {
+		return invalid("target_selection")
+	}
+	return nil
+}
+
 // TrustedPlanFactsResolver derives security-relevant Plan fields from server-owned domain state.
 type TrustedPlanFactsResolver interface {
-	ResolvePlanFacts(ctx context.Context, owner OwnerScope, actor ActorRef, operation OperationPayload) (TrustedPlanFacts, error)
+	ResolvePlanFacts(ctx context.Context, owner OwnerScope, actor ActorRef, target TargetSelection, operation OperationPayload) (TrustedPlanFacts, error)
 }
 type TrustedPlanFacts struct {
 	Owner      OwnerScope

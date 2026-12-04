@@ -71,7 +71,7 @@ func newEnv(t *testing.T, lim *target.Limits) *env {
 
 func obj(kind, ns, name, uid, rv string) targettest.FakeObject {
 	return targettest.FakeObject{ObservedObject: target.ObservedObject{
-		Version: "v1", Kind: kind, Namespace: ns, Name: name, UID: uid, ResourceVersion: rv,
+		Version: "v1", Kind: kind, Resource: "configmaps", Namespace: ns, Name: name, UID: uid, ResourceVersion: rv,
 	}}
 }
 

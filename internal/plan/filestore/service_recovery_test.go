@@ -23,7 +23,7 @@ func (c recoveryCatalog) NormalizeOperation(_ context.Context, ref plan.Operatio
 
 type recoveryFacts struct{ facts plan.TrustedPlanFacts }
 
-func (r recoveryFacts) ResolvePlanFacts(context.Context, plan.OwnerScope, plan.ActorRef, plan.OperationPayload) (plan.TrustedPlanFacts, error) {
+func (r recoveryFacts) ResolvePlanFacts(context.Context, plan.OwnerScope, plan.ActorRef, plan.TargetSelection, plan.OperationPayload) (plan.TrustedPlanFacts, error) {
 	return r.facts, nil
 }
 

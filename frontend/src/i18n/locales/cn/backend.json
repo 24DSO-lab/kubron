@@ -1179,5 +1179,11 @@
   "{p0}: compensation action reference": "{p0}：补偿 Action 引用无效",
   "{p0}: self compensation reference": "{p0}：Action 不能将自身指定为补偿操作",
   "{p0}: compensation action must be typed mutating action": "{p0}：补偿 Action 必须是带类型定义的变更操作",
-  "actioncatalog: historical catalog is read-only": "actioncatalog：历史目录仅供读取"
+  "actioncatalog: historical catalog is read-only": "actioncatalog：历史目录仅供读取",
+  "{p0}: policy decision encoding": "{p0}：策略决策编码失败",
+  "{p0}: action evaluations": "{p0}：Action 评估集合",
+  "{p0}: action reference": "{p0}：Action 引用",
+  "{p0}: duplicate action reference": "{p0}：Action 引用重复",
+  "{p0}: action scope does not match exact action reference": "{p0}：Action 作用域与精确的 Action 引用不匹配",
+  "{p0}: conflicting action input": "{p0}：Action 输入冲突"
 }

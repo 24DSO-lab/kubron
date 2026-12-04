@@ -115,18 +115,42 @@ func (t TargetBinding) Validate() error {
 	return nil
 }
 
+const (
+	IdentityBindingTechnical = "technical"
+	IdentityBindingLocalUser = "local-user"
+)
+
+// IdentityBinding is an explicit tagged union. The zero Kind preserves the original
+// technical wire representation; local users never masquerade as technical principals.
 type IdentityBinding struct {
-	PrincipalRef              string `json:"principal_ref"`
-	PrincipalRevision         uint64 `json:"principal_revision"`
-	CredentialBindingRef      string `json:"credential_binding_ref"`
-	CredentialBindingRevision uint64 `json:"credential_binding_revision"`
-	ClusterID                 string `json:"cluster_id"`
+	Kind                      string `json:"kind,omitempty"`
+	PrincipalRef              string `json:"principal_ref,omitempty"`
+	PrincipalRevision         uint64 `json:"principal_revision,omitempty"`
+	CredentialBindingRef      string `json:"credential_binding_ref,omitempty"`
+	CredentialBindingRevision uint64 `json:"credential_binding_revision,omitempty"`
+	LocalUserID               string `json:"local_user_id,omitempty"`
+	// CredentialVersion is the exact credential-store record version. Zero is accepted only for legacy Plans.
+	CredentialVersion uint64 `json:"credential_version,omitempty"`
+	ClusterID         string `json:"cluster_id"`
 }
 
 func (i IdentityBinding) Validate() error {
-	if !validID(i.PrincipalRef) || i.PrincipalRevision == 0 || !validID(i.CredentialBindingRef) ||
-		i.CredentialBindingRevision == 0 || !validID(i.ClusterID) {
+	if !validID(i.ClusterID) {
 		return invalid("identity_binding")
+	}
+	switch i.Kind {
+	case "", IdentityBindingTechnical:
+		if i.LocalUserID != "" || !validID(i.PrincipalRef) || i.PrincipalRevision == 0 ||
+			!validID(i.CredentialBindingRef) || i.CredentialBindingRevision == 0 {
+			return invalid("identity_binding")
+		}
+	case IdentityBindingLocalUser:
+		if !validID(i.LocalUserID) || i.PrincipalRef != "" || i.PrincipalRevision != 0 ||
+			i.CredentialBindingRef != "" || i.CredentialBindingRevision != 0 || i.CredentialVersion == 0 {
+			return invalid("identity_binding")
+		}
+	default:
+		return invalid("identity_binding_kind")
 	}
 	return nil
 }
@@ -180,20 +204,93 @@ func (v RevisionVector) canonical() RevisionVector {
 	return v
 }
 
+// PolicyFactRef binds an applied Autonomy aggregate to the exact immutable revision
+// used by the evaluator. Lists are canonicalized by Ref, then Revision.
+type PolicyFactRef struct {
+	Ref      string `json:"ref"`
+	Revision uint64 `json:"revision"`
+}
+
+func (r PolicyFactRef) Validate() error {
+	if !validID(r.Ref) || r.Revision == 0 {
+		return invalid("policy_fact_ref")
+	}
+	return nil
+}
+
+const PolicyDecisionVersion uint32 = 1
+
+// ActionPolicyDecision preserves the complete evaluator result for one exact Action version.
+// Operation-level policy is the restrictive composition of these per-action decisions.
+type ActionPolicyDecision struct {
+	Action          ActionRef                      `json:"action"`
+	Decision        string                         `json:"decision"`
+	Allowed         bool                           `json:"allowed"`
+	MutatingAllowed bool                           `json:"mutating_allowed"`
+	Risk            uint8                          `json:"risk"`
+	Effective       *autonomy.EffectiveConstraints `json:"effective,omitempty"`
+	ReasonCodes     []string                       `json:"reason_codes,omitempty"`
+	UnknownInputs   []string                       `json:"unknown_inputs,omitempty"`
+}
+
+func (d ActionPolicyDecision) Validate() error {
+	if err := d.Action.Validate(); err != nil || d.Risk > 100 {
+		return invalid("action_policy_decision")
+	}
+	switch autonomy.Mode(d.Decision) {
+	case autonomy.Observe, autonomy.Assisted, autonomy.Autonomous:
+	default:
+		return invalid("action_policy_decision")
+	}
+	if d.Effective == nil || d.Effective.Mode != autonomy.Mode(d.Decision) ||
+		d.MutatingAllowed && (!d.Allowed || autonomy.Mode(d.Decision) == autonomy.Observe) {
+		return invalid("action_policy_decision")
+	}
+	effective := autonomy.Constraints{
+		ModeCeiling: d.Effective.Mode, AllowedActions: d.Effective.AllowedActions,
+		DeniedActions: d.Effective.DeniedActions, MaxRisk: d.Effective.MaxRisk,
+		RequiredApprovals: d.Effective.RequiredApprovals, Budgets: d.Effective.Budgets,
+		AllowedTimeWindows:  d.Effective.AllowedTimeWindows,
+		RequireVerification: d.Effective.RequireVerification, RequireRecovery: d.Effective.RequireRecovery,
+		RequireAudit: d.Effective.RequireAudit,
+	}
+	if effective.Validate() != nil {
+		return invalid("action_policy_effective")
+	}
+	return nil
+}
+
 type PolicyDecision struct {
-	PolicyRef       string   `json:"policy_ref"`
-	PolicyRevision  uint64   `json:"policy_revision"`
-	ProfileRef      string   `json:"profile_ref,omitempty"`
-	ProfileRevision uint64   `json:"profile_revision,omitempty"`
-	BindingRef      string   `json:"binding_ref,omitempty"`
-	BindingRevision uint64   `json:"binding_revision,omitempty"`
-	Decision        string   `json:"decision"`
-	Risk            uint8    `json:"risk"`
-	ReasonCodes     []string `json:"reason_codes,omitempty"`
+	// Version 0 is the original single-reference wire representation. It remains
+	// readable so existing immutable Plans retain their original canonical digest.
+	// New Plans must use Version 1 and the complete reference lists below.
+	Version uint32 `json:"version,omitempty"`
+
+	// Legacy fields are retained only for decoding and digest verification of
+	// version-0 Plans. Version-1 decisions must leave them empty.
+	PolicyRef       string `json:"policy_ref,omitempty"`
+	PolicyRevision  uint64 `json:"policy_revision,omitempty"`
+	ProfileRef      string `json:"profile_ref,omitempty"`
+	ProfileRevision uint64 `json:"profile_revision,omitempty"`
+	BindingRef      string `json:"binding_ref,omitempty"`
+	BindingRevision uint64 `json:"binding_revision,omitempty"`
+
+	NoApplicablePolicy bool                           `json:"no_applicable_policy,omitempty"`
+	Policies           []PolicyFactRef                `json:"policies,omitempty"`
+	Profiles           []PolicyFactRef                `json:"profiles,omitempty"`
+	Bindings           []PolicyFactRef                `json:"bindings,omitempty"`
+	Decision           string                         `json:"decision"`
+	Allowed            bool                           `json:"allowed,omitempty"`
+	MutatingAllowed    bool                           `json:"mutating_allowed,omitempty"`
+	Effective          *autonomy.EffectiveConstraints `json:"effective,omitempty"`
+	Risk               uint8                          `json:"risk"`
+	ReasonCodes        []string                       `json:"reason_codes,omitempty"`
+	UnknownInputs      []string                       `json:"unknown_inputs,omitempty"`
+	ActionDecisions    []ActionPolicyDecision         `json:"action_decisions,omitempty"`
 }
 
 func (p PolicyDecision) Validate() error {
-	if !validID(p.PolicyRef) || p.PolicyRevision == 0 || p.Risk > 100 {
+	if p.Risk > 100 {
 		return invalid("policy_decision")
 	}
 	switch autonomy.Mode(p.Decision) {
@@ -201,23 +298,123 @@ func (p PolicyDecision) Validate() error {
 	default:
 		return invalid("policy_decision")
 	}
-	if (p.ProfileRef == "") != (p.ProfileRevision == 0) || (p.BindingRef == "") != (p.BindingRevision == 0) {
-		return invalid("policy_binding")
-	}
-	if p.ProfileRef != "" && !validID(p.ProfileRef) {
-		return invalid("profile_ref")
-	}
-	if p.BindingRef != "" && !validID(p.BindingRef) {
-		return invalid("binding_ref")
+	switch p.Version {
+	case 0:
+		// Backward-compatible validation of the frozen single-policy contract.
+		if p.NoApplicablePolicy || len(p.Policies) != 0 || len(p.Profiles) != 0 || len(p.Bindings) != 0 ||
+			!validID(p.PolicyRef) || p.PolicyRevision == 0 {
+			return invalid("legacy_policy_decision")
+		}
+		if (p.ProfileRef == "") != (p.ProfileRevision == 0) || (p.BindingRef == "") != (p.BindingRevision == 0) {
+			return invalid("policy_binding")
+		}
+		if p.ProfileRef != "" && !validID(p.ProfileRef) {
+			return invalid("profile_ref")
+		}
+		if p.BindingRef != "" && !validID(p.BindingRef) {
+			return invalid("binding_ref")
+		}
+	case PolicyDecisionVersion:
+		if len(p.ActionDecisions) == 0 {
+			return invalid("action_policy_decisions")
+		}
+		seenActions := make(map[ActionRef]bool, len(p.ActionDecisions))
+		for _, action := range p.ActionDecisions {
+			if err := action.Validate(); err != nil || seenActions[action.Action] {
+				return invalid("action_policy_decisions")
+			}
+			seenActions[action.Action] = true
+		}
+		if p.PolicyRef != "" || p.PolicyRevision != 0 || p.ProfileRef != "" || p.ProfileRevision != 0 ||
+			p.BindingRef != "" || p.BindingRevision != 0 {
+			return invalid("mixed_policy_decision_versions")
+		}
+		if p.NoApplicablePolicy {
+			if len(p.Policies) != 0 || len(p.Profiles) != 0 || len(p.Bindings) != 0 ||
+				autonomy.Mode(p.Decision) != autonomy.Observe || p.Risk != 0 || p.Allowed || p.MutatingAllowed ||
+				(p.Effective == nil || p.Effective.Mode != autonomy.Observe || p.Effective.MaxRisk != 0) ||
+				!containsString(p.ReasonCodes, "no_applicable_policy") {
+				return invalid("no_applicable_policy")
+			}
+			for _, action := range p.ActionDecisions {
+				if autonomy.Mode(action.Decision) != autonomy.Observe || action.Allowed || action.MutatingAllowed || action.Risk != 0 {
+					return invalid("no_applicable_policy_action")
+				}
+			}
+		} else if len(p.Policies) == 0 {
+			return invalid("policy_references")
+		}
+		if err := validatePolicyFactRefs(p.Policies); err != nil {
+			return err
+		}
+		if err := validatePolicyFactRefs(p.Profiles); err != nil {
+			return err
+		}
+		if err := validatePolicyFactRefs(p.Bindings); err != nil {
+			return err
+		}
+		if p.MutatingAllowed && !p.Allowed {
+			return invalid("policy_mutating_without_allow")
+		}
+		if p.Effective == nil || autonomy.Mode(p.Effective.Mode) != autonomy.Mode(p.Decision) || p.Effective.MaxRisk > 100 {
+			return invalid("policy_effective")
+		}
+		effective := autonomy.Constraints{
+			ModeCeiling: p.Effective.Mode, AllowedActions: p.Effective.AllowedActions,
+			DeniedActions: p.Effective.DeniedActions, MaxRisk: p.Effective.MaxRisk,
+			RequiredApprovals: p.Effective.RequiredApprovals, Budgets: p.Effective.Budgets,
+			AllowedTimeWindows:  p.Effective.AllowedTimeWindows,
+			RequireVerification: p.Effective.RequireVerification, RequireRecovery: p.Effective.RequireRecovery,
+			RequireAudit: p.Effective.RequireAudit,
+		}
+		if effective.Validate() != nil {
+			return invalid("policy_effective")
+		}
+		if p.NoApplicablePolicy && (p.Allowed || p.MutatingAllowed) {
+			return invalid("no_policy_allow")
+		}
+	default:
+		return invalid("policy_decision_version")
 	}
 	for _, x := range p.ReasonCodes {
 		if !validID(x) {
 			return invalid("reason_code")
 		}
 	}
-	p.ReasonCodes = append([]string(nil), p.ReasonCodes...)
-	sort.Strings(p.ReasonCodes)
+	for _, x := range p.UnknownInputs {
+		if !validID(x) {
+			return invalid("unknown_input")
+		}
+	}
 	return nil
+}
+
+func validatePolicyFactRefs(refs []PolicyFactRef) error {
+	type revisionKey struct {
+		ref      string
+		revision uint64
+	}
+	seen := make(map[revisionKey]struct{}, len(refs))
+	for _, ref := range refs {
+		if err := ref.Validate(); err != nil {
+			return err
+		}
+		key := revisionKey{ref: ref.Ref, revision: ref.Revision}
+		if _, ok := seen[key]; ok {
+			return invalid("duplicate_policy_fact_ref")
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 type ApprovalRequirements struct {
@@ -374,6 +571,25 @@ func (p Payload) Validate() error {
 	if err := p.Policy.Validate(); err != nil {
 		return err
 	}
+	if p.Policy.Version == PolicyDecisionVersion {
+		for _, identity := range p.Identities {
+			if identity.CredentialVersion == 0 {
+				return invalid("identity_credential_version")
+			}
+		}
+		if len(p.Policy.ActionDecisions) != len(p.Operation.Actions) {
+			return invalid("action_policy_decision_set")
+		}
+		seen := make(map[ActionRef]bool, len(p.Policy.ActionDecisions))
+		for _, decision := range p.Policy.ActionDecisions {
+			seen[decision.Action] = true
+		}
+		for _, action := range p.Operation.Actions {
+			if !seen[action.Action] {
+				return invalid("action_policy_decision_set")
+			}
+		}
+	}
 	if err := p.Approvals.Validate(); err != nil {
 		return err
 	}
@@ -394,8 +610,125 @@ func (p Payload) canonical() Payload {
 	for i := range p.Operation.Actions {
 		p.Operation.Actions[i].CanonicalInputs = append(json.RawMessage(nil), p.Operation.Actions[i].CanonicalInputs...)
 	}
-	p.Policy.ReasonCodes = uniqueSorted(p.Policy.ReasonCodes)
+	p.Policy = canonicalPolicyDecision(p.Policy)
 	return p
+}
+
+func canonicalPolicyDecision(in PolicyDecision) PolicyDecision {
+	out := in
+	out.ReasonCodes = uniqueSorted(in.ReasonCodes)
+	out.UnknownInputs = uniqueSorted(in.UnknownInputs)
+	if in.Effective != nil {
+		effective := canonicalEffectiveConstraints(*in.Effective)
+		out.Effective = &effective
+	}
+	out.Policies = canonicalPolicyFactRefs(in.Policies)
+	out.Profiles = canonicalPolicyFactRefs(in.Profiles)
+	out.Bindings = canonicalPolicyFactRefs(in.Bindings)
+	out.ActionDecisions = append([]ActionPolicyDecision(nil), in.ActionDecisions...)
+	for i := range out.ActionDecisions {
+		out.ActionDecisions[i].ReasonCodes = uniqueSorted(out.ActionDecisions[i].ReasonCodes)
+		out.ActionDecisions[i].UnknownInputs = uniqueSorted(out.ActionDecisions[i].UnknownInputs)
+		if in.ActionDecisions[i].Effective != nil {
+			effective := canonicalEffectiveConstraints(*in.ActionDecisions[i].Effective)
+			out.ActionDecisions[i].Effective = &effective
+		}
+	}
+	sort.Slice(out.ActionDecisions, func(i, j int) bool {
+		if out.ActionDecisions[i].Action.ID != out.ActionDecisions[j].Action.ID {
+			return out.ActionDecisions[i].Action.ID < out.ActionDecisions[j].Action.ID
+		}
+		return out.ActionDecisions[i].Action.Version < out.ActionDecisions[j].Action.Version
+	})
+	return out
+}
+
+func PolicyDecisionDigest(decision PolicyDecision) (string, error) {
+	if err := decision.Validate(); err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal(canonicalPolicyDecision(decision))
+	if err != nil {
+		return "", fmt.Errorf("%w: policy decision encoding", ErrInvalid)
+	}
+	return Digest(raw), nil
+}
+
+func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.EffectiveConstraints {
+	out := in
+	out.AllowedActions = append([]autonomy.ActionRef(nil), in.AllowedActions...)
+	out.DeniedActions = append([]autonomy.ActionRef(nil), in.DeniedActions...)
+	sort.Slice(out.AllowedActions, func(i, j int) bool {
+		if out.AllowedActions[i].ID != out.AllowedActions[j].ID {
+			return out.AllowedActions[i].ID < out.AllowedActions[j].ID
+		}
+		return out.AllowedActions[i].Version < out.AllowedActions[j].Version
+	})
+	sort.Slice(out.DeniedActions, func(i, j int) bool {
+		if out.DeniedActions[i].ID != out.DeniedActions[j].ID {
+			return out.DeniedActions[i].ID < out.DeniedActions[j].ID
+		}
+		return out.DeniedActions[i].Version < out.DeniedActions[j].Version
+	})
+	out.RequiredApprovals = uniqueSorted(in.RequiredApprovals)
+	out.Budgets = append([]autonomy.Budget(nil), in.Budgets...)
+	sort.Slice(out.Budgets, func(i, j int) bool {
+		a, b := out.Budgets[i], out.Budgets[j]
+		if a.Period != b.Period {
+			return a.Period < b.Period
+		}
+		if a.MaxExecutions != b.MaxExecutions {
+			return a.MaxExecutions < b.MaxExecutions
+		}
+		return a.MaxConcurrent < b.MaxConcurrent
+	})
+	out.AllowedTimeWindows = append([]autonomy.TimeWindow(nil), in.AllowedTimeWindows...)
+	for i := range out.AllowedTimeWindows {
+		out.AllowedTimeWindows[i].Days = append([]time.Weekday(nil), in.AllowedTimeWindows[i].Days...)
+		sort.Slice(out.AllowedTimeWindows[i].Days, func(a, b int) bool { return out.AllowedTimeWindows[i].Days[a] < out.AllowedTimeWindows[i].Days[b] })
+		out.AllowedTimeWindows[i].Days = compactWeekdays(out.AllowedTimeWindows[i].Days)
+	}
+	sort.Slice(out.AllowedTimeWindows, func(i, j int) bool {
+		a, b := out.AllowedTimeWindows[i], out.AllowedTimeWindows[j]
+		if a.StartMinute != b.StartMinute {
+			return a.StartMinute < b.StartMinute
+		}
+		if a.EndMinute != b.EndMinute {
+			return a.EndMinute < b.EndMinute
+		}
+		for k := 0; k < min(len(a.Days), len(b.Days)); k++ {
+			if a.Days[k] != b.Days[k] {
+				return a.Days[k] < b.Days[k]
+			}
+		}
+		return len(a.Days) < len(b.Days)
+	})
+	return out
+}
+
+func compactWeekdays(in []time.Weekday) []time.Weekday {
+	if len(in) < 2 {
+		return in
+	}
+	n := 1
+	for _, day := range in[1:] {
+		if day != in[n-1] {
+			in[n] = day
+			n++
+		}
+	}
+	return in[:n]
+}
+
+func canonicalPolicyFactRefs(in []PolicyFactRef) []PolicyFactRef {
+	out := append([]PolicyFactRef(nil), in...)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Ref != out[j].Ref {
+			return out[i].Ref < out[j].Ref
+		}
+		return out[i].Revision < out[j].Revision
+	})
+	return out
 }
 
 type Draft struct {
