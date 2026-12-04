@@ -342,7 +342,6 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 	}
 }
 
-
 func TestPostgresPhase3RevisionSourcesRejectIndexedDocumentDivergence(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
