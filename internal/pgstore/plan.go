@@ -286,7 +286,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			var auditEventID string
 			err := tx.QueryRow(ctx, `SELECT version,last_audit_event_id FROM principal_credentials
 				WHERE cluster_id=$1 AND principal_kind=$2 AND principal_id=$3 AND org_id=$4 AND team_id=$5
-				  AND binding_id=$6 AND expires_at IS NOT NULL AND expires_at > clock_timestamp()`,
+				  AND binding_id=$6 AND (expires_at IS NULL OR expires_at > clock_timestamp())`,
 				binding.ClusterID, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
 				binding.CredentialBindingRef).Scan(&current, &auditEventID)
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -326,8 +326,20 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			if current != item.Value || state != "active" {
 				return plan.ErrConflict
 			}
+			matchedPrincipal := false
+			for _, principal := range principalBindings {
+				if string(principal.Kind) == principalKind && principal.ID == principalID &&
+					principal.OrgID == owner.OrganizationID && principal.TeamID == teamID {
+					matchedPrincipal = true
+					break
+				}
+			}
+			if !matchedPrincipal {
+				return plan.ErrConflict
+			}
 			if owner.Kind == plan.OwnerTeam {
-				if principalKind != string(identity.PrincipalTeam) || teamID != owner.TeamID {
+				if !((principalKind == string(identity.PrincipalTeam) && teamID == owner.TeamID) ||
+					(principalKind == string(identity.PrincipalService) && teamID == "")) {
 					return plan.ErrConflict
 				}
 			} else if principalKind != string(identity.PrincipalService) || teamID != "" {
@@ -342,8 +354,8 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 		case "delegation", "authorization-delegation":
 			var current uint64
-			var state, ownerTeamID, auditEventID string
-			err := tx.QueryRow(ctx, `SELECT d.revision,d.state,d.owner_team_id,d.document->>'LastAuditEventID'
+			var state, ownerTeamID, servicePrincipalID, auditEventID string
+			err := tx.QueryRow(ctx, `SELECT d.revision,d.state,d.owner_team_id,d.service_principal_id,d.document->>'LastAuditEventID'
 				FROM authorization_delegations d
 				JOIN teams t ON t.id=d.owner_team_id AND t.org_id=d.org_id
 				JOIN technical_identities i ON i.principal_kind='service' AND i.principal_id=d.service_principal_id
@@ -352,7 +364,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 					(d.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
 					(d.document #>> '{Constraints,NotBefore}' IS NULL OR
 					 (d.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
-				item.Ref, owner.OrganizationID).Scan(&current, &state, &ownerTeamID, &auditEventID)
+				item.Ref, owner.OrganizationID).Scan(&current, &state, &ownerTeamID, &servicePrincipalID, &auditEventID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
 			}
@@ -362,7 +374,16 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			// Delegations are granted by, and scoped to, exactly one Team. They can
 			// never authorize an Organization-owned Plan, even when the Team belongs
 			// to the same Organization.
-			if current != item.Value || state != "active" || owner.Kind != plan.OwnerTeam || ownerTeamID != owner.TeamID {
+			matchedService := false
+			for _, principal := range principalBindings {
+				if principal.Kind == identity.PrincipalService && principal.ID == servicePrincipalID &&
+					principal.OrgID == owner.OrganizationID && principal.TeamID == "" {
+					matchedService = true
+					break
+				}
+			}
+			if current != item.Value || state != "active" || owner.Kind != plan.OwnerTeam ||
+				ownerTeamID != owner.TeamID || !matchedService {
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
