@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// TargetIdentity — идентичность Kubernetes-объекта (ADR-0040): ClusterID, GVK, namespace/name и UID.
+// TargetIdentity — идентичность Kubernetes-объекта (ADR-0040): ClusterID, GVR, Kind, namespace/name и UID. Resource — точное API resource имя и не выводится из Kind.
 // ResourceVersion сюда намеренно НЕ входит: это наблюдаемая версия, а не идентичность. Тип сравним (==) и
 // пригоден как ключ карты. После delete/recreate новый UID — другая идентичность при тех же namespace/name.
 type TargetIdentity struct {
@@ -28,7 +28,8 @@ func (t TargetIdentity) validate() error {
 	if !validID(t.ClusterID) {
 		return invalid("Target.ClusterID")
 	}
-	if !validAPIGroup(t.Group) || !validAPIVersion(t.Version) || !validKindName(t.Kind) {
+	if !validAPIGroup(t.Group) || !validAPIVersion(t.Version) || !validKindName(t.Kind) ||
+		(t.Resource != "" && !validDNSSubdomain(t.Resource)) {
 		return invalid("Target.GVK")
 	}
 	if t.Namespace != "" && !validDNSLabel(t.Namespace) {
