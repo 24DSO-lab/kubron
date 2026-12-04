@@ -99,7 +99,7 @@ func approvalFixture(p plan.Plan, owner plan.OwnerScope, id, auditID string, dec
 		ID: id, AuditEventID: auditID, PlanID: p.ID, PlanDigest: p.Digest, Owner: owner,
 		Approver: plan.ActorRef{Kind: "user", ID: "approver"}, Decision: decision,
 		Scope: []string{}, TargetDigest: p.Payload.Target.SnapshotDigest,
-		PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
+		PolicyRef:    p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
 		Risk: p.Payload.Policy.Risk, OccurredAt: at, RevokesEventID: revokeID,
 	}
 }
