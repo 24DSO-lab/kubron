@@ -93,6 +93,11 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		}
 		expected[identityKey] = binding.PrincipalRevision
 		bindingKey := "credential-binding/" + binding.CredentialBindingRef
+		if _, duplicate := identityBindings[binding.CredentialBindingRef]; duplicate {
+			// One credential binding is bound to exactly one cluster. Reusing the same
+			// durable binding for multiple Plan identity entries is ambiguous.
+			return plan.ErrConflict
+		}
 		if prior, ok := expected[bindingKey]; ok && prior != binding.CredentialBindingRevision {
 			return plan.ErrConflict
 		}
@@ -430,12 +435,22 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	// The durable intent must precede the protected commit and must describe this exact request.
 	var intentDigest, mutationID, actorKind, actorID, action, resourceType, resourceID string
 	if err = tx.QueryRow(ctx, `SELECT request_digest,mutation_id,actor_kind,actor_id,action,resource_type,resource_id
-		FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3`,
+		FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3 FOR UPDATE`,
 		req.AuditEventID, org, team).Scan(&intentDigest, &mutationID, &actorKind, &actorID, &action, &resourceType, &resourceID); err != nil ||
 		intentDigest != req.RequestDigest || mutationID != req.Plan.ID ||
 		actorKind != req.Plan.Payload.Provenance.Initiator.Kind || actorID != req.Plan.Payload.Provenance.Initiator.ID ||
 		action != plan.ActionCommit || resourceType != "plan" || resourceID != req.Plan.ID {
 		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	// AppendOutcome takes FOR SHARE on this intent row. Holding FOR UPDATE until the
+	// Plan transaction commits makes the audit outcome strictly follow the protected write.
+	var outcomeExists bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM critical_outcomes WHERE event_id=$1)`,
+		req.AuditEventID).Scan(&outcomeExists); err != nil {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	if outcomeExists {
+		return plan.CommitReceipt{}, plan.ErrConflict
 	}
 	raw, err := json.Marshal(req.Plan)
 	if err != nil {
@@ -606,12 +621,21 @@ func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerSco
 	// exact append request digest; a missing/foreign intent fails closed.
 	var intentDigest, mutationID, actorKind, actorID, action, resourceType, resourceID string
 	if err = tx.QueryRow(ctx, `SELECT request_digest,mutation_id,actor_kind,actor_id,action,resource_type,resource_id
-		FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3`,
+		FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3 FOR UPDATE`,
 		event.AuditEventID, org, team).Scan(&intentDigest, &mutationID, &actorKind, &actorID, &action, &resourceType, &resourceID); err != nil ||
 		intentDigest != digest || mutationID != event.ID ||
 		actorKind != event.Approver.Kind || actorID != event.Approver.ID ||
 		action != plan.ActionApprovalAppend || resourceType != "plan-approval" || resourceID != event.ID {
 		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	// Serialize the audit outcome after the append, just as CommitPlan does.
+	var outcomeExists bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM critical_outcomes WHERE event_id=$1)`,
+		event.AuditEventID).Scan(&outcomeExists); err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	if outcomeExists {
+		return plan.ApprovalReceipt{}, plan.ErrConflict
 	}
 
 	rows, err := tx.Query(ctx, `SELECT document FROM plan_approval_events
