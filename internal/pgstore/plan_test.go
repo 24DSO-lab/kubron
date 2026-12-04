@@ -1284,3 +1284,25 @@ func TestPostgresPlanRejectsReusedCredentialBindingAcrossClusters(t *testing.T) 
 		t.Fatalf("CommitPlan with one credential binding reused across clusters = %v, want conflict", err)
 	}
 }
+
+
+func TestPostgresPlanFailsClosedWhenOrganizationFenceIsMissing(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-missing-org-fence", "audit-missing-org-fence")
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+	if _, err := s.pool.Exec(ctx, `DELETE FROM organization_revision_fences WHERE organization_id=$1`, owner.OrganizationID); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "missing-org-fence-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	})
+	if !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("CommitPlan without an organization fence = %v, want unavailable", err)
+	}
+}
