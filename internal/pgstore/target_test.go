@@ -72,13 +72,32 @@ func TestTargetBackendSharedWithVisibility(t *testing.T) {
 	}
 }
 
+func withTargetSnapshotImmutabilityDisabled(t *testing.T, s *Store, fn func()) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.pool.Exec(ctx, `ALTER TABLE target_snapshots DISABLE TRIGGER target_snapshots_immutable`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := s.pool.Exec(context.Background(), `ALTER TABLE target_snapshots ENABLE TRIGGER target_snapshots_immutable`); err != nil {
+			t.Errorf("restore Target Snapshot immutability trigger: %v", err)
+		}
+	}()
+	fn()
+}
+
 func TestTargetBackendCorruptedRowsFailClosed(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	b := s.TargetBackend()
 	seed := func(t *testing.T) {
 		t.Helper()
-		if _, err := s.pool.Exec(ctx, `DELETE FROM target_snapshots; DELETE FROM target_groups`); err != nil {
+		withTargetSnapshotImmutabilityDisabled(t, s, func() {
+			if _, err := s.pool.Exec(ctx, `DELETE FROM target_snapshots`); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if _, err := s.pool.Exec(ctx, `DELETE FROM target_groups`); err != nil {
 			t.Fatal(err)
 		}
 		g, err := b.CreateGroup(ctx, targettest.ValidGroup("g1", tgOrgA))
@@ -123,9 +142,11 @@ func TestTargetBackendCorruptedRowsFailClosed(t *testing.T) {
 	} {
 		t.Run("snapshot "+name, func(t *testing.T) {
 			seed(t)
-			if _, err := s.pool.Exec(ctx, sql); err != nil {
-				t.Fatal(err)
-			}
+			withTargetSnapshotImmutabilityDisabled(t, s, func() {
+				if _, err := s.pool.Exec(ctx, sql); err != nil {
+					t.Fatal(err)
+				}
+			})
 			if _, err := b.GetSnapshot(ctx, tgViewer(tgOrgA, tgOrgB), "s1"); !errors.Is(err, target.ErrUnavailable) {
 				t.Fatalf("GetSnapshot on a corrupted row = %v, want unavailable", err)
 			}

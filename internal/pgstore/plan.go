@@ -1,0 +1,768 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package pgstore
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/jackc/pgx/v5"
+)
+
+// PlanRepository persists immutable Plans and their idempotency receipts in PostgreSQL.
+// The organization fence is the cross-process serialization point shared with domain triggers.
+type PlanRepository struct{ s *Store }
+
+var _ plan.CommitRepository = (*PlanRepository)(nil)
+
+func (s *Store) PlanRepository() (*PlanRepository, error) {
+	if s == nil || s.pool == nil || s.ready() != nil {
+		return nil, ErrNotInitialized
+	}
+	return &PlanRepository{s: s}, nil
+}
+
+func ownerArgs(o plan.OwnerScope) (string, string, string) {
+	return string(o.Kind), o.OrganizationID, o.TeamID
+}
+
+func decodePlan(raw []byte) (plan.Plan, error) {
+	var p plan.Plan
+	if err := json.Unmarshal(raw, &p); err != nil || p.Validate() != nil {
+		return plan.Plan{}, plan.ErrUnavailable
+	}
+	return p, nil
+}
+
+func decodeApproval(raw []byte) (plan.ApprovalEvent, error) {
+	var event plan.ApprovalEvent
+	if err := json.Unmarshal(raw, &event); err != nil || event.Validate() != nil {
+		return plan.ApprovalEvent{}, plan.ErrUnavailable
+	}
+	return event, nil
+}
+
+func validPlanDigest(value string) bool {
+	if len(value) != 71 || !strings.HasPrefix(value, "sha256:") {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
+	return err == nil
+}
+
+func validPlanIdempotencyKey(value string) bool {
+	return value != "" && len(value) <= 128 && !strings.ContainsAny(value, "/\\\x00")
+}
+
+func planRevisionScopeKey(owner plan.OwnerScope) string {
+	if owner.Kind == plan.OwnerTeam {
+		return "t|" + owner.OrganizationID + "|" + owner.TeamID
+	}
+	return "o|" + owner.OrganizationID + "|"
+}
+
+// validatePlanRevisionVector resolves the PostgreSQL-owned revision sources supported
+// by this adapter. Unknown domains fail closed until their durable writer participates
+// in the same organization fence and exposes an authoritative revision.
+func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
+	targetID := p.Payload.Target.TargetGroupID
+	targetRevision := p.Payload.Target.TargetGroupRevision
+	if targetID == "" || targetRevision == 0 {
+		return plan.ErrUnavailable
+	}
+
+	expected := map[string]uint64{
+		"target-group/" + targetID:                      targetRevision,
+		"autonomy-policy/" + p.Payload.Policy.PolicyRef: p.Payload.Policy.PolicyRevision,
+	}
+	identityBindings := make(map[string]plan.IdentityBinding, len(p.Payload.Identities))
+	for _, binding := range p.Payload.Identities {
+		identityKey := "identity/" + binding.PrincipalRef
+		if prior, ok := expected[identityKey]; ok && prior != binding.PrincipalRevision {
+			return plan.ErrConflict
+		}
+		expected[identityKey] = binding.PrincipalRevision
+		bindingKey := "credential-binding/" + binding.CredentialBindingRef
+		if _, duplicate := identityBindings[binding.CredentialBindingRef]; duplicate {
+			// One credential binding is bound to exactly one cluster. Reusing the same
+			// durable binding for multiple Plan identity entries is ambiguous.
+			return plan.ErrConflict
+		}
+		if prior, ok := expected[bindingKey]; ok && prior != binding.CredentialBindingRevision {
+			return plan.ErrConflict
+		}
+		expected[bindingKey] = binding.CredentialBindingRevision
+		identityBindings[binding.CredentialBindingRef] = binding
+	}
+	for _, item := range p.Payload.Revisions.Items {
+		switch item.Domain {
+		case "grant", "authorization-grant", "delegation", "authorization-delegation":
+			expected[item.Domain+"/"+item.Ref] = item.Value
+		}
+	}
+	if p.Payload.Policy.ProfileRef != "" {
+		expected["autonomy-profile/"+p.Payload.Policy.ProfileRef] = p.Payload.Policy.ProfileRevision
+	}
+	if p.Payload.Policy.BindingRef != "" {
+		expected["autonomy-binding/"+p.Payload.Policy.BindingRef] = p.Payload.Policy.BindingRevision
+	}
+	seen := make(map[string]bool, len(expected))
+	for _, item := range p.Payload.Revisions.Items {
+		key := item.Domain + "/" + item.Ref
+		want, required := expected[key]
+		if !required {
+			return plan.ErrUnavailable
+		}
+		if seen[key] || item.Value != want {
+			return plan.ErrConflict
+		}
+		switch item.Domain {
+		case "target-group":
+			var current uint64
+			err := tx.QueryRow(ctx, `SELECT revision FROM target_groups
+				WHERE id=$1 AND state='active' AND visible_to @> ARRAY[$2]::text[]`,
+				item.Ref, planRevisionScopeKey(owner)).Scan(&current)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value {
+				return plan.ErrConflict
+			}
+		case "autonomy-policy", "autonomy-profile", "autonomy-binding":
+			kind := strings.TrimPrefix(item.Domain, "autonomy-")
+			var current uint64
+			var lifecycle, ownerKind string
+			err := tx.QueryRow(ctx, `SELECT revision, lifecycle, owner_kind FROM autonomy_heads
+				WHERE kind=$1 AND owner_org_id=$2 AND owner_team_id=$3 AND id=$4`,
+				kind, owner.OrganizationID, owner.TeamID, item.Ref).Scan(&current, &lifecycle, &ownerKind)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value || lifecycle != "active" || ownerKind != string(owner.Kind) {
+				return plan.ErrConflict
+			}
+		case "identity":
+			principalKind := string(identity.PrincipalService)
+			if owner.Kind == plan.OwnerTeam {
+				principalKind = string(identity.PrincipalTeam)
+			}
+			var current uint64
+			var state, auditEventID string
+			err := tx.QueryRow(ctx, `SELECT revision,state,document->>'LastAuditEventID'
+				FROM technical_identities
+				WHERE principal_kind=$1 AND principal_id=$2 AND org_id=$3 AND owner_kind=$4 AND owner_team_id=$5`,
+				principalKind, item.Ref, owner.OrganizationID, string(owner.Kind), owner.TeamID).
+				Scan(&current, &state, &auditEventID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value || state != string(identity.IdentityActive) {
+				return plan.ErrConflict
+			}
+			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
+			if auditErr != nil {
+				return plan.ErrUnavailable
+			}
+			if !succeeded {
+				return plan.ErrConflict
+			}
+		case "credential-binding":
+			binding, ok := identityBindings[item.Ref]
+			if !ok {
+				return plan.ErrUnavailable
+			}
+			principalKind := string(identity.PrincipalService)
+			if owner.Kind == plan.OwnerTeam {
+				principalKind = string(identity.PrincipalTeam)
+			}
+			var current uint64
+			var state, storedPrincipalKind, storedPrincipalID, storedOrg, storedTeam, clusterID, auditEventID string
+			err := tx.QueryRow(ctx, `SELECT revision,state,principal_kind,principal_id,org_id,team_id,cluster_id,document->>'LastAuditEventID'
+				FROM identity_credential_bindings WHERE binding_id=$1 AND org_id=$2 AND team_id=$3`,
+				item.Ref, owner.OrganizationID, owner.TeamID).Scan(
+				&current, &state, &storedPrincipalKind, &storedPrincipalID, &storedOrg, &storedTeam, &clusterID, &auditEventID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value || state != string(identity.BindingActive) ||
+				storedPrincipalKind != principalKind || storedPrincipalID != binding.PrincipalRef ||
+				storedOrg != owner.OrganizationID || storedTeam != owner.TeamID || clusterID != binding.ClusterID {
+				return plan.ErrConflict
+			}
+			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
+			if auditErr != nil {
+				return plan.ErrUnavailable
+			}
+			if !succeeded {
+				return plan.ErrConflict
+			}
+			var clusterOwned bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(
+				SELECT 1 FROM clusters c JOIN teams t ON t.id=c.team_id
+				WHERE c.id=$1 AND t.org_id=$2 AND ($3='' OR t.id=$3))`,
+				clusterID, owner.OrganizationID, owner.TeamID).Scan(&clusterOwned); err != nil {
+				return plan.ErrUnavailable
+			}
+			if !clusterOwned {
+				return plan.ErrConflict
+			}
+		case "grant", "authorization-grant":
+			var current uint64
+			var state, principalKind, principalID, teamID, auditEventID string
+			err := tx.QueryRow(ctx, `SELECT g.revision,g.state,g.principal_kind,g.principal_id,g.team_id,g.document->>'LastAuditEventID'
+				FROM authorization_grants g
+				JOIN technical_identities i ON i.principal_kind=g.principal_kind AND i.principal_id=g.principal_id
+					AND i.org_id=g.org_id AND i.team_id=g.team_id AND i.state='active'
+				WHERE g.grant_id=$1 AND g.org_id=$2 AND
+					(g.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
+					(g.document #>> '{Constraints,NotBefore}' IS NULL OR
+					 (g.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
+				item.Ref, owner.OrganizationID).Scan(&current, &state, &principalKind, &principalID, &teamID, &auditEventID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value || state != "active" {
+				return plan.ErrConflict
+			}
+			if owner.Kind == plan.OwnerTeam {
+				if principalKind != string(identity.PrincipalTeam) || teamID != owner.TeamID {
+					return plan.ErrConflict
+				}
+			} else if principalKind != string(identity.PrincipalService) || teamID != "" {
+				return plan.ErrConflict
+			}
+			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
+			if auditErr != nil {
+				return plan.ErrUnavailable
+			}
+			if !succeeded {
+				return plan.ErrConflict
+			}
+		case "delegation", "authorization-delegation":
+			var current uint64
+			var state, ownerTeamID, auditEventID string
+			err := tx.QueryRow(ctx, `SELECT d.revision,d.state,d.owner_team_id,d.document->>'LastAuditEventID'
+				FROM authorization_delegations d
+				JOIN teams t ON t.id=d.owner_team_id AND t.org_id=d.org_id
+				JOIN technical_identities i ON i.principal_kind='service' AND i.principal_id=d.service_principal_id
+					AND i.org_id=d.org_id AND i.state='active'
+				WHERE d.delegation_id=$1 AND d.org_id=$2 AND
+					(d.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
+					(d.document #>> '{Constraints,NotBefore}' IS NULL OR
+					 (d.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
+				item.Ref, owner.OrganizationID).Scan(&current, &state, &ownerTeamID, &auditEventID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			// Delegations are granted by, and scoped to, exactly one Team. They can
+			// never authorize an Organization-owned Plan, even when the Team belongs
+			// to the same Organization.
+			if current != item.Value || state != "active" || owner.Kind != plan.OwnerTeam || ownerTeamID != owner.TeamID {
+				return plan.ErrConflict
+			}
+			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
+			if auditErr != nil {
+				return plan.ErrUnavailable
+			}
+			if !succeeded {
+				return plan.ErrConflict
+			}
+		default:
+			return plan.ErrUnavailable
+		}
+		seen[key] = true
+	}
+	if len(seen) != len(expected) {
+		return plan.ErrUnavailable
+	}
+	return nil
+}
+
+func criticalOutcomeSucceeded(ctx context.Context, tx pgx.Tx, orgID, eventID string) (bool, error) {
+	if eventID == "" {
+		return false, nil
+	}
+	var succeeded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id
+		WHERE o.event_id=$1 AND i.org_id=$2 AND o.result='succeeded')`, eventID, orgID).Scan(&succeeded); err != nil {
+		return false, err
+	}
+	return succeeded, nil
+}
+
+// validatePlanTargetSnapshot resolves the immutable snapshot row and verifies its canonical content digest.
+// A caller-supplied snapshot reference is never accepted as proof that the referenced bytes exist or match.
+func validatePlanTargetSnapshot(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
+	var (
+		groupID, ownerKind, ownerOrg, ownerTeam string
+		groupRevision                           int64
+		doc                                     []byte
+	)
+	err := tx.QueryRow(ctx, `SELECT group_id, group_revision, owner_kind, owner_org_id, owner_team_id, doc
+		FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(
+		&groupID, &groupRevision, &ownerKind, &ownerOrg, &ownerTeam, &doc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return plan.ErrConflict
+	}
+	if err != nil {
+		return plan.ErrUnavailable
+	}
+	var snapshot target.TargetSnapshot
+	if !strictJSON(doc, &snapshot) || snapshot.Validate() != nil || snapshot.ID != p.Payload.Target.SnapshotRef ||
+		snapshot.GroupID != groupID || snapshot.GroupRevision != uint64(groupRevision) ||
+		!ownerMatches(snapshot.Owner, ownerKind, ownerOrg, ownerTeam) {
+		return plan.ErrUnavailable
+	}
+	if snapshot.GroupID != p.Payload.Target.TargetGroupID || snapshot.GroupRevision != p.Payload.Target.TargetGroupRevision ||
+		ownerOrg != owner.OrganizationID || ownerTeam != owner.TeamID || string(owner.Kind) != ownerKind {
+		return plan.ErrConflict
+	}
+	canonical, err := json.Marshal(snapshot.Canonical())
+	if err != nil {
+		return plan.ErrUnavailable
+	}
+	if plan.Digest(canonical) != p.Payload.Target.SnapshotDigest {
+		return plan.ErrConflict
+	}
+	return nil
+}
+
+func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest) (plan.CommitReceipt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil ||
+		req.Plan.Validate() != nil || !req.Plan.Owner.Equal(req.Owner) ||
+		!validPlanIdempotencyKey(req.IdempotencyKey) || !validPlanDigest(req.RequestDigest) || req.AuditEventID == "" ||
+		req.AuditEventID != req.Plan.AuditEventID || req.Plan.Payload.Revisions.FenceDomain != "organization" ||
+		req.ExpectedRevisions.FenceDomain != "organization" {
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	expected, _ := json.Marshal(req.ExpectedRevisions)
+	actual, _ := json.Marshal(req.Plan.Payload.Revisions)
+	if string(expected) != string(actual) {
+		return plan.CommitReceipt{}, plan.ErrConflict
+	}
+
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	var fence uint64
+	if err = tx.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1 FOR UPDATE`, req.Owner.OrganizationID).Scan(&fence); err != nil {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	// The fence row alone is not proof that the requested owner scope still exists.
+	// Resolve it inside the same transaction after taking the fence lock: ownership
+	// transfers advance this fence in their own transaction, so this check is ordered
+	// before or after a transfer rather than racing through it.
+	var ownerExists bool
+	switch req.Owner.Kind {
+	case plan.OwnerOrganization:
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM organizations WHERE id=$1)`, req.Owner.OrganizationID).Scan(&ownerExists)
+	case plan.OwnerTeam:
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM teams WHERE id=$1 AND org_id=$2)`, req.Owner.TeamID, req.Owner.OrganizationID).Scan(&ownerExists)
+	default:
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	if err != nil {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	if !ownerExists {
+		return plan.CommitReceipt{}, plan.ErrNotFound
+	}
+	kind, org, team := ownerArgs(req.Owner)
+	var priorRaw []byte
+	var priorDigest, priorAudit string
+	err = tx.QueryRow(ctx, `SELECT p.document, i.request_digest, i.audit_event_id
+		FROM plan_idempotency i JOIN committed_plans p
+		  ON p.organization_id=i.organization_id AND p.owner_kind=i.owner_kind AND p.team_id=i.team_id AND p.plan_id=i.plan_id
+		WHERE i.organization_id=$1 AND i.owner_kind=$2 AND i.team_id=$3 AND i.idempotency_key=$4`,
+		org, kind, team, req.IdempotencyKey).Scan(&priorRaw, &priorDigest, &priorAudit)
+	if err == nil {
+		if priorDigest != req.RequestDigest {
+			return plan.CommitReceipt{}, plan.ErrConflict
+		}
+		p, decodeErr := decodePlan(priorRaw)
+		if decodeErr != nil || !p.Owner.Equal(req.Owner) || p.AuditEventID != priorAudit {
+			return plan.CommitReceipt{}, plan.ErrUnavailable
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return plan.CommitReceipt{}, plan.ErrUnavailable
+		}
+		return plan.CommitReceipt{Plan: p, AuditEventID: priorAudit, RequestDigest: priorDigest, Replayed: true}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	// A replay is resolved before checking the current fence: unrelated later writes
+	// must not invalidate an already committed idempotency receipt.
+	if fence != req.ExpectedRevisions.FenceRevision {
+		return plan.CommitReceipt{}, plan.ErrConflict
+	}
+	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan); err != nil {
+		return plan.CommitReceipt{}, err
+	}
+	if err = validatePlanTargetSnapshot(ctx, tx, req.Owner, req.Plan); err != nil {
+		return plan.CommitReceipt{}, err
+	}
+
+	// The durable intent must precede the protected commit and must describe this exact request.
+	var intentDigest, mutationID, actorKind, actorID, action, resourceType, resourceID string
+	if err = tx.QueryRow(ctx, `SELECT request_digest,mutation_id,actor_kind,actor_id,action,resource_type,resource_id
+		FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3 FOR UPDATE`,
+		req.AuditEventID, org, team).Scan(&intentDigest, &mutationID, &actorKind, &actorID, &action, &resourceType, &resourceID); err != nil ||
+		intentDigest != req.RequestDigest || mutationID != req.Plan.ID ||
+		actorKind != req.Plan.Payload.Provenance.Initiator.Kind || actorID != req.Plan.Payload.Provenance.Initiator.ID ||
+		action != plan.ActionCommit || resourceType != "plan" || resourceID != req.Plan.ID {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	// AppendOutcome takes FOR SHARE on this intent row. Holding FOR UPDATE until the
+	// Plan transaction commits makes the audit outcome strictly follow the protected write.
+	var outcomeExists bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM critical_outcomes WHERE event_id=$1)`,
+		req.AuditEventID).Scan(&outcomeExists); err != nil {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	if outcomeExists {
+		return plan.CommitReceipt{}, plan.ErrConflict
+	}
+	raw, err := json.Marshal(req.Plan)
+	if err != nil {
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO committed_plans (plan_id,organization_id,owner_kind,team_id,digest,audit_event_id,document)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`, req.Plan.ID, org, kind, team, req.Plan.Digest, req.AuditEventID, raw)
+	if err != nil {
+		if isUnique(err) {
+			return plan.CommitReceipt{}, plan.ErrConflict
+		}
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO plan_idempotency (organization_id,owner_kind,team_id,idempotency_key,request_digest,plan_id,audit_event_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`, org, kind, team, req.IdempotencyKey, req.RequestDigest, req.Plan.ID, req.AuditEventID)
+	if err != nil {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	if err = tx.Commit(ctx); err != nil {
+		// PostgreSQL may have committed even when the client lost the COMMIT response.
+		// The caller must reconcile through the durable idempotency receipt, never retry
+		// the mutation as a fresh operation.
+		return plan.CommitReceipt{}, audit.ErrOutcomeUnknown
+	}
+	return plan.CommitReceipt{Plan: req.Plan, AuditEventID: req.AuditEventID, RequestDigest: req.RequestDigest}, nil
+}
+
+func (r *PlanRepository) GetCommitByIdempotency(ctx context.Context, o plan.OwnerScope, key string) (plan.CommitReceipt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || !validPlanIdempotencyKey(key) {
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	kind, org, team := ownerArgs(o)
+	var raw []byte
+	var digest, auditID string
+	err := r.s.pool.QueryRow(ctx, `SELECT p.document,i.request_digest,i.audit_event_id FROM plan_idempotency i
+		JOIN committed_plans p ON p.organization_id=i.organization_id AND p.owner_kind=i.owner_kind AND p.team_id=i.team_id AND p.plan_id=i.plan_id
+		WHERE i.organization_id=$1 AND i.owner_kind=$2 AND i.team_id=$3 AND i.idempotency_key=$4`, org, kind, team, key).Scan(&raw, &digest, &auditID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return plan.CommitReceipt{}, plan.ErrNotFound
+	}
+	if err != nil {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	p, err := decodePlan(raw)
+	if err != nil || !p.Owner.Equal(o) || p.AuditEventID != auditID {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	return plan.CommitReceipt{Plan: p, AuditEventID: auditID, RequestDigest: digest, Replayed: true}, nil
+}
+
+func (r *PlanRepository) GetPlan(ctx context.Context, o plan.OwnerScope, id string) (plan.Plan, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || id == "" {
+		return plan.Plan{}, plan.ErrInvalid
+	}
+	kind, org, team := ownerArgs(o)
+	var raw []byte
+	err := r.s.pool.QueryRow(ctx, `SELECT document FROM committed_plans WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4`, org, kind, team, id).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return plan.Plan{}, plan.ErrNotFound
+	}
+	if err != nil {
+		return plan.Plan{}, plan.ErrUnavailable
+	}
+	p, err := decodePlan(raw)
+	if err != nil || !p.Owner.Equal(o) || p.ID != id {
+		return plan.Plan{}, plan.ErrUnavailable
+	}
+	return p, nil
+}
+
+// GetApprovalByIdempotency returns the original immutable event for an identical retry.
+// The tenant predicates intentionally make foreign-tenant keys indistinguishable from missing keys.
+func (r *PlanRepository) GetApprovalByIdempotency(ctx context.Context, owner plan.OwnerScope, key string) (plan.ApprovalReceipt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil || !validPlanIdempotencyKey(key) {
+		return plan.ApprovalReceipt{}, plan.ErrInvalid
+	}
+	kind, org, team := ownerArgs(owner)
+	var raw []byte
+	var digest string
+	err := r.s.pool.QueryRow(ctx, `SELECT e.document, i.request_digest
+		FROM plan_approval_idempotency i
+		JOIN plan_approval_events e ON e.organization_id=i.organization_id
+		 AND e.owner_kind=i.owner_kind AND e.team_id=i.team_id
+		 AND e.plan_id=i.plan_id AND e.event_id=i.event_id
+		WHERE i.organization_id=$1 AND i.owner_kind=$2 AND i.team_id=$3 AND i.idempotency_key=$4`,
+		org, kind, team, key).Scan(&raw, &digest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return plan.ApprovalReceipt{}, plan.ErrNotFound
+	}
+	if err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	event, err := decodeApproval(raw)
+	if err != nil || !event.Owner.Equal(owner) {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	return plan.ApprovalReceipt{Event: event, RequestDigest: digest}, nil
+}
+
+// AppendApproval serializes all appends for one Plan by locking its committed row. A
+// transaction-scoped advisory lock additionally serializes reuse of an idempotency key,
+// including concurrent retries that target different Plans in the same tenant.
+func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, digest string, event plan.ApprovalEvent) (plan.ApprovalReceipt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil ||
+		!validPlanIdempotencyKey(key) || !validPlanDigest(digest) || !event.Owner.Equal(owner) ||
+		event.Validate() != nil {
+		return plan.ApprovalReceipt{}, plan.ErrInvalid
+	}
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	kind, org, team := ownerArgs(owner)
+	lockKey := fmt.Sprintf("%d:%s%d:%s%d:%s%d:%s", len(org), org, len(kind), kind, len(team), team, len(key), key)
+	var lockAcquired int
+	if err = tx.QueryRow(ctx, `SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended($1, 0))) AS held`, lockKey).Scan(&lockAcquired); err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+
+	var priorRaw []byte
+	var priorDigest string
+	err = tx.QueryRow(ctx, `SELECT e.document, i.request_digest
+		FROM plan_approval_idempotency i
+		JOIN plan_approval_events e ON e.organization_id=i.organization_id
+		 AND e.owner_kind=i.owner_kind AND e.team_id=i.team_id
+		 AND e.plan_id=i.plan_id AND e.event_id=i.event_id
+		WHERE i.organization_id=$1 AND i.owner_kind=$2 AND i.team_id=$3 AND i.idempotency_key=$4`,
+		org, kind, team, key).Scan(&priorRaw, &priorDigest)
+	if err == nil {
+		if priorDigest != digest {
+			return plan.ApprovalReceipt{}, plan.ErrConflict
+		}
+		prior, decodeErr := decodeApproval(priorRaw)
+		if decodeErr != nil || !prior.Owner.Equal(owner) {
+			return plan.ApprovalReceipt{}, plan.ErrUnavailable
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return plan.ApprovalReceipt{}, plan.ErrUnavailable
+		}
+		return plan.ApprovalReceipt{Event: prior, RequestDigest: priorDigest}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+
+	// Locking the Plan row is the append-order serialization boundary. It also prevents
+	// concurrent revoke requests from both observing the same unrevoked approval.
+	var planRaw []byte
+	if err = tx.QueryRow(ctx, `SELECT document FROM committed_plans
+		WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4 FOR UPDATE`,
+		org, kind, team, event.PlanID).Scan(&planRaw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return plan.ApprovalReceipt{}, plan.ErrApproval
+		}
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	committed, err := decodePlan(planRaw)
+	if err != nil || !committed.Owner.Equal(owner) || committed.ID != event.PlanID {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	if err = plan.ValidateApprovalForPlan(committed, event); err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrApproval
+	}
+
+	// Every approval has its own durable Critical Audit intent. Its digest must be the
+	// exact append request digest; a missing/foreign intent fails closed.
+	var intentDigest, mutationID, actorKind, actorID, action, resourceType, resourceID string
+	if err = tx.QueryRow(ctx, `SELECT request_digest,mutation_id,actor_kind,actor_id,action,resource_type,resource_id
+		FROM critical_intents WHERE event_id=$1 AND org_id=$2 AND team_id=$3 FOR UPDATE`,
+		event.AuditEventID, org, team).Scan(&intentDigest, &mutationID, &actorKind, &actorID, &action, &resourceType, &resourceID); err != nil ||
+		intentDigest != digest || mutationID != event.ID ||
+		actorKind != event.Approver.Kind || actorID != event.Approver.ID ||
+		action != plan.ActionApprovalAppend || resourceType != "plan-approval" || resourceID != event.ID {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	// Serialize the audit outcome after the append, just as CommitPlan does.
+	var outcomeExists bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM critical_outcomes WHERE event_id=$1)`,
+		event.AuditEventID).Scan(&outcomeExists); err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	if outcomeExists {
+		return plan.ApprovalReceipt{}, plan.ErrConflict
+	}
+
+	rows, err := tx.Query(ctx, `SELECT document FROM plan_approval_events
+		WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4
+		ORDER BY sequence_no ASC`, org, kind, team, event.PlanID)
+	if err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	events := make([]plan.ApprovalEvent, 0, 8)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			rows.Close()
+			return plan.ApprovalReceipt{}, plan.ErrUnavailable
+		}
+		existing, err := decodeApproval(raw)
+		if err != nil {
+			rows.Close()
+			return plan.ApprovalReceipt{}, plan.ErrUnavailable
+		}
+		events = append(events, existing)
+	}
+	if rows.Err() != nil {
+		rows.Close()
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	rows.Close()
+
+	now := time.Now().UTC()
+	if !now.Before(committed.Payload.Expiry.CommitExpiresAt) ||
+		(!committed.Payload.Expiry.ApprovalExpiresAt.IsZero() && !now.Before(committed.Payload.Expiry.ApprovalExpiresAt)) ||
+		(!event.ExpiresAt.IsZero() && !now.Before(event.ExpiresAt)) {
+		return plan.ApprovalReceipt{}, plan.ErrApproval
+	}
+	if event.Decision == plan.DecisionRevoke {
+		var target *plan.ApprovalEvent
+		transitioned := make(map[string]bool, len(events))
+		for i := range events {
+			existing := events[i]
+			if existing.ID == event.RevokesEventID {
+				copy := existing
+				target = &copy
+			}
+			if existing.Decision == plan.DecisionRevoke || existing.Decision == plan.DecisionExpire {
+				transitioned[existing.RevokesEventID] = true
+			}
+		}
+		if target == nil || target.Decision != plan.DecisionApprove ||
+			target.PlanID != event.PlanID || target.PlanDigest != event.PlanDigest ||
+			!target.Owner.Equal(event.Owner) || transitioned[target.ID] ||
+			(!target.ExpiresAt.IsZero() && !now.Before(target.ExpiresAt)) {
+			return plan.ApprovalReceipt{}, plan.ErrApproval
+		}
+	}
+	events = append(events, event)
+	// Re-validate the complete append-only sequence, including the requirement that a
+	// revoke/expire references one earlier approval and that an event is transitioned once.
+	if _, err := plan.EffectiveApproval(committed, events, committed.CommittedAt); err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrApproval
+	}
+
+	raw, err := json.Marshal(event)
+	if err != nil {
+		return plan.ApprovalReceipt{}, plan.ErrInvalid
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO plan_approval_events
+		(organization_id,owner_kind,team_id,plan_id,event_id,decision,revokes_event_id,audit_event_id,document)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
+		org, kind, team, event.PlanID, event.ID, string(event.Decision), event.RevokesEventID, event.AuditEventID, string(raw))
+	if err != nil {
+		if isUnique(err) {
+			return plan.ApprovalReceipt{}, plan.ErrConflict
+		}
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO plan_approval_idempotency
+		(organization_id,owner_kind,team_id,idempotency_key,request_digest,plan_id,event_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`, org, kind, team, key, digest, event.PlanID, event.ID)
+	if err != nil {
+		if isUnique(err) {
+			return plan.ApprovalReceipt{}, plan.ErrConflict
+		}
+		return plan.ApprovalReceipt{}, plan.ErrUnavailable
+	}
+	if err = tx.Commit(ctx); err != nil {
+		// The append may already be durable. Reconcile by the tenant-scoped
+		// idempotency key before attempting any new append.
+		return plan.ApprovalReceipt{}, audit.ErrOutcomeUnknown
+	}
+	return plan.ApprovalReceipt{Event: event, RequestDigest: digest}, nil
+}
+
+// ListApprovals returns a validated snapshot in durable append order (oldest first).
+func (r *PlanRepository) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID string) ([]plan.ApprovalEvent, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil || planID == "" {
+		return nil, plan.ErrInvalid
+	}
+	kind, org, team := ownerArgs(owner)
+	rows, err := r.s.pool.Query(ctx, `SELECT document FROM plan_approval_events
+		WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4
+		ORDER BY sequence_no ASC`, org, kind, team, planID)
+	if err != nil {
+		return nil, plan.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]plan.ApprovalEvent, 0, 8)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, plan.ErrUnavailable
+		}
+		event, err := decodeApproval(raw)
+		if err != nil || !event.Owner.Equal(owner) || event.PlanID != planID {
+			return nil, plan.ErrUnavailable
+		}
+		out = append(out, event)
+	}
+	if rows.Err() != nil {
+		return nil, plan.ErrUnavailable
+	}
+	return out, nil
+}
+
+// String makes accidental logging of the repository harmless.
+func (r *PlanRepository) String() string {
+	return fmt.Sprintf("PostgreSQL PlanRepository(%p)", r.s)
+}

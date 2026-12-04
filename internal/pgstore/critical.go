@@ -251,3 +251,21 @@ func (r criticalRecorder) ListPending(ctx context.Context, orgID string, limit i
 	}
 	return out, nil
 }
+
+// GetIntent implements audit.CriticalIntentReader. The organization predicate keeps
+// cross-tenant event identifiers indistinguishable from missing records.
+func (r criticalRecorder) GetIntent(ctx context.Context, orgID, eventID string) (audit.CriticalIntent, error) {
+	if err := ctx.Err(); err != nil {
+		return audit.CriticalIntent{}, err
+	}
+	if err := checkCriticalIDs(orgID, eventID); err != nil {
+		return audit.CriticalIntent{}, err
+	}
+	in, err := scanCriticalIntent(r.s.pool.QueryRow(ctx, `
+		SELECT `+criticalIntentCols+` FROM critical_intents
+		WHERE event_id = $1 AND org_id = $2`, eventID, orgID))
+	if errors.Is(err, audit.ErrCriticalNotFound) {
+		return audit.CriticalIntent{}, audit.ErrCriticalNotFound
+	}
+	return in, err
+}

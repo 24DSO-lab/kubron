@@ -94,6 +94,11 @@ func (s *Store) Init(ctx context.Context) error {
 			ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, DefaultName).Scan(&s.orgID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO organization_revision_fences (organization_id, revision)
+			VALUES ($1, 1) ON CONFLICT (organization_id) DO NOTHING`, s.orgID); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `
 			INSERT INTO teams (org_id, name) VALUES ($1, $2)
 			ON CONFLICT (org_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, s.orgID, DefaultName).Scan(&s.teamID)

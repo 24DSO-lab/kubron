@@ -595,7 +595,7 @@ jobs:
     needs: [changes, build-web]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.verified != 'true' && needs.build-web.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -796,14 +796,10 @@ jobs:
         with:
           browsers: chromium
 
-      # --with-deps ставит системные пакеты через apt: при сбое зеркала без таймаута шаг висел до конца job'а
+      # Keep apt/browser installation in one process. Timing out and retrying --with-deps
+      # can leave apt-get running in the background and make retries fail on dpkg's lock.
       - name: Playwright browsers
-        run: |
-          for attempt in 1 2 3; do
-            timeout 600 npx playwright install --with-deps chromium && exit 0
-            echo "::warning::playwright install, попытка $attempt из 3: ошибка или таймаут"
-          done
-          exit 1
+        run: npx playwright install --with-deps chromium
         working-directory: frontend
 
       - name: Playwright
@@ -839,7 +835,7 @@ jobs:
     needs: [changes, build-web]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.verified != 'true' && needs.build-web.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # Сервисный режим (БД): первичная настройка по сети требует токен (internal/server/setup.go)
       E2E_SETUP_TOKEN: e2e-setup-token-0123456789
@@ -900,14 +896,10 @@ jobs:
         with:
           browsers: chromium
 
-      # --with-deps ставит системные пакеты через apt: при сбое зеркала без таймаута шаг висел до конца job'а
+      # Keep apt/browser installation in one process. Timing out and retrying --with-deps
+      # can leave apt-get running in the background and make retries fail on dpkg's lock.
       - name: Playwright browsers
-        run: |
-          for attempt in 1 2 3; do
-            timeout 300 npx playwright install --with-deps chromium && exit 0
-            echo "::warning::playwright install, попытка $attempt из 3: ошибка или таймаут"
-          done
-          exit 1
+        run: npx playwright install --with-deps chromium
         working-directory: frontend
 
       - name: Playwright (teams)
@@ -933,7 +925,7 @@ jobs:
     needs: [changes, build-web]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.verified != 'true' && needs.build-web.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # Сервисный режим (БД): первичная настройка по сети требует токен (internal/server/setup.go)
       E2E_SETUP_TOKEN: e2e-setup-token-0123456789
