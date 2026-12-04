@@ -533,11 +533,17 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			ObjectUID:resolved.Identity.UID, ActionID:action.Action.ID, ActionVersion:action.Action.Version,
 			TargetGroupID:snapshot.GroupID,
 		}
+		actionPolicies := make(map[string]uint64)
+		actionProfiles := make(map[string]uint64)
+		actionBindings := make(map[string]uint64)
 		for _, policy := range policies {
 			if policy.Lifecycle != autonomy.Active { continue }
 			applies, err := plan.AutonomyScopeApplies(policy.Scope, scope, snapshot.GroupID, resolved)
 			if err != nil { return plan.ErrConflict }
-			if applies { expectedPolicies[policy.ID] = policy.Revision }
+			if applies {
+				expectedPolicies[policy.ID] = policy.Revision
+				actionPolicies[policy.ID] = policy.Revision
+			}
 		}
 		profileIDs := make(map[string]bool)
 		for _, binding := range bindings {
@@ -546,6 +552,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			if err != nil { return plan.ErrConflict }
 			if applies {
 				expectedBindings[binding.ID] = binding.Revision
+				actionBindings[binding.ID] = binding.Revision
 				profileIDs[binding.ProfileID] = true
 			}
 		}
@@ -554,12 +561,26 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			for _, profile := range profiles {
 				if profile.ID == id && profile.Lifecycle == autonomy.Active {
 					expectedProfiles[id] = profile.Revision
+					actionProfiles[id] = profile.Revision
 					found = true
 					break
 				}
 			}
 			if !found { return plan.ErrConflict }
 		}
+		actionDecisionFound := false
+		for _, actionDecision := range p.Payload.Policy.ActionDecisions {
+			if actionDecision.Action == action.Action {
+				if !planFactRefsEqual(actionDecision.Policies, actionPolicies) ||
+					!planFactRefsEqual(actionDecision.Profiles, actionProfiles) ||
+					!planFactRefsEqual(actionDecision.Bindings, actionBindings) {
+					return plan.ErrConflict
+				}
+				actionDecisionFound = true
+				break
+			}
+		}
+		if !actionDecisionFound { return plan.ErrConflict }
 	}
 	decision := p.Payload.Policy
 	if decision.NoApplicablePolicy {
