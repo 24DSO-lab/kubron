@@ -932,3 +932,83 @@ func TestPostgresPlanCommitValidatesCurrentTargetGroupRevision(t *testing.T) {
 		t.Fatalf("stale target group revision commit = %v, want conflict", err)
 	}
 }
+
+func TestPostgresPlanCommitValidatesCurrentAutonomyProfileAndBindingRevisions(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, _ := pgPlanFixture(t, s, "plan-profile-binding", "audit-plan-profile-binding")
+	profileID := "profile-plan-profile-binding"
+	bindingID := "binding-plan-profile-binding"
+	for _, row := range []struct{ kind, id, profile string }{
+		{kind: "profile", id: profileID},
+		{kind: "binding", id: bindingID, profile: profileID},
+	} {
+		if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_heads
+			(kind, owner_kind, owner_org_id, owner_team_id, id, revision, lifecycle, profile_id)
+			VALUES ($1,$2,$3,$4,$5,1,'active',$6)`, row.kind, string(owner.Kind), owner.OrganizationID, owner.TeamID, row.id, row.profile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.Payload.Policy.ProfileRef = profileID
+	p.Payload.Policy.ProfileRevision = 1
+	p.Payload.Policy.BindingRef = bindingID
+	p.Payload.Policy.BindingRevision = 1
+	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items,
+		plan.Revision{Domain: "autonomy-profile", Ref: profileID, Value: 1},
+		plan.Revision{Domain: "autonomy-binding", Ref: bindingID, Value: 1},
+	)
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil {
+		t.Fatal(err)
+	}
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	requestDigest := plan.Digest([]byte("profile-binding-commit"))
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "profile-binding-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}); err != nil {
+		t.Fatalf("current profile and binding revisions should commit: %v", err)
+	}
+}
+
+func TestPostgresPlanCommitRejectsMismatchedTargetSnapshotDigest(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, _ := pgPlanFixture(t, s, "plan-snapshot-digest", "audit-plan-snapshot-digest")
+	p.Payload.Target.SnapshotDigest = plan.Digest([]byte("different snapshot"))
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	requestDigest := plan.Digest([]byte("snapshot-digest-mismatch"))
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "snapshot-digest-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	}); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("mismatched Target Snapshot digest = %v, want conflict", err)
+	}
+}
+
+func TestPostgresTargetSnapshotsAreImmutable(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, _, _ := pgPlanFixture(t, s, "plan-immutable-snapshot", "audit-immutable-snapshot")
+	if _, err := s.pool.Exec(ctx, `UPDATE target_snapshots SET doc='{}'::jsonb WHERE id=$1`, p.Payload.Target.SnapshotRef); err == nil {
+		t.Fatal("updating a published Target Snapshot unexpectedly succeeded")
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef); err == nil {
+		t.Fatal("deleting a published Target Snapshot unexpectedly succeeded")
+	}
+}
