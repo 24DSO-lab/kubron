@@ -317,7 +317,6 @@ func TestPolicyDecisionLegacyCanonicalEncodingIsUnchanged(t *testing.T) {
 	}
 }
 
-
 func TestPolicyDecisionVersionOneRequiresExactPerActionReferenceUnion(t *testing.T) {
 	base := PolicyDecision{
 		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Allowed: true,
@@ -393,19 +392,29 @@ func TestPolicyDecisionVersionOneLegacyWithoutPerActionReferencesKeepsCanonicalD
 		t.Fatalf("legacy version-one decision rejected: %v", err)
 	}
 	before, err := json.Marshal(legacy)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	after, err := json.Marshal(canonicalPolicyDecision(legacy))
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(before) != string(after) {
 		t.Fatalf("legacy canonical representation changed: before=%s after=%s", before, after)
 	}
 	first, err := PolicyDecisionDigest(legacy)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	const legacyDigest = "sha256:350b95d063387b767a76a11b980e21f49c5b1137eeee752bd1f7470aa8867c3b"
 	if first != legacyDigest {
 		t.Fatalf("legacy version-one canonical digest changed: got %s, want %s", first, legacyDigest)
 	}
 	second, err := PolicyDecisionDigest(canonicalPolicyDecision(legacy))
-	if err != nil { t.Fatal(err) }
-	if first != second { t.Fatalf("legacy canonical digest changed: %s != %s", first, second) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Fatalf("legacy canonical digest changed: %s != %s", first, second)
+	}
 }
