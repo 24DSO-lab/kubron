@@ -14,7 +14,7 @@ import (
 func TestDesktopPlanAPIIsExportedAndUsesCurrentSessionIdentity(t *testing.T) {
 	methods := reflect.TypeOf((*App)(nil))
 	for _, name := range []string{
-		"CreatePlanDraft", "UpdatePlanDraft", "CommitPlanDraft", "GetPlan",
+		"CreatePlanDraft", "UpdatePlanDraft", "CommitPlanDraft", "GetPlanDraft", "GetPlan",
 		"AppendPlanApproval", "GetPlanApprovalState",
 	} {
 		if _, ok := methods.MethodByName(name); !ok {
