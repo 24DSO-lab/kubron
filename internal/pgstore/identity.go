@@ -158,6 +158,18 @@ func (b *IdentityBackend) Create(ctx context.Context, in identity.Identity) (ide
 	if err != nil {
 		return identity.Identity{}, err
 	}
+	if owner.Kind == identity.OwnerTeam {
+		var teamExists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM teams WHERE id=$1 AND org_id=$2)`,
+			owner.TeamID, owner.OrgID).Scan(&teamExists); err != nil {
+			_ = tx.Rollback(context.Background())
+			return identity.Identity{}, identity.ErrUnavailable
+		}
+		if !teamExists {
+			_ = tx.Rollback(context.Background())
+			return identity.Identity{}, identity.ErrNotFound
+		}
+	}
 	current, readErr := loadIdentity(ctx, tx, in.Ref, true)
 	if readErr == nil {
 		if current.Revision == 1 && current.LastMutationID == in.LastMutationID &&
@@ -375,11 +387,20 @@ func (b *IdentityBackend) PutBinding(ctx context.Context, in identity.Credential
 		_ = tx.Rollback(context.Background())
 		return identity.CredentialBinding{}, err
 	}
-	var clusterExists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM clusters WHERE id=$1)`, in.ClusterID).Scan(&clusterExists); err != nil || !clusterExists {
+	var clusterOrg, clusterTeam string
+	if err := tx.QueryRow(ctx, `SELECT t.org_id,t.id FROM clusters c JOIN teams t ON t.id=c.team_id WHERE c.id=$1`,
+		in.ClusterID).Scan(&clusterOrg, &clusterTeam); err != nil {
 		_ = tx.Rollback(context.Background())
-		if err != nil { return identity.CredentialBinding{}, identity.ErrUnavailable }
+		if errors.Is(err, pgx.ErrNoRows) { return identity.CredentialBinding{}, identity.ErrNotFound }
+		return identity.CredentialBinding{}, identity.ErrUnavailable
+	}
+	if clusterOrg != owner.OrgID {
+		_ = tx.Rollback(context.Background())
 		return identity.CredentialBinding{}, identity.ErrNotFound
+	}
+	if in.Principal.Kind == identity.PrincipalTeam && clusterTeam != owner.TeamID {
+		_ = tx.Rollback(context.Background())
+		return identity.CredentialBinding{}, identity.ErrInvalid
 	}
 	var live int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM identity_credential_bindings
