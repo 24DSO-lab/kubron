@@ -312,7 +312,7 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 	}
 	baseAudit := s.CriticalRecorder()
 	failingAudit := &failOnceOutcomeAudit{
-		CriticalRecorder: baseAudit,
+		CriticalRecorder:     baseAudit,
 		CriticalIntentReader: baseAudit.(audit.CriticalIntentReader),
 		fail:                 true,
 	}
