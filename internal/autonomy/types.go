@@ -365,6 +365,19 @@ func (m MutationMeta) Validate() error {
 // Repository contracts for Lane C. Implementations MUST perform each write atomically using
 // ExpectedRevision compare-and-swap; successful semantic updates increment Revision exactly once.
 // Deactivate writes a tombstone; physical deletion is forbidden while references exist.
+// PolicyLister is an optional read-only discovery capability used by trusted Plan resolution.
+// Implementations must return a complete, deterministic owner-scoped snapshot while the shared
+// revision coordinator is held; absence of this capability is not equivalent to an empty policy set.
+type PolicyLister interface {
+	ListPolicies(ctx context.Context, owner OwnerScope, includeDeactivated bool) ([]Policy, error)
+}
+type ProfileLister interface {
+	ListProfiles(ctx context.Context, owner OwnerScope, includeDeactivated bool) ([]Profile, error)
+}
+type BindingLister interface {
+	ListBindings(ctx context.Context, owner OwnerScope, includeDeactivated bool) ([]Binding, error)
+}
+
 type PolicyRepository interface {
 	CreatePolicy(ctx context.Context, value Policy) error
 	GetPolicy(ctx context.Context, owner OwnerScope, id string) (Policy, error)
