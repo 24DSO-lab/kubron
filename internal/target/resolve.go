@@ -92,7 +92,7 @@ func (c *clusterState) add(t TargetIdentity, rv string) (added bool) {
 
 func (c *clusterState) dropAmbiguous() {
 	for t := range c.targets {
-		nk := nameKey{t.Group, t.Version, t.Kind, t.Namespace, t.Name}
+		nk := nameKey{t.Group, t.Version, t.Kind, t.Resource, t.Namespace, t.Name}
 		_, au := c.ambUID[t.UID]
 		_, an := c.ambName[nk]
 		if au || an {
