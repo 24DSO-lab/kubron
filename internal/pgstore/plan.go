@@ -15,6 +15,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -440,9 +441,143 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	if err := validatePlanAuthorizationCoverage(ctx, tx, owner, p, principalBindings, validGrants, validDelegations, actionFactsResolver); err != nil {
 		return err
 	}
+	if err := validatePlanAutonomyCompleteness(ctx, tx, owner, p); err != nil {
+		return err
+	}
 	return nil
 }
 
+
+
+func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
+	if p.Payload.Policy.Version != plan.PolicyDecisionVersion {
+		// Historical v0 Plans retain their historical digest and read semantics. New Web Plans are v1.
+		return nil
+	}
+	autonomyOwner := autonomy.OwnerScope{Kind:autonomy.OwnerKind(owner.Kind), OrganizationID:owner.OrganizationID, TeamID:owner.TeamID}
+	var snapshotDoc []byte
+	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
+		return plan.ErrUnavailable
+	}
+	var snapshot target.TargetSnapshot
+	if !strictJSON(snapshotDoc, &snapshot) || snapshot.Validate() != nil || len(snapshot.Targets) != 1 {
+		return plan.ErrUnavailable
+	}
+	resolved := snapshot.Targets[0]
+	var policies []autonomy.Policy
+	var profiles []autonomy.Profile
+	var bindings []autonomy.Binding
+	rows, err := tx.Query(ctx, `SELECT h.kind,h.id,h.revision,h.lifecycle,r.doc
+		FROM autonomy_heads h JOIN autonomy_revisions r
+		  ON r.kind=h.kind AND r.owner_org_id=h.owner_org_id AND r.owner_team_id=h.owner_team_id
+		 AND r.id=h.id AND r.revision=h.revision
+		WHERE h.owner_kind=$1 AND h.owner_org_id=$2 AND h.owner_team_id=$3
+		ORDER BY h.kind,h.id`, string(owner.Kind), owner.OrganizationID, owner.TeamID)
+	if err != nil { return plan.ErrUnavailable }
+	for rows.Next() {
+		var kind, id, lifecycle string
+		var revision int64
+		var doc []byte
+		if err := rows.Scan(&kind, &id, &revision, &lifecycle, &doc); err != nil {
+			rows.Close()
+			return plan.ErrUnavailable
+		}
+		switch kind {
+		case "policy":
+			var v autonomy.Policy
+			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
+				v.Owner != autonomyOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
+				rows.Close()
+				return plan.ErrUnavailable
+			}
+			policies = append(policies, v)
+		case "profile":
+			var v autonomy.Profile
+			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
+				v.Owner != autonomyOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
+				rows.Close()
+				return plan.ErrUnavailable
+			}
+			profiles = append(profiles, v)
+		case "binding":
+			var v autonomy.Binding
+			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
+				v.Owner != autonomyOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
+				rows.Close()
+				return plan.ErrUnavailable
+			}
+			bindings = append(bindings, v)
+		default:
+			rows.Close()
+			return plan.ErrUnavailable
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil { return plan.ErrUnavailable }
+
+	expectedPolicies := make(map[string]uint64)
+	expectedProfiles := make(map[string]uint64)
+	expectedBindings := make(map[string]uint64)
+	for _, action := range p.Payload.Operation.Actions {
+		scope := autonomy.ScopeRef{
+			Kind:autonomy.ScopeAction, OrganizationID:owner.OrganizationID, TeamID:owner.TeamID,
+			ClusterID:resolved.Identity.ClusterID, Namespace:resolved.Identity.Namespace,
+			ObjectUID:resolved.Identity.UID, ActionID:action.Action.ID, ActionVersion:action.Action.Version,
+			TargetGroupID:snapshot.GroupID,
+		}
+		for _, policy := range policies {
+			if policy.Lifecycle != autonomy.Active { continue }
+			applies, err := plan.AutonomyScopeApplies(policy.Scope, scope, snapshot.GroupID, resolved)
+			if err != nil { return plan.ErrConflict }
+			if applies { expectedPolicies[policy.ID] = policy.Revision }
+		}
+		profileIDs := make(map[string]bool)
+		for _, binding := range bindings {
+			if binding.Lifecycle != autonomy.Active { continue }
+			applies, err := plan.AutonomyScopeApplies(binding.Scope, scope, snapshot.GroupID, resolved)
+			if err != nil { return plan.ErrConflict }
+			if applies {
+				expectedBindings[binding.ID] = binding.Revision
+				profileIDs[binding.ProfileID] = true
+			}
+		}
+		for id := range profileIDs {
+			found := false
+			for _, profile := range profiles {
+				if profile.ID == id && profile.Lifecycle == autonomy.Active {
+					expectedProfiles[id] = profile.Revision
+					found = true
+					break
+				}
+			}
+			if !found { return plan.ErrConflict }
+		}
+	}
+	decision := p.Payload.Policy
+	if decision.NoApplicablePolicy {
+		if len(expectedPolicies) != 0 || len(decision.Policies) != 0 ||
+			len(decision.Profiles) != 0 || len(decision.Bindings) != 0 {
+			return plan.ErrConflict
+		}
+		return nil
+	}
+	if len(expectedPolicies) == 0 ||
+		!planFactRefsEqual(decision.Policies, expectedPolicies) ||
+		!planFactRefsEqual(decision.Profiles, expectedProfiles) ||
+		!planFactRefsEqual(decision.Bindings, expectedBindings) {
+		return plan.ErrConflict
+	}
+	return nil
+}
+
+func planFactRefsEqual(actual []plan.PolicyFactRef, expected map[string]uint64) bool {
+	if len(actual) != len(expected) { return false }
+	for _, ref := range actual {
+		revision, ok := expected[ref.Ref]
+		if !ok || revision != ref.Revision { return false }
+	}
+	return true
+}
 
 func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan,
 	principals map[string]identity.PrincipalRef, grants []authorization.Grant,
