@@ -168,6 +168,10 @@ type ActionFacts struct {
 	Risk                     Risk
 	RequiredCapabilities     []CapabilityRequirement
 	RequiredLocalPermissions []string
+	Targets                  *TargetConstraints
+	Approvals                *ApprovalRequirements
+	Budget                   *ExecutionBudget
+	Audit                    *AuditRequirements
 }
 type ActionDefinition struct {
 	ID              string                     `json:"id"`
