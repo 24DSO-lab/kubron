@@ -42,7 +42,7 @@ func (s *Store) PlanRepository() (*PlanRepository, error) {
 	if s == nil || s.pool == nil || s.ready() != nil {
 		return nil, ErrNotInitialized
 	}
-	return &PlanRepository{s: s}, nil
+	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion}, nil
 }
 
 func ownerArgs(o plan.OwnerScope) (string, string, string) {
