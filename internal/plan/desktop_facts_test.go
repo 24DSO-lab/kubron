@@ -187,36 +187,50 @@ func TestDesktopAutonomyWorkloadScopeUsesExactUIDAndIgnoresOtherScopes(t *testin
 	selected := target.ResolvedTarget{Identity: target.TargetIdentity{ClusterID: "cluster-1", Namespace: "default", UID: "pod-uid"}}
 	selected.OwnerChain = []target.TargetIdentity{{ClusterID: "cluster-1", Namespace: "default", UID: "deployment-uid"}}
 	applies, err := desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", selected)
-	if err != nil || !applies { t.Fatalf("exact owner UID should apply: applies=%v err=%v", applies, err) }
+	if err != nil || !applies {
+		t.Fatalf("exact owner UID should apply: applies=%v err=%v", applies, err)
+	}
 
 	otherCluster := base
 	otherCluster.ClusterID = "cluster-2"
 	applies, err = desktopAutonomyScopeApplies(otherCluster, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", target.ResolvedTarget{})
-	if err != nil || applies { t.Fatalf("other-cluster workload must not apply: applies=%v err=%v", applies, err) }
+	if err != nil || applies {
+		t.Fatalf("other-cluster workload must not apply: applies=%v err=%v", applies, err)
+	}
 
 	otherNamespace := base
 	otherNamespace.Namespace = "other"
 	applies, err = desktopAutonomyScopeApplies(otherNamespace, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", target.ResolvedTarget{})
-	if err != nil || applies { t.Fatalf("other-namespace workload must not apply: applies=%v err=%v", applies, err) }
+	if err != nil || applies {
+		t.Fatalf("other-namespace workload must not apply: applies=%v err=%v", applies, err)
+	}
 
 	missingChain := selected
 	missingChain.OwnerChain = nil
 	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", missingChain)
-	if err == nil || applies { t.Fatalf("missing owner chain must fail closed: applies=%v err=%v", applies, err) }
+	if err == nil || applies {
+		t.Fatalf("missing owner chain must fail closed: applies=%v err=%v", applies, err)
+	}
 
 	knownDifferentChain := selected
 	knownDifferentChain.OwnerChain = []target.TargetIdentity{{ClusterID: "cluster-1", Namespace: "default", UID: "other-workload-uid"}}
 	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", knownDifferentChain)
-	if err != nil || applies { t.Fatalf("known non-matching owner chain must be inapplicable: applies=%v err=%v", applies, err) }
+	if err != nil || applies {
+		t.Fatalf("known non-matching owner chain must be inapplicable: applies=%v err=%v", applies, err)
+	}
 
 	selectedWorkload := target.ResolvedTarget{Identity: target.TargetIdentity{ClusterID: "cluster-1", Namespace: "default", UID: "deployment-uid"}}
 	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", selectedWorkload)
-	if err != nil || !applies { t.Fatalf("exact selected-target UID must apply: applies=%v err=%v", applies, err) }
+	if err != nil || !applies {
+		t.Fatalf("exact selected-target UID must apply: applies=%v err=%v", applies, err)
+	}
 
 	legacy := base
 	legacy.Workload, legacy.WorkloadUID = "api", ""
 	applies, err = desktopAutonomyScopeApplies(legacy, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", selected)
-	if err == nil || applies { t.Fatalf("legacy name-only scope must fail closed: applies=%v err=%v", applies, err) }
+	if err == nil || applies {
+		t.Fatalf("legacy name-only scope must fail closed: applies=%v err=%v", applies, err)
+	}
 }
 
 func TestDesktopAggregateActionDecisionsIsRestrictiveAndPreservesPerActionFacts(t *testing.T) {
@@ -230,7 +244,9 @@ func TestDesktopAggregateActionDecisionsIsRestrictiveAndPreservesPerActionFacts(
 	if decision.NoApplicablePolicy || decision.Allowed || decision.MutatingAllowed || decision.Decision != string(autonomy.Observe) || len(decision.ActionDecisions) != 2 {
 		t.Fatalf("aggregate did not preserve restrictive composition: %+v", decision)
 	}
-	if err := decision.Validate(); err != nil { t.Fatalf("aggregate is invalid: %v", err) }
+	if err := decision.Validate(); err != nil {
+		t.Fatalf("aggregate is invalid: %v", err)
+	}
 	if len(decision.ActionDecisions[0].Policies) != 1 || decision.ActionDecisions[0].Policies[0].Ref != "policy-a" {
 		t.Fatalf("per-action policy provenance lost: %+v", decision.ActionDecisions)
 	}
@@ -246,5 +262,7 @@ func TestDesktopAggregateAllNoPolicyActions(t *testing.T) {
 	if !decision.NoApplicablePolicy || decision.Allowed || decision.MutatingAllowed || decision.Decision != string(autonomy.Observe) {
 		t.Fatalf("all-no-policy aggregate is not fail-closed: %+v", decision)
 	}
-	if err := decision.Validate(); err != nil { t.Fatalf("aggregate is invalid: %v", err) }
+	if err := decision.Validate(); err != nil {
+		t.Fatalf("aggregate is invalid: %v", err)
+	}
 }
