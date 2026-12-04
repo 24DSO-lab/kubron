@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -74,6 +75,15 @@ func planRevisionScopeKey(owner plan.OwnerScope) string {
 // validatePlanRevisionVector resolves the PostgreSQL-owned revision sources supported
 // by this adapter. Unknown domains fail closed until their durable writer participates
 // in the same organization fence and exposes an authoritative revision.
+func decodePlanPrincipalRef(encoded string) (identity.PrincipalRef, error) {
+	var ref identity.PrincipalRef
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil || !strictJSON(raw, &ref) || ref.Validate() != nil || !ref.IsTechnical() {
+		return identity.PrincipalRef{}, plan.ErrUnavailable
+	}
+	return ref, nil
+}
+
 func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
 	targetID := p.Payload.Target.TargetGroupID
 	targetRevision := p.Payload.Target.TargetGroupRevision
@@ -101,6 +111,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		return plan.ErrUnavailable
 	}
 	identityBindings := make(map[string]plan.IdentityBinding, len(p.Payload.Identities))
+	principalBindings := make(map[string]identity.PrincipalRef, len(p.Payload.Identities))
 	for _, binding := range p.Payload.Identities {
 		identityKey := "identity/" + binding.PrincipalRef
 		if prior, ok := expected[identityKey]; ok && prior != binding.PrincipalRevision {
@@ -117,6 +128,27 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			return plan.ErrConflict
 		}
 		expected[bindingKey] = binding.CredentialBindingRevision
+		if binding.CredentialVersion > 0 {
+			expected["credential/"+binding.CredentialBindingRef] = binding.CredentialVersion
+		} else {
+			return plan.ErrUnavailable
+		}
+		principal, err := decodePlanPrincipalRef(binding.PrincipalRef)
+		if err != nil || principal.OrgID != owner.OrganizationID {
+			return plan.ErrUnavailable
+		}
+		if owner.Kind == plan.OwnerTeam {
+			if !(principal.Kind == identity.PrincipalTeam && principal.TeamID == owner.TeamID) &&
+				!(principal.Kind == identity.PrincipalService && principal.TeamID == "") {
+				return plan.ErrConflict
+			}
+		} else if principal.Kind != identity.PrincipalService || principal.TeamID != "" {
+			return plan.ErrConflict
+		}
+		if _, duplicate := principalBindings[binding.PrincipalRef]; duplicate {
+			return plan.ErrConflict
+		}
+		principalBindings[binding.PrincipalRef] = principal
 		identityBindings[binding.CredentialBindingRef] = binding
 	}
 	for _, item := range p.Payload.Revisions.Items {
@@ -167,16 +199,22 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 		case "identity":
-			principalKind := string(identity.PrincipalService)
-			if owner.Kind == plan.OwnerTeam {
-				principalKind = string(identity.PrincipalTeam)
+			principal, ok := principalBindings[strings.TrimPrefix(item.Ref, "identity/")]
+			if !ok {
+				return plan.ErrUnavailable
+			}
+			principalOwner, ownerErr := principal.Owner()
+			if ownerErr != nil {
+				return plan.ErrUnavailable
 			}
 			var current uint64
 			var state, auditEventID string
 			err := tx.QueryRow(ctx, `SELECT revision,state,document->>'LastAuditEventID'
 				FROM technical_identities
-				WHERE principal_kind=$1 AND principal_id=$2 AND org_id=$3 AND owner_kind=$4 AND owner_team_id=$5`,
-				principalKind, item.Ref, owner.OrganizationID, string(owner.Kind), owner.TeamID).
+				WHERE principal_kind=$1 AND principal_id=$2 AND org_id=$3 AND team_id=$4
+				  AND owner_kind=$5 AND owner_team_id=$6`,
+				string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
+				string(principalOwner.Kind), principalOwner.TeamID).
 				Scan(&current, &state, &auditEventID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
@@ -196,18 +234,16 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 		case "credential-binding":
 			binding, ok := identityBindings[item.Ref]
-			if !ok {
+			principal, principalOK := principalBindings[binding.PrincipalRef]
+			if !ok || !principalOK {
 				return plan.ErrUnavailable
-			}
-			principalKind := string(identity.PrincipalService)
-			if owner.Kind == plan.OwnerTeam {
-				principalKind = string(identity.PrincipalTeam)
 			}
 			var current uint64
 			var state, storedPrincipalKind, storedPrincipalID, storedOrg, storedTeam, clusterID, auditEventID string
 			err := tx.QueryRow(ctx, `SELECT revision,state,principal_kind,principal_id,org_id,team_id,cluster_id,document->>'LastAuditEventID'
-				FROM identity_credential_bindings WHERE binding_id=$1 AND org_id=$2 AND team_id=$3`,
-				item.Ref, owner.OrganizationID, owner.TeamID).Scan(
+				FROM identity_credential_bindings WHERE binding_id=$1 AND principal_kind=$2 AND principal_id=$3
+				  AND org_id=$4 AND team_id=$5 AND cluster_id=$6`,
+				item.Ref, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID, binding.ClusterID).Scan(
 				&current, &state, &storedPrincipalKind, &storedPrincipalID, &storedOrg, &storedTeam, &clusterID, &auditEventID)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
@@ -216,8 +252,8 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrUnavailable
 			}
 			if current != item.Value || state != string(identity.BindingActive) ||
-				storedPrincipalKind != principalKind || storedPrincipalID != binding.PrincipalRef ||
-				storedOrg != owner.OrganizationID || storedTeam != owner.TeamID || clusterID != binding.ClusterID {
+				storedPrincipalKind != string(principal.Kind) || storedPrincipalID != principal.ID ||
+				storedOrg != principal.OrgID || storedTeam != principal.TeamID || clusterID != binding.ClusterID {
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
@@ -235,6 +271,38 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrUnavailable
 			}
 			if !clusterOwned {
+				return plan.ErrConflict
+			}
+		case "credential":
+			binding, ok := identityBindings[strings.TrimPrefix(item.Ref, "credential/")]
+			if !ok {
+				return plan.ErrUnavailable
+			}
+			principal, ok := principalBindings[binding.PrincipalRef]
+			if !ok {
+				return plan.ErrUnavailable
+			}
+			var current uint64
+			var auditEventID string
+			err := tx.QueryRow(ctx, `SELECT version,last_audit_event_id FROM principal_credentials
+				WHERE cluster_id=$1 AND principal_kind=$2 AND principal_id=$3 AND org_id=$4 AND team_id=$5
+				  AND binding_id=$6 AND expires_at IS NOT NULL AND expires_at > clock_timestamp()`,
+				binding.ClusterID, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
+				binding.CredentialBindingRef).Scan(&current, &auditEventID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			if err != nil {
+				return plan.ErrUnavailable
+			}
+			if current != item.Value {
+				return plan.ErrConflict
+			}
+			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
+			if auditErr != nil {
+				return plan.ErrUnavailable
+			}
+			if !succeeded {
 				return plan.ErrConflict
 			}
 		case "grant", "authorization-grant":
