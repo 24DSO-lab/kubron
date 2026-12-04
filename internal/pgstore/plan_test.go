@@ -1013,7 +1013,6 @@ func TestPostgresTargetSnapshotsAreImmutable(t *testing.T) {
 	}
 }
 
-
 func TestPostgresPlanCommitSerializesWriterThatStartsAfterFenceLock(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
@@ -1050,6 +1049,7 @@ func TestPostgresPlanCommitSerializesWriterThatStartsAfterFenceLock(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = blocker.Rollback(context.Background()) }()
 	if _, err := blocker.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, lockA, lockB); err != nil {
 		_ = blocker.Rollback(ctx)
 		t.Fatal(err)
