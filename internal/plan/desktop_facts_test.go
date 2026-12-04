@@ -265,7 +265,15 @@ func TestDesktopApplicableAutonomyPreservesMultipleWorkloadFactsAndRevisions(t *
 	assertPolicyFactRevisions(t, decision.ActionDecisions[0].Bindings, map[string]uint64{"binding-rs": 6, "binding-deployment": 7})
 }
 
-func policyRevisionByRef(refs []PolicyFactRef) map[string]uint64 {\n\tout := make(map[string]uint64, len(refs))\n\tfor _, ref := range refs {\n\t\tout[ref.Ref] = ref.Revision\n\t}\n\treturn out\n}\n\nfunc TestDesktopAutonomyWorkloadScopeUsesExactUIDAndIgnoresOtherScopes(t *testing.T) {
+func policyRevisionByRef(refs []PolicyFactRef) map[string]uint64 {
+	out := make(map[string]uint64, len(refs))
+	for _, ref := range refs {
+		out[ref.Ref] = ref.Revision
+	}
+	return out
+}
+
+func TestDesktopAutonomyWorkloadScopeUsesExactUIDAndIgnoresOtherScopes(t *testing.T) {
 	base := autonomy.ScopeRef{Kind: autonomy.ScopeWorkload, OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default", WorkloadUID: "deployment-uid"}
 	selected := target.ResolvedTarget{Identity: target.TargetIdentity{ClusterID: "cluster-1", Namespace: "default", UID: "pod-uid"}}
 	selected.OwnerChain = []target.TargetIdentity{{ClusterID: "cluster-1", Namespace: "default", UID: "deployment-uid"}}
