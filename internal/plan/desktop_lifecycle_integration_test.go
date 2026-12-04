@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -246,10 +247,8 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 		t.Fatalf("idempotent Commit replay after restart = %+v, %v", replayedAfterRestart, err)
 	}
 	if reopened.ID != committed.ID || reopened.Digest != committed.Digest ||
-		reopened.Payload.Policy.Version != committed.Payload.Policy.Version ||
-		reopened.Payload.Policy.Decision != committed.Payload.Policy.Decision ||
-		reopened.Payload.Revisions.FenceRevision != committed.Payload.Revisions.FenceRevision ||
-		len(reopened.Payload.Revisions.Items) != len(committed.Payload.Revisions.Items) {
+		!reflect.DeepEqual(reopened.Payload.Policy, committed.Payload.Policy) ||
+		!reflect.DeepEqual(reopened.Payload.Revisions, committed.Payload.Revisions) {
 		t.Fatalf("immutable Plan changed after restart: got=%+v want=%+v", reopened, committed)
 	}
 	for i := range committed.Payload.Revisions.Items {
