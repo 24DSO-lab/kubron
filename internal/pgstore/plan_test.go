@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -26,6 +27,69 @@ func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.
 func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner plan.OwnerScope) (plan.Plan, plan.OwnerScope, string) {
 	t.Helper()
 	ctx := context.Background()
+	ctx := context.Background()
+	clusterTeam := owner.TeamID
+	if clusterTeam == "" {
+		clusterTeam = s.teamID
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,team_id,display_name,mode)
+		VALUES ('cluster-1',$1,'Plan fixture cluster','in-cluster') ON CONFLICT (id) DO NOTHING`, clusterTeam); err != nil {
+		t.Fatal(err)
+	}
+
+	principalID := "principal-" + id
+	bindingID := "credential-" + id
+	principalKind := identity.PrincipalService
+	if owner.Kind == plan.OwnerTeam {
+		principalKind = identity.PrincipalTeam
+	}
+	principal := identity.PrincipalRef{Kind: principalKind, ID: principalID, OrgID: owner.OrganizationID, TeamID: owner.TeamID}
+	identityOwner, err := principal.Owner()
+	if err != nil { t.Fatal(err) }
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "initiator"}
+	identityAuditID := "audit-identity-" + id
+	bindingAuditID := "audit-binding-" + id
+	appendDomainOutcome := func(eventID, mutationID, action, resourceType, resourceID, clusterID string) {
+		digest := plan.Digest([]byte(eventID))
+		if err := s.CriticalRecorder().AppendIntent(ctx, audit.CriticalIntent{
+			EventID: eventID, MutationID: mutationID, RequestDigest: digest,
+			ActorKind: string(actor.Kind), ActorID: actor.ID, OrgID: owner.OrganizationID,
+			TeamID: owner.TeamID, ClusterID: clusterID, Action: action,
+			ResourceType: resourceType, ResourceID: resourceID, OccurredAt: now,
+		}); err != nil { t.Fatal(err) }
+		if err := s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{
+			EventID: eventID, Result: audit.CriticalResult("succeeded"), ResourceRevision: 1, CompletedAt: now,
+		}); err != nil { t.Fatal(err) }
+	}
+	appendDomainOutcome(identityAuditID, "identity-mutation-"+id, "identity.create", "identity", principalID, "")
+	appendDomainOutcome(bindingAuditID, "binding-mutation-"+id, "identity.assign-credential", "binding", bindingID, "cluster-1")
+	ident := identity.Identity{
+		Ref: principal, Owner: identityOwner, DisplayName: "Plan fixture identity", State: identity.IdentityActive,
+		Revision: 1, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
+		LastMutationID: "identity-mutation-" + id, LastAuditEventID: identityAuditID,
+	}
+	if err := ident.Validate(); err != nil { t.Fatal(err) }
+	identDoc, err := json.Marshal(ident)
+	if err != nil { t.Fatal(err) }
+	if _, err := s.pool.Exec(ctx, `INSERT INTO technical_identities
+		(principal_kind,principal_id,org_id,team_id,owner_kind,owner_team_id,state,revision,document)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8::jsonb)`,
+		string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
+		string(identityOwner.Kind), identityOwner.TeamID, string(ident.State), string(identDoc)); err != nil { t.Fatal(err) }
+	binding := identity.CredentialBinding{
+		ID: bindingID, Principal: principal, ClusterID: "cluster-1", State: identity.BindingActive,
+		Revision: 1, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
+		LastMutationID: "binding-mutation-" + id, LastAuditEventID: bindingAuditID,
+	}
+	if err := binding.Validate(); err != nil { t.Fatal(err) }
+	bindingDoc, err := json.Marshal(binding)
+	if err != nil { t.Fatal(err) }
+	if _, err := s.pool.Exec(ctx, `INSERT INTO identity_credential_bindings
+		(binding_id,principal_kind,principal_id,org_id,team_id,cluster_id,state,revision,created_at,document)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8,$9::jsonb)`,
+		binding.ID, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
+		binding.ClusterID, string(binding.State), binding.CreatedAt, string(bindingDoc)); err != nil { t.Fatal(err) }
 	groupID := "tg-" + id
 	policyID := "policy-" + id
 	visibleScope := planRevisionScopeKey(owner)
@@ -79,14 +143,16 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 			TargetGroupID: groupID, TargetGroupRevision: 1,
 		},
 		Identities: []plan.IdentityBinding{{
-			PrincipalRef: "principal-1", PrincipalRevision: 1,
-			CredentialBindingRef: "credential-1", CredentialBindingRevision: 1, ClusterID: "cluster-1",
+			PrincipalRef: principalID, PrincipalRevision: 1,
+			CredentialBindingRef: bindingID, CredentialBindingRevision: 1, ClusterID: "cluster-1",
 		}},
 		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
 		Revisions: plan.RevisionVector{
 			FenceDomain: "organization", FenceRevision: fence,
 			Items: []plan.Revision{
 				{Domain: "autonomy-policy", Ref: policyID, Value: 1},
+				{Domain: "credential-binding", Ref: bindingID, Value: 1},
+				{Domain: "identity", Ref: principalID, Value: 1},
 				{Domain: "target-group", Ref: groupID, Value: 1},
 			},
 		},
