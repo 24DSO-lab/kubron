@@ -325,7 +325,7 @@ func (p PolicyDecision) Validate() error {
 		if p.BindingRef != "" && !validID(p.BindingRef) {
 			return invalid("binding_ref")
 		}
-	case PolicyDecisionVersion:
+	case 1, PolicyDecisionVersion:
 		if len(p.ActionDecisions) == 0 {
 			return invalid("action_policy_decisions")
 		}
@@ -364,12 +364,7 @@ func (p PolicyDecision) Validate() error {
 		if err := validatePolicyFactRefs(p.Bindings); err != nil {
 			return err
 		}
-		// Older version-1 single-action Plans predate per-action references; keep those readable.
-		// New multi-action Plans must preserve the exact per-action provenance union.
-		hasActionRefs := false
-		for _, action := range p.ActionDecisions {
-			if len(action.Policies)+len(action.Profiles)+len(action.Bindings) > 0 { hasActionRefs = true }
-		}
+		// Version 1 was emitted only for single-Action Plans and has no per-Action reference lists.
 		if p.Version == 1 && len(p.ActionDecisions) > 1 {
 			return invalid("legacy_multi_action_policy_decision")
 		}
