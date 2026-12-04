@@ -32,6 +32,44 @@ func validPayload() Payload {
 		Expiry:                  ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour), ApprovalExpiresAt: now.Add(30 * time.Minute)},
 	}
 }
+func TestIdentityBindingSupportsExplicitLocalUserWithoutTechnicalPrincipal(t *testing.T) {
+	local := IdentityBinding{
+		Kind: IdentityBindingLocalUser, LocalUserID: "user-1",
+		CredentialVersion: 3, ClusterID: "cluster-1",
+	}
+	if err := local.Validate(); err != nil {
+		t.Fatalf("valid local-user identity binding rejected: %v", err)
+	}
+	for name, invalidBinding := range map[string]IdentityBinding{
+		"missing user": {Kind: IdentityBindingLocalUser, CredentialVersion: 3, ClusterID: "cluster-1"},
+		"missing credential version": {Kind: IdentityBindingLocalUser, LocalUserID: "user-1", ClusterID: "cluster-1"},
+		"technical principal mixed in": {Kind: IdentityBindingLocalUser, LocalUserID: "user-1", CredentialVersion: 3, ClusterID: "cluster-1", PrincipalRef: "service-1", PrincipalRevision: 1},
+		"unknown kind": {Kind: "system", LocalUserID: "user-1", CredentialVersion: 3, ClusterID: "cluster-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := invalidBinding.Validate(); err == nil {
+				t.Fatal("invalid identity binding was accepted")
+			}
+		})
+	}
+}
+
+func TestLegacyTechnicalIdentityBindingWireShapeRemainsUnchanged(t *testing.T) {
+	binding := IdentityBinding{
+		PrincipalRef: "svc-1", PrincipalRevision: 1,
+		CredentialBindingRef: "cred-1", CredentialBindingRevision: 1,
+		ClusterID: "cluster-1",
+	}
+	raw, err := json.Marshal(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"principal_ref":"svc-1","principal_revision":1,"credential_binding_ref":"cred-1","credential_binding_revision":1,"cluster_id":"cluster-1"}`
+	if string(raw) != want {
+		t.Fatalf("legacy identity binding encoding changed: got %s, want %s", raw, want)
+	}
+}
+
 func TestPayloadDigestDeterministicAcrossRevisionOrder(t *testing.T) {
 	p := validPayload()
 	a, err := PayloadDigest(p)
