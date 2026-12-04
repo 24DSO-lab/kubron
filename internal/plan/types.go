@@ -218,7 +218,7 @@ func (r PolicyFactRef) Validate() error {
 	return nil
 }
 
-const PolicyDecisionVersion uint32 = 2
+const PolicyDecisionVersion uint32 = 1
 
 // ActionPolicyDecision preserves the complete evaluator result for one exact Action version.
 // Operation-level policy is the restrictive composition of these per-action decisions.
@@ -331,7 +331,7 @@ func (p PolicyDecision) Validate() error {
 		if p.BindingRef != "" && !validID(p.BindingRef) {
 			return invalid("binding_ref")
 		}
-	case 1, PolicyDecisionVersion:
+	case 0, PolicyDecisionVersion:
 		if len(p.ActionDecisions) == 0 {
 			return invalid("action_policy_decisions")
 		}
@@ -371,9 +371,6 @@ func (p PolicyDecision) Validate() error {
 			return err
 		}
 		// Version 1 was emitted only for single-Action Plans and has no per-Action reference lists.
-		if p.Version == 1 && len(p.ActionDecisions) > 1 {
-			return invalid("legacy_multi_action_policy_decision")
-		}
 		if p.Version == PolicyDecisionVersion {
 			for _, action := range p.ActionDecisions {
 				if containsString(action.ReasonCodes, "no_applicable_policy") &&
@@ -383,9 +380,9 @@ func (p PolicyDecision) Validate() error {
 					return invalid("no_applicable_policy_action")
 				}
 			}
-			if !sameActionPolicyRefs(p.ActionDecisions, p.Policies, "policy") ||
-				!sameActionPolicyRefs(p.ActionDecisions, p.Profiles, "profile") ||
-				!sameActionPolicyRefs(p.ActionDecisions, p.Bindings, "binding") {
+			if !actionPolicyRefsSubset(p.ActionDecisions, p.Policies, "policy") ||
+				!actionPolicyRefsSubset(p.ActionDecisions, p.Profiles, "profile") ||
+				!actionPolicyRefsSubset(p.ActionDecisions, p.Bindings, "binding") {
 				return invalid("action_policy_reference_union")
 			}
 		}
@@ -425,7 +422,7 @@ func (p PolicyDecision) Validate() error {
 	return nil
 }
 
-func sameActionPolicyRefs(actions []ActionPolicyDecision, overall []PolicyFactRef, kind string) bool {
+func actionPolicyRefsSubset(actions []ActionPolicyDecision, overall []PolicyFactRef, kind string) bool {
 	refs := make(map[string]uint64)
 	for _, action := range actions {
 		var values []PolicyFactRef
@@ -446,12 +443,22 @@ func sameActionPolicyRefs(actions []ActionPolicyDecision, overall []PolicyFactRe
 			refs[ref.Ref] = ref.Revision
 		}
 	}
-	if len(refs) != len(overall) {
-		return false
-	}
-	for _, ref := range overall {
-		if revision, ok := refs[ref.Ref]; !ok || revision != ref.Revision {
+	for _, action := range actions {
+		var values []PolicyFactRef
+		switch kind {
+		case "policy":
+			values = action.Policies
+		case "profile":
+			values = action.Profiles
+		case "binding":
+			values = action.Bindings
+		default:
 			return false
+		}
+		for _, ref := range values {
+			if revision, ok := refs[ref.Ref]; !ok || revision != ref.Revision {
+				return false
+			}
 		}
 	}
 	return true
