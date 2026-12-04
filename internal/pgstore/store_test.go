@@ -57,6 +57,15 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	if err := s.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Target and Autonomy contract suites use stable synthetic tenant IDs rather
+	// than the Store's generated organization. Give those fixtures real fence rows
+	// so their writes exercise the same fail-closed database triggers as production.
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO organization_revision_fences (organization_id, revision)
+		VALUES ('org-a', 1), ('org-b', 1)
+		ON CONFLICT (organization_id) DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
 	return s
 }
 
