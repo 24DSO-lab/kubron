@@ -275,7 +275,12 @@ func desktopApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.P
 		if policy.Lifecycle == autonomy.Active {
 			applies, err := desktopAutonomyScopeApplies(policy.Scope, scope, targetGroupID, resolved)
 			if err != nil { return nil, nil, nil, err }
-			if applies { matchedPolicies = append(matchedPolicies, policy) }
+			if applies {
+				// Applicability was proven against the trusted OwnerChain above. Project the matched record
+				// into this exact action scope for the generic evaluator; constraints and revision stay intact.
+				if policy.Scope.Kind == autonomy.ScopeWorkload { policy.Scope = scope }
+				matchedPolicies = append(matchedPolicies, policy)
+			}
 		}
 	}
 	var matchedBindings []autonomy.Binding
@@ -288,6 +293,7 @@ func desktopApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.P
 			applies, err := desktopAutonomyScopeApplies(binding.Scope, scope, targetGroupID, resolved)
 			if err != nil { return nil, nil, nil, err }
 			if applies {
+				if binding.Scope.Kind == autonomy.ScopeWorkload { binding.Scope = scope }
 				matchedBindings = append(matchedBindings, binding)
 				profileIDs[binding.ProfileID] = true
 			}
