@@ -71,6 +71,12 @@ func (a *App) initPlan() {
 		fail(plan.ErrUnavailable)
 		return
 	}
+	// PostgreSQL Plan services belong to individual Web session views and are initialized
+	// only after each view has opened its own auth session.
+	if _, ok := a.postgresStore(); ok {
+		a.planService, a.planErr = nil, plan.ErrUnavailable
+		return
+	}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
 	if !ok {
 		fail(plan.ErrUnavailable)
