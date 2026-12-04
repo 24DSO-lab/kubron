@@ -85,10 +85,6 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	if err = tx.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1 FOR UPDATE`, req.Owner.OrganizationID).Scan(&fence); err != nil {
 		return plan.CommitReceipt{}, plan.ErrUnavailable
 	}
-	if fence != req.ExpectedRevisions.FenceRevision {
-		return plan.CommitReceipt{}, plan.ErrConflict
-	}
-
 	kind, org, team := ownerArgs(req.Owner)
 	var priorRaw []byte
 	var priorDigest, priorAudit string
@@ -102,7 +98,7 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 			return plan.CommitReceipt{}, plan.ErrConflict
 		}
 		p, decodeErr := decodePlan(priorRaw)
-		if decodeErr != nil || priorAudit != req.AuditEventID || p.AuditEventID != priorAudit {
+		if decodeErr != nil || !p.Owner.Equal(req.Owner) || p.AuditEventID != priorAudit {
 			return plan.CommitReceipt{}, plan.ErrUnavailable
 		}
 		if err = tx.Commit(ctx); err != nil {
@@ -112,6 +108,11 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return plan.CommitReceipt{}, plan.ErrUnavailable
+	}
+	// A replay is resolved before checking the current fence: unrelated later writes
+	// must not invalidate an already committed idempotency receipt.
+	if fence != req.ExpectedRevisions.FenceRevision {
+		return plan.CommitReceipt{}, plan.ErrConflict
 	}
 
 	// The durable intent must precede the protected commit and must describe this exact request.
@@ -160,8 +161,8 @@ func (r *PlanRepository) GetCommitByIdempotency(ctx context.Context, o plan.Owne
 		return plan.CommitReceipt{}, plan.ErrUnavailable
 	}
 	p, err := decodePlan(raw)
-	if err != nil {
-		return plan.CommitReceipt{}, err
+	if err != nil || !p.Owner.Equal(o) || p.AuditEventID != auditID {
+		return plan.CommitReceipt{}, plan.ErrUnavailable
 	}
 	return plan.CommitReceipt{Plan: p, AuditEventID: auditID, RequestDigest: digest, Replayed: true}, nil
 }
@@ -179,7 +180,11 @@ func (r *PlanRepository) GetPlan(ctx context.Context, o plan.OwnerScope, id stri
 	if err != nil {
 		return plan.Plan{}, plan.ErrUnavailable
 	}
-	return decodePlan(raw)
+	p, err := decodePlan(raw)
+	if err != nil || !p.Owner.Equal(o) || p.ID != id {
+		return plan.Plan{}, plan.ErrUnavailable
+	}
+	return p, nil
 }
 
 // GetApprovalByIdempotency returns the original immutable event for an identical retry.
