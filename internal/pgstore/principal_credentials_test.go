@@ -6,9 +6,9 @@ package pgstore
 import (
 	"context"
 	"encoding/base64"
-	"strings"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -24,14 +24,22 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 	}
 	binding := fixture.Payload.Identities[0]
 	raw, err := base64.RawURLEncoding.DecodeString(binding.PrincipalRef)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	parts := strings.Split(string(raw), "\x00")
-	if len(parts) != 2 { t.Fatalf("invalid typed principal reference: %q", raw) }
-	principal := identity.PrincipalRef{Kind:identity.PrincipalKind(parts[0]), ID:parts[1], OrgID:fixture.Owner.OrganizationID}
-	if principal.Kind == identity.PrincipalTeam { principal.TeamID = fixture.Owner.TeamID }
-	if err := principal.Validate(); err != nil { t.Fatal(err) }
-	key := credential.Key{ClusterID:binding.ClusterID, Scope:credential.ScopePrincipal,
-		Principal:principal, BindingID:binding.CredentialBindingRef}
+	if len(parts) != 2 {
+		t.Fatalf("invalid typed principal reference: %q", raw)
+	}
+	principal := identity.PrincipalRef{Kind: identity.PrincipalKind(parts[0]), ID: parts[1], OrgID: fixture.Owner.OrganizationID}
+	if principal.Kind == identity.PrincipalTeam {
+		principal.TeamID = fixture.Owner.TeamID
+	}
+	if err := principal.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	key := credential.Key{ClusterID: binding.ClusterID, Scope: credential.ScopePrincipal,
+		Principal: principal, BindingID: binding.CredentialBindingRef}
 	store := s.Credentials()
 	before := int64(0)
 	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, s.orgID).Scan(&before); err != nil {
@@ -39,9 +47,13 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 	}
 
 	second, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), s.keys)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer second.Close()
-	if err := second.Init(ctx); err != nil { t.Fatal(err) }
+	if err := second.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
 	otherStore := second.Credentials()
 	got, err := otherStore.Get(ctx, key)
 	if err != nil || string(got.Secret) != "fixture-only-secret" {
@@ -67,7 +79,9 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 	if err := otherStore.DeleteIfVersion(ctx, key, 1); !errors.Is(err, credential.ErrVersionConflict) {
 		t.Fatalf("stale delete must conflict, got %v", err)
 	}
-	if err := otherStore.DeleteIfVersion(ctx, key, 2); err != nil { t.Fatal(err) }
+	if err := otherStore.DeleteIfVersion(ctx, key, 2); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.Get(ctx, key); !errors.Is(err, credential.ErrNotFound) {
 		t.Fatalf("deleted technical credential remains visible: %v", err)
 	}
