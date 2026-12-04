@@ -391,7 +391,7 @@ func desktopAutonomyScopeApplies(binding, targetScope autonomy.ScopeRef, targetG
 		if binding.WorkloadUID == resolved.Identity.UID {
 			return true, nil
 		}
-		if len(resolved.OwnerChain) == 0 {
+		if resolved.OwnerChain == nil {
 			return false, ErrUnavailable
 		}
 		for _, owner := range resolved.OwnerChain {
