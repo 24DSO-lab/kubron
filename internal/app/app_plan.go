@@ -43,7 +43,7 @@ func (d desktopPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context,
 	}
 	required := auth.PermRead
 	switch action {
-	case plan.ActionApprovalRead, plan.ActionPlanRead:
+	case plan.ActionDraftRead, plan.ActionApprovalRead, plan.ActionPlanRead:
 	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionCommit, plan.ActionApprovalAppend:
 		required = auth.PermOperate
 	default:
