@@ -560,14 +560,15 @@ func (b *IdentityBackend) transitionBinding(ctx context.Context, id string, expe
 		return identity.CredentialBinding{}, identity.ErrConflict
 	}
 	if err := identity.ValidateBindingTransition(cur.State, next); err != nil {
-		_ = tx.Rollback(context.Background()); return identity.CredentialBinding{}, err
+		_ = tx.Rollback(context.Background())
+		return identity.CredentialBinding{}, err
 	}
 	if next == identity.BindingActive {
 		ident, err := loadIdentity(ctx, tx, cur.Principal, true)
 		if err != nil {
-		_ = tx.Rollback(context.Background())
-		return identity.CredentialBinding{}, err
-	}
+			_ = tx.Rollback(context.Background())
+			return identity.CredentialBinding{}, err
+		}
 		if ident.State == identity.IdentityRevoked {
 			_ = tx.Rollback(context.Background())
 			return identity.CredentialBinding{}, identity.ErrRevoked
