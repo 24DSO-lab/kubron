@@ -77,6 +77,8 @@ func (a *App) endSessionResources() {
 // Это функция пакета, а не метод App: она не должна попадать в привязки Wails и RPC.
 func NewSessionView(root *App, source string) *App {
 	v := *root
+	// Web session views never inherit a Desktop/File Plan Service.
+	v.planService, v.planErr = nil, plan.ErrUnavailable
 	// Свой вид менеджеров: активный кластер, терминалы, логи и port-forward принадлежат сессии;
 	// пул подключений (informers) общий.
 	v.k8sMgr = root.k8sMgr.ForSession()
@@ -95,9 +97,7 @@ func NewSessionView(root *App, source string) *App {
 	v.sessionView = true
 	v.auth = root.auth.NewSession(source)
 	v.auth.SetOnLogout(v.endSessionResources)
-	// Web session views never inherit a Desktop/File Plan Service. PostgreSQL is the
-	// only supported Web composition; unavailable PG means fail closed.
-	v.planService, v.planErr = nil, plan.ErrUnavailable
+	// PostgreSQL is the only supported Web composition; unavailable PG means fail closed.
 	if _, ok := v.postgresStore(); ok {
 		v.initWebPlan()
 	}
