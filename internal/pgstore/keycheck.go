@@ -63,7 +63,6 @@ func (s *Store) checkColumn(ctx context.Context, what, query string, aad func(st
 	return rows.Err()
 }
 
-
 // CheckCredentialKeys validates encrypted legacy and technical credential records with
 // their exact key/AAD. A missing key or malformed typed principal fails startup closed.
 func (s *Store) CheckCredentialKeys(ctx context.Context) error {
