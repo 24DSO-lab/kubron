@@ -24,7 +24,7 @@ var (
 
 const (
 	SupportedSchemaVersion         uint32 = 1
-	SupportedActionContractVersion uint32 = 2
+	SupportedActionContractVersion uint32 = 3
 )
 
 type ExecutionClass string
@@ -108,6 +108,9 @@ type CapabilityRequirement struct {
 // Capability identifiers are descriptive requirements; they are not client-supplied facts.
 type AuthorizationRequirements struct {
 	RequiredCapabilities []CapabilityRequirement `json:"requiredCapabilities,omitempty"`
+	// RequiredLocalPermissions are Kubron RBAC permissions required when the initiator is a local user.
+	// They never grant technical principals access and never replace Kubron Grants/Delegations.
+	RequiredLocalPermissions []string `json:"requiredLocalPermissions,omitempty"`
 }
 
 type ContractRef struct {
@@ -163,6 +166,7 @@ type ActionFacts struct {
 	Execution            ExecutionClass
 	Risk                 Risk
 	RequiredCapabilities []CapabilityRequirement
+	RequiredLocalPermissions []string
 }
 type ActionDefinition struct {
 	ID              string                     `json:"id"`
@@ -385,7 +389,7 @@ func validateTargets(t TargetConstraints) error {
 }
 
 func validateAuthorization(a AuthorizationRequirements) error {
-	if len(a.RequiredCapabilities) > 128 {
+	if len(a.RequiredCapabilities) > 128 || len(a.RequiredLocalPermissions) == 0 || len(a.RequiredLocalPermissions) > 128 {
 		return invalid("action.authorization.capabilities")
 	}
 	seen := map[string]bool{}
@@ -394,6 +398,13 @@ func validateAuthorization(a AuthorizationRequirements) error {
 			return invalid("action.authorization.capabilities")
 		}
 		seen[capability.ID] = true
+	}
+	seenPermissions := map[string]bool{}
+	for _, permission := range a.RequiredLocalPermissions {
+		if !validID(permission) || seenPermissions[permission] {
+			return invalid("action.authorization.local_permissions")
+		}
+		seenPermissions[permission] = true
 	}
 	return nil
 }
