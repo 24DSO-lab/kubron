@@ -1,0 +1,189 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package pgstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/plan"
+)
+
+func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.OwnerScope, string) {
+	t.Helper()
+	ctx := context.Background()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	var fence uint64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, s.orgID).Scan(&fence); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	payload := plan.Payload{
+		CanonicalizationVersion: plan.CanonicalizationVersion,
+		Operation: plan.OperationPayload{
+			Operation: plan.OperationRef{ID: "op.test", Version: 1},
+			Actions: []plan.ActionInput{{
+				Action: plan.ActionRef{ID: "action.test", Version: 1}, SchemaVersion: 1,
+				CanonicalInputs: json.RawMessage(`{"namespace":"default"}`),
+				InputDigest: plan.Digest([]byte("normalized-input")),
+			}},
+		},
+		CatalogVersion: plan.Digest([]byte("catalog")),
+		Target: plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
+		Identities: []plan.IdentityBinding{{
+			PrincipalRef: "principal-1", PrincipalRevision: 1,
+			CredentialBindingRef: "credential-1", CredentialBindingRevision: 1, ClusterID: "cluster-1",
+		}},
+		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
+		Revisions: plan.RevisionVector{
+			FenceDomain: "organization", FenceRevision: fence,
+			Items: []plan.Revision{{Domain: "identity", Ref: "principal-1", Value: 1}},
+		},
+		Policy: plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: "assisted", Risk: 10},
+		Approvals: plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
+		Expiry: plan.ExpiryConstraints{CommitExpiresAt: now.Add(2 * time.Hour), ApprovalExpiresAt: now.Add(time.Hour)},
+	}
+	digest, err := plan.PayloadDigest(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan.Plan{ID: id, Owner: owner, Digest: digest, Payload: payload, CommittedAt: now, AuditEventID: auditID}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return p, owner, plan.Digest([]byte("commit-request:" + id))
+}
+
+func appendPlanIntent(t *testing.T, s *Store, eventID, mutationID, digest, action, resourceType, resourceID, actorID string, at time.Time) {
+	t.Helper()
+	err := s.CriticalRecorder().AppendIntent(context.Background(), audit.CriticalIntent{
+		EventID: eventID, MutationID: mutationID, RequestDigest: digest,
+		ActorKind: "user", ActorID: actorID, OrgID: s.orgID,
+		Action: action, ResourceType: resourceType, ResourceID: resourceID, OccurredAt: at,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func commitPGPlan(t *testing.T, s *Store, p plan.Plan, owner plan.OwnerScope, requestDigest, key string) *PlanRepository {
+	t.Helper()
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := repo.CommitPlan(context.Background(), plan.CommitRequest{
+		Owner: owner, IdempotencyKey: key, RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Plan.ID != p.ID || receipt.Replayed {
+		t.Fatalf("unexpected first commit receipt: %+v", receipt)
+	}
+	return repo
+}
+
+func approvalFixture(p plan.Plan, owner plan.OwnerScope, id, auditID string, decision plan.ApprovalDecision, revokeID string, at time.Time) plan.ApprovalEvent {
+	return plan.ApprovalEvent{
+		ID: id, AuditEventID: auditID, PlanID: p.ID, PlanDigest: p.Digest, Owner: owner,
+		Approver: plan.ActorRef{Kind: "user", ID: "approver"}, Decision: decision,
+		Scope: []string{}, TargetDigest: p.Payload.Target.SnapshotDigest,
+		PolicyRef: p.Payload.Policy.PolicyRef, PolicyRevision: p.Payload.Policy.PolicyRevision,
+		Risk: p.Payload.Policy.Risk, OccurredAt: at, RevokesEventID: revokeID,
+	}
+}
+
+func appendApprovalIntent(t *testing.T, s *Store, event plan.ApprovalEvent, digest string) {
+	t.Helper()
+	appendPlanIntent(t, s, event.AuditEventID, event.ID, digest, "plan-approval-append", "plan-approval", event.ID, event.Approver.ID, event.OccurredAt)
+}
+
+func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-idem", "audit-plan-approval-idem")
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "commit-key")
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	event := approvalFixture(p, owner, "approval-idem", "audit-approval-idem", plan.DecisionApprove, "", now)
+	digest := plan.Digest([]byte("approval-request"))
+	appendApprovalIntent(t, s, event, digest)
+
+	const workers = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			receipt, err := repo.AppendApproval(ctx, owner, "approval-key", digest, event)
+			if err == nil && (receipt.Event.ID != event.ID || receipt.RequestDigest != digest) {
+				err = errors.New("approval replay returned a different receipt")
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent idempotent append: %v", err)
+		}
+	}
+	receipt, err := repo.GetApprovalByIdempotency(ctx, owner, "approval-key")
+	if err != nil || receipt.Event.ID != event.ID || receipt.RequestDigest != digest {
+		t.Fatalf("idempotency lookup: %+v, %v", receipt, err)
+	}
+	events, err := repo.ListApprovals(ctx, owner, p.ID)
+	if err != nil || len(events) != 1 || events[0].ID != event.ID {
+		t.Fatalf("approval stream: %+v, %v", events, err)
+	}
+	otherTenant := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "other-org"}
+	if _, err := repo.GetApprovalByIdempotency(ctx, otherTenant, "approval-key"); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("foreign tenant lookup = %v, want not found", err)
+	}
+	if _, err := repo.AppendApproval(ctx, owner, "approval-key", plan.Digest([]byte("different-request")), event); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("same key with different digest = %v, want conflict", err)
+	}
+}
+
+func TestPostgresPlanApprovalRevokeIsSerializedAndAppendOnly(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-revoke", "audit-plan-approval-revoke")
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "commit-revoke")
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	approved := approvalFixture(p, owner, "approval-original", "audit-approval-original", plan.DecisionApprove, "", now)
+	approveDigest := plan.Digest([]byte("approve-request"))
+	appendApprovalIntent(t, s, approved, approveDigest)
+	if _, err := repo.AppendApproval(ctx, owner, "approve-key", approveDigest, approved); err != nil {
+		t.Fatal(err)
+	}
+
+	revoke := approvalFixture(p, owner, "approval-revoke", "audit-approval-revoke", plan.DecisionRevoke, approved.ID, now.Add(time.Second))
+	revokeDigest := plan.Digest([]byte("revoke-request"))
+	appendApprovalIntent(t, s, revoke, revokeDigest)
+	if _, err := repo.AppendApproval(ctx, owner, "revoke-key", revokeDigest, revoke); err != nil {
+		t.Fatalf("first revoke: %v", err)
+	}
+
+	secondRevoke := approvalFixture(p, owner, "approval-revoke-2", "audit-approval-revoke-2", plan.DecisionRevoke, approved.ID, now.Add(2*time.Second))
+	secondDigest := plan.Digest([]byte("second-revoke-request"))
+	appendApprovalIntent(t, s, secondRevoke, secondDigest)
+	if _, err := repo.AppendApproval(ctx, owner, "revoke-key-2", secondDigest, secondRevoke); !errors.Is(err, plan.ErrApproval) {
+		t.Fatalf("second revoke = %v, want approval transition rejection", err)
+	}
+	events, err := repo.ListApprovals(ctx, owner, p.ID)
+	if err != nil || len(events) != 2 || events[0].ID != approved.ID || events[1].ID != revoke.ID {
+		t.Fatalf("append-only history: %+v, %v", events, err)
+	}
+}
