@@ -82,4 +82,5 @@
 | [0061](0061-personal-ui-settings-in-the-browser.md) | Личные настройки интерфейса хранятся в браузере |
 | [0062](0062-complete-autonomy-decision-in-plan.md) | Полный снимок Autonomy Decision в immutable Plan |
 | [0063](0063-local-user-action-authorization.md) | Явные Kubron RBAC требования для локального пользователя в Action Catalog |
+| [0064](0064-local-user-plan-identity.md) | Явная модель локальной user identity в Plan |
 
