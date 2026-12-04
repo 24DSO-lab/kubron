@@ -26,8 +26,9 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 	raw, err := base64.RawURLEncoding.DecodeString(binding.PrincipalRef)
 	if err != nil { t.Fatal(err) }
 	parts := strings.Split(string(raw), "\x00")
-	if len(parts) != 4 { t.Fatalf("invalid typed principal reference: %q", raw) }
-	principal := identity.PrincipalRef{Kind:identity.PrincipalKind(parts[0]), ID:parts[1], OrgID:parts[2], TeamID:parts[3]}
+	if len(parts) != 2 { t.Fatalf("invalid typed principal reference: %q", raw) }
+	principal := identity.PrincipalRef{Kind:identity.PrincipalKind(parts[0]), ID:parts[1], OrgID:fixture.Owner.OrganizationID}
+	if principal.Kind == identity.PrincipalTeam { principal.TeamID = fixture.Owner.TeamID }
 	if err := principal.Validate(); err != nil { t.Fatal(err) }
 	key := credential.Key{ClusterID:binding.ClusterID, Scope:credential.ScopePrincipal,
 		Principal:principal, BindingID:binding.CredentialBindingRef}
