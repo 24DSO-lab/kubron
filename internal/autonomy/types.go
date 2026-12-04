@@ -84,7 +84,8 @@ type ScopeRef struct {
 	TeamID         string
 	ClusterID      string
 	Namespace      string
-	Workload       string
+	Workload       string // legacy name-based scope; not sufficient for trusted Plan matching
+	WorkloadUID    string // exact UID of the workload object
 	ObjectUID      string
 	ActionID       string
 	ActionVersion  uint64
@@ -106,7 +107,9 @@ func (s ScopeRef) Validate() error {
 			return invalid("ScopeRef.Namespace")
 		}
 	case ScopeWorkload:
-		if !validID(s.ClusterID) || s.Namespace == "" || s.Workload == "" {
+		if !validID(s.ClusterID) || s.Namespace == "" ||
+			(s.WorkloadUID == "" && s.Workload == "") ||
+			(s.WorkloadUID != "" && (!validID(s.WorkloadUID) || s.Workload != "")) {
 			return invalid("ScopeRef.Workload")
 		}
 	case ScopeObject:

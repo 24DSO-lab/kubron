@@ -86,3 +86,5 @@
 | [0065](0065-phase3-builtin-diagnostic-catalog.md) | Начальный встроенный каталог диагностических Actions для Phase 3 |
 | [0066](0066-exact-kubernetes-api-resource-in-action-catalog.md) | Точный Kubernetes API Resource в Action target constraints |
 
+
+- [ADR-0067: Exact workload scope and trusted Kubernetes owner chain](0067-exact-workload-scope-and-owner-chain.md)

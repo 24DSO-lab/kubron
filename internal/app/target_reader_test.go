@@ -130,7 +130,7 @@ func TestGetObjectReturnsOnlyIdentityThroughThePlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := target.ObservedObject{Group: "apps", Version: "v1", Kind: "Deployment", Namespace: "web", Name: "api", UID: "uid-1", ResourceVersion: "42"}
+	want := target.ObservedObject{Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api", UID: "uid-1", ResourceVersion: "42"}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}

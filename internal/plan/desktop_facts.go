@@ -187,7 +187,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			ActionID: action.Action.ID, ActionVersion: action.Action.Version,
 		}
 		applicablePolicies, applicableBindings, applicableProfiles, err :=
-			desktopApplicableAutonomy(policies, profiles, bindings, autonomyOwner, scope, snapshot.GroupID)
+			desktopApplicableAutonomy(policies, profiles, bindings, autonomyOwner, scope, snapshot.GroupID, resolved)
 		if err != nil {
 			return err
 		}
@@ -276,19 +276,16 @@ func desktopActionTargetAllowed(constraints actioncatalog.TargetConstraints, ide
 }
 
 func desktopApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profile, bindings []autonomy.Binding,
-	owner autonomy.OwnerScope, scope autonomy.ScopeRef, targetGroupID string) ([]autonomy.Policy, []autonomy.Binding, []autonomy.Profile, error) {
+	owner autonomy.OwnerScope, scope autonomy.ScopeRef, targetGroupID string, resolved target.ResolvedTarget) ([]autonomy.Policy, []autonomy.Binding, []autonomy.Profile, error) {
 	var matchedPolicies []autonomy.Policy
 	for _, policy := range policies {
 		if policy.Validate() != nil || !policy.Owner.Equal(owner) {
 			return nil, nil, nil, ErrUnavailable
 		}
 		if policy.Lifecycle == autonomy.Active {
-			if policy.Scope.Kind == autonomy.ScopeWorkload {
-				return nil, nil, nil, ErrUnavailable
-			}
-			if desktopAutonomyScopeApplies(policy.Scope, scope, targetGroupID) {
-				matchedPolicies = append(matchedPolicies, policy)
-			}
+			applies, err := desktopAutonomyScopeApplies(policy.Scope, scope, targetGroupID, resolved)
+			if err != nil { return nil, nil, nil, err }
+			if applies { matchedPolicies = append(matchedPolicies, policy) }
 		}
 	}
 	var matchedBindings []autonomy.Binding
@@ -298,10 +295,9 @@ func desktopApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.P
 			return nil, nil, nil, ErrUnavailable
 		}
 		if binding.Lifecycle == autonomy.Active {
-			if binding.Scope.Kind == autonomy.ScopeWorkload {
-				return nil, nil, nil, ErrUnavailable
-			}
-			if desktopAutonomyScopeApplies(binding.Scope, scope, targetGroupID) {
+			applies, err := desktopAutonomyScopeApplies(binding.Scope, scope, targetGroupID, resolved)
+			if err != nil { return nil, nil, nil, err }
+			if applies {
 				matchedBindings = append(matchedBindings, binding)
 				profileIDs[binding.ProfileID] = true
 			}
@@ -323,27 +319,41 @@ func desktopApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.P
 	return matchedPolicies, matchedBindings, matchedProfiles, nil
 }
 
-func desktopAutonomyScopeApplies(binding, targetScope autonomy.ScopeRef, targetGroupID string) bool {
+func desktopAutonomyScopeApplies(binding, targetScope autonomy.ScopeRef, targetGroupID string, resolved target.ResolvedTarget) (bool, error) {
 	if binding.OrganizationID != targetScope.OrganizationID ||
 		(binding.TeamID != "" && binding.TeamID != targetScope.TeamID) {
-		return false
+		return false, nil
 	}
 	switch binding.Kind {
 	case autonomy.ScopeOrganization:
-		return true
+		return true, nil
 	case autonomy.ScopeCluster:
-		return binding.ClusterID == targetScope.ClusterID
+		return binding.ClusterID == targetScope.ClusterID, nil
 	case autonomy.ScopeNamespace:
-		return binding.ClusterID == targetScope.ClusterID && binding.Namespace == targetScope.Namespace
+		return binding.ClusterID == targetScope.ClusterID && binding.Namespace == targetScope.Namespace, nil
+	case autonomy.ScopeWorkload:
+		if binding.ClusterID != targetScope.ClusterID || binding.Namespace != targetScope.Namespace {
+			return false, nil
+		}
+		// Legacy name-only scopes cannot be trusted for Plan resolution.
+		if binding.WorkloadUID == "" { return false, ErrUnavailable }
+		if binding.WorkloadUID == resolved.Identity.UID { return true, nil }
+		if len(resolved.OwnerChain) == 0 { return false, ErrUnavailable }
+		for _, owner := range resolved.OwnerChain {
+			if owner.ClusterID == binding.ClusterID && owner.Namespace == binding.Namespace && owner.UID == binding.WorkloadUID {
+				return true, nil
+			}
+		}
+		return false, nil
 	case autonomy.ScopeObject:
-		return binding.ClusterID == targetScope.ClusterID && binding.ObjectUID == targetScope.ObjectUID
+		return binding.ClusterID == targetScope.ClusterID && binding.ObjectUID == targetScope.ObjectUID, nil
 	case autonomy.ScopeAction:
 		return binding.ClusterID == targetScope.ClusterID && binding.ObjectUID == targetScope.ObjectUID &&
-			binding.ActionID == targetScope.ActionID && binding.ActionVersion == targetScope.ActionVersion
+			binding.ActionID == targetScope.ActionID && binding.ActionVersion == targetScope.ActionVersion, nil
 	case autonomy.ScopeTargetGroup:
-		return binding.TargetGroupID == targetGroupID
+		return binding.TargetGroupID == targetGroupID, nil
 	default:
-		return false
+		return false, nil
 	}
 }
 
