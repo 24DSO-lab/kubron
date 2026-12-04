@@ -257,7 +257,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 
 func desktopActionTargetAllowed(constraints actioncatalog.TargetConstraints, identity target.TargetIdentity) bool {
 	for _, kind := range constraints.AllowedKinds {
-		if kind.Group == identity.Group && kind.Version == identity.Version && kind.Kind == identity.Kind {
+		if kind.Group == identity.Group && kind.Version == identity.Version && kind.Kind == identity.Kind && kind.Resource == identity.Resource {
 			if kind.Scope == actioncatalog.ResourceScopeNamespace && identity.Namespace != "" {
 				return true
 			}
