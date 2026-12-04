@@ -25,6 +25,7 @@ import (
 type PlanRepository struct {
 	s *Store
 	catalogVersion string
+	actionFactsResolver func(operationID, actionID string) (bool, error)
 }
 
 // SetCatalogVersion binds this repository view to the server-owned immutable Action Catalog.
@@ -42,7 +43,7 @@ func (s *Store) PlanRepository() (*PlanRepository, error) {
 	if s == nil || s.pool == nil || s.ready() != nil {
 		return nil, ErrNotInitialized
 	}
-	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion}, nil
+	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion, actionFactsResolver:s.planActionFactsResolver}, nil
 }
 
 func ownerArgs(o plan.OwnerScope) (string, string, string) {
