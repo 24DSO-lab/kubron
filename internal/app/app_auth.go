@@ -95,8 +95,9 @@ func NewSessionView(root *App, source string) *App {
 	v.sessionView = true
 	v.auth = root.auth.NewSession(source)
 	v.auth.SetOnLogout(v.endSessionResources)
-	// PostgreSQL Plan services are session-scoped: Authorizer and trusted-facts callbacks
-	// capture this view's auth session, while repositories and audit remain shared.
+	// Web session views never inherit a Desktop/File Plan Service. PostgreSQL is the
+	// only supported Web composition; unavailable PG means fail closed.
+	v.planService, v.planErr = nil, plan.ErrUnavailable
 	if _, ok := v.postgresStore(); ok {
 		v.initWebPlan()
 	}
