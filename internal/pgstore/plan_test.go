@@ -5,8 +5,8 @@ package pgstore
 
 import (
 	"context"
-	"encoding/json"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -46,7 +46,6 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		VALUES ('cluster-1',$1,'Plan fixture cluster','in-cluster') ON CONFLICT (id) DO NOTHING`, clusterTeam); err != nil {
 		t.Fatal(err)
 	}
-
 
 	principalID := "principal-" + id
 	bindingID := "credential-" + id
@@ -122,10 +121,10 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 
 	credentialAuditID := "audit-credential-" + id
 	appendDomainOutcome(credentialAuditID, "credential-mutation-"+id, "credential.put", "credential", bindingID, "cluster-1")
-	credentialKey := credential.Key{ClusterID:"cluster-1", Scope:credential.ScopePrincipal, Principal:principal, BindingID:bindingID}
+	credentialKey := credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: bindingID}
 	credentialMeta, err := s.Credentials().Put(ctx, credential.Record{
-		Meta:credential.Meta{Key:credentialKey, Kind:credential.KindStatic, LastAuditEventID:credentialAuditID},
-		Secret:[]byte("fixture-only-secret"),
+		Meta:   credential.Meta{Key: credentialKey, Kind: credential.KindStatic, LastAuditEventID: credentialAuditID},
+		Secret: []byte("fixture-only-secret"),
 	}, 0)
 	if err != nil || credentialMeta.Version != 1 {
 		t.Fatalf("create fixture technical credential: %#v, %v", credentialMeta, err)
@@ -135,19 +134,23 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	grantAuditID := "audit-grant-" + id
 	appendDomainOutcome(grantAuditID, "grant-mutation-"+id, "authorization.grant.create", "authorization-grant", grantID, "cluster-1")
 	grant := authorization.Grant{
-		ID:grantID, Principal:principal,
-		Actions:[]authorization.OperationAction{{OperationID:"operation.test", ActionID:"action.test"}},
-		Targets:authorization.TargetScope{OrgID:owner.OrganizationID, TeamIDs:[]string{clusterTeam}},
-		State:authorization.GrantActive, Revision:1, ExpiresAt:time.Now().UTC().Add(24*time.Hour),
-		CreatedBy:actor, LastMutationID:"grant-mutation-"+id, LastAuditEventID:grantAuditID,
+		ID: grantID, Principal: principal,
+		Actions: []authorization.OperationAction{{OperationID: "operation.test", ActionID: "action.test"}},
+		Targets: authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{clusterTeam}},
+		State:   authorization.GrantActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
+		CreatedBy: actor, LastMutationID: "grant-mutation-" + id, LastAuditEventID: grantAuditID,
 	}
-	if err := grant.Validate(); err != nil { t.Fatalf("fixture grant invalid: %v", err) }
+	if err := grant.Validate(); err != nil {
+		t.Fatalf("fixture grant invalid: %v", err)
+	}
 	grantDoc, err := json.Marshal(grant)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_grants
 		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,document)
 		VALUES ($1,$2,$3,$4,$5,$6,1,$7::jsonb)`,
-		grant.ID,string(principal.Kind),principal.ID,principal.OrgID,principal.TeamID,string(grant.State),string(grantDoc)); err != nil {
+		grant.ID, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID, string(grant.State), string(grantDoc)); err != nil {
 		t.Fatal(err)
 	}
 	delegationID := ""
@@ -156,19 +159,23 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		delegationAuditID := "audit-delegation-" + id
 		appendDomainOutcome(delegationAuditID, "delegation-mutation-"+id, "authorization.delegation.create", "authorization-delegation", delegationID, "cluster-1")
 		delegation := authorization.Delegation{
-			ID:delegationID, OrgID:owner.OrganizationID, OwnerTeamID:clusterTeam, ServicePrincipal:principal,
-			Actions:[]authorization.OperationAction{{OperationID:"operation.test", ActionID:"action.test"}},
-			Targets:authorization.TargetScope{OrgID:owner.OrganizationID, TeamIDs:[]string{clusterTeam}},
-			State:authorization.DelegationActive, Revision:1, ExpiresAt:time.Now().UTC().Add(24*time.Hour),
-			CreatedBy:actor, LastMutationID:"delegation-mutation-"+id, LastAuditEventID:delegationAuditID,
+			ID: delegationID, OrgID: owner.OrganizationID, OwnerTeamID: clusterTeam, ServicePrincipal: principal,
+			Actions: []authorization.OperationAction{{OperationID: "operation.test", ActionID: "action.test"}},
+			Targets: authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{clusterTeam}},
+			State:   authorization.DelegationActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
+			CreatedBy: actor, LastMutationID: "delegation-mutation-" + id, LastAuditEventID: delegationAuditID,
 		}
-		if err := delegation.Validate(); err != nil { t.Fatalf("fixture delegation invalid: %v", err) }
+		if err := delegation.Validate(); err != nil {
+			t.Fatalf("fixture delegation invalid: %v", err)
+		}
 		delegationDoc, err := json.Marshal(delegation)
-		if err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_delegations
 			(delegation_id,org_id,owner_team_id,service_principal_id,state,revision,document)
 			VALUES ($1,$2,$3,$4,$5,1,$6::jsonb)`,
-			delegation.ID,delegation.OrgID,delegation.OwnerTeamID,principal.ID,string(delegation.State),string(delegationDoc)); err != nil {
+			delegation.ID, delegation.OrgID, delegation.OwnerTeamID, principal.ID, string(delegation.State), string(delegationDoc)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -225,7 +232,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 			TargetGroupID: groupID, TargetGroupRevision: 1,
 		},
 		Identities: []plan.IdentityBinding{{
-			Kind:plan.IdentityBindingTechnical, PrincipalRef: testEncodePrincipalRef(principal), PrincipalRevision: 1, CredentialBindingRef: bindingID,
+			Kind: plan.IdentityBindingTechnical, PrincipalRef: testEncodePrincipalRef(principal), PrincipalRevision: 1, CredentialBindingRef: bindingID,
 			CredentialBindingRevision: 1, CredentialVersion: uint64(credentialMeta.Version), ClusterID: "cluster-1",
 		}},
 		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
@@ -246,7 +253,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		Expiry:    plan.ExpiryConstraints{CommitExpiresAt: now.Add(2 * time.Hour), ApprovalExpiresAt: now.Add(time.Hour)},
 	}
 	if delegationID != "" {
-		payload.Revisions.Items = append(payload.Revisions.Items, plan.Revision{Domain:"delegation", Ref:delegationID, Value:1})
+		payload.Revisions.Items = append(payload.Revisions.Items, plan.Revision{Domain: "delegation", Ref: delegationID, Value: 1})
 		sort.Slice(payload.Revisions.Items, func(i, j int) bool {
 			if payload.Revisions.Items[i].Domain != payload.Revisions.Items[j].Domain {
 				return payload.Revisions.Items[i].Domain < payload.Revisions.Items[j].Domain
