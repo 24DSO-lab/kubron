@@ -67,14 +67,31 @@ func (a *App) initPlan() {
 		a.planService, a.planErr = nil, err
 		slog.Error("trusted Plan service is unavailable", "error", err)
 	}
-	if a == nil || a.store == nil || a.planCatalog == nil || a.auth == nil || a.target == nil {
+	if a == nil || a.store == nil || a.planCatalog == nil {
 		fail(plan.ErrUnavailable)
 		return
 	}
-	// PostgreSQL Plan services belong to individual Web session views and are initialized
-	// only after each view has opened its own auth session.
-	if _, ok := a.postgresStore(); ok {
+	// Bind immutable server-owned catalog facts once on the root PostgreSQL Store before
+	// session views are created. Each view later receives its own repository wrapper and Service.
+	if pg, ok := a.postgresStore(); ok {
+		version, err := a.planCatalog.Version()
+		if err != nil || pg.SetPlanCatalogVersion(version) != nil {
+			fail(plan.ErrUnavailable)
+			return
+		}
+		if err := pg.SetPlanActionFactsResolver(func(operationID, actionID string) (bool, error) {
+			facts, err := a.planCatalog.ActionFactsForIDs(operationID, actionID)
+			if err != nil || facts.Historical { return false, plan.ErrUnavailable }
+			return facts.Execution == actioncatalog.ExecutionMutating, nil
+		}); err != nil {
+			fail(err)
+			return
+		}
 		a.planService, a.planErr = nil, plan.ErrUnavailable
+		return
+	}
+	if a.auth == nil || a.target == nil {
+		fail(plan.ErrUnavailable)
 		return
 	}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
