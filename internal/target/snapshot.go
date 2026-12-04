@@ -61,6 +61,8 @@ func compareIdentity(a, b TargetIdentity) int {
 type ResolvedTarget struct {
 	Identity        TargetIdentity
 	ResourceVersion string
+	// OwnerChain contains exact Kubernetes owner identities, nearest owner first.
+	OwnerChain []TargetIdentity
 }
 
 // OwnerObservation — каноническое наблюдение владельца кластера из доверенного каталога на момент resolution.
@@ -171,6 +173,9 @@ func (s TargetSnapshot) Canonical() TargetSnapshot {
 	s.Coverage = slices.Clone(s.Coverage)
 	slices.SortFunc(s.Coverage, func(a, b ClusterCoverage) int { return strings.Compare(a.ClusterID, b.ClusterID) })
 	s.Targets = slices.Clone(s.Targets)
+	for i := range s.Targets {
+		s.Targets[i].OwnerChain = slices.Clone(s.Targets[i].OwnerChain)
+	}
 	slices.SortFunc(s.Targets, func(a, b ResolvedTarget) int { return compareIdentity(a.Identity, b.Identity) })
 	return s
 }
@@ -229,6 +234,19 @@ func (s TargetSnapshot) Validate() error {
 		}
 		if !validResourceVersion(t.ResourceVersion) {
 			return invalid("Target.ResourceVersion")
+		}
+		seenOwners := map[string]struct{}{t.Identity.UID: {}}
+		for _, owner := range t.OwnerChain {
+			if err := owner.validate(); err != nil || owner.Resource == "" || owner.ClusterID != t.Identity.ClusterID {
+				return invalid("Target.OwnerChain")
+			}
+			if owner.Namespace != "" && t.Identity.Namespace != "" && owner.Namespace != t.Identity.Namespace {
+				return invalid("Target.OwnerChain")
+			}
+			if _, duplicate := seenOwners[owner.UID]; duplicate {
+				return invalid("Target.OwnerChain")
+			}
+			seenOwners[owner.UID] = struct{}{}
 		}
 		if _, ok := covered[t.Identity.ClusterID]; !ok {
 			return invalid("Snapshot.Targets")

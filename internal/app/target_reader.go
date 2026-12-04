@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/selection"
@@ -101,13 +103,73 @@ func (r targetClusterReader) GetObject(ctx context.Context, req target.GetObject
 	if err != nil {
 		return target.ObservedObject{}, mapTargetReadErr(err)
 	}
-	return observed(gvk, obj.GetNamespace(), obj.GetName(), string(obj.GetUID()), obj.GetResourceVersion()), nil
+	return observed(cctx, o.Reader, req.Ref.ClusterID, gvk, obj), nil
 }
 
-func observed(gvk schema.GroupVersionKind, ns, name, uid, rv string) target.ObservedObject {
+func observed(ctx context.Context, reader opsplatform.Reader, clusterID string, gvk schema.GroupVersionKind, obj *unstructured.Unstructured) target.ObservedObject {
 	return target.ObservedObject{
-		Group: gvk.Group, Version: gvk.Version, Kind: gvk.Kind, Namespace: ns, Name: name, UID: uid, ResourceVersion: rv,
+		Group: gvk.Group, Version: gvk.Version, Kind: gvk.Kind,
+		Resource: resourceForObserved(gvk), Namespace: obj.GetNamespace(), Name: obj.GetName(),
+		UID: string(obj.GetUID()), ResourceVersion: obj.GetResourceVersion(),
+		OwnerChain: resolveOwnerChain(ctx, reader, clusterID, obj),
 	}
+}
+
+// resourceForObserved uses the platform's explicit GVK-to-resource allowlist.
+func resourceForObserved(gvk schema.GroupVersionKind) string {
+	resource, _, ok := opsplatform.ResourceFor(gvk)
+	if !ok { return "" }
+	return resource
+}
+
+// resolveOwnerChain follows only an unambiguous Kubernetes controller-owner chain.
+// Any missing, inaccessible, cyclic, or ambiguous link yields no chain; it never guesses by Kind or name.
+func resolveOwnerChain(ctx context.Context, reader opsplatform.Reader, clusterID string, child *unstructured.Unstructured) []target.TargetIdentity {
+	const maxOwnerDepth = 8
+	if reader == nil || child == nil { return nil }
+	current := child
+	seen := map[string]bool{string(child.GetUID()): true}
+	chain := make([]target.TargetIdentity, 0, maxOwnerDepth)
+	for depth := 0; depth < maxOwnerDepth; depth++ {
+		refs := current.GetOwnerReferences()
+		if len(refs) == 0 { return chain }
+		var selected *metav1.OwnerReference
+		controllers := 0
+		for i := range refs {
+			if refs[i].Controller != nil && *refs[i].Controller {
+				selected = &refs[i]
+				controllers++
+			}
+		}
+		if controllers > 1 { return nil }
+		if selected == nil {
+			if len(refs) != 1 { return nil }
+			selected = &refs[0]
+		}
+		if selected.UID == "" || seen[string(selected.UID)] { return nil }
+		gv, err := schema.ParseGroupVersion(selected.APIVersion)
+		if err != nil || selected.Kind == "" || selected.Name == "" { return nil }
+		gvk := gv.WithKind(selected.Kind)
+		resource, namespaced, ok := opsplatform.ResourceFor(gvk)
+		if !ok { return nil }
+		ns := ""
+		if namespaced { ns = current.GetNamespace() }
+		parent, err := reader.Get(ctx, gvk, ns, selected.Name)
+		if err != nil || string(parent.GetUID()) != string(selected.UID) ||
+			parent.GetName() != selected.Name || parent.GetNamespace() != ns {
+			return nil
+		}
+		identity := target.TargetIdentity{
+			ClusterID: clusterID, Group: gvk.Group, Version: gvk.Version, Kind: gvk.Kind,
+			Resource: resource, Namespace: parent.GetNamespace(), Name: parent.GetName(), UID: string(parent.GetUID()),
+		}
+		chain = append(chain, identity)
+		seen[string(parent.GetUID())] = true
+		current = parent
+	}
+	// A chain that exceeds the hard bound is incomplete.
+	if len(current.GetOwnerReferences()) != 0 { return nil }
+	return chain
 }
 
 // ListObjects реализует target.ClusterReader: не больше Limit объектов, Truncated при превышении.
@@ -155,7 +217,7 @@ func (r targetClusterReader) ListObjects(ctx context.Context, req target.ListObj
 		}
 		truncated = truncated || res.Truncated
 		for _, item := range res.Items {
-			out = append(out, observed(gvk, item.GetNamespace(), item.GetName(), string(item.GetUID()), item.GetResourceVersion()))
+			out = append(out, observed(cctx, o.Reader, req.ClusterID, gvk, &item))
 		}
 	}
 	o.End(readErr)
