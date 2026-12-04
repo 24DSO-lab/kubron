@@ -1257,3 +1257,30 @@ func TestPostgresPlanAndApprovalRejectAuditOutcomesWrittenBeforeMutation(t *test
 		}
 	})
 }
+
+
+func TestPostgresPlanRejectsReusedCredentialBindingAcrossClusters(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-duplicate-binding-ref", "audit-duplicate-binding-ref")
+	duplicate := p.Payload.Identities[0]
+	duplicate.ClusterID = "another-cluster"
+	p.Payload.Identities = append(p.Payload.Identities, duplicate)
+	var err error
+	p.Digest, err = plan.PayloadDigest(p.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, plan.ActionCommit, "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.CommitPlan(ctx, plan.CommitRequest{
+		Owner: owner, IdempotencyKey: "duplicate-binding-key", RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	})
+	if !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("CommitPlan with one credential binding reused across clusters = %v, want conflict", err)
+	}
+}
