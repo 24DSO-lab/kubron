@@ -36,38 +36,44 @@ func lifecycleCatalog(t *testing.T) (*actioncatalog.Catalog, CatalogAdapter, Ope
 	schema := actioncatalog.Schema{
 		Version: 1, Type: actioncatalog.TypeObject,
 		Properties: map[string]actioncatalog.Schema{
-			"kind": {Version: 1, Type: actioncatalog.TypeString},
-			"namespace": {Version: 1, Type: actioncatalog.TypeString},
-			"name": {Version: 1, Type: actioncatalog.TypeString},
+			"kind":        {Version: 1, Type: actioncatalog.TypeString},
+			"namespace":   {Version: 1, Type: actioncatalog.TypeString},
+			"name":        {Version: 1, Type: actioncatalog.TypeString},
 			"disableLogs": {Version: 1, Type: actioncatalog.TypeBoolean, HasDefault: true, Default: true},
 		},
 		Required: []string{"kind", "namespace", "name"},
 	}
 	action := actioncatalog.ActionDefinition{
 		ID: "incident.open", Version: 1, ContractVersion: actioncatalog.SupportedActionContractVersion,
-		Execution: actioncatalog.ExecutionPlanning,
-		Risk: actioncatalog.Risk{Score: 5, Level: "low", Impact: "diagnostic", BlastRadius: "single-object"},
+		Execution:   actioncatalog.ExecutionPlanning,
+		Risk:        actioncatalog.Risk{Score: 5, Level: "low", Impact: "diagnostic", BlastRadius: "single-object"},
 		InputSchema: schema,
 		Targets: &actioncatalog.TargetConstraints{
 			Scope: actioncatalog.ResourceScopeObject, RequireUID: true,
 			AllowedKinds: []actioncatalog.ResourceKind{{Version: "v1", Kind: "Pod", Resource: "pods", Scope: actioncatalog.ResourceScopeNamespace}},
 		},
 		Authorization: &actioncatalog.AuthorizationRequirements{RequiredLocalPermissions: []string{"read"}},
-		Approvals: &actioncatalog.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
-		Budget: &actioncatalog.ExecutionBudget{TimeoutMillis: 120000, MaxTargets: 1, MaxRequests: 32},
-		Audit: &actioncatalog.AuditRequirements{Events: []string{"incident.open"}},
+		Approvals:     &actioncatalog.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
+		Budget:        &actioncatalog.ExecutionBudget{TimeoutMillis: 120000, MaxTargets: 1, MaxRequests: 32},
+		Audit:         &actioncatalog.AuditRequirements{Events: []string{"incident.open"}},
 	}
 	op := actioncatalog.OperationDefinition{ID: "incident.investigate", Version: 1,
 		ActionRefs: []actioncatalog.Ref{{ID: action.ID, Version: action.Version}}}
 	catalog, err := actioncatalog.New(actioncatalog.Definition{Action: &action}, actioncatalog.Definition{Operation: &op})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	adapter := CatalogAdapter{Catalog: catalog}
 	raw, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	operation, version, err := adapter.NormalizeOperation(context.Background(),
 		OperationRef{ID: op.ID, Version: op.Version},
 		[]ActionInput{{Action: ActionRef{ID: action.ID, Version: action.Version}, CanonicalInputs: raw}})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	return catalog, adapter, operation, version
 }
 
@@ -75,7 +81,9 @@ func openLifecycleGraph(t *testing.T, root string, sealer *credential.Sealer, us
 	catalog *actioncatalog.Catalog, adapter CatalogAdapter, now time.Time) (*phase3file.Store, *DesktopTrustedPlanFactsResolver, *audit.FileCriticalRecorder) {
 	t.Helper()
 	graph, err := phase3file.OpenRepositories(root, sealer)
-	if err != nil { t.Fatalf("OpenRepositories: %v", err) }
+	if err != nil {
+		t.Fatalf("OpenRepositories: %v", err)
+	}
 	current := func() (*auth.UserInfo, error) { copy := user; return &copy, nil }
 	validator := SharedFenceRevisionValidator{
 		Coordinator: graph.Coord, CurrentUser: current, RequireLocalUser: true,
@@ -86,12 +94,16 @@ func openLifecycleGraph(t *testing.T, root string, sealer *credential.Sealer, us
 		Owners: desktopOwnerStub{}, Credentials: graph.Credentials, Autonomy: graph.Autonomy,
 		CurrentUser: current, Catalog: adapter, Clock: func() time.Time { return now },
 	})
-	if err != nil { t.Fatalf("create production DesktopTrustedPlanFactsResolver: %v", err) }
+	if err != nil {
+		t.Fatalf("create production DesktopTrustedPlanFactsResolver: %v", err)
+	}
 	if err := graph.OpenPlans(validator, func() time.Time { return now }); err != nil {
 		t.Fatalf("OpenPlans: %v", err)
 	}
 	recorder, err := audit.OpenCriticalFile(filepath.Join(root, "critical-audit"))
-	if err != nil { t.Fatalf("open Critical Audit recorder: %v", err) }
+	if err != nil {
+		t.Fatalf("open Critical Audit recorder: %v", err)
+	}
 	return graph, resolver, recorder
 }
 
@@ -105,25 +117,33 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID}
 
 	key, err := secrets.GenerateKey()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	key.ID = "plan-lifecycle-key"
 	keyring, err := secretbox.NewKeyring(key)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	envelope, err := secrets.NewEnvelope(keyring)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	sealer := credential.NewSealer(envelope)
 	catalog, adapter, operation, catalogVersion := lifecycleCatalog(t)
 
 	graph, resolver, recorder := openLifecycleGraph(t, root, sealer, user, catalog, adapter, now)
 	defer func() { _ = recorder.Close() }()
 	group, err := graph.Target.CreateGroup(ctx, targettest.ValidGroup("lifecycle-group", target.OrganizationOwner(target.LocalOrgID)))
-	if err != nil { t.Fatalf("create file-backed Target Group: %v", err) }
+	if err != nil {
+		t.Fatalf("create file-backed Target Group: %v", err)
+	}
 	snapshot := target.TargetSnapshot{
 		ID: "lifecycle-snapshot", GroupID: group.ID, GroupRevision: group.Revision,
-		Owner: target.OrganizationOwner(target.LocalOrgID),
+		Owner:       target.OrganizationOwner(target.LocalOrgID),
 		RequestedBy: target.Actor{Kind: target.ActorUser, ID: user.ID}, ResolvedAt: now,
 		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners: []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner(target.LocalOrgID)}},
+		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner(target.LocalOrgID)}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
 			ClusterID: "cluster-1", Version: "v1", Kind: "Pod", Resource: "pods",
 			Namespace: "default", Name: "api", UID: "pod-uid-1",
@@ -143,17 +163,21 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 		Drafts: graph.Plans, Commits: graph.Plans, Catalog: adapter, Facts: resolver,
 		Access: access, Audit: recorder, Clock: func() time.Time { return now },
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	payload := Payload{
 		Operation: operation, Target: TargetBinding{SnapshotRef: snapshot.ID, SnapshotDigest: Digest([]byte("forged"))},
 		CatalogVersion: Digest([]byte("forged-catalog")), CanonicalizationVersion: 999,
-		Policy: PolicyDecision{PolicyRef: "forged-policy", PolicyRevision: 999, Decision: "autonomous", Risk: 99},
+		Policy:     PolicyDecision{PolicyRef: "forged-policy", PolicyRevision: 999, Decision: "autonomous", Risk: 99},
 		Identities: []IdentityBinding{{PrincipalRef: "forged", PrincipalRevision: 999, CredentialBindingRef: "forged", CredentialBindingRevision: 999, ClusterID: "forged"}},
-		Revisions: RevisionVector{FenceDomain: "forged", FenceRevision: 999, Items: []Revision{{Domain: "forged", Ref: "forged", Value: 999}}},
+		Revisions:  RevisionVector{FenceDomain: "forged", FenceRevision: 999, Items: []Revision{{Domain: "forged", Ref: "forged", Value: 999}}},
 		Provenance: Provenance{Initiator: ActorRef{Kind: "user", ID: "forged"}, TriggerKind: "forged"},
 	}
 	draft, err := service.CreateDraft(ctx, actor, owner, "lifecycle-draft", payload)
-	if err != nil { t.Fatalf("CreateDraft through production resolver: %v", err) }
+	if err != nil {
+		t.Fatalf("CreateDraft through production resolver: %v", err)
+	}
 	if draft.Payload.Target.SnapshotDigest == payload.Target.SnapshotDigest ||
 		draft.Payload.Policy.PolicyRef == "forged-policy" || draft.Payload.Revisions.FenceDomain != "local" ||
 		draft.Payload.Provenance.Initiator != actor || draft.Payload.CatalogVersion != catalogVersion ||
@@ -166,7 +190,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	}
 
 	committed, err := service.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, "lifecycle-commit-key")
-	if err != nil { t.Fatalf("CommitDraft: %v", err) }
+	if err != nil {
+		t.Fatalf("CommitDraft: %v", err)
+	}
 	replayedCommit, err := service.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, "lifecycle-commit-key")
 	if err != nil || replayedCommit.ID != committed.ID || replayedCommit.Digest != committed.Digest {
 		t.Fatalf("idempotent Commit replay = %+v, %v", replayedCommit, err)
@@ -182,9 +208,13 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 		Drafts: graph2.Plans, Commits: graph2.Plans, Catalog: adapter, Facts: resolver2,
 		Access: &testAuthorizer{owner: owner}, Audit: recorder2, Clock: func() time.Time { return now },
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	reopened, err := service2.GetPlan(ctx, actor, owner, committed.ID)
-	if err != nil { t.Fatalf("authorized GetPlan after restart: %v", err) }
+	if err != nil {
+		t.Fatalf("authorized GetPlan after restart: %v", err)
+	}
 	if reopened.ID != committed.ID || reopened.Digest != committed.Digest ||
 		reopened.Payload.Policy.Version != committed.Payload.Policy.Version ||
 		reopened.Payload.Policy.Decision != committed.Payload.Policy.Decision ||
@@ -199,7 +229,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	}
 
 	policyDigest, err := PolicyDecisionDigest(reopened.Payload.Policy)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	approvalRequest := ApprovalEvent{
 		PlanID: reopened.ID, PlanDigest: reopened.Digest, Decision: DecisionApprove,
 		Scope: []string{}, TargetDigest: reopened.Payload.Target.SnapshotDigest,
@@ -207,7 +239,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 		Risk: reopened.Payload.Policy.Risk,
 	}
 	approval, err := service2.AppendApproval(ctx, reviewer, owner, "lifecycle-approval-key", approvalRequest)
-	if err != nil { t.Fatalf("AppendApproval: %v", err) }
+	if err != nil {
+		t.Fatalf("AppendApproval: %v", err)
+	}
 	if pending, err := recorder2.ListPending(ctx, owner.OrganizationID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("Critical Audit has unresolved approval intents: %+v, %v", pending, err)
 	}
@@ -219,7 +253,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 		Drafts: graph3.Plans, Commits: graph3.Plans, Catalog: adapter, Facts: resolver3,
 		Access: &testAuthorizer{owner: owner}, Audit: recorder3, Clock: func() time.Time { return now },
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	approvalReplay, err := service3.AppendApproval(ctx, reviewer, owner, "lifecycle-approval-key", approvalRequest)
 	if err != nil || approvalReplay.ID != approval.ID || approvalReplay.AuditEventID != approval.AuditEventID {
 		t.Fatalf("idempotent Approval replay = %+v, %v", approvalReplay, err)
