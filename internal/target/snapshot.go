@@ -17,6 +17,8 @@ type TargetIdentity struct {
 	Group     string
 	Version   string
 	Kind      string
+	// Resource is the exact Kubernetes API resource name; legacy snapshots may leave it empty.
+	Resource  string
 	Namespace string
 	Name      string
 	UID       string
@@ -44,7 +46,7 @@ func (t TargetIdentity) validate() error {
 func compareIdentity(a, b TargetIdentity) int {
 	for _, p := range [][2]string{
 		{a.ClusterID, b.ClusterID}, {a.Group, b.Group}, {a.Version, b.Version}, {a.Kind, b.Kind},
-		{a.Namespace, b.Namespace}, {a.Name, b.Name}, {a.UID, b.UID},
+		{a.Resource, b.Resource}, {a.Namespace, b.Namespace}, {a.Name, b.Name}, {a.UID, b.UID},
 	} {
 		if c := strings.Compare(p[0], p[1]); c != 0 {
 			return c
