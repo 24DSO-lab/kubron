@@ -365,7 +365,7 @@ func TestDesktopResolverEvaluatesTargetGroupBindingAndProfile(t *testing.T) {
 	provenance := desktopTestProvenance(user, now)
 	policy := autonomy.Policy{
 		ID: "group-policy", Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: target.LocalOrgID, TargetGroupID: "group-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100},
 		Revision:    12, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
