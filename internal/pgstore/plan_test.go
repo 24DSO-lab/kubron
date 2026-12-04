@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -246,5 +247,149 @@ func TestPostgresPlanReplaySurvivesLaterFenceAdvance(t *testing.T) {
 	}
 	if !receipt.Replayed || receipt.Plan.ID != p.ID || receipt.AuditEventID != p.AuditEventID {
 		t.Fatalf("replay did not preserve original receipt: %+v", receipt)
+	}
+}
+
+type postgresPlanDrafts struct{ draft plan.Draft }
+
+func (d postgresPlanDrafts) CreateDraft(context.Context, plan.Draft) error { return nil }
+func (d postgresPlanDrafts) GetDraft(_ context.Context, owner plan.OwnerScope, id string) (plan.Draft, error) {
+	if !owner.Equal(d.draft.Owner) || id != d.draft.ID {
+		return plan.Draft{}, plan.ErrNotFound
+	}
+	return d.draft, nil
+}
+func (d postgresPlanDrafts) UpdateDraft(_ context.Context, _ plan.OwnerScope, _ string, _ uint64, next plan.Draft) (plan.Draft, error) {
+	return next, nil
+}
+
+type postgresPlanAuthorizer struct{ owner plan.OwnerScope }
+
+func (a postgresPlanAuthorizer) ResolveOwnerAndAuthorizePlan(_ context.Context, _ plan.ActorRef, _ plan.OwnerScope, _ string) (plan.OwnerScope, error) {
+	return a.owner, nil
+}
+
+type postgresPlanCatalog struct{}
+
+func (postgresPlanCatalog) NormalizeOperation(_ context.Context, operation plan.OperationRef, actions []plan.ActionInput) (plan.OperationPayload, string, error) {
+	return plan.OperationPayload{Operation: operation, Actions: actions}, plan.Digest([]byte("catalog")), nil
+}
+
+type postgresPlanFacts struct{}
+
+func (postgresPlanFacts) ResolvePlanFacts(_ context.Context, owner plan.OwnerScope, actor plan.ActorRef, _ plan.OperationPayload) (plan.TrustedPlanFacts, error) {
+	return plan.TrustedPlanFacts{Owner: owner, Provenance: plan.Provenance{Initiator: actor}}, nil
+}
+
+type failOnceOutcomeAudit struct {
+	audit.CriticalRecorder
+	audit.CriticalIntentReader
+	mu   sync.Mutex
+	fail bool
+}
+
+func (a *failOnceOutcomeAudit) AppendOutcome(ctx context.Context, out audit.CriticalOutcome) error {
+	a.mu.Lock()
+	if a.fail {
+		a.fail = false
+		a.mu.Unlock()
+		return errors.New("injected lost Critical Audit outcome")
+	}
+	a.mu.Unlock()
+	return a.CriticalRecorder.AppendOutcome(ctx, out)
+}
+
+func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, _ := pgPlanFixture(t, s, "unused-plan-fixture", "unused-audit-fixture")
+	draftTime := p.Payload.Provenance.CreatedAt
+	draft := plan.Draft{ID: "draft-recovery", Owner: owner, Revision: 1, Payload: p.Payload, UpdatedAt: draftTime}
+	actor := plan.ActorRef{Kind: "user", ID: "initiator"}
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseAudit := s.CriticalRecorder()
+	failingAudit := &failOnceOutcomeAudit{
+		CriticalRecorder: baseAudit,
+		CriticalIntentReader: baseAudit.(audit.CriticalIntentReader),
+		fail: true,
+	}
+	service, err := plan.NewService(plan.ServiceDeps{
+		Drafts: postgresPlanDrafts{draft: draft}, Commits: repo,
+		Catalog: postgresPlanCatalog{}, Facts: postgresPlanFacts{},
+		Access: postgresPlanAuthorizer{owner: owner}, Audit: failingAudit,
+		Clock: func() time.Time { return draftTime.Add(time.Second) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const idempotencyKey = "service-recovery-key"
+	first, err := service.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, idempotencyKey)
+	if !errors.Is(err, audit.ErrOutcomeUnknown) || first.ID != "" {
+		t.Fatalf("first commit must fail closed on unknown audit outcome: plan=%+v err=%v", first, err)
+	}
+
+	// Simulate process restart: close every original PostgreSQL pool and reopen the same DB.
+	databaseURL := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	s.Close()
+	reopened, err := Open(ctx, databaseURL, mustKeyring(t, keyString("k1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if _, err := reopened.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reopenedRepo, err := reopened.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopenedAudit := reopened.CriticalRecorder()
+	recoveredService, err := plan.NewService(plan.ServiceDeps{
+		Drafts: postgresPlanDrafts{draft: draft}, Commits: reopenedRepo,
+		Catalog: postgresPlanCatalog{}, Facts: postgresPlanFacts{},
+		Access: postgresPlanAuthorizer{owner: owner}, Audit: reopenedAudit,
+		Clock: func() time.Time { return draftTime.Add(2 * time.Second) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := recoveredService.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, idempotencyKey)
+	if err != nil || recovered.ID == "" || recovered.AuditEventID == "" {
+		t.Fatalf("retry did not reconcile the original commit: plan=%+v err=%v", recovered, err)
+	}
+	receipt, err := reopenedRepo.GetCommitByIdempotency(ctx, owner, idempotencyKey)
+	if err != nil || receipt.Plan.ID != recovered.ID || receipt.AuditEventID != recovered.AuditEventID {
+		t.Fatalf("original Plan receipt was not retained: %+v, %v", receipt, err)
+	}
+	intent, err := reopenedAudit.(audit.CriticalIntentReader).GetIntent(ctx, owner.OrganizationID, recovered.AuditEventID)
+	if err != nil || intent.ResourceID != recovered.ID {
+		t.Fatalf("original Critical Audit intent was not retained: %+v, %v", intent, err)
+	}
+	outcome, err := reopenedAudit.GetOutcome(ctx, owner.OrganizationID, recovered.AuditEventID)
+	if err != nil || outcome.Result != audit.CriticalSucceeded {
+		t.Fatalf("original Critical Audit outcome was not reconciled: %+v, %v", outcome, err)
+	}
+	var plans, intents, outcomes int
+	if err := reopened.pool.QueryRow(ctx, `SELECT count(*) FROM committed_plans WHERE organization_id=$1`, owner.OrganizationID).Scan(&plans); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.pool.QueryRow(ctx, `SELECT count(*) FROM critical_intents WHERE org_id=$1`, owner.OrganizationID).Scan(&intents); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.pool.QueryRow(ctx, `SELECT count(*) FROM critical_outcomes WHERE event_id=$1`, recovered.AuditEventID).Scan(&outcomes); err != nil {
+		t.Fatal(err)
+	}
+	if plans != 1 || intents != 1 || outcomes != 1 {
+		t.Fatalf("recovery duplicated durable records: plans=%d intents=%d outcomes=%d", plans, intents, outcomes)
+	}
+	replayed, err := recoveredService.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, idempotencyKey)
+	if err != nil || replayed.ID != recovered.ID {
+		t.Fatalf("second replay changed the original Plan: %+v, %v", replayed, err)
 	}
 }
