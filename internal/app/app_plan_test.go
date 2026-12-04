@@ -53,7 +53,6 @@ func TestPlanApprovalInputContainsNoClientSecurityFacts(t *testing.T) {
 	}
 }
 
-
 func TestDesktopPlanAuthorizerAllowsReadOnlyUserToReadDraft(t *testing.T) {
 	a := startedDesktop(t)
 	if _, err := a.auth.Setup("admin", testPass); err != nil {
