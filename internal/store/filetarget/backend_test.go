@@ -140,7 +140,7 @@ func TestCorruptedGroupsFileFailsClosed(t *testing.T) {
 		"trailing document":  s + s,
 		"trailing garbage":   s + "x",
 		"unknown field":      strings.Replace(s, `"version":1`, `"version":1,"extra":true`, 1),
-		"unknown version":    strings.Replace(s, `"version":1`, `"version":2`, 1),
+		"unknown version":    strings.Replace(s, `"version":1`, `"version":3`, 1),
 		"zero revision":      strings.Replace(s, `"Revision":1`, `"Revision":0`, 1),
 		"bad state":          strings.Replace(s, `"State":"active"`, `"State":"zombie"`, 1),
 		"empty id":           strings.Replace(s, `"ID":"g1"`, `"ID":""`, 1),
