@@ -721,16 +721,8 @@ func PolicyDecisionDigest(decision PolicyDecision) (string, error) {
 
 func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.EffectiveConstraints {
 	out := in
-	if in.AllowedActions == nil {
-		out.AllowedActions = nil
-	} else {
-		out.AllowedActions = append(make([]autonomy.ActionRef, 0, len(in.AllowedActions)), in.AllowedActions...)
-	}
-	if in.DeniedActions == nil {
-		out.DeniedActions = nil
-	} else {
-		out.DeniedActions = append(make([]autonomy.ActionRef, 0, len(in.DeniedActions)), in.DeniedActions...)
-	}
+	out.AllowedActions = append([]autonomy.ActionRef(nil), in.AllowedActions...)
+	out.DeniedActions = append([]autonomy.ActionRef(nil), in.DeniedActions...)
 	sort.Slice(out.AllowedActions, func(i, j int) bool {
 		if out.AllowedActions[i].ID != out.AllowedActions[j].ID {
 			return out.AllowedActions[i].ID < out.AllowedActions[j].ID
