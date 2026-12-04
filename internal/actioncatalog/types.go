@@ -166,7 +166,7 @@ type ActionFacts struct {
 	Execution            ExecutionClass
 	Risk                 Risk
 	RequiredCapabilities []CapabilityRequirement
-	RequiredLocalPermissions []string
+	RequiredLocalPermissions  []string
 }
 type ActionDefinition struct {
 	ID              string                     `json:"id"`
@@ -389,8 +389,11 @@ func validateTargets(t TargetConstraints) error {
 }
 
 func validateAuthorization(a AuthorizationRequirements) error {
-	if len(a.RequiredCapabilities) > 128 || len(a.RequiredLocalPermissions) == 0 || len(a.RequiredLocalPermissions) > 128 {
+	if len(a.RequiredCapabilities) > 128 {
 		return invalid("action.authorization.capabilities")
+	}
+	if len(a.RequiredLocalPermissions) == 0 || len(a.RequiredLocalPermissions) > 128 {
+		return invalid("action.authorization.local_permissions")
 	}
 	seen := map[string]bool{}
 	for _, capability := range a.RequiredCapabilities {

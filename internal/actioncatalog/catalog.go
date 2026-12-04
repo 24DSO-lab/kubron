@@ -113,7 +113,7 @@ func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) 
 		Execution:            action.Execution,
 		Risk:                 action.Risk,
 		RequiredCapabilities: actionCapabilities(action),
-		RequiredLocalPermissions: actionLocalPermissions(action),
+		RequiredLocalPermissions:  actionLocalPermissions(action),
 	}, nil
 }
 

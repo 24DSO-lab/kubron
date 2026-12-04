@@ -618,8 +618,8 @@ func TestNonCriticalAuditEventsRemainExtensible(t *testing.T) {
 
 func TestLocalPermissionsAreValidatedAndPartOfCatalogFacts(t *testing.T) {
 	def := sampleAction("workload.scale", 1)
-	catalog := mustCatalog(t, actionDefinition(def))
-	facts, err := catalog.ActionFacts(Ref{ID: "workload.scale", Version: 1}, Ref{ID: "workload.scale", Version: 1})
+	catalog := mustCatalog(t, actionDefinition(def), operationDefinition(OperationDefinition{ID: "workload.scale.op", Version: 1, ActionRefs: []Ref{{ID: "workload.scale", Version: 1}}}))
+	facts, err := catalog.ActionFacts(Ref{ID: "workload.scale.op", Version: 1}, Ref{ID: "workload.scale", Version: 1})
 	if err != nil { t.Fatal(err) }
 	if len(facts.RequiredLocalPermissions) != 1 || facts.RequiredLocalPermissions[0] != "operate" { t.Fatalf("local permission facts were not exposed: %+v", facts.RequiredLocalPermissions) }
 	changed := sampleAction("workload.scale", 1)
