@@ -109,3 +109,59 @@ func TestOrganizationRevisionFenceRollsBackWithDomainMutation(t *testing.T) {
 		t.Fatalf("rolled-back user mutation advanced fence: before=%d after=%d", before, after)
 	}
 }
+
+func TestOrganizationRevisionFenceTracksOwnerTransfers(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	var secondOrg, secondTeam string
+	if err := s.pool.QueryRow(ctx, `INSERT INTO organizations (name) VALUES ('Fence Secondary') RETURNING id`).Scan(&secondOrg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO organization_revision_fences (organization_id, revision) VALUES ($1, 1)`, secondOrg); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `INSERT INTO teams (org_id, name) VALUES ($1, 'Secondary') RETURNING id`, secondOrg).Scan(&secondTeam); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO users (id, org_id, username, password_hash, role, org_role)
+		VALUES ('transfer-user', $1, 'transfer-user', 'hash', 'user', 'member')`, s.orgID); err != nil {
+		t.Fatal(err)
+	}
+	beforeOld := readOrganizationFence(t, s)
+	var beforeNew int64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, secondOrg).Scan(&beforeNew); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE users SET org_id=$1 WHERE id='transfer-user'`, secondOrg); err != nil {
+		t.Fatal(err)
+	}
+	afterOld := readOrganizationFence(t, s)
+	var afterNew int64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, secondOrg).Scan(&afterNew); err != nil {
+		t.Fatal(err)
+	}
+	if afterOld <= beforeOld || afterNew <= beforeNew {
+		t.Fatalf("user owner transfer did not advance both fences: old %d->%d new %d->%d", beforeOld, afterOld, beforeNew, afterNew)
+	}
+
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO helm_repositories (team_id, name, kind, url)
+		VALUES ($1, 'transfer-repo', 'http', 'https://charts.example/')`, s.teamID); err != nil {
+		t.Fatal(err)
+	}
+	beforeOld = readOrganizationFence(t, s)
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, secondOrg).Scan(&beforeNew); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE helm_repositories SET team_id=$1 WHERE team_id=$2 AND name='transfer-repo'`, secondTeam, s.teamID); err != nil {
+		t.Fatal(err)
+	}
+	afterOld = readOrganizationFence(t, s)
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, secondOrg).Scan(&afterNew); err != nil {
+		t.Fatal(err)
+	}
+	if afterOld <= beforeOld || afterNew <= beforeNew {
+		t.Fatalf("team-owned writer transfer did not advance both fences: old %d->%d new %d->%d", beforeOld, afterOld, beforeNew, afterNew)
+	}
+}

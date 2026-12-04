@@ -46,39 +46,42 @@ BEGIN
  INSERT INTO organization_revision_fences(organization_id,revision) VALUES(p_org_id,2)
  ON CONFLICT(organization_id) DO UPDATE SET revision=organization_revision_fences.revision+1,updated_at=clock_timestamp();
 END; $$;
-CREATE FUNCTION kubron_fence_row_change() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE v jsonb; org text; tid text; cid text;
+CREATE OR REPLACE FUNCTION kubron_fence_row_change() RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE v jsonb; old_v jsonb; org text; old_org text; tid text; cid text;
 BEGIN
  IF TG_OP='DELETE' THEN v:=to_jsonb(OLD); ELSE v:=to_jsonb(NEW); END IF;
  org:=COALESCE(v->>'owner_org_id',v->>'org_id',v->>'organization_id');
-
- -- Most team-owned rows carry team_id; resolve their organization from the parent team.
  IF org IS NULL AND v ? 'team_id' THEN
    tid:=v->>'team_id';
    SELECT org_id::text INTO org FROM teams WHERE id::text=tid;
  END IF;
-
- -- Cluster credentials carry cluster_id; clusters are team-owned in the current schema.
  IF org IS NULL AND v ? 'cluster_id' THEN
    cid:=v->>'cluster_id';
-   SELECT t.org_id::text INTO org
-     FROM clusters c JOIN teams t ON t.id=c.team_id
-    WHERE c.id::text=cid;
+   SELECT t.org_id::text INTO org FROM clusters c JOIN teams t ON t.id=c.team_id WHERE c.id::text=cid;
  END IF;
-
- -- A credential row is always protected by its cluster FK. During a cluster
- -- cascade the parent may already be invisible to this trigger; the cluster
- -- trigger advances the same organization fence in this transaction. For a
- -- missing parent on INSERT/UPDATE, let PostgreSQL's FK report the normal
- -- constraint violation (mapped by the store to credential.ErrNotFound).
+ IF TG_OP='UPDATE' THEN
+   old_v:=to_jsonb(OLD);
+   old_org:=COALESCE(old_v->>'owner_org_id',old_v->>'org_id',old_v->>'organization_id');
+   IF old_org IS NULL AND old_v ? 'team_id' THEN
+     tid:=old_v->>'team_id';
+     SELECT org_id::text INTO old_org FROM teams WHERE id::text=tid;
+   END IF;
+   IF old_org IS NULL AND old_v ? 'cluster_id' THEN
+     cid:=old_v->>'cluster_id';
+     SELECT t.org_id::text INTO old_org FROM clusters c JOIN teams t ON t.id=c.team_id WHERE c.id::text=cid;
+   END IF;
+ END IF;
  IF (org IS NULL OR org='') AND TG_TABLE_NAME='cluster_credentials' THEN
    IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
  END IF;
-
  IF org IS NULL OR org='' THEN RAISE EXCEPTION 'unsupported organization fence writer' USING ERRCODE='23514'; END IF;
+ IF TG_OP='UPDATE' AND (old_org IS NULL OR old_org='') THEN
+   RAISE EXCEPTION 'unsupported previous organization fence owner' USING ERRCODE='23514';
+ END IF;
  PERFORM kubron_advance_org_fence(org);
+ IF TG_OP='UPDATE' AND old_org <> org THEN PERFORM kubron_advance_org_fence(old_org); END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
-END; $$;
+END; $;
 CREATE TRIGGER target_groups_revision_fence AFTER INSERT OR UPDATE OR DELETE ON target_groups FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 CREATE TRIGGER autonomy_heads_revision_fence AFTER INSERT OR UPDATE OR DELETE ON autonomy_heads FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 CREATE TRIGGER clusters_revision_fence AFTER INSERT OR UPDATE OR DELETE ON clusters FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
