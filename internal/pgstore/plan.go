@@ -282,7 +282,10 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			if err != nil {
 				return plan.ErrUnavailable
 			}
-			if current != item.Value || state != "active" || (owner.Kind == plan.OwnerTeam && ownerTeamID != owner.TeamID) {
+			// Delegations are granted by, and scoped to, exactly one Team. They can
+			// never authorize an Organization-owned Plan, even when the Team belongs
+			// to the same Organization.
+			if current != item.Value || state != "active" || owner.Kind != plan.OwnerTeam || ownerTeamID != owner.TeamID {
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
