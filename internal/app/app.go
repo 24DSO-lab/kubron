@@ -95,6 +95,8 @@ type App struct {
 	planErr     error
 	planCatalog *actioncatalog.Catalog
 	webPlan     bool
+	planCtx     context.Context
+	planCancel  context.CancelFunc
 }
 
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:
