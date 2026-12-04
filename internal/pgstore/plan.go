@@ -466,6 +466,9 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 	var policies []autonomy.Policy
 	var profiles []autonomy.Profile
 	var bindings []autonomy.Binding
+	policyIDs := make(map[string]bool)
+	profileIDs := make(map[string]bool)
+	bindingIDs := make(map[string]bool)
 	rows, err := tx.Query(ctx, `SELECT h.kind,h.id,h.revision,h.lifecycle,r.doc,h.owner_kind,h.owner_team_id
 		FROM autonomy_heads h JOIN autonomy_revisions r
 		  ON r.kind=h.kind AND r.owner_org_id=h.owner_org_id AND r.owner_team_id=h.owner_team_id
@@ -498,6 +501,8 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 				rows.Close()
 				return plan.ErrUnavailable
 			}
+			if policyIDs[v.ID] { rows.Close(); return plan.ErrUnavailable }
+			policyIDs[v.ID] = true
 			policies = append(policies, v)
 		case "profile":
 			var v autonomy.Profile
@@ -506,6 +511,8 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 				rows.Close()
 				return plan.ErrUnavailable
 			}
+			if profileIDs[v.ID] { rows.Close(); return plan.ErrUnavailable }
+			profileIDs[v.ID] = true
 			profiles = append(profiles, v)
 		case "binding":
 			var v autonomy.Binding
@@ -514,6 +521,8 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 				rows.Close()
 				return plan.ErrUnavailable
 			}
+			if bindingIDs[v.ID] { rows.Close(); return plan.ErrUnavailable }
+			bindingIDs[v.ID] = true
 			bindings = append(bindings, v)
 		default:
 			rows.Close()
