@@ -33,6 +33,7 @@ type Store struct {
 	keys   *secretbox.Keyring
 	orgID  string
 	teamID string
+	planCatalogVersion string // server-owned immutable Action Catalog digest
 
 	accessMu          sync.Mutex
 	accessSnap        *accessSnap
@@ -44,6 +45,19 @@ type Store struct {
 // это делает Init.
 // OrgID возвращает идентификатор организации каталога (tenant.Scope операционных модулей, ADR-0026 §4).
 func (s *Store) OrgID() string { return s.orgID }
+
+// SetPlanCatalogVersion binds PostgreSQL CommitPlan validation to the server's immutable built-in catalog.
+// It must be called during startup before Web session views are created.
+func (s *Store) SetPlanCatalogVersion(version string) error {
+	if s == nil || s.pool == nil || version == "" {
+		return ErrNotInitialized
+	}
+	if s.planCatalogVersion != "" && s.planCatalogVersion != version {
+		return ErrNotInitialized
+	}
+	s.planCatalogVersion = version
+	return nil
+}
 
 // Incidents — история расследований Kubron Intelligence (ADR-0024, миграция 0011).
 func (s *Store) Incidents() incident.Backend { return newIncidentBackend(s) }
