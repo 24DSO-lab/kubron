@@ -405,9 +405,9 @@ func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope aut
 		ReasonCodes: result.ReasonCodes, UnknownInputs: result.UnknownInputs,
 		ActionDecisions: []ActionPolicyDecision{actionDecision},
 	}
-	policyRefs := autonomyPolicyRefs(result.RevisionVector.Policies)
-	profileRefs := autonomyPolicyRefs(result.RevisionVector.Profiles)
-	bindingRefs := autonomyPolicyRefs(result.RevisionVector.Bindings)
+	policyRefs := autonomyModelsToPlanRefs(policies, func(p autonomy.Policy) (string, uint64) { return p.ID, p.Revision })
+	profileRefs := autonomyModelsToPlanRefs(profiles, func(p autonomy.Profile) (string, uint64) { return p.ID, p.Revision })
+	bindingRefs := autonomyModelsToPlanRefs(bindings, func(p autonomy.Binding) (string, uint64) { return p.ID, p.Revision })
 	decision.Policies, decision.Profiles, decision.Bindings = policyRefs, profileRefs, bindingRefs
 	return decision, policyRefs, profileRefs, bindingRefs
 }
