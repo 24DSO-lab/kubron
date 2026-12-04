@@ -339,7 +339,9 @@ func TestPolicyDecisionVersionOneRequiresExactPerActionReferenceUnion(t *testing
 		t.Fatalf("exact per-action union rejected: %v", err)
 	}
 	tests := map[string]func(*PolicyDecision){
-		"extra policy": func(p *PolicyDecision) { p.Policies = append(p.Policies, PolicyFactRef{Ref: "orphan-policy", Revision: 1}) },
+		"extra policy": func(p *PolicyDecision) {
+			p.Policies = append(p.Policies, PolicyFactRef{Ref: "orphan-policy", Revision: 1})
+		},
 		"missing policy":  func(p *PolicyDecision) { p.Policies = p.Policies[:1] },
 		"missing profile": func(p *PolicyDecision) { p.Profiles = nil },
 		"missing binding": func(p *PolicyDecision) { p.Bindings = nil },
