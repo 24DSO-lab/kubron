@@ -692,57 +692,121 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return plan.ErrUnavailable
 	}
-	usedGrants := make(map[string]bool)
-	usedDelegations := make(map[string]bool)
+
+	recordedGrants := make(map[string]uint64, len(grants))
+	for _, grant := range grants {
+		if grant.Principal != principal || recordedGrants[grant.ID] != 0 {
+			return plan.ErrUnavailable
+		}
+		recordedGrants[grant.ID] = grant.Revision
+	}
+	recordedDelegations := make(map[string]uint64, len(delegations))
+	for _, delegation := range delegations {
+		if delegation.ServicePrincipal != principal || recordedDelegations[delegation.ID] != 0 {
+			return plan.ErrUnavailable
+		}
+		recordedDelegations[delegation.ID] = delegation.Revision
+	}
+
+	allGrants := make([]authorization.Grant, 0)
+	rows, err := tx.Query(ctx, `SELECT document FROM authorization_grants
+		WHERE org_id=$1 AND principal_kind=$2 AND principal_id=$3 AND team_id=$4 AND state='active'
+		ORDER BY grant_id`, principal.OrgID, string(principal.Kind), principal.ID, principal.TeamID)
+	if err != nil { return plan.ErrUnavailable }
+	for rows.Next() {
+		var document []byte
+		if err := rows.Scan(&document); err != nil { rows.Close(); return plan.ErrUnavailable }
+		var grant authorization.Grant
+		if !strictJSON(document, &grant) || grant.Validate() != nil || grant.Principal != principal {
+			rows.Close()
+			return plan.ErrUnavailable
+		}
+		allGrants = append(allGrants, grant)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil { return plan.ErrUnavailable }
+
+	allDelegations := make([]authorization.Delegation, 0)
+	if principal.Kind == identity.PrincipalService {
+		rows, err = tx.Query(ctx, `SELECT document FROM authorization_delegations
+			WHERE org_id=$1 AND service_principal_id=$2 AND state='active' ORDER BY delegation_id`,
+			principal.OrgID, principal.ID)
+		if err != nil { return plan.ErrUnavailable }
+		for rows.Next() {
+			var document []byte
+			if err := rows.Scan(&document); err != nil { rows.Close(); return plan.ErrUnavailable }
+			var delegation authorization.Delegation
+			if !strictJSON(document, &delegation) || delegation.Validate() != nil ||
+				delegation.ServicePrincipal != principal {
+				rows.Close()
+				return plan.ErrUnavailable
+			}
+			allDelegations = append(allDelegations, delegation)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil { return plan.ErrUnavailable }
+	}
+
+	expectedGrants := make(map[string]uint64)
+	expectedDelegations := make(map[string]uint64)
+	targetRef := authorization.TargetRef{
+		ClusterID:t.ClusterID, Group:t.Group, Version:t.Version, Resource:t.Resource,
+		Namespace:t.Namespace, Name:t.Name, UID:t.UID,
+	}
 	for _, actionInput := range p.Payload.Operation.Actions {
 		destructive, err := actionFactsResolver(p.Payload.Operation.Operation.ID, actionInput.Action.ID)
-		if err != nil || destructive {
-			return plan.ErrForbidden
-		}
+		if err != nil || destructive { return plan.ErrForbidden }
 		input := map[string]any{}
 		if err := json.Unmarshal(actionInput.CanonicalInputs, &input); err != nil ||
 			input["kind"] != t.Kind || input["namespace"] != t.Namespace || input["name"] != t.Name {
 			return plan.ErrConflict
 		}
-		hasGrant := false
-		for _, grant := range grants {
-			if grant.Principal != principal || !grant.ExpiresAt.After(now) ||
-				!containsAuthorizationAction(grant.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) ||
-				!planTargetScopeCovers(grant.Targets, owner.OrganizationID, teamID, authorization.TargetRef{
-					ClusterID: t.ClusterID, Group: t.Group, Version: t.Version, Resource: t.Resource,
-					Namespace: t.Namespace, Name: t.Name, UID: t.UID,
-				}) || !planAuthorizationConstraintsAllow(grant.Constraints, environment, destructive, now) {
-				continue
-			}
-			if principal.Kind == identity.PrincipalService && teamID != "" {
-				var matchingDelegations []authorization.Delegation
-				for _, delegation := range delegations {
-					if delegation.ServicePrincipal == principal && delegation.OrgID == owner.OrganizationID &&
-						delegation.OwnerTeamID == teamID && delegation.ExpiresAt.After(now) &&
-						containsAuthorizationAction(delegation.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) &&
-						planTargetScopeCovers(delegation.Targets, owner.OrganizationID, teamID, authorization.TargetRef{
-							ClusterID: t.ClusterID, Group: t.Group, Version: t.Version, Resource: t.Resource,
-							Namespace: t.Namespace, Name: t.Name, UID: t.UID,
-						}) && planAuthorizationConstraintsAllow(delegation.Constraints, environment, destructive, now) {
-						matchingDelegations = append(matchingDelegations, delegation)
-					}
-				}
-				if len(matchingDelegations) != 1 {
+		if principal.Kind == identity.PrincipalService && teamID != "" {
+			var matching []authorization.Delegation
+			for _, delegation := range allDelegations {
+				if delegation.OrgID != owner.OrganizationID || delegation.OwnerTeamID != teamID ||
+					!delegation.ExpiresAt.After(now) ||
+					!containsAuthorizationAction(delegation.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) ||
+					!planTargetScopeCovers(delegation.Targets, owner.OrganizationID, teamID, targetRef) ||
+					!planAuthorizationConstraintsAllow(delegation.Constraints, environment, destructive, now) {
 					continue
 				}
-				usedDelegations[matchingDelegations[0].ID] = true
+				succeeded, err := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, delegation.LastAuditEventID)
+				if err != nil || !succeeded { return plan.ErrUnavailable }
+				matching = append(matching, delegation)
 			}
-			hasGrant = true
-			usedGrants[grant.ID] = true
+			if len(matching) != 1 { return plan.ErrConflict }
+			expectedDelegations[matching[0].ID] = matching[0].Revision
 		}
-		if !hasGrant {
-			return plan.ErrConflict
+		matched := 0
+		for _, grant := range allGrants {
+			if !grant.ExpiresAt.After(now) ||
+				!containsAuthorizationAction(grant.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) ||
+				!planTargetScopeCovers(grant.Targets, owner.OrganizationID, teamID, targetRef) ||
+				!planAuthorizationConstraintsAllow(grant.Constraints, environment, destructive, now) {
+				continue
+			}
+			succeeded, err := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, grant.LastAuditEventID)
+			if err != nil || !succeeded { return plan.ErrUnavailable }
+			expectedGrants[grant.ID] = grant.Revision
+			matched++
 		}
+		if matched == 0 { return plan.ErrConflict }
 	}
-	if len(usedGrants) != len(grants) || len(usedDelegations) != len(delegations) {
+	if !planRevisionRefsEqual(recordedGrants, expectedGrants) ||
+		!planRevisionRefsEqual(recordedDelegations, expectedDelegations) {
 		return plan.ErrConflict
 	}
 	return nil
+}
+
+
+func planRevisionRefsEqual(actual, expected map[string]uint64) bool {
+	if len(actual) != len(expected) { return false }
+	for id, revision := range actual {
+		if expected[id] != revision { return false }
+	}
+	return true
 }
 
 func containsAuthorizationAction(actions []authorization.OperationAction, operationID, actionID string) bool {
