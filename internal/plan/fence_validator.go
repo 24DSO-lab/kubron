@@ -51,19 +51,15 @@ func (v SharedFenceRevisionValidator) ValidateRevisionVector(ctx context.Context
 				return ErrForbidden
 			}
 		case "action-catalog":
-			if item.Ref != "builtin" || catalogRevision != 0 {
+			if catalogRevision != 0 || item.Value != 1 || v.CatalogVersion == nil {
 				return ErrUnavailable
 			}
 			catalogRevision = item.Value
-			if v.CatalogVersion == nil {
-				return ErrUnavailable
-			}
 			version, err := v.CatalogVersion()
 			if err != nil {
 				return ErrUnavailable
 			}
-			revision, err := catalogDigestRevision(version)
-			if err != nil || revision != item.Value {
+			if version != item.Ref {
 				return ErrConflict
 			}
 		}
