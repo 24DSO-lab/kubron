@@ -204,6 +204,15 @@ func TestDesktopAutonomyWorkloadScopeUsesExactUIDAndIgnoresOtherScopes(t *testin
 	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", missingChain)
 	if err == nil || applies { t.Fatalf("missing owner chain must fail closed: applies=%v err=%v", applies, err) }
 
+	knownDifferentChain := selected
+	knownDifferentChain.OwnerChain = []target.TargetIdentity{{ClusterID: "cluster-1", Namespace: "default", UID: "other-workload-uid"}}
+	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", knownDifferentChain)
+	if err != nil || applies { t.Fatalf("known non-matching owner chain must be inapplicable: applies=%v err=%v", applies, err) }
+
+	selectedWorkload := target.ResolvedTarget{Identity: target.TargetIdentity{ClusterID: "cluster-1", Namespace: "default", UID: "deployment-uid"}}
+	applies, err = desktopAutonomyScopeApplies(base, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", selectedWorkload)
+	if err != nil || !applies { t.Fatalf("exact selected-target UID must apply: applies=%v err=%v", applies, err) }
+
 	legacy := base
 	legacy.Workload, legacy.WorkloadUID = "api", ""
 	applies, err = desktopAutonomyScopeApplies(legacy, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", selected)

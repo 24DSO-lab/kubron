@@ -46,6 +46,7 @@ func obj(ns, name, uid, rv string) unstructured.Unstructured {
 }
 
 func (f *fakeKubeReader) Get(ctx context.Context, _ schema.GroupVersionKind, ns, name string) (*unstructured.Unstructured, error) {
+	if err := ctx.Err(); err != nil { return nil, err }
 	if f.block {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -61,6 +62,7 @@ func (f *fakeKubeReader) Get(ctx context.Context, _ schema.GroupVersionKind, ns,
 }
 
 func (f *fakeKubeReader) List(ctx context.Context, _ schema.GroupVersionKind, opts opsplatform.ListOptions) (*opsplatform.ListResult, error) {
+	if err := ctx.Err(); err != nil { return nil, err }
 	f.lastList = opts
 	f.lists = append(f.lists, opts)
 	if f.block {
@@ -110,10 +112,11 @@ func newHarness(kube *fakeKubeReader) *readerHarness {
 		if h.beginErr != nil {
 			return nil, nil, h.beginErr
 		}
+		opCtx, cancel := context.WithCancel(context.Background())
 		op := opsplatform.NewOp(&opsplatform.Op{Initiator: h.user, Reader: kube, StartedAt: time.Now()}, opsplatform.Hooks{
-			End: func(err error, _ ...string) { h.ends.Add(1); h.endErrs = append(h.endErrs, err) },
+			End: func(err error, _ ...string) { h.ends.Add(1); h.endErrs = append(h.endErrs, err); cancel() },
 		})
-		return context.Background(), op, nil
+		return opCtx, op, nil
 	}}
 	return h
 }
