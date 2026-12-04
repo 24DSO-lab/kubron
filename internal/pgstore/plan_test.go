@@ -129,8 +129,12 @@ func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT document FROM committed_plans WHERE organization_id=$1 AND plan_id=$2`, s.orgID, p.ID).Scan(&planRaw); err != nil {
 		t.Fatalf("committed Plan missing: %v", err)
 	}
-	if _, err := decodePlan(planRaw); err != nil {
-		t.Fatalf("committed Plan cannot be decoded: %v", err)
+	var decoded plan.Plan
+	if err := json.Unmarshal(planRaw, &decoded); err != nil {
+		t.Fatalf("committed Plan JSON cannot be decoded: %v", err)
+	}
+	if err := decoded.Validate(); err != nil {
+		t.Fatalf("committed Plan is invalid after PostgreSQL JSONB round-trip: %v", err)
 	}
 	var lockCheck int
 	lockKey := fmt.Sprintf("%d:%s%d:%s%d:%s%d:%s", len(s.orgID), s.orgID, len(string(owner.Kind)), string(owner.Kind), len(owner.TeamID), owner.TeamID, len("approval-key"), "approval-key")
