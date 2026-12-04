@@ -109,6 +109,14 @@ ALTER TABLE committed_plans ADD CONSTRAINT committed_plans_document_consistency 
     convert_from(document, 'UTF8')::jsonb #>> '{owner,organization_id}' IS NOT DISTINCT FROM organization_id AND
     COALESCE(convert_from(document, 'UTF8')::jsonb #>> '{owner,team_id}', '') IS NOT DISTINCT FROM team_id
 );
+
+-- The receipt's audit event must be the same intent recorded on its immutable Plan.
+ALTER TABLE committed_plans ADD CONSTRAINT committed_plans_audit_identity_unique
+    UNIQUE (organization_id, owner_kind, team_id, plan_id, audit_event_id);
+ALTER TABLE plan_idempotency ADD CONSTRAINT plan_idempotency_audit_identity_fk
+    FOREIGN KEY (organization_id, owner_kind, team_id, plan_id, audit_event_id)
+    REFERENCES committed_plans (organization_id, owner_kind, team_id, plan_id, audit_event_id)
+    ON DELETE RESTRICT;
 CREATE FUNCTION kubron_immutable_plan() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'committed plans are immutable'; END;
 $$;
