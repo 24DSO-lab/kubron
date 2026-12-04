@@ -67,6 +67,9 @@ func TestDesktopPlanAuthorizerAllowsReadOnlyUserToReadDraft(t *testing.T) {
 	if _, err := a.auth.Login(t.Context(), "reader", testPass); err != nil {
 		t.Fatal(err)
 	}
+	if err := a.auth.ChangePassword(t.Context(), testPass, "different-test-password"); err != nil {
+		t.Fatal(err)
+	}
 
 	d := desktopPlanAuthorizer{app: a}
 	actor := plan.ActorRef{Kind: "user", ID: user.ID}
