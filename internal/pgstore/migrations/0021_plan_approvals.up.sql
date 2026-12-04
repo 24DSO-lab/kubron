@@ -22,6 +22,17 @@ CREATE TABLE plan_approval_events (
     CHECK ((decision IN ('revoke','expire')) = (revokes_event_id <> ''))
 );
 
+ALTER TABLE plan_approval_events ADD CONSTRAINT plan_approval_events_document_consistency CHECK (
+    document->>'id' IS NOT DISTINCT FROM event_id AND
+    document->>'plan_id' IS NOT DISTINCT FROM plan_id AND
+    document->>'decision' IS NOT DISTINCT FROM decision AND
+    document->>'audit_event_id' IS NOT DISTINCT FROM audit_event_id AND
+    COALESCE(document->>'revokes_event_id', '') IS NOT DISTINCT FROM revokes_event_id AND
+    document #>> '{owner,kind}' IS NOT DISTINCT FROM owner_kind AND
+    document #>> '{owner,organization_id}' IS NOT DISTINCT FROM organization_id AND
+    COALESCE(document #>> '{owner,team_id}', '') IS NOT DISTINCT FROM team_id
+);
+
 CREATE TABLE plan_approval_idempotency (
     organization_id text NOT NULL,
     owner_kind text NOT NULL CHECK (owner_kind IN ('organization','team')),
