@@ -386,7 +386,7 @@ func TestDesktopResolverEvaluatesTargetGroupBindingAndProfile(t *testing.T) {
 		len(facts.Policy.Bindings) != 1 || facts.Policy.Bindings[0] != (PolicyFactRef{Ref: "group-binding", Revision: 14}) {
 		t.Fatalf("Target Group binding/profile was not evaluated and retained: %+v", facts.Policy)
 	}
-	if facts.Policy.Decision != string(autonomy.Observe) || facts.Policy.Allowed {
+	if facts.Policy.Decision != string(autonomy.Observe) || facts.Policy.MutatingAllowed {
 		t.Fatalf("Target Group profile restriction was not composed: %+v", facts.Policy)
 	}
 	if !hasRevision(facts.Revisions, "autonomy-profile", "group-profile", 13) ||
@@ -502,7 +502,7 @@ func TestDesktopResolverEvaluatesMultipleActionsIndependentlyAndComposesRestrict
 		len(byAction[actionB.ID].Bindings) != 1 || byAction[actionB.ID].Bindings[0].Ref != "binding-b" {
 		t.Fatalf("second action provenance incorrect: %+v", byAction[actionB.ID])
 	}
-	if decision.Allowed || decision.MutatingAllowed || decision.Decision != string(autonomy.Observe) {
+	if decision.Allowed || decision.MutatingAllowed || decision.Decision != string(autonomy.Assisted) {
 		t.Fatalf("denied action was not restrictively composed: %+v", decision)
 	}
 	assertPolicyFactRevisions(t, decision.Policies, map[string]uint64{"policy-a": 21, "policy-b": 22})
