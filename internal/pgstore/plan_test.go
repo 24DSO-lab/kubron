@@ -787,7 +787,6 @@ func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T
 	}
 }
 
-
 func TestPostgresPlanCommitFailsClosedForUnsupportedRevisionDomain(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
