@@ -17,8 +17,8 @@ ADR-0062 requires every Action in a multi-Action Operation to be evaluated indep
 4. The operation-level decision is restrictive: any disallowed Action makes the Operation disallowed; the effective mode is the lowest mode, risk is the maximum action risk, risk ceiling is the minimum, approvals and requirements are unioned, allowed actions are intersected, denied actions and budgets are accumulated, and allowed time windows are intersected. An empty time-window intersection fails closed.
 5. The selected TargetSnapshot currently binds one exact object. Every Action in that Operation must independently validate against that same object; an Action requiring a different target is rejected rather than evaluated against an unbound target.
 6. Action decisions are canonicalized by exact Action ID/version, and all reference sets are canonicalized. This keeps Plan digests deterministic.
-7. The extended per-Action provenance is `PolicyDecision` version 2. Version-1 single-Action decisions remain readable; version-1 multi-Action decisions are rejected because that shape was never emitted by the production resolver.
-8. Existing single-Action version-1 Plans without per-Action reference lists remain readable. New resolutions emit version-2 decisions and populate per-Action references.
+7. Per-Action Policy/Profile/Binding references are additive fields on `PolicyDecision` version 1. Existing version-1 decisions without per-Action references remain readable; new resolver output populates the complete per-Action reference sets and the operation-level reference union.
+8. The Plan file store uses format version 2 for the additive fields; readers continue to accept version-1 Plan documents. The PolicyDecision contract itself remains version 1.
 
 ## Consequences
 
