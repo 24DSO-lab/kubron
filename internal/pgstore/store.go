@@ -1,4 +1,13 @@
-// Copyright 2026 The Kubron Authors
+/
+ 
+// SetPlanActionFactsResolver supplies immutable catalog facts needed to revalidate grants inside CommitPlan.
+func (s *Store) SetPlanActionFactsResolver(resolve func(operationID, actionID string) (bool, error)) error {
+	if s == nil || s.pool == nil || resolve == nil {
+		return ErrNotInitialized
+	}
+	s.planActionFactsResolver = resolve
+	return nil
+}/ Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
 package pgstore
@@ -34,6 +43,7 @@ type Store struct {
 	orgID  string
 	teamID string
 	planCatalogVersion string // server-owned immutable Action Catalog digest
+	planActionFactsResolver func(operationID, actionID string) (bool, error)
 
 	accessMu          sync.Mutex
 	accessSnap        *accessSnap
