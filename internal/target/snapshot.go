@@ -4,6 +4,7 @@
 package target
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,21 @@ type ResolvedTarget struct {
 	ResourceVersion string
 	// OwnerChain contains exact Kubernetes owner identities, nearest owner first. Nil means unavailable; empty means root.
 	OwnerChain []TargetIdentity `json:"OwnerChain"`
+}
+
+func (r ResolvedTarget) MarshalJSON() ([]byte, error) {
+	type wire struct {
+		Identity        TargetIdentity
+		ResourceVersion string
+		OwnerChain      *[]TargetIdentity `json:"OwnerChain,omitempty"`
+	}
+	var ownerChain *[]TargetIdentity
+	if r.OwnerChain != nil {
+		ownerChain = &r.OwnerChain
+	}
+	return json.Marshal(wire{
+		Identity: r.Identity, ResourceVersion: r.ResourceVersion, OwnerChain: ownerChain,
+	})
 }
 
 // OwnerObservation — каноническое наблюдение владельца кластера из доверенного каталога на момент resolution.
