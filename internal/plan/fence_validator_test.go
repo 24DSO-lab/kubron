@@ -75,7 +75,6 @@ func TestSharedFenceRevisionValidatorRejectsNonLocalOwner(t *testing.T) {
 	}
 }
 
- 
 func TestSharedFenceRevisionValidatorRechecksLocalUserAndCatalog(t *testing.T) {
 	coord, err := revisioncoord.OpenFile(t.TempDir())
 	if err != nil {
@@ -85,7 +84,7 @@ func TestSharedFenceRevisionValidatorRechecksLocalUserAndCatalog(t *testing.T) {
 	catalogVersion := "sha256:" + strings.Repeat("a", 64)
 	validator := SharedFenceRevisionValidator{
 		Coordinator: coord, RequireLocalUser: true,
-		CurrentUser: func() (*auth.UserInfo, error) { return user, nil },
+		CurrentUser:    func() (*auth.UserInfo, error) { return user, nil },
 		CatalogVersion: func() (string, error) { return catalogVersion, nil },
 	}
 	err = coord.WithExclusive(context.Background(), func(ctx context.Context) error {
