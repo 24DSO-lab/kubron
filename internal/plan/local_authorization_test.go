@@ -13,11 +13,11 @@ import (
 
 func TestAuthorizeLocalActionRequiresMatchingActiveSessionAndRBAC(t *testing.T) {
 	facts := actioncatalog.ActionFacts{
-		Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1},
+		Action:                   actioncatalog.Ref{ID: "workload.inspect", Version: 1},
 		RequiredLocalPermissions: []string{string(auth.PermRead)},
 	}
 	current := &auth.UserInfo{
-		ID: "user-1",
+		ID:          "user-1",
 		Permissions: []auth.Permission{auth.PermRead},
 	}
 	if err := AuthorizeLocalAction(ActorRef{Kind: "user", ID: "user-1"}, current, facts); err != nil {
@@ -25,10 +25,10 @@ func TestAuthorizeLocalActionRequiresMatchingActiveSessionAndRBAC(t *testing.T) 
 	}
 
 	cases := []struct {
-		name string
+		name  string
 		actor ActorRef
-		user *auth.UserInfo
-		want error
+		user  *auth.UserInfo
+		want  error
 	}{
 		{name: "wrong actor kind", actor: ActorRef{Kind: "service", ID: "user-1"}, user: current, want: ErrForbidden},
 		{name: "different session user", actor: ActorRef{Kind: "user", ID: "user-2"}, user: current, want: ErrForbidden},
@@ -50,7 +50,7 @@ func TestAuthorizeLocalActionFailsClosedForIncompleteOrHistoricalFacts(t *testin
 	user := &auth.UserInfo{ID: "user-1", Permissions: []auth.Permission{auth.PermRead}}
 	actor := ActorRef{Kind: "user", ID: "user-1"}
 	cases := []struct {
-		name string
+		name  string
 		facts actioncatalog.ActionFacts
 	}{
 		{name: "no permissions", facts: actioncatalog.ActionFacts{Action: actioncatalog.Ref{ID: "workload.inspect", Version: 1}}},
