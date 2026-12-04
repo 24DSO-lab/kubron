@@ -60,7 +60,6 @@ func TestGetPlanReturnsValidatedImmutablePlan(t *testing.T) {
 	}
 }
 
-
 func TestGetDraftAuthorizesBeforeRepositoryRead(t *testing.T) {
 	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
 	authz := &testAuthorizer{owner: owner, err: ErrForbidden}
