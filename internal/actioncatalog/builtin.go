@@ -28,7 +28,7 @@ func NewBuiltinCatalog() (*Catalog, error) {
 	action := ActionDefinition{
 		ID: "incident.open", Version: 1,
 		ContractVersion: SupportedActionContractVersion,
-		Execution: ExecutionPlanning,
+		Execution:       ExecutionPlanning,
 		Risk: Risk{
 			Score: 5, Level: "low", Impact: "diagnostic", BlastRadius: "single-object",
 		},
@@ -51,7 +51,7 @@ func NewBuiltinCatalog() (*Catalog, error) {
 			RequiredLocalPermissions: []string{"read"},
 		},
 		Budget: &ExecutionBudget{TimeoutMillis: 120000, MaxTargets: 1, MaxRequests: 32},
-		Audit: &AuditRequirements{Events: []string{"incident.open"}},
+		Audit:  &AuditRequirements{Events: []string{"incident.open"}},
 	}
 	operation := OperationDefinition{
 		ID: "incident.investigate", Version: 1,
