@@ -471,8 +471,11 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		FROM autonomy_heads h JOIN autonomy_revisions r
 		  ON r.kind=h.kind AND r.owner_org_id=h.owner_org_id AND r.owner_team_id=h.owner_team_id
 		 AND r.id=h.id AND r.revision=h.revision
-		WHERE h.owner_kind=$1 AND h.owner_org_id=$2 AND h.owner_team_id=$3
-		ORDER BY h.kind,h.id`, string(owner.Kind), owner.OrganizationID, owner.TeamID)
+		WHERE h.owner_org_id=$1 AND (
+			(h.owner_kind='organization' AND h.owner_team_id='') OR
+			($2='team' AND h.owner_kind='team' AND h.owner_team_id=$3)
+		)
+		ORDER BY h.kind,h.id`, owner.OrganizationID, string(owner.Kind), owner.TeamID)
 	if err != nil { return plan.ErrUnavailable }
 	for rows.Next() {
 		var kind, id, lifecycle string
