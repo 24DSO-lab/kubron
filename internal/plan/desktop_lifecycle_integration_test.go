@@ -16,6 +16,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -25,10 +26,13 @@ import (
 
 type lifecycleTargetReader struct{ backend target.Backend }
 
-type lifecycleOwners struct{ clusters k8s.ClusterStore }
+type lifecycleOwners struct {
+	clusters k8s.ClusterStore
+	coord    *revisioncoord.Coordinator
+}
 
 func (o lifecycleOwners) ResolveClusterOwner(ctx context.Context, clusterID string) (target.ClusterOwner, error) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || o.coord == nil || !o.coord.Held(ctx) {
 		return target.ClusterOwner{}, target.ErrUnavailable
 	}
 	meta, err := o.clusters.Get(clusterID)
@@ -92,12 +96,13 @@ func lifecycleCatalog(t *testing.T) (*actioncatalog.Catalog, CatalogAdapter, Ope
 }
 
 func openLifecycleGraph(t *testing.T, root string, sealer *credential.Sealer, user auth.UserInfo,
-	catalog *actioncatalog.Catalog, adapter CatalogAdapter, owners target.OwnershipResolver, now time.Time) (*phase3file.Store, *DesktopTrustedPlanFactsResolver, *audit.FileCriticalRecorder) {
+	catalog *actioncatalog.Catalog, adapter CatalogAdapter, owners lifecycleOwners, now time.Time) (*phase3file.Store, *DesktopTrustedPlanFactsResolver, *audit.FileCriticalRecorder) {
 	t.Helper()
 	graph, err := phase3file.OpenRepositories(root, sealer)
 	if err != nil {
 		t.Fatalf("OpenRepositories: %v", err)
 	}
+	owners.coord = graph.Coord
 	current := func() (*auth.UserInfo, error) { copy := user; return &copy, nil }
 	validator := SharedFenceRevisionValidator{
 		Coordinator: graph.Coord, CurrentUser: current, RequireLocalUser: true,
