@@ -55,7 +55,8 @@ CREATE TABLE identity_credential_bindings (
     created_at timestamptz NOT NULL,
     document jsonb NOT NULL,
     FOREIGN KEY (principal_kind, principal_id)
-        REFERENCES technical_identities(principal_kind, principal_id) ON DELETE RESTRICT
+        REFERENCES technical_identities(principal_kind, principal_id) ON DELETE RESTRICT,
+    CHECK ((principal_kind='team') = (team_id <> ''))
 );
 CREATE INDEX identity_bindings_principal_idx
     ON identity_credential_bindings(principal_kind, principal_id, cluster_id, created_at, binding_id);
