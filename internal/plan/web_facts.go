@@ -323,7 +323,7 @@ func planOwnerFromTarget(owner target.OwnerScope) (OwnerScope, error) {
 
 func encodeTechnicalPrincipal(ref identity.PrincipalRef) (string, error) {
 	if ref.Validate() != nil || !ref.IsTechnical() { return "", ErrUnavailable }
-	raw := strings.Join([]string{string(ref.Kind), ref.ID, ref.OrgID, ref.TeamID}, "\x00")
+	raw := strings.Join([]string{string(ref.Kind), ref.ID}, "\x00")
 	return base64.RawURLEncoding.EncodeToString([]byte(raw)), nil
 }
 
