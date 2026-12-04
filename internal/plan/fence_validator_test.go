@@ -6,7 +6,10 @@ package plan
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/24DSO-lab/kubron/internal/auth"
 
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
@@ -64,6 +67,80 @@ func TestSharedFenceRevisionValidatorRejectsNonLocalOwner(t *testing.T) {
 		owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "other"}
 		if got := validator.ValidateRevisionVector(ctx, owner, expected); !errors.Is(got, ErrUnavailable) {
 			t.Fatalf("non-local owner error = %v, want ErrUnavailable", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+ 
+func TestSharedFenceRevisionValidatorRechecksLocalUserAndCatalog(t *testing.T) {
+	coord, err := revisioncoord.OpenFile(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := &auth.UserInfo{ID: "user-1", Role: auth.Role("admin"), Permissions: []auth.Permission{auth.PermRead}}
+	catalogVersion := "sha256:" + strings.Repeat("a", 64)
+	validator := SharedFenceRevisionValidator{
+		Coordinator: coord, RequireLocalUser: true,
+		CurrentUser: func() (*auth.UserInfo, error) { return user, nil },
+		CatalogVersion: func() (string, error) { return catalogVersion, nil },
+	}
+	err = coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		fence, err := coord.Current(ctx)
+		if err != nil {
+			return err
+		}
+		catalogRevision, err := catalogDigestRevision(catalogVersion)
+		if err != nil {
+			return err
+		}
+		expected := RevisionVector{
+			FenceDomain: "local", FenceRevision: fence,
+			Items: []Revision{
+				{Domain: "phase3-fence", Ref: "local", Value: fence},
+				{Domain: "local-user-rbac", Ref: user.ID, Value: LocalUserRBACRevision(user)},
+				{Domain: "action-catalog", Ref: "builtin", Value: catalogRevision},
+			},
+		}
+		if err := validator.ValidateRevisionVector(ctx, OwnerScope{Kind: OwnerOrganization, OrganizationID: "local"}, expected); err != nil {
+			t.Fatalf("current local user/catalog rejected: %v", err)
+		}
+		user.Permissions = []auth.Permission{auth.PermOperate}
+		if err := validator.ValidateRevisionVector(ctx, OwnerScope{Kind: OwnerOrganization, OrganizationID: "local"}, expected); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("changed local RBAC error = %v, want ErrForbidden", err)
+		}
+		user.Permissions = []auth.Permission{auth.PermRead}
+		catalogVersion = "sha256:" + strings.Repeat("b", 64)
+		if err := validator.ValidateRevisionVector(ctx, OwnerScope{Kind: OwnerOrganization, OrganizationID: "local"}, expected); !errors.Is(err, ErrConflict) {
+			t.Fatalf("changed catalog error = %v, want ErrConflict", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSharedFenceRevisionValidatorRequiresLocalUserFactWhenConfigured(t *testing.T) {
+	coord, err := revisioncoord.OpenFile(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator := SharedFenceRevisionValidator{Coordinator: coord, RequireLocalUser: true}
+	err = coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		fence, err := coord.Current(ctx)
+		if err != nil {
+			return err
+		}
+		expected := RevisionVector{
+			FenceDomain: "local", FenceRevision: fence,
+			Items: []Revision{{Domain: "phase3-fence", Ref: "local", Value: fence}},
+		}
+		if err := validator.ValidateRevisionVector(ctx, OwnerScope{Kind: OwnerOrganization, OrganizationID: "local"}, expected); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("missing local user revision error = %v, want ErrUnavailable", err)
 		}
 		return nil
 	})
