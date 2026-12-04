@@ -66,6 +66,15 @@ BEGIN
     WHERE c.id::text=cid;
  END IF;
 
+ -- A credential row is always protected by its cluster FK. During a cluster
+ -- cascade the parent may already be invisible to this trigger; the cluster
+ -- trigger advances the same organization fence in this transaction. For a
+ -- missing parent on INSERT/UPDATE, let PostgreSQL's FK report the normal
+ -- constraint violation (mapped by the store to credential.ErrNotFound).
+ IF (org IS NULL OR org='') AND TG_TABLE_NAME='cluster_credentials' THEN
+   IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+ END IF;
+
  IF org IS NULL OR org='' THEN RAISE EXCEPTION 'unsupported organization fence writer' USING ERRCODE='23514'; END IF;
  PERFORM kubron_advance_org_fence(org);
  IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
