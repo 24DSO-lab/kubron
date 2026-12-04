@@ -75,12 +75,38 @@ func TestOrganizationRevisionFenceCoversSecurityWriters(t *testing.T) {
 	}
 	_ = assertFenceAdvanced(t, s, fence, "Helm repository insert")
 
+	clusterFence := readOrganizationFence(t, s)
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO clusters (id, team_id, display_name, mode)
 		VALUES ('fence-cluster', $1, 'Fence cluster', 'in-cluster')`, s.teamID); err != nil {
 		t.Fatal(err)
 	}
-	fence = readOrganizationFence(t, s)
+	fence = assertFenceAdvanced(t, s, clusterFence, "cluster insert")
+
+	// Credentials are security-relevant even though the encrypted payload is opaque to
+	// PostgreSQL. Exercise insert, rotation and deletion through the database trigger.
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO cluster_credentials
+			(cluster_id, owner_kind, owner_id, kind, secret_enc, secret_key_id, enc_format)
+		VALUES ('fence-cluster', 'team', $1, 'static', $2, 'key-1', 'envelope-v1')`,
+		s.teamID, []byte{1, 2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	fence = assertFenceAdvanced(t, s, fence, "cluster credential insert")
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE cluster_credentials SET secret_enc=$1
+		WHERE cluster_id='fence-cluster' AND owner_kind='team' AND owner_id=$2`,
+		[]byte{4, 5, 6}, s.teamID); err != nil {
+		t.Fatal(err)
+	}
+	fence = assertFenceAdvanced(t, s, fence, "cluster credential rotation")
+	if _, err := s.pool.Exec(ctx, `
+		DELETE FROM cluster_credentials
+		WHERE cluster_id='fence-cluster' AND owner_kind='team' AND owner_id=$1`, s.teamID); err != nil {
+		t.Fatal(err)
+	}
+	fence = assertFenceAdvanced(t, s, fence, "cluster credential delete")
+
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO argo_tokens (cluster_id, token_enc, key_id)
 		VALUES ('fence-cluster', $1, 'key-1')`, []byte{1}); err != nil {
