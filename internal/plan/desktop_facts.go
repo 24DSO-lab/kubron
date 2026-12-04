@@ -6,9 +6,6 @@ package plan
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"time"
@@ -190,10 +187,6 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		if err != nil {
 			return ErrUnavailable
 		}
-		catalogRevision, err := catalogDigestRevision(catalogVersion)
-		if err != nil {
-			return ErrUnavailable
-		}
 		fence, err := r.d.Coordinator.Current(locked)
 		if err != nil || fence == 0 {
 			return ErrUnavailable
@@ -208,7 +201,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			{Domain: "target-group", Ref: snapshot.GroupID, Value: snapshot.GroupRevision},
 			{Domain: "credential-user", Ref: identity.ClusterID, Value: uint64(binding.CredentialVersion)},
 			{Domain: "local-user-rbac", Ref: user.ID, Value: LocalUserRBACRevision(user)},
-			{Domain: "action-catalog", Ref: "builtin", Value: catalogRevision},
+			{Domain: "action-catalog", Ref: catalogVersion, Value: 1},
 		}
 		for _, ref := range policyRefs {
 			revisionItems = append(revisionItems, Revision{Domain: "autonomy-policy", Ref: ref.Ref, Value: ref.Revision})
@@ -453,22 +446,6 @@ func desktopApprovalRequirements(facts actioncatalog.ActionFacts, decision Polic
 		out.RequiredScopes = append(out.RequiredScopes, decision.Effective.RequiredApprovals...)
 	}
 	return out.canonical()
-}
-
-func catalogDigestRevision(version string) (uint64, error) {
-	const prefix = "sha256:"
-	if len(version) != len(prefix)+64 || version[:len(prefix)] != prefix {
-		return 0, ErrUnavailable
-	}
-	raw, err := hex.DecodeString(version[len(prefix):])
-	if err != nil || len(raw) != sha256.Size {
-		return 0, ErrUnavailable
-	}
-	value := binary.BigEndian.Uint64(raw[:8])
-	if value == 0 {
-		value = 1
-	}
-	return value, nil
 }
 
 var _ TrustedPlanFactsResolver = (*DesktopTrustedPlanFactsResolver)(nil)
