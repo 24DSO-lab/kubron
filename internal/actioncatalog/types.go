@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
 )
 
 var (
@@ -160,12 +161,12 @@ type AuditRequirements struct {
 // ActionFacts is a trusted, exact-version view for authorization and policy adapters.
 // It contains catalog facts only; it is not an authorization decision.
 type ActionFacts struct {
-	Historical           bool
-	Operation            Ref
-	Action               Ref
-	Execution            ExecutionClass
-	Risk                 Risk
-	RequiredCapabilities      []CapabilityRequirement
+	Historical               bool
+	Operation                Ref
+	Action                   Ref
+	Execution                ExecutionClass
+	Risk                     Risk
+	RequiredCapabilities     []CapabilityRequirement
 	RequiredLocalPermissions []string
 }
 type ActionDefinition struct {
@@ -404,7 +405,7 @@ func validateAuthorization(a AuthorizationRequirements) error {
 	}
 	seenPermissions := map[string]bool{}
 	for _, permission := range a.RequiredLocalPermissions {
-		if !validID(permission) || seenPermissions[permission] {
+		if !validID(permission) || !auth.KnownPermission(auth.Permission(permission)) || seenPermissions[permission] {
 			return invalid("action.authorization.local_permissions")
 		}
 		seenPermissions[permission] = true

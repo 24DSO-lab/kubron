@@ -107,13 +107,13 @@ func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) 
 		return ActionFacts{}, err
 	}
 	return ActionFacts{
-		Historical:           c.historical,
-		Operation:            operationRef,
-		Action:               actionRef,
-		Execution:            action.Execution,
-		Risk:                 action.Risk,
-		RequiredCapabilities: actionCapabilities(action),
-		RequiredLocalPermissions:  actionLocalPermissions(action),
+		Historical:               c.historical,
+		Operation:                operationRef,
+		Action:                   actionRef,
+		Execution:                action.Execution,
+		Risk:                     action.Risk,
+		RequiredCapabilities:     actionCapabilities(action),
+		RequiredLocalPermissions: actionLocalPermissions(action),
 	}, nil
 }
 

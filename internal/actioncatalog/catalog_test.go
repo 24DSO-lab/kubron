@@ -656,4 +656,10 @@ func TestAuthorizationRequiresExplicitLocalPermission(t *testing.T) {
 	if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("duplicate local RBAC requirement was accepted: %v", err)
 	}
+
+	def = sampleAction("workload.scale", 1)
+	def.Authorization.RequiredLocalPermissions = []string{"not.a.real.permission"}
+	if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown local RBAC requirement was accepted: %v", err)
+	}
 }
