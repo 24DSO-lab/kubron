@@ -74,11 +74,11 @@ func newDesktopResolverFixture(t *testing.T, disableLogs bool) (*DesktopTrustedP
 	}
 	snapshot := target.TargetSnapshot{
 		ID: "snapshot-1", GroupID: "group-1", GroupRevision: 2,
-		Owner: target.OrganizationOwner(target.LocalOrgID),
+		Owner:       target.OrganizationOwner(target.LocalOrgID),
 		RequestedBy: target.Actor{Kind: target.ActorUser, ID: user.ID},
-		ResolvedAt: now,
-		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners: []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner(target.LocalOrgID)}},
+		ResolvedAt:  now,
+		Coverage:    []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners:      []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner(target.LocalOrgID)}},
 		Targets: []target.ResolvedTarget{{
 			Identity: target.TargetIdentity{
 				ClusterID: "cluster-1", Version: "v1", Kind: "Pod", Resource: "pods",
@@ -95,7 +95,7 @@ func newDesktopResolverFixture(t *testing.T, disableLogs bool) (*DesktopTrustedP
 		t.Fatal(err)
 	}
 	credentialMeta := credential.Meta{
-		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: user.ID},
+		Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: user.ID},
 		Kind: credential.KindStatic, Version: 1, UpdatedAt: now,
 		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1,
 	}
@@ -126,7 +126,7 @@ func TestDesktopTrustedPlanFactsResolverBuildsCompleteLocalDiagnosticFacts(t *te
 	}
 	payload := Payload{
 		CanonicalizationVersion: CanonicalizationVersion,
-		Operation: operation, CatalogVersion: catalogVersion,
+		Operation:               operation, CatalogVersion: catalogVersion,
 	}
 	facts.apply(&payload)
 	if err := payload.Validate(); err != nil {
