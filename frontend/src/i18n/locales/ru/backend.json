@@ -1145,7 +1145,6 @@
   "desktopOIDCStartCallback": "Не удалось запустить локальный OIDC callback: {p0}",
   "desktopOIDCCallbackServerStopped": "Локальный OIDC callback остановился: {p0}",
   "desktopOIDCTimeout": "Время ожидания входа через OIDC в десктопном приложении истекло",
-
   "planInvalid": "план: недопустимые данные",
   "planNotFound": "план: не найден",
   "planConflict": "план: конфликт изменений",
@@ -1157,9 +1156,7 @@
   "planCanonicalJSONError": "{p0}: ошибка канонизации JSON",
   "planTrailingJSONError": "{p0}: лишние данные после JSON",
   "planPayloadEncodingError": "{p0}: ошибка кодирования содержимого плана",
-
   "logStreamOwnerMissing": "владелец потока логов не указан",
-
   "actioncatalog: invalid definition or input": "actioncatalog: недопустимое определение или входные данные",
   "actioncatalog: definition not found": "actioncatalog: определение не найдено",
   "actioncatalog: definition already registered": "actioncatalog: определение уже зарегистрировано",
@@ -1172,8 +1169,7 @@
   "revisionCoordinatorUnavailable": "координатор ревизий недоступен",
   "nestedRevisionCoordinatorAcquisition": "вложенное получение координатора ревизий",
   "fileJournalUnavailable": "файловый журнал недоступен",
-  "fileJournalUnsafePath": "небезопасный путь файлового журнала"
-,
+  "fileJournalUnsafePath": "небезопасный путь файлового журнала",
   "revision fence is unavailable": "ревизионный барьер недоступен",
   "actioncatalog: catalog version not found": "actioncatalog: версия каталога не найдена",
   "{p0}: compensation action reference": "{p0}: ссылка на компенсационное действие",
@@ -1185,5 +1181,7 @@
   "{p0}: action reference": "{p0}: ссылка на действие",
   "{p0}: duplicate action reference": "{p0}: повторная ссылка на действие",
   "{p0}: action scope does not match exact action reference": "{p0}: область действия не соответствует точной ссылке на действие",
-  "{p0}: conflicting action input": "{p0}: конфликтующие входные данные действия"
+  "{p0}: conflicting action input": "{p0}: конфликтующие входные данные действия",
+  "storedClusterCredentialCannotBeReadWithConfiguredKeys": "не удалось прочитать сохранённые credentials кластера с настроенными ключами: {p0}",
+  "storedTechnicalCredentialCannotBeReadWithConfiguredKeys": "не удалось прочитать сохранённые технические credentials с настроенными ключами: {p0}"
 }
