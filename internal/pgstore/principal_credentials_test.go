@@ -6,7 +6,7 @@ package pgstore
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"strings"
 	"errors"
 	"os"
 	"testing"
@@ -25,8 +25,10 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 	binding := fixture.Payload.Identities[0]
 	raw, err := base64.RawURLEncoding.DecodeString(binding.PrincipalRef)
 	if err != nil { t.Fatal(err) }
-	var principal identity.PrincipalRef
-	if err := json.Unmarshal(raw, &principal); err != nil { t.Fatal(err) }
+	parts := strings.Split(string(raw), "\x00")
+	if len(parts) != 4 { t.Fatalf("invalid typed principal reference: %q", raw) }
+	principal := identity.PrincipalRef{Kind:identity.PrincipalKind(parts[0]), ID:parts[1], OrgID:parts[2], TeamID:parts[3]}
+	if err := principal.Validate(); err != nil { t.Fatal(err) }
 	key := credential.Key{ClusterID:binding.ClusterID, Scope:credential.ScopePrincipal,
 		Principal:principal, BindingID:binding.CredentialBindingRef}
 	store := s.Credentials()
