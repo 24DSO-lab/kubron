@@ -134,7 +134,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	k8s.SetKubronDir(root)
 	defer k8s.SetKubronDir("")
 	clusters := k8s.NewFileClusterStore()
-	if err := clusters.Save(&k8s.ClusterMeta{ID: "cluster-1"}, nil); err != nil {
+	if err := clusters.Save(&k8s.ClusterMeta{ID: "c1"}, nil); err != nil {
 		t.Fatalf("persist local cluster metadata: %v", err)
 	}
 	owners := lifecycleOwners{clusters: clusters}
@@ -169,10 +169,10 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 		ID: "lifecycle-snapshot", GroupID: group.ID, GroupRevision: group.Revision,
 		Owner:       target.OrganizationOwner(target.LocalOrgID),
 		RequestedBy: target.Actor{Kind: target.ActorUser, ID: user.ID}, ResolvedAt: now,
-		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner(target.LocalOrgID)}},
+		Coverage: []target.ClusterCoverage{{ClusterID: "c1", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners:   []target.OwnerObservation{{ClusterID: "c1", Owner: target.OrganizationOwner(target.LocalOrgID)}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
-			ClusterID: "cluster-1", Version: "v1", Kind: "Pod", Resource: "pods",
+			ClusterID: "c1", Version: "v1", Kind: "Pod", Resource: "pods",
 			Namespace: "default", Name: "api", UID: "pod-uid-1",
 		}, ResourceVersion: "1"}},
 	}
@@ -182,7 +182,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	if _, err := graph.Target.PublishSnapshot(ctx, snapshot); err != nil {
 		t.Fatalf("publish file-backed Target Snapshot: %v", err)
 	}
-	credentialKey := credential.Key{ClusterID: "cluster-1", Scope: credential.ScopeUser, OwnerID: user.ID}
+	credentialKey := credential.Key{ClusterID: "c1", Scope: credential.ScopeUser, OwnerID: user.ID}
 	if _, err := graph.Credentials.Put(ctx, credential.Record{
 		Meta: credential.Meta{Key: credentialKey, Kind: credential.KindStatic}, Secret: []byte("integration-secret"),
 	}, 0); err != nil { t.Fatalf("persist local user credential: %v", err) }
@@ -210,7 +210,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	if draft.Payload.Target.SnapshotDigest == payload.Target.SnapshotDigest ||
 		draft.Payload.Policy.PolicyRef == "forged-policy" || draft.Payload.Revisions.FenceDomain != "local" ||
 		draft.Payload.Provenance.Initiator != actor || draft.Payload.CatalogVersion != catalogVersion ||
-		len(draft.Payload.Identities) != 1 || draft.Payload.Identities[0].ClusterID != "cluster-1" {
+		len(draft.Payload.Identities) != 1 || draft.Payload.Identities[0].ClusterID != "c1" {
 		t.Fatalf("client security facts were not replaced by production resolution: %+v", draft.Payload)
 	}
 	storedDraft, err := graph.Plans.GetDraft(ctx, owner, draft.ID)
