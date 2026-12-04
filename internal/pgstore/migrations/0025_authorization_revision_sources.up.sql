@@ -23,11 +23,12 @@ CREATE TABLE authorization_delegations (
     delegation_id text PRIMARY KEY CHECK (delegation_id <> ''),
     org_id text NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
     owner_team_id text NOT NULL REFERENCES teams(id) ON DELETE RESTRICT,
+    service_principal_kind text NOT NULL DEFAULT 'service' CHECK (service_principal_kind='service'),
     service_principal_id text NOT NULL,
     state text NOT NULL CHECK (state IN ('active','suspended','revoked')),
     revision bigint NOT NULL CHECK (revision > 0),
     document jsonb NOT NULL,
-    FOREIGN KEY ('service',service_principal_id)
+    FOREIGN KEY (service_principal_kind,service_principal_id)
         REFERENCES technical_identities(principal_kind,principal_id) ON DELETE RESTRICT
 );
 CREATE INDEX authorization_delegations_owner_idx
