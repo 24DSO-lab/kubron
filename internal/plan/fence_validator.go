@@ -34,22 +34,20 @@ func (v SharedFenceRevisionValidator) ValidateRevisionVector(ctx context.Context
 		return ErrConflict
 	}
 
-	var userRevision, catalogRevision uint64
+	var userID, userRBACDigest string
+	var catalogRevision uint64
 	for _, item := range expected.Items {
 		switch item.Domain {
+		case "local-user":
+			if userID != "" || item.Value != 1 {
+				return ErrUnavailable
+			}
+			userID = item.Ref
 		case "local-user-rbac":
-			if userRevision != 0 {
+			if userRBACDigest != "" || item.Value != 1 {
 				return ErrUnavailable
 			}
-			userRevision = item.Value
-			if v.CurrentUser == nil {
-				return ErrUnavailable
-			}
-			user, err := v.CurrentUser()
-			if err != nil || user == nil || user.Disabled || user.MustChangePassword ||
-				user.ID != item.Ref || LocalUserRBACRevision(user) != item.Value {
-				return ErrForbidden
-			}
+			userRBACDigest = item.Ref
 		case "action-catalog":
 			if catalogRevision != 0 || item.Value != 1 || v.CatalogVersion == nil {
 				return ErrUnavailable
@@ -64,7 +62,17 @@ func (v SharedFenceRevisionValidator) ValidateRevisionVector(ctx context.Context
 			}
 		}
 	}
-	if v.RequireLocalUser && userRevision == 0 {
+	if userID != "" || userRBACDigest != "" {
+		if userID == "" || userRBACDigest == "" || v.CurrentUser == nil {
+			return ErrUnavailable
+		}
+		user, err := v.CurrentUser()
+		if err != nil || user == nil || user.Disabled || user.MustChangePassword ||
+			user.ID != userID || LocalUserRBACDigest(user) != userRBACDigest {
+			return ErrForbidden
+		}
+	}
+	if v.RequireLocalUser && (userID == "" || userRBACDigest == "") {
 		return ErrUnavailable
 	}
 	if v.CatalogVersion != nil && catalogRevision == 0 {
