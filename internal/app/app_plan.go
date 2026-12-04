@@ -112,9 +112,3 @@ func (a *App) initPlan() {
 	a.planService, a.planErr = service, nil
 }
 
-func (a *App) trustedPlanService() (*plan.Service, error) {
-	if a == nil || a.planService == nil {
-		return nil, plan.ErrUnavailable
-	}
-	return a.planService, nil
-}
