@@ -79,8 +79,8 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	}
 
 	expected := map[string]uint64{
-		"target-group/"+targetID: targetRevision,
-		"autonomy-policy/"+p.Payload.Policy.PolicyRef: p.Payload.Policy.PolicyRevision,
+		"target-group/" + targetID:                      targetRevision,
+		"autonomy-policy/" + p.Payload.Policy.PolicyRef: p.Payload.Policy.PolicyRevision,
 	}
 	if p.Payload.Policy.ProfileRef != "" {
 		expected["autonomy-profile/"+p.Payload.Policy.ProfileRef] = p.Payload.Policy.ProfileRevision
