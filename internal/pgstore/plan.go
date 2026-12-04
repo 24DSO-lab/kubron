@@ -82,8 +82,23 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	}
 
 	expected := map[string]uint64{
-		"target-group/" + targetID:                      targetRevision,
-		"autonomy-policy/" + p.Payload.Policy.PolicyRef: p.Payload.Policy.PolicyRevision,
+		"target-group/" + targetID: targetRevision,
+	}
+	switch p.Payload.Policy.Version {
+	case 0:
+		expected["autonomy-policy/"+p.Payload.Policy.PolicyRef] = p.Payload.Policy.PolicyRevision
+	case plan.PolicyDecisionVersion:
+		for _, ref := range p.Payload.Policy.Policies {
+			expected["autonomy-policy/"+ref.Ref] = ref.Revision
+		}
+		for _, ref := range p.Payload.Policy.Profiles {
+			expected["autonomy-profile/"+ref.Ref] = ref.Revision
+		}
+		for _, ref := range p.Payload.Policy.Bindings {
+			expected["autonomy-binding/"+ref.Ref] = ref.Revision
+		}
+	default:
+		return plan.ErrUnavailable
 	}
 	identityBindings := make(map[string]plan.IdentityBinding, len(p.Payload.Identities))
 	for _, binding := range p.Payload.Identities {
@@ -109,12 +124,6 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		case "grant", "authorization-grant", "delegation", "authorization-delegation":
 			expected[item.Domain+"/"+item.Ref] = item.Value
 		}
-	}
-	if p.Payload.Policy.ProfileRef != "" {
-		expected["autonomy-profile/"+p.Payload.Policy.ProfileRef] = p.Payload.Policy.ProfileRevision
-	}
-	if p.Payload.Policy.BindingRef != "" {
-		expected["autonomy-binding/"+p.Payload.Policy.BindingRef] = p.Payload.Policy.BindingRevision
 	}
 	seen := make(map[string]bool, len(expected))
 	for _, item := range p.Payload.Revisions.Items {
