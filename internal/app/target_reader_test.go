@@ -152,10 +152,10 @@ func TestGetObjectCapturesExactControllerOwnerChain(t *testing.T) {
 		APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "api-rs", UID: types.UID("rs-uid"), Controller: &controller,
 	}})
 	rs.SetOwnerReferences([]metav1.OwnerReference{{
-		APIVersion: "apps/v1", Kind: "Deployment", Name: "api", UID: types.UID("deployment-uid"), Controller: &controller,
+		APIVersion: "apps/v1", Kind: "Deployment", Name: "api-deployment", UID: types.UID("deployment-uid"), Controller: &controller,
 	}})
 	h := newHarness(&fakeKubeReader{objects: map[string]unstructured.Unstructured{
-		"web/api": pod, "web/api-rs": rs,
+		"web/api": pod, "web/api-rs": rs, "web/api-deployment": deployment,
 	}})
 	got, err := h.reader.GetObject(context.Background(), target.GetObjectRequest{
 		Requester: u1, Ref: target.ObjectRef{ClusterID: "c1", Group: "", Version: "v1", Kind: "Pod", Namespace: "web", Name: "api"},
@@ -166,7 +166,7 @@ func TestGetObjectCapturesExactControllerOwnerChain(t *testing.T) {
 	}
 	want := []target.TargetIdentity{
 		{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "ReplicaSet", Resource: "replicasets", Namespace: "web", Name: "api-rs", UID: "rs-uid"},
-		{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api", UID: "deployment-uid"},
+		{ClusterID: "c1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api-deployment", UID: "deployment-uid"},
 	}
 	for i := range want {
 		if got.OwnerChain[i] != want[i] { t.Fatalf("owner chain[%d] = %+v, want %+v", i, got.OwnerChain[i], want[i]) }

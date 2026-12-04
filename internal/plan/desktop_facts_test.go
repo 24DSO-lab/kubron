@@ -209,3 +209,33 @@ func TestDesktopAutonomyWorkloadScopeUsesExactUIDAndIgnoresOtherScopes(t *testin
 	applies, err = desktopAutonomyScopeApplies(legacy, autonomy.ScopeRef{OrganizationID: target.LocalOrgID, ClusterID: "cluster-1", Namespace: "default"}, "group-1", selected)
 	if err == nil || applies { t.Fatalf("legacy name-only scope must fail closed: applies=%v err=%v", applies, err) }
 }
+
+func TestDesktopAggregateActionDecisionsIsRestrictiveAndPreservesPerActionFacts(t *testing.T) {
+	observe := autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0}
+	assisted := autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 40, RequiredApprovals: []string{"security"}}
+	actions := []ActionPolicyDecision{
+		{Action: ActionRef{ID: "action-a", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true, MutatingAllowed: true, Risk: 20, Effective: &assisted, Policies: []PolicyFactRef{{Ref: "policy-a", Revision: 2}}},
+		{Action: ActionRef{ID: "action-b", Version: 1}, Decision: string(autonomy.Observe), Allowed: false, MutatingAllowed: false, Risk: 0, Effective: &observe, ReasonCodes: []string{"no_applicable_policy"}, UnknownInputs: []string{"policies"}},
+	}
+	decision := desktopAggregateActionDecisions(actions, []PolicyFactRef{{Ref: "policy-a", Revision: 2}}, nil, nil)
+	if decision.NoApplicablePolicy || decision.Allowed || decision.MutatingAllowed || decision.Decision != string(autonomy.Observe) || len(decision.ActionDecisions) != 2 {
+		t.Fatalf("aggregate did not preserve restrictive composition: %+v", decision)
+	}
+	if err := decision.Validate(); err != nil { t.Fatalf("aggregate is invalid: %v", err) }
+	if len(decision.ActionDecisions[0].Policies) != 1 || decision.ActionDecisions[0].Policies[0].Ref != "policy-a" {
+		t.Fatalf("per-action policy provenance lost: %+v", decision.ActionDecisions)
+	}
+}
+
+func TestDesktopAggregateAllNoPolicyActions(t *testing.T) {
+	effective := autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0}
+	actions := []ActionPolicyDecision{
+		{Action: ActionRef{ID: "action-a", Version: 1}, Decision: string(autonomy.Observe), Effective: &effective, ReasonCodes: []string{"no_applicable_policy"}},
+		{Action: ActionRef{ID: "action-b", Version: 1}, Decision: string(autonomy.Observe), Effective: &effective, ReasonCodes: []string{"no_applicable_policy"}},
+	}
+	decision := desktopAggregateActionDecisions(actions, nil, nil, nil)
+	if !decision.NoApplicablePolicy || decision.Allowed || decision.MutatingAllowed || decision.Decision != string(autonomy.Observe) {
+		t.Fatalf("all-no-policy aggregate is not fail-closed: %+v", decision)
+	}
+	if err := decision.Validate(); err != nil { t.Fatalf("aggregate is invalid: %v", err) }
+}

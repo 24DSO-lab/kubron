@@ -73,7 +73,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 	}
 	if owner != (OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID}) ||
 		actor.Kind != "user" || !validID(actor.ID) || selection.Validate() != nil ||
-		operation.Validate() != nil || len(operation.Actions) != 1 {
+		operation.Validate() != nil || len(operation.Actions) > 256 {
 		return TrustedPlanFacts{}, ErrForbidden
 	}
 
@@ -88,26 +88,6 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		}
 		now := r.d.Clock().UTC().Round(0)
 		if now.IsZero() {
-			return ErrUnavailable
-		}
-
-		action := operation.Actions[0]
-		actionFacts, err := r.d.Catalog.ActionFacts(operation.Operation, action.Action)
-		if err != nil {
-			return ErrUnavailable
-		}
-		if actionFacts.Execution != actioncatalog.ExecutionPlanning &&
-			actionFacts.Execution != actioncatalog.ExecutionReadOnly {
-			return ErrUnavailable
-		}
-		if len(actionFacts.RequiredCapabilities) != 0 {
-			return ErrUnavailable
-		}
-		if err := AuthorizeLocalAction(actor, user, actionFacts); err != nil {
-			return err
-		}
-		if actionFacts.Targets == nil || actionFacts.Targets.Scope != actioncatalog.ResourceScopeObject ||
-			!actionFacts.Targets.RequireUID || actionFacts.Budget == nil {
 			return ErrUnavailable
 		}
 
@@ -126,27 +106,8 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		}
 		resolved := snapshot.Targets[0]
 		identity := resolved.Identity
-		if identity.Resource == "" || !desktopActionTargetAllowed(*actionFacts.Targets, identity) {
-			return ErrForbidden
-		}
-		input := map[string]any{}
-		decoder := json.NewDecoder(bytes.NewReader(action.CanonicalInputs))
-		if err := decoder.Decode(&input); err != nil {
-			return ErrInvalid
-		}
-		var trailing any
-		if err := decoder.Decode(&trailing); err != io.EOF {
-			return ErrInvalid
-		}
-		if input["kind"] != identity.Kind || input["namespace"] != identity.Namespace || input["name"] != identity.Name {
-			return ErrForbidden
-		}
-		disableLogs, ok := input["disableLogs"].(bool)
-		if !ok {
-			return ErrInvalid
-		}
-		if !disableLogs && !desktopUserHasPermission(user, auth.PermDiagnosticsLogs) {
-			return ErrForbidden
+		if identity.Resource == "" {
+			return ErrUnavailable
 		}
 
 		clusterOwner, err := r.d.Owners.ResolveClusterOwner(locked, identity.ClusterID)
@@ -181,33 +142,75 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		if err != nil {
 			return ErrUnavailable
 		}
-		scope := autonomy.ScopeRef{
-			Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID,
-			ClusterID: identity.ClusterID, Namespace: identity.Namespace, ObjectUID: identity.UID,
-			ActionID: action.Action.ID, ActionVersion: action.Action.Version,
-		}
-		applicablePolicies, applicableBindings, applicableProfiles, err :=
-			desktopApplicableAutonomy(policies, profiles, bindings, autonomyOwner, scope, snapshot.GroupID, resolved)
-		if err != nil {
-			return err
+
+		var actionDecisions []ActionPolicyDecision
+		var actionFactsList []actioncatalog.ActionFacts
+		policyRefs := []PolicyFactRef{}
+		profileRefs := []PolicyFactRef{}
+		bindingRefs := []PolicyFactRef{}
+		seenActions := make(map[ActionRef]bool, len(operation.Actions))
+		for _, actionInput := range operation.Actions {
+			action := actionInput.Action
+			if seenActions[action] { return ErrInvalid }
+			seenActions[action] = true
+			actionFacts, err := r.d.Catalog.ActionFacts(operation.Operation, action)
+			if err != nil { return ErrUnavailable }
+			if actionFacts.Execution != actioncatalog.ExecutionPlanning &&
+				actionFacts.Execution != actioncatalog.ExecutionReadOnly {
+				return ErrUnavailable
+			}
+			if len(actionFacts.RequiredCapabilities) != 0 { return ErrUnavailable }
+			if err := AuthorizeLocalAction(actor, user, actionFacts); err != nil { return err }
+			if actionFacts.Targets == nil || actionFacts.Targets.Scope != actioncatalog.ResourceScopeObject ||
+				!actionFacts.Targets.RequireUID || actionFacts.Budget == nil ||
+				!desktopActionTargetAllowed(*actionFacts.Targets, identity) {
+				return ErrForbidden
+			}
+
+			input := map[string]any{}
+			decoder := json.NewDecoder(bytes.NewReader(actionInput.CanonicalInputs))
+			if err := decoder.Decode(&input); err != nil || input == nil { return ErrInvalid }
+			var trailing any
+			if err := decoder.Decode(&trailing); err != io.EOF { return ErrInvalid }
+			if input["kind"] != identity.Kind || input["namespace"] != identity.Namespace || input["name"] != identity.Name {
+				return ErrForbidden
+			}
+			if disableLogsValue, exists := input["disableLogs"]; exists {
+				disableLogs, ok := disableLogsValue.(bool)
+				if !ok { return ErrInvalid }
+				if !disableLogs && !desktopUserHasPermission(user, auth.PermDiagnosticsLogs) { return ErrForbidden }
+			}
+
+			scope := autonomy.ScopeRef{
+				Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID,
+				ClusterID: identity.ClusterID, Namespace: identity.Namespace, ObjectUID: identity.UID,
+				ActionID: action.ID, ActionVersion: action.Version,
+			}
+			applicablePolicies, applicableBindings, applicableProfiles, err :=
+				desktopApplicableAutonomy(policies, profiles, bindings, autonomyOwner, scope, snapshot.GroupID, resolved)
+			if err != nil { return err }
+			actionDecision, actionPolicyRefs, actionProfileRefs, actionBindingRefs, err := desktopEvaluateAutonomy(
+				now, autonomyOwner, scope, snapshot, action, actionFacts,
+				applicablePolicies, applicableProfiles, applicableBindings,
+			)
+			if err != nil || len(actionDecision.ActionDecisions) != 1 { return ErrUnavailable }
+			decision := actionDecision.ActionDecisions[0]
+			actionDecisions = append(actionDecisions, decision)
+			actionFactsList = append(actionFactsList, actionFacts)
+			policyRefs, err = mergeDesktopPolicyRefs(policyRefs, actionPolicyRefs)
+			if err != nil { return err }
+			profileRefs, err = mergeDesktopPolicyRefs(profileRefs, actionProfileRefs)
+			if err != nil { return err }
+			bindingRefs, err = mergeDesktopPolicyRefs(bindingRefs, actionBindingRefs)
+			if err != nil { return err }
 		}
 
+		policyDecision := desktopAggregateActionDecisions(actionDecisions, policyRefs, profileRefs, bindingRefs)
 		catalogVersion, err := r.d.Catalog.Catalog.Version()
-		if err != nil {
-			return ErrUnavailable
-		}
+		if err != nil { return ErrUnavailable }
 		fence, err := r.d.Coordinator.Current(locked)
-		if err != nil || fence == 0 {
-			return ErrUnavailable
-		}
+		if err != nil || fence == 0 { return ErrUnavailable }
 
-		policyDecision, policyRefs, profileRefs, bindingRefs, err := desktopEvaluateAutonomy(
-			now, autonomyOwner, scope, snapshot, action.Action, actionFacts,
-			applicablePolicies, applicableProfiles, applicableBindings,
-		)
-		if err != nil {
-			return err
-		}
 		revisionItems := []Revision{
 			{Domain: "phase3-fence", Ref: "local", Value: fence},
 			{Domain: "target-group", Ref: snapshot.GroupID, Value: snapshot.GroupRevision},
@@ -216,15 +219,9 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			{Domain: "local-user-rbac", Ref: LocalUserRBACDigest(user), Value: 1},
 			{Domain: "action-catalog", Ref: catalogVersion, Value: 1},
 		}
-		for _, ref := range policyRefs {
-			revisionItems = append(revisionItems, Revision{Domain: "autonomy-policy", Ref: ref.Ref, Value: ref.Revision})
-		}
-		for _, ref := range profileRefs {
-			revisionItems = append(revisionItems, Revision{Domain: "autonomy-profile", Ref: ref.Ref, Value: ref.Revision})
-		}
-		for _, ref := range bindingRefs {
-			revisionItems = append(revisionItems, Revision{Domain: "autonomy-binding", Ref: ref.Ref, Value: ref.Revision})
-		}
+		for _, ref := range policyRefs { revisionItems = append(revisionItems, Revision{Domain: "autonomy-policy", Ref: ref.Ref, Value: ref.Revision}) }
+		for _, ref := range profileRefs { revisionItems = append(revisionItems, Revision{Domain: "autonomy-profile", Ref: ref.Ref, Value: ref.Revision}) }
+		for _, ref := range bindingRefs { revisionItems = append(revisionItems, Revision{Domain: "autonomy-binding", Ref: ref.Ref, Value: ref.Revision}) }
 		for i := range revisionItems {
 			for j := 0; j < i; j++ {
 				if revisionItems[i].Domain == revisionItems[j].Domain && revisionItems[i].Ref == revisionItems[j].Ref {
@@ -233,10 +230,8 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			}
 		}
 		rawSnapshot, err := json.Marshal(snapshot.Canonical())
-		if err != nil {
-			return ErrUnavailable
-		}
-		approval := desktopApprovalRequirements(actionFacts, policyDecision)
+		if err != nil { return ErrUnavailable }
+		approval := desktopApprovalRequirementsForActions(actionFactsList, policyDecision)
 		facts = TrustedPlanFacts{
 			Owner: owner,
 			Target: TargetBinding{
@@ -245,19 +240,14 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			},
 			Identities: []IdentityBinding{binding},
 			Provenance: Provenance{Initiator: actor, TriggerKind: "user", TriggerRef: snapshot.ID, CreatedAt: now},
-			Revisions:  RevisionVector{FenceDomain: "local", FenceRevision: fence, Items: revisionItems}.canonical(),
-			Policy:     policyDecision,
-			Approvals:  approval,
-			Expiry:     ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)},
+			Revisions: RevisionVector{FenceDomain: "local", FenceRevision: fence, Items: revisionItems}.canonical(),
+			Policy: policyDecision, Approvals: approval,
+			Expiry: ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)},
 		}
 		return nil
 	})
-	if err != nil {
-		return TrustedPlanFacts{}, err
-	}
-	if err := facts.Revisions.Validate(); err != nil {
-		return TrustedPlanFacts{}, ErrUnavailable
-	}
+	if err != nil { return TrustedPlanFacts{}, err }
+	if err := facts.Revisions.Validate(); err != nil { return TrustedPlanFacts{}, ErrUnavailable }
 	return facts, nil
 }
 
@@ -415,8 +405,108 @@ func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope aut
 	policyRefs := autonomyModelsToPlanRefs(policies, func(p autonomy.Policy) (string, uint64) { return p.ID, p.Revision })
 	profileRefs := autonomyModelsToPlanRefs(profiles, func(p autonomy.Profile) (string, uint64) { return p.ID, p.Revision })
 	bindingRefs := autonomyModelsToPlanRefs(bindings, func(p autonomy.Binding) (string, uint64) { return p.ID, p.Revision })
+	actionDecision.Policies, actionDecision.Profiles, actionDecision.Bindings = policyRefs, profileRefs, bindingRefs
+	decision.ActionDecisions = []ActionPolicyDecision{actionDecision}
 	decision.Policies, decision.Profiles, decision.Bindings = policyRefs, profileRefs, bindingRefs
 	return decision, policyRefs, profileRefs, bindingRefs, nil
+}
+
+func mergeDesktopPolicyRefs(existing, incoming []PolicyFactRef) ([]PolicyFactRef, error) {
+	byRef := make(map[string]uint64, len(existing)+len(incoming))
+	for _, ref := range existing { byRef[ref.Ref] = ref.Revision }
+	for _, ref := range incoming {
+		if revision, ok := byRef[ref.Ref]; ok && revision != ref.Revision { return nil, ErrUnavailable }
+		byRef[ref.Ref] = ref.Revision
+	}
+	out := make([]PolicyFactRef, 0, len(byRef))
+	for ref, revision := range byRef { out = append(out, PolicyFactRef{Ref: ref, Revision: revision}) }
+	return canonicalPolicyFactRefs(out), nil
+}
+
+func desktopAggregateActionDecisions(actions []ActionPolicyDecision, policies, profiles, bindings []PolicyFactRef) PolicyDecision {
+	effective := autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 100}
+	allowed, mutatingAllowed := true, true
+	allNoApplicable := len(actions) > 0
+	var risk uint8
+	var reasons, unknown []string
+	var allowedSet map[autonomy.ActionRef]bool
+	var windows []autonomy.TimeWindow
+	windowsSet := false
+	for _, action := range actions {
+		mode := autonomy.Mode(action.Decision)
+		if autonomyModeRank(mode) < autonomyModeRank(effective.Mode) { effective.Mode = mode }
+		allowed = allowed && action.Allowed
+		mutatingAllowed = mutatingAllowed && action.MutatingAllowed
+		if action.Risk > risk { risk = action.Risk }
+		if action.Effective != nil {
+			if action.Effective.MaxRisk < effective.MaxRisk { effective.MaxRisk = action.Effective.MaxRisk }
+			if action.Effective.AllowedActions != nil {
+				next := make(map[autonomy.ActionRef]bool, len(action.Effective.AllowedActions))
+				for _, ref := range action.Effective.AllowedActions { next[ref] = true }
+				if allowedSet == nil { allowedSet = next } else {
+					for ref := range allowedSet { if !next[ref] { delete(allowedSet, ref) } }
+				}
+			}
+			effective.DeniedActions = append(effective.DeniedActions, action.Effective.DeniedActions...)
+			effective.RequiredApprovals = append(effective.RequiredApprovals, action.Effective.RequiredApprovals...)
+			effective.Budgets = append(effective.Budgets, action.Effective.Budgets...)
+			effective.RequireVerification = effective.RequireVerification || action.Effective.RequireVerification
+			effective.RequireRecovery = effective.RequireRecovery || action.Effective.RequireRecovery
+			effective.RequireAudit = effective.RequireAudit || action.Effective.RequireAudit
+			if len(action.Effective.AllowedTimeWindows) > 0 {
+				if !windowsSet { windows = cloneDesktopWindows(action.Effective.AllowedTimeWindows); windowsSet = true
+				} else { windows = intersectDesktopWindows(windows, action.Effective.AllowedTimeWindows) }
+			}
+		}
+		if !containsString(action.ReasonCodes, "no_applicable_policy") { allNoApplicable = false }
+		reasons = append(reasons, action.ReasonCodes...)
+		unknown = append(unknown, action.UnknownInputs...)
+	}
+	if allowedSet != nil {
+		effective.AllowedActions = make([]autonomy.ActionRef, 0, len(allowedSet))
+		for ref := range allowedSet { effective.AllowedActions = append(effective.AllowedActions, ref) }
+	}
+	if windowsSet && len(windows) == 0 {
+		effective.Mode, allowed, mutatingAllowed = autonomy.Observe, false, false
+		reasons = append(reasons, "action_constraints_conflict")
+	}
+	if allNoApplicable {
+		effective = autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0}
+	}
+	return PolicyDecision{
+		Version: PolicyDecisionVersion, NoApplicablePolicy: allNoApplicable,
+		Policies: canonicalPolicyFactRefs(policies), Profiles: canonicalPolicyFactRefs(profiles), Bindings: canonicalPolicyFactRefs(bindings),
+		Decision: string(effective.Mode), Allowed: allowed, MutatingAllowed: mutatingAllowed && allowed,
+		Risk: risk, Effective: &effective, ReasonCodes: uniqueSorted(reasons), UnknownInputs: uniqueSorted(unknown),
+		ActionDecisions: append([]ActionPolicyDecision(nil), actions...),
+	}
+}
+
+func autonomyModeRank(mode autonomy.Mode) int {
+	switch mode { case autonomy.Observe: return 0; case autonomy.Assisted: return 1; case autonomy.Autonomous: return 2 }
+	return 0
+}
+
+func cloneDesktopWindows(in []autonomy.TimeWindow) []autonomy.TimeWindow {
+	out := make([]autonomy.TimeWindow, len(in))
+	for i, window := range in { out[i] = window; out[i].Days = append([]time.Weekday(nil), window.Days...) }
+	return out
+}
+
+func intersectDesktopWindows(a, b []autonomy.TimeWindow) []autonomy.TimeWindow {
+	var out []autonomy.TimeWindow
+	for _, x := range a { for _, y := range b {
+		start, end := max(x.StartMinute, y.StartMinute), min(x.EndMinute, y.EndMinute)
+		if start >= end { continue }
+		days := []time.Weekday{}
+		for _, dx := range x.Days { for _, dy := range y.Days { if dx == dy { days = append(days, dx) } } }
+		if len(x.Days) == 0 { days = append(days, y.Days...) }
+		if len(y.Days) == 0 { days = append(days, x.Days...) }
+		if (len(x.Days) == 0 && len(y.Days) == 0) || len(days) > 0 {
+			out = append(out, autonomy.TimeWindow{StartMinute: start, EndMinute: end, Days: days})
+		}
+	} }
+	return out
 }
 
 func desktopUserHasPermission(user *auth.UserInfo, required auth.Permission) bool {
@@ -447,15 +537,25 @@ func desktopSource(count int) autonomy.SourceState {
 	return autonomy.SourceAvailable
 }
 
-func desktopApprovalRequirements(facts actioncatalog.ActionFacts, decision PolicyDecision) ApprovalRequirements {
+func desktopApprovalRequirementsForActions(actionFacts []actioncatalog.ActionFacts, decision PolicyDecision) ApprovalRequirements {
 	var out ApprovalRequirements
-	if facts.Approvals != nil {
-		out.Quorum = facts.Approvals.Quorum
-		out.RequireApproverDistinctFromInitiator = facts.Approvals.RequireApproverDistinctFromInitiator
-		out.RequireDistinctApprovers = facts.Approvals.RequireDistinctApprovers
-		out.AllowedApproverKinds = append(out.AllowedApproverKinds, facts.Approvals.AllowedApproverKinds...)
+	var allowedKinds []string
+	hasAllowedKinds := false
+	for _, facts := range actionFacts {
+		if facts.Approvals == nil { continue }
+		if facts.Approvals.Quorum > out.Quorum { out.Quorum = facts.Approvals.Quorum }
+		out.RequireApproverDistinctFromInitiator = out.RequireApproverDistinctFromInitiator || facts.Approvals.RequireApproverDistinctFromInitiator
+		out.RequireDistinctApprovers = out.RequireDistinctApprovers || facts.Approvals.RequireDistinctApprovers
+		if len(facts.Approvals.AllowedApproverKinds) > 0 {
+			next := uniqueSorted(facts.Approvals.AllowedApproverKinds)
+			if !hasAllowedKinds { allowedKinds, hasAllowedKinds = next, true } else {
+				set := map[string]bool{}; for _, value := range next { set[value] = true }
+				filtered := []string{}; for _, value := range allowedKinds { if set[value] { filtered = append(filtered, value) } }; allowedKinds = filtered
+			}
+		}
 		out.RequiredScopes = append(out.RequiredScopes, facts.Approvals.RequiredScopes...)
 	}
+	if hasAllowedKinds { out.AllowedApproverKinds = allowedKinds }
 	if decision.Effective != nil {
 		out.RequiredScopes = append(out.RequiredScopes, decision.Effective.RequiredApprovals...)
 	}

@@ -231,6 +231,9 @@ type ActionPolicyDecision struct {
 	Effective       *autonomy.EffectiveConstraints `json:"effective,omitempty"`
 	ReasonCodes     []string                       `json:"reason_codes,omitempty"`
 	UnknownInputs   []string                       `json:"unknown_inputs,omitempty"`
+	Policies        []PolicyFactRef                `json:"policies,omitempty"`
+	Profiles        []PolicyFactRef                `json:"profiles,omitempty"`
+	Bindings        []PolicyFactRef                `json:"bindings,omitempty"`
 }
 
 func (d ActionPolicyDecision) Validate() error {
@@ -257,6 +260,9 @@ func (d ActionPolicyDecision) Validate() error {
 	if effective.Validate() != nil {
 		return invalid("action_policy_effective")
 	}
+	if err := validatePolicyFactRefs(d.Policies); err != nil { return err }
+	if err := validatePolicyFactRefs(d.Profiles); err != nil { return err }
+	if err := validatePolicyFactRefs(d.Bindings); err != nil { return err }
 	return nil
 }
 
@@ -629,6 +635,9 @@ func canonicalPolicyDecision(in PolicyDecision) PolicyDecision {
 	for i := range out.ActionDecisions {
 		out.ActionDecisions[i].ReasonCodes = uniqueSorted(out.ActionDecisions[i].ReasonCodes)
 		out.ActionDecisions[i].UnknownInputs = uniqueSorted(out.ActionDecisions[i].UnknownInputs)
+		out.ActionDecisions[i].Policies = canonicalPolicyFactRefs(in.ActionDecisions[i].Policies)
+		out.ActionDecisions[i].Profiles = canonicalPolicyFactRefs(in.ActionDecisions[i].Profiles)
+		out.ActionDecisions[i].Bindings = canonicalPolicyFactRefs(in.ActionDecisions[i].Bindings)
 		if in.ActionDecisions[i].Effective != nil {
 			effective := canonicalEffectiveConstraints(*in.ActionDecisions[i].Effective)
 			out.ActionDecisions[i].Effective = &effective
