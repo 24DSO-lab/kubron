@@ -63,7 +63,6 @@ func TestBuiltinCatalogRejectsUnsupportedActionsAndInputs(t *testing.T) {
 	}
 }
 
- 
 func TestCurrentActionContractRequiresExactTargetResourceName(t *testing.T) {
 	action := sampleAction("deployment.scale", 1)
 	action.Targets.AllowedKinds[0].Resource = ""
