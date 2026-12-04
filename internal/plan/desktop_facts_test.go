@@ -260,15 +260,9 @@ func TestDesktopApplicableAutonomyPreservesMultipleWorkloadFactsAndRevisions(t *
 	if err := decision.Validate(); err != nil {
 		t.Fatalf("multi-fact policy decision is invalid: %v", err)
 	}
-	if got := decision.ActionDecisions[0].Policies; len(got) != 2 || got[0].Revision != 3 || got[1].Revision != 2 {
-		t.Fatalf("per-action policy revisions were not preserved: %+v", got)
-	}
-	if got := decision.ActionDecisions[0].Profiles; len(got) != 2 || got[0].Revision != 5 || got[1].Revision != 4 {
-		t.Fatalf("per-action profile revisions were not preserved: %+v", got)
-	}
-	if got := decision.ActionDecisions[0].Bindings; len(got) != 2 || got[0].Revision != 7 || got[1].Revision != 6 {
-		t.Fatalf("per-action binding revisions were not preserved: %+v", got)
-	}
+	assertPolicyFactRevisions(t, decision.ActionDecisions[0].Policies, map[string]uint64{"policy-rs": 2, "policy-deployment": 3})
+	assertPolicyFactRevisions(t, decision.ActionDecisions[0].Profiles, map[string]uint64{"profile-rs": 4, "profile-deployment": 5})
+	assertPolicyFactRevisions(t, decision.ActionDecisions[0].Bindings, map[string]uint64{"binding-rs": 6, "binding-deployment": 7})
 }
 
 func TestDesktopAutonomyWorkloadScopeUsesExactUIDAndIgnoresOtherScopes(t *testing.T) {
@@ -360,5 +354,22 @@ func TestDesktopAggregateAllNoPolicyActions(t *testing.T) {
 	}
 	if err := decision.Validate(); err != nil {
 		t.Fatalf("aggregate is invalid: %v", err)
+	}
+}
+
+func assertPolicyFactRevisions(t *testing.T, got []PolicyFactRef, want map[string]uint64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("policy fact reference count = %d, want %d: %+v", len(got), len(want), got)
+	}
+	for _, ref := range got {
+		revision, ok := want[ref.Ref]
+		if !ok || revision != ref.Revision {
+			t.Fatalf("policy fact revision mismatch for %q: got %d, want %d", ref.Ref, ref.Revision, revision)
+		}
+		delete(want, ref.Ref)
+	}
+	if len(want) != 0 {
+		t.Fatalf("policy fact references missing: %+v", want)
 	}
 }
