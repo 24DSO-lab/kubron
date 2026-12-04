@@ -382,7 +382,7 @@ func (s *Service) enter(w http.ResponseWriter, r *http.Request, id string) {
 		life = 24 * time.Hour
 	}
 	exp := t.Created.Add(life)
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure follows the scheme of the listener; the cookie is HttpOnly and SameSite=Lax
 		Name: CookieName, Value: s.signer.IssueCookie(id, owner, exp), Path: "/",
 		HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteLaxMode, Expires: exp,
 	})

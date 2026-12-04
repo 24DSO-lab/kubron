@@ -69,10 +69,10 @@ func enableAuditStdout(getenv func(string) string, w io.Writer) bool {
 // лишь класс ошибки — константа из logging.ErrorKind, а не её текст и не имя типа.
 func logFatal(what string, err error) {
 	if _, ok := err.(keyMismatchError); ok {
-		slog.Error(what, "error", keyMismatchError{}.Error())
+		slog.Error(what, "error", keyMismatchError{}.Error()) //nolint:gosec // G706: a constant message of a known error, not user input
 		return
 	}
-	slog.Error(what, "error_type", logging.ErrorKind(err))
+	slog.Error(what, "error_type", logging.ErrorKind(err)) //nolint:gosec // G706: logging.ErrorKind returns a constant class of the error, not its text
 }
 
 // fatal журналирует ошибку (logFatal) и завершает процесс с кодом 1 (замена log.Fatalf).

@@ -127,7 +127,7 @@ func (a *App) GetFreePort() (int, error) {
 	if err := a.authz(auth.PermRead); err != nil {
 		return 0, err
 	}
-	l, err := net.Listen("tcp", ":0")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
 	}

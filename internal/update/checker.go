@@ -246,5 +246,5 @@ func (c *Checker) nextDelay() time.Duration {
 	if spread <= 0 {
 		return c.cfg.Interval
 	}
-	return c.cfg.Interval - spread + rand.N(2*spread)
+	return c.cfg.Interval - spread + rand.N(2*spread) //nolint:gosec // G404: a jitter of the check interval, not a secret
 }
