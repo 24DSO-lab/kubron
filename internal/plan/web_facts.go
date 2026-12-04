@@ -30,18 +30,18 @@ type WebPlanAutonomy interface {
 // WebTrustedPlanFactsDeps are session-bound production domain services for Web/PostgreSQL.
 // The fence callback reads organization_revision_fences; it is deliberately not a Coordinator.
 type WebTrustedPlanFactsDeps struct {
-	Fence           func(context.Context, string) (uint64, error)
-	Targets         DesktopTargetSnapshots
-	Owners          target.OwnershipResolver
-	Identities      *identity.Service
-	Credentials     credential.PrincipalStore
-	Grants          authorization.Evaluator
-	Autonomy        WebPlanAutonomy
-	Outcomes        authorization.OutcomeReader
-	CurrentUser     func() (*auth.UserInfo, error)
+	Fence            func(context.Context, string) (uint64, error)
+	Targets          DesktopTargetSnapshots
+	Owners           target.OwnershipResolver
+	Identities       *identity.Service
+	Credentials      credential.PrincipalStore
+	Grants           authorization.Evaluator
+	Autonomy         WebPlanAutonomy
+	Outcomes         authorization.OutcomeReader
+	CurrentUser      func() (*auth.UserInfo, error)
 	AuthorizeCluster func(auth.Permission, string) error
-	Catalog         CatalogAdapter
-	Clock           func() time.Time
+	Catalog          CatalogAdapter
+	Clock            func() time.Time
 }
 
 // WebTrustedPlanFactsResolver is the independent PostgreSQL resolver. Discovery is bracketed
@@ -110,21 +110,27 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		return TrustedPlanFacts{}, err
 	}
 
-	policiesOwner := autonomy.OwnerScope{Kind:autonomy.OwnerKind(owner.Kind), OrganizationID:owner.OrganizationID, TeamID:owner.TeamID}
-	autonomyOwners := []autonomy.OwnerScope{{Kind:autonomy.OwnerOrganization, OrganizationID:owner.OrganizationID}}
+	policiesOwner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(owner.Kind), OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
+	autonomyOwners := []autonomy.OwnerScope{{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}}
 	if owner.Kind == OwnerTeam {
-		autonomyOwners = append(autonomyOwners, autonomy.OwnerScope{Kind:autonomy.OwnerTeam, OrganizationID:owner.OrganizationID, TeamID:owner.TeamID})
+		autonomyOwners = append(autonomyOwners, autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID})
 	}
 	var policies []autonomy.Policy
 	var profiles []autonomy.Profile
 	var bindings []autonomy.Binding
 	for _, autonomyOwner := range autonomyOwners {
 		ownerPolicies, err := r.d.Autonomy.ListPolicies(ctx, autonomyOwner, true)
-		if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+		if err != nil {
+			return TrustedPlanFacts{}, ErrUnavailable
+		}
 		ownerProfiles, err := r.d.Autonomy.ListProfiles(ctx, autonomyOwner, true)
-		if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+		if err != nil {
+			return TrustedPlanFacts{}, ErrUnavailable
+		}
 		ownerBindings, err := r.d.Autonomy.ListBindings(ctx, autonomyOwner, true)
-		if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+		if err != nil {
+			return TrustedPlanFacts{}, ErrUnavailable
+		}
 		policies = append(policies, ownerPolicies...)
 		profiles = append(profiles, ownerProfiles...)
 		bindings = append(bindings, ownerBindings...)
@@ -139,7 +145,9 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 	grantRefs := make(map[string]uint64)
 	for _, actionInput := range operation.Actions {
 		action := actionInput.Action
-		if seenActions[action] { return TrustedPlanFacts{}, ErrInvalid }
+		if seenActions[action] {
+			return TrustedPlanFacts{}, ErrInvalid
+		}
 		seenActions[action] = true
 		actionFacts, err := r.d.Catalog.ActionFacts(operation.Operation, action)
 		if err != nil || (actionFacts.Execution != actioncatalog.ExecutionPlanning &&
@@ -161,7 +169,9 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 			return TrustedPlanFacts{}, ErrForbidden
 		}
 		if disableLogsValue, exists := input["disableLogs"]; exists {
-			if _, ok := disableLogsValue.(bool); !ok { return TrustedPlanFacts{}, ErrInvalid }
+			if _, ok := disableLogsValue.(bool); !ok {
+				return TrustedPlanFacts{}, ErrInvalid
+			}
 		}
 		targetRef := authorization.TargetRef{
 			ClusterID: tid.ClusterID, Group: tid.Group, Version: tid.Version, Resource: tid.Resource,
@@ -174,8 +184,12 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 			return TrustedPlanFacts{}, ErrForbidden
 		}
 		for i, id := range grant.GrantIDs {
-			if i >= len(grant.GrantRevisions) { return TrustedPlanFacts{}, ErrUnavailable }
-			if prior, ok := grantRefs[id]; ok && prior != grant.GrantRevisions[i] { return TrustedPlanFacts{}, ErrConflict }
+			if i >= len(grant.GrantRevisions) {
+				return TrustedPlanFacts{}, ErrUnavailable
+			}
+			if prior, ok := grantRefs[id]; ok && prior != grant.GrantRevisions[i] {
+				return TrustedPlanFacts{}, ErrConflict
+			}
 			grantRefs[id] = grant.GrantRevisions[i]
 		}
 		if grant.DelegationID != "" {
@@ -192,19 +206,29 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		}
 		applicablePolicies, applicableBindings, applicableProfiles, err :=
 			webApplicableAutonomy(policies, profiles, bindings, policiesOwner, scope, snapshot.GroupID, resolved)
-		if err != nil { return TrustedPlanFacts{}, err }
+		if err != nil {
+			return TrustedPlanFacts{}, err
+		}
 		decision, actionPolicyRefs, actionProfileRefs, actionBindingRefs, err := desktopEvaluateAutonomy(
 			now, policiesOwner, scope, snapshot, action, actionFacts,
 			applicablePolicies, applicableProfiles, applicableBindings)
-		if err != nil || len(decision.ActionDecisions) != 1 { return TrustedPlanFacts{}, ErrUnavailable }
+		if err != nil || len(decision.ActionDecisions) != 1 {
+			return TrustedPlanFacts{}, ErrUnavailable
+		}
 		actionDecisions = append(actionDecisions, decision.ActionDecisions[0])
 		actionFactsList = append(actionFactsList, actionFacts)
 		policyRefs, err = mergeDesktopPolicyRefs(policyRefs, actionPolicyRefs)
-		if err != nil { return TrustedPlanFacts{}, err }
+		if err != nil {
+			return TrustedPlanFacts{}, err
+		}
 		profileRefs, err = mergeDesktopPolicyRefs(profileRefs, actionProfileRefs)
-		if err != nil { return TrustedPlanFacts{}, err }
+		if err != nil {
+			return TrustedPlanFacts{}, err
+		}
 		bindingRefs, err = mergeDesktopPolicyRefs(bindingRefs, actionBindingRefs)
-		if err != nil { return TrustedPlanFacts{}, err }
+		if err != nil {
+			return TrustedPlanFacts{}, err
+		}
 	}
 	for id, revision := range grantRefs {
 		domain, ref := "grant", id
@@ -213,42 +237,63 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		}
 		revisions = append(revisions, Revision{Domain: domain, Ref: ref, Value: revision})
 	}
-	for _, ref := range policyRefs { revisions = append(revisions, Revision{Domain:"autonomy-policy", Ref:ref.Ref, Value:ref.Revision}) }
-	for _, ref := range profileRefs { revisions = append(revisions, Revision{Domain:"autonomy-profile", Ref:ref.Ref, Value:ref.Revision}) }
-	for _, ref := range bindingRefs { revisions = append(revisions, Revision{Domain:"autonomy-binding", Ref:ref.Ref, Value:ref.Revision}) }
+	for _, ref := range policyRefs {
+		revisions = append(revisions, Revision{Domain: "autonomy-policy", Ref: ref.Ref, Value: ref.Revision})
+	}
+	for _, ref := range profileRefs {
+		revisions = append(revisions, Revision{Domain: "autonomy-profile", Ref: ref.Ref, Value: ref.Revision})
+	}
+	for _, ref := range bindingRefs {
+		revisions = append(revisions, Revision{Domain: "autonomy-binding", Ref: ref.Ref, Value: ref.Revision})
+	}
 	catalogVersion, err := r.d.Catalog.Catalog.Version()
-	if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+	if err != nil {
+		return TrustedPlanFacts{}, ErrUnavailable
+	}
 	revisions = append(revisions,
-		Revision{Domain:"target-group", Ref:snapshot.GroupID, Value:snapshot.GroupRevision},
-		Revision{Domain:"action-catalog", Ref:catalogVersion, Value:1})
+		Revision{Domain: "target-group", Ref: snapshot.GroupID, Value: snapshot.GroupRevision},
+		Revision{Domain: "action-catalog", Ref: catalogVersion, Value: 1})
 	policyDecision := desktopAggregateActionDecisions(actionDecisions, policyRefs, profileRefs, bindingRefs)
 	rawSnapshot, err := json.Marshal(snapshot.Canonical())
-	if err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+	if err != nil {
+		return TrustedPlanFacts{}, ErrUnavailable
+	}
 	approvals, err := desktopApprovalRequirementsForActions(actionFactsList, policyDecision)
-	if err != nil { return TrustedPlanFacts{}, err }
+	if err != nil {
+		return TrustedPlanFacts{}, err
+	}
 	after, err := r.d.Fence(ctx, owner.OrganizationID)
-	if err != nil || after == 0 { return TrustedPlanFacts{}, ErrUnavailable }
-	if before != after { return TrustedPlanFacts{}, ErrConflict }
+	if err != nil || after == 0 {
+		return TrustedPlanFacts{}, ErrUnavailable
+	}
+	if before != after {
+		return TrustedPlanFacts{}, ErrConflict
+	}
 	facts := TrustedPlanFacts{
 		Owner: owner,
-		Target: TargetBinding{SnapshotRef:snapshot.ID, SnapshotDigest:Digest(rawSnapshot),
-			TargetGroupID:snapshot.GroupID, TargetGroupRevision:snapshot.GroupRevision},
+		Target: TargetBinding{SnapshotRef: snapshot.ID, SnapshotDigest: Digest(rawSnapshot),
+			TargetGroupID: snapshot.GroupID, TargetGroupRevision: snapshot.GroupRevision},
 		Identities: []IdentityBinding{identityBinding},
-		Provenance: Provenance{Initiator:actor, TriggerKind:"user", TriggerRef:snapshot.ID, CreatedAt:now},
-		Revisions: RevisionVector{FenceDomain:"organization", FenceRevision:before, Items:revisions}.canonical(),
-		Policy:policyDecision, Approvals:approvals, Expiry:ExpiryConstraints{CommitExpiresAt:now.Add(5*time.Minute)},
+		Provenance: Provenance{Initiator: actor, TriggerKind: "user", TriggerRef: snapshot.ID, CreatedAt: now},
+		Revisions:  RevisionVector{FenceDomain: "organization", FenceRevision: before, Items: revisions}.canonical(),
+		Policy:     policyDecision, Approvals: approvals, Expiry: ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)},
 	}
-	if err := facts.Revisions.Validate(); err != nil { return TrustedPlanFacts{}, ErrUnavailable }
+	if err := facts.Revisions.Validate(); err != nil {
+		return TrustedPlanFacts{}, ErrUnavailable
+	}
 	return facts, nil
 }
-
 
 func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profile, bindings []autonomy.Binding,
 	targetOwner autonomy.OwnerScope, scope autonomy.ScopeRef, groupID string, resolved target.ResolvedTarget) (
 	[]autonomy.Policy, []autonomy.Binding, []autonomy.Profile, error) {
 	allowedOwner := func(owner autonomy.OwnerScope) bool {
-		if owner.OrganizationID != targetOwner.OrganizationID { return false }
-		if targetOwner.Kind == autonomy.OwnerOrganization { return owner.Kind == autonomy.OwnerOrganization && owner.TeamID == "" }
+		if owner.OrganizationID != targetOwner.OrganizationID {
+			return false
+		}
+		if targetOwner.Kind == autonomy.OwnerOrganization {
+			return owner.Kind == autonomy.OwnerOrganization && owner.TeamID == ""
+		}
 		return (owner.Kind == autonomy.OwnerOrganization && owner.TeamID == "") ||
 			(owner.Kind == autonomy.OwnerTeam && owner.TeamID == targetOwner.TeamID)
 	}
@@ -269,10 +314,16 @@ func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profi
 			return nil, nil, nil, ErrUnavailable
 		}
 		policyIDs[policy.ID] = true
-		if policy.Lifecycle != autonomy.Active { continue }
+		if policy.Lifecycle != autonomy.Active {
+			continue
+		}
 		applies, err := AutonomyScopeApplies(policy.Scope, scope, groupID, resolved)
-		if err != nil { return nil, nil, nil, err }
-		if applies { applicablePolicies = append(applicablePolicies, policy) }
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if applies {
+			applicablePolicies = append(applicablePolicies, policy)
+		}
 	}
 	var applicableBindings []autonomy.Binding
 	applicableProfileIDs := make(map[string]bool)
@@ -281,10 +332,16 @@ func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profi
 			return nil, nil, nil, ErrUnavailable
 		}
 		bindingIDs[binding.ID] = true
-		if binding.Lifecycle != autonomy.Active { continue }
+		if binding.Lifecycle != autonomy.Active {
+			continue
+		}
 		applies, err := AutonomyScopeApplies(binding.Scope, scope, groupID, resolved)
-		if err != nil { return nil, nil, nil, err }
-		if !applies { continue }
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if !applies {
+			continue
+		}
 		profile, ok := profileByID[binding.ProfileID]
 		if !ok || profile.Lifecycle != autonomy.Active || !webAutonomyOwnersCompatible(profile.Owner, binding.Owner, targetOwner) {
 			return nil, nil, nil, ErrUnavailable
@@ -313,47 +370,65 @@ func webAutonomyOwnersCompatible(profile, binding, targetOwner autonomy.OwnerSco
 func planOwnerFromTarget(owner target.OwnerScope) (OwnerScope, error) {
 	switch owner.Kind {
 	case target.OwnerOrganization:
-		return OwnerScope{Kind:OwnerOrganization, OrganizationID:owner.OrgID}, nil
+		return OwnerScope{Kind: OwnerOrganization, OrganizationID: owner.OrgID}, nil
 	case target.OwnerTeam:
-		return OwnerScope{Kind:OwnerTeam, OrganizationID:owner.OrgID, TeamID:owner.TeamID}, nil
+		return OwnerScope{Kind: OwnerTeam, OrganizationID: owner.OrgID, TeamID: owner.TeamID}, nil
 	default:
 		return OwnerScope{}, ErrForbidden
 	}
 }
 
 func encodeTechnicalPrincipal(ref identity.PrincipalRef) (string, error) {
-	if ref.Validate() != nil || !ref.IsTechnical() { return "", ErrUnavailable }
+	if ref.Validate() != nil || !ref.IsTechnical() {
+		return "", ErrUnavailable
+	}
 	raw := strings.Join([]string{string(ref.Kind), ref.ID}, "\x00")
 	return base64.RawURLEncoding.EncodeToString([]byte(raw)), nil
 }
 
 func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Context, owner OwnerScope,
 	clusterID string, now time.Time) (IdentityBinding, identity.PrincipalRef, []Revision, error) {
-	owners := []identity.OwnerScope{{Kind:identity.OwnerOrganization, OrgID:owner.OrganizationID}}
+	owners := []identity.OwnerScope{{Kind: identity.OwnerOrganization, OrgID: owner.OrganizationID}}
 	if owner.Kind == OwnerTeam {
-		owners = append([]identity.OwnerScope{{Kind:identity.OwnerTeam, OrgID:owner.OrganizationID, TeamID:owner.TeamID}}, owners...)
+		owners = append([]identity.OwnerScope{{Kind: identity.OwnerTeam, OrgID: owner.OrganizationID, TeamID: owner.TeamID}}, owners...)
 	}
 	type candidate struct {
 		identity identity.Identity
-		binding identity.CredentialBinding
+		binding  identity.CredentialBinding
 	}
 	var candidates []candidate
 	for _, identityOwner := range owners {
 		items, err := r.d.Identities.List(ctx, identityOwner)
-		if err != nil { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable }
+		if err != nil {
+			return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+		}
 		for _, item := range items {
-			if item.State != identity.IdentityActive { continue }
-			if owner.Kind == OwnerTeam && identityOwner.Kind == identity.OwnerTeam && item.Ref.Kind != identity.PrincipalTeam { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable }
-			if identityOwner.Kind == identity.OwnerOrganization && item.Ref.Kind != identity.PrincipalService { continue }
+			if item.State != identity.IdentityActive {
+				continue
+			}
+			if owner.Kind == OwnerTeam && identityOwner.Kind == identity.OwnerTeam && item.Ref.Kind != identity.PrincipalTeam {
+				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+			}
+			if identityOwner.Kind == identity.OwnerOrganization && item.Ref.Kind != identity.PrincipalService {
+				continue
+			}
 			resolved, err := r.d.Identities.Resolve(ctx, item.Ref)
-			if err != nil || resolved.State != identity.IdentityActive { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable }
+			if err != nil || resolved.State != identity.IdentityActive {
+				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+			}
 			bindings, err := r.d.Identities.ListBindings(ctx, item.Ref)
-			if err != nil { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable }
+			if err != nil {
+				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+			}
 			var clusterBindings []identity.CredentialBinding
 			for _, binding := range bindings {
-				if binding.ClusterID == clusterID { clusterBindings = append(clusterBindings, binding) }
+				if binding.ClusterID == clusterID {
+					clusterBindings = append(clusterBindings, binding)
+				}
 			}
-			if len(clusterBindings) == 0 { continue }
+			if len(clusterBindings) == 0 {
+				continue
+			}
 			if len(clusterBindings) != 1 || clusterBindings[0].State != identity.BindingActive {
 				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
 			}
@@ -361,34 +436,48 @@ func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Conte
 			if err != nil || active.ID != clusterBindings[0].ID || active.State != identity.BindingActive {
 				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
 			}
-			candidates = append(candidates, candidate{identity:resolved, binding:active})
+			candidates = append(candidates, candidate{identity: resolved, binding: active})
 		}
 	}
-	if len(candidates) != 1 { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden }
+	if len(candidates) != 1 {
+		return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden
+	}
 	selected := candidates[0]
 	records, err := r.d.Credentials.ListPrincipal(ctx, selected.identity.Ref)
-	if err != nil { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable }
+	if err != nil {
+		return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+	}
 	var matching []credential.Meta
 	for _, record := range records {
-		if record.ClusterID == clusterID && record.BindingID == selected.binding.ID { matching = append(matching, record) }
+		if record.ClusterID == clusterID && record.BindingID == selected.binding.ID {
+			matching = append(matching, record)
+		}
 	}
-	if len(matching) != 1 { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden }
+	if len(matching) != 1 {
+		return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden
+	}
 	meta := matching[0]
 	if meta.Version <= 0 || (meta.ExpiresAt != nil && !meta.ExpiresAt.After(now)) ||
-		meta.LastAuditEventID == "" { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden }
+		meta.LastAuditEventID == "" {
+		return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden
+	}
 	outcome, err := r.d.Outcomes.GetOutcome(ctx, owner.OrganizationID, meta.LastAuditEventID)
-	if err != nil || outcome.Result != audit.CriticalSucceeded { return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden }
+	if err != nil || outcome.Result != audit.CriticalSucceeded {
+		return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden
+	}
 	principalRef, err := encodeTechnicalPrincipal(selected.identity.Ref)
-	if err != nil { return IdentityBinding{}, identity.PrincipalRef{}, nil, err }
+	if err != nil {
+		return IdentityBinding{}, identity.PrincipalRef{}, nil, err
+	}
 	binding := IdentityBinding{
-		Kind:IdentityBindingTechnical, PrincipalRef:principalRef, PrincipalRevision:selected.identity.Revision,
-		CredentialBindingRef:selected.binding.ID, CredentialBindingRevision:selected.binding.Revision,
-		CredentialVersion:uint64(meta.Version), ClusterID:clusterID,
+		Kind: IdentityBindingTechnical, PrincipalRef: principalRef, PrincipalRevision: selected.identity.Revision,
+		CredentialBindingRef: selected.binding.ID, CredentialBindingRevision: selected.binding.Revision,
+		CredentialVersion: uint64(meta.Version), ClusterID: clusterID,
 	}
 	revisions := []Revision{
-		{Domain:"identity", Ref:principalRef, Value:selected.identity.Revision},
-		{Domain:"credential-binding", Ref:selected.binding.ID, Value:selected.binding.Revision},
-		{Domain:"credential", Ref:selected.binding.ID, Value:uint64(meta.Version)},
+		{Domain: "identity", Ref: principalRef, Value: selected.identity.Revision},
+		{Domain: "credential-binding", Ref: selected.binding.ID, Value: selected.binding.Revision},
+		{Domain: "credential", Ref: selected.binding.ID, Value: uint64(meta.Version)},
 	}
 	return binding, selected.identity.Ref, revisions, nil
 }
