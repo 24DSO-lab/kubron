@@ -39,6 +39,10 @@ func TestOrganizationRevisionFenceCoversSecurityWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 	fence = assertFenceAdvanced(t, s, fence, "user insert")
+	if _, err := s.pool.Exec(ctx, `UPDATE users SET username='fence-user-renamed' WHERE id='fence-user'`); err != nil {
+		t.Fatal(err)
+	}
+	fence = assertFenceAdvanced(t, s, fence, "user username update")
 
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO memberships (user_id, team_id, role) VALUES ('fence-user', $1, 'user')`, s.teamID); err != nil {

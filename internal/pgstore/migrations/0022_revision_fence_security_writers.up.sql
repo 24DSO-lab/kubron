@@ -7,7 +7,7 @@ CREATE TRIGGER users_revision_fence_insert_delete
     AFTER INSERT OR DELETE ON users
     FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 CREATE TRIGGER users_revision_fence_security_update
-    AFTER UPDATE OF org_id, org_role, role, disabled, must_change_password,
+    AFTER UPDATE OF org_id, org_role, role, username, disabled, must_change_password,
                     password_hash, external_issuer, external_subject ON users
     FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
 
