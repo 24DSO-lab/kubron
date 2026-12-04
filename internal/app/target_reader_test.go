@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,8 +134,8 @@ func TestGetObjectReturnsOnlyIdentityThroughThePlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := target.ObservedObject{Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api", UID: "uid-1", ResourceVersion: "42"}
-	if got != want {
+	want := target.ObservedObject{Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "web", Name: "api", UID: "uid-1", ResourceVersion: "42", OwnerChain: []target.TargetIdentity{}}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	// Платформенный путь: право read, нужный кластер, одна операция и ровно один End.
