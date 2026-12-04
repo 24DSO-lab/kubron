@@ -27,6 +27,39 @@ import (
 
 type lifecycleTargetReader struct{ backend target.Backend }
 
+type lifecycleAuthorizer struct {
+	owner OwnerScope
+	users map[string]auth.UserInfo
+}
+
+func (a lifecycleAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context, actor ActorRef, requested OwnerScope, action string) (OwnerScope, error) {
+	if ctx.Err() != nil {
+		return OwnerScope{}, ErrUnavailable
+	}
+	if actor.Kind != "user" || actor.Validate() != nil || requested != a.owner {
+		return OwnerScope{}, ErrForbidden
+	}
+	user, ok := a.users[actor.ID]
+	if !ok || user.Disabled || user.MustChangePassword {
+		return OwnerScope{}, ErrForbidden
+	}
+	required := auth.PermRead
+	switch action {
+	case ActionDraftCreate, ActionDraftUpdate, ActionCommit, ActionApprovalAppend:
+		required = auth.PermOperate
+	case ActionPlanRead, ActionApprovalRead:
+	default:
+		return OwnerScope{}, ErrForbidden
+	}
+	for _, permission := range user.Permissions {
+		if permission == required {
+			return a.owner, nil
+		}
+	}
+	return OwnerScope{}, ErrForbidden
+}
+
+
 type lifecycleOwners struct {
 	clusters k8s.ClusterStore
 	coord    *revisioncoord.Coordinator
@@ -138,7 +171,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 		t.Fatalf("persist local cluster metadata: %v", err)
 	}
 	owners := lifecycleOwners{clusters: clusters}
-	user := auth.UserInfo{ID: "local-user-1", Permissions: []auth.Permission{auth.PermRead}}
+	user := auth.UserInfo{ID: "local-user-1", Permissions: []auth.Permission{auth.PermRead, auth.PermOperate}}
 	actor := ActorRef{Kind: "user", ID: user.ID}
 	reviewer := ActorRef{Kind: "user", ID: "local-reviewer"}
 	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: target.LocalOrgID}
@@ -189,7 +222,9 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 		t.Fatalf("persist local user credential: %v", err)
 	}
 
-	access := &testAuthorizer{owner: owner}
+	access := lifecycleAuthorizer{owner: owner, users: map[string]auth.UserInfo{
+		user.ID: user, reviewer.ID: {ID: reviewer.ID, Permissions: []auth.Permission{auth.PermRead, auth.PermOperate}},
+	}}
 	service, err := NewService(ServiceDeps{
 		Drafts: graph.Plans, Commits: graph.Plans, Catalog: adapter, Facts: resolver,
 		Access: access, Audit: recorder, Clock: func() time.Time { return now },
@@ -239,7 +274,7 @@ func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) 
 	defer func() { _ = recorder2.Close() }()
 	service2, err := NewService(ServiceDeps{
 		Drafts: graph2.Plans, Commits: graph2.Plans, Catalog: adapter, Facts: resolver2,
-		Access: &testAuthorizer{owner: owner}, Audit: recorder2, Clock: func() time.Time { return now },
+		Access: access, Audit: recorder2, Clock: func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)
