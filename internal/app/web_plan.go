@@ -202,7 +202,7 @@ func (a *App) initWebPlan() {
 	if err != nil { fail(err); return }
 	facts, err := plan.NewWebTrustedPlanFactsResolver(plan.WebTrustedPlanFactsDeps{
 		Fence:pg.OrganizationRevision, Targets:a.target, Owners:owners, Identities:identityService,
-		Credentials:pg.Credentials(), Grants:grants, Autonomy:a.autonomy, Outcomes:outcomes,
+		Credentials:pg.Credentials(), Grants:grants, Autonomy:pg.AutonomyRepositories(), Outcomes:outcomes,
 		CurrentUser:a.auth.Current, AuthorizeCluster:a.auth.AuthorizeCluster,
 		Catalog:plan.CatalogAdapter{Catalog:a.planCatalog}, Clock:time.Now,
 	})
