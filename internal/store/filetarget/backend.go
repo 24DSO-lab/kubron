@@ -469,7 +469,7 @@ func (b *Backend) GetSnapshot(ctx context.Context, v target.Viewer, id string) (
 		return target.TargetSnapshot{}, target.ErrUnavailable
 	}
 	var doc snapshotDoc
-	if !decodeStrict(data, &doc) || doc.Version != fileVersion {
+	if !decodeStrict(data, &doc) || !validFileVersion(doc.Version) {
 		return target.TargetSnapshot{}, target.ErrUnavailable
 	}
 	if doc.Snapshot.ID != id || doc.Snapshot.Validate() != nil {
