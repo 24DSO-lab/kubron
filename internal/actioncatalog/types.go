@@ -165,8 +165,8 @@ type ActionFacts struct {
 	Action               Ref
 	Execution            ExecutionClass
 	Risk                 Risk
-	RequiredCapabilities []CapabilityRequirement
-	RequiredLocalPermissions  []string
+	RequiredCapabilities      []CapabilityRequirement
+	RequiredLocalPermissions []string
 }
 type ActionDefinition struct {
 	ID              string                     `json:"id"`
