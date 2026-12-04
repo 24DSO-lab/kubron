@@ -138,7 +138,9 @@ func (w webPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context, act
 			return plan.OwnerScope{}, plan.ErrForbidden
 		}
 	case plan.OwnerOrganization:
-		if _, err := w.app.auth.Check(auth.PermUsersManage); err != nil && len(w.app.auth.TeamsWith(required)) == 0 {
+		// Organization-owned Plans are visible only to Organization Admins. Team membership
+		// is not evidence of access to every cluster in the Organization.
+		if _, err := w.app.auth.Check(auth.PermUsersManage); err != nil {
 			return plan.OwnerScope{}, plan.ErrForbidden
 		}
 	default:
@@ -228,7 +230,7 @@ func (a *App) webPlanOwnerCandidates(permission auth.Permission) []plan.OwnerSco
 	for _, teamID := range teams {
 		owners = append(owners, plan.OwnerScope{Kind:plan.OwnerTeam, OrganizationID:pg.OrgID(), TeamID:teamID})
 	}
-	if _, err := a.auth.Check(auth.PermUsersManage); err == nil || len(teams) > 0 {
+	if _, err := a.auth.Check(auth.PermUsersManage); err == nil {
 		owners = append(owners, plan.OwnerScope{Kind:plan.OwnerOrganization, OrganizationID:pg.OrgID()})
 	}
 	return owners
