@@ -5,9 +5,9 @@ package pgstore
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,8 +25,8 @@ import (
 // PlanRepository persists immutable Plans and their idempotency receipts in PostgreSQL.
 // The organization fence is the cross-process serialization point shared with domain triggers.
 type PlanRepository struct {
-	s *Store
-	catalogVersion string
+	s                   *Store
+	catalogVersion      string
 	actionFactsResolver func(operationID, actionID string) (bool, error)
 }
 
@@ -45,7 +45,7 @@ func (s *Store) PlanRepository() (*PlanRepository, error) {
 	if s == nil || s.pool == nil || s.ready() != nil {
 		return nil, ErrNotInitialized
 	}
-	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion, actionFactsResolver:s.planActionFactsResolver}, nil
+	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion, actionFactsResolver: s.planActionFactsResolver}, nil
 }
 
 func ownerArgs(o plan.OwnerScope) (string, string, string) {
@@ -99,9 +99,11 @@ func decodePlanPrincipalRef(encoded string, owner plan.OwnerScope) (identity.Pri
 	if len(parts) != 2 || owner.Validate() != nil {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
-	ref := identity.PrincipalRef{Kind:identity.PrincipalKind(parts[0]), ID:parts[1], OrgID:owner.OrganizationID}
+	ref := identity.PrincipalRef{Kind: identity.PrincipalKind(parts[0]), ID: parts[1], OrgID: owner.OrganizationID}
 	if ref.Kind == identity.PrincipalTeam {
-		if owner.Kind != plan.OwnerTeam { return identity.PrincipalRef{}, plan.ErrUnavailable }
+		if owner.Kind != plan.OwnerTeam {
+			return identity.PrincipalRef{}, plan.ErrUnavailable
+		}
 		ref.TeamID = owner.TeamID
 	}
 	if ref.Validate() != nil || !ref.IsTechnical() {
@@ -121,7 +123,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		return plan.ErrConflict
 	}
 	expected := map[string]uint64{
-		"target-group/" + targetID: targetRevision,
+		"target-group/" + targetID:         targetRevision,
 		"action-catalog/" + catalogVersion: 1,
 	}
 	switch p.Payload.Policy.Version {
@@ -458,8 +460,6 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	return nil
 }
 
-
-
 func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
 	if p.Payload.Policy.Version != plan.PolicyDecisionVersion {
 		// Historical v0 Plans retain their historical digest and read semantics. New Web Plans are v1.
@@ -489,7 +489,9 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			($2='team' AND h.owner_kind='team' AND h.owner_team_id=$3)
 		)
 		ORDER BY h.kind,h.id`, owner.OrganizationID, string(owner.Kind), owner.TeamID)
-	if err != nil { return plan.ErrUnavailable }
+	if err != nil {
+		return plan.ErrUnavailable
+	}
 	for rows.Next() {
 		var kind, id, lifecycle, ownerKind, ownerTeamID string
 		var revision int64
@@ -498,7 +500,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			rows.Close()
 			return plan.ErrUnavailable
 		}
-		recordOwner := autonomy.OwnerScope{Kind:autonomy.OwnerKind(ownerKind), OrganizationID:owner.OrganizationID, TeamID:ownerTeamID}
+		recordOwner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(ownerKind), OrganizationID: owner.OrganizationID, TeamID: ownerTeamID}
 		if !(recordOwner.Kind == autonomy.OwnerOrganization && recordOwner.TeamID == "") &&
 			!(owner.Kind == plan.OwnerTeam && recordOwner.Kind == autonomy.OwnerTeam && recordOwner.TeamID == owner.TeamID) {
 			rows.Close()
@@ -512,7 +514,10 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 				rows.Close()
 				return plan.ErrUnavailable
 			}
-			if policyIDs[v.ID] { rows.Close(); return plan.ErrUnavailable }
+			if policyIDs[v.ID] {
+				rows.Close()
+				return plan.ErrUnavailable
+			}
 			policyIDs[v.ID] = true
 			policies = append(policies, v)
 		case "profile":
@@ -522,7 +527,10 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 				rows.Close()
 				return plan.ErrUnavailable
 			}
-			if profileIDs[v.ID] { rows.Close(); return plan.ErrUnavailable }
+			if profileIDs[v.ID] {
+				rows.Close()
+				return plan.ErrUnavailable
+			}
 			profileIDs[v.ID] = true
 			profiles = append(profiles, v)
 		case "binding":
@@ -532,7 +540,10 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 				rows.Close()
 				return plan.ErrUnavailable
 			}
-			if bindingIDs[v.ID] { rows.Close(); return plan.ErrUnavailable }
+			if bindingIDs[v.ID] {
+				rows.Close()
+				return plan.ErrUnavailable
+			}
 			bindingIDs[v.ID] = true
 			bindings = append(bindings, v)
 		default:
@@ -541,25 +552,31 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		}
 	}
 	rows.Close()
-	if err := rows.Err(); err != nil { return plan.ErrUnavailable }
+	if err := rows.Err(); err != nil {
+		return plan.ErrUnavailable
+	}
 
 	expectedPolicies := make(map[string]uint64)
 	expectedProfiles := make(map[string]uint64)
 	expectedBindings := make(map[string]uint64)
 	for _, action := range p.Payload.Operation.Actions {
 		scope := autonomy.ScopeRef{
-			Kind:autonomy.ScopeAction, OrganizationID:owner.OrganizationID, TeamID:owner.TeamID,
-			ClusterID:resolved.Identity.ClusterID, Namespace:resolved.Identity.Namespace,
-			ObjectUID:resolved.Identity.UID, ActionID:action.Action.ID, ActionVersion:action.Action.Version,
-			TargetGroupID:snapshot.GroupID,
+			Kind: autonomy.ScopeAction, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID,
+			ClusterID: resolved.Identity.ClusterID, Namespace: resolved.Identity.Namespace,
+			ObjectUID: resolved.Identity.UID, ActionID: action.Action.ID, ActionVersion: action.Action.Version,
+			TargetGroupID: snapshot.GroupID,
 		}
 		actionPolicies := make(map[string]uint64)
 		actionProfiles := make(map[string]uint64)
 		actionBindings := make(map[string]uint64)
 		for _, policy := range policies {
-			if policy.Lifecycle != autonomy.Active { continue }
+			if policy.Lifecycle != autonomy.Active {
+				continue
+			}
 			applies, err := plan.AutonomyScopeApplies(policy.Scope, scope, snapshot.GroupID, resolved)
-			if err != nil { return plan.ErrConflict }
+			if err != nil {
+				return plan.ErrConflict
+			}
 			if applies {
 				expectedPolicies[policy.ID] = policy.Revision
 				actionPolicies[policy.ID] = policy.Revision
@@ -567,9 +584,13 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		}
 		profileIDs := make(map[string]bool)
 		for _, binding := range bindings {
-			if binding.Lifecycle != autonomy.Active { continue }
+			if binding.Lifecycle != autonomy.Active {
+				continue
+			}
 			applies, err := plan.AutonomyScopeApplies(binding.Scope, scope, snapshot.GroupID, resolved)
-			if err != nil { return plan.ErrConflict }
+			if err != nil {
+				return plan.ErrConflict
+			}
 			if applies {
 				expectedBindings[binding.ID] = binding.Revision
 				actionBindings[binding.ID] = binding.Revision
@@ -586,7 +607,9 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 					break
 				}
 			}
-			if !found { return plan.ErrConflict }
+			if !found {
+				return plan.ErrConflict
+			}
 		}
 		actionDecisionFound := false
 		for _, actionDecision := range p.Payload.Policy.ActionDecisions {
@@ -600,7 +623,9 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 				break
 			}
 		}
-		if !actionDecisionFound { return plan.ErrConflict }
+		if !actionDecisionFound {
+			return plan.ErrConflict
+		}
 	}
 	decision := p.Payload.Policy
 	if decision.NoApplicablePolicy {
@@ -620,10 +645,14 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 }
 
 func planFactRefsEqual(actual []plan.PolicyFactRef, expected map[string]uint64) bool {
-	if len(actual) != len(expected) { return false }
+	if len(actual) != len(expected) {
+		return false
+	}
 	for _, ref := range actual {
 		revision, ok := expected[ref.Ref]
-		if !ok || revision != ref.Revision { return false }
+		if !ok || revision != ref.Revision {
+			return false
+		}
 	}
 	return true
 }
@@ -635,7 +664,9 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		return plan.ErrUnavailable
 	}
 	var principal identity.PrincipalRef
-	for _, ref := range principals { principal = ref }
+	for _, ref := range principals {
+		principal = ref
+	}
 	var snapshotDoc []byte
 	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
 		return plan.ErrUnavailable
@@ -678,8 +709,8 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 			if grant.Principal != principal || !grant.ExpiresAt.After(now) ||
 				!containsAuthorizationAction(grant.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) ||
 				!planTargetScopeCovers(grant.Targets, owner.OrganizationID, teamID, authorization.TargetRef{
-					ClusterID:t.ClusterID, Group:t.Group, Version:t.Version, Resource:t.Resource,
-					Namespace:t.Namespace, Name:t.Name, UID:t.UID,
+					ClusterID: t.ClusterID, Group: t.Group, Version: t.Version, Resource: t.Resource,
+					Namespace: t.Namespace, Name: t.Name, UID: t.UID,
 				}) || !planAuthorizationConstraintsAllow(grant.Constraints, environment, destructive, now) {
 				continue
 			}
@@ -690,21 +721,25 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 						delegation.OwnerTeamID == teamID && delegation.ExpiresAt.After(now) &&
 						containsAuthorizationAction(delegation.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) &&
 						planTargetScopeCovers(delegation.Targets, owner.OrganizationID, teamID, authorization.TargetRef{
-							ClusterID:t.ClusterID, Group:t.Group, Version:t.Version, Resource:t.Resource,
-							Namespace:t.Namespace, Name:t.Name, UID:t.UID,
+							ClusterID: t.ClusterID, Group: t.Group, Version: t.Version, Resource: t.Resource,
+							Namespace: t.Namespace, Name: t.Name, UID: t.UID,
 						}) && planAuthorizationConstraintsAllow(delegation.Constraints, environment, destructive, now) {
 						delegated = true
 						usedDelegations[delegation.ID] = true
 						break
 					}
 				}
-				if !delegated { continue }
+				if !delegated {
+					continue
+				}
 			}
 			hasGrant = true
 			usedGrants[grant.ID] = true
 			break
 		}
-		if !hasGrant { return plan.ErrConflict }
+		if !hasGrant {
+			return plan.ErrConflict
+		}
 	}
 	if len(usedGrants) != len(grants) || len(usedDelegations) != len(delegations) {
 		return plan.ErrConflict
@@ -714,17 +749,31 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 
 func containsAuthorizationAction(actions []authorization.OperationAction, operationID, actionID string) bool {
 	for _, action := range actions {
-		if action.OperationID == operationID && action.ActionID == actionID { return true }
+		if action.OperationID == operationID && action.ActionID == actionID {
+			return true
+		}
 	}
 	return false
 }
 
 func planTargetScopeCovers(scope authorization.TargetScope, orgID, teamID string, target authorization.TargetRef) bool {
-	if scope.OrgID != orgID { return false }
-	for _, id := range scope.TeamIDs { if id == teamID && teamID != "" { return true } }
-	for _, id := range scope.ClusterIDs { if id == target.ClusterID { return true } }
+	if scope.OrgID != orgID {
+		return false
+	}
+	for _, id := range scope.TeamIDs {
+		if id == teamID && teamID != "" {
+			return true
+		}
+	}
+	for _, id := range scope.ClusterIDs {
+		if id == target.ClusterID {
+			return true
+		}
+	}
 	for _, ns := range scope.Namespaces {
-		if ns.ClusterID == target.ClusterID && ns.Namespace == target.Namespace { return true }
+		if ns.ClusterID == target.ClusterID && ns.Namespace == target.Namespace {
+			return true
+		}
 	}
 	for _, object := range scope.Objects {
 		if object.ClusterID == target.ClusterID && object.Group == target.Group && object.Version == target.Version &&
@@ -736,12 +785,23 @@ func planTargetScopeCovers(scope authorization.TargetScope, orgID, teamID string
 }
 
 func planAuthorizationConstraintsAllow(constraints authorization.ConstraintSet, environment string, destructive bool, now time.Time) bool {
-	if constraints.DenyDestructive && destructive { return false }
-	if constraints.NotBefore != nil && now.Before(*constraints.NotBefore) { return false }
+	if constraints.DenyDestructive && destructive {
+		return false
+	}
+	if constraints.NotBefore != nil && now.Before(*constraints.NotBefore) {
+		return false
+	}
 	if len(constraints.AllowedEnvironments) > 0 {
 		allowed := false
-		for _, candidate := range constraints.AllowedEnvironments { if candidate == environment { allowed = true; break } }
-		if !allowed { return false }
+		for _, candidate := range constraints.AllowedEnvironments {
+			if candidate == environment {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return false
+		}
 	}
 	return true
 }
