@@ -173,7 +173,9 @@ func (a *App) postgresStore() (*pgstore.Store, bool) {
 // initWebPlan creates a separate Plan Service for this exact Web session. All persistent
 // repositories and the audit recorder are borrowed from the already-open shared pgstore.Store.
 func (a *App) initWebPlan() {
-	fail := func(err error) { a.planService, a.planErr = nil, err }
+	if a.planCancel != nil { a.planCancel() }
+	a.planCtx, a.planCancel = context.WithCancel(a.baseContext())
+	fail := func(err error) { a.planService, a.planErr, a.webPlan = nil, err, false }
 	pg, ok := a.postgresStore()
 	if !ok || a.auth == nil || a.target == nil || a.autonomy == nil || a.planCatalog == nil {
 		fail(plan.ErrUnavailable)
