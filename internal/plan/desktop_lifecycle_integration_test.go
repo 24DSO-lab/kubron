@@ -160,7 +160,10 @@ func openLifecycleGraph(t *testing.T, root string, sealer *credential.Sealer, us
 	return graph, resolver, recorder
 }
 
-func TestDesktopPlanLifecycleUsesProductionFileGraphAcrossRestart(t *testing.T) {
+// TestPlanServiceFileGraphLifecycleWithTestPorts is a focused repository/service contract test.
+// The production App composition and public Desktop API lifecycle are covered by
+// internal/app/app_plan_integration_test.go.
+func TestPlanServiceFileGraphLifecycleWithTestPorts(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	root := t.TempDir()
