@@ -18,7 +18,8 @@ func AuthorizeLocalAction(actor ActorRef, current *auth.UserInfo, facts actionca
 		current.ID != actor.ID || current.Disabled || current.MustChangePassword {
 		return ErrForbidden
 	}
-	if facts.Historical || (!validID(facts.Action.ID) || facts.Action.Version == 0) {
+	if facts.Historical || !validID(facts.Operation.ID) || facts.Operation.Version == 0 ||
+		!validID(facts.Action.ID) || facts.Action.Version == 0 || len(facts.RequiredCapabilities) != 0 {
 		return ErrUnavailable
 	}
 	if len(facts.RequiredLocalPermissions) == 0 {
