@@ -21,6 +21,7 @@ import (
 // DesktopTargetSnapshots is the read-only Target service boundary used by the Desktop resolver.
 type DesktopTargetSnapshots interface {
 	GetSnapshot(context.Context, target.Actor, string) (target.TargetSnapshot, error)
+	GetGroup(context.Context, target.Actor, string) (target.Group, error)
 }
 
 // DesktopCredentials exposes metadata only; the resolver never decrypts or reads credential secrets.
@@ -110,6 +111,14 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		if err != nil || snapshot.ID != selection.SnapshotRef || snapshot.Validate() != nil ||
 			snapshot.Owner != target.OrganizationOwner(target.LocalOrgID) || len(snapshot.Targets) != 1 {
 			return ErrUnavailable
+		}
+		group, err := r.d.Targets.GetGroup(locked, target.Actor{Kind: target.ActorUser, ID: actor.ID}, snapshot.GroupID)
+		if err != nil {
+			return ErrUnavailable
+		}
+		if group.ID != snapshot.GroupID || group.Owner != snapshot.Owner || group.State != target.GroupActive ||
+			group.Revision != snapshot.GroupRevision {
+			return ErrConflict
 		}
 		resolved := snapshot.Targets[0]
 		identity := resolved.Identity
