@@ -32,6 +32,9 @@ func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, 
 	case identity.OwnerOrganization:
 		_, err = w.app.auth.Check(auth.PermUsersManage)
 	case identity.OwnerTeam:
+		if _, orgAdmin := w.app.auth.Check(auth.PermUsersManage); orgAdmin == nil {
+			return identity.ErrForbidden
+		}
 		err = w.app.auth.AuthorizeTeam(auth.PermClusterManage, owner.TeamID)
 	default:
 		return identity.ErrForbidden
@@ -60,6 +63,13 @@ func (w webAuthorizationAdminAuthorizer) AuthorizeGrantAdmin(ctx context.Context
 }
 
 func (w webAuthorizationAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context, actor identity.ActorRef, teamID string, _ authorization.AdminAction) error {
+	if w.app == nil || w.app.auth == nil {
+		return identity.ErrForbidden
+	}
+	// Organization Admin cannot grant or alter a delegation on behalf of a Team.
+	if _, err := w.app.auth.Check(auth.PermUsersManage); err == nil {
+		return identity.ErrForbidden
+	}
 	return webIdentityAdminAuthorizer{app:w.app}.AuthorizeIdentityAdmin(ctx, actor, identity.AdminAction("delegation"), identity.OwnerScope{
 		Kind:identity.OwnerTeam, OrgID:w.organizationID(), TeamID:teamID,
 	})
