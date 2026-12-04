@@ -348,7 +348,7 @@ func desktopAutonomyScopeApplies(binding, targetScope autonomy.ScopeRef, targetG
 
 func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope autonomy.ScopeRef, snapshot target.TargetSnapshot,
 	action ActionRef, facts actioncatalog.ActionFacts, policies []autonomy.Policy, profiles []autonomy.Profile,
-	bindings []autonomy.Binding) (PolicyDecision, []PolicyFactRef, []PolicyFactRef, []PolicyFactRef) {
+	bindings []autonomy.Binding) (PolicyDecision, []PolicyFactRef, []PolicyFactRef, []PolicyFactRef, error) {
 	if len(policies) == 0 {
 		effective := &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0}
 		actionDecision := ActionPolicyDecision{
