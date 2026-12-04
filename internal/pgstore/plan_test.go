@@ -26,11 +26,12 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	t.Helper()
 	ctx := context.Background()
 	groupID := "tg-" + id
+	policyID := "policy-" + id
 	visibleScope := planRevisionScopeKey(owner)
 	if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_heads
 		(kind, owner_kind, owner_org_id, owner_team_id, id, revision, lifecycle, profile_id)
-		VALUES ('policy',$1,$2,$3,'policy-1',1,'active','')`,
-		string(owner.Kind), owner.OrganizationID, owner.TeamID); err != nil {
+		VALUES ('policy',$1,$2,$3,$4,1,'active','')`,
+		string(owner.Kind), owner.OrganizationID, owner.TeamID, policyID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO target_groups
@@ -67,11 +68,11 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		Revisions: plan.RevisionVector{
 			FenceDomain: "organization", FenceRevision: fence,
 			Items: []plan.Revision{
-				{Domain: "autonomy-policy", Ref: "policy-1", Value: 1},
+				{Domain: "autonomy-policy", Ref: policyID, Value: 1},
 				{Domain: "target-group", Ref: groupID, Value: 1},
 			},
 		},
-		Policy:    plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: "assisted", Risk: 10},
+		Policy:    plan.PolicyDecision{PolicyRef: policyID, PolicyRevision: 1, Decision: "assisted", Risk: 10},
 		Approvals: plan.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
 		Expiry:    plan.ExpiryConstraints{CommitExpiresAt: now.Add(2 * time.Hour), ApprovalExpiresAt: now.Add(time.Hour)},
 	}
