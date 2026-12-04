@@ -336,7 +336,7 @@ func TestActionMetadataCanonicalizesSetFields(t *testing.T) {
 	}
 	a.Targets.AllowedKinds = []ResourceKind{
 		a.Targets.AllowedKinds[0],
-		{Group: "batch", Version: "v1", Kind: "Job", Scope: ResourceScopeNamespace},
+		{Group: "batch", Version: "v1", Kind: "Job", Resource: "jobs", Scope: ResourceScopeNamespace},
 	}
 	a.Authorization.RequiredCapabilities = []CapabilityRequirement{{ID: "workload.scale"}, {ID: "workload.read"}}
 	b.Authorization.RequiredCapabilities = []CapabilityRequirement{{ID: "workload.read"}, {ID: "workload.scale"}}
