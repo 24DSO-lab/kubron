@@ -90,16 +90,20 @@ func planRevisionScopeKey(owner plan.OwnerScope) string {
 // validatePlanRevisionVector resolves the PostgreSQL-owned revision sources supported
 // by this adapter. Unknown domains fail closed until their durable writer participates
 // in the same organization fence and exposes an authoritative revision.
-func decodePlanPrincipalRef(encoded string) (identity.PrincipalRef, error) {
+func decodePlanPrincipalRef(encoded string, owner plan.OwnerScope) (identity.PrincipalRef, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
 	parts := strings.Split(string(raw), "\x00")
-	if len(parts) != 4 {
+	if len(parts) != 2 || owner.Validate() != nil {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
-	ref := identity.PrincipalRef{Kind:identity.PrincipalKind(parts[0]), ID:parts[1], OrgID:parts[2], TeamID:parts[3]}
+	ref := identity.PrincipalRef{Kind:identity.PrincipalKind(parts[0]), ID:parts[1], OrgID:owner.OrganizationID}
+	if ref.Kind == identity.PrincipalTeam {
+		if owner.Kind != plan.OwnerTeam { return identity.PrincipalRef{}, plan.ErrUnavailable }
+		ref.TeamID = owner.TeamID
+	}
 	if ref.Validate() != nil || !ref.IsTechnical() {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
@@ -159,7 +163,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		} else {
 			return plan.ErrUnavailable
 		}
-		principal, err := decodePlanPrincipalRef(binding.PrincipalRef)
+		principal, err := decodePlanPrincipalRef(binding.PrincipalRef, owner)
 		if err != nil || principal.OrgID != owner.OrganizationID {
 			return plan.ErrUnavailable
 		}
