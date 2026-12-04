@@ -41,7 +41,7 @@ func decodePlanDraft(raw []byte, id, ownerKind, orgID, teamID string, revision i
 }
 
 func (r *PlanDraftRepository) CreateDraft(ctx context.Context, d plan.Draft) error {
-	if r == nil || r.s == nil || r.s.ready() != nil || d.Validate() != nil || d.Revision != 1 {
+	if r == nil || r.s == nil || r.s.ready() != nil || d.Validate() != nil || d.Revision != 1 || d.Owner.OrganizationID != r.s.orgID {
 		return plan.ErrInvalid
 	}
 	doc, err := json.Marshal(d)
@@ -68,7 +68,7 @@ func (r *PlanDraftRepository) CreateDraft(ctx context.Context, d plan.Draft) err
 }
 
 func (r *PlanDraftRepository) GetDraft(ctx context.Context, owner plan.OwnerScope, id string) (plan.Draft, error) {
-	if r == nil || r.s == nil || r.s.ready() != nil || owner.Validate() != nil || id == "" {
+	if r == nil || r.s == nil || r.s.ready() != nil || owner.Validate() != nil || owner.OrganizationID != r.s.orgID || id == "" {
 		return plan.Draft{}, plan.ErrNotFound
 	}
 	var raw []byte
@@ -92,7 +92,7 @@ func (r *PlanDraftRepository) GetDraft(ctx context.Context, owner plan.OwnerScop
 }
 
 func (r *PlanDraftRepository) UpdateDraft(ctx context.Context, owner plan.OwnerScope, id string, expected uint64, next plan.Draft) (plan.Draft, error) {
-	if r == nil || r.s == nil || r.s.ready() != nil || owner.Validate() != nil ||
+	if r == nil || r.s == nil || r.s.ready() != nil || owner.Validate() != nil || owner.OrganizationID != r.s.orgID ||
 		next.Validate() != nil || next.ID != id || !next.Owner.Equal(owner) ||
 		expected == 0 || expected >= uint64(^uint64(0)>>1) || next.Revision != expected+1 {
 		return plan.Draft{}, plan.ErrInvalid
