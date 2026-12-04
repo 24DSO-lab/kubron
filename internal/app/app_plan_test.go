@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -67,7 +66,4 @@ func TestDesktopPlanAuthorizerAllowsDraftReadOnlyWithPermRead(t *testing.T) {
 		t.Fatalf("PermRead user could not read Draft: %v", err)
 	}
 
-	a.auth.Logout()
-	reader := auth.UserInfo{ID: "reader", Permissions: []auth.Permission{auth.PermRead}}
-	_ = reader
 }
