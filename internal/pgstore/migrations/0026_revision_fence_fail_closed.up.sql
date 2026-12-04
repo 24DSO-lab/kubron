@@ -123,6 +123,11 @@ BEGIN
  IF (org IS NULL OR org='') AND TG_TABLE_NAME='cluster_credentials' AND TG_OP='DELETE' THEN
    RETURN OLD;
  END IF;
+ IF (org IS NULL OR org='') AND TG_TABLE_NAME='cluster_credentials' AND TG_OP='INSERT' THEN
+   -- The cluster_credentials.cluster_id FK reports a missing parent as 23503.
+   -- Keep this exception scoped to the concrete FK-backed table and INSERT only.
+   RETURN NEW;
+ END IF;
  IF org IS NULL OR org='' THEN
    RAISE EXCEPTION 'unsupported organization fence writer' USING ERRCODE='23514';
  END IF;
