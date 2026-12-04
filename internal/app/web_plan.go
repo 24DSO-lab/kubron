@@ -144,7 +144,11 @@ func (w webPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context, act
 	}
 	switch owner.Kind {
 	case plan.OwnerTeam:
-		if err := w.app.auth.AuthorizeTeam(required, owner.TeamID); err != nil {
+		member := false
+		for _, teamID := range w.app.auth.TeamsWith(required) {
+			if teamID == owner.TeamID { member = true; break }
+		}
+		if !member {
 			return plan.OwnerScope{}, plan.ErrForbidden
 		}
 	case plan.OwnerOrganization:
