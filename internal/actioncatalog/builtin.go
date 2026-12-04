@@ -18,14 +18,14 @@ func NewDesktopCatalog() (*Catalog, error) {
 			Risk: Risk{
 				Score: 0, Level: "low", Impact: "read-only", BlastRadius: "selected-targets",
 			},
-			InputSchema: Schema{Version: SupportedSchemaVersion, Type: TypeObject},
+			InputSchema:     Schema{Version: SupportedSchemaVersion, Type: TypeObject},
 			ContractVersion: SupportedActionContractVersion,
-			Targets: &TargetConstraints{Scope: ResourceScopeCluster},
+			Targets:         &TargetConstraints{Scope: ResourceScopeCluster},
 			Authorization: &AuthorizationRequirements{
 				RequiredLocalPermissions: []string{"read"},
 			},
 			Budget: &ExecutionBudget{TimeoutMillis: 5000, MaxTargets: 256, MaxRequests: 1},
-			Audit: &AuditRequirements{Events: []string{"plan-review"}},
+			Audit:           &AuditRequirements{Events: []string{"plan-review"}},
 		}},
 		Definition{Operation: &OperationDefinition{
 			ID: "plan.review-targets", Version: 1,
