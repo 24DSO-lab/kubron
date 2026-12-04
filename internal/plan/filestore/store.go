@@ -374,7 +374,7 @@ func (s *Store) CreateDraft(ctx context.Context, d plan.Draft) error {
 		if doc.Version == 0 {
 			doc.Version = formatVersion
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, old := range doc.Drafts {
@@ -402,7 +402,7 @@ func (s *Store) GetDraft(ctx context.Context, owner plan.OwnerScope, id string) 
 		if err := readJSON(s.path("drafts.json"), &doc); err != nil {
 			return err
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, d := range doc.Drafts {
@@ -423,7 +423,7 @@ func (s *Store) UpdateDraft(ctx context.Context, owner plan.OwnerScope, id strin
 		if err := readJSON(s.path("drafts.json"), &doc); err != nil {
 			return err
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		found := false
@@ -483,7 +483,7 @@ func (s *Store) CommitPlan(ctx context.Context, req plan.CommitRequest) (out pla
 		if err := readJSON(s.path("idempotency.json"), &keys); err != nil {
 			return err
 		}
-		if plans.Version != formatVersion || keys.Version != formatVersion {
+		if !validFormatVersion(plans.Version) || !validFormatVersion(keys.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, r := range keys.Records {
@@ -539,7 +539,7 @@ func (s *Store) GetCommitByIdempotency(ctx context.Context, owner plan.OwnerScop
 		if err := readJSON(s.path("plans.json"), &plans); err != nil {
 			return err
 		}
-		if keys.Version != formatVersion || plans.Version != formatVersion {
+		if !validFormatVersion(keys.Version) || !validFormatVersion(plans.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, r := range keys.Records {
@@ -565,7 +565,7 @@ func (s *Store) GetPlan(ctx context.Context, owner plan.OwnerScope, id string) (
 		if err := readJSON(s.path("plans.json"), &doc); err != nil {
 			return err
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, p := range doc.Plans {
@@ -590,7 +590,7 @@ func (s *Store) GetApprovalByIdempotency(ctx context.Context, owner plan.OwnerSc
 		if err := readJSON(s.path("approvals.json"), &streams); err != nil {
 			return err
 		}
-		if idem.Version != formatVersion || streams.Version != formatVersion {
+		if !validFormatVersion(idem.Version) || !validFormatVersion(streams.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, r := range idem.Records {
@@ -631,7 +631,7 @@ func (s *Store) AppendApproval(ctx context.Context, owner plan.OwnerScope, key, 
 		if err := readJSON(s.path("approval-idempotency.json"), &idem); err != nil {
 			return err
 		}
-		if plans.Version != formatVersion || streams.Version != formatVersion || idem.Version != formatVersion {
+		if !validFormatVersion(plans.Version) || !validFormatVersion(streams.Version) || !validFormatVersion(idem.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, r := range idem.Records {
@@ -733,7 +733,7 @@ func (s *Store) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID
 		if err := readJSON(s.path("approvals.json"), &doc); err != nil {
 			return err
 		}
-		if doc.Version != formatVersion {
+		if !validFormatVersion(doc.Version) {
 			return plan.ErrUnavailable
 		}
 		for _, st := range doc.Streams {
