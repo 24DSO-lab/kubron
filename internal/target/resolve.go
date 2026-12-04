@@ -368,7 +368,7 @@ func (s *Service) admit(cs *clusterState, st *runState, clusterID string, o Obse
 		ClusterID: clusterID, Group: o.Group, Version: o.Version, Kind: o.Kind, Resource: o.Resource,
 		Namespace: o.Namespace, Name: o.Name, UID: o.UID,
 	}
-	if t.validate() != nil || !validResourceVersion(o.ResourceVersion) {
+	if t.validate() != nil || !validDNSSubdomain(o.Resource) || !validResourceVersion(o.ResourceVersion) {
 		cs.issue(ReasonTargetIdentityIncompl)
 		return true
 	}
