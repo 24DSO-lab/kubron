@@ -97,6 +97,7 @@ type App struct {
 	planCatalog *actioncatalog.Catalog
 	criticalAudit audit.CriticalRecorder
 	webPlan     bool
+	sessionView bool
 	planCtx     context.Context
 	planCancel  context.CancelFunc
 }
