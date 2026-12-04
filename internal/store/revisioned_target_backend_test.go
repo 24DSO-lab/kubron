@@ -33,9 +33,10 @@ func (s snapshotOwnerResolverStub) ResolveClusterOwner(ctx context.Context, clus
 
 type snapshotPublishBackendStub struct {
 	target.Backend
-	coord     *revisioncoord.Coordinator
-	published bool
-	snapshot  target.TargetSnapshot
+	coord      *revisioncoord.Coordinator
+	groupOwner target.OwnerScope
+	published  bool
+	snapshot   target.TargetSnapshot
 }
 
 func (s *snapshotPublishBackendStub) PublishSnapshot(ctx context.Context, snapshot target.TargetSnapshot) (target.TargetSnapshot, error) {
@@ -45,6 +46,23 @@ func (s *snapshotPublishBackendStub) PublishSnapshot(ctx context.Context, snapsh
 	s.published = true
 	s.snapshot = snapshot
 	return snapshot, nil
+}
+
+func (s *snapshotPublishBackendStub) GroupOwner(context.Context, string) (target.OwnerScope, error) {
+	return s.groupOwner, nil
+}
+
+func TestRevisionedTargetBackendPreservesGroupOwnerCapability(t *testing.T) {
+	owner := target.OrganizationOwner("org-1")
+	delegate := &snapshotPublishBackendStub{groupOwner: owner}
+	backend := &revisionedTargetBackend{Backend: delegate}
+	got, err := backend.GroupOwner(context.Background(), "group-1")
+	if err != nil {
+		t.Fatalf("GroupOwner: %v", err)
+	}
+	if got != owner {
+		t.Fatalf("GroupOwner = %+v, want %+v", got, owner)
+	}
 }
 
 func TestRevisionedTargetBackendRevalidatesOwnershipUnderFence(t *testing.T) {

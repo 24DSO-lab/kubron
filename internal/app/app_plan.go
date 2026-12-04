@@ -43,7 +43,7 @@ func (d desktopPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context,
 	}
 	required := auth.PermRead
 	switch action {
-	case plan.ActionApprovalRead, plan.ActionPlanRead:
+	case plan.ActionDraftRead, plan.ActionApprovalRead, plan.ActionPlanRead:
 	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionCommit, plan.ActionApprovalAppend:
 		required = auth.PermOperate
 	default:
@@ -209,6 +209,24 @@ func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey
 	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
 	return svc.CommitDraft(ctx, actor, owner, id, expectedRevision, idempotencyKey)
+}
+
+// GetPlanDraft returns a validated mutable Draft through the authorized Plan service.
+func (a *App) GetPlanDraft(id string) (plan.Draft, error) {
+	if err := a.authz(auth.PermRead); err != nil {
+		return plan.Draft{}, err
+	}
+	svc, err := a.planServiceForCall()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	actor, owner, err := a.planSession()
+	if err != nil {
+		return plan.Draft{}, err
+	}
+	ctx, cancel := a.opCtx(planOperationTimeout)
+	defer cancel()
+	return svc.GetDraft(ctx, actor, owner, id)
 }
 
 // GetPlan returns the complete immutable committed Plan. It has a dedicated read permission.

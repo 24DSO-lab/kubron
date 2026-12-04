@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -14,7 +15,7 @@ import (
 func TestDesktopPlanAPIIsExportedAndUsesCurrentSessionIdentity(t *testing.T) {
 	methods := reflect.TypeOf((*App)(nil))
 	for _, name := range []string{
-		"CreatePlanDraft", "UpdatePlanDraft", "CommitPlanDraft", "GetPlan",
+		"CreatePlanDraft", "UpdatePlanDraft", "CommitPlanDraft", "GetPlanDraft", "GetPlan",
 		"AppendPlanApproval", "GetPlanApprovalState",
 	} {
 		if _, ok := methods.MethodByName(name); !ok {
@@ -49,5 +50,33 @@ func TestPlanApprovalInputContainsNoClientSecurityFacts(t *testing.T) {
 		if _, ok := typ.FieldByName(name); ok {
 			t.Errorf("PlanApprovalInput exposes client-controlled security field %q", name)
 		}
+	}
+}
+
+func TestDesktopPlanAuthorizerAllowsReadOnlyUserToReadDraft(t *testing.T) {
+	a := startedDesktop(t)
+	if _, err := a.auth.Setup("admin", testPass); err != nil {
+		t.Fatal(err)
+	}
+	user, err := a.auth.CreateUser("reader", testPass, auth.RoleUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.auth.Logout()
+	if _, err := a.auth.Login(t.Context(), "reader", testPass); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.auth.ChangePassword(t.Context(), testPass, "different-test-password"); err != nil {
+		t.Fatal(err)
+	}
+
+	d := desktopPlanAuthorizer{app: a}
+	actor := plan.ActorRef{Kind: "user", ID: user.ID}
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	if _, err := d.ResolveOwnerAndAuthorizePlan(t.Context(), actor, owner, plan.ActionDraftRead); err != nil {
+		t.Fatalf("PermRead user could not read Draft: %v", err)
+	}
+	if _, err := d.ResolveOwnerAndAuthorizePlan(t.Context(), actor, owner, plan.ActionDraftUpdate); err == nil {
+		t.Fatal("read-only user was allowed to update Draft")
 	}
 }
