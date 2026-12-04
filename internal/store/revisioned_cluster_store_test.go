@@ -100,6 +100,30 @@ func TestRevisionedClusterStoreAdvancesFenceForWrites(t *testing.T) {
 	}
 }
 
+func TestRevisionedClusterStoreReturnsMetadataAndFenceTogether(t *testing.T) {
+	coord, err := revisioncoord.OpenFile(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegate := &phase3ClusterStoreStub{meta: &k8s.ClusterMeta{ID: "cluster-1", TeamID: "team-1"}}
+	clusters := NewRevisionedClusterStore(delegate, coord)
+	if _, _, err := clusters.GetWithFence(context.Background(), "cluster-1"); err == nil {
+		t.Fatal("GetWithFence without coordinator must fail")
+	}
+	if err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		meta, revision, err := clusters.GetWithFence(ctx, "cluster-1")
+		if err != nil {
+			return err
+		}
+		if meta == nil || meta.TeamID != "team-1" || revision == 0 {
+			t.Fatalf("metadata/fence = %+v/%d", meta, revision)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("GetWithFence under coordinator: %v", err)
+	}
+}
+
 func TestRevisionedClusterStoreAdvancesFenceBeforeFailedWrite(t *testing.T) {
 	coord, err := revisioncoord.OpenFile(t.TempDir())
 	if err != nil {
