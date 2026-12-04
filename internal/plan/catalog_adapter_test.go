@@ -25,6 +25,7 @@ func currentCatalogForAdapterTest(t *testing.T) (*actioncatalog.Catalog, actionc
 		Risk:          actioncatalog.Risk{Score: 1, Level: "low", Impact: "low", BlastRadius: "single"},
 		Targets:       &actioncatalog.TargetConstraints{Scope: actioncatalog.ResourceScopeNamespace},
 		Authorization: &actioncatalog.AuthorizationRequirements{RequiredLocalPermissions: []string{"read"}},
+		Approvals:     &actioncatalog.ApprovalRequirements{Quorum: 1, RequireApproverDistinctFromInitiator: true},
 		Budget:        &actioncatalog.ExecutionBudget{TimeoutMillis: 1000, MaxTargets: 1, MaxRequests: 1},
 		Audit:         &actioncatalog.AuditRequirements{Events: []string{"action.intent"}},
 		InputSchema:   schema,
@@ -53,7 +54,10 @@ func TestCatalogAdapterResolvesExactActionAuthorizationFacts(t *testing.T) {
 	if facts.Operation != (actioncatalog.Ref{ID: "operation.test", Version: 1}) ||
 		facts.Action != (actioncatalog.Ref{ID: "action.test", Version: 1}) ||
 		facts.Historical || len(facts.RequiredLocalPermissions) != 1 ||
-		facts.RequiredLocalPermissions[0] != "read" {
+		facts.RequiredLocalPermissions[0] != "read" || facts.Targets == nil ||
+		facts.Targets.Scope != actioncatalog.ResourceScopeNamespace || facts.Approvals == nil ||
+		facts.Approvals.Quorum != 1 || facts.Budget == nil || facts.Budget.TimeoutMillis != 1000 ||
+		facts.Audit == nil || len(facts.Audit.Events) != 1 {
 		t.Fatalf("unexpected trusted action facts: %+v", facts)
 	}
 	if _, err := adapter.ActionFacts(
