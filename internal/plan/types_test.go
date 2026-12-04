@@ -316,3 +316,86 @@ func TestPolicyDecisionLegacyCanonicalEncodingIsUnchanged(t *testing.T) {
 		t.Fatalf("legacy encoding changed: got %s, want %s", raw, want)
 	}
 }
+
+
+func TestPolicyDecisionVersionOneRequiresExactPerActionReferenceUnion(t *testing.T) {
+	base := PolicyDecision{
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Allowed: true,
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50}, Risk: 10,
+		Policies: []PolicyFactRef{{Ref: "policy-a", Revision: 2}, {Ref: "policy-b", Revision: 3}},
+		Profiles: []PolicyFactRef{{Ref: "profile-a", Revision: 4}},
+		Bindings: []PolicyFactRef{{Ref: "binding-a", Revision: 5}},
+		ActionDecisions: []ActionPolicyDecision{
+			{Action: ActionRef{ID: "act.a", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true,
+				Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50},
+				Policies: []PolicyFactRef{{Ref: "policy-a", Revision: 2}},
+				Profiles: []PolicyFactRef{{Ref: "profile-a", Revision: 4}},
+				Bindings: []PolicyFactRef{{Ref: "binding-a", Revision: 5}}},
+			{Action: ActionRef{ID: "act.b", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true,
+				Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50},
+				Policies: []PolicyFactRef{{Ref: "policy-b", Revision: 3}}},
+		},
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("exact per-action union rejected: %v", err)
+	}
+	tests := map[string]func(*PolicyDecision){
+		"extra policy": func(p *PolicyDecision) { p.Policies = append(p.Policies, PolicyFactRef{Ref: "orphan-policy", Revision: 1}) },
+		"missing policy": func(p *PolicyDecision) { p.Policies = p.Policies[:1] },
+		"missing profile": func(p *PolicyDecision) { p.Profiles = nil },
+		"missing binding": func(p *PolicyDecision) { p.Bindings = nil },
+		"conflicting policy revision across actions": func(p *PolicyDecision) {
+			p.ActionDecisions[1].Policies[0].Revision++
+		},
+		"conflicting policy revision in common list": func(p *PolicyDecision) {
+			p.Policies[1].Revision++
+		},
+		"extra profile": func(p *PolicyDecision) { p.Profiles = append(p.Profiles, PolicyFactRef{Ref: "orphan-profile", Revision: 1}) },
+		"extra binding": func(p *PolicyDecision) { p.Bindings = append(p.Bindings, PolicyFactRef{Ref: "orphan-binding", Revision: 1}) },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			decision := base
+			decision.Policies = append([]PolicyFactRef(nil), base.Policies...)
+			decision.Profiles = append([]PolicyFactRef(nil), base.Profiles...)
+			decision.Bindings = append([]PolicyFactRef(nil), base.Bindings...)
+			decision.ActionDecisions = append([]ActionPolicyDecision(nil), base.ActionDecisions...)
+			for i := range decision.ActionDecisions {
+				decision.ActionDecisions[i].Policies = append([]PolicyFactRef(nil), base.ActionDecisions[i].Policies...)
+				decision.ActionDecisions[i].Profiles = append([]PolicyFactRef(nil), base.ActionDecisions[i].Profiles...)
+				decision.ActionDecisions[i].Bindings = append([]PolicyFactRef(nil), base.ActionDecisions[i].Bindings...)
+			}
+			mutate(&decision)
+			if err := decision.Validate(); err == nil {
+				t.Fatal("inconsistent per-action provenance was accepted")
+			}
+		})
+	}
+}
+
+func TestPolicyDecisionVersionOneLegacyWithoutPerActionReferencesKeepsCanonicalDigest(t *testing.T) {
+	legacy := PolicyDecision{
+		Version: PolicyDecisionVersion, Decision: string(autonomy.Assisted), Allowed: true, Risk: 10,
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50},
+		Policies: []PolicyFactRef{{Ref: "policy-legacy", Revision: 7}},
+		ActionDecisions: []ActionPolicyDecision{{
+			Action: ActionRef{ID: "act.legacy", Version: 1}, Decision: string(autonomy.Assisted), Allowed: true,
+			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 50},
+		}},
+	}
+	if err := legacy.Validate(); err != nil {
+		t.Fatalf("legacy version-one decision rejected: %v", err)
+	}
+	before, err := json.Marshal(legacy)
+	if err != nil { t.Fatal(err) }
+	after, err := json.Marshal(canonicalPolicyDecision(legacy))
+	if err != nil { t.Fatal(err) }
+	if string(before) != string(after) {
+		t.Fatalf("legacy canonical representation changed: before=%s after=%s", before, after)
+	}
+	first, err := PolicyDecisionDigest(legacy)
+	if err != nil { t.Fatal(err) }
+	second, err := PolicyDecisionDigest(canonicalPolicyDecision(legacy))
+	if err != nil { t.Fatal(err) }
+	if first != second { t.Fatalf("legacy canonical digest changed: %s != %s", first, second) }
+}
