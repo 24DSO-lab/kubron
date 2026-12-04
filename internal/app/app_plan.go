@@ -19,6 +19,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
+const planOperationTimeout = 60 * time.Second
+
 // SetPlanCatalog injects the immutable built-in catalog before application startup.
 func SetPlanCatalog(a *App, catalog *actioncatalog.Catalog) {
 	if a != nil {
@@ -44,8 +46,8 @@ func (d desktopPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context,
 	}
 	required := auth.PermRead
 	switch action {
-	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionApprovalRead, plan.ActionPlanRead:
-	case plan.ActionCommit, plan.ActionApprovalAppend:
+	case plan.ActionApprovalRead, plan.ActionPlanRead:
+	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionCommit, plan.ActionApprovalAppend:
 		required = auth.PermOperate
 	default:
 		return plan.OwnerScope{}, plan.ErrForbidden
@@ -172,7 +174,7 @@ func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(storeTimeout)
+	ctx, cancel := a.opCtx(planOperationTimeout)
 	defer cancel()
 	return svc.CreateDraft(ctx, actor, owner, id, payload)
 }
