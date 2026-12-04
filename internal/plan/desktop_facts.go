@@ -4,13 +4,13 @@
 package plan
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
+	"io"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
@@ -85,12 +85,6 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		if err != nil || user == nil {
 			return ErrForbidden
 		}
-		if err := AuthorizeLocalAction(actor, user, actioncatalog.ActionFacts{}); err != nil {
-			// The exact Action facts are checked below; this early check only rejects an invalid session.
-			if !errors.Is(err, ErrUnavailable) {
-				return err
-			}
-		}
 		if user.ID != actor.ID || user.Disabled || user.MustChangePassword {
 			return ErrForbidden
 		}
@@ -124,8 +118,12 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			return ErrForbidden
 		}
 		input := map[string]any{}
-		decoder := json.NewDecoder(bytesReader(action.CanonicalInputs))
+		decoder := json.NewDecoder(bytes.NewReader(action.CanonicalInputs))
 		if err := decoder.Decode(&input); err != nil {
+			return ErrInvalid
+		}
+		var trailing any
+		if err := decoder.Decode(&trailing); err != io.EOF {
 			return ErrInvalid
 		}
 		if input["kind"] != identity.Kind || input["namespace"] != identity.Namespace || input["name"] != identity.Name {
@@ -166,7 +164,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		}
 		scope := autonomy.ScopeRef{
 			Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID,
-			ClusterID: identity.ClusterID, ObjectUID: identity.UID,
+			ClusterID: identity.ClusterID, Namespace: identity.Namespace, ObjectUID: identity.UID,
 			ActionID: action.Action.ID, ActionVersion: action.Action.Version,
 		}
 		applicablePolicies, applicableBindings, applicableProfiles, err :=
@@ -350,6 +348,17 @@ func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope aut
 			ActionDecisions: []ActionPolicyDecision{actionDecision},
 		}, nil, nil, nil
 	}
+	budgetFactsKnown := true
+	for _, policy := range policies {
+		if len(policy.Constraints.Budgets) != 0 {
+			budgetFactsKnown = false
+		}
+	}
+	for _, profile := range profiles {
+		if len(profile.Constraints.Budgets) != 0 {
+			budgetFactsKnown = false
+		}
+	}
 	input := autonomy.Input{
 		At: now, Scope: scope, TargetOwner: owner, ScopeFactsKnown: true,
 		Policies: policies, Profiles: profiles, Bindings: bindings,
@@ -360,7 +369,7 @@ func desktopEvaluateAutonomy(now time.Time, owner autonomy.OwnerScope, scope aut
 		Action: &autonomy.ActionRef{ID: action.ID, Version: action.Version},
 		Mutating: facts.Execution == actioncatalog.ExecutionMutating,
 		Risk: facts.Risk.Score, RiskKnown: true,
-		ApprovalFactsKnown: true, BudgetFactsKnown: true, BudgetAvailable: true,
+		ApprovalFactsKnown: true, BudgetFactsKnown: budgetFactsKnown, BudgetAvailable: budgetFactsKnown,
 	}
 	results, err := autonomy.EvaluateActions([]autonomy.ActionEvaluation{{Action: autonomy.ActionRef{ID: action.ID, Version: action.Version}, Input: input}})
 	if err != nil || len(results) != 1 {
@@ -436,20 +445,5 @@ func catalogDigestRevision(version string) (uint64, error) {
 	return value, nil
 }
 
-// bytesReader avoids exposing a mutable copy of canonical action input to a decoder.
-type actionBytes []byte
-func bytesReader(value []byte) *actionInputReader { return &actionInputReader{data: value} }
-type actionInputReader struct{ data []byte }
-func (r *actionInputReader) Read(p []byte) (int, error) {
-	if len(r.data) == 0 {
-		return 0, errors.New("EOF")
-	}
-	n := copy(p, r.data)
-	r.data = r.data[n:]
-	return n, nil
-}
-
 var _ TrustedPlanFactsResolver = (*DesktopTrustedPlanFactsResolver)(nil)
 
-var _ = fmt.Sprintf
-var _ = actionBytes(nil)
