@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +23,12 @@ import (
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
+
+func testEncodePrincipalRef(principal identity.PrincipalRef) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{
+		string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
+	}, "\x00")))
+}
 
 func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.OwnerScope, string) {
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
@@ -218,10 +225,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 			TargetGroupID: groupID, TargetGroupRevision: 1,
 		},
 		Identities: []plan.IdentityBinding{{
-			Kind:plan.IdentityBindingTechnical, PrincipalRef: func() string {
-				raw, _ := json.Marshal(principal)
-				return base64.RawURLEncoding.EncodeToString(raw)
-			}(), PrincipalRevision: 1, CredentialBindingRef: bindingID,
+			Kind:plan.IdentityBindingTechnical, PrincipalRef: testEncodePrincipalRef(principal), PrincipalRevision: 1, CredentialBindingRef: bindingID,
 			CredentialBindingRevision: 1, CredentialVersion: uint64(credentialMeta.Version), ClusterID: "cluster-1",
 		}},
 		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
@@ -233,7 +237,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 				{Domain: "grant", Ref: grantID, Value: 1},
 				{Domain: "credential", Ref: bindingID, Value: uint64(credentialMeta.Version)},
 				{Domain: "credential-binding", Ref: bindingID, Value: 1},
-				{Domain: "identity", Ref: base64.RawURLEncoding.EncodeToString(func() []byte { raw, _ := json.Marshal(principal); return raw }()), Value: 1},
+				{Domain: "identity", Ref: testEncodePrincipalRef(principal), Value: 1},
 				{Domain: "target-group", Ref: groupID, Value: 1},
 			},
 		},
