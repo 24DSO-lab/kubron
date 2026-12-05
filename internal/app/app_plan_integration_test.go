@@ -361,6 +361,46 @@ func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
 	if _, err := anonymous.GetPlanDraft("missing-web-plan-draft"); err == nil {
 		t.Fatal("unauthenticated Web view reached Plan Draft read")
 	}
+	// Every public Plan RPC must reject an unauthenticated session before reaching
+	// trusted-facts resolution or a persistent repository.
+	if _, err := anonymous.CreatePlanDraft(plan.Payload{}); err == nil {
+		t.Fatal("unauthenticated Web view created a Plan Draft")
+	}
+	if _, err := anonymous.UpdatePlanDraft("missing-web-plan-draft", 1, plan.Payload{}); err == nil {
+		t.Fatal("unauthenticated Web view updated a Plan Draft")
+	}
+	if _, err := anonymous.CommitPlanDraft("missing-web-plan-draft", 1, "anonymous-commit"); err == nil {
+		t.Fatal("unauthenticated Web view committed a Plan Draft")
+	}
+	if _, err := anonymous.GetPlan("missing-web-plan"); err == nil {
+		t.Fatal("unauthenticated Web view read a committed Plan")
+	}
+	if _, err := anonymous.AppendPlanApproval(PlanApprovalInput{PlanID: "missing-web-plan", Decision: plan.DecisionApprove, IdempotencyKey: "anonymous-approval"}); err == nil {
+		t.Fatal("unauthenticated Web view appended a Plan approval")
+	}
+	if _, err := anonymous.GetPlanApprovalState("missing-web-plan"); err == nil {
+		t.Fatal("unauthenticated Web view read Plan approval state")
+	}
+
+	// Logout invalidates the entire Plan RPC surface, not only Draft reads.
+	if _, err := first.CreatePlanDraft(plan.Payload{}); err == nil {
+		t.Fatal("logged-out Web view created a Plan Draft")
+	}
+	if _, err := first.UpdatePlanDraft("missing-web-plan-draft", 1, plan.Payload{}); err == nil {
+		t.Fatal("logged-out Web view updated a Plan Draft")
+	}
+	if _, err := first.CommitPlanDraft("missing-web-plan-draft", 1, "logged-out-commit"); err == nil {
+		t.Fatal("logged-out Web view committed a Plan Draft")
+	}
+	if _, err := first.GetPlan("missing-web-plan"); err == nil {
+		t.Fatal("logged-out Web view read a committed Plan")
+	}
+	if _, err := first.AppendPlanApproval(PlanApprovalInput{PlanID: "missing-web-plan", Decision: plan.DecisionApprove, IdempotencyKey: "logged-out-approval"}); err == nil {
+		t.Fatal("logged-out Web view appended a Plan approval")
+	}
+	if _, err := first.GetPlanApprovalState("missing-web-plan"); err == nil {
+		t.Fatal("logged-out Web view read Plan approval state")
+	}
 	ReleaseView(anonymous)
 	ReleaseView(first)
 	ReleaseView(second)
