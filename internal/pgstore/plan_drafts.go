@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -29,13 +30,16 @@ func (s *Store) PlanDraftRepository() (*PlanDraftRepository, error) {
 
 func decodePlanDraft(raw []byte, id, ownerKind, orgID, teamID string, revision int64, updatedAt time.Time) (plan.Draft, error) {
 	var d plan.Draft
-	if !strictJSON(raw, &d) || d.Validate() != nil {
-		return plan.Draft{}, plan.ErrUnavailable
+	if !strictJSON(raw, &d) {
+		return plan.Draft{}, fmt.Errorf("%w: invalid Draft document JSON", plan.ErrUnavailable)
+	}
+	if err := d.Validate(); err != nil {
+		return plan.Draft{}, fmt.Errorf("%w: invalid Draft document: %v", plan.ErrUnavailable, err)
 	}
 	if d.ID != id || string(d.Owner.Kind) != ownerKind || d.Owner.OrganizationID != orgID ||
 		d.Owner.TeamID != teamID || d.Revision != uint64(revision) ||
 		!d.UpdatedAt.UTC().Truncate(time.Microsecond).Equal(updatedAt.UTC().Truncate(time.Microsecond)) {
-		return plan.Draft{}, plan.ErrUnavailable
+		return plan.Draft{}, fmt.Errorf("%w: Draft document/index mismatch", plan.ErrUnavailable)
 	}
 	return d, nil
 }
