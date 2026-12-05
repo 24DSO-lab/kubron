@@ -959,6 +959,43 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil {
 		t.Fatalf("Web CreatePlanDraft: %v", err)
 	}
+
+	// Seed an owner-scoped Draft in Team B using the production PostgreSQL Draft
+	// repository. The Organization Admin can read that Draft, but Team A operate
+	// must not substitute for operate on the Draft's exact Team B target cluster.
+	teamBDrafts, err := pg.PlanDraftRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	crossTeamDraft := draft
+	crossTeamDraft.ID = "cross-team-target-draft"
+	crossTeamDraft.Owner = plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: teamB.ID}
+	crossTeamDraft.Payload.Target.SnapshotRef = teamBSnapshot.ID
+	crossTeamDraft.Payload.Target.TargetGroupID = teamBGroup.ID
+	crossTeamDraft.Payload.Target.TargetGroupRevision = teamBGroup.Revision
+	teamBSnapshotBytes, err := json.Marshal(teamBSnapshot.Canonical())
+	if err != nil {
+		t.Fatal(err)
+	}
+	crossTeamDraft.Payload.Target.SnapshotDigest = plan.Digest(teamBSnapshotBytes)
+	for i := range crossTeamDraft.Payload.Identities {
+		crossTeamDraft.Payload.Identities[i].ClusterID = "web-plan-team-b-cluster"
+	}
+	crossTeamDraft.Revision = 1
+	crossTeamDraft.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
+	if err := crossTeamDraft.Validate(); err != nil {
+		t.Fatalf("validate owner-scoped Team B Draft fixture: %v", err)
+	}
+	if err := teamBDrafts.CreateDraft(ctx, crossTeamDraft); err != nil {
+		t.Fatalf("persist owner-scoped Team B Draft fixture: %v", err)
+	}
+	if _, err := adminView.UpdatePlanDraft(crossTeamDraft.ID, crossTeamDraft.Revision, teamBPayload); !errors.Is(err, plan.ErrForbidden) {
+		t.Fatalf("Organization Admin Team A operate must not update Team B Draft: %v", err)
+	}
+	if _, err := adminView.CommitPlanDraft(crossTeamDraft.ID, crossTeamDraft.Revision, "cross-team-target-commit"); !errors.Is(err, plan.ErrForbidden) {
+		t.Fatalf("Organization Admin Team A operate must not commit Team B Draft: %v", err)
+	}
+
 	if draft.UpdatedAt.Nanosecond()%1_000 != 0 {
 		t.Fatalf("Web Draft timestamp must match PostgreSQL microsecond precision: %s", draft.UpdatedAt)
 	}
