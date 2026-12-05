@@ -113,9 +113,9 @@ func decodePlanPrincipalRef(encoded string, owner plan.OwnerScope) (identity.Pri
 }
 
 // readPlanAutonomyHead resolves a fact from exactly one permitted owner namespace.
- // IDs are not globally owner-qualified, so accepting multiple matches would make a
+// IDs are not globally owner-qualified, so accepting multiple matches would make a
  // revision reference ambiguous and could bind a Plan to the wrong owner's fact.
- func readPlanAutonomyHead(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, kind, id string) (uint64, string, string, string, error) {
+func readPlanAutonomyHead(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, kind, id string) (uint64, string, string, string, error) {
 	rows, err := tx.Query(ctx, `SELECT revision, lifecycle, owner_kind, owner_team_id FROM autonomy_heads
 		WHERE kind=$1 AND owner_org_id=$2 AND id=$3 AND (
 			(owner_kind='organization' AND owner_team_id='') OR
