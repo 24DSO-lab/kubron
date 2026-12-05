@@ -1535,6 +1535,50 @@ func deletePGPlanFixturePolicy(t *testing.T, s *Store, owner plan.OwnerScope, po
 	}
 }
 
+func assertPGAutonomyRevisionDocument(t *testing.T, s *Store, owner autonomy.OwnerScope, kind, id string) {
+	t.Helper()
+	var ownerKind, ownerTeamID, lifecycle, profileID string
+	var revision int64
+	var doc []byte
+	err := s.pool.QueryRow(context.Background(), `
+		SELECT h.owner_kind,h.owner_team_id,h.revision,h.lifecycle,h.profile_id,r.doc
+		FROM autonomy_heads h
+		LEFT JOIN autonomy_revisions r ON r.kind=h.kind AND r.owner_org_id=h.owner_org_id
+			AND r.owner_team_id=h.owner_team_id AND r.id=h.id AND r.revision=h.revision
+		WHERE h.kind=$1 AND h.owner_org_id=$2 AND h.owner_kind=$3 AND h.owner_team_id=$4 AND h.id=$5`,
+		kind, owner.OrganizationID, string(owner.Kind), owner.TeamID, id).
+		Scan(&ownerKind, &ownerTeamID, &revision, &lifecycle, &profileID, &doc)
+	if err != nil {
+		t.Fatalf("read persisted %s %s head: %v", kind, id, err)
+	}
+	if doc == nil {
+		t.Fatalf("persisted %s %s has no current revision document", kind, id)
+	}
+	recordOwner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(ownerKind), OrganizationID: owner.OrganizationID, TeamID: ownerTeamID}
+	if recordOwner != owner || lifecycle != string(autonomy.Active) || revision != 1 {
+		t.Fatalf("persisted %s %s metadata owner=%#v lifecycle=%q revision=%d", kind, id, recordOwner, lifecycle, revision)
+	}
+	switch kind {
+	case "policy":
+		var value autonomy.Policy
+		if !strictJSON(doc, &value) || value.Validate() != nil || value.Owner != recordOwner || value.Revision != uint64(revision) {
+			t.Fatalf("persisted Policy %s document is invalid: %s", id, doc)
+		}
+	case "profile":
+		var value autonomy.Profile
+		if !strictJSON(doc, &value) || value.Validate() != nil || value.Owner != recordOwner || value.Revision != uint64(revision) {
+			t.Fatalf("persisted Profile %s document is invalid: %s", id, doc)
+		}
+	case "binding":
+		var value autonomy.Binding
+		if !strictJSON(doc, &value) || value.Validate() != nil || value.Owner != recordOwner || value.Revision != uint64(revision) || value.ProfileID != profileID {
+			t.Fatalf("persisted Binding %s document is invalid: %s", id, doc)
+		}
+	default:
+		t.Fatalf("unsupported Autonomy fact kind %q", kind)
+	}
+}
+
 func refreshPGPlanFence(t *testing.T, s *Store, p *plan.Plan) {
 	t.Helper()
 	if err := s.pool.QueryRow(context.Background(), `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
@@ -1629,6 +1673,10 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	}
 	insertPGAutonomyRevision(t, s, "profile", teamOwner, profileID, "", 1, autonomy.Active, profile)
 	insertPGAutonomyRevision(t, s, "binding", teamOwner, bindingID, profileID, 1, autonomy.Active, binding)
+	assertPGAutonomyRevisionDocument(t, s, orgOwner, "policy", orgPolicyID)
+	assertPGAutonomyRevisionDocument(t, s, teamOwner, "policy", teamPolicyID)
+	assertPGAutonomyRevisionDocument(t, s, teamOwner, "profile", profileID)
+	assertPGAutonomyRevisionDocument(t, s, teamOwner, "binding", bindingID)
 
 	teamRef := plan.PolicyFactRef{Ref: teamPolicy.ID, Revision: 1}
 	orgRef := plan.PolicyFactRef{Ref: orgPolicy.ID, Revision: 1}
@@ -1741,6 +1789,8 @@ func TestPostgresPlanNoApplicablePolicyAllowsValidBindingAndProfileWithoutRefs(t
 	}
 	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, bindingID, profileID, 1, autonomy.Active, binding)
+	assertPGAutonomyRevisionDocument(t, s, ownerScope, "profile", profileID)
+	assertPGAutonomyRevisionDocument(t, s, ownerScope, "binding", bindingID)
 	refreshPGPlanFence(t, s, &p)
 	if err := p.Validate(); err != nil {
 		t.Fatalf("validate no-policy Plan with independent Binding/Profile: %v", err)
