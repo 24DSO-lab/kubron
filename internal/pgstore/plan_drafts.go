@@ -66,7 +66,7 @@ func (r *PlanDraftRepository) CreateDraft(ctx context.Context, d plan.Draft) err
 		if errors.As(err, &pe) && pe.Code == "23505" {
 			return plan.ErrConflict
 		}
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: create Draft SQL: %v", plan.ErrUnavailable, err)
 	}
 	if tag.RowsAffected() != 1 {
 		return plan.ErrNotFound
