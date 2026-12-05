@@ -57,6 +57,7 @@ func (r webIdentityClusterOwner) ResolveClusterOwner(ctx context.Context, cluste
 	}
 	return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
 }
+
 type webAuthorizationOwners struct {
 	app    *App
 	owners target.OwnershipResolver
