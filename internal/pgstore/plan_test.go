@@ -556,6 +556,10 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "unused-plan-fixture", "unused-audit-fixture")
+	var baselineIntents int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM critical_intents WHERE org_id=$1`, owner.OrganizationID).Scan(&baselineIntents); err != nil {
+		t.Fatal(err)
+	}
 	draftTime := p.Payload.Provenance.CreatedAt
 	draft := plan.Draft{ID: "draft-recovery", Owner: owner, Revision: 1, Payload: p.Payload, UpdatedAt: draftTime}
 	actor := plan.ActorRef{Kind: "user", ID: "initiator"}
@@ -638,7 +642,7 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 	if err := reopened.pool.QueryRow(ctx, `SELECT count(*) FROM critical_outcomes WHERE event_id=$1`, recovered.AuditEventID).Scan(&outcomes); err != nil {
 		t.Fatal(err)
 	}
-	if plans != 1 || intents != 3 || outcomes != 1 {
+	if plans != 1 || intents != baselineIntents+1 || outcomes != 1 {
 		t.Fatalf("recovery duplicated durable records: plans=%d intents=%d outcomes=%d", plans, intents, outcomes)
 	}
 	replayed, err := recoveredService.CommitDraft(ctx, actor, owner, draft.ID, draft.Revision, idempotencyKey)
