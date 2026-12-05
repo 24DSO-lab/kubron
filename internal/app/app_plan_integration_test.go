@@ -734,6 +734,33 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if _, err := pg.Credentials().ListPrincipal(ctx, principal.Ref); err != nil {
 		t.Fatalf("trusted principal credential listing unavailable: %v", err)
 	}
+	outcomes, ok := initiator.criticalAudit.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("production critical recorder does not implement OutcomeReader")
+	}
+	authzBackend := pg.AuthorizationBackend()
+	grantEvaluator, err := authorization.NewEvaluator(authorization.Deps{
+		Grants: authzBackend, Delegations: authzBackend,
+		Owners: webAuthorizationOwners{app: initiator, owners: owners},
+		Principals: webIdentityStateReader{identities: identities},
+		Actions: webActionFactsResolver{catalog: catalog}, Outcomes: outcomes,
+		Clock: authorization.ClockFunc(time.Now),
+	})
+	if err != nil {
+		t.Fatalf("compose production grant evaluator: %v", err)
+	}
+	factsResolver, err := plan.NewWebTrustedPlanFactsResolver(plan.WebTrustedPlanFactsDeps{
+		Fence: pg.OrganizationRevision, Targets: initiator.target, Owners: owners,
+		Identities: identities, Credentials: pg.Credentials(), Grants: grantEvaluator,
+		Autonomy: initiator.autonomy, Outcomes: outcomes,
+		CurrentUser: initiator.auth.Current, AuthorizeCluster: initiator.auth.AuthorizeCluster,
+		Catalog: plan.CatalogAdapter{Catalog: catalog}, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatalf("compose production trusted facts resolver: %v", err)
+	}
+	planActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID}
+	planOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID}
 
 	inputs, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
 	if err != nil {
