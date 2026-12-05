@@ -953,12 +953,15 @@ func validatePlanTargetSnapshot(ctx context.Context, tx pgx.Tx, owner plan.Owner
 }
 
 func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest) (plan.CommitReceipt, error) {
-	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil || req.Owner.OrganizationID != r.s.orgID ||
+	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil ||
 		req.Plan.Validate() != nil || !req.Plan.Owner.Equal(req.Owner) ||
 		!validPlanIdempotencyKey(req.IdempotencyKey) || !validPlanDigest(req.RequestDigest) || req.AuditEventID == "" ||
 		req.AuditEventID != req.Plan.AuditEventID || req.Plan.Payload.Revisions.FenceDomain != "organization" ||
 		req.ExpectedRevisions.FenceDomain != "organization" {
 		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	if req.Owner.OrganizationID != r.s.orgID {
+		return plan.CommitReceipt{}, plan.ErrNotFound
 	}
 	expected, _ := json.Marshal(req.ExpectedRevisions)
 	actual, _ := json.Marshal(req.Plan.Payload.Revisions)
@@ -1163,6 +1166,9 @@ func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerSco
 		!validPlanIdempotencyKey(key) || !validPlanDigest(digest) || !event.Owner.Equal(owner) ||
 		event.Validate() != nil {
 		return plan.ApprovalReceipt{}, plan.ErrInvalid
+	}
+	if owner.OrganizationID != r.s.orgID {
+		return plan.ApprovalReceipt{}, plan.ErrNotFound
 	}
 	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
