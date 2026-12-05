@@ -1063,8 +1063,20 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("resolver candidate enumeration mismatch: Team-bound=%d Organization-bound=%d Team identities=%+v Organization identities=%+v",
 			teamBound, orgBound, teamIdentityList, orgIdentityList)
 	}
+	// The Action inputs must describe the ServicePrincipal target itself: the resolver
+	// rejects inputs that do not match the snapshot's resolved object.
+	serviceInputs, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serviceOperation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
+		plan.OperationRef{ID: "incident.investigate", Version: 1},
+		[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: serviceInputs}})
+	if err != nil {
+		t.Fatalf("normalize ServicePrincipal target operation: %v", err)
+	}
 	serviceFacts, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor,
-		plan.TargetSelection{SnapshotRef: serviceSnapshot.ID}, normalizedOperation)
+		plan.TargetSelection{SnapshotRef: serviceSnapshot.ID}, serviceOperation)
 	if err != nil {
 		t.Fatalf("resolve ServicePrincipal facts through Team delegation: %v", err)
 	}
