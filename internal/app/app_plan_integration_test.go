@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -872,6 +873,125 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	replayed, err := reviewerAfterRestart.AppendPlanApproval(approvalInput)
 	if err != nil || replayed.ID != approval.ID || replayed.AuditEventID != approval.AuditEventID {
 		t.Fatalf("Web Approval idempotency replay: %+v, %v", replayed, err)
+	}
+
+	// Exercise the Organization-owned ServicePrincipal path separately. It is
+	// bound to a second Team-owned cluster and may act only through an explicit
+	// Team delegation plus an action-specific technical Grant.
+	if err := root.store.Clusters().Save(&k8s.ClusterMeta{
+		ID: "web-plan-service-cluster", TeamID: team.ID, DisplayName: "web-plan-service-cluster",
+		Mode: k8s.ModeInCluster, Environment: "test",
+	}, nil); err != nil {
+		t.Fatalf("persist ServicePrincipal target cluster: %v", err)
+	}
+	serviceGroup, err := initiator.target.CreateGroup(ctx, targetActor, target.CreateGroupInput{
+		Owner: owner,
+		Content: target.GroupContent{Name: "web-plan-service-target", Selector: target.SelectorDefinition{Members: []target.ObjectRef{{
+			ClusterID: "web-plan-service-cluster", Version: "v1", Kind: "Pod", Namespace: "default", Name: "worker",
+		}}}},
+	})
+	if err != nil {
+		t.Fatalf("create ServicePrincipal Target Group: %v", err)
+	}
+	serviceSnapshot := target.TargetSnapshot{
+		ID: "web-plan-service-snapshot", GroupID: serviceGroup.ID, GroupRevision: serviceGroup.Revision,
+		Owner: owner, RequestedBy: targetActor, ResolvedAt: now,
+		Coverage: []target.ClusterCoverage{{ClusterID: "web-plan-service-cluster", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners:   []target.OwnerObservation{{ClusterID: "web-plan-service-cluster", Owner: owner}},
+		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
+			ClusterID: "web-plan-service-cluster", Version: "v1", Kind: "Pod", Resource: "pods",
+			Namespace: "default", Name: "worker", UID: "web-plan-service-pod-uid",
+		}, ResourceVersion: "1"}},
+	}
+	if err := serviceSnapshot.Validate(); err != nil {
+		t.Fatalf("validate ServicePrincipal Target Snapshot: %v", err)
+	}
+	if _, err := pg.TargetBackend().PublishSnapshot(ctx, serviceSnapshot); err != nil {
+		t.Fatalf("publish ServicePrincipal Target Snapshot: %v", err)
+	}
+	rootUser, err := root.auth.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootActor := identity.ActorRef{Kind: identity.ActorUser, ID: rootUser.ID}
+	serviceIdentities, err := identity.NewService(pg.IdentityBackend(), root.criticalAudit,
+		webIdentityAdminAuthorizer{app: root}, webIdentityClusterOwner{owners: owners})
+	if err != nil {
+		t.Fatal(err)
+	}
+	servicePrincipal, err := serviceIdentities.Create(ctx, identity.CreateRequest{
+		Actor: rootActor, Kind: identity.PrincipalService, OrgID: pg.OrgID(),
+		DisplayName: "web-plan-service-principal", MutationID: "web-plan-service-principal-create",
+	})
+	if err != nil {
+		t.Fatalf("create Organization ServicePrincipal: %v", err)
+	}
+	serviceBinding, err := serviceIdentities.AssignBinding(ctx, identity.AssignBindingRequest{
+		Actor: rootActor, Principal: servicePrincipal.Ref, ClusterID: "web-plan-service-cluster",
+		MutationID: "web-plan-service-binding-create",
+	})
+	if err != nil {
+		t.Fatalf("bind ServicePrincipal to Team-owned cluster: %v", err)
+	}
+	serviceCredentialEventID := "evt-web-plan-service-credential"
+	if err := root.criticalAudit.AppendIntent(ctx, audit.CriticalIntent{
+		EventID: serviceCredentialEventID, MutationID: "web-plan-service-credential-seed",
+		RequestDigest: plan.Digest([]byte("web-plan-service-credential-seed")), ActorKind: string(identity.ActorUser),
+		ActorID: rootActor.ID, PrincipalKind: string(identity.PrincipalService), PrincipalID: servicePrincipal.Ref.ID,
+		OrgID: pg.OrgID(), TeamID: team.ID, ClusterID: "web-plan-service-cluster",
+		Action: "credential.provision", ResourceType: "principal-credential", ResourceID: serviceBinding.ID, OccurredAt: now,
+	}); err != nil {
+		t.Fatalf("append ServicePrincipal credential intent: %v", err)
+	}
+	if err := root.criticalAudit.AppendOutcome(ctx, audit.CriticalOutcome{
+		EventID: serviceCredentialEventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now,
+	}); err != nil {
+		t.Fatalf("append ServicePrincipal credential outcome: %v", err)
+	}
+	serviceCredentialKey := credential.Key{ClusterID: "web-plan-service-cluster", Scope: credential.ScopePrincipal,
+		Principal: servicePrincipal.Ref, BindingID: serviceBinding.ID}
+	if _, err := pg.Credentials().Put(ctx, credential.Record{
+		Meta: credential.Meta{Key: serviceCredentialKey, Kind: credential.KindStatic, LastAuditEventID: serviceCredentialEventID},
+		Secret: []byte("web-plan-service-integration-secret"),
+	}, 0); err != nil {
+		t.Fatalf("persist ServicePrincipal credential: %v", err)
+	}
+	if _, err := serviceIdentities.ActivateBinding(ctx, identity.BindingTransitionRequest{
+		Actor: rootActor, Principal: servicePrincipal.Ref, ClusterID: "web-plan-service-cluster",
+		ExpectedRevision: serviceBinding.Revision, MutationID: "web-plan-service-binding-activate",
+	}); err != nil {
+		t.Fatalf("activate ServicePrincipal binding: %v", err)
+	}
+	if _, err := grantService.CreateDelegation(ctx, authorization.CreateDelegationRequest{
+		Actor: actor, OrgID: pg.OrgID(), OwnerTeamID: team.ID, ServicePrincipal: servicePrincipal.Ref,
+		Actions: []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
+		Targets: authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-service-cluster"}},
+		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-service-delegation",
+	}); err != nil {
+		t.Fatalf("create Team delegation to ServicePrincipal: %v", err)
+	}
+	rootGrantService, err := authorization.NewService(grantBackend, grantBackend, root.criticalAudit,
+		webPlanTestGrantAdminAuthorizer{access: root.auth},
+		webAuthorizationOwners{app: root, owners: owners}, webIdentityStateReader{identities: serviceIdentities})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rootGrantService.CreateGrant(ctx, authorization.CreateGrantRequest{
+		Actor: rootActor, Principal: servicePrincipal.Ref,
+		Actions: []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
+		Targets: authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-service-cluster"}},
+		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-service-grant",
+	}); err != nil {
+		t.Fatalf("create ServicePrincipal action-specific Grant: %v", err)
+	}
+	serviceFacts, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor,
+		plan.TargetSelection{SnapshotRef: serviceSnapshot.ID}, normalizedOperation)
+	if err != nil {
+		t.Fatalf("resolve ServicePrincipal facts through Team delegation: %v", err)
+	}
+	servicePrincipalRef := base64.RawURLEncoding.EncodeToString([]byte(string(identity.PrincipalService) + "\x00" + servicePrincipal.Ref.ID))
+	if len(serviceFacts.Identities) != 1 || serviceFacts.Identities[0].PrincipalRef != servicePrincipalRef {
+		t.Fatalf("ServicePrincipal delegation resolved an unexpected technical identity: %+v", serviceFacts.Identities)
 	}
 
 	ReleaseView(reviewerAfterRestart)
