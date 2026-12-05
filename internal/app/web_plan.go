@@ -48,14 +48,27 @@ func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, 
 type webIdentityClusterOwner struct{ owners target.OwnershipResolver }
 
 func (r webIdentityClusterOwner) ResolveClusterOwner(ctx context.Context, clusterID string) (identity.OwnerScope, error) {
-	if r.owners == nil {
+	if ctx.Err() != nil || r.owners == nil {
 		return identity.OwnerScope{}, identity.ErrUnavailable
 	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, clusterID)
-	if err != nil || owner.OrgID == "" || owner.TeamID == "" {
+	if err != nil || owner.OrgID == "" {
 		return identity.OwnerScope{}, identity.ErrNotFound
 	}
-	return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
+	switch owner.Kind {
+	case target.OwnerOrganization:
+		if owner.TeamID != "" {
+			return identity.OwnerScope{}, identity.ErrUnavailable
+		}
+		return identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: owner.OrgID}, nil
+	case target.OwnerTeam:
+		if owner.TeamID == "" {
+			return identity.OwnerScope{}, identity.ErrUnavailable
+		}
+		return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
+	default:
+		return identity.OwnerScope{}, identity.ErrNotFound
+	}
 }
 
 type webAuthorizationOwners struct {
