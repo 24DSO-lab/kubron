@@ -1751,3 +1751,51 @@ func commitPGPlanExpectError(t *testing.T, s *Store, p plan.Plan, owner plan.Own
 		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
 	})
 }
+
+func TestPostgresTeamPlanRevisionVectorRejectsAutonomyFactOwnedByAnotherTeam(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	p, _, _ := pgPlanFixtureForOwner(t, s, "foreign-team-autonomy-fact", "audit-foreign-team-autonomy-fact", owner)
+	policyID := p.Payload.Policy.PolicyRef
+	if _, err := s.pool.Exec(ctx, `DELETE FROM autonomy_heads
+		WHERE kind='policy' AND owner_org_id=$1 AND owner_team_id=$2 AND id=$3`,
+		owner.OrganizationID, owner.TeamID, policyID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_heads
+		(kind,owner_kind,owner_org_id,owner_team_id,id,revision,lifecycle,profile_id)
+		VALUES ('policy','team',$1,'another-team',$2,1,'active','')`, owner.OrganizationID, policyID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("foreign Team autonomy fact was accepted for Team Plan: %v", err)
+	}
+}
+
+func TestPostgresTeamPlanRevisionVectorRejectsAmbiguousAutonomyFactOwner(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	p, _, _ := pgPlanFixtureForOwner(t, s, "ambiguous-team-autonomy-fact", "audit-ambiguous-team-autonomy-fact", owner)
+	policyID := p.Payload.Policy.PolicyRef
+	if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_heads
+		(kind,owner_kind,owner_org_id,owner_team_id,id,revision,lifecycle,profile_id)
+		VALUES ('policy','organization',$1,'',$2,1,'active','')`, owner.OrganizationID, policyID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("ambiguous Organization/Team autonomy ID was accepted: %v", err)
+	}
+}
+
