@@ -1724,18 +1724,37 @@ func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *te
 
 func TestPostgresPlanNoApplicablePolicyCannotGainPermissionFromBindingAlone(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
-	p, _, _ := pgPlanFixture(t, s, "no-policy-no-escalation", "audit-no-policy-no-escalation")
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	p, _, _ := pgPlanFixtureForOwner(t, s, "no-policy-no-escalation", "audit-no-policy-no-escalation", owner)
 	p = pgPlanV1NoPolicy(p)
-	p.Payload.Policy.Decision = string(autonomy.Autonomous)
-	p.Payload.Policy.Allowed = true
-	p.Payload.Policy.MutatingAllowed = true
-	p.Payload.Policy.Effective = &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 100}
-	p.Payload.Policy.ActionDecisions[0].Decision = string(autonomy.Autonomous)
-	p.Payload.Policy.ActionDecisions[0].Allowed = true
-	p.Payload.Policy.ActionDecisions[0].MutatingAllowed = true
-	p.Payload.Policy.ActionDecisions[0].Effective = &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 100}
-	if err := p.Validate(); err == nil {
-		t.Fatal("NoApplicablePolicy allowed an Autonomous decision without an applicable Policy")
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ownerScope := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
+	profileID, bindingID := "profile-no-policy-no-escalation", "binding-no-policy-no-escalation"
+	profile := autonomy.Profile{
+		ID: profileID, Owner: ownerScope, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Autonomous},
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: pgPlanAutonomyProvenance(now),
+	}
+	binding := autonomy.Binding{
+		ID: bindingID, ProfileID: profileID, Owner: ownerScope,
+		Scope: pgPlanActionScope(owner, "uid-no-policy-no-escalation"),
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: pgPlanAutonomyProvenance(now),
+	}
+	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
+	insertPGAutonomyRevision(t, s, "binding", ownerScope, bindingID, profileID, 1, autonomy.Active, binding)
+	for _, mode := range []autonomy.Mode{autonomy.Assisted, autonomy.Autonomous} {
+		decision := p.Payload.Policy
+		decision.Decision = string(mode)
+		decision.Allowed = true
+		decision.MutatingAllowed = true
+		decision.Effective = &autonomy.EffectiveConstraints{Mode: mode, MaxRisk: 100}
+		decision.ActionDecisions = append([]plan.ActionPolicyDecision(nil), p.Payload.Policy.ActionDecisions...)
+		decision.ActionDecisions[0].Decision = string(mode)
+		decision.ActionDecisions[0].Allowed = true
+		decision.ActionDecisions[0].MutatingAllowed = true
+		decision.ActionDecisions[0].Effective = &autonomy.EffectiveConstraints{Mode: mode, MaxRisk: 100}
+		if err := decision.Validate(); err == nil {
+			t.Fatalf("NoApplicablePolicy allowed %s using only valid Binding/Profile facts", mode)
+		}
 	}
 }
 
