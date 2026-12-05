@@ -1528,11 +1528,11 @@ func pgPlanV1NoPolicy(p plan.Plan) plan.Plan {
 		Version: plan.PolicyDecisionVersion, NoApplicablePolicy: true,
 		Decision: string(autonomy.Observe), Allowed: false, MutatingAllowed: false,
 		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-		Risk: 0, ReasonCodes: []string{"no_applicable_policy"},
+		Risk:      0, ReasonCodes: []string{"no_applicable_policy"},
 		ActionDecisions: []plan.ActionPolicyDecision{{
 			Action: p.Payload.Operation.Actions[0].Action, Decision: string(autonomy.Observe),
 			Allowed: false, MutatingAllowed: false, Risk: 0,
-			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
+			Effective:   &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
 			ReasonCodes: []string{"no_applicable_policy"}, UnknownInputs: []string{"policies"},
 		}},
 	}
@@ -1582,13 +1582,13 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	teamPolicy := autonomy.Policy{
 		ID: teamPolicyID, Owner: teamOwner, Scope: pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
-		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	orgPolicy := autonomy.Policy{
 		ID: orgPolicyID, Owner: orgOwner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
-		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+		Revision:    1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	insertPGAutonomyRevision(t, s, "policy", teamOwner, teamPolicy.ID, "", 1, autonomy.Active, teamPolicy)
 	insertPGAutonomyRevision(t, s, "policy", orgOwner, orgPolicy.ID, "", 1, autonomy.Active, orgPolicy)
@@ -1600,11 +1600,11 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	p.Payload.Policy = plan.PolicyDecision{
 		Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Observe),
 		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-		Policies: refs, Risk: 0,
+		Policies:  refs, Risk: 0,
 		ActionDecisions: []plan.ActionPolicyDecision{{
 			Action: p.Payload.Operation.Actions[0].Action, Decision: string(autonomy.Observe),
 			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-			Policies: append([]plan.PolicyFactRef(nil), refs...),
+			Policies:  append([]plan.PolicyFactRef(nil), refs...),
 		}},
 	}
 	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items,
@@ -1669,6 +1669,11 @@ func TestPostgresPlanNoApplicablePolicyAllowsValidBindingAndProfileWithoutRefs(t
 	}
 	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, bindingID, profileID, 1, autonomy.Active, binding)
+	if err := s.pool.QueryRow(context.Background(), `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
+		owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil {
+		t.Fatal(err)
+	}
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
 	if err := p.Validate(); err != nil {
 		t.Fatalf("validate no-policy Plan with independent Binding/Profile: %v", err)
 	}
@@ -1688,6 +1693,11 @@ func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *te
 		Provenance: pgPlanAutonomyProvenance(now),
 	}
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, binding.ID, binding.ProfileID, 1, autonomy.Active, binding)
+	if err := s.pool.QueryRow(context.Background(), `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
+		owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil {
+		t.Fatal(err)
+	}
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
 	if err := p.Validate(); err != nil {
 		t.Fatalf("validate syntactically valid no-policy Plan: %v", err)
 	}
@@ -1725,4 +1735,3 @@ func commitPGPlanExpectError(t *testing.T, s *Store, p plan.Plan, owner plan.Own
 		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
 	})
 }
-
