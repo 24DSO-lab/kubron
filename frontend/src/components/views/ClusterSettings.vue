@@ -130,7 +130,7 @@
             </div>
             <div>
               <h2 class="settings-card-heading">{{ $t('settings.metrics.title') }}</h2>
-              <p class="settings-card-description">{{ $t('settings.metrics.description') }}</p>
+              <p class="settings-card-description">Prometheus + Node Exporter + Kube State Metrics</p>
             </div>
           </div>
           <MetricsStatusBadge v-if="status" :status="status.status" />
@@ -141,7 +141,7 @@
         <!-- NOT INSTALLED -->
         <div v-if="currentState === 'not_installed'">
           <i18n-t keypath="settings.metrics.installHint" tag="p" class="settings-not-installed-text">
-            <template #namespace><code class="settings-code-inline">{{ $t('settings.metrics.namespace') }}</code></template>
+            <template #namespace><code class="settings-code-inline">kubron-metrics</code></template>
           </i18n-t>
 
           <div class="settings-components-list">
