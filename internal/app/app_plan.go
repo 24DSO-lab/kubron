@@ -226,7 +226,7 @@ func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.P
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
 	if a.webPlan {
 		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
@@ -250,7 +250,7 @@ func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
 	if a.webPlan {
 		return a.webPlanCommitDraft(ctx, svc, actor, id, expectedRevision, idempotencyKey)
@@ -271,7 +271,7 @@ func (a *App) GetPlanDraft(id string) (plan.Draft, error) {
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
 	if a.webPlan {
 		return a.webPlanFindDraft(ctx, svc, actor, id)
@@ -292,7 +292,7 @@ func (a *App) GetPlan(id string) (plan.Plan, error) {
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
 	if a.webPlan {
 		return a.webPlanFindPlan(ctx, svc, actor, id, auth.PermRead)
@@ -314,7 +314,7 @@ func (a *App) AppendPlanApproval(input PlanApprovalInput) (plan.ApprovalEvent, e
 	if err != nil {
 		return plan.ApprovalEvent{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
 	if a.webPlan {
 		return a.webPlanAppendApproval(ctx, svc, actor, input)
@@ -354,7 +354,7 @@ func (a *App) GetPlanApprovalState(planID string) (plan.ApprovalSummary, error) 
 	if err != nil {
 		return plan.ApprovalSummary{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
 	if a.webPlan {
 		return a.webPlanApprovalState(ctx, svc, actor, planID)
