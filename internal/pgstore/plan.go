@@ -129,6 +129,12 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	switch p.Payload.Policy.Version {
 	case 0:
 		expected["autonomy-policy/"+p.Payload.Policy.PolicyRef] = p.Payload.Policy.PolicyRevision
+		if p.Payload.Policy.ProfileRef != "" {
+			expected["autonomy-profile/"+p.Payload.Policy.ProfileRef] = p.Payload.Policy.ProfileRevision
+		}
+		if p.Payload.Policy.BindingRef != "" {
+			expected["autonomy-binding/"+p.Payload.Policy.BindingRef] = p.Payload.Policy.BindingRevision
+		}
 	case plan.PolicyDecisionVersion:
 		for _, ref := range p.Payload.Policy.Policies {
 			expected["autonomy-policy/"+ref.Ref] = ref.Revision
