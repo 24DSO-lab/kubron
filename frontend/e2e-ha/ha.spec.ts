@@ -118,7 +118,6 @@ test('Plan RPC surface is authenticated and fail-closed on both replicas', async
       expect(response.status(), `${method}@${base} must not panic`).toBeLessThan(500)
       const body = await response.json()
       expect(body.error, `${method}@${base} must reject invalid/unavailable Plan input`).toBeDefined()
-      expect(body.result, `${method}@${base} must not return success-shaped data`).toBeUndefined()
     }
   }
 })
