@@ -86,8 +86,15 @@ func (RandomIDs) NewID(prefix string) (string, error) {
 }
 
 // Deps — зависимости Service. Repos и Access обязательны.
+type Reader interface {
+	PolicyLister
+	ProfileLister
+	BindingLister
+}
+
 type Deps struct {
 	Repos  Repos
+	Reader Reader
 	Access Access
 	Clock  Clock
 	IDs    IDGenerator
@@ -96,6 +103,7 @@ type Deps struct {
 // Service — use cases изменения Autonomy-объектов.
 type Service struct {
 	repos  Repos
+	reader Reader
 	access Access
 	clock  Clock
 	ids    IDGenerator
@@ -106,7 +114,7 @@ func NewService(d Deps) (*Service, error) {
 	if d.Repos == nil || d.Access == nil {
 		return nil, invalid("Deps")
 	}
-	s := &Service{repos: d.Repos, access: d.Access, clock: d.Clock, ids: d.IDs}
+	s := &Service{repos: d.Repos, reader: d.Reader, access: d.Access, clock: d.Clock, ids: d.IDs}
 	if s.clock == nil {
 		s.clock = time.Now
 	}
@@ -158,6 +166,30 @@ func (s *Service) newID(prefix string) (string, error) {
 		return "", ErrUnavailable
 	}
 	return id, nil
+}
+
+// ListPolicies reads the server-owned Policy facts used by trusted Plan discovery.
+// Callers must authorize the concrete Target/Cluster before requesting these facts; this is
+// an internal read surface and is not exposed as an application or RPC method.
+func (s *Service) ListPolicies(ctx context.Context, owner OwnerScope, includeDeactivated bool) ([]Policy, error) {
+	if s == nil || s.reader == nil || ctx.Err() != nil || owner.Validate() != nil {
+		return nil, ErrUnavailable
+	}
+	return s.reader.ListPolicies(ctx, owner, includeDeactivated)
+}
+
+func (s *Service) ListProfiles(ctx context.Context, owner OwnerScope, includeDeactivated bool) ([]Profile, error) {
+	if s == nil || s.reader == nil || ctx.Err() != nil || owner.Validate() != nil {
+		return nil, ErrUnavailable
+	}
+	return s.reader.ListProfiles(ctx, owner, includeDeactivated)
+}
+
+func (s *Service) ListBindings(ctx context.Context, owner OwnerScope, includeDeactivated bool) ([]Binding, error) {
+	if s == nil || s.reader == nil || ctx.Err() != nil || owner.Validate() != nil {
+		return nil, ErrUnavailable
+	}
+	return s.reader.ListBindings(ctx, owner, includeDeactivated)
 }
 
 // ---------- Policy ----------
