@@ -1605,7 +1605,7 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	teamPolicyID := p.Payload.Policy.PolicyRef
 	orgPolicyID := "org-policy-team-plan-vector"
 	teamPolicy := autonomy.Policy{
-		ID: teamPolicyID, Owner: teamOwner, Scope:    pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
+		ID: teamPolicyID, Owner: teamOwner, Scope: pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
 		Revision:    1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
@@ -1624,7 +1624,7 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	}
 	binding := autonomy.Binding{
 		ID: bindingID, ProfileID: profileID, Owner: teamOwner,
-		Scope: pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
+		Scope:    pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
 		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	insertPGAutonomyRevision(t, s, "profile", teamOwner, profileID, "", 1, autonomy.Active, profile)
@@ -1639,12 +1639,12 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	p.Payload.Policy = plan.PolicyDecision{
 		Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Observe),
 		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-		Policies:  refs, Profiles:  []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef}, Risk: 0,
+		Policies:  refs, Profiles: []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef}, Risk: 0,
 		ActionDecisions: []plan.ActionPolicyDecision{{
 			Action: p.Payload.Operation.Actions[0].Action, Decision: string(autonomy.Observe),
 			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
 			Policies:  append([]plan.PolicyFactRef(nil), refs...),
-			Profiles: []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef},
+			Profiles:  []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef},
 		}},
 	}
 	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items,
