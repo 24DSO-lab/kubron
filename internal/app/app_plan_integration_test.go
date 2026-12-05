@@ -562,7 +562,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("assign reviewer Team Operator: %v", err)
 	}
 	if err := root.store.Clusters().Save(&k8s.ClusterMeta{
-		ID: "c1", TeamID: team.ID, DisplayName: "web-plan-lifecycle-cluster", Mode: k8s.ModeInCluster, Environment: "test",
+		ID: "web-plan-cluster", TeamID: team.ID, DisplayName: "web-plan-lifecycle-cluster", Mode: k8s.ModeInCluster, Environment: "test",
 	}, nil); err != nil {
 		t.Fatalf("persist Team-owned PostgreSQL cluster: %v", err)
 	}
@@ -587,7 +587,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	group, err := initiator.target.CreateGroup(ctx, targetActor, target.CreateGroupInput{
 		Owner: owner,
 		Content: target.GroupContent{Name: "web-plan-lifecycle", Selector: target.SelectorDefinition{Members: []target.ObjectRef{{
-			ClusterID: "c1", Version: "v1", Kind: "Pod", Namespace: "default", Name: "api",
+			ClusterID: "web-plan-cluster", Version: "v1", Kind: "Pod", Namespace: "default", Name: "api",
 		}}}},
 	})
 	if err != nil {
@@ -597,10 +597,10 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	snapshot := target.TargetSnapshot{
 		ID: "web-plan-lifecycle-snapshot", GroupID: group.ID, GroupRevision: group.Revision,
 		Owner: owner, RequestedBy: targetActor, ResolvedAt: now,
-		Coverage: []target.ClusterCoverage{{ClusterID: "c1", Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners:   []target.OwnerObservation{{ClusterID: "c1", Owner: owner}},
+		Coverage: []target.ClusterCoverage{{ClusterID: "web-plan-cluster", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners:   []target.OwnerObservation{{ClusterID: "web-plan-cluster", Owner: owner}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
-			ClusterID: "c1", Version: "v1", Kind: "Pod", Resource: "pods",
+			ClusterID: "web-plan-cluster", Version: "v1", Kind: "Pod", Resource: "pods",
 			Namespace: "default", Name: "api", UID: "web-plan-pod-uid",
 		}, ResourceVersion: "1"}},
 	}
@@ -625,7 +625,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("create technical TeamPrincipal: %v", err)
 	}
 	binding, err := identities.AssignBinding(ctx, identity.AssignBindingRequest{
-		Actor: actor, Principal: principal.Ref, ClusterID: "c1", MutationID: "web-plan-binding-create",
+		Actor: actor, Principal: principal.Ref, ClusterID: "web-plan-cluster", MutationID: "web-plan-binding-create",
 	})
 	if err != nil {
 		t.Fatalf("assign technical credential binding: %v", err)
@@ -634,7 +634,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err := initiator.criticalAudit.AppendIntent(ctx, audit.CriticalIntent{
 		EventID: credentialEventID, MutationID: "web-plan-credential-seed",
 		RequestDigest: plan.Digest([]byte("web-plan-credential-seed")), ActorKind: string(identity.ActorUser),
-		ActorID: actor.ID, OrgID: pg.OrgID(), TeamID: team.ID, ClusterID: "c1",
+		ActorID: actor.ID, OrgID: pg.OrgID(), TeamID: team.ID, ClusterID: "web-plan-cluster",
 		Action: "credential.provision", ResourceType: "principal-credential", ResourceID: binding.ID, OccurredAt: now,
 	}); err != nil {
 		t.Fatalf("append credential assignment intent: %v", err)
@@ -644,7 +644,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	}); err != nil {
 		t.Fatalf("append credential assignment outcome: %v", err)
 	}
-	credentialKey := credential.Key{ClusterID: "c1", Scope: credential.ScopePrincipal,
+	credentialKey := credential.Key{ClusterID: "web-plan-cluster", Scope: credential.ScopePrincipal,
 		Principal: principal.Ref, BindingID: binding.ID}
 	if _, err := pg.Credentials().Put(ctx, credential.Record{
 		Meta:   credential.Meta{Key: credentialKey, Kind: credential.KindStatic, LastAuditEventID: credentialEventID},
@@ -653,7 +653,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("persist technical principal credential: %v", err)
 	}
 	if _, err := identities.ActivateBinding(ctx, identity.BindingTransitionRequest{
-		Actor: actor, Principal: principal.Ref, ClusterID: "c1", ExpectedRevision: binding.Revision,
+		Actor: actor, Principal: principal.Ref, ClusterID: "web-plan-cluster", ExpectedRevision: binding.Revision,
 		MutationID: "web-plan-binding-activate",
 	}); err != nil {
 		t.Fatalf("activate technical credential binding: %v", err)
