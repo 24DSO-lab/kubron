@@ -20,6 +20,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -1497,3 +1498,231 @@ func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTar
 		t.Fatalf("Plan accepted unrelated Team delegation provenance: got %v, want conflict", err)
 	}
 }
+
+// insertPGAutonomyRevision stores the same immutable aggregate document and current head
+// representation that the production Autonomy repository exposes.
+func insertPGAutonomyRevision(t *testing.T, s *Store, kind string, owner autonomy.OwnerScope, id, profileID string, revision uint64, lifecycle autonomy.Lifecycle, document any) {
+	t.Helper()
+	ctx := context.Background()
+	raw, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_heads
+		(kind,owner_kind,owner_org_id,owner_team_id,id,revision,lifecycle,profile_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (kind,owner_org_id,owner_team_id,id) DO UPDATE SET
+			revision=EXCLUDED.revision,lifecycle=EXCLUDED.lifecycle,profile_id=EXCLUDED.profile_id`,
+		kind, string(owner.Kind), owner.OrganizationID, owner.TeamID, id, int64(revision), string(lifecycle), profileID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_revisions
+		(kind,owner_org_id,owner_team_id,id,revision,doc) VALUES ($1,$2,$3,$4,$5,$6::jsonb)`,
+		kind, owner.OrganizationID, owner.TeamID, id, int64(revision), string(raw)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pgPlanV1NoPolicy(p plan.Plan) plan.Plan {
+	p.Payload.Policy = plan.PolicyDecision{
+		Version: plan.PolicyDecisionVersion, NoApplicablePolicy: true,
+		Decision: string(autonomy.Observe), Allowed: false, MutatingAllowed: false,
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
+		Risk: 0, ReasonCodes: []string{"no_applicable_policy"},
+		ActionDecisions: []plan.ActionPolicyDecision{{
+			Action: p.Payload.Operation.Actions[0].Action, Decision: string(autonomy.Observe),
+			Allowed: false, MutatingAllowed: false, Risk: 0,
+			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
+			ReasonCodes: []string{"no_applicable_policy"}, UnknownInputs: []string{"policies"},
+		}},
+	}
+	items := p.Payload.Revisions.Items[:0]
+	for _, item := range p.Payload.Revisions.Items {
+		if item.Domain != "autonomy-policy" && item.Domain != "autonomy-profile" && item.Domain != "autonomy-binding" {
+			items = append(items, item)
+		}
+	}
+	p.Payload.Revisions.Items = items
+	sort.Slice(p.Payload.Revisions.Items, func(i, j int) bool {
+		if p.Payload.Revisions.Items[i].Domain != p.Payload.Revisions.Items[j].Domain {
+			return p.Payload.Revisions.Items[i].Domain < p.Payload.Revisions.Items[j].Domain
+		}
+		return p.Payload.Revisions.Items[i].Ref < p.Payload.Revisions.Items[j].Ref
+	})
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	return p
+}
+
+func pgPlanAutonomyProvenance(now time.Time) autonomy.Provenance {
+	return autonomy.Provenance{
+		CreatedByKind: "user", CreatedByID: "initiator",
+		UpdatedByKind: "user", UpdatedByID: "initiator",
+		CreatedAt: now, UpdatedAt: now,
+	}
+}
+
+func pgPlanActionScope(owner plan.OwnerScope) autonomy.ScopeRef {
+	return autonomy.ScopeRef{
+		Kind: autonomy.ScopeAction, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID,
+		ClusterID: "cluster-1", ObjectUID: "uid-team-autonomy", ActionID: "action.test", ActionVersion: 1,
+	}
+}
+
+func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	p, _, requestDigest := pgPlanFixtureForOwner(t, s, "team-org-autonomy-vector", "audit-team-org-autonomy-vector", owner)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	provenance := pgPlanAutonomyProvenance(now)
+	orgOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
+	teamOwner := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
+	teamPolicyID := p.Payload.Policy.PolicyRef
+	orgPolicyID := "org-policy-team-plan-vector"
+	teamPolicy := autonomy.Policy{
+		ID: teamPolicyID, Owner: teamOwner, Scope: pgPlanActionScope(owner),
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+	}
+	orgPolicy := autonomy.Policy{
+		ID: orgPolicyID, Owner: orgOwner,
+		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID},
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+	}
+	insertPGAutonomyRevision(t, s, "policy", teamOwner, teamPolicy.ID, "", 1, autonomy.Active, teamPolicy)
+	insertPGAutonomyRevision(t, s, "policy", orgOwner, orgPolicy.ID, "", 1, autonomy.Active, orgPolicy)
+
+	teamRef := plan.PolicyFactRef{Ref: teamPolicy.ID, Revision: 1}
+	orgRef := plan.PolicyFactRef{Ref: orgPolicy.ID, Revision: 1}
+	refs := []plan.PolicyFactRef{orgRef, teamRef}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Ref < refs[j].Ref })
+	p.Payload.Policy = plan.PolicyDecision{
+		Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Observe),
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
+		Policies: refs, Risk: 0,
+		ActionDecisions: []plan.ActionPolicyDecision{{
+			Action: p.Payload.Operation.Actions[0].Action, Decision: string(autonomy.Observe),
+			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
+			Policies: append([]plan.PolicyFactRef(nil), refs...),
+		}},
+	}
+	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items,
+		plan.Revision{Domain: "autonomy-policy", Ref: teamPolicy.ID, Value: 1},
+		plan.Revision{Domain: "autonomy-policy", Ref: orgPolicy.ID, Value: 1},
+	)
+	sort.Slice(p.Payload.Revisions.Items, func(i, j int) bool {
+		if p.Payload.Revisions.Items[i].Domain != p.Payload.Revisions.Items[j].Domain {
+			return p.Payload.Revisions.Items[i].Domain < p.Payload.Revisions.Items[j].Domain
+		}
+		return p.Payload.Revisions.Items[i].Ref < p.Payload.Revisions.Items[j].Ref
+	})
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil {
+		t.Fatal(err)
+	}
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("validate complete Team Plan decision: %v", err)
+	}
+	commitPGPlan(t, s, p, owner, requestDigest, "team-org-autonomy-vector-commit")
+
+	if _, err := s.pool.Exec(ctx, `UPDATE autonomy_heads SET revision=2
+		WHERE kind='policy' AND owner_org_id=$1 AND owner_team_id=$2 AND id=$3`,
+		owner.OrganizationID, owner.TeamID, teamPolicy.ID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("stale Team Policy revision after successful commit = %v, want conflict", err)
+	}
+}
+
+func TestPostgresPlanNoApplicablePolicyCommitsWithoutAutonomyFacts(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixture(t, s, "no-policy-no-facts", "audit-no-policy-no-facts")
+	p = pgPlanV1NoPolicy(p)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("validate no-policy Observe Plan: %v", err)
+	}
+	commitPGPlan(t, s, p, owner, requestDigest, "no-policy-no-facts-commit")
+}
+
+func TestPostgresPlanNoApplicablePolicyAllowsValidBindingAndProfileWithoutRefs(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixtureForOwner(t, s, "no-policy-with-facts", "audit-no-policy-with-facts",
+		plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID})
+	p = pgPlanV1NoPolicy(p)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ownerScope := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
+	profileID, bindingID := "profile-no-policy-facts", "binding-no-policy-facts"
+	profile := autonomy.Profile{
+		ID: profileID, Owner: ownerScope, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: pgPlanAutonomyProvenance(now),
+	}
+	binding := autonomy.Binding{
+		ID: bindingID, ProfileID: profileID, Owner: ownerScope, Scope: pgPlanActionScope(owner),
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: pgPlanAutonomyProvenance(now),
+	}
+	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
+	insertPGAutonomyRevision(t, s, "binding", ownerScope, bindingID, profileID, 1, autonomy.Active, binding)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("validate no-policy Plan with independent Binding/Profile: %v", err)
+	}
+	commitPGPlan(t, s, p, owner, requestDigest, "no-policy-with-facts-commit")
+}
+
+func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixtureForOwner(t, s, "no-policy-missing-profile", "audit-no-policy-missing-profile",
+		plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID})
+	p = pgPlanV1NoPolicy(p)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ownerScope := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
+	binding := autonomy.Binding{
+		ID: "binding-missing-profile", ProfileID: "profile-does-not-exist", Owner: ownerScope,
+		Scope: pgPlanActionScope(owner), Revision: 1, Lifecycle: autonomy.Active,
+		Provenance: pgPlanAutonomyProvenance(now),
+	}
+	insertPGAutonomyRevision(t, s, "binding", ownerScope, binding.ID, binding.ProfileID, 1, autonomy.Active, binding)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("validate syntactically valid no-policy Plan: %v", err)
+	}
+	if _, err := commitPGPlanExpectError(t, s, p, owner, requestDigest, "no-policy-missing-profile-commit"); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("applicable Binding with missing Profile commit = %v, want conflict", err)
+	}
+}
+
+func TestPostgresPlanNoApplicablePolicyCannotGainPermissionFromBindingAlone(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, _, _ := pgPlanFixture(t, s, "no-policy-no-escalation", "audit-no-policy-no-escalation")
+	p = pgPlanV1NoPolicy(p)
+	p.Payload.Policy.Decision = string(autonomy.Autonomous)
+	p.Payload.Policy.Allowed = true
+	p.Payload.Policy.MutatingAllowed = true
+	p.Payload.Policy.Effective = &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 100}
+	p.Payload.Policy.ActionDecisions[0].Decision = string(autonomy.Autonomous)
+	p.Payload.Policy.ActionDecisions[0].Allowed = true
+	p.Payload.Policy.ActionDecisions[0].MutatingAllowed = true
+	p.Payload.Policy.ActionDecisions[0].Effective = &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 100}
+	if err := p.Validate(); err == nil {
+		t.Fatal("NoApplicablePolicy allowed an Autonomous decision without an applicable Policy")
+	}
+}
+
+func commitPGPlanExpectError(t *testing.T, s *Store, p plan.Plan, owner plan.OwnerScope, requestDigest, key string) (plan.CommitReceipt, error) {
+	t.Helper()
+	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
+	repo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo.CommitPlan(context.Background(), plan.CommitRequest{
+		Owner: owner, IdempotencyKey: key, RequestDigest: requestDigest,
+		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID,
+	})
+}
+
