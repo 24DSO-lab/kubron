@@ -87,7 +87,7 @@ func (s *Service) CreateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if err := payload.Validate(); err != nil {
 		return Draft{}, err
 	}
-	d := Draft{ID: id, Owner: owner, Revision: 1, Payload: payload.canonical(), UpdatedAt: s.clock().UTC().Round(0)}
+	d := Draft{ID: id, Owner: owner, Revision: 1, Payload: payload.canonical(), UpdatedAt: s.clock().UTC().Truncate(time.Microsecond)}
 	if err := s.drafts.CreateDraft(ctx, d); err != nil {
 		return Draft{}, normalize(err)
 	}
@@ -134,7 +134,7 @@ func (s *Service) UpdateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if err := payload.Validate(); err != nil {
 		return Draft{}, err
 	}
-	next := Draft{ID: cur.ID, Owner: cur.Owner, Revision: expected + 1, Payload: payload.canonical(), UpdatedAt: s.clock().UTC().Round(0)}
+	next := Draft{ID: cur.ID, Owner: cur.Owner, Revision: expected + 1, Payload: payload.canonical(), UpdatedAt: s.clock().UTC().Truncate(time.Microsecond)}
 	return s.drafts.UpdateDraft(ctx, owner, id, expected, next)
 }
 
@@ -189,7 +189,7 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	// retries after restart therefore address the same audit intent and the same Plan.
 	eventID := stableCommitID("aud", owner, idempotencyKey)
 	planID := stableCommitID("pln", owner, idempotencyKey)
-	now := s.clock().UTC().Round(0)
+	now := s.clock().UTC().Truncate(time.Microsecond)
 	p := Plan{ID: planID, Owner: owner, Digest: digest, Payload: d.Payload.canonical(), CommittedAt: now, AuditEventID: eventID}
 	intent := audit.CriticalIntent{
 		EventID: eventID, MutationID: planID, RequestDigest: requestDigest, ActorKind: actor.Kind, ActorID: actor.ID,
@@ -349,7 +349,7 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 	// prevents ambiguous tuples such as ("ab", "c") and ("a", "bc").
 	event.ID = stableApprovalID("apv", owner, idempotencyKey)
 	event.AuditEventID = stableApprovalID("aud", owner, idempotencyKey)
-	event.OccurredAt = s.clock().UTC().Round(0)
+	event.OccurredAt = s.clock().UTC().Truncate(time.Microsecond)
 	if err := ValidateApprovalForPlan(p, event); err != nil {
 		return ApprovalEvent{}, err
 	}
@@ -599,7 +599,7 @@ func (s *Service) begin(ctx context.Context, actor ActorRef, requestedOwner Owne
 	return OwnerScope{}, ErrForbidden
 }
 func (s *Service) appendAuditOutcome(ctx context.Context, orgID, eventID string, result audit.CriticalResult, revision uint64, reason string) error {
-	out := audit.CriticalOutcome{EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: s.clock().UTC().Round(0)}
+	out := audit.CriticalOutcome{EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: s.clock().UTC().Truncate(time.Microsecond)}
 	err := s.audit.AppendOutcome(context.WithoutCancel(ctx), out)
 	if err == nil {
 		return nil
