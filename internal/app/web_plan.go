@@ -356,7 +356,7 @@ func (a *App) webPlanFindPlan(ctx context.Context, svc *plan.Service, actor plan
 }
 
 func (a *App) webPlanCommitDraft(ctx context.Context, svc *plan.Service, actor plan.ActorRef, id string, revision uint64, key string) (plan.Plan, error) {
-	owners := a.webPlanOwnerCandidates(auth.PermOperate)
+	owners := a.webPlanOwnerCandidates(auth.PermRead)
 	if len(owners) == 0 {
 		return plan.Plan{}, plan.ErrForbidden
 	}
