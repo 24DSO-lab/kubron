@@ -228,7 +228,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 			Actions: []plan.ActionInput{{
 				Action: plan.ActionRef{ID: "action.test", Version: 1}, SchemaVersion: 1,
 				CanonicalInputs: json.RawMessage(`{"kind":"Deployment","name":"workload","namespace":"default"}`),
-				InputDigest:     plan.Digest([]byte("normalized-input")),
+				InputDigest:     plan.Digest([]byte(`{"kind":"Deployment","name":"workload","namespace":"default"}`)),
 			}},
 		},
 		CatalogVersion: plan.Digest([]byte("catalog")),
