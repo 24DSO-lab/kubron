@@ -1782,9 +1782,14 @@ func TestPostgresTeamPlanRevisionVectorRejectsAutonomyFactOwnedByAnotherTeam(t *
 		owner.OrganizationID, owner.TeamID, policyID); err != nil {
 		t.Fatal(err)
 	}
+	var otherTeamID string
+	if err := s.pool.QueryRow(ctx, `INSERT INTO teams (org_id,name) VALUES ($1,'another-team-for-plan-revision') RETURNING id`,
+		owner.OrganizationID).Scan(&otherTeamID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_heads
 		(kind,owner_kind,owner_org_id,owner_team_id,id,revision,lifecycle,profile_id)
-		VALUES ('policy','team',$1,'another-team',$2,1,'active','')`, owner.OrganizationID, policyID); err != nil {
+		VALUES ('policy','team',$1,$2,$3,1,'active','')`, owner.OrganizationID, otherTeamID, policyID); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := s.pool.Begin(ctx)
