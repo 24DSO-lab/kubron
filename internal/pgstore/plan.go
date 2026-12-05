@@ -677,7 +677,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		if len(expectedPolicies) != 0 || len(decision.Policies) != 0 ||
 			len(decision.Profiles) != 0 || len(decision.Bindings) != 0 ||
 			decision.Decision != string(autonomy.Observe) || decision.Allowed ||
-			decision.MutatingAllowed || decision.Risk != 0 || !containsPlanReason(decision.ReasonCodes, "no_applicable_policy") {
+			decision.MutatingAllowed || decision.Risk != 0 || !planHasReason(decision.ReasonCodes, "no_applicable_policy") {
 			return plan.ErrConflict
 		}
 		return nil
@@ -689,6 +689,15 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		return plan.ErrConflict
 	}
 	return nil
+}
+
+func planHasReason(reasons []string, want string) bool {
+	for _, reason := range reasons {
+		if reason == want {
+			return true
+		}
+	}
+	return false
 }
 
 func planFactRefsEqual(actual []plan.PolicyFactRef, expected map[string]uint64) bool {
