@@ -531,7 +531,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		)
 		ORDER BY h.kind,h.id`, owner.OrganizationID, string(owner.Kind), owner.TeamID)
 	if err != nil {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: query Autonomy heads: %v", plan.ErrUnavailable, err)
 	}
 	for rows.Next() {
 		var kind, id, lifecycle, ownerKind, ownerTeamID string
@@ -539,7 +539,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		var doc []byte
 		if err := rows.Scan(&kind, &id, &revision, &lifecycle, &doc, &ownerKind, &ownerTeamID); err != nil {
 			rows.Close()
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: scan Autonomy head: %v", plan.ErrUnavailable, err)
 		}
 		if doc == nil {
 			rows.Close()
@@ -549,7 +549,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		if !(recordOwner.Kind == autonomy.OwnerOrganization && recordOwner.TeamID == "") &&
 			!(owner.Kind == plan.OwnerTeam && recordOwner.Kind == autonomy.OwnerTeam && recordOwner.TeamID == owner.TeamID) {
 			rows.Close()
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: Autonomy head owner mismatch kind=%q team=%q plan_owner=%q/%q", plan.ErrUnavailable, ownerKind, ownerTeamID, owner.Kind, owner.TeamID)
 		}
 		switch kind {
 		case "policy":
@@ -561,7 +561,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			}
 			if policyIDs[v.ID] {
 				rows.Close()
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: duplicate Autonomy Policy id=%q", plan.ErrUnavailable, v.ID)
 			}
 			policyIDs[v.ID] = true
 			policies = append(policies, v)
@@ -574,7 +574,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			}
 			if profileIDs[v.ID] {
 				rows.Close()
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: duplicate Autonomy Profile id=%q", plan.ErrUnavailable, v.ID)
 			}
 			profileIDs[v.ID] = true
 			profiles = append(profiles, v)
@@ -587,13 +587,13 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			}
 			if bindingIDs[v.ID] {
 				rows.Close()
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: duplicate Autonomy Binding id=%q", plan.ErrUnavailable, v.ID)
 			}
 			bindingIDs[v.ID] = true
 			bindings = append(bindings, v)
 		default:
 			rows.Close()
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: unsupported Autonomy fact kind=%q", plan.ErrUnavailable, kind)
 		}
 	}
 	rows.Close()
