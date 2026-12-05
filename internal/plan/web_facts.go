@@ -170,8 +170,12 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 			return TrustedPlanFacts{}, ErrForbidden
 		}
 		if disableLogsValue, exists := input["disableLogs"]; exists {
-			if _, ok := disableLogsValue.(bool); !ok {
+			disableLogs, ok := disableLogsValue.(bool)
+			if !ok {
 				return TrustedPlanFacts{}, ErrInvalid
+			}
+			if !disableLogs && r.d.AuthorizeCluster(auth.PermDiagnosticsLogs, tid.ClusterID) != nil {
+				return TrustedPlanFacts{}, ErrForbidden
 			}
 		}
 		targetRef := authorization.TargetRef{
