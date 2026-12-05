@@ -987,6 +987,18 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	}); err != nil {
 		t.Fatalf("create ServicePrincipal action-specific Grant: %v", err)
 	}
+	if err := initiator.auth.AuthorizeCluster(auth.PermRead, "web-plan-service-cluster"); err != nil {
+		t.Fatalf("session cluster read authorization for ServicePrincipal target unavailable: %v", err)
+	}
+	serviceDecision, err := grantEvaluator.EvaluateKubronGrant(ctx, authorization.GrantRequest{
+		Principal: servicePrincipal.Ref, OperationID: normalizedOperation.Operation.ID,
+		ActionID: normalizedOperation.Actions[0].Action.ID,
+		Target: authorization.TargetRef{ClusterID: "web-plan-service-cluster", Version: "v1", Resource: "pods",
+			Namespace: "default", Name: "worker", UID: "web-plan-service-pod-uid"},
+	})
+	if err != nil || !serviceDecision.Granted {
+		t.Fatalf("evaluate ServicePrincipal delegation and Grant: decision=%+v err=%v", serviceDecision, err)
+	}
 	serviceFacts, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor,
 		plan.TargetSelection{SnapshotRef: serviceSnapshot.ID}, normalizedOperation)
 	if err != nil {
