@@ -508,11 +508,17 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 	}
 	var snapshotDoc []byte
 	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: read TargetSnapshot %q: %v", plan.ErrUnavailable, p.Payload.Target.SnapshotRef, err)
 	}
 	var snapshot target.TargetSnapshot
-	if !strictJSON(snapshotDoc, &snapshot) || snapshot.Validate() != nil || len(snapshot.Targets) != 1 {
-		return plan.ErrUnavailable
+	if !strictJSON(snapshotDoc, &snapshot) {
+		return fmt.Errorf("%w: invalid TargetSnapshot document %q", plan.ErrUnavailable, p.Payload.Target.SnapshotRef)
+	}
+	if err := snapshot.Validate(); err != nil {
+		return fmt.Errorf("%w: invalid TargetSnapshot %q: %v", plan.ErrUnavailable, p.Payload.Target.SnapshotRef, err)
+	}
+	if len(snapshot.Targets) != 1 {
+		return fmt.Errorf("%w: TargetSnapshot %q has %d targets", plan.ErrUnavailable, p.Payload.Target.SnapshotRef, len(snapshot.Targets))
 	}
 	resolved := snapshot.Targets[0]
 	var policies []autonomy.Policy
