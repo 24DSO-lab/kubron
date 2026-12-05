@@ -875,6 +875,54 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil {
 		t.Fatalf("normalize built-in Web Plan operation: %v", err)
 	}
+
+	// The production Web resolver must combine both permitted owner namespaces
+	// for a Team-owned Plan and preserve each exact Policy revision.
+	orgPolicy, err := adminView.autonomy.CreatePolicy(ctx,
+		autonomy.Actor{Kind: autonomy.ActorUser, ID: adminUser.ID},
+		autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: pg.OrgID()},
+		autonomy.PolicyInput{
+			Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: pg.OrgID()},
+			Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
+		})
+	if err != nil {
+		t.Fatalf("create applicable Organization Policy through production Autonomy Service: %v", err)
+	}
+	teamPolicy, err := initiator.autonomy.CreatePolicy(ctx,
+		autonomy.Actor{Kind: autonomy.ActorUser, ID: initiatorUser.ID},
+		autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID},
+		autonomy.PolicyInput{
+			Scope: autonomy.ScopeRef{
+				Kind: autonomy.ScopeAction, OrganizationID: pg.OrgID(), TeamID: team.ID,
+				ClusterID: "web-plan-cluster", ObjectUID: "web-plan-pod-uid",
+				ActionID: "incident.open", ActionVersion: 1,
+			},
+			Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
+		})
+	if err != nil {
+		t.Fatalf("create applicable Team Policy through production Autonomy Service: %v", err)
+	}
+	resolvedPolicies, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor,
+		plan.TargetSelection{SnapshotRef: snapshot.ID}, normalizedOperation)
+	if err != nil {
+		t.Fatalf("resolve Organization and Team Policies through production Web resolver: %v", err)
+	}
+	if len(resolvedPolicies.Policy.Policies) != 2 || len(resolvedPolicies.Policy.ActionDecisions) != 1 ||
+		len(resolvedPolicies.Policy.ActionDecisions[0].Policies) != 2 {
+		t.Fatalf("Team Plan resolver did not include both Policy references: %#v", resolvedPolicies.Policy)
+	}
+	policyRevisions := make(map[string]uint64, len(resolvedPolicies.Policy.Policies))
+	for _, ref := range resolvedPolicies.Policy.Policies {
+		policyRevisions[ref.Ref] = ref.Revision
+	}
+	if policyRevisions[orgPolicy.ID] != orgPolicy.Revision || policyRevisions[teamPolicy.ID] != teamPolicy.Revision {
+		t.Fatalf("Team Plan resolver lost exact Organization/Team Policy revisions: %#v", policyRevisions)
+	}
+	if resolvedPolicies.Policy.ActionDecisions[0].Policies[0].Ref != resolvedPolicies.Policy.Policies[0].Ref ||
+		resolvedPolicies.Policy.ActionDecisions[0].Policies[1].Ref != resolvedPolicies.Policy.Policies[1].Ref {
+		t.Fatalf("per-Action Policy references differ from the complete Policy union: %#v", resolvedPolicies.Policy.ActionDecisions)
+	}
+
 	// Exercise the Web resolver's independent diagnostics-log gate with the real
 	// PostgreSQL-backed sources and current session. The injected deny is limited
 	// to diagnostics.logs so the test isolates that permission from operate/read.
