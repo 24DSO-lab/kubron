@@ -522,7 +522,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 	profileIDs := make(map[string]bool)
 	bindingIDs := make(map[string]bool)
 	rows, err := tx.Query(ctx, `SELECT h.kind,h.id,h.revision,h.lifecycle,r.doc,h.owner_kind,h.owner_team_id
-		FROM autonomy_heads h JOIN autonomy_revisions r
+		FROM autonomy_heads h LEFT JOIN autonomy_revisions r
 		  ON r.kind=h.kind AND r.owner_org_id=h.owner_org_id AND r.owner_team_id=h.owner_team_id
 		 AND r.id=h.id AND r.revision=h.revision
 		WHERE h.owner_org_id=$1 AND (
@@ -540,6 +540,10 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		if err := rows.Scan(&kind, &id, &revision, &lifecycle, &doc, &ownerKind, &ownerTeamID); err != nil {
 			rows.Close()
 			return plan.ErrUnavailable
+		}
+		if doc == nil {
+			rows.Close()
+			return plan.ErrConflict
 		}
 		recordOwner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(ownerKind), OrganizationID: owner.OrganizationID, TeamID: ownerTeamID}
 		if !(recordOwner.Kind == autonomy.OwnerOrganization && recordOwner.TeamID == "") &&
