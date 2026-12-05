@@ -151,7 +151,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	targetID := p.Payload.Target.TargetGroupID
 	targetRevision := p.Payload.Target.TargetGroupRevision
 	if targetID == "" || targetRevision == 0 {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: missing target group revision", plan.ErrUnavailable)
 	}
 
 	if catalogVersion == "" || p.Payload.CatalogVersion != catalogVersion {
@@ -181,7 +181,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			expected["autonomy-binding/"+ref.Ref] = ref.Revision
 		}
 	default:
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: unsupported Policy decision version", plan.ErrUnavailable)
 	}
 	identityBindings := make(map[string]plan.IdentityBinding, len(p.Payload.Identities))
 	principalBindings := make(map[string]identity.PrincipalRef, len(p.Payload.Identities))
@@ -204,11 +204,11 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		if binding.CredentialVersion > 0 {
 			expected["credential/"+binding.CredentialBindingRef] = binding.CredentialVersion
 		} else {
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: missing credential version for binding %q", plan.ErrUnavailable, binding.CredentialBindingRef)
 		}
 		principal, err := decodePlanPrincipalRef(binding.PrincipalRef, owner)
 		if err != nil || principal.OrgID != owner.OrganizationID {
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: decode Plan principal reference %q", plan.ErrUnavailable, binding.PrincipalRef)
 		}
 		if owner.Kind == plan.OwnerTeam {
 			if !(principal.Kind == identity.PrincipalTeam && principal.TeamID == owner.TeamID) &&
@@ -256,7 +256,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 			if err != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: read target-group revision %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
 			if current != item.Value {
 				return plan.ErrConflict
@@ -268,7 +268,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 			if err != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: read Autonomy revision %s/%s: %v", plan.ErrUnavailable, kind, item.Ref, err)
 			}
 			ownerMatches := ownerKind == "organization" && ownerTeamID == ""
 			if owner.Kind == plan.OwnerTeam {
@@ -284,7 +284,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			principalOwner, ownerErr := principal.Owner()
 			if ownerErr != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: resolve principal owner %q", plan.ErrUnavailable, item.Ref)
 			}
 			var current uint64
 			var state, auditEventID string
@@ -299,14 +299,14 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 			if err != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: read technical identity %q: %v", plan.ErrUnavailable, principal.ID, err)
 			}
 			if current != item.Value || state != string(identity.IdentityActive) {
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
 			if auditErr != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: verify identity audit outcome %q: %v", plan.ErrUnavailable, auditEventID, auditErr)
 			}
 			if !succeeded {
 				return plan.ErrConflict
@@ -328,7 +328,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 			if err != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: read credential binding %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
 			if current != item.Value || state != string(identity.BindingActive) ||
 				storedPrincipalKind != string(principal.Kind) || storedPrincipalID != principal.ID ||
@@ -372,7 +372,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 			if err != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: read credential version %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
 			if current != item.Value {
 				return plan.ErrConflict
@@ -401,7 +401,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 			if err != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: read authorization Grant %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
 			if current != item.Value || state != "active" {
 				return plan.ErrConflict
@@ -434,7 +434,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			var grant authorization.Grant
 			if !strictJSON(document, &grant) || grant.Validate() != nil || grant.ID != item.Ref || grant.Revision != item.Value {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: invalid authorization Grant document %q", plan.ErrUnavailable, item.Ref)
 			}
 			validGrants = append(validGrants, grant)
 		case "delegation", "authorization-delegation":
@@ -455,7 +455,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 			if err != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: read authorization Delegation %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
 			// Delegations are granted by, and scoped to, exactly one Team. They can
 			// never authorize an Organization-owned Plan, even when the Team belongs
@@ -481,16 +481,16 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			var delegation authorization.Delegation
 			if !strictJSON(document, &delegation) || delegation.Validate() != nil ||
 				delegation.ID != item.Ref || delegation.Revision != item.Value {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: invalid authorization Delegation document %q", plan.ErrUnavailable, item.Ref)
 			}
 			validDelegations = append(validDelegations, delegation)
 		default:
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: unsupported Plan revision domain %q", plan.ErrUnavailable, item.Domain)
 		}
 		seen[key] = true
 	}
 	if len(seen) != len(expected) {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: revision vector incomplete: seen=%d expected=%d", plan.ErrUnavailable, len(seen), len(expected))
 	}
 	if err := validatePlanAuthorizationCoverage(ctx, tx, owner, p, principalBindings, validGrants, validDelegations, actionFactsResolver); err != nil {
 		return err
