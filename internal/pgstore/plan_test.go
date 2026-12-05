@@ -1528,7 +1528,7 @@ func pgPlanV1NoPolicy(p plan.Plan) plan.Plan {
 		Version: plan.PolicyDecisionVersion, NoApplicablePolicy: true,
 		Decision: string(autonomy.Observe), Allowed: false, MutatingAllowed: false,
 		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-		Risk:      0, ReasonCodes: []string{"no_applicable_policy"},
+		Risk:      0, ReasonCodes: []string{"no_applicable_policy"}, UnknownInputs: []string{"policies"},
 		ActionDecisions: []plan.ActionPolicyDecision{{
 			Action: p.Payload.Operation.Actions[0].Action, Decision: string(autonomy.Observe),
 			Allowed: false, MutatingAllowed: false, Risk: 0,
@@ -1592,24 +1592,41 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	}
 	insertPGAutonomyRevision(t, s, "policy", teamOwner, teamPolicy.ID, "", 1, autonomy.Active, teamPolicy)
 	insertPGAutonomyRevision(t, s, "policy", orgOwner, orgPolicy.ID, "", 1, autonomy.Active, orgPolicy)
+	profileID, bindingID := "team-profile-org-policy-vector", "team-binding-org-policy-vector"
+	profile := autonomy.Profile{
+		ID: profileID, Owner: teamOwner, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+	}
+	binding := autonomy.Binding{
+		ID: bindingID, ProfileID: profileID, Owner: teamOwner,
+		Scope: pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
+		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+	}
+	insertPGAutonomyRevision(t, s, "profile", teamOwner, profileID, "", 1, autonomy.Active, profile)
+	insertPGAutonomyRevision(t, s, "binding", teamOwner, bindingID, profileID, 1, autonomy.Active, binding)
 
 	teamRef := plan.PolicyFactRef{Ref: teamPolicy.ID, Revision: 1}
 	orgRef := plan.PolicyFactRef{Ref: orgPolicy.ID, Revision: 1}
+	profileRef := plan.PolicyFactRef{Ref: profileID, Revision: 1}
+	bindingRef := plan.PolicyFactRef{Ref: bindingID, Revision: 1}
 	refs := []plan.PolicyFactRef{orgRef, teamRef}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].Ref < refs[j].Ref })
 	p.Payload.Policy = plan.PolicyDecision{
 		Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Observe),
 		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-		Policies:  refs, Risk: 0,
+		Policies: refs, Profiles: []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef}, Risk: 0,
 		ActionDecisions: []plan.ActionPolicyDecision{{
 			Action: p.Payload.Operation.Actions[0].Action, Decision: string(autonomy.Observe),
 			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-			Policies:  append([]plan.PolicyFactRef(nil), refs...),
+			Policies: append([]plan.PolicyFactRef(nil), refs...),
+			Profiles: []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef},
 		}},
 	}
 	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items,
 		plan.Revision{Domain: "autonomy-policy", Ref: teamPolicy.ID, Value: 1},
 		plan.Revision{Domain: "autonomy-policy", Ref: orgPolicy.ID, Value: 1},
+		plan.Revision{Domain: "autonomy-profile", Ref: profileID, Value: 1},
+		plan.Revision{Domain: "autonomy-binding", Ref: bindingID, Value: 1},
 	)
 	sort.Slice(p.Payload.Revisions.Items, func(i, j int) bool {
 		if p.Payload.Revisions.Items[i].Domain != p.Payload.Revisions.Items[j].Domain {
