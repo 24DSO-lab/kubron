@@ -37,7 +37,9 @@
     "confirm": "确定吗？",
     "confirmUninstall": "确认移除",
     "degraded": "指标组件运行异常",
-    "reinstall": "重新安装"
+    "reinstall": "重新安装",
+    "description": "Prometheus、Node Exporter 和 kube-state-metrics",
+    "namespace": "kubron-metrics"
   },
   "sso": {
     "title": "OpenID Connect 登录",
