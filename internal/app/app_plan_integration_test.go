@@ -532,7 +532,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if root.planErr != nil || root.criticalAudit == nil {
 		t.Fatalf("production PostgreSQL Plan composition: %v", root.planErr)
 	}
-	adminLogin := ensureWebPostgresTestAdmin(t, root, "web-plan-org-admin")
+	_ = ensureWebPostgresTestAdmin(t, root, "web-plan-org-admin")
 	team, err := root.CreateTeam("plan-lifecycle-team")
 	if err != nil {
 		t.Fatalf("create team: %v", err)
