@@ -669,7 +669,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if _, err := grantService.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: actor, Principal: principal.Ref,
 		Actions:   []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
-		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), TeamIDs: []string{team.ID}},
+		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-cluster"}},
 		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-grant-create",
 	}); err != nil {
 		t.Fatalf("create action-specific technical Grant: %v", err)
