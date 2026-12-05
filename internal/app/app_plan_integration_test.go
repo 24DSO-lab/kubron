@@ -1019,6 +1019,50 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil || serviceCredentialOutcome.Result != audit.CriticalSucceeded {
 		t.Fatalf("resolve successful ServicePrincipal credential audit outcome: outcome=%+v err=%v", serviceCredentialOutcome, err)
 	}
+	teamIdentityList, err := identities.List(ctx, identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: pg.OrgID(), TeamID: team.ID})
+	if err != nil {
+		t.Fatalf("list Team-owned technical identities through resolver service: %v", err)
+	}
+	orgIdentityList, err := identities.List(ctx, identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: pg.OrgID()})
+	if err != nil {
+		t.Fatalf("list Organization-owned technical identities through resolver service: %v", err)
+	}
+	var teamBound, orgBound int
+	for _, item := range teamIdentityList {
+		if item.Ref.Kind != identity.PrincipalTeam {
+			t.Fatalf("Team identity listing returned non-Team principal: %+v", item.Ref)
+		}
+		bindings, listErr := identities.ListBindings(ctx, item.Ref)
+		if listErr != nil {
+			t.Fatalf("list Team principal bindings: %v", listErr)
+		}
+		for _, candidate := range bindings {
+			if candidate.ClusterID == "web-plan-service-cluster" {
+				teamBound++
+			}
+		}
+	}
+	for _, item := range orgIdentityList {
+		if item.Ref.Kind != identity.PrincipalService {
+			continue
+		}
+		bindings, listErr := identities.ListBindings(ctx, item.Ref)
+		if listErr != nil {
+			t.Fatalf("list Organization ServicePrincipal bindings: %v", listErr)
+		}
+		for _, candidate := range bindings {
+			if candidate.ClusterID == "web-plan-service-cluster" {
+				orgBound++
+				if item.Ref != servicePrincipal.Ref || candidate.ID != serviceBinding.ID || candidate.State != identity.BindingActive {
+					t.Fatalf("unexpected Organization ServicePrincipal candidate: principal=%+v binding=%+v", item.Ref, candidate)
+				}
+			}
+		}
+	}
+	if teamBound != 0 || orgBound != 1 {
+		t.Fatalf("resolver candidate enumeration mismatch: Team-bound=%d Organization-bound=%d Team identities=%+v Organization identities=%+v",
+			teamBound, orgBound, teamIdentityList, orgIdentityList)
+	}
 	serviceFacts, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor,
 		plan.TargetSelection{SnapshotRef: serviceSnapshot.ID}, normalizedOperation)
 	if err != nil {
