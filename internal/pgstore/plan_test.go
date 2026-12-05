@@ -957,12 +957,12 @@ func TestPostgresPlanCommitRollsBackWhenIdempotencyWriteFails(t *testing.T) {
 func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
+	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	p, _, requestDigest := pgPlanFixtureForOwner(t, s, "plan-team-owner", "audit-plan-team-owner", teamOwner)
 	repo, err := s.PlanRepository()
 	if err != nil {
 		t.Fatal(err)
 	}
-	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
-	p, _, requestDigest := pgPlanFixtureForOwner(t, s, "plan-team-owner", "audit-plan-team-owner", teamOwner)
 	diagnosticTx, err := s.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
