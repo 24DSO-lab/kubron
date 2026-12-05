@@ -1777,6 +1777,12 @@ func TestPostgresPlanNoApplicablePolicyCannotGainPermissionFromBindingAlone(t *t
 		Scope:    pgPlanActionScope(owner, "uid-no-policy-no-escalation"),
 		Revision: 1, Lifecycle: autonomy.Active, Provenance: pgPlanAutonomyProvenance(now),
 	}
+	if err := profile.Validate(); err != nil {
+		t.Fatalf("validate no-policy Profile fixture: %v", err)
+	}
+	if err := binding.Validate(); err != nil {
+		t.Fatalf("validate no-policy Binding fixture: %v", err)
+	}
 	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, bindingID, profileID, 1, autonomy.Active, binding)
 	refreshPGPlanFence(t, s, &p)
