@@ -237,7 +237,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		key := item.Domain + "/" + item.Ref
 		want, required := expected[key]
 		if !required {
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: unexpected revision vector item %s", plan.ErrUnavailable, key)
 		}
 		if seen[key] || item.Value != want {
 			return plan.ErrConflict
@@ -280,7 +280,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		case "identity":
 			principal, ok := principalBindings[strings.TrimPrefix(item.Ref, "identity/")]
 			if !ok {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: missing principal binding for identity revision %q", plan.ErrUnavailable, item.Ref)
 			}
 			principalOwner, ownerErr := principal.Owner()
 			if ownerErr != nil {
@@ -315,7 +315,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			binding, ok := identityBindings[item.Ref]
 			principal, principalOK := principalBindings[binding.PrincipalRef]
 			if !ok || !principalOK {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: missing principal or credential binding for revision %q", plan.ErrUnavailable, item.Ref)
 			}
 			var current uint64
 			var state, storedPrincipalKind, storedPrincipalID, storedOrg, storedTeam, clusterID, auditEventID string
@@ -337,7 +337,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
 			if auditErr != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: verify credential-binding audit outcome %q: %v", plan.ErrUnavailable, auditEventID, auditErr)
 			}
 			if !succeeded {
 				return plan.ErrConflict
@@ -347,7 +347,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				SELECT 1 FROM clusters c JOIN teams t ON t.id=c.team_id
 				WHERE c.id=$1 AND t.org_id=$2 AND ($3='' OR t.id=$3))`,
 				clusterID, owner.OrganizationID, owner.TeamID).Scan(&clusterOwned); err != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: verify credential cluster ownership %q: %v", plan.ErrUnavailable, clusterID, err)
 			}
 			if !clusterOwned {
 				return plan.ErrConflict
@@ -355,11 +355,11 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		case "credential":
 			binding, ok := identityBindings[strings.TrimPrefix(item.Ref, "credential/")]
 			if !ok {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: missing binding for credential revision %q", plan.ErrUnavailable, item.Ref)
 			}
 			principal, ok := principalBindings[binding.PrincipalRef]
 			if !ok {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: missing principal for credential revision %q", plan.ErrUnavailable, item.Ref)
 			}
 			var current uint64
 			var auditEventID string
@@ -379,7 +379,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
 			if auditErr != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: verify credential audit outcome %q: %v", plan.ErrUnavailable, auditEventID, auditErr)
 			}
 			if !succeeded {
 				return plan.ErrConflict
@@ -427,7 +427,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
 			if auditErr != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: verify Grant audit outcome %q: %v", plan.ErrUnavailable, auditEventID, auditErr)
 			}
 			if !succeeded {
 				return plan.ErrConflict
@@ -473,7 +473,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
 			if auditErr != nil {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: verify Delegation audit outcome %q: %v", plan.ErrUnavailable, auditEventID, auditErr)
 			}
 			if !succeeded {
 				return plan.ErrConflict
