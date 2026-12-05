@@ -855,6 +855,20 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("compose production trusted facts resolver: %v", err)
 	}
 
+
+	planActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID}
+	planOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID}
+
+	inputs, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizedOperation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
+		plan.OperationRef{ID: "incident.investigate", Version: 1},
+		[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: inputs}})
+	if err != nil {
+		t.Fatalf("normalize built-in Web Plan operation: %v", err)
+	}
 	// Exercise the Web resolver's independent diagnostics-log gate with the real
 	// PostgreSQL-backed sources and current session. The injected deny is limited
 	// to diagnostics.logs so the test isolates that permission from operate/read.
@@ -919,19 +933,6 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("non-boolean disableLogs must remain invalid: %v", err)
 	}
 
-	planActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID}
-	planOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID}
-
-	inputs, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	normalizedOperation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
-		plan.OperationRef{ID: "incident.investigate", Version: 1},
-		[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: inputs}})
-	if err != nil {
-		t.Fatalf("normalize built-in Web Plan operation: %v", err)
-	}
 	teamBPayload := plan.Payload{
 		Operation: normalizedOperation,
 		Target:    plan.TargetBinding{SnapshotRef: teamBSnapshot.ID},
