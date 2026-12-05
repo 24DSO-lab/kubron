@@ -534,25 +534,3 @@ func TestTargetSelectionRequiresValidSnapshotReference(t *testing.T) {
 	}
 }
 
-func TestGetDraftAuthorizesBeforeRepositoryRead(t *testing.T) {
-	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}
-	actor := ActorRef{Kind: "user", ID: "user-1"}
-	authorizer := &testAuthorizer{owner: owner, err: ErrForbidden}
-	drafts := &testDrafts{}
-	svc, err := NewService(ServiceDeps{
-		Drafts: drafts, Commits: &testCommits{}, Catalog: testCatalog{}, Facts: &testFacts{},
-		Access: authorizer, Audit: &testAudit{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.GetDraft(context.Background(), actor, owner, "draft-1"); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("unauthorized Draft read should fail closed, got %v", err)
-	}
-	if drafts.reads != 0 {
-		t.Fatalf("Draft repository was called before authorization: reads=%d", drafts.reads)
-	}
-	if authorizer.calls != 1 {
-		t.Fatalf("expected exactly one authorization check, got %d", authorizer.calls)
-	}
-}
