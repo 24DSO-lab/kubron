@@ -721,14 +721,6 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if _, err := adminView.Login(adminLogin, lifecyclePassword); err != nil {
 		t.Fatalf("login cross-Team Organization Admin session: %v", err)
 	}
-	teamBPayload := plan.Payload{
-		Operation: normalizedOperation,
-		Target:    plan.TargetBinding{SnapshotRef: teamBSnapshot.ID},
-	}
-	if _, err := adminView.CreatePlanDraft(teamBPayload); err == nil {
-		t.Fatal("Organization Admin with Team A operate and Team B read created a Team B Plan Draft")
-	}
-
 	owners := store.NewTargetOwnership(initiator.store)
 	identities, err := identity.NewService(pg.IdentityBackend(), initiator.criticalAudit,
 		webIdentityAdminAuthorizer{app: initiator}, webIdentityClusterOwner{owners: owners})
@@ -874,6 +866,13 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: inputs}})
 	if err != nil {
 		t.Fatalf("normalize built-in Web Plan operation: %v", err)
+	}
+	teamBPayload := plan.Payload{
+		Operation: normalizedOperation,
+		Target:    plan.TargetBinding{SnapshotRef: teamBSnapshot.ID},
+	}
+	if _, err := adminView.CreatePlanDraft(teamBPayload); err == nil {
+		t.Fatal("Organization Admin with Team A operate and Team B read created a Team B Plan Draft")
 	}
 	selection := plan.TargetSelection{SnapshotRef: snapshot.ID}
 	if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor, selection, normalizedOperation); err != nil {
