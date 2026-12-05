@@ -1188,4 +1188,7 @@
   "{p0}: conflicting action input": "{p0}：Action 输入冲突",
   "storedClusterCredentialCannotBeReadWithConfiguredKeys": "无法使用已配置的密钥读取已存储的集群凭据：{p0}",
   "storedTechnicalCredentialCannotBeReadWithConfiguredKeys": "无法使用已配置的密钥读取已存储的技术凭据：{p0}"
+  "{p0}: invalid Draft document JSON": "{p0}：Draft 文档 JSON 无效",
+  "{p0}: invalid Draft document: {p1}": "{p0}：Draft 文档无效：{p1}",
+  "{p0}: Draft document/index mismatch": "{p0}：Draft 文档与索引字段不一致"
 }
