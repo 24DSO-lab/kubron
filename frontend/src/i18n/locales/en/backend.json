@@ -1184,4 +1184,7 @@
   "{p0}: conflicting action input": "{p0}: conflicting action input",
   "storedClusterCredentialCannotBeReadWithConfiguredKeys": "a stored cluster credential cannot be read with the configured keys: {p0}",
   "storedTechnicalCredentialCannotBeReadWithConfiguredKeys": "a stored technical credential cannot be read with the configured keys: {p0}"
+  "{p0}: invalid Draft document JSON": "{p0}: invalid Draft document JSON",
+  "{p0}: invalid Draft document: {p1}": "{p0}: invalid Draft document: {p1}",
+  "{p0}: Draft document/index mismatch": "{p0}: Draft document/index mismatch"
 }
