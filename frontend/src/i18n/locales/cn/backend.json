@@ -1185,5 +1185,7 @@
   "{p0}: action reference": "{p0}：Action 引用",
   "{p0}: duplicate action reference": "{p0}：Action 引用重复",
   "{p0}: action scope does not match exact action reference": "{p0}：Action 作用域与精确的 Action 引用不匹配",
-  "{p0}: conflicting action input": "{p0}：Action 输入冲突"
+  "{p0}: conflicting action input": "{p0}：Action 输入冲突",
+  "storedClusterCredentialCannotBeReadWithConfiguredKeys": "无法使用已配置的密钥读取已存储的集群凭据：{p0}",
+  "storedTechnicalCredentialCannotBeReadWithConfiguredKeys": "无法使用已配置的密钥读取已存储的技术凭据：{p0}"
 }
