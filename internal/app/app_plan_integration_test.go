@@ -659,6 +659,12 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err := root.auth.AuthorizeCluster(auth.PermOperate, "web-plan-team-b-cluster"); err == nil {
 		t.Fatal("Organization Admin Team A operate incorrectly authorized Team B cluster")
 	}
+	if err := root.auth.AuthorizeCluster(auth.PermDiagnosticsLogs, "web-plan-cluster"); err != nil {
+		t.Fatalf("Team A diagnostics.logs should be available to Operator: %v", err)
+	}
+	if err := root.auth.AuthorizeCluster(auth.PermDiagnosticsLogs, "web-plan-team-b-cluster"); err == nil {
+		t.Fatal("Team A diagnostics.logs incorrectly authorized Team B cluster")
+	}
 
 	if _, err := root.auth.CreateUser("plan-team-b-admin", lifecyclePassword, auth.RoleUser); err != nil {
 		t.Fatalf("create Team B administrator: %v", err)
