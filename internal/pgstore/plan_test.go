@@ -18,8 +18,8 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
-	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -1579,7 +1579,7 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	teamPolicyID := p.Payload.Policy.PolicyRef
 	orgPolicyID := "org-policy-team-plan-vector"
 	teamPolicy := autonomy.Policy{
-		ID: teamPolicyID, Owner: teamOwner, Scope: pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
+		ID: teamPolicyID, Owner: teamOwner, Scope:    pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
 		Revision:    1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
@@ -1613,11 +1613,11 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	p.Payload.Policy = plan.PolicyDecision{
 		Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Observe),
 		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-		Policies: refs, Profiles: []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef}, Risk: 0,
+		Policies:  refs, Profiles:  []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef}, Risk: 0,
 		ActionDecisions: []plan.ActionPolicyDecision{{
 			Action: p.Payload.Operation.Actions[0].Action, Decision: string(autonomy.Observe),
 			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Observe, MaxRisk: 0},
-			Policies: append([]plan.PolicyFactRef(nil), refs...),
+			Policies:  append([]plan.PolicyFactRef(nil), refs...),
 			Profiles: []plan.PolicyFactRef{profileRef}, Bindings: []plan.PolicyFactRef{bindingRef},
 		}},
 	}
@@ -1736,7 +1736,7 @@ func TestPostgresPlanNoApplicablePolicyCannotGainPermissionFromBindingAlone(t *t
 	}
 	binding := autonomy.Binding{
 		ID: bindingID, ProfileID: profileID, Owner: ownerScope,
-		Scope: pgPlanActionScope(owner, "uid-no-policy-no-escalation"),
+		Scope:    pgPlanActionScope(owner, "uid-no-policy-no-escalation"),
 		Revision: 1, Lifecycle: autonomy.Active, Provenance: pgPlanAutonomyProvenance(now),
 	}
 	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
@@ -1822,4 +1822,3 @@ func TestPostgresTeamPlanRevisionVectorRejectsAmbiguousAutonomyFactOwner(t *test
 		t.Fatalf("ambiguous Organization/Team autonomy ID was accepted: %v", err)
 	}
 }
-
