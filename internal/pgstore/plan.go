@@ -264,7 +264,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		case "autonomy-policy", "autonomy-profile", "autonomy-binding":
 			kind := strings.TrimPrefix(item.Domain, "autonomy-")
 			current, lifecycle, ownerKind, ownerTeamID, err := readPlanAutonomyHead(ctx, tx, owner, kind, item.Ref)
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, plan.ErrConflict) {
 				return plan.ErrConflict
 			}
 			if err != nil {
