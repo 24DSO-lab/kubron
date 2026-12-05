@@ -1522,6 +1522,32 @@ func insertPGAutonomyRevision(t *testing.T, s *Store, kind string, owner autonom
 	}
 }
 
+func deletePGPlanFixturePolicy(t *testing.T, s *Store, owner plan.OwnerScope, policyID string) {
+	t.Helper()
+	result, err := s.pool.Exec(context.Background(), `DELETE FROM autonomy_heads
+		WHERE kind='policy' AND owner_org_id=$1 AND owner_team_id=$2 AND id=$3`,
+		owner.OrganizationID, owner.TeamID, policyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RowsAffected() != 1 {
+		t.Fatalf("deleted %d fixture Policy heads, want 1", result.RowsAffected())
+	}
+}
+
+func refreshPGPlanFence(t *testing.T, s *Store, p *plan.Plan) {
+	t.Helper()
+	if err := s.pool.QueryRow(context.Background(), `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
+		p.Owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := plan.PayloadDigest(p.Payload)
+	if err != nil {
+		t.Fatalf("refresh Plan payload digest: %v", err)
+	}
+	p.Digest = digest
+}
+
 func pgPlanV1NoPolicy(p plan.Plan) plan.Plan {
 	p.Payload.Policy = plan.PolicyDecision{
 		Version: plan.PolicyDecisionVersion, NoApplicablePolicy: true,
@@ -1660,17 +1686,35 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 func TestPostgresPlanNoApplicablePolicyCommitsWithoutAutonomyFacts(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixture(t, s, "no-policy-no-facts", "audit-no-policy-no-facts")
+	deletePGPlanFixturePolicy(t, s, owner, p.Payload.Policy.PolicyRef)
 	p = pgPlanV1NoPolicy(p)
+	refreshPGPlanFence(t, s, &p)
 	if err := p.Validate(); err != nil {
 		t.Fatalf("validate no-policy Observe Plan: %v", err)
 	}
 	commitPGPlan(t, s, p, owner, requestDigest, "no-policy-no-facts-commit")
 }
 
+func TestPostgresPlanNoApplicablePolicyFailsClosedForDamagedPolicyDocument(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixtureForOwner(t, s, "no-policy-damaged-policy", "audit-no-policy-damaged-policy",
+		plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID})
+	// pgPlanFixtureForOwner intentionally creates a live Policy head without its
+	// current immutable document. NoApplicablePolicy must not hide that corruption.
+	p = pgPlanV1NoPolicy(p)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("validate no-policy Observe Plan with dangling head: %v", err)
+	}
+	if _, err := commitPGPlanExpectError(t, s, p, owner, requestDigest, "no-policy-damaged-policy-commit"); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("missing current Policy document commit = %v, want conflict", err)
+	}
+}
+
 func TestPostgresPlanNoApplicablePolicyAllowsValidBindingAndProfileWithoutRefs(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixtureForOwner(t, s, "no-policy-with-facts", "audit-no-policy-with-facts",
 		plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID})
+	deletePGPlanFixturePolicy(t, s, owner, p.Payload.Policy.PolicyRef)
 	p = pgPlanV1NoPolicy(p)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	ownerScope := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
@@ -1685,11 +1729,7 @@ func TestPostgresPlanNoApplicablePolicyAllowsValidBindingAndProfileWithoutRefs(t
 	}
 	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, bindingID, profileID, 1, autonomy.Active, binding)
-	if err := s.pool.QueryRow(context.Background(), `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
-		owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil {
-		t.Fatal(err)
-	}
-	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	refreshPGPlanFence(t, s, &p)
 	if err := p.Validate(); err != nil {
 		t.Fatalf("validate no-policy Plan with independent Binding/Profile: %v", err)
 	}
@@ -1700,6 +1740,7 @@ func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *te
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixtureForOwner(t, s, "no-policy-missing-profile", "audit-no-policy-missing-profile",
 		plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID})
+	deletePGPlanFixturePolicy(t, s, owner, p.Payload.Policy.PolicyRef)
 	p = pgPlanV1NoPolicy(p)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	ownerScope := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
@@ -1709,11 +1750,7 @@ func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *te
 		Provenance: pgPlanAutonomyProvenance(now),
 	}
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, binding.ID, binding.ProfileID, 1, autonomy.Active, binding)
-	if err := s.pool.QueryRow(context.Background(), `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`,
-		owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil {
-		t.Fatal(err)
-	}
-	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	refreshPGPlanFence(t, s, &p)
 	if err := p.Validate(); err != nil {
 		t.Fatalf("validate syntactically valid no-policy Plan: %v", err)
 	}
@@ -1726,6 +1763,7 @@ func TestPostgresPlanNoApplicablePolicyCannotGainPermissionFromBindingAlone(t *t
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
 	p, _, _ := pgPlanFixtureForOwner(t, s, "no-policy-no-escalation", "audit-no-policy-no-escalation", owner)
+	deletePGPlanFixturePolicy(t, s, owner, p.Payload.Policy.PolicyRef)
 	p = pgPlanV1NoPolicy(p)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	ownerScope := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
@@ -1741,6 +1779,7 @@ func TestPostgresPlanNoApplicablePolicyCannotGainPermissionFromBindingAlone(t *t
 	}
 	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, bindingID, profileID, 1, autonomy.Active, binding)
+	refreshPGPlanFence(t, s, &p)
 	for _, mode := range []autonomy.Mode{autonomy.Assisted, autonomy.Autonomous} {
 		decision := p.Payload.Policy
 		decision.Decision = string(mode)
