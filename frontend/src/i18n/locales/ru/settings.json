@@ -37,9 +37,7 @@
     "confirm": "Вы уверены?",
     "confirmUninstall": "Подтвердить удаление",
     "degraded": "Стек метрик неработоспособен",
-    "reinstall": "Переустановить",
-    "description": "Prometheus, Node Exporter и kube-state-metrics",
-    "namespace": "kubron-metrics"
+    "reinstall": "Переустановить"
   },
   "sso": {
     "title": "Вход через OpenID Connect",
