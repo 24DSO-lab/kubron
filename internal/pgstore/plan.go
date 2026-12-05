@@ -712,12 +712,17 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	rows, err := tx.Query(ctx, `SELECT grant_id,revision,state,document FROM authorization_grants
 		WHERE org_id=$1 AND principal_kind=$2 AND principal_id=$3 AND team_id=$4 AND state='active'
 		ORDER BY grant_id`, principal.OrgID, string(principal.Kind), principal.ID, principal.TeamID)
-	if err != nil { return plan.ErrUnavailable }
+	if err != nil {
+		return plan.ErrUnavailable
+	}
 	for rows.Next() {
 		var id, state string
 		var revision int64
 		var document []byte
-		if err := rows.Scan(&id, &revision, &state, &document); err != nil { rows.Close(); return plan.ErrUnavailable }
+		if err := rows.Scan(&id, &revision, &state, &document); err != nil {
+			rows.Close()
+			return plan.ErrUnavailable
+		}
 		var grant authorization.Grant
 		if !strictJSON(document, &grant) || grant.Validate() != nil || grant.ID != id ||
 			grant.Revision != uint64(revision) || string(grant.State) != state || grant.Principal != principal {
@@ -727,19 +732,26 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		allGrants = append(allGrants, grant)
 	}
 	rows.Close()
-	if err := rows.Err(); err != nil { return plan.ErrUnavailable }
+	if err := rows.Err(); err != nil {
+		return plan.ErrUnavailable
+	}
 
 	allDelegations := make([]authorization.Delegation, 0)
 	if principal.Kind == identity.PrincipalService {
 		rows, err = tx.Query(ctx, `SELECT delegation_id,revision,state,owner_team_id,document FROM authorization_delegations
 			WHERE org_id=$1 AND service_principal_id=$2 AND owner_team_id=$3 AND state='active' ORDER BY delegation_id`,
 			principal.OrgID, principal.ID, teamID)
-		if err != nil { return plan.ErrUnavailable }
+		if err != nil {
+		return plan.ErrUnavailable
+	}
 		for rows.Next() {
 			var id, state, ownerTeamID string
 			var revision int64
 			var document []byte
-			if err := rows.Scan(&id, &revision, &state, &ownerTeamID, &document); err != nil { rows.Close(); return plan.ErrUnavailable }
+			if err := rows.Scan(&id, &revision, &state, &ownerTeamID, &document); err != nil {
+				rows.Close()
+				return plan.ErrUnavailable
+			}
 			var delegation authorization.Delegation
 			if !strictJSON(document, &delegation) || delegation.Validate() != nil ||
 				delegation.ID != id || delegation.Revision != uint64(revision) ||
@@ -751,18 +763,22 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 			allDelegations = append(allDelegations, delegation)
 		}
 		rows.Close()
-		if err := rows.Err(); err != nil { return plan.ErrUnavailable }
+		if err := rows.Err(); err != nil {
+		return plan.ErrUnavailable
+	}
 	}
 
 	expectedGrants := make(map[string]uint64)
 	expectedDelegations := make(map[string]uint64)
 	targetRef := authorization.TargetRef{
-		ClusterID:t.ClusterID, Group:t.Group, Version:t.Version, Resource:t.Resource,
-		Namespace:t.Namespace, Name:t.Name, UID:t.UID,
+		ClusterID: t.ClusterID, Group: t.Group, Version: t.Version, Resource: t.Resource,
+		Namespace: t.Namespace, Name: t.Name, UID: t.UID,
 	}
 	for _, actionInput := range p.Payload.Operation.Actions {
 		destructive, err := actionFactsResolver(p.Payload.Operation.Operation.ID, actionInput.Action.ID)
-		if err != nil || destructive { return plan.ErrForbidden }
+		if err != nil || destructive {
+			return plan.ErrForbidden
+		}
 		input := map[string]any{}
 		if err := json.Unmarshal(actionInput.CanonicalInputs, &input); err != nil ||
 			input["kind"] != t.Kind || input["namespace"] != t.Namespace || input["name"] != t.Name {
@@ -779,10 +795,14 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 					continue
 				}
 				succeeded, err := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, delegation.LastAuditEventID)
-				if err != nil || !succeeded { return plan.ErrUnavailable }
+				if err != nil || !succeeded {
+				return plan.ErrUnavailable
+			}
 				matching = append(matching, delegation)
 			}
-			if len(matching) != 1 { return plan.ErrConflict }
+			if len(matching) != 1 {
+				return plan.ErrConflict
+			}
 			expectedDelegations[matching[0].ID] = matching[0].Revision
 		}
 		matched := 0
@@ -794,11 +814,15 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 				continue
 			}
 			succeeded, err := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, grant.LastAuditEventID)
-			if err != nil || !succeeded { return plan.ErrUnavailable }
+			if err != nil || !succeeded {
+				return plan.ErrUnavailable
+			}
 			expectedGrants[grant.ID] = grant.Revision
 			matched++
 		}
-		if matched == 0 { return plan.ErrConflict }
+		if matched == 0 {
+			return plan.ErrConflict
+		}
 	}
 	if !planRevisionRefsEqual(recordedGrants, expectedGrants) ||
 		!planRevisionRefsEqual(recordedDelegations, expectedDelegations) {
@@ -807,11 +831,14 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	return nil
 }
 
-
 func planRevisionRefsEqual(actual, expected map[string]uint64) bool {
-	if len(actual) != len(expected) { return false }
+	if len(actual) != len(expected) {
+		return false
+	}
 	for id, revision := range actual {
-		if expected[id] != revision { return false }
+		if expected[id] != revision {
+			return false
+		}
 	}
 	return true
 }
