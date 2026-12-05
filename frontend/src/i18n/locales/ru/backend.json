@@ -1186,5 +1186,7 @@
   "storedTechnicalCredentialCannotBeReadWithConfiguredKeys": "не удалось прочитать сохранённые технические credentials с настроенными ключами: {p0}",
   "{p0}: invalid Draft document JSON": "{p0}: некорректный JSON документа Draft",
   "{p0}: invalid Draft document: {p1}": "{p0}: некорректный документ Draft: {p1}",
-  "{p0}: Draft document/index mismatch": "{p0}: документ Draft не совпадает с индексированными полями"
+  "{p0}: Draft document/index mismatch": "{p0}: документ Draft не совпадает с индексированными полями",
+  "aStoredClusterCredentialCannotBeReadWithTheConfiguredKeys": "сохранённые учётные данные кластера невозможно прочитать настроенными ключами: {p0}",
+  "aStoredTechnicalCredentialCannotBeReadWithTheConfiguredKeys": "сохранённые технические учётные данные невозможно прочитать настроенными ключами: {p0}"
 }
