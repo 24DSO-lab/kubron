@@ -16,8 +16,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/k8s"
-	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -264,34 +264,53 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 	}
 }
 
-
 func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
 	dsn := os.Getenv("KUBRON_TEST_DATABASE_URL")
-	if dsn == "" { t.Skip("KUBRON_TEST_DATABASE_URL is not configured") }
+	if dsn == "" {
+		t.Skip("KUBRON_TEST_DATABASE_URL is not configured")
+	}
 	ctx := context.Background()
 	key, err := secrets.GenerateKey()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	key.ID = "web-postgres-plan-session-key"
 	keyring, err := secretbox.NewKeyring(key)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	pg, err := pgstore.Open(ctx, dsn, keyring)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(pg.Close)
-	if _, err := pg.Migrate(ctx); err != nil { t.Fatalf("migrate PostgreSQL 16: %v", err) }
-	if err := pg.Init(ctx); err != nil { t.Fatalf("initialize PostgreSQL organization: %v", err) }
+	if _, err := pg.Migrate(ctx); err != nil {
+		t.Fatalf("migrate PostgreSQL 16: %v", err)
+	}
+	if err := pg.Init(ctx); err != nil {
+		t.Fatalf("initialize PostgreSQL organization: %v", err)
+	}
 
 	st := store.FromPostgres(pg)
 	catalog, err := actioncatalog.NewBuiltinCatalog()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := NewApp(nil)
 	SetStore(root, st)
 	SetPlanCatalog(root, catalog)
 	root.initAuthWith(st)
-	if root.authErr != nil { t.Fatalf("initialize production PostgreSQL auth: %v", root.authErr) }
+	if root.authErr != nil {
+		t.Fatalf("initialize production PostgreSQL auth: %v", root.authErr)
+	}
 	root.initTarget()
-	if root.targetErr != nil { t.Fatalf("initialize production Target Service: %v", root.targetErr) }
+	if root.targetErr != nil {
+		t.Fatalf("initialize production Target Service: %v", root.targetErr)
+	}
 	root.initAutonomy()
-	if root.autonomyErr != nil { t.Fatalf("initialize production Autonomy Service: %v", root.autonomyErr) }
+	if root.autonomyErr != nil {
+		t.Fatalf("initialize production Autonomy Service: %v", root.autonomyErr)
+	}
 	root.initPlan()
 	if root.criticalAudit == nil || root.planService != nil {
 		t.Fatalf("PostgreSQL root must hold shared audit infrastructure but no global Plan Service: audit=%v plan=%v", root.criticalAudit != nil, root.planService != nil)
@@ -304,12 +323,16 @@ func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
 	if first == nil || first.planErr != nil || first.planService == nil || !first.webPlan {
 		t.Fatalf("first Web view did not compose production Plan Service: err=%v", first.planErr)
 	}
-	if _, err := first.Login("web-admin", lifecyclePassword); err != nil { t.Fatalf("login first Web view: %v", err) }
+	if _, err := first.Login("web-admin", lifecyclePassword); err != nil {
+		t.Fatalf("login first Web view: %v", err)
+	}
 	second := NewSessionView(root, "web-plan-session-two")
 	if second == nil || second.planErr != nil || second.planService == nil || !second.webPlan {
 		t.Fatalf("second Web view did not compose production Plan Service: err=%v", second.planErr)
 	}
-	if _, err := second.Login("web-admin", lifecyclePassword); err != nil { t.Fatalf("login second Web view: %v", err) }
+	if _, err := second.Login("web-admin", lifecyclePassword); err != nil {
+		t.Fatalf("login second Web view: %v", err)
+	}
 	if first.planService == second.planService || first.planCtx == second.planCtx || first.auth == second.auth {
 		t.Fatal("Web views share session-bound Plan Service, context, or auth session")
 	}
@@ -327,7 +350,9 @@ func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
 		t.Fatalf("logging out one view must not invalidate another view: %v", err)
 	}
 	anonymous := NewSessionView(root, "web-plan-session-anonymous")
-	if anonymous == nil { t.Fatal("anonymous Web view was not created") }
+	if anonymous == nil {
+		t.Fatal("anonymous Web view was not created")
+	}
 	if _, err := anonymous.GetPlanDraft("missing-web-plan-draft"); err == nil {
 		t.Fatal("unauthenticated Web view reached Plan Draft read")
 	}
