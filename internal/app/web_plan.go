@@ -48,36 +48,15 @@ func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, 
 type webIdentityClusterOwner struct{ owners target.OwnershipResolver }
 
 func (r webIdentityClusterOwner) ResolveClusterOwner(ctx context.Context, clusterID string) (identity.OwnerScope, error) {
-	if ctx.Err() != nil || r.owners == nil {
+	if r.owners == nil {
 		return identity.OwnerScope{}, identity.ErrUnavailable
 	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, clusterID)
-	if err != nil || owner.OrgID == "" {
+	if err != nil || owner.OrgID == "" || owner.TeamID == "" {
 		return identity.OwnerScope{}, identity.ErrNotFound
 	}
-	return identityOwnerFromTarget(owner)
+	return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
 }
-
-func identityOwnerFromTarget(owner target.OwnerScope) (identity.OwnerScope, error) {
-	if owner.OrgID == "" {
-		return identity.OwnerScope{}, identity.ErrNotFound
-	}
-	switch owner.Kind {
-	case target.OwnerOrganization:
-		if owner.TeamID != "" {
-			return identity.OwnerScope{}, identity.ErrUnavailable
-		}
-		return identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: owner.OrgID}, nil
-	case target.OwnerTeam:
-		if owner.TeamID == "" {
-			return identity.OwnerScope{}, identity.ErrUnavailable
-		}
-		return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
-	default:
-		return identity.OwnerScope{}, identity.ErrNotFound
-	}
-}
-
 type webAuthorizationOwners struct {
 	app    *App
 	owners target.OwnershipResolver
