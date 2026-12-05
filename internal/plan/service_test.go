@@ -533,4 +533,3 @@ func TestTargetSelectionRequiresValidSnapshotReference(t *testing.T) {
 		t.Fatalf("valid snapshot reference rejected: %v", err)
 	}
 }
-
