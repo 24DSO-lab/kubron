@@ -742,8 +742,8 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 			WHERE org_id=$1 AND service_principal_id=$2 AND owner_team_id=$3 AND state='active' ORDER BY delegation_id`,
 			principal.OrgID, principal.ID, teamID)
 		if err != nil {
-		return plan.ErrUnavailable
-	}
+			return plan.ErrUnavailable
+		}
 		for rows.Next() {
 			var id, state, ownerTeamID string
 			var revision int64
@@ -764,8 +764,8 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-		return plan.ErrUnavailable
-	}
+			return plan.ErrUnavailable
+		}
 	}
 
 	expectedGrants := make(map[string]uint64)
@@ -796,8 +796,8 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 				}
 				succeeded, err := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, delegation.LastAuditEventID)
 				if err != nil || !succeeded {
-				return plan.ErrUnavailable
-			}
+					return plan.ErrUnavailable
+				}
 				matching = append(matching, delegation)
 			}
 			if len(matching) != 1 {
