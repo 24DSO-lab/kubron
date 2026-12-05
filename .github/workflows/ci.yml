@@ -318,7 +318,7 @@ jobs:
         run: |
           psql -c 'CREATE DATABASE kubron_test'
           mkdir -p frontend/dist && touch frontend/dist/.keep
-          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ && go test -race -count=1 -run TestWebPostgresPlanServicesAreSessionBoundInProductionApp ./internal/app/
+          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
 
   # Резервная копия восстанавливается (docs/backup.md): данные (пользователь, команда, кластер с секретом) →
   # pg_dump → пустая БД → сервер с тем же ключом входит и расшифровывает секрет; неверный ключ даёт понятную
