@@ -1427,27 +1427,33 @@ func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTar
 	}
 	if err := s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{
 		EventID: eventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now,
-	}); err != nil { t.Fatal(err) }
+	}); err != nil {
+		t.Fatal(err)
+	}
 	delegation := authorization.Delegation{
 		ID: delegationID, OrgID: owner.OrganizationID, OwnerTeamID: otherTeamID, ServicePrincipal: principal,
 		Actions: []authorization.OperationAction{{OperationID: p.Payload.Operation.Operation.ID, ActionID: p.Payload.Operation.Actions[0].Action.ID}},
 		Targets: authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{otherTeamID}},
-		State: authorization.DelegationActive, Revision: 1, ExpiresAt: now.Add(time.Hour),
-		CreatedBy: identity.ActorRef{Kind: identity.ActorUser, ID: "initiator"},
+		State:          authorization.DelegationActive,
+		Revision:       1,
+		ExpiresAt:      now.Add(time.Hour),
+		CreatedBy:      identity.ActorRef{Kind: identity.ActorUser, ID: "initiator"},
 		LastMutationID: "mutation-" + delegationID, LastAuditEventID: eventID,
 	}
 	if err := delegation.Validate(); err != nil {
 		t.Fatalf("unrelated delegation fixture invalid: %v", err)
 	}
 	document, err := json.Marshal(delegation)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_delegations
 		(delegation_id,org_id,owner_team_id,service_principal_kind,service_principal_id,state,revision,document)
 		VALUES ($1,$2,$3,'service',$4,'active',1,$5::jsonb)`,
 		delegation.ID, owner.OrganizationID, otherTeamID, principal.ID, string(document)); err != nil {
 		t.Fatal(err)
 	}
-	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items, plan.Revision{Domain:"delegation", Ref:delegationID, Value:1})
+	p.Payload.Revisions.Items = append(p.Payload.Revisions.Items, plan.Revision{Domain: "delegation", Ref: delegationID, Value: 1})
 	sort.Slice(p.Payload.Revisions.Items, func(i, j int) bool {
 		if p.Payload.Revisions.Items[i].Domain != p.Payload.Revisions.Items[j].Domain {
 			return p.Payload.Revisions.Items[i].Domain < p.Payload.Revisions.Items[j].Domain
