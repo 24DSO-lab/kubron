@@ -283,9 +283,9 @@ func (a *App) webPlanOwnerCandidates(permission auth.Permission) []plan.OwnerSco
 	return owners
 }
 
-func (a *App) webPlanCheckSnapshotClusters(ctx context.Context, actor plan.ActorRef, permission auth.Permission, snapshotRef string) error {
+func (a *App) webPlanCheckSnapshotClusters(ctx context.Context, actor plan.ActorRef, owner plan.OwnerScope, permission auth.Permission, snapshotRef string) error {
 	if a == nil || a.auth == nil || a.target == nil || ctx.Err() != nil ||
-		actor.Kind != string(identity.ActorUser) || actor.Validate() != nil || snapshotRef == "" {
+		actor.Kind != string(identity.ActorUser) || actor.Validate() != nil || owner.Validate() != nil || snapshotRef == "" {
 		return plan.ErrForbidden
 	}
 	user, err := a.auth.Current()
@@ -293,7 +293,8 @@ func (a *App) webPlanCheckSnapshotClusters(ctx context.Context, actor plan.Actor
 		return plan.ErrForbidden
 	}
 	snapshot, err := a.target.GetSnapshot(ctx, target.Actor{Kind: target.ActorUser, ID: actor.ID}, snapshotRef)
-	if err != nil || snapshot.ID != snapshotRef || snapshot.Validate() != nil || len(snapshot.Targets) == 0 {
+	if err != nil || snapshot.ID != snapshotRef || snapshot.Validate() != nil || len(snapshot.Targets) == 0 ||
+		string(snapshot.Owner.Kind) != string(owner.Kind) || snapshot.Owner.OrgID != owner.OrganizationID || snapshot.Owner.TeamID != owner.TeamID {
 		return plan.ErrForbidden
 	}
 	seen := make(map[string]bool, len(snapshot.Targets))
@@ -326,7 +327,7 @@ func (a *App) webPlanFindDraft(ctx context.Context, svc *plan.Service, actor pla
 		if err != nil {
 			return plan.Draft{}, err
 		}
-		if err := a.webPlanCheckSnapshotClusters(ctx, actor, auth.PermRead, draft.Payload.Target.SnapshotRef); err != nil {
+		if err := a.webPlanCheckSnapshotClusters(ctx, actor, draft.Owner, auth.PermRead, draft.Payload.Target.SnapshotRef); err != nil {
 			return plan.Draft{}, err
 		}
 		return draft, nil
@@ -347,7 +348,7 @@ func (a *App) webPlanFindPlan(ctx context.Context, svc *plan.Service, actor plan
 		if err != nil {
 			return plan.Plan{}, err
 		}
-		if err := a.webPlanCheckSnapshotClusters(ctx, actor, permission, committed.Payload.Target.SnapshotRef); err != nil {
+		if err := a.webPlanCheckSnapshotClusters(ctx, actor, committed.Owner, permission, committed.Payload.Target.SnapshotRef); err != nil {
 			return plan.Plan{}, err
 		}
 		return committed, nil
@@ -371,7 +372,7 @@ func (a *App) webPlanCommitDraft(ctx context.Context, svc *plan.Service, actor p
 		if draft.Revision != revision {
 			return plan.Plan{}, plan.ErrConflict
 		}
-		if err := a.webPlanCheckSnapshotClusters(ctx, actor, auth.PermOperate, draft.Payload.Target.SnapshotRef); err != nil {
+		if err := a.webPlanCheckSnapshotClusters(ctx, actor, owner, auth.PermOperate, draft.Payload.Target.SnapshotRef); err != nil {
 			return plan.Plan{}, err
 		}
 		return svc.CommitDraft(ctx, actor, owner, id, revision, key)
