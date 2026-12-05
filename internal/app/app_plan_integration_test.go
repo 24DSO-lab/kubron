@@ -598,7 +598,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		ID: "web-plan-lifecycle-snapshot", GroupID: group.ID, GroupRevision: group.Revision,
 		Owner: owner, RequestedBy: targetActor, ResolvedAt: now,
 		Coverage: []target.ClusterCoverage{{ClusterID: "c1", Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners: []target.OwnerObservation{{ClusterID: "c1", Owner: owner}},
+		Owners:   []target.OwnerObservation{{ClusterID: "c1", Owner: owner}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
 			ClusterID: "c1", Version: "v1", Kind: "Pod", Resource: "pods",
 			Namespace: "default", Name: "api", UID: "web-plan-pod-uid",
@@ -647,7 +647,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	credentialKey := credential.Key{ClusterID: "c1", Scope: credential.ScopePrincipal,
 		Principal: principal.Ref, BindingID: binding.ID}
 	if _, err := pg.Credentials().Put(ctx, credential.Record{
-		Meta: credential.Meta{Key: credentialKey, Kind: credential.KindStatic, LastAuditEventID: credentialEventID},
+		Meta:   credential.Meta{Key: credentialKey, Kind: credential.KindStatic, LastAuditEventID: credentialEventID},
 		Secret: []byte("web-plan-integration-secret"),
 	}, 0); err != nil {
 		t.Fatalf("persist technical principal credential: %v", err)
@@ -668,8 +668,8 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	}
 	if _, err := grantService.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: actor, Principal: principal.Ref,
-		Actions: []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
-		Targets: authorization.TargetScope{OrgID: pg.OrgID(), TeamIDs: []string{team.ID}},
+		Actions:   []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
+		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), TeamIDs: []string{team.ID}},
 		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-grant-create",
 	}); err != nil {
 		t.Fatalf("create action-specific technical Grant: %v", err)
