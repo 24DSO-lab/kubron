@@ -522,6 +522,10 @@ jobs:
       - run: npm run i18n:check
         working-directory: frontend
 
+      # ESLint (eslint.config.js): ошибки роняют сборку, предупреждения no-explicit-any остаются видимым долгом
+      - run: npm run lint
+        working-directory: frontend
+
       # frontend/wailsjs генерируется из Go-кода и не хранится в репозитории: без него vue-tsc не пройдёт
       - name: Generate Wails bindings
         run: |
