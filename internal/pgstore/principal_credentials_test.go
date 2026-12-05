@@ -76,6 +76,14 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 	if after <= before {
 		t.Fatalf("technical credential mutation did not advance Organization fence: %d -> %d", before, after)
 	}
+	// A legacy wildcard revoke must never cross the tagged-union boundary into
+	// ScopePrincipal records. Technical credentials require an exact typed filter.
+	if revoked, err := store.Revoke(ctx, credential.RevokeFilter{ClusterID: key.ClusterID}); err != nil || revoked != 0 {
+		t.Fatalf("legacy cluster-wide revoke touched technical credentials: revoked=%d err=%v", revoked, err)
+	}
+	if _, err := otherStore.Get(ctx, key); err != nil {
+		t.Fatalf("legacy revoke made technical credential unavailable: %v", err)
+	}
 	if err := otherStore.DeleteIfVersion(ctx, key, 1); !errors.Is(err, credential.ErrVersionConflict) {
 		t.Fatalf("stale delete must conflict, got %v", err)
 	}
@@ -84,5 +92,20 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 	}
 	if _, err := store.Get(ctx, key); !errors.Is(err, credential.ErrNotFound) {
 		t.Fatalf("deleted technical credential remains visible: %v", err)
+	}
+	// The exact typed filter remains the supported way to revoke a technical record.
+	got.Meta = credential.Meta{Key: key, Kind: credential.KindStatic, LastAuditEventID: "audit-principal-credential"}
+	got.Secret = []byte("recreated-secret")
+	if _, err := store.Put(ctx, got, 0); err != nil {
+		t.Fatalf("recreate technical credential for exact revoke: %v", err)
+	}
+	revoked, err := store.Revoke(ctx, credential.RevokeFilter{
+		ClusterID: key.ClusterID, Scope: credential.ScopePrincipal, Principal: principal, BindingID: key.BindingID,
+	})
+	if err != nil || revoked != 1 {
+		t.Fatalf("exact typed revoke = %d, %v; want one record", revoked, err)
+	}
+	if _, err := store.Get(ctx, key); !errors.Is(err, credential.ErrNotFound) {
+		t.Fatalf("exact typed revoke left technical credential visible: %v", err)
 	}
 }
