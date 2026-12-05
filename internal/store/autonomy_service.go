@@ -29,7 +29,7 @@ func NewAutonomyService(st Store, local LocalIdentity) (*autonomy.Service, error
 	if err != nil {
 		return nil, err
 	}
-	return autonomy.NewService(autonomy.Deps{Repos: audited, Access: NewAutonomyAccess(st, local)})
+	return autonomy.NewService(autonomy.Deps{Repos: audited, Reader: repos, Access: NewAutonomyAccess(st, local)})
 }
 
 // autonomyAccess — autonomy.Access поверх той же модели авторизации, что и у групп Target (ADR-0053): правило
