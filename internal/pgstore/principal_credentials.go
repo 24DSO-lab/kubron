@@ -147,19 +147,11 @@ func (c *Credentials) ListPrincipal(ctx context.Context, principal identity.Prin
 }
 
 func (c *Credentials) revokePrincipal(ctx context.Context, f credential.RevokeFilter) (int, error) {
-	if f.IsPrincipal() {
-		if err := f.ValidatePrincipal(); err != nil {
-			return 0, err
-		}
-		tag, err := c.s.pool.Exec(ctx, `DELETE FROM principal_credentials
-			WHERE cluster_id=$1 AND principal_kind=$2 AND principal_id=$3 AND org_id=$4 AND team_id=$5 AND binding_id=$6`,
-			f.ClusterID, string(f.Principal.Kind), f.Principal.ID, f.Principal.OrgID, f.Principal.TeamID, f.BindingID)
-		return int(tag.RowsAffected()), err
-	}
-	if f.Scope == credential.ScopeUser || f.Scope == credential.ScopeTeam || f.OwnerID != "" {
-		return 0, nil
+	if err := f.ValidatePrincipal(); err != nil {
+		return 0, err
 	}
 	tag, err := c.s.pool.Exec(ctx, `DELETE FROM principal_credentials
-		WHERE ($1='' OR cluster_id=$1)`, f.ClusterID)
+		WHERE cluster_id=$1 AND principal_kind=$2 AND principal_id=$3 AND org_id=$4 AND team_id=$5 AND binding_id=$6`,
+		f.ClusterID, string(f.Principal.Kind), f.Principal.ID, f.Principal.OrgID, f.Principal.TeamID, f.BindingID)
 	return int(tag.RowsAffected()), err
 }
