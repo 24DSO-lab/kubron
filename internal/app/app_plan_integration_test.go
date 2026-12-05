@@ -772,6 +772,10 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil {
 		t.Fatalf("normalize built-in Web Plan operation: %v", err)
 	}
+	selection := plan.TargetSelection{SnapshotRef: snapshot.ID}
+	if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor, selection, normalizedOperation); err != nil {
+		t.Fatalf("production trusted facts resolution before Draft create: %v", err)
+	}
 	payload := plan.Payload{Operation: normalizedOperation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID}}
 	draft, err := initiator.CreatePlanDraft(payload)
 	if err != nil {
@@ -780,6 +784,9 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	readDraft, err := initiator.GetPlanDraft(draft.ID)
 	if err != nil || readDraft.Revision != draft.Revision {
 		t.Fatalf("Web GetPlanDraft: %+v, %v", readDraft, err)
+	}
+	if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor, selection, normalizedOperation); err != nil {
+		t.Fatalf("production trusted facts re-resolution after Draft create: %v", err)
 	}
 	updated, err := initiator.UpdatePlanDraft(draft.ID, draft.Revision, payload)
 	if err != nil || updated.Revision != draft.Revision+1 {
