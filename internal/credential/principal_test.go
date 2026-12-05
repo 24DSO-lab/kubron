@@ -1548,3 +1548,28 @@ func TestRevokePrincipalAuditsProvisioningBeforeProviderCancel(t *testing.T) {
 		t.Fatalf("provisioning outcome = %+v, %v", out, err)
 	}
 }
+
+func TestLegacyStoreRevokeCannotSelectTechnicalCredential(t *testing.T) {
+	tr := newTechRig(t)
+	sub, _ := tr.principal(identity.PrincipalTeam, "revoke-tagged-union")
+	tr.provision(sub, "alice", pwCanary)
+
+	// The legacy cluster wildcard is intentionally broad for ScopeUser/ScopeTeam,
+	// but must not cross the tagged-union boundary into ScopePrincipal.
+	if n, err := tr.store.Revoke(bg, credential.RevokeFilter{ClusterID: "c1"}); err != nil || n != 0 {
+		t.Fatalf("legacy wildcard revoke = %d, %v; want no technical records", n, err)
+	}
+	key := credential.Key{ClusterID: sub.ClusterID, Scope: credential.ScopePrincipal, Principal: sub.Principal, BindingID: sub.BindingID}
+	if _, err := tr.store.Get(bg, key); err != nil {
+		t.Fatalf("legacy wildcard revoke removed technical credential: %v", err)
+	}
+
+	filter := credential.RevokeFilter{ClusterID: sub.ClusterID, Scope: credential.ScopePrincipal,
+		Principal: sub.Principal, BindingID: sub.BindingID}
+	if n, err := tr.store.Revoke(bg, filter); err != nil || n != 1 {
+		t.Fatalf("exact technical revoke = %d, %v; want one record", n, err)
+	}
+	if _, err := tr.store.Get(bg, key); !errors.Is(err, credential.ErrNotFound) {
+		t.Fatalf("exact technical revoke left credential available: %v", err)
+	}
+}
