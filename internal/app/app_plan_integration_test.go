@@ -782,6 +782,9 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil {
 		t.Fatalf("Web CreatePlanDraft: %v", err)
 	}
+	if draft.UpdatedAt.Nanosecond()%1_000 != 0 {
+		t.Fatalf("Web Draft timestamp must match PostgreSQL microsecond precision: %s", draft.UpdatedAt)
+	}
 	readDraft, err := initiator.GetPlanDraft(draft.ID)
 	if err != nil || readDraft.Revision != draft.Revision {
 		t.Fatalf("Web GetPlanDraft: %+v, %v", readDraft, err)
