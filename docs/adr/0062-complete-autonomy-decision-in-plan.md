@@ -1,6 +1,6 @@
 # ADR-0062: Полный снимок Autonomy Decision в immutable Plan
 
-- Статус: In Progress (2026-12-03)
+- Статус: Implemented (2026-12-05)
 - Дата: 2026-12-03
 - Область: Phase 3 — Trusted Plan Facts
 - Связано: ADR-0042, ADR-0044, ADR-0045, ADR-0056, ADR-0057
@@ -38,3 +38,10 @@
 - Resolver обязан переносить фактические Policy/Profile/Binding revisions из результата Autonomy Evaluator.
 - Persistence продолжает читать старые Plan по исходным полям version 0; неизвестные/повреждённые состояния остаются fail-closed.
 - ADR-0044 и ADR-0056 остаются историческими нормативными решениями; это ADR уточняет формат immutable Plan для полной explainability.
+
+
+## Статус реализации
+
+Решение реализовано для Desktop/File и Web/PostgreSQL. Новые Plans используют PolicyDecision v1 с полными отсортированными наборами Policy/Profile/Binding revisions, per-Action provenance и ограничительной композицией. Отсутствие применимой Policy представлено явно как Observe и не разрешает автономное выполнение; legacy v0 остаётся доступным только для чтения и проверки прежнего digest.
+
+Проверки включают canonicalization/digest и совместимость v0, отсутствие/неполноту policy facts, сохранение per-Action решений, а также production PostgreSQL Web lifecycle через реальную композицию App/session и PostgreSQL 16.
