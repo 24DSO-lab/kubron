@@ -963,6 +963,19 @@ func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T
 	}
 	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
 	p, _, requestDigest := pgPlanFixtureForOwner(t, s, "plan-team-owner", "audit-plan-team-owner", teamOwner)
+	diagnosticTx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePlanTargetSnapshot(ctx, diagnosticTx, teamOwner, p); err != nil {
+		t.Fatalf("Team target snapshot validation: %v", err)
+	}
+	if err := validatePlanRevisionVector(ctx, diagnosticTx, teamOwner, p, p.Payload.CatalogVersion, func(string, string) (bool, error) {
+		return false, nil
+	}); err != nil {
+		t.Fatalf("Team revision vector validation: %v", err)
+	}
+	_ = diagnosticTx.Rollback(ctx)
 	intent := audit.CriticalIntent{
 		EventID: p.AuditEventID, MutationID: p.ID, RequestDigest: requestDigest,
 		ActorKind: p.Payload.Provenance.Initiator.Kind, ActorID: p.Payload.Provenance.Initiator.ID,
