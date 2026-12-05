@@ -717,10 +717,10 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("publish Team B Target Snapshot in PostgreSQL: %v", err)
 	}
 	adminActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: adminUser.ID}
-	if err := root.webPlanCheckSnapshotClusters(ctx, adminActor, auth.PermRead, teamBSnapshot.ID); err != nil {
+	if err := root.webPlanCheckSnapshotClusters(ctx, adminActor, plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: teamB.ID}, auth.PermRead, teamBSnapshot.ID); err != nil {
 		t.Fatalf("Organization Admin should read exact Team B Target Snapshot: %v", err)
 	}
-	if err := root.webPlanCheckSnapshotClusters(ctx, adminActor, auth.PermOperate, teamBSnapshot.ID); !errors.Is(err, plan.ErrForbidden) {
+	if err := root.webPlanCheckSnapshotClusters(ctx, adminActor, plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: teamB.ID}, auth.PermOperate, teamBSnapshot.ID); !errors.Is(err, plan.ErrForbidden) {
 		t.Fatalf("Organization Admin Team A operate must not authorize Team B Target Snapshot: %v", err)
 	}
 	adminView := NewSessionView(root, "web-plan-cross-team-admin")
