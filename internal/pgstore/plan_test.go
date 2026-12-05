@@ -1561,10 +1561,10 @@ func pgPlanAutonomyProvenance(now time.Time) autonomy.Provenance {
 	}
 }
 
-func pgPlanActionScope(owner plan.OwnerScope) autonomy.ScopeRef {
+func pgPlanActionScope(owner plan.OwnerScope, objectUID string) autonomy.ScopeRef {
 	return autonomy.ScopeRef{
 		Kind: autonomy.ScopeAction, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID,
-		ClusterID: "cluster-1", ObjectUID: "uid-team-autonomy", ActionID: "action.test", ActionVersion: 1,
+		ClusterID: "cluster-1", ObjectUID: objectUID, ActionID: "action.test", ActionVersion: 1,
 	}
 }
 
@@ -1580,7 +1580,7 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	teamPolicyID := p.Payload.Policy.PolicyRef
 	orgPolicyID := "org-policy-team-plan-vector"
 	teamPolicy := autonomy.Policy{
-		ID: teamPolicyID, Owner: teamOwner, Scope: pgPlanActionScope(owner),
+		ID: teamPolicyID, Owner: teamOwner, Scope: pgPlanActionScope(owner, "uid-team-org-autonomy-vector"),
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
 		Revision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
@@ -1664,7 +1664,7 @@ func TestPostgresPlanNoApplicablePolicyAllowsValidBindingAndProfileWithoutRefs(t
 		Revision: 1, Lifecycle: autonomy.Active, Provenance: pgPlanAutonomyProvenance(now),
 	}
 	binding := autonomy.Binding{
-		ID: bindingID, ProfileID: profileID, Owner: ownerScope, Scope: pgPlanActionScope(owner),
+		ID: bindingID, ProfileID: profileID, Owner: ownerScope, Scope: pgPlanActionScope(owner, "uid-no-policy-with-facts"),
 		Revision: 1, Lifecycle: autonomy.Active, Provenance: pgPlanAutonomyProvenance(now),
 	}
 	insertPGAutonomyRevision(t, s, "profile", ownerScope, profileID, "", 1, autonomy.Active, profile)
@@ -1684,7 +1684,7 @@ func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *te
 	ownerScope := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
 	binding := autonomy.Binding{
 		ID: "binding-missing-profile", ProfileID: "profile-does-not-exist", Owner: ownerScope,
-		Scope: pgPlanActionScope(owner), Revision: 1, Lifecycle: autonomy.Active,
+		Scope: pgPlanActionScope(owner, "uid-no-policy-missing-profile"), Revision: 1, Lifecycle: autonomy.Active,
 		Provenance: pgPlanAutonomyProvenance(now),
 	}
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, binding.ID, binding.ProfileID, 1, autonomy.Active, binding)
