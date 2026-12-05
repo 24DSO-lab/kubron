@@ -27,6 +27,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const lifecyclePassword = "phase3-lifecycle-password"
@@ -291,6 +292,19 @@ func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
 		t.Skip("KUBRON_TEST_DATABASE_URL is not configured")
 	}
 	ctx := context.Background()
+	// The app package runs independently of pgstore's per-test schema reset. Start
+	// from an isolated public schema so earlier app tests cannot contribute stale
+	// organization-wide Autonomy policies or trusted identities to this resolver.
+	resetPool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resetPool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+		resetPool.Close()
+		t.Fatalf("reset PostgreSQL integration schema: %v", err)
+	}
+	resetPool.Close()
+
 	key, err := secrets.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
