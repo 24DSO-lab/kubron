@@ -675,6 +675,51 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("create action-specific technical Grant: %v", err)
 	}
 
+	// Assert each trusted source before invoking the resolver. These checks make
+	// failures in the full app-suite run actionable instead of hiding them behind
+	// the resolver's fail-closed ErrUnavailable result.
+	if initiator.autonomyErr != nil || initiator.autonomy == nil {
+		t.Fatalf("session Autonomy service unavailable: %v", initiator.autonomyErr)
+	}
+	if fence, err := pg.OrganizationRevision(ctx, pg.OrgID()); err != nil || fence == 0 {
+		t.Fatalf("Organization revision fence unavailable: revision=%d err=%v", fence, err)
+	}
+	if _, err := initiator.target.GetSnapshot(ctx, targetActor, snapshot.ID); err != nil {
+		t.Fatalf("session Target snapshot read unavailable: %v", err)
+	}
+	if _, err := initiator.target.GetGroup(ctx, targetActor, group.ID); err != nil {
+		t.Fatalf("session Target Group read unavailable: %v", err)
+	}
+	if _, err := owners.ResolveClusterOwner(ctx, "web-plan-cluster"); err != nil {
+		t.Fatalf("trusted cluster owner resolution unavailable: %v", err)
+	}
+	if err := initiator.auth.AuthorizeCluster(auth.PermRead, "web-plan-cluster"); err != nil {
+		t.Fatalf("session cluster read authorization unavailable: %v", err)
+	}
+	for _, autonomyOwner := range []autonomy.OwnerScope{
+		{Kind: autonomy.OwnerOrganization, OrganizationID: pg.OrgID()},
+		{Kind: autonomy.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID},
+	} {
+		if _, err := initiator.autonomy.ListPolicies(ctx, autonomyOwner, true); err != nil {
+			t.Fatalf("trusted Autonomy Policy listing unavailable for %s: %v", autonomyOwner.Kind, err)
+		}
+		if _, err := initiator.autonomy.ListProfiles(ctx, autonomyOwner, true); err != nil {
+			t.Fatalf("trusted Autonomy Profile listing unavailable for %s: %v", autonomyOwner.Kind, err)
+		}
+		if _, err := initiator.autonomy.ListBindings(ctx, autonomyOwner, true); err != nil {
+			t.Fatalf("trusted Autonomy Binding listing unavailable for %s: %v", autonomyOwner.Kind, err)
+		}
+	}
+	if _, err := identities.Resolve(ctx, principal.Ref); err != nil {
+		t.Fatalf("trusted technical identity resolution unavailable: %v", err)
+	}
+	if _, err := identities.ResolveBinding(ctx, principal.Ref, "web-plan-cluster"); err != nil {
+		t.Fatalf("trusted technical credential binding resolution unavailable: %v", err)
+	}
+	if _, err := pg.Credentials().ListPrincipal(ctx, principal.Ref); err != nil {
+		t.Fatalf("trusted principal credential listing unavailable: %v", err)
+	}
+
 	inputs, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
 	if err != nil {
 		t.Fatal(err)
