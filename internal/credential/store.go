@@ -158,11 +158,18 @@ type PrincipalStore interface {
 // Matches reports whether the key is selected by the filter: every non-empty field must be equal. For a legacy
 // store key the technical fields of the filter are empty, so they match nothing technical by accident.
 func (f RevokeFilter) Matches(k Key) bool {
+	// Legacy wildcard filters must never select technical credentials. The tagged
+	// union is a security boundary, not just a set of optional matching columns.
+	if k.IsPrincipal() {
+		return f.IsPrincipal() && f.ValidatePrincipal() == nil &&
+			k.ClusterID == f.ClusterID && k.Principal == f.Principal && k.BindingID == f.BindingID
+	}
+	if f.IsPrincipal() {
+		return false
+	}
 	return (f.ClusterID == "" || k.ClusterID == f.ClusterID) &&
 		(f.OwnerID == "" || k.OwnerID == f.OwnerID) &&
-		(f.Scope == "" || k.Scope == f.Scope) &&
-		(f.Principal == (identity.PrincipalRef{}) || k.Principal == f.Principal) &&
-		(f.BindingID == "" || k.BindingID == f.BindingID)
+		(f.Scope == "" || k.Scope == f.Scope)
 }
 
 // IsPrincipal reports that the filter targets technical credentials (any technical field is set).

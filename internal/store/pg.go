@@ -26,6 +26,10 @@ func FromPostgres(s *pgstore.Store) Store { return pgBackend{s} }
 
 type pgBackend struct{ s *pgstore.Store }
 
+// PostgresStore exposes the already-open shared PostgreSQL store to production Phase 3 composition.
+// It never opens a second pool or repository graph.
+func (p pgBackend) PostgresStore() *pgstore.Store { return p.s }
+
 func (p pgBackend) Users() auth.Backend {
 	return pgUsers{Backend: auth.FromExt(p.s.Users()), d: p.s.UserDelta(), f: p.s.LoginFailures()}
 }

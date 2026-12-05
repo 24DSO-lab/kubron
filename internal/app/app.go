@@ -91,9 +91,14 @@ type App struct {
 
 	// planService is the Desktop/File immutable planning service. It remains unavailable unless
 	// the shared Phase 3 graph, built-in catalog, local session and trusted facts resolver are ready.
-	planService *plan.Service
-	planErr     error
-	planCatalog *actioncatalog.Catalog
+	planService   *plan.Service
+	planErr       error
+	planCatalog   *actioncatalog.Catalog
+	criticalAudit audit.CriticalRecorder
+	webPlan       bool
+	sessionView   bool
+	planCtx       context.Context
+	planCancel    context.CancelFunc
 }
 
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:

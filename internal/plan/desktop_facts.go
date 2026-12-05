@@ -368,6 +368,12 @@ func desktopApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.P
 	return matchedPolicies, matchedBindings, matchedProfiles, nil
 }
 
+// AutonomyScopeApplies is the shared trusted applicability predicate used by Desktop discovery
+// and PostgreSQL transactional completeness validation.
+func AutonomyScopeApplies(binding, targetScope autonomy.ScopeRef, targetGroupID string, resolved target.ResolvedTarget) (bool, error) {
+	return desktopAutonomyScopeApplies(binding, targetScope, targetGroupID, resolved)
+}
+
 func desktopAutonomyScopeApplies(binding, targetScope autonomy.ScopeRef, targetGroupID string, resolved target.ResolvedTarget) (bool, error) {
 	if binding.OrganizationID != targetScope.OrganizationID ||
 		(binding.TeamID != "" && binding.TeamID != targetScope.TeamID) {

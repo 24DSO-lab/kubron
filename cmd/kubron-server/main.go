@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/frontend"
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/jobs"
@@ -123,6 +124,11 @@ func main() {
 	platform.SetEmitter(hub.Emit)
 	platform.SetSessionEmitter(hub.EmitTo)
 	core := app.NewApp(platform)
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		fatal("built-in Action Catalog", err)
+	}
+	app.SetPlanCatalog(core, catalog)
 	app.SetReplicaID(core, replicaID) // потоки терминала и логов несут реплику-владельца в идентификаторе
 	if err := setupUpdateCheck(ctx, core, os.Getenv); err != nil {
 		fatal("configuration", err)

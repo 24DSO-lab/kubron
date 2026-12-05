@@ -87,7 +87,7 @@ func (s *Service) CreateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if err := payload.Validate(); err != nil {
 		return Draft{}, err
 	}
-	d := Draft{ID: id, Owner: owner, Revision: 1, Payload: payload.canonical(), UpdatedAt: s.clock().UTC().Round(0)}
+	d := Draft{ID: id, Owner: owner, Revision: 1, Payload: payload.canonical(), UpdatedAt: s.clock().UTC().Truncate(time.Microsecond)}
 	if err := s.drafts.CreateDraft(ctx, d); err != nil {
 		return Draft{}, normalize(err)
 	}
@@ -134,7 +134,7 @@ func (s *Service) UpdateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if err := payload.Validate(); err != nil {
 		return Draft{}, err
 	}
-	next := Draft{ID: cur.ID, Owner: cur.Owner, Revision: expected + 1, Payload: payload.canonical(), UpdatedAt: s.clock().UTC().Round(0)}
+	next := Draft{ID: cur.ID, Owner: cur.Owner, Revision: expected + 1, Payload: payload.canonical(), UpdatedAt: s.clock().UTC().Truncate(time.Microsecond)}
 	return s.drafts.UpdateDraft(ctx, owner, id, expected, next)
 }
 
