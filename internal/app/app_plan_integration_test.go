@@ -30,6 +30,23 @@ import (
 
 const lifecyclePassword = "phase3-lifecycle-password"
 
+func ensureWebPostgresTestAdmin(t *testing.T, a *App, preferred string) string {
+	t.Helper()
+	if _, err := a.auth.Setup(preferred, lifecyclePassword); err == nil {
+		return preferred
+	}
+	for _, candidate := range []string{"web-plan-org-admin", "web-admin"} {
+		if candidate == preferred {
+			continue
+		}
+		if _, err := a.auth.Login(context.Background(), candidate, lifecyclePassword); err == nil {
+			return candidate
+		}
+	}
+	t.Fatal("could not initialize or resume the shared PostgreSQL integration-test administrator")
+	return ""
+}
+
 type productionPlanApp struct {
 	app   *App
 	graph *phase3file.Store
@@ -318,22 +335,20 @@ func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
 	if root.criticalAudit == nil || root.planService != nil {
 		t.Fatalf("PostgreSQL root must hold shared audit infrastructure but no global Plan Service: audit=%v plan=%v", root.criticalAudit != nil, root.planService != nil)
 	}
-	if _, err := root.auth.Setup("web-admin", lifecyclePassword); err != nil {
-		t.Fatalf("setup Organization Admin: %v", err)
-	}
+	adminLogin := ensureWebPostgresTestAdmin(t, root, "web-admin")
 
 	first := NewSessionView(root, "web-plan-session-one")
 	if first == nil || first.planErr != nil || first.planService == nil || !first.webPlan {
 		t.Fatalf("first Web view did not compose production Plan Service: err=%v", first.planErr)
 	}
-	if _, err := first.Login("web-admin", lifecyclePassword); err != nil {
+	if _, err := first.Login(adminLogin, lifecyclePassword); err != nil {
 		t.Fatalf("login first Web view: %v", err)
 	}
 	second := NewSessionView(root, "web-plan-session-two")
 	if second == nil || second.planErr != nil || second.planService == nil || !second.webPlan {
 		t.Fatalf("second Web view did not compose production Plan Service: err=%v", second.planErr)
 	}
-	if _, err := second.Login("web-admin", lifecyclePassword); err != nil {
+	if _, err := second.Login(adminLogin, lifecyclePassword); err != nil {
 		t.Fatalf("login second Web view: %v", err)
 	}
 	if first.planService == second.planService || first.planCtx == second.planCtx || first.auth == second.auth {
@@ -517,9 +532,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if root.planErr != nil || root.criticalAudit == nil {
 		t.Fatalf("production PostgreSQL Plan composition: %v", root.planErr)
 	}
-	if _, err := root.auth.Setup("web-plan-org-admin", lifecyclePassword); err != nil {
-		t.Fatal(err)
-	}
+	adminLogin := ensureWebPostgresTestAdmin(t, root, "web-plan-org-admin")
 	team, err := root.CreateTeam("plan-lifecycle-team")
 	if err != nil {
 		t.Fatalf("create team: %v", err)
