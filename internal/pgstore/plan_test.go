@@ -1432,8 +1432,8 @@ func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTar
 	}
 	delegation := authorization.Delegation{
 		ID: delegationID, OrgID: owner.OrganizationID, OwnerTeamID: otherTeamID, ServicePrincipal: principal,
-		Actions: []authorization.OperationAction{{OperationID: p.Payload.Operation.Operation.ID, ActionID: p.Payload.Operation.Actions[0].Action.ID}},
-		Targets: authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{otherTeamID}},
+		Actions:        []authorization.OperationAction{{OperationID: p.Payload.Operation.Operation.ID, ActionID: p.Payload.Operation.Actions[0].Action.ID}},
+		Targets:        authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{otherTeamID}},
 		State:          authorization.DelegationActive,
 		Revision:       1,
 		ExpiresAt:      now.Add(time.Hour),
