@@ -199,15 +199,7 @@ func (c *Credentials) Revoke(ctx context.Context, f credential.RevokeFilter) (in
 	if err != nil {
 		return 0, err
 	}
-	n := int(tag.RowsAffected())
-	if f.Scope == "" && f.OwnerID == "" {
-		principalTag, err := c.s.pool.Exec(ctx, `DELETE FROM principal_credentials WHERE ($1='' OR cluster_id=$1)`, f.ClusterID)
-		if err != nil {
-			return n, err
-		}
-		n += int(principalTag.RowsAffected())
-	}
-	return n, nil
+	return int(tag.RowsAffected()), nil
 }
 
 // LegacyMigration is the outcome of MigrateLegacyOIDC.
