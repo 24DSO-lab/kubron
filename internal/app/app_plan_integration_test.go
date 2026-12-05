@@ -854,6 +854,71 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil {
 		t.Fatalf("compose production trusted facts resolver: %v", err)
 	}
+
+	// Exercise the Web resolver's independent diagnostics-log gate with the real
+	// PostgreSQL-backed sources and current session. The injected deny is limited
+	// to diagnostics.logs so the test isolates that permission from operate/read.
+	denyDiagnosticsResolver, err := plan.NewWebTrustedPlanFactsResolver(plan.WebTrustedPlanFactsDeps{
+		Fence: pg.OrganizationRevision, Targets: initiator.target, Owners: owners,
+		Identities: identities, Credentials: pg.Credentials(), Grants: grantEvaluator,
+		Autonomy: initiator.autonomy, Outcomes: outcomes,
+		CurrentUser: initiator.auth.Current,
+		AuthorizeCluster: func(permission auth.Permission, clusterID string) error {
+			if permission == auth.PermDiagnosticsLogs {
+				return auth.ErrForbidden
+			}
+			return initiator.auth.AuthorizeCluster(permission, clusterID)
+		},
+		Catalog: plan.CatalogAdapter{Catalog: catalog}, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatalf("compose diagnostics-denying production resolver: %v", err)
+	}
+	for _, disableLogs := range []bool{true, false} {
+		raw, err := json.Marshal(map[string]any{
+			"kind": "Pod", "namespace": "default", "name": "api", "disableLogs": disableLogs,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		operationWithLogs, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
+			plan.OperationRef{ID: "incident.investigate", Version: 1},
+			[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: raw}})
+		if err != nil {
+			t.Fatalf("normalize incident.open disableLogs=%t: %v", disableLogs, err)
+		}
+		_, resolveErr := denyDiagnosticsResolver.ResolvePlanFacts(ctx, planOwner, plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID},
+			plan.TargetSelection{SnapshotRef: snapshot.ID}, operationWithLogs)
+		if disableLogs && resolveErr != nil {
+			t.Fatalf("disableLogs=true unexpectedly required diagnostics.logs: %v", resolveErr)
+		}
+		if !disableLogs && !errors.Is(resolveErr, plan.ErrForbidden) {
+			t.Fatalf("disableLogs=false without diagnostics.logs = %v, want forbidden", resolveErr)
+		}
+		if !disableLogs {
+			if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner,
+				plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID},
+				plan.TargetSelection{SnapshotRef: snapshot.ID}, operationWithLogs); err != nil {
+				t.Fatalf("disableLogs=false with target-cluster diagnostics.logs should resolve: %v", err)
+			}
+		}
+	}
+	malformedOperation := normalizedOperation
+	malformedOperation.Actions = append([]plan.ActionInput(nil), normalizedOperation.Actions...)
+	malformedInputs, err := json.Marshal(map[string]any{
+		"kind": "Pod", "namespace": "default", "name": "api", "disableLogs": "false",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	malformedOperation.Actions[0].CanonicalInputs = malformedInputs
+	malformedOperation.Actions[0].InputDigest = plan.Digest(malformedInputs)
+	if _, err := denyDiagnosticsResolver.ResolvePlanFacts(ctx, planOwner,
+		plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID},
+		plan.TargetSelection{SnapshotRef: snapshot.ID}, malformedOperation); !errors.Is(err, plan.ErrInvalid) {
+		t.Fatalf("non-boolean disableLogs must remain invalid: %v", err)
+	}
+
 	planActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID}
 	planOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID}
 
