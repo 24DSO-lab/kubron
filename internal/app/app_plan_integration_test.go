@@ -1029,6 +1029,43 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatal("read-only user committed a Draft")
 	}
 
+	if _, err := root.auth.CreateUser("plan-revoked-operator", lifecyclePassword, auth.RoleUser); err != nil {
+		t.Fatalf("create revocation-test user: %v", err)
+	}
+	var revokedUserID string
+	for _, user := range root.auth.UserBriefs() {
+		if user.Username == "plan-revoked-operator" {
+			revokedUserID = user.ID
+			break
+		}
+	}
+	if revokedUserID == "" {
+		t.Fatal("revocation-test user missing from trusted user directory")
+	}
+	if err := root.SetTeamMember(team.ID, revokedUserID, string(auth.RoleOperator)); err != nil {
+		t.Fatalf("grant temporary Team Operator: %v", err)
+	}
+	revoked := NewSessionView(root, "web-plan-revoked-operator")
+	if _, err := revoked.Login("plan-revoked-operator", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := revoked.auth.ChangePassword(ctx, lifecyclePassword, "phase3-revoked-operator-password"); err != nil {
+		t.Fatalf("complete revocation-test user first login: %v", err)
+	}
+	revokedDraft, err := revoked.CreatePlanDraft(payload)
+	if err != nil {
+		t.Fatalf("create Draft while exact target-cluster operate is present: %v", err)
+	}
+	if err := root.SetTeamMember(team.ID, revokedUserID, string(auth.RoleUser)); err != nil {
+		t.Fatalf("revoke target Team Operator: %v", err)
+	}
+	if err := revoked.auth.AuthorizeCluster(auth.PermOperate, "web-plan-cluster"); err == nil {
+		t.Fatal("revoked session retained target-cluster operate")
+	}
+	if _, err := revoked.CommitPlanDraft(revokedDraft.ID, revokedDraft.Revision, "revoked-before-commit"); err == nil {
+		t.Fatal("CommitPlanDraft succeeded after target-cluster operate was revoked")
+	}
+
 	commitKey := "web-plan-commit-idempotency"
 	committed, err := initiator.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
 	if err != nil {
