@@ -189,7 +189,7 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	// retries after restart therefore address the same audit intent and the same Plan.
 	eventID := stableCommitID("aud", owner, idempotencyKey)
 	planID := stableCommitID("pln", owner, idempotencyKey)
-	now := s.clock().UTC().Truncate(time.Microsecond)
+	now := s.clock().UTC().Round(0)
 	p := Plan{ID: planID, Owner: owner, Digest: digest, Payload: d.Payload.canonical(), CommittedAt: now, AuditEventID: eventID}
 	intent := audit.CriticalIntent{
 		EventID: eventID, MutationID: planID, RequestDigest: requestDigest, ActorKind: actor.Kind, ActorID: actor.ID,
@@ -349,7 +349,7 @@ func (s *Service) AppendApproval(ctx context.Context, actor ActorRef, requestedO
 	// prevents ambiguous tuples such as ("ab", "c") and ("a", "bc").
 	event.ID = stableApprovalID("apv", owner, idempotencyKey)
 	event.AuditEventID = stableApprovalID("aud", owner, idempotencyKey)
-	event.OccurredAt = s.clock().UTC().Truncate(time.Microsecond)
+	event.OccurredAt = s.clock().UTC().Round(0)
 	if err := ValidateApprovalForPlan(p, event); err != nil {
 		return ApprovalEvent{}, err
 	}
@@ -599,7 +599,7 @@ func (s *Service) begin(ctx context.Context, actor ActorRef, requestedOwner Owne
 	return OwnerScope{}, ErrForbidden
 }
 func (s *Service) appendAuditOutcome(ctx context.Context, orgID, eventID string, result audit.CriticalResult, revision uint64, reason string) error {
-	out := audit.CriticalOutcome{EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: s.clock().UTC().Truncate(time.Microsecond)}
+	out := audit.CriticalOutcome{EventID: eventID, Result: result, ResourceRevision: revision, ReasonCode: reason, CompletedAt: s.clock().UTC().Round(0)}
 	err := s.audit.AppendOutcome(context.WithoutCancel(ctx), out)
 	if err == nil {
 		return nil
