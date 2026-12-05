@@ -562,7 +562,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("assign reviewer Team Operator: %v", err)
 	}
 	if err := root.store.Clusters().Save(&k8s.ClusterMeta{
-		ID: "c1", TeamID: team.ID, DisplayName: "web-plan-lifecycle-cluster", Mode: k8s.ModeInCluster, Environment: "integration",
+		ID: "c1", TeamID: team.ID, DisplayName: "web-plan-lifecycle-cluster", Mode: k8s.ModeInCluster, Environment: "test",
 	}, nil); err != nil {
 		t.Fatalf("persist Team-owned PostgreSQL cluster: %v", err)
 	}
