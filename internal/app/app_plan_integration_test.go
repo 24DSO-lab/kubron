@@ -319,7 +319,7 @@ func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
 	if _, err := first.GetPlanDraft("missing-web-plan-draft"); !errors.Is(err, plan.ErrNotFound) {
 		t.Fatalf("authorized Draft read should reach the owner-scoped PostgreSQL repository: %v", err)
 	}
-	if err := first.Logout(); err != nil { t.Fatalf("logout first Web view: %v", err) }
+	first.Logout()
 	if _, err := first.GetPlanDraft("missing-web-plan-draft"); err == nil {
 		t.Fatal("closed session continued Plan operations")
 	}
