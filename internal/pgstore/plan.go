@@ -557,7 +557,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
 				v.Owner != recordOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
 				rows.Close()
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: invalid Autonomy Policy document id=%q", plan.ErrUnavailable, id)
 			}
 			if policyIDs[v.ID] {
 				rows.Close()
@@ -570,7 +570,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
 				v.Owner != recordOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
 				rows.Close()
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: invalid Autonomy Profile document id=%q", plan.ErrUnavailable, id)
 			}
 			if profileIDs[v.ID] {
 				rows.Close()
@@ -583,7 +583,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 			if !strictJSON(doc, &v) || v.Validate() != nil || v.ID != id ||
 				v.Owner != recordOwner || v.Revision != uint64(revision) || string(v.Lifecycle) != lifecycle {
 				rows.Close()
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: invalid Autonomy Binding document id=%q", plan.ErrUnavailable, id)
 			}
 			if bindingIDs[v.ID] {
 				rows.Close()
@@ -598,7 +598,7 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: iterate Autonomy heads: %v", plan.ErrUnavailable, err)
 	}
 
 	expectedPolicies := make(map[string]uint64)
