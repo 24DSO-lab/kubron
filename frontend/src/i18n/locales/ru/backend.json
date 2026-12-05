@@ -1184,4 +1184,7 @@
   "{p0}: conflicting action input": "{p0}: конфликтующие входные данные действия",
   "storedClusterCredentialCannotBeReadWithConfiguredKeys": "не удалось прочитать сохранённые credentials кластера с настроенными ключами: {p0}",
   "storedTechnicalCredentialCannotBeReadWithConfiguredKeys": "не удалось прочитать сохранённые технические credentials с настроенными ключами: {p0}"
+  "{p0}: invalid Draft document JSON": "{p0}: некорректный JSON документа Draft",
+  "{p0}: invalid Draft document: {p1}": "{p0}: некорректный документ Draft: {p1}",
+  "{p0}: Draft document/index mismatch": "{p0}: документ Draft не совпадает с индексированными полями"
 }
