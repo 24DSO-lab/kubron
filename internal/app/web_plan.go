@@ -55,6 +55,13 @@ func (r webIdentityClusterOwner) ResolveClusterOwner(ctx context.Context, cluste
 	if err != nil || owner.OrgID == "" {
 		return identity.OwnerScope{}, identity.ErrNotFound
 	}
+	return identityOwnerFromTarget(owner)
+}
+
+func identityOwnerFromTarget(owner target.OwnerScope) (identity.OwnerScope, error) {
+	if owner.OrgID == "" {
+		return identity.OwnerScope{}, identity.ErrNotFound
+	}
 	switch owner.Kind {
 	case target.OwnerOrganization:
 		if owner.TeamID != "" {
