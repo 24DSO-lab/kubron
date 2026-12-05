@@ -795,9 +795,14 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if _, err := initiator.UpdatePlanDraft(draft.ID, draft.Revision, payload); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("stale Web Draft revision must conflict: %v", err)
 	}
-	committed, err := initiator.CommitPlanDraft(draft.ID, updated.Revision, "web-plan-commit-idempotency")
+	commitKey := "web-plan-commit-idempotency"
+	committed, err := initiator.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
 	if err != nil {
 		t.Fatalf("Web CommitPlanDraft: %v", err)
+	}
+	replayedCommit, err := initiator.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
+	if err != nil || replayedCommit.ID != committed.ID || replayedCommit.Digest != committed.Digest {
+		t.Fatalf("idempotent Web Commit replay changed the Plan: got=%+v want=%+v err=%v", replayedCommit, committed, err)
 	}
 	readPlan, err := initiator.GetPlan(committed.ID)
 	if err != nil || readPlan.Digest != committed.Digest {
@@ -835,6 +840,10 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil || crossStorePlan.Digest != committed.Digest ||
 		!reflect.DeepEqual(crossStorePlan.Payload.Revisions, committed.Payload.Revisions) {
 		t.Fatalf("second Store could not read the same committed Plan: %+v, %v", crossStorePlan, err)
+	}
+	crossStoreReplay, err := reader.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
+	if err != nil || crossStoreReplay.ID != committed.ID || crossStoreReplay.Digest != committed.Digest {
+		t.Fatalf("second Store idempotent Commit replay changed the Plan: got=%+v want=%+v err=%v", crossStoreReplay, committed, err)
 	}
 
 	reviewer := NewSessionView(root2, "web-plan-reviewer")
