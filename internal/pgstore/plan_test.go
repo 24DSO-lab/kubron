@@ -200,7 +200,12 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		ID: "snapshot-" + id, GroupID: groupID, GroupRevision: 1, Owner: targetOwner,
 		RequestedBy: target.Actor{Kind: target.ActorUser, ID: "initiator"}, ResolvedAt: now,
 		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: targetOwner}},
-		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 0}},
+		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
+		Targets: []target.ResolvedTarget{{
+			Identity: target.TargetIdentity{ClusterID:"cluster-1", Group:"apps", Version:"v1", Kind:"Deployment",
+				Resource:"deployments", Namespace:"default", Name:"workload", UID:"uid-"+id},
+			ResourceVersion:"1", OwnerChain: []target.TargetIdentity{},
+		}},
 	}
 	snapshotDoc, err := json.Marshal(snapshot.Canonical())
 	if err != nil {
@@ -222,7 +227,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 			Operation: plan.OperationRef{ID: "op.test", Version: 1},
 			Actions: []plan.ActionInput{{
 				Action: plan.ActionRef{ID: "action.test", Version: 1}, SchemaVersion: 1,
-				CanonicalInputs: json.RawMessage(`{"namespace":"default"}`),
+				CanonicalInputs: json.RawMessage(`{"kind":"Deployment","namespace":"default","name":"workload"}`),
 				InputDigest:     plan.Digest([]byte("normalized-input")),
 			}},
 		},
