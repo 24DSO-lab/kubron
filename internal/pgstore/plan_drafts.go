@@ -66,7 +66,7 @@ func (r *PlanDraftRepository) CreateDraft(ctx context.Context, d plan.Draft) err
 		if errors.As(err, &pe) && pe.Code == "23505" {
 			return plan.ErrConflict
 		}
-		return fmt.Errorf("%w: create Draft SQL: %v", plan.ErrUnavailable, err)
+		return plan.ErrUnavailable
 	}
 	if tag.RowsAffected() != 1 {
 		return plan.ErrNotFound
@@ -114,7 +114,7 @@ func (r *PlanDraftRepository) UpdateDraft(ctx context.Context, owner plan.OwnerS
 		      COALESCE(owner_team_id,'')=$4 AND revision=$5`,
 		id, string(owner.Kind), owner.OrganizationID, owner.TeamID, int64(expected), int64(next.Revision), doc, next.UpdatedAt)
 	if err != nil {
-		return plan.Draft{}, fmt.Errorf("%w: update Draft SQL: %v", plan.ErrUnavailable, err)
+		return plan.Draft{}, plan.ErrUnavailable
 	}
 	if tag.RowsAffected() != 1 {
 		return plan.Draft{}, plan.ErrConflict
