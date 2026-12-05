@@ -999,6 +999,26 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil || !serviceDecision.Granted {
 		t.Fatalf("evaluate ServicePrincipal delegation and Grant: decision=%+v err=%v", serviceDecision, err)
 	}
+	serviceIdentity, err := serviceIdentities.Resolve(ctx, servicePrincipal.Ref)
+	if err != nil || serviceIdentity.State != identity.IdentityActive {
+		t.Fatalf("resolve active ServicePrincipal before trusted facts: identity=%+v err=%v", serviceIdentity, err)
+	}
+	serviceBindings, err := serviceIdentities.ListBindings(ctx, servicePrincipal.Ref)
+	if err != nil || len(serviceBindings) != 1 || serviceBindings[0].ID != serviceBinding.ID ||
+		serviceBindings[0].State != identity.BindingActive {
+		t.Fatalf("list active ServicePrincipal bindings before trusted facts: bindings=%+v err=%v", serviceBindings, err)
+	}
+	serviceCredentialRecords, err := pg.Credentials().ListPrincipal(ctx, servicePrincipal.Ref)
+	if err != nil || len(serviceCredentialRecords) != 1 ||
+		serviceCredentialRecords[0].ClusterID != "web-plan-service-cluster" ||
+		serviceCredentialRecords[0].BindingID != serviceBinding.ID ||
+		serviceCredentialRecords[0].LastAuditEventID != serviceCredentialEventID {
+		t.Fatalf("list typed ServicePrincipal credentials before trusted facts: credentials=%+v err=%v", serviceCredentialRecords, err)
+	}
+	serviceCredentialOutcome, err := outcomes.GetOutcome(ctx, pg.OrgID(), serviceCredentialEventID)
+	if err != nil || serviceCredentialOutcome.Result != audit.CriticalSucceeded {
+		t.Fatalf("resolve successful ServicePrincipal credential audit outcome: outcome=%+v err=%v", serviceCredentialOutcome, err)
+	}
 	serviceFacts, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor,
 		plan.TargetSelection{SnapshotRef: serviceSnapshot.ID}, normalizedOperation)
 	if err != nil {
