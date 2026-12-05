@@ -529,8 +529,8 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatal(root.autonomyErr)
 	}
 	root.initPlan()
-	if root.planErr != nil || root.criticalAudit == nil {
-		t.Fatalf("production PostgreSQL Plan composition: %v", root.planErr)
+	if root.planService != nil || root.criticalAudit == nil {
+		t.Fatalf("PostgreSQL root must retain shared audit infrastructure without a global Plan Service: plan=%v audit=%v", root.planService != nil, root.criticalAudit != nil)
 	}
 	_ = ensureWebPostgresTestAdmin(t, root, "web-plan-org-admin")
 	team, err := root.CreateTeam("plan-lifecycle-team")
@@ -730,8 +730,8 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	root2.initTarget()
 	root2.initAutonomy()
 	root2.initPlan()
-	if root2.planErr != nil {
-		t.Fatalf("second Store Plan composition: %v", root2.planErr)
+	if root2.planService != nil || root2.criticalAudit == nil {
+		t.Fatalf("second PostgreSQL root must not own a global Plan Service: plan=%v audit=%v", root2.planService != nil, root2.criticalAudit != nil)
 	}
 	reader := NewSessionView(root2, "web-plan-second-store-reader")
 	if _, err := reader.Login("plan-initiator", "phase3-initiator-password"); err != nil {
