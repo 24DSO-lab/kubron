@@ -505,6 +505,27 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err := pg.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
+	diagnosticPool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := diagnosticPool.Query(ctx, `SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='plan_drafts'::regclass AND contype='c' ORDER BY conname`)
+	if err != nil {
+		diagnosticPool.Close()
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var name, definition string
+		if err := rows.Scan(&name, &definition); err != nil {
+			rows.Close()
+			diagnosticPool.Close()
+			t.Fatal(err)
+		}
+		t.Logf("Plan Draft DB constraint %s: %s", name, definition)
+	}
+	rows.Close()
+	diagnosticPool.Close()
+
 	catalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
 		t.Fatal(err)
