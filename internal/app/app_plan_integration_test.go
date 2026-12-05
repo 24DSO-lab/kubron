@@ -505,28 +505,6 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err := pg.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	diagnosticPool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows, err := diagnosticPool.Query(ctx, `SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='plan_drafts'::regclass AND contype='c' ORDER BY conname`)
-	if err != nil {
-		diagnosticPool.Close()
-		t.Fatal(err)
-	}
-	var constraintDefs []string
-	for rows.Next() {
-		var name, definition string
-		if err := rows.Scan(&name, &definition); err != nil {
-			rows.Close()
-			diagnosticPool.Close()
-			t.Fatal(err)
-		}
-		constraintDefs = append(constraintDefs, name+": "+definition)
-	}
-	rows.Close()
-	diagnosticPool.Close()
-
 	catalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
 		t.Fatal(err)
@@ -801,7 +779,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	payload := plan.Payload{Operation: normalizedOperation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID}}
 	draft, err := initiator.CreatePlanDraft(payload)
 	if err != nil {
-		t.Fatalf("Web CreatePlanDraft: %v; Draft constraints: %v", err, constraintDefs)
+		t.Fatalf("Web CreatePlanDraft: %v", err)
 	}
 	readDraft, err := initiator.GetPlanDraft(draft.ID)
 	if err != nil || readDraft.Revision != draft.Revision {
