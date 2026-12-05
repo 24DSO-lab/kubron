@@ -1572,4 +1572,7 @@ func TestLegacyStoreRevokeCannotSelectTechnicalCredential(t *testing.T) {
 	if _, err := tr.store.Get(bg, key); !errors.Is(err, credential.ErrNotFound) {
 		t.Fatalf("exact technical revoke left credential available: %v", err)
 	}
+	if n, err := tr.store.Revoke(bg, credential.RevokeFilter{ClusterID: "c1", Scope: credential.ScopePrincipal}); n != 0 || !errors.Is(err, credential.ErrInvalidKey) {
+		t.Fatalf("partial technical revoke = %d, %v; want ErrInvalidKey", n, err)
+	}
 }
