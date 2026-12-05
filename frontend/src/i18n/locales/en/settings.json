@@ -37,7 +37,9 @@
     "confirm": "Are you sure?",
     "confirmUninstall": "Confirm removal",
     "degraded": "The metrics stack is not working",
-    "reinstall": "Reinstall"
+    "reinstall": "Reinstall",
+    "description": "Prometheus, Node Exporter, and kube-state-metrics",
+    "namespace": "kubron-metrics"
   },
   "sso": {
     "title": "OpenID Connect sign-in",
