@@ -777,6 +777,16 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor, selection, normalizedOperation); err != nil {
 		t.Fatalf("production trusted facts resolution before Draft create: %v", err)
 	}
+	// The Web resolver must not reuse a valid snapshot across owner scopes or
+	// turn a missing snapshot into an empty/partially trusted fact set.
+	foreignOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: "other-team"}
+	if _, err := factsResolver.ResolvePlanFacts(ctx, foreignOwner, planActor, selection, normalizedOperation); !errors.Is(err, plan.ErrForbidden) {
+		t.Fatalf("Web resolver must reject a snapshot owned by another Team, got %v", err)
+	}
+	missingSelection := plan.TargetSelection{SnapshotRef: "missing-web-plan-snapshot"}
+	if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor, missingSelection, normalizedOperation); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("Web resolver must fail closed for a missing Target Snapshot, got %v", err)
+	}
 	payload := plan.Payload{Operation: normalizedOperation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID}}
 	draft, err := initiator.CreatePlanDraft(payload)
 	if err != nil {
