@@ -112,6 +112,41 @@ func decodePlanPrincipalRef(encoded string, owner plan.OwnerScope) (identity.Pri
 	return ref, nil
 }
 
+// readPlanAutonomyHead resolves a fact from exactly one permitted owner namespace.
+ // IDs are not globally owner-qualified, so accepting multiple matches would make a
+ // revision reference ambiguous and could bind a Plan to the wrong owner's fact.
+ func readPlanAutonomyHead(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, kind, id string) (uint64, string, string, string, error) {
+	rows, err := tx.Query(ctx, `SELECT revision, lifecycle, owner_kind, owner_team_id FROM autonomy_heads
+		WHERE kind=$1 AND owner_org_id=$2 AND id=$3 AND (
+			(owner_kind='organization' AND owner_team_id='') OR
+			($4='team' AND owner_kind='team' AND owner_team_id=$5)
+		)
+		ORDER BY owner_kind, owner_team_id LIMIT 2`,
+		kind, owner.OrganizationID, id, string(owner.Kind), owner.TeamID)
+	if err != nil {
+		return 0, "", "", "", err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return 0, "", "", "", err
+		}
+		return 0, "", "", "", pgx.ErrNoRows
+	}
+	var revision uint64
+	var lifecycle, ownerKind, ownerTeamID string
+	if err := rows.Scan(&revision, &lifecycle, &ownerKind, &ownerTeamID); err != nil {
+		return 0, "", "", "", err
+	}
+	if rows.Next() {
+		return 0, "", "", "", fmt.Errorf("ambiguous autonomy fact owner")
+	}
+	if err := rows.Err(); err != nil {
+		return 0, "", "", "", err
+	}
+	return revision, lifecycle, ownerKind, ownerTeamID, nil
+}
+
 func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, catalogVersion string, actionFactsResolver func(string, string) (bool, error)) error {
 	targetID := p.Payload.Target.TargetGroupID
 	targetRevision := p.Payload.Target.TargetGroupRevision
@@ -228,18 +263,18 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 		case "autonomy-policy", "autonomy-profile", "autonomy-binding":
 			kind := strings.TrimPrefix(item.Domain, "autonomy-")
-			var current uint64
-			var lifecycle, ownerKind string
-			err := tx.QueryRow(ctx, `SELECT revision, lifecycle, owner_kind FROM autonomy_heads
-				WHERE kind=$1 AND owner_org_id=$2 AND owner_team_id=$3 AND id=$4`,
-				kind, owner.OrganizationID, owner.TeamID, item.Ref).Scan(&current, &lifecycle, &ownerKind)
+			current, lifecycle, ownerKind, ownerTeamID, err := readPlanAutonomyHead(ctx, tx, owner, kind, item.Ref)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
 			}
 			if err != nil {
 				return plan.ErrUnavailable
 			}
-			if current != item.Value || lifecycle != "active" || ownerKind != string(owner.Kind) {
+			ownerMatches := ownerKind == "organization" && ownerTeamID == ""
+			if owner.Kind == plan.OwnerTeam {
+				ownerMatches = ownerMatches || (ownerKind == "team" && ownerTeamID == owner.TeamID)
+			}
+			if current != item.Value || lifecycle != "active" || !ownerMatches {
 				return plan.ErrConflict
 			}
 		case "identity":
@@ -620,7 +655,11 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 		actionDecisionFound := false
 		for _, actionDecision := range p.Payload.Policy.ActionDecisions {
 			if actionDecision.Action == action.Action {
-				if !planFactRefsEqual(actionDecision.Policies, actionPolicies) ||
+				if p.Payload.Policy.NoApplicablePolicy {
+					if len(actionDecision.Policies) != 0 || len(actionDecision.Profiles) != 0 || len(actionDecision.Bindings) != 0 {
+						return plan.ErrConflict
+					}
+				} else if !planFactRefsEqual(actionDecision.Policies, actionPolicies) ||
 					!planFactRefsEqual(actionDecision.Profiles, actionProfiles) ||
 					!planFactRefsEqual(actionDecision.Bindings, actionBindings) {
 					return plan.ErrConflict
@@ -636,7 +675,9 @@ func validatePlanAutonomyCompleteness(ctx context.Context, tx pgx.Tx, owner plan
 	decision := p.Payload.Policy
 	if decision.NoApplicablePolicy {
 		if len(expectedPolicies) != 0 || len(decision.Policies) != 0 ||
-			len(decision.Profiles) != 0 || len(decision.Bindings) != 0 {
+			len(decision.Profiles) != 0 || len(decision.Bindings) != 0 ||
+			decision.Decision != string(autonomy.Observe) || decision.Allowed ||
+			decision.MutatingAllowed || decision.Risk != 0 || !containsPlanReason(decision.ReasonCodes, "no_applicable_policy") {
 			return plan.ErrConflict
 		}
 		return nil
