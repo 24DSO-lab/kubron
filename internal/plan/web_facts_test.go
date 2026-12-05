@@ -32,7 +32,7 @@ func webFactsTestPolicy(id string, owner autonomy.OwnerScope, scope autonomy.Sco
 	return autonomy.Policy{
 		ID: id, Owner: owner, Scope: scope, Revision: 1, Lifecycle: autonomy.Active,
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe, MaxRisk: 0},
-		Provenance: webFactsTestProvenance(),
+		Provenance:  webFactsTestProvenance(),
 	}
 }
 
