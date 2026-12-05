@@ -951,7 +951,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	serviceCredentialKey := credential.Key{ClusterID: "web-plan-service-cluster", Scope: credential.ScopePrincipal,
 		Principal: servicePrincipal.Ref, BindingID: serviceBinding.ID}
 	if _, err := pg.Credentials().Put(ctx, credential.Record{
-		Meta: credential.Meta{Key: serviceCredentialKey, Kind: credential.KindStatic, LastAuditEventID: serviceCredentialEventID},
+		Meta:   credential.Meta{Key: serviceCredentialKey, Kind: credential.KindStatic, LastAuditEventID: serviceCredentialEventID},
 		Secret: []byte("web-plan-service-integration-secret"),
 	}, 0); err != nil {
 		t.Fatalf("persist ServicePrincipal credential: %v", err)
@@ -964,8 +964,8 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	}
 	if _, err := grantService.CreateDelegation(ctx, authorization.CreateDelegationRequest{
 		Actor: actor, OrgID: pg.OrgID(), OwnerTeamID: team.ID, ServicePrincipal: servicePrincipal.Ref,
-		Actions: []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
-		Targets: authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-service-cluster"}},
+		Actions:   []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
+		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-service-cluster"}},
 		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-service-delegation",
 	}); err != nil {
 		t.Fatalf("create Team delegation to ServicePrincipal: %v", err)
