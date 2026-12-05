@@ -205,7 +205,7 @@ func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
 		if err != nil {
 			return plan.Draft{}, err
 		}
-		if err := a.webPlanCheckSnapshotClusters(ctx, actor, auth.PermOperate, payload.Target.SnapshotRef); err != nil {
+		if err := a.webPlanCheckSnapshotClusters(ctx, actor, owner, auth.PermOperate, payload.Target.SnapshotRef); err != nil {
 			return plan.Draft{}, err
 		}
 	}
