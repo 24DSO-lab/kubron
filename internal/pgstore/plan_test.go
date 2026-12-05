@@ -1661,7 +1661,14 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, owner.OrganizationID).Scan(&p.Payload.Revisions.FenceRevision); err != nil {
 		t.Fatal(err)
 	}
-	p.Digest, _ = plan.PayloadDigest(p.Payload)
+	if err := p.Payload.Validate(); err != nil {
+		t.Fatalf("validate complete Team Plan payload: %v", err)
+	}
+	digest, err := plan.PayloadDigest(p.Payload)
+	if err != nil {
+		t.Fatalf("digest complete Team Plan payload: %v", err)
+	}
+	p.Digest = digest
 	if err := p.Validate(); err != nil {
 		t.Fatalf("validate complete Team Plan decision: %v", err)
 	}
@@ -1753,6 +1760,9 @@ func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *te
 		ID: "binding-missing-profile", ProfileID: "profile-does-not-exist", Owner: ownerScope,
 		Scope: pgPlanActionScope(owner, "uid-no-policy-missing-profile"), Revision: 1, Lifecycle: autonomy.Active,
 		Provenance: pgPlanAutonomyProvenance(now),
+	}
+	if err := binding.Validate(); err != nil {
+		t.Fatalf("validate missing-Profile Binding fixture: %v", err)
 	}
 	insertPGAutonomyRevision(t, s, "binding", ownerScope, binding.ID, binding.ProfileID, 1, autonomy.Active, binding)
 	refreshPGPlanFence(t, s, &p)
