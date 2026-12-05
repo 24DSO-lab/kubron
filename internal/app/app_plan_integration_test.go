@@ -1108,6 +1108,12 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if _, err := revoked.CommitPlanDraft(revokedDraft.ID, revokedDraft.Revision, "revoked-before-commit"); err == nil {
 		t.Fatal("CommitPlanDraft succeeded after target-cluster operate was revoked")
 	}
+	// Membership changes above advance the Organization fence. Refresh the
+	// independent main Draft after those changes before its successful commit.
+	updated, err = initiator.UpdatePlanDraft(draft.ID, updated.Revision, payload)
+	if err != nil {
+		t.Fatalf("refresh main Draft after authorization membership changes: %v", err)
+	}
 
 	commitKey := "web-plan-commit-idempotency"
 	committed, err := initiator.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
