@@ -976,6 +976,59 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if _, err := initiator.UpdatePlanDraft(draft.ID, draft.Revision, payload); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("stale Web Draft revision must conflict: %v", err)
 	}
+
+	if _, err := root.auth.CreateUser("plan-read-only", lifecyclePassword, auth.RoleUser); err != nil {
+		t.Fatalf("create read-only Plan user: %v", err)
+	}
+	var readOnlyUserID string
+	for _, user := range root.auth.UserBriefs() {
+		if user.Username == "plan-read-only" {
+			readOnlyUserID = user.ID
+			break
+		}
+	}
+	if readOnlyUserID == "" {
+		t.Fatal("read-only Plan user missing from trusted user directory")
+	}
+	if err := root.SetTeamMember(team.ID, readOnlyUserID, string(auth.RoleUser)); err != nil {
+		t.Fatalf("assign read-only Team membership: %v", err)
+	}
+	readOnly := NewSessionView(root, "web-plan-read-only")
+	if _, err := readOnly.Login("plan-read-only", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := readOnly.auth.ChangePassword(ctx, lifecyclePassword, "phase3-read-only-password"); err != nil {
+		t.Fatalf("complete read-only user first login: %v", err)
+	}
+	if err := readOnly.auth.AuthorizeCluster(auth.PermRead, "web-plan-cluster"); err != nil {
+		t.Fatalf("read-only user should retain target-cluster read: %v", err)
+	}
+	if err := readOnly.auth.AuthorizeCluster(auth.PermOperate, "web-plan-cluster"); err == nil {
+		t.Fatal("read-only user unexpectedly has target-cluster operate")
+	}
+	readOnlyInputs, err := json.Marshal(map[string]any{
+		"kind": "Pod", "namespace": "default", "name": "api", "disableLogs": false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnlyOperation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
+		plan.OperationRef{ID: "incident.investigate", Version: 1},
+		[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: readOnlyInputs}})
+	if err != nil {
+		t.Fatalf("normalize read-only disableLogs=false operation: %v", err)
+	}
+	readOnlyPayload := plan.Payload{Operation: readOnlyOperation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID}}
+	if _, err := readOnly.CreatePlanDraft(readOnlyPayload); err == nil {
+		t.Fatal("read-only user created a Draft with disableLogs=false")
+	}
+	if _, err := readOnly.UpdatePlanDraft(draft.ID, updated.Revision, readOnlyPayload); err == nil {
+		t.Fatal("read-only user updated a Draft with disableLogs=false")
+	}
+	if _, err := readOnly.CommitPlanDraft(draft.ID, updated.Revision, "read-only-plan-commit"); err == nil {
+		t.Fatal("read-only user committed a Draft")
+	}
+
 	commitKey := "web-plan-commit-idempotency"
 	committed, err := initiator.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
 	if err != nil {
