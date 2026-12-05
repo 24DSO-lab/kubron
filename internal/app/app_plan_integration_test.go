@@ -704,7 +704,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		ID: "web-plan-team-b-snapshot", GroupID: teamBGroup.ID, GroupRevision: teamBGroup.Revision,
 		Owner: teamBOwner, RequestedBy: teamBActor, ResolvedAt: now,
 		Coverage: []target.ClusterCoverage{{ClusterID: "web-plan-team-b-cluster", Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners: []target.OwnerObservation{{ClusterID: "web-plan-team-b-cluster", Owner: teamBOwner}},
+		Owners:   []target.OwnerObservation{{ClusterID: "web-plan-team-b-cluster", Owner: teamBOwner}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
 			ClusterID: "web-plan-team-b-cluster", Version: "v1", Kind: "Pod", Resource: "pods",
 			Namespace: "default", Name: "api", UID: "web-plan-team-b-pod-uid",
@@ -861,7 +861,6 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("compose production trusted facts resolver: %v", err)
 	}
 
-
 	planActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID}
 	planOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID}
 
@@ -882,7 +881,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		autonomy.Actor{Kind: autonomy.ActorUser, ID: adminUser.ID},
 		autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: pg.OrgID()},
 		autonomy.PolicyInput{
-			Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: pg.OrgID()},
+			Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: pg.OrgID()},
 			Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe},
 		})
 	if err != nil {
