@@ -299,8 +299,11 @@ func (a *App) webPlanCheckSnapshotClusters(ctx context.Context, actor plan.Actor
 	seen := make(map[string]bool, len(snapshot.Targets))
 	for _, resolved := range snapshot.Targets {
 		clusterID := resolved.Identity.ClusterID
-		if clusterID == "" || seen[clusterID] {
+		if clusterID == "" {
 			return plan.ErrForbidden
+		}
+		if seen[clusterID] {
+			continue
 		}
 		seen[clusterID] = true
 		if err := a.auth.AuthorizeCluster(permission, clusterID); err != nil {
