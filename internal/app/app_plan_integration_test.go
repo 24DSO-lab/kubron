@@ -548,7 +548,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if root.planService != nil || root.criticalAudit == nil {
 		t.Fatalf("PostgreSQL root must retain shared audit infrastructure without a global Plan Service: plan=%v audit=%v", root.planService != nil, root.criticalAudit != nil)
 	}
-	_ = ensureWebPostgresTestAdmin(t, root, "web-plan-org-admin")
+	adminLogin := ensureWebPostgresTestAdmin(t, root, "web-plan-org-admin")
 	team, err := root.CreateTeam("plan-lifecycle-team")
 	if err != nil {
 		t.Fatalf("create team: %v", err)
@@ -625,6 +625,108 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	}
 	if _, err := pg.TargetBackend().PublishSnapshot(ctx, snapshot); err != nil {
 		t.Fatalf("publish Web Target Snapshot in PostgreSQL: %v", err)
+	}
+
+	// An Organization Admin's Team A operate role must not authorize a Team B
+	// target where the same user has only read. Exercise the production auth
+	// directory and trusted Target Snapshot path, not a client IdentityBinding.
+	adminUser, err := root.auth.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.SetTeamMember(team.ID, adminUser.ID, string(auth.RoleOperator)); err != nil {
+		t.Fatalf("grant Organization Admin Team A Operator: %v", err)
+	}
+	teamB, err := root.CreateTeam("plan-lifecycle-team-b")
+	if err != nil {
+		t.Fatalf("create Team B: %v", err)
+	}
+	if err := root.SetTeamMember(teamB.ID, adminUser.ID, string(auth.RoleUser)); err != nil {
+		t.Fatalf("grant Organization Admin Team B read-only membership: %v", err)
+	}
+	if err := root.store.Clusters().Save(&k8s.ClusterMeta{
+		ID: "web-plan-team-b-cluster", TeamID: teamB.ID, DisplayName: "web-plan-team-b-cluster",
+		Mode: k8s.ModeInCluster, Environment: "test",
+	}, nil); err != nil {
+		t.Fatalf("persist Team B PostgreSQL cluster: %v", err)
+	}
+	if err := root.auth.AuthorizeCluster(auth.PermOperate, "web-plan-cluster"); err != nil {
+		t.Fatalf("Organization Admin should retain Team A operate: %v", err)
+	}
+	if err := root.auth.AuthorizeCluster(auth.PermRead, "web-plan-team-b-cluster"); err != nil {
+		t.Fatalf("Organization Admin should retain Team B read: %v", err)
+	}
+	if err := root.auth.AuthorizeCluster(auth.PermOperate, "web-plan-team-b-cluster"); err == nil {
+		t.Fatal("Organization Admin Team A operate incorrectly authorized Team B cluster")
+	}
+
+	if _, err := root.auth.CreateUser("plan-team-b-admin", lifecyclePassword, auth.RoleUser); err != nil {
+		t.Fatalf("create Team B administrator: %v", err)
+	}
+	var teamBAdminID string
+	for _, user := range root.auth.UserBriefs() {
+		if user.Username == "plan-team-b-admin" {
+			teamBAdminID = user.ID
+			break
+		}
+	}
+	if teamBAdminID == "" {
+		t.Fatal("Team B administrator missing from trusted user directory")
+	}
+	if err := root.SetTeamMember(teamB.ID, teamBAdminID, string(auth.RoleAdmin)); err != nil {
+		t.Fatalf("assign Team B administrator role: %v", err)
+	}
+	teamBAdmin := NewSessionView(root, "web-plan-team-b-admin")
+	if _, err := teamBAdmin.Login("plan-team-b-admin", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := teamBAdmin.auth.ChangePassword(ctx, lifecyclePassword, "phase3-team-b-admin-password"); err != nil {
+		t.Fatalf("complete Team B administrator first login: %v", err)
+	}
+	teamBOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: pg.OrgID(), TeamID: teamB.ID}
+	teamBActor := target.Actor{Kind: target.ActorUser, ID: teamBAdminID}
+	teamBGroup, err := teamBAdmin.target.CreateGroup(ctx, teamBActor, target.CreateGroupInput{
+		Owner: teamBOwner,
+		Content: target.GroupContent{Name: "web-plan-team-b", Selector: target.SelectorDefinition{Members: []target.ObjectRef{{
+			ClusterID: "web-plan-team-b-cluster", Version: "v1", Kind: "Pod", Namespace: "default", Name: "api",
+		}}}},
+	})
+	if err != nil {
+		t.Fatalf("create Team B Target Group through production Target Service: %v", err)
+	}
+	teamBSnapshot := target.TargetSnapshot{
+		ID: "web-plan-team-b-snapshot", GroupID: teamBGroup.ID, GroupRevision: teamBGroup.Revision,
+		Owner: teamBOwner, RequestedBy: teamBActor, ResolvedAt: now,
+		Coverage: []target.ClusterCoverage{{ClusterID: "web-plan-team-b-cluster", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners: []target.OwnerObservation{{ClusterID: "web-plan-team-b-cluster", Owner: teamBOwner}},
+		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
+			ClusterID: "web-plan-team-b-cluster", Version: "v1", Kind: "Pod", Resource: "pods",
+			Namespace: "default", Name: "api", UID: "web-plan-team-b-pod-uid",
+		}, ResourceVersion: "1"}},
+	}
+	if err := teamBSnapshot.Validate(); err != nil {
+		t.Fatalf("validate Team B Target Snapshot: %v", err)
+	}
+	if _, err := pg.TargetBackend().PublishSnapshot(ctx, teamBSnapshot); err != nil {
+		t.Fatalf("publish Team B Target Snapshot in PostgreSQL: %v", err)
+	}
+	adminActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: adminUser.ID}
+	if err := root.webPlanCheckSnapshotClusters(ctx, adminActor, auth.PermRead, teamBSnapshot.ID); err != nil {
+		t.Fatalf("Organization Admin should read exact Team B Target Snapshot: %v", err)
+	}
+	if err := root.webPlanCheckSnapshotClusters(ctx, adminActor, auth.PermOperate, teamBSnapshot.ID); !errors.Is(err, plan.ErrForbidden) {
+		t.Fatalf("Organization Admin Team A operate must not authorize Team B Target Snapshot: %v", err)
+	}
+	adminView := NewSessionView(root, "web-plan-cross-team-admin")
+	if _, err := adminView.Login(adminLogin, lifecyclePassword); err != nil {
+		t.Fatalf("login cross-Team Organization Admin session: %v", err)
+	}
+	teamBPayload := plan.Payload{
+		Operation: normalizedOperation,
+		Target:    plan.TargetBinding{SnapshotRef: teamBSnapshot.ID},
+	}
+	if _, err := adminView.CreatePlanDraft(teamBPayload); err == nil {
+		t.Fatal("Organization Admin with Team A operate and Team B read created a Team B Plan Draft")
 	}
 
 	owners := store.NewTargetOwnership(initiator.store)
