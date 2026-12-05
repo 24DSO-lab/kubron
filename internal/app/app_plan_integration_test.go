@@ -514,6 +514,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		diagnosticPool.Close()
 		t.Fatal(err)
 	}
+	var constraintDefs []string
 	for rows.Next() {
 		var name, definition string
 		if err := rows.Scan(&name, &definition); err != nil {
@@ -521,7 +522,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 			diagnosticPool.Close()
 			t.Fatal(err)
 		}
-		t.Logf("Plan Draft DB constraint %s: %s", name, definition)
+		constraintDefs = append(constraintDefs, name+": "+definition)
 	}
 	rows.Close()
 	diagnosticPool.Close()
@@ -800,7 +801,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	payload := plan.Payload{Operation: normalizedOperation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID}}
 	draft, err := initiator.CreatePlanDraft(payload)
 	if err != nil {
-		t.Fatalf("Web CreatePlanDraft: %v", err)
+		t.Fatalf("Web CreatePlanDraft: %v; Draft constraints: %v", err, constraintDefs)
 	}
 	readDraft, err := initiator.GetPlanDraft(draft.ID)
 	if err != nil || readDraft.Revision != draft.Revision {
