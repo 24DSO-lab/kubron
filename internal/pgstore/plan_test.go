@@ -1511,8 +1511,7 @@ func insertPGAutonomyRevision(t *testing.T, s *Store, kind string, owner autonom
 	if _, err := s.pool.Exec(ctx, `INSERT INTO autonomy_heads
 		(kind,owner_kind,owner_org_id,owner_team_id,id,revision,lifecycle,profile_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-		ON CONFLICT (kind,owner_org_id,owner_team_id,id) DO UPDATE SET
-			revision=EXCLUDED.revision,lifecycle=EXCLUDED.lifecycle,profile_id=EXCLUDED.profile_id`,
+		ON CONFLICT (kind,owner_org_id,owner_team_id,id) DO NOTHING`,
 		kind, string(owner.Kind), owner.OrganizationID, owner.TeamID, id, int64(revision), string(lifecycle), profileID); err != nil {
 		t.Fatal(err)
 	}
