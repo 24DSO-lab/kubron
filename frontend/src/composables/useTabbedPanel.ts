@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
 import { uid } from '../resources/uid'
 import { callApp } from '../platform/api'
 import { t } from '../i18n'
@@ -141,19 +141,6 @@ async function openTerminalTab(
   
   tabs.value.push(newTab)
   activeTabId.value = id
-}
-
-// Дополнительная перегрузка для совместимости
-function openTerminalTabExtended(
-  resourceType: string,
-  resourceName: string,
-  resourceNamespace: string,
-  namespace: string,
-  pod: string,
-  container: string,
-  mode: 'shell' | 'attach' = 'shell'
-) {
-  return openTerminalTab(resourceType, resourceName, namespace, pod, container, mode)
 }
 
 function openYamlTab(resourceType: string, resourceName: string, namespace: string, content: string) {

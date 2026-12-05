@@ -142,7 +142,7 @@ import { useNotifications } from './composables/useNotifications'
 import { useAppSettings } from './composables/useAppSettings'
 import { viewRegistry } from './composables/useViewRegistry'
 import { globalTabbedPanel } from './composables/useTabbedPanel'
-import { getResourceByView, getResourceById } from './resources/registry'
+import { getResourceByView } from './resources/registry'
 import { resourceActions } from './resources/actions'
 import { DEFAULT_NAMESPACE } from './resources/templates'
 import { clusterNameKey } from './resources/context'
@@ -257,24 +257,6 @@ function onNavigate(view: string) {
 
 function onNsChange(ns: string[]) {
   selectNamespaces(ns)
-}
-
-/** Переход к другому ресурсу из панели (Pod -> ReplicaSet, RoleBinding -> Role, ...) */
-function onOpenResource(data: { kind: string; name: string; namespace?: string }) {
-  let { kind, name } = data
-  const namespace = data.namespace ?? ''
-
-  // Допускаем форму "ReplicaSet/my-name" в поле name
-  const parts = name.split('/')
-  if (parts.length === 2) [kind, name] = parts
-
-  closeAllDetailPanels()
-
-  // Любой тип из resources/registry.ts открывается без доп. кода
-  const def = getResourceById(kind)
-  if (def) return resourceActions.open(def.id, namespace, name)
-
-  notifications.notifyError(t('app.errors.unknownResource', { kind }))
 }
 
 // ═══════════════════════════════════════════════

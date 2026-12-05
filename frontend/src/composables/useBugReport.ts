@@ -17,7 +17,7 @@ function loadContact(): string {
   try { return localStorage.getItem(CONTACT_KEY) ?? '' } catch { return '' }
 }
 function saveContact(v: string) {
-  try { v ? localStorage.setItem(CONTACT_KEY, v) : localStorage.removeItem(CONTACT_KEY) } catch { /* необязательное удобство */ }
+  try { if (v) localStorage.setItem(CONTACT_KEY, v); else localStorage.removeItem(CONTACT_KEY) } catch { /* необязательное удобство */ }
 }
 
 // Одно состояние на приложение: черновик переживает «Сделать снимок заново» и закрытие диалога по ошибке отправки.

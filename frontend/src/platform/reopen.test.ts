@@ -6,7 +6,7 @@ import { ReopenPolicy } from './reopen'
 
 describe('ReopenPolicy', () => {
   it('разрешает не больше max попыток подряд', () => {
-    let t = 0
+    const t = 0
     const p = new ReopenPolicy(3, 30_000, () => t)
     p.opened()
     expect([p.allow(), p.allow(), p.allow(), p.allow()]).toEqual([true, true, true, false])

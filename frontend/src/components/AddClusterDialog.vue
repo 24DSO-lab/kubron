@@ -23,7 +23,7 @@
             <label :for="`${uid}-name`" class="cl-label">{{ $t('cluster.dialog.name') }}</label>
             <input :id="`${uid}-name`" ref="nameInput" v-model="name" class="cl-input" :maxlength="MAX_CLUSTER_NAME"
               :placeholder="$t('cluster.dialog.namePlaceholder')" autocomplete="off" spellcheck="false"
-              @keydown.enter.prevent="submit" />
+              @keydown.enter.prevent="handleSubmit" />
           </div>
         </section>
 
@@ -102,7 +102,7 @@
       <footer class="cl-foot">
         <span class="cl-foot-spacer"></span>
         <button type="button" class="cl-btn" @click="emit('close')">{{ $t('common.cancel') }}</button>
-        <button type="button" class="cl-btn cl-btn-primary" :disabled="!canSubmit" @click="submit">
+        <button type="button" class="cl-btn cl-btn-primary" :disabled="!canSubmit" @click="handleSubmit">
           <span v-if="saving" class="cl-spin" aria-hidden="true"></span>
           {{ $t('cluster.dialog.submit') }}
         </button>
@@ -255,7 +255,7 @@ async function runTest() {
   await probe.test(source.value, contextName.value)
 }
 
-async function submit() {
+async function handleSubmit() {
   if (!canSubmit.value) return
   saving.value = true
   error.value = ''
@@ -292,7 +292,7 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && !saving.value) {
     emit('close')
   } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-    void submit()
+    void handleSubmit()
   }
 }
 

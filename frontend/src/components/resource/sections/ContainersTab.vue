@@ -148,7 +148,6 @@ import PodMetricsViewer from '../../metrics/PodMetricsViewer.vue'
 import K8sIcon from '../../icons/K8sIcon.vue'
 import PortForwardControl from './PortForwardControl.vue'
 import { callApp } from '../../../resources/wails'
-import { useNotifications } from '../../../composables/useNotifications'
 import { can } from '../../../composables/useAuth'
 import { Perm } from '../../../types/auth'
 import { t } from '../../../i18n'
@@ -179,7 +178,6 @@ function flip(rec: Record<string, boolean>, key: string) {
 const envList = (c: any): { name: string; value: string }[] => c.env ?? c.environment ?? []
 const mountList = (c: any): any[] => c.volumeMounts ?? c.mounts ?? []
 
-const isRef = (v: string) => typeof v === 'string' && v.startsWith('secret(')
 
 /** "configmap(name/key)" -> { kind, name, key } */
 function refOf(v: string): { kind: string; name: string; key: string } | null {
@@ -193,7 +191,6 @@ function refOf(v: string): { kind: string; name: string; key: string } | null {
 
 const sortedEnv = (c: any) => [...envList(c)].sort((a, b) => a.name.localeCompare(b.name))
 
-const notifications = useNotifications()
 const secretValues = reactive<Record<string, string>>({}) // загруженные значения
 const secretLoading = reactive<Record<string, boolean>>({})
 

@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ref, reactive, computed } from 'vue'
+import { ref } from 'vue'
 import type {
   MetricsStatus,
   ClusterMetricsSnapshot,
@@ -13,7 +13,7 @@ import { callApp } from '../resources/wails'
 import { errorText } from './errorText'
 
 // Metrics Status
-export function useMetricsStatus(clusterName: string) {
+export function useMetricsStatus(_clusterName: string) {
   const status = ref<MetricsStatus | null>(null)
   const loading = ref(false)
   const error = ref('')
@@ -63,7 +63,7 @@ export function useMetricsStatus(clusterName: string) {
 }
 
 // Cluster Metrics
-export function useClusterMetrics(clusterName: string) {
+export function useClusterMetrics(_clusterName: string) {
   const snapshot = ref<ClusterMetricsSnapshot | null>(null)
   const loading = ref(false)
 
@@ -85,7 +85,7 @@ export function useClusterMetrics(clusterName: string) {
 }
 
 // Node Metrics: CPU в ядрах, память и диск в байтах (см. k8s.NodeMetrics в Go)
-export function useNodeMetrics(clusterName: string) {
+export function useNodeMetrics(_clusterName: string) {
   const metrics = ref<NodeMetricSnapshot[]>([])
 
   async function fetch() {
@@ -148,7 +148,7 @@ export function usePodMetrics(clusterName: string, namespace: string) {
 }
 
 // Prometheus Range Queries
-export function usePrometheusRange(clusterName: string) {
+export function usePrometheusRange(_clusterName: string) {
   async function queryRange(
     query: string,
     startUnix: number,

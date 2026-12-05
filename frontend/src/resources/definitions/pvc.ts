@@ -9,18 +9,7 @@ import { flatNameCol, flatNsCol, ageCol, controlledByProp, managedByProp } from 
 import { badgeClass, statusColor } from '../status'
 import PVCMetricsSection from '../../components/resource/sections/PVCMetricsSection.vue'
 import PVCSelectorSection from '../../components/resource/sections/PVCSelectorSection.vue'
-
-  
 import { expandAccessModes } from '../utils'
-
-const MODES: Record<string, string> = {
-  RWO: 'ReadWriteOnce',
-  ROX: 'ReadOnlyMany',
-  RWX: 'ReadWriteMany',
-  RWOP: 'ReadWriteOncePod',
-}
-const accessModes = (p: any): string =>
-  String(p.accessModes ?? '').split(',').filter(Boolean).map(m => MODES[m] ?? m).join(', ')
 
 const size = (p: any): string => p.requested || p.capacity || ''
 const scLink = (p: any) => (p.storageClass ? { id: 'storageclass', ns: '', name: p.storageClass } : null)
