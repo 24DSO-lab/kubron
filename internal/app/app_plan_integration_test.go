@@ -965,6 +965,9 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil {
 		t.Fatalf("Web CreatePlanDraft: %v", err)
 	}
+	// The client-side IdentityBinding deliberately still names Team A. Authorization
+	// must use the trusted Team B Target Snapshot instead.
+	teamBPayload.Identities = append([]plan.IdentityBinding(nil), draft.Payload.Identities...)
 
 	// Seed an owner-scoped Draft in Team B using the production PostgreSQL Draft
 	// repository. The Organization Admin can read that Draft, but Team A operate
@@ -984,9 +987,6 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatal(err)
 	}
 	crossTeamDraft.Payload.Target.SnapshotDigest = plan.Digest(teamBSnapshotBytes)
-	for i := range crossTeamDraft.Payload.Identities {
-		crossTeamDraft.Payload.Identities[i].ClusterID = "web-plan-team-b-cluster"
-	}
 	crossTeamDraft.Revision = 1
 	crossTeamDraft.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
 	if err := crossTeamDraft.Validate(); err != nil {
