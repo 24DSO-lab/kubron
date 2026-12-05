@@ -164,6 +164,14 @@ func (a *App) postgresStore() (*pgstore.Store, bool) {
 
 // initWebPlan creates a separate Plan Service for this exact Web session. All persistent
 // repositories and the audit recorder are borrowed from the already-open shared pgstore.Store.
+// ensureWebPlan rebuilds the Plan service only for a live Web session view.
+func (a *App) ensureWebPlan() {
+	if a == nil || !a.sessionView {
+		return
+	}
+	a.initWebPlan()
+}
+
 func (a *App) initWebPlan() {
 	if a.planCancel != nil {
 		a.planCancel()
