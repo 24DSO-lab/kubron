@@ -727,7 +727,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	principals map[string]identity.PrincipalRef, grants []authorization.Grant,
 	delegations []authorization.Delegation, actionFactsResolver func(string, string) (bool, error)) error {
 	if actionFactsResolver == nil || len(principals) != 1 || len(p.Payload.Operation.Actions) == 0 {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: authorization coverage inputs resolver=%t principals=%d actions=%d", plan.ErrUnavailable, actionFactsResolver != nil, len(principals), len(p.Payload.Operation.Actions))
 	}
 	var principal identity.PrincipalRef
 	for _, ref := range principals {
@@ -735,11 +735,17 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	}
 	var snapshotDoc []byte
 	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: authorization coverage read TargetSnapshot %q: %v", plan.ErrUnavailable, p.Payload.Target.SnapshotRef, err)
 	}
 	var snapshot target.TargetSnapshot
-	if !strictJSON(snapshotDoc, &snapshot) || snapshot.Validate() != nil || len(snapshot.Targets) != 1 {
-		return plan.ErrUnavailable
+	if !strictJSON(snapshotDoc, &snapshot) {
+		return fmt.Errorf("%w: authorization coverage invalid TargetSnapshot document %q", plan.ErrUnavailable, p.Payload.Target.SnapshotRef)
+	}
+	if err := snapshot.Validate(); err != nil {
+		return fmt.Errorf("%w: authorization coverage invalid TargetSnapshot %q: %v", plan.ErrUnavailable, p.Payload.Target.SnapshotRef, err)
+	}
+	if len(snapshot.Targets) != 1 {
+		return fmt.Errorf("%w: authorization coverage TargetSnapshot %q has %d targets", plan.ErrUnavailable, p.Payload.Target.SnapshotRef, len(snapshot.Targets))
 	}
 	resolved := snapshot.Targets[0]
 	t := resolved.Identity
@@ -756,20 +762,20 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: authorization coverage clock: %v", plan.ErrUnavailable, err)
 	}
 
 	recordedGrants := make(map[string]uint64, len(grants))
 	for _, grant := range grants {
 		if grant.Principal != principal || recordedGrants[grant.ID] != 0 {
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: authorization coverage duplicate or foreign Grant %q", plan.ErrUnavailable, grant.ID)
 		}
 		recordedGrants[grant.ID] = grant.Revision
 	}
 	recordedDelegations := make(map[string]uint64, len(delegations))
 	for _, delegation := range delegations {
 		if delegation.ServicePrincipal != principal || recordedDelegations[delegation.ID] != 0 {
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: authorization coverage duplicate or foreign Delegation %q", plan.ErrUnavailable, delegation.ID)
 		}
 		recordedDelegations[delegation.ID] = delegation.Revision
 	}
@@ -779,7 +785,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		WHERE org_id=$1 AND principal_kind=$2 AND principal_id=$3 AND team_id=$4 AND state='active'
 		ORDER BY grant_id`, principal.OrgID, string(principal.Kind), principal.ID, principal.TeamID)
 	if err != nil {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: authorization coverage query Grants: %v", plan.ErrUnavailable, err)
 	}
 	for rows.Next() {
 		var id, state string
@@ -787,19 +793,19 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		var document []byte
 		if err := rows.Scan(&id, &revision, &state, &document); err != nil {
 			rows.Close()
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: authorization coverage scan Grant: %v", plan.ErrUnavailable, err)
 		}
 		var grant authorization.Grant
 		if !strictJSON(document, &grant) || grant.Validate() != nil || grant.ID != id ||
 			grant.Revision != uint64(revision) || string(grant.State) != state || grant.Principal != principal {
 			rows.Close()
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: authorization coverage invalid Grant document %q", plan.ErrUnavailable, id)
 		}
 		allGrants = append(allGrants, grant)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return plan.ErrUnavailable
+		return fmt.Errorf("%w: authorization coverage iterate Grants: %v", plan.ErrUnavailable, err)
 	}
 
 	allDelegations := make([]authorization.Delegation, 0)
@@ -808,7 +814,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 			WHERE org_id=$1 AND service_principal_id=$2 AND owner_team_id=$3 AND state='active' ORDER BY delegation_id`,
 			principal.OrgID, principal.ID, teamID)
 		if err != nil {
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: authorization coverage query Delegations: %v", plan.ErrUnavailable, err)
 		}
 		for rows.Next() {
 			var id, state, ownerTeamID string
@@ -816,7 +822,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 			var document []byte
 			if err := rows.Scan(&id, &revision, &state, &ownerTeamID, &document); err != nil {
 				rows.Close()
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: authorization coverage scan Delegation: %v", plan.ErrUnavailable, err)
 			}
 			var delegation authorization.Delegation
 			if !strictJSON(document, &delegation) || delegation.Validate() != nil ||
@@ -824,13 +830,13 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 				string(delegation.State) != state || delegation.OwnerTeamID != ownerTeamID ||
 				delegation.ServicePrincipal != principal {
 				rows.Close()
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: authorization coverage invalid Delegation document %q", plan.ErrUnavailable, id)
 			}
 			allDelegations = append(allDelegations, delegation)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return plan.ErrUnavailable
+			return fmt.Errorf("%w: authorization coverage iterate Delegations: %v", plan.ErrUnavailable, err)
 		}
 	}
 
@@ -842,7 +848,10 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	}
 	for _, actionInput := range p.Payload.Operation.Actions {
 		destructive, err := actionFactsResolver(p.Payload.Operation.Operation.ID, actionInput.Action.ID)
-		if err != nil || destructive {
+		if err != nil {
+			return fmt.Errorf("authorization action facts: %w", err)
+		}
+		if destructive {
 			return plan.ErrForbidden
 		}
 		input := map[string]any{}
@@ -862,7 +871,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 				}
 				succeeded, err := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, delegation.LastAuditEventID)
 				if err != nil || !succeeded {
-					return plan.ErrUnavailable
+					return fmt.Errorf("%w: authorization coverage Delegation audit outcome %q: succeeded=%t err=%v", plan.ErrUnavailable, delegation.LastAuditEventID, succeeded, err)
 				}
 				matching = append(matching, delegation)
 			}
@@ -881,7 +890,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 			}
 			succeeded, err := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, grant.LastAuditEventID)
 			if err != nil || !succeeded {
-				return plan.ErrUnavailable
+				return fmt.Errorf("%w: authorization coverage Grant audit outcome %q: succeeded=%t err=%v", plan.ErrUnavailable, grant.LastAuditEventID, succeeded, err)
 			}
 			expectedGrants[grant.ID] = grant.Revision
 			matched++
