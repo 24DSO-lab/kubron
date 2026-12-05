@@ -139,7 +139,7 @@ func readPlanAutonomyHead(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope,
 		return 0, "", "", "", err
 	}
 	if rows.Next() {
-		return 0, "", "", "", fmt.Errorf("ambiguous autonomy fact owner")
+		return 0, "", "", "", plan.ErrConflict
 	}
 	if err := rows.Err(); err != nil {
 		return 0, "", "", "", err
@@ -252,7 +252,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			err := tx.QueryRow(ctx, `SELECT revision FROM target_groups
 				WHERE id=$1 AND state='active' AND visible_to @> ARRAY[$2]::text[]`,
 				item.Ref, planRevisionScopeKey(owner)).Scan(&current)
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, plan.ErrConflict) {
 				return plan.ErrConflict
 			}
 			if err != nil {
