@@ -453,6 +453,11 @@ func (s *Store) Revoke(ctx context.Context, f credential.RevokeFilter) (int, err
 	if s.coord == nil {
 		return 0, revisioncoord.ErrUnavailable
 	}
+	if f.IsPrincipal() {
+		if err := f.ValidatePrincipal(); err != nil {
+			return 0, err
+		}
+	}
 	if !s.coord.Held(ctx) {
 		var out int
 		err := s.withCoordinator(ctx, func(locked context.Context) error { var err error; out, err = s.Revoke(locked, f); return err })

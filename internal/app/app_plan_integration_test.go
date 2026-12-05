@@ -5,24 +5,50 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"os"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const lifecyclePassword = "phase3-lifecycle-password"
+
+func ensureWebPostgresTestAdmin(t *testing.T, a *App, preferred string) string {
+	t.Helper()
+	if _, err := a.auth.Setup(preferred, lifecyclePassword); err == nil {
+		return preferred
+	}
+	for _, candidate := range []string{"web-plan-org-admin", "web-admin"} {
+		if candidate == preferred {
+			continue
+		}
+		if _, err := a.auth.Login(context.Background(), candidate, lifecyclePassword); err == nil {
+			return candidate
+		}
+	}
+	t.Fatal("could not initialize or resume the shared PostgreSQL integration-test administrator")
+	return ""
+}
 
 type productionPlanApp struct {
 	app   *App
@@ -259,4 +285,741 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 	if err != nil || len(events) != 1 {
 		t.Fatalf("approval idempotency produced duplicate records: %+v, %v", events, err)
 	}
+}
+
+func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {
+	dsn := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("KUBRON_TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	// The app package runs independently of pgstore's per-test schema reset. Start
+	// from an isolated public schema so earlier app tests cannot contribute stale
+	// organization-wide Autonomy policies or trusted identities to this resolver.
+	resetPool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resetPool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+		resetPool.Close()
+		t.Fatalf("reset PostgreSQL integration schema: %v", err)
+	}
+	resetPool.Close()
+
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "web-postgres-plan-session-key"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := pgstore.Open(ctx, dsn, keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pg.Close)
+	if _, err := pg.Migrate(ctx); err != nil {
+		t.Fatalf("migrate PostgreSQL 16: %v", err)
+	}
+	if err := pg.Init(ctx); err != nil {
+		t.Fatalf("initialize PostgreSQL organization: %v", err)
+	}
+
+	st := store.FromPostgres(pg)
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := NewApp(nil)
+	SetStore(root, st)
+	SetPlanCatalog(root, catalog)
+	root.initAuthWith(st)
+	if root.authErr != nil {
+		t.Fatalf("initialize production PostgreSQL auth: %v", root.authErr)
+	}
+	root.initTarget()
+	if root.targetErr != nil {
+		t.Fatalf("initialize production Target Service: %v", root.targetErr)
+	}
+	root.initAutonomy()
+	if root.autonomyErr != nil {
+		t.Fatalf("initialize production Autonomy Service: %v", root.autonomyErr)
+	}
+	root.initPlan()
+	if root.criticalAudit == nil || root.planService != nil {
+		t.Fatalf("PostgreSQL root must hold shared audit infrastructure but no global Plan Service: audit=%v plan=%v", root.criticalAudit != nil, root.planService != nil)
+	}
+	adminLogin := ensureWebPostgresTestAdmin(t, root, "web-admin")
+
+	first := NewSessionView(root, "web-plan-session-one")
+	if first == nil || first.planErr != nil || first.planService == nil || !first.webPlan {
+		t.Fatalf("first Web view did not compose production Plan Service: err=%v", first.planErr)
+	}
+	if _, err := first.Login(adminLogin, lifecyclePassword); err != nil {
+		t.Fatalf("login first Web view: %v", err)
+	}
+	second := NewSessionView(root, "web-plan-session-two")
+	if second == nil || second.planErr != nil || second.planService == nil || !second.webPlan {
+		t.Fatalf("second Web view did not compose production Plan Service: err=%v", second.planErr)
+	}
+	if _, err := second.Login(adminLogin, lifecyclePassword); err != nil {
+		t.Fatalf("login second Web view: %v", err)
+	}
+	if first.planService == second.planService || first.planCtx == second.planCtx || first.auth == second.auth {
+		t.Fatal("Web views share session-bound Plan Service, context, or auth session")
+	}
+	if first.criticalAudit != second.criticalAudit || first.store != second.store {
+		t.Fatal("Web views must share PostgreSQL repositories and the Critical Audit recorder")
+	}
+	if _, err := first.GetPlanDraft("missing-web-plan-draft"); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("authorized Draft read should reach the owner-scoped PostgreSQL repository: %v", err)
+	}
+	inFlightPlanCtx, cancelInFlightPlan := first.planOpCtx(time.Minute)
+	defer cancelInFlightPlan()
+	first.Logout()
+	if !errors.Is(inFlightPlanCtx.Err(), context.Canceled) {
+		t.Fatalf("logging out a Web view must cancel in-flight Plan operations: %v", inFlightPlanCtx.Err())
+	}
+	if _, err := first.GetPlanDraft("missing-web-plan-draft"); err == nil {
+		t.Fatal("closed session continued Plan operations")
+	}
+	if _, err := second.GetPlanDraft("missing-web-plan-draft"); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("logging out one view must not invalidate another view: %v", err)
+	}
+	anonymous := NewSessionView(root, "web-plan-session-anonymous")
+	if anonymous == nil {
+		t.Fatal("anonymous Web view was not created")
+	}
+	if _, err := anonymous.GetPlanDraft("missing-web-plan-draft"); err == nil {
+		t.Fatal("unauthenticated Web view reached Plan Draft read")
+	}
+	// Every public Plan RPC must reject an unauthenticated session before reaching
+	// trusted-facts resolution or a persistent repository.
+	if _, err := anonymous.CreatePlanDraft(plan.Payload{}); err == nil {
+		t.Fatal("unauthenticated Web view created a Plan Draft")
+	}
+	if _, err := anonymous.UpdatePlanDraft("missing-web-plan-draft", 1, plan.Payload{}); err == nil {
+		t.Fatal("unauthenticated Web view updated a Plan Draft")
+	}
+	if _, err := anonymous.CommitPlanDraft("missing-web-plan-draft", 1, "anonymous-commit"); err == nil {
+		t.Fatal("unauthenticated Web view committed a Plan Draft")
+	}
+	if _, err := anonymous.GetPlan("missing-web-plan"); err == nil {
+		t.Fatal("unauthenticated Web view read a committed Plan")
+	}
+	if _, err := anonymous.AppendPlanApproval(PlanApprovalInput{PlanID: "missing-web-plan", Decision: plan.DecisionApprove, IdempotencyKey: "anonymous-approval"}); err == nil {
+		t.Fatal("unauthenticated Web view appended a Plan approval")
+	}
+	if _, err := anonymous.GetPlanApprovalState("missing-web-plan"); err == nil {
+		t.Fatal("unauthenticated Web view read Plan approval state")
+	}
+
+	// Logout invalidates the entire Plan RPC surface, not only Draft reads.
+	if _, err := first.CreatePlanDraft(plan.Payload{}); err == nil {
+		t.Fatal("logged-out Web view created a Plan Draft")
+	}
+	if _, err := first.UpdatePlanDraft("missing-web-plan-draft", 1, plan.Payload{}); err == nil {
+		t.Fatal("logged-out Web view updated a Plan Draft")
+	}
+	if _, err := first.CommitPlanDraft("missing-web-plan-draft", 1, "logged-out-commit"); err == nil {
+		t.Fatal("logged-out Web view committed a Plan Draft")
+	}
+	if _, err := first.GetPlan("missing-web-plan"); err == nil {
+		t.Fatal("logged-out Web view read a committed Plan")
+	}
+	if _, err := first.AppendPlanApproval(PlanApprovalInput{PlanID: "missing-web-plan", Decision: plan.DecisionApprove, IdempotencyKey: "logged-out-approval"}); err == nil {
+		t.Fatal("logged-out Web view appended a Plan approval")
+	}
+	if _, err := first.GetPlanApprovalState("missing-web-plan"); err == nil {
+		t.Fatal("logged-out Web view read Plan approval state")
+	}
+	ReleaseView(anonymous)
+	ReleaseView(first)
+	ReleaseView(second)
+}
+
+type webPlanTestGrantAdminAuthorizer struct{ access *auth.Service }
+
+func (a webPlanTestGrantAdminAuthorizer) AuthorizeGrantAdmin(ctx context.Context, actor identity.ActorRef,
+	principal identity.PrincipalRef, _ authorization.AdminAction) error {
+	if ctx.Err() != nil || a.access == nil {
+		return authorization.ErrUnavailable
+	}
+	user, err := a.access.Current()
+	if err != nil || user == nil || user.ID != actor.ID {
+		return authorization.ErrForbidden
+	}
+	owner, err := principal.Owner()
+	if err != nil {
+		return authorization.ErrForbidden
+	}
+	if owner.Kind == identity.OwnerTeam {
+		if err := a.access.AuthorizeTeam(auth.PermClusterManage, owner.TeamID); err != nil {
+			return authorization.ErrForbidden
+		}
+		return nil
+	}
+	if _, err := a.access.Check(auth.PermUsersManage); err != nil {
+		return authorization.ErrForbidden
+	}
+	return nil
+}
+
+func (a webPlanTestGrantAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context, actor identity.ActorRef,
+	ownerTeamID string, _ authorization.AdminAction) error {
+	if ctx.Err() != nil || a.access == nil {
+		return authorization.ErrUnavailable
+	}
+	user, err := a.access.Current()
+	if err != nil || user == nil || user.ID != actor.ID ||
+		a.access.AuthorizeTeam(auth.PermClusterManage, ownerTeamID) != nil {
+		return authorization.ErrForbidden
+	}
+	return nil
+}
+
+func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T) {
+	dsn := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("KUBRON_TEST_DATABASE_URL is not configured")
+	}
+	ctx := context.Background()
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "web-postgres-plan-lifecycle-key"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := pgstore.Open(ctx, dsn, keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pg.Close)
+	if _, err := pg.Migrate(ctx); err != nil {
+		t.Fatalf("migrate PostgreSQL 16: %v", err)
+	}
+	if err := pg.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := catalog.Action(actioncatalog.Ref{ID: "incident.open", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operationDef, err := catalog.Operation(actioncatalog.Ref{ID: "incident.investigate", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action.Approvals = &actioncatalog.ApprovalRequirements{
+		Quorum: 1, RequireApproverDistinctFromInitiator: true, AllowedApproverKinds: []string{"user"},
+	}
+	catalog, err = actioncatalog.New(
+		actioncatalog.Definition{Action: &action},
+		actioncatalog.Definition{Operation: &operationDef},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := NewApp(nil)
+	SetStore(root, store.FromPostgres(pg))
+	SetPlanCatalog(root, catalog)
+	root.initAuthWith(root.store)
+	if root.authErr != nil {
+		t.Fatal(root.authErr)
+	}
+	root.initTarget()
+	if root.targetErr != nil {
+		t.Fatal(root.targetErr)
+	}
+	root.initAutonomy()
+	if root.autonomyErr != nil {
+		t.Fatal(root.autonomyErr)
+	}
+	root.initPlan()
+	if root.planService != nil || root.criticalAudit == nil {
+		t.Fatalf("PostgreSQL root must retain shared audit infrastructure without a global Plan Service: plan=%v audit=%v", root.planService != nil, root.criticalAudit != nil)
+	}
+	_ = ensureWebPostgresTestAdmin(t, root, "web-plan-org-admin")
+	team, err := root.CreateTeam("plan-lifecycle-team")
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	if _, err := root.auth.CreateUser("plan-initiator", lifecyclePassword, auth.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.auth.CreateUser("plan-reviewer", lifecyclePassword, auth.RoleOperator); err != nil {
+		t.Fatal(err)
+	}
+	var initiatorID, reviewerID string
+	for _, user := range root.auth.UserBriefs() {
+		switch user.Username {
+		case "plan-initiator":
+			initiatorID = user.ID
+		case "plan-reviewer":
+			reviewerID = user.ID
+		}
+	}
+	if initiatorID == "" || reviewerID == "" {
+		t.Fatal("created Plan users are missing from the trusted user directory")
+	}
+	if err := root.SetTeamMember(team.ID, initiatorID, string(auth.RoleAdmin)); err != nil {
+		t.Fatalf("assign initiator Team Admin: %v", err)
+	}
+	if err := root.SetTeamMember(team.ID, reviewerID, string(auth.RoleOperator)); err != nil {
+		t.Fatalf("assign reviewer Team Operator: %v", err)
+	}
+	if err := root.store.Clusters().Save(&k8s.ClusterMeta{
+		ID: "web-plan-cluster", TeamID: team.ID, DisplayName: "web-plan-lifecycle-cluster", Mode: k8s.ModeInCluster, Environment: "test",
+	}, nil); err != nil {
+		t.Fatalf("persist Team-owned PostgreSQL cluster: %v", err)
+	}
+
+	initiator := NewSessionView(root, "web-plan-initiator")
+	if initiator == nil || initiator.planErr != nil || !initiator.webPlan {
+		t.Fatalf("compose initiator Web Plan view: %v", initiator.planErr)
+	}
+	if _, err := initiator.Login("plan-initiator", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := initiator.auth.ChangePassword(ctx, lifecyclePassword, "phase3-initiator-password"); err != nil {
+		t.Fatalf("complete initiator first login: %v", err)
+	}
+	initiatorUser, err := initiator.auth.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: initiatorUser.ID}
+	owner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: pg.OrgID(), TeamID: team.ID}
+	targetActor := target.Actor{Kind: target.ActorUser, ID: initiatorUser.ID}
+	group, err := initiator.target.CreateGroup(ctx, targetActor, target.CreateGroupInput{
+		Owner: owner,
+		Content: target.GroupContent{Name: "web-plan-lifecycle", Selector: target.SelectorDefinition{Members: []target.ObjectRef{{
+			ClusterID: "web-plan-cluster", Version: "v1", Kind: "Pod", Namespace: "default", Name: "api",
+		}}}},
+	})
+	if err != nil {
+		t.Fatalf("create Team Target Group: %v", err)
+	}
+	now := time.Now().UTC()
+	snapshot := target.TargetSnapshot{
+		ID: "web-plan-lifecycle-snapshot", GroupID: group.ID, GroupRevision: group.Revision,
+		Owner: owner, RequestedBy: targetActor, ResolvedAt: now,
+		Coverage: []target.ClusterCoverage{{ClusterID: "web-plan-cluster", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners:   []target.OwnerObservation{{ClusterID: "web-plan-cluster", Owner: owner}},
+		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
+			ClusterID: "web-plan-cluster", Version: "v1", Kind: "Pod", Resource: "pods",
+			Namespace: "default", Name: "api", UID: "web-plan-pod-uid",
+		}, ResourceVersion: "1"}},
+	}
+	if err := snapshot.Validate(); err != nil {
+		t.Fatalf("validate Web Target Snapshot: %v", err)
+	}
+	if _, err := pg.TargetBackend().PublishSnapshot(ctx, snapshot); err != nil {
+		t.Fatalf("publish Web Target Snapshot in PostgreSQL: %v", err)
+	}
+
+	owners := store.NewTargetOwnership(initiator.store)
+	identities, err := identity.NewService(pg.IdentityBackend(), initiator.criticalAudit,
+		webIdentityAdminAuthorizer{app: initiator}, webIdentityClusterOwner{owners: owners})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal, err := identities.Create(ctx, identity.CreateRequest{
+		Actor: actor, Kind: identity.PrincipalTeam, OrgID: pg.OrgID(), TeamID: team.ID,
+		DisplayName: "web-plan-principal", MutationID: "web-plan-principal-create",
+	})
+	if err != nil {
+		t.Fatalf("create technical TeamPrincipal: %v", err)
+	}
+	binding, err := identities.AssignBinding(ctx, identity.AssignBindingRequest{
+		Actor: actor, Principal: principal.Ref, ClusterID: "web-plan-cluster", MutationID: "web-plan-binding-create",
+	})
+	if err != nil {
+		t.Fatalf("assign technical credential binding: %v", err)
+	}
+	credentialEventID := "evt-web-plan-credential"
+	if err := initiator.criticalAudit.AppendIntent(ctx, audit.CriticalIntent{
+		EventID: credentialEventID, MutationID: "web-plan-credential-seed",
+		RequestDigest: plan.Digest([]byte("web-plan-credential-seed")), ActorKind: string(identity.ActorUser),
+		ActorID: actor.ID, OrgID: pg.OrgID(), TeamID: team.ID, ClusterID: "web-plan-cluster",
+		Action: "credential.provision", ResourceType: "principal-credential", ResourceID: binding.ID, OccurredAt: now,
+	}); err != nil {
+		t.Fatalf("append credential assignment intent: %v", err)
+	}
+	if err := initiator.criticalAudit.AppendOutcome(ctx, audit.CriticalOutcome{
+		EventID: credentialEventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now,
+	}); err != nil {
+		t.Fatalf("append credential assignment outcome: %v", err)
+	}
+	credentialKey := credential.Key{ClusterID: "web-plan-cluster", Scope: credential.ScopePrincipal,
+		Principal: principal.Ref, BindingID: binding.ID}
+	if _, err := pg.Credentials().Put(ctx, credential.Record{
+		Meta:   credential.Meta{Key: credentialKey, Kind: credential.KindStatic, LastAuditEventID: credentialEventID},
+		Secret: []byte("web-plan-integration-secret"),
+	}, 0); err != nil {
+		t.Fatalf("persist technical principal credential: %v", err)
+	}
+	if _, err := identities.ActivateBinding(ctx, identity.BindingTransitionRequest{
+		Actor: actor, Principal: principal.Ref, ClusterID: "web-plan-cluster", ExpectedRevision: binding.Revision,
+		MutationID: "web-plan-binding-activate",
+	}); err != nil {
+		t.Fatalf("activate technical credential binding: %v", err)
+	}
+
+	grantBackend := pg.AuthorizationBackend()
+	grantService, err := authorization.NewService(grantBackend, grantBackend, initiator.criticalAudit,
+		webPlanTestGrantAdminAuthorizer{access: initiator.auth},
+		webAuthorizationOwners{app: initiator, owners: owners}, webIdentityStateReader{identities: identities})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grantService.CreateGrant(ctx, authorization.CreateGrantRequest{
+		Actor: actor, Principal: principal.Ref,
+		Actions:   []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
+		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-cluster"}},
+		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-grant-create",
+	}); err != nil {
+		t.Fatalf("create action-specific technical Grant: %v", err)
+	}
+
+	// Assert each trusted source before invoking the resolver. These checks make
+	// failures in the full app-suite run actionable instead of hiding them behind
+	// the resolver's fail-closed ErrUnavailable result.
+	if initiator.autonomyErr != nil || initiator.autonomy == nil {
+		t.Fatalf("session Autonomy service unavailable: %v", initiator.autonomyErr)
+	}
+	if fence, err := pg.OrganizationRevision(ctx, pg.OrgID()); err != nil || fence == 0 {
+		t.Fatalf("Organization revision fence unavailable: revision=%d err=%v", fence, err)
+	}
+	if _, err := initiator.target.GetSnapshot(ctx, targetActor, snapshot.ID); err != nil {
+		t.Fatalf("session Target snapshot read unavailable: %v", err)
+	}
+	if _, err := initiator.target.GetGroup(ctx, targetActor, group.ID); err != nil {
+		t.Fatalf("session Target Group read unavailable: %v", err)
+	}
+	if _, err := owners.ResolveClusterOwner(ctx, "web-plan-cluster"); err != nil {
+		t.Fatalf("trusted cluster owner resolution unavailable: %v", err)
+	}
+	if err := initiator.auth.AuthorizeCluster(auth.PermRead, "web-plan-cluster"); err != nil {
+		t.Fatalf("session cluster read authorization unavailable: %v", err)
+	}
+	for _, autonomyOwner := range []autonomy.OwnerScope{
+		{Kind: autonomy.OwnerOrganization, OrganizationID: pg.OrgID()},
+		{Kind: autonomy.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID},
+	} {
+		if _, err := initiator.autonomy.ListPolicies(ctx, autonomyOwner, true); err != nil {
+			t.Fatalf("trusted Autonomy Policy listing unavailable for %s: %v", autonomyOwner.Kind, err)
+		}
+		if _, err := initiator.autonomy.ListProfiles(ctx, autonomyOwner, true); err != nil {
+			t.Fatalf("trusted Autonomy Profile listing unavailable for %s: %v", autonomyOwner.Kind, err)
+		}
+		if _, err := initiator.autonomy.ListBindings(ctx, autonomyOwner, true); err != nil {
+			t.Fatalf("trusted Autonomy Binding listing unavailable for %s: %v", autonomyOwner.Kind, err)
+		}
+	}
+	if _, err := identities.Resolve(ctx, principal.Ref); err != nil {
+		t.Fatalf("trusted technical identity resolution unavailable: %v", err)
+	}
+	if _, err := identities.ResolveBinding(ctx, principal.Ref, "web-plan-cluster"); err != nil {
+		t.Fatalf("trusted technical credential binding resolution unavailable: %v", err)
+	}
+	if _, err := pg.Credentials().ListPrincipal(ctx, principal.Ref); err != nil {
+		t.Fatalf("trusted principal credential listing unavailable: %v", err)
+	}
+	outcomes, ok := initiator.criticalAudit.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("production critical recorder does not implement OutcomeReader")
+	}
+	authzBackend := pg.AuthorizationBackend()
+	grantEvaluator, err := authorization.NewEvaluator(authorization.Deps{
+		Grants: authzBackend, Delegations: authzBackend,
+		Owners:     webAuthorizationOwners{app: initiator, owners: owners},
+		Principals: webIdentityStateReader{identities: identities},
+		Actions:    webActionFactsResolver{catalog: catalog}, Outcomes: outcomes,
+		Clock: authorization.ClockFunc(time.Now),
+	})
+	if err != nil {
+		t.Fatalf("compose production grant evaluator: %v", err)
+	}
+	factsResolver, err := plan.NewWebTrustedPlanFactsResolver(plan.WebTrustedPlanFactsDeps{
+		Fence: pg.OrganizationRevision, Targets: initiator.target, Owners: owners,
+		Identities: identities, Credentials: pg.Credentials(), Grants: grantEvaluator,
+		Autonomy: initiator.autonomy, Outcomes: outcomes,
+		CurrentUser: initiator.auth.Current, AuthorizeCluster: initiator.auth.AuthorizeCluster,
+		Catalog: plan.CatalogAdapter{Catalog: catalog}, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatalf("compose production trusted facts resolver: %v", err)
+	}
+	planActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: initiatorUser.ID}
+	planOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID}
+
+	inputs, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalizedOperation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
+		plan.OperationRef{ID: "incident.investigate", Version: 1},
+		[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: inputs}})
+	if err != nil {
+		t.Fatalf("normalize built-in Web Plan operation: %v", err)
+	}
+	selection := plan.TargetSelection{SnapshotRef: snapshot.ID}
+	if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor, selection, normalizedOperation); err != nil {
+		t.Fatalf("production trusted facts resolution before Draft create: %v", err)
+	}
+	// The Web resolver must not reuse a valid snapshot across owner scopes or
+	// turn a missing snapshot into an empty/partially trusted fact set.
+	foreignOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: "other-team"}
+	if _, err := factsResolver.ResolvePlanFacts(ctx, foreignOwner, planActor, selection, normalizedOperation); !errors.Is(err, plan.ErrForbidden) {
+		t.Fatalf("Web resolver must reject a snapshot owned by another Team, got %v", err)
+	}
+	missingSelection := plan.TargetSelection{SnapshotRef: "missing-web-plan-snapshot"}
+	if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor, missingSelection, normalizedOperation); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("Web resolver must fail closed for a missing Target Snapshot, got %v", err)
+	}
+	payload := plan.Payload{Operation: normalizedOperation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID}}
+	draft, err := initiator.CreatePlanDraft(payload)
+	if err != nil {
+		t.Fatalf("Web CreatePlanDraft: %v", err)
+	}
+	if draft.UpdatedAt.Nanosecond()%1_000 != 0 {
+		t.Fatalf("Web Draft timestamp must match PostgreSQL microsecond precision: %s", draft.UpdatedAt)
+	}
+	readDraft, err := initiator.GetPlanDraft(draft.ID)
+	if err != nil || readDraft.Revision != draft.Revision {
+		t.Fatalf("Web GetPlanDraft: %+v, %v", readDraft, err)
+	}
+	if _, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor, selection, normalizedOperation); err != nil {
+		t.Fatalf("production trusted facts re-resolution after Draft create: %v", err)
+	}
+	updated, err := initiator.UpdatePlanDraft(draft.ID, draft.Revision, payload)
+	if err != nil || updated.Revision != draft.Revision+1 {
+		t.Fatalf("Web CAS UpdatePlanDraft: %+v, %v", updated, err)
+	}
+	if _, err := initiator.UpdatePlanDraft(draft.ID, draft.Revision, payload); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("stale Web Draft revision must conflict: %v", err)
+	}
+	commitKey := "web-plan-commit-idempotency"
+	committed, err := initiator.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
+	if err != nil {
+		t.Fatalf("Web CommitPlanDraft: %v", err)
+	}
+	replayedCommit, err := initiator.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
+	if err != nil || replayedCommit.ID != committed.ID || replayedCommit.Digest != committed.Digest {
+		t.Fatalf("idempotent Web Commit replay changed the Plan: got=%+v want=%+v err=%v", replayedCommit, committed, err)
+	}
+	readPlan, err := initiator.GetPlan(committed.ID)
+	if err != nil || readPlan.Digest != committed.Digest {
+		t.Fatalf("Web GetPlan after commit: %+v, %v", readPlan, err)
+	}
+
+	// A second independent PostgreSQL Store and App/session composition must observe
+	// the same committed Plan, without sharing repository instances or Plan Services.
+	pg2, err := pgstore.Open(ctx, dsn, keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pg2.Close)
+	if err := pg2.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	root2 := NewApp(nil)
+	SetStore(root2, store.FromPostgres(pg2))
+	SetPlanCatalog(root2, catalog)
+	root2.initAuthWith(root2.store)
+	if root2.authErr != nil {
+		t.Fatal(root2.authErr)
+	}
+	root2.initTarget()
+	root2.initAutonomy()
+	root2.initPlan()
+	if root2.planService != nil || root2.criticalAudit == nil {
+		t.Fatalf("second PostgreSQL root must not own a global Plan Service: plan=%v audit=%v", root2.planService != nil, root2.criticalAudit != nil)
+	}
+	reader := NewSessionView(root2, "web-plan-second-store-reader")
+	if _, err := reader.Login("plan-initiator", "phase3-initiator-password"); err != nil {
+		t.Fatal(err)
+	}
+	crossStorePlan, err := reader.GetPlan(committed.ID)
+	if err != nil || crossStorePlan.Digest != committed.Digest ||
+		!reflect.DeepEqual(crossStorePlan.Payload.Revisions, committed.Payload.Revisions) {
+		t.Fatalf("second Store could not read the same committed Plan: %+v, %v", crossStorePlan, err)
+	}
+	crossStoreReplay, err := reader.CommitPlanDraft(draft.ID, updated.Revision, commitKey)
+	if err != nil || crossStoreReplay.ID != committed.ID || crossStoreReplay.Digest != committed.Digest {
+		t.Fatalf("second Store idempotent Commit replay changed the Plan: got=%+v want=%+v err=%v", crossStoreReplay, committed, err)
+	}
+
+	reviewer := NewSessionView(root2, "web-plan-reviewer")
+	if _, err := reviewer.Login("plan-reviewer", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := reviewer.auth.ChangePassword(ctx, lifecyclePassword, "phase3-reviewer-password"); err != nil {
+		t.Fatalf("complete reviewer first login: %v", err)
+	}
+	approvalInput := PlanApprovalInput{
+		PlanID: committed.ID, Decision: plan.DecisionApprove, Scope: []string{}, IdempotencyKey: "web-plan-approval-idempotency",
+	}
+	approval, err := reviewer.AppendPlanApproval(approvalInput)
+	if err != nil {
+		t.Fatalf("Web AppendPlanApproval: %v", err)
+	}
+	ReleaseView(reviewer)
+	reviewerAfterRestart := NewSessionView(root2, "web-plan-reviewer-reopened")
+	if _, err := reviewerAfterRestart.Login("plan-reviewer", "phase3-reviewer-password"); err != nil {
+		t.Fatal(err)
+	}
+	state, err := reviewerAfterRestart.GetPlanApprovalState(committed.ID)
+	if err != nil || state.State != plan.ApprovalApproved || state.ApprovedCount != 1 {
+		t.Fatalf("Web approval state after session recreation: %+v, %v", state, err)
+	}
+	replayed, err := reviewerAfterRestart.AppendPlanApproval(approvalInput)
+	if err != nil || replayed.ID != approval.ID || replayed.AuditEventID != approval.AuditEventID {
+		t.Fatalf("Web Approval idempotency replay: %+v, %v", replayed, err)
+	}
+
+	// Exercise the Organization-owned ServicePrincipal path separately. It is
+	// bound to a second Team-owned cluster and may act only through an explicit
+	// Team delegation plus an action-specific technical Grant.
+	if err := root.store.Clusters().Save(&k8s.ClusterMeta{
+		ID: "web-plan-service-cluster", TeamID: team.ID, DisplayName: "web-plan-service-cluster",
+		Mode: k8s.ModeInCluster, Environment: "test",
+	}, nil); err != nil {
+		t.Fatalf("persist ServicePrincipal target cluster: %v", err)
+	}
+	serviceGroup, err := initiator.target.CreateGroup(ctx, targetActor, target.CreateGroupInput{
+		Owner: owner,
+		Content: target.GroupContent{Name: "web-plan-service-target", Selector: target.SelectorDefinition{Members: []target.ObjectRef{{
+			ClusterID: "web-plan-service-cluster", Version: "v1", Kind: "Pod", Namespace: "default", Name: "worker",
+		}}}},
+	})
+	if err != nil {
+		t.Fatalf("create ServicePrincipal Target Group: %v", err)
+	}
+	serviceSnapshot := target.TargetSnapshot{
+		ID: "web-plan-service-snapshot", GroupID: serviceGroup.ID, GroupRevision: serviceGroup.Revision,
+		Owner: owner, RequestedBy: targetActor, ResolvedAt: now,
+		Coverage: []target.ClusterCoverage{{ClusterID: "web-plan-service-cluster", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners:   []target.OwnerObservation{{ClusterID: "web-plan-service-cluster", Owner: owner}},
+		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
+			ClusterID: "web-plan-service-cluster", Version: "v1", Kind: "Pod", Resource: "pods",
+			Namespace: "default", Name: "worker", UID: "web-plan-service-pod-uid",
+		}, ResourceVersion: "1"}},
+	}
+	if err := serviceSnapshot.Validate(); err != nil {
+		t.Fatalf("validate ServicePrincipal Target Snapshot: %v", err)
+	}
+	if _, err := pg.TargetBackend().PublishSnapshot(ctx, serviceSnapshot); err != nil {
+		t.Fatalf("publish ServicePrincipal Target Snapshot: %v", err)
+	}
+	rootUser, err := root.auth.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootActor := identity.ActorRef{Kind: identity.ActorUser, ID: rootUser.ID}
+	serviceIdentities, err := identity.NewService(pg.IdentityBackend(), root.criticalAudit,
+		webIdentityAdminAuthorizer{app: root}, webIdentityClusterOwner{owners: owners})
+	if err != nil {
+		t.Fatal(err)
+	}
+	servicePrincipal, err := serviceIdentities.Create(ctx, identity.CreateRequest{
+		Actor: rootActor, Kind: identity.PrincipalService, OrgID: pg.OrgID(),
+		DisplayName: "web-plan-service-principal", MutationID: "web-plan-service-principal-create",
+	})
+	if err != nil {
+		t.Fatalf("create Organization ServicePrincipal: %v", err)
+	}
+	serviceBinding, err := serviceIdentities.AssignBinding(ctx, identity.AssignBindingRequest{
+		Actor: rootActor, Principal: servicePrincipal.Ref, ClusterID: "web-plan-service-cluster",
+		MutationID: "web-plan-service-binding-create",
+	})
+	if err != nil {
+		t.Fatalf("bind ServicePrincipal to Team-owned cluster: %v", err)
+	}
+	serviceCredentialEventID := "evt-web-plan-service-credential"
+	if err := root.criticalAudit.AppendIntent(ctx, audit.CriticalIntent{
+		EventID: serviceCredentialEventID, MutationID: "web-plan-service-credential-seed",
+		RequestDigest: plan.Digest([]byte("web-plan-service-credential-seed")), ActorKind: string(identity.ActorUser),
+		ActorID: rootActor.ID, PrincipalKind: string(identity.PrincipalService), PrincipalID: servicePrincipal.Ref.ID,
+		OrgID: pg.OrgID(), TeamID: team.ID, ClusterID: "web-plan-service-cluster",
+		Action: "credential.provision", ResourceType: "principal-credential", ResourceID: serviceBinding.ID, OccurredAt: now,
+	}); err != nil {
+		t.Fatalf("append ServicePrincipal credential intent: %v", err)
+	}
+	if err := root.criticalAudit.AppendOutcome(ctx, audit.CriticalOutcome{
+		EventID: serviceCredentialEventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now,
+	}); err != nil {
+		t.Fatalf("append ServicePrincipal credential outcome: %v", err)
+	}
+	serviceCredentialKey := credential.Key{ClusterID: "web-plan-service-cluster", Scope: credential.ScopePrincipal,
+		Principal: servicePrincipal.Ref, BindingID: serviceBinding.ID}
+	if _, err := pg.Credentials().Put(ctx, credential.Record{
+		Meta:   credential.Meta{Key: serviceCredentialKey, Kind: credential.KindStatic, LastAuditEventID: serviceCredentialEventID},
+		Secret: []byte("web-plan-service-integration-secret"),
+	}, 0); err != nil {
+		t.Fatalf("persist ServicePrincipal credential: %v", err)
+	}
+	if _, err := serviceIdentities.ActivateBinding(ctx, identity.BindingTransitionRequest{
+		Actor: rootActor, Principal: servicePrincipal.Ref, ClusterID: "web-plan-service-cluster",
+		ExpectedRevision: serviceBinding.Revision, MutationID: "web-plan-service-binding-activate",
+	}); err != nil {
+		t.Fatalf("activate ServicePrincipal binding: %v", err)
+	}
+	if _, err := grantService.CreateDelegation(ctx, authorization.CreateDelegationRequest{
+		Actor: actor, OrgID: pg.OrgID(), OwnerTeamID: team.ID, ServicePrincipal: servicePrincipal.Ref,
+		Actions:   []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
+		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-service-cluster"}},
+		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-service-delegation",
+	}); err != nil {
+		t.Fatalf("create Team delegation to ServicePrincipal: %v", err)
+	}
+	rootGrantService, err := authorization.NewService(grantBackend, grantBackend, root.criticalAudit,
+		webPlanTestGrantAdminAuthorizer{access: root.auth},
+		webAuthorizationOwners{app: root, owners: owners}, webIdentityStateReader{identities: serviceIdentities})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rootGrantService.CreateGrant(ctx, authorization.CreateGrantRequest{
+		Actor: rootActor, Principal: servicePrincipal.Ref,
+		Actions:   []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
+		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-service-cluster"}},
+		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-service-grant",
+	}); err != nil {
+		t.Fatalf("create ServicePrincipal action-specific Grant: %v", err)
+	}
+	// The Action inputs must describe the ServicePrincipal target itself: the resolver
+	// rejects inputs that do not match the snapshot's resolved object.
+	serviceInputs, err := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serviceOperation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
+		plan.OperationRef{ID: "incident.investigate", Version: 1},
+		[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: serviceInputs}})
+	if err != nil {
+		t.Fatalf("normalize ServicePrincipal target operation: %v", err)
+	}
+	serviceFacts, err := factsResolver.ResolvePlanFacts(ctx, planOwner, planActor,
+		plan.TargetSelection{SnapshotRef: serviceSnapshot.ID}, serviceOperation)
+	if err != nil {
+		t.Fatalf("resolve ServicePrincipal facts through Team delegation: %v", err)
+	}
+	servicePrincipalRef := base64.RawURLEncoding.EncodeToString([]byte(string(identity.PrincipalService) + "\x00" + servicePrincipal.Ref.ID))
+	if len(serviceFacts.Identities) != 1 || serviceFacts.Identities[0].PrincipalRef != servicePrincipalRef {
+		t.Fatalf("ServicePrincipal delegation resolved an unexpected technical identity: %+v", serviceFacts.Identities)
+	}
+
+	ReleaseView(reviewerAfterRestart)
+	ReleaseView(reader)
+	ReleaseView(initiator)
 }

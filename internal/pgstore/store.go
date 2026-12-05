@@ -29,10 +29,12 @@ const opTimeout = 15 * time.Second
 
 // Store — хранилище сервиса на PostgreSQL.
 type Store struct {
-	pool   *pgxpool.Pool
-	keys   *secretbox.Keyring
-	orgID  string
-	teamID string
+	pool                    *pgxpool.Pool
+	keys                    *secretbox.Keyring
+	orgID                   string
+	teamID                  string
+	planCatalogVersion      string // server-owned immutable Action Catalog digest
+	planActionFactsResolver func(operationID, actionID string) (bool, error)
 
 	accessMu          sync.Mutex
 	accessSnap        *accessSnap
@@ -44,6 +46,28 @@ type Store struct {
 // это делает Init.
 // OrgID возвращает идентификатор организации каталога (tenant.Scope операционных модулей, ADR-0026 §4).
 func (s *Store) OrgID() string { return s.orgID }
+
+// SetPlanCatalogVersion binds PostgreSQL CommitPlan validation to the server's immutable built-in catalog.
+// It must be called during startup before Web session views are created.
+func (s *Store) SetPlanCatalogVersion(version string) error {
+	if s == nil || s.pool == nil || version == "" {
+		return ErrNotInitialized
+	}
+	if s.planCatalogVersion != "" && s.planCatalogVersion != version {
+		return ErrNotInitialized
+	}
+	s.planCatalogVersion = version
+	return nil
+}
+
+// SetPlanActionFactsResolver supplies immutable catalog facts needed to revalidate grants inside CommitPlan.
+func (s *Store) SetPlanActionFactsResolver(resolve func(operationID, actionID string) (bool, error)) error {
+	if s == nil || s.pool == nil || resolve == nil {
+		return ErrNotInitialized
+	}
+	s.planActionFactsResolver = resolve
+	return nil
+}
 
 // Incidents — история расследований Kubron Intelligence (ADR-0024, миграция 0011).
 func (s *Store) Incidents() incident.Backend { return newIncidentBackend(s) }
@@ -103,6 +127,22 @@ func (s *Store) Init(ctx context.Context) error {
 			INSERT INTO teams (org_id, name) VALUES ($1, $2)
 			ON CONFLICT (org_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, s.orgID, DefaultName).Scan(&s.teamID)
 	})
+}
+
+// OrganizationRevision reads the current PostgreSQL consistency fence for trusted-facts discovery.
+// It is a read-only snapshot; CommitPlan obtains the same row FOR UPDATE and validates it transactionally.
+func (s *Store) OrganizationRevision(ctx context.Context, orgID string) (uint64, error) {
+	if s == nil || s.pool == nil || orgID == "" || orgID != s.orgID || ctx.Err() != nil {
+		return 0, ErrNotInitialized
+	}
+	var revision uint64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, orgID).Scan(&revision); err != nil {
+		return 0, ErrNotInitialized
+	}
+	if revision == 0 {
+		return 0, ErrNotInitialized
+	}
+	return revision, nil
 }
 
 func (s *Store) ready() error {

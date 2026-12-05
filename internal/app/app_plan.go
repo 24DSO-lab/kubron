@@ -67,7 +67,38 @@ func (a *App) initPlan() {
 		a.planService, a.planErr = nil, err
 		slog.Error("trusted Plan service is unavailable", "error", err)
 	}
-	if a == nil || a.store == nil || a.planCatalog == nil || a.auth == nil || a.target == nil {
+	if a == nil || a.store == nil || a.planCatalog == nil {
+		fail(plan.ErrUnavailable)
+		return
+	}
+	// Bind immutable server-owned catalog facts once on the root PostgreSQL Store before
+	// session views are created. Each view later receives its own repository wrapper and Service.
+	if pg, ok := a.postgresStore(); ok {
+		version, err := a.planCatalog.Version()
+		if err != nil || pg.SetPlanCatalogVersion(version) != nil {
+			fail(plan.ErrUnavailable)
+			return
+		}
+		if err := pg.SetPlanActionFactsResolver(func(operationID, actionID string) (bool, error) {
+			facts, err := a.planCatalog.ActionFactsForIDs(operationID, actionID)
+			if err != nil || facts.Historical {
+				return false, plan.ErrUnavailable
+			}
+			return facts.Execution == actioncatalog.ExecutionMutating, nil
+		}); err != nil {
+			fail(err)
+			return
+		}
+		recorder, err := store.OpenCriticalRecorder(a.store)
+		if err != nil {
+			fail(err)
+			return
+		}
+		a.criticalAudit = recorder
+		a.planService, a.planErr = nil, plan.ErrUnavailable
+		return
+	}
+	if a.auth == nil || a.target == nil {
 		fail(plan.ErrUnavailable)
 		return
 	}
@@ -126,7 +157,8 @@ type PlanApprovalInput struct {
 }
 
 func (a *App) planServiceForCall() (*plan.Service, error) {
-	if a == nil || a.planService == nil || a.planErr != nil || a.auth == nil {
+	if a == nil || a.planService == nil || a.planErr != nil || a.auth == nil ||
+		(a.webPlan && (a.planCtx == nil || a.planCtx.Err() != nil)) {
 		return nil, plan.ErrUnavailable
 	}
 	return a.planService, nil
@@ -166,12 +198,18 @@ func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
 	if err != nil {
 		return plan.Draft{}, err
 	}
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
+	defer cancel()
+	if a.webPlan {
+		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
+		if err != nil {
+			return plan.Draft{}, err
+		}
+	}
 	id, err := newPlanDraftID()
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
-	defer cancel()
 	return svc.CreateDraft(ctx, actor, owner, id, payload)
 }
 
@@ -188,8 +226,14 @@ func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.P
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
+		if err != nil {
+			return plan.Draft{}, err
+		}
+	}
 	return svc.UpdateDraft(ctx, actor, owner, id, expectedRevision, payload)
 }
 
@@ -206,8 +250,11 @@ func (a *App) CommitPlanDraft(id string, expectedRevision uint64, idempotencyKey
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanCommitDraft(ctx, svc, actor, id, expectedRevision, idempotencyKey)
+	}
 	return svc.CommitDraft(ctx, actor, owner, id, expectedRevision, idempotencyKey)
 }
 
@@ -224,8 +271,11 @@ func (a *App) GetPlanDraft(id string) (plan.Draft, error) {
 	if err != nil {
 		return plan.Draft{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanFindDraft(ctx, svc, actor, id)
+	}
 	return svc.GetDraft(ctx, actor, owner, id)
 }
 
@@ -242,8 +292,11 @@ func (a *App) GetPlan(id string) (plan.Plan, error) {
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanFindPlan(ctx, svc, actor, id, auth.PermRead)
+	}
 	return svc.GetPlan(ctx, actor, owner, id)
 }
 
@@ -261,8 +314,11 @@ func (a *App) AppendPlanApproval(input PlanApprovalInput) (plan.ApprovalEvent, e
 	if err != nil {
 		return plan.ApprovalEvent{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanAppendApproval(ctx, svc, actor, input)
+	}
 	committed, err := svc.GetPlan(ctx, actor, owner, input.PlanID)
 	if err != nil {
 		return plan.ApprovalEvent{}, err
@@ -298,7 +354,10 @@ func (a *App) GetPlanApprovalState(planID string) (plan.ApprovalSummary, error) 
 	if err != nil {
 		return plan.ApprovalSummary{}, err
 	}
-	ctx, cancel := a.opCtx(planOperationTimeout)
+	ctx, cancel := a.planOpCtx(planOperationTimeout)
 	defer cancel()
+	if a.webPlan {
+		return a.webPlanApprovalState(ctx, svc, actor, planID)
+	}
 	return svc.ApprovalState(ctx, actor, owner, planID)
 }

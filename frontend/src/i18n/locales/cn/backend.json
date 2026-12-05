@@ -1144,7 +1144,6 @@
   "desktopOIDCReplaceSettings": "无法替换桌面 OIDC 设置：{p0}",
   "desktopOIDCStartCallback": "无法启动本地 OIDC 回调：{p0}",
   "desktopOIDCCallbackServerStopped": "本地 OIDC 回调服务器已停止：{p0}",
-
   "planInvalid": "plan：无效",
   "planNotFound": "plan：未找到",
   "planConflict": "plan：冲突",
@@ -1156,9 +1155,7 @@
   "planCanonicalJSONError": "{p0}：规范化 JSON 失败",
   "planTrailingJSONError": "{p0}：JSON 后存在多余数据",
   "planPayloadEncodingError": "{p0}：计划内容编码失败",
-
   "logStreamOwnerMissing": "未指定日志流所有者",
-
   "desktopOIDCTimeout": "桌面 OIDC 登录等待超时",
   "actioncatalog: invalid definition or input": "actioncatalog：定义或输入无效",
   "actioncatalog: definition not found": "actioncatalog：未找到定义",
@@ -1172,8 +1169,7 @@
   "revisionCoordinatorUnavailable": "版本协调器不可用",
   "nestedRevisionCoordinatorAcquisition": "不允许嵌套获取版本协调器",
   "fileJournalUnavailable": "文件日志不可用",
-  "fileJournalUnsafePath": "文件日志路径不安全"
-,
+  "fileJournalUnsafePath": "文件日志路径不安全",
   "revision fence is unavailable": "版本屏障不可用",
   "actioncatalog: catalog version not found": "actioncatalog：未找到目录版本",
   "{p0}: compensation action reference": "{p0}：补偿 Action 引用无效",
@@ -1185,5 +1181,12 @@
   "{p0}: action reference": "{p0}：Action 引用",
   "{p0}: duplicate action reference": "{p0}：Action 引用重复",
   "{p0}: action scope does not match exact action reference": "{p0}：Action 作用域与精确的 Action 引用不匹配",
-  "{p0}: conflicting action input": "{p0}：Action 输入冲突"
+  "{p0}: conflicting action input": "{p0}：Action 输入冲突",
+  "storedClusterCredentialCannotBeReadWithConfiguredKeys": "无法使用已配置的密钥读取已存储的集群凭据：{p0}",
+  "storedTechnicalCredentialCannotBeReadWithConfiguredKeys": "无法使用已配置的密钥读取已存储的技术凭据：{p0}",
+  "{p0}: invalid Draft document JSON": "{p0}：Draft 文档 JSON 无效",
+  "{p0}: invalid Draft document: {p1}": "{p0}：Draft 文档无效：{p1}",
+  "{p0}: Draft document/index mismatch": "{p0}：Draft 文档与索引字段不一致",
+  "aStoredClusterCredentialCannotBeReadWithTheConfiguredKeys": "无法使用已配置的密钥读取已存储的集群凭据：{p0}",
+  "aStoredTechnicalCredentialCannotBeReadWithTheConfiguredKeys": "无法使用已配置的密钥读取已存储的技术凭据：{p0}"
 }

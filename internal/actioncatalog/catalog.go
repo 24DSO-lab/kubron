@@ -87,6 +87,48 @@ func (c *Catalog) Action(ref Ref) (ActionDefinition, error) {
 
 // ActionFacts resolves the exact Operation and Action versions and returns immutable trusted facts.
 // It deliberately does not evaluate grants, capabilities, policy, approvals or Kubernetes RBAC.
+// ActionFactsForIDs resolves the latest trusted versions for the versionless authorization-grant contract.
+// The catalog is immutable; an absent or ambiguous ID never falls back to a client-supplied definition.
+func (c *Catalog) ActionFactsForIDs(operationID, actionID string) (ActionFacts, error) {
+	if c == nil || operationID == "" || actionID == "" {
+		return ActionFacts{}, ErrNotFound
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var opRef, actionRef Ref
+	for ref := range c.operations {
+		if ref.ID == operationID && ref.Version > opRef.Version {
+			opRef = ref
+		}
+	}
+	for ref := range c.actions {
+		if ref.ID == actionID && ref.Version > actionRef.Version {
+			actionRef = ref
+		}
+	}
+	if opRef.ID == "" || actionRef.ID == "" {
+		return ActionFacts{}, ErrNotFound
+	}
+	op := c.operations[opRef]
+	found := false
+	for _, ref := range op.ActionRefs {
+		if ref == actionRef {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ActionFacts{}, ErrNotFound
+	}
+	action := c.actions[actionRef]
+	return ActionFacts{
+		Historical: c.historical, Operation: opRef, Action: actionRef,
+		Execution: action.Execution, Risk: action.Risk, RequiredCapabilities: actionCapabilities(action),
+		RequiredLocalPermissions: actionLocalPermissions(action), Targets: action.Targets,
+		Approvals: action.Approvals, Budget: action.Budget, Audit: action.Audit,
+	}, nil
+}
+
 func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) {
 	op, err := c.Operation(operationRef)
 	if err != nil {

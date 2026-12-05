@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 )
 
@@ -49,6 +50,9 @@ func (r credRow) meta(k credential.Key) credential.Meta {
 
 // Get implements credential.CredentialStore.
 func (c *Credentials) Get(ctx context.Context, k credential.Key) (credential.Record, error) {
+	if k.IsPrincipal() {
+		return c.getPrincipal(ctx, k)
+	}
 	if err := k.Validate(); err != nil {
 		return credential.Record{}, err
 	}
@@ -76,6 +80,9 @@ func (c *Credentials) Get(ctx context.Context, k credential.Key) (credential.Rec
 // Put implements credential.CredentialStore.
 func (c *Credentials) Put(ctx context.Context, rec credential.Record, expected int64) (credential.Meta, error) {
 	k := rec.Key
+	if k.IsPrincipal() {
+		return c.putPrincipal(ctx, rec, expected)
+	}
 	if err := k.Validate(); err != nil {
 		return credential.Meta{}, err
 	}
@@ -125,6 +132,9 @@ func (c *Credentials) Put(ctx context.Context, rec credential.Record, expected i
 
 // Delete implements credential.CredentialStore.
 func (c *Credentials) Delete(ctx context.Context, k credential.Key) error {
+	if k.IsPrincipal() {
+		return c.deletePrincipal(ctx, k, nil)
+	}
 	if err := k.Validate(); err != nil {
 		return err
 	}
@@ -136,6 +146,9 @@ func (c *Credentials) Delete(ctx context.Context, k credential.Key) error {
 // DeleteIfVersion implements credential.CredentialStore. The version predicate makes invalidation safe
 // against a refresh-token rotation committed by another replica.
 func (c *Credentials) DeleteIfVersion(ctx context.Context, k credential.Key, expectedVersion int64) error {
+	if k.IsPrincipal() {
+		return c.deletePrincipal(ctx, k, &expectedVersion)
+	}
 	if err := k.Validate(); err != nil {
 		return err
 	}
@@ -177,10 +190,16 @@ func (c *Credentials) List(ctx context.Context, ownerID string) ([]credential.Me
 
 // Revoke implements credential.CredentialStore.
 func (c *Credentials) Revoke(ctx context.Context, f credential.RevokeFilter) (int, error) {
+	if f.IsPrincipal() {
+		return c.revokePrincipal(ctx, f)
+	}
 	tag, err := c.s.pool.Exec(ctx, `DELETE FROM cluster_credentials
 		WHERE ($1 = '' OR cluster_id = $1) AND ($2 = '' OR owner_id = $2) AND ($3 = '' OR owner_kind = $3)`,
 		f.ClusterID, f.OwnerID, string(f.Scope))
-	return int(tag.RowsAffected()), err
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // LegacyMigration is the outcome of MigrateLegacyOIDC.
@@ -290,6 +309,55 @@ func (c *Credentials) RekeyCredentials(ctx context.Context) (credential.RekeyRep
 		tag, err := c.s.pool.Exec(ctx, `UPDATE cluster_credentials SET secret_enc=$4, secret_key_id=$5, enc_format='envelope-v1'
 			WHERE cluster_id=$1 AND owner_kind=$2 AND owner_id=$3 AND secret_enc=$6`,
 			r.k.ClusterID, string(r.k.Scope), r.k.OwnerID, out, id, r.blob)
+		if err != nil {
+			return rep, err
+		}
+		rep.Changed += int(tag.RowsAffected())
+	}
+	// Technical records are rekeyed independently from the legacy table. Their typed
+	// principal/binding tuple is reconstructed in full before opening the ciphertext.
+	principalRows, err := c.s.pool.Query(ctx, `SELECT cluster_id,principal_kind,principal_id,org_id,team_id,binding_id,
+		secret_enc,secret_key_id,enc_format FROM principal_credentials`)
+	if err != nil {
+		return rep, err
+	}
+	var principalAll []row
+	for principalRows.Next() {
+		var r row
+		var kind, id, orgID, teamID, bindingID string
+		if err := principalRows.Scan(&r.k.ClusterID, &kind, &id, &orgID, &teamID, &bindingID,
+			&r.blob, &r.keyID, &r.format); err != nil {
+			principalRows.Close()
+			return rep, err
+		}
+		r.k.Scope = credential.ScopePrincipal
+		r.k.Principal = identity.PrincipalRef{Kind: identity.PrincipalKind(kind), ID: id, OrgID: orgID, TeamID: teamID}
+		r.k.BindingID = bindingID
+		principalAll = append(principalAll, r)
+	}
+	principalRows.Close()
+	if err := principalRows.Err(); err != nil {
+		return rep, err
+	}
+	rep.Total += len(principalAll)
+	for _, r := range principalAll {
+		if r.format == credential.EncEnvelopeV1 && r.keyID == cur {
+			continue
+		}
+		out, id, changed, err := c.sealer.Rewrap(r.k, r.blob, r.keyID, r.format)
+		if err != nil {
+			rep.Failed = append(rep.Failed, r.k)
+			continue
+		}
+		if !changed {
+			continue
+		}
+		tag, err := c.s.pool.Exec(ctx, `UPDATE principal_credentials
+			SET secret_enc=$7,secret_key_id=$8,enc_format='envelope-v1'
+			WHERE cluster_id=$1 AND principal_kind=$2 AND principal_id=$3 AND org_id=$4 AND team_id=$5 AND binding_id=$6
+			  AND secret_enc=$9`,
+			r.k.ClusterID, string(r.k.Principal.Kind), r.k.Principal.ID, r.k.Principal.OrgID,
+			r.k.Principal.TeamID, r.k.BindingID, out, id, r.blob)
 		if err != nil {
 			return rep, err
 		}

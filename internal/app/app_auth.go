@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/signin"
 	"github.com/24DSO-lab/kubron/internal/store"
 )
@@ -56,6 +57,16 @@ func (a *App) initAuthWith(st store.Store) {
 // endSessionResources останавливает всё, что запущено в сессии: port-forward, терминалы, потоки логов.
 // Пока менеджеры кластеров общие (этап 2, задача 2.3), очищается всё; позже — только ресурсы сессии.
 func (a *App) endSessionResources() {
+	if a.planCancel != nil {
+		a.planCancel()
+		a.planCancel = nil
+		a.planCtx = nil
+	}
+	if a.webPlan {
+		a.planService = nil
+		a.planErr = plan.ErrUnavailable
+		a.webPlan = false
+	}
 	a.pfMgr.StopAll()
 	a.k8sMgr.CloseAllTerminals()
 	a.k8sMgr.StopAllLogStreams()
@@ -66,6 +77,8 @@ func (a *App) endSessionResources() {
 // Это функция пакета, а не метод App: она не должна попадать в привязки Wails и RPC.
 func NewSessionView(root *App, source string) *App {
 	v := *root
+	// Web session views never inherit a Desktop/File Plan Service.
+	v.planService, v.planErr = nil, plan.ErrUnavailable
 	// Свой вид менеджеров: активный кластер, терминалы, логи и port-forward принадлежат сессии;
 	// пул подключений (informers) общий.
 	v.k8sMgr = root.k8sMgr.ForSession()
@@ -81,8 +94,13 @@ func NewSessionView(root *App, source string) *App {
 	if root.auth == nil {
 		return &v
 	}
+	v.sessionView = true
 	v.auth = root.auth.NewSession(source)
 	v.auth.SetOnLogout(v.endSessionResources)
+	// PostgreSQL is the only supported Web composition; unavailable PG means fail closed.
+	if _, ok := v.postgresStore(); ok {
+		v.initWebPlan()
+	}
 	return &v
 }
 
@@ -171,6 +189,7 @@ func ReleaseView(v *App) {
 	if v == nil {
 		return
 	}
+	v.sessionView = false
 	if v.cancel != nil {
 		v.cancel() // незавершённые обращения вида к провайдерам входа не должны пережить сессию
 	}
@@ -371,7 +390,11 @@ func (a *App) Login(username, password string) (*auth.UserInfo, error) {
 	if a.auth == nil {
 		return nil, a.authUnavailable()
 	}
-	return a.auth.Login(a.baseContext(), username, password)
+	user, err := a.auth.Login(a.baseContext(), username, password)
+	if err == nil {
+		a.ensureWebPlan()
+	}
+	return user, err
 }
 
 // LoginSSO opens the current application view's session for an identity already verified by an external IdP.
@@ -380,7 +403,11 @@ func LoginSSO(v *App, id auth.ExternalIdentity, pol auth.ExternalPolicy) (*auth.
 	if v == nil || v.auth == nil {
 		return nil, auth.ErrNotAuthenticated
 	}
-	return v.auth.LoginExternal(v.baseContext(), id, pol)
+	user, err := v.auth.LoginExternal(v.baseContext(), id, pol)
+	if err == nil {
+		v.ensureWebPlan()
+	}
+	return user, err
 }
 
 // Logout закрывает сессию.

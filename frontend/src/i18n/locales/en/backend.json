@@ -1145,7 +1145,6 @@
   "desktopOIDCStartCallback": "start desktop OIDC callback: {p0}",
   "desktopOIDCCallbackServerStopped": "desktop OIDC callback server stopped: {p0}",
   "desktopOIDCTimeout": "desktop OIDC sign-in timed out",
-
   "planInvalid": "plan: invalid",
   "planNotFound": "plan: not found",
   "planConflict": "plan: conflict",
@@ -1157,9 +1156,7 @@
   "planCanonicalJSONError": "{p0}: canonical json",
   "planTrailingJSONError": "{p0}: trailing json",
   "planPayloadEncodingError": "{p0}: payload encoding",
-
   "logStreamOwnerMissing": "log stream owner is not specified",
-
   "actioncatalog: invalid definition or input": "actioncatalog: invalid definition or input",
   "actioncatalog: definition not found": "actioncatalog: definition not found",
   "actioncatalog: definition already registered": "actioncatalog: definition already registered",
@@ -1172,8 +1169,7 @@
   "revisionCoordinatorUnavailable": "revision coordinator unavailable",
   "nestedRevisionCoordinatorAcquisition": "nested revision coordinator acquisition",
   "fileJournalUnavailable": "file journal unavailable",
-  "fileJournalUnsafePath": "file journal unsafe path"
-,
+  "fileJournalUnsafePath": "file journal unsafe path",
   "revision fence is unavailable": "revision fence is unavailable",
   "actioncatalog: catalog version not found": "actioncatalog: catalog version not found",
   "{p0}: compensation action reference": "{p0}: compensation action reference",
@@ -1185,5 +1181,12 @@
   "{p0}: action reference": "{p0}: action reference",
   "{p0}: duplicate action reference": "{p0}: duplicate action reference",
   "{p0}: action scope does not match exact action reference": "{p0}: action scope does not match exact action reference",
-  "{p0}: conflicting action input": "{p0}: conflicting action input"
+  "{p0}: conflicting action input": "{p0}: conflicting action input",
+  "storedClusterCredentialCannotBeReadWithConfiguredKeys": "a stored cluster credential cannot be read with the configured keys: {p0}",
+  "storedTechnicalCredentialCannotBeReadWithConfiguredKeys": "a stored technical credential cannot be read with the configured keys: {p0}",
+  "{p0}: invalid Draft document JSON": "{p0}: invalid Draft document JSON",
+  "{p0}: invalid Draft document: {p1}": "{p0}: invalid Draft document: {p1}",
+  "{p0}: Draft document/index mismatch": "{p0}: Draft document/index mismatch",
+  "aStoredClusterCredentialCannotBeReadWithTheConfiguredKeys": "a stored cluster credential cannot be read with the configured keys: {p0}",
+  "aStoredTechnicalCredentialCannotBeReadWithTheConfiguredKeys": "a stored technical credential cannot be read with the configured keys: {p0}"
 }

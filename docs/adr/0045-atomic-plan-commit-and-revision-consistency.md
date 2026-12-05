@@ -87,22 +87,20 @@ Lane C фиксирует наблюдавшуюся DelegationRevision в Grant
 
 ## Статус реализации
 
-**In Progress — File persistence foundation реализована; Phase 3 production integration и PostgreSQL Revision Fence остаются незавершёнными.**
+**Implemented (2026-12-05).** File/Desktop and Web/PostgreSQL implementations now have separate, domain-appropriate consistency boundaries. PostgreSQL does not use a second File/Coordinator abstraction: it uses the Organization Revision Fence and one transaction for validation, immutable Plan persistence and idempotency receipt.
 
 ### Реализовано и проверено
 
-- File Revision Coordinator: единый coordinator на экземпляр File store, общий для участвующих Target, Autonomy, Identity, Authorization, CredentialBinding и Plan persistence компонентов.
-- Durable File Journal с восстановлением после прерывания процесса, проверкой целостности и fail-closed поведением при неоднозначном/повреждённом состоянии.
-- Атомарная durable запись Plan и tenant-scoped idempotency record.
-- Approval persistence с атомарной проверкой переходов revoke согласно контракту ADR-0044 и последующим уточнениям Phase 3.
-- Approval Critical Audit recovery: стабильные идентификаторы логической операции, поиск исходного Intent, отсутствие повторного Intent после сбоя до receipt, reconciliation исходного Outcome после durable receipt; неразрешимое состояние остаётся fail-closed через `audit.ErrOutcomeUnknown`.
-- Windows runtime coverage для File Journal, Plan File Store и phase3file; интеграционные тесты сериализации реальных repository writers и CommitPlan read boundary.
-- Проверки после merge PR #336: CI, Windows runtime tests и CodeQL завершились успешно.
+- File Revision Coordinator: один shared per-store coordinator для Target, Autonomy, Identity, Authorization, CredentialBinding и Plan writers/commit; durable journal, атомарная запись Plan + idempotency и восстановление Critical Audit outcome.
+- PostgreSQL Organization Revision Fence: строка на Organization; DB triggers связывают изменения Target Groups, Autonomy heads, clusters/cluster credentials, users, teams, memberships, group mappings, Helm repositories, Argo tokens, technical identities, credential bindings, grants, delegations и typed principal credentials с обновлением fence в той же транзакции.
+- PostgreSQL CommitPlan блокирует fence, проверяет owner, target snapshot/group, catalog digest, все обязательные source revisions и актуальные policy/identity/credential/grant/delegation facts, затем атомарно фиксирует immutable Plan и tenant-scoped idempotency receipt.
+- Idempotency replay возвращает исходный Plan только при совпадающем digest и подтверждённом исходном Audit outcome; неизвестный результат остаётся fail-closed. Approvals append-only, с tenant-scoped idempotency и Critical Audit recovery.
+- PostgreSQL 16 tests покрывают owner scope, отсутствие fence, неподдерживаемые revision domains, все обязательные payload revisions, текущие Policy/Profile/Binding/Target Group revisions, несовпадение Target Snapshot digest, конкурентный writer до/после fence lock, replay после изменения fence, конкурентный idempotency, rollback при сбое записи idempotency, восстановление audit outcome и изоляцию чужой Team delegation.
+- Production Web integration test проходит через реальную PostgreSQL Store, production App/session composition и независимые Store instances; проверяет Draft CAS, commit, чтение из другой Store/session view, approval, восстановление view и idempotency replay.
+- Desktop/File lifecycle и Windows runtime regression остаются покрыты отдельно; Web/PostgreSQL не меняет Desktop consistency semantics.
 
-### Осталось
+### Ограничения
 
-- **Lane D:** production integration Plan Service и TrustedPlanFactsResolver в Web/Desktop composition, с доказательством полного dependency graph и fail-closed поведения для отсутствующих источников.
-- **PostgreSQL:** Organization Revision Fence, транзакционная сериализация всех охватываемых writer paths, чтение trusted facts и атомарная запись Plan/idempotency в одной транзакции.
-- Проверка полного Phase 3 production path после завершения интеграции; до этого нельзя считать Phase 3 или весь ADR полностью реализованными.
+Fence защищает согласованность на момент Commit. Он не фиксирует внешнее состояние Kubernetes после commit и не даёт бессрочного разрешения на выполнение. Перед будущими side effects Phase 4+ обязана повторно проверять текущие authorization, policy, identity, delegation и target preconditions.
 
-File implementation не даёт multi-process гарантий и не означает, что Web/PostgreSQL путь готов. Статус ADR станет Implemented только после завершения и проверки оставшихся частей.
+PostgreSQL и File используют разные consistency implementations в соответствии с этим ADR; PostgreSQL не обещает распределённую транзакцию с Kubernetes API, а File не обещает multi-process coordination.

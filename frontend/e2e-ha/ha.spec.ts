@@ -92,6 +92,37 @@ test('любая реплика обслуживает любой запрос',
     { timeout: 8_000, intervals: [100] }).toContain('ha-bob')
 })
 
+
+/**
+ * Verify that all seven Plan methods are present in the authenticated RPC allowlist on both
+ * replicas. Wrong arity is rejected by the dispatcher before entering Plan business logic;
+ * the HA fixture intentionally does not configure the production Plan catalog/domain graph.
+ * Full persistence/commit/approval semantics are covered by the PostgreSQL production-
+ * composition integration test.
+ */
+test('Plan RPC allowlist is authenticated on both replicas', async () => {
+  const methods = [
+    'CreatePlanDraft',
+    'GetPlanDraft',
+    'UpdatePlanDraft',
+    'CommitPlanDraft',
+    'GetPlan',
+    'AppendPlanApproval',
+    'GetPlanApprovalState',
+  ]
+
+  for (const base of [A, B]) {
+    for (const method of methods) {
+      // Every Plan method requires at least one argument. This exercises routing and
+      // authentication without invoking services that are deliberately absent in this HA fixture.
+      const response = await call(admin, base, method, [])
+      expect(response.status(), `${method}@${base} must be routed`).toBe(400)
+      const body = await response.json()
+      expect(body.error?.code, `${method}@${base} must reject wrong arity`).toBe('bad_request')
+    }
+  }
+})
+
 test('завершение сессии на одной реплике закрывает сокет на другой, чужие сессии не затрагиваются', async ({ browser }) => {
   const victim = await mk(browser)
   const bystander = await mk(browser)
