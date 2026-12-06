@@ -210,10 +210,26 @@ func validateRunOutcomeTransition(r Run,target RunState) error {
 	return nil
 }
 
+
+func (s Step) RequestCancel(expected uint64, at time.Time) (Step,error) {
+	at=utc(at)
+	if expected==0 || s.version!=expected { return Step{},ErrVersionConflict }
+	if at.IsZero() || at.Before(s.updatedAt) || !CanTransitionStep(s.state,StepCancelRequested) {
+		return Step{},ErrInvalidTransition
+	}
+	next:=s
+	next.state=StepCancelRequested
+	next.version++
+	next.updatedAt=at
+	if !next.dispatchCommitted { next.lease=Lease{} }
+	return next,nil
+}
+
 func (s Step) Transition(expected uint64, transition StepTransition) (Step, error) {
 	if expected == 0 || s.version != expected {
 		return Step{}, ErrVersionConflict
 	}
+	if transition.next==StepCancelRequested || transition.next==StepInterrupted { return Step{},ErrInvalidTransition }
 	if !CanTransitionStep(s.state, transition.next) {
 		return Step{}, ErrInvalidTransition
 	}
