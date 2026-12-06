@@ -36,14 +36,15 @@ import (
 //   - не раскрывает существование недоступного: отказ платформы (право, кластер не найден, вид вне allowlist)
 //     — ErrForbidden, а сбой источника, таймаут и отмена — ErrUnavailable, не «пусто».
 type targetClusterReader struct {
-	begin func(req opsplatform.OpRequest) (context.Context, *opsplatform.Op, error)
+	begin       func(req opsplatform.OpRequest) (context.Context, *opsplatform.Op, error)
+	currentUser func() (*auth.UserInfo, error)
 }
 
 var _ target.ClusterReader = targetClusterReader{}
 
 // newTargetClusterReader возвращает target.ClusterReader поверх платформы вида App.
 func newTargetClusterReader(a *App) target.ClusterReader {
-	return targetClusterReader{begin: a.beginOp}
+	return targetClusterReader{begin: a.beginOp, currentUser: a.auth.Current}
 }
 
 const (
@@ -66,7 +67,9 @@ func (r targetClusterReader) open(ctx context.Context, requester target.Actor, o
 		}
 		return nil, nil, nil, target.ErrForbidden // нет права, неизвестный/чужой кластер — неразличимо
 	}
-	if o.Initiator != requester.ID {
+	user, userErr := r.currentUser()
+	if userErr != nil || user == nil || user.ID != requester.ID || user.Disabled || user.MustChangePassword ||
+		o.Initiator != user.Username {
 		o.End(target.ErrForbidden)
 		return nil, nil, nil, target.ErrForbidden
 	}
