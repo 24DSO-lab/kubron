@@ -103,7 +103,7 @@ func TestStepFencingTokenMonotonicAndLeaseCannotBeResurrected(t *testing.T) {
 	pending := Step{id: "step-guard", state: StepPending, version: 1, updatedAt: now}
 	claimTransition, _ := NewStepTransition(StepClaimed, "", now.Add(time.Second))
 	if _, err := pending.Transition(1, claimTransition); !errors.Is(err, ErrInvalidTransition) {
-		t.Fatalf("generic transition bypassed fenced claim: %v",err)
+		t.Fatalf("generic transition bypassed fenced claim: %v", err)
 	}
 	s := Step{id: "step-1", owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
 		runID: "run-1", state: StepPending, version: 1, createdAt: now, updatedAt: now}
@@ -893,44 +893,50 @@ func TestRunCanEnterVerifyingBeforeEveryOutcomeIsFinal(t *testing.T) {
 }
 
 func TestExpiredPostDispatchCancellationRequiresRecoveryLease(t *testing.T) {
-	now:=testTime()
-	oldLease,_:=NewLease("worker-1",now.Add(time.Second),2,3,LeaseExecution)
-	s:=Step{id:"step-1",state:StepCancelRequested,version:5,updatedAt:now,
-		lease:oldLease,lastFencingToken:2,lastLeaseRevision:3,attempt:1,
-		lastAttemptID:"attempt-1",dispatchCommitted:true}
-	unknown,_:=NewStepTransition(StepUnknown,"cancelled_dispatch_unresolved",now.Add(2*time.Second))
-	unknown=unknown.WithVerification("recovery-evidence","audit-recovery")
-	if _,err:=s.Transition(5,unknown); !errors.Is(err,ErrLeaseLost) {
-		t.Fatalf("expired cancellation lease classified without recovery fencing: %v",err)
+	now := testTime()
+	oldLease, _ := NewLease("worker-1", now.Add(time.Second), 2, 3, LeaseExecution)
+	s := Step{id: "step-1", state: StepCancelRequested, version: 5, updatedAt: now,
+		lease: oldLease, lastFencingToken: 2, lastLeaseRevision: 3, attempt: 1,
+		lastAttemptID: "attempt-1", dispatchCommitted: true}
+	unknown, _ := NewStepTransition(StepUnknown, "cancelled_dispatch_unresolved", now.Add(2*time.Second))
+	unknown = unknown.WithVerification("recovery-evidence", "audit-recovery")
+	if _, err := s.Transition(5, unknown); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("expired cancellation lease classified without recovery fencing: %v", err)
 	}
-	recoveryLease,_:=NewLease("recovery-1",now.Add(time.Minute),3,4,LeaseReconciliation)
-	unknown=unknown.WithRecoveryLease(recoveryLease)
-	got,err:=s.Transition(5,unknown)
-	if err!=nil { t.Fatalf("recovery-fenced cancellation did not become unknown: %v",err) }
-	if got.State()!=StepUnknown || !got.Lease().Empty() || got.LastFencingToken()!=3 || got.LeaseRevision()!=4 {
+	recoveryLease, _ := NewLease("recovery-1", now.Add(time.Minute), 3, 4, LeaseReconciliation)
+	unknown = unknown.WithRecoveryLease(recoveryLease)
+	got, err := s.Transition(5, unknown)
+	if err != nil {
+		t.Fatalf("recovery-fenced cancellation did not become unknown: %v", err)
+	}
+	if got.State() != StepUnknown || !got.Lease().Empty() || got.LastFencingToken() != 3 || got.LeaseRevision() != 4 {
 		t.Fatal("unknown cancellation lost recovery fencing or uncertainty")
 	}
 }
 
 func TestReconciledUnknownBlockCanResumeAsFreshAttempt(t *testing.T) {
 	now:=testTime()
-	s:=Step{id:"step-1",owner:plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"},
-		runID:"run-1",state:StepUnknown,version:4,updatedAt:now,actionID:"action-1",
-		actionVersion:1,inputDigest:digestValue("input"),attempt:2,lastAttemptID:"attempt-2",
-		lastFencingToken:4,lastLeaseRevision:5,dispatchCommitted:true,unknownReasonCode:"transport_unknown"}
-	recoveryLease,_:=NewLease("recovery-1",now.Add(time.Minute),5,6,LeaseReconciliation)
-	blocked,_:=NewStepTransition(StepBlocked,"manual_review_required",now.Add(time.Second))
-	blocked=blocked.WithVerification("reconciliation-evidence","audit-reconcile").WithRecoveryLease(recoveryLease)
-	s,err:=s.Transition(4,blocked)
-	if err!=nil || s.State()!=StepBlocked || s.DispatchCommitted() || !s.Lease().Empty() {
-		t.Fatalf("reconciled blocked Step retained dispatch uncertainty: state=%s err=%v",s.State(),err)
+	s := Step{id: "step-1", owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
+		runID: "run-1", state: StepUnknown, version: 4, updatedAt: now, actionID: "action-1",
+		actionVersion: 1, inputDigest: digestValue("input"), attempt: 2, lastAttemptID: "attempt-2",
+		lastFencingToken: 4, lastLeaseRevision: 5, dispatchCommitted: true, unknownReasonCode: "transport_unknown"}
+	recoveryLease, _ := NewLease("recovery-1", now.Add(time.Minute), 5, 6, LeaseReconciliation)
+	blocked, _ := NewStepTransition(StepBlocked, "manual_review_required", now.Add(time.Second))
+	blocked = blocked.WithVerification("reconciliation-evidence", "audit-reconcile").WithRecoveryLease(recoveryLease)
+	s, err := s.Transition(4, blocked)
+	if err!=nil || s.State() != StepBlocked || s.DispatchCommitted() || !s.Lease().Empty() {
+		t.Fatalf("reconciled blocked Step retained dispatch uncertainty: state=%s err=%v", s.State(), err)
 	}
-	pending,_:=NewStepTransition(StepPending,"",now.Add(2*time.Second))
-	s,err=s.Transition(s.Version(),pending)
-	if err!=nil { t.Fatalf("evidence-backed blocked Step could not resume: %v",err) }
-	s,err=s.Claim(s.Version(),"worker-2",now.Add(time.Minute),now.Add(3*time.Second),RunQueued,LeaseExecution)
-	if err!=nil { t.Fatalf("resumed Step could not claim a fresh attempt: %v",err) }
-	if s.Attempt()!=3 || s.LastAttemptID()!="" || s.VerificationRef()!="" || s.ResultCode()!="" {
+	pending, _ := NewStepTransition(StepPending, "", now.Add(2*time.Second))
+	s, err = s.Transition(s.Version(), pending)
+	if err != nil {
+		t.Fatalf("evidence-backed blocked Step could not resume: %v", err)
+	}
+	s, err = s.Claim(s.Version(), "worker-2", now.Add(time.Minute), now.Add(3*time.Second), RunQueued, LeaseExecution)
+	if err != nil {
+		t.Fatalf("resumed Step could not claim a fresh attempt: %v", err)
+	}
+	if s.Attempt() != 3 || s.LastAttemptID() != "" || s.VerificationRef() != "" || s.ResultCode() != "" {
 		t.Fatal("fresh claim retained prior Attempt outcome metadata")
 	}
 }
