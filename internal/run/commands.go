@@ -14,223 +14,271 @@ import (
 )
 
 type CreateRunCommand struct {
-	Owner OwnerScope
-	PlanID string
-	PlanDigest Digest
-	RequestedBy plan.ActorRef
+	Owner          OwnerScope
+	PlanID         string
+	PlanDigest     Digest
+	RequestedBy    plan.ActorRef
 	IdempotencyKey IdempotencyKey
 	CorrelationRef string
 }
 
 func (c CreateRunCommand) Validate() error {
-	if err := c.Owner.Validate(); err != nil { return fmt.Errorf("%w: owner", ErrInvalid) }
+	if err := c.Owner.Validate(); err != nil {
+		return fmt.Errorf("%w: owner", ErrInvalid)
+	}
 	if !validOpaqueID(c.PlanID) || !validDigest(c.PlanDigest) || !validKey(c.IdempotencyKey) {
 		return fmt.Errorf("%w: create run identity", ErrInvalid)
 	}
-	if err := c.RequestedBy.Validate(); err != nil { return fmt.Errorf("%w: requester", ErrInvalid) }
-	if c.CorrelationRef != "" && !validOpaqueID(c.CorrelationRef) { return fmt.Errorf("%w: correlation reference", ErrInvalid) }
+	if err := c.RequestedBy.Validate(); err != nil {
+		return fmt.Errorf("%w: requester", ErrInvalid)
+	}
+	if c.CorrelationRef != "" && !validOpaqueID(c.CorrelationRef) {
+		return fmt.Errorf("%w: correlation reference", ErrInvalid)
+	}
 	return nil
 }
 
 type CreateRunRequest struct {
-	Plan plan.Plan
-	RequestedBy plan.ActorRef
+	Plan           plan.Plan
+	RequestedBy    plan.ActorRef
 	IdempotencyKey IdempotencyKey
 	CorrelationRef string
-	RequestDigest Digest
-	Run Run
-	Steps []Step
+	RequestDigest  Digest
+	Run            Run
+	Steps          []Step
 	ManifestDigest Digest
 }
 
 func (r CreateRunRequest) Validate() error {
-	if err := r.Plan.Validate(); err != nil { return ErrPlanMismatch }
-	if r.Run.id=="" || !r.Plan.Owner.Equal(r.Run.owner) || r.Plan.ID!=r.Run.planID ||
-		Digest(r.Plan.Digest)!=r.Run.planDigest || r.Run.planSchemaVersion!=r.Plan.Payload.CanonicalizationVersion ||
-		r.Run.initiator!=r.Plan.Payload.Provenance.Initiator || r.Run.trigger!=r.Plan.Payload.Provenance ||
-		r.RequestedBy!=r.Run.requestedBy || r.IdempotencyKey!=r.Run.idempotencyKey ||
-		r.RequestDigest!=r.Run.requestDigest || !validDigest(r.RequestDigest) ||
-		r.ManifestDigest!=r.Run.manifestDigest || r.Run.state!=RunQueued || r.Run.version!=1 ||
-		r.Run.createdAt.IsZero() || r.Run.updatedAt!=r.Run.createdAt ||
-		r.Run.createdAt.Before(r.Plan.CommittedAt) || r.Run.createdAt.Before(r.Plan.Payload.Provenance.CreatedAt) ||
-		!r.Run.expiresAt.Equal(r.Plan.Payload.Expiry.CommitExpiresAt) ||
-		len(r.Steps)==0 || len(r.Steps)!=len(r.Run.stepIDs) ||
-		len(r.Steps)!=len(r.Plan.Payload.Operation.Actions) {
+	if err := r.Plan.Validate(); err != nil {
 		return ErrPlanMismatch
 	}
-	command:=CreateRunCommand{Owner:r.Plan.Owner,PlanID:r.Plan.ID,PlanDigest:Digest(r.Plan.Digest),
-		RequestedBy:r.RequestedBy,IdempotencyKey:r.IdempotencyKey,CorrelationRef:r.CorrelationRef}
-	expectedDigest,digestErr:=createRunRequestDigest(command,r.Plan)
-	if digestErr!=nil || expectedDigest!=r.RequestDigest { return ErrPlanMismatch }
-	seen:=make(map[StepID]bool,len(r.Steps))
-	for i, step := range r.Steps {
-		action:=r.Plan.Payload.Operation.Actions[i]
-		if step.owner!=r.Run.owner || step.runID!=r.Run.id || step.ordinal!=uint32(i) ||
-			step.id!=r.Run.stepIDs[i] || seen[step.id] || step.state!=StepPending || step.version!=1 || step.createdAt!=r.Run.createdAt || step.updatedAt!=r.Run.createdAt ||
-			step.actionID!=action.Action.ID || step.actionVersion!=action.Action.Version ||
-			step.inputDigest!=Digest(action.InputDigest) || step.targetBindingRef!=r.Plan.Payload.Target.SnapshotRef ||
-			step.targetBindingDigest!=Digest(r.Plan.Payload.Target.SnapshotDigest) {
-			return ErrPlanMismatch
-		}
-		identity,identityErr:=identityForAction(action,r.Plan.Payload.Identities)
-		if identityErr!=nil { return ErrPlanMismatch }
-		identityRef:=identity.CredentialBindingRef
-		if identity.Kind==plan.IdentityBindingLocalUser { identityRef=identity.LocalUserID }
-		if step.identityBindingRef!=identityRef || step.identityBindingDigest!=digestValue(identity) {
-			return ErrPlanMismatch
-		}
-		seen[step.id]=true
+	if r.Run.id == "" || !r.Plan.Owner.Equal(r.Run.owner) || r.Plan.ID != r.Run.planID ||
+		Digest(r.Plan.Digest) != r.Run.planDigest || r.Run.planSchemaVersion != r.Plan.Payload.CanonicalizationVersion ||
+		r.Run.initiator != r.Plan.Payload.Provenance.Initiator || r.Run.trigger != r.Plan.Payload.Provenance ||
+		r.RequestedBy != r.Run.requestedBy || r.IdempotencyKey != r.Run.idempotencyKey ||
+		r.RequestDigest != r.Run.requestDigest || !validDigest(r.RequestDigest) ||
+		r.ManifestDigest != r.Run.manifestDigest || r.Run.state != RunQueued || r.Run.version != 1 ||
+		r.Run.createdAt.IsZero() || r.Run.updatedAt != r.Run.createdAt ||
+		r.Run.createdAt.Before(r.Plan.CommittedAt) || r.Run.createdAt.Before(r.Plan.Payload.Provenance.CreatedAt) ||
+		!r.Run.expiresAt.Equal(r.Plan.Payload.Expiry.CommitExpiresAt) ||
+		len(r.Steps) == 0 || len(r.Steps) != len(r.Run.stepIDs) ||
+		len(r.Steps) != len(r.Plan.Payload.Operation.Actions) {
+		return ErrPlanMismatch
 	}
-	manifest,err:=stepManifestDigest(r.Steps)
-	if err!=nil || manifest!=r.ManifestDigest { return ErrPlanMismatch }
+	command := CreateRunCommand{Owner: r.Plan.Owner, PlanID: r.Plan.ID, PlanDigest: Digest(r.Plan.Digest),
+		RequestedBy: r.RequestedBy, IdempotencyKey: r.IdempotencyKey, CorrelationRef: r.CorrelationRef}
+	expectedDigest, digestErr := createRunRequestDigest(command, r.Plan)
+	if digestErr != nil || expectedDigest != r.RequestDigest {
+		return ErrPlanMismatch
+	}
+	seen := make(map[StepID]bool, len(r.Steps))
+	for i, step := range r.Steps {
+		action := r.Plan.Payload.Operation.Actions[i]
+		if step.owner != r.Run.owner || step.runID != r.Run.id || step.ordinal != uint32(i) ||
+			step.id != r.Run.stepIDs[i] || seen[step.id] || step.state != StepPending || step.version != 1 || step.createdAt != r.Run.createdAt || step.updatedAt != r.Run.createdAt ||
+			step.actionID != action.Action.ID || step.actionVersion != action.Action.Version ||
+			step.inputDigest != Digest(action.InputDigest) || step.targetBindingRef != r.Plan.Payload.Target.SnapshotRef ||
+			step.targetBindingDigest != Digest(r.Plan.Payload.Target.SnapshotDigest) {
+			return ErrPlanMismatch
+		}
+		identity, identityErr := identityForAction(action, r.Plan.Payload.Identities)
+		if identityErr != nil {
+			return ErrPlanMismatch
+		}
+		identityRef := identity.CredentialBindingRef
+		if identity.Kind == plan.IdentityBindingLocalUser {
+			identityRef = identity.LocalUserID
+		}
+		if step.identityBindingRef != identityRef || step.identityBindingDigest != digestValue(identity) {
+			return ErrPlanMismatch
+		}
+		seen[step.id] = true
+	}
+	manifest, err := stepManifestDigest(r.Steps)
+	if err != nil || manifest != r.ManifestDigest {
+		return ErrPlanMismatch
+	}
 	return nil
 }
 
 type CreateRunReceipt struct {
-	run Run
-	steps []Step
+	run      Run
+	steps    []Step
 	replayed bool
 }
+
 func NewCreateRunReceipt(r Run, steps []Step, replayed bool) (CreateRunReceipt, error) {
-	if r.id == "" || len(steps) != len(r.stepIDs) { return CreateRunReceipt{}, ErrInvalid }
-	return CreateRunReceipt{run:r, steps:append([]Step(nil), steps...), replayed:replayed}, nil
+	if r.id == "" || len(steps) != len(r.stepIDs) {
+		return CreateRunReceipt{}, ErrInvalid
+	}
+	return CreateRunReceipt{run: r, steps: append([]Step(nil), steps...), replayed: replayed}, nil
 }
-func (r CreateRunReceipt) Run() Run { return r.run }
-func (r CreateRunReceipt) Steps() []Step { return append([]Step(nil), r.steps...) }
+func (r CreateRunReceipt) Run() Run       { return r.run }
+func (r CreateRunReceipt) Steps() []Step  { return append([]Step(nil), r.steps...) }
 func (r CreateRunReceipt) Replayed() bool { return r.replayed }
 
 type TransitionRunCommand struct {
-	Owner OwnerScope
-	RunID RunID
+	Owner           OwnerScope
+	RunID           RunID
 	ExpectedVersion uint64
-	CommandID CommandID
-	CommandDigest Digest
-	Transition RunTransition
+	CommandID       CommandID
+	CommandDigest   Digest
+	Transition      RunTransition
 }
+
 func (c TransitionRunCommand) Validate() error {
-	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion==0 ||
-		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() { return ErrInvalid }
+	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion == 0 ||
+		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() {
+		return ErrInvalid
+	}
 	return nil
 }
 
 type TransitionStepCommand struct {
-	Owner OwnerScope
-	StepID StepID
+	Owner           OwnerScope
+	StepID          StepID
 	ExpectedVersion uint64
-	CommandID CommandID
-	CommandDigest Digest
-	WorkerID WorkerID
-	FencingToken uint64
-	LeaseRevision uint64
-	Transition StepTransition
+	CommandID       CommandID
+	CommandDigest   Digest
+	WorkerID        WorkerID
+	FencingToken    uint64
+	LeaseRevision   uint64
+	Transition      StepTransition
 }
+
 func (c TransitionStepCommand) Validate() error {
-	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.StepID)) || c.ExpectedVersion==0 ||
-		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() { return ErrInvalid }
-	if c.WorkerID != "" && (!validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0) { return ErrInvalid }
+	if c.Owner.Validate() != nil || !validOpaqueID(string(c.StepID)) || c.ExpectedVersion == 0 ||
+		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() {
+		return ErrInvalid
+	}
+	if c.WorkerID != "" && (!validOpaqueID(string(c.WorkerID)) || c.FencingToken == 0 || c.LeaseRevision == 0) {
+		return ErrInvalid
+	}
 	return nil
 }
 
 type CancelRunCommand struct {
-	Owner OwnerScope
-	RunID RunID
+	Owner           OwnerScope
+	RunID           RunID
 	ExpectedVersion uint64
-	CommandID CommandID
-	CommandDigest Digest
-	ReasonCode string
-	RequestedAt time.Time
+	CommandID       CommandID
+	CommandDigest   Digest
+	ReasonCode      string
+	RequestedAt     time.Time
 }
+
 func (c CancelRunCommand) Validate() error {
-	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion==0 ||
-		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || !validOpaqueID(c.ReasonCode) || c.RequestedAt.IsZero() { return ErrInvalid }
+	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion == 0 ||
+		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || !validOpaqueID(c.ReasonCode) || c.RequestedAt.IsZero() {
+		return ErrInvalid
+	}
 	return nil
 }
 
 type ClaimStepCommand struct {
-	Owner OwnerScope
-	RunID RunID
-	StepID StepID
-	WorkerID WorkerID
+	Owner           OwnerScope
+	RunID           RunID
+	StepID          StepID
+	WorkerID        WorkerID
 	ExpectedVersion uint64
-	LeaseDuration time.Duration
-	Purpose LeasePurpose
+	LeaseDuration   time.Duration
+	Purpose         LeasePurpose
 }
+
 func (c ClaimStepCommand) Validate() error {
-	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
-		!validOpaqueID(string(c.WorkerID)) || c.ExpectedVersion==0 || c.LeaseDuration<=0 ||
-		c.Purpose!=LeaseExecution { return ErrInvalid }
+	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
+		!validOpaqueID(string(c.WorkerID)) || c.ExpectedVersion == 0 || c.LeaseDuration <= 0 ||
+		c.Purpose != LeaseExecution {
+		return ErrInvalid
+	}
 	return nil
 }
 
 type RenewLeaseCommand struct {
-	Owner OwnerScope
-	StepID StepID
-	WorkerID WorkerID
-	FencingToken uint64
+	Owner                 OwnerScope
+	StepID                StepID
+	WorkerID              WorkerID
+	FencingToken          uint64
 	ExpectedLeaseRevision uint64
-	LeaseDuration time.Duration
+	LeaseDuration         time.Duration
 }
+
 func (c RenewLeaseCommand) Validate() error {
-	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.StepID)) || !validOpaqueID(string(c.WorkerID)) ||
-		c.FencingToken==0 || c.ExpectedLeaseRevision==0 || c.LeaseDuration<=0 { return ErrInvalid }
+	if c.Owner.Validate() != nil || !validOpaqueID(string(c.StepID)) || !validOpaqueID(string(c.WorkerID)) ||
+		c.FencingToken == 0 || c.ExpectedLeaseRevision == 0 || c.LeaseDuration <= 0 {
+		return ErrInvalid
+	}
 	return nil
 }
 
 type ReconcileCommand struct {
-	Owner OwnerScope
-	RunID RunID
-	StepID StepID
-	ExpectedRunVersion uint64
+	Owner               OwnerScope
+	RunID               RunID
+	StepID              StepID
+	ExpectedRunVersion  uint64
 	ExpectedStepVersion uint64
-	CommandID CommandID
-	CommandDigest Digest
-	WorkerID WorkerID
-	FencingToken uint64
-	EvidenceRef string
-	Outcome StepState
-	ReasonCode string
-	ReconciledAt time.Time
+	CommandID           CommandID
+	CommandDigest       Digest
+	WorkerID            WorkerID
+	FencingToken        uint64
+	EvidenceRef         string
+	Outcome             StepState
+	ReasonCode          string
+	ReconciledAt        time.Time
 }
+
 func (c ReconcileCommand) Validate() error {
-	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
-		c.ExpectedRunVersion==0 || c.ExpectedStepVersion==0 || !validOpaqueID(string(c.CommandID)) ||
-		!validDigest(c.CommandDigest) || !validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 ||
-		!validOpaqueID(c.EvidenceRef) || c.ReconciledAt.IsZero() { return ErrInvalid }
-	switch c.Outcome { case StepPending,StepSucceeded,StepFailed,StepRetryWait,StepBlocked,StepUnknown: default: return ErrInvalid }
+	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
+		c.ExpectedRunVersion == 0 || c.ExpectedStepVersion == 0 || !validOpaqueID(string(c.CommandID)) ||
+		!validDigest(c.CommandDigest) || !validOpaqueID(string(c.WorkerID)) || c.FencingToken == 0 ||
+		!validOpaqueID(c.EvidenceRef) || c.ReconciledAt.IsZero() {
+		return ErrInvalid
+	}
+	switch c.Outcome {
+	case StepPending, StepSucceeded, StepFailed, StepRetryWait, StepBlocked, StepUnknown:
+	default:
+		return ErrInvalid
+	}
 	return nil
 }
 
 // CommandDigest hashes a versioned, domain-separated canonical command envelope.
 func CommandDigest(kind string, value any) (Digest, error) {
-	if !validOpaqueID(kind) { return "", ErrInvalid }
+	if !validOpaqueID(kind) {
+		return "", ErrInvalid
+	}
 	body, err := json.Marshal(value)
-	if err != nil { return "", fmt.Errorf("%w: command encoding", ErrInvalid) }
+	if err != nil {
+		return "", fmt.Errorf("%w: command encoding", ErrInvalid)
+	}
 	envelope := append([]byte("kubron.run.command.v1:"+kind+"\x00"), body...)
-	sum:=sha256.Sum256(envelope)
-	return Digest("sha256:"+hex.EncodeToString(sum[:])),nil
+	sum := sha256.Sum256(envelope)
+	return Digest("sha256:" + hex.EncodeToString(sum[:])), nil
 }
 
 type RecordStepIntentCommand struct {
-	Owner OwnerScope
-	StepID StepID
+	Owner           OwnerScope
+	StepID          StepID
 	ExpectedVersion uint64
-	CommandID CommandID
-	CommandDigest Digest
-	WorkerID WorkerID
-	FencingToken uint64
-	LeaseRevision uint64
-	Attempt Attempt
-	AuditEventID string
-	RecordedAt time.Time
+	CommandID       CommandID
+	CommandDigest   Digest
+	WorkerID        WorkerID
+	FencingToken    uint64
+	LeaseRevision   uint64
+	Attempt         Attempt
+	AuditEventID    string
+	RecordedAt      time.Time
 }
+
 func (c RecordStepIntentCommand) Validate() error {
-	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.StepID)) || c.ExpectedVersion==0 ||
+	if c.Owner.Validate() != nil || !validOpaqueID(string(c.StepID)) || c.ExpectedVersion == 0 ||
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) ||
-		!validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0 ||
+		!validOpaqueID(string(c.WorkerID)) || c.FencingToken == 0 || c.LeaseRevision == 0 ||
 		!validOpaqueID(string(c.Attempt.id)) || !validOpaqueID(c.AuditEventID) || c.RecordedAt.IsZero() {
 		return ErrInvalid
 	}
-	if c.Attempt.stepID!=c.StepID || c.Attempt.workerID!=c.WorkerID || c.Attempt.fencingToken!=c.FencingToken {
+	if c.Attempt.stepID != c.StepID || c.Attempt.workerID != c.WorkerID || c.Attempt.fencingToken != c.FencingToken {
 		return ErrInvalid
 	}
 	return nil
