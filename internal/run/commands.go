@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -25,19 +24,19 @@ type CreateRunCommand struct {
 
 func (c CreateRunCommand) Validate() error {
 	if err := c.Owner.Validate(); err != nil {
-		return fmt.Errorf("%w: owner", ErrInvalid)
+		return ErrInvalid
 	}
 	if !validOpaqueID(c.PlanID) || !validDigest(c.PlanDigest) || !validKey(c.IdempotencyKey) {
-		return fmt.Errorf("%w: create run identity", ErrInvalid)
+		return ErrInvalid
 	}
 	if err := c.Provenance.Validate(); err != nil {
-		return fmt.Errorf("%w: provenance", ErrInvalid)
+		return ErrInvalid
 	}
 	if err := c.RequestedBy.Validate(); err != nil {
-		return fmt.Errorf("%w: requester", ErrInvalid)
+		return ErrInvalid
 	}
 	if c.CorrelationRef != "" && !validOpaqueID(c.CorrelationRef) {
-		return fmt.Errorf("%w: correlation reference", ErrInvalid)
+		return ErrInvalid
 	}
 	return nil
 }
@@ -307,7 +306,7 @@ func CommandDigest(kind string, value any) (Digest, error) {
 	}
 	body, err := json.Marshal(value)
 	if err != nil {
-		return "", fmt.Errorf("%w: command encoding", ErrInvalid)
+		return "", ErrInvalid
 	}
 	envelope := append([]byte("kubron.run.command.v1:"+kind+"\x00"), body...)
 	sum := sha256.Sum256(envelope)
