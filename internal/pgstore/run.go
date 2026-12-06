@@ -228,6 +228,15 @@ func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f 
 		if e = checkRunScope(v, o, v.ID()); e != nil {
 			return nil, next, e
 		}
+		if len(out) < limit {
+			steps, validationErr := r.loadRunSteps(ctx, nil, o, v.ID())
+			if validationErr != nil {
+				return nil, next, validationErr
+			}
+			if validationErr = validateRunManifest(v, steps); validationErr != nil {
+				return nil, next, runDomain.ErrUnavailable
+			}
+		}
 		if len(out) == limit {
 			hasMore = true
 			break
@@ -962,14 +971,30 @@ func (r *RunRepository) TransitionStep(ctx context.Context, c runDomain.Transiti
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
-	if c.WorkerID != "" {
+	// Recovery states must go through ReconcileInterrupted, which validates the
+	// reconciliation fence and durable evidence as one operation. The generic
+	// transition path must never be able to bypass that contract.
+	if step.State() == runDomain.StepInterrupted || step.State() == runDomain.StepUnknown {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalidTransition
+	}
+	lease := step.Lease()
+	if !lease.Empty() {
+		if c.WorkerID == "" {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
+		}
 		var now time.Time
 		if e = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
 			return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 		}
-		if step.Lease().Owner() != c.WorkerID || step.Lease().FencingToken() != c.FencingToken || step.Lease().Revision() != c.LeaseRevision || !now.Before(step.Lease().ExpiresAt()) {
+		if lease.Owner() != c.WorkerID || lease.FencingToken() != c.FencingToken ||
+			lease.Revision() != c.LeaseRevision || !now.Before(lease.ExpiresAt()) {
 			return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
 		}
+	} else if c.WorkerID != "" || c.FencingToken != 0 || c.LeaseRevision != 0 {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
+	}
+	if step.State() == runDomain.StepCancelRequested && step.DispatchCommitted() && lease.Empty() {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalidTransition
 	}
 	next, e := step.Transition(c.ExpectedVersion, tr)
 	if e != nil {
