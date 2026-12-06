@@ -183,3 +183,29 @@ func CommandDigest(kind string, value any) (Digest, error) {
 	sum:=sha256.Sum256(envelope)
 	return Digest("sha256:"+hex.EncodeToString(sum[:])),nil
 }
+
+type RecordStepIntentCommand struct {
+	Owner OwnerScope
+	StepID StepID
+	ExpectedVersion uint64
+	CommandID CommandID
+	CommandDigest Digest
+	WorkerID WorkerID
+	FencingToken uint64
+	LeaseRevision uint64
+	Attempt Attempt
+	AuditEventID string
+	RecordedAt time.Time
+}
+func (c RecordStepIntentCommand) Validate() error {
+	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.StepID)) || c.ExpectedVersion==0 ||
+		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) ||
+		!validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0 ||
+		!validOpaqueID(string(c.Attempt.id)) || !validOpaqueID(c.AuditEventID) || c.RecordedAt.IsZero() {
+		return ErrInvalid
+	}
+	if c.Attempt.stepID!=c.StepID || c.Attempt.workerID!=c.WorkerID || c.Attempt.fencingToken!=c.FencingToken {
+		return ErrInvalid
+	}
+	return nil
+}
