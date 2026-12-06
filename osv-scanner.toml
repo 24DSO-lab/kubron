@@ -20,11 +20,3 @@ id = "GO-2026-6875"
 ignoreUntil = 2027-05-05
 reason = "echo/v4 — косвенная зависимость (wailsapp/wails dev-сервер); уязвимый код не используется в production; фикс только в echo v5, которого нет в wails; пересмотр при переходе Wails на echo v5."
 
-# OSV Scanner currently reports the v12 alpha fix boundary for vue-i18n, although the
-# upstream advisory explicitly marks 11.4.14 as fixed; the lockfile uses 11.4.23.
-# Temporary suppression while the OSV record is corrected; re-check against the
-# upstream advisory before expiry.
-[[IgnoredVulns]]
-id = "GHSA-mp7h-j8pr-w35w"
-ignoreUntil = 2026-12-13
-reason = "False positive: upstream GHSA marks vue-i18n 11.4.14+ fixed; lockfile is 11.4.23, but OSV Scanner reports only the v12 alpha fix boundary. Recheck OSV data by 2026-12-13."
