@@ -118,8 +118,10 @@ func (r Run) Snapshot() RunSnapshot {
 
 func RestoreRun(s RunSnapshot) (Run,error) {
 	if !validOpaqueID(string(s.ID)) || s.Owner.Validate()!=nil || !validOpaqueID(s.PlanID) ||
-		!validDigest(s.PlanDigest) || s.PlanSchemaVersion==0 || !validOpaqueID(string(s.IdempotencyKey)) ||
-		!validDigest(s.RequestDigest) || s.RequestCanonicalizationVersion==0 ||
+		!validDigest(s.PlanDigest) || s.PlanSchemaVersion==0 || !validKey(s.IdempotencyKey) ||
+		s.Initiator.Validate()!=nil || s.RequestedBy.Validate()!=nil || s.Trigger.Validate()!=nil ||
+		s.Trigger.Initiator!=s.Initiator || (s.CorrelationRef!="" && !validOpaqueID(s.CorrelationRef)) ||
+		(s.LastErrorCode!="" && !validOpaqueID(s.LastErrorCode)) || !validDigest(s.RequestDigest) || s.RequestCanonicalizationVersion==0 ||
 		s.RequestDigestAlgorithm!=DigestAlgorithm || !validRunState(s.State) || s.Version==0 ||
 		s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) || s.ExpiresAt.IsZero() ||
 		s.ExpiresAt.Before(s.CreatedAt) || !validDigest(s.ManifestDigest) {
@@ -174,8 +176,15 @@ func RestoreStep(s StepSnapshot) (Step,error) {
 	if !validOpaqueID(string(s.ID)) || s.Owner.Validate()!=nil || !validOpaqueID(string(s.RunID)) ||
 		!validOpaqueID(s.ActionID) || s.ActionVersion==0 || !validDigest(s.InputDigest) ||
 		!validStepState(s.State) || s.Version==0 || s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) ||
-		s.Attempt>0 && !validOpaqueID(string(s.LastAttemptID)) ||
-		s.DispatchCommitted && (s.Attempt==0 || !validOpaqueID(s.IntentAuditEventID)) ||
+		s.DispatchCommitted && (s.Attempt==0 || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) ||
+		(s.TargetBindingRef=="" && s.TargetBindingDigest!="") ||
+		(s.TargetBindingRef!="" && (!validOpaqueID(s.TargetBindingRef) || !validDigest(s.TargetBindingDigest))) ||
+		(s.IdentityBindingRef=="" && s.IdentityBindingDigest!="") ||
+		(s.IdentityBindingRef!="" && (!validOpaqueID(s.IdentityBindingRef) || !validDigest(s.IdentityBindingDigest))) ||
+		(s.VerificationRef!="" && !validOpaqueID(s.VerificationRef)) ||
+		(s.OutcomeAuditEventID!="" && !validOpaqueID(s.OutcomeAuditEventID)) ||
+		(s.IntentAuditEventID!="" && !validOpaqueID(s.IntentAuditEventID)) ||
+		(s.ResultCode!="" && !validOpaqueID(s.ResultCode)) ||
 		s.LastFencingToken<s.Lease.FencingToken || s.LastLeaseRevision<s.Lease.Revision {
 		return Step{},fmt.Errorf("%w: invalid persisted Step",ErrInvalid)
 	}
@@ -185,12 +194,34 @@ func RestoreStep(s StepSnapshot) (Step,error) {
 		lease,err=NewLease(s.Lease.Owner,s.Lease.ExpiresAt,s.Lease.FencingToken,s.Lease.Revision,s.Lease.Purpose)
 		if err!=nil { return Step{},err }
 	}
-	if s.State==StepUnknown && (!s.DispatchCommitted || !validOpaqueID(s.UnknownReasonCode) ||
+	switch s.State {
+	case StepClaimed, StepPreconditionCheck, StepExecuting, StepVerificationPending:
+		if lease.Empty() || lease.purpose!=LeaseExecution { return Step{},fmt.Errorf("%w: persisted active Step lacks execution lease",ErrInvalid) }
+	case StepInterrupted:
+		if lease.Empty() || lease.purpose!=LeaseReconciliation { return Step{},fmt.Errorf("%w: persisted interrupted Step lacks recovery lease",ErrInvalid) }
+	case StepPending, StepBlocked, StepSucceeded, StepFailed, StepUnknown, StepRetryWait:
+		if !lease.Empty() { return Step{},fmt.Errorf("%w: persisted unowned Step retains lease",ErrInvalid) }
+	}
+	if (s.State==StepExecuting || s.State==StepVerificationPending || s.State==StepUnknown ||
+		(s.State==StepCancelRequested && s.DispatchCommitted) || s.State==StepSucceeded || s.State==StepFailed) &&
+		(!s.DispatchCommitted || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) {
+		return Step{},fmt.Errorf("%w: persisted dispatched Step lacks Attempt intent",ErrInvalid)
+	}
+	if s.State==StepUnknown && (!validOpaqueID(s.UnknownReasonCode) ||
 		!validOpaqueID(s.VerificationRef) || !validOpaqueID(s.OutcomeAuditEventID)) {
 		return Step{},fmt.Errorf("%w: persisted unknown Step lacks reconciliation evidence",ErrInvalid)
 	}
 	if s.State.TerminalWithoutDispatch() && s.DispatchCommitted {
 		return Step{},fmt.Errorf("%w: invalid persisted pre-dispatch cancellation",ErrInvalid)
+	}
+	if s.State==StepCancelRequested && !s.DispatchCommitted && (lease.Empty()==false || s.FinishedAt.IsZero()) {
+		return Step{},fmt.Errorf("%w: invalid pre-dispatch cancellation record",ErrInvalid)
+	}
+	if (s.State==StepSucceeded || s.State==StepFailed) && s.FinishedAt.IsZero() {
+		return Step{},fmt.Errorf("%w: terminal Step lacks finish time",ErrInvalid)
+	}
+	if s.State==StepRetryWait && (s.NextAttemptAt.IsZero() || !s.NextAttemptAt.After(s.UpdatedAt)) {
+		return Step{},fmt.Errorf("%w: retry Step lacks future retry time",ErrInvalid)
 	}
 	return Step{
 		id:s.ID,owner:s.Owner,runID:s.RunID,ordinal:s.Ordinal,actionID:s.ActionID,actionVersion:s.ActionVersion,
