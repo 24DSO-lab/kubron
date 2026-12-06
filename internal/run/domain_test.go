@@ -100,9 +100,9 @@ func TestStepCannotBypassDispatchAndVerification(t *testing.T) {
 
 func TestStepFencingTokenMonotonicAndLeaseCannotBeResurrected(t *testing.T) {
 	now := testTime()
-	pending:=Step{id:"step-guard",state:StepPending,version:1,updatedAt:now}
-	claimTransition,_:=NewStepTransition(StepClaimed,"",now.Add(time.Second))
-	if _,err:=pending.Transition(1,claimTransition); !errors.Is(err,ErrInvalidTransition) {
+	pending := Step{id: "step-guard", state: StepPending, version: 1, updatedAt: now}
+	claimTransition, _ := NewStepTransition(StepClaimed, "", now.Add(time.Second))
+	if _, err := pending.Transition(1, claimTransition); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("generic transition bypassed fenced claim: %v",err)
 	}
 	s := Step{id: "step-1", owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
@@ -120,7 +120,7 @@ func TestStepFencingTokenMonotonicAndLeaseCannotBeResurrected(t *testing.T) {
 		t.Fatalf("expired lease renewal must fail: %v", err)
 	}
 	pendingTransition, _ := NewStepTransition(StepPending, "lease_expired", now.Add(2*time.Minute))
-	pending, err := claimed.Transition(claimed.version, pendingTransition)
+	pending, err = claimed.Transition(claimed.version, pendingTransition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -770,7 +770,7 @@ func TestPreDispatchStepCancellationIsTerminalAndCannotInventOutcome(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cancelled.State() != StepCancelRequested || !cancelled.TerminalWithoutDispatch() ||
+	if cancelled.State() != StepCancelRequested || !cancelled.State().TerminalWithoutDispatch() ||
 		!cancelled.Lease().Empty() || !cancelled.FinishedAt().Equal(cancelAt) {
 		t.Fatal("pre-dispatch cancellation did not settle terminally")
 	}
