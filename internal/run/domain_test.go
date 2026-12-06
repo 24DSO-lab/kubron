@@ -107,6 +107,7 @@ func TestStepFencingTokenMonotonicAndLeaseCannotBeResurrected(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstToken := claimed.lease.fencing
+	firstLeaseRevision := claimed.lease.revision
 	if firstToken != 1 || claimed.attempt != 1 {
 		t.Fatalf("unexpected first claim: token=%d attempt=%d", firstToken, claimed.attempt)
 	}
@@ -122,7 +123,7 @@ func TestStepFencingTokenMonotonicAndLeaseCannotBeResurrected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reclaimed.lease.fencing <= firstToken || reclaimed.attempt != 2 {
+	if reclaimed.lease.fencing <= firstToken || reclaimed.lease.revision <= firstLeaseRevision || reclaimed.attempt != 2 {
 		t.Fatalf("fencing/attempt did not increase: %+v", reclaimed)
 	}
 }
