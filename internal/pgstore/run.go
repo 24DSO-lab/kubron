@@ -1,0 +1,1337 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package pgstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/jackc/pgx/v5"
+)
+
+// RunRepository is the PostgreSQL implementation of the durable Run/Step ports.
+// It shares Store.pool and uses PostgreSQL time and row locks for every lease decision.
+const maxRunLeaseDuration = 5 * time.Minute
+
+type RunRepository struct{ s *Store }
+
+var _ runDomain.RunRepository = (*RunRepository)(nil)
+var _ runDomain.StepRepository = (*RunRepository)(nil)
+var _ runDomain.RecoveryRepository = (*RunRepository)(nil)
+
+func (s *Store) RunRepository() (*RunRepository, error) {
+	if s == nil || s.pool == nil {
+		return nil, ErrNotInitialized
+	}
+	return &RunRepository{s: s}, nil
+}
+
+func runOwnerKey(o runDomain.OwnerScope) string {
+	if o.Kind == "team" {
+		return "team|" + o.OrganizationID + "|" + o.TeamID
+	}
+	return "organization|" + o.OrganizationID
+}
+func runOwnerArgs(o runDomain.OwnerScope) (string, string, string, string) {
+	team := o.TeamID
+	return string(o.Kind), o.OrganizationID, team, runOwnerKey(o)
+}
+func encodeRun(r runDomain.Run) ([]byte, error)   { return json.Marshal(r.Snapshot()) }
+func encodeStep(s runDomain.Step) ([]byte, error) { return json.Marshal(s.Snapshot()) }
+func decodeRun(b []byte) (runDomain.Run, error) {
+	var snap runDomain.RunSnapshot
+	if err := json.Unmarshal(b, &snap); err != nil {
+		return runDomain.Run{}, runDomain.ErrUnavailable
+	}
+	r, err := runDomain.RestoreRun(snap)
+	if err != nil {
+		return runDomain.Run{}, runDomain.ErrUnavailable
+	}
+	return r, nil
+}
+func decodeStep(b []byte) (runDomain.Step, error) {
+	var snap runDomain.StepSnapshot
+	if err := json.Unmarshal(b, &snap); err != nil {
+		return runDomain.Step{}, runDomain.ErrUnavailable
+	}
+	s, err := runDomain.RestoreStep(snap)
+	if err != nil {
+		return runDomain.Step{}, runDomain.ErrUnavailable
+	}
+	return s, nil
+}
+func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
+	ids := run.StepIDs()
+	if len(ids) == 0 || len(ids) != len(steps) {
+		return runDomain.ErrPlanMismatch
+	}
+	type item struct {
+		ID             string
+		Ordinal        uint32
+		ActionID       string
+		ActionVersion  uint64
+		InputDigest    runDomain.Digest
+		TargetRef      string
+		TargetDigest   runDomain.Digest
+		IdentityRef    string
+		IdentityDigest runDomain.Digest
+	}
+	items := make([]item, len(steps))
+	for i, step := range steps {
+		if step.ID() != ids[i] || step.RunID() != run.ID() || !step.Owner().Equal(run.Owner()) || step.Ordinal() != uint32(i) {
+			return runDomain.ErrPlanMismatch
+		}
+		items[i] = item{string(step.ID()), step.Ordinal(), step.ActionID(), step.ActionVersion(), step.InputDigest(), step.TargetBindingRef(), step.TargetBindingDigest(), step.IdentityBindingRef(), step.IdentityBindingDigest()}
+	}
+	body, err := json.Marshal(items)
+	if err != nil {
+		return runDomain.ErrUnavailable
+	}
+	sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v1\x00"), body...))
+	if run.ManifestDigest() != runDomain.Digest("sha256:"+hex.EncodeToString(sum[:])) {
+		return runDomain.ErrPlanMismatch
+	}
+	return nil
+}
+
+func checkRunScope(v runDomain.Run, owner runDomain.OwnerScope, id runDomain.RunID) error {
+	if !v.Owner().Equal(owner) || v.ID() != id {
+		return runDomain.ErrUnavailable
+	}
+	return nil
+}
+func checkStepScope(v runDomain.Step, owner runDomain.OwnerScope, id runDomain.StepID, runID runDomain.RunID) error {
+	if !v.Owner().Equal(owner) || v.ID() != id || (runID != "" && v.RunID() != runID) {
+		return runDomain.ErrUnavailable
+	}
+	return nil
+}
+
+func mapRunDBError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return runDomain.ErrNotFound
+	}
+	if isUnique(err) {
+		return runDomain.ErrIdempotencyConflict
+	}
+	return fmt.Errorf("%w: %v", runDomain.ErrUnavailable, err)
+}
+func (r *RunRepository) GetRun(ctx context.Context, o runDomain.OwnerScope, id runDomain.RunID) (runDomain.Run, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil {
+		return runDomain.Run{}, runDomain.ErrInvalid
+	}
+	var raw []byte
+	k := runOwnerKey(o)
+	err := r.s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2`, k, string(id)).Scan(&raw)
+	if err != nil {
+		return runDomain.Run{}, mapRunDBError(err)
+	}
+	v, err := decodeRun(raw)
+	if err != nil {
+		return runDomain.Run{}, err
+	}
+	if err = checkRunScope(v, o, id); err != nil {
+		return runDomain.Run{}, err
+	}
+	steps, err := r.loadRunSteps(ctx, nil, o, id)
+	if err != nil {
+		return runDomain.Run{}, err
+	}
+	if err = validateRunManifest(v, steps); err != nil {
+		return runDomain.Run{}, err
+	}
+	return v, nil
+}
+func (r *RunRepository) GetStep(ctx context.Context, o runDomain.OwnerScope, id runDomain.StepID) (runDomain.Step, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil {
+		return runDomain.Step{}, runDomain.ErrInvalid
+	}
+	var raw []byte
+	err := r.s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, runOwnerKey(o), string(id)).Scan(&raw)
+	if err != nil {
+		return runDomain.Step{}, mapRunDBError(err)
+	}
+	v, err := decodeStep(raw)
+	if err != nil {
+		return runDomain.Step{}, err
+	}
+	if err = checkStepScope(v, o, id, ""); err != nil {
+		return runDomain.Step{}, err
+	}
+	return v, nil
+}
+func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f runDomain.RunFilter, c runDomain.PageCursor, limit int) ([]runDomain.Run, runDomain.PageCursor, error) {
+	if o.Validate() != nil || limit < 1 || limit > 200 {
+		return nil, runDomain.PageCursor{}, runDomain.ErrInvalid
+	}
+	args := []any{runOwnerKey(o)}
+	q := `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1`
+	n := 2
+	if f.PlanID != "" {
+		q += fmt.Sprintf(` AND plan_id=$%d`, n)
+		args = append(args, f.PlanID)
+		n++
+	}
+	if len(f.States) > 0 {
+		q += fmt.Sprintf(` AND state=ANY($%d)`, n)
+		states := make([]string, len(f.States))
+		for i, v := range f.States {
+			states[i] = string(v)
+		}
+		args = append(args, states)
+		n++
+	}
+	if !f.CreatedAfter.IsZero() {
+		q += fmt.Sprintf(` AND created_at >= $%d`, n)
+		args = append(args, f.CreatedAfter)
+		n++
+	}
+	if !f.CreatedBefore.IsZero() {
+		q += fmt.Sprintf(` AND created_at < $%d`, n)
+		args = append(args, f.CreatedBefore)
+		n++
+	}
+	if !c.CreatedAt.IsZero() {
+		q += fmt.Sprintf(` AND (created_at,run_id)<($%d,$%d)`, n, n+1)
+		args = append(args, c.CreatedAt, string(c.ID))
+		n += 2
+	}
+	q += fmt.Sprintf(` ORDER BY created_at DESC,run_id DESC LIMIT $%d`, n)
+	args = append(args, limit+1)
+	rows, err := r.s.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, runDomain.PageCursor{}, mapRunDBError(err)
+	}
+	defer rows.Close()
+	out := make([]runDomain.Run, 0, limit)
+	var next runDomain.PageCursor
+	hasMore := false
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, next, mapRunDBError(err)
+		}
+		v, e := decodeRun(raw)
+		if e != nil {
+			return nil, next, e
+		}
+		if e = checkRunScope(v, o, v.ID()); e != nil {
+			return nil, next, e
+		}
+		if len(out) == limit {
+			hasMore = true
+			break
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, next, mapRunDBError(err)
+	}
+	if hasMore && len(out) > 0 {
+		last := out[len(out)-1]
+		next = runDomain.PageCursor{CreatedAt: last.CreatedAt(), ID: string(last.ID())}
+	}
+	return out, next, nil
+}
+func (r *RunRepository) ListSteps(ctx context.Context, o runDomain.OwnerScope, runID runDomain.RunID, c runDomain.PageCursor, limit int) ([]runDomain.Step, runDomain.PageCursor, error) {
+	if o.Validate() != nil || limit < 1 || limit > 500 {
+		return nil, runDomain.PageCursor{}, runDomain.ErrInvalid
+	}
+	q := `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND ($3='' OR ordinal > COALESCE((SELECT ordinal FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3),-1)) ORDER BY ordinal LIMIT $4`
+	rows, err := r.s.pool.Query(ctx, q, runOwnerKey(o), string(runID), c.ID, limit+1)
+	if err != nil {
+		return nil, runDomain.PageCursor{}, mapRunDBError(err)
+	}
+	defer rows.Close()
+	out := make([]runDomain.Step, 0, limit)
+	var next runDomain.PageCursor
+	hasMore := false
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, next, mapRunDBError(err)
+		}
+		v, e := decodeStep(raw)
+		if e != nil {
+			return nil, next, e
+		}
+		if e = checkStepScope(v, o, v.ID(), runID); e != nil {
+			return nil, next, e
+		}
+		if len(out) == limit {
+			hasMore = true
+			break
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, next, mapRunDBError(err)
+	}
+	if hasMore && len(out) > 0 {
+		last := out[len(out)-1]
+		next = runDomain.PageCursor{ID: string(last.ID())}
+	}
+	return out, next, nil
+}
+func (r *RunRepository) ResolveCreateRunIdempotency(ctx context.Context, o runDomain.OwnerScope, key runDomain.IdempotencyKey, digest runDomain.Digest) (runDomain.CreateRunReceipt, error) {
+	var raw []byte
+	err := r.s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND idempotency_key=$2`, runOwnerKey(o), string(key)).Scan(&raw)
+	if err != nil {
+		return runDomain.CreateRunReceipt{}, mapRunDBError(err)
+	}
+	v, err := decodeRun(raw)
+	if err != nil {
+		return runDomain.CreateRunReceipt{}, err
+	}
+	if err = checkRunScope(v, o, v.ID()); err != nil {
+		return runDomain.CreateRunReceipt{}, err
+	}
+	if v.RequestDigest() != digest {
+		return runDomain.CreateRunReceipt{}, runDomain.ErrIdempotencyConflict
+	}
+	steps, err := r.loadRunSteps(ctx, nil, o, v.ID())
+	if err != nil {
+		return runDomain.CreateRunReceipt{}, err
+	}
+	if err = validateRunManifest(v, steps); err != nil {
+		return runDomain.CreateRunReceipt{}, err
+	}
+	return runDomain.NewCreateRunReceipt(v, steps, true)
+}
+func (r *RunRepository) loadRunSteps(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
+	q := `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`
+	var rows pgx.Rows
+	var err error
+	if tx == nil {
+		rows, err = r.s.pool.Query(ctx, q, runOwnerKey(o), string(id))
+	} else {
+		rows, err = tx.Query(ctx, q, runOwnerKey(o), string(id))
+	}
+	if err != nil {
+		return nil, mapRunDBError(err)
+	}
+	defer rows.Close()
+	var out []runDomain.Step
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, mapRunDBError(err)
+		}
+		v, e := decodeStep(raw)
+		if e != nil {
+			return nil, e
+		}
+		if e = checkStepScope(v, o, v.ID(), id); e != nil {
+			return nil, e
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapRunDBError(err)
+	}
+	return out, nil
+}
+func (r *RunRepository) loadRunStepsForUpdate(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
+	rows, err := tx.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal FOR UPDATE`, runOwnerKey(o), string(id))
+	if err != nil {
+		return nil, mapRunDBError(err)
+	}
+	defer rows.Close()
+	var out []runDomain.Step
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, mapRunDBError(err)
+		}
+		v, e := decodeStep(raw)
+		if e != nil {
+			return nil, e
+		}
+		if e = checkStepScope(v, o, v.ID(), id); e != nil {
+			return nil, e
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapRunDBError(err)
+	}
+	return out, nil
+}
+
+func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRequest) (runDomain.CreateRunReceipt, error) {
+	if err := req.Validate(); err != nil {
+		return runDomain.CreateRunReceipt{}, err
+	}
+	o := req.Run.Owner()
+	kind, org, team, key := runOwnerArgs(o)
+	rb, err := encodeRun(req.Run)
+	if err != nil {
+		return runDomain.CreateRunReceipt{}, runDomain.ErrInvalid
+	}
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return runDomain.CreateRunReceipt{}, mapRunDBError(err)
+	}
+	defer tx.Rollback(ctx)
+	var insertedID string
+	err = tx.QueryRow(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (owner_scope_key,idempotency_key) DO NOTHING RETURNING run_id`, string(req.Run.ID()), kind, org, team, key, req.Run.PlanID(), string(req.IdempotencyKey), string(req.RequestDigest), string(req.Run.State()), req.Run.Version(), req.Run.CreatedAt(), req.Run.UpdatedAt(), rb).Scan(&insertedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var raw []byte
+		if lookupErr := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND idempotency_key=$2`, key, string(req.IdempotencyKey)).Scan(&raw); lookupErr != nil {
+			return runDomain.CreateRunReceipt{}, mapRunDBError(lookupErr)
+		}
+		existing, decodeErr := decodeRun(raw)
+		if decodeErr != nil {
+			return runDomain.CreateRunReceipt{}, decodeErr
+		}
+		if decodeErr = checkRunScope(existing, o, existing.ID()); decodeErr != nil {
+			return runDomain.CreateRunReceipt{}, decodeErr
+		}
+		if existing.RequestDigest() != req.RequestDigest {
+			return runDomain.CreateRunReceipt{}, runDomain.ErrIdempotencyConflict
+		}
+		steps, loadErr := r.loadRunSteps(ctx, tx, o, existing.ID())
+		if loadErr != nil {
+			return runDomain.CreateRunReceipt{}, loadErr
+		}
+		if loadErr = validateRunManifest(existing, steps); loadErr != nil {
+			return runDomain.CreateRunReceipt{}, loadErr
+		}
+		_ = tx.Rollback(ctx)
+		return runDomain.NewCreateRunReceipt(existing, steps, true)
+	}
+	if err != nil {
+		return runDomain.CreateRunReceipt{}, mapRunDBError(err)
+	}
+	for _, step := range req.Steps {
+		b, e := encodeStep(step)
+		if e != nil {
+			return runDomain.CreateRunReceipt{}, runDomain.ErrInvalid
+		}
+		ss := step.Snapshot()
+		_, e = tx.Exec(ctx, `INSERT INTO durable_steps(step_id,run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,ordinal,state,version,attempt,updated_at,snapshot) VALUES($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8,$9,$10,$11,$12)`, string(step.ID()), string(step.RunID()), kind, org, team, key, ss.Ordinal, string(step.State()), step.Version(), step.Attempt(), step.UpdatedAt(), b)
+		if e != nil {
+			return runDomain.CreateRunReceipt{}, mapRunDBError(e)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		// Commit may have reached PostgreSQL even when the response was lost. Resolve only
+		// through the original owner-scoped idempotency key; never generate a replacement key.
+		if receipt, lookupErr := r.ResolveCreateRunIdempotency(ctx, o, req.IdempotencyKey, req.RequestDigest); lookupErr == nil {
+			return receipt, nil
+		}
+		return runDomain.CreateRunReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewCreateRunReceipt(req.Run, req.Steps, false)
+}
+
+// ClaimStep serializes on Run then Step and uses clock_timestamp() as the sole lease clock.
+func (r *RunRepository) ClaimStep(ctx context.Context, c runDomain.ClaimStepCommand) (runDomain.ClaimStepReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	if c.LeaseDuration > maxRunLeaseDuration {
+		return runDomain.ClaimStepReceipt{}, runDomain.ErrInvalid
+	}
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, mapRunDBError(err)
+	}
+	defer tx.Rollback(ctx)
+	var replay stepCommandReceipt
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "claim_step", c.CommandDigest, &replay); replayErr != nil {
+		return runDomain.ClaimStepReceipt{}, replayErr
+	} else if ok {
+		_ = tx.Rollback(ctx)
+		step, restoreErr := runDomain.RestoreStep(replay.Step)
+		if restoreErr != nil {
+			return runDomain.ClaimStepReceipt{}, restoreErr
+		}
+		return runDomain.NewClaimStepReceipt(step, c.CommandID, true)
+	}
+	k := runOwnerKey(c.Owner)
+	var runRaw []byte
+	err = tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2 FOR UPDATE`, k, string(c.RunID)).Scan(&runRaw)
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, mapRunDBError(err)
+	}
+	var stepRaw []byte
+	err = tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3 FOR UPDATE`, k, string(c.RunID), string(c.StepID)).Scan(&stepRaw)
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, mapRunDBError(err)
+	}
+	run, err := decodeRun(runRaw)
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	step, err := decodeStep(stepRaw)
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	if err = checkRunScope(run, c.Owner, c.RunID); err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	if err = checkStepScope(step, c.Owner, c.StepID, c.RunID); err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	var now time.Time
+	if err = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return runDomain.ClaimStepReceipt{}, mapRunDBError(err)
+	}
+	claimed, err := step.Claim(c.ExpectedVersion, c.WorkerID, now.Add(c.LeaseDuration), now, run.State(), c.Purpose)
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	b, err := encodeStep(claimed)
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, runDomain.ErrInvalid
+	}
+	ss := claimed.Snapshot()
+	tag, err := tx.Exec(ctx, `UPDATE durable_steps SET state=$1,version=$2,attempt=$3,lease_owner=$4,lease_expires_at=$5,fencing_token=$6,lease_revision=$7,next_attempt_at=NULL,updated_at=$8,snapshot=$9 WHERE owner_scope_key=$10 AND step_id=$11 AND version=$12`, string(claimed.State()), claimed.Version(), claimed.Attempt(), string(ss.Lease.Owner), ss.Lease.ExpiresAt, ss.Lease.FencingToken, ss.Lease.Revision, claimed.UpdatedAt(), b, k, string(c.StepID), c.ExpectedVersion)
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, mapRunDBError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return runDomain.ClaimStepReceipt{}, runDomain.ErrVersionConflict
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,reserved_at) VALUES($1,$2,$3,$4,$5,$6)`, string(claimed.ID()), claimed.Attempt(), string(claimed.Lease().Owner()), claimed.Lease().FencingToken(), claimed.Lease().Revision(), now); err != nil {
+		return runDomain.ClaimStepReceipt{}, mapRunDBError(err)
+	}
+	if err = saveCommand(ctx, tx, c.Owner, c.CommandID, "claim_step", c.CommandDigest, stepCommandReceipt{Step: claimed.Snapshot()}); err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return runDomain.ClaimStepReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewClaimStepReceipt(claimed, c.CommandID, false)
+}
+
+func (r *RunRepository) RenewLease(ctx context.Context, c runDomain.RenewLeaseCommand) (runDomain.RenewLeaseReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	if c.LeaseDuration > maxRunLeaseDuration {
+		return runDomain.RenewLeaseReceipt{}, runDomain.ErrInvalid
+	}
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, mapRunDBError(err)
+	}
+	defer tx.Rollback(ctx)
+	var replay leaseCommandReceipt
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "renew_lease", c.CommandDigest, &replay); replayErr != nil {
+		return runDomain.RenewLeaseReceipt{}, replayErr
+	} else if ok {
+		_ = tx.Rollback(ctx)
+		lease, restoreErr := restoreLease(replay.Lease)
+		if restoreErr != nil {
+			return runDomain.RenewLeaseReceipt{}, restoreErr
+		}
+		return runDomain.NewRenewLeaseReceipt(lease, c.CommandID, true)
+	}
+	k := runOwnerKey(c.Owner)
+	var runID string
+	err = tx.QueryRow(ctx, `SELECT run_id FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, k, string(c.StepID)).Scan(&runID)
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, mapRunDBError(err)
+	}
+	var runRaw []byte
+	err = tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2 FOR UPDATE`, k, runID).Scan(&runRaw)
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, mapRunDBError(err)
+	}
+	var raw []byte
+	err = tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2 FOR UPDATE`, k, string(c.StepID)).Scan(&raw)
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, mapRunDBError(err)
+	}
+	parentRun, err := decodeRun(runRaw)
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	step, err := decodeStep(raw)
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	if err = checkRunScope(parentRun, c.Owner, runDomain.RunID(runID)); err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	if err = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	var now time.Time
+	if err = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return runDomain.RenewLeaseReceipt{}, mapRunDBError(err)
+	}
+	next, err := step.RenewLease(c.WorkerID, c.FencingToken, c.ExpectedLeaseRevision, now.Add(c.LeaseDuration), now)
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	b, _ := encodeStep(next)
+	ss := next.Snapshot()
+	tag, err := tx.Exec(ctx, `UPDATE durable_steps SET lease_expires_at=$1,lease_revision=$2,snapshot=$3 WHERE owner_scope_key=$4 AND step_id=$5 AND fencing_token=$6 AND lease_revision=$7 AND lease_expires_at>$8`, ss.Lease.ExpiresAt, ss.Lease.Revision, b, k, string(c.StepID), c.FencingToken, c.ExpectedLeaseRevision, now)
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, mapRunDBError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return runDomain.RenewLeaseReceipt{}, runDomain.ErrLeaseLost
+	}
+	leaseSnapshot := runDomain.LeaseSnapshot{Owner: next.Lease().Owner(), ExpiresAt: next.Lease().ExpiresAt(), FencingToken: next.Lease().FencingToken(), Revision: next.Lease().Revision(), Purpose: next.Lease().Purpose()}
+	if err = saveCommand(ctx, tx, c.Owner, c.CommandID, "renew_lease", c.CommandDigest, leaseCommandReceipt{Lease: leaseSnapshot}); err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return runDomain.RenewLeaseReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewRenewLeaseReceipt(next.Lease(), c.CommandID, false)
+}
+
+func saveRun(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, v runDomain.Run) error {
+	b, e := encodeRun(v)
+	if e != nil {
+		return runDomain.ErrInvalid
+	}
+	tag, e := tx.Exec(ctx, `UPDATE durable_runs SET state=$1,version=$2,updated_at=$3,snapshot=$4 WHERE owner_scope_key=$5 AND run_id=$6 AND version=$7`, string(v.State()), v.Version(), v.UpdatedAt(), b, runOwnerKey(o), string(v.ID()), v.Version()-1)
+	if e != nil {
+		return mapRunDBError(e)
+	}
+	if tag.RowsAffected() != 1 {
+		return runDomain.ErrVersionConflict
+	}
+	return nil
+}
+func saveStep(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, v runDomain.Step, expected uint64) error {
+	b, e := encodeStep(v)
+	if e != nil {
+		return runDomain.ErrInvalid
+	}
+	ss := v.Snapshot()
+	var leaseOwner any
+	var leaseExpiry any
+	if ss.Lease.Owner != "" {
+		leaseOwner = string(ss.Lease.Owner)
+		leaseExpiry = ss.Lease.ExpiresAt
+	}
+	tag, e := tx.Exec(ctx, `UPDATE durable_steps SET state=$1,version=$2,attempt=$3,lease_owner=$4,lease_expires_at=$5,fencing_token=$6,lease_revision=$7,next_attempt_at=$8,updated_at=$9,snapshot=$10 WHERE owner_scope_key=$11 AND step_id=$12 AND version=$13`, string(v.State()), v.Version(), v.Attempt(), leaseOwner, leaseExpiry, ss.LastFencingToken, ss.LastLeaseRevision, nullableTime(ss.NextAttemptAt), v.UpdatedAt(), b, runOwnerKey(o), string(v.ID()), expected)
+	if e != nil {
+		return mapRunDBError(e)
+	}
+	if tag.RowsAffected() != 1 {
+		return runDomain.ErrVersionConflict
+	}
+	return nil
+}
+func nullableTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
+}
+func transitionRunFromJSON(t runDomain.RunTransition) (runDomain.RunTransition, error) {
+	b, e := json.Marshal(t)
+	if e != nil {
+		return runDomain.RunTransition{}, runDomain.ErrInvalid
+	}
+	var x struct {
+		Target   runDomain.RunState      `json:"target"`
+		Reason   string                  `json:"reason"`
+		At       time.Time               `json:"at"`
+		Evidence string                  `json:"recovery_evidence_ref"`
+		Audit    string                  `json:"recovery_audit_event_id"`
+		Outcomes []runDomain.StepOutcome `json:"recovery_step_outcomes"`
+	}
+	if json.Unmarshal(b, &x) != nil {
+		return runDomain.RunTransition{}, runDomain.ErrInvalid
+	}
+	v, e := runDomain.NewRunTransition(x.Target, x.Reason, x.At)
+	if e != nil {
+		return v, e
+	}
+	if x.Evidence != "" || x.Audit != "" {
+		v = v.WithRecoveryEvidence(x.Evidence, x.Audit, x.Outcomes)
+	}
+	return v, nil
+}
+func transitionStepFromJSON(t runDomain.StepTransition) (runDomain.StepTransition, error) {
+	b, e := json.Marshal(t)
+	if e != nil {
+		return runDomain.StepTransition{}, runDomain.ErrInvalid
+	}
+	var x struct {
+		Target       runDomain.StepState        `json:"target"`
+		Reason       string                     `json:"reason"`
+		At           time.Time                  `json:"at"`
+		Next         time.Time                  `json:"next_attempt_at"`
+		Verification string                     `json:"verification_ref"`
+		Audit        string                     `json:"outcome_audit_event_id"`
+		Dispatch     bool                       `json:"dispatch_committed"`
+		Attempt      *runDomain.AttemptSnapshot `json:"attempt"`
+		Recovery     *runDomain.LeaseSnapshot   `json:"recovery_lease"`
+	}
+	if json.Unmarshal(b, &x) != nil {
+		return runDomain.StepTransition{}, runDomain.ErrInvalid
+	}
+	v, e := runDomain.NewStepTransition(x.Target, x.Reason, x.At)
+	if e != nil {
+		return v, e
+	}
+	if !x.Next.IsZero() {
+		v = v.WithRetryAt(x.Next)
+	}
+	if x.Verification != "" || x.Audit != "" {
+		v = v.WithVerification(x.Verification, x.Audit)
+	}
+	if x.Attempt != nil {
+		a, e := runDomain.RestoreAttempt(*x.Attempt)
+		if e != nil {
+			return v, e
+		}
+		if x.Target == runDomain.StepExecuting && x.Dispatch {
+			v = v.WithDispatchBoundary(a)
+		} else if x.Verification != "" {
+			v = v.WithAttemptOutcome(a, a.OutcomeRef(), x.Verification, a.ResultCode())
+		} else if a.OutcomeRef() != "" {
+			v = v.WithAttemptProviderOutcome(a, a.OutcomeRef(), a.ResultCode())
+		}
+	}
+	if x.Recovery != nil {
+		l, e := runDomain.NewLease(x.Recovery.Owner, x.Recovery.ExpiresAt, x.Recovery.FencingToken, x.Recovery.Revision, x.Recovery.Purpose)
+		if e != nil {
+			return v, e
+		}
+		v = v.WithRecoveryLease(l)
+	}
+	return v, nil
+}
+
+func (r *RunRepository) TransitionRun(ctx context.Context, c runDomain.TransitionRunCommand) (runDomain.TransitionRunReceipt, error) {
+	if e := c.Validate(); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	tx, e := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, mapRunDBError(e)
+	}
+	defer tx.Rollback(ctx)
+	var replay runCommandReceipt
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "transition_run", c.CommandDigest, &replay); replayErr != nil {
+		return runDomain.TransitionRunReceipt{}, replayErr
+	} else if ok {
+		_ = tx.Rollback(ctx)
+		v, restoreErr := runDomain.RestoreRun(replay.Run)
+		if restoreErr != nil {
+			return runDomain.TransitionRunReceipt{}, restoreErr
+		}
+		return runDomain.NewTransitionRunReceipt(v, c.CommandID, true)
+	}
+	var raw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2 FOR UPDATE`, runOwnerKey(c.Owner), string(c.RunID)).Scan(&raw)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, mapRunDBError(e)
+	}
+	v, e := decodeRun(raw)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = checkRunScope(v, c.Owner, c.RunID); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	tr, e := transitionRunFromJSON(c.Transition)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	next, e := v.Transition(c.ExpectedVersion, tr)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = saveRun(ctx, tx, c.Owner, next); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "transition_run", c.CommandDigest, runCommandReceipt{Run: next.Snapshot()}); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return runDomain.TransitionRunReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewTransitionRunReceipt(next, c.CommandID, false)
+}
+func (r *RunRepository) RequestCancel(ctx context.Context, c runDomain.CancelRunCommand) (runDomain.CancelRunReceipt, error) {
+	if e := c.Validate(); e != nil {
+		return runDomain.CancelRunReceipt{}, e
+	}
+	tx, e := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if e != nil {
+		return runDomain.CancelRunReceipt{}, mapRunDBError(e)
+	}
+	defer tx.Rollback(ctx)
+	var replay runCommandReceipt
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "request_cancel", c.CommandDigest, &replay); replayErr != nil {
+		return runDomain.CancelRunReceipt{}, replayErr
+	} else if ok {
+		_ = tx.Rollback(ctx)
+		v, restoreErr := runDomain.RestoreRun(replay.Run)
+		if restoreErr != nil {
+			return runDomain.CancelRunReceipt{}, restoreErr
+		}
+		return runDomain.NewCancelRunReceipt(v, c.CommandID, true)
+	}
+	var raw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2 FOR UPDATE`, runOwnerKey(c.Owner), string(c.RunID)).Scan(&raw)
+	if e != nil {
+		return runDomain.CancelRunReceipt{}, mapRunDBError(e)
+	}
+	v, e := decodeRun(raw)
+	if e != nil {
+		return runDomain.CancelRunReceipt{}, e
+	}
+	if e = checkRunScope(v, c.Owner, c.RunID); e != nil {
+		return runDomain.CancelRunReceipt{}, e
+	}
+	next, e := v.RequestCancel(c.ExpectedVersion, c.ReasonCode, c.RequestedAt)
+	if e != nil {
+		return runDomain.CancelRunReceipt{}, e
+	}
+	if e = saveRun(ctx, tx, c.Owner, next); e != nil {
+		return runDomain.CancelRunReceipt{}, e
+	}
+	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "request_cancel", c.CommandDigest, runCommandReceipt{Run: next.Snapshot()}); e != nil {
+		return runDomain.CancelRunReceipt{}, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return runDomain.CancelRunReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewCancelRunReceipt(next, c.CommandID, false)
+}
+func (r *RunRepository) UpdateOutcomeSummary(ctx context.Context, c runDomain.UpdateOutcomeSummaryCommand) (runDomain.TransitionRunReceipt, error) {
+	if e := c.Validate(); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	tx, e := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, mapRunDBError(e)
+	}
+	defer tx.Rollback(ctx)
+	var replay runCommandReceipt
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "update_outcome_summary", c.CommandDigest, &replay); replayErr != nil {
+		return runDomain.TransitionRunReceipt{}, replayErr
+	} else if ok {
+		_ = tx.Rollback(ctx)
+		v, restoreErr := runDomain.RestoreRun(replay.Run)
+		if restoreErr != nil {
+			return runDomain.TransitionRunReceipt{}, restoreErr
+		}
+		return runDomain.NewTransitionRunReceipt(v, c.CommandID, true)
+	}
+
+	var raw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2 FOR UPDATE`, runOwnerKey(c.Owner), string(c.RunID)).Scan(&raw)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, mapRunDBError(e)
+	}
+	v, e := decodeRun(raw)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = checkRunScope(v, c.Owner, c.RunID); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	// The complete manifest and each expected Step version/state are checked in this transaction.
+	steps, e := r.loadRunStepsForUpdate(ctx, tx, c.Owner, c.RunID)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = validateRunManifest(v, steps); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if len(steps) != len(c.StepOutcomes) {
+		return runDomain.TransitionRunReceipt{}, runDomain.ErrVersionConflict
+	}
+	byID := make(map[runDomain.StepID]runDomain.Step, len(steps))
+	for _, s := range steps {
+		byID[s.ID()] = s
+	}
+	manifestIDs := v.StepIDs()
+	if len(manifestIDs) != len(steps) {
+		return runDomain.TransitionRunReceipt{}, runDomain.ErrPlanMismatch
+	}
+	for _, id := range manifestIDs {
+		if _, ok := byID[id]; !ok {
+			return runDomain.TransitionRunReceipt{}, runDomain.ErrPlanMismatch
+		}
+	}
+	for _, out := range c.StepOutcomes {
+		s, ok := byID[out.StepID]
+		if !ok || s.Version() != out.ExpectedVersion || s.State() != out.State {
+			return runDomain.TransitionRunReceipt{}, runDomain.ErrVersionConflict
+		}
+	}
+	summary, e := v.UpdateOutcomeSummary(c.ExpectedVersion, c.Summary, c.UpdatedAt)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = saveRun(ctx, tx, c.Owner, summary); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "update_outcome_summary", c.CommandDigest, runCommandReceipt{Run: summary.Snapshot()}); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return runDomain.TransitionRunReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewTransitionRunReceipt(summary, c.CommandID, false)
+}
+func (r *RunRepository) TransitionStep(ctx context.Context, c runDomain.TransitionStepCommand) (runDomain.TransitionStepReceipt, error) {
+	if e := c.Validate(); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	tx, e := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	defer tx.Rollback(ctx)
+	var replay stepCommandReceipt
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "transition_step", c.CommandDigest, &replay); replayErr != nil {
+		return runDomain.TransitionStepReceipt{}, replayErr
+	} else if ok {
+		_ = tx.Rollback(ctx)
+		v, restoreErr := runDomain.RestoreStep(replay.Step)
+		if restoreErr != nil {
+			return runDomain.TransitionStepReceipt{}, restoreErr
+		}
+		return runDomain.NewTransitionStepReceipt(v, c.CommandID, true)
+	}
+
+	k := runOwnerKey(c.Owner)
+	var runID string
+	e = tx.QueryRow(ctx, `SELECT run_id FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, k, string(c.StepID)).Scan(&runID)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	var runRaw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2 FOR UPDATE`, k, runID).Scan(&runRaw)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	parentRun, e := decodeRun(runRaw)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if e = checkRunScope(parentRun, c.Owner, runDomain.RunID(runID)); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if c.Transition.Target() == runDomain.StepExecuting && parentRun.State() != runDomain.RunQueued && parentRun.State() != runDomain.RunRunning {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrRunNotDispatchable
+	}
+	var raw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2 FOR UPDATE`, k, string(c.StepID)).Scan(&raw)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	step, e := decodeStep(raw)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if e = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	tr, e := transitionStepFromJSON(c.Transition)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if c.WorkerID != "" {
+		var now time.Time
+		if e = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+			return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+		}
+		if step.Lease().Owner() != c.WorkerID || step.Lease().FencingToken() != c.FencingToken || step.Lease().Revision() != c.LeaseRevision || !now.Before(step.Lease().ExpiresAt()) {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
+		}
+	}
+	next, e := step.Transition(c.ExpectedVersion, tr)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if e = saveStep(ctx, tx, c.Owner, next, c.ExpectedVersion); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if a, ok := tr.Attempt(); ok {
+		ab, _ := json.Marshal(a.Snapshot())
+		tag, updateErr := tx.Exec(ctx, `UPDATE durable_attempts SET snapshot=$1 WHERE attempt_id=$2 AND step_id=$3`, ab, string(a.ID()), string(a.StepID()))
+		if updateErr != nil {
+			return runDomain.TransitionStepReceipt{}, mapRunDBError(updateErr)
+		}
+		if tag.RowsAffected() != 1 {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrOutcomeUnknown
+		}
+	}
+	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "transition_step", c.CommandDigest, stepCommandReceipt{Step: next.Snapshot()}); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewTransitionStepReceipt(next, c.CommandID, false)
+}
+func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.RecordStepIntentCommand) (runDomain.TransitionStepReceipt, error) {
+	if e := c.Validate(); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	tx, e := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	defer tx.Rollback(ctx)
+	var replay stepCommandReceipt
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "record_step_intent", c.CommandDigest, &replay); replayErr != nil {
+		return runDomain.TransitionStepReceipt{}, replayErr
+	} else if ok {
+		_ = tx.Rollback(ctx)
+		v, restoreErr := runDomain.RestoreStep(replay.Step)
+		if restoreErr != nil {
+			return runDomain.TransitionStepReceipt{}, restoreErr
+		}
+		return runDomain.NewTransitionStepReceipt(v, c.CommandID, true)
+	}
+
+	k := runOwnerKey(c.Owner)
+	var runID string
+	e = tx.QueryRow(ctx, `SELECT run_id FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, k, string(c.StepID)).Scan(&runID)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	var runRaw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2 FOR UPDATE`, k, runID).Scan(&runRaw)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	parentRun, decodeErr := decodeRun(runRaw)
+	if decodeErr != nil {
+		return runDomain.TransitionStepReceipt{}, decodeErr
+	}
+	if decodeErr = checkRunScope(parentRun, c.Owner, runDomain.RunID(runID)); decodeErr != nil {
+		return runDomain.TransitionStepReceipt{}, decodeErr
+	}
+	var raw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2 FOR UPDATE`, k, string(c.StepID)).Scan(&raw)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	step, e := decodeStep(raw)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if e = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	var now time.Time
+	e = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	if step.Lease().Owner() != c.WorkerID || step.Lease().FencingToken() != c.FencingToken || step.Lease().Revision() != c.LeaseRevision || !now.Before(step.Lease().ExpiresAt()) {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
+	}
+	var reservedWorker, reservationStatus string
+	var reservedFence, reservedRevision uint64
+	e = tx.QueryRow(ctx, `SELECT worker_id,fencing_token,lease_revision,status FROM durable_attempt_reservations WHERE step_id=$1 AND attempt_number=$2 FOR UPDATE`, string(c.StepID), c.Attempt.Number()).Scan(&reservedWorker, &reservedFence, &reservedRevision, &reservationStatus)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	if reservationStatus != "reserved" || reservedWorker != string(c.WorkerID) || reservedFence != c.FencingToken || reservedRevision != c.LeaseRevision {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
+	}
+	next, e := step.RecordIntent(c.ExpectedVersion, c.Attempt, c.AuditEventID, now)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	b, _ := json.Marshal(c.Attempt.Snapshot())
+	_, e = tx.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,$3,$4,$5,$6)`, string(c.Attempt.ID()), string(c.StepID), c.Attempt.Number(), c.Attempt.FencingToken(), c.Attempt.IntentAt(), b)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	tag, e := tx.Exec(ctx, `UPDATE durable_attempt_reservations SET status='recorded',attempt_id=$1 WHERE step_id=$2 AND attempt_number=$3 AND status='reserved' AND fencing_token=$4 AND lease_revision=$5`, string(c.Attempt.ID()), string(c.StepID), c.Attempt.Number(), c.FencingToken, c.LeaseRevision)
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	if tag.RowsAffected() != 1 {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
+	}
+	if e = saveStep(ctx, tx, c.Owner, next, c.ExpectedVersion); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "record_step_intent", c.CommandDigest, stepCommandReceipt{Step: next.Snapshot()}); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewTransitionStepReceipt(next, c.CommandID, false)
+}
+func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.ReconcileCommand) (runDomain.ReconcileReceipt, error) {
+	if e := c.Validate(); e != nil {
+		return runDomain.ReconcileReceipt{}, e
+	}
+	tx, e := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if e != nil {
+		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
+	}
+	defer tx.Rollback(ctx)
+	var replay stepCommandReceipt
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "reconcile_interrupted", c.CommandDigest, &replay); replayErr != nil {
+		return runDomain.ReconcileReceipt{}, replayErr
+	} else if ok {
+		_ = tx.Rollback(ctx)
+		v, restoreErr := runDomain.RestoreStep(replay.Step)
+		if restoreErr != nil {
+			return runDomain.ReconcileReceipt{}, restoreErr
+		}
+		return runDomain.NewReconcileReceipt(v, c.CommandID, true)
+	}
+	k := runOwnerKey(c.Owner)
+	var runRaw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2 FOR UPDATE`, k, string(c.RunID)).Scan(&runRaw)
+	if e != nil {
+		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
+	}
+	run, e := decodeRun(runRaw)
+	if e != nil {
+		return runDomain.ReconcileReceipt{}, e
+	}
+	if e = checkRunScope(run, c.Owner, c.RunID); e != nil {
+		return runDomain.ReconcileReceipt{}, e
+	}
+	var raw []byte
+	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3 FOR UPDATE`, k, string(c.RunID), string(c.StepID)).Scan(&raw)
+	if e != nil {
+		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
+	}
+	step, e := decodeStep(raw)
+	if e != nil {
+		return runDomain.ReconcileReceipt{}, e
+	}
+	if e = checkStepScope(step, c.Owner, c.StepID, c.RunID); e != nil {
+		return runDomain.ReconcileReceipt{}, e
+	}
+	if run.Version() != c.ExpectedRunVersion || step.Version() != c.ExpectedStepVersion {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrVersionConflict
+	}
+	var now time.Time
+	e = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now)
+	if e != nil {
+		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
+	}
+	var attempt runDomain.Attempt
+	hasAttempt := false
+	if c.Outcome == runDomain.StepSucceeded || c.Outcome == runDomain.StepFailed {
+		var ar []byte
+		e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_attempts WHERE step_id=$1 ORDER BY attempt_number DESC LIMIT 1 FOR UPDATE`, string(c.StepID)).Scan(&ar)
+		if e != nil {
+			return runDomain.ReconcileReceipt{}, mapRunDBError(e)
+		}
+		var as runDomain.AttemptSnapshot
+		if json.Unmarshal(ar, &as) != nil {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
+		}
+		attempt, e = runDomain.RestoreAttempt(as)
+		if e != nil {
+			return runDomain.ReconcileReceipt{}, e
+		}
+		hasAttempt = true
+		if attempt.OutcomeRef() == "" {
+			code := c.ReasonCode
+			if code == "" {
+				code = "verified"
+			}
+			attempt, e = attempt.WithOutcome(c.EvidenceRef, "", code)
+			if e != nil {
+				return runDomain.ReconcileReceipt{}, e
+			}
+		}
+		if attempt.VerificationRef() == "" {
+			attempt, e = attempt.WithVerification(c.EvidenceRef)
+			if e != nil {
+				return runDomain.ReconcileReceipt{}, e
+			}
+		}
+	}
+
+	var next runDomain.Step
+	switch step.State() {
+	case runDomain.StepClaimed, runDomain.StepPreconditionCheck, runDomain.StepExecuting, runDomain.StepVerificationPending:
+		// Expired execution leases are first classified under a fresh reconciliation fence.
+		if step.Lease().Empty() || step.Lease().Purpose() != runDomain.LeaseExecution || now.Before(step.Lease().ExpiresAt()) {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
+		}
+		lease, leaseErr := runDomain.NewLease(c.WorkerID, now.Add(30*time.Second), c.FencingToken, c.LeaseRevision, runDomain.LeaseReconciliation)
+		if leaseErr != nil {
+			return runDomain.ReconcileReceipt{}, leaseErr
+		}
+		classificationReason := c.ReasonCode
+		if classificationReason == "" {
+			classificationReason = "worker_lease_expired"
+		}
+		interruptedTransition, transitionErr := runDomain.NewStepTransition(runDomain.StepInterrupted, classificationReason, now)
+		if transitionErr != nil {
+			return runDomain.ReconcileReceipt{}, transitionErr
+		}
+		interruptedTransition = interruptedTransition.WithRecoveryLease(lease).WithVerification(c.EvidenceRef, c.AuditEventID)
+		interrupted, transitionErr := step.Transition(c.ExpectedStepVersion, interruptedTransition)
+		if transitionErr != nil {
+			return runDomain.ReconcileReceipt{}, transitionErr
+		}
+		switch c.Outcome {
+		case runDomain.StepPending:
+			if step.DispatchCommitted() {
+				return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
+			}
+			settle, settleErr := runDomain.NewStepTransition(runDomain.StepPending, "", now.Add(time.Nanosecond))
+			if settleErr != nil {
+				return runDomain.ReconcileReceipt{}, settleErr
+			}
+			settle = settle.WithVerification(c.EvidenceRef, c.AuditEventID)
+			next, e = interrupted.Transition(interrupted.Version(), settle)
+		case runDomain.StepUnknown:
+			if !step.DispatchCommitted() {
+				return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
+			}
+			unknownReason := c.ReasonCode
+			if unknownReason == "" {
+				unknownReason = "external_outcome_unknown"
+			}
+			settle, settleErr := runDomain.NewStepTransition(runDomain.StepUnknown, unknownReason, now.Add(time.Nanosecond))
+			if settleErr != nil {
+				return runDomain.ReconcileReceipt{}, settleErr
+			}
+			settle = settle.WithVerification(c.EvidenceRef, c.AuditEventID)
+			next, e = interrupted.Transition(interrupted.Version(), settle)
+		default:
+			return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
+		}
+		if e != nil {
+			return runDomain.ReconcileReceipt{}, e
+		}
+	case runDomain.StepInterrupted:
+		lease := step.Lease()
+		if lease.Empty() || lease.Purpose() != runDomain.LeaseReconciliation || lease.Owner() != c.WorkerID ||
+			lease.FencingToken() != c.FencingToken || lease.Revision() != c.LeaseRevision || !now.Before(lease.ExpiresAt()) {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
+		}
+		if c.Outcome != runDomain.StepPending || step.DispatchCommitted() {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
+		}
+		settle, settleErr := runDomain.NewStepTransition(runDomain.StepPending, "", now)
+		if settleErr != nil {
+			return runDomain.ReconcileReceipt{}, settleErr
+		}
+		settle = settle.WithVerification(c.EvidenceRef, c.AuditEventID)
+		next, e = step.Transition(c.ExpectedStepVersion, settle)
+		if e != nil {
+			return runDomain.ReconcileReceipt{}, e
+		}
+	case runDomain.StepUnknown:
+		if !step.Lease().Empty() {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
+		}
+		lease, leaseErr := runDomain.NewLease(c.WorkerID, now.Add(30*time.Second), c.FencingToken, c.LeaseRevision, runDomain.LeaseReconciliation)
+		if leaseErr != nil {
+			return runDomain.ReconcileReceipt{}, leaseErr
+		}
+		tr, transitionErr := runDomain.NewStepTransition(c.Outcome, c.ReasonCode, now)
+		if transitionErr != nil {
+			return runDomain.ReconcileReceipt{}, transitionErr
+		}
+		tr = tr.WithRecoveryLease(lease)
+		if c.Outcome == runDomain.StepBlocked || c.Outcome == runDomain.StepUnknown || c.Outcome == runDomain.StepPending {
+			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
+		}
+		if hasAttempt {
+			tr = tr.WithAttemptOutcome(attempt, attempt.OutcomeRef(), c.EvidenceRef, attempt.ResultCode())
+		}
+		next, e = step.Transition(c.ExpectedStepVersion, tr)
+		if e != nil {
+			return runDomain.ReconcileReceipt{}, e
+		}
+	default:
+		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
+	}
+	if e = saveStep(ctx, tx, c.Owner, next, c.ExpectedStepVersion); e != nil {
+		return runDomain.ReconcileReceipt{}, e
+	}
+	if hasAttempt {
+		ab, _ := json.Marshal(attempt.Snapshot())
+		tag, updateErr := tx.Exec(ctx, `UPDATE durable_attempts SET snapshot=$1 WHERE attempt_id=$2 AND step_id=$3`, ab, string(attempt.ID()), string(attempt.StepID()))
+		if updateErr != nil {
+			return runDomain.ReconcileReceipt{}, mapRunDBError(updateErr)
+		}
+		if tag.RowsAffected() != 1 {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrOutcomeUnknown
+		}
+	}
+	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "reconcile_interrupted", c.CommandDigest, stepCommandReceipt{Step: next.Snapshot()}); e != nil {
+		return runDomain.ReconcileReceipt{}, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return runDomain.NewReconcileReceipt(next, c.CommandID, false)
+}
+
+// commandReplay checks a tenant-scoped command key before any version/fence checks.
+// This preserves the original receipt when a caller retries after an ambiguous response.
+func commandReplay(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, id runDomain.CommandID, kind string, digest runDomain.Digest, dst any) (bool, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, runOwnerKey(o)+"|"+string(id)); err != nil {
+		return false, mapRunDBError(err)
+	}
+	var storedKind, storedDigest string
+	var raw []byte
+	err := tx.QueryRow(ctx, `SELECT command_kind,command_digest,receipt FROM durable_run_commands WHERE owner_scope_key=$1 AND command_id=$2 FOR UPDATE`, runOwnerKey(o), string(id)).Scan(&storedKind, &storedDigest, &raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, mapRunDBError(err)
+	}
+	if storedKind != kind || storedDigest != string(digest) {
+		return false, runDomain.ErrIdempotencyConflict
+	}
+	if err = json.Unmarshal(raw, dst); err != nil {
+		return false, runDomain.ErrUnavailable
+	}
+	return true, nil
+}
+func saveCommand(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, id runDomain.CommandID, kind string, digest runDomain.Digest, receipt any) error {
+	raw, err := json.Marshal(receipt)
+	if err != nil {
+		return runDomain.ErrInvalid
+	}
+	k, org, team, key := runOwnerArgs(o)
+	_, err = tx.Exec(ctx, `INSERT INTO durable_run_commands(owner_kind,owner_org_id,owner_team_id,owner_scope_key,command_id,command_kind,command_digest,receipt) VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8)`, k, org, team, key, string(id), kind, string(digest), raw)
+	if err != nil {
+		return mapRunDBError(err)
+	}
+	return nil
+}
+
+type runCommandReceipt struct {
+	Run runDomain.RunSnapshot `json:"run"`
+}
+type stepCommandReceipt struct {
+	Step runDomain.StepSnapshot `json:"step"`
+}
+type leaseCommandReceipt struct {
+	Lease runDomain.LeaseSnapshot `json:"lease"`
+}
+
+func restoreLease(s runDomain.LeaseSnapshot) (runDomain.Lease, error) {
+	return runDomain.NewLease(s.Owner, s.ExpiresAt, s.FencingToken, s.Revision, s.Purpose)
+}
