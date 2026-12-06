@@ -465,7 +465,6 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	}
 }
 
-
 func TestPostgresTransitionStepRequiresActiveLeaseFence(t *testing.T) {
 	s := newTestStore(t, keyString("run-transition-fence"))
 	owner, runID, stepID := insertRunFixture(t, s)
