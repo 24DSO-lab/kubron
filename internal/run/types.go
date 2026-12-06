@@ -336,7 +336,7 @@ func utc(t time.Time) time.Time { return t.UTC().Round(0) }
 
 func (a Attempt) MarkDispatchCommitted(at time.Time) (Attempt, error) {
 	at = utc(at)
-	if !validOpaqueID(string(a.id)) || !validOpaqueID(string(a.stepID)) || a.number == 0 ||
+	if at.IsZero() || !validOpaqueID(string(a.id)) || !validOpaqueID(string(a.stepID)) || a.number == 0 ||
 		!validOpaqueID(string(a.workerID)) || a.fencingToken == 0 || a.intentAt.IsZero() ||
 		at.Before(a.intentAt) || !a.dispatchCommittedAt.IsZero() {
 		return Attempt{}, ErrInvalid
