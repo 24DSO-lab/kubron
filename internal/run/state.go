@@ -37,10 +37,10 @@ func CanTransitionRun(from, to RunState) bool   { return runTransitions[from][to
 func CanTransitionStep(from, to StepState) bool { return stepTransitions[from][to] }
 
 type RunTransition struct {
-	next                RunState
-	reasonCode          string
+	next                 RunState
+	reasonCode           string
 	at                  time.Time
-	recoveryEvidenceRef string
+	recoveryEvidenceRef  string
 	recoveryAuditEventID string
 }
 
@@ -65,8 +65,8 @@ func (t RunTransition) WithRecoveryEvidence(evidenceRef, auditEventID string) Ru
 }
 func (t RunTransition) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Target RunState  `json:"target"`
-		Reason string    `json:"reason,omitempty"`
+		Target      RunState  `json:"target"`
+		Reason      string    `json:"reason,omitempty"`
 		At          time.Time `json:"at"`
 		EvidenceRef string    `json:"recovery_evidence_ref,omitempty"`
 		AuditID     string    `json:"recovery_audit_event_id,omitempty"`
@@ -467,12 +467,12 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if s.state == StepUnknown {
 		switch transition.next {
 		case StepBlocked, StepSucceeded, StepFailed, StepRetryWait:
-			if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
+			if transition.recoveryLease == nil || transition.recoveryLease.purpose != LeaseReconciliation ||
 				!validOpaqueID(string(transition.recoveryLease.owner)) ||
 				!transition.at.Before(transition.recoveryLease.expiresAt) ||
-				transition.recoveryLease.fencing<=s.lastFencingToken ||
-				transition.recoveryLease.revision<=s.lastLeaseRevision {
-				return Step{},ErrLeaseLost
+				transition.recoveryLease.fencing <= s.lastFencingToken ||
+				transition.recoveryLease.revision <= s.lastLeaseRevision {
+				return Step{}, ErrLeaseLost
 			}
 		}
 	}
@@ -535,8 +535,8 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.lastLeaseRevision = transition.recoveryLease.revision
 	}
 	if s.state == StepUnknown && transition.recoveryLease != nil {
-		next.lastFencingToken=transition.recoveryLease.fencing
-		next.lastLeaseRevision=transition.recoveryLease.revision
+		next.lastFencingToken = transition.recoveryLease.fencing
+		next.lastLeaseRevision = transition.recoveryLease.revision
 	}
 	if recoveredCancellation {
 		next.lastFencingToken = transition.recoveryLease.fencing
@@ -562,7 +562,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.dispatchCommitted = false
 	}
 	if transition.next == StepBlocked && s.state == StepUnknown {
-		next.dispatchCommitted=false
+		next.dispatchCommitted = false
 	}
 	if transition.verificationRef != "" {
 		next.verificationRef = transition.verificationRef
