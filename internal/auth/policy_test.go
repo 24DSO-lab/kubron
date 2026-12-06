@@ -325,6 +325,9 @@ func firstStmtPermission(stmt ast.Stmt, t *testing.T, method string) (Permission
 		check(ifs.Init)
 	}
 	check(ifs.Cond)
+	// Web Plan methods intentionally skip the session's active-cluster authz;
+	// their first-statement guard still contains the Desktop-only authz branch.
+	check(ifs.Body)
 	return found, has
 }
 
