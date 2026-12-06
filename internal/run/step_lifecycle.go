@@ -58,6 +58,8 @@ func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time
 	next.outcomeAuditEventID = ""
 	next.lastAttemptID = ""
 	next.unknownReasonCode = ""
+	next.verificationRef = ""
+	next.resultCode = ""
 	return next, nil
 }
 
