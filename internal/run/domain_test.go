@@ -506,12 +506,12 @@ func TestRunCancellationUsesDedicatedVersionedCommand(t *testing.T) {
 
 func TestUnknownStepCanRetryOnlyAfterExplicitEvidenceAndAudit(t *testing.T) {
 	now:=testTime()
-	lease,_:=NewLease("worker-1",now.Add(time.Hour),3,5,LeaseExecution)
 	attempt:=Attempt{id:"attempt-1",stepID:"step-1",number:2,actionID:"action-1",actionVersion:1,
 		inputDigest:digestValue("input"),workerID:"worker-1",fencingToken:3,intentAt:now,
 		dispatchCommittedAt:now.Add(time.Second)}
+	// Unknown classification clears the expired execution lease; the Attempt remains immutable.
 	s:=Step{id:"step-1",state:StepUnknown,version:4,updatedAt:now.Add(time.Second),
-		attempt:2,lastAttemptID:"attempt-1",lease:lease,dispatchCommitted:true,unknownReasonCode:"transport_unknown"}
+		attempt:2,lastAttemptID:"attempt-1",lastFencingToken:4,dispatchCommitted:true,unknownReasonCode:"transport_unknown"}
 	retry,_:=NewStepTransition(StepRetryWait,"retry_safe",now.Add(2*time.Second)).WithRetryAt(now.Add(time.Minute))
 	if _,err:=s.Transition(4,retry); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown outcome retried without evidence: %v",err) }
 	retry=retry.WithVerification("reconciliation-1","audit-outcome-1").WithAttemptOutcome(attempt,"provider-result-1","reconciliation-1","not_applied")
