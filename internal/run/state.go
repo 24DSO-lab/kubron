@@ -274,6 +274,7 @@ func (s Step) RequestCancel(expected uint64, worker WorkerID, fencingToken, leas
 	next.updatedAt = at
 	if !next.dispatchCommitted {
 		next.lease = Lease{}
+		next.finishedAt = at
 	}
 	return next, nil
 }
@@ -283,6 +284,9 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		return Step{}, ErrVersionConflict
 	}
 	if transition.next == StepCancelRequested || transition.next == StepInterrupted {
+		return Step{}, ErrInvalidTransition
+	}
+	if s.state == StepCancelRequested && !s.dispatchCommitted {
 		return Step{}, ErrInvalidTransition
 	}
 	if !CanTransitionStep(s.state, transition.next) {
