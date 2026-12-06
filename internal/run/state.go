@@ -400,8 +400,11 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	next := s
 	next.state, next.version, next.updatedAt = transition.next, s.version+1, transition.at
-	if transition.next == StepUnknown && transition.reasonCode == "" {
-		return Step{}, ErrInvalid
+	if transition.next == StepUnknown {
+		if transition.reasonCode=="" || !validOpaqueID(transition.verificationRef) ||
+			!validOpaqueID(transition.outcomeAuditEventID) {
+			return Step{},fmt.Errorf("%w: unknown outcome requires reconciliation evidence and audit receipt",ErrInvalid)
+		}
 	}
 	if transition.attempt != nil && transition.next != StepExecuting {
 		attempt := transition.attempt
