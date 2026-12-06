@@ -165,7 +165,6 @@ type createRunDigestEnvelope struct {
 	Requester      plan.ActorRef `json:"requester"`
 	TriggerKind    string        `json:"trigger_kind"`
 	TriggerRef     string        `json:"trigger_ref,omitempty"`
-	CorrelationRef string        `json:"correlation_ref,omitempty"`
 }
 
 func createRunRequestDigest(c CreateRunCommand, p plan.Plan) (Digest, error) {
