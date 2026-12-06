@@ -60,8 +60,8 @@ func newTargetClusterReader(a *App) target.ClusterReader {
 
 const (
 	targetReadModule = "target"
-	targetReadGet    = "observe-get"
-	targetReadList   = "observe-list"
+	targetReadGet    = "observe_get"
+	targetReadList   = "observe_list"
 )
 
 func (r targetClusterReader) open(ctx context.Context, requester target.Actor, op, clusterID string) (context.Context, *opsplatform.Op, context.CancelFunc, error) {
