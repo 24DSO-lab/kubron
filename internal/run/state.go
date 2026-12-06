@@ -66,10 +66,10 @@ func (t RunTransition) WithRecoveryEvidence(evidenceRef, auditEventID string, st
 }
 func (t RunTransition) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Target      RunState  `json:"target"`
-		Reason      string    `json:"reason,omitempty"`
-		At          time.Time `json:"at"`
-		EvidenceRef string    `json:"recovery_evidence_ref,omitempty"`
+		Target       RunState      `json:"target"`
+		Reason       string        `json:"reason,omitempty"`
+		At           time.Time     `json:"at"`
+		EvidenceRef  string        `json:"recovery_evidence_ref,omitempty"`
 		AuditID      string        `json:"recovery_audit_event_id,omitempty"`
 		StepOutcomes []StepOutcome `json:"recovery_step_outcomes,omitempty"`
 	}{t.next, t.reasonCode, t.at, t.recoveryEvidenceRef, t.recoveryAuditEventID, t.recoveryStepOutcomes})
