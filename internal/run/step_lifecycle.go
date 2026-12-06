@@ -19,7 +19,7 @@ func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time
 	if s.state!=StepPending && s.state!=StepRetryWait { return Step{},ErrNotClaimable }
 	if !s.lease.Empty() && now.Before(s.lease.expiresAt) { return Step{},ErrNotClaimable }
 	if s.state==StepRetryWait && (s.nextAttemptAt.IsZero() || now.Before(s.nextAttemptAt)) { return Step{},ErrNotClaimable }
-	if purpose==LeaseExecution && (s.dispatchCommitted || s.state==StepUnknown || s.state==StepInterrupted) { return Step{},ErrNotClaimable }
+	if purpose==LeaseExecution && (s.state==StepUnknown || s.state==StepInterrupted) { return Step{},ErrNotClaimable }
 	next:=s
 	token:=s.lastFencingToken+1
 	revision:=s.lease.revision+1
@@ -32,6 +32,11 @@ func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time
 	next.attempt++
 	next.updatedAt=now
 	next.nextAttemptAt=time.Time{}
+	next.dispatchCommitted=false
+	next.intentAuditEventID=""
+	next.outcomeAuditEventID=""
+	next.lastAttemptID=""
+	next.unknownReasonCode=""
 	return next,nil
 }
 
