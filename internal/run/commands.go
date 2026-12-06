@@ -161,7 +161,7 @@ func (c TransitionStepCommand) Validate() error {
 	}
 	needsWorker:=c.Transition.next==StepPreconditionCheck || c.Transition.next==StepExecuting ||
 		c.Transition.next==StepVerificationPending || c.Transition.next==StepSucceeded ||
-		c.Transition.next==StepFailed || c.Transition.next==StepRetryWait
+		c.Transition.next==StepFailed || c.Transition.next==StepRetryWait || c.Transition.next==StepUnknown
 	if c.WorkerID=="" {
 		if c.FencingToken!=0 || c.LeaseRevision!=0 || needsWorker { return ErrInvalid }
 	} else if !validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0 {
