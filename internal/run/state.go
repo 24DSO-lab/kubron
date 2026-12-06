@@ -240,10 +240,10 @@ func validateRunOutcomeTransition(r Run, target RunState) error {
 			return ErrInvalidTransition
 		}
 	case RunFailed:
-		if s.succeeded!=0 || s.failed==0 || s.blocked!=0 || s.unknown!=0 { return ErrInvalidTransition }
+		if s.succeeded!=0 || s.failed==0 || s.unknown!=0 { return ErrInvalidTransition }
 		if cancelled {
 			if s.Total()>total { return ErrInvalidTransition }
-		} else if s.failed!=total {
+		} else if s.blocked!=0 || s.failed!=total {
 			return ErrInvalidTransition
 		}
 	case RunCancelled:
