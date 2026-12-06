@@ -17,6 +17,7 @@ type CreateRunCommand struct {
 	Owner          OwnerScope
 	PlanID         string
 	PlanDigest     Digest
+	Provenance     plan.Provenance
 	RequestedBy    plan.ActorRef
 	IdempotencyKey IdempotencyKey
 	CorrelationRef string
@@ -28,6 +29,9 @@ func (c CreateRunCommand) Validate() error {
 	}
 	if !validOpaqueID(c.PlanID) || !validDigest(c.PlanDigest) || !validKey(c.IdempotencyKey) {
 		return fmt.Errorf("%w: create run identity", ErrInvalid)
+	}
+	if err := c.Provenance.Validate(); err != nil {
+		return fmt.Errorf("%w: provenance", ErrInvalid)
 	}
 	if err := c.RequestedBy.Validate(); err != nil {
 		return fmt.Errorf("%w: requester", ErrInvalid)
@@ -56,7 +60,8 @@ func (r CreateRunRequest) Validate() error {
 	if r.Run.id == "" || !r.Plan.Owner.Equal(r.Run.owner) || r.Plan.ID != r.Run.planID ||
 		Digest(r.Plan.Digest) != r.Run.planDigest || r.Run.planSchemaVersion != r.Plan.Payload.CanonicalizationVersion ||
 		r.Run.initiator != r.Plan.Payload.Provenance.Initiator || r.Run.trigger != r.Plan.Payload.Provenance ||
-		r.RequestedBy != r.Run.requestedBy || r.IdempotencyKey != r.Run.idempotencyKey ||
+		r.RequestedBy != r.Run.requestedBy || r.Plan.Payload.Provenance != r.Run.trigger ||
+		r.IdempotencyKey != r.Run.idempotencyKey ||
 		r.CorrelationRef != r.Run.correlationRef || r.RequestDigest != r.Run.requestDigest || !validDigest(r.RequestDigest) ||
 		r.Run.requestCanonicalizationVersion != CanonicalizationVersion || r.Run.requestDigestAlgorithm != DigestAlgorithm ||
 		!validOpaqueID(string(r.Run.id)) || !validDigest(r.Run.manifestDigest) ||
@@ -69,7 +74,8 @@ func (r CreateRunRequest) Validate() error {
 		return ErrPlanMismatch
 	}
 	command := CreateRunCommand{Owner: r.Plan.Owner, PlanID: r.Plan.ID, PlanDigest: Digest(r.Plan.Digest),
-		RequestedBy: r.RequestedBy, IdempotencyKey: r.IdempotencyKey, CorrelationRef: r.CorrelationRef}
+		Provenance: r.Plan.Payload.Provenance, RequestedBy: r.RequestedBy,
+		IdempotencyKey: r.IdempotencyKey, CorrelationRef: r.CorrelationRef}
 	expectedDigest, digestErr := createRunRequestDigest(command)
 	if digestErr != nil || expectedDigest != r.RequestDigest {
 		return ErrPlanMismatch
