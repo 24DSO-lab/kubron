@@ -221,7 +221,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		return Step{}, fmt.Errorf("%w: non-monotonic step timestamp", ErrInvalid)
 	}
 	switch transition.next {
-	case StepFailed,StepBlocked,StepRetryWait,StepCancelRequested,StepUnknown:
+	case StepFailed,StepBlocked,StepRetryWait,StepCancelRequested,StepUnknown,StepInterrupted:
 		if transition.reasonCode=="" { return Step{},ErrInvalid }
 	}
 	if s.dispatchCommitted && (transition.next == StepPending || transition.next == StepClaimed) {
