@@ -192,7 +192,8 @@ type ClaimStepCommand struct {
 
 func (c ClaimStepCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
-		!validOpaqueID(string(c.WorkerID)) || c.ExpectedVersion == 0 || c.LeaseDuration <= 0 ||
+		!validOpaqueID(string(c.WorkerID)) || c.ExpectedVersion == 0 ||
+		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.LeaseDuration <= 0 ||
 		c.Purpose != LeaseExecution {
 		return ErrInvalid
 	}
@@ -210,7 +211,8 @@ type RenewLeaseCommand struct {
 
 func (c RenewLeaseCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.StepID)) || !validOpaqueID(string(c.WorkerID)) ||
-		c.FencingToken == 0 || c.ExpectedLeaseRevision == 0 || c.LeaseDuration <= 0 {
+		c.FencingToken == 0 || c.ExpectedLeaseRevision == 0 ||
+		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.LeaseDuration <= 0 {
 		return ErrInvalid
 	}
 	return nil
