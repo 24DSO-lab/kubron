@@ -58,7 +58,7 @@ func (r CreateRunRequest) Validate() error {
 		r.Run.initiator != r.Plan.Payload.Provenance.Initiator || r.Run.trigger != r.Plan.Payload.Provenance ||
 		r.RequestedBy != r.Run.requestedBy || r.IdempotencyKey != r.Run.idempotencyKey ||
 		r.CorrelationRef != r.Run.correlationRef || r.RequestDigest != r.Run.requestDigest || !validDigest(r.RequestDigest) ||
-		r.Run.requestCanonicalizationVersion!=CanonicalizationVersion || r.Run.requestDigestAlgorithm!=DigestAlgorithm ||
+		r.Run.requestCanonicalizationVersion != CanonicalizationVersion || r.Run.requestDigestAlgorithm != DigestAlgorithm ||
 		!validOpaqueID(string(r.Run.id)) || !validDigest(r.Run.manifestDigest) ||
 		r.ManifestDigest != r.Run.manifestDigest || r.Run.state != RunQueued || r.Run.version != 1 ||
 		r.Run.createdAt.IsZero() || r.Run.updatedAt != r.Run.createdAt ||
@@ -135,11 +135,13 @@ type TransitionRunCommand struct {
 func (c TransitionRunCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion == 0 ||
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() ||
-		c.Transition.next==RunCancelRequested {
+		c.Transition.next == RunCancelRequested {
 		return ErrInvalid
 	}
-	expected,err:=TransitionRunCommandDigest(c)
-	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
+	expected, err := TransitionRunCommandDigest(c)
+	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
 	return nil
 }
 
@@ -158,19 +160,23 @@ type TransitionStepCommand struct {
 func (c TransitionStepCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.StepID)) || c.ExpectedVersion == 0 ||
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() ||
-		c.Transition.next==StepInterrupted || c.Transition.next==StepCancelRequested {
+		c.Transition.next == StepInterrupted || c.Transition.next == StepCancelRequested {
 		return ErrInvalid
 	}
-	needsWorker:=c.Transition.next==StepPreconditionCheck || c.Transition.next==StepExecuting ||
-		c.Transition.next==StepVerificationPending || c.Transition.next==StepSucceeded ||
-		c.Transition.next==StepFailed || c.Transition.next==StepRetryWait || c.Transition.next==StepUnknown
-	if c.WorkerID=="" {
-		if c.FencingToken!=0 || c.LeaseRevision!=0 || needsWorker { return ErrInvalid }
-	} else if !validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0 {
+	needsWorker := c.Transition.next == StepPreconditionCheck || c.Transition.next == StepExecuting ||
+		c.Transition.next == StepVerificationPending || c.Transition.next == StepSucceeded ||
+		c.Transition.next == StepFailed || c.Transition.next == StepRetryWait || c.Transition.next == StepUnknown
+	if c.WorkerID == "" {
+		if c.FencingToken != 0 || c.LeaseRevision != 0 || needsWorker {
+			return ErrInvalid
+		}
+	} else if !validOpaqueID(string(c.WorkerID)) || c.FencingToken == 0 || c.LeaseRevision == 0 {
 		return ErrInvalid
 	}
-	expected,err:=TransitionStepCommandDigest(c)
-	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
+	expected, err := TransitionStepCommandDigest(c)
+	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
 	return nil
 }
 
@@ -189,8 +195,10 @@ func (c CancelRunCommand) Validate() error {
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || !validOpaqueID(c.ReasonCode) || c.RequestedAt.IsZero() {
 		return ErrInvalid
 	}
-	expected,err:=CancelRunCommandDigest(c)
-	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
+	expected, err := CancelRunCommandDigest(c)
+	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
 	return nil
 }
 
@@ -200,10 +208,10 @@ type ClaimStepCommand struct {
 	StepID          StepID
 	WorkerID        WorkerID
 	ExpectedVersion uint64
-	CommandID CommandID
-	CommandDigest Digest
-	LeaseDuration time.Duration
-	Purpose LeasePurpose
+	CommandID       CommandID
+	CommandDigest   Digest
+	LeaseDuration   time.Duration
+	Purpose         LeasePurpose
 }
 
 func (c ClaimStepCommand) Validate() error {
@@ -213,20 +221,22 @@ func (c ClaimStepCommand) Validate() error {
 		c.Purpose != LeaseExecution {
 		return ErrInvalid
 	}
-	expected,err:=ClaimStepCommandDigest(c)
-	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
+	expected, err := ClaimStepCommandDigest(c)
+	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
 	return nil
 }
 
 type RenewLeaseCommand struct {
-	Owner OwnerScope
-	StepID StepID
-	WorkerID WorkerID
-	FencingToken uint64
+	Owner                 OwnerScope
+	StepID                StepID
+	WorkerID              WorkerID
+	FencingToken          uint64
 	ExpectedLeaseRevision uint64
-	CommandID CommandID
-	CommandDigest Digest
-	LeaseDuration time.Duration
+	CommandID             CommandID
+	CommandDigest         Digest
+	LeaseDuration         time.Duration
 }
 
 func (c RenewLeaseCommand) Validate() error {
@@ -235,8 +245,10 @@ func (c RenewLeaseCommand) Validate() error {
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.LeaseDuration <= 0 {
 		return ErrInvalid
 	}
-	expected,err:=RenewLeaseCommandDigest(c)
-	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
+	expected, err := RenewLeaseCommandDigest(c)
+	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
 	return nil
 }
 
@@ -260,20 +272,24 @@ type ReconcileCommand struct {
 
 func (c ReconcileCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
-		c.ExpectedRunVersion == 0 || c.ExpectedStepVersion == 0 || c.LeaseRevision==0 || !validOpaqueID(string(c.CommandID)) ||
+		c.ExpectedRunVersion == 0 || c.ExpectedStepVersion == 0 || c.LeaseRevision == 0 || !validOpaqueID(string(c.CommandID)) ||
 		!validDigest(c.CommandDigest) || !validOpaqueID(string(c.WorkerID)) || c.FencingToken == 0 ||
 		!validOpaqueID(c.EvidenceRef) || !validOpaqueID(c.AuditEventID) || c.ReconciledAt.IsZero() {
 		return ErrInvalid
 	}
 	switch c.Outcome {
-	case StepInterrupted,StepUnknown,StepBlocked:
-		if !validOpaqueID(c.ReasonCode) { return ErrInvalid }
-	case StepPending,StepSucceeded,StepFailed,StepRetryWait:
+	case StepInterrupted, StepUnknown, StepBlocked:
+		if !validOpaqueID(c.ReasonCode) {
+			return ErrInvalid
+		}
+	case StepPending, StepSucceeded, StepFailed, StepRetryWait:
 	default:
 		return ErrInvalid
 	}
-	expected,err:=ReconcileCommandDigest(c)
-	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
+	expected, err := ReconcileCommandDigest(c)
+	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
 	return nil
 }
 
@@ -316,27 +332,32 @@ func (c RecordStepIntentCommand) Validate() error {
 		!c.Attempt.dispatchCommittedAt.IsZero() || c.Attempt.intentAt.After(c.RecordedAt) {
 		return ErrInvalid
 	}
-	expected,err:=RecordStepIntentCommandDigest(c)
-	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
+	expected, err := RecordStepIntentCommandDigest(c)
+	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
 	return nil
 }
 
 type UpdateOutcomeSummaryCommand struct {
-	Owner OwnerScope
-	RunID RunID
+	Owner           OwnerScope
+	RunID           RunID
 	ExpectedVersion uint64
-	CommandID CommandID
-	CommandDigest Digest
-	Summary OutcomeSummary
-	UpdatedAt time.Time
+	CommandID       CommandID
+	CommandDigest   Digest
+	Summary         OutcomeSummary
+	UpdatedAt       time.Time
 }
+
 func (c UpdateOutcomeSummaryCommand) Validate() error {
-	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion==0 ||
+	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion == 0 ||
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) ||
-		c.Summary.Total()<0 || c.Summary.HasUnknownOutcome()!=(c.Summary.Unknown()>0) || c.UpdatedAt.IsZero() {
+		c.Summary.Total() < 0 || c.Summary.HasUnknownOutcome() != (c.Summary.Unknown() > 0) || c.UpdatedAt.IsZero() {
 		return ErrInvalid
 	}
-	expected,err:=UpdateOutcomeSummaryCommandDigest(c)
-	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
+	expected, err := UpdateOutcomeSummaryCommandDigest(c)
+	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
 	return nil
 }
