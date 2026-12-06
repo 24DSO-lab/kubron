@@ -341,7 +341,8 @@ func (c RecordStepIntentCommand) Validate() error {
 }
 
 // StepOutcome is the versioned state projection used to derive a Run aggregate.
-// Repositories must compare every item to the tenant-scoped Step row in the same transaction.
+// The slice must contain every Step in the Run. Repositories compare every item to the
+// tenant-scoped Step row and Run manifest in the same transaction.
 type StepOutcome struct {
 	StepID StepID
 	ExpectedVersion uint64
@@ -363,7 +364,7 @@ func (c UpdateOutcomeSummaryCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion == 0 ||
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) ||
 		c.Summary.Total() <= 0 || c.Summary.HasUnknownOutcome() != (c.Summary.Unknown() > 0) ||
-		len(c.StepOutcomes) != c.Summary.Total() || c.UpdatedAt.IsZero() {
+		len(c.StepOutcomes) == 0 || c.Summary.Total() > len(c.StepOutcomes) || c.UpdatedAt.IsZero() {
 		return ErrInvalid
 	}
 	if err := validateStepOutcomes(c.StepOutcomes, c.Summary); err != nil {
@@ -392,7 +393,9 @@ func validateStepOutcomes(outcomes []StepOutcome, summary OutcomeSummary) error 
 		case StepSucceeded, StepFailed, StepBlocked, StepUnknown:
 			counts[outcome.State]++
 		default:
-			return ErrInvalid
+			if !validStepState(outcome.State) {
+				return ErrInvalid
+			}
 		}
 	}
 	if counts[StepSucceeded] != summary.Succeeded() || counts[StepFailed] != summary.Failed() ||
