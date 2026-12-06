@@ -4,6 +4,7 @@
 package run
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -49,6 +50,9 @@ func NewRunTransition(next RunState, reasonCode string, at time.Time) (RunTransi
 func (t RunTransition) Target() RunState { return t.next }
 func (t RunTransition) ReasonCode() string { return t.reasonCode }
 func (t RunTransition) At() time.Time { return t.at }
+func (t RunTransition) MarshalJSON() ([]byte,error) {
+	return json.Marshal(struct{ Target RunState `json:"target"`; Reason string `json:"reason,omitempty"`; At time.Time `json:"at"` }{t.next,t.reasonCode,t.at})
+}
 
 type StepTransition struct {
 	next StepState
@@ -63,11 +67,24 @@ func NewStepTransition(next StepState, reasonCode string, at time.Time) (StepTra
 	if next == "" || (reasonCode != "" && !validOpaqueID(reasonCode)) || at.IsZero() {
 		return StepTransition{}, ErrInvalid
 	}
-	return StepTransition{next:next, reasonCode:reasonCode, at:utc(at)}, nil
+	return StepTransition{next:next,reasonCode:reasonCode,at:utc(at)},nil
+}
+func (t StepTransition) WithDispatchBoundary() StepTransition { t.dispatchCommitted=true; return t }
+func (t StepTransition) WithRetryAt(at time.Time) StepTransition { t.nextAttemptAt=utc(at); return t }
+func (t StepTransition) WithVerification(ref string, auditEventID string) StepTransition {
+	t.verificationRef,t.outcomeAuditEventID=ref,auditEventID
+	return t
 }
 func (t StepTransition) Target() StepState { return t.next }
 func (t StepTransition) ReasonCode() string { return t.reasonCode }
 func (t StepTransition) At() time.Time { return t.at }
+func (t StepTransition) MarshalJSON() ([]byte,error) {
+	return json.Marshal(struct{
+		Target StepState `json:"target"`; Reason string `json:"reason,omitempty"`; At time.Time `json:"at"`
+		NextAttemptAt time.Time `json:"next_attempt_at,omitempty"`; VerificationRef string `json:"verification_ref,omitempty"`
+		OutcomeAuditEventID string `json:"outcome_audit_event_id,omitempty"`; DispatchCommitted bool `json:"dispatch_committed"`
+	}{t.next,t.reasonCode,t.at,t.nextAttemptAt,t.verificationRef,t.outcomeAuditEventID,t.dispatchCommitted})
+}
 
 // Transition applies only a contract-listed transition and never exposes a state setter.
 // The repository persists the returned immutable value with ExpectedVersion/CAS and command idempotency.
@@ -79,6 +96,7 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 	next.state, next.version, next.updatedAt = transition.next, r.version+1, transition.at
 	if transition.next == RunRunning && next.startedAt.IsZero() { next.startedAt = transition.at }
 	if transition.next.Terminal() { next.finishedAt = transition.at }
+	if transition.next==RunCancelRequested { next.cancelRequestedAt=transition.at; next.cancelReasonCode=transition.reasonCode }
 	if transition.reasonCode != "" { next.lastErrorCode = transition.reasonCode }
 	return next, nil
 }
@@ -87,38 +105,38 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if expected == 0 || s.version != expected { return Step{}, ErrVersionConflict }
 	if !CanTransitionStep(s.state, transition.next) { return Step{}, ErrInvalidTransition }
 	if transition.at.Before(s.updatedAt) { return Step{}, fmt.Errorf("%w: non-monotonic step timestamp", ErrInvalid) }
-	// A dispatched attempt cannot be reset to a pre-dispatch state. This is the key
-	// guard preventing arbitrary state changes from hiding an uncertain external outcome.
 	if s.dispatchCommitted && (transition.next == StepPending || transition.next == StepClaimed || transition.next == StepRetryWait) {
 		return Step{}, ErrInvalidTransition
 	}
+	if transition.next==StepExecuting && (!transition.dispatchCommitted || !validOpaqueID(s.intentAuditEventID) || !validOpaqueID(string(s.lastAttemptID))) {
+		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required",ErrInvalid)
+	}
+	if (transition.next==StepSucceeded || transition.next==StepFailed) && s.dispatchCommitted {
+		if !validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID) {
+			return Step{}, fmt.Errorf("%w: verified outcome and audit receipt required",ErrInvalid)
+		}
+	}
+	if s.state==StepCancelRequested && !s.dispatchCommitted &&
+		(transition.next==StepSucceeded || transition.next==StepFailed || transition.next==StepUnknown) {
+		return Step{}, ErrInvalidTransition
+	}
+	if s.state==StepUnknown && !s.dispatchCommitted { return Step{},ErrInvalidTransition }
 	next := s
 	next.state, next.version, next.updatedAt = transition.next, s.version+1, transition.at
 	if transition.next == StepExecuting {
-		if !transition.dispatchCommitted { return Step{}, fmt.Errorf("%w: dispatch marker required", ErrInvalid) }
 		next.dispatchCommitted = true
 		if next.startedAt.IsZero() { next.startedAt = transition.at }
 	}
-	if transition.next == StepSucceeded || transition.next == StepFailed {
-		next.finishedAt = transition.at
-	}
+	if transition.next == StepSucceeded || transition.next == StepFailed { next.finishedAt = transition.at }
 	if transition.next == StepRetryWait {
 		if transition.nextAttemptAt.IsZero() || !transition.nextAttemptAt.After(transition.at) { return Step{}, ErrInvalid }
 		next.nextAttemptAt = utc(transition.nextAttemptAt)
 	}
-	if transition.verificationRef != "" {
-		if !validOpaqueID(transition.verificationRef) { return Step{}, ErrInvalid }
-		next.verificationRef = transition.verificationRef
-	}
-	if transition.outcomeAuditEventID != "" {
-		if !validOpaqueID(transition.outcomeAuditEventID) { return Step{}, ErrInvalid }
-		next.outcomeAuditEventID = transition.outcomeAuditEventID
-	}
+	if transition.verificationRef != "" { next.verificationRef = transition.verificationRef }
+	if transition.outcomeAuditEventID != "" { next.outcomeAuditEventID = transition.outcomeAuditEventID }
 	if transition.reasonCode != "" {
 		if transition.next == StepUnknown { next.unknownReasonCode = transition.reasonCode } else { next.resultCode = transition.reasonCode }
 	}
-	if transition.next == StepPending || transition.next == StepBlocked || transition.next == StepCancelRequested {
-		next.lease = Lease{}
-	}
+	if transition.next == StepPending || transition.next == StepBlocked || transition.next == StepCancelRequested { next.lease = Lease{} }
 	return next, nil
 }
