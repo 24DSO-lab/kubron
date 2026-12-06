@@ -1,0 +1,1128 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package filestore implements the single-process durable Run/Step repository.
+// Every mutation is serialized by the shared revision coordinator and committed
+// through the existing filejournal; this package introduces no transaction layer.
+package filestore
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+	run "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
+	"github.com/24DSO-lab/kubron/internal/store/filejournal"
+)
+
+const (
+	formatVersion        = 1
+	stateFile            = "runs.json"
+	maxStateSize         = 32 << 20
+	defaultRecoveryLease = 30 * time.Second
+)
+
+type Options struct {
+	Clock                 func() time.Time
+	RecoveryLeaseDuration time.Duration
+}
+
+type Store struct {
+	root          string
+	coord         *revisioncoord.Coordinator
+	journal       *filejournal.Journal
+	now           func() time.Time
+	recoveryLease time.Duration
+	mu            sync.Mutex
+	poisoned      bool
+}
+
+type stateDoc struct {
+	Version  int                   `json:"version"`
+	Runs     []run.RunSnapshot     `json:"runs"`
+	Steps    []run.StepSnapshot    `json:"steps"`
+	Attempts []run.AttemptSnapshot `json:"attempts"`
+	Creates  []createRecord        `json:"creates"`
+	Commands []commandRecord       `json:"commands"`
+}
+type createRecord struct {
+	Owner  run.OwnerScope     `json:"owner"`
+	Key    run.IdempotencyKey `json:"key"`
+	Digest run.Digest         `json:"digest"`
+	Run    run.RunSnapshot    `json:"run"`
+	Steps  []run.StepSnapshot `json:"steps"`
+}
+type commandRecord struct {
+	Owner  run.OwnerScope     `json:"owner"`
+	Kind   string             `json:"kind"`
+	ID     run.CommandID      `json:"id"`
+	Digest run.Digest         `json:"digest"`
+	Run    *run.RunSnapshot   `json:"run,omitempty"`
+	Step   *run.StepSnapshot  `json:"step,omitempty"`
+	Lease  *run.LeaseSnapshot `json:"lease,omitempty"`
+}
+
+var _ run.RunRepository = (*Store)(nil)
+var _ run.StepRepository = (*Store)(nil)
+var _ run.RecoveryRepository = (*Store)(nil)
+
+// Open recovers the shared filejournal before exposing the repository. The caller
+// must inject the same Coordinator used by the other File repositories for this root.
+func Open(root string, coordinator *revisioncoord.Coordinator, options Options) (*Store, error) {
+	if root == "" || coordinator == nil {
+		return nil, run.ErrUnavailable
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, run.ErrUnavailable
+	}
+	if err := os.MkdirAll(abs, 0o700); err != nil {
+		return nil, run.ErrUnavailable
+	}
+	now := options.Clock
+	if now == nil {
+		now = time.Now
+	}
+	recoveryLease := options.RecoveryLeaseDuration
+	if recoveryLease <= 0 {
+		recoveryLease = defaultRecoveryLease
+	}
+	s := &Store{root: abs, coord: coordinator, now: now, recoveryLease: recoveryLease}
+	err = coordinator.WithExclusive(context.Background(), func(ctx context.Context) error {
+		j, e := filejournal.Open(abs)
+		if e != nil {
+			return run.ErrUnavailable
+		}
+		s.journal = j
+		path := s.path(stateFile)
+		info, e := os.Lstat(path)
+		if errors.Is(e, os.ErrNotExist) {
+			doc := stateDoc{Version: formatVersion, Runs: []run.RunSnapshot{}, Steps: []run.StepSnapshot{}, Attempts: []run.AttemptSnapshot{}, Creates: []createRecord{}, Commands: []commandRecord{}}
+			return s.write(ctx, doc)
+		}
+		if e != nil || !info.Mode().IsRegular() {
+			return run.ErrUnavailable
+		}
+		doc, e := s.read()
+		if e != nil || validateDoc(doc) != nil {
+			return run.ErrUnavailable
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, run.ErrUnavailable
+	}
+	return s, nil
+}
+
+func (s *Store) path(name string) string { return filepath.Join(s.root, name) }
+
+func (s *Store) read() (stateDoc, error) {
+	var doc stateDoc
+	if s == nil || s.poisoned {
+		return stateDoc{}, run.ErrUnavailable
+	}
+	raw, err := (atomicfile.OS{}).ReadFile(s.path(stateFile), maxStateSize)
+	if err != nil || !atomicfile.DecodeStrict(raw, &doc) {
+		return stateDoc{}, run.ErrUnavailable
+	}
+	return doc, nil
+}
+
+func (s *Store) write(ctx context.Context, doc stateDoc) error {
+	if s == nil || s.journal == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil {
+		return run.ErrUnavailable
+	}
+	if err := validateDoc(doc); err != nil {
+		return run.ErrUnavailable
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil || len(raw) > maxStateSize {
+		return run.ErrUnavailable
+	}
+	if _, err := s.coord.Advance(ctx); err != nil {
+		s.poisoned = true
+		return run.ErrUnavailable
+	}
+	if err := s.journal.Apply([]filejournal.Change{{Path: stateFile, Data: raw, Mode: 0o600}}); err != nil {
+		s.poisoned = true
+		return run.ErrUnavailable
+	}
+	return nil
+}
+
+// transact runs a read-modify-write operation under the shared per-store fence.
+// A replay/read-only result does not advance the revision or touch the journal.
+func transact[T any](s *Store, ctx context.Context, fn func(*stateDoc) (T, bool, error)) (T, error) {
+	var zero T
+	if s == nil || s.coord == nil || ctx == nil {
+		return zero, run.ErrUnavailable
+	}
+	var result T
+	err := s.coord.WithExclusive(ctx, func(lockCtx context.Context) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, err := s.coord.Current(lockCtx); err != nil {
+			s.poisoned = true
+			return run.ErrUnavailable
+		}
+		doc, err := s.read()
+		if err != nil || validateDoc(doc) != nil {
+			return run.ErrUnavailable
+		}
+		value, changed, err := fn(&doc)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if err := s.write(lockCtx, doc); err != nil {
+				return err
+			}
+		}
+		result = value
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+	return result, nil
+}
+
+func ownerKey(o run.OwnerScope) string {
+	return string(o.Kind) + "\x00" + o.OrganizationID + "\x00" + o.TeamID
+}
+func idemKey(o run.OwnerScope, key run.IdempotencyKey) string {
+	return ownerKey(o) + "\x00" + string(key)
+}
+func cmdKey(o run.OwnerScope, kind string, id run.CommandID) string {
+	return ownerKey(o) + "\x00" + kind + "\x00" + string(id)
+}
+
+func validateDoc(d stateDoc) error {
+	if d.Version != formatVersion {
+		return run.ErrUnavailable
+	}
+	runs := make(map[run.RunID]run.Run, len(d.Runs))
+	steps := make(map[run.StepID]run.Step, len(d.Steps))
+	for _, snap := range d.Runs {
+		r, err := run.RestoreRun(snap)
+		if err != nil {
+			return run.ErrUnavailable
+		}
+		if _, ok := runs[r.ID()]; ok {
+			return run.ErrUnavailable
+		}
+		runs[r.ID()] = r
+	}
+	for _, snap := range d.Steps {
+		st, err := run.RestoreStep(snap)
+		if err != nil {
+			return run.ErrUnavailable
+		}
+		if _, ok := steps[st.ID()]; ok {
+			return run.ErrUnavailable
+		}
+		r, ok := runs[st.RunID()]
+		if !ok || !r.Owner().Equal(st.Owner()) {
+			return run.ErrUnavailable
+		}
+		steps[st.ID()] = st
+	}
+	manifestIDs := make(map[run.StepID]bool, len(steps))
+	for _, r := range runs {
+		ids := r.StepIDs()
+		for i, id := range ids {
+			st, ok := steps[id]
+			if !ok || !st.Owner().Equal(r.Owner()) || st.RunID() != r.ID() || st.Ordinal() != uint32(i) || manifestIDs[id] {
+				return run.ErrUnavailable
+			}
+			manifestIDs[id] = true
+		}
+	}
+	if len(manifestIDs) != len(steps) {
+		return run.ErrUnavailable
+	}
+	attempts := make(map[run.AttemptID]bool, len(d.Attempts))
+	attemptNumbers := make(map[string]bool, len(d.Attempts))
+	for _, snap := range d.Attempts {
+		a, err := run.RestoreAttempt(snap)
+		if err != nil || attempts[a.ID()] {
+			return run.ErrUnavailable
+		}
+		st, ok := steps[a.StepID()]
+		if !ok || a.Number() > st.Attempt() {
+			return run.ErrUnavailable
+		}
+		numberKey := string(a.StepID()) + "\x00" + strconv.FormatUint(uint64(a.Number()), 10)
+		if attemptNumbers[numberKey] {
+			return run.ErrUnavailable
+		}
+		attemptNumbers[numberKey] = true
+		attempts[a.ID()] = true
+	}
+	for _, st := range steps {
+		if st.LastAttemptID() != "" && !attempts[st.LastAttemptID()] {
+			return run.ErrUnavailable
+		}
+	}
+	createKeys := make(map[string]bool, len(d.Creates))
+	for _, rec := range d.Creates {
+		key := idemKey(rec.Owner, rec.Key)
+		if rec.Owner.Validate() != nil || len(rec.Key) == 0 || len(rec.Key) > 128 || !validDigest(rec.Digest) || createKeys[key] {
+			return run.ErrUnavailable
+		}
+		r, err := run.RestoreRun(rec.Run)
+		current, exists := runs[r.ID()]
+		if err != nil || !exists || !sameRunIdentity(current, r) || !current.Owner().Equal(rec.Owner) || !r.Owner().Equal(rec.Owner) || r.IdempotencyKey() != rec.Key || r.RequestDigest() != rec.Digest {
+			return run.ErrUnavailable
+		}
+		if len(rec.Steps) != len(rec.Run.StepIDs) {
+			return run.ErrUnavailable
+		}
+		for i, ss := range rec.Steps {
+			initial, e := run.RestoreStep(ss)
+			currentStep, ok := steps[ss.ID]
+			if e != nil || !ok || initial.ID() != rec.Run.StepIDs[i] || !sameStepIdentity(currentStep, initial) {
+				return run.ErrUnavailable
+			}
+		}
+		createKeys[key] = true
+	}
+	if len(createKeys) != len(runs) {
+		return run.ErrUnavailable
+	}
+	commandKeys := make(map[string]bool, len(d.Commands))
+	for _, rec := range d.Commands {
+		key := cmdKey(rec.Owner, rec.Kind, rec.ID)
+		if rec.Owner.Validate() != nil || !validID(string(rec.ID)) || !validID(rec.Kind) || !validDigest(rec.Digest) || commandKeys[key] {
+			return run.ErrUnavailable
+		}
+		switch {
+		case rec.Run != nil && rec.Step == nil && rec.Lease == nil:
+			r, err := run.RestoreRun(*rec.Run)
+			if err != nil || !r.Owner().Equal(rec.Owner) {
+				return run.ErrUnavailable
+			}
+		case rec.Step != nil && rec.Run == nil && rec.Lease == nil:
+			st, err := run.RestoreStep(*rec.Step)
+			if err != nil || !st.Owner().Equal(rec.Owner) {
+				return run.ErrUnavailable
+			}
+		case rec.Lease != nil && rec.Run == nil && rec.Step == nil:
+			if _, err := run.NewLease(rec.Lease.Owner, rec.Lease.ExpiresAt, rec.Lease.FencingToken, rec.Lease.Revision, rec.Lease.Purpose); err != nil {
+				return run.ErrUnavailable
+			}
+		default:
+			return run.ErrUnavailable
+		}
+		commandKeys[key] = true
+	}
+	return nil
+}
+
+func sameRunIdentity(current, initial run.Run) bool {
+	if current.ID() != initial.ID() || !current.Owner().Equal(initial.Owner()) || current.PlanID() != initial.PlanID() ||
+		current.PlanDigest() != initial.PlanDigest() || current.PlanSchemaVersion() != initial.PlanSchemaVersion() ||
+		current.Initiator() != initial.Initiator() || current.Trigger() != initial.Trigger() || current.RequestedBy() != initial.RequestedBy() ||
+		current.CorrelationRef() != initial.CorrelationRef() || current.IdempotencyKey() != initial.IdempotencyKey() ||
+		current.RequestDigest() != initial.RequestDigest() || current.RequestCanonicalizationVersion() != initial.RequestCanonicalizationVersion() ||
+		current.RequestDigestAlgorithm() != initial.RequestDigestAlgorithm() || !current.CreatedAt().Equal(initial.CreatedAt()) ||
+		!current.ExpiresAt().Equal(initial.ExpiresAt()) || current.ManifestDigest() != initial.ManifestDigest() {
+		return false
+	}
+	a, b := current.StepIDs(), initial.StepIDs()
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameStepIdentity(current, initial run.Step) bool {
+	return current.ID() == initial.ID() && current.Owner().Equal(initial.Owner()) && current.RunID() == initial.RunID() &&
+		current.Ordinal() == initial.Ordinal() && current.ActionID() == initial.ActionID() && current.ActionVersion() == initial.ActionVersion() &&
+		current.InputDigest() == initial.InputDigest() && current.InputRef() == initial.InputRef() &&
+		current.TargetBindingRef() == initial.TargetBindingRef() && current.TargetBindingDigest() == initial.TargetBindingDigest() &&
+		current.IdentityBindingRef() == initial.IdentityBindingRef() && current.IdentityBindingDigest() == initial.IdentityBindingDigest() &&
+		current.CreatedAt().Equal(initial.CreatedAt())
+}
+
+func validID(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i, r := range s {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			continue
+		}
+		if i > 0 && strings.ContainsRune("._:@+=/-", r) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+func validDigest(d run.Digest) bool {
+	if len(d) != 71 || !strings.HasPrefix(string(d), "sha256:") {
+		return false
+	}
+	_, err := hex.DecodeString(string(d)[7:])
+	return err == nil
+}
+func validIdempotencyKey(key run.IdempotencyKey) bool {
+	s := string(key)
+	return len(s) >= 1 && len(s) <= 128 && utf8.ValidString(s) && strings.TrimSpace(s) != ""
+}
+
+func findRun(d *stateDoc, owner run.OwnerScope, id run.RunID) (int, run.Run, error) {
+	for i, snap := range d.Runs {
+		r, err := run.RestoreRun(snap)
+		if err != nil {
+			return -1, run.Run{}, run.ErrUnavailable
+		}
+		if r.ID() == id {
+			if !r.Owner().Equal(owner) {
+				return -1, run.Run{}, run.ErrNotFound
+			}
+			return i, r, nil
+		}
+	}
+	return -1, run.Run{}, run.ErrNotFound
+}
+func findStep(d *stateDoc, owner run.OwnerScope, id run.StepID) (int, run.Step, error) {
+	for i, snap := range d.Steps {
+		st, err := run.RestoreStep(snap)
+		if err != nil {
+			return -1, run.Step{}, run.ErrUnavailable
+		}
+		if st.ID() == id {
+			if !st.Owner().Equal(owner) {
+				return -1, run.Step{}, run.ErrNotFound
+			}
+			return i, st, nil
+		}
+	}
+	return -1, run.Step{}, run.ErrNotFound
+}
+func storeRun(d *stateDoc, i int, r run.Run)    { d.Runs[i] = r.Snapshot() }
+func storeStep(d *stateDoc, i int, st run.Step) { d.Steps[i] = st.Snapshot() }
+func findCommand(d *stateDoc, owner run.OwnerScope, kind string, id run.CommandID) *commandRecord {
+	for i := range d.Commands {
+		if d.Commands[i].Owner.Equal(owner) && d.Commands[i].Kind == kind && d.Commands[i].ID == id {
+			return &d.Commands[i]
+		}
+	}
+	return nil
+}
+func replayCheck(rec *commandRecord, digest run.Digest) error {
+	if rec == nil {
+		return run.ErrNotFound
+	}
+	if rec.Digest != digest {
+		return run.ErrIdempotencyConflict
+	}
+	return nil
+}
+func saveCommand(d *stateDoc, rec commandRecord) { d.Commands = append(d.Commands, rec) }
+
+func (s *Store) ResolveCreateRunIdempotency(ctx context.Context, owner run.OwnerScope, key run.IdempotencyKey, digest run.Digest) (run.CreateRunReceipt, error) {
+	if owner.Validate() != nil || !validIdempotencyKey(key) || !validDigest(digest) {
+		return run.CreateRunReceipt{}, run.ErrInvalid
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.CreateRunReceipt, bool, error) {
+		for _, rec := range d.Creates {
+			if idemKey(rec.Owner, rec.Key) == idemKey(owner, key) {
+				if rec.Digest != digest {
+					return run.CreateRunReceipt{}, false, run.ErrIdempotencyConflict
+				}
+				r, e := run.RestoreRun(rec.Run)
+				if e != nil {
+					return run.CreateRunReceipt{}, false, run.ErrUnavailable
+				}
+				steps := make([]run.Step, len(rec.Steps))
+				for i, snap := range rec.Steps {
+					steps[i], e = run.RestoreStep(snap)
+					if e != nil {
+						return run.CreateRunReceipt{}, false, run.ErrUnavailable
+					}
+				}
+				receipt, e := run.NewCreateRunReceipt(r, steps, true)
+				return receipt, false, e
+			}
+		}
+		return run.CreateRunReceipt{}, false, run.ErrNotFound
+	})
+}
+
+func (s *Store) CreateRun(ctx context.Context, req run.CreateRunRequest) (run.CreateRunReceipt, error) {
+	if err := req.Validate(); err != nil {
+		return run.CreateRunReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.CreateRunReceipt, bool, error) {
+		for _, rec := range d.Creates {
+			if idemKey(rec.Owner, rec.Key) == idemKey(req.Run.Owner(), req.IdempotencyKey) {
+				if rec.Digest != req.RequestDigest {
+					return run.CreateRunReceipt{}, false, run.ErrIdempotencyConflict
+				}
+				r, e := run.RestoreRun(rec.Run)
+				if e != nil {
+					return run.CreateRunReceipt{}, false, run.ErrUnavailable
+				}
+				ss := make([]run.Step, len(rec.Steps))
+				for i, x := range rec.Steps {
+					ss[i], e = run.RestoreStep(x)
+					if e != nil {
+						return run.CreateRunReceipt{}, false, run.ErrUnavailable
+					}
+				}
+				out, e := run.NewCreateRunReceipt(r, ss, true)
+				return out, false, e
+			}
+		}
+		for _, snap := range d.Runs {
+			if snap.ID == req.Run.ID() {
+				return run.CreateRunReceipt{}, false, run.ErrIdempotencyConflict
+			}
+		}
+		for _, st := range req.Steps {
+			for _, snap := range d.Steps {
+				if snap.ID == st.ID() {
+					return run.CreateRunReceipt{}, false, run.ErrIdempotencyConflict
+				}
+			}
+		}
+		d.Runs = append(d.Runs, req.Run.Snapshot())
+		steps := make([]run.StepSnapshot, len(req.Steps))
+		for i, st := range req.Steps {
+			d.Steps = append(d.Steps, st.Snapshot())
+			steps[i] = st.Snapshot()
+		}
+		d.Creates = append(d.Creates, createRecord{Owner: req.Run.Owner(), Key: req.IdempotencyKey, Digest: req.RequestDigest, Run: req.Run.Snapshot(), Steps: steps})
+		out, err := run.NewCreateRunReceipt(req.Run, req.Steps, false)
+		return out, true, err
+	})
+}
+
+func (s *Store) GetRun(ctx context.Context, owner run.OwnerScope, id run.RunID) (run.Run, error) {
+	if owner.Validate() != nil || id == "" {
+		return run.Run{}, run.ErrInvalid
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.Run, bool, error) { _, r, err := findRun(d, owner, id); return r, false, err })
+}
+func (s *Store) GetStep(ctx context.Context, owner run.OwnerScope, id run.StepID) (run.Step, error) {
+	if owner.Validate() != nil || id == "" {
+		return run.Step{}, run.ErrInvalid
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.Step, bool, error) { _, st, err := findStep(d, owner, id); return st, false, err })
+}
+
+func (s *Store) ListRuns(ctx context.Context, owner run.OwnerScope, filter run.RunFilter, cursor run.PageCursor, limit int) ([]run.Run, run.PageCursor, error) {
+	if owner.Validate() != nil || limit < 1 || limit > 100 || (!cursor.CreatedAt.IsZero() != (cursor.ID != "")) ||
+		(!filter.CreatedAfter.IsZero() && !filter.CreatedBefore.IsZero() && filter.CreatedAfter.After(filter.CreatedBefore)) {
+		return nil, run.PageCursor{}, run.ErrInvalid
+	}
+	type result struct {
+		items []run.Run
+		next  run.PageCursor
+	}
+	res, err := transact(s, ctx, func(d *stateDoc) (result, bool, error) {
+		items := make([]run.Run, 0)
+		for _, snap := range d.Runs {
+			r, e := run.RestoreRun(snap)
+			if e != nil {
+				return result{}, false, run.ErrUnavailable
+			}
+			if !r.Owner().Equal(owner) {
+				continue
+			}
+			if filter.PlanID != "" && r.PlanID() != filter.PlanID {
+				continue
+			}
+			if !filter.CreatedAfter.IsZero() && !r.CreatedAt().After(filter.CreatedAfter) {
+				continue
+			}
+			if !filter.CreatedBefore.IsZero() && r.CreatedAt().After(filter.CreatedBefore) {
+				continue
+			}
+			if len(filter.States) > 0 {
+				ok := false
+				for _, state := range filter.States {
+					if r.State() == state {
+						ok = true
+						break
+					}
+				}
+				if !ok {
+					continue
+				}
+			}
+			if !cursor.CreatedAt.IsZero() && !(r.CreatedAt().Before(cursor.CreatedAt) || (r.CreatedAt().Equal(cursor.CreatedAt) && string(r.ID()) < cursor.ID)) {
+				continue
+			}
+			items = append(items, r)
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].CreatedAt().Equal(items[j].CreatedAt()) {
+				return items[i].ID() > items[j].ID()
+			}
+			return items[i].CreatedAt().After(items[j].CreatedAt())
+		})
+		var next run.PageCursor
+		hasMore := len(items) > limit
+		if hasMore {
+			items = items[:limit]
+		}
+		if hasMore && len(items) > 0 {
+			last := items[len(items)-1]
+			next = run.PageCursor{CreatedAt: last.CreatedAt(), ID: string(last.ID())}
+		}
+		return result{items, next}, false, nil
+	})
+	return res.items, res.next, err
+}
+
+func (s *Store) ListSteps(ctx context.Context, owner run.OwnerScope, runID run.RunID, cursor run.PageCursor, limit int) ([]run.Step, run.PageCursor, error) {
+	if owner.Validate() != nil || limit < 1 || limit > 100 || (!cursor.CreatedAt.IsZero() != (cursor.ID != "")) {
+		return nil, run.PageCursor{}, run.ErrInvalid
+	}
+	type result struct {
+		items []run.Step
+		next  run.PageCursor
+	}
+	res, err := transact(s, ctx, func(d *stateDoc) (result, bool, error) {
+		_, r, e := findRun(d, owner, runID)
+		if e != nil {
+			return result{}, false, e
+		}
+		items := make([]run.Step, 0, len(r.StepIDs()))
+		after := cursor.ID == ""
+		foundCursor := cursor.ID == ""
+		for _, id := range r.StepIDs() {
+			_, st, e := findStep(d, owner, id)
+			if e != nil {
+				return result{}, false, run.ErrUnavailable
+			}
+			if !after {
+				if string(st.ID()) == cursor.ID {
+					after = true
+					foundCursor = true
+				}
+				continue
+			}
+			items = append(items, st)
+		}
+		if !foundCursor {
+			return result{}, false, run.ErrInvalid
+		}
+		var next run.PageCursor
+		hasMore := len(items) > limit
+		if hasMore {
+			items = items[:limit]
+		}
+		if hasMore && len(items) > 0 {
+			last := items[len(items)-1]
+			next = run.PageCursor{CreatedAt: last.CreatedAt(), ID: string(last.ID())}
+		}
+		return result{items, next}, false, nil
+	})
+	return res.items, res.next, err
+}
+
+func (s *Store) TransitionRun(ctx context.Context, c run.TransitionRunCommand) (run.TransitionRunReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return run.TransitionRunReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.TransitionRunReceipt, bool, error) {
+		if rec := findCommand(d, c.Owner, "transition_run", c.CommandID); rec != nil {
+			if e := replayCheck(rec, c.CommandDigest); e != nil {
+				return run.TransitionRunReceipt{}, false, e
+			}
+			r, e := run.RestoreRun(*rec.Run)
+			if e != nil {
+				return run.TransitionRunReceipt{}, false, run.ErrUnavailable
+			}
+			out, e := run.NewTransitionRunReceipt(r, c.CommandID, true)
+			return out, false, e
+		}
+		i, r, e := findRun(d, c.Owner, c.RunID)
+		if e != nil {
+			return run.TransitionRunReceipt{}, false, e
+		}
+		next, e := r.Transition(c.ExpectedVersion, c.Transition)
+		if e != nil {
+			return run.TransitionRunReceipt{}, false, e
+		}
+		storeRun(d, i, next)
+		snap := next.Snapshot()
+		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "transition_run", ID: c.CommandID, Digest: c.CommandDigest, Run: &snap})
+		out, e := run.NewTransitionRunReceipt(next, c.CommandID, false)
+		return out, true, e
+	})
+}
+
+func (s *Store) RequestCancel(ctx context.Context, c run.CancelRunCommand) (run.CancelRunReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return run.CancelRunReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.CancelRunReceipt, bool, error) {
+		if rec := findCommand(d, c.Owner, "cancel_run", c.CommandID); rec != nil {
+			if e := replayCheck(rec, c.CommandDigest); e != nil {
+				return run.CancelRunReceipt{}, false, e
+			}
+			r, e := run.RestoreRun(*rec.Run)
+			if e != nil {
+				return run.CancelRunReceipt{}, false, run.ErrUnavailable
+			}
+			out, e := run.NewCancelRunReceipt(r, c.CommandID, true)
+			return out, false, e
+		}
+		i, r, e := findRun(d, c.Owner, c.RunID)
+		if e != nil {
+			return run.CancelRunReceipt{}, false, e
+		}
+		next, e := r.RequestCancel(c.ExpectedVersion, c.ReasonCode, c.RequestedAt)
+		if e != nil {
+			return run.CancelRunReceipt{}, false, e
+		}
+		storeRun(d, i, next)
+		snap := next.Snapshot()
+		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "cancel_run", ID: c.CommandID, Digest: c.CommandDigest, Run: &snap})
+		out, e := run.NewCancelRunReceipt(next, c.CommandID, false)
+		return out, true, e
+	})
+}
+
+func (s *Store) ClaimStep(ctx context.Context, c run.ClaimStepCommand) (run.ClaimStepReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return run.ClaimStepReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.ClaimStepReceipt, bool, error) {
+		if rec := findCommand(d, c.Owner, "claim_step", c.CommandID); rec != nil {
+			if e := replayCheck(rec, c.CommandDigest); e != nil {
+				return run.ClaimStepReceipt{}, false, e
+			}
+			st, e := run.RestoreStep(*rec.Step)
+			if e != nil {
+				return run.ClaimStepReceipt{}, false, run.ErrUnavailable
+			}
+			out, e := run.NewClaimStepReceipt(st, c.CommandID, true)
+			return out, false, e
+		}
+		_, r, e := findRun(d, c.Owner, c.RunID)
+		if e != nil {
+			return run.ClaimStepReceipt{}, false, e
+		}
+		if r.State() == run.RunCancelRequested {
+			return run.ClaimStepReceipt{}, false, run.ErrRunNotDispatchable
+		}
+		i, st, e := findStep(d, c.Owner, c.StepID)
+		if e != nil {
+			return run.ClaimStepReceipt{}, false, e
+		}
+		if st.RunID() != c.RunID {
+			return run.ClaimStepReceipt{}, false, run.ErrNotFound
+		}
+		now := s.now().UTC()
+		next, e := st.Claim(c.ExpectedVersion, c.WorkerID, now.Add(c.LeaseDuration), now, r.State(), c.Purpose)
+		if e != nil {
+			return run.ClaimStepReceipt{}, false, e
+		}
+		storeStep(d, i, next)
+		snap := next.Snapshot()
+		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "claim_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
+		out, e := run.NewClaimStepReceipt(next, c.CommandID, false)
+		return out, true, e
+	})
+}
+
+func (s *Store) RenewLease(ctx context.Context, c run.RenewLeaseCommand) (run.RenewLeaseReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return run.RenewLeaseReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.RenewLeaseReceipt, bool, error) {
+		if rec := findCommand(d, c.Owner, "renew_lease", c.CommandID); rec != nil {
+			if e := replayCheck(rec, c.CommandDigest); e != nil {
+				return run.RenewLeaseReceipt{}, false, e
+			}
+			l, e := run.NewLease(rec.Lease.Owner, rec.Lease.ExpiresAt, rec.Lease.FencingToken, rec.Lease.Revision, rec.Lease.Purpose)
+			if e != nil {
+				return run.RenewLeaseReceipt{}, false, run.ErrUnavailable
+			}
+			out, e := run.NewRenewLeaseReceipt(l, c.CommandID, true)
+			return out, false, e
+		}
+		i, st, e := findStep(d, c.Owner, c.StepID)
+		if e != nil {
+			return run.RenewLeaseReceipt{}, false, e
+		}
+		now := s.now().UTC()
+		next, e := st.RenewLease(c.WorkerID, c.FencingToken, c.ExpectedLeaseRevision, now.Add(c.LeaseDuration), now)
+		if e != nil {
+			return run.RenewLeaseReceipt{}, false, e
+		}
+		storeStep(d, i, next)
+		l := next.Lease()
+		ls := run.LeaseSnapshot{Owner: l.Owner(), ExpiresAt: l.ExpiresAt(), FencingToken: l.FencingToken(), Revision: l.Revision(), Purpose: l.Purpose()}
+		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "renew_lease", ID: c.CommandID, Digest: c.CommandDigest, Lease: &ls})
+		out, e := run.NewRenewLeaseReceipt(l, c.CommandID, false)
+		return out, true, e
+	})
+}
+
+func (s *Store) RecordStepIntent(ctx context.Context, c run.RecordStepIntentCommand) (run.TransitionStepReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return run.TransitionStepReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.TransitionStepReceipt, bool, error) {
+		if rec := findCommand(d, c.Owner, "record_step_intent", c.CommandID); rec != nil {
+			if e := replayCheck(rec, c.CommandDigest); e != nil {
+				return run.TransitionStepReceipt{}, false, e
+			}
+			st, e := run.RestoreStep(*rec.Step)
+			if e != nil {
+				return run.TransitionStepReceipt{}, false, run.ErrUnavailable
+			}
+			out, e := run.NewTransitionStepReceipt(st, c.CommandID, true)
+			return out, false, e
+		}
+		i, st, e := findStep(d, c.Owner, c.StepID)
+		if e != nil {
+			return run.TransitionStepReceipt{}, false, e
+		}
+		l := st.Lease()
+		now := s.now().UTC()
+		if l.Empty() || l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision || !now.Before(l.ExpiresAt()) {
+			return run.TransitionStepReceipt{}, false, run.ErrLeaseLost
+		}
+		next, e := st.RecordIntent(c.ExpectedVersion, c.Attempt, c.AuditEventID, c.RecordedAt)
+		if e != nil {
+			return run.TransitionStepReceipt{}, false, e
+		}
+		storeStep(d, i, next)
+		for _, a := range d.Attempts {
+			if a.ID == c.Attempt.ID() {
+				return run.TransitionStepReceipt{}, false, run.ErrIdempotencyConflict
+			}
+		}
+		d.Attempts = append(d.Attempts, c.Attempt.Snapshot())
+		snap := next.Snapshot()
+		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "record_step_intent", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
+		out, e := run.NewTransitionStepReceipt(next, c.CommandID, false)
+		return out, true, e
+	})
+}
+
+func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand) (run.TransitionStepReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return run.TransitionStepReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.TransitionStepReceipt, bool, error) {
+		if rec := findCommand(d, c.Owner, "transition_step", c.CommandID); rec != nil {
+			if e := replayCheck(rec, c.CommandDigest); e != nil {
+				return run.TransitionStepReceipt{}, false, e
+			}
+			st, e := run.RestoreStep(*rec.Step)
+			if e != nil {
+				return run.TransitionStepReceipt{}, false, run.ErrUnavailable
+			}
+			out, e := run.NewTransitionStepReceipt(st, c.CommandID, true)
+			return out, false, e
+		}
+		i, st, e := findStep(d, c.Owner, c.StepID)
+		if e != nil {
+			return run.TransitionStepReceipt{}, false, e
+		}
+		if c.Transition.Target() == run.StepExecuting {
+			_, parent, parentErr := findRun(d, c.Owner, st.RunID())
+			if parentErr != nil {
+				return run.TransitionStepReceipt{}, false, parentErr
+			}
+			if parent.State() != run.RunQueued && parent.State() != run.RunRunning {
+				return run.TransitionStepReceipt{}, false, run.ErrRunNotDispatchable
+			}
+		}
+		if c.WorkerID != "" {
+			l := st.Lease()
+			recovery, hasRecovery := transitionRecoveryLease(c.Transition)
+			if l.Empty() && hasRecovery {
+				var le error
+				l, le = run.NewLease(recovery.Owner, recovery.ExpiresAt, recovery.FencingToken, recovery.Revision, recovery.Purpose)
+				if le != nil {
+					return run.TransitionStepReceipt{}, false, run.ErrInvalid
+				}
+			}
+			if l.Empty() || l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision || !s.now().UTC().Before(l.ExpiresAt()) {
+				return run.TransitionStepReceipt{}, false, run.ErrLeaseLost
+			}
+		}
+		next, e := st.Transition(c.ExpectedVersion, c.Transition)
+		if e != nil {
+			return run.TransitionStepReceipt{}, false, e
+		}
+		storeStep(d, i, next)
+		if a, ok := c.Transition.Attempt(); ok {
+			updated := false
+			for j, old := range d.Attempts {
+				if old.ID == a.ID() {
+					d.Attempts[j] = a.Snapshot()
+					updated = true
+					break
+				}
+			}
+			if !updated {
+				return run.TransitionStepReceipt{}, false, run.ErrInvalid
+			}
+		}
+		snap := next.Snapshot()
+		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "transition_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
+		out, e := run.NewTransitionStepReceipt(next, c.CommandID, false)
+		return out, true, e
+	})
+}
+
+func (s *Store) UpdateOutcomeSummary(ctx context.Context, c run.UpdateOutcomeSummaryCommand) (run.TransitionRunReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return run.TransitionRunReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.TransitionRunReceipt, bool, error) {
+		if rec := findCommand(d, c.Owner, "update_outcome_summary", c.CommandID); rec != nil {
+			if e := replayCheck(rec, c.CommandDigest); e != nil {
+				return run.TransitionRunReceipt{}, false, e
+			}
+			r, e := run.RestoreRun(*rec.Run)
+			if e != nil {
+				return run.TransitionRunReceipt{}, false, run.ErrUnavailable
+			}
+			out, e := run.NewTransitionRunReceipt(r, c.CommandID, true)
+			return out, false, e
+		}
+		i, r, e := findRun(d, c.Owner, c.RunID)
+		if e != nil {
+			return run.TransitionRunReceipt{}, false, e
+		}
+		if len(c.StepOutcomes) != len(r.StepIDs()) {
+			return run.TransitionRunReceipt{}, false, run.ErrInvalid
+		}
+		actual := make([]run.Step, 0, len(r.StepIDs()))
+		byID := make(map[run.StepID]run.Step, len(c.StepOutcomes))
+		for _, o := range c.StepOutcomes {
+			_, st, e := findStep(d, c.Owner, o.StepID)
+			if e != nil {
+				return run.TransitionRunReceipt{}, false, e
+			}
+			if st.Version() != o.ExpectedVersion || st.State() != o.State {
+				return run.TransitionRunReceipt{}, false, run.ErrVersionConflict
+			}
+			byID[o.StepID] = st
+		}
+		for _, id := range r.StepIDs() {
+			st, ok := byID[id]
+			if !ok {
+				return run.TransitionRunReceipt{}, false, run.ErrInvalid
+			}
+			actual = append(actual, st)
+		}
+		next, e := r.UpdateOutcomeSummaryFromSteps(c.ExpectedVersion, actual, c.UpdatedAt)
+		if e != nil {
+			return run.TransitionRunReceipt{}, false, e
+		}
+		if next.Outcome() != c.Summary {
+			return run.TransitionRunReceipt{}, false, run.ErrInvalid
+		}
+		storeRun(d, i, next)
+		snap := next.Snapshot()
+		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "update_outcome_summary", ID: c.CommandID, Digest: c.CommandDigest, Run: &snap})
+		out, e := run.NewTransitionRunReceipt(next, c.CommandID, false)
+		return out, true, e
+	})
+}
+
+// ReconcileInterrupted serializes a recovery classification and preserves the
+// original Attempt. It never turns an expired post-dispatch lease into executable work.
+func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand) (run.ReconcileReceipt, error) {
+	if err := c.Validate(); err != nil {
+		return run.ReconcileReceipt{}, err
+	}
+	return transact(s, ctx, func(d *stateDoc) (run.ReconcileReceipt, bool, error) {
+		if rec := findCommand(d, c.Owner, "reconcile_step", c.CommandID); rec != nil {
+			if e := replayCheck(rec, c.CommandDigest); e != nil {
+				return run.ReconcileReceipt{}, false, e
+			}
+			st, e := run.RestoreStep(*rec.Step)
+			if e != nil {
+				return run.ReconcileReceipt{}, false, run.ErrUnavailable
+			}
+			out, e := run.NewReconcileReceipt(st, c.CommandID, true)
+			return out, false, e
+		}
+		ri, r, e := findRun(d, c.Owner, c.RunID)
+		if e != nil {
+			return run.ReconcileReceipt{}, false, e
+		}
+		if r.Version() != c.ExpectedRunVersion {
+			return run.ReconcileReceipt{}, false, run.ErrVersionConflict
+		}
+		si, st, e := findStep(d, c.Owner, c.StepID)
+		if e != nil {
+			return run.ReconcileReceipt{}, false, e
+		}
+		if st.RunID() != c.RunID || st.Version() != c.ExpectedStepVersion {
+			return run.ReconcileReceipt{}, false, run.ErrVersionConflict
+		}
+		now := c.ReconciledAt.UTC()
+		var next run.Step
+		// An interrupted Step already carries a reconciliation lease. For an expired
+		// execution lease, first classify it as interrupted under a strictly newer fence.
+		if st.State() != run.StepInterrupted && st.State() != run.StepUnknown {
+			old := st.Lease()
+			if old.Empty() || old.Purpose() != run.LeaseExecution || now.Before(old.ExpiresAt()) {
+				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+			}
+			lease, le := run.NewLease(c.WorkerID, now.Add(s.recoveryLease), c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
+			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
+				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+			}
+			tr, te := run.NewStepTransition(run.StepInterrupted, c.ReasonCode, now)
+			if te != nil {
+				return run.ReconcileReceipt{}, false, te
+			}
+			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID).WithRecoveryLease(lease)
+			next, te = st.Transition(c.ExpectedStepVersion, tr)
+			if te != nil {
+				return run.ReconcileReceipt{}, false, te
+			}
+			// Reconciliation to pending is safe only when the durable dispatch marker is absent.
+			if c.Outcome == run.StepPending && !next.DispatchCommitted() {
+				tr2, te := run.NewStepTransition(run.StepPending, "", now)
+				if te != nil {
+					return run.ReconcileReceipt{}, false, te
+				}
+				tr2 = tr2.WithVerification(c.EvidenceRef, c.AuditEventID)
+				next, te = next.Transition(next.Version(), tr2)
+				if te != nil {
+					return run.ReconcileReceipt{}, false, te
+				}
+			}
+			if c.Outcome == run.StepUnknown && next.DispatchCommitted() {
+				tr2, te := run.NewStepTransition(run.StepUnknown, c.ReasonCode, now)
+				if te != nil {
+					return run.ReconcileReceipt{}, false, te
+				}
+				tr2 = tr2.WithVerification(c.EvidenceRef, c.AuditEventID)
+				next, te = next.Transition(next.Version(), tr2)
+				if te != nil {
+					return run.ReconcileReceipt{}, false, te
+				}
+			}
+			if c.Outcome != run.StepPending && c.Outcome != run.StepUnknown {
+				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+			}
+		} else {
+			l := st.Lease()
+			if st.State() == run.StepUnknown {
+				var le error
+				l, le = run.NewLease(c.WorkerID, now.Add(s.recoveryLease), c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
+				if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
+					return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				}
+			} else if l.Empty() || l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision || !now.Before(l.ExpiresAt()) {
+				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+			}
+			if st.State() == run.StepInterrupted && c.Outcome != run.StepPending && c.Outcome != run.StepUnknown {
+				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+			}
+			if st.State() == run.StepUnknown && c.Outcome != run.StepBlocked && c.Outcome != run.StepSucceeded && c.Outcome != run.StepFailed {
+				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+			}
+			tr, te := run.NewStepTransition(c.Outcome, c.ReasonCode, now)
+			if te != nil {
+				return run.ReconcileReceipt{}, false, te
+			}
+			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID).WithRecoveryLease(l)
+			if c.Outcome == run.StepSucceeded || c.Outcome == run.StepFailed {
+				tr, te = attachAttemptEvidence(d, st, tr, c.EvidenceRef)
+				if te != nil {
+					return run.ReconcileReceipt{}, false, te
+				}
+			}
+			next, te = st.Transition(c.ExpectedStepVersion, tr)
+			if te != nil {
+				return run.ReconcileReceipt{}, false, te
+			}
+			if a, ok := tr.Attempt(); ok {
+				updated := false
+				for j, old := range d.Attempts {
+					if old.ID == a.ID() {
+						d.Attempts[j] = a.Snapshot()
+						updated = true
+						break
+					}
+				}
+				if !updated {
+					return run.ReconcileReceipt{}, false, run.ErrInvalid
+				}
+			}
+		}
+		storeStep(d, si, next)
+		_ = ri
+		snap := next.Snapshot()
+		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "reconcile_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
+		out, e := run.NewReconcileReceipt(next, c.CommandID, false)
+		return out, true, e
+	})
+}
+
+func transitionRecoveryLease(t run.StepTransition) (run.LeaseSnapshot, bool) {
+	raw, err := json.Marshal(t)
+	if err != nil {
+		return run.LeaseSnapshot{}, false
+	}
+	var v struct {
+		RecoveryLease *run.LeaseSnapshot `json:"recovery_lease"`
+	}
+	if json.Unmarshal(raw, &v) != nil || v.RecoveryLease == nil {
+		return run.LeaseSnapshot{}, false
+	}
+	return *v.RecoveryLease, true
+}
+
+// attachAttemptEvidence binds a reconciliation decision to the already durable
+// provider outcome for the original Attempt. It never fabricates a provider result.
+func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransition, verificationRef string) (run.StepTransition, error) {
+	if step.LastAttemptID() == "" {
+		return transition, run.ErrInvalidTransition
+	}
+	for _, snapshot := range d.Attempts {
+		if snapshot.ID != step.LastAttemptID() {
+			continue
+		}
+		attempt, err := run.RestoreAttempt(snapshot)
+		if err != nil {
+			return transition, run.ErrUnavailable
+		}
+		if attempt.DispatchCommittedAt().IsZero() || attempt.OutcomeRef() == "" || attempt.ResultCode() == "" || attempt.VerificationRef() != "" {
+			return transition, run.ErrInvalidTransition
+		}
+		updated := transition.WithAttemptOutcome(attempt, attempt.OutcomeRef(), verificationRef, attempt.ResultCode())
+		if _, ok := updated.Attempt(); !ok {
+			return transition, run.ErrInvalidTransition
+		}
+		return updated, nil
+	}
+	return transition, run.ErrInvalidTransition
+}

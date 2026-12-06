@@ -1261,5 +1261,7 @@
   "run engine: run cancellation requested": "движок выполнения: запрошена отмена запуска",
   "run engine: execution blocked": "движок выполнения: выполнение заблокировано",
   "run engine: outcome unknown": "движок выполнения: результат неизвестен",
-  "run engine: action is not phase-4 safe": "движок выполнения: действие не соответствует требованиям безопасности Phase 4"
+  "run engine: action is not phase-4 safe": "движок выполнения: действие не соответствует требованиям безопасности Phase 4",
+  "fileDataRootIsUnavailable": "файловый корень данных недоступен",
+  "fileDataRootIsAlreadyOwnedByAnotherProcess": "файловый корень данных уже занят другим процессом"
 }

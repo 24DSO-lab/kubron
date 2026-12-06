@@ -1261,5 +1261,7 @@
   "run engine: run cancellation requested": "run engine: run cancellation requested",
   "run engine: execution blocked": "run engine: execution blocked",
   "run engine: outcome unknown": "run engine: outcome unknown",
-  "run engine: action is not phase-4 safe": "run engine: action is not phase-4 safe"
+  "run engine: action is not phase-4 safe": "run engine: action is not phase-4 safe",
+  "fileDataRootIsUnavailable": "file data root is unavailable",
+  "fileDataRootIsAlreadyOwnedByAnotherProcess": "file data root is already owned by another process"
 }

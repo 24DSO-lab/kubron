@@ -1261,5 +1261,7 @@
   "run engine: execution blocked": "执行引擎：执行已阻止",
   "run engine: outcome unknown": "执行引擎：结果未知",
   "run engine: integrity validation failed": "执行引擎：完整性验证失败",
-  "run engine: action is not phase-4 safe": "执行引擎：该操作不符合 Phase 4 安全要求"
+  "run engine: action is not phase-4 safe": "执行引擎：该操作不符合 Phase 4 安全要求",
+  "fileDataRootIsUnavailable": "文件数据根目录不可用",
+  "fileDataRootIsAlreadyOwnedByAnotherProcess": "文件数据根目录已被其他进程占用"
 }
