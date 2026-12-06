@@ -726,8 +726,9 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil || teamBAdminUser.ID != teamBAdminID || teamBAdminUser.MustChangePassword || teamBAdminUser.Disabled {
 		t.Fatalf("Team B admin session identity is not current: user=%+v err=%v", teamBAdminUser, err)
 	}
-	if err := teamBAdmin.auth.AuthorizeCluster(auth.PermRead, "web-plan-team-b-cluster"); err != nil {
-		t.Fatalf("Team B admin session lacks exact target-cluster read: %v", err)
+	teamBAdminClusterActor, err := teamBAdmin.auth.CheckCluster(auth.PermRead, "web-plan-team-b-cluster")
+	if err != nil || teamBAdminClusterActor.TeamID != teamB.ID {
+		t.Fatalf("Team B admin exact-cluster authorization scope = %+v err=%v, want TeamID %s", teamBAdminClusterActor, err, teamB.ID)
 	}
 	productionReader, ok := newTargetClusterReader(teamBAdmin).(targetClusterReader)
 	if !ok {
