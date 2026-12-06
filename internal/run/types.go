@@ -367,14 +367,14 @@ func (a Attempt) WithOutcome(outcomeRef, verificationRef, resultCode string) (At
 	next.resultCode = resultCode
 	return next, nil
 }
-func (a Attempt) WithVerification(verificationRef string) (Attempt,error) {
+func (a Attempt) WithVerification(verificationRef string) (Attempt, error) {
 	if a.dispatchCommittedAt.IsZero() || !validOpaqueID(a.outcomeRef) ||
 		a.verificationRef != "" || !validOpaqueID(verificationRef) {
-		return Attempt{},ErrInvalid
+		return Attempt{}, ErrInvalid
 	}
-	next:=a
-	next.verificationRef=verificationRef
-	return next,nil
+	next := a
+	next.verificationRef = verificationRef
+	return next, nil
 }
 
 func (a Attempt) MarshalJSON() ([]byte, error) {
