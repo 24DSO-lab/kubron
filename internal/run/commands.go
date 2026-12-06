@@ -65,6 +65,13 @@ func (r CreateRunRequest) Validate() error {
 			step.targetBindingDigest!=Digest(r.Plan.Payload.Target.SnapshotDigest) {
 			return ErrPlanMismatch
 		}
+		identity,identityErr:=identityForAction(action,r.Plan.Payload.Identities)
+		if identityErr!=nil { return ErrPlanMismatch }
+		identityRef:=identity.CredentialBindingRef
+		if identity.Kind==plan.IdentityBindingLocalUser { identityRef=identity.LocalUserID }
+		if step.identityBindingRef!=identityRef || step.identityBindingDigest!=digestValue(identity) {
+			return ErrPlanMismatch
+		}
 		seen[step.id]=true
 	}
 	manifest,err:=stepManifestDigest(r.Steps)
