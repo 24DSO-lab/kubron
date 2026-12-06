@@ -265,14 +265,7 @@ func validateRunOutcomeTransition(r Run, target RunState) error {
 			return ErrInvalidTransition
 		}
 	case RunVerifying:
-		if s.unknown != 0 {
-			return ErrInvalidTransition
-		}
-		if cancelled {
-			if s.Total() > total {
-				return ErrInvalidTransition
-			}
-		} else if s.Total() != total {
+		if s.unknown != 0 || s.Total() > total {
 			return ErrInvalidTransition
 		}
 	case RunQueued:
