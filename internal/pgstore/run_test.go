@@ -486,7 +486,7 @@ func TestPostgresTransitionStepRequiresActiveLeaseFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transition, err := runDomain.NewStepTransition(runDomain.StepBlocked, "policy_blocked", time.Now().UTC())
+	transition, err := runDomain.NewStepTransition(runDomain.StepBlocked, "policy_blocked", time.Now().UTC().Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
