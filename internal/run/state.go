@@ -169,7 +169,12 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
 		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt", ErrInvalid)
 	}
-	if transition.next == StepExecuting && (!transition.dispatchCommitted || transition.attempt == nil || transition.attempt.id != s.lastAttemptID || transition.attempt.stepID != s.id || transition.attempt.fencingToken != s.lease.fencing || transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(s.intentAuditEventID) || !validOpaqueID(string(s.lastAttemptID))) {
+	if transition.next == StepExecuting && (!transition.dispatchCommitted || transition.attempt == nil ||
+		transition.attempt.id != s.lastAttemptID || transition.attempt.stepID != s.id ||
+		transition.attempt.workerID != s.lease.owner || transition.attempt.fencingToken != s.lease.fencing ||
+		s.lease.purpose != LeaseExecution || !transition.attempt.dispatchCommittedAt.Equal(transition.at) ||
+		!transition.at.Before(s.lease.expiresAt) || !validOpaqueID(s.intentAuditEventID) ||
+		!validOpaqueID(string(s.lastAttemptID))) {
 		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required", ErrInvalid)
 	}
 	if (transition.next == StepSucceeded || transition.next == StepFailed) && s.dispatchCommitted {
@@ -183,6 +188,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	if s.state == StepUnknown && !s.dispatchCommitted {
 		return Step{}, ErrInvalidTransition
+	}
+	if s.state == StepUnknown && transition.next == StepBlocked &&
+		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
+		return Step{}, fmt.Errorf("%w: blocking unknown requires reconciliation evidence",ErrInvalid)
 	}
 	next := s
 	next.state, next.version, next.updatedAt = transition.next, s.version+1, transition.at
@@ -218,8 +227,13 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 			next.resultCode = transition.reasonCode
 		}
 	}
-	if transition.next == StepPending || transition.next == StepBlocked || transition.next == StepCancelRequested || transition.next == StepRetryWait {
+	switch transition.next {
+	case StepPending, StepBlocked, StepSucceeded, StepFailed, StepUnknown, StepRetryWait:
 		next.lease = Lease{}
+	case StepCancelRequested:
+		if !next.dispatchCommitted {
+			next.lease = Lease{}
+		}
 	}
 	return next, nil
 }
