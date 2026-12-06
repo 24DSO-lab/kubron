@@ -112,17 +112,18 @@ func (t StepTransition) MarshalJSON() ([]byte, error) {
 		DispatchCommitted   bool      `json:"dispatch_committed"`
 		AttemptID           string    `json:"attempt_id,omitempty"`
 		FencingToken        uint64    `json:"fencing_token,omitempty"`
+		AttemptOutcomeRef string `json:"attempt_outcome_ref,omitempty"`
+		AttemptVerificationRef string `json:"attempt_verification_ref,omitempty"`
+		AttemptResultCode string `json:"attempt_result_code,omitempty"`
 	}{t.next, t.reasonCode, t.at, t.nextAttemptAt, t.verificationRef, t.outcomeAuditEventID, t.dispatchCommitted, func() string {
-		if t.attempt != nil {
-			return string(t.attempt.id)
-		}
+		if t.attempt != nil { return string(t.attempt.id) }
 		return ""
 	}(), func() uint64 {
-		if t.attempt != nil {
-			return t.attempt.fencingToken
-		}
+		if t.attempt != nil { return t.attempt.fencingToken }
 		return 0
-	}()})
+	}(), func() string { if t.attempt!=nil { return t.attempt.outcomeRef }; return "" }(),
+		func() string { if t.attempt!=nil { return t.attempt.verificationRef }; return "" }(),
+		func() string { if t.attempt!=nil { return t.attempt.resultCode }; return "" }()})
 }
 
 // Transition applies only a contract-listed transition and never exposes a state setter.
