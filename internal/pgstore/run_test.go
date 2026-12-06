@@ -464,3 +464,67 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 		t.Fatalf("expired dispatched work was not preserved as unknown: %+v", receipt.Step())
 	}
 }
+
+
+func TestPostgresTransitionStepRequiresActiveLeaseFence(t *testing.T) {
+	s := newTestStore(t, keyString("run-transition-fence"))
+	owner, runID, stepID := insertRunFixture(t, s)
+	repo, err := s.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := runDomain.ClaimStepCommand{
+		Owner: owner, RunID: runID, StepID: stepID, WorkerID: "fenced-worker",
+		ExpectedVersion: 1, CommandID: "fence-claim", LeaseDuration: time.Minute,
+		Purpose: runDomain.LeaseExecution,
+	}
+	claim.CommandDigest, err = runDomain.ClaimStepCommandDigest(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := repo.ClaimStep(context.Background(), claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transition, err := runDomain.NewStepTransition(runDomain.StepBlocked, "policy_blocked", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeCommand := func(id string, worker runDomain.WorkerID, fence, revision uint64) runDomain.TransitionStepCommand {
+		cmd := runDomain.TransitionStepCommand{
+			Owner: owner, StepID: stepID, ExpectedVersion: claimed.Step().Version(),
+			CommandID: runDomain.CommandID(id), WorkerID: worker, FencingToken: fence,
+			LeaseRevision: revision, Transition: transition,
+		}
+		cmd.CommandDigest, err = runDomain.TransitionStepCommandDigest(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cmd
+	}
+	if _, err := repo.TransitionStep(context.Background(), makeCommand("fence-missing-worker", "", 0, 0)); !errors.Is(err, runDomain.ErrLeaseLost) {
+		t.Fatalf("transition without lease owner must fail closed, got %v", err)
+	}
+	if _, err := repo.TransitionStep(context.Background(), makeCommand("fence-wrong-worker", "other-worker", claimed.Lease().FencingToken(), claimed.Lease().Revision())); !errors.Is(err, runDomain.ErrLeaseLost) {
+		t.Fatalf("transition by another worker must fail, got %v", err)
+	}
+	valid := makeCommand("fence-valid-worker", claimed.Lease().Owner(), claimed.Lease().FencingToken(), claimed.Lease().Revision())
+	if _, err := repo.TransitionStep(context.Background(), valid); err != nil {
+		t.Fatalf("transition by current lease owner should succeed: %v", err)
+	}
+}
+
+func TestPostgresListRunsRejectsBrokenStepManifest(t *testing.T) {
+	s := newTestStore(t, keyString("run-list-integrity"))
+	owner, _, stepID := insertRunFixture(t, s)
+	repo, err := s.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(context.Background(), `DELETE FROM durable_steps WHERE step_id=$1`, string(stepID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.ListRuns(context.Background(), owner, runDomain.RunFilter{}, runDomain.PageCursor{}, 20); !errors.Is(err, runDomain.ErrUnavailable) {
+		t.Fatalf("ListRuns must reject a Run with a broken Step manifest, got %v", err)
+	}
+}
