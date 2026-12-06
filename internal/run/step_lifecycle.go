@@ -12,6 +12,7 @@ import (
 // A claim reserves a new append-only attempt and advances the per-Step fencing token.
 func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time.Time, runState RunState, purpose LeasePurpose) (Step, error) {
 	now = utc(now)
+	if now.IsZero() { return Step{},ErrInvalid }
 	if expectedVersion == 0 || s.version != expectedVersion {
 		return Step{}, ErrVersionConflict
 	}
@@ -64,6 +65,7 @@ func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time
 // changes the Step domain version or fencing token.
 func (s Step) RenewLease(worker WorkerID, fencingToken, expectedLeaseRevision uint64, expiresAt, now time.Time) (Step, error) {
 	now = utc(now)
+	if now.IsZero() { return Step{},ErrInvalid }
 	if s.lease.Empty() || s.lease.owner != worker || s.lease.fencing != fencingToken ||
 		s.lease.revision != expectedLeaseRevision || !now.Before(s.lease.expiresAt) {
 		return Step{}, ErrLeaseLost
@@ -82,6 +84,7 @@ func (s Step) RenewLease(worker WorkerID, fencingToken, expectedLeaseRevision ui
 // The repository appends it atomically with the Step intent marker.
 func NewAttempt(step Step, id AttemptID, worker WorkerID, fencingToken uint64, intentAt time.Time) (Attempt, error) {
 	intentAt = utc(intentAt)
+	if intentAt.IsZero() { return Attempt{},ErrInvalid }
 	if step.state != StepPreconditionCheck || step.attempt == 0 || !validOpaqueID(string(id)) ||
 		!validOpaqueID(string(worker)) || step.lease.Empty() || step.lease.owner != worker ||
 		step.lease.fencing != fencingToken || step.lease.purpose != LeaseExecution ||
@@ -97,6 +100,7 @@ func NewAttempt(step Step, id AttemptID, worker WorkerID, fencingToken uint64, i
 // It is a versioned mutation, separate from the later executing/dispatch-boundary transition.
 func (s Step) RecordIntent(expectedVersion uint64, attempt Attempt, auditEventID string, now time.Time) (Step, error) {
 	now = utc(now)
+	if now.IsZero() { return Step{},ErrInvalid }
 	if expectedVersion == 0 || s.version != expectedVersion {
 		return Step{}, ErrVersionConflict
 	}
