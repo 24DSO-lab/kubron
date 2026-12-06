@@ -382,7 +382,9 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 	if err != nil {
 		return runDomain.CreateRunReceipt{}, mapRunDBError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var insertedID string
 	err = tx.QueryRow(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (owner_scope_key,idempotency_key) DO NOTHING RETURNING run_id`, string(req.Run.ID()), kind, org, team, key, req.Run.PlanID(), string(req.IdempotencyKey), string(req.RequestDigest), string(req.Run.State()), req.Run.Version(), req.Run.CreatedAt(), req.Run.UpdatedAt(), rb).Scan(&insertedID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -447,7 +449,9 @@ func (r *RunRepository) ClaimStep(ctx context.Context, c runDomain.ClaimStepComm
 	if err != nil {
 		return runDomain.ClaimStepReceipt{}, mapRunDBError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var replay stepCommandReceipt
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "claim_step", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.ClaimStepReceipt{}, replayErr
@@ -527,7 +531,9 @@ func (r *RunRepository) RenewLease(ctx context.Context, c runDomain.RenewLeaseCo
 	if err != nil {
 		return runDomain.RenewLeaseReceipt{}, mapRunDBError(err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var replay leaseCommandReceipt
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "renew_lease", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.RenewLeaseReceipt{}, replayErr
@@ -722,7 +728,9 @@ func (r *RunRepository) TransitionRun(ctx context.Context, c runDomain.Transitio
 	if e != nil {
 		return runDomain.TransitionRunReceipt{}, mapRunDBError(e)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var replay runCommandReceipt
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "transition_run", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionRunReceipt{}, replayErr
@@ -773,7 +781,9 @@ func (r *RunRepository) RequestCancel(ctx context.Context, c runDomain.CancelRun
 	if e != nil {
 		return runDomain.CancelRunReceipt{}, mapRunDBError(e)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var replay runCommandReceipt
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "request_cancel", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.CancelRunReceipt{}, replayErr
@@ -820,7 +830,9 @@ func (r *RunRepository) UpdateOutcomeSummary(ctx context.Context, c runDomain.Up
 	if e != nil {
 		return runDomain.TransitionRunReceipt{}, mapRunDBError(e)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var replay runCommandReceipt
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "update_outcome_summary", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionRunReceipt{}, replayErr
@@ -898,7 +910,9 @@ func (r *RunRepository) TransitionStep(ctx context.Context, c runDomain.Transiti
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var replay stepCommandReceipt
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "transition_step", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionStepReceipt{}, replayErr
@@ -990,7 +1004,9 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var replay stepCommandReceipt
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "record_step_intent", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionStepReceipt{}, replayErr
@@ -1085,7 +1101,9 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 	if e != nil {
 		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 	var replay stepCommandReceipt
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "reconcile_interrupted", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.ReconcileReceipt{}, replayErr
