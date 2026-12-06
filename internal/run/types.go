@@ -211,6 +211,7 @@ type Step struct {
 	resultCode string
 	unknownReasonCode string
 	dispatchCommitted bool
+	lastFencingToken uint64
 }
 
 func (s Step) ID() StepID { return s.id }
