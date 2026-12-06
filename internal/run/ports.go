@@ -54,6 +54,7 @@ type RunRepository interface {
 type StepRepository interface {
 	StepReader
 	ClaimStep(ctx context.Context, command ClaimStepCommand) (Step,error)
+	RecordStepIntent(ctx context.Context, command RecordStepIntentCommand) (Step,error)
 	RenewLease(ctx context.Context, command RenewLeaseCommand) (Lease,error)
 	TransitionStep(ctx context.Context, command TransitionStepCommand) (Step,error)
 }
