@@ -161,18 +161,18 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 }
 
 type createRunDigestEnvelope struct {
-	Domain     string        `json:"domain"`
-	Version    uint32        `json:"version"`
-	Algorithm  string        `json:"algorithm"`
-	Owner      OwnerScope    `json:"owner"`
-	PlanID     string        `json:"plan_id"`
-	PlanDigest string        `json:"plan_digest"`
+	Domain     string     `json:"domain"`
+	Version    uint32     `json:"version"`
+	Algorithm  string     `json:"algorithm"`
+	Owner      OwnerScope `json:"owner"`
+	PlanID     string     `json:"plan_id"`
+	PlanDigest string     `json:"plan_digest"`
 	Trigger    struct {
 		Initiator plan.ActorRef `json:"initiator"`
-		Kind string `json:"kind"`
-		Ref string `json:"ref,omitempty"`
+		Kind      string        `json:"kind"`
+		Ref       string        `json:"ref,omitempty"`
 	} `json:"trigger"`
-	Requester  plan.ActorRef `json:"requester"`
+	Requester plan.ActorRef `json:"requester"`
 }
 
 func createRunRequestDigest(c CreateRunCommand) (Digest, error) {
