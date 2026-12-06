@@ -5,7 +5,6 @@ package run
 
 import (
 	"encoding/json"
-	"fmt"
 	"time"
 )
 
@@ -178,13 +177,13 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 		!validOpaqueID(transition.recoveryAuditEventID) ||
 		validateRunRecoveryStepProjection(r.stepIDs, transition.next, transition.recoveryStepOutcomes) != nil ||
 		!outcomeSummaryMatchesSteps(r.outcome, transition.recoveryStepOutcomes)) {
-		return Run{}, fmt.Errorf("%w: resume requires complete Step projection, fresh validation/reconciliation evidence and audit receipt", ErrInvalid)
+		return Run{}, ErrInvalid
 	}
 	if !recoveryRequired && (transition.recoveryEvidenceRef != "" || transition.recoveryAuditEventID != "" || len(transition.recoveryStepOutcomes) != 0) {
 		return Run{}, ErrInvalid
 	}
 	if transition.at.IsZero() || transition.at.Before(r.updatedAt) {
-		return Run{}, fmt.Errorf("%w: non-monotonic run timestamp", ErrInvalid)
+		return Run{}, ErrInvalid
 	}
 	switch transition.next {
 	case RunBlocked, RunCancelRequested, RunInterrupted, RunUnknown:
@@ -468,7 +467,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		}
 	}
 	if transition.at.IsZero() || transition.at.Before(s.updatedAt) {
-		return Step{}, fmt.Errorf("%w: non-monotonic step timestamp", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	switch transition.next {
 	case StepFailed, StepBlocked, StepRetryWait, StepCancelRequested, StepUnknown, StepInterrupted:
@@ -494,11 +493,11 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
 			!validOpaqueID(transition.attempt.verificationRef) ||
 			!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
-		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if transition.next == StepInterrupted {
 		if !validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID) {
-			return Step{}, fmt.Errorf("%w: interrupted classification requires evidence and audit receipt", ErrInvalid)
+			return Step{}, ErrInvalid
 		}
 		if s.lease.Empty() || s.lease.purpose != LeaseExecution || transition.at.Before(s.lease.expiresAt) {
 			return Step{}, ErrLeaseLost
@@ -511,7 +510,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	if s.state == StepBlocked && transition.next == StepPending &&
 		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
-		return Step{}, fmt.Errorf("%w: blocked resume requires fresh validation evidence and audit receipt", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if s.state == StepInterrupted {
 		if s.lease.purpose != LeaseReconciliation || !transition.at.Before(s.lease.expiresAt) {
@@ -522,7 +521,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		}
 		if transition.next == StepPending &&
 			(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
-			return Step{}, fmt.Errorf("%w: pending recovery requires evidence and audit receipt", ErrInvalid)
+			return Step{}, ErrInvalid
 		}
 		if transition.next == StepUnknown && !s.dispatchCommitted {
 			return Step{}, ErrInvalidTransition
@@ -546,20 +545,20 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		s.lease.purpose != LeaseExecution || !transition.attempt.dispatchCommittedAt.Equal(transition.at) ||
 		!transition.at.Before(s.lease.expiresAt) || !validOpaqueID(s.intentAuditEventID) ||
 		!validOpaqueID(string(s.lastAttemptID))) {
-		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if transition.next == StepVerificationPending && s.dispatchCommitted &&
 		(transition.attempt == nil || transition.attempt.id != s.lastAttemptID ||
 			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
 			transition.attempt.verificationRef != "") {
-		return Step{}, fmt.Errorf("%w: provider outcome reference required", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if (transition.next == StepSucceeded || transition.next == StepFailed) && (s.dispatchCommitted || s.state == StepUnknown) {
 		if transition.attempt == nil || transition.attempt.id != s.lastAttemptID ||
 			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
 			!validOpaqueID(transition.verificationRef) || transition.attempt.verificationRef != transition.verificationRef ||
 			!validOpaqueID(transition.outcomeAuditEventID) {
-			return Step{}, fmt.Errorf("%w: verified outcome and audit receipt required", ErrInvalid)
+			return Step{}, ErrInvalid
 		}
 	}
 	if s.state == StepCancelRequested && !s.dispatchCommitted &&
@@ -568,14 +567,14 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	if s.state == StepUnknown && transition.next == StepBlocked &&
 		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
-		return Step{}, fmt.Errorf("%w: blocking unknown requires reconciliation evidence", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	next := s
 	next.state, next.version, next.updatedAt = transition.next, s.version+1, transition.at
 	if transition.next == StepUnknown {
 		if transition.reasonCode == "" || !validOpaqueID(transition.verificationRef) ||
 			!validOpaqueID(transition.outcomeAuditEventID) {
-			return Step{}, fmt.Errorf("%w: unknown outcome requires reconciliation evidence and audit receipt", ErrInvalid)
+			return Step{}, ErrInvalid
 		}
 	}
 	if transition.attempt != nil && transition.next != StepExecuting {
