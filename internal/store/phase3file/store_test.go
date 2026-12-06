@@ -29,6 +29,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
 	"github.com/24DSO-lab/kubron/internal/store/autonomyrepo"
+	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 	"github.com/24DSO-lab/kubron/internal/store/filetarget"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/target/targettest"
@@ -38,6 +39,79 @@ type testRevisionValidator struct{}
 
 func (testRevisionValidator) ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error {
 	return nil
+}
+
+func TestOpenRepositoriesWithLockLeavesOwnershipWithApp(t *testing.T) {
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "phase3-external-lock"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	lock, err := fileprocesslock.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph, err := OpenRepositoriesWithLock(root, credential.NewSealer(envelope), lock)
+	if err != nil {
+		_ = lock.Close()
+		t.Fatalf("open with App-owned process lock: %v", err)
+	}
+	if err := graph.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fileprocesslock.Open(root); !errors.Is(err, fileprocesslock.ErrAlreadyHeld) {
+		t.Fatalf("graph shutdown released App-owned lock prematurely: %v", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := fileprocesslock.Open(root)
+	if err != nil {
+		t.Fatalf("App shutdown did not release root lock: %v", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenRepositoriesWithLockRejectsWrongOrReleasedLock(t *testing.T) {
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "phase3-invalid-lock"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	other := t.TempDir()
+	lock, err := fileprocesslock.Open(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenRepositoriesWithLock(root, credential.NewSealer(envelope), lock); err == nil {
+		t.Fatal("accepted a process lock for a different data root")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenRepositoriesWithLock(other, credential.NewSealer(envelope), lock); err == nil {
+		t.Fatal("accepted a released process lock")
+	}
 }
 
 func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
@@ -62,6 +136,9 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 	if store.Coord == nil {
 		t.Fatal("shared coordinator is nil")
 	}
+	if store.Runs == nil {
+		t.Fatal("durable Run repository is not part of the Phase 3 graph")
+	}
 	if _, err := os.Stat(filepath.Join(root, "target")); err != nil {
 		t.Fatalf("existing target data directory was not opened: %v", err)
 	}
@@ -79,6 +156,7 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 		{name: "Authorization", value: store.Authorization},
 		{name: "Credentials", value: store.Credentials},
 		{name: "Plans", value: store.Plans},
+		{name: "Runs", value: store.Runs},
 	}
 	for _, component := range components {
 		field := reflect.ValueOf(component.value).Elem().FieldByName("coord")
@@ -567,5 +645,75 @@ func TestOpenRepositoriesStagesPlanPersistenceUntilValidatorExists(t *testing.T)
 	}
 	if err := store.OpenPlans(testRevisionValidator{}, time.Now); err == nil {
 		t.Fatal("Plan persistence must only be attached once")
+	}
+}
+
+func TestFileGraphOwnsRootExclusivelyUntilClose(t *testing.T) {
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "phase3-exclusive"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	first, err := OpenRepositories(root, credential.NewSealer(envelope))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenRepositories(root, credential.NewSealer(envelope)); err == nil {
+		t.Fatal("second File graph opened the same data root")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close must be idempotent: %v", err)
+	}
+	second, err := OpenRepositories(root, credential.NewSealer(envelope))
+	if err != nil {
+		t.Fatalf("open after orderly shutdown: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFileGraphStartupFailureReleasesProcessLock(t *testing.T) {
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "phase3-startup-failure"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "target"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenRepositories(root, credential.NewSealer(envelope)); err == nil {
+		t.Fatal("startup unexpectedly succeeded with an invalid target path")
+	}
+	if err := os.Remove(filepath.Join(root, "target")); err != nil {
+		t.Fatal(err)
+	}
+	graph, err := OpenRepositories(root, credential.NewSealer(envelope))
+	if err != nil {
+		t.Fatalf("process lock leaked after partial startup failure: %v", err)
+	}
+	if err := graph.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

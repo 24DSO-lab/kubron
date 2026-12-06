@@ -519,6 +519,22 @@ func TestRunTerminalAggregationRejectsPartialOrUnknownOutcomes(t *testing.T) {
 	}
 }
 
+func TestLeaseCommandsShareMaximumDurationContract(t *testing.T) {
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	claim := ClaimStepCommand{Owner: owner, RunID: "run-1", StepID: "step-1", WorkerID: "worker-1",
+		ExpectedVersion: 1, CommandID: "claim-1", LeaseDuration: MaxLeaseDuration + time.Nanosecond, Purpose: LeaseExecution}
+	claim.CommandDigest, _ = ClaimStepCommandDigest(claim)
+	if !errors.Is(claim.Validate(), ErrInvalid) {
+		t.Fatal("claim accepted a lease duration above the shared maximum")
+	}
+	renew := RenewLeaseCommand{Owner: owner, StepID: "step-1", WorkerID: "worker-1", FencingToken: 1,
+		ExpectedLeaseRevision: 1, CommandID: "renew-1", LeaseDuration: MaxLeaseDuration + time.Nanosecond}
+	renew.CommandDigest, _ = RenewLeaseCommandDigest(renew)
+	if !errors.Is(renew.Validate(), ErrInvalid) {
+		t.Fatal("renewal accepted a lease duration above the shared maximum")
+	}
+}
+
 func TestTypedCommandDigestsBindVersionAndTransition(t *testing.T) {
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	at := testTime().Add(time.Second)
@@ -942,5 +958,44 @@ func TestReconciledUnknownBlockCanResumeAsFreshAttempt(t *testing.T) {
 	}
 	if s.Attempt() != 3 || s.LastAttemptID() != "" || s.VerificationRef() != "" || s.ResultCode() != "" {
 		t.Fatal("fresh claim retained prior Attempt outcome metadata")
+	}
+}
+
+func TestCreateRunPreservesDistinctLocalAndTechnicalIdentityFacts(t *testing.T) {
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	base := validCommittedPlan(t, owner, 0)
+	for _, tc := range []struct {
+		name     string
+		identity plan.IdentityBinding
+		wantRef  string
+	}{
+		{name: "technical", identity: plan.IdentityBinding{Kind: plan.IdentityBindingTechnical, PrincipalRef: "principal-1", PrincipalRevision: 1, CredentialBindingRef: "credential-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}, wantRef: "credential-1"},
+		{name: "local-user", identity: plan.IdentityBinding{Kind: plan.IdentityBindingLocalUser, LocalUserID: "local-user-1", CredentialVersion: 1, ClusterID: "cluster-1"}, wantRef: "local-user-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := base
+			p.Payload.Identities = []plan.IdentityBinding{tc.identity}
+			digest, err := plan.PayloadDigest(p.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Digest = digest
+			reader, repo := &testPlanReader{p: p}, &captureRunRepository{}
+			ids := 0
+			svc, err := NewCreateRunService(CreateRunServiceDeps{Plans: reader, Authorizer: &allowRunAuthorizer{}, Actions: &allowActionValidator{}, Runs: repo, Clock: func() time.Time { return testTime().Add(2 * time.Second) }, NewID: func() (string, error) { ids++; return fmt.Sprintf("opaque-id-%d", ids), nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest), Provenance: p.Payload.Provenance, RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "identity-launch"}
+			if _, err = svc.CreateRun(context.Background(), cmd); err != nil {
+				t.Fatal(err)
+			}
+			step := repo.existing.Run().StepIDs()
+			_ = step
+			created := repo.request.Steps[0]
+			if created.ClusterID() != "cluster-1" || created.IdentityBindingRef() != tc.wantRef {
+				t.Fatalf("identity facts collapsed: cluster=%q binding=%q", created.ClusterID(), created.IdentityBindingRef())
+			}
+		})
 	}
 }

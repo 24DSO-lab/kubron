@@ -228,6 +228,7 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 	}
 
 	// Reopen every Phase 3 repository and the App composition before reading the Draft again.
+	first.app.shutdown(context.Background())
 	second := openProductionPlanApp(t, root, sealer, catalog, "admin", lifecyclePassword)
 	a2 := second.app
 	reopenedDraft, err := a2.GetPlanDraft(draft.ID)
@@ -243,6 +244,7 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 		t.Fatalf("GetPlan: %v", err)
 	}
 
+	second.app.shutdown(context.Background())
 	third := openProductionPlanApp(t, root, sealer, catalog, "admin", lifecyclePassword)
 	a3 := third.app
 	reopenedPlan, err := a3.GetPlan(committed.ID)
@@ -274,6 +276,7 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 		t.Fatalf("AppendPlanApproval: %v", err)
 	}
 
+	third.app.shutdown(context.Background())
 	fourth := openProductionPlanApp(t, root, sealer, catalog, "reviewer", "phase3-reviewer-password")
 	a4 := fourth.app
 	state, err := a4.GetPlanApprovalState(reopenedPlan.ID)
@@ -288,6 +291,7 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 	if err != nil || len(events) != 1 {
 		t.Fatalf("approval idempotency produced duplicate records: %+v, %v", events, err)
 	}
+	fourth.app.shutdown(context.Background())
 }
 
 func TestWebPostgresPlanServicesAreSessionBoundInProductionApp(t *testing.T) {

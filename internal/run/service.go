@@ -142,7 +142,7 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 			id: StepID(id), owner: p.Owner, runID: run.id, ordinal: uint32(i),
 			actionID: action.Action.ID, actionVersion: action.Action.Version, inputDigest: Digest(action.InputDigest),
 			targetBindingRef: p.Payload.Target.SnapshotRef, targetBindingDigest: Digest(p.Payload.Target.SnapshotDigest),
-			identityBindingRef: identityRef, identityBindingDigest: identityDigest,
+			clusterID: identity.ClusterID, identityBindingRef: identityRef, identityBindingDigest: identityDigest,
 			state: StepPending, version: 1, createdAt: created, updatedAt: created,
 		})
 		run.stepIDs = append(run.stepIDs, StepID(id))
@@ -200,18 +200,19 @@ func stepManifestDigest(steps []Step) (Digest, error) {
 		InputDigest    Digest
 		TargetRef      string
 		TargetDigest   Digest
+		ClusterID      string
 		IdentityRef    string
 		IdentityDigest Digest
 	}
 	items := make([]item, len(steps))
 	for i, s := range steps {
-		items[i] = item{string(s.id), s.ordinal, s.actionID, s.actionVersion, s.inputDigest, s.targetBindingRef, s.targetBindingDigest, s.identityBindingRef, s.identityBindingDigest}
+		items[i] = item{string(s.id), s.ordinal, s.actionID, s.actionVersion, s.inputDigest, s.targetBindingRef, s.targetBindingDigest, s.clusterID, s.identityBindingRef, s.identityBindingDigest}
 	}
 	body, err := json.Marshal(items)
 	if err != nil {
 		return "", ErrInvalid
 	}
-	sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v1\x00"), body...))
+	sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), body...))
 	return Digest("sha256:" + hex.EncodeToString(sum[:])), nil
 }
 func cloneCommittedPlan(in plan.Plan) (plan.Plan, error) {

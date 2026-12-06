@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	run "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 )
 
 func TestOpenRecoversAndRejectsCorruptState(t *testing.T) {
@@ -29,6 +31,7 @@ func TestOpenRecoversAndRejectsCorruptState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	if _, err := store.GetRun(context.Background(), run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}, "missing"); !errors.Is(err, run.ErrNotFound) {
 		t.Fatalf("missing tenant-scoped Run: got %v", err)
 	}
@@ -38,8 +41,15 @@ func TestOpenRecoversAndRejectsCorruptState(t *testing.T) {
 
 	// Reopening the same repository with the same shared coordinator is safe and
 	// exercises journal recovery/strict document validation.
-	if _, err := Open(filepath.Join(root, "runs"), coord, Options{}); err != nil {
+	if err := store.Close(); err != nil {
+		t.Fatalf("close before restart: %v", err)
+	}
+	reopened, err := Open(filepath.Join(root, "runs"), coord, Options{})
+	if err != nil {
 		t.Fatalf("reopen: %v", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := os.WriteFile(filepath.Join(root, "runs", stateFile), []byte(`{"version":1,"runs":[],"steps":[],"attempts":[],"creates":[],"commands":[],"unexpected":true}`), 0o600); err != nil {
@@ -48,24 +58,75 @@ func TestOpenRecoversAndRejectsCorruptState(t *testing.T) {
 	if _, err := Open(filepath.Join(root, "runs"), coord, Options{}); !errors.Is(err, run.ErrUnavailable) {
 		t.Fatalf("corrupt state must fail closed, got %v", err)
 	}
+	// Startup failure after lock acquisition must release ownership.
+	lock, err := fileprocesslock.Open(filepath.Join(root, "runs"))
+	if err != nil {
+		t.Fatalf("startup failure leaked process lock: %v", err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestSharedCoordinatorSerializesIndependentStoreInstances(t *testing.T) {
+func TestProcessOwnershipRejectsIndependentProcess(t *testing.T) {
+	if os.Getenv("KUBRON_RUN_FILESTORE_LOCK_CHILD") == "1" {
+		root := os.Getenv("KUBRON_RUN_FILESTORE_ROOT")
+		coord, err := revisioncoord.OpenFile(filepath.Dir(root))
+		if err != nil {
+			os.Exit(3)
+		}
+		if _, err := Open(root, coord, Options{}); errors.Is(err, run.ErrUnavailable) {
+			os.Exit(0)
+		}
+		os.Exit(2)
+	}
 	root := t.TempDir()
 	coord, err := revisioncoord.OpenFile(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := Open(filepath.Join(root, "runs"), coord, Options{})
+	storeRoot := filepath.Join(root, "runs")
+	owner, err := Open(storeRoot, coord, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := Open(filepath.Join(root, "runs"), coord, Options{})
+	defer owner.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessOwnershipRejectsIndependentProcess$")
+	cmd.Env = append(os.Environ(), "KUBRON_RUN_FILESTORE_LOCK_CHILD=1", "KUBRON_RUN_FILESTORE_ROOT="+storeRoot)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("independent process opened an owned File Run Store: %v: %s", err, output)
+	}
+}
+
+func TestProcessOwnershipRejectsSecondStoreAndAllowsRestart(t *testing.T) {
+	root := t.TempDir()
+	coord, err := revisioncoord.OpenFile(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.coord != second.coord {
+	storeRoot := filepath.Join(root, "runs")
+	first, err := Open(storeRoot, coord, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(storeRoot, coord, Options{}); !errors.Is(err, run.ErrUnavailable) {
+		t.Fatalf("second owner must be rejected, got %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Open(storeRoot, coord, Options{})
+	if err != nil {
+		t.Fatalf("open after orderly shutdown: %v", err)
+	}
+	if second.coord != first.coord {
 		t.Fatal("repositories did not retain the shared coordinator")
+	}
+	if _, err := second.GetRun(context.Background(), run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org"}, "missing"); !errors.Is(err, run.ErrNotFound) {
+		t.Fatalf("new owner cannot serve repository operations: %v", err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -130,6 +191,7 @@ func TestAtomicCreateRunReplayAndTenantIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	p := committedPlan(t, owner)
 	service, err := run.NewCreateRunService(run.CreateRunServiceDeps{Plans: planReader{p}, Authorizer: allowAuthorizer{}, Actions: allowActions{}, Runs: store, Clock: clock})
@@ -160,8 +222,15 @@ func TestAtomicCreateRunReplayAndTenantIsolation(t *testing.T) {
 	if _, err := store.ResolveCreateRunIdempotency(context.Background(), owner, "launch-1", changed); !errors.Is(err, run.ErrIdempotencyConflict) {
 		t.Fatalf("changed digest must conflict: %v", err)
 	}
-	if _, err := Open(filepath.Join(root, "runs"), coord, Options{Clock: clock}); err != nil {
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(filepath.Join(root, "runs"), coord, Options{Clock: clock})
+	if err != nil {
 		t.Fatalf("restart reopen: %v", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -178,6 +247,7 @@ func TestConcurrentClaimsAreSerializedAndFenceStaleWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	p := committedPlan(t, owner)
 	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{Plans: planReader{p}, Authorizer: allowAuthorizer{}, Actions: allowActions{}, Runs: store, Clock: clock})
@@ -221,11 +291,48 @@ func TestConcurrentClaimsAreSerializedAndFenceStaleWorker(t *testing.T) {
 	if wins != 1 {
 		t.Fatalf("successful claims=%d, want exactly one", wins)
 	}
+	startedRun, err := store.GetRun(context.Background(), owner, created.Run().ID())
+	if err != nil || startedRun.State() != run.RunRunning || startedRun.Version() != created.Run().Version()+1 {
+		t.Fatalf("first claim did not atomically start Run: state=%s version=%d err=%v", startedRun.State(), startedRun.Version(), err)
+	}
 	claimed, err := store.GetStep(context.Background(), owner, step.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldLease := claimed.Lease()
+	clockMu.Lock()
+	now = now.Add(10 * time.Second)
+	clockMu.Unlock()
+	renew := run.RenewLeaseCommand{Owner: owner, StepID: step.ID(), WorkerID: oldLease.Owner(), FencingToken: oldLease.FencingToken(), ExpectedLeaseRevision: oldLease.Revision(), CommandID: "renew-success", LeaseDuration: time.Minute}
+	renew.CommandDigest, err = run.RenewLeaseCommandDigest(renew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed, err := store.RenewLease(context.Background(), renew)
+	if err != nil {
+		t.Fatalf("valid lease renewal: %v", err)
+	}
+	if renewed.Lease().FencingToken() != oldLease.FencingToken() || renewed.Lease().Revision() != oldLease.Revision()+1 || !renewed.Lease().ExpiresAt().After(oldLease.ExpiresAt()) {
+		t.Fatalf("renewal changed fencing or failed to advance revision/expiry: before=%+v after=%+v", oldLease, renewed.Lease())
+	}
+	oldLease = renewed.Lease()
+	for _, tc := range []struct {
+		name   string
+		worker run.WorkerID
+		token  uint64
+	}{
+		{name: "stale-owner", worker: "other-worker", token: oldLease.FencingToken()},
+		{name: "wrong-fencing-token", worker: oldLease.Owner(), token: oldLease.FencingToken() + 1},
+	} {
+		cmd := run.RenewLeaseCommand{Owner: owner, StepID: step.ID(), WorkerID: tc.worker, FencingToken: tc.token, ExpectedLeaseRevision: oldLease.Revision(), CommandID: run.CommandID("renew-negative-" + tc.name), LeaseDuration: time.Minute}
+		cmd.CommandDigest, err = run.RenewLeaseCommandDigest(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.RenewLease(context.Background(), cmd); !errors.Is(err, run.ErrLeaseLost) {
+			t.Fatalf("%s renewal was not rejected: %v", tc.name, err)
+		}
+	}
 	clockMu.Lock()
 	now = oldLease.ExpiresAt().Add(time.Second)
 	clockMu.Unlock()
@@ -279,6 +386,7 @@ func TestCancellationWinsDispatchSerializationBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	p := committedPlan(t, owner)
 	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{Plans: planReader{p}, Authorizer: allowAuthorizer{}, Actions: allowActions{}, Runs: store, Clock: clock})
@@ -325,7 +433,14 @@ func TestCancellationWinsDispatchSerializationBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cancel := run.CancelRunCommand{Owner: owner, RunID: created.Run().ID(), ExpectedVersion: created.Run().Version(), CommandID: "cancel-run", ReasonCode: "user_requested", RequestedAt: base.Add(4 * time.Second)}
+	loadedAttempt, err := store.GetAttempt(context.Background(), owner, step.ID(), attempt.ID())
+	if err != nil || loadedAttempt.ID() != attempt.ID() || loadedAttempt.FencingToken() != attempt.FencingToken() {
+		t.Fatalf("tenant-scoped GetAttempt = %+v, %v", loadedAttempt, err)
+	}
+	if _, err := store.GetAttempt(context.Background(), run.OwnerScope{Kind: "organization", OrganizationID: "other-org"}, step.ID(), attempt.ID()); !errors.Is(err, run.ErrNotFound) {
+		t.Fatalf("cross-tenant GetAttempt must be indistinguishable from missing: %v", err)
+	}
+	cancel := run.CancelRunCommand{Owner: owner, RunID: created.Run().ID(), ExpectedVersion: created.Run().Version() + 1, CommandID: "cancel-run", ReasonCode: "user_requested", RequestedAt: base.Add(4 * time.Second)}
 	cancel.CommandDigest, err = run.CancelRunCommandDigest(cancel)
 	if err != nil {
 		t.Fatal(err)
@@ -360,6 +475,7 @@ func TestRestartRecoveryReturnsUndispatchedClaimToPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	p := committedPlan(t, owner)
 	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{Plans: planReader{p}, Authorizer: allowAuthorizer{}, Actions: allowActions{}, Runs: store, Clock: clock})
@@ -381,12 +497,24 @@ func TestRestartRecoveryReturnsUndispatchedClaimToPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	recoveryAt := claimed.Lease().ExpiresAt().Add(time.Second)
-	reconcile := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version(), ExpectedStepVersion: claimed.Step().Version(), LeaseRevision: claimed.Lease().Revision() + 1, CommandID: "recover-pending", WorkerID: "recovery-worker", FencingToken: claimed.Lease().FencingToken() + 1, EvidenceRef: "recovery-evidence", AuditEventID: "recovery-audit", Outcome: run.StepPending, ReasonCode: "process_restarted", ReconciledAt: recoveryAt}
+	reconcile := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: claimed.Step().Version(), LeaseRevision: claimed.Lease().Revision() + 1, CommandID: "classify-interrupted-pending", WorkerID: "recovery-worker", FencingToken: claimed.Lease().FencingToken() + 1, EvidenceRef: "recovery-evidence", AuditEventID: "recovery-audit", Outcome: run.StepInterrupted, ReasonCode: "process_restarted", ReconciledAt: recoveryAt}
 	reconcile.CommandDigest, err = run.ReconcileCommandDigest(reconcile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := store.ReconcileInterrupted(context.Background(), reconcile)
+	interrupted, err := store.ReconcileInterrupted(context.Background(), reconcile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if interrupted.Step().State() != run.StepInterrupted || interrupted.Step().DispatchCommitted() || interrupted.Step().Lease().Purpose() != run.LeaseReconciliation {
+		t.Fatalf("interrupted classification was not durably preserved: %+v", interrupted.Step())
+	}
+	settle := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().Lease().Revision(), CommandID: "settle-interrupted-pending", WorkerID: "recovery-worker", FencingToken: interrupted.Step().Lease().FencingToken(), EvidenceRef: "no-dispatch-confirmed", AuditEventID: "audit-no-dispatch", Outcome: run.StepPending, ReconciledAt: recoveryAt.Add(time.Second)}
+	settle.CommandDigest, err = run.ReconcileCommandDigest(settle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := store.ReconcileInterrupted(context.Background(), settle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,6 +537,7 @@ func TestRestartRecoveryClassifiesDispatchedClaimAsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	p := committedPlan(t, owner)
 	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{Plans: planReader{p}, Authorizer: allowAuthorizer{}, Actions: allowActions{}, Runs: store, Clock: clock})
@@ -476,12 +605,24 @@ func TestRestartRecoveryClassifiesDispatchedClaimAsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconcile := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version(), ExpectedStepVersion: current.Version(), LeaseRevision: claimed.Lease().Revision() + 1, CommandID: "recover-unknown", WorkerID: "recovery-worker", FencingToken: claimed.Lease().FencingToken() + 1, EvidenceRef: "recovery-evidence", AuditEventID: "recovery-audit", Outcome: run.StepUnknown, ReasonCode: "outcome_unknown", ReconciledAt: recoveryAt}
+	reconcile := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: current.Version(), LeaseRevision: claimed.Lease().Revision() + 1, CommandID: "classify-interrupted-unknown", WorkerID: "recovery-worker", FencingToken: claimed.Lease().FencingToken() + 1, EvidenceRef: "recovery-evidence", AuditEventID: "recovery-audit", Outcome: run.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", ReconciledAt: recoveryAt}
 	reconcile.CommandDigest, err = run.ReconcileCommandDigest(reconcile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := store.ReconcileInterrupted(context.Background(), reconcile)
+	interrupted, err := store.ReconcileInterrupted(context.Background(), reconcile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if interrupted.Step().State() != run.StepInterrupted || !interrupted.Step().DispatchCommitted() || interrupted.Step().Lease().Purpose() != run.LeaseReconciliation {
+		t.Fatalf("dispatched interruption was not durably preserved: %+v", interrupted.Step())
+	}
+	settle := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().Lease().Revision(), CommandID: "settle-interrupted-unknown", WorkerID: "recovery-worker", FencingToken: interrupted.Step().Lease().FencingToken(), EvidenceRef: "outcome-still-unknown", AuditEventID: "audit-unknown", Outcome: run.StepUnknown, ReasonCode: "outcome_unknown", ReconciledAt: recoveryAt.Add(time.Second)}
+	settle.CommandDigest, err = run.ReconcileCommandDigest(settle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := store.ReconcileInterrupted(context.Background(), settle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,6 +643,7 @@ func TestUnknownOutcomeCanBeResolvedWithFencedFreshEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	p := committedPlan(t, owner)
 	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{Plans: planReader{p}, Authorizer: allowAuthorizer{}, Actions: allowActions{}, Runs: store, Clock: clock})
@@ -595,7 +737,7 @@ func TestUnknownOutcomeCanBeResolvedWithFencedFreshEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconcile := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version(), ExpectedStepVersion: unknownReceipt.Step().Version(), LeaseRevision: claimed.Lease().Revision() + 1, CommandID: "resolve-unknown", WorkerID: "recovery-worker", FencingToken: claimed.Lease().FencingToken() + 1, EvidenceRef: "fresh-verification", AuditEventID: "audit-confirmed", Outcome: run.StepSucceeded, ReconciledAt: base.Add(7 * time.Second)}
+	reconcile := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: unknownReceipt.Step().Version(), LeaseRevision: claimed.Lease().Revision() + 1, CommandID: "resolve-unknown", WorkerID: "recovery-worker", FencingToken: claimed.Lease().FencingToken() + 1, EvidenceRef: "fresh-verification", AuditEventID: "audit-confirmed", Outcome: run.StepSucceeded, ReconciledAt: base.Add(7 * time.Second)}
 	reconcile.CommandDigest, err = run.ReconcileCommandDigest(reconcile)
 	if err != nil {
 		t.Fatal(err)

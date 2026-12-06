@@ -36,7 +36,7 @@ func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID,
 	stepSnap := runDomain.StepSnapshot{
 		ID: stepID, Owner: owner, RunID: runID, Ordinal: 0, ActionID: "action.test", ActionVersion: 1,
 		InputDigest: digest, TargetBindingRef: "target-ref", TargetBindingDigest: digest,
-		IdentityBindingRef: "identity-ref", IdentityBindingDigest: digest,
+		ClusterID: "cluster-id", IdentityBindingRef: "identity-ref", IdentityBindingDigest: digest,
 		State: runDomain.StepPending, Version: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	runRaw, err := json.Marshal(runSnap)
@@ -76,6 +76,10 @@ func TestPostgresRunClaimIsAtomicAndIdempotent(t *testing.T) {
 	if first.Step().Version() != 2 || first.Lease().FencingToken() != 1 || first.AttemptNumber() != 1 {
 		t.Fatalf("unexpected claim: %+v", first)
 	}
+	startedRun, err := repo.GetRun(context.Background(), owner, runID)
+	if err != nil || startedRun.State() != runDomain.RunRunning || startedRun.Version() != 2 {
+		t.Fatalf("first claim did not atomically start Run: state=%s version=%d err=%v", startedRun.State(), startedRun.Version(), err)
+	}
 	var reservations int
 	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM durable_attempt_reservations WHERE step_id=$1 AND attempt_number=1 AND status='reserved'`, string(stepID)).Scan(&reservations); err != nil {
 		t.Fatal(err)
@@ -83,6 +87,36 @@ func TestPostgresRunClaimIsAtomicAndIdempotent(t *testing.T) {
 	if reservations != 1 {
 		t.Fatalf("claim must durably reserve exactly one attempt, got %d", reservations)
 	}
+	renew := runDomain.RenewLeaseCommand{Owner: owner, StepID: stepID, WorkerID: first.Lease().Owner(), FencingToken: first.Lease().FencingToken(), ExpectedLeaseRevision: first.Lease().Revision(), CommandID: "claim-renew", LeaseDuration: 30 * time.Second}
+	renew.CommandDigest, err = runDomain.RenewLeaseCommandDigest(renew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed, err := repo.RenewLease(context.Background(), renew)
+	if err != nil {
+		t.Fatalf("valid PostgreSQL lease renewal: %v", err)
+	}
+	if renewed.Lease().FencingToken() != first.Lease().FencingToken() || renewed.Lease().Revision() != first.Lease().Revision()+1 || !renewed.Lease().ExpiresAt().After(first.Lease().ExpiresAt()) {
+		t.Fatalf("PostgreSQL renewal changed fence or failed to advance revision/expiry: before=%+v after=%+v", first.Lease(), renewed.Lease())
+	}
+	for _, tc := range []struct {
+		name   string
+		worker runDomain.WorkerID
+		token  uint64
+	}{
+		{name: "stale-owner", worker: "other-worker", token: renewed.Lease().FencingToken()},
+		{name: "wrong-fencing-token", worker: renewed.Lease().Owner(), token: renewed.Lease().FencingToken() + 1},
+	} {
+		bad := runDomain.RenewLeaseCommand{Owner: owner, StepID: stepID, WorkerID: tc.worker, FencingToken: tc.token, ExpectedLeaseRevision: renewed.Lease().Revision(), CommandID: runDomain.CommandID("claim-renew-negative-" + tc.name), LeaseDuration: 30 * time.Second}
+		bad.CommandDigest, err = runDomain.RenewLeaseCommandDigest(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.RenewLease(context.Background(), bad); !errors.Is(err, runDomain.ErrLeaseLost) {
+			t.Fatalf("%s renewal was not rejected: %v", tc.name, err)
+		}
+	}
+
 	replayed, err := repo.ClaimStep(context.Background(), cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -136,6 +170,13 @@ func TestPostgresRunClaimIsAtomicAndIdempotent(t *testing.T) {
 	}
 	if recorded != 1 {
 		t.Fatalf("intent must consume the durable reservation, got %d", recorded)
+	}
+	loadedAttempt, err := repo.GetAttempt(context.Background(), owner, stepID, attempt.ID())
+	if err != nil || loadedAttempt.ID() != attempt.ID() || loadedAttempt.FencingToken() != attempt.FencingToken() {
+		t.Fatalf("tenant-scoped GetAttempt = %+v, %v", loadedAttempt, err)
+	}
+	if _, err := repo.GetAttempt(context.Background(), runDomain.OwnerScope{Kind: "organization", OrganizationID: "other-org"}, stepID, attempt.ID()); !errors.Is(err, runDomain.ErrNotFound) {
+		t.Fatalf("cross-tenant GetAttempt must be indistinguishable from missing: %v", err)
 	}
 }
 
@@ -356,6 +397,19 @@ func TestPostgresCancelAndClaimShareRunSerializationBoundary(t *testing.T) {
 	go func() { defer wg.Done(); _, claimErr = r2.ClaimStep(context.Background(), claim) }()
 	go func() { defer wg.Done(); _, cancelErr = r1.RequestCancel(context.Background(), cancel) }()
 	wg.Wait()
+	if errors.Is(cancelErr, runDomain.ErrVersionConflict) && claimErr == nil {
+		currentRun, getErr := r1.GetRun(context.Background(), owner, runID)
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		cancel.ExpectedVersion = currentRun.Version()
+		cancel.CommandID = "cancel-run-after-start"
+		cancel.CommandDigest, err = runDomain.CancelRunCommandDigest(cancel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, cancelErr = r1.RequestCancel(context.Background(), cancel)
+	}
 	if cancelErr != nil {
 		t.Fatalf("cancel request failed: %v", cancelErr)
 	}
@@ -393,12 +447,24 @@ func TestPostgresExpiredUndispatchedLeaseRecoversBeforeReclaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	reconcile := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 1, ExpectedStepVersion: claimed.Step().Version(), LeaseRevision: 2, CommandID: "recover-expired-claim", WorkerID: "reconciler", FencingToken: 2, EvidenceRef: "no-dispatch-evidence", AuditEventID: "audit-recovery", Outcome: runDomain.StepPending, ReconciledAt: time.Now().UTC()}
+	reconcile := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 1, ExpectedStepVersion: claimed.Step().Version(), LeaseRevision: 2, CommandID: "classify-expired-claim", WorkerID: "reconciler", FencingToken: 2, EvidenceRef: "no-dispatch-evidence", AuditEventID: "audit-recovery", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost", ReconciledAt: time.Now().UTC()}
 	reconcile.CommandDigest, err = runDomain.ReconcileCommandDigest(reconcile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := repo.ReconcileInterrupted(context.Background(), reconcile)
+	interrupted, err := repo.ReconcileInterrupted(context.Background(), reconcile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if interrupted.Step().State() != runDomain.StepInterrupted || !interrupted.Step().Lease().Empty() && interrupted.Step().Lease().Purpose() != runDomain.LeaseReconciliation || interrupted.Step().LastFencingToken() != 2 {
+		t.Fatalf("interrupted classification was not durable: %+v", interrupted.Step())
+	}
+	settle := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 1, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().Lease().Revision(), CommandID: "settle-expired-claim", WorkerID: "reconciler", FencingToken: interrupted.Step().Lease().FencingToken(), EvidenceRef: "no-dispatch-confirmed", AuditEventID: "audit-settle", Outcome: runDomain.StepPending, ReconciledAt: time.Now().UTC()}
+	settle.CommandDigest, err = runDomain.ReconcileCommandDigest(settle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := repo.ReconcileInterrupted(context.Background(), settle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +495,7 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	actor := plan.ActorRef{Kind: "user", ID: "initiator"}
 	provenance := plan.Provenance{Initiator: actor, TriggerKind: "manual", CreatedAt: now.Add(-3 * time.Minute)}
 	runSnap := runDomain.RunSnapshot{ID: runID, Owner: owner, PlanID: "plan-dispatch-fixture", PlanDigest: digest, PlanSchemaVersion: 1, Initiator: actor, Trigger: provenance, RequestedBy: actor, IdempotencyKey: "dispatch-fixture-key", RequestDigest: digest, RequestCanonicalizationVersion: 1, RequestDigestAlgorithm: "sha256", State: runDomain.RunRunning, Version: 2, CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-time.Minute), StartedAt: now.Add(-2 * time.Minute), ExpiresAt: now.Add(time.Hour), StepIDs: []runDomain.StepID{stepID}, ManifestDigest: digest}
-	stepSnap := runDomain.StepSnapshot{ID: stepID, Owner: owner, RunID: runID, Ordinal: 0, ActionID: "action.test", ActionVersion: 1, InputDigest: digest, TargetBindingRef: "target-ref", TargetBindingDigest: digest, IdentityBindingRef: "identity-ref", IdentityBindingDigest: digest, State: runDomain.StepExecuting, Version: 3, Attempt: 1, CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-time.Minute), StartedAt: now.Add(-2 * time.Minute), Lease: runDomain.LeaseSnapshot{Owner: "old-worker", ExpiresAt: now.Add(-30 * time.Second), FencingToken: 1, Revision: 1, Purpose: runDomain.LeaseExecution}, IntentAuditEventID: "audit-intent-fixture", LastAttemptID: attemptID, DispatchCommitted: true, LastFencingToken: 1, LastLeaseRevision: 1}
+	stepSnap := runDomain.StepSnapshot{ID: stepID, Owner: owner, RunID: runID, Ordinal: 0, ActionID: "action.test", ActionVersion: 1, InputDigest: digest, TargetBindingRef: "target-ref", TargetBindingDigest: digest, ClusterID: "cluster-id", IdentityBindingRef: "identity-ref", IdentityBindingDigest: digest, State: runDomain.StepExecuting, Version: 3, Attempt: 1, CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-time.Minute), StartedAt: now.Add(-2 * time.Minute), Lease: runDomain.LeaseSnapshot{Owner: "old-worker", ExpiresAt: now.Add(-30 * time.Second), FencingToken: 1, Revision: 1, Purpose: runDomain.LeaseExecution}, IntentAuditEventID: "audit-intent-fixture", LastAttemptID: attemptID, DispatchCommitted: true, LastFencingToken: 1, LastLeaseRevision: 1}
 	attemptSnap := runDomain.AttemptSnapshot{ID: attemptID, StepID: stepID, Number: 1, ActionID: "action.test", ActionVersion: 1, InputDigest: digest, WorkerID: "old-worker", FencingToken: 1, IntentAt: now.Add(-2 * time.Minute), DispatchCommittedAt: now.Add(-time.Minute)}
 	runRaw, _ := json.Marshal(runSnap)
 	stepRaw, _ := json.Marshal(stepSnap)
@@ -451,12 +517,24 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "reconcile-dispatched", WorkerID: "recovery-worker", FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile", Outcome: runDomain.StepUnknown, ReasonCode: "external_outcome_unknown", ReconciledAt: time.Now().UTC()}
+	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker", FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", ReconciledAt: time.Now().UTC()}
 	command.CommandDigest, err = runDomain.ReconcileCommandDigest(command)
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := repo.ReconcileInterrupted(ctx, command)
+	interrupted, err := repo.ReconcileInterrupted(ctx, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if interrupted.Step().State() != runDomain.StepInterrupted || !interrupted.Step().DispatchCommitted() || interrupted.Step().Lease().Purpose() != runDomain.LeaseReconciliation {
+		t.Fatalf("dispatched interruption was not preserved: %+v", interrupted.Step())
+	}
+	settle := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().Lease().Revision(), CommandID: "settle-dispatched-unknown", WorkerID: "recovery-worker", FencingToken: interrupted.Step().Lease().FencingToken(), EvidenceRef: "still-unknown", AuditEventID: "audit-unknown", Outcome: runDomain.StepUnknown, ReasonCode: "external_outcome_unknown", ReconciledAt: time.Now().UTC()}
+	settle.CommandDigest, err = runDomain.ReconcileCommandDigest(settle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := repo.ReconcileInterrupted(ctx, settle)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 	wailsplatform "github.com/24DSO-lab/kubron/internal/platform/wails"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
 
@@ -25,6 +26,14 @@ import (
 // services remain unavailable rather than falling back to independent repositories.
 func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform.Platform) {
 	dir := k8s.GetKubronDir()
+	processLock, lockErr := fileprocesslock.Open(dir)
+	if lockErr != nil {
+		app.SetFileOwnershipError(a, lockErr)
+		app.SetStore(a, nil)
+		slog.Error("desktop: File data root cannot be opened exclusively", "error", lockErr)
+		return
+	}
+	app.SetFileProcessLock(a, processLock)
 	baseStore := store.NewFile(dir)
 	app.SetStore(a, store.WithUnavailablePhase3Graph(baseStore))
 	// «Report a problem»: the report goes to the receiver of the project, and one that cannot be delivered waits in this
@@ -46,7 +55,7 @@ func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform
 	// Mail settings for «Report a problem»: the password is sealed with the same envelope. Without the master key the
 	// button still works from the environment (KUBRON_BUGREPORT_SMTP_*), but nothing can be saved.
 	app.SetBugReport(a, app.NewBugReportStore(filepath.Join(dir, "bugreport.json"), env))
-	graph, err := phase3file.OpenRepositories(dir, credential.NewSealer(env))
+	graph, err := phase3file.OpenRepositoriesWithLock(dir, credential.NewSealer(env), processLock)
 	if err != nil {
 		slog.Error("phase 3: the shared file repository graph cannot be opened", "error", err.Error())
 		return

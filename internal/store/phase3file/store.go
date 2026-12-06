@@ -9,6 +9,7 @@ package phase3file
 import (
 	"context"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/authorization"
@@ -18,7 +19,10 @@ import (
 	"github.com/24DSO-lab/kubron/internal/plan"
 	planfile "github.com/24DSO-lab/kubron/internal/plan/filestore"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+	"github.com/24DSO-lab/kubron/internal/run"
+	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
 	"github.com/24DSO-lab/kubron/internal/store/autonomyrepo"
+	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 	"github.com/24DSO-lab/kubron/internal/store/filetarget"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -34,6 +38,9 @@ type Store struct {
 	Authorization *authorization.FileBackend
 	Credentials   *filestore.Store
 	Plans         *planfile.Store
+	Runs          *runfile.Store
+	processLock   *fileprocesslock.Lock
+	closeMu       sync.Mutex
 }
 
 // OpenRepositories opens all domain repositories around one durable coordinator.
@@ -43,6 +50,29 @@ func OpenRepositories(root string, sealer *credential.Sealer) (*Store, error) {
 	if root == "" || sealer == nil {
 		return nil, revisioncoord.ErrUnavailable
 	}
+	processLock, err := fileprocesslock.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	return openRepositories(root, sealer, processLock, true)
+}
+
+// OpenRepositoriesWithLock composes repositories under an already-held root lock.
+// The caller retains lock ownership and must release it only after the App runtime stops.
+func OpenRepositoriesWithLock(root string, sealer *credential.Sealer, processLock *fileprocesslock.Lock) (*Store, error) {
+	if root == "" || sealer == nil || processLock == nil || !processLock.Owns(root) {
+		return nil, revisioncoord.ErrUnavailable
+	}
+	return openRepositories(root, sealer, processLock, false)
+}
+
+func openRepositories(root string, sealer *credential.Sealer, processLock *fileprocesslock.Lock, ownLock bool) (*Store, error) {
+	cleanup := true
+	defer func() {
+		if cleanup && ownLock {
+			_ = processLock.Close()
+		}
+	}()
 	coord, err := revisioncoord.OpenFile(root)
 	if err != nil {
 		return nil, err
@@ -67,9 +97,41 @@ func OpenRepositories(root string, sealer *credential.Sealer) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	runs, err := runfile.OpenWithLock(root, coord, runfile.Options{}, processLock)
+	if err != nil {
+		return nil, err
+	}
+	cleanup = false
 	return &Store{
-		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds,
+		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Runs: runs,
+		processLock: func() *fileprocesslock.Lock {
+			if ownLock {
+				return processLock
+			}
+			return nil
+		}(),
 	}, nil
+}
+
+// Close releases the process-wide ownership guard after all repositories stop being used.
+// It is idempotent and must be called only from the owning application process shutdown.
+func (s *Store) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	if s.Runs != nil {
+		if err := s.Runs.Close(); err != nil {
+			return err
+		}
+	}
+	if s.processLock == nil {
+		return nil
+	}
+	lock := s.processLock
+	s.processLock = nil
+	return lock.Close()
 }
 
 // OpenPlans attaches Plan persistence after the trusted source validator has been built.
@@ -98,12 +160,16 @@ func Open(root string, sealer *credential.Sealer, revisions interface {
 		return nil, err
 	}
 	if err := s.OpenPlans(revisions, clock); err != nil {
+		_ = s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
 var _ target.Backend = (*filetarget.Backend)(nil)
+var _ run.RunRepository = (*runfile.Store)(nil)
+var _ run.StepRepository = (*runfile.Store)(nil)
+var _ run.RecoveryRepository = (*runfile.Store)(nil)
 
 type localFenceValidator struct {
 	coord    *revisioncoord.Coordinator

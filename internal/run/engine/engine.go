@@ -36,6 +36,9 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 	if err := validateRequest(req); err != nil {
 		return Result{}, err
 	}
+	if interval := e.deps.HeartbeatInterval; interval > 0 && interval >= req.LeaseDuration-req.LeaseDuration/3 {
+		return Result{}, fmt.Errorf("%w: heartbeat interval exceeds safe lease window", ErrIntegrity)
+	}
 	now := e.deps.Clock().UTC().Round(0)
 	claim, err := e.deps.Repository.ClaimNextStep(ctx, ClaimRequest{
 		Owner: req.Owner, RunID: req.RunID, WorkerID: req.WorkerID, LeaseUntil: now.Add(req.LeaseDuration),
@@ -43,10 +46,17 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	heartbeat, execCtx := e.startLeaseHeartbeat(ctx, req, claim.Step)
+	defer heartbeat.close()
+	claim.Step.Lease = heartbeat.current()
+	ctx = execCtx
 	if err := e.validateClaim(ctx, claim); err != nil {
-		_, blockErr := e.deps.Repository.BlockUndispatchedStep(ctx, BlockRequest{
-			Owner: req.Owner, RunID: claim.Run.ID, StepID: claim.Step.ID, ExpectedVersion: claim.Step.Version,
-			WorkerID: req.WorkerID, FencingToken: claim.Step.Lease.FencingToken, ReasonCode: "plan_integrity_invalid",
+		blockErr := heartbeat.withLease(func(lease Lease) error {
+			_, err := e.deps.Repository.BlockUndispatchedStep(ctx, BlockRequest{
+				Owner: req.Owner, RunID: claim.Run.ID, StepID: claim.Step.ID, ExpectedVersion: claim.Step.Version,
+				WorkerID: req.WorkerID, FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, ReasonCode: "plan_integrity_invalid",
+			})
+			return err
 		})
 		if blockErr != nil {
 			return Result{}, blockErr
@@ -55,22 +65,22 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 	}
 	contract, err := e.deps.Catalog.Resolve(ctx, claim.Step.Action)
 	if err != nil {
-		return e.block(ctx, claim, req, "action_unavailable", err)
+		return e.block(ctx, heartbeat, claim, req, "action_unavailable", err)
 	}
 	if contract.Action != claim.Step.Action || !contract.ReadOnly || !contract.SideEffectFree ||
 		contract.Timeout <= 0 || !validRetryClass(contract.Retry) {
-		return e.block(ctx, claim, req, "action_not_phase4_safe", ErrUnsafeAction)
+		return e.block(ctx, heartbeat, claim, req, "action_not_phase4_safe", ErrUnsafeAction)
 	}
 	decision, err := e.deps.Security.Revalidate(ctx, SecurityRequest{Run: claim.Run, Step: claim.Step, Plan: claim.Plan, Action: contract})
 	if err != nil || !validDecision(decision, e.deps.Clock()) {
 		if err == nil {
 			err = ErrBlocked
 		}
-		return e.block(ctx, claim, req, "security_revalidation_denied", err)
+		return e.block(ctx, heartbeat, claim, req, "security_revalidation_denied", err)
 	}
 	call, err := makeCall(claim, contract, decision)
 	if err != nil {
-		return e.block(ctx, claim, req, "plan_integrity_invalid", err)
+		return e.block(ctx, heartbeat, claim, req, "plan_integrity_invalid", err)
 	}
 
 	actionCtx, cancel := context.WithTimeout(ctx, contract.Timeout)
@@ -80,7 +90,7 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		if err == nil {
 			err = ErrBlocked
 		}
-		return e.block(ctx, claim, req, "precondition_unavailable", err)
+		return e.block(ctx, heartbeat, claim, req, "precondition_unavailable", err)
 	}
 
 	// Revalidate immediately before dispatch; approval, identity, credential, policy and target
@@ -90,15 +100,22 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		if err == nil {
 			err = ErrBlocked
 		}
-		return e.block(ctx, claim, req, "security_revalidation_denied", err)
+		return e.block(ctx, heartbeat, claim, req, "security_revalidation_denied", err)
 	}
 	call.DecisionRef = decision.DecisionRef
 
 	attemptID := stableID("attempt", claim.Run.ID, claim.Step.ID, fmt.Sprint(claim.Step.Attempt+1), fmt.Sprint(claim.Step.Lease.FencingToken))
 	auditID := stableID("audit", attemptID)
-	step, attempt, err := e.deps.Repository.BeginStepIntent(ctx, IntentRequest{
-		Owner: req.Owner, RunID: claim.Run.ID, StepID: claim.Step.ID, ExpectedVersion: claim.Step.Version,
-		WorkerID: req.WorkerID, FencingToken: claim.Step.Lease.FencingToken, AttemptID: attemptID, AuditEventID: auditID, At: e.deps.Clock().UTC(),
+	var step Step
+	var attempt Attempt
+	err = heartbeat.withLease(func(lease Lease) error {
+		var beginErr error
+		step, attempt, beginErr = e.deps.Repository.BeginStepIntent(ctx, IntentRequest{
+			Owner: req.Owner, RunID: claim.Run.ID, StepID: claim.Step.ID, ExpectedVersion: claim.Step.Version,
+			WorkerID: req.WorkerID, FencingToken: lease.FencingToken, LeaseRevision: lease.Revision,
+			AttemptID: attemptID, AuditEventID: auditID, At: e.deps.Clock().UTC(),
+		})
+		return beginErr
 	})
 	if err != nil {
 		return Result{}, err
@@ -112,9 +129,14 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	if err := e.appendIntent(ctx, req.Owner, intent); err != nil {
-		blocked, blockErr := e.deps.Repository.BlockUndispatchedStep(context.WithoutCancel(ctx), BlockRequest{
-			Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
-			FencingToken: step.Lease.FencingToken, ReasonCode: "audit_intent_unavailable",
+		var blocked Step
+		blockErr := heartbeat.withLease(func(lease Lease) error {
+			var blockErr error
+			blocked, blockErr = e.deps.Repository.BlockUndispatchedStep(context.WithoutCancel(ctx), BlockRequest{
+				Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+				FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, ReasonCode: "audit_intent_unavailable",
+			})
+			return blockErr
 		})
 		if blockErr != nil {
 			return Result{}, blockErr
@@ -123,37 +145,56 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 	}
 	// This fenced CAS is the durable dispatch boundary. Cancellation racing this call is
 	// linearized by the repository: cancellation first rejects dispatch; dispatch first may proceed.
-	step, err = e.deps.Repository.MarkDispatchBoundary(ctx, DispatchRequest{
-		Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
-		FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, At: e.deps.Clock().UTC(),
+	err = heartbeat.withLease(func(lease Lease) error {
+		var dispatchErr error
+		step, dispatchErr = e.deps.Repository.MarkDispatchBoundary(ctx, DispatchRequest{
+			Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+			FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, AttemptID: attempt.ID, At: e.deps.Clock().UTC(),
+		})
+		return dispatchErr
 	})
 	if err != nil {
 		return Result{Run: claim.Run, Step: step}, err
 	}
 	if step.State != StepExecuting || !step.DispatchStarted {
-		return e.unknown(ctx, claim, step, req, "dispatch_boundary_integrity", ErrIntegrity)
+		return e.unknown(ctx, heartbeat, claim, step, req, "dispatch_boundary_integrity", ErrIntegrity)
 	}
 	// Re-check the authoritative fence immediately before handing control to the Runner.
 	// If it was lost after the durable boundary, the outcome is conservatively reconciled.
-	if err := e.deps.Repository.ValidateFence(ctx, req.Owner, claim.Run.ID, step.ID, req.WorkerID, step.Lease.FencingToken); err != nil {
-		return e.unknown(ctx, claim, step, req, "worker_fenced_at_dispatch", err)
+	err = heartbeat.withLease(func(lease Lease) error {
+		return e.deps.Repository.ValidateFence(ctx, req.Owner, claim.Run.ID, step.ID, req.WorkerID, lease.FencingToken, lease.Revision)
+	})
+	if err != nil {
+		if errors.Is(err, ErrFenced) {
+			return Result{Run: claim.Run, Step: step, Dispatched: true, Unknown: true}, err
+		}
+		return e.unknown(ctx, heartbeat, claim, step, req, "worker_fenced_at_dispatch", err)
 	}
 	call.AttemptID, call.FencingToken = attempt.ID, step.Lease.FencingToken
+	if err := heartbeat.err(); err != nil {
+		return Result{Run: claim.Run, Step: step}, err
+	}
 
 	actionCtx, cancel = context.WithTimeout(ctx, contract.Timeout)
 	invocation, invokeErr := e.deps.Runner.Invoke(actionCtx, call)
 	cancel()
+	if err := heartbeat.err(); err != nil {
+		return Result{Run: claim.Run, Step: step, Dispatched: true, Unknown: true}, err
+	}
 	if invokeErr != nil || !invocation.Completed {
 		if invocation.DefinitivelyNotDispatched && contract.Retry == RetryOnlyIfNotDispatched {
-			return e.recordDefinitiveFailure(ctx, claim, step, attempt, req, auditID, "action_not_dispatched")
+			return e.recordDefinitiveFailure(ctx, heartbeat, claim, step, attempt, req, auditID, "action_not_dispatched")
 		}
-		return e.unknown(ctx, claim, step, req, "dispatch_outcome_ambiguous", invokeErr)
+		return e.unknown(ctx, heartbeat, claim, step, req, "dispatch_outcome_ambiguous", invokeErr)
 	}
 	actionCtx, cancel = context.WithTimeout(ctx, contract.Timeout)
 	verification, verifyErr := e.deps.Runner.Verify(actionCtx, call, observation, invocation)
 	cancel()
+	if err := heartbeat.err(); err != nil {
+		return Result{Run: claim.Run, Step: step, Dispatched: true, Unknown: true}, err
+	}
 	if verifyErr != nil || !freshVerification(verification, observation, e.deps.Clock()) {
-		return e.unknown(ctx, claim, step, req, "postcondition_unverified", verifyErr)
+		return e.unknown(ctx, heartbeat, claim, step, req, "postcondition_unverified", verifyErr)
 	}
 	outcome := VerifiedOutcome{Result: audit.CriticalFailed, ReasonCode: verification.SafeCode, VerifiedAt: verification.ObservedAt}
 	if verification.Verified {
@@ -164,25 +205,33 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 			outcome.ResourceRevision = n
 		}
 	}
-	step, err = e.deps.Repository.RecordProvisionalOutcome(ctx, ProvisionalRequest{
-		Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
-		FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, AuditEventID: auditID, Outcome: outcome,
+	err = heartbeat.withLease(func(lease Lease) error {
+		var outcomeErr error
+		step, outcomeErr = e.deps.Repository.RecordProvisionalOutcome(ctx, ProvisionalRequest{
+			Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+			FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, AttemptID: attempt.ID, AuditEventID: auditID, Outcome: outcome,
+		})
+		return outcomeErr
 	})
 	if err != nil {
-		return e.unknown(ctx, claim, step, req, "step_outcome_persistence_unknown", err)
+		return e.unknown(ctx, heartbeat, claim, step, req, "step_outcome_persistence_unknown", err)
 	}
 	auditOutcome := audit.CriticalOutcome{EventID: auditID, Result: outcome.Result, ReasonCode: outcome.ReasonCode,
 		ResourceRevision: outcome.ResourceRevision, CompletedAt: outcome.VerifiedAt}
 	if err := e.deps.Audit.AppendOutcome(ctx, auditOutcome); err != nil {
 		// The Action is never invoked again because outcome persistence is uncertain.
-		return e.unknown(ctx, claim, step, req, "audit_outcome_pending", err)
+		return e.unknown(ctx, heartbeat, claim, step, req, "audit_outcome_pending", err)
 	}
-	step, err = e.deps.Repository.FinalizeStepOutcome(ctx, FinalizeRequest{
-		Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
-		FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, AuditEventID: auditID,
+	err = heartbeat.withLease(func(lease Lease) error {
+		var finalizeErr error
+		step, finalizeErr = e.deps.Repository.FinalizeStepOutcome(ctx, FinalizeRequest{
+			Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+			FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, AttemptID: attempt.ID, AuditEventID: auditID,
+		})
+		return finalizeErr
 	})
 	if err != nil {
-		return e.unknown(ctx, claim, step, req, "step_finalization_pending", err)
+		return e.unknown(ctx, heartbeat, claim, step, req, "step_finalization_pending", err)
 	}
 	return Result{Run: claim.Run, Step: step, Dispatched: true}, nil
 }
@@ -198,7 +247,7 @@ func (e *Engine) validateClaim(ctx context.Context, c Claim) error {
 	if c.Run.Owner.Validate() != nil || !c.Run.Owner.Equal(c.Plan.Owner) || !c.Run.Owner.Equal(c.Step.Owner) ||
 		c.Run.ID != c.Step.RunID || c.Run.PlanID != c.Plan.ID || c.Run.PlanDigest != c.Plan.Digest ||
 		c.Run.State != RunRunning || c.Step.State != StepClaimed || c.Step.Version == 0 ||
-		c.Step.Lease.Owner == "" || c.Step.Lease.FencingToken == 0 || !c.Step.Lease.ExpiresAt.After(e.deps.Clock()) {
+		c.Step.Lease.Owner == "" || c.Step.Lease.FencingToken == 0 || c.Step.Lease.Revision == 0 || !c.Step.Lease.ExpiresAt.After(e.deps.Clock()) {
 		return ErrIntegrity
 	}
 	p, err := e.deps.Plans.GetCommittedPlan(ctx, c.Run.Owner, c.Run.PlanID)
@@ -227,7 +276,7 @@ func (e *Engine) validateClaim(ctx context.Context, c Claim) error {
 		if err != nil {
 			return err
 		}
-		if c.Step.IdentityBindingRef == identity.ClusterID && c.Step.IdentityDigest == digest {
+		if c.Step.ClusterID == identity.ClusterID && identityBindingReference(identity) == c.Step.IdentityBindingRef && c.Step.IdentityDigest == digest {
 			found = true
 			break
 		}
@@ -238,20 +287,30 @@ func (e *Engine) validateClaim(ctx context.Context, c Claim) error {
 	return nil
 }
 
-func (e *Engine) block(ctx context.Context, c Claim, req Request, reason string, cause error) (Result, error) {
-	step, err := e.deps.Repository.BlockUndispatchedStep(context.WithoutCancel(ctx), BlockRequest{
-		Owner: req.Owner, RunID: c.Run.ID, StepID: c.Step.ID, ExpectedVersion: c.Step.Version, WorkerID: req.WorkerID,
-		FencingToken: c.Step.Lease.FencingToken, ReasonCode: reason,
+func (e *Engine) block(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, req Request, reason string, cause error) (Result, error) {
+	var step Step
+	err := heartbeat.withLease(func(lease Lease) error {
+		var blockErr error
+		step, blockErr = e.deps.Repository.BlockUndispatchedStep(context.WithoutCancel(ctx), BlockRequest{
+			Owner: req.Owner, RunID: c.Run.ID, StepID: c.Step.ID, ExpectedVersion: c.Step.Version, WorkerID: req.WorkerID,
+			FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, ReasonCode: reason,
+		})
+		return blockErr
 	})
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{Run: c.Run, Step: step}, fmt.Errorf("%w: %s", ErrBlocked, reason)
 }
-func (e *Engine) unknown(ctx context.Context, c Claim, step Step, req Request, reason string, cause error) (Result, error) {
-	unknown, err := e.deps.Repository.MarkStepUnknown(context.WithoutCancel(ctx), UnknownRequest{
-		Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
-		FencingToken: step.Lease.FencingToken, ReasonCode: reason,
+func (e *Engine) unknown(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, step Step, req Request, reason string, cause error) (Result, error) {
+	var unknown Step
+	err := heartbeat.withLease(func(lease Lease) error {
+		var markErr error
+		unknown, markErr = e.deps.Repository.MarkStepUnknown(context.WithoutCancel(ctx), UnknownRequest{
+			Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+			FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, ReasonCode: reason,
+		})
+		return markErr
 	})
 	if err != nil {
 		return Result{}, err
@@ -272,20 +331,28 @@ func (e *Engine) appendIntent(ctx context.Context, owner plan.OwnerScope, intent
 	}
 	return nil
 }
-func (e *Engine) recordDefinitiveFailure(ctx context.Context, c Claim, step Step, attempt Attempt, req Request, auditID, reason string) (Result, error) {
+func (e *Engine) recordDefinitiveFailure(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, step Step, attempt Attempt, req Request, auditID, reason string) (Result, error) {
 	out := VerifiedOutcome{Result: audit.CriticalFailed, ReasonCode: reason, VerifiedAt: e.deps.Clock().UTC()}
-	step, err := e.deps.Repository.RecordProvisionalOutcome(ctx, ProvisionalRequest{Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID,
-		ExpectedVersion: step.Version, WorkerID: req.WorkerID, FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, AuditEventID: auditID, Outcome: out})
+	err := heartbeat.withLease(func(lease Lease) error {
+		var recordErr error
+		step, recordErr = e.deps.Repository.RecordProvisionalOutcome(ctx, ProvisionalRequest{Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID,
+			ExpectedVersion: step.Version, WorkerID: req.WorkerID, FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, AttemptID: attempt.ID, AuditEventID: auditID, Outcome: out})
+		return recordErr
+	})
 	if err != nil {
-		return e.unknown(ctx, c, step, req, "step_outcome_persistence_unknown", err)
+		return e.unknown(ctx, heartbeat, c, step, req, "step_outcome_persistence_unknown", err)
 	}
 	if err = e.deps.Audit.AppendOutcome(ctx, audit.CriticalOutcome{EventID: auditID, Result: audit.CriticalFailed, ReasonCode: reason, CompletedAt: out.VerifiedAt}); err != nil {
-		return e.unknown(ctx, c, step, req, "audit_outcome_pending", err)
+		return e.unknown(ctx, heartbeat, c, step, req, "audit_outcome_pending", err)
 	}
-	step, err = e.deps.Repository.FinalizeStepOutcome(ctx, FinalizeRequest{Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID,
-		ExpectedVersion: step.Version, WorkerID: req.WorkerID, FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, AuditEventID: auditID})
+	err = heartbeat.withLease(func(lease Lease) error {
+		var finalizeErr error
+		step, finalizeErr = e.deps.Repository.FinalizeStepOutcome(ctx, FinalizeRequest{Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID,
+			ExpectedVersion: step.Version, WorkerID: req.WorkerID, FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, AttemptID: attempt.ID, AuditEventID: auditID})
+		return finalizeErr
+	})
 	if err != nil {
-		return e.unknown(ctx, c, step, req, "step_finalization_pending", err)
+		return e.unknown(ctx, heartbeat, c, step, req, "step_finalization_pending", err)
 	}
 	return Result{Run: c.Run, Step: step, Dispatched: true}, nil
 }
@@ -326,7 +393,7 @@ func makeCall(c Claim, contract ActionContract, d SecurityDecision) (ActionCall,
 	input := c.Plan.Payload.Operation.Actions[c.Step.Ordinal]
 	var identity *plan.IdentityBinding
 	for i := range c.Plan.Payload.Identities {
-		if c.Plan.Payload.Identities[i].ClusterID == c.Step.IdentityBindingRef {
+		if c.Plan.Payload.Identities[i].ClusterID == c.Step.ClusterID && identityBindingReference(c.Plan.Payload.Identities[i]) == c.Step.IdentityBindingRef {
 			identity = &c.Plan.Payload.Identities[i]
 			break
 		}
@@ -338,6 +405,13 @@ func makeCall(c Claim, contract ActionContract, d SecurityDecision) (ActionCall,
 		CanonicalInputs: append([]byte(nil), input.CanonicalInputs...), InputDigest: input.InputDigest, Target: c.Plan.Payload.Target,
 		Identity: *identity, DecisionRef: d.DecisionRef, FencingToken: c.Step.Lease.FencingToken}, nil
 }
+func identityBindingReference(i plan.IdentityBinding) string {
+	if i.Kind == plan.IdentityBindingLocalUser {
+		return i.LocalUserID
+	}
+	return i.CredentialBindingRef
+}
+
 func digestIdentity(i plan.IdentityBinding) (string, error) {
 	b, err := json.Marshal(i)
 	if err != nil {
@@ -361,7 +435,7 @@ func makeAuditIntent(c Claim, s Step, a Attempt, eventID, decisionRef string) (a
 		return audit.CriticalIntent{}, err
 	}
 	return audit.CriticalIntent{EventID: eventID, MutationID: a.ID, RequestDigest: digest, ActorKind: actor.Kind, ActorID: actor.ID,
-		OrgID: s.Owner.OrganizationID, TeamID: s.Owner.TeamID, ClusterID: s.IdentityBindingRef, Action: s.Action.ID,
+		OrgID: s.Owner.OrganizationID, TeamID: s.Owner.TeamID, ClusterID: s.ClusterID, Action: s.Action.ID,
 		ResourceType: "plan-step", ResourceID: s.ID, ExpectedRevision: s.Version, OccurredAt: a.IntentAt.UTC()}, nil
 }
 func executionRequestDigest(c Claim, s Step, decisionRef string) (string, error) {

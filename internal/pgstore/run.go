@@ -18,7 +18,7 @@ import (
 
 // RunRepository is the PostgreSQL implementation of the durable Run/Step ports.
 // It shares Store.pool and uses PostgreSQL time and row locks for every lease decision.
-const maxRunLeaseDuration = 5 * time.Minute
+const maxRunLeaseDuration = runDomain.MaxLeaseDuration
 
 type RunRepository struct{ s *Store }
 
@@ -80,6 +80,7 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 		InputDigest    runDomain.Digest
 		TargetRef      string
 		TargetDigest   runDomain.Digest
+		ClusterID      string
 		IdentityRef    string
 		IdentityDigest runDomain.Digest
 	}
@@ -88,13 +89,13 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 		if step.ID() != ids[i] || step.RunID() != run.ID() || !step.Owner().Equal(run.Owner()) || step.Ordinal() != uint32(i) {
 			return runDomain.ErrPlanMismatch
 		}
-		items[i] = item{string(step.ID()), step.Ordinal(), step.ActionID(), step.ActionVersion(), step.InputDigest(), step.TargetBindingRef(), step.TargetBindingDigest(), step.IdentityBindingRef(), step.IdentityBindingDigest()}
+		items[i] = item{string(step.ID()), step.Ordinal(), step.ActionID(), step.ActionVersion(), step.InputDigest(), step.TargetBindingRef(), step.TargetBindingDigest(), step.ClusterID(), step.IdentityBindingRef(), step.IdentityBindingDigest()}
 	}
 	body, err := json.Marshal(items)
 	if err != nil {
 		return runDomain.ErrUnavailable
 	}
-	sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v1\x00"), body...))
+	sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), body...))
 	if run.ManifestDigest() != runDomain.Digest("sha256:"+hex.EncodeToString(sum[:])) {
 		return runDomain.ErrPlanMismatch
 	}
@@ -169,6 +170,26 @@ func (r *RunRepository) GetStep(ctx context.Context, o runDomain.OwnerScope, id 
 		return runDomain.Step{}, err
 	}
 	return v, nil
+}
+
+// GetAttempt scopes the immutable attempt through its tenant-owned Step.
+func (r *RunRepository) GetAttempt(ctx context.Context, o runDomain.OwnerScope, stepID runDomain.StepID, attemptID runDomain.AttemptID) (runDomain.Attempt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || stepID == "" || attemptID == "" {
+		return runDomain.Attempt{}, runDomain.ErrInvalid
+	}
+	var raw []byte
+	err := r.s.pool.QueryRow(ctx, `SELECT a.snapshot FROM durable_attempts a JOIN durable_steps s ON s.step_id=a.step_id WHERE s.owner_scope_key=$1 AND s.step_id=$2 AND a.attempt_id=$3`, runOwnerKey(o), string(stepID), string(attemptID)).Scan(&raw)
+	if err != nil {
+		return runDomain.Attempt{}, mapRunDBError(err)
+	}
+	var snapshot runDomain.AttemptSnapshot
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		return runDomain.Attempt{}, runDomain.ErrUnavailable
+	}
+	if snapshot.StepID != stepID || snapshot.ID != attemptID {
+		return runDomain.Attempt{}, runDomain.ErrNotFound
+	}
+	return runDomain.RestoreAttempt(snapshot)
 }
 func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f runDomain.RunFilter, c runDomain.PageCursor, limit int) ([]runDomain.Run, runDomain.PageCursor, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || limit < 1 || limit > 200 {
@@ -505,6 +526,27 @@ func (r *RunRepository) ClaimStep(ctx context.Context, c runDomain.ClaimStepComm
 	var now time.Time
 	if err = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return runDomain.ClaimStepReceipt{}, mapRunDBError(err)
+	}
+	if run.State() == runDomain.RunQueued {
+		started, transitionErr := runDomain.NewRunTransition(runDomain.RunRunning, "", now)
+		if transitionErr != nil {
+			return runDomain.ClaimStepReceipt{}, transitionErr
+		}
+		run, transitionErr = run.Transition(run.Version(), started)
+		if transitionErr != nil {
+			return runDomain.ClaimStepReceipt{}, transitionErr
+		}
+		runBytes, encodeErr := encodeRun(run)
+		if encodeErr != nil {
+			return runDomain.ClaimStepReceipt{}, runDomain.ErrInvalid
+		}
+		runTag, updateErr := tx.Exec(ctx, `UPDATE durable_runs SET state=$1,version=$2,updated_at=$3,snapshot=$4 WHERE owner_scope_key=$5 AND run_id=$6 AND version=$7`, string(run.State()), run.Version(), run.UpdatedAt(), runBytes, k, string(c.RunID), run.Version()-1)
+		if updateErr != nil {
+			return runDomain.ClaimStepReceipt{}, mapRunDBError(updateErr)
+		}
+		if runTag.RowsAffected() != 1 {
+			return runDomain.ClaimStepReceipt{}, runDomain.ErrVersionConflict
+		}
 	}
 	claimed, err := step.Claim(c.ExpectedVersion, c.WorkerID, now.Add(c.LeaseDuration), now, run.State(), c.Purpose)
 	if err != nil {
@@ -1216,13 +1258,17 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 	var next runDomain.Step
 	switch step.State() {
 	case runDomain.StepClaimed, runDomain.StepPreconditionCheck, runDomain.StepExecuting, runDomain.StepVerificationPending:
-		// Expired execution leases are first classified under a fresh reconciliation fence.
+		// Persist the interrupted classification as its own durable state. A later
+		// reconciliation command must settle it to pending or unknown under this fence.
+		if c.Outcome != runDomain.StepInterrupted {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
+		}
 		if step.Lease().Empty() || step.Lease().Purpose() != runDomain.LeaseExecution || now.Before(step.Lease().ExpiresAt()) {
 			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
 		}
 		lease, leaseErr := runDomain.NewLease(c.WorkerID, now.Add(30*time.Second), c.FencingToken, c.LeaseRevision, runDomain.LeaseReconciliation)
-		if leaseErr != nil {
-			return runDomain.ReconcileReceipt{}, leaseErr
+		if leaseErr != nil || c.FencingToken <= step.LastFencingToken() || c.LeaseRevision <= step.LeaseRevision() {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
 		}
 		classificationReason := c.ReasonCode
 		if classificationReason == "" {
@@ -1233,38 +1279,7 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 			return runDomain.ReconcileReceipt{}, transitionErr
 		}
 		interruptedTransition = interruptedTransition.WithRecoveryLease(lease).WithVerification(c.EvidenceRef, c.AuditEventID)
-		interrupted, transitionErr := step.Transition(c.ExpectedStepVersion, interruptedTransition)
-		if transitionErr != nil {
-			return runDomain.ReconcileReceipt{}, transitionErr
-		}
-		switch c.Outcome {
-		case runDomain.StepPending:
-			if step.DispatchCommitted() {
-				return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
-			}
-			settle, settleErr := runDomain.NewStepTransition(runDomain.StepPending, "", now.Add(time.Nanosecond))
-			if settleErr != nil {
-				return runDomain.ReconcileReceipt{}, settleErr
-			}
-			settle = settle.WithVerification(c.EvidenceRef, c.AuditEventID)
-			next, e = interrupted.Transition(interrupted.Version(), settle)
-		case runDomain.StepUnknown:
-			if !step.DispatchCommitted() {
-				return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
-			}
-			unknownReason := c.ReasonCode
-			if unknownReason == "" {
-				unknownReason = "external_outcome_unknown"
-			}
-			settle, settleErr := runDomain.NewStepTransition(runDomain.StepUnknown, unknownReason, now.Add(time.Nanosecond))
-			if settleErr != nil {
-				return runDomain.ReconcileReceipt{}, settleErr
-			}
-			settle = settle.WithVerification(c.EvidenceRef, c.AuditEventID)
-			next, e = interrupted.Transition(interrupted.Version(), settle)
-		default:
-			return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
-		}
+		next, e = step.Transition(c.ExpectedStepVersion, interruptedTransition)
 		if e != nil {
 			return runDomain.ReconcileReceipt{}, e
 		}
@@ -1274,10 +1289,11 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 			lease.FencingToken() != c.FencingToken || lease.Revision() != c.LeaseRevision || !now.Before(lease.ExpiresAt()) {
 			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
 		}
-		if c.Outcome != runDomain.StepPending || step.DispatchCommitted() {
+		if (step.DispatchCommitted() && c.Outcome != runDomain.StepUnknown) ||
+			(!step.DispatchCommitted() && c.Outcome != runDomain.StepPending) {
 			return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
 		}
-		settle, settleErr := runDomain.NewStepTransition(runDomain.StepPending, "", now)
+		settle, settleErr := runDomain.NewStepTransition(c.Outcome, c.ReasonCode, now)
 		if settleErr != nil {
 			return runDomain.ReconcileReceipt{}, settleErr
 		}

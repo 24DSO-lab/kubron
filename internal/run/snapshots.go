@@ -63,6 +63,7 @@ type StepSnapshot struct {
 	InputRef              string        `json:"input_ref"`
 	TargetBindingRef      string        `json:"target_binding_ref"`
 	TargetBindingDigest   Digest        `json:"target_binding_digest"`
+	ClusterID             string        `json:"cluster_id"`
 	IdentityBindingRef    string        `json:"identity_binding_ref"`
 	IdentityBindingDigest Digest        `json:"identity_binding_digest"`
 	State                 StepState     `json:"state"`
@@ -166,7 +167,7 @@ func (s Step) Snapshot() StepSnapshot {
 	return StepSnapshot{
 		ID: s.id, Owner: s.owner, RunID: s.runID, Ordinal: s.ordinal, ActionID: s.actionID, ActionVersion: s.actionVersion,
 		InputDigest: s.inputDigest, InputRef: s.inputRef, TargetBindingRef: s.targetBindingRef,
-		TargetBindingDigest: s.targetBindingDigest, IdentityBindingRef: s.identityBindingRef,
+		TargetBindingDigest: s.targetBindingDigest, ClusterID: s.clusterID, IdentityBindingRef: s.identityBindingRef,
 		IdentityBindingDigest: s.identityBindingDigest, State: s.state, Version: s.version, Attempt: s.attempt,
 		CreatedAt: s.createdAt, UpdatedAt: s.updatedAt, StartedAt: s.startedAt, FinishedAt: s.finishedAt,
 		NextAttemptAt: s.nextAttemptAt, Lease: LeaseSnapshot{Owner: s.lease.owner, ExpiresAt: s.lease.expiresAt,
@@ -185,6 +186,7 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 		s.DispatchCommitted && (s.Attempt == 0 || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) ||
 		(s.TargetBindingRef == "" && s.TargetBindingDigest != "") ||
 		(s.TargetBindingRef != "" && (!validOpaqueID(s.TargetBindingRef) || !validDigest(s.TargetBindingDigest))) ||
+		!validOpaqueID(s.ClusterID) ||
 		(s.IdentityBindingRef == "" && s.IdentityBindingDigest != "") ||
 		(s.IdentityBindingRef != "" && (!validOpaqueID(s.IdentityBindingRef) || !validDigest(s.IdentityBindingDigest))) ||
 		(s.VerificationRef != "" && !validOpaqueID(s.VerificationRef)) ||
@@ -212,7 +214,9 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 			return Step{}, ErrInvalid
 		}
 	case StepInterrupted:
-		if s.DispatchCommitted || lease.Empty() || lease.purpose != LeaseReconciliation {
+		if lease.Empty() || lease.purpose != LeaseReconciliation ||
+			!validOpaqueID(s.VerificationRef) || !validOpaqueID(s.OutcomeAuditEventID) ||
+			(s.DispatchCommitted && (s.Attempt == 0 || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID))) {
 			return Step{}, ErrInvalid
 		}
 	case StepPending, StepBlocked, StepSucceeded, StepFailed, StepUnknown, StepRetryWait:
@@ -221,6 +225,7 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 		}
 	}
 	if (s.State == StepExecuting || s.State == StepVerificationPending || s.State == StepUnknown ||
+		(s.State == StepInterrupted && s.DispatchCommitted) ||
 		(s.State == StepCancelRequested && s.DispatchCommitted) || s.State == StepSucceeded ||
 		(s.State == StepFailed && s.DispatchCommitted)) &&
 		(!s.DispatchCommitted || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) {
@@ -259,7 +264,7 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 	return Step{
 		id: s.ID, owner: s.Owner, runID: s.RunID, ordinal: s.Ordinal, actionID: s.ActionID, actionVersion: s.ActionVersion,
 		inputDigest: s.InputDigest, inputRef: s.InputRef, targetBindingRef: s.TargetBindingRef,
-		targetBindingDigest: s.TargetBindingDigest, identityBindingRef: s.IdentityBindingRef,
+		targetBindingDigest: s.TargetBindingDigest, clusterID: s.ClusterID, identityBindingRef: s.IdentityBindingRef,
 		identityBindingDigest: s.IdentityBindingDigest, state: s.State, version: s.Version, attempt: s.Attempt,
 		createdAt: utc(s.CreatedAt), updatedAt: utc(s.UpdatedAt), startedAt: utc(s.StartedAt), finishedAt: utc(s.FinishedAt),
 		nextAttemptAt: utc(s.NextAttemptAt), lease: lease, intentAuditEventID: s.IntentAuditEventID,

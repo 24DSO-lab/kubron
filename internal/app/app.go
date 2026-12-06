@@ -22,6 +22,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/replicaevents"
 	"github.com/24DSO-lab/kubron/internal/signin"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/update"
 )
@@ -35,7 +36,9 @@ type App struct {
 	authErr            error
 	dir                auth.Directory // команды и участники; nil вне сервисного режима
 	store              store.Store    // общее хранилище настроек и данных
-	webOIDCRedirectURL string         // публичный callback URL; задаётся серверной оболочкой до запуска
+	fileProcessLock    interface{ Close() error }
+	fileOwnershipErr   error
+	webOIDCRedirectURL string // публичный callback URL; задаётся серверной оболочкой до запуска
 	// updates — проверка новых версий (ADR-0028). Один на процесс: виды веб-сессий копируют указатель с корневого
 	// экземпляра. nil — оболочка проверку не подключала (тесты).
 	updates *update.Checker
@@ -105,6 +108,12 @@ type App struct {
 // она не должна попадать в привязки Wails и RPC.
 func SetStore(a *App, st store.Store) { a.store = st }
 
+// SetFileProcessLock transfers Desktop data-root lock ownership to the root App lifecycle.
+func SetFileProcessLock(a *App, lock interface{ Close() error }) { a.fileProcessLock = lock }
+
+// SetFileOwnershipError prevents Desktop startup from opening File-backed repositories.
+func SetFileOwnershipError(a *App, err error) { a.fileOwnershipErr = err }
+
 // NewApp создаёт ядро приложения. p — возможности оболочки (Wails или HTTP-сервер);
 // nil допустим (все операции платформы тогда не делают ничего).
 func NewApp(p Platform) *App {
@@ -130,6 +139,19 @@ func NewApp(p Platform) *App {
 func (a *App) shutdown(_ context.Context) {
 	a.CancelSSOLogin()
 	a.pfMgr.StopAll()
+	if graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store }); ok {
+		if graph := graphStore.Phase3Graph(); graph != nil {
+			if err := graph.Close(); err != nil {
+				slog.Error("phase 3: failed to release File process ownership", "error", err)
+			}
+		}
+	}
+	if a.fileProcessLock != nil {
+		if err := a.fileProcessLock.Close(); err != nil {
+			slog.Error("desktop: failed to release File data-root ownership", "error", err)
+		}
+		a.fileProcessLock = nil
+	}
 	// Release what the sign-in providers hold (the loopback listener of a browser sign-in on the desktop).
 	if c, ok := a.broker.(interface{ Close() error }); ok {
 		_ = c.Close()
@@ -138,6 +160,10 @@ func (a *App) shutdown(_ context.Context) {
 
 func (a *App) startup(ctx context.Context) {
 	a.base = ctx
+	if a.fileOwnershipErr != nil {
+		slog.Error("desktop: File data root is unavailable; persistence-backed features remain disabled", "error", a.fileOwnershipErr)
+		return
+	}
 	// Бэкенд сообщает фронтенду об изменениях кластера (informers) вместо постоянного опроса
 	a.k8sMgr.SetNotifier(a.platform.Emit)
 	if err := k8s.InitKubronDir(); err != nil {

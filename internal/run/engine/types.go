@@ -86,6 +86,7 @@ type Step struct {
 	InputDigest         string
 	TargetBindingRef    string
 	TargetDigest        string
+	ClusterID           string
 	IdentityBindingRef  string
 	IdentityDigest      string
 	State               StepState
@@ -202,9 +203,10 @@ type Repository interface {
 	GetRun(context.Context, plan.OwnerScope, string) (Run, error)
 	GetStep(context.Context, plan.OwnerScope, string, string) (Step, error)
 	ClaimNextStep(context.Context, ClaimRequest) (Claim, error)
+	RenewLease(context.Context, LeaseRenewalRequest) (Lease, error)
 	BeginStepIntent(context.Context, IntentRequest) (Step, Attempt, error)
 	MarkDispatchBoundary(context.Context, DispatchRequest) (Step, error)
-	ValidateFence(context.Context, plan.OwnerScope, string, string, string, uint64) error
+	ValidateFence(context.Context, plan.OwnerScope, string, string, string, uint64, uint64) error
 	RecordProvisionalOutcome(context.Context, ProvisionalRequest) (Step, error)
 	FinalizeStepOutcome(context.Context, FinalizeRequest) (Step, error)
 	BlockUndispatchedStep(context.Context, BlockRequest) (Step, error)
@@ -221,6 +223,16 @@ type ClaimRequest struct {
 	WorkerID   string
 	LeaseUntil time.Time
 }
+type LeaseRenewalRequest struct {
+	Owner         plan.OwnerScope
+	RunID         string
+	StepID        string
+	WorkerID      string
+	CommandID     string
+	FencingToken  uint64
+	LeaseRevision uint64
+	LeaseDuration time.Duration
+}
 type IntentRequest struct {
 	Owner           plan.OwnerScope
 	RunID           string
@@ -228,6 +240,7 @@ type IntentRequest struct {
 	ExpectedVersion uint64
 	WorkerID        string
 	FencingToken    uint64
+	LeaseRevision   uint64
 	AttemptID       string
 	AuditEventID    string
 	At              time.Time
@@ -239,6 +252,7 @@ type DispatchRequest struct {
 	ExpectedVersion uint64
 	WorkerID        string
 	FencingToken    uint64
+	LeaseRevision   uint64
 	AttemptID       string
 	At              time.Time
 }
@@ -249,6 +263,7 @@ type ProvisionalRequest struct {
 	ExpectedVersion uint64
 	WorkerID        string
 	FencingToken    uint64
+	LeaseRevision   uint64
 	AttemptID       string
 	AuditEventID    string
 	Outcome         VerifiedOutcome
@@ -260,6 +275,7 @@ type FinalizeRequest struct {
 	ExpectedVersion uint64
 	WorkerID        string
 	FencingToken    uint64
+	LeaseRevision   uint64
 	AttemptID       string
 	AuditEventID    string
 }
@@ -270,6 +286,7 @@ type BlockRequest struct {
 	ExpectedVersion uint64
 	WorkerID        string
 	FencingToken    uint64
+	LeaseRevision   uint64
 	ReasonCode      string
 }
 type UnknownRequest struct {
@@ -279,6 +296,7 @@ type UnknownRequest struct {
 	ExpectedVersion uint64
 	WorkerID        string
 	FencingToken    uint64
+	LeaseRevision   uint64
 	ReasonCode      string
 }
 type CancelRequest struct {
@@ -316,13 +334,14 @@ type ActionCatalog interface {
 type Clock func() time.Time
 
 type Dependencies struct {
-	Repository Repository
-	Plans      PlanReader
-	Security   SecurityGate
-	Catalog    ActionCatalog
-	Runner     Runner
-	Audit      audit.CriticalRecorder
-	Clock      Clock
+	Repository        Repository
+	Plans             PlanReader
+	Security          SecurityGate
+	Catalog           ActionCatalog
+	Runner            Runner
+	Audit             audit.CriticalRecorder
+	Clock             Clock
+	HeartbeatInterval time.Duration
 }
 type Request struct {
 	Owner         plan.OwnerScope

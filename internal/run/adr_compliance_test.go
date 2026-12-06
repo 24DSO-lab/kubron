@@ -80,7 +80,7 @@ func TestDomainSnapshotsRoundTripAndRejectCorruption(t *testing.T) {
 	}
 
 	step := Step{id: "step-1", owner: owner, runID: run.id, actionID: "action-1", actionVersion: 1,
-		inputDigest: digestValue("input"), state: StepPending, version: 1, createdAt: now, updatedAt: now}
+		inputDigest: digestValue("input"), clusterID: "cluster-1", identityBindingRef: "identity-1", identityBindingDigest: digestValue("identity"), state: StepPending, version: 1, createdAt: now, updatedAt: now}
 	encodedStep, err := json.Marshal(step.Snapshot())
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +105,25 @@ func TestDomainSnapshotsRoundTripAndRejectCorruption(t *testing.T) {
 	restoredAttempt, err := RestoreAttempt(attempt.Snapshot())
 	if err != nil || restoredAttempt.ID() != attempt.ID() || !restoredAttempt.DispatchCommittedAt().Equal(attempt.dispatchCommittedAt) {
 		t.Fatalf("Attempt snapshot round trip failed: %+v %v", restoredAttempt, err)
+	}
+}
+
+func TestInterruptedSnapshotRoundTripsPostDispatchMarker(t *testing.T) {
+	now := testTime()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	snapshot := StepSnapshot{ID: "step-1", Owner: owner, RunID: "run-1", ActionID: "action-1", ActionVersion: 1,
+		InputDigest: digestValue("input"), TargetBindingRef: "target-1", TargetBindingDigest: digestValue("target"),
+		ClusterID: "cluster-1", IdentityBindingRef: "credential-1", IdentityBindingDigest: digestValue("identity"),
+		State: StepInterrupted, Version: 5, Attempt: 1, CreatedAt: now, UpdatedAt: now, StartedAt: now,
+		Lease:              LeaseSnapshot{Owner: "recovery-1", ExpiresAt: now.Add(time.Minute), FencingToken: 3, Revision: 4, Purpose: LeaseReconciliation},
+		IntentAuditEventID: "intent-audit", LastAttemptID: "attempt-1", VerificationRef: "recovery-evidence",
+		OutcomeAuditEventID: "recovery-audit", DispatchCommitted: true, LastFencingToken: 3, LastLeaseRevision: 4}
+	restored, err := RestoreStep(snapshot)
+	if err != nil {
+		t.Fatalf("restore dispatched interrupted Step: %v", err)
+	}
+	if restored.State() != StepInterrupted || !restored.DispatchCommitted() || restored.LastAttemptID() != "attempt-1" {
+		t.Fatalf("snapshot lost durable dispatch uncertainty: %+v", restored)
 	}
 }
 

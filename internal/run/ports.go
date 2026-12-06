@@ -69,6 +69,7 @@ type RunRepository interface {
 // reservation and a monotonically increasing fencing epoch in the same commit.
 type StepRepository interface {
 	StepReader
+	GetAttempt(ctx context.Context, owner OwnerScope, stepID StepID, attemptID AttemptID) (Attempt, error)
 	ClaimStep(ctx context.Context, command ClaimStepCommand) (ClaimStepReceipt, error)
 	RecordStepIntent(ctx context.Context, command RecordStepIntentCommand) (TransitionStepReceipt, error)
 	RenewLease(ctx context.Context, command RenewLeaseCommand) (RenewLeaseReceipt, error)

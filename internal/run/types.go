@@ -82,6 +82,9 @@ const (
 
 func (s StepState) TerminalWithoutDispatch() bool { return s == StepCancelRequested }
 
+// MaxLeaseDuration is the common upper bound for execution and renewal leases.
+const MaxLeaseDuration = 5 * time.Minute
+
 type LeasePurpose string
 
 const (
@@ -210,6 +213,7 @@ type Step struct {
 	inputRef              string
 	targetBindingRef      string
 	targetBindingDigest   Digest
+	clusterID             string
 	identityBindingRef    string
 	identityBindingDigest Digest
 	state                 StepState
@@ -242,6 +246,7 @@ func (s Step) InputDigest() Digest           { return s.inputDigest }
 func (s Step) InputRef() string              { return s.inputRef }
 func (s Step) TargetBindingRef() string      { return s.targetBindingRef }
 func (s Step) TargetBindingDigest() Digest   { return s.targetBindingDigest }
+func (s Step) ClusterID() string             { return s.clusterID }
 func (s Step) IdentityBindingRef() string    { return s.identityBindingRef }
 func (s Step) IdentityBindingDigest() Digest { return s.identityBindingDigest }
 func (s Step) State() StepState              { return s.state }

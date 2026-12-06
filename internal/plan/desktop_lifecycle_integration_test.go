@@ -136,6 +136,7 @@ func openLifecycleGraph(t *testing.T, root string, sealer *credential.Sealer, us
 	if err != nil {
 		t.Fatalf("OpenRepositories: %v", err)
 	}
+	t.Cleanup(func() { _ = graph.Close() })
 	owners.coord = graph.Coord
 	current := func() (*auth.UserInfo, error) { copy := user; return &copy, nil }
 	validator := SharedFenceRevisionValidator{
@@ -272,6 +273,9 @@ func TestPlanServiceFileGraphLifecycleWithTestPorts(t *testing.T) {
 	if err := recorder.Close(); err != nil {
 		t.Fatalf("close Critical Audit before restart: %v", err)
 	}
+	if err := graph.Close(); err != nil {
+		t.Fatalf("close File repository graph before restart: %v", err)
+	}
 
 	graph2, resolver2, recorder2 := openLifecycleGraph(t, root, sealer, user, catalog, adapter, owners, now)
 	defer func() { _ = recorder2.Close() }()
@@ -320,6 +324,9 @@ func TestPlanServiceFileGraphLifecycleWithTestPorts(t *testing.T) {
 	}
 	if err := recorder2.Close(); err != nil {
 		t.Fatalf("close Critical Audit before second restart: %v", err)
+	}
+	if err := graph2.Close(); err != nil {
+		t.Fatalf("close second File repository graph before restart: %v", err)
 	}
 
 	graph3, resolver3, recorder3 := openLifecycleGraph(t, root, sealer, user, catalog, adapter, owners, now)

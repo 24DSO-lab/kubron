@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
@@ -96,7 +98,7 @@ func TestStaleWorkerCannotContinueAfterDispatchBoundary(t *testing.T) {
 	f := newFixture(t)
 	f.repo.fenceErr = ErrFenced
 	result, err := f.engine.ExecuteNext(context.Background(), f.request)
-	if !errors.Is(err, ErrUnknown) || !result.Unknown {
+	if !errors.Is(err, ErrFenced) || !result.Unknown {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	if f.runner.invocations != 0 {
@@ -124,6 +126,11 @@ func TestSecurityRevalidationBeforeEveryStepAndDispatch(t *testing.T) {
 	}
 	if f.security.calls != 2 {
 		t.Fatalf("security checks=%d, want before Step and immediately before dispatch", f.security.calls)
+	}
+	for _, intent := range f.audit.intents {
+		if intent.ClusterID != "cluster" {
+			t.Fatalf("Critical Audit ClusterID=%q, want actual cluster ID", intent.ClusterID)
+		}
 	}
 }
 
@@ -232,9 +239,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 	run := Run{ID: "run", Owner: owner, PlanID: committed.ID, PlanDigest: committed.Digest, State: RunRunning, Version: 1, StepIDs: []string{"step"}}
 	step := Step{ID: "step", Owner: owner, RunID: "run", Ordinal: 0, Action: action, InputDigest: inputDigest,
-		TargetBindingRef: "snapshot", TargetDigest: targetDigest, IdentityBindingRef: "cluster", IdentityDigest: identityDigest,
-		State: StepClaimed, Version: 1, Lease: Lease{Owner: "worker", ExpiresAt: now.Add(time.Minute), FencingToken: 7}}
-	repo := &memoryRepository{run: run, step: step, plan: committed}
+		TargetBindingRef: "snapshot", TargetDigest: targetDigest, ClusterID: "cluster", IdentityBindingRef: "local-user", IdentityDigest: identityDigest,
+		State: StepClaimed, Version: 1, Lease: Lease{Owner: "worker", ExpiresAt: now.Add(time.Minute), FencingToken: 7, Revision: 1}}
+	repo := &memoryRepository{run: run, step: step, plan: committed, lease: step.Lease}
 	aud := &memoryAudit{intents: map[string]audit.CriticalIntent{}, outcomes: map[string]audit.CriticalOutcome{}}
 	runner := &memoryRunner{observation: Observation{ObservedAt: now.Add(-time.Second), SnapshotDigest: targetDigest},
 		invokeResult: InvocationResult{Completed: true}, verification: Verification{Verified: true, Definitive: true, ObservedAt: now, SafeCode: "verified"}}
@@ -271,19 +278,34 @@ func (m *memorySecurity) Revalidate(context.Context, SecurityRequest) (SecurityD
 }
 
 type memoryRunner struct {
-	invocations  int
-	observation  Observation
-	invokeResult InvocationResult
-	invokeErr    error
-	verification Verification
-	verifyErr    error
+	invocations   int
+	invokeEntered chan struct{}
+	invokeRelease chan struct{}
+	observation   Observation
+	invokeResult  InvocationResult
+	invokeErr     error
+	verification  Verification
+	verifyErr     error
 }
 
 func (m *memoryRunner) ObservePreconditions(context.Context, ActionCall) (Observation, error) {
 	return m.observation, nil
 }
-func (m *memoryRunner) Invoke(context.Context, ActionCall) (InvocationResult, error) {
+func (m *memoryRunner) Invoke(ctx context.Context, _ ActionCall) (InvocationResult, error) {
 	m.invocations++
+	if m.invokeEntered != nil {
+		select {
+		case m.invokeEntered <- struct{}{}:
+		default:
+		}
+	}
+	if m.invokeRelease != nil {
+		select {
+		case <-m.invokeRelease:
+		case <-ctx.Done():
+			return InvocationResult{}, ctx.Err()
+		}
+	}
 	return m.invokeResult, m.invokeErr
 }
 func (m *memoryRunner) Verify(context.Context, ActionCall, Observation, InvocationResult) (Verification, error) {
@@ -297,6 +319,7 @@ type memoryAudit struct {
 	intents               map[string]audit.CriticalIntent
 	outcomes              map[string]audit.CriticalOutcome
 	intentErr, outcomeErr error
+	intentHook            func()
 	outcomeWrites         int
 }
 
@@ -308,6 +331,9 @@ func (m *memoryAudit) AppendIntent(_ context.Context, in audit.CriticalIntent) e
 		return err
 	}
 	m.intents[in.EventID] = in
+	if m.intentHook != nil {
+		m.intentHook()
+	}
 	return nil
 }
 func (m *memoryAudit) AppendOutcome(_ context.Context, out audit.CriticalOutcome) error {
@@ -346,6 +372,12 @@ type memoryRepository struct {
 	dispatches, finalizations int
 	cancelled                 bool
 	beginErr, fenceErr        error
+	renewMu                   sync.Mutex
+	lease                     Lease
+	renewErr                  error
+	renewCalls                int
+	renewStarted              chan struct{}
+	renewWait                 <-chan struct{}
 	attempt                   Attempt
 	intentPersisted           bool
 }
@@ -387,7 +419,39 @@ func (m *memoryRepository) MarkDispatchBoundary(_ context.Context, r DispatchReq
 	m.dispatches++
 	return m.step, nil
 }
-func (m *memoryRepository) ValidateFence(context.Context, plan.OwnerScope, string, string, string, uint64) error {
+func (m *memoryRepository) RenewLease(ctx context.Context, req LeaseRenewalRequest) (Lease, error) {
+	m.renewMu.Lock()
+	defer m.renewMu.Unlock()
+	m.renewCalls++
+	if m.renewStarted != nil {
+		select {
+		case m.renewStarted <- struct{}{}:
+		default:
+		}
+	}
+	if m.renewWait != nil {
+		select {
+		case <-m.renewWait:
+		case <-ctx.Done():
+			return Lease{}, ctx.Err()
+		}
+	}
+	if m.renewErr != nil {
+		return Lease{}, m.renewErr
+	}
+	if req.FencingToken != m.lease.FencingToken || req.LeaseRevision != m.lease.Revision || req.WorkerID != m.lease.Owner {
+		return Lease{}, ErrFenced
+	}
+	m.lease.Revision++
+	m.lease.ExpiresAt = m.lease.ExpiresAt.Add(req.LeaseDuration)
+	return m.lease, nil
+}
+func (m *memoryRepository) ValidateFence(_ context.Context, _ plan.OwnerScope, _, _, _ string, token, revision uint64) error {
+	m.renewMu.Lock()
+	defer m.renewMu.Unlock()
+	if token != m.lease.FencingToken || revision != m.lease.Revision {
+		return ErrFenced
+	}
 	return m.fenceErr
 }
 func (m *memoryRepository) RecordProvisionalOutcome(_ context.Context, r ProvisionalRequest) (Step, error) {
@@ -440,3 +504,292 @@ func (m *memoryRepository) MarkRecoveredUnknown(_ context.Context, r UnknownRequ
 var _ Repository = (*memoryRepository)(nil)
 var _ audit.CriticalRecorder = (*memoryAudit)(nil)
 var _ audit.CriticalIntentReader = (*memoryAudit)(nil)
+
+func TestEngineRejectsIdentityIdentifierSubstitution(t *testing.T) {
+	f := newFixture(t)
+	claim := Claim{Run: f.repo.run, Step: f.repo.step, Plan: f.repo.plan}
+	if err := f.engine.validateClaim(context.Background(), claim); err != nil {
+		t.Fatalf("valid LocalUser identity rejected: %v", err)
+	}
+	claim.Step.ClusterID = "local-user"
+	if err := f.engine.validateClaim(context.Background(), claim); !errors.Is(err, ErrIntegrity) {
+		t.Fatalf("LocalUserID substituted for ClusterID: %v", err)
+	}
+	claim.Step = f.repo.step
+	claim.Step.IdentityBindingRef = "cluster"
+	if err := f.engine.validateClaim(context.Background(), claim); !errors.Is(err, ErrIntegrity) {
+		t.Fatalf("ClusterID substituted for IdentityBindingRef: %v", err)
+	}
+}
+
+func TestEngineRejectsHeartbeatOutsideSafeLeaseWindow(t *testing.T) {
+	f := newFixture(t)
+	f.engine.deps.HeartbeatInterval = 2 * time.Minute
+	_, err := f.engine.ExecuteNext(context.Background(), f.request)
+	if !errors.Is(err, ErrIntegrity) {
+		t.Fatalf("unsafe heartbeat interval accepted: %v", err)
+	}
+	if f.repo.dispatches != 0 || f.runner.invocations != 0 {
+		t.Fatal("execution started with an unsafe lease heartbeat interval")
+	}
+}
+
+func TestEngineValidatesTechnicalIdentityAsDistinctPlanFacts(t *testing.T) {
+	f := newFixture(t)
+	identity := plan.IdentityBinding{Kind: plan.IdentityBindingTechnical, PrincipalRef: "principal-1", PrincipalRevision: 3,
+		CredentialBindingRef: "credential-binding-1", CredentialBindingRevision: 5, ClusterID: "cluster-1"}
+	f.committed.Payload.Identities = []plan.IdentityBinding{identity}
+	digest, err := plan.PayloadDigest(f.committed.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.committed.Digest = digest
+	f.repo.plan = f.committed
+	f.repo.run.PlanDigest = digest
+	f.engine.deps.Plans = memoryPlans{plan: f.committed}
+	identityDigest, err := digestIdentity(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.repo.step.ClusterID = identity.ClusterID
+	f.repo.step.IdentityBindingRef = identity.CredentialBindingRef
+	f.repo.step.IdentityDigest = identityDigest
+	claim := Claim{Run: f.repo.run, Step: f.repo.step, Plan: f.committed}
+	if err := f.engine.validateClaim(context.Background(), claim); err != nil {
+		t.Fatalf("valid technical identity rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Step)
+	}{
+		{name: "credential-is-not-cluster", mutate: func(s *Step) { s.ClusterID = identity.CredentialBindingRef }},
+		{name: "cluster-is-not-binding", mutate: func(s *Step) { s.IdentityBindingRef = identity.ClusterID }},
+		{name: "principal-is-not-binding", mutate: func(s *Step) { s.IdentityBindingRef = identity.PrincipalRef }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := claim
+			tc.mutate(&bad.Step)
+			if err := f.engine.validateClaim(context.Background(), bad); !errors.Is(err, ErrIntegrity) {
+				t.Fatalf("identifier substitution accepted: %v", err)
+			}
+		})
+	}
+}
+
+func TestLeaseHeartbeatRenewsDuringActionAndStopsCleanly(t *testing.T) {
+	f := newFixture(t)
+	f.engine.deps.HeartbeatInterval = 5 * time.Millisecond
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	f.runner.invokeEntered, f.runner.invokeRelease = entered, release
+	done := make(chan error, 1)
+	go func() { _, err := f.engine.ExecuteNext(context.Background(), f.request); done <- err }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("Engine returned before Action start: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("Action did not start")
+	}
+	deadline := time.After(time.Second)
+	for {
+		f.repo.renewMu.Lock()
+		calls := f.repo.renewCalls
+		f.repo.renewMu.Unlock()
+		if calls > 0 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("lease was not renewed while Action was executing")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("execution after successful renewal: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("worker did not shut down")
+	}
+	if f.repo.finalizations != 1 {
+		t.Fatalf("finalizations=%d, want 1", f.repo.finalizations)
+	}
+}
+
+func TestLeaseLossDuringExecutionStopsWorkerWithoutFinalizing(t *testing.T) {
+	f := newFixture(t)
+	f.engine.deps.HeartbeatInterval = 5 * time.Millisecond
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	f.runner.invokeEntered, f.runner.invokeRelease = entered, release
+	type execution struct {
+		result Result
+		err    error
+	}
+	done := make(chan execution, 1)
+	go func() {
+		result, err := f.engine.ExecuteNext(context.Background(), f.request)
+		done <- execution{result: result, err: err}
+	}()
+	select {
+	case <-entered:
+	case completed := <-done:
+		t.Fatalf("Engine returned before Action start: %+v", completed)
+	case <-time.After(time.Second):
+		t.Fatal("Action did not start")
+	}
+	f.repo.renewMu.Lock()
+	f.repo.renewErr = ErrFenced
+	f.repo.renewMu.Unlock()
+	var completed execution
+	select {
+	case completed = <-done:
+	case <-time.After(time.Second):
+		t.Fatal("lease loss did not stop worker")
+	}
+	if !errors.Is(completed.err, ErrFenced) || !completed.result.Unknown {
+		t.Fatalf("result=%+v err=%v, want fenced unknown", completed.result, completed.err)
+	}
+	if f.repo.finalizations != 0 || f.repo.step.State != StepExecuting {
+		t.Fatalf("stale worker finalized or rewrote dispatch state: finalizations=%d state=%s", f.repo.finalizations, f.repo.step.State)
+	}
+	close(release)
+}
+
+func TestLeaseLossImmediatelyBeforeDispatchPreventsAction(t *testing.T) {
+	f := newFixture(t)
+	f.engine.deps.HeartbeatInterval = 5 * time.Millisecond
+	f.audit.intentHook = func() {
+		f.repo.renewMu.Lock()
+		baseline := f.repo.renewCalls
+		f.repo.renewErr = ErrFenced
+		f.repo.renewMu.Unlock()
+		deadline := time.After(time.Second)
+		for {
+			f.repo.renewMu.Lock()
+			calls := f.repo.renewCalls
+			f.repo.renewMu.Unlock()
+			if calls > baseline {
+				return
+			}
+			select {
+			case <-deadline:
+				t.Error("lease heartbeat did not attempt renewal before dispatch")
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	result, err := f.engine.ExecuteNext(context.Background(), f.request)
+	if !errors.Is(err, ErrFenced) || result.Dispatched || f.repo.dispatches != 0 || f.runner.invocations != 0 {
+		t.Fatalf("lease loss did not fence pre-dispatch worker: result=%+v err=%v dispatches=%d invocations=%d", result, err, f.repo.dispatches, f.runner.invocations)
+	}
+}
+
+func TestWorkerShutdownDuringLeaseRenewalJoinsHeartbeat(t *testing.T) {
+	f := newFixture(t)
+	f.engine.deps.HeartbeatInterval = 5 * time.Millisecond
+	entered := make(chan struct{}, 1)
+	releaseAction := make(chan struct{})
+	f.runner.invokeEntered, f.runner.invokeRelease = entered, releaseAction
+	renewStarted := make(chan struct{}, 1)
+	renewWait := make(chan struct{})
+	f.repo.renewMu.Lock()
+	f.repo.renewStarted, f.repo.renewWait = renewStarted, renewWait
+	f.repo.renewMu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	type execution struct {
+		result Result
+		err    error
+	}
+	done := make(chan execution, 1)
+	go func() {
+		result, err := f.engine.ExecuteNext(ctx, f.request)
+		done <- execution{result: result, err: err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("Action did not start")
+	}
+	select {
+	case <-renewStarted:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("heartbeat did not enter renewal")
+	}
+	cancel()
+	select {
+	case completed := <-done:
+		if !errors.Is(completed.err, ErrFenced) {
+			t.Fatalf("shutdown during renewal returned %v", completed.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("worker/heartbeat did not stop after process cancellation")
+	}
+	close(releaseAction)
+}
+
+type committedPlanRepoFixture struct {
+	plan plan.Plan
+	err  error
+}
+
+func (r committedPlanRepoFixture) GetPlan(_ context.Context, owner plan.OwnerScope, id string) (plan.Plan, error) {
+	if r.err != nil {
+		return plan.Plan{}, r.err
+	}
+	if id != r.plan.ID || !owner.Equal(r.plan.Owner) {
+		return plan.Plan{}, plan.ErrNotFound
+	}
+	return r.plan, nil
+}
+
+func TestRepositoryPlanReaderReturnsOnlyValidatedCommittedPlan(t *testing.T) {
+	f := newFixture(t)
+	reader, err := NewRepositoryPlanReader(committedPlanRepoFixture{plan: f.repo.plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reader.GetCommittedPlan(context.Background(), f.repo.plan.Owner, f.repo.plan.ID)
+	if err != nil || got.Digest != f.repo.plan.Digest {
+		t.Fatalf("GetCommittedPlan = %+v, %v", got, err)
+	}
+	if _, err := reader.GetCommittedPlan(context.Background(), plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "other"}, f.repo.plan.ID); err == nil {
+		t.Fatal("reader accepted a cross-tenant Plan lookup")
+	}
+	corrupt := f.repo.plan
+	corrupt.Digest = "sha256:" + string(make([]byte, 64))
+	bad, err := NewRepositoryPlanReader(committedPlanRepoFixture{plan: corrupt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bad.GetCommittedPlan(context.Background(), corrupt.Owner, corrupt.ID); !errors.Is(err, ErrIntegrity) {
+		t.Fatalf("corrupt committed Plan must fail closed, got %v", err)
+	}
+}
+
+func TestCatalogResolverUsesExactVersionAndFailsClosedForPlanningOnly(t *testing.T) {
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver, err := NewCatalogResolver(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, err := resolver.Resolve(context.Background(), plan.ActionRef{ID: "incident.open", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contract.ReadOnly || contract.SideEffectFree {
+		t.Fatal("planning-only Action was incorrectly enabled for execution")
+	}
+	if _, err := resolver.Resolve(context.Background(), plan.ActionRef{ID: "incident.open", Version: 2}); err == nil {
+		t.Fatal("resolver silently substituted a different Action version")
+	}
+}

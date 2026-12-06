@@ -24,6 +24,7 @@ var (
 // for the complete lifetime of every repository opened below that root.
 type Lock struct {
 	file   *os.File
+	root   string
 	mu     sync.Mutex
 	closed bool
 }
@@ -41,7 +42,27 @@ func Open(root string) (*Lock, error) {
 	if err := os.MkdirAll(abs, 0o700); err != nil {
 		return nil, ErrUnavailable
 	}
-	return openPlatform(filepath.Join(abs, lockFileName))
+	lock, err := openPlatform(filepath.Join(abs, lockFileName))
+	if err != nil {
+		return nil, err
+	}
+	lock.root = abs
+	return lock, nil
+}
+
+// Owns reports whether this live lock owns exactly root. It is used by runtime
+// composition to prove that all repositories share the same process boundary.
+func (l *Lock) Owns(root string) bool {
+	if l == nil || root == "" {
+		return false
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.closed && l.file != nil && l.root == abs
 }
 
 // Close releases ownership. It is safe to call more than once.

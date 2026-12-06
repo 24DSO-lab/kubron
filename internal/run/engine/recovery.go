@@ -42,7 +42,7 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 	}
 	if intent.EventID != step.IntentAuditEventID || intent.MutationID != step.LastAttemptID ||
 		intent.OrgID != owner.OrganizationID || intent.TeamID != owner.TeamID || intent.ResourceType != "plan-step" ||
-		intent.ResourceID != step.ID || intent.Action != step.Action.ID || intent.ClusterID != step.IdentityBindingRef {
+		intent.ResourceID != step.ID || intent.Action != step.Action.ID || intent.ClusterID != step.ClusterID {
 		return Step{}, ErrIntegrity
 	}
 
@@ -75,7 +75,7 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 		identityFound := false
 		for _, identity := range claim.Plan.Payload.Identities {
 			digest, digestErr := digestIdentity(identity)
-			if digestErr == nil && identity.ClusterID == step.IdentityBindingRef && digest == step.IdentityDigest {
+			if digestErr == nil && identity.ClusterID == step.ClusterID && identityBindingReference(identity) == step.IdentityBindingRef && digest == step.IdentityDigest {
 				identityFound = true
 				break
 			}
@@ -96,7 +96,7 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 			return Step{}, err
 		}
 		call.AttemptID, call.FencingToken = step.LastAttemptID, step.Lease.FencingToken
-		if err := e.deps.Repository.ValidateFence(ctx, owner, runID, step.ID, workerID, step.Lease.FencingToken); err != nil {
+		if err := e.deps.Repository.ValidateFence(ctx, owner, runID, step.ID, workerID, step.Lease.FencingToken, step.Lease.Revision); err != nil {
 			return e.reconcileUnknown(ctx, claim, workerID, "worker_fenced_during_reconciliation")
 		}
 		actionCtx, cancel := context.WithTimeout(ctx, contract.Timeout)
