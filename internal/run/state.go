@@ -348,6 +348,9 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt", ErrInvalid)
 	}
 	if transition.next == StepInterrupted {
+		if !validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID) {
+			return Step{},fmt.Errorf("%w: interrupted classification requires evidence and audit receipt",ErrInvalid)
+		}
 		if s.lease.Empty() || s.lease.purpose != LeaseExecution || transition.at.Before(s.lease.expiresAt) {
 			return Step{}, ErrLeaseLost
 		}
