@@ -19,24 +19,26 @@ type ActionAdapter interface {
 
 // StaticRunner is the explicit composition point between the Engine's typed Runner port
 // and a compiled-in Action adapter. It performs no discovery, reflection or plugin loading.
-type StaticRunner struct { adapter ActionAdapter }
+type StaticRunner struct{ adapter ActionAdapter }
 
-func NewStaticRunner(adapter ActionAdapter) (*StaticRunner,error) {
-	if adapter==nil{return nil,errors.New("run engine: nil action adapter")}
-	return &StaticRunner{adapter:adapter},nil
+func NewStaticRunner(adapter ActionAdapter) (*StaticRunner, error) {
+	if adapter == nil {
+		return nil, errors.New("run engine: nil action adapter")
+	}
+	return &StaticRunner{adapter: adapter}, nil
 }
 
-func (r *StaticRunner) ObservePreconditions(ctx context.Context,call ActionCall)(Observation,error){
-	return r.adapter.Observe(ctx,call)
+func (r *StaticRunner) ObservePreconditions(ctx context.Context, call ActionCall) (Observation, error) {
+	return r.adapter.Observe(ctx, call)
 }
-func (r *StaticRunner) Invoke(ctx context.Context,call ActionCall)(InvocationResult,error){
-	return r.adapter.Dispatch(ctx,call)
+func (r *StaticRunner) Invoke(ctx context.Context, call ActionCall) (InvocationResult, error) {
+	return r.adapter.Dispatch(ctx, call)
 }
-func (r *StaticRunner) Verify(ctx context.Context,call ActionCall,observation Observation,result InvocationResult)(Verification,error){
-	return r.adapter.VerifyFresh(ctx,call,observation,result)
+func (r *StaticRunner) Verify(ctx context.Context, call ActionCall, observation Observation, result InvocationResult) (Verification, error) {
+	return r.adapter.VerifyFresh(ctx, call, observation, result)
 }
-func (r *StaticRunner) Reconcile(ctx context.Context,call ActionCall)(Verification,error){
-	return r.adapter.ReconcileFresh(ctx,call)
+func (r *StaticRunner) Reconcile(ctx context.Context, call ActionCall) (Verification, error) {
+	return r.adapter.ReconcileFresh(ctx, call)
 }
 
 var _ Runner = (*StaticRunner)(nil)

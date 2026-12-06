@@ -1249,5 +1249,6 @@
   "{p0}: authorization coverage iterate Delegations: {p1}": "{p0}: покрытие авторизации: ошибка обхода Delegation: {p1}",
   "authorizationActionFactsP": "факты действий авторизации: {p0}",
   "{p0}: authorization coverage Delegation audit outcome {p1}: succeeded={p2} err={p3}": "{p0}: покрытие авторизации: результат аудита Delegation {p1}: succeeded={p2}, err={p3}",
-  "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}": "{p0}: покрытие авторизации: результат аудита Grant {p1}: succeeded={p2}, err={p3}"
+  "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}": "{p0}: покрытие авторизации: результат аудита Grant {p1}: succeeded={p2}, err={p3}",
+  "run engine: integrity validation failed": "Ошибка проверки целостности движка выполнения"
 }

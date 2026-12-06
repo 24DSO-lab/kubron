@@ -6,13 +6,13 @@ package engine
 // RetryEvidence is assembled from durable attempt history and fresh observations.
 // A timestamp, timeout, lease expiry, or transport error alone is never retry evidence.
 type RetryEvidence struct {
-	Dispatched bool
-	DefinitelyNotApplied bool
+	Dispatched             bool
+	DefinitelyNotApplied   bool
 	PriorAttemptReconciled bool
-	FreshPreconditions bool
-	FreshPostconditions bool
-	SecurityRevalidated bool
-	FencingValid bool
+	FreshPreconditions     bool
+	FreshPostconditions    bool
+	SecurityRevalidated    bool
+	FencingValid           bool
 }
 
 func RetryPermitted(class RetryClass, evidence RetryEvidence) bool {
