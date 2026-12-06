@@ -260,9 +260,8 @@ func (r Run) UpdateOutcomeSummaryFromSteps(expected uint64, steps []Step, at tim
 		return Run{}, ErrInvalid
 	}
 	expectedIDs := make(map[StepID]struct{}, len(r.stepIDs))
-	for ordinal, id := range r.stepIDs {
+	for _, id := range r.stepIDs {
 		expectedIDs[id] = struct{}{}
-		_ = ordinal
 	}
 	seen := make(map[StepID]struct{}, len(steps))
 	counts := map[StepState]int{}
