@@ -489,6 +489,9 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.nextAttemptAt = utc(transition.nextAttemptAt)
 		next.dispatchCommitted = false
 	}
+	if s.state == StepUnknown && transition.next == StepBlocked {
+		next.dispatchCommitted = false
+	}
 	if transition.next==StepBlocked && s.state==StepUnknown {
 		next.dispatchCommitted=false
 	}
