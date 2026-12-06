@@ -61,6 +61,7 @@ type RunRepository interface {
 	UpdateOutcomeSummary(ctx context.Context, command UpdateOutcomeSummaryCommand) (TransitionRunReceipt, error)
 	RequestCancel(ctx context.Context, command CancelRunCommand) (CancelRunReceipt, error)
 }
+
 // StepRepository methods must atomically enforce OwnerScope, ExpectedVersion, command
 // idempotency, lease owner, fencing token, and LeaseRevision. ClaimStep creates the attempt
 // reservation and a monotonically increasing fencing epoch in the same commit.
@@ -71,6 +72,7 @@ type StepRepository interface {
 	RenewLease(ctx context.Context, command RenewLeaseCommand) (RenewLeaseReceipt, error)
 	TransitionStep(ctx context.Context, command TransitionStepCommand) (TransitionStepReceipt, error)
 }
+
 // RecoveryRepository is the only persistence boundary allowed to classify interrupted
 // or unknown work. Reconciliation must preserve Attempt history and require durable evidence.
 type RecoveryRepository interface {
