@@ -16,6 +16,12 @@ type PlanReader interface {
 	ListApprovals(ctx context.Context, owner OwnerScope, planID string) ([]plan.ApprovalEvent, error)
 }
 
+// RunAuthorizer verifies that the authenticated requester may launch this tenant-owned Plan.
+// Owner is already resolved by the application boundary and is never trusted from an RPC payload.
+type RunAuthorizer interface {
+	AuthorizeCreateRun(ctx context.Context, requester plan.ActorRef, owner OwnerScope, planID string) error
+}
+
 // Phase4ActionValidator rejects Actions that are not in the frozen read-only/side-effect-free allowlist.
 // The domain owns this consumer port; the catalog adapter is implemented outside this package.
 type Phase4ActionValidator interface {
