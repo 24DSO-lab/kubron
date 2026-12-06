@@ -22,9 +22,9 @@ var runTransitions = map[RunState]map[RunState]bool{
 var stepTransitions = map[StepState]map[StepState]bool{
 	StepPending:             {StepClaimed: true, StepBlocked: true},
 	StepRetryWait:           {StepClaimed: true, StepBlocked: true, StepPending: true},
-	StepClaimed:             {StepPreconditionCheck: true, StepPending: true, StepBlocked: true, StepCancelRequested: true, StepInterrupted: true},
-	StepPreconditionCheck:   {StepExecuting: true, StepBlocked: true, StepFailed: true, StepCancelRequested: true, StepInterrupted: true},
-	StepExecuting:           {StepVerificationPending: true, StepFailed: true, StepUnknown: true, StepCancelRequested: true, StepInterrupted: true},
+	StepClaimed:             {StepPreconditionCheck: true, StepPending: true, StepBlocked: true, StepCancelRequested: true},
+	StepPreconditionCheck:   {StepExecuting: true, StepBlocked: true, StepFailed: true, StepCancelRequested: true},
+	StepExecuting:           {StepVerificationPending: true, StepFailed: true, StepUnknown: true, StepCancelRequested: true},
 	StepVerificationPending: {StepSucceeded: true, StepFailed: true, StepRetryWait: true, StepUnknown: true, StepCancelRequested: true, StepInterrupted: true},
 	StepBlocked:             {StepPending: true},
 	StepUnknown:             {StepSucceeded: true, StepFailed: true, StepRetryWait: true, StepBlocked: true},
