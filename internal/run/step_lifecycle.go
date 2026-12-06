@@ -4,7 +4,6 @@
 package run
 
 import (
-	"fmt"
 	"time"
 )
 
@@ -118,7 +117,7 @@ func (s Step) RecordIntent(expectedVersion uint64, attempt Attempt, auditEventID
 		attempt.workerID != s.lease.owner || attempt.fencingToken != s.lease.fencing ||
 		!attempt.dispatchCommittedAt.IsZero() || attempt.intentAt.After(now) || attempt.intentAt.Before(s.updatedAt) ||
 		!validOpaqueID(string(attempt.id)) || !validOpaqueID(auditEventID) || !now.Before(s.lease.expiresAt) || now.Before(s.updatedAt) {
-		return Step{}, fmt.Errorf("%w: step intent binding", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if s.intentAuditEventID != "" || s.lastAttemptID != "" {
 		return Step{}, ErrInvalidTransition
