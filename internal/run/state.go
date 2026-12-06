@@ -318,23 +318,31 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if !CanTransitionStep(s.state, transition.next) {
 		return Step{}, ErrInvalidTransition
 	}
-	if s.lease.purpose==LeaseExecution {
+	recoveredCancellation := false
+	if s.lease.purpose == LeaseExecution {
 		switch transition.next {
-		case StepPreconditionCheck,StepBlocked,StepFailed,StepVerificationPending,StepSucceeded,StepUnknown,StepRetryWait:
-			expiredCancelReconciliation := s.state==StepCancelRequested && transition.next==StepUnknown &&
-				!transition.at.Before(s.lease.expiresAt) && transition.recoveryLease!=nil
+		case StepPreconditionCheck, StepBlocked, StepFailed, StepVerificationPending, StepSucceeded, StepUnknown, StepRetryWait:
+			expiredCancelReconciliation := s.state == StepCancelRequested && s.dispatchCommitted &&
+				(transition.next == StepSucceeded || transition.next == StepFailed || transition.next == StepUnknown) &&
+				!transition.at.Before(s.lease.expiresAt) && transition.recoveryLease != nil
 			if !transition.at.Before(s.lease.expiresAt) && !expiredCancelReconciliation {
-				return Step{},ErrLeaseLost
+				return Step{}, ErrLeaseLost
 			}
 		}
 	}
-	if s.state==StepCancelRequested && s.dispatchCommitted && transition.next==StepUnknown && !s.lease.Empty() {
+	if s.state == StepCancelRequested && s.dispatchCommitted &&
+		(transition.next == StepSucceeded || transition.next == StepFailed || transition.next == StepUnknown) &&
+		!s.lease.Empty() {
 		if transition.at.Before(s.lease.expiresAt) {
-			if transition.recoveryLease!=nil { return Step{},ErrInvalid }
-		} else if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
+			if transition.recoveryLease != nil {
+				return Step{}, ErrInvalid
+			}
+		} else if transition.recoveryLease == nil || transition.recoveryLease.purpose != LeaseReconciliation ||
 			!validOpaqueID(string(transition.recoveryLease.owner)) || !transition.at.Before(transition.recoveryLease.expiresAt) ||
-			transition.recoveryLease.fencing<=s.lastFencingToken || transition.recoveryLease.revision<=s.lastLeaseRevision {
-			return Step{},ErrLeaseLost
+			transition.recoveryLease.fencing <= s.lastFencingToken || transition.recoveryLease.revision <= s.lastLeaseRevision {
+			return Step{}, ErrLeaseLost
+		} else {
+			recoveredCancellation = true
 		}
 	}
 	if transition.at.IsZero() || transition.at.Before(s.updatedAt) {
@@ -468,10 +476,9 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.lastFencingToken=transition.recoveryLease.fencing
 		next.lastLeaseRevision=transition.recoveryLease.revision
 	}
-	if s.state==StepCancelRequested && transition.next==StepUnknown && !s.lease.Empty() &&
-		!transition.at.Before(s.lease.expiresAt) && transition.recoveryLease!=nil {
-		next.lastFencingToken=transition.recoveryLease.fencing
-		next.lastLeaseRevision=transition.recoveryLease.revision
+	if recoveredCancellation {
+		next.lastFencingToken = transition.recoveryLease.fencing
+		next.lastLeaseRevision = transition.recoveryLease.revision
 	}
 	if transition.next == StepExecuting {
 		next.dispatchCommitted = true
