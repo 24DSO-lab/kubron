@@ -1,0 +1,388 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/plan"
+)
+
+type Engine struct{ deps Dependencies }
+
+func New(d Dependencies) (*Engine, error) {
+	if d.Repository == nil || d.Plans == nil || d.Security == nil || d.Catalog == nil || d.Runner == nil || d.Audit == nil {
+		return nil, fmt.Errorf("%w: missing engine port", ErrIntegrity)
+	}
+	if d.Clock == nil {
+		d.Clock = time.Now
+	}
+	return &Engine{deps: d}, nil
+}
+
+// ExecuteNext claims and executes at most one Step. The repository serializes claim,
+// cancellation and dispatch transitions; local mutexes are intentionally not used.
+func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
+	if err := validateRequest(req); err != nil {
+		return Result{}, err
+	}
+	now := e.deps.Clock().UTC().Round(0)
+	claim, err := e.deps.Repository.ClaimNextStep(ctx, ClaimRequest{
+		Owner: req.Owner, RunID: req.RunID, WorkerID: req.WorkerID, LeaseUntil: now.Add(req.LeaseDuration),
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if err := e.validateClaim(ctx, claim); err != nil {
+		_, blockErr := e.deps.Repository.BlockUndispatchedStep(ctx, BlockRequest{
+			Owner: req.Owner, RunID: claim.Run.ID, StepID: claim.Step.ID, ExpectedVersion: claim.Step.Version,
+			WorkerID: req.WorkerID, FencingToken: claim.Step.Lease.FencingToken, ReasonCode: "plan_integrity_invalid",
+		})
+		if blockErr != nil {
+			return Result{}, blockErr
+		}
+		return Result{Run: claim.Run, Step: claim.Step}, fmt.Errorf("%w: committed plan or step manifest", ErrIntegrity)
+	}
+	contract, err := e.deps.Catalog.Resolve(ctx, claim.Step.Action)
+	if err != nil {
+		return e.block(ctx, claim, req, "action_unavailable", err)
+	}
+	if contract.Action != claim.Step.Action || !contract.ReadOnly || !contract.SideEffectFree ||
+		contract.Timeout <= 0 || !validRetryClass(contract.Retry) {
+		return e.block(ctx, claim, req, "action_not_phase4_safe", ErrUnsafeAction)
+	}
+	decision, err := e.deps.Security.Revalidate(ctx, SecurityRequest{Run: claim.Run, Step: claim.Step, Plan: claim.Plan, Action: contract})
+	if err != nil || !validDecision(decision, e.deps.Clock()) {
+		if err == nil {
+			err = ErrBlocked
+		}
+		return e.block(ctx, claim, req, "security_revalidation_denied", err)
+	}
+	call, err := makeCall(claim, contract, decision)
+	if err != nil {
+		return e.block(ctx, claim, req, "plan_integrity_invalid", err)
+	}
+
+	actionCtx, cancel := context.WithTimeout(ctx, contract.Timeout)
+	observation, err := e.deps.Runner.ObservePreconditions(actionCtx, call)
+	cancel()
+	if err != nil || !freshObservation(observation, e.deps.Clock()) || observation.SnapshotDigest != call.Target.SnapshotDigest {
+		if err == nil {
+			err = ErrBlocked
+		}
+		return e.block(ctx, claim, req, "precondition_unavailable", err)
+	}
+
+	// Revalidate immediately before dispatch; approval, identity, credential, policy and target
+	// facts are intentionally not cached across Steps or across the precondition observation.
+	decision, err = e.deps.Security.Revalidate(ctx, SecurityRequest{Run: claim.Run, Step: claim.Step, Plan: claim.Plan, Action: contract, BeforeDispatch: true})
+	if err != nil || !validDecision(decision, e.deps.Clock()) {
+		if err == nil {
+			err = ErrBlocked
+		}
+		return e.block(ctx, claim, req, "security_revalidation_denied", err)
+	}
+	call.DecisionRef = decision.DecisionRef
+
+	attemptID := stableID("attempt", claim.Run.ID, claim.Step.ID, fmt.Sprint(claim.Step.Attempt+1), fmt.Sprint(claim.Step.Lease.FencingToken))
+	auditID := stableID("audit", attemptID)
+	step, attempt, err := e.deps.Repository.BeginStepIntent(ctx, IntentRequest{
+		Owner: req.Owner, RunID: claim.Run.ID, StepID: claim.Step.ID, ExpectedVersion: claim.Step.Version,
+		WorkerID: req.WorkerID, FencingToken: claim.Step.Lease.FencingToken, AttemptID: attemptID, AuditEventID: auditID, At: e.deps.Clock().UTC(),
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if step.State != StepPreconditionCheck || step.IntentAuditEventID != auditID || attempt.ID != attemptID ||
+		attempt.StepID != step.ID || attempt.FencingToken != step.Lease.FencingToken || attempt.IntentAt.IsZero() {
+		return Result{}, ErrIntegrity
+	}
+	intent, err := makeAuditIntent(claim, step, attempt, auditID, decision.DecisionRef)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := e.appendIntent(ctx, req.Owner, intent); err != nil {
+		blocked, blockErr := e.deps.Repository.BlockUndispatchedStep(context.WithoutCancel(ctx), BlockRequest{
+			Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+			FencingToken: step.Lease.FencingToken, ReasonCode: "audit_intent_unavailable",
+		})
+		if blockErr != nil {
+			return Result{}, blockErr
+		}
+		return Result{Run: claim.Run, Step: blocked}, fmt.Errorf("%w: critical audit intent", ErrBlocked)
+	}
+	// This fenced CAS is the durable dispatch boundary. Cancellation racing this call is
+	// linearized by the repository: cancellation first rejects dispatch; dispatch first may proceed.
+	step, err = e.deps.Repository.MarkDispatchBoundary(ctx, DispatchRequest{
+		Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+		FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, At: e.deps.Clock().UTC(),
+	})
+	if err != nil {
+		return Result{Run: claim.Run, Step: step}, err
+	}
+	if step.State != StepExecuting || !step.DispatchStarted {
+		return e.unknown(ctx, claim, step, req, "dispatch_boundary_integrity", ErrIntegrity)
+	}
+	// Re-check the authoritative fence immediately before handing control to the Runner.
+	// If it was lost after the durable boundary, the outcome is conservatively reconciled.
+	if err := e.deps.Repository.ValidateFence(ctx, req.Owner, claim.Run.ID, step.ID, req.WorkerID, step.Lease.FencingToken); err != nil {
+		return e.unknown(ctx, claim, step, req, "worker_fenced_at_dispatch", err)
+	}
+	call.AttemptID, call.FencingToken = attempt.ID, step.Lease.FencingToken
+
+	actionCtx, cancel = context.WithTimeout(ctx, contract.Timeout)
+	invocation, invokeErr := e.deps.Runner.Invoke(actionCtx, call)
+	cancel()
+	if invokeErr != nil || !invocation.Completed {
+		if invocation.DefinitivelyNotDispatched && contract.Retry == RetryOnlyIfNotDispatched {
+			return e.recordDefinitiveFailure(ctx, claim, step, attempt, req, auditID, "action_not_dispatched")
+		}
+		return e.unknown(ctx, claim, step, req, "dispatch_outcome_ambiguous", invokeErr)
+	}
+	actionCtx, cancel = context.WithTimeout(ctx, contract.Timeout)
+	verification, verifyErr := e.deps.Runner.Verify(actionCtx, call, observation, invocation)
+	cancel()
+	if verifyErr != nil || !freshVerification(verification, observation, e.deps.Clock()) {
+		return e.unknown(ctx, claim, step, req, "postcondition_unverified", verifyErr)
+	}
+	outcome := VerifiedOutcome{Result: audit.CriticalFailed, ReasonCode: verification.SafeCode, VerifiedAt: verification.ObservedAt}
+	if verification.Verified {
+		outcome.Result, outcome.ReasonCode = audit.CriticalSucceeded, ""
+	}
+	if verification.TargetRevision != "" {
+		if n, parseErr := strconv.ParseUint(verification.TargetRevision, 10, 64); parseErr == nil {
+			outcome.ResourceRevision = n
+		}
+	}
+	step, err = e.deps.Repository.RecordProvisionalOutcome(ctx, ProvisionalRequest{
+		Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+		FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, AuditEventID: auditID, Outcome: outcome,
+	})
+	if err != nil {
+		return e.unknown(ctx, claim, step, req, "step_outcome_persistence_unknown", err)
+	}
+	auditOutcome := audit.CriticalOutcome{EventID: auditID, Result: outcome.Result, ReasonCode: outcome.ReasonCode,
+		ResourceRevision: outcome.ResourceRevision, CompletedAt: outcome.VerifiedAt}
+	if err := e.deps.Audit.AppendOutcome(ctx, auditOutcome); err != nil {
+		// The Action is never invoked again because outcome persistence is uncertain.
+		return e.unknown(ctx, claim, step, req, "audit_outcome_pending", err)
+	}
+	step, err = e.deps.Repository.FinalizeStepOutcome(ctx, FinalizeRequest{
+		Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+		FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, AuditEventID: auditID,
+	})
+	if err != nil {
+		return e.unknown(ctx, claim, step, req, "step_finalization_pending", err)
+	}
+	return Result{Run: claim.Run, Step: step, Dispatched: true}, nil
+}
+
+func (e *Engine) Cancel(ctx context.Context, c CancelCommand) (Run, error) {
+	if c.Owner.Validate() != nil || c.RunID == "" || c.ExpectedVersion == 0 || c.Actor.Validate() != nil || c.CommandID == "" || !safeReason(c.ReasonCode) {
+		return Run{}, ErrIntegrity
+	}
+	return e.deps.Repository.RequestCancel(ctx, CancelRequest(c))
+}
+
+func (e *Engine) validateClaim(ctx context.Context, c Claim) error {
+	if c.Run.Owner.Validate() != nil || !c.Run.Owner.Equal(c.Plan.Owner) || !c.Run.Owner.Equal(c.Step.Owner) ||
+		c.Run.ID != c.Step.RunID || c.Run.PlanID != c.Plan.ID || c.Run.PlanDigest != c.Plan.Digest ||
+		c.Run.State != RunRunning || c.Step.State != StepClaimed || c.Step.Version == 0 ||
+		c.Step.Lease.Owner == "" || c.Step.Lease.FencingToken == 0 || !c.Step.Lease.ExpiresAt.After(e.deps.Clock()) {
+		return ErrIntegrity
+	}
+	p, err := e.deps.Plans.GetCommittedPlan(ctx, c.Run.Owner, c.Run.PlanID)
+	if err != nil {
+		return err
+	}
+	if err = p.Validate(); err != nil {
+		return err
+	}
+	if c.Plan.Validate() != nil || p.ID != c.Run.PlanID || p.Digest != c.Run.PlanDigest ||
+		c.Plan.Digest != p.Digest || !p.Owner.Equal(c.Run.Owner) || !c.Plan.Owner.Equal(p.Owner) ||
+		!e.deps.Clock().Before(p.Payload.Expiry.CommitExpiresAt) {
+		return ErrIntegrity
+	}
+	if int(c.Step.Ordinal) >= len(p.Payload.Operation.Actions) {
+		return ErrIntegrity
+	}
+	action := p.Payload.Operation.Actions[c.Step.Ordinal]
+	if action.Action != c.Step.Action || action.InputDigest != c.Step.InputDigest ||
+		c.Step.TargetBindingRef != p.Payload.Target.SnapshotRef || c.Step.TargetDigest != p.Payload.Target.SnapshotDigest {
+		return ErrIntegrity
+	}
+	found := false
+	for _, identity := range p.Payload.Identities {
+		digest, err := digestIdentity(identity)
+		if err != nil {
+			return err
+		}
+		if c.Step.IdentityBindingRef == identity.ClusterID && c.Step.IdentityDigest == digest {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return ErrIntegrity
+	}
+	return nil
+}
+
+func (e *Engine) block(ctx context.Context, c Claim, req Request, reason string, cause error) (Result, error) {
+	step, err := e.deps.Repository.BlockUndispatchedStep(context.WithoutCancel(ctx), BlockRequest{
+		Owner: req.Owner, RunID: c.Run.ID, StepID: c.Step.ID, ExpectedVersion: c.Step.Version, WorkerID: req.WorkerID,
+		FencingToken: c.Step.Lease.FencingToken, ReasonCode: reason,
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Run: c.Run, Step: step}, fmt.Errorf("%w: %s", ErrBlocked, reason)
+}
+func (e *Engine) unknown(ctx context.Context, c Claim, step Step, req Request, reason string, cause error) (Result, error) {
+	unknown, err := e.deps.Repository.MarkStepUnknown(context.WithoutCancel(ctx), UnknownRequest{
+		Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+		FencingToken: step.Lease.FencingToken, ReasonCode: reason,
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Run: c.Run, Step: unknown, Dispatched: true, Unknown: true}, fmt.Errorf("%w: %s", ErrUnknown, reason)
+}
+func (e *Engine) appendIntent(ctx context.Context, owner plan.OwnerScope, intent audit.CriticalIntent) error {
+	if err := e.deps.Audit.AppendIntent(ctx, intent); err == nil {
+		return nil
+	}
+	reader, ok := e.deps.Audit.(audit.CriticalIntentReader)
+	if !ok {
+		return ErrUnknown
+	}
+	stored, readErr := reader.GetIntent(context.WithoutCancel(ctx), owner.OrganizationID, intent.EventID)
+	if readErr != nil || !sameIntent(stored, intent) {
+		return ErrUnknown
+	}
+	return nil
+}
+func (e *Engine) recordDefinitiveFailure(ctx context.Context, c Claim, step Step, attempt Attempt, req Request, auditID, reason string) (Result, error) {
+	out := VerifiedOutcome{Result: audit.CriticalFailed, ReasonCode: reason, VerifiedAt: e.deps.Clock().UTC()}
+	step, err := e.deps.Repository.RecordProvisionalOutcome(ctx, ProvisionalRequest{Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID,
+		ExpectedVersion: step.Version, WorkerID: req.WorkerID, FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, AuditEventID: auditID, Outcome: out})
+	if err != nil {
+		return e.unknown(ctx, c, step, req, "step_outcome_persistence_unknown", err)
+	}
+	if err = e.deps.Audit.AppendOutcome(ctx, audit.CriticalOutcome{EventID: auditID, Result: audit.CriticalFailed, ReasonCode: reason, CompletedAt: out.VerifiedAt}); err != nil {
+		return e.unknown(ctx, c, step, req, "audit_outcome_pending", err)
+	}
+	step, err = e.deps.Repository.FinalizeStepOutcome(ctx, FinalizeRequest{Owner: req.Owner, RunID: c.Run.ID, StepID: step.ID,
+		ExpectedVersion: step.Version, WorkerID: req.WorkerID, FencingToken: step.Lease.FencingToken, AttemptID: attempt.ID, AuditEventID: auditID})
+	if err != nil {
+		return e.unknown(ctx, c, step, req, "step_finalization_pending", err)
+	}
+	return Result{Run: c.Run, Step: step, Dispatched: true}, nil
+}
+
+func validateRequest(r Request) error {
+	if r.Owner.Validate() != nil || r.RunID == "" || r.WorkerID == "" || r.LeaseDuration <= 0 || r.LeaseDuration > 5*time.Minute {
+		return ErrIntegrity
+	}
+	return nil
+}
+func validRetryClass(c RetryClass) bool {
+	return c == RetryNever || c == RetryOnlyIfNotDispatched || c == RetryIdempotentAfterReconciliation
+}
+func validDecision(d SecurityDecision, now time.Time) bool {
+	return d.Allowed && d.DecisionRef != "" && !d.CheckedAt.IsZero() && !d.CheckedAt.After(now.Add(time.Second)) && d.ExpiresAt.After(now)
+}
+func freshObservation(o Observation, now time.Time) bool {
+	return !o.ObservedAt.IsZero() && !o.ObservedAt.After(now.Add(time.Second)) && o.SnapshotDigest != ""
+}
+func freshVerification(v Verification, o Observation, now time.Time) bool {
+	return !v.ObservedAt.IsZero() && !v.ObservedAt.Before(o.ObservedAt) && !v.ObservedAt.After(now.Add(time.Second)) && v.Definitive && safeReason(v.SafeCode)
+}
+func safeReason(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune("._-", r)) {
+			return false
+		}
+	}
+	return true
+}
+func makeCall(c Claim, contract ActionContract, d SecurityDecision) (ActionCall, error) {
+	if int(c.Step.Ordinal) >= len(c.Plan.Payload.Operation.Actions) {
+		return ActionCall{}, ErrIntegrity
+	}
+	input := c.Plan.Payload.Operation.Actions[c.Step.Ordinal]
+	var identity *plan.IdentityBinding
+	for i := range c.Plan.Payload.Identities {
+		if c.Plan.Payload.Identities[i].ClusterID == c.Step.IdentityBindingRef {
+			identity = &c.Plan.Payload.Identities[i]
+			break
+		}
+	}
+	if identity == nil {
+		return ActionCall{}, ErrIntegrity
+	}
+	return ActionCall{RunID: c.Run.ID, StepID: c.Step.ID, Ordinal: c.Step.Ordinal, Action: contract.Action,
+		CanonicalInputs: append([]byte(nil), input.CanonicalInputs...), InputDigest: input.InputDigest, Target: c.Plan.Payload.Target,
+		Identity: *identity, DecisionRef: d.DecisionRef, FencingToken: c.Step.Lease.FencingToken}, nil
+}
+func digestIdentity(i plan.IdentityBinding) (string, error) {
+	b, err := json.Marshal(i)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+func stableID(parts ...string) string {
+	h := sha256.New()
+	for _, p := range parts {
+		_, _ = h.Write([]byte{byte(len(p) >> 8), byte(len(p))})
+		_, _ = h.Write([]byte(p))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+func makeAuditIntent(c Claim, s Step, a Attempt, eventID, decisionRef string) (audit.CriticalIntent, error) {
+	actor := c.Plan.Payload.Provenance.Initiator
+	digest, err := executionRequestDigest(c, s, decisionRef)
+	if err != nil {
+		return audit.CriticalIntent{}, err
+	}
+	return audit.CriticalIntent{EventID: eventID, MutationID: a.ID, RequestDigest: digest, ActorKind: actor.Kind, ActorID: actor.ID,
+		OrgID: s.Owner.OrganizationID, TeamID: s.Owner.TeamID, ClusterID: s.IdentityBindingRef, Action: s.Action.ID,
+		ResourceType: "plan-step", ResourceID: s.ID, ExpectedRevision: s.Version, OccurredAt: a.IntentAt.UTC()}, nil
+}
+func executionRequestDigest(c Claim, s Step, decisionRef string) (string, error) {
+	value := struct {
+		RunID, PlanID, PlanDigest, StepID, ActionID                                    string
+		ActionVersion                                                                  uint64
+		Ordinal                                                                        uint32
+		InputDigest, TargetRef, TargetDigest, IdentityRef, IdentityDigest, DecisionRef string
+	}{
+		c.Run.ID, c.Plan.ID, c.Plan.Digest, s.ID, s.Action.ID, s.Action.Version, s.Ordinal, s.InputDigest, s.TargetBindingRef, s.TargetDigest, s.IdentityBindingRef, s.IdentityDigest, decisionRef}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+func sameIntent(a, b audit.CriticalIntent) bool {
+	return a.EventID == b.EventID && a.MutationID == b.MutationID && a.RequestDigest == b.RequestDigest &&
+		a.ActorKind == b.ActorKind && a.ActorID == b.ActorID && a.OrgID == b.OrgID && a.TeamID == b.TeamID && a.ClusterID == b.ClusterID &&
+		a.Action == b.Action && a.ResourceType == b.ResourceType && a.ResourceID == b.ResourceID && a.ExpectedRevision == b.ExpectedRevision && a.OccurredAt.Equal(b.OccurredAt)
+}
+
+var _ = errors.Is

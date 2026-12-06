@@ -1249,5 +1249,17 @@
   "{p0}: authorization coverage iterate Delegations: {p1}": "{p0}: authorization coverage iterate Delegations: {p1}",
   "authorizationActionFactsP": "authorization action facts: {p0}",
   "{p0}: authorization coverage Delegation audit outcome {p1}: succeeded={p2} err={p3}": "{p0}: authorization coverage Delegation audit outcome {p1}: succeeded={p2} err={p3}",
-  "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}": "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}"
+  "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}": "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}",
+  "run engine: integrity validation failed": "run engine: integrity validation failed",
+  "run engine: nil action adapter": "run engine: nil action adapter",
+  "{p0}: missing engine port": "{p0}: missing engine port",
+  "{p0}: committed plan or step manifest": "{p0}: committed plan or step manifest",
+  "{p0}: critical audit intent": "{p0}: critical audit intent",
+  "run engine: record not found": "run engine: record not found",
+  "run engine: concurrent state change": "run engine: concurrent state change",
+  "run engine: worker lease fenced": "run engine: worker lease fenced",
+  "run engine: run cancellation requested": "run engine: run cancellation requested",
+  "run engine: execution blocked": "run engine: execution blocked",
+  "run engine: outcome unknown": "run engine: outcome unknown",
+  "run engine: action is not phase-4 safe": "run engine: action is not phase-4 safe"
 }
