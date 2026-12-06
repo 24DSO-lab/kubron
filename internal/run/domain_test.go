@@ -259,6 +259,7 @@ func (*captureRunRepository) ListRuns(context.Context, OwnerScope, RunFilter, Pa
 func (*captureRunRepository) TransitionRun(context.Context, TransitionRunCommand) (TransitionRunReceipt, error) {
 	return TransitionRunReceipt{}, ErrUnavailable
 }
+func (*captureRunRepository) UpdateOutcomeSummary(context.Context, UpdateOutcomeSummaryCommand) (TransitionRunReceipt,error) { return TransitionRunReceipt{},ErrUnavailable }
 func (*captureRunRepository) RequestCancel(context.Context, CancelRunCommand) (CancelRunReceipt, error) {
 	return CancelRunReceipt{}, ErrUnavailable
 }
