@@ -356,9 +356,8 @@ func (a Attempt) MarkDispatchCommitted(at time.Time) (Attempt, error) {
 
 // WithOutcome returns a new immutable Attempt value; the original intent record is unchanged.
 func (a Attempt) WithOutcome(outcomeRef, verificationRef, resultCode string) (Attempt, error) {
-	if a.dispatchCommittedAt.IsZero() || !validOpaqueID(outcomeRef) ||
-		(verificationRef != "" && !validOpaqueID(verificationRef)) ||
-		(resultCode != "" && !validOpaqueID(resultCode)) {
+	if a.dispatchCommittedAt.IsZero() || a.outcomeRef != "" || a.verificationRef != "" || a.resultCode != "" ||
+		!validOpaqueID(outcomeRef) || !validOpaqueID(verificationRef) || !validOpaqueID(resultCode) {
 		return Attempt{}, ErrInvalid
 	}
 	next := a
