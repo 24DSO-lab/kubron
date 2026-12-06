@@ -367,6 +367,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		if transition.next == StepPending && s.dispatchCommitted {
 			return Step{}, ErrInvalidTransition
 		}
+		if transition.next == StepPending &&
+			(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
+			return Step{},fmt.Errorf("%w: pending recovery requires evidence and audit receipt",ErrInvalid)
+		}
 		if transition.next == StepUnknown && !s.dispatchCommitted {
 			return Step{}, ErrInvalidTransition
 		}
