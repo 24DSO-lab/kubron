@@ -58,6 +58,8 @@ type RunRepository interface {
 	ResolveCreateRunIdempotency(ctx context.Context, owner OwnerScope, key IdempotencyKey, digest Digest) (CreateRunReceipt, error)
 	CreateRun(ctx context.Context, request CreateRunRequest) (CreateRunReceipt, error)
 	TransitionRun(ctx context.Context, command TransitionRunCommand) (TransitionRunReceipt, error)
+	// UpdateOutcomeSummary must verify the complete StepOutcomes projection against the Run
+	// manifest and tenant-scoped Step versions/states in the same transaction before persisting.
 	UpdateOutcomeSummary(ctx context.Context, command UpdateOutcomeSummaryCommand) (TransitionRunReceipt, error)
 	RequestCancel(ctx context.Context, command CancelRunCommand) (CancelRunReceipt, error)
 }
