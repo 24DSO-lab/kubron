@@ -340,6 +340,14 @@ func (c RecordStepIntentCommand) Validate() error {
 	return nil
 }
 
+// StepOutcome is the versioned state projection used to derive a Run aggregate.
+// Repositories must compare every item to the tenant-scoped Step row in the same transaction.
+type StepOutcome struct {
+	StepID StepID
+	ExpectedVersion uint64
+	State StepState
+}
+
 type UpdateOutcomeSummaryCommand struct {
 	Owner           OwnerScope
 	RunID           RunID
@@ -347,17 +355,48 @@ type UpdateOutcomeSummaryCommand struct {
 	CommandID       CommandID
 	CommandDigest   Digest
 	Summary         OutcomeSummary
+	StepOutcomes    []StepOutcome
 	UpdatedAt       time.Time
 }
 
 func (c UpdateOutcomeSummaryCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion == 0 ||
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) ||
-		c.Summary.Total() < 0 || c.Summary.HasUnknownOutcome() != (c.Summary.Unknown() > 0) || c.UpdatedAt.IsZero() {
+		c.Summary.Total() <= 0 || c.Summary.HasUnknownOutcome() != (c.Summary.Unknown() > 0) ||
+		len(c.StepOutcomes) != c.Summary.Total() || c.UpdatedAt.IsZero() {
 		return ErrInvalid
+	}
+	if err := validateStepOutcomes(c.StepOutcomes, c.Summary); err != nil {
+		return err
 	}
 	expected, err := UpdateOutcomeSummaryCommandDigest(c)
 	if err != nil || c.CommandDigest != expected {
+		return ErrInvalid
+	}
+	return nil
+}
+
+
+func validateStepOutcomes(outcomes []StepOutcome, summary OutcomeSummary) error {
+	seen := make(map[StepID]struct{}, len(outcomes))
+	counts := map[StepState]int{}
+	for _, outcome := range outcomes {
+		if !validOpaqueID(string(outcome.StepID)) || outcome.ExpectedVersion == 0 {
+			return ErrInvalid
+		}
+		if _, ok := seen[outcome.StepID]; ok {
+			return ErrInvalid
+		}
+		seen[outcome.StepID] = struct{}{}
+		switch outcome.State {
+		case StepSucceeded, StepFailed, StepBlocked, StepUnknown:
+			counts[outcome.State]++
+		default:
+			return ErrInvalid
+		}
+	}
+	if counts[StepSucceeded] != summary.Succeeded() || counts[StepFailed] != summary.Failed() ||
+		counts[StepBlocked] != summary.Blocked() || counts[StepUnknown] != summary.Unknown() {
 		return ErrInvalid
 	}
 	return nil
