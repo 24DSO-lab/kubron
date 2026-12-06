@@ -573,3 +573,27 @@ func TestInterruptedWithoutDispatchCanReturnToPending(t *testing.T) {
 	if err!=nil { t.Fatalf("undispatched interrupted Step did not return to pending: %v",err) }
 	if s.State()!=StepPending || s.DispatchCommitted() || !s.Lease().Empty() { t.Fatal("unsafe interrupted-to-pending result") }
 }
+
+func TestPendingRecoveryRequiresExpiredLeaseAndRetryDueTime(t *testing.T) {
+	now:=testTime()
+	lease,_:=NewLease("worker-1",now.Add(time.Minute),1,1,LeaseExecution)
+	claimed:=Step{id:"step-1",state:StepClaimed,version:2,updatedAt:now,lease:lease}
+	toPending,_:=NewStepTransition(StepPending,"",now.Add(time.Second))
+	if _,err:=claimed.Transition(2,toPending); !errors.Is(err,ErrLeaseLost) {
+		t.Fatalf("active claim returned to pending: %v",err)
+	}
+	if _,err:=claimed.Transition(2,func() StepTransition {
+		x,_:=NewStepTransition(StepPending,"",now.Add(2*time.Minute)); return x
+	}()); err!=nil { t.Fatalf("expired undispatched claim did not recover: %v",err) }
+
+	retry:=Step{id:"step-retry",state:StepRetryWait,version:3,updatedAt:now,
+		nextAttemptAt:now.Add(time.Minute)}
+	due,_:=NewStepTransition(StepPending,"",now.Add(time.Second))
+	if _,err:=retry.Transition(3,due); !errors.Is(err,ErrNotClaimable) {
+		t.Fatalf("retry entered pending before NextAttemptAt: %v",err)
+	}
+	due,_=NewStepTransition(StepPending,"",now.Add(time.Minute))
+	if _,err:=retry.Transition(3,due); err!=nil {
+		t.Fatalf("due retry did not return to pending: %v",err)
+	}
+}
