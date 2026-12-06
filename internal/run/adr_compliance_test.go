@@ -4,6 +4,7 @@
 package run
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -60,7 +61,15 @@ func TestDomainSnapshotsRoundTripAndRejectCorruption(t *testing.T) {
 		requestCanonicalizationVersion: CanonicalizationVersion, requestDigestAlgorithm: DigestAlgorithm,
 		state: RunQueued, version: 1, createdAt: now, updatedAt: now, expiresAt: now.Add(time.Hour),
 		stepIDs: []StepID{"step-1"}, manifestDigest: digestValue("manifest")}
-	restoredRun, err := RestoreRun(run.Snapshot())
+	encodedRun, err := json.Marshal(run.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persistedRun RunSnapshot
+	if err := json.Unmarshal(encodedRun, &persistedRun); err != nil {
+		t.Fatal(err)
+	}
+	restoredRun, err := RestoreRun(persistedRun)
 	if err != nil || restoredRun.ID() != run.ID() || restoredRun.StepIDs()[0] != "step-1" {
 		t.Fatalf("Run snapshot round trip failed: %+v %v", restoredRun, err)
 	}
@@ -72,7 +81,15 @@ func TestDomainSnapshotsRoundTripAndRejectCorruption(t *testing.T) {
 
 	step := Step{id: "step-1", owner: owner, runID: run.id, actionID: "action-1", actionVersion: 1,
 		inputDigest: digestValue("input"), state: StepPending, version: 1, createdAt: now, updatedAt: now}
-	restoredStep, err := RestoreStep(step.Snapshot())
+	encodedStep, err := json.Marshal(step.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persistedStep StepSnapshot
+	if err := json.Unmarshal(encodedStep, &persistedStep); err != nil {
+		t.Fatal(err)
+	}
+	restoredStep, err := RestoreStep(persistedStep)
 	if err != nil || restoredStep.ID() != step.ID() || restoredStep.Owner().Equal(owner) == false {
 		t.Fatalf("Step snapshot round trip failed: %+v %v", restoredStep, err)
 	}
