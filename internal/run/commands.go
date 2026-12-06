@@ -136,6 +136,8 @@ func (c TransitionRunCommand) Validate() error {
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() {
 		return ErrInvalid
 	}
+	expected,err:=TransitionRunCommandDigest(c)
+	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
 	return nil
 }
 
@@ -156,9 +158,12 @@ func (c TransitionStepCommand) Validate() error {
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() {
 		return ErrInvalid
 	}
-	if c.WorkerID != "" && (!validOpaqueID(string(c.WorkerID)) || c.FencingToken == 0 || c.LeaseRevision == 0) {
+	if (c.WorkerID=="") != (c.FencingToken==0 || c.LeaseRevision==0) ||
+		(c.WorkerID!="" && (!validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0)) {
 		return ErrInvalid
 	}
+	expected,err:=TransitionStepCommandDigest(c)
+	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
 	return nil
 }
 
@@ -177,6 +182,8 @@ func (c CancelRunCommand) Validate() error {
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || !validOpaqueID(c.ReasonCode) || c.RequestedAt.IsZero() {
 		return ErrInvalid
 	}
+	expected,err:=CancelRunCommandDigest(c)
+	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
 	return nil
 }
 
@@ -199,6 +206,8 @@ func (c ClaimStepCommand) Validate() error {
 		c.Purpose != LeaseExecution {
 		return ErrInvalid
 	}
+	expected,err:=ClaimStepCommandDigest(c)
+	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
 	return nil
 }
 
@@ -217,6 +226,8 @@ func (c RenewLeaseCommand) Validate() error {
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.LeaseDuration <= 0 {
 		return ErrInvalid
 	}
+	expected,err:=RenewLeaseCommandDigest(c)
+	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
 	return nil
 }
 
@@ -248,6 +259,8 @@ func (c ReconcileCommand) Validate() error {
 	default:
 		return ErrInvalid
 	}
+	expected,err:=ReconcileCommandDigest(c)
+	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
 	return nil
 }
 
@@ -286,9 +299,12 @@ func (c RecordStepIntentCommand) Validate() error {
 		!validOpaqueID(string(c.Attempt.id)) || !validOpaqueID(c.AuditEventID) || c.RecordedAt.IsZero() {
 		return ErrInvalid
 	}
-	if c.Attempt.stepID != c.StepID || c.Attempt.workerID != c.WorkerID || c.Attempt.fencingToken != c.FencingToken {
+	if c.Attempt.stepID != c.StepID || c.Attempt.workerID != c.WorkerID || c.Attempt.fencingToken != c.FencingToken ||
+		c.Attempt.dispatchCommittedAt.IsZero() || c.Attempt.intentAt.After(c.RecordedAt) {
 		return ErrInvalid
 	}
+	expected,err:=RecordStepIntentCommandDigest(c)
+	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
 	return nil
 }
 
@@ -307,5 +323,7 @@ func (c UpdateOutcomeSummaryCommand) Validate() error {
 		c.Summary.Total()<0 || c.Summary.HasUnknownOutcome()!=(c.Summary.Unknown()>0) || c.UpdatedAt.IsZero() {
 		return ErrInvalid
 	}
+	expected,err:=UpdateOutcomeSummaryCommandDigest(c)
+	if err!=nil || c.CommandDigest!=expected { return ErrInvalid }
 	return nil
 }
