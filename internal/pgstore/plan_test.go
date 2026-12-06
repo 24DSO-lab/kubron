@@ -288,9 +288,16 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 
 func appendPlanIntent(t *testing.T, s *Store, eventID, mutationID, digest, action, resourceType, resourceID, actorID string, at time.Time) {
 	t.Helper()
+	appendPlanIntentForTeam(t, s, "", eventID, mutationID, digest, action, resourceType, resourceID, actorID, at)
+}
+
+// appendPlanIntentForTeam records the durable intent in the owner scope CommitPlan reads it from:
+// a Team-owned Plan must carry its Team ID, exactly as plan.Service does in production.
+func appendPlanIntentForTeam(t *testing.T, s *Store, teamID, eventID, mutationID, digest, action, resourceType, resourceID, actorID string, at time.Time) {
+	t.Helper()
 	err := s.CriticalRecorder().AppendIntent(context.Background(), audit.CriticalIntent{
 		EventID: eventID, MutationID: mutationID, RequestDigest: digest,
-		ActorKind: "user", ActorID: actorID, OrgID: s.orgID,
+		ActorKind: "user", ActorID: actorID, OrgID: s.orgID, TeamID: teamID,
 		Action: action, ResourceType: resourceType, ResourceID: resourceID, OccurredAt: at,
 	})
 	if err != nil {
@@ -300,7 +307,7 @@ func appendPlanIntent(t *testing.T, s *Store, eventID, mutationID, digest, actio
 
 func commitPGPlan(t *testing.T, s *Store, p plan.Plan, owner plan.OwnerScope, requestDigest, key string) *PlanRepository {
 	t.Helper()
-	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
+	appendPlanIntentForTeam(t, s, owner.TeamID, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
 	repo, err := s.PlanRepository()
 	if err != nil {
 		t.Fatal(err)
@@ -1870,7 +1877,7 @@ func TestPostgresPlanNoApplicablePolicyCannotGainPermissionFromBindingAlone(t *t
 
 func commitPGPlanExpectError(t *testing.T, s *Store, p plan.Plan, owner plan.OwnerScope, requestDigest, key string) (plan.CommitReceipt, error) {
 	t.Helper()
-	appendPlanIntent(t, s, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
+	appendPlanIntentForTeam(t, s, owner.TeamID, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
 	repo, err := s.PlanRepository()
 	if err != nil {
 		t.Fatal(err)
