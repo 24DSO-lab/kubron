@@ -37,9 +37,11 @@ func CanTransitionRun(from, to RunState) bool   { return runTransitions[from][to
 func CanTransitionStep(from, to StepState) bool { return stepTransitions[from][to] }
 
 type RunTransition struct {
-	next       RunState
-	reasonCode string
-	at         time.Time
+	next                RunState
+	reasonCode          string
+	at                  time.Time
+	recoveryEvidenceRef string
+	recoveryAuditEventID string
 }
 
 func NewRunTransition(next RunState, reasonCode string, at time.Time) (RunTransition, error) {
@@ -51,12 +53,24 @@ func NewRunTransition(next RunState, reasonCode string, at time.Time) (RunTransi
 func (t RunTransition) Target() RunState   { return t.next }
 func (t RunTransition) ReasonCode() string { return t.reasonCode }
 func (t RunTransition) At() time.Time      { return t.at }
+
+// WithRecoveryEvidence marks an explicit, audited recovery/resume decision. It is
+// required for blocked, interrupted and unknown Runs to re-enter execution/verification.
+func (t RunTransition) WithRecoveryEvidence(evidenceRef, auditEventID string) RunTransition {
+	if validOpaqueID(evidenceRef) && validOpaqueID(auditEventID) {
+		t.recoveryEvidenceRef = evidenceRef
+		t.recoveryAuditEventID = auditEventID
+	}
+	return t
+}
 func (t RunTransition) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Target RunState  `json:"target"`
 		Reason string    `json:"reason,omitempty"`
-		At     time.Time `json:"at"`
-	}{t.next, t.reasonCode, t.at})
+		At          time.Time `json:"at"`
+		EvidenceRef string    `json:"recovery_evidence_ref,omitempty"`
+		AuditID     string    `json:"recovery_audit_event_id,omitempty"`
+	}{t.next, t.reasonCode, t.at, t.recoveryEvidenceRef, t.recoveryAuditEventID})
 }
 
 type StepTransition struct {
@@ -153,6 +167,16 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 	}
 	if !CanTransitionRun(r.state, transition.next) {
 		return Run{}, ErrInvalidTransition
+	}
+	recoveryRequired := (r.state == RunBlocked && transition.next == RunQueued) ||
+		(r.state == RunInterrupted && (transition.next == RunQueued || transition.next == RunUnknown)) ||
+		(r.state == RunUnknown && (transition.next == RunQueued || transition.next == RunVerifying))
+	if recoveryRequired && (!validOpaqueID(transition.recoveryEvidenceRef) ||
+		!validOpaqueID(transition.recoveryAuditEventID)) {
+		return Run{}, fmt.Errorf("%w: resume requires fresh validation/reconciliation evidence and audit receipt", ErrInvalid)
+	}
+	if !recoveryRequired && (transition.recoveryEvidenceRef != "" || transition.recoveryAuditEventID != "") {
+		return Run{}, ErrInvalid
 	}
 	if transition.at.IsZero() || transition.at.Before(r.updatedAt) {
 		return Run{}, fmt.Errorf("%w: non-monotonic run timestamp", ErrInvalid)
@@ -375,7 +399,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	if transition.next == StepInterrupted {
 		if !validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID) {
-			return Step{},fmt.Errorf("%w: interrupted classification requires evidence and audit receipt",ErrInvalid)
+			return Step{}, fmt.Errorf("%w: interrupted classification requires evidence and audit receipt", ErrInvalid)
 		}
 		if s.lease.Empty() || s.lease.purpose != LeaseExecution || transition.at.Before(s.lease.expiresAt) {
 			return Step{}, ErrLeaseLost
@@ -395,7 +419,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		}
 		if transition.next == StepPending &&
 			(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
-			return Step{},fmt.Errorf("%w: pending recovery requires evidence and audit receipt",ErrInvalid)
+			return Step{}, fmt.Errorf("%w: pending recovery requires evidence and audit receipt", ErrInvalid)
 		}
 		if transition.next == StepUnknown && !s.dispatchCommitted {
 			return Step{}, ErrInvalidTransition
@@ -403,7 +427,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	if s.state == StepUnknown {
 		switch transition.next {
-		case StepBlocked,StepSucceeded,StepFailed,StepRetryWait:
+		case StepBlocked, StepSucceeded, StepFailed, StepRetryWait:
 			if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
 				!validOpaqueID(string(transition.recoveryLease.owner)) ||
 				!transition.at.Before(transition.recoveryLease.expiresAt) ||
@@ -471,7 +495,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.lastFencingToken = transition.recoveryLease.fencing
 		next.lastLeaseRevision = transition.recoveryLease.revision
 	}
-	if s.state==StepUnknown && transition.recoveryLease!=nil {
+	if s.state == StepUnknown && transition.recoveryLease != nil {
 		next.lastFencingToken=transition.recoveryLease.fencing
 		next.lastLeaseRevision=transition.recoveryLease.revision
 	}
@@ -498,7 +522,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if s.state == StepUnknown && transition.next == StepBlocked {
 		next.dispatchCommitted = false
 	}
-	if transition.next==StepBlocked && s.state==StepUnknown {
+	if transition.next == StepBlocked && s.state == StepUnknown {
 		next.dispatchCommitted=false
 	}
 	if transition.verificationRef != "" {
