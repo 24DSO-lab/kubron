@@ -328,9 +328,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 			}
 		}
 	}
-	if s.state==StepCancelRequested && s.dispatchCommitted && transition.next==StepUnknown &&
-		!s.lease.Empty() && !transition.at.Before(s.lease.expiresAt) {
-		if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
+	if s.state==StepCancelRequested && s.dispatchCommitted && transition.next==StepUnknown && !s.lease.Empty() {
+		if transition.at.Before(s.lease.expiresAt) {
+			if transition.recoveryLease!=nil { return Step{},ErrInvalid }
+		} else if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
 			!validOpaqueID(string(transition.recoveryLease.owner)) || !transition.at.Before(transition.recoveryLease.expiresAt) ||
 			transition.recoveryLease.fencing<=s.lastFencingToken || transition.recoveryLease.revision<=s.lastLeaseRevision {
 			return Step{},ErrLeaseLost
@@ -467,7 +468,8 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.lastFencingToken=transition.recoveryLease.fencing
 		next.lastLeaseRevision=transition.recoveryLease.revision
 	}
-	if s.state==StepCancelRequested && transition.next==StepUnknown && transition.recoveryLease!=nil {
+	if s.state==StepCancelRequested && transition.next==StepUnknown && !s.lease.Empty() &&
+		!transition.at.Before(s.lease.expiresAt) && transition.recoveryLease!=nil {
 		next.lastFencingToken=transition.recoveryLease.fencing
 		next.lastLeaseRevision=transition.recoveryLease.revision
 	}
