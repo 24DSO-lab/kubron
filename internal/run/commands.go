@@ -300,7 +300,7 @@ func (c RecordStepIntentCommand) Validate() error {
 		return ErrInvalid
 	}
 	if c.Attempt.stepID != c.StepID || c.Attempt.workerID != c.WorkerID || c.Attempt.fencingToken != c.FencingToken ||
-		c.Attempt.dispatchCommittedAt.IsZero() || c.Attempt.intentAt.After(c.RecordedAt) {
+		!c.Attempt.dispatchCommittedAt.IsZero() || c.Attempt.intentAt.After(c.RecordedAt) {
 		return ErrInvalid
 	}
 	expected,err:=RecordStepIntentCommandDigest(c)
