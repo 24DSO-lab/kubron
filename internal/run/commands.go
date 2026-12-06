@@ -133,7 +133,8 @@ type TransitionRunCommand struct {
 
 func (c TransitionRunCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion == 0 ||
-		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() {
+		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() ||
+		c.Transition.next==RunCancelRequested {
 		return ErrInvalid
 	}
 	expected,err:=TransitionRunCommandDigest(c)
