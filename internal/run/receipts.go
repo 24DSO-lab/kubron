@@ -55,37 +55,39 @@ func (r TransitionStepReceipt) CommandID() CommandID { return r.commandID }
 func (r TransitionStepReceipt) Replayed() bool       { return r.replayed }
 
 type ClaimStepReceipt struct {
-	step Step
+	step      Step
 	commandID CommandID
-	replayed bool
+	replayed  bool
 }
-func NewClaimStepReceipt(s Step,id CommandID,replayed bool)(ClaimStepReceipt,error) {
-	if !validOpaqueID(string(s.id)) || s.state!=StepClaimed || s.lease.Empty() ||
-		s.lease.purpose!=LeaseExecution || !validOpaqueID(string(id)) {
-		return ClaimStepReceipt{},ErrInvalid
+
+func NewClaimStepReceipt(s Step, id CommandID, replayed bool) (ClaimStepReceipt, error) {
+	if !validOpaqueID(string(s.id)) || s.state != StepClaimed || s.lease.Empty() ||
+		s.lease.purpose != LeaseExecution || !validOpaqueID(string(id)) {
+		return ClaimStepReceipt{}, ErrInvalid
 	}
-	return ClaimStepReceipt{step:s,commandID:id,replayed:replayed},nil
+	return ClaimStepReceipt{step: s, commandID: id, replayed: replayed}, nil
 }
-func (r ClaimStepReceipt) Step() Step { return r.step }
-func (r ClaimStepReceipt) Lease() Lease { return r.step.lease }
+func (r ClaimStepReceipt) Step() Step            { return r.step }
+func (r ClaimStepReceipt) Lease() Lease          { return r.step.lease }
 func (r ClaimStepReceipt) AttemptNumber() uint32 { return r.step.attempt }
-func (r ClaimStepReceipt) CommandID() CommandID { return r.commandID }
-func (r ClaimStepReceipt) Replayed() bool { return r.replayed }
+func (r ClaimStepReceipt) CommandID() CommandID  { return r.commandID }
+func (r ClaimStepReceipt) Replayed() bool        { return r.replayed }
 
 type RenewLeaseReceipt struct {
-	lease Lease
+	lease     Lease
 	commandID CommandID
-	replayed bool
+	replayed  bool
 }
-func NewRenewLeaseReceipt(l Lease,id CommandID,replayed bool)(RenewLeaseReceipt,error) {
-	if l.Empty() || l.owner=="" || l.fencing==0 || l.revision==0 || !validOpaqueID(string(id)) {
-		return RenewLeaseReceipt{},ErrInvalid
+
+func NewRenewLeaseReceipt(l Lease, id CommandID, replayed bool) (RenewLeaseReceipt, error) {
+	if l.Empty() || l.owner == "" || l.fencing == 0 || l.revision == 0 || !validOpaqueID(string(id)) {
+		return RenewLeaseReceipt{}, ErrInvalid
 	}
-	return RenewLeaseReceipt{lease:l,commandID:id,replayed:replayed},nil
+	return RenewLeaseReceipt{lease: l, commandID: id, replayed: replayed}, nil
 }
-func (r RenewLeaseReceipt) Lease() Lease { return r.lease }
+func (r RenewLeaseReceipt) Lease() Lease         { return r.lease }
 func (r RenewLeaseReceipt) CommandID() CommandID { return r.commandID }
-func (r RenewLeaseReceipt) Replayed() bool { return r.replayed }
+func (r RenewLeaseReceipt) Replayed() bool       { return r.replayed }
 
 type ReconcileReceipt struct {
 	step      Step
