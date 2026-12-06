@@ -42,3 +42,109 @@
 - Failure-injection tests должны покрывать crash до/после отправки запроса, потерю ответа, ошибку audit outcome и рестарт worker.
 - UI обязан показывать unknown/partial состояния явно и не маскировать их как failed или succeeded.
 - Recovery и compensation требуют актуальных полномочий и не обходят policy.
+
+## Phase 4 verification, audit, recovery and cancellation contract (frozen 2026-12-06)
+
+### 1. Execution boundary and ordering
+
+The shared Engine coordinates, but does not implement, Action semantics. Responsibilities are separated:
+
+1. Domain (internal/run) validates typed commands, state transitions, expected versions, tenant ownership shape and immutable Plan references. It owns no transport or persistence adapter.
+2. Durable Repository owns atomic transitions, idempotency, claims, leases, fencing, durable attempt/intent markers and recovery classification. It does not execute Actions.
+3. Run Service / Engine orchestrates one Step at a time, checks current Run state and fencing, calls the security gate, records intent, invokes a typed Runner and requests verification. It never writes arbitrary state.
+4. Runner is a narrow interface for one immutable Action version: precondition observation, typed invocation, fresh verification and action-specific reconciliation. It receives a typed execution context and cannot transition Run/Step or write repositories.
+5. Action Adapter implements the typed Action contract and provider protocol. It cannot claim Steps, renew leases, bypass the Engine, or write Run/Step state. No dynamic adapter loading.
+6. Execution Security Gate resolves current trusted authorization/identity/policy facts for the Plan-bound tenant, principal, credential binding, delegation and target. It returns a short-lived decision/reference, not credentials to persist. No new permission is introduced by this ADR.
+7. Critical Audit is an independent durable gate using existing audit.CriticalRecorder; Run/Step repositories store event IDs and safe summaries, not a second audit log.
+8. Platform Runtime owns worker lifetime: Desktop process root or Web server process root. HTTP request, RPC call, browser tab, WebSocket and UI window do not own a Run.
+
+No side-effect-capable adapter call may happen before both the Step intent and its Critical Audit intent have been durably confirmed. Phase 4 adapters are read-only/side-effect-free; this ordering is nevertheless frozen for future gated write phases.
+
+### 2. Security and identity revalidation
+
+Before each Step is claimed for execution, and again immediately before every potential side effect:
+- verify stored Plan ID and digest against immutable Plan repository and recompute/validate canonical integrity;
+- verify Plan remains committed and is not expired;
+- evaluate approval requirements from append-only approval events, including expiry and revocation; approval is not itself a grant;
+- verify tenant ownership and that Run/Step owner exactly matches Plan owner;
+- resolve exact Plan-bound Execution Identity, credential-binding reference and version; do not substitute currently logged-in initiator or ambient desktop identity;
+- revalidate principal/identity status, credential binding/version, grants, delegation, ownership, policy/profile/binding revisions and effective policy decision;
+- revalidate Action ID/version against immutable Action Catalog and ensure Action is enabled in Phase 4 read-only/side-effect-free allowlist;
+- revalidate target snapshot digest and action-specific preconditions using fresh observations;
+- fail closed on missing, stale, ambiguous, expired or unavailable facts.
+
+The actor who clicks Run is provenance and request authorization, not execution identity. The committed Plan binding determines which identity is eligible. No ambient permission inheritance, credential fallback or automatic identity substitution is permitted. If a Plan-bound credential is unavailable, expired or revoked, block the Step; do not silently select another credential.
+
+### 3. Critical Audit protocol
+
+For every Step attempt, Engine derives stable opaque IDs and a canonical request digest. It uses existing CriticalRecorder semantics:
+1. Persist Step intent and Attempt record (Action/version/input digest, target/identity refs, attempt ID and planned audit EventID) through a fenced durable transition.
+2. Call AppendIntent with CriticalIntent fields: EventID, MutationID/AttemptID, RequestDigest, actor/principal references, OrgID/TeamID, ClusterID where applicable, Action, resource type/ID, expected revision and occurrence time. Do not include inputs, credentials, raw provider data or secret-bearing errors.
+3. Only after both writes return durable success may Engine cross dispatch boundary and invoke Runner/Adapter.
+4. After adapter result, verification and durable Step outcome, append paired CriticalOutcome. Outcome result is succeeded/failed with safe reason code and resource revision where applicable. Audit outcome must never claim success before verification.
+5. Repeated identical EventID/intent/outcome is idempotent under existing audit contract. Different payload under same EventID is a conflict and is treated as integrity failure.
+
+If Step intent persistence fails, do not call Critical Audit or adapter. If Audit intent persistence fails, leave Step undispatched/blocked and do not call adapter. If audit backend response is ambiguous, read intent/outcome by tenant-scoped EventID where possible; until durable intent is proven, do not dispatch.
+
+If adapter may have been invoked and either Step outcome or Critical Audit outcome cannot be durably confirmed, transition to unknown (or retain a durable pending-outcome marker that recovery must classify as unknown). Return ErrOutcomeUnknown; never report success or ordinary failure. Do not invoke adapter again. Recovery queries GetIntent, GetOutcome, ListPending and action-specific observations to settle original Attempt. Missing audit outcome is not evidence that side effect failed.
+
+### 4. Dispatch boundary and ambiguous outcomes
+
+The durable executing transition is the dispatch boundary. It is committed only after security revalidation, Step intent and Critical Audit intent. It is committed before adapter invocation. This deliberately classifies a crash between that commit and actual network write as potentially unknown: the system cannot prove whether adapter began sending.
+
+- A definitive local validation failure before dispatch can become failed or blocked, with no side effect and no retry ambiguity.
+- A provider response is evidence for verification, not by itself proof of success.
+- Timeout, connection reset, context cancellation after invocation, process crash, response decode error after request send, or audit/outcome persistence error is potentially unknown.
+- Fresh verification must read actual target state and compare Action expected postconditions. A stale cache, previous list result or HTTP status is insufficient.
+- Reconciliation records its own actor/worker, time, evidence references, policy/identity revalidation and result. It never rewrites original Attempt.
+
+### 5. Recovery ownership and startup
+
+**Web:** every server replica may run a worker loop. Durable PostgreSQL claims arbitrate work. Startup recovery scans tenant-scoped queued/running/verifying/interrupted/unknown work in bounded batches. Only a successful claim/fencing acquisition may reconcile or execute. A replica losing a lease stops immediately; it cannot rely on its local cancellation token alone.
+
+**Desktop:** one runner is created inside Kubron process from root App startup, independent of any UI window or session view. Closing/minimizing a window or losing frontend does not cancel it. Process shutdown cancels local worker contexts and stops new dispatches; the process does not hand its File lease to a second process. On next startup, File journal recovery runs first, then Run recovery classifies stale claims/dispatch markers. No daemon/service/background process is created.
+
+Recovery classification:
+- claimed/precondition_check with no durable dispatch marker: clear stale lease and return to pending (or preserve blocked if reason remains);
+- durable executing marker with no confirmed outcome: unknown, regardless of lease expiry;
+- verification_pending with durable provider response: fresh verification; if observation is inconclusive, unknown;
+- unknown: only action-specific reconciliation may resolve it;
+- Run interrupted if process stopped with no in-flight side-effect uncertainty; Run unknown if any Step could have crossed dispatch and remains unresolved;
+- corruption, missing audit intent, mismatched digest, invalid tenant links or incomplete journal recovery: repository unavailable/fail closed; do not reconstruct an empty Run or invent a state.
+
+ReconcileInterrupted is a semantic operation with explicit reconciliation owner, expected versions, evidence and fencing. It is not an administrative arbitrary setter.
+
+### 6. Retry and compensation
+
+A retry is permitted only when all are true:
+- prior Attempt is definitively known not to have applied, or Action-specific idempotency proves repeating it is safe for observed state;
+- fresh preconditions and postconditions establish retry safety;
+- Plan integrity, approval, identity, credential binding, authorization, delegation, tenant ownership and policy all revalidate;
+- current worker owns a valid fencing token;
+- audit intent for the new Attempt is durable before dispatch;
+- retry classification and backoff are part of immutable Action contract.
+
+Unknown never transitions directly to retry_wait because of elapsed time or lease expiry. No generic retry policy can override Action classification. Exactly-once external effects are not promised.
+
+Compensation states are reserved. Phase 4 does not run compensation. A future compensation must be a separate typed Action with its own immutable Plan binding, authorization, approval, audit, preconditions, verification and recovery contract; no automatic rollback is inferred.
+
+### 7. Cancellation
+
+Cancellation is a durable cooperative request:
+- caller is authenticated and authorized for Run tenant scope;
+- repository CAS records cancel_requested and makes ClaimStep reject subsequent claims in the same serialization boundary;
+- already executing adapters receive best-effort context cancellation if supported, but no claim is made that remote API request was cancelled;
+- if request has not crossed durable dispatch boundary, Step can settle cancelled without invocation;
+- if it may have crossed boundary, Step must finish verification/reconciliation and may become succeeded, failed or unknown;
+- Run becomes cancelled only when no request is in flight, no unresolved side effect remains and no required Step succeeded; otherwise aggregate to partially_succeeded, failed, verifying or unknown according to actual outcomes;
+- cancellation is idempotent; repeated same command returns same receipt. It does not delete history, erase attempts, force terminal state or perform compensation.
+
+The Run Engine rechecks Run cancellation and fencing immediately before every Step dispatch. A cancellation racing with dispatch is serialized by durable dispatch transition: if cancellation linearizes first, dispatch is rejected; if dispatch linearizes first, request may already happen and must be reconciled.
+
+### 8. Runtime and API boundary
+
+Run/Step records are durable source of truth. Events and WebSocket messages carry only change hints and safe identifiers/version; reconnect always reloads Run/Step state via tenant-authorized reads. No client-side state or in-memory queue is authoritative.
+
+The application service exposes create/get/list/cancel operations with explicit tenant and actor resolution. HTTP request context is used only for the request itself; it is not the long-lived worker lifetime. Web worker lifetime is server process context. Desktop worker lifetime is root App process context, not planCtx, session view or window lifecycle. Process shutdown stops local work; restart performs recovery.
+
+Phase 4 exposes no write Action allowlist. Read-only and side-effect-free Action adapters only.

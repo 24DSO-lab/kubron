@@ -33,3 +33,11 @@ Operation history, evidence и audit имеют разные цели, чувс�
 - Нужны отдельные retention contracts и cleanup jobs для Run/Step, Evidence и Audit.
 - Организационная retention policy должна быть частью администрирования и аудита.
 - Точные сроки, legal hold, export и deletion approvals должны быть уточнены до production retention rollout.
+
+## Phase 4 retention clarification (2026-12-06)
+
+1. Retention applies only after a Run is terminal and all Step outcomes are settled. queued, running, verifying, blocked, cancel_requested, interrupted and unknown Runs are protected from ordinary cleanup. Any Run/Step/Attempt/audit reference required to reconcile an external outcome is protected regardless of age.
+2. An idempotency tombstone (owner scope, key, request digest, Run ID) outlives the full Run payload for at least the configured idempotency horizon. Cleanup cannot permit an old retry to create a duplicate Run. The exact horizon is a product/organization retention setting to be specified before production cleanup is enabled; absent a configured safe horizon, retain the tombstone.
+3. Critical Audit is never deleted as a side effect of Run/Step retention. Run/Step keep opaque EventID references; deleting history does not delete or rewrite Critical Audit.
+4. Evidence required for verification/reconciliation is retained until the owning Run/Step is terminal and its reconciliation retention requirement has elapsed. Evidence remains independently authorized and tenant-scoped; Run records store references and digests only.
+5. Phase 4 defines no retention cleanup worker or destructive deletion API. Retention execution is a later separately gated implementation; this clarification constrains its future behavior.

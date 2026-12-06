@@ -44,3 +44,204 @@ Operation должна переживать закрытие UI, потерю We
 - Нельзя начать новый side effect после потери lease/fencing.
 - Desktop и Web имеют разный runtime ownership, но одинаковую семантику Run/Step states.
 - Нельзя заявлять exactly-once; неизвестные результаты требуют reconciliation.
+
+## Phase 4 implementation contract (frozen 2026-12-06)
+
+This section is normative for Phase 4. It refines, and does not remove, the state vocabulary and guarantees above. Phase 4 enables only read-only and side-effect-free Actions. It defines infrastructure that later write-enabled phases may use; it does not authorize Kubernetes writes.
+
+### 1. Domain ownership and immutable inputs
+
+1. A Run is created only from a successfully committed immutable Plan returned by the Plan domain. Drafts, previews, rejected commits, and a Plan ID without a matching digest are not executable inputs.
+2. Run creation snapshots the Plan ID and exact canonical Plan digest. Run/Step never copy mutable Operation or Action definitions as authority. A Step stores the immutable Action ID/version and canonical input digest/reference from the committed Plan, plus its ordinal and target/identity binding reference. The Plan remains the source of the immutable payload.
+3. Approval is not an execution capability. A Run may be created only if the committed Plan is structurally valid and its approval requirements are currently satisfied; the engine revalidates approval, expiry, revocation and all other security facts immediately before every Step and every potential side effect. A Run record does not freeze authorization.
+4. Tenant ownership is the trusted Plan owner (the existing plan.OwnerScope semantics), not a client-supplied tenant assertion. All repository methods receive owner scope and apply it in the lookup/locking predicate. Cross-tenant IDs are indistinguishable from absent IDs.
+5. The Plan's initiator and trigger provenance are copied verbatim as immutable references. A Run request may add a request correlation reference, but cannot rewrite the Plan actor, trigger, identity binding or target snapshot. Phase 4 has manual/API initiated runs only; no scheduler or periodic trigger is introduced.
+6. No Plan, Run, Step, Evidence or Audit payload may contain credentials, tokens, kubeconfig, secret values or plaintext provider responses. Credential binding is an opaque reference plus version. Run/Step contain bounded digests, typed safe summaries and references only.
+
+### 2. Normative domain records
+
+The following are semantic structures, not a prescribed serialization or public RPC shape. IDs are opaque globally unique identifiers (UUIDv7 is recommended); uniqueness is enforced by the durable backend. All timestamps are UTC instants. Persisted versions are positive monotonic integers.
+
+**Run**
+- ID; Owner (plan.OwnerScope);
+- PlanID, PlanDigest, PlanSchemaVersion;
+- Initiator and Trigger copied from immutable Plan provenance; RequestedBy is the authenticated principal that submitted CreateRun and must be authorized to act on this Plan;
+- IdempotencyKey, RequestDigest;
+- State, Version, CreatedAt, UpdatedAt, optional StartedAt, FinishedAt, ExpiresAt;
+- CancelRequestedAt and safe cancellation reason code, when present;
+- ordered StepIDs or a deterministic immutable Step manifest derived from Plan; manifest digest;
+- OutcomeSummary with succeeded/failed/blocked/unknown counts and HasUnknownOutcome;
+- optional safe LastErrorCode; never raw error text or secret-bearing payload.
+
+**Step**
+- ID, Owner, RunID, immutable Ordinal;
+- ActionID, ActionVersion, InputDigest, optional bounded canonical input reference;
+- TargetBindingRef/digest and IdentityBindingRef/digest referring to Plan-owned immutable values;
+- State, Version, Attempt, CreatedAt, UpdatedAt, optional StartedAt, FinishedAt, NextAttemptAt;
+- Lease (owner, expiry, monotonic fencing token, lease purpose); no lease is represented by empty owner and zero expiry, never a fabricated timestamp;
+- IntentAuditEventID, optional OutcomeAuditEventID, LastAttemptID;
+- Verification status/reference and safe result code; UnknownReasonCode when unresolved;
+- optional typed compensation linkage only for a separately declared compensation Action. Phase 4 does not execute compensation.
+
+**Attempt**
+- ID, StepID, monotonically increasing attempt number, Action version/input digest, worker identity, fencing token;
+- durable intent time and dispatch boundary marker; outcome/verification references and safe result code;
+- Attempt is append-only. A retry creates a new Attempt; it does not overwrite the old one.
+
+**Version semantics**
+- Version increments on every durable state transition and every mutation of the corresponding versioned record (including cancel request and outcome summary changes). Lease renewals update lease metadata but do not change domain state; they increment LeaseRevision separately.
+- A state transition carries ExpectedVersion. A mismatch returns ErrVersionConflict and writes nothing. Repeating an already committed transition with the same transition/command ID and same digest returns the original receipt; it does not increment versions again. Same command ID with a different digest returns ErrIdempotencyConflict.
+- No Save, Update(any), arbitrary state setter, or exported mutable record API exists. Constructors validate; transition functions own all state changes.
+
+### 3. Run identity and CreateRun idempotency
+
+1. The unique key is (owner_kind, organization_id, team_id, idempotency_key). The key is tenant-scoped, non-empty, bounded (1–128 UTF-8 bytes), and opaque; it is not a Plan ID and is not generated by the server on behalf of an intentional new launch.
+2. RequestDigest is SHA-256 over a versioned, domain-separated canonical encoding of owner scope, committed Plan ID, Plan digest, authenticated requester reference, and normalized trigger/request provenance. It excludes transport details, request IDs, timestamps, and non-semantic JSON formatting. Canonicalization version and digest algorithm are persisted.
+3. Same owner + key + same digest: return the original Run and original Step IDs with Replayed=true, even if the Run has since progressed or become terminal. Do not enqueue a second execution.
+4. Same owner + key + different digest: ErrIdempotencyConflict; never return the existing Run as though it matched, never overwrite the idempotency record.
+5. Different key for the same Plan is a new intentional execution and creates a distinct Run. There is no uniqueness constraint on (owner, PlanID) alone.
+6. Run row(s), ordered Step manifest, and idempotency record are one logical durable commit. Either all are visible or none are. The unique constraint is the final arbitration point for concurrent CreateRun calls. The loser re-reads the winner and applies the same digest rule.
+7. An ambiguous CreateRun storage response is resolved by reading the idempotency key. Do not blindly create with a replacement key. If the record cannot be read, return ErrOutcomeUnknown/ErrUnavailable and require retry with the same key.
+8. Idempotency records are retained at least as long as their Run and cannot be removed while a retry could create a duplicate. Run retention preserves the idempotency tombstone (key + digest + Run ID) for the full configured idempotency horizon.
+
+### 4. Run state machine
+
+The vocabulary in the original decision is preserved. draft, planned, awaiting_approval and approved are reserved pre-execution/import states retained for compatibility and diagnostics; Phase 4 CreateRun never creates them and Phase 4 exposes no transition into or out of them. A Run created by this contract starts at queued.
+
+| From | To | Initiator and guard | Durable effect |
+|---|---|---|---|
+| queued | running | Engine; eligible Step and security validation accepted | increment Run version; set StartedAt |
+| queued | blocked | Engine; approval/identity/policy/target condition denies start | safe reason; no Step side effect |
+| queued | expired | Engine/recovery; Plan or Run expiry reached before dispatch | terminal timestamp and reason |
+| queued | cancel_requested | Authorized caller; CAS on Run version | record cancellation; no new Step claim |
+| running | verifying | Engine; no Step executing and all dispatched Steps have durable outcomes | aggregate verification phase |
+| running | blocked | Engine; no safe Step can proceed because required condition denied/unavailable | reason; retain completed outcomes |
+| running | cancel_requested | Authorized caller; CAS | durable cancellation intent; stop new claims |
+| running | interrupted | Recovery; worker loss and no in-flight side-effect uncertainty | preserve Step states; recoverable |
+| running | unknown | Recovery; at least one dispatched Step has unresolved external outcome | reconciliation required |
+| verifying | succeeded | Engine; every required Step verified succeeded; no unknown/failed/blocked Step | terminal timestamp |
+| verifying | partially_succeeded | Engine/reconciler; some required work succeeded and some failed/blocked/cancelled, no unresolved outcome | terminal timestamp and counts |
+| verifying | failed | Engine; no required work succeeded and all attempts definitively failed | terminal timestamp |
+| verifying | unknown | Engine/recovery; any Step outcome unresolved | nonterminal; reconciliation required |
+| verifying | cancel_requested | Authorized caller; CAS | durable cancellation request |
+| blocked | queued | Authorized resume after fresh validation; no side-effect uncertainty | increment version; retain history |
+| interrupted | queued | Reconciler; all dispatched Steps proven not sent or safely reconciled | increment version; retain attempts |
+| interrupted | unknown | Reconciler; dispatched side effect cannot be proven absent | increment version |
+| unknown | queued | Reconciler; unknown Steps resolved and remaining work retry-safe | increment version; retain Attempts |
+| unknown | verifying | Reconciler; unknown outcomes resolved and all Steps terminal | increment version |
+| cancel_requested | cancelled | Engine/reconciler; no request in flight, no unresolved effect, no required Step succeeded | terminal timestamp |
+| cancel_requested | partially_succeeded | Engine/reconciler; cancellation settled, at least one Step succeeded, no unknown remains | terminal timestamp |
+| cancel_requested | unknown | Engine/recovery; cancellation accepted while request may have been sent | reconciliation required |
+| cancel_requested | verifying | Engine/reconciler; dispatched requests settled; aggregate verification remains | no new Step |
+| cancel_requested | failed | Engine/reconciler; no Step succeeded and every dispatched Step definitively failed | terminal timestamp |
+
+Terminal Run states: succeeded, partially_succeeded, failed, cancelled, expired. blocked, interrupted, unknown, queued, running, verifying and cancel_requested are nonterminal. blocked is resumable only through an explicit command plus fresh validation. interrupted and unknown are never silently resumed. There is no unknown-to-failed shortcut.
+
+A transition not listed above is rejected with ErrInvalidTransition. A duplicate command with identical command ID/digest returns the previous receipt. A different command attempting the same state transition must still satisfy expected version and transition guard; state equality alone is not proof of replay.
+
+### 5. Step state machine
+
+| From | To | Initiator and guard | Durable effect / fencing |
+|---|---|---|---|
+| pending | claimed | ClaimStep; eligible Run, no active lease | atomically increment fencing token, set owner/expiry, reserve attempt |
+| retry_wait | claimed | ClaimStep; DB time >= NextAttemptAt and Run dispatchable | same as pending |
+| claimed | precondition_check | Worker; expected Step version and current lease | durable transition under owner + token + unexpired lease |
+| claimed | pending | Reconciler; lease expired before dispatch began | clear lease; retain attempt history |
+| claimed | blocked | Worker; precondition cannot safely be met | safe reason under fence |
+| claimed | cancel_requested | Engine; Run cancellation observed before dispatch | no-dispatch cancellation marker |
+| precondition_check | executing | Worker; all security/preconditions pass; durable Step intent and Critical Audit intent confirmed | write dispatch boundary/Attempt before adapter call; validate fence |
+| precondition_check | blocked | Worker; current approval/identity/credential/policy/target precondition denied | safe reason; no side effect |
+| precondition_check | failed | Worker; deterministic validation failure proving no side effect | durable failure code |
+| precondition_check | cancel_requested | Engine; cancellation accepted before dispatch boundary | durable no-dispatch marker |
+| executing | verification_pending | Worker; response/transport proves request completed sufficiently to begin fresh verification | response classification; fence required |
+| executing | failed | Worker; Action contract proves request was not applied and no side effect occurred | definitive failure + audit outcome |
+| executing | unknown | Worker/recovery; request may have been sent or result ambiguous | unknown reason; never auto-retry |
+| executing | cancel_requested | Engine; cooperative cancellation requested after dispatch | record request; no claim remote cancellation |
+| verification_pending | succeeded | Verifier; fresh postcondition verification succeeds | durable verified outcome + Critical Audit outcome |
+| verification_pending | failed | Verifier; postcondition definitively not met and Action contract classifies final failure | durable outcome + audit outcome |
+| verification_pending | retry_wait | Reconciler; prior attempt definitively did not apply or action idempotency proves safe retry | NextAttemptAt; prior Attempt immutable |
+| verification_pending | unknown | Verifier/recovery; observation cannot determine outcome | reconciliation only |
+| verification_pending | cancel_requested | Engine; cancellation requested while verifying | finish verification for current Step; no next Step |
+| pending | blocked | Engine; dependency/Run condition unavailable | safe reason |
+| retry_wait | blocked | Engine; fresh policy/security/precondition denies retry | safe reason; no dispatch |
+| blocked | pending | Explicit resume after condition repaired and fresh authorization | increment version; retain block history |
+| retry_wait | pending | Reconciler; due time reached and retry safety proven | ClaimStep still required |
+| unknown | succeeded | Reconciler; fresh observation proves postcondition | append evidence and audit outcome |
+| unknown | failed | Reconciler; action-specific evidence proves no effect/definitive failure | append evidence and audit outcome |
+| unknown | retry_wait | Reconciler; prior effect ruled out or Action idempotency proves retry safe | new Attempt only on subsequent claim |
+| unknown | blocked | Reconciler; safe continuation currently prohibited | retain unknown history |
+| interrupted | unknown | Recovery; dispatch boundary durable and no authoritative outcome | reconciliation required |
+| interrupted | pending | Recovery; dispatch boundary never committed | safe to reclaim; preserve Attempt |
+| cancel_requested | cancelled | Engine/reconciler; no request may be in flight and no effect requiring verification remains | terminal outcome |
+| cancel_requested | succeeded | Verifier; request completed and postcondition verified despite cancellation | truthful outcome |
+| cancel_requested | failed | Verifier; current Attempt definitively failed | durable outcome |
+| succeeded | compensating | Not available in Phase 4; future typed compensation contract only | reserved |
+| compensating | compensated | Not available in Phase 4 | reserved |
+| compensating | compensation_failed | Not available in Phase 4 | reserved |
+
+interrupted is a recovery classification, not a worker-controlled failure. claimed and precondition_check can be safely reclaimed only when durable records prove the dispatch boundary was not crossed. Any Step with a committed dispatch boundary is reconciled as unknown unless durable evidence proves a definitive result. A state not listed above is rejected.
+
+### 6. Lease and fencing contract
+
+1. LeaseOwner is a unique worker-process identity, not a user identity or replica hostname alone. Each acquisition has a strictly increasing per-Step FencingToken; zero means never claimed. Token never decreases or resets.
+2. Lease acquisition is a single atomic ClaimStep operation. It verifies tenant scope, Run dispatchability/cancellation, eligible Step state, lease expiry and due time, then increments the fencing token and writes owner/expiry. No read-then-write claim protocol is permitted.
+3. Every worker-owned durable Step transition, intent write, dispatch-boundary write, lease renewal and start of a subsequent Step checks (StepID, LeaseOwner, FencingToken, ExpectedVersion/LeaseRevision) and verifies lease validity at authoritative persistence time. Stale token or expired lease returns ErrLeaseLost and cannot update state, append a new attempt or start another Step.
+4. Worker-owned Run transitions use Run expected version and are performed atomically with Step transition when consistency requires it. No worker may claim a Step after cancel_requested is durable.
+5. RenewLease is allowed only for the current owner/token and a still-live lease; it cannot resurrect an expired lease. Expiry is calculated from authoritative store time plus bounded configured duration. Renewal does not change fencing token.
+6. PostgreSQL uses DB time (clock_timestamp or an equivalent consistently selected transaction time), row locks/conditional updates and unique constraints. Claim/takeover is one transaction; lease comparison never uses replica clocks. Two Web replicas racing for one Step yield exactly one successful claim.
+7. PostgreSQL expired-lease takeover increments fencing token before returning ownership. A stale worker's later conditional write affects zero rows and returns ErrLeaseLost. Transactions lock Run then Step in a documented global order.
+8. File persistence is explicitly single-process Desktop only. It serializes claim/renew/transition/reconcile through the existing shared revisioncoord.Coordinator and durable store/filejournal protocol; it does not provide multi-process leases, distributed locking, wall-clock arbitration between processes or HA. A second process opening the same active File store is unsupported and must fail closed where exclusive process ownership cannot be proven.
+9. File Store uses an injectable clock for deterministic tests and records expiry for restart recovery, but lease is only a same-process ownership guard. Process restart stops the runner; recovery inspects durable dispatch markers. It must not pretend the old worker is alive or grant a concurrent process ownership.
+10. Lease expiry is evidence that ownership may be reassigned, never evidence that an external side effect did not happen. Expired executing or post-dispatch verification_pending Steps become reconciliation work, not normal executable work.
+
+### 7. Persistence ports and errors
+
+Domain-owned interfaces live in internal/run and expose semantic operations only:
+- RunRepository.CreateRun(ctx, CreateRunRequest) (CreateRunReceipt, error): atomic Run + Step manifest + idempotency commit.
+- RunRepository.GetRun(ctx, owner, runID) and ListRuns(ctx, owner, filter, cursor, limit).
+- RunRepository.TransitionRun(ctx, TransitionRunCommand): expected version, command ID/digest, typed target transition and reason code.
+- RunRepository.RequestCancel(ctx, CancelRunCommand): atomic cancel request and prohibition on future claims.
+- StepRepository.GetStep/ListSteps with tenant scope and deterministic pagination.
+- StepRepository.ClaimStep(ctx, ClaimStepCommand): returns claim, fencing token and authoritative expiry.
+- StepRepository.RenewLease(ctx, RenewLeaseCommand).
+- StepRepository.TransitionStep(ctx, TransitionStepCommand): typed transition only; validates expected version, owner, fencing token and lease.
+- RecoveryRepository.ReconcileInterrupted(ctx, ReconcileCommand): explicit reconciliation claim and evidence; never a blind state reset.
+- RunReader/StepReader may be composed for query-only use. No generic CRUD, arbitrary patch or Save(any) method is permitted.
+
+Common typed errors: ErrNotFound (including cross-tenant), ErrForbidden (service boundary), ErrInvalid, ErrInvalidTransition, ErrVersionConflict, ErrIdempotencyConflict, ErrLeaseLost, ErrNotClaimable, ErrRunNotDispatchable, ErrOutcomeUnknown, ErrUnavailable, ErrAuditUnavailable, ErrPlanMismatch. A unique violation is translated to replay/conflict only after reading the winner and comparing digest. Serialization/deadlock errors may be retried internally only when no external effect occurred; ambiguous commit is resolved by idempotency key.
+
+The domain service owns validation and transition policy. Repositories own atomicity, uniqueness, tenant-scoped conditional writes, durable recovery and time arbitration. PostgreSQL and File adapters implement the same semantic contract but explicitly different concurrency guarantees.
+
+### 8. Implementation mapping and package ownership
+
+No parallel storage architecture is introduced. Reuse internal/plan immutable Plan read contract and OwnerScope; internal/revisioncoord.Coordinator as File single-process serialization fence; internal/store/filejournal for crash-recoverable multi-file transactions; internal/audit.CriticalRecorder and its File/PostgreSQL implementations; internal/pgstore.Store/pool, migrations and transaction conventions; existing internal/app lifecycle/platform and internal/server replica lifecycle.
+
+Phase 4 package/file ownership:
+- internal/run/: domain records, IDs/value types, state machines, commands/receipts, typed errors, service, ports, transition/contract tests. Must not import pgstore, store/filejournal, plan/filestore, HTTP, Wails or Vue.
+- internal/run/filestore/: File adapter using existing shared coordinator and filejournal; one process only. It must share the same coordinator instance as File Plan/security stores.
+- internal/pgstore/run.go (or run_*.go) and internal/pgstore/migrations/0029_run_step.up.sql + .down.sql: PostgreSQL schema/repository; transactionally tenant-scoped; DB-time leases. No new DB pool or independent migration framework.
+- internal/app/run.go and internal/app/run_runtime.go: authenticated application facade and runtime ownership/wiring. No public method exposes repository internals.
+- internal/server integration limited to authenticated RPC routing/DTO mapping and lifecycle wiring. It is not a repository or worker owner.
+- Desktop runner is constructed/stopped from root App startup/shutdown, not per window/view/session. Web runner is constructed once per server platform process and runs independently of requests/connections.
+- internal/actioncatalog remains the immutable source of typed Action definitions. Phase 4 adds no dynamic loading and no generic shell adapter.
+
+### 9. Contract test minimum
+
+Release-blocking tests for both adapters unless marked PostgreSQL-specific:
+- CreateRun from committed Plan only; exact digest mismatch and draft/rejected Plan denied; tenant isolation; Plan provenance/identity copied unchanged.
+- Concurrent identical CreateRun returns one Run and one ordered Step manifest; same key/different digest conflicts; different keys/same Plan produce distinct Runs; retry after ambiguous commit resolves original Run.
+- Every listed Run/Step transition accepted only with valid source, expected version and command idempotency; all unlisted transitions rejected; duplicate replay stable; stale version rejected.
+- Claim concurrency: exactly one claimant; token strictly increases; expired lease takeover fences old worker; renewal by stale owner/expired lease rejected; old token cannot transition or dispatch next Step.
+- Run cancellation and ClaimStep race: once cancel request linearizes, no later claim succeeds.
+- Crash injection at every File journal durability boundary; restart recovers either complete transaction or previous state, never partial Run/Step/idempotency set.
+- PostgreSQL multi-connection/two-replica claim races, DB-time expiry, row-lock order, unique idempotency arbitration and transaction rollback.
+- Expired lease before dispatch is reclaimable; expired lease after dispatch becomes unknown/reconciliation, never retry.
+- Audit intent failure blocks adapter invocation; outcome append failure returns unknown; restart reconciles pending intent; no duplicate external request on replay.
+- Cancellation before dispatch prevents request; cancellation after dispatch does not claim remote cancellation and requires verification/reconciliation.
+- Verification requires fresh postcondition observation; HTTP success alone never yields Step succeeded.
+- Read/list pagination tenant scope, deterministic ordering, bounded payloads, retention protection for active/unknown records.
+- Race detector and fuzz tests for transition command validation/canonical request digest; PostgreSQL integration tests require PG16 as documented in CONTRIBUTING.
+
+### 10. Phase 4 exclusions
+
+No Kubernetes write Actions, scheduler, periodic schedules, autonomous execution, cross-cluster orchestration, parent/sub-runs, goal decomposition, general compensation, shell/kubectl/scripts execution, plugin runtime/dynamic Action loading or Desktop daemon. Reserved compensation states are data vocabulary only. A Phase 4 Action Adapter may perform only read-only or side-effect-free calls.

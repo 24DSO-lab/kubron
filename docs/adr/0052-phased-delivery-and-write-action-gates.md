@@ -40,3 +40,12 @@
 - Для активной реализации используются временные developer prompts; после review, зелёного CI и интеграции prompts удаляются, а статусы ADR обновляются.
 - Phase 3 включает задачу Atomic Plan Commit, но не подменяет Phase 2 prerequisites.
 - Write actions и Autonomous Mode остаются заблокированными до прохождения всех соответствующих gates.
+
+## Phase 4 status and exit gates (updated 2026-12-06)
+
+- Phase 4 architecture contract is frozen by the Phase 4 implementation sections in ADR-0046/0047 and retention clarification in ADR-0050.
+- Phase 4 implementation is not declared complete by this ADR update. Status remains in progress until all four lanes integrate and the evidence below is reviewed.
+- Parallel implementation is permitted only with package/file ownership in ADR-0046 §8 and shared contracts fixed before lane work. Shared domain contracts cannot be independently redefined by a lane.
+- Phase 4 scope remains read-only and side-effect-free Actions. No Kubernetes write allowlist, autonomous execution, scheduler, periodic schedule, cross-cluster orchestration, parent/sub-runs, goal decomposition, general compensation, shell/kubectl/scripts, plugin runtime/dynamic Action loading or Desktop daemon.
+- Exit requires: (1) Run/Step domain transition and idempotency contract tests; (2) File crash-recovery, single-process serialization and fail-closed tests; (3) PostgreSQL 16 multi-connection claim/fencing/DB-time/unique-key tests; (4) shared Engine audit-before-dispatch, verification, cancellation and failure-injection tests; (5) race detector, unit/contract/integration/E2E CI; (6) Desktop/Web runtime ownership and reconnect/restart tests; (7) security review proving tenant isolation, Plan integrity and per-Step identity/authorization revalidation.
+- Green CI alone is insufficient. No phase gate permits Kubernetes writes; those remain Phase 5 and require their own Action-specific security and verification gates.
