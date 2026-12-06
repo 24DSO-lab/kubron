@@ -287,3 +287,21 @@ func (c RecordStepIntentCommand) Validate() error {
 	}
 	return nil
 }
+
+type UpdateOutcomeSummaryCommand struct {
+	Owner OwnerScope
+	RunID RunID
+	ExpectedVersion uint64
+	CommandID CommandID
+	CommandDigest Digest
+	Summary OutcomeSummary
+	UpdatedAt time.Time
+}
+func (c UpdateOutcomeSummaryCommand) Validate() error {
+	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.RunID)) || c.ExpectedVersion==0 ||
+		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) ||
+		c.Summary.Total()<0 || c.Summary.HasUnknownOutcome()!=(c.Summary.Unknown()>0) || c.UpdatedAt.IsZero() {
+		return ErrInvalid
+	}
+	return nil
+}
