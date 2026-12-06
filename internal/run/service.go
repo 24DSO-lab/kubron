@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,6 +20,7 @@ type IDGenerator func() (string,error)
 
 type CreateRunService struct {
 	plans PlanReader
+	authorizer RunAuthorizer
 	actions Phase4ActionValidator
 	runs RunRepository
 	clock ServiceClock
@@ -27,6 +29,7 @@ type CreateRunService struct {
 
 type CreateRunServiceDeps struct {
 	Plans PlanReader
+	Authorizer RunAuthorizer
 	Actions Phase4ActionValidator
 	Runs RunRepository
 	Clock ServiceClock
@@ -34,16 +37,20 @@ type CreateRunServiceDeps struct {
 }
 
 func NewCreateRunService(d CreateRunServiceDeps) (*CreateRunService,error) {
-	if d.Plans==nil || d.Actions==nil || d.Runs==nil { return nil,ErrInvalid }
+	if d.Plans==nil || d.Authorizer==nil || d.Actions==nil || d.Runs==nil { return nil,ErrInvalid }
 	if d.Clock==nil { d.Clock=time.Now }
 	if d.NewID==nil { d.NewID=NewID }
-	return &CreateRunService{plans:d.Plans,actions:d.Actions,runs:d.Runs,clock:d.Clock,newID:d.NewID},nil
+	return &CreateRunService{plans:d.Plans,authorizer:d.Authorizer,actions:d.Actions,runs:d.Runs,clock:d.Clock,newID:d.NewID},nil
 }
 
 // CreateRun accepts only a committed, digest-valid, tenant-owned immutable Plan.
 // The repository is responsible for atomic Run + Step manifest + idempotency persistence.
 func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunCommand) (CreateRunReceipt,error) {
 	if err:=command.Validate(); err!=nil { return CreateRunReceipt{},err }
+	if err:=s.authorizer.AuthorizeCreateRun(ctx,command.RequestedBy,command.Owner,command.PlanID); err!=nil {
+		if errors.Is(err,ErrForbidden) || errors.Is(err,plan.ErrForbidden) { return CreateRunReceipt{},ErrForbidden }
+		return CreateRunReceipt{},ErrUnavailable
+	}
 	p,err:=s.plans.GetPlan(ctx,command.Owner,command.PlanID)
 	if err!=nil { return CreateRunReceipt{},mapPlanError(err) }
 	if !p.Owner.Equal(command.Owner) || p.ID!=command.PlanID || Digest(p.Digest)!=command.PlanDigest {
@@ -52,9 +59,6 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	if err:=p.Validate(); err!=nil { return CreateRunReceipt{},fmt.Errorf("%w: invalid committed plan",ErrPlanMismatch) }
 	now:=utc(s.clock())
 	if !now.Before(p.Payload.Expiry.CommitExpiresAt) { return CreateRunReceipt{},ErrPlanMismatch }
-	if p.Payload.Provenance.Initiator!=command.RequestedBy && command.RequestedBy.ID=="" {
-		return CreateRunReceipt{},ErrForbidden
-	}
 	approvals,err:=s.plans.ListApprovals(ctx,command.Owner,p.ID)
 	if err!=nil { return CreateRunReceipt{},mapPlanError(err) }
 	effective,err:=plan.EffectiveApproval(p,approvals,now)
@@ -69,7 +73,7 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	}
 	digest,err:=createRunRequestDigest(command,p)
 	if err!=nil { return CreateRunReceipt{},err }
-	runID,err:=s.newID(); if err!=nil { return CreateRunReceipt{},ErrUnavailable }
+	runID,err:=s.newID(); if err!=nil || !validOpaqueID(runID) { return CreateRunReceipt{},ErrUnavailable }
 	created:=now
 	run:=Run{
 		id:RunID(runID),owner:p.Owner,planID:p.ID,planDigest:Digest(p.Digest),
@@ -80,11 +84,11 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	}
 	steps:=make([]Step,0,len(p.Payload.Operation.Actions))
 	for i,action:=range p.Payload.Operation.Actions {
-		id,e:=s.newID(); if e!=nil { return CreateRunReceipt{},ErrUnavailable }
+		id,e:=s.newID(); if e!=nil || !validOpaqueID(id) { return CreateRunReceipt{},ErrUnavailable }
 		identity:=p.Payload.Identities[0]
 		identityRef:=identity.CredentialBindingRef
 		if identity.Kind==plan.IdentityBindingLocalUser { identityRef=identity.LocalUserID }
-		identityDigest:=Digest([]byteDigest(identity))
+		identityDigest:=digestValue(identity)
 		steps=append(steps,Step{
 			id:StepID(id),owner:p.Owner,runID:run.id,ordinal:uint32(i),
 			actionID:action.Action.ID,actionVersion:action.Action.Version,inputDigest:Digest(action.InputDigest),
@@ -131,17 +135,17 @@ func stepManifestDigest(steps []Step) (Digest,error) {
 	sum:=sha256.Sum256(append([]byte("kubron.run.step-manifest.v1\x00"),body...))
 	return Digest("sha256:"+hex.EncodeToString(sum[:])),nil
 }
-func byteDigest(v any) []byte {
+func digestValue(v any) Digest {
 	b,_:=json.Marshal(v)
 	sum:=sha256.Sum256(b)
-	return []byte("sha256:"+hex.EncodeToString(sum[:]))
+	return Digest("sha256:"+hex.EncodeToString(sum[:]))
 }
 func mapPlanError(err error) error {
 	switch {
 	case err==nil: return nil
-	case err==plan.ErrNotFound: return ErrNotFound
-	case err==plan.ErrForbidden: return ErrForbidden
-	case err==plan.ErrUnavailable: return ErrUnavailable
+	case errors.Is(err,plan.ErrNotFound): return ErrNotFound
+	case errors.Is(err,plan.ErrForbidden): return ErrForbidden
+	case errors.Is(err,plan.ErrUnavailable): return ErrUnavailable
 	default: return fmt.Errorf("%w: plan source",ErrPlanMismatch)
 	}
 }
