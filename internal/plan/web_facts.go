@@ -106,6 +106,12 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 	if err := r.d.AuthorizeCluster(auth.PermRead, tid.ClusterID); err != nil {
 		return TrustedPlanFacts{}, ErrForbidden
 	}
+	// Plan writes require operate permission on the exact resolved target. This
+	// resolver runs again during CommitDraft, while the organization fence brackets
+	// discovery and is checked transactionally by the PostgreSQL commit validator.
+	if err := r.d.AuthorizeCluster(auth.PermOperate, tid.ClusterID); err != nil {
+		return TrustedPlanFacts{}, ErrForbidden
+	}
 	identityBinding, principal, identityRevisions, err := r.resolveTechnicalIdentity(ctx, owner, tid.ClusterID, now)
 	if err != nil {
 		return TrustedPlanFacts{}, err
@@ -170,8 +176,12 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 			return TrustedPlanFacts{}, ErrForbidden
 		}
 		if disableLogsValue, exists := input["disableLogs"]; exists {
-			if _, ok := disableLogsValue.(bool); !ok {
+			disableLogs, ok := disableLogsValue.(bool)
+			if !ok {
 				return TrustedPlanFacts{}, ErrInvalid
+			}
+			if !disableLogs && r.d.AuthorizeCluster(auth.PermDiagnosticsLogs, tid.ClusterID) != nil {
+				return TrustedPlanFacts{}, ErrForbidden
 			}
 		}
 		targetRef := authorization.TargetRef{

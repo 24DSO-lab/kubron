@@ -1,6 +1,6 @@
 # ADR-0062: Полный снимок Autonomy Decision в immutable Plan
 
-- Статус: Implemented (2026-12-05)
+- Статус: In Progress (corrective review)
 - Дата: 2026-12-03
 - Область: Phase 3 — Trusted Plan Facts
 - Связано: ADR-0042, ADR-0044, ADR-0045, ADR-0056, ADR-0057

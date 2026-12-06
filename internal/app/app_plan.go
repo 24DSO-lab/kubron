@@ -205,6 +205,9 @@ func (a *App) CreatePlanDraft(payload plan.Payload) (plan.Draft, error) {
 		if err != nil {
 			return plan.Draft{}, err
 		}
+		if err := a.webPlanCheckSnapshotClusters(ctx, actor, owner, auth.PermOperate, payload.Target.SnapshotRef); err != nil {
+			return plan.Draft{}, err
+		}
 	}
 	id, err := newPlanDraftID()
 	if err != nil {
@@ -231,6 +234,9 @@ func (a *App) UpdatePlanDraft(id string, expectedRevision uint64, payload plan.P
 	if a.webPlan {
 		owner, err = a.webPlanOwnerForTarget(ctx, actor, payload.Target.SnapshotRef)
 		if err != nil {
+			return plan.Draft{}, err
+		}
+		if err := a.webPlanCheckSnapshotClusters(ctx, actor, owner, auth.PermOperate, payload.Target.SnapshotRef); err != nil {
 			return plan.Draft{}, err
 		}
 	}
