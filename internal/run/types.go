@@ -115,94 +115,98 @@ func (l Lease) Empty() bool {
 }
 
 type OutcomeSummary struct {
-	succeeded int
-	failed int
-	blocked int
-	unknown int
-	cancelled int
+	succeeded  int
+	failed     int
+	blocked    int
+	unknown    int
+	cancelled  int
 	hasUnknown bool
 }
 
-func NewOutcomeSummary(succeeded,failed,blocked,unknown int)(OutcomeSummary,error) {
-	return NewOutcomeSummaryCounts(succeeded,failed,blocked,unknown,0)
+func NewOutcomeSummary(succeeded, failed, blocked, unknown int) (OutcomeSummary, error) {
+	return NewOutcomeSummaryCounts(succeeded, failed, blocked, unknown, 0)
 }
-func NewOutcomeSummaryCounts(succeeded,failed,blocked,unknown,cancelled int)(OutcomeSummary,error) {
-	if succeeded<0 || failed<0 || blocked<0 || unknown<0 || cancelled<0 { return OutcomeSummary{},ErrInvalid }
-	return OutcomeSummary{succeeded:succeeded,failed:failed,blocked:blocked,unknown:unknown,cancelled:cancelled,hasUnknown:unknown>0},nil
+func NewOutcomeSummaryCounts(succeeded, failed, blocked, unknown, cancelled int) (OutcomeSummary, error) {
+	if succeeded < 0 || failed < 0 || blocked < 0 || unknown < 0 || cancelled < 0 {
+		return OutcomeSummary{}, ErrInvalid
+	}
+	return OutcomeSummary{succeeded: succeeded, failed: failed, blocked: blocked, unknown: unknown, cancelled: cancelled, hasUnknown: unknown > 0}, nil
 }
-func (s OutcomeSummary) Succeeded() int          { return s.succeeded }
-func (s OutcomeSummary) Failed() int             { return s.failed }
-func (s OutcomeSummary) Blocked() int            { return s.blocked }
-func (s OutcomeSummary) Unknown() int { return s.unknown }
+func (s OutcomeSummary) Succeeded() int { return s.succeeded }
+func (s OutcomeSummary) Failed() int    { return s.failed }
+func (s OutcomeSummary) Blocked() int   { return s.blocked }
+func (s OutcomeSummary) Unknown() int   { return s.unknown }
 func (s OutcomeSummary) Cancelled() int { return s.cancelled }
-func (s OutcomeSummary) Total() int { return s.succeeded+s.failed+s.blocked+s.unknown+s.cancelled }
+func (s OutcomeSummary) Total() int {
+	return s.succeeded + s.failed + s.blocked + s.unknown + s.cancelled
+}
 func (s OutcomeSummary) HasUnknownOutcome() bool { return s.hasUnknown }
-func (s OutcomeSummary) MarshalJSON() ([]byte,error) {
+func (s OutcomeSummary) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Succeeded int `json:"succeeded"`
-		Failed int `json:"failed"`
-		Blocked int `json:"blocked"`
-		Unknown int `json:"unknown"`
-		Cancelled int `json:"cancelled"`
+		Succeeded  int  `json:"succeeded"`
+		Failed     int  `json:"failed"`
+		Blocked    int  `json:"blocked"`
+		Unknown    int  `json:"unknown"`
+		Cancelled  int  `json:"cancelled"`
 		HasUnknown bool `json:"has_unknown_outcome"`
-	}{s.succeeded,s.failed,s.blocked,s.unknown,s.cancelled,s.hasUnknown})
+	}{s.succeeded, s.failed, s.blocked, s.unknown, s.cancelled, s.hasUnknown})
 }
 
 type Run struct {
-	id                RunID
-	owner             OwnerScope
-	planID            string
-	planDigest        Digest
-	planSchemaVersion uint32
-	initiator         plan.ActorRef
-	trigger           plan.Provenance
-	requestedBy       plan.ActorRef
-	correlationRef    string
-	idempotencyKey    IdempotencyKey
-	requestDigest     Digest
+	id                             RunID
+	owner                          OwnerScope
+	planID                         string
+	planDigest                     Digest
+	planSchemaVersion              uint32
+	initiator                      plan.ActorRef
+	trigger                        plan.Provenance
+	requestedBy                    plan.ActorRef
+	correlationRef                 string
+	idempotencyKey                 IdempotencyKey
+	requestDigest                  Digest
 	requestCanonicalizationVersion uint32
-	requestDigestAlgorithm string
-	state             RunState
-	version           uint64
-	createdAt         time.Time
-	updatedAt         time.Time
-	startedAt         time.Time
-	finishedAt        time.Time
-	expiresAt         time.Time
-	cancelRequestedAt time.Time
-	cancelReasonCode  string
-	stepIDs           []StepID
-	manifestDigest    Digest
-	outcome           OutcomeSummary
-	lastErrorCode     string
+	requestDigestAlgorithm         string
+	state                          RunState
+	version                        uint64
+	createdAt                      time.Time
+	updatedAt                      time.Time
+	startedAt                      time.Time
+	finishedAt                     time.Time
+	expiresAt                      time.Time
+	cancelRequestedAt              time.Time
+	cancelReasonCode               string
+	stepIDs                        []StepID
+	manifestDigest                 Digest
+	outcome                        OutcomeSummary
+	lastErrorCode                  string
 }
 
-func (r Run) ID() RunID                      { return r.id }
-func (r Run) Owner() OwnerScope              { return r.owner }
-func (r Run) PlanID() string                 { return r.planID }
-func (r Run) PlanDigest() Digest             { return r.planDigest }
-func (r Run) PlanSchemaVersion() uint32      { return r.planSchemaVersion }
-func (r Run) Initiator() plan.ActorRef       { return r.initiator }
-func (r Run) Trigger() plan.Provenance       { return r.trigger }
-func (r Run) RequestedBy() plan.ActorRef     { return r.requestedBy }
-func (r Run) CorrelationRef() string         { return r.correlationRef }
-func (r Run) IdempotencyKey() IdempotencyKey { return r.idempotencyKey }
-func (r Run) RequestDigest() Digest          { return r.requestDigest }
+func (r Run) ID() RunID                              { return r.id }
+func (r Run) Owner() OwnerScope                      { return r.owner }
+func (r Run) PlanID() string                         { return r.planID }
+func (r Run) PlanDigest() Digest                     { return r.planDigest }
+func (r Run) PlanSchemaVersion() uint32              { return r.planSchemaVersion }
+func (r Run) Initiator() plan.ActorRef               { return r.initiator }
+func (r Run) Trigger() plan.Provenance               { return r.trigger }
+func (r Run) RequestedBy() plan.ActorRef             { return r.requestedBy }
+func (r Run) CorrelationRef() string                 { return r.correlationRef }
+func (r Run) IdempotencyKey() IdempotencyKey         { return r.idempotencyKey }
+func (r Run) RequestDigest() Digest                  { return r.requestDigest }
 func (r Run) RequestCanonicalizationVersion() uint32 { return r.requestCanonicalizationVersion }
-func (r Run) RequestDigestAlgorithm() string { return r.requestDigestAlgorithm }
-func (r Run) State() RunState                { return r.state }
-func (r Run) Version() uint64                { return r.version }
-func (r Run) CreatedAt() time.Time           { return r.createdAt }
-func (r Run) UpdatedAt() time.Time           { return r.updatedAt }
-func (r Run) StartedAt() time.Time           { return r.startedAt }
-func (r Run) FinishedAt() time.Time          { return r.finishedAt }
-func (r Run) ExpiresAt() time.Time           { return r.expiresAt }
-func (r Run) CancelRequestedAt() time.Time   { return r.cancelRequestedAt }
-func (r Run) CancelReasonCode() string       { return r.cancelReasonCode }
-func (r Run) StepIDs() []StepID              { return append([]StepID(nil), r.stepIDs...) }
-func (r Run) ManifestDigest() Digest         { return r.manifestDigest }
-func (r Run) Outcome() OutcomeSummary        { return r.outcome }
-func (r Run) LastErrorCode() string          { return r.lastErrorCode }
+func (r Run) RequestDigestAlgorithm() string         { return r.requestDigestAlgorithm }
+func (r Run) State() RunState                        { return r.state }
+func (r Run) Version() uint64                        { return r.version }
+func (r Run) CreatedAt() time.Time                   { return r.createdAt }
+func (r Run) UpdatedAt() time.Time                   { return r.updatedAt }
+func (r Run) StartedAt() time.Time                   { return r.startedAt }
+func (r Run) FinishedAt() time.Time                  { return r.finishedAt }
+func (r Run) ExpiresAt() time.Time                   { return r.expiresAt }
+func (r Run) CancelRequestedAt() time.Time           { return r.cancelRequestedAt }
+func (r Run) CancelReasonCode() string               { return r.cancelReasonCode }
+func (r Run) StepIDs() []StepID                      { return append([]StepID(nil), r.stepIDs...) }
+func (r Run) ManifestDigest() Digest                 { return r.manifestDigest }
+func (r Run) Outcome() OutcomeSummary                { return r.outcome }
+func (r Run) LastErrorCode() string                  { return r.lastErrorCode }
 
 type Step struct {
 	id                    StepID
@@ -265,8 +269,8 @@ func (s Step) VerificationRef() string       { return s.verificationRef }
 func (s Step) ResultCode() string            { return s.resultCode }
 func (s Step) UnknownReasonCode() string     { return s.unknownReasonCode }
 func (s Step) DispatchCommitted() bool       { return s.dispatchCommitted }
-func (s Step) LeaseRevision() uint64 { return s.lastLeaseRevision }
-func (s Step) LastFencingToken() uint64 { return s.lastFencingToken }
+func (s Step) LeaseRevision() uint64         { return s.lastLeaseRevision }
+func (s Step) LastFencingToken() uint64      { return s.lastFencingToken }
 
 type Attempt struct {
 	id                  AttemptID
@@ -364,30 +368,30 @@ func (a Attempt) WithOutcome(outcomeRef, verificationRef, resultCode string) (At
 	return next, nil
 }
 
-func (a Attempt) MarshalJSON() ([]byte,error) {
+func (a Attempt) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		ID AttemptID `json:"id"`
-		StepID StepID `json:"step_id"`
-		Number uint32 `json:"number"`
-		ActionID string `json:"action_id"`
-		ActionVersion uint64 `json:"action_version"`
-		InputDigest Digest `json:"input_digest"`
-		WorkerID WorkerID `json:"worker_id"`
-		FencingToken uint64 `json:"fencing_token"`
-		IntentAt time.Time `json:"intent_at"`
+		ID                  AttemptID `json:"id"`
+		StepID              StepID    `json:"step_id"`
+		Number              uint32    `json:"number"`
+		ActionID            string    `json:"action_id"`
+		ActionVersion       uint64    `json:"action_version"`
+		InputDigest         Digest    `json:"input_digest"`
+		WorkerID            WorkerID  `json:"worker_id"`
+		FencingToken        uint64    `json:"fencing_token"`
+		IntentAt            time.Time `json:"intent_at"`
 		DispatchCommittedAt time.Time `json:"dispatch_committed_at,omitempty"`
-		OutcomeRef string `json:"outcome_ref,omitempty"`
-		VerificationRef string `json:"verification_ref,omitempty"`
-		ResultCode string `json:"result_code,omitempty"`
-	}{a.id,a.stepID,a.number,a.actionID,a.actionVersion,a.inputDigest,a.workerID,a.fencingToken,a.intentAt,a.dispatchCommittedAt,a.outcomeRef,a.verificationRef,a.resultCode})
+		OutcomeRef          string    `json:"outcome_ref,omitempty"`
+		VerificationRef     string    `json:"verification_ref,omitempty"`
+		ResultCode          string    `json:"result_code,omitempty"`
+	}{a.id, a.stepID, a.number, a.actionID, a.actionVersion, a.inputDigest, a.workerID, a.fencingToken, a.intentAt, a.dispatchCommittedAt, a.outcomeRef, a.verificationRef, a.resultCode})
 }
 
-func (l Lease) MarshalJSON() ([]byte,error) {
+func (l Lease) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Owner WorkerID `json:"owner"`
-		ExpiresAt time.Time `json:"expires_at"`
-		FencingToken uint64 `json:"fencing_token"`
-		Revision uint64 `json:"revision"`
-		Purpose LeasePurpose `json:"purpose"`
-	}{l.owner,l.expiresAt,l.fencing,l.revision,l.purpose})
+		Owner        WorkerID     `json:"owner"`
+		ExpiresAt    time.Time    `json:"expires_at"`
+		FencingToken uint64       `json:"fencing_token"`
+		Revision     uint64       `json:"revision"`
+		Purpose      LeasePurpose `json:"purpose"`
+	}{l.owner, l.expiresAt, l.fencing, l.revision, l.purpose})
 }
