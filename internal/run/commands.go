@@ -350,9 +350,9 @@ func (c RecordStepIntentCommand) Validate() error {
 // The slice must contain every Step in the Run. Repositories compare every item to the
 // tenant-scoped Step row and Run manifest in the same transaction.
 type StepOutcome struct {
-	StepID StepID
+	StepID          StepID
 	ExpectedVersion uint64
-	State StepState
+	State           StepState
 }
 
 type UpdateOutcomeSummaryCommand struct {
@@ -382,7 +382,6 @@ func (c UpdateOutcomeSummaryCommand) Validate() error {
 	}
 	return nil
 }
-
 
 func validateStepOutcomes(outcomes []StepOutcome, summary OutcomeSummary) error {
 	seen := make(map[StepID]struct{}, len(outcomes))
