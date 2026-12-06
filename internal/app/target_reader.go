@@ -78,6 +78,10 @@ func (r targetClusterReader) open(ctx context.Context, requester target.Actor, o
 		}
 		return nil, nil, nil, target.ErrForbidden // нет права, неизвестный/чужой кластер — неразличимо
 	}
+	if r.currentUser == nil {
+		o.End(target.ErrForbidden)
+		return nil, nil, nil, target.ErrForbidden
+	}
 	user, userErr := r.currentUser()
 	if userErr != nil || user == nil || user.ID != requester.ID || user.Disabled || user.MustChangePassword ||
 		o.Initiator != user.Username {
