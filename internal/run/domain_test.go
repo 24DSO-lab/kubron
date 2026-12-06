@@ -160,8 +160,7 @@ func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
 	if !s.dispatchCommitted || s.lastAttemptID != "attempt-1" || s.intentAuditEventID != "audit-intent-1" {
 		t.Fatal("dispatch boundary did not preserve durable intent provenance")
 	}
-	cancel, _ := NewStepTransition(StepCancelRequested, "cancel_requested", now.Add(4*time.Second))
-	s, err = s.Transition(s.version, cancel)
+	s, err = s.RequestCancel(s.version,now.Add(4*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
