@@ -263,3 +263,8 @@ Four parallel implementation lanes have exclusive ownership:
 4. **Shared Execution Engine:** internal/run/engine/*.go, internal/app/run.go, internal/app/run_runtime.go and focused engine/app/server integration tests. Owns Runner/Action Adapter boundary, security gate orchestration, Critical Audit sequencing, worker loops and platform lifecycle wiring. It consumes frozen domain ports and does not edit persistence adapters or state machine definitions.
 
 Shared integration files outside these exclusive paths require a designated integrator and must not be edited concurrently. The only cross-lane contract change requires review by all four lane owners before implementation continues.
+
+
+### File process exclusivity requirement
+
+The in-memory revision coordinator serializes goroutines only; filejournal is explicitly a single-process journal and is not a cross-process lock. Before exposing any File Plan/Run/security repository for a data root, Desktop startup must acquire one OS-backed exclusive process lock for that root and hold it until process shutdown. A second process must fail startup closed; it must not open another journal instance against the same root. Lock acquisition/release must be crash-safe and implemented with platform-specific Go files where required. This is a process-ownership guard, not a distributed lease or a promise of multi-host coordination. If the lock cannot be acquired or its state is ambiguous, File persistence is unavailable. The same lock and the same revisioncoord.Coordinator instance are shared by Plan, Run, revision-sensitive security stores and their filejournal transactions.
