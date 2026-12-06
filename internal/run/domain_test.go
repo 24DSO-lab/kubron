@@ -762,3 +762,32 @@ func TestPreDispatchStepCancellationIsTerminalAndCannotInventOutcome(t *testing.
 		t.Fatalf("pre-dispatch cancellation fabricated a successful outcome: %v",err)
 	}
 }
+
+func TestAttemptProviderOutcomePrecedesVerification(t *testing.T) {
+	now:=testTime()
+	step:=Step{id:"step-1",owner:plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"},
+		runID:"run-1",state:StepPending,version:1,createdAt:now,updatedAt:now,
+		actionID:"action-1",actionVersion:1,inputDigest:digestValue("input")}
+	step,err:=step.Claim(1,"worker-1",now.Add(time.Minute),now,RunQueued,LeaseExecution)
+	if err!=nil { t.Fatal(err) }
+	pre,_:=NewStepTransition(StepPreconditionCheck,"",now.Add(time.Second))
+	step,err=step.Transition(step.Version(),pre); if err!=nil { t.Fatal(err) }
+	attempt,err:=NewAttempt(step,"attempt-1","worker-1",step.lease.fencing,now.Add(2*time.Second))
+	if err!=nil { t.Fatal(err) }
+	step,err=step.RecordIntent(step.Version(),attempt,"audit-intent-1",now.Add(2*time.Second))
+	if err!=nil { t.Fatal(err) }
+	dispatch,_:=NewStepTransition(StepExecuting,"",now.Add(3*time.Second))
+	step,err=step.Transition(step.Version(),dispatch.WithDispatchBoundary(attempt))
+	if err!=nil { t.Fatal(err) }
+	dispatched,_:=dispatch.Attempt()
+	pending,_:=NewStepTransition(StepVerificationPending,"",now.Add(4*time.Second))
+	pending=pending.WithAttemptProviderOutcome(dispatched,"provider-result-1","response_received")
+	step,err=step.Transition(step.Version(),pending)
+	if err!=nil { t.Fatalf("provider outcome could not enter verification: %v",err) }
+	providerAttempt,ok:=pending.Attempt()
+	if !ok || providerAttempt.VerificationRef()!="" { t.Fatal("provider result prematurely claimed verification") }
+	success,_:=NewStepTransition(StepSucceeded,"",now.Add(5*time.Second))
+	success=success.WithVerification("verification-1","audit-outcome-1").WithAttemptOutcome(providerAttempt,"provider-result-1","verification-1","response_received")
+	step,err=step.Transition(step.Version(),success)
+	if err!=nil || step.State()!=StepSucceeded { t.Fatalf("verified outcome did not settle: state=%s err=%v",step.State(),err) }
+}
