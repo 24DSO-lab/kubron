@@ -113,7 +113,8 @@ func (t StepTransition) MarshalJSON() ([]byte, error) {
 		OutcomeAuditEventID string    `json:"outcome_audit_event_id,omitempty"`
 		DispatchCommitted   bool      `json:"dispatch_committed"`
 		Attempt *Attempt `json:"attempt,omitempty"`
-	}{t.next,t.reasonCode,t.at,t.nextAttemptAt,t.verificationRef,t.outcomeAuditEventID,t.dispatchCommitted,t.attempt})
+		RecoveryLease *Lease `json:"recovery_lease,omitempty"`
+	}{t.next,t.reasonCode,t.at,t.nextAttemptAt,t.verificationRef,t.outcomeAuditEventID,t.dispatchCommitted,t.attempt,t.recoveryLease})
 }
 
 // Transition applies only a contract-listed transition and never exposes a state setter.
