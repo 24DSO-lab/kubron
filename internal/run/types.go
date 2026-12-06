@@ -6,6 +6,7 @@ package run
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -136,6 +137,16 @@ func (s OutcomeSummary) Unknown() int { return s.unknown }
 func (s OutcomeSummary) Cancelled() int { return s.cancelled }
 func (s OutcomeSummary) Total() int { return s.succeeded+s.failed+s.blocked+s.unknown+s.cancelled }
 func (s OutcomeSummary) HasUnknownOutcome() bool { return s.hasUnknown }
+func (s OutcomeSummary) MarshalJSON() ([]byte,error) {
+	return json.Marshal(struct {
+		Succeeded int `json:"succeeded"`
+		Failed int `json:"failed"`
+		Blocked int `json:"blocked"`
+		Unknown int `json:"unknown"`
+		Cancelled int `json:"cancelled"`
+		HasUnknown bool `json:"has_unknown_outcome"`
+	}{s.succeeded,s.failed,s.blocked,s.unknown,s.cancelled,s.hasUnknown})
+}
 
 type Run struct {
 	id                RunID
