@@ -188,6 +188,8 @@ func (r Run) RequestedBy() plan.ActorRef     { return r.requestedBy }
 func (r Run) CorrelationRef() string         { return r.correlationRef }
 func (r Run) IdempotencyKey() IdempotencyKey { return r.idempotencyKey }
 func (r Run) RequestDigest() Digest          { return r.requestDigest }
+func (r Run) RequestCanonicalizationVersion() uint32 { return r.requestCanonicalizationVersion }
+func (r Run) RequestDigestAlgorithm() string { return r.requestDigestAlgorithm }
 func (r Run) State() RunState                { return r.state }
 func (r Run) Version() uint64                { return r.version }
 func (r Run) CreatedAt() time.Time           { return r.createdAt }
