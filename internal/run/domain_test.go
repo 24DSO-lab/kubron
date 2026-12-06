@@ -651,7 +651,8 @@ func TestInterruptedRecoveryUsesNewFencingAndPreservesDispatchClassification(t *
 		lease: oldLease, lastFencingToken: 2, lastLeaseRevision: 3, dispatchCommitted: true,
 		lastAttemptID: "attempt-1", attempt: 1}
 	interrupted, _ := NewStepTransition(StepInterrupted, "worker_lost", now.Add(2*time.Second))
-	s, err := s.Transition(4, interrupted.WithRecoveryLease(recoveryLease))
+	interrupted = interrupted.WithRecoveryLease(recoveryLease).WithVerification("expired-lease-evidence", "audit-recovery-1")
+	s, err := s.Transition(4, interrupted)
 	if err != nil {
 		t.Fatalf("recovery classification rejected: %v", err)
 	}
@@ -680,7 +681,8 @@ func TestInterruptedWithoutDispatchCanReturnToPending(t *testing.T) {
 	s := Step{id: "step-1", state: StepPreconditionCheck, version: 2, updatedAt: now,
 		lease: oldLease, lastFencingToken: 1, lastLeaseRevision: 1, dispatchCommitted: false}
 	interrupted, _ := NewStepTransition(StepInterrupted, "worker_lost_before_dispatch", now.Add(2*time.Second))
-	s, err := s.Transition(2, interrupted.WithRecoveryLease(recoveryLease))
+	interrupted = interrupted.WithRecoveryLease(recoveryLease).WithVerification("no-dispatch-evidence", "audit-recovery-2")
+	s, err := s.Transition(2, interrupted)
 	if err != nil {
 		t.Fatal(err)
 	}
