@@ -53,6 +53,8 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	}
 	p,err:=s.plans.GetPlan(ctx,command.Owner,command.PlanID)
 	if err!=nil { return CreateRunReceipt{},mapPlanError(err) }
+	p,err=cloneCommittedPlan(p)
+	if err!=nil { return CreateRunReceipt{},ErrPlanMismatch }
 	if !p.Owner.Equal(command.Owner) || p.ID!=command.PlanID || Digest(p.Digest)!=command.PlanDigest {
 		return CreateRunReceipt{},ErrPlanMismatch
 	}
@@ -85,7 +87,8 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	steps:=make([]Step,0,len(p.Payload.Operation.Actions))
 	for i,action:=range p.Payload.Operation.Actions {
 		id,e:=s.newID(); if e!=nil || !validOpaqueID(id) { return CreateRunReceipt{},ErrUnavailable }
-		identity:=p.Payload.Identities[0]
+		identity,e:=identityForAction(action,p.Payload.Identities)
+		if e!=nil { return CreateRunReceipt{},e }
 		identityRef:=identity.CredentialBindingRef
 		if identity.Kind==plan.IdentityBindingLocalUser { identityRef=identity.LocalUserID }
 		identityDigest:=digestValue(identity)
@@ -135,6 +138,32 @@ func stepManifestDigest(steps []Step) (Digest,error) {
 	sum:=sha256.Sum256(append([]byte("kubron.run.step-manifest.v1\x00"),body...))
 	return Digest("sha256:"+hex.EncodeToString(sum[:])),nil
 }
+func cloneCommittedPlan(in plan.Plan) (plan.Plan,error) {
+	body,err:=json.Marshal(in)
+	if err!=nil { return plan.Plan{},err }
+	var out plan.Plan
+	if err:=json.Unmarshal(body,&out); err!=nil { return plan.Plan{},err }
+	if err:=out.Validate(); err!=nil { return plan.Plan{},err }
+	return out,nil
+}
+
+func identityForAction(action plan.ActionInput, identities []plan.IdentityBinding) (plan.IdentityBinding,error) {
+	if len(identities)==1 { return identities[0],nil }
+	var input map[string]any
+	if err:=json.Unmarshal(action.CanonicalInputs,&input); err!=nil { return plan.IdentityBinding{},ErrPlanMismatch }
+	clusterID,_:=input["cluster_id"].(string)
+	if clusterID=="" { clusterID,_=input["clusterId"].(string) }
+	if clusterID=="" {
+		if target,ok:=input["target"].(map[string]any); ok {
+			clusterID,_=target["cluster_id"].(string)
+			if clusterID=="" { clusterID,_=target["clusterId"].(string) }
+		}
+	}
+	if clusterID=="" { return plan.IdentityBinding{},ErrPlanMismatch }
+	for _,identity:=range identities { if identity.ClusterID==clusterID { return identity,nil } }
+	return plan.IdentityBinding{},ErrPlanMismatch
+}
+
 func digestValue(v any) Digest {
 	b,_:=json.Marshal(v)
 	sum:=sha256.Sum256(b)
