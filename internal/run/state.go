@@ -176,7 +176,8 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 		(r.state == RunUnknown && (transition.next == RunQueued || transition.next == RunVerifying))
 	if recoveryRequired && (!validOpaqueID(transition.recoveryEvidenceRef) ||
 		!validOpaqueID(transition.recoveryAuditEventID) ||
-		validateRunRecoveryStepProjection(r.stepIDs, transition.next, transition.recoveryStepOutcomes) != nil) {
+		validateRunRecoveryStepProjection(r.stepIDs, transition.next, transition.recoveryStepOutcomes) != nil ||
+		!outcomeSummaryMatchesSteps(r.outcome, transition.recoveryStepOutcomes)) {
 		return Run{}, fmt.Errorf("%w: resume requires complete Step projection, fresh validation/reconciliation evidence and audit receipt", ErrInvalid)
 	}
 	if !recoveryRequired && (transition.recoveryEvidenceRef != "" || transition.recoveryAuditEventID != "" || len(transition.recoveryStepOutcomes) != 0) {
@@ -286,6 +287,15 @@ func (r Run) UpdateOutcomeSummaryFromSteps(expected uint64, steps []Step, at tim
 		return Run{}, err
 	}
 	return r.UpdateOutcomeSummary(expected, summary, at)
+}
+
+func outcomeSummaryMatchesSteps(summary OutcomeSummary, outcomes []StepOutcome) bool {
+	counts := map[StepState]int{}
+	for _, outcome := range outcomes {
+		counts[outcome.State]++
+	}
+	return summary.Succeeded() == counts[StepSucceeded] && summary.Failed() == counts[StepFailed] &&
+		summary.Blocked() == counts[StepBlocked] && summary.Unknown() == counts[StepUnknown]
 }
 
 func validateRunRecoveryStepProjection(stepIDs []StepID, target RunState, outcomes []StepOutcome) error {
