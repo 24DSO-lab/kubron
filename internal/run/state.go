@@ -226,41 +226,59 @@ func (r Run) UpdateOutcomeSummary(expected uint64, summary OutcomeSummary, at ti
 }
 
 func validateRunOutcomeTransition(r Run, target RunState) error {
-	total:=len(r.stepIDs)
-	s:=r.outcome
-	cancelled:=!r.cancelRequestedAt.IsZero()
+	total := len(r.stepIDs)
+	s := r.outcome
+	cancelled := !r.cancelRequestedAt.IsZero()
 	switch target {
 	case RunSucceeded:
-		if s.succeeded!=total || s.failed+s.blocked+s.unknown!=0 { return ErrInvalidTransition }
+		if s.succeeded != total || s.failed+s.blocked+s.unknown != 0 {
+			return ErrInvalidTransition
+		}
 	case RunPartiallySucceeded:
-		if s.succeeded==0 || s.unknown!=0 { return ErrInvalidTransition }
+		if s.succeeded == 0 || s.unknown != 0 {
+			return ErrInvalidTransition
+		}
 		if cancelled {
-			if s.Total()>total { return ErrInvalidTransition }
-		} else if s.failed+s.blocked==0 || s.Total()!=total {
+			if s.Total() > total {
+				return ErrInvalidTransition
+			}
+		} else if s.failed+s.blocked == 0 || s.Total() != total {
 			return ErrInvalidTransition
 		}
 	case RunFailed:
-		if s.succeeded!=0 || s.failed==0 || s.unknown!=0 { return ErrInvalidTransition }
+		if s.succeeded != 0 || s.failed == 0 || s.unknown != 0 {
+			return ErrInvalidTransition
+		}
 		if cancelled {
-			if s.Total()>total { return ErrInvalidTransition }
-		} else if s.blocked!=0 || s.failed!=total {
+			if s.Total() > total {
+				return ErrInvalidTransition
+			}
+		} else if s.blocked != 0 || s.failed != total {
 			return ErrInvalidTransition
 		}
 	case RunCancelled:
-		if r.state!=RunCancelRequested || s.succeeded+s.failed+s.blocked+s.unknown!=0 {
+		if r.state != RunCancelRequested || s.succeeded+s.failed+s.blocked+s.unknown != 0 {
 			return ErrInvalidTransition
 		}
 	case RunUnknown:
-		if s.unknown==0 { return ErrInvalidTransition }
+		if s.unknown == 0 {
+			return ErrInvalidTransition
+		}
 	case RunVerifying:
-		if s.unknown!=0 { return ErrInvalidTransition }
+		if s.unknown != 0 {
+			return ErrInvalidTransition
+		}
 		if cancelled {
-			if s.Total()>total { return ErrInvalidTransition }
-		} else if s.Total()!=total {
+			if s.Total() > total {
+				return ErrInvalidTransition
+			}
+		} else if s.Total() != total {
 			return ErrInvalidTransition
 		}
 	case RunQueued:
-		if s.unknown!=0 { return ErrInvalidTransition }
+		if s.unknown != 0 {
+			return ErrInvalidTransition
+		}
 	}
 	return nil
 }
