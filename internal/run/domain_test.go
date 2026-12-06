@@ -119,7 +119,7 @@ func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
 	attempt,err:=NewAttempt(s,"attempt-1","worker-1",s.lease.fencing,now.Add(2*time.Second)); if err!=nil { t.Fatal(err) }
 	s,err=s.RecordIntent(s.version,attempt,"audit-intent-1",now.Add(2*time.Second)); if err!=nil { t.Fatal(err) }
 	dispatch,_:=NewStepTransition(StepExecuting,"",now.Add(3*time.Second))
-	s,err=s.Transition(s.version,dispatch.WithDispatchBoundary()); if err!=nil { t.Fatal(err) }
+	s,err=s.Transition(s.version,dispatch.WithDispatchBoundary(attempt)); if err!=nil { t.Fatal(err) }
 	if !s.dispatchCommitted || s.lastAttemptID!="attempt-1" || s.intentAuditEventID!="audit-intent-1" {
 		t.Fatal("dispatch boundary did not preserve durable intent provenance")
 	}
