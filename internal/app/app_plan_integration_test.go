@@ -722,6 +722,13 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err := teamBAdmin.auth.ChangePassword(ctx, lifecyclePassword, "phase3-team-b-admin-password"); err != nil {
 		t.Fatalf("complete Team B administrator first login: %v", err)
 	}
+	teamBAdminUser, err := teamBAdmin.auth.Current()
+	if err != nil || teamBAdminUser.ID != teamBAdminID || teamBAdminUser.MustChangePassword || teamBAdminUser.Disabled {
+		t.Fatalf("Team B admin session identity is not current: user=%+v err=%v", teamBAdminUser, err)
+	}
+	if err := teamBAdmin.auth.AuthorizeCluster(auth.PermRead, "web-plan-team-b-cluster"); err != nil {
+		t.Fatalf("Team B admin session lacks exact target-cluster read: %v", err)
+	}
 	teamBOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: pg.OrgID(), TeamID: teamB.ID}
 	teamBActor := target.Actor{Kind: target.ActorUser, ID: teamBAdminID}
 	teamBGroup, err := teamBAdmin.target.CreateGroup(ctx, teamBActor, target.CreateGroupInput{
