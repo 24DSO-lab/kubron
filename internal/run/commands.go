@@ -186,8 +186,10 @@ type ClaimStepCommand struct {
 	StepID          StepID
 	WorkerID        WorkerID
 	ExpectedVersion uint64
-	LeaseDuration   time.Duration
-	Purpose         LeasePurpose
+	CommandID CommandID
+	CommandDigest Digest
+	LeaseDuration time.Duration
+	Purpose LeasePurpose
 }
 
 func (c ClaimStepCommand) Validate() error {
