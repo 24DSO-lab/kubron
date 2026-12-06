@@ -687,6 +687,7 @@ func TestInterruptedWithoutDispatchCanReturnToPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending, _ := NewStepTransition(StepPending, "dispatch_not_committed", now.Add(3*time.Second))
+	pending = pending.WithVerification("no-dispatch-evidence", "audit-recovery-3")
 	s, err = s.Transition(3, pending)
 	if err != nil {
 		t.Fatalf("undispatched interrupted Step did not return to pending: %v", err)
