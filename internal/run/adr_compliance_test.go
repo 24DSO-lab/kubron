@@ -14,22 +14,23 @@ import (
 func TestRunRecoveryTransitionsRequireEvidenceAndAudit(t *testing.T) {
 	now := testTime()
 	run := Run{id: "run-1", owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
-		state: RunBlocked, version: 3, createdAt: now, updatedAt: now}
+		state: RunBlocked, version: 3, createdAt: now, updatedAt: now, stepIDs: []StepID{"step-1"}}
 	transition, _ := NewRunTransition(RunQueued, "", now.Add(time.Second))
 	if _, err := run.Transition(3, transition); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("blocked Run resumed without fresh validation evidence: %v", err)
 	}
-	resumed, err := run.Transition(3, transition.WithRecoveryEvidence("validation-1", "audit-1"))
+	resumed, err := run.Transition(3, transition.WithRecoveryEvidence("validation-1", "audit-1", []StepOutcome{{StepID: "step-1", ExpectedVersion: 2, State: StepPending}}))
 	if err != nil || resumed.State() != RunQueued {
 		t.Fatalf("evidenced Run resume failed: state=%s err=%v", resumed.State(), err)
 	}
 
 	run.state = RunInterrupted
+	run.outcome, _ = NewOutcomeSummary(0, 0, 0, 1)
 	interrupted, _ := NewRunTransition(RunUnknown, "worker_lost", now.Add(time.Second))
 	if _, err := run.Transition(3, interrupted); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("interrupted Run classified without reconciliation evidence: %v", err)
 	}
-	if _, err := run.Transition(3, interrupted.WithRecoveryEvidence("reconcile-1", "audit-2")); err != nil {
+	if _, err := run.Transition(3, interrupted.WithRecoveryEvidence("reconcile-1", "audit-2", []StepOutcome{{StepID: "step-1", ExpectedVersion: 3, State: StepUnknown}})); err != nil {
 		t.Fatalf("evidenced interrupted classification failed: %v", err)
 	}
 }
