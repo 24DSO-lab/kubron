@@ -114,18 +114,20 @@ func (l Lease) Empty() bool {
 }
 
 type OutcomeSummary struct {
-	succeeded  int
-	failed     int
-	blocked    int
-	unknown    int
+	succeeded int
+	failed int
+	blocked int
+	unknown int
+	cancelled int
 	hasUnknown bool
 }
 
-func NewOutcomeSummary(succeeded, failed, blocked, unknown int) (OutcomeSummary, error) {
-	if succeeded < 0 || failed < 0 || blocked < 0 || unknown < 0 {
-		return OutcomeSummary{}, ErrInvalid
-	}
-	return OutcomeSummary{succeeded: succeeded, failed: failed, blocked: blocked, unknown: unknown, hasUnknown: unknown > 0}, nil
+func NewOutcomeSummary(succeeded,failed,blocked,unknown int)(OutcomeSummary,error) {
+	return NewOutcomeSummaryCounts(succeeded,failed,blocked,unknown,0)
+}
+func NewOutcomeSummaryCounts(succeeded,failed,blocked,unknown,cancelled int)(OutcomeSummary,error) {
+	if succeeded<0 || failed<0 || blocked<0 || unknown<0 || cancelled<0 { return OutcomeSummary{},ErrInvalid }
+	return OutcomeSummary{succeeded:succeeded,failed:failed,blocked:blocked,unknown:unknown,cancelled:cancelled,hasUnknown:unknown>0},nil
 }
 func (s OutcomeSummary) Succeeded() int          { return s.succeeded }
 func (s OutcomeSummary) Failed() int             { return s.failed }
