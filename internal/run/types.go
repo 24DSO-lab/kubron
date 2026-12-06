@@ -160,6 +160,8 @@ type Run struct {
 	correlationRef    string
 	idempotencyKey    IdempotencyKey
 	requestDigest     Digest
+	requestCanonicalizationVersion uint32
+	requestDigestAlgorithm string
 	state             RunState
 	version           uint64
 	createdAt         time.Time
