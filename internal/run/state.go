@@ -154,7 +154,7 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 	if !CanTransitionRun(r.state, transition.next) {
 		return Run{}, ErrInvalidTransition
 	}
-	if transition.at.Before(r.updatedAt) {
+	if transition.at.IsZero() || transition.at.Before(r.updatedAt) {
 		return Run{}, fmt.Errorf("%w: non-monotonic run timestamp", ErrInvalid)
 	}
 	switch transition.next {
@@ -318,7 +318,13 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if !CanTransitionStep(s.state, transition.next) {
 		return Step{}, ErrInvalidTransition
 	}
-	if transition.at.Before(s.updatedAt) {
+	if s.lease.purpose==LeaseExecution {
+		switch transition.next {
+		case StepPreconditionCheck,StepBlocked,StepFailed,StepVerificationPending,StepUnknown,StepRetryWait:
+			if !transition.at.Before(s.lease.expiresAt) { return Step{},ErrLeaseLost }
+		}
+	}
+	if transition.at.IsZero() || transition.at.Before(s.updatedAt) {
 		return Step{}, fmt.Errorf("%w: non-monotonic step timestamp", ErrInvalid)
 	}
 	switch transition.next {
