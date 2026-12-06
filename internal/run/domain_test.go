@@ -154,6 +154,8 @@ func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dispatchedAttempt,ok:=dispatch.Attempt()
+	if !ok { t.Fatal("dispatch transition did not expose immutable Attempt snapshot") }
 	if !s.dispatchCommitted || s.lastAttemptID != "attempt-1" || s.intentAuditEventID != "audit-intent-1" {
 		t.Fatal("dispatch boundary did not preserve durable intent provenance")
 	}
@@ -165,6 +167,11 @@ func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
 	if s.lease.Empty() {
 		t.Fatal("post-dispatch cancellation must retain lease for verification/reconciliation")
 	}
+	verified,_:=NewStepTransition(StepSucceeded,"",now.Add(5*time.Second))
+	verified=verified.WithVerification("verification-1","audit-outcome-1").WithAttemptOutcome(dispatchedAttempt,"provider-result-1","verification-1","succeeded")
+	s,err=s.Transition(s.version,verified)
+	if err!=nil { t.Fatalf("cancelled in-flight Step must settle from verified result: %v",err) }
+	if s.state!=StepSucceeded || !s.lease.Empty() { t.Fatal("verified cancellation outcome not settled") }
 }
 
 func TestIdempotencyReplayAndConflict(t *testing.T) {
