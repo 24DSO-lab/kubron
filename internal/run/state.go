@@ -170,7 +170,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		return Step{}, ErrInvalidTransition
 	}
 	if s.dispatchCommitted && transition.next == StepRetryWait &&
-		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
+		(transition.attempt==nil || transition.attempt.id!=s.lastAttemptID ||
+			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
+			!validOpaqueID(transition.attempt.verificationRef) ||
+			!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
 		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt", ErrInvalid)
 	}
 	if transition.next == StepExecuting && (!transition.dispatchCommitted || transition.attempt == nil ||
@@ -180,6 +183,11 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		!transition.at.Before(s.lease.expiresAt) || !validOpaqueID(s.intentAuditEventID) ||
 		!validOpaqueID(string(s.lastAttemptID))) {
 		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required", ErrInvalid)
+	}
+	if transition.next == StepVerificationPending && s.dispatchCommitted &&
+		(transition.attempt==nil || transition.attempt.id!=s.lastAttemptID ||
+			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef)) {
+		return Step{},fmt.Errorf("%w: provider outcome reference required",ErrInvalid)
 	}
 	if (transition.next == StepSucceeded || transition.next == StepFailed) && s.dispatchCommitted {
 		if transition.attempt==nil || transition.attempt.id!=s.lastAttemptID ||
