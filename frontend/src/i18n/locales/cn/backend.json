@@ -1249,5 +1249,17 @@
   "{p0}: authorization coverage iterate Delegations: {p1}": "{p0}：授权覆盖：遍历 Delegation 失败：{p1}",
   "authorizationActionFactsP": "授权操作事实：{p0}",
   "{p0}: authorization coverage Delegation audit outcome {p1}: succeeded={p2} err={p3}": "{p0}：授权覆盖：Delegation 审计结果 {p1}：succeeded={p2}，err={p3}",
-  "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}": "{p0}：授权覆盖：Grant 审计结果 {p1}：succeeded={p2}，err={p3}"
+  "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}": "{p0}：授权覆盖：Grant 审计结果 {p1}：succeeded={p2}，err={p3}",
+  "run engine: nil action adapter": "执行引擎：操作适配器为空",
+  "{p0}: missing engine port": "{p0}：缺少执行引擎端口",
+  "{p0}: committed plan or step manifest": "{p0}：已提交的计划或步骤清单",
+  "{p0}: critical audit intent": "{p0}：关键审计意图",
+  "run engine: record not found": "执行引擎：未找到记录",
+  "run engine: concurrent state change": "执行引擎：状态已被并发修改",
+  "run engine: worker lease fenced": "执行引擎：工作进程租约已被隔离令牌撤销",
+  "run engine: run cancellation requested": "执行引擎：已请求取消运行",
+  "run engine: execution blocked": "执行引擎：执行已阻止",
+  "run engine: outcome unknown": "执行引擎：结果未知",
+  "run engine: integrity validation failed": "执行引擎：完整性验证失败",
+  "run engine: action is not phase-4 safe": "执行引擎：该操作不符合 Phase 4 安全要求"
 }

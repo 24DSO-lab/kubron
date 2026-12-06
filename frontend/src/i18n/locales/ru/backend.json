@@ -1250,5 +1250,16 @@
   "authorizationActionFactsP": "факты действий авторизации: {p0}",
   "{p0}: authorization coverage Delegation audit outcome {p1}: succeeded={p2} err={p3}": "{p0}: покрытие авторизации: результат аудита Delegation {p1}: succeeded={p2}, err={p3}",
   "{p0}: authorization coverage Grant audit outcome {p1}: succeeded={p2} err={p3}": "{p0}: покрытие авторизации: результат аудита Grant {p1}: succeeded={p2}, err={p3}",
-  "run engine: integrity validation failed": "Ошибка проверки целостности движка выполнения"
+  "run engine: integrity validation failed": "Ошибка проверки целостности движка выполнения",
+  "run engine: nil action adapter": "движок выполнения: не задан адаптер действия",
+  "{p0}: missing engine port": "{p0}: отсутствует порт движка выполнения",
+  "{p0}: committed plan or step manifest": "{p0}: зафиксированный план или манифест шага",
+  "{p0}: critical audit intent": "{p0}: намерение критического аудита",
+  "run engine: record not found": "движок выполнения: запись не найдена",
+  "run engine: concurrent state change": "движок выполнения: состояние изменилось параллельно",
+  "run engine: worker lease fenced": "движок выполнения: аренда исполнителя отозвана по fencing-токену",
+  "run engine: run cancellation requested": "движок выполнения: запрошена отмена запуска",
+  "run engine: execution blocked": "движок выполнения: выполнение заблокировано",
+  "run engine: outcome unknown": "движок выполнения: результат неизвестен",
+  "run engine: action is not phase-4 safe": "движок выполнения: действие не соответствует требованиям безопасности Phase 4"
 }
