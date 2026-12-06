@@ -45,18 +45,30 @@ type CreateRunRequest struct {
 
 func (r CreateRunRequest) Validate() error {
 	if err := r.Plan.Validate(); err != nil { return ErrPlanMismatch }
-	if !r.Plan.Owner.Equal(r.Run.owner) || r.Plan.ID != r.Run.planID || Digest(r.Plan.Digest) != r.Run.planDigest ||
-		r.RequestedBy != r.Run.requestedBy || r.IdempotencyKey != r.Run.idempotencyKey ||
-		r.RequestDigest != r.Run.requestDigest || r.ManifestDigest != r.Run.manifestDigest ||
-		len(r.Steps) == 0 || len(r.Steps) != len(r.Run.stepIDs) {
+	if r.Run.id=="" || !r.Plan.Owner.Equal(r.Run.owner) || r.Plan.ID!=r.Run.planID ||
+		Digest(r.Plan.Digest)!=r.Run.planDigest || r.Run.planSchemaVersion!=r.Plan.Payload.CanonicalizationVersion ||
+		r.Run.initiator!=r.Plan.Payload.Provenance.Initiator || r.Run.trigger!=r.Plan.Payload.Provenance ||
+		r.RequestedBy!=r.Run.requestedBy || r.IdempotencyKey!=r.Run.idempotencyKey ||
+		r.RequestDigest!=r.Run.requestDigest || !validDigest(r.RequestDigest) ||
+		r.ManifestDigest!=r.Run.manifestDigest || r.Run.state!=RunQueued || r.Run.version!=1 ||
+		len(r.Steps)==0 || len(r.Steps)!=len(r.Run.stepIDs) ||
+		len(r.Steps)!=len(r.Plan.Payload.Operation.Actions) {
 		return ErrPlanMismatch
 	}
+	seen:=make(map[StepID]bool,len(r.Steps))
 	for i, step := range r.Steps {
-		if step.owner != r.Run.owner || step.runID != r.Run.id || step.ordinal != uint32(i) ||
-			step.id != r.Run.stepIDs[i] || step.state != StepPending || step.version != 1 {
+		action:=r.Plan.Payload.Operation.Actions[i]
+		if step.owner!=r.Run.owner || step.runID!=r.Run.id || step.ordinal!=uint32(i) ||
+			step.id!=r.Run.stepIDs[i] || seen[step.id] || step.state!=StepPending || step.version!=1 ||
+			step.actionID!=action.Action.ID || step.actionVersion!=action.Action.Version ||
+			step.inputDigest!=Digest(action.InputDigest) || step.targetBindingRef!=r.Plan.Payload.Target.SnapshotRef ||
+			step.targetBindingDigest!=Digest(r.Plan.Payload.Target.SnapshotDigest) {
 			return ErrPlanMismatch
 		}
+		seen[step.id]=true
 	}
+	manifest,err:=stepManifestDigest(r.Steps)
+	if err!=nil || manifest!=r.ManifestDigest { return ErrPlanMismatch }
 	return nil
 }
 
