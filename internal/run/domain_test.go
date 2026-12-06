@@ -162,8 +162,8 @@ func (r *captureRunRepository) CreateRun(_ context.Context,request CreateRunRequ
 }
 func (*captureRunRepository) GetRun(context.Context,OwnerScope,RunID)(Run,error){ return Run{},ErrNotFound }
 func (*captureRunRepository) ListRuns(context.Context,OwnerScope,RunFilter,PageCursor,int)([]Run,PageCursor,error){ return nil,PageCursor{},nil }
-func (*captureRunRepository) TransitionRun(context.Context,TransitionRunCommand)(Run,error){ return Run{},ErrUnavailable }
-func (*captureRunRepository) RequestCancel(context.Context,CancelRunCommand)(Run,error){ return Run{},ErrUnavailable }
+func (*captureRunRepository) TransitionRun(context.Context,TransitionRunCommand)(TransitionRunReceipt,error){ return TransitionRunReceipt{},ErrUnavailable }
+func (*captureRunRepository) RequestCancel(context.Context,CancelRunCommand)(CancelRunReceipt,error){ return CancelRunReceipt{},ErrUnavailable }
 
 func validCommittedPlan(t *testing.T, owner plan.OwnerScope, quorum uint16) plan.Plan {
 	t.Helper()
