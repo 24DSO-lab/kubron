@@ -1146,8 +1146,10 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 				return run.ReconcileReceipt{}, false, te
 			}
 		} else {
-			l := st.Lease()
-			var le error
+			var (
+				l  run.Lease
+				le error
+			)
 			l, le = run.NewLease(c.WorkerID, now.Add(s.recoveryLease), c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost

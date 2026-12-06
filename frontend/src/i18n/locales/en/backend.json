@@ -1263,5 +1263,8 @@
   "run engine: outcome unknown": "run engine: outcome unknown",
   "run engine: action is not phase-4 safe": "run engine: action is not phase-4 safe",
   "fileDataRootIsUnavailable": "file data root is unavailable",
-  "fileDataRootIsAlreadyOwnedByAnotherProcess": "file data root is already owned by another process"
+  "fileDataRootIsAlreadyOwnedByAnotherProcess": "file data root is already owned by another process",
+  "run engine: nil committed plan repository": "run engine: nil committed plan repository",
+  "run engine: unavailable current Action Catalog": "run engine: unavailable current Action Catalog",
+  "{p0}: heartbeat interval exceeds safe lease window": "{p0}: heartbeat interval exceeds safe lease window"
 }

@@ -1263,5 +1263,8 @@
   "run engine: integrity validation failed": "执行引擎：完整性验证失败",
   "run engine: action is not phase-4 safe": "执行引擎：该操作不符合 Phase 4 安全要求",
   "fileDataRootIsUnavailable": "文件数据根目录不可用",
-  "fileDataRootIsAlreadyOwnedByAnotherProcess": "文件数据根目录已被其他进程占用"
+  "fileDataRootIsAlreadyOwnedByAnotherProcess": "文件数据根目录已被其他进程占用",
+  "run engine: nil committed plan repository": "执行引擎：已提交计划仓库为空",
+  "run engine: unavailable current Action Catalog": "执行引擎：当前操作目录不可用",
+  "{p0}: heartbeat interval exceeds safe lease window": "{p0}：心跳间隔超过安全租约窗口"
 }

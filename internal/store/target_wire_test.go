@@ -297,6 +297,7 @@ func TestLocalAccess(t *testing.T) {
 
 func TestFactoriesReuseOneFileInstancePerDirectory(t *testing.T) {
 	st := NewFile(t.TempDir())
+	t.Cleanup(closeCriticalRecordersForTesting)
 	b1, err := OpenTargetBackend(st)
 	if err != nil {
 		t.Fatal(err)

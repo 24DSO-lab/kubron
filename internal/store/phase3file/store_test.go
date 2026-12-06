@@ -133,6 +133,7 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open Phase 3 File graph: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	if store.Coord == nil {
 		t.Fatal("shared coordinator is nil")
 	}
@@ -261,6 +262,7 @@ func TestCommitPlanCoordinatorBlocksEveryTrustedFactsWriter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open Phase 3 graph: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	principalForBinding := identitytest.TeamRef("org-1", "team-1", "principal-binding")
 	if _, err := store.Identity.Create(context.Background(), identitytest.NewIdentity(principalForBinding)); err != nil {
 		t.Fatalf("seed principal for CredentialBinding/Grant: %v", err)
@@ -508,6 +510,7 @@ func TestWriterCancellationWhileWaitingForCommitPlanCoordinator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open Phase 3 graph: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	request := validCoordinatorCommit(t, now)
 	commitDone := make(chan error, 1)
 	go func() {
@@ -633,6 +636,7 @@ func TestOpenRepositoriesStagesPlanPersistenceUntilValidatorExists(t *testing.T)
 	if err != nil {
 		t.Fatalf("open domain repositories: %v", err)
 	}
+	t.Cleanup(func() { _ = store.Close() })
 	if store.Plans != nil {
 		t.Fatal("Plan persistence must not open before the trusted validator exists")
 	}

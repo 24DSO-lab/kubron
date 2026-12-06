@@ -5,6 +5,8 @@ package pgstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -26,18 +28,41 @@ func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID,
 	runID, stepID := runDomain.RunID("run-pg-fixture"), runDomain.StepID("step-pg-fixture")
 	actor := plan.ActorRef{Kind: "user", ID: "initiator"}
 	provenance := plan.Provenance{Initiator: actor, TriggerKind: "manual", CreatedAt: now}
-	runSnap := runDomain.RunSnapshot{
-		ID: runID, Owner: owner, PlanID: "plan-pg-fixture", PlanDigest: digest, PlanSchemaVersion: 1,
-		Initiator: actor, Trigger: provenance, RequestedBy: actor, IdempotencyKey: "fixture-key",
-		RequestDigest: digest, RequestCanonicalizationVersion: runDomain.CanonicalizationVersion,
-		RequestDigestAlgorithm: runDomain.DigestAlgorithm, State: runDomain.RunQueued, Version: 1,
-		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), StepIDs: []runDomain.StepID{stepID}, ManifestDigest: digest,
-	}
 	stepSnap := runDomain.StepSnapshot{
 		ID: stepID, Owner: owner, RunID: runID, Ordinal: 0, ActionID: "action.test", ActionVersion: 1,
 		InputDigest: digest, TargetBindingRef: "target-ref", TargetBindingDigest: digest,
 		ClusterID: "cluster-id", IdentityBindingRef: "identity-ref", IdentityBindingDigest: digest,
 		State: runDomain.StepPending, Version: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	// GetRun revalidates the persisted Step manifest (kubron.run.step-manifest.v2),
+	// so the fixture must carry the real digest instead of a placeholder.
+	manifestBody, err := json.Marshal([]struct {
+		ID             string
+		Ordinal        uint32
+		ActionID       string
+		ActionVersion  uint64
+		InputDigest    runDomain.Digest
+		TargetRef      string
+		TargetDigest   runDomain.Digest
+		ClusterID      string
+		IdentityRef    string
+		IdentityDigest runDomain.Digest
+	}{{
+		ID: string(stepSnap.ID), Ordinal: stepSnap.Ordinal, ActionID: stepSnap.ActionID, ActionVersion: stepSnap.ActionVersion,
+		InputDigest: stepSnap.InputDigest, TargetRef: stepSnap.TargetBindingRef, TargetDigest: stepSnap.TargetBindingDigest,
+		ClusterID: stepSnap.ClusterID, IdentityRef: stepSnap.IdentityBindingRef, IdentityDigest: stepSnap.IdentityBindingDigest,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestSum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), manifestBody...))
+	runSnap := runDomain.RunSnapshot{
+		ID: runID, Owner: owner, PlanID: "plan-pg-fixture", PlanDigest: digest, PlanSchemaVersion: 1,
+		Initiator: actor, Trigger: provenance, RequestedBy: actor, IdempotencyKey: "fixture-key",
+		RequestDigest: digest, RequestCanonicalizationVersion: runDomain.CanonicalizationVersion,
+		RequestDigestAlgorithm: runDomain.DigestAlgorithm, State: runDomain.RunQueued, Version: 1,
+		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), StepIDs: []runDomain.StepID{stepID},
+		ManifestDigest: runDomain.Digest("sha256:" + hex.EncodeToString(manifestSum[:])),
 	}
 	runRaw, err := json.Marshal(runSnap)
 	if err != nil {
@@ -447,7 +472,7 @@ func TestPostgresExpiredUndispatchedLeaseRecoversBeforeReclaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	reconcile := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 1, ExpectedStepVersion: claimed.Step().Version(), LeaseRevision: 2, CommandID: "classify-expired-claim", WorkerID: "reconciler", FencingToken: 2, EvidenceRef: "no-dispatch-evidence", AuditEventID: "audit-recovery", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost", ReconciledAt: time.Now().UTC()}
+	reconcile := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: claimed.Step().Version(), LeaseRevision: 2, CommandID: "classify-expired-claim", WorkerID: "reconciler", FencingToken: 2, EvidenceRef: "no-dispatch-evidence", AuditEventID: "audit-recovery", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost", ReconciledAt: time.Now().UTC()}
 	reconcile.CommandDigest, err = runDomain.ReconcileCommandDigest(reconcile)
 	if err != nil {
 		t.Fatal(err)
@@ -459,7 +484,7 @@ func TestPostgresExpiredUndispatchedLeaseRecoversBeforeReclaim(t *testing.T) {
 	if interrupted.Step().State() != runDomain.StepInterrupted || !interrupted.Step().Lease().Empty() && interrupted.Step().Lease().Purpose() != runDomain.LeaseReconciliation || interrupted.Step().LastFencingToken() != 2 {
 		t.Fatalf("interrupted classification was not durable: %+v", interrupted.Step())
 	}
-	settle := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 1, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().Lease().Revision(), CommandID: "settle-expired-claim", WorkerID: "reconciler", FencingToken: interrupted.Step().Lease().FencingToken(), EvidenceRef: "no-dispatch-confirmed", AuditEventID: "audit-settle", Outcome: runDomain.StepPending, ReconciledAt: time.Now().UTC()}
+	settle := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().Lease().Revision(), CommandID: "settle-expired-claim", WorkerID: "reconciler", FencingToken: interrupted.Step().Lease().FencingToken(), EvidenceRef: "no-dispatch-confirmed", AuditEventID: "audit-settle", Outcome: runDomain.StepPending, ReconciledAt: time.Now().UTC()}
 	settle.CommandDigest, err = runDomain.ReconcileCommandDigest(settle)
 	if err != nil {
 		t.Fatal(err)

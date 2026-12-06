@@ -163,6 +163,7 @@ func TestBuildTargetServiceRefusesIncompleteWiring(t *testing.T) {
 
 func TestNewTargetServiceFromAFileStore(t *testing.T) {
 	st := NewFile(t.TempDir())
+	t.Cleanup(closeCriticalRecordersForTesting)
 	if _, err := NewTargetService(st, fakeReader{}, LocalIdentity{}); err != nil {
 		t.Fatalf("file store: %v", err)
 	}

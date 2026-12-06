@@ -1263,5 +1263,8 @@
   "run engine: outcome unknown": "движок выполнения: результат неизвестен",
   "run engine: action is not phase-4 safe": "движок выполнения: действие не соответствует требованиям безопасности Phase 4",
   "fileDataRootIsUnavailable": "файловый корень данных недоступен",
-  "fileDataRootIsAlreadyOwnedByAnotherProcess": "файловый корень данных уже занят другим процессом"
+  "fileDataRootIsAlreadyOwnedByAnotherProcess": "файловый корень данных уже занят другим процессом",
+  "run engine: nil committed plan repository": "движок выполнения: репозиторий зафиксированных планов не задан",
+  "run engine: unavailable current Action Catalog": "движок выполнения: текущий каталог действий недоступен",
+  "{p0}: heartbeat interval exceeds safe lease window": "{p0}: интервал heartbeat превышает безопасное окно аренды"
 }

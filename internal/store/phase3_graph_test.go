@@ -32,6 +32,7 @@ func TestPhase3GraphUsesOneOpenedRepositorySet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open Phase 3 graph: %v", err)
 	}
+	t.Cleanup(func() { _ = graph.Close() })
 	st := WithPhase3Graph(NewFile(dir), graph)
 	if st == nil {
 		t.Fatal("composed store is nil")

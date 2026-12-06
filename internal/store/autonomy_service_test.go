@@ -374,6 +374,7 @@ func TestEveryAutonomyMutationReportsAnUnknownOutcome(t *testing.T) {
 
 func TestNewAutonomyServiceOnAFileStore(t *testing.T) {
 	st := NewFile(t.TempDir())
+	t.Cleanup(closeCriticalRecordersForTesting)
 	if _, err := NewAutonomyService(st, LocalIdentity{}); err != nil {
 		t.Fatalf("file store: %v", err)
 	}
