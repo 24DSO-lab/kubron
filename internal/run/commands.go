@@ -159,8 +159,11 @@ func (c TransitionStepCommand) Validate() error {
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() {
 		return ErrInvalid
 	}
+	needsWorker:=c.Transition.next==StepPreconditionCheck || c.Transition.next==StepExecuting ||
+		c.Transition.next==StepVerificationPending || c.Transition.next==StepSucceeded ||
+		c.Transition.next==StepFailed || c.Transition.next==StepRetryWait
 	if c.WorkerID=="" {
-		if c.FencingToken!=0 || c.LeaseRevision!=0 { return ErrInvalid }
+		if c.FencingToken!=0 || c.LeaseRevision!=0 || needsWorker { return ErrInvalid }
 	} else if !validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0 {
 		return ErrInvalid
 	}
