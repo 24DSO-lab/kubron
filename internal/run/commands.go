@@ -219,12 +219,14 @@ func (c ClaimStepCommand) Validate() error {
 }
 
 type RenewLeaseCommand struct {
-	Owner                 OwnerScope
-	StepID                StepID
-	WorkerID              WorkerID
-	FencingToken          uint64
+	Owner OwnerScope
+	StepID StepID
+	WorkerID WorkerID
+	FencingToken uint64
 	ExpectedLeaseRevision uint64
-	LeaseDuration         time.Duration
+	CommandID CommandID
+	CommandDigest Digest
+	LeaseDuration time.Duration
 }
 
 func (c RenewLeaseCommand) Validate() error {
