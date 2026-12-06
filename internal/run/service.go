@@ -180,8 +180,8 @@ func createRunRequestDigest(c CreateRunCommand) (Digest, error) {
 		Algorithm: DigestAlgorithm, Owner: c.Owner, PlanID: c.PlanID, PlanDigest: string(c.PlanDigest),
 		Trigger: struct {
 			Initiator plan.ActorRef `json:"initiator"`
-			Kind string `json:"kind"`
-			Ref string `json:"ref,omitempty"`
+			Kind      string        `json:"kind"`
+			Ref       string        `json:"ref,omitempty"`
 		}{c.Provenance.Initiator, c.Provenance.TriggerKind, c.Provenance.TriggerRef},
 		Requester: c.RequestedBy}
 	body, err := json.Marshal(envelope)

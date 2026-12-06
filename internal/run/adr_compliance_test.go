@@ -114,8 +114,8 @@ func TestRunOutcomeSummaryIsDerivedFromExactStepSet(t *testing.T) {
 	run := Run{id: "run-1", owner: owner, state: RunRunning, version: 2, createdAt: now, updatedAt: now,
 		stepIDs: []StepID{"step-1", "step-2"}}
 	steps := []Step{
-		{id: "step-1", owner: owner, runID: run.id, state: StepSucceeded},
-		{id: "step-2", owner: owner, runID: run.id, state: StepFailed},
+		{id: "step-1", owner: owner, runID: run.id, state: StepSucceeded, version: 1},
+		{id: "step-2", owner: owner, runID: run.id, state: StepFailed, version: 1},
 	}
 	updated, err := run.UpdateOutcomeSummaryFromSteps(2, steps, now.Add(time.Second))
 	if err != nil || updated.Outcome().Succeeded() != 1 || updated.Outcome().Failed() != 1 {
@@ -149,5 +149,39 @@ func TestUpdateOutcomeSummaryCommandBindsCompleteStepProjection(t *testing.T) {
 	command.StepOutcomes[2].State = StepSucceeded
 	if err := command.Validate(); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("mismatched aggregate accepted: %v", err)
+	}
+}
+
+func TestADR0046AllowsCancellationOfEveryUndispatchedStepState(t *testing.T) {
+	now := testTime()
+	cases := []struct {
+		name string
+		step Step
+	}{
+		{name: "pending", step: Step{id: "step-pending", state: StepPending, version: 1, createdAt: now, updatedAt: now}},
+		{name: "retry_wait", step: Step{id: "step-retry", state: StepRetryWait, version: 1, createdAt: now, updatedAt: now, nextAttemptAt: now.Add(time.Minute)}},
+		{name: "blocked", step: Step{id: "step-blocked", state: StepBlocked, version: 1, createdAt: now, updatedAt: now}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.step.RequestCancel(1, "", 0, 0, now.Add(time.Second))
+			if err != nil {
+				t.Fatalf("ADR-listed pre-dispatch cancellation rejected: %v", err)
+			}
+			if got.State() != StepCancelRequested || !got.State().TerminalWithoutDispatch() ||
+				!got.Lease().Empty() || !got.FinishedAt().Equal(now.Add(time.Second)) {
+				t.Fatalf("pre-dispatch cancellation did not settle safely: %+v", got.Snapshot())
+			}
+		})
+	}
+}
+
+func TestADR0046AllowsInterruptedRecoveryFromEveryInFlightState(t *testing.T) {
+	for _, state := range []StepState{StepClaimed, StepPreconditionCheck, StepExecuting, StepVerificationPending} {
+		t.Run(string(state), func(t *testing.T) {
+			if !CanTransitionStep(state, StepInterrupted) {
+				t.Fatalf("ADR-listed recovery transition %s -> interrupted is missing", state)
+			}
+		})
 	}
 }

@@ -109,7 +109,9 @@ func NewAttempt(step Step, id AttemptID, worker WorkerID, fencingToken uint64, i
 // It is a versioned mutation, separate from the later executing/dispatch-boundary transition.
 func (s Step) RecordIntent(expectedVersion uint64, attempt Attempt, auditEventID string, now time.Time) (Step, error) {
 	now = utc(now)
-	if now.IsZero() { return Step{},ErrInvalid }
+	if now.IsZero() {
+		return Step{}, ErrInvalid
+	}
 	if expectedVersion == 0 || s.version != expectedVersion {
 		return Step{}, ErrVersionConflict
 	}

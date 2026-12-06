@@ -42,13 +42,13 @@ func TestStepTransitionTableMatchesADR0046(t *testing.T) {
 		StepSucceeded, StepFailed, StepBlocked, StepRetryWait, StepCancelRequested, StepInterrupted, StepUnknown,
 		StepCompensating, StepCompensated, StepCompensationFailed}
 	want := map[[2]StepState]bool{
-		{StepPending, StepClaimed}: true, {StepPending, StepBlocked}: true,
-		{StepRetryWait, StepClaimed}: true, {StepRetryWait, StepBlocked}: true, {StepRetryWait, StepPending}: true,
-		{StepClaimed, StepPreconditionCheck}: true, {StepClaimed, StepPending}: true, {StepClaimed, StepBlocked}: true, {StepClaimed, StepCancelRequested}: true,
-		{StepPreconditionCheck, StepExecuting}: true, {StepPreconditionCheck, StepBlocked}: true, {StepPreconditionCheck, StepFailed}: true, {StepPreconditionCheck, StepCancelRequested}: true,
-		{StepExecuting, StepVerificationPending}: true, {StepExecuting, StepFailed}: true, {StepExecuting, StepUnknown}: true, {StepExecuting, StepCancelRequested}: true,
-		{StepVerificationPending, StepSucceeded}: true, {StepVerificationPending, StepFailed}: true, {StepVerificationPending, StepRetryWait}: true, {StepVerificationPending, StepUnknown}: true, {StepVerificationPending, StepCancelRequested}: true,
-		{StepBlocked, StepPending}:   true,
+		{StepPending, StepClaimed}: true, {StepPending, StepBlocked}: true, {StepPending, StepCancelRequested}: true,
+		{StepRetryWait, StepClaimed}: true, {StepRetryWait, StepBlocked}: true, {StepRetryWait, StepPending}: true, {StepRetryWait, StepCancelRequested}: true,
+		{StepClaimed, StepPreconditionCheck}: true, {StepClaimed, StepPending}: true, {StepClaimed, StepBlocked}: true, {StepClaimed, StepCancelRequested}: true, {StepClaimed, StepInterrupted}: true,
+		{StepPreconditionCheck, StepExecuting}: true, {StepPreconditionCheck, StepBlocked}: true, {StepPreconditionCheck, StepFailed}: true, {StepPreconditionCheck, StepCancelRequested}: true, {StepPreconditionCheck, StepInterrupted}: true,
+		{StepExecuting, StepVerificationPending}: true, {StepExecuting, StepFailed}: true, {StepExecuting, StepUnknown}: true, {StepExecuting, StepCancelRequested}: true, {StepExecuting, StepInterrupted}: true,
+		{StepVerificationPending, StepSucceeded}: true, {StepVerificationPending, StepFailed}: true, {StepVerificationPending, StepRetryWait}: true, {StepVerificationPending, StepUnknown}: true, {StepVerificationPending, StepCancelRequested}: true, {StepVerificationPending, StepInterrupted}: true,
+		{StepBlocked, StepPending}: true, {StepBlocked, StepCancelRequested}: true,
 		{StepUnknown, StepSucceeded}: true, {StepUnknown, StepFailed}: true, {StepUnknown, StepRetryWait}: true, {StepUnknown, StepBlocked}: true,
 		{StepInterrupted, StepUnknown}: true, {StepInterrupted, StepPending}: true,
 		{StepCancelRequested, StepSucceeded}: true, {StepCancelRequested, StepFailed}: true, {StepCancelRequested, StepUnknown}: true,
@@ -156,7 +156,8 @@ func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	dispatch, _ := NewStepTransition(StepExecuting, "", now.Add(3*time.Second))
-	s, err = s.Transition(s.version, dispatch.WithDispatchBoundary(attempt))
+	dispatch = dispatch.WithDispatchBoundary(attempt)
+	s, err = s.Transition(s.version, dispatch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -622,7 +623,8 @@ func TestUnknownStepCanRetryOnlyAfterExplicitEvidenceAndAudit(t *testing.T) {
 		dispatchCommittedAt: now.Add(time.Second)}
 	// Unknown classification clears the expired execution lease; the Attempt remains immutable.
 	s := Step{id: "step-1", state: StepUnknown, version: 4, updatedAt: now.Add(time.Second),
-		attempt: 2, lastAttemptID: "attempt-1", lastFencingToken: 4, lastLeaseRevision: 5, dispatchCommitted: true, unknownReasonCode: "transport_unknown"}
+		attempt: 2, actionID: "action-1", actionVersion: 1, inputDigest: digestValue("input"),
+		lastAttemptID: "attempt-1", lastFencingToken: 4, lastLeaseRevision: 5, dispatchCommitted: true, unknownReasonCode: "transport_unknown"}
 	retryTransition, _ := NewStepTransition(StepRetryWait, "retry_safe", now.Add(2*time.Second))
 	retry := retryTransition.WithRetryAt(now.Add(time.Minute))
 	if _, err := s.Transition(4, retry); !errors.Is(err, ErrInvalid) {
@@ -643,16 +645,16 @@ func TestUnknownStepRequiresExplicitEvidenceForEveryResolution(t *testing.T) {
 	now := testTime()
 	s := Step{id: "step-unknown", state: StepUnknown, version: 4, updatedAt: now, unknownReasonCode: "dispatch_outcome_unknown"}
 	success, _ := NewStepTransition(StepSucceeded, "", now.Add(time.Second))
-	if _, err := s.Transition(4, success); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unknown resolved to success without evidence: %v", err)
+	if _, err := s.Transition(4, success); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("unknown resolved without a reconciliation lease: %v", err)
 	}
 	failed, _ := NewStepTransition(StepFailed, "provider_error", now.Add(time.Second))
-	if _, err := s.Transition(4, failed); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unknown resolved to failed without evidence: %v", err)
+	if _, err := s.Transition(4, failed); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("unknown resolved without a reconciliation lease: %v", err)
 	}
 	blocked, _ := NewStepTransition(StepBlocked, "manual_review_required", now.Add(time.Second))
-	if _, err := s.Transition(4, blocked); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unknown resolved to blocked without evidence: %v", err)
+	if _, err := s.Transition(4, blocked); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("unknown resolved without a reconciliation lease: %v", err)
 	}
 	recoveryLease, _ := NewLease("recovery-1", now.Add(time.Minute), 5, 6, LeaseReconciliation)
 	blocked = blocked.WithVerification("reconciliation-evidence-1", "audit-reconcile-1").WithRecoveryLease(recoveryLease)
@@ -822,7 +824,8 @@ func TestAttemptProviderOutcomePrecedesVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	dispatch, _ := NewStepTransition(StepExecuting, "", now.Add(3*time.Second))
-	step, err = step.Transition(step.Version(), dispatch.WithDispatchBoundary(attempt))
+	dispatch = dispatch.WithDispatchBoundary(attempt)
+	step, err = step.Transition(step.Version(), dispatch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -928,6 +931,7 @@ func TestReconciledUnknownBlockCanResumeAsFreshAttempt(t *testing.T) {
 		t.Fatalf("reconciled blocked Step retained dispatch uncertainty: state=%s err=%v", s.State(), err)
 	}
 	pending, _ := NewStepTransition(StepPending, "", now.Add(2*time.Second))
+	pending = pending.WithVerification("fresh-validation", "audit-resume")
 	s, err = s.Transition(s.Version(), pending)
 	if err != nil {
 		t.Fatalf("evidence-backed blocked Step could not resume: %v", err)
