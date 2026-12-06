@@ -93,6 +93,7 @@ func (t StepTransition) Attempt() (Attempt, bool) {
 	if t.attempt == nil { return Attempt{}, false }
 	return *t.attempt, true
 }
+func (t StepTransition) WithRecoveryLease(lease Lease) StepTransition { t.recoveryLease=&lease; return t }
 func (t StepTransition) WithRetryAt(at time.Time) StepTransition { t.nextAttemptAt = utc(at); return t }
 func (t StepTransition) WithVerification(ref string, auditEventID string) StepTransition {
 	t.verificationRef, t.outcomeAuditEventID = ref, auditEventID
@@ -231,6 +232,18 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 			!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
 		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt", ErrInvalid)
 	}
+	if transition.next==StepInterrupted {
+		if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
+			!validOpaqueID(string(transition.recoveryLease.owner)) || !transition.at.Before(transition.recoveryLease.expiresAt) ||
+			transition.recoveryLease.fencing<=s.lastFencingToken || transition.recoveryLease.revision<=s.lastLeaseRevision {
+			return Step{},ErrLeaseLost
+		}
+	}
+	if s.state==StepInterrupted {
+		if s.lease.purpose!=LeaseReconciliation || !transition.at.Before(s.lease.expiresAt) { return Step{},ErrLeaseLost }
+		if transition.next==StepPending && s.dispatchCommitted { return Step{},ErrInvalidTransition }
+		if transition.next==StepUnknown && !s.dispatchCommitted { return Step{},ErrInvalidTransition }
+	}
 	if transition.next == StepExecuting && (!transition.dispatchCommitted || transition.attempt == nil ||
 		transition.attempt.id != s.lastAttemptID || transition.attempt.stepID != s.id ||
 		transition.attempt.workerID != s.lease.owner || transition.attempt.fencingToken != s.lease.fencing ||
@@ -270,6 +283,11 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 			transition.attempt.fencingToken!=s.lease.fencing || transition.attempt.dispatchCommittedAt.IsZero() {
 			return Step{},ErrInvalid
 		}
+	}
+	if transition.next==StepInterrupted {
+		next.lease=*transition.recoveryLease
+		next.lastFencingToken=transition.recoveryLease.fencing
+		next.lastLeaseRevision=transition.recoveryLease.revision
 	}
 	if transition.next == StepExecuting {
 		next.dispatchCommitted = true
