@@ -391,11 +391,11 @@ func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 	p := validCommittedPlan(t, owner, 0)
 	cmd := CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest),
 		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-1", CorrelationRef: "request-1"}
-	a, err := createRunRequestDigest(cmd, p)
+	a, err := createRunRequestDigest(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := createRunRequestDigest(cmd, p)
+	b, err := createRunRequestDigest(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 		t.Fatal("canonical CreateRun digest is not deterministic")
 	}
 	cmd.CorrelationRef = "request-2"
-	c, err := createRunRequestDigest(cmd, p)
+	c, err := createRunRequestDigest(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 	}
 	cmd.CorrelationRef = "request-1"
 	cmd.RequestedBy.ID = "different-actor"
-	d, err := createRunRequestDigest(cmd, p)
+	d, err := createRunRequestDigest(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,4 +608,32 @@ func TestPendingRecoveryRequiresExpiredLeaseAndRetryDueTime(t *testing.T) {
 	if _,err:=retry.Transition(3,due); err!=nil {
 		t.Fatalf("due retry did not return to pending: %v",err)
 	}
+}
+
+func TestCreateRunReplayPrecedesPlanExpiryAndChangedDigestConflicts(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	p:=validCommittedPlan(t,owner,0)
+	reader:=&testPlanReader{p:p}
+	repo:=&captureRunRepository{}
+	now:=p.CommittedAt.Add(2*time.Second)
+	svc,err:=NewCreateRunService(CreateRunServiceDeps{Plans:reader,Authorizer:&allowRunAuthorizer{},
+		Actions:&allowActionValidator{},Runs:repo,Clock:func()time.Time{return now}})
+	if err!=nil { t.Fatal(err) }
+	cmd:=CreateRunCommand{Owner:owner,PlanID:p.ID,PlanDigest:Digest(p.Digest),
+		RequestedBy:plan.ActorRef{Kind:"user",ID:"operator"},IdempotencyKey:"launch-replay",CorrelationRef:"transport-1"}
+	first,err:=svc.CreateRun(context.Background(),cmd)
+	if err!=nil { t.Fatal(err) }
+	reads:=reader.reads
+	now=p.Payload.Expiry.CommitExpiresAt.Add(time.Second)
+	second,err:=svc.CreateRun(context.Background(),cmd)
+	if err!=nil { t.Fatalf("same key/digest did not replay after Plan expiry: %v",err) }
+	if !second.Replayed() || second.Run().ID()!=first.Run().ID() || repo.calls!=1 || reader.reads!=reads {
+		t.Fatal("CreateRun replay created new records or re-read expired Plan")
+	}
+	changed:=cmd
+	changed.RequestedBy.ID="different-actor"
+	if _,err:=svc.CreateRun(context.Background(),changed); !errors.Is(err,ErrIdempotencyConflict) {
+		t.Fatalf("same key with changed requester did not conflict: %v",err)
+	}
+	if repo.calls!=1 || reader.reads!=reads { t.Fatal("idempotency conflict reached Plan validation or CreateRun") }
 }
