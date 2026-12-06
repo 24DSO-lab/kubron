@@ -48,16 +48,16 @@ type StepReader interface {
 type RunRepository interface {
 	RunReader
 	CreateRun(ctx context.Context, request CreateRunRequest) (CreateRunReceipt,error)
-	TransitionRun(ctx context.Context, command TransitionRunCommand) (Run,error)
-	RequestCancel(ctx context.Context, command CancelRunCommand) (Run,error)
+	TransitionRun(ctx context.Context, command TransitionRunCommand) (TransitionRunReceipt,error)
+	RequestCancel(ctx context.Context, command CancelRunCommand) (CancelRunReceipt,error)
 }
 type StepRepository interface {
 	StepReader
-	ClaimStep(ctx context.Context, command ClaimStepCommand) (Step,error)
-	RecordStepIntent(ctx context.Context, command RecordStepIntentCommand) (Step,error)
-	RenewLease(ctx context.Context, command RenewLeaseCommand) (Lease,error)
-	TransitionStep(ctx context.Context, command TransitionStepCommand) (Step,error)
+	ClaimStep(ctx context.Context, command ClaimStepCommand) (ClaimStepReceipt,error)
+	RecordStepIntent(ctx context.Context, command RecordStepIntentCommand) (TransitionStepReceipt,error)
+	RenewLease(ctx context.Context, command RenewLeaseCommand) (RenewLeaseReceipt,error)
+	TransitionStep(ctx context.Context, command TransitionStepCommand) (TransitionStepReceipt,error)
 }
 type RecoveryRepository interface {
-	ReconcileInterrupted(ctx context.Context, command ReconcileCommand) (Step,error)
+	ReconcileInterrupted(ctx context.Context, command ReconcileCommand) (ReconcileReceipt,error)
 }
