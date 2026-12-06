@@ -489,3 +489,18 @@ func TestRunCannotExpireBeforePlanExpiry(t *testing.T) {
 	expired,_=NewRunTransition(RunExpired,"expired",now.Add(time.Hour))
 	if _,err:=r.Transition(1,expired); err!=nil { t.Fatalf("Run did not expire at Plan expiry: %v",err) }
 }
+
+func TestRunCancellationUsesDedicatedVersionedCommand(t *testing.T) {
+	now:=testTime()
+	r:=Run{id:"run-1",state:RunQueued,version:2,createdAt:now,updatedAt:now}
+	generic,_:=NewRunTransition(RunCancelRequested,"user_requested",now.Add(time.Second))
+	if _,err:=r.Transition(2,generic); !errors.Is(err,ErrInvalidTransition) {
+		t.Fatalf("generic state transition bypassed RequestCancel: %v",err)
+	}
+	cancelled,err:=r.RequestCancel(2,"user_requested",now.Add(time.Second))
+	if err!=nil { t.Fatal(err) }
+	if cancelled.State()!=RunCancelRequested || cancelled.Version()!=3 ||
+		cancelled.CancelRequestedAt()!=now.Add(time.Second) || cancelled.CancelReasonCode()!="user_requested" {
+		t.Fatal("dedicated cancellation transition did not record its immutable receipt fields")
+	}
+}
