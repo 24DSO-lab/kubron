@@ -1,0 +1,272 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package run
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/plan"
+)
+
+func testTime() time.Time { return time.Date(2026,12,6,0,0,0,0,time.UTC) }
+
+func TestRunTransitionTableMatchesADR0046(t *testing.T) {
+	states:=[]RunState{RunDraft,RunPlanned,RunAwaitingApproval,RunApproved,RunQueued,RunRunning,RunVerifying,
+		RunSucceeded,RunPartiallySucceeded,RunFailed,RunBlocked,RunCancelRequested,RunCancelled,RunInterrupted,RunUnknown,RunExpired}
+	want:=map[[2]RunState]bool{
+		{RunQueued,RunRunning}:true,{RunQueued,RunBlocked}:true,{RunQueued,RunExpired}:true,{RunQueued,RunCancelRequested}:true,
+		{RunRunning,RunVerifying}:true,{RunRunning,RunBlocked}:true,{RunRunning,RunCancelRequested}:true,{RunRunning,RunInterrupted}:true,{RunRunning,RunUnknown}:true,
+		{RunVerifying,RunSucceeded}:true,{RunVerifying,RunPartiallySucceeded}:true,{RunVerifying,RunFailed}:true,{RunVerifying,RunUnknown}:true,{RunVerifying,RunCancelRequested}:true,
+		{RunBlocked,RunQueued}:true,{RunInterrupted,RunQueued}:true,{RunInterrupted,RunUnknown}:true,
+		{RunUnknown,RunQueued}:true,{RunUnknown,RunVerifying}:true,
+		{RunCancelRequested,RunCancelled}:true,{RunCancelRequested,RunPartiallySucceeded}:true,{RunCancelRequested,RunUnknown}:true,
+		{RunCancelRequested,RunVerifying}:true,{RunCancelRequested,RunFailed}:true,
+	}
+	for _,from:=range states { for _,to:=range states {
+		if got:=CanTransitionRun(from,to); got!=want[[2]RunState{from,to}] {
+			t.Errorf("Run transition %s -> %s: got %v",from,to,got)
+		}
+	}}
+}
+
+func TestStepTransitionTableMatchesADR0046(t *testing.T) {
+	states:=[]StepState{StepPending,StepClaimed,StepPreconditionCheck,StepExecuting,StepVerificationPending,
+		StepSucceeded,StepFailed,StepBlocked,StepRetryWait,StepCancelRequested,StepInterrupted,StepUnknown,
+		StepCompensating,StepCompensated,StepCompensationFailed}
+	want:=map[[2]StepState]bool{
+		{StepPending,StepClaimed}:true,{StepPending,StepBlocked}:true,{StepPending,StepCancelRequested}:true,
+		{StepRetryWait,StepClaimed}:true,{StepRetryWait,StepBlocked}:true,{StepRetryWait,StepPending}:true,{StepRetryWait,StepCancelRequested}:true,
+		{StepClaimed,StepPreconditionCheck}:true,{StepClaimed,StepPending}:true,{StepClaimed,StepBlocked}:true,{StepClaimed,StepCancelRequested}:true,
+		{StepPreconditionCheck,StepExecuting}:true,{StepPreconditionCheck,StepBlocked}:true,{StepPreconditionCheck,StepFailed}:true,{StepPreconditionCheck,StepCancelRequested}:true,
+		{StepExecuting,StepVerificationPending}:true,{StepExecuting,StepFailed}:true,{StepExecuting,StepUnknown}:true,{StepExecuting,StepCancelRequested}:true,
+		{StepVerificationPending,StepSucceeded}:true,{StepVerificationPending,StepFailed}:true,{StepVerificationPending,StepRetryWait}:true,{StepVerificationPending,StepUnknown}:true,{StepVerificationPending,StepCancelRequested}:true,
+		{StepBlocked,StepPending}:true,{StepBlocked,StepCancelRequested}:true,
+		{StepUnknown,StepSucceeded}:true,{StepUnknown,StepFailed}:true,{StepUnknown,StepRetryWait}:true,{StepUnknown,StepBlocked}:true,
+		{StepInterrupted,StepUnknown}:true,{StepInterrupted,StepPending}:true,{StepInterrupted,StepCancelRequested}:true,
+		{StepCancelRequested,StepSucceeded}:true,{StepCancelRequested,StepFailed}:true,{StepCancelRequested,StepUnknown}:true,
+	}
+	for _,from:=range states { for _,to:=range states {
+		if got:=CanTransitionStep(from,to); got!=want[[2]StepState{from,to}] {
+			t.Errorf("Step transition %s -> %s: got %v",from,to,got)
+		}
+	}}
+}
+
+func TestRunVersionConflictAndUnknownCannotBecomeFailed(t *testing.T) {
+	now:=testTime()
+	r:=Run{id:"run-1",state:RunQueued,version:2,createdAt:now,updatedAt:now}
+	tr,_:=NewRunTransition(RunRunning,"",now.Add(time.Second))
+	if _,err:=r.Transition(1,tr); !errors.Is(err,ErrVersionConflict) { t.Fatalf("want version conflict, got %v",err) }
+	r.state=RunUnknown
+	if _,err:=r.Transition(2,func() RunTransition { x,_:=NewRunTransition(RunFailed,"failed",now.Add(time.Second)); return x }()); !errors.Is(err,ErrInvalidTransition) {
+		t.Fatalf("unknown must not become failed: %v",err)
+	}
+}
+
+func TestStepCannotBypassDispatchAndVerification(t *testing.T) {
+	now:=testTime()
+	s:=Step{id:"step-1",state:StepPreconditionCheck,version:2,updatedAt:now}
+	exec,_:=NewStepTransition(StepExecuting,"",now.Add(time.Second))
+	if _,err:=s.Transition(2,exec.WithDispatchBoundary()); !errors.Is(err,ErrInvalid) {
+		t.Fatalf("dispatch without durable intent must fail, got %v",err)
+	}
+	s.state=StepVerificationPending
+	s.dispatchCommitted=true
+	s.version=3
+	ok,_:=NewStepTransition(StepSucceeded,"",now.Add(2*time.Second))
+	if _,err:=s.Transition(3,ok); !errors.Is(err,ErrInvalid) {
+		t.Fatalf("success without verification/audit must fail, got %v",err)
+	}
+	s.state=StepUnknown
+	if _,err:=s.Transition(3,func() StepTransition { x,_:=NewStepTransition(StepRetryWait,"retry",now.Add(2*time.Second)); return x.WithRetryAt(now.Add(time.Hour)) }()); !errors.Is(err,ErrInvalid) {
+		t.Fatalf("retry without reconciliation evidence must fail, got %v",err)
+	}
+}
+
+func TestStepFencingTokenMonotonicAndLeaseCannotBeResurrected(t *testing.T) {
+	now:=testTime()
+	s:=Step{id:"step-1",owner:plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"},
+		runID:"run-1",state:StepPending,version:1,createdAt:now,updatedAt:now}
+	claimed,err:=s.Claim(1,"worker-1",now.Add(time.Minute),now,RunQueued,LeaseExecution)
+	if err!=nil { t.Fatal(err) }
+	firstToken:=claimed.lease.fencing
+	if firstToken!=1 || claimed.attempt!=1 { t.Fatalf("unexpected first claim: token=%d attempt=%d",firstToken,claimed.attempt) }
+	if _,err:=claimed.RenewLease("worker-1",firstToken,claimed.lease.revision,now.Add(2*time.Minute),now.Add(time.Minute)); !errors.Is(err,ErrLeaseLost) {
+		t.Fatalf("expired lease renewal must fail: %v",err)
+	}
+	pendingTransition,_:=NewStepTransition(StepPending,"lease_expired",now.Add(2*time.Minute))
+	pending,err:=claimed.Transition(claimed.version,pendingTransition)
+	if err!=nil { t.Fatal(err) }
+	reclaimed,err:=pending.Claim(pending.version,"worker-2",now.Add(4*time.Minute),now.Add(2*time.Minute),RunRunning,LeaseExecution)
+	if err!=nil { t.Fatal(err) }
+	if reclaimed.lease.fencing<=firstToken || reclaimed.attempt!=2 { t.Fatalf("fencing/attempt did not increase: %+v",reclaimed) }
+}
+
+func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
+	now:=testTime()
+	s:=Step{id:"step-1",owner:plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"},
+		runID:"run-1",state:StepPending,version:1,createdAt:now,updatedAt:now,
+		actionID:"action-1",actionVersion:1,inputDigest:digestValue("input")}
+	s,err:=s.Claim(1,"worker-1",now.Add(time.Minute),now,RunQueued,LeaseExecution); if err!=nil { t.Fatal(err) }
+	pre,_:=NewStepTransition(StepPreconditionCheck,"",now.Add(time.Second))
+	s,err=s.Transition(s.version,pre); if err!=nil { t.Fatal(err) }
+	attempt,err:=NewAttempt(s,"attempt-1","worker-1",s.lease.fencing,now.Add(2*time.Second)); if err!=nil { t.Fatal(err) }
+	s,err=s.RecordIntent(s.version,attempt,"audit-intent-1",now.Add(2*time.Second)); if err!=nil { t.Fatal(err) }
+	dispatch,_:=NewStepTransition(StepExecuting,"",now.Add(3*time.Second))
+	s,err=s.Transition(s.version,dispatch.WithDispatchBoundary()); if err!=nil { t.Fatal(err) }
+	if !s.dispatchCommitted || s.lastAttemptID!="attempt-1" || s.intentAuditEventID!="audit-intent-1" {
+		t.Fatal("dispatch boundary did not preserve durable intent provenance")
+	}
+	cancel,_:=NewStepTransition(StepCancelRequested,"cancel_requested",now.Add(4*time.Second))
+	s,err=s.Transition(s.version,cancel); if err!=nil { t.Fatal(err) }
+	if s.lease.Empty() { t.Fatal("post-dispatch cancellation must retain lease for verification/reconciliation") }
+}
+
+func TestIdempotencyReplayAndConflict(t *testing.T) {
+	d1:=digestValue(struct{A string}{A:"same"})
+	d2:=digestValue(struct{A string}{A:"different"})
+	replayed,err:=CheckIdempotency(d1,d1)
+	if err!=nil || !replayed { t.Fatalf("identical command should replay: %v %v",replayed,err) }
+	replayed,err=CheckIdempotency(d1,d2)
+	if replayed || !errors.Is(err,ErrIdempotencyConflict) { t.Fatalf("different payload should conflict: %v %v",replayed,err) }
+}
+
+func TestOwnerScopeValidationAndCrossTenantRequestMismatch(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	if err:=owner.Validate(); err!=nil { t.Fatal(err) }
+	if err:=(plan.OwnerScope{Kind:plan.OwnerTeam,OrganizationID:"org-1"}).Validate(); err==nil {
+		t.Fatal("team owner without team ID accepted")
+	}
+	r:=CreateRunRequest{Plan:plan.Plan{},Run:Run{owner:owner}}
+	if err:=r.Validate(); !errors.Is(err,ErrPlanMismatch) { t.Fatalf("empty/non-committed Plan accepted: %v",err) }
+}
+
+type testPlanReader struct { p plan.Plan; approvals []plan.ApprovalEvent; getErr error; listErr error; reads int }
+func (r *testPlanReader) GetPlan(_ context.Context,_ OwnerScope,_ string)(plan.Plan,error){ r.reads++; return r.p,r.getErr }
+func (r *testPlanReader) ListApprovals(context.Context,OwnerScope,string)([]plan.ApprovalEvent,error){ return append([]plan.ApprovalEvent(nil),r.approvals...),r.listErr }
+type allowRunAuthorizer struct { err error; calls int }
+func (a *allowRunAuthorizer) AuthorizeCreateRun(context.Context,plan.ActorRef,OwnerScope,string)error { a.calls++; return a.err }
+type allowActionValidator struct { err error; calls int }
+func (a *allowActionValidator) ValidatePhase4Action(context.Context,string,plan.ActionRef)error { a.calls++; return a.err }
+type captureRunRepository struct { request CreateRunRequest; calls int }
+func (r *captureRunRepository) CreateRun(_ context.Context,request CreateRunRequest)(CreateRunReceipt,error) {
+	r.calls++; r.request=request
+	if err:=request.Validate(); err!=nil { return CreateRunReceipt{},err }
+	return NewCreateRunReceipt(request.Run,request.Steps,false)
+}
+func (*captureRunRepository) GetRun(context.Context,OwnerScope,RunID)(Run,error){ return Run{},ErrNotFound }
+func (*captureRunRepository) ListRuns(context.Context,OwnerScope,RunFilter,PageCursor,int)([]Run,PageCursor,error){ return nil,PageCursor{},nil }
+func (*captureRunRepository) TransitionRun(context.Context,TransitionRunCommand)(Run,error){ return Run{},ErrUnavailable }
+func (*captureRunRepository) RequestCancel(context.Context,CancelRunCommand)(Run,error){ return Run{},ErrUnavailable }
+
+func validCommittedPlan(t *testing.T, owner plan.OwnerScope, quorum uint16) plan.Plan {
+	t.Helper()
+	now:=testTime()
+	payload:=plan.Payload{
+		CanonicalizationVersion:plan.CanonicalizationVersion,
+		Operation:plan.OperationPayload{Operation:plan.OperationRef{ID:"operation-1",Version:1},Actions:[]plan.ActionInput{{
+			Action:plan.ActionRef{ID:"action-1",Version:1},SchemaVersion:1,
+			CanonicalInputs:[]byte(`{"cluster_id":"cluster-1","safe":true}`),InputDigest:plan.Digest([]byte("input")),
+		}}},
+		CatalogVersion:plan.Digest([]byte("catalog")),
+		Target:plan.TargetBinding{SnapshotRef:"snapshot-1",SnapshotDigest:plan.Digest([]byte("snapshot"))},
+		Identities:[]plan.IdentityBinding{{PrincipalRef:"principal-1",PrincipalRevision:1,CredentialBindingRef:"credential-1",CredentialBindingRevision:1,ClusterID:"cluster-1"}},
+		Provenance:plan.Provenance{Initiator:plan.ActorRef{Kind:"user",ID:"creator"},TriggerKind:"manual",CreatedAt:now},
+		Revisions:plan.RevisionVector{FenceDomain:"organization",FenceRevision:1,Items:[]plan.Revision{{Domain:"target",Ref:"snapshot-1",Value:1}}},
+		Policy:plan.PolicyDecision{PolicyRef:"policy-1",PolicyRevision:1,Decision:string(autonomy.Assisted),Risk:10},
+		Approvals:plan.ApprovalRequirements{Quorum:quorum},
+		Expiry:plan.ExpiryConstraints{CommitExpiresAt:now.Add(time.Hour)},
+	}
+	digest,err:=plan.PayloadDigest(payload); if err!=nil { t.Fatal(err) }
+	p:=plan.Plan{ID:"plan-1",Owner:owner,Digest:digest,Payload:payload,CommittedAt:now.Add(time.Second),AuditEventID:"audit-plan-1"}
+	if err:=p.Validate(); err!=nil { t.Fatalf("test plan invalid: %v",err) }
+	return p
+}
+
+func TestCreateRunUsesOnlyCommittedPlanAndPreservesProvenance(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	p:=validCommittedPlan(t,owner,0)
+	reader:=&testPlanReader{p:p}
+	auth:=&allowRunAuthorizer{}
+	actions:=&allowActionValidator{}
+	repo:=&captureRunRepository{}
+	ids:=0
+	svc,err:=NewCreateRunService(CreateRunServiceDeps{Plans:reader,Authorizer:auth,Actions:actions,Runs:repo,
+		Clock:func()time.Time{return testTime().Add(2*time.Second)},
+		NewID:func()(string,error){ ids++; return fmt.Sprintf("runstep-%d",ids),nil }})
+	if err!=nil { t.Fatal(err) }
+	cmd:=CreateRunCommand{Owner:owner,PlanID:p.ID,PlanDigest:Digest(p.Digest),
+		RequestedBy:plan.ActorRef{Kind:"user",ID:"operator"},IdempotencyKey:"launch-1",CorrelationRef:"request-1"}
+	receipt,err:=svc.CreateRun(context.Background(),cmd)
+	if err!=nil { t.Fatal(err) }
+	if repo.calls!=1 || actions.calls!=1 || auth.calls!=1 { t.Fatalf("unexpected calls: repo=%d actions=%d auth=%d",repo.calls,actions.calls,auth.calls) }
+	got:=receipt.Run()
+	if got.State()!=RunQueued || got.PlanID()!=p.ID || got.Initiator()!=p.Payload.Provenance.Initiator ||
+		got.Trigger()!=p.Payload.Provenance || got.RequestedBy()!=cmd.RequestedBy {
+		t.Fatal("Run did not preserve immutable Plan provenance/requester separation")
+	}
+	if len(receipt.Steps())!=1 || receipt.Steps()[0].ActionID()!="action-1" ||
+		receipt.Steps()[0].TargetBindingRef()!="snapshot-1" || receipt.Steps()[0].IdentityBindingRef()!="credential-1" {
+		t.Fatal("Step manifest does not reference exact immutable Plan bindings")
+	}
+}
+
+func TestCreateRunRejectsUncommittedOrDigestMismatchedPlan(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	reader:=&testPlanReader{}
+	auth:=&allowRunAuthorizer{}
+	actions:=&allowActionValidator{}
+	repo:=&captureRunRepository{}
+	svc,err:=NewCreateRunService(CreateRunServiceDeps{Plans:reader,Authorizer:auth,Actions:actions,Runs:repo,Clock:func()time.Time{return testTime()}})
+	if err!=nil { t.Fatal(err) }
+	cmd:=CreateRunCommand{Owner:owner,PlanID:"plan-1",PlanDigest:digestValue("not-a-plan"),
+		RequestedBy:plan.ActorRef{Kind:"user",ID:"operator"},IdempotencyKey:"launch-1"}
+	if _,err:=svc.CreateRun(context.Background(),cmd); !errors.Is(err,ErrPlanMismatch) {
+		t.Fatalf("uncommitted Plan accepted: %v",err)
+	}
+	if repo.calls!=0 { t.Fatal("repository called for uncommitted Plan") }
+	reader.p=validCommittedPlan(t,owner,0)
+	cmd.PlanDigest=digestValue("wrong-digest")
+	if _,err:=svc.CreateRun(context.Background(),cmd); !errors.Is(err,ErrPlanMismatch) {
+		t.Fatalf("digest mismatch accepted: %v",err)
+	}
+	if repo.calls!=0 { t.Fatal("repository called for mismatched Plan digest") }
+}
+
+func TestCreateRunRequiresSatisfiedApproval(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	reader:=&testPlanReader{p:validCommittedPlan(t,owner,1)}
+	repo:=&captureRunRepository{}
+	svc,err:=NewCreateRunService(CreateRunServiceDeps{Plans:reader,Authorizer:&allowRunAuthorizer{},
+		Actions:&allowActionValidator{},Runs:repo,Clock:func()time.Time{return testTime().Add(2*time.Second)}})
+	if err!=nil { t.Fatal(err) }
+	cmd:=CreateRunCommand{Owner:owner,PlanID:reader.p.ID,PlanDigest:Digest(reader.p.Digest),
+		RequestedBy:plan.ActorRef{Kind:"user",ID:"operator"},IdempotencyKey:"launch-1"}
+	if _,err:=svc.CreateRun(context.Background(),cmd); !errors.Is(err,ErrPlanMismatch) {
+		t.Fatalf("Plan with pending approval accepted: %v",err)
+	}
+	if repo.calls!=0 { t.Fatal("repository called while approval requirement unsatisfied") }
+}
+
+func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	p:=validCommittedPlan(t,owner,0)
+	cmd:=CreateRunCommand{Owner:owner,PlanID:p.ID,PlanDigest:Digest(p.Digest),
+		RequestedBy:plan.ActorRef{Kind:"user",ID:"operator"},IdempotencyKey:"launch-1",CorrelationRef:"request-1"}
+	a,err:=createRunRequestDigest(cmd,p); if err!=nil { t.Fatal(err) }
+	b,err:=createRunRequestDigest(cmd,p); if err!=nil { t.Fatal(err) }
+	if a!=b { t.Fatal("canonical CreateRun digest is not deterministic") }
+	cmd.CorrelationRef="request-2"
+	c,err:=createRunRequestDigest(cmd,p); if err!=nil { t.Fatal(err) }
+	if a==c { t.Fatal("correlation provenance not included in CreateRun digest") }
+	cmd.CorrelationRef="request-1"
+	cmd.RequestedBy.ID="different-actor"
+	d,err:=createRunRequestDigest(cmd,p); if err!=nil { t.Fatal(err) }
+	if a==d { t.Fatal("authenticated requester not included in CreateRun digest") }
+}
