@@ -62,6 +62,7 @@ type StepTransition struct {
 	verificationRef string
 	outcomeAuditEventID string
 	dispatchCommitted bool
+	attempt *Attempt
 }
 func NewStepTransition(next StepState, reasonCode string, at time.Time) (StepTransition, error) {
 	if next == "" || (reasonCode != "" && !validOpaqueID(reasonCode)) || at.IsZero() {
@@ -69,7 +70,15 @@ func NewStepTransition(next StepState, reasonCode string, at time.Time) (StepTra
 	}
 	return StepTransition{next:next,reasonCode:reasonCode,at:utc(at)},nil
 }
-func (t StepTransition) WithDispatchBoundary() StepTransition { t.dispatchCommitted=true; return t }
+func (t StepTransition) WithDispatchBoundary(attempt Attempt) StepTransition {
+	dispatched,err:=attempt.MarkDispatchCommitted(t.at)
+	if err==nil { t.dispatchCommitted=true; t.attempt=&dispatched }
+	return t
+}
+func (t StepTransition) Attempt() (Attempt,bool) {
+	if t.attempt==nil { return Attempt{},false }
+	return *t.attempt,true
+}
 func (t StepTransition) WithRetryAt(at time.Time) StepTransition { t.nextAttemptAt=utc(at); return t }
 func (t StepTransition) WithVerification(ref string, auditEventID string) StepTransition {
 	t.verificationRef,t.outcomeAuditEventID=ref,auditEventID
@@ -82,8 +91,8 @@ func (t StepTransition) MarshalJSON() ([]byte,error) {
 	return json.Marshal(struct{
 		Target StepState `json:"target"`; Reason string `json:"reason,omitempty"`; At time.Time `json:"at"`
 		NextAttemptAt time.Time `json:"next_attempt_at,omitempty"`; VerificationRef string `json:"verification_ref,omitempty"`
-		OutcomeAuditEventID string `json:"outcome_audit_event_id,omitempty"`; DispatchCommitted bool `json:"dispatch_committed"`
-	}{t.next,t.reasonCode,t.at,t.nextAttemptAt,t.verificationRef,t.outcomeAuditEventID,t.dispatchCommitted})
+		OutcomeAuditEventID string `json:"outcome_audit_event_id,omitempty"`; DispatchCommitted bool `json:"dispatch_committed"`; AttemptID string `json:"attempt_id,omitempty"`; FencingToken uint64 `json:"fencing_token,omitempty"`
+	}{t.next,t.reasonCode,t.at,t.nextAttemptAt,t.verificationRef,t.outcomeAuditEventID,t.dispatchCommitted,func() string { if t.attempt!=nil { return string(t.attempt.id) }; return "" }(),func() uint64 { if t.attempt!=nil { return t.attempt.fencingToken }; return 0 }()})
 }
 
 // Transition applies only a contract-listed transition and never exposes a state setter.
@@ -112,7 +121,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
 		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt",ErrInvalid)
 	}
-	if transition.next==StepExecuting && (!transition.dispatchCommitted || !validOpaqueID(s.intentAuditEventID) || !validOpaqueID(string(s.lastAttemptID))) {
+	if transition.next==StepExecuting && (!transition.dispatchCommitted || transition.attempt==nil || transition.attempt.id!=s.lastAttemptID || transition.attempt.stepID!=s.id || transition.attempt.fencingToken!=s.lease.fencing || transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(s.intentAuditEventID) || !validOpaqueID(string(s.lastAttemptID))) {
 		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required",ErrInvalid)
 	}
 	if (transition.next==StepSucceeded || transition.next==StepFailed) && s.dispatchCommitted {
