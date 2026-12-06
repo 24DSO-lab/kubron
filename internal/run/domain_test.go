@@ -162,6 +162,12 @@ func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
 	if !s.dispatchCommitted || s.lastAttemptID != "attempt-1" || s.intentAuditEventID != "audit-intent-1" {
 		t.Fatal("dispatch boundary did not preserve durable intent provenance")
 	}
+	outcome, err := dispatchedAttempt.WithOutcome("provider-result-1","verification-1","succeeded")
+	if err != nil { t.Fatal(err) }
+	if _, err := outcome.WithOutcome("provider-result-2","verification-2","failed"); !errors.Is(err,ErrInvalid) {
+		t.Fatalf("immutable Attempt outcome was overwritten: %v",err)
+	}
+	if dispatchedAttempt.outcomeRef != "" { t.Fatal("WithOutcome mutated the original Attempt value") }
 	s, err = s.RequestCancel(s.version, s.lease.owner, s.lease.fencing, s.lease.revision, now.Add(4*time.Second))
 	if err != nil {
 		t.Fatal(err)
