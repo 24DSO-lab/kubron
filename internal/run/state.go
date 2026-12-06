@@ -364,7 +364,8 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	if transition.next == StepVerificationPending && s.dispatchCommitted &&
 		(transition.attempt == nil || transition.attempt.id != s.lastAttemptID ||
-			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef)) {
+			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
+			transition.attempt.verificationRef != "") {
 		return Step{}, fmt.Errorf("%w: provider outcome reference required", ErrInvalid)
 	}
 	if (transition.next == StepSucceeded || transition.next == StepFailed) && (s.dispatchCommitted || s.state == StepUnknown) {
