@@ -14,92 +14,92 @@ import (
 // They deliberately do not expose mutable domain records: callers must pass them
 // through RestoreRun/RestoreStep/RestoreAttempt before applying domain behavior.
 type RunSnapshot struct {
-	ID                             RunID
-	Owner                          OwnerScope
-	PlanID                         string
-	PlanDigest                     Digest
-	PlanSchemaVersion              uint32
-	Initiator                      plan.ActorRef
-	Trigger                        plan.Provenance
-	RequestedBy                    plan.ActorRef
-	CorrelationRef                 string
-	IdempotencyKey                 IdempotencyKey
-	RequestDigest                  Digest
-	RequestCanonicalizationVersion uint32
-	RequestDigestAlgorithm         string
-	State                          RunState
-	Version                        uint64
-	CreatedAt                      time.Time
-	UpdatedAt                      time.Time
-	StartedAt                      time.Time
-	FinishedAt                     time.Time
-	ExpiresAt                      time.Time
-	CancelRequestedAt              time.Time
-	CancelReasonCode               string
-	StepIDs                        []StepID
-	ManifestDigest                 Digest
-	Succeeded                      int
-	Failed                         int
-	Blocked                        int
-	Unknown                        int
-	LastErrorCode                  string
+	ID RunID `json:"id"`
+	Owner OwnerScope `json:"owner"`
+	PlanID string `json:"plan_id"`
+	PlanDigest Digest `json:"plan_digest"`
+	PlanSchemaVersion uint32 `json:"plan_schema_version"`
+	Initiator plan.ActorRef `json:"initiator"`
+	Trigger plan.Provenance `json:"trigger"`
+	RequestedBy plan.ActorRef `json:"requested_by"`
+	CorrelationRef string `json:"correlation_ref"`
+	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+	RequestDigest Digest `json:"request_digest"`
+	RequestCanonicalizationVersion uint32 `json:"request_canonicalization_version"`
+	RequestDigestAlgorithm string `json:"request_digest_algorithm"`
+	State RunState `json:"state"`
+	Version uint64 `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	StartedAt time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+	CancelRequestedAt time.Time `json:"cancel_requested_at"`
+	CancelReasonCode string `json:"cancel_reason_code"`
+	StepIDs []StepID `json:"step_i_ds"`
+	ManifestDigest Digest `json:"manifest_digest"`
+	Succeeded int `json:"succeeded"`
+	Failed int `json:"failed"`
+	Blocked int `json:"blocked"`
+	Unknown int `json:"unknown"`
+	LastErrorCode string `json:"last_error_code"`
 }
 
 type LeaseSnapshot struct {
-	Owner        WorkerID
-	ExpiresAt    time.Time
-	FencingToken uint64
-	Revision     uint64
-	Purpose      LeasePurpose
+	Owner WorkerID `json:"owner"`
+	ExpiresAt time.Time `json:"expires_at"`
+	FencingToken uint64 `json:"fencing_token"`
+	Revision uint64 `json:"revision"`
+	Purpose LeasePurpose `json:"purpose"`
 }
 
 type StepSnapshot struct {
-	ID                    StepID
-	Owner                 OwnerScope
-	RunID                 RunID
-	Ordinal               uint32
-	ActionID              string
-	ActionVersion         uint64
-	InputDigest           Digest
-	InputRef              string
-	TargetBindingRef      string
-	TargetBindingDigest   Digest
-	IdentityBindingRef    string
-	IdentityBindingDigest Digest
-	State                 StepState
-	Version               uint64
-	Attempt               uint32
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
-	StartedAt             time.Time
-	FinishedAt            time.Time
-	NextAttemptAt         time.Time
-	Lease                 LeaseSnapshot
-	IntentAuditEventID    string
-	OutcomeAuditEventID   string
-	LastAttemptID         AttemptID
-	VerificationRef       string
-	ResultCode            string
-	UnknownReasonCode     string
-	DispatchCommitted     bool
-	LastFencingToken      uint64
-	LastLeaseRevision     uint64
+	ID StepID `json:"id"`
+	Owner OwnerScope `json:"owner"`
+	RunID RunID `json:"run_id"`
+	Ordinal uint32 `json:"ordinal"`
+	ActionID string `json:"action_id"`
+	ActionVersion uint64 `json:"action_version"`
+	InputDigest Digest `json:"input_digest"`
+	InputRef string `json:"input_ref"`
+	TargetBindingRef string `json:"target_binding_ref"`
+	TargetBindingDigest Digest `json:"target_binding_digest"`
+	IdentityBindingRef string `json:"identity_binding_ref"`
+	IdentityBindingDigest Digest `json:"identity_binding_digest"`
+	State StepState `json:"state"`
+	Version uint64 `json:"version"`
+	Attempt uint32 `json:"attempt"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	StartedAt time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
+	NextAttemptAt time.Time `json:"next_attempt_at"`
+	Lease LeaseSnapshot `json:"lease"`
+	IntentAuditEventID string `json:"intent_audit_event_id"`
+	OutcomeAuditEventID string `json:"outcome_audit_event_id"`
+	LastAttemptID AttemptID `json:"last_attempt_id"`
+	VerificationRef string `json:"verification_ref"`
+	ResultCode string `json:"result_code"`
+	UnknownReasonCode string `json:"unknown_reason_code"`
+	DispatchCommitted bool `json:"dispatch_committed"`
+	LastFencingToken uint64 `json:"last_fencing_token"`
+	LastLeaseRevision uint64 `json:"last_lease_revision"`
 }
 
 type AttemptSnapshot struct {
-	ID                  AttemptID
-	StepID              StepID
-	Number              uint32
-	ActionID            string
-	ActionVersion       uint64
-	InputDigest         Digest
-	WorkerID            WorkerID
-	FencingToken        uint64
-	IntentAt            time.Time
-	DispatchCommittedAt time.Time
-	OutcomeRef          string
-	VerificationRef     string
-	ResultCode          string
+	ID AttemptID `json:"id"`
+	StepID StepID `json:"step_id"`
+	Number uint32 `json:"number"`
+	ActionID string `json:"action_id"`
+	ActionVersion uint64 `json:"action_version"`
+	InputDigest Digest `json:"input_digest"`
+	WorkerID WorkerID `json:"worker_id"`
+	FencingToken uint64 `json:"fencing_token"`
+	IntentAt time.Time `json:"intent_at"`
+	DispatchCommittedAt time.Time `json:"dispatch_committed_at"`
+	OutcomeRef string `json:"outcome_ref"`
+	VerificationRef string `json:"verification_ref"`
+	ResultCode string `json:"result_code"`
 }
 
 func (r Run) Snapshot() RunSnapshot {
@@ -208,6 +208,10 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 		if lease.Empty() || lease.purpose != LeaseExecution {
 			return Step{}, fmt.Errorf("%w: persisted active Step lacks execution lease", ErrInvalid)
 		}
+	case StepCancelRequested:
+		if s.DispatchCommitted && (lease.Empty() || lease.purpose != LeaseExecution) {
+			return Step{}, fmt.Errorf("%w: dispatched cancellation lacks execution lease", ErrInvalid)
+		}
 	case StepInterrupted:
 		if lease.Empty() || lease.purpose != LeaseReconciliation {
 			return Step{}, fmt.Errorf("%w: persisted interrupted Step lacks recovery lease", ErrInvalid)
@@ -268,6 +272,7 @@ func RestoreAttempt(s AttemptSnapshot) (Attempt, error) {
 	if !validOpaqueID(string(s.ID)) || !validOpaqueID(string(s.StepID)) || s.Number == 0 ||
 		!validOpaqueID(s.ActionID) || s.ActionVersion == 0 || !validDigest(s.InputDigest) ||
 		!validOpaqueID(string(s.WorkerID)) || s.FencingToken == 0 || s.IntentAt.IsZero() ||
+		(s.OutcomeRef != "" && !validOpaqueID(s.OutcomeRef)) ||
 		!s.DispatchCommittedAt.IsZero() && s.DispatchCommittedAt.Before(s.IntentAt) ||
 		s.VerificationRef != "" && (!validOpaqueID(s.VerificationRef) || s.OutcomeRef == "") ||
 		s.ResultCode != "" && (!validOpaqueID(s.ResultCode) || s.OutcomeRef == "") {
