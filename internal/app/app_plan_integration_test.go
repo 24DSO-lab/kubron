@@ -836,7 +836,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	teamBCredentialKey := credential.Key{ClusterID: "web-plan-team-b-cluster", Scope: credential.ScopePrincipal,
 		Principal: teamBPrincipal.Ref, BindingID: teamBBinding.ID}
 	if _, err := pg.Credentials().Put(ctx, credential.Record{
-		Meta: credential.Meta{Key: teamBCredentialKey, Kind: credential.KindStatic, LastAuditEventID: teamBCredentialEventID},
+		Meta:   credential.Meta{Key: teamBCredentialKey, Kind: credential.KindStatic, LastAuditEventID: teamBCredentialEventID},
 		Secret: []byte("web-plan-target-b-integration-secret"),
 	}, 0); err != nil {
 		t.Fatalf("persist Team B technical credential: %v", err)
@@ -857,8 +857,8 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	}
 	if _, err := teamBGrantService.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: teamBAdminActor, Principal: teamBPrincipal.Ref,
-		Actions: []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
-		Targets: authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-team-b-cluster"}},
+		Actions:   []authorization.OperationAction{{OperationID: "incident.investigate", ActionID: "incident.open"}},
+		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{"web-plan-team-b-cluster"}},
 		ExpiresAt: now.Add(time.Hour), MutationID: "web-plan-target-b-grant-create",
 	}); err != nil {
 		t.Fatalf("create Team B action-specific Grant: %v", err)
