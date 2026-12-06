@@ -55,6 +55,7 @@ type StepReader interface {
 // same CommandID/digest and reject a reused ID with different content.
 type RunRepository interface {
 	RunReader
+	ResolveCreateRunIdempotency(ctx context.Context, owner OwnerScope, key IdempotencyKey, digest Digest) (CreateRunReceipt, error)
 	CreateRun(ctx context.Context, request CreateRunRequest) (CreateRunReceipt, error)
 	TransitionRun(ctx context.Context, command TransitionRunCommand) (TransitionRunReceipt, error)
 	UpdateOutcomeSummary(ctx context.Context, command UpdateOutcomeSummaryCommand) (TransitionRunReceipt, error)
