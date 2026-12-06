@@ -105,8 +105,12 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if expected == 0 || s.version != expected { return Step{}, ErrVersionConflict }
 	if !CanTransitionStep(s.state, transition.next) { return Step{}, ErrInvalidTransition }
 	if transition.at.Before(s.updatedAt) { return Step{}, fmt.Errorf("%w: non-monotonic step timestamp", ErrInvalid) }
-	if s.dispatchCommitted && (transition.next == StepPending || transition.next == StepClaimed || transition.next == StepRetryWait) {
+	if s.dispatchCommitted && (transition.next == StepPending || transition.next == StepClaimed) {
 		return Step{}, ErrInvalidTransition
+	}
+	if s.dispatchCommitted && transition.next == StepRetryWait &&
+		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
+		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt",ErrInvalid)
 	}
 	if transition.next==StepExecuting && (!transition.dispatchCommitted || !validOpaqueID(s.intentAuditEventID) || !validOpaqueID(string(s.lastAttemptID))) {
 		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required",ErrInvalid)
@@ -123,6 +127,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if s.state==StepUnknown && !s.dispatchCommitted { return Step{},ErrInvalidTransition }
 	next := s
 	next.state, next.version, next.updatedAt = transition.next, s.version+1, transition.at
+	if transition.next == StepUnknown && transition.reasonCode == "" { return Step{},ErrInvalid }
 	if transition.next == StepExecuting {
 		next.dispatchCommitted = true
 		if next.startedAt.IsZero() { next.startedAt = transition.at }
@@ -131,12 +136,13 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if transition.next == StepRetryWait {
 		if transition.nextAttemptAt.IsZero() || !transition.nextAttemptAt.After(transition.at) { return Step{}, ErrInvalid }
 		next.nextAttemptAt = utc(transition.nextAttemptAt)
+		next.dispatchCommitted = false
 	}
 	if transition.verificationRef != "" { next.verificationRef = transition.verificationRef }
 	if transition.outcomeAuditEventID != "" { next.outcomeAuditEventID = transition.outcomeAuditEventID }
 	if transition.reasonCode != "" {
 		if transition.next == StepUnknown { next.unknownReasonCode = transition.reasonCode } else { next.resultCode = transition.reasonCode }
 	}
-	if transition.next == StepPending || transition.next == StepBlocked || transition.next == StepCancelRequested { next.lease = Lease{} }
+	if transition.next == StepPending || transition.next == StepBlocked || transition.next == StepCancelRequested || transition.next == StepRetryWait { next.lease = Lease{} }
 	return next, nil
 }
