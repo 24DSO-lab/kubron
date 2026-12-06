@@ -58,6 +58,7 @@ func (r CreateRunRequest) Validate() error {
 		r.Run.initiator != r.Plan.Payload.Provenance.Initiator || r.Run.trigger != r.Plan.Payload.Provenance ||
 		r.RequestedBy != r.Run.requestedBy || r.IdempotencyKey != r.Run.idempotencyKey ||
 		r.CorrelationRef != r.Run.correlationRef || r.RequestDigest != r.Run.requestDigest || !validDigest(r.RequestDigest) ||
+		r.Run.requestCanonicalizationVersion!=CanonicalizationVersion || r.Run.requestDigestAlgorithm!=DigestAlgorithm ||
 		!validOpaqueID(string(r.Run.id)) || !validDigest(r.Run.manifestDigest) ||
 		r.ManifestDigest != r.Run.manifestDigest || r.Run.state != RunQueued || r.Run.version != 1 ||
 		r.Run.createdAt.IsZero() || r.Run.updatedAt != r.Run.createdAt ||
