@@ -395,8 +395,8 @@ func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a == c {
-		t.Fatal("correlation provenance not included in CreateRun digest")
+	if a != c {
+		t.Fatal("transport correlation ID must not affect CreateRun digest")
 	}
 	cmd.CorrelationRef = "request-1"
 	cmd.RequestedBy.ID = "different-actor"
