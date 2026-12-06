@@ -39,13 +39,14 @@ func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time
 	}
 	next := s
 	token := s.lastFencingToken + 1
-	revision := s.lease.revision + 1
+	revision := s.lastLeaseRevision + 1
 	lease, err := NewLease(worker, expiresAt, token, revision, purpose)
 	if err != nil {
 		return Step{}, err
 	}
 	next.lease = lease
 	next.lastFencingToken = token
+	next.lastLeaseRevision = revision
 	next.state = StepClaimed
 	next.version++
 	next.attempt++
@@ -73,6 +74,7 @@ func (s Step) RenewLease(worker WorkerID, fencingToken, expectedLeaseRevision ui
 	next := s
 	next.lease.expiresAt = utc(expiresAt)
 	next.lease.revision++
+	next.lastLeaseRevision = next.lease.revision
 	return next, nil
 }
 
