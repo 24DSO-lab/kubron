@@ -377,3 +377,13 @@ func (a Attempt) MarshalJSON() ([]byte,error) {
 		ResultCode string `json:"result_code,omitempty"`
 	}{a.id,a.stepID,a.number,a.actionID,a.actionVersion,a.inputDigest,a.workerID,a.fencingToken,a.intentAt,a.dispatchCommittedAt,a.outcomeRef,a.verificationRef,a.resultCode})
 }
+
+func (l Lease) MarshalJSON() ([]byte,error) {
+	return json.Marshal(struct {
+		Owner WorkerID `json:"owner"`
+		ExpiresAt time.Time `json:"expires_at"`
+		FencingToken uint64 `json:"fencing_token"`
+		Revision uint64 `json:"revision"`
+		Purpose LeasePurpose `json:"purpose"`
+	}{l.owner,l.expiresAt,l.fencing,l.revision,l.purpose})
+}
