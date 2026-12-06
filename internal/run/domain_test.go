@@ -44,13 +44,13 @@ func TestStepTransitionTableMatchesADR0046(t *testing.T) {
 	want := map[[2]StepState]bool{
 		{StepPending, StepClaimed}: true, {StepPending, StepBlocked}: true, {StepPending, StepCancelRequested}: true,
 		{StepRetryWait, StepClaimed}: true, {StepRetryWait, StepBlocked}: true, {StepRetryWait, StepPending}: true, {StepRetryWait, StepCancelRequested}: true,
-		{StepClaimed, StepPreconditionCheck}: true, {StepClaimed, StepPending}: true, {StepClaimed, StepBlocked}: true, {StepClaimed, StepCancelRequested}: true,
-		{StepPreconditionCheck, StepExecuting}: true, {StepPreconditionCheck, StepBlocked}: true, {StepPreconditionCheck, StepFailed}: true, {StepPreconditionCheck, StepCancelRequested}: true,
-		{StepExecuting, StepVerificationPending}: true, {StepExecuting, StepFailed}: true, {StepExecuting, StepUnknown}: true, {StepExecuting, StepCancelRequested}: true,
-		{StepVerificationPending, StepSucceeded}: true, {StepVerificationPending, StepFailed}: true, {StepVerificationPending, StepRetryWait}: true, {StepVerificationPending, StepUnknown}: true, {StepVerificationPending, StepCancelRequested}: true,
+		{StepClaimed, StepPreconditionCheck}: true, {StepClaimed, StepPending}: true, {StepClaimed, StepBlocked}: true, {StepClaimed, StepCancelRequested}: true, {StepClaimed,StepInterrupted}:true,
+		{StepPreconditionCheck, StepExecuting}: true, {StepPreconditionCheck, StepBlocked}: true, {StepPreconditionCheck, StepFailed}: true, {StepPreconditionCheck, StepCancelRequested}: true, {StepPreconditionCheck,StepInterrupted}:true,
+		{StepExecuting, StepVerificationPending}: true, {StepExecuting, StepFailed}: true, {StepExecuting, StepUnknown}: true, {StepExecuting, StepCancelRequested}: true, {StepExecuting,StepInterrupted}:true,
+		{StepVerificationPending, StepSucceeded}: true, {StepVerificationPending, StepFailed}: true, {StepVerificationPending, StepRetryWait}: true, {StepVerificationPending, StepUnknown}: true, {StepVerificationPending, StepCancelRequested}: true, {StepVerificationPending,StepInterrupted}:true,
 		{StepBlocked, StepPending}: true, {StepBlocked, StepCancelRequested}: true,
 		{StepUnknown, StepSucceeded}: true, {StepUnknown, StepFailed}: true, {StepUnknown, StepRetryWait}: true, {StepUnknown, StepBlocked}: true,
-		{StepInterrupted, StepUnknown}: true, {StepInterrupted, StepPending}: true, {StepInterrupted, StepCancelRequested}: true,
+		{StepInterrupted, StepUnknown}: true, {StepInterrupted, StepPending}: true,
 		{StepCancelRequested, StepSucceeded}: true, {StepCancelRequested, StepFailed}: true, {StepCancelRequested, StepUnknown}: true,
 	}
 	for _, from := range states {
