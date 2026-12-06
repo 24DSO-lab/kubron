@@ -51,15 +51,22 @@ func (r CreateRunRequest) Validate() error {
 		r.RequestedBy!=r.Run.requestedBy || r.IdempotencyKey!=r.Run.idempotencyKey ||
 		r.RequestDigest!=r.Run.requestDigest || !validDigest(r.RequestDigest) ||
 		r.ManifestDigest!=r.Run.manifestDigest || r.Run.state!=RunQueued || r.Run.version!=1 ||
+		r.Run.createdAt.IsZero() || r.Run.updatedAt!=r.Run.createdAt ||
+		r.Run.createdAt.Before(r.Plan.CommittedAt) || r.Run.createdAt.Before(r.Plan.Payload.Provenance.CreatedAt) ||
+		!r.Run.expiresAt.Equal(r.Plan.Payload.Expiry.CommitExpiresAt) ||
 		len(r.Steps)==0 || len(r.Steps)!=len(r.Run.stepIDs) ||
 		len(r.Steps)!=len(r.Plan.Payload.Operation.Actions) {
 		return ErrPlanMismatch
 	}
+	command:=CreateRunCommand{Owner:r.Plan.Owner,PlanID:r.Plan.ID,PlanDigest:Digest(r.Plan.Digest),
+		RequestedBy:r.RequestedBy,IdempotencyKey:r.IdempotencyKey,CorrelationRef:r.CorrelationRef}
+	expectedDigest,digestErr:=createRunRequestDigest(command,r.Plan)
+	if digestErr!=nil || expectedDigest!=r.RequestDigest { return ErrPlanMismatch }
 	seen:=make(map[StepID]bool,len(r.Steps))
 	for i, step := range r.Steps {
 		action:=r.Plan.Payload.Operation.Actions[i]
 		if step.owner!=r.Run.owner || step.runID!=r.Run.id || step.ordinal!=uint32(i) ||
-			step.id!=r.Run.stepIDs[i] || seen[step.id] || step.state!=StepPending || step.version!=1 ||
+			step.id!=r.Run.stepIDs[i] || seen[step.id] || step.state!=StepPending || step.version!=1 || step.createdAt!=r.Run.createdAt || step.updatedAt!=r.Run.createdAt ||
 			step.actionID!=action.Action.ID || step.actionVersion!=action.Action.Version ||
 			step.inputDigest!=Digest(action.InputDigest) || step.targetBindingRef!=r.Plan.Payload.Target.SnapshotRef ||
 			step.targetBindingDigest!=Digest(r.Plan.Payload.Target.SnapshotDigest) {
