@@ -309,7 +309,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if expected == 0 || s.version != expected {
 		return Step{}, ErrVersionConflict
 	}
-	if transition.next == StepCancelRequested {
+	if transition.next == StepCancelRequested || transition.next == StepClaimed {
 		return Step{}, ErrInvalidTransition
 	}
 	if s.state == StepCancelRequested && !s.dispatchCommitted {
