@@ -25,6 +25,9 @@ func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time
 	if s.state != StepPending && s.state != StepRetryWait {
 		return Step{}, ErrNotClaimable
 	}
+	if s.dispatchCommitted {
+		return Step{}, ErrNotClaimable
+	}
 	if !s.lease.Empty() && now.Before(s.lease.expiresAt) {
 		return Step{}, ErrNotClaimable
 	}
@@ -64,7 +67,7 @@ func (s Step) RenewLease(worker WorkerID, fencingToken, expectedLeaseRevision ui
 		s.lease.revision != expectedLeaseRevision || !now.Before(s.lease.expiresAt) {
 		return Step{}, ErrLeaseLost
 	}
-	if expiresAt.IsZero() || !utc(expiresAt).After(now) {
+	if expiresAt.IsZero() || !utc(expiresAt).After(now) || !utc(expiresAt).After(s.lease.expiresAt) {
 		return Step{}, ErrInvalid
 	}
 	next := s
@@ -98,7 +101,8 @@ func (s Step) RecordIntent(expectedVersion uint64, attempt Attempt, auditEventID
 		attempt.stepID != s.id || attempt.number != s.attempt || attempt.actionID != s.actionID ||
 		attempt.actionVersion != s.actionVersion || attempt.inputDigest != s.inputDigest ||
 		attempt.workerID != s.lease.owner || attempt.fencingToken != s.lease.fencing ||
-		!validOpaqueID(auditEventID) || !now.Before(s.lease.expiresAt) || now.Before(s.updatedAt) {
+		attempt.dispatchCommittedAt.IsZero()==false || attempt.intentAt.After(now) ||
+		!validOpaqueID(string(attempt.id)) || !validOpaqueID(auditEventID) || !now.Before(s.lease.expiresAt) || now.Before(s.updatedAt) {
 		return Step{}, fmt.Errorf("%w: step intent binding", ErrInvalid)
 	}
 	if s.intentAuditEventID != "" || s.lastAttemptID != "" {
