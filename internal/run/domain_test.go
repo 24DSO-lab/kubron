@@ -408,3 +408,29 @@ func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 		t.Fatal("authenticated requester not included in CreateRun digest")
 	}
 }
+
+func TestRunOutcomeSummaryIsVersionedAndGuardsTerminalAggregation(t *testing.T) {
+	now:=testTime()
+	r:=Run{id:"run-1",state:RunVerifying,version:1,createdAt:now,updatedAt:now,stepIDs:[]StepID{"step-1","step-2"}}
+	summary,err:=NewOutcomeSummaryCounts(2,0,0,0,0); if err!=nil { t.Fatal(err) }
+	r,err=r.UpdateOutcomeSummary(1,summary,now.Add(time.Second)); if err!=nil { t.Fatal(err) }
+	if r.Version()!=2 { t.Fatalf("summary mutation did not increment version: %d",r.Version()) }
+	transition,_:=NewRunTransition(RunSucceeded,"",now.Add(2*time.Second))
+	r,err=r.Transition(2,transition)
+	if err!=nil || r.State()!=RunSucceeded || r.Version()!=3 { t.Fatalf("valid aggregate transition failed: state=%s version=%d err=%v",r.State(),r.Version(),err) }
+	if _,err=r.UpdateOutcomeSummary(3,summary,now.Add(3*time.Second)); !errors.Is(err,ErrInvalid) { t.Fatalf("terminal Run outcome mutation accepted: %v",err) }
+}
+
+func TestRunTerminalAggregationRejectsPartialOrUnknownOutcomes(t *testing.T) {
+	now:=testTime()
+	newRun:=func() Run { return Run{id:"run-1",state:RunVerifying,version:1,createdAt:now,updatedAt:now,stepIDs:[]StepID{"step-1","step-2"}} }
+	failed,_:=NewOutcomeSummaryCounts(0,1,1,0,0)
+	r:=newRun(); r.outcome=failed
+	toFailed,_:=NewRunTransition(RunFailed,"failed",now.Add(time.Second))
+	if _,err:=r.Transition(1,toFailed); !errors.Is(err,ErrInvalidTransition) { t.Fatalf("partial failures aggregated as failed: %v",err) }
+	unknown,_:=NewOutcomeSummaryCounts(1,0,0,1,0)
+	r=newRun(); r.outcome=unknown
+	if _,err:=r.Transition(1,toFailed); !errors.Is(err,ErrInvalidTransition) { t.Fatalf("unknown outcome aggregated as failed: %v",err) }
+	toUnknown,_:=NewRunTransition(RunUnknown,"outcome_unknown",now.Add(time.Second))
+	if got,err:=r.Transition(1,toUnknown); err!=nil || got.State()!=RunUnknown { t.Fatalf("unknown aggregate rejected: %v",err) }
+}
