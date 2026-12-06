@@ -301,3 +301,27 @@ func validKey(v IdempotencyKey) bool {
 	return len(s) >= 1 && len(s) <= 128 && utf8.ValidString(s) && strings.TrimSpace(s) != ""
 }
 func utc(t time.Time) time.Time { return t.UTC().Round(0) }
+
+func (a Attempt) MarkDispatchCommitted(at time.Time) (Attempt,error) {
+	at=utc(at)
+	if !validOpaqueID(string(a.id)) || !validOpaqueID(string(a.stepID)) || a.number==0 ||
+		!validOpaqueID(string(a.workerID)) || a.fencingToken==0 || a.intentAt.IsZero() ||
+		at.Before(a.intentAt) || !a.dispatchCommittedAt.IsZero() {
+		return Attempt{},ErrInvalid
+	}
+	next:=a
+	next.dispatchCommittedAt=at
+	return next,nil
+}
+
+// WithOutcome returns a new immutable Attempt value; the original intent record is unchanged.
+func (a Attempt) WithOutcome(outcomeRef,verificationRef,resultCode string)(Attempt,error) {
+	if a.dispatchCommittedAt.IsZero() || !validOpaqueID(outcomeRef) ||
+		(verificationRef!="" && !validOpaqueID(verificationRef)) ||
+		(resultCode!="" && !validOpaqueID(resultCode)) { return Attempt{},ErrInvalid }
+	next:=a
+	next.outcomeRef=outcomeRef
+	next.verificationRef=verificationRef
+	next.resultCode=resultCode
+	return next,nil
+}
