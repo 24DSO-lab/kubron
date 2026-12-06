@@ -7,7 +7,11 @@ package run
 // an incoming digest. Repositories use it after loading the winning receipt: identical
 // commands replay the original receipt; a reused key/command ID with different content conflicts.
 func CheckIdempotency(existing, incoming Digest) (replayed bool, err error) {
-	if !validDigest(existing) || !validDigest(incoming) { return false,ErrInvalid }
-	if existing!=incoming { return false,ErrIdempotencyConflict }
-	return true,nil
+	if !validDigest(existing) || !validDigest(incoming) {
+		return false, ErrInvalid
+	}
+	if existing != incoming {
+		return false, ErrIdempotencyConflict
+	}
+	return true, nil
 }
