@@ -1,6 +1,6 @@
 module github.com/24DSO-lab/kubron
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/24DSO-lab/kubron/pkg/ext v0.0.0
