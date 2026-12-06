@@ -39,7 +39,7 @@ func CanTransitionStep(from, to StepState) bool { return stepTransitions[from][t
 type RunTransition struct {
 	next                 RunState
 	reasonCode           string
-	at                  time.Time
+	at                   time.Time
 	recoveryEvidenceRef  string
 	recoveryAuditEventID string
 	recoveryStepOutcomes []StepOutcome
@@ -71,7 +71,7 @@ func (t RunTransition) MarshalJSON() ([]byte, error) {
 		Reason      string    `json:"reason,omitempty"`
 		At          time.Time `json:"at"`
 		EvidenceRef string    `json:"recovery_evidence_ref,omitempty"`
-		AuditID     string        `json:"recovery_audit_event_id,omitempty"`
+		AuditID      string        `json:"recovery_audit_event_id,omitempty"`
 		StepOutcomes []StepOutcome `json:"recovery_step_outcomes,omitempty"`
 	}{t.next, t.reasonCode, t.at, t.recoveryEvidenceRef, t.recoveryAuditEventID, t.recoveryStepOutcomes})
 }
@@ -323,8 +323,11 @@ func validateRunRecoveryStepProjection(stepIDs []StepID, target RunState, outcom
 				return ErrInvalid
 			}
 		case RunUnknown:
-			// Interrupted work is classified as Run unknown only when at least one
-			// Step crossed dispatch and remains unresolved.
+			switch outcome.State {
+			case StepPending, StepBlocked, StepSucceeded, StepFailed, StepRetryWait, StepUnknown:
+			default:
+				return ErrInvalid
+			}
 		default:
 			return ErrInvalid
 		}
