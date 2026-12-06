@@ -235,6 +235,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt", ErrInvalid)
 	}
 	if transition.next==StepInterrupted {
+		if !s.lease.Empty() && transition.at.Before(s.lease.expiresAt) { return Step{},ErrLeaseLost }
 		if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
 			!validOpaqueID(string(transition.recoveryLease.owner)) || !transition.at.Before(transition.recoveryLease.expiresAt) ||
 			transition.recoveryLease.fencing<=s.lastFencingToken || transition.recoveryLease.revision<=s.lastLeaseRevision {
