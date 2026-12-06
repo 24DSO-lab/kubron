@@ -203,7 +203,8 @@ func RestoreStep(s StepSnapshot) (Step,error) {
 		if !lease.Empty() { return Step{},fmt.Errorf("%w: persisted unowned Step retains lease",ErrInvalid) }
 	}
 	if (s.State==StepExecuting || s.State==StepVerificationPending || s.State==StepUnknown ||
-		(s.State==StepCancelRequested && s.DispatchCommitted) || s.State==StepSucceeded || s.State==StepFailed) &&
+		(s.State==StepCancelRequested && s.DispatchCommitted) || s.State==StepSucceeded ||
+		(s.State==StepFailed && s.DispatchCommitted)) &&
 		(!s.DispatchCommitted || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) {
 		return Step{},fmt.Errorf("%w: persisted dispatched Step lacks Attempt intent",ErrInvalid)
 	}
@@ -219,6 +220,12 @@ func RestoreStep(s StepSnapshot) (Step,error) {
 	}
 	if (s.State==StepSucceeded || s.State==StepFailed) && s.FinishedAt.IsZero() {
 		return Step{},fmt.Errorf("%w: terminal Step lacks finish time",ErrInvalid)
+	}
+	if !s.StartedAt.IsZero() && (s.StartedAt.Before(s.CreatedAt) || s.StartedAt.After(s.UpdatedAt)) {
+		return Step{}, fmt.Errorf("%w: invalid Step start time", ErrInvalid)
+	}
+	if !s.FinishedAt.IsZero() && (s.FinishedAt.Before(s.CreatedAt) || s.FinishedAt.After(s.UpdatedAt)) {
+		return Step{}, fmt.Errorf("%w: invalid Step finish time", ErrInvalid)
 	}
 	if s.State==StepRetryWait && (s.NextAttemptAt.IsZero() || !s.NextAttemptAt.After(s.UpdatedAt)) {
 		return Step{},fmt.Errorf("%w: retry Step lacks future retry time",ErrInvalid)
@@ -247,8 +254,8 @@ func RestoreAttempt(s AttemptSnapshot) (Attempt,error) {
 		!validOpaqueID(s.ActionID) || s.ActionVersion==0 || !validDigest(s.InputDigest) ||
 		!validOpaqueID(string(s.WorkerID)) || s.FencingToken==0 || s.IntentAt.IsZero() ||
 		!s.DispatchCommittedAt.IsZero() && s.DispatchCommittedAt.Before(s.IntentAt) ||
-		s.VerificationRef!="" && !validOpaqueID(s.VerificationRef) ||
-		s.ResultCode!="" && !validOpaqueID(s.ResultCode) {
+		s.VerificationRef!="" && (!validOpaqueID(s.VerificationRef) || s.OutcomeRef=="") ||
+		s.ResultCode!="" && (!validOpaqueID(s.ResultCode) || s.OutcomeRef=="") {
 		return Attempt{},fmt.Errorf("%w: invalid persisted Attempt",ErrInvalid)
 	}
 	return Attempt{id:s.ID,stepID:s.StepID,number:s.Number,actionID:s.ActionID,actionVersion:s.ActionVersion,
