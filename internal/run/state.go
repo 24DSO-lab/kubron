@@ -132,6 +132,7 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 	if expected == 0 || r.version != expected {
 		return Run{}, ErrVersionConflict
 	}
+	if transition.next==RunCancelRequested { return Run{},ErrInvalidTransition }
 	if !CanTransitionRun(r.state, transition.next) {
 		return Run{}, ErrInvalidTransition
 	}
@@ -161,6 +162,23 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 	}
 	if err:=validateRunOutcomeTransition(next,transition.next); err!=nil { return Run{},err }
 	return next, nil
+}
+
+
+func (r Run) RequestCancel(expected uint64, reasonCode string, at time.Time) (Run,error) {
+	at=utc(at)
+	if expected==0 || r.version!=expected { return Run{},ErrVersionConflict }
+	if !validOpaqueID(reasonCode) || at.IsZero() || at.Before(r.updatedAt) ||
+		!CanTransitionRun(r.state,RunCancelRequested) {
+		return Run{},ErrInvalidTransition
+	}
+	next:=r
+	next.state=RunCancelRequested
+	next.version++
+	next.updatedAt=at
+	next.cancelRequestedAt=at
+	next.cancelReasonCode=reasonCode
+	return next,nil
 }
 
 func (r Run) UpdateOutcomeSummary(expected uint64, summary OutcomeSummary, at time.Time) (Run,error) {
