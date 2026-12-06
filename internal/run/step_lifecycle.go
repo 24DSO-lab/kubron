@@ -15,7 +15,7 @@ func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time
 	if expectedVersion==0 || s.version!=expectedVersion { return Step{},ErrVersionConflict }
 	if runState!=RunQueued && runState!=RunRunning { return Step{},ErrRunNotDispatchable }
 	if !validOpaqueID(string(worker)) || expiresAt.IsZero() || !utc(expiresAt).After(now) ||
-		(purpose!=LeaseExecution && purpose!=LeaseReconciliation) { return Step{},ErrInvalid }
+		purpose!=LeaseExecution { return Step{},ErrInvalid }
 	if s.state!=StepPending && s.state!=StepRetryWait { return Step{},ErrNotClaimable }
 	if !s.lease.Empty() && now.Before(s.lease.expiresAt) { return Step{},ErrNotClaimable }
 	if s.state==StepRetryWait && (s.nextAttemptAt.IsZero() || now.Before(s.nextAttemptAt)) { return Step{},ErrNotClaimable }
@@ -61,7 +61,7 @@ func NewAttempt(step Step, id AttemptID, worker WorkerID, fencingToken uint64, i
 	intentAt=utc(intentAt)
 	if step.state!=StepPreconditionCheck || step.attempt==0 || !validOpaqueID(string(id)) ||
 		!validOpaqueID(string(worker)) || step.lease.Empty() || step.lease.owner!=worker ||
-		step.lease.fencing!=fencingToken || !intentAt.Before(step.lease.expiresAt) {
+		step.lease.fencing!=fencingToken || step.lease.purpose!=LeaseExecution || !intentAt.Before(step.lease.expiresAt) {
 		return Attempt{},ErrLeaseLost
 	}
 	return Attempt{id:id,stepID:step.id,number:step.attempt,actionID:step.actionID,
