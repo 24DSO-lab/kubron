@@ -215,7 +215,7 @@ func RestoreStep(s StepSnapshot) (Step,error) {
 	if s.State.TerminalWithoutDispatch() && s.DispatchCommitted {
 		return Step{},fmt.Errorf("%w: invalid persisted pre-dispatch cancellation",ErrInvalid)
 	}
-	if s.State==StepCancelRequested && !s.DispatchCommitted && (lease.Empty()==false || s.FinishedAt.IsZero()) {
+	if s.State==StepCancelRequested && !s.DispatchCommitted && (!lease.Empty() || s.FinishedAt.IsZero()) {
 		return Step{},fmt.Errorf("%w: invalid pre-dispatch cancellation record",ErrInvalid)
 	}
 	if (s.State==StepSucceeded || s.State==StepFailed) && s.FinishedAt.IsZero() {
