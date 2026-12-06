@@ -132,7 +132,9 @@ func NewOutcomeSummaryCounts(succeeded,failed,blocked,unknown,cancelled int)(Out
 func (s OutcomeSummary) Succeeded() int          { return s.succeeded }
 func (s OutcomeSummary) Failed() int             { return s.failed }
 func (s OutcomeSummary) Blocked() int            { return s.blocked }
-func (s OutcomeSummary) Unknown() int            { return s.unknown }
+func (s OutcomeSummary) Unknown() int { return s.unknown }
+func (s OutcomeSummary) Cancelled() int { return s.cancelled }
+func (s OutcomeSummary) Total() int { return s.succeeded+s.failed+s.blocked+s.unknown+s.cancelled }
 func (s OutcomeSummary) HasUnknownOutcome() bool { return s.hasUnknown }
 
 type Run struct {
