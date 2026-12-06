@@ -741,7 +741,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	}
 	observedTeamB, err := productionReader.GetObject(ctx, target.GetObjectRequest{
 		Requester: teamBActor,
-		Ref: target.ObjectRef{ClusterID: "web-plan-team-b-cluster", Version: "v1", Kind: "Pod", Namespace: "default", Name: "api"},
+		Ref:       target.ObjectRef{ClusterID: "web-plan-team-b-cluster", Version: "v1", Kind: "Pod", Namespace: "default", Name: "api"},
 	})
 	if err != nil || observedTeamB.UID != "web-plan-team-b-pod-uid" {
 		t.Fatalf("production Target reader could not read exact Team B object identity: observed=%+v err=%v", observedTeamB, err)
