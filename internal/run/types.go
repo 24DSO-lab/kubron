@@ -356,3 +356,21 @@ func (a Attempt) WithOutcome(outcomeRef, verificationRef, resultCode string) (At
 	next.resultCode = resultCode
 	return next, nil
 }
+
+func (a Attempt) MarshalJSON() ([]byte,error) {
+	return json.Marshal(struct {
+		ID AttemptID `json:"id"`
+		StepID StepID `json:"step_id"`
+		Number uint32 `json:"number"`
+		ActionID string `json:"action_id"`
+		ActionVersion uint64 `json:"action_version"`
+		InputDigest Digest `json:"input_digest"`
+		WorkerID WorkerID `json:"worker_id"`
+		FencingToken uint64 `json:"fencing_token"`
+		IntentAt time.Time `json:"intent_at"`
+		DispatchCommittedAt time.Time `json:"dispatch_committed_at,omitempty"`
+		OutcomeRef string `json:"outcome_ref,omitempty"`
+		VerificationRef string `json:"verification_ref,omitempty"`
+		ResultCode string `json:"result_code,omitempty"`
+	}{a.id,a.stepID,a.number,a.actionID,a.actionVersion,a.inputDigest,a.workerID,a.fencingToken,a.intentAt,a.dispatchCommittedAt,a.outcomeRef,a.verificationRef,a.resultCode})
+}
