@@ -68,6 +68,7 @@ type StepTransition struct {
 	outcomeAuditEventID string
 	dispatchCommitted   bool
 	attempt             *Attempt
+	recoveryLease       *Lease
 }
 
 func NewStepTransition(next StepState, reasonCode string, at time.Time) (StepTransition, error) {
