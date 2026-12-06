@@ -825,6 +825,12 @@ func TestRunCancellationAggregatesWithoutInventingCancelledStepState(t *testing.
 		t.Fatalf("no-effect cancellation did not settle: state=%s err=%v",got.State(),err)
 	}
 	r=newCancelRequested()
+	blocked,_:=NewOutcomeSummary(0,0,1,0)
+	r.outcome=blocked
+	if got,err:=r.Transition(2,toCancelled); err!=nil || got.State()!=RunCancelled {
+		t.Fatalf("blocked undispatched work prevented truthful cancellation: state=%s err=%v",got.State(),err)
+	}
+	r=newCancelRequested()
 	partial,_:=NewOutcomeSummary(1,0,0,0)
 	r.outcome=partial
 	toPartial,_:=NewRunTransition(RunPartiallySucceeded,"",now.Add(2*time.Second))
