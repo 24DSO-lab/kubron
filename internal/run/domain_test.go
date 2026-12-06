@@ -872,3 +872,23 @@ func TestRunCancellationAggregatesWithoutInventingCancelledStepState(t *testing.
 		t.Fatalf("aggregate verification rejected incomplete verified counts: state=%s err=%v",got.State(),err)
 	}
 }
+
+func TestExpiredPostDispatchCancellationRequiresRecoveryLease(t *testing.T) {
+	now:=testTime()
+	oldLease,_:=NewLease("worker-1",now.Add(time.Second),2,3,LeaseExecution)
+	s:=Step{id:"step-1",state:StepCancelRequested,version:5,updatedAt:now,
+		lease:oldLease,lastFencingToken:2,lastLeaseRevision:3,attempt:1,
+		lastAttemptID:"attempt-1",dispatchCommitted:true}
+	unknown,_:=NewStepTransition(StepUnknown,"cancelled_dispatch_unresolved",now.Add(2*time.Second))
+	unknown=unknown.WithVerification("recovery-evidence","audit-recovery")
+	if _,err:=s.Transition(5,unknown); !errors.Is(err,ErrLeaseLost) {
+		t.Fatalf("expired cancellation lease classified without recovery fencing: %v",err)
+	}
+	recoveryLease,_:=NewLease("recovery-1",now.Add(time.Minute),3,4,LeaseReconciliation)
+	unknown=unknown.WithRecoveryLease(recoveryLease)
+	got,err:=s.Transition(5,unknown)
+	if err!=nil { t.Fatalf("recovery-fenced cancellation did not become unknown: %v",err) }
+	if got.State()!=StepUnknown || !got.Lease().Empty() || got.LastFencingToken()!=3 || got.LeaseRevision()!=4 {
+		t.Fatal("unknown cancellation lost recovery fencing or uncertainty")
+	}
+}
