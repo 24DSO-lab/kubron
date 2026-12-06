@@ -257,7 +257,7 @@ func validateRunOutcomeTransition(r Run, target RunState) error {
 			return ErrInvalidTransition
 		}
 	case RunCancelled:
-		if r.state != RunCancelRequested || s.succeeded+s.failed+s.blocked+s.unknown != 0 {
+		if r.state != RunCancelRequested || s.succeeded+s.failed+s.unknown != 0 {
 			return ErrInvalidTransition
 		}
 	case RunUnknown:
