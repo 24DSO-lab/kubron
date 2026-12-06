@@ -138,6 +138,12 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 	if transition.at.Before(r.updatedAt) {
 		return Run{}, fmt.Errorf("%w: non-monotonic run timestamp", ErrInvalid)
 	}
+	switch transition.next {
+	case RunBlocked,RunCancelRequested,RunInterrupted,RunUnknown:
+		if transition.reasonCode=="" { return Run{},ErrInvalid }
+	case RunExpired:
+		if transition.at.Before(r.expiresAt) { return Run{},ErrInvalidTransition }
+	}
 	next := r
 	next.state, next.version, next.updatedAt = transition.next, r.version+1, transition.at
 	if transition.next == RunRunning && next.startedAt.IsZero() {
@@ -204,6 +210,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	if transition.at.Before(s.updatedAt) {
 		return Step{}, fmt.Errorf("%w: non-monotonic step timestamp", ErrInvalid)
+	}
+	switch transition.next {
+	case StepFailed,StepBlocked,StepRetryWait,StepCancelRequested,StepUnknown:
+		if transition.reasonCode=="" { return Step{},ErrInvalid }
 	}
 	if s.dispatchCommitted && (transition.next == StepPending || transition.next == StepClaimed) {
 		return Step{}, ErrInvalidTransition
