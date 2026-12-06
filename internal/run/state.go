@@ -10,148 +10,216 @@ import (
 )
 
 var runTransitions = map[RunState]map[RunState]bool{
-	RunQueued: {RunRunning:true, RunBlocked:true, RunExpired:true, RunCancelRequested:true},
-	RunRunning: {RunVerifying:true, RunBlocked:true, RunCancelRequested:true, RunInterrupted:true, RunUnknown:true},
-	RunVerifying: {RunSucceeded:true, RunPartiallySucceeded:true, RunFailed:true, RunUnknown:true, RunCancelRequested:true},
-	RunBlocked: {RunQueued:true},
-	RunInterrupted: {RunQueued:true, RunUnknown:true},
-	RunUnknown: {RunQueued:true, RunVerifying:true},
-	RunCancelRequested: {RunCancelled:true, RunPartiallySucceeded:true, RunUnknown:true, RunVerifying:true, RunFailed:true},
+	RunQueued:          {RunRunning: true, RunBlocked: true, RunExpired: true, RunCancelRequested: true},
+	RunRunning:         {RunVerifying: true, RunBlocked: true, RunCancelRequested: true, RunInterrupted: true, RunUnknown: true},
+	RunVerifying:       {RunSucceeded: true, RunPartiallySucceeded: true, RunFailed: true, RunUnknown: true, RunCancelRequested: true},
+	RunBlocked:         {RunQueued: true},
+	RunInterrupted:     {RunQueued: true, RunUnknown: true},
+	RunUnknown:         {RunQueued: true, RunVerifying: true},
+	RunCancelRequested: {RunCancelled: true, RunPartiallySucceeded: true, RunUnknown: true, RunVerifying: true, RunFailed: true},
 }
 
 var stepTransitions = map[StepState]map[StepState]bool{
-	StepPending: {StepClaimed:true, StepBlocked:true, StepCancelRequested:true},
-	StepRetryWait: {StepClaimed:true, StepBlocked:true, StepPending:true, StepCancelRequested:true},
-	StepClaimed: {StepPreconditionCheck:true, StepPending:true, StepBlocked:true, StepCancelRequested:true},
-	StepPreconditionCheck: {StepExecuting:true, StepBlocked:true, StepFailed:true, StepCancelRequested:true},
-	StepExecuting: {StepVerificationPending:true, StepFailed:true, StepUnknown:true, StepCancelRequested:true},
-	StepVerificationPending: {StepSucceeded:true, StepFailed:true, StepRetryWait:true, StepUnknown:true, StepCancelRequested:true},
-	StepBlocked: {StepPending:true, StepCancelRequested:true},
-	StepUnknown: {StepSucceeded:true, StepFailed:true, StepRetryWait:true, StepBlocked:true},
-	StepInterrupted: {StepUnknown:true, StepPending:true, StepCancelRequested:true},
-	StepCancelRequested: {StepSucceeded:true, StepFailed:true, StepUnknown:true},
+	StepPending:             {StepClaimed: true, StepBlocked: true, StepCancelRequested: true},
+	StepRetryWait:           {StepClaimed: true, StepBlocked: true, StepPending: true, StepCancelRequested: true},
+	StepClaimed:             {StepPreconditionCheck: true, StepPending: true, StepBlocked: true, StepCancelRequested: true},
+	StepPreconditionCheck:   {StepExecuting: true, StepBlocked: true, StepFailed: true, StepCancelRequested: true},
+	StepExecuting:           {StepVerificationPending: true, StepFailed: true, StepUnknown: true, StepCancelRequested: true},
+	StepVerificationPending: {StepSucceeded: true, StepFailed: true, StepRetryWait: true, StepUnknown: true, StepCancelRequested: true},
+	StepBlocked:             {StepPending: true, StepCancelRequested: true},
+	StepUnknown:             {StepSucceeded: true, StepFailed: true, StepRetryWait: true, StepBlocked: true},
+	StepInterrupted:         {StepUnknown: true, StepPending: true, StepCancelRequested: true},
+	StepCancelRequested:     {StepSucceeded: true, StepFailed: true, StepUnknown: true},
 	// Compensation vocabulary is reserved; Phase 4 has no transition into or out of it.
 }
 
-func CanTransitionRun(from, to RunState) bool { return runTransitions[from][to] }
+func CanTransitionRun(from, to RunState) bool   { return runTransitions[from][to] }
 func CanTransitionStep(from, to StepState) bool { return stepTransitions[from][to] }
 
 type RunTransition struct {
-	next RunState
+	next       RunState
 	reasonCode string
-	at time.Time
+	at         time.Time
 }
+
 func NewRunTransition(next RunState, reasonCode string, at time.Time) (RunTransition, error) {
 	if next == "" || (reasonCode != "" && !validOpaqueID(reasonCode)) || at.IsZero() {
 		return RunTransition{}, ErrInvalid
 	}
-	return RunTransition{next:next, reasonCode:reasonCode, at:utc(at)}, nil
+	return RunTransition{next: next, reasonCode: reasonCode, at: utc(at)}, nil
 }
-func (t RunTransition) Target() RunState { return t.next }
+func (t RunTransition) Target() RunState   { return t.next }
 func (t RunTransition) ReasonCode() string { return t.reasonCode }
-func (t RunTransition) At() time.Time { return t.at }
-func (t RunTransition) MarshalJSON() ([]byte,error) {
-	return json.Marshal(struct{ Target RunState `json:"target"`; Reason string `json:"reason,omitempty"`; At time.Time `json:"at"` }{t.next,t.reasonCode,t.at})
+func (t RunTransition) At() time.Time      { return t.at }
+func (t RunTransition) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Target RunState  `json:"target"`
+		Reason string    `json:"reason,omitempty"`
+		At     time.Time `json:"at"`
+	}{t.next, t.reasonCode, t.at})
 }
 
 type StepTransition struct {
-	next StepState
-	reasonCode string
-	at time.Time
-	nextAttemptAt time.Time
-	verificationRef string
+	next                StepState
+	reasonCode          string
+	at                  time.Time
+	nextAttemptAt       time.Time
+	verificationRef     string
 	outcomeAuditEventID string
-	dispatchCommitted bool
-	attempt *Attempt
+	dispatchCommitted   bool
+	attempt             *Attempt
 }
+
 func NewStepTransition(next StepState, reasonCode string, at time.Time) (StepTransition, error) {
 	if next == "" || (reasonCode != "" && !validOpaqueID(reasonCode)) || at.IsZero() {
 		return StepTransition{}, ErrInvalid
 	}
-	return StepTransition{next:next,reasonCode:reasonCode,at:utc(at)},nil
+	return StepTransition{next: next, reasonCode: reasonCode, at: utc(at)}, nil
 }
 func (t StepTransition) WithDispatchBoundary(attempt Attempt) StepTransition {
-	dispatched,err:=attempt.MarkDispatchCommitted(t.at)
-	if err==nil { t.dispatchCommitted=true; t.attempt=&dispatched }
+	dispatched, err := attempt.MarkDispatchCommitted(t.at)
+	if err == nil {
+		t.dispatchCommitted = true
+		t.attempt = &dispatched
+	}
 	return t
 }
-func (t StepTransition) Attempt() (Attempt,bool) {
-	if t.attempt==nil { return Attempt{},false }
-	return *t.attempt,true
+func (t StepTransition) Attempt() (Attempt, bool) {
+	if t.attempt == nil {
+		return Attempt{}, false
+	}
+	return *t.attempt, true
 }
-func (t StepTransition) WithRetryAt(at time.Time) StepTransition { t.nextAttemptAt=utc(at); return t }
+func (t StepTransition) WithRetryAt(at time.Time) StepTransition { t.nextAttemptAt = utc(at); return t }
 func (t StepTransition) WithVerification(ref string, auditEventID string) StepTransition {
-	t.verificationRef,t.outcomeAuditEventID=ref,auditEventID
+	t.verificationRef, t.outcomeAuditEventID = ref, auditEventID
 	return t
 }
-func (t StepTransition) Target() StepState { return t.next }
+func (t StepTransition) Target() StepState  { return t.next }
 func (t StepTransition) ReasonCode() string { return t.reasonCode }
-func (t StepTransition) At() time.Time { return t.at }
-func (t StepTransition) MarshalJSON() ([]byte,error) {
-	return json.Marshal(struct{
-		Target StepState `json:"target"`; Reason string `json:"reason,omitempty"`; At time.Time `json:"at"`
-		NextAttemptAt time.Time `json:"next_attempt_at,omitempty"`; VerificationRef string `json:"verification_ref,omitempty"`
-		OutcomeAuditEventID string `json:"outcome_audit_event_id,omitempty"`; DispatchCommitted bool `json:"dispatch_committed"`; AttemptID string `json:"attempt_id,omitempty"`; FencingToken uint64 `json:"fencing_token,omitempty"`
-	}{t.next,t.reasonCode,t.at,t.nextAttemptAt,t.verificationRef,t.outcomeAuditEventID,t.dispatchCommitted,func() string { if t.attempt!=nil { return string(t.attempt.id) }; return "" }(),func() uint64 { if t.attempt!=nil { return t.attempt.fencingToken }; return 0 }()})
+func (t StepTransition) At() time.Time      { return t.at }
+func (t StepTransition) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Target              StepState `json:"target"`
+		Reason              string    `json:"reason,omitempty"`
+		At                  time.Time `json:"at"`
+		NextAttemptAt       time.Time `json:"next_attempt_at,omitempty"`
+		VerificationRef     string    `json:"verification_ref,omitempty"`
+		OutcomeAuditEventID string    `json:"outcome_audit_event_id,omitempty"`
+		DispatchCommitted   bool      `json:"dispatch_committed"`
+		AttemptID           string    `json:"attempt_id,omitempty"`
+		FencingToken        uint64    `json:"fencing_token,omitempty"`
+	}{t.next, t.reasonCode, t.at, t.nextAttemptAt, t.verificationRef, t.outcomeAuditEventID, t.dispatchCommitted, func() string {
+		if t.attempt != nil {
+			return string(t.attempt.id)
+		}
+		return ""
+	}(), func() uint64 {
+		if t.attempt != nil {
+			return t.attempt.fencingToken
+		}
+		return 0
+	}()})
 }
 
 // Transition applies only a contract-listed transition and never exposes a state setter.
 // The repository persists the returned immutable value with ExpectedVersion/CAS and command idempotency.
 func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) {
-	if expected == 0 || r.version != expected { return Run{}, ErrVersionConflict }
-	if !CanTransitionRun(r.state, transition.next) { return Run{}, ErrInvalidTransition }
-	if transition.at.Before(r.updatedAt) { return Run{}, fmt.Errorf("%w: non-monotonic run timestamp", ErrInvalid) }
+	if expected == 0 || r.version != expected {
+		return Run{}, ErrVersionConflict
+	}
+	if !CanTransitionRun(r.state, transition.next) {
+		return Run{}, ErrInvalidTransition
+	}
+	if transition.at.Before(r.updatedAt) {
+		return Run{}, fmt.Errorf("%w: non-monotonic run timestamp", ErrInvalid)
+	}
 	next := r
 	next.state, next.version, next.updatedAt = transition.next, r.version+1, transition.at
-	if transition.next == RunRunning && next.startedAt.IsZero() { next.startedAt = transition.at }
-	if transition.next.Terminal() { next.finishedAt = transition.at }
-	if transition.next==RunCancelRequested { next.cancelRequestedAt=transition.at; next.cancelReasonCode=transition.reasonCode }
-	if transition.reasonCode != "" { next.lastErrorCode = transition.reasonCode }
+	if transition.next == RunRunning && next.startedAt.IsZero() {
+		next.startedAt = transition.at
+	}
+	if transition.next.Terminal() {
+		next.finishedAt = transition.at
+	}
+	if transition.next == RunCancelRequested {
+		next.cancelRequestedAt = transition.at
+		next.cancelReasonCode = transition.reasonCode
+	}
+	if transition.reasonCode != "" {
+		next.lastErrorCode = transition.reasonCode
+	}
 	return next, nil
 }
 
 func (s Step) Transition(expected uint64, transition StepTransition) (Step, error) {
-	if expected == 0 || s.version != expected { return Step{}, ErrVersionConflict }
-	if !CanTransitionStep(s.state, transition.next) { return Step{}, ErrInvalidTransition }
-	if transition.at.Before(s.updatedAt) { return Step{}, fmt.Errorf("%w: non-monotonic step timestamp", ErrInvalid) }
+	if expected == 0 || s.version != expected {
+		return Step{}, ErrVersionConflict
+	}
+	if !CanTransitionStep(s.state, transition.next) {
+		return Step{}, ErrInvalidTransition
+	}
+	if transition.at.Before(s.updatedAt) {
+		return Step{}, fmt.Errorf("%w: non-monotonic step timestamp", ErrInvalid)
+	}
 	if s.dispatchCommitted && (transition.next == StepPending || transition.next == StepClaimed) {
 		return Step{}, ErrInvalidTransition
 	}
 	if s.dispatchCommitted && transition.next == StepRetryWait &&
 		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
-		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt",ErrInvalid)
+		return Step{}, fmt.Errorf("%w: retry requires reconciliation evidence and audit receipt", ErrInvalid)
 	}
-	if transition.next==StepExecuting && (!transition.dispatchCommitted || transition.attempt==nil || transition.attempt.id!=s.lastAttemptID || transition.attempt.stepID!=s.id || transition.attempt.fencingToken!=s.lease.fencing || transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(s.intentAuditEventID) || !validOpaqueID(string(s.lastAttemptID))) {
-		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required",ErrInvalid)
+	if transition.next == StepExecuting && (!transition.dispatchCommitted || transition.attempt == nil || transition.attempt.id != s.lastAttemptID || transition.attempt.stepID != s.id || transition.attempt.fencingToken != s.lease.fencing || transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(s.intentAuditEventID) || !validOpaqueID(string(s.lastAttemptID))) {
+		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required", ErrInvalid)
 	}
-	if (transition.next==StepSucceeded || transition.next==StepFailed) && s.dispatchCommitted {
+	if (transition.next == StepSucceeded || transition.next == StepFailed) && s.dispatchCommitted {
 		if !validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID) {
-			return Step{}, fmt.Errorf("%w: verified outcome and audit receipt required",ErrInvalid)
+			return Step{}, fmt.Errorf("%w: verified outcome and audit receipt required", ErrInvalid)
 		}
 	}
-	if s.state==StepCancelRequested && !s.dispatchCommitted &&
-		(transition.next==StepSucceeded || transition.next==StepFailed || transition.next==StepUnknown) {
+	if s.state == StepCancelRequested && !s.dispatchCommitted &&
+		(transition.next == StepSucceeded || transition.next == StepFailed || transition.next == StepUnknown) {
 		return Step{}, ErrInvalidTransition
 	}
-	if s.state==StepUnknown && !s.dispatchCommitted { return Step{},ErrInvalidTransition }
+	if s.state == StepUnknown && !s.dispatchCommitted {
+		return Step{}, ErrInvalidTransition
+	}
 	next := s
 	next.state, next.version, next.updatedAt = transition.next, s.version+1, transition.at
-	if transition.next == StepUnknown && transition.reasonCode == "" { return Step{},ErrInvalid }
+	if transition.next == StepUnknown && transition.reasonCode == "" {
+		return Step{}, ErrInvalid
+	}
 	if transition.next == StepExecuting {
 		next.dispatchCommitted = true
-		if next.startedAt.IsZero() { next.startedAt = transition.at }
+		if next.startedAt.IsZero() {
+			next.startedAt = transition.at
+		}
 	}
-	if transition.next == StepSucceeded || transition.next == StepFailed { next.finishedAt = transition.at }
+	if transition.next == StepSucceeded || transition.next == StepFailed {
+		next.finishedAt = transition.at
+	}
 	if transition.next == StepRetryWait {
-		if transition.nextAttemptAt.IsZero() || !transition.nextAttemptAt.After(transition.at) { return Step{}, ErrInvalid }
+		if transition.nextAttemptAt.IsZero() || !transition.nextAttemptAt.After(transition.at) {
+			return Step{}, ErrInvalid
+		}
 		next.nextAttemptAt = utc(transition.nextAttemptAt)
 		next.dispatchCommitted = false
 	}
-	if transition.verificationRef != "" { next.verificationRef = transition.verificationRef }
-	if transition.outcomeAuditEventID != "" { next.outcomeAuditEventID = transition.outcomeAuditEventID }
-	if transition.reasonCode != "" {
-		if transition.next == StepUnknown { next.unknownReasonCode = transition.reasonCode } else { next.resultCode = transition.reasonCode }
+	if transition.verificationRef != "" {
+		next.verificationRef = transition.verificationRef
 	}
-	if transition.next == StepPending || transition.next == StepBlocked || transition.next == StepCancelRequested || transition.next == StepRetryWait { next.lease = Lease{} }
+	if transition.outcomeAuditEventID != "" {
+		next.outcomeAuditEventID = transition.outcomeAuditEventID
+	}
+	if transition.reasonCode != "" {
+		if transition.next == StepUnknown {
+			next.unknownReasonCode = transition.reasonCode
+		} else {
+			next.resultCode = transition.reasonCode
+		}
+	}
+	if transition.next == StepPending || transition.next == StepBlocked || transition.next == StepCancelRequested || transition.next == StepRetryWait {
+		next.lease = Lease{}
+	}
 	return next, nil
 }
