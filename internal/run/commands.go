@@ -157,7 +157,7 @@ type TransitionStepCommand struct {
 func (c TransitionStepCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.StepID)) || c.ExpectedVersion == 0 ||
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() ||
-		c.Transition.next==StepInterrupted {
+		c.Transition.next==StepInterrupted || c.Transition.next==StepCancelRequested {
 		return ErrInvalid
 	}
 	needsWorker:=c.Transition.next==StepPreconditionCheck || c.Transition.next==StepExecuting ||
