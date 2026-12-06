@@ -600,7 +600,8 @@ func TestUnknownStepCanRetryOnlyAfterExplicitEvidenceAndAudit(t *testing.T) {
 	// Unknown classification clears the expired execution lease; the Attempt remains immutable.
 	s := Step{id: "step-1", state: StepUnknown, version: 4, updatedAt: now.Add(time.Second),
 		attempt: 2, lastAttemptID: "attempt-1", lastFencingToken: 4, dispatchCommitted: true, unknownReasonCode: "transport_unknown"}
-	retry, _ := NewStepTransition(StepRetryWait, "retry_safe", now.Add(2*time.Second)).WithRetryAt(now.Add(time.Minute))
+	retryTransition, _ := NewStepTransition(StepRetryWait, "retry_safe", now.Add(2*time.Second))
+	retry := retryTransition.WithRetryAt(now.Add(time.Minute))
 	if _, err := s.Transition(4, retry); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unknown outcome retried without evidence: %v", err)
 	}
