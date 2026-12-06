@@ -410,6 +410,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 			return Step{}, ErrLeaseLost
 		}
 	}
+	if s.state == StepBlocked && transition.next == StepPending &&
+		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
+		return Step{}, fmt.Errorf("%w: blocked resume requires fresh validation evidence and audit receipt", ErrInvalid)
+	}
 	if s.state == StepInterrupted {
 		if s.lease.purpose != LeaseReconciliation || !transition.at.Before(s.lease.expiresAt) {
 			return Step{}, ErrLeaseLost
