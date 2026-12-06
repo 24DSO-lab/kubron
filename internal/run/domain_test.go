@@ -100,6 +100,11 @@ func TestStepCannotBypassDispatchAndVerification(t *testing.T) {
 
 func TestStepFencingTokenMonotonicAndLeaseCannotBeResurrected(t *testing.T) {
 	now := testTime()
+	pending:=Step{id:"step-guard",state:StepPending,version:1,updatedAt:now}
+	claimTransition,_:=NewStepTransition(StepClaimed,"",now.Add(time.Second))
+	if _,err:=pending.Transition(1,claimTransition); !errors.Is(err,ErrInvalidTransition) {
+		t.Fatalf("generic transition bypassed fenced claim: %v",err)
+	}
 	s := Step{id: "step-1", owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
 		runID: "run-1", state: StepPending, version: 1, createdAt: now, updatedAt: now}
 	claimed, err := s.Claim(1, "worker-1", now.Add(time.Minute), now, RunQueued, LeaseExecution)
