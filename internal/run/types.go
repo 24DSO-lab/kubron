@@ -357,7 +357,8 @@ func (a Attempt) MarkDispatchCommitted(at time.Time) (Attempt, error) {
 // WithOutcome returns a new immutable Attempt value; the original intent record is unchanged.
 func (a Attempt) WithOutcome(outcomeRef, verificationRef, resultCode string) (Attempt, error) {
 	if a.dispatchCommittedAt.IsZero() || a.outcomeRef != "" || a.verificationRef != "" || a.resultCode != "" ||
-		!validOpaqueID(outcomeRef) || !validOpaqueID(verificationRef) || !validOpaqueID(resultCode) {
+		!validOpaqueID(outcomeRef) || (verificationRef != "" && !validOpaqueID(verificationRef)) ||
+		!validOpaqueID(resultCode) {
 		return Attempt{}, ErrInvalid
 	}
 	next := a
@@ -365,6 +366,15 @@ func (a Attempt) WithOutcome(outcomeRef, verificationRef, resultCode string) (At
 	next.verificationRef = verificationRef
 	next.resultCode = resultCode
 	return next, nil
+}
+func (a Attempt) WithVerification(verificationRef string) (Attempt,error) {
+	if a.dispatchCommittedAt.IsZero() || !validOpaqueID(a.outcomeRef) ||
+		a.verificationRef != "" || !validOpaqueID(verificationRef) {
+		return Attempt{},ErrInvalid
+	}
+	next:=a
+	next.verificationRef=verificationRef
+	return next,nil
 }
 
 func (a Attempt) MarshalJSON() ([]byte, error) {
