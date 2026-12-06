@@ -820,7 +820,9 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 
 	// Provision the real Team B technical identity, credential binding, credential
 	// record, Critical Audit outcome, and action-specific Grant required by the
-	// production Web Plan resolver. No resolver, authorizer, or Target Snapshot is mocked.
+	// production Web Plan resolver. The Plan resolver and Plan authorizer are the real
+	// Web composition; setup adapters delegate to the real session authorization and owner stores.
+	// No mock Target Snapshot is used.
 	targetOwners := store.NewTargetOwnership(targetBOperator.store)
 	teamBIdentities, err := identity.NewService(pg.IdentityBackend(), teamBAdmin.criticalAudit,
 		webIdentityAdminAuthorizer{app: teamBAdmin}, webIdentityClusterOwner{owners: targetOwners})
