@@ -450,7 +450,7 @@ func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 func TestRunOutcomeSummaryIsVersionedAndGuardsTerminalAggregation(t *testing.T) {
 	now := testTime()
 	r := Run{id: "run-1", state: RunVerifying, version: 1, createdAt: now, updatedAt: now, stepIDs: []StepID{"step-1", "step-2"}}
-	summary, err := NewOutcomeSummaryCounts(2, 0, 0, 0, 0)
+	summary, err := NewOutcomeSummary(2, 0, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,14 +476,14 @@ func TestRunTerminalAggregationRejectsPartialOrUnknownOutcomes(t *testing.T) {
 	newRun := func() Run {
 		return Run{id: "run-1", state: RunVerifying, version: 1, createdAt: now, updatedAt: now, stepIDs: []StepID{"step-1", "step-2"}}
 	}
-	failed, _ := NewOutcomeSummaryCounts(0, 1, 1, 0, 0)
+	failed, _ := NewOutcomeSummary(0, 1, 1, 0)
 	r := newRun()
 	r.outcome = failed
 	toFailed, _ := NewRunTransition(RunFailed, "failed", now.Add(time.Second))
 	if _, err := r.Transition(1, toFailed); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("partial failures aggregated as failed: %v", err)
 	}
-	unknown, _ := NewOutcomeSummaryCounts(1, 0, 0, 1, 0)
+	unknown, _ := NewOutcomeSummary(1, 0, 0, 1)
 	r = newRun()
 	r.outcome = unknown
 	if _, err := r.Transition(1, toFailed); !errors.Is(err, ErrInvalidTransition) {
@@ -808,5 +808,34 @@ func TestAttemptProviderOutcomePrecedesVerification(t *testing.T) {
 	step, err = step.Transition(step.Version(), success)
 	if err != nil || step.State() != StepSucceeded {
 		t.Fatalf("verified outcome did not settle: state=%s err=%v", step.State(), err)
+	}
+}
+
+func TestRunCancellationAggregatesWithoutInventingCancelledStepState(t *testing.T) {
+	now:=testTime()
+	newCancelRequested:=func() Run {
+		return Run{id:"run-1",state:RunCancelRequested,version:2,createdAt:now,updatedAt:now,
+			cancelRequestedAt:now.Add(time.Second),stepIDs:[]StepID{"step-1","step-2","step-3"}}
+	}
+	r:=newCancelRequested()
+	cancelled,_:=NewOutcomeSummary(0,0,0,0)
+	r.outcome=cancelled
+	toCancelled,_:=NewRunTransition(RunCancelled,"",now.Add(2*time.Second))
+	if got,err:=r.Transition(2,toCancelled); err!=nil || got.State()!=RunCancelled {
+		t.Fatalf("no-effect cancellation did not settle: state=%s err=%v",got.State(),err)
+	}
+	r=newCancelRequested()
+	partial,_:=NewOutcomeSummary(1,0,0,0)
+	r.outcome=partial
+	toPartial,_:=NewRunTransition(RunPartiallySucceeded,"",now.Add(2*time.Second))
+	if got,err:=r.Transition(2,toPartial); err!=nil || got.State()!=RunPartiallySucceeded {
+		t.Fatalf("successful Step plus cancelled remainder did not aggregate partial: state=%s err=%v",got.State(),err)
+	}
+	r=newCancelRequested()
+	failed,_:=NewOutcomeSummary(0,1,0,0)
+	r.outcome=failed
+	toFailed,_:=NewRunTransition(RunFailed,"failed",now.Add(2*time.Second))
+	if got,err:=r.Transition(2,toFailed); err!=nil || got.State()!=RunFailed {
+		t.Fatalf("definitive failed dispatched work did not settle: state=%s err=%v",got.State(),err)
 	}
 }
