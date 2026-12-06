@@ -113,8 +113,10 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 		id: RunID(runID), owner: p.Owner, planID: p.ID, planDigest: Digest(p.Digest),
 		planSchemaVersion: p.Payload.CanonicalizationVersion, initiator: p.Payload.Provenance.Initiator,
 		trigger: p.Payload.Provenance, requestedBy: command.RequestedBy, correlationRef: command.CorrelationRef,
-		idempotencyKey: command.IdempotencyKey, requestDigest: digest, state: RunQueued, version: 1,
-		createdAt: created, updatedAt: created, expiresAt: p.Payload.Expiry.CommitExpiresAt,
+		idempotencyKey: command.IdempotencyKey, requestDigest: digest,
+		requestCanonicalizationVersion:CanonicalizationVersion, requestDigestAlgorithm:DigestAlgorithm,
+		state: RunQueued, version: 1,
+		createdAt: created, updatedAt: created, expiresAt: utc(p.Payload.Expiry.CommitExpiresAt),
 	}
 	steps := make([]Step, 0, len(p.Payload.Operation.Actions))
 	for i, action := range p.Payload.Operation.Actions {
@@ -169,8 +171,7 @@ type createRunDigestEnvelope struct {
 func createRunRequestDigest(c CreateRunCommand, p plan.Plan) (Digest, error) {
 	envelope := createRunDigestEnvelope{Domain: "kubron.run.create", Version: CanonicalizationVersion,
 		Algorithm: DigestAlgorithm, Owner: c.Owner, PlanID: p.ID, PlanDigest: p.Digest, Requester: c.RequestedBy,
-		TriggerKind: p.Payload.Provenance.TriggerKind, TriggerRef: p.Payload.Provenance.TriggerRef,
-		CorrelationRef: c.CorrelationRef}
+		TriggerKind: p.Payload.Provenance.TriggerKind, TriggerRef: p.Payload.Provenance.TriggerRef}
 	body, err := json.Marshal(envelope)
 	if err != nil {
 		return "", fmt.Errorf("%w: create digest", ErrInvalid)
