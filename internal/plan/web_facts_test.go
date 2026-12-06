@@ -86,3 +86,30 @@ func TestWebAutonomyOwnersCompatibleRejectsCrossTeamProfileBinding(t *testing.T)
 		t.Fatal("a Profile/Binding owned by another Team must not be applicable")
 	}
 }
+
+func TestWebApplicableAutonomyComposesOrganizationAndTeamPolicies(t *testing.T) {
+	targetOwner := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	scope := webFactsTestScope("cluster-1", "uid-1", "team-1")
+	resolved := target.ResolvedTarget{Identity: target.TargetIdentity{
+		ClusterID: "cluster-1", Version: "v1", Resource: "pods", Kind: "Pod",
+		Namespace: "default", Name: "api", UID: "uid-1",
+	}}
+	organizationOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
+	organizationScope := scope
+	organizationScope.TeamID = ""
+	organizationPolicy := webFactsTestPolicy("organization-policy", organizationOwner, organizationScope)
+	teamPolicy := webFactsTestPolicy("team-policy", targetOwner, scope)
+
+	policies, bindings, profiles, err := webApplicableAutonomy(
+		[]autonomy.Policy{teamPolicy, organizationPolicy}, nil, nil, targetOwner, scope, "group-1", resolved,
+	)
+	if err != nil {
+		t.Fatalf("resolve composed Organization and Team policies: %v", err)
+	}
+	if len(policies) != 2 || policies[0].ID != "organization-policy" || policies[1].ID != "team-policy" {
+		t.Fatalf("Organization and Team policies were not both composed in canonical order: %+v", policies)
+	}
+	if len(bindings) != 0 || len(profiles) != 0 {
+		t.Fatalf("unexpected unreferenced bindings/profiles: bindings=%+v profiles=%+v", bindings, profiles)
+	}
+}
