@@ -62,7 +62,9 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 		return CreateRunReceipt{}, ErrUnavailable
 	}
 	digest, err := createRunRequestDigest(command)
-	if err != nil { return CreateRunReceipt{}, err }
+	if err != nil {
+		return CreateRunReceipt{}, err
+	}
 	if receipt, lookupErr := s.runs.ResolveCreateRunIdempotency(ctx, command.Owner, command.IdempotencyKey, digest); lookupErr == nil {
 		return receipt, nil
 	} else if !errors.Is(lookupErr, ErrNotFound) {
@@ -117,7 +119,7 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 		planSchemaVersion: p.Payload.CanonicalizationVersion, initiator: p.Payload.Provenance.Initiator,
 		trigger: p.Payload.Provenance, requestedBy: command.RequestedBy, correlationRef: command.CorrelationRef,
 		idempotencyKey: command.IdempotencyKey, requestDigest: digest,
-		requestCanonicalizationVersion:CanonicalizationVersion, requestDigestAlgorithm:DigestAlgorithm,
+		requestCanonicalizationVersion: CanonicalizationVersion, requestDigestAlgorithm: DigestAlgorithm,
 		state: RunQueued, version: 1,
 		createdAt: created, updatedAt: created, expiresAt: utc(p.Payload.Expiry.CommitExpiresAt),
 	}
@@ -159,13 +161,13 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 }
 
 type createRunDigestEnvelope struct {
-	Domain         string        `json:"domain"`
-	Version        uint32        `json:"version"`
-	Algorithm      string        `json:"algorithm"`
-	Owner          OwnerScope    `json:"owner"`
-	PlanID         string        `json:"plan_id"`
-	PlanDigest     string        `json:"plan_digest"`
-	Requester      plan.ActorRef `json:"requester"`
+	Domain     string        `json:"domain"`
+	Version    uint32        `json:"version"`
+	Algorithm  string        `json:"algorithm"`
+	Owner      OwnerScope    `json:"owner"`
+	PlanID     string        `json:"plan_id"`
+	PlanDigest string        `json:"plan_digest"`
+	Requester  plan.ActorRef `json:"requester"`
 }
 
 func createRunRequestDigest(c CreateRunCommand) (Digest, error) {
