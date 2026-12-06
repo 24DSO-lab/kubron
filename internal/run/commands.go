@@ -158,8 +158,9 @@ func (c TransitionStepCommand) Validate() error {
 		!validOpaqueID(string(c.CommandID)) || !validDigest(c.CommandDigest) || c.Transition.at.IsZero() {
 		return ErrInvalid
 	}
-	if (c.WorkerID=="") != (c.FencingToken==0 || c.LeaseRevision==0) ||
-		(c.WorkerID!="" && (!validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0)) {
+	if c.WorkerID=="" {
+		if c.FencingToken!=0 || c.LeaseRevision!=0 { return ErrInvalid }
+	} else if !validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 || c.LeaseRevision==0 {
 		return ErrInvalid
 	}
 	expected,err:=TransitionStepCommandDigest(c)
@@ -255,7 +256,9 @@ func (c ReconcileCommand) Validate() error {
 		return ErrInvalid
 	}
 	switch c.Outcome {
-	case StepPending, StepSucceeded, StepFailed, StepRetryWait, StepBlocked, StepUnknown:
+	case StepPending,StepSucceeded,StepFailed,StepRetryWait,StepBlocked:
+	case StepUnknown:
+		if !validOpaqueID(c.ReasonCode) { return ErrInvalid }
 	default:
 		return ErrInvalid
 	}
