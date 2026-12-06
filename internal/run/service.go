@@ -61,6 +61,11 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	if err:=p.Validate(); err!=nil { return CreateRunReceipt{},fmt.Errorf("%w: invalid committed plan",ErrPlanMismatch) }
 	now:=utc(s.clock())
 	if !now.Before(p.Payload.Expiry.CommitExpiresAt) { return CreateRunReceipt{},ErrPlanMismatch }
+	switch p.Payload.Provenance.TriggerKind {
+	case "manual","api":
+	default:
+		return CreateRunReceipt{},ErrPlanMismatch
+	}
 	approvals,err:=s.plans.ListApprovals(ctx,command.Owner,p.ID)
 	if err!=nil { return CreateRunReceipt{},mapPlanError(err) }
 	effective,err:=plan.EffectiveApproval(p,approvals,now)
