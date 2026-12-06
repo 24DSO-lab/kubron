@@ -393,9 +393,8 @@ jobs:
   vulncheck:
     name: Vulnerabilities (govulncheck)
     needs: changes
-    # Job не блокирует (continue-on-error ниже), поэтому на каждый PR не нужен:
-    # гоняется на push в ветки и при вызове из release.yml
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.code != 'false' }}
+    # Security gate runs for pull requests as well as branch pushes and releases.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -412,7 +411,6 @@ jobs:
         with:
           scope: misc
       - name: govulncheck
-        continue-on-error: true
         # Версия зафиксирована: @latest качается каждый раз и недетерминирован
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
