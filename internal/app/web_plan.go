@@ -115,13 +115,9 @@ func (w webPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context, act
 	if err != nil || user == nil || user.ID != actor.ID || user.Disabled || user.MustChangePassword {
 		return plan.OwnerScope{}, plan.ErrForbidden
 	}
-	required := auth.PermRead
-	switch action {
-	case plan.ActionDraftRead, plan.ActionPlanRead, plan.ActionApprovalRead:
-	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionCommit, plan.ActionApprovalAppend:
-		required = auth.PermOperate
-	default:
-		return plan.OwnerScope{}, plan.ErrForbidden
+	required, err := planPermissionForAction(action)
+	if err != nil {
+		return plan.OwnerScope{}, err
 	}
 	pg, ok := w.app.postgresStore()
 	if !ok || owner.OrganizationID != pg.OrgID() {
