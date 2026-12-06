@@ -368,6 +368,18 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 			return Step{}, ErrInvalidTransition
 		}
 	}
+	if s.state == StepUnknown {
+		switch transition.next {
+		case StepBlocked,StepSucceeded,StepFailed,StepRetryWait:
+			if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
+				!validOpaqueID(string(transition.recoveryLease.owner)) ||
+				!transition.at.Before(transition.recoveryLease.expiresAt) ||
+				transition.recoveryLease.fencing<=s.lastFencingToken ||
+				transition.recoveryLease.revision<=s.lastLeaseRevision {
+				return Step{},ErrLeaseLost
+			}
+		}
+	}
 	if transition.next == StepExecuting && (!transition.dispatchCommitted || transition.attempt == nil ||
 		transition.attempt.id != s.lastAttemptID || transition.attempt.stepID != s.id ||
 		transition.attempt.workerID != s.lease.owner || transition.attempt.fencingToken != s.lease.fencing ||
@@ -425,6 +437,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.lease = *transition.recoveryLease
 		next.lastFencingToken = transition.recoveryLease.fencing
 		next.lastLeaseRevision = transition.recoveryLease.revision
+	}
+	if s.state==StepUnknown && transition.recoveryLease!=nil {
+		next.lastFencingToken=transition.recoveryLease.fencing
+		next.lastLeaseRevision=transition.recoveryLease.revision
 	}
 	if transition.next == StepExecuting {
 		next.dispatchCommitted = true
