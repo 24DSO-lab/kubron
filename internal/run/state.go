@@ -153,7 +153,42 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 	if transition.reasonCode != "" {
 		next.lastErrorCode = transition.reasonCode
 	}
+	if err:=validateRunOutcomeTransition(next,transition.next); err!=nil { return Run{},err }
 	return next, nil
+}
+
+func (r Run) UpdateOutcomeSummary(expected uint64, summary OutcomeSummary, at time.Time) (Run,error) {
+	if expected==0 || r.version!=expected { return Run{},ErrVersionConflict }
+	if r.state.Terminal() || summary.Total()>len(r.stepIDs) || summary.hasUnknown!=(summary.unknown>0) || at.IsZero() || utc(at).Before(r.updatedAt) {
+		return Run{},ErrInvalid
+	}
+	next:=r
+	next.outcome=summary
+	next.version++
+	next.updatedAt=utc(at)
+	return next,nil
+}
+
+func validateRunOutcomeTransition(r Run,target RunState) error {
+	total:=len(r.stepIDs)
+	s:=r.outcome
+	switch target {
+	case RunSucceeded:
+		if s.succeeded!=total || s.failed+s.blocked+s.unknown+s.cancelled!=0 { return ErrInvalidTransition }
+	case RunPartiallySucceeded:
+		if s.succeeded==0 || s.unknown!=0 || s.Total()!=total { return ErrInvalidTransition }
+	case RunFailed:
+		if s.succeeded!=0 || s.failed!=total || s.unknown!=0 { return ErrInvalidTransition }
+	case RunCancelled:
+		if s.succeeded!=0 || s.unknown!=0 || s.cancelled!=total { return ErrInvalidTransition }
+	case RunUnknown:
+		if s.unknown==0 { return ErrInvalidTransition }
+	case RunVerifying:
+		if s.Total()!=total || s.unknown!=0 { return ErrInvalidTransition }
+	case RunQueued:
+		if s.unknown!=0 { return ErrInvalidTransition }
+	}
+	return nil
 }
 
 func (s Step) Transition(expected uint64, transition StepTransition) (Step, error) {
