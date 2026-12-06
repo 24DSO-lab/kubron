@@ -262,9 +262,9 @@ func (c ReconcileCommand) Validate() error {
 		return ErrInvalid
 	}
 	switch c.Outcome {
-	case StepInterrupted,StepPending,StepSucceeded,StepFailed,StepRetryWait,StepBlocked:
-	case StepUnknown,StepInterrupted,StepBlocked:
+	case StepInterrupted,StepUnknown,StepBlocked:
 		if !validOpaqueID(c.ReasonCode) { return ErrInvalid }
+	case StepPending,StepSucceeded,StepFailed,StepRetryWait:
 	default:
 		return ErrInvalid
 	}
