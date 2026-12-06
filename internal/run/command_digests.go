@@ -79,10 +79,11 @@ func ReconcileCommandDigest(c ReconcileCommand)(Digest,error) {
 		WorkerID WorkerID
 		FencingToken uint64
 		EvidenceRef string
+		AuditEventID string
 		Outcome StepState
 		ReasonCode string
 		ReconciledAt string
-	}{c.Owner,c.RunID,c.StepID,c.ExpectedRunVersion,c.ExpectedStepVersion,c.LeaseRevision,c.WorkerID,c.FencingToken,c.EvidenceRef,c.Outcome,c.ReasonCode,
+	}{c.Owner,c.RunID,c.StepID,c.ExpectedRunVersion,c.ExpectedStepVersion,c.LeaseRevision,c.WorkerID,c.FencingToken,c.EvidenceRef,c.AuditEventID,c.Outcome,c.ReasonCode,
 		c.ReconciledAt.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")})
 }
 func UpdateOutcomeSummaryCommandDigest(c UpdateOutcomeSummaryCommand)(Digest,error) {
