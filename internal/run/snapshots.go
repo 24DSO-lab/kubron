@@ -216,7 +216,6 @@ func RestoreAttempt(s AttemptSnapshot) (Attempt,error) {
 		!validOpaqueID(s.ActionID) || s.ActionVersion==0 || !validDigest(s.InputDigest) ||
 		!validOpaqueID(string(s.WorkerID)) || s.FencingToken==0 || s.IntentAt.IsZero() ||
 		!s.DispatchCommittedAt.IsZero() && s.DispatchCommittedAt.Before(s.IntentAt) ||
-		!s.DispatchCommittedAt.IsZero() && !validOpaqueID(s.OutcomeRef) ||
 		s.VerificationRef!="" && !validOpaqueID(s.VerificationRef) ||
 		s.ResultCode!="" && !validOpaqueID(s.ResultCode) {
 		return Attempt{},fmt.Errorf("%w: invalid persisted Attempt",ErrInvalid)
