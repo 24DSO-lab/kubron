@@ -61,6 +61,13 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 		}
 		return CreateRunReceipt{}, ErrUnavailable
 	}
+	digest, err := createRunRequestDigest(command)
+	if err != nil { return CreateRunReceipt{}, err }
+	if receipt, lookupErr := s.runs.ResolveCreateRunIdempotency(ctx, command.Owner, command.IdempotencyKey, digest); lookupErr == nil {
+		return receipt, nil
+	} else if !errors.Is(lookupErr, ErrNotFound) {
+		return CreateRunReceipt{}, lookupErr
+	}
 	p, err := s.plans.GetPlan(ctx, command.Owner, command.PlanID)
 	if err != nil {
 		return CreateRunReceipt{}, mapPlanError(err)
@@ -99,10 +106,6 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 		if err := s.actions.ValidatePhase4Action(ctx, p.Payload.CatalogVersion, action.Action); err != nil {
 			return CreateRunReceipt{}, ErrPlanMismatch
 		}
-	}
-	digest, err := createRunRequestDigest(command, p)
-	if err != nil {
-		return CreateRunReceipt{}, err
 	}
 	runID, err := s.newID()
 	if err != nil || !validOpaqueID(runID) {
@@ -163,14 +166,11 @@ type createRunDigestEnvelope struct {
 	PlanID         string        `json:"plan_id"`
 	PlanDigest     string        `json:"plan_digest"`
 	Requester      plan.ActorRef `json:"requester"`
-	TriggerKind    string        `json:"trigger_kind"`
-	TriggerRef     string        `json:"trigger_ref,omitempty"`
 }
 
-func createRunRequestDigest(c CreateRunCommand, p plan.Plan) (Digest, error) {
+func createRunRequestDigest(c CreateRunCommand) (Digest, error) {
 	envelope := createRunDigestEnvelope{Domain: "kubron.run.create", Version: CanonicalizationVersion,
-		Algorithm: DigestAlgorithm, Owner: c.Owner, PlanID: p.ID, PlanDigest: p.Digest, Requester: c.RequestedBy,
-		TriggerKind: p.Payload.Provenance.TriggerKind, TriggerRef: p.Payload.Provenance.TriggerRef}
+		Algorithm: DigestAlgorithm, Owner: c.Owner, PlanID: c.PlanID, PlanDigest: string(c.PlanDigest), Requester: c.RequestedBy}
 	body, err := json.Marshal(envelope)
 	if err != nil {
 		return "", fmt.Errorf("%w: create digest", ErrInvalid)
