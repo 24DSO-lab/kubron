@@ -874,8 +874,8 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil {
 		t.Fatalf("normalize target-B Plan operation: %v", err)
 	}
-	teamBPayload := plan.Payload{Operation: teamBOperation, Target: plan.TargetBinding{SnapshotRef: teamBSnapshot.ID}}
-	targetBDraft, err := targetBOperator.CreatePlanDraft(teamBPayload)
+	targetBPlanPayload := plan.Payload{Operation: teamBOperation, Target: plan.TargetBinding{SnapshotRef: teamBSnapshot.ID}}
+	targetBDraft, err := targetBOperator.CreatePlanDraft(targetBPlanPayload)
 	if err != nil {
 		t.Fatalf("CreatePlanDraft for target B while active cluster is A: %v", err)
 	}
@@ -891,7 +891,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err := targetBOperator.auth.AuthorizeCluster(auth.PermOperate, "web-plan-team-b-cluster"); err != nil {
 		t.Fatalf("changing active cluster revoked PermOperate on target cluster B: %v", err)
 	}
-	targetBUpdated, err := targetBOperator.UpdatePlanDraft(targetBDraft.ID, targetBDraft.Revision, teamBPayload)
+	targetBUpdated, err := targetBOperator.UpdatePlanDraft(targetBDraft.ID, targetBDraft.Revision, targetBPlanPayload)
 	if err != nil || targetBUpdated.Revision != targetBDraft.Revision+1 {
 		t.Fatalf("UpdatePlanDraft for target B after active cluster switch: draft=%+v err=%v", targetBUpdated, err)
 	}
@@ -905,7 +905,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err := targetBOperator.auth.AuthorizeCluster(auth.PermOperate, "web-plan-team-b-cluster"); err == nil {
 		t.Fatal("target-B operator retained PermOperate after revocation")
 	}
-	if _, err := targetBOperator.UpdatePlanDraft(targetBDraft.ID, targetBUpdated.Revision, teamBPayload); !errors.Is(err, plan.ErrForbidden) {
+	if _, err := targetBOperator.UpdatePlanDraft(targetBDraft.ID, targetBUpdated.Revision, targetBPlanPayload); !errors.Is(err, plan.ErrForbidden) {
 		t.Fatalf("next protected Web Plan operation after target-B revocation = %v, want plan.ErrForbidden", err)
 	}
 	ReleaseView(targetBOperator)
