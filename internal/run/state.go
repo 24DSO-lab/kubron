@@ -159,7 +159,11 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 
 func (r Run) UpdateOutcomeSummary(expected uint64, summary OutcomeSummary, at time.Time) (Run,error) {
 	if expected==0 || r.version!=expected { return Run{},ErrVersionConflict }
-	if r.state.Terminal() || summary.Total()>len(r.stepIDs) || summary.hasUnknown!=(summary.unknown>0) || at.IsZero() || utc(at).Before(r.updatedAt) {
+	switch r.state {
+	case RunRunning,RunVerifying,RunCancelRequested,RunBlocked,RunInterrupted,RunUnknown:
+	default: return Run{},ErrInvalid
+	}
+	if summary.Total()>len(r.stepIDs) || summary.hasUnknown!=(summary.unknown>0) || at.IsZero() || utc(at).Before(r.updatedAt) {
 		return Run{},ErrInvalid
 	}
 	next:=r
