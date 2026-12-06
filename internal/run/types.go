@@ -115,31 +115,33 @@ func (l Lease) Empty() bool {
 }
 
 type OutcomeSummary struct {
-	succeeded int
-	failed int
-	blocked int
-	unknown int
+	succeeded  int
+	failed     int
+	blocked    int
+	unknown    int
 	hasUnknown bool
 }
 
-func NewOutcomeSummary(succeeded,failed,blocked,unknown int)(OutcomeSummary,error) {
-	if succeeded<0 || failed<0 || blocked<0 || unknown<0 { return OutcomeSummary{},ErrInvalid }
-	return OutcomeSummary{succeeded:succeeded,failed:failed,blocked:blocked,unknown:unknown,hasUnknown:unknown>0},nil
+func NewOutcomeSummary(succeeded, failed, blocked, unknown int) (OutcomeSummary, error) {
+	if succeeded < 0 || failed < 0 || blocked < 0 || unknown < 0 {
+		return OutcomeSummary{}, ErrInvalid
+	}
+	return OutcomeSummary{succeeded: succeeded, failed: failed, blocked: blocked, unknown: unknown, hasUnknown: unknown > 0}, nil
 }
-func (s OutcomeSummary) Succeeded() int { return s.succeeded }
-func (s OutcomeSummary) Failed() int { return s.failed }
-func (s OutcomeSummary) Blocked() int { return s.blocked }
-func (s OutcomeSummary) Unknown() int { return s.unknown }
-func (s OutcomeSummary) Total() int { return s.succeeded+s.failed+s.blocked+s.unknown }
+func (s OutcomeSummary) Succeeded() int          { return s.succeeded }
+func (s OutcomeSummary) Failed() int             { return s.failed }
+func (s OutcomeSummary) Blocked() int            { return s.blocked }
+func (s OutcomeSummary) Unknown() int            { return s.unknown }
+func (s OutcomeSummary) Total() int              { return s.succeeded + s.failed + s.blocked + s.unknown }
 func (s OutcomeSummary) HasUnknownOutcome() bool { return s.hasUnknown }
-func (s OutcomeSummary) MarshalJSON() ([]byte,error) {
+func (s OutcomeSummary) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Succeeded int `json:"succeeded"`
-		Failed int `json:"failed"`
-		Blocked int `json:"blocked"`
-		Unknown int `json:"unknown"`
+		Succeeded  int  `json:"succeeded"`
+		Failed     int  `json:"failed"`
+		Blocked    int  `json:"blocked"`
+		Unknown    int  `json:"unknown"`
 		HasUnknown bool `json:"has_unknown_outcome"`
-	}{s.succeeded,s.failed,s.blocked,s.unknown,s.hasUnknown})
+	}{s.succeeded, s.failed, s.blocked, s.unknown, s.hasUnknown})
 }
 
 type Run struct {
