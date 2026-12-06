@@ -656,15 +656,15 @@ func TestInterruptedRecoveryUsesNewFencingAndPreservesDispatchClassification(t *
 	if err != nil {
 		t.Fatalf("recovery classification rejected: %v", err)
 	}
+	if s.State() != StepInterrupted || !s.DispatchCommitted() || s.Lease().Purpose() != LeaseReconciliation ||
+		s.LastFencingToken() != 3 || s.LeaseRevision() != 4 {
+		t.Fatal("interrupted classification lost dispatch marker or recovery fencing")
+	}
+	unknown, _ := NewStepTransition(StepUnknown, "dispatch_outcome_unresolved", now.Add(3*time.Second))
 	if _, err := s.Transition(5, unknown); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unknown without reconciliation evidence accepted: %v", err)
 	}
 	unknown = unknown.WithVerification("evidence-1", "audit-reconcile-1")
-		t.Fatal("interrupted classification lost dispatch marker or recovery fencing")
-	}
-	unknown, _ := NewStepTransition(StepUnknown, "dispatch_outcome_unresolved", now.Add(3*time.Second))
-	if _,err:=s.Transition(5,unknown); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown without reconciliation evidence accepted: %v",err) }
-	unknown=unknown.WithVerification("evidence-1","audit-reconcile-1")
 	s, err = s.Transition(5, unknown)
 	if err != nil {
 		t.Fatalf("dispatched interrupted Step did not become unknown: %v", err)
