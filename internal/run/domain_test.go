@@ -838,7 +838,7 @@ func TestRunCancellationAggregatesWithoutInventingCancelledStepState(t *testing.
 		t.Fatalf("successful Step plus cancelled remainder did not aggregate partial: state=%s err=%v",got.State(),err)
 	}
 	r=newCancelRequested()
-	failed,_:=NewOutcomeSummary(0,1,0,0)
+	failed,_:=NewOutcomeSummary(0,1,1,0)
 	r.outcome=failed
 	toFailed,_:=NewRunTransition(RunFailed,"failed",now.Add(2*time.Second))
 	if got,err:=r.Transition(2,toFailed); err!=nil || got.State()!=RunFailed {
