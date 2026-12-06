@@ -320,8 +320,20 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	}
 	if s.lease.purpose==LeaseExecution {
 		switch transition.next {
-		case StepPreconditionCheck,StepBlocked,StepFailed,StepVerificationPending,StepUnknown,StepRetryWait:
-			if !transition.at.Before(s.lease.expiresAt) { return Step{},ErrLeaseLost }
+		case StepPreconditionCheck,StepBlocked,StepFailed,StepVerificationPending,StepSucceeded,StepUnknown,StepRetryWait:
+			expiredCancelReconciliation := s.state==StepCancelRequested && transition.next==StepUnknown &&
+				!transition.at.Before(s.lease.expiresAt) && transition.recoveryLease!=nil
+			if !transition.at.Before(s.lease.expiresAt) && !expiredCancelReconciliation {
+				return Step{},ErrLeaseLost
+			}
+		}
+	}
+	if s.state==StepCancelRequested && s.dispatchCommitted && transition.next==StepUnknown &&
+		!s.lease.Empty() && !transition.at.Before(s.lease.expiresAt) {
+		if transition.recoveryLease==nil || transition.recoveryLease.purpose!=LeaseReconciliation ||
+			!validOpaqueID(string(transition.recoveryLease.owner)) || !transition.at.Before(transition.recoveryLease.expiresAt) ||
+			transition.recoveryLease.fencing<=s.lastFencingToken || transition.recoveryLease.revision<=s.lastLeaseRevision {
+			return Step{},ErrLeaseLost
 		}
 	}
 	if transition.at.IsZero() || transition.at.Before(s.updatedAt) {
@@ -452,6 +464,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.lastLeaseRevision = transition.recoveryLease.revision
 	}
 	if s.state==StepUnknown && transition.recoveryLease!=nil {
+		next.lastFencingToken=transition.recoveryLease.fencing
+		next.lastLeaseRevision=transition.recoveryLease.revision
+	}
+	if s.state==StepCancelRequested && transition.next==StepUnknown && transition.recoveryLease!=nil {
 		next.lastFencingToken=transition.recoveryLease.fencing
 		next.lastLeaseRevision=transition.recoveryLease.revision
 	}
