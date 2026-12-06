@@ -245,3 +245,21 @@ Release-blocking tests for both adapters unless marked PostgreSQL-specific:
 ### 10. Phase 4 exclusions
 
 No Kubernetes write Actions, scheduler, periodic schedules, autonomous execution, cross-cluster orchestration, parent/sub-runs, goal decomposition, general compensation, shell/kubectl/scripts execution, plugin runtime/dynamic Action loading or Desktop daemon. Reserved compensation states are data vocabulary only. A Phase 4 Action Adapter may perform only read-only or side-effect-free calls.
+
+
+### Contract clarifications: Step cancellation and four-lane ownership
+
+A Step's cancel_requested state is intentionally overloaded as the durable cancellation marker because the Phase 4 Step vocabulary has no separate cancelled state. Its meaning is determined by the durable dispatch marker:
+- If dispatch has not begun, cancel_requested is settled and terminal for that Step: it records that the Step was not invoked. pending, retry_wait, blocked, claimed and precondition_check may transition to cancel_requested on Run cancellation, subject to the same fencing/expected-version checks for a claimed Step.
+- If dispatch may have begun, cancel_requested is nonterminal: the current Attempt must be verified/reconciled and then transitions to succeeded, failed or unknown. It must not be reported as cancelled while the external outcome is unresolved.
+- A Run may become cancelled only when all never-dispatched Steps are durably marked cancel_requested, no in-flight Attempt remains and no required Step succeeded. If any Step succeeded, aggregate to partially_succeeded; if any outcome is unresolved, aggregate to unknown.
+
+An empty Plan action list is not executable and CreateRun rejects it with ErrPlanMismatch. The immutable Step manifest is created in the same logical commit as the Run and idempotency record.
+
+Four parallel implementation lanes have exclusive ownership:
+1. **Run/Step Domain:** internal/run/*.go excluding engine and adapter subpackages; domain unit/contract tests. Owns records, typed errors, commands, ports, transition functions and canonical CreateRun request digest. No storage implementation.
+2. **File Persistence:** internal/run/filestore/*.go and its tests only. Reuses existing internal/revisioncoord and internal/store/filejournal; may request a narrow shared-store constructor/wiring change through the integration owner but must not edit domain contracts or pgstore.
+3. **PostgreSQL Persistence:** internal/pgstore/run*.go, internal/pgstore/migrations/0029_run_step.*.sql and PostgreSQL repository tests. Reuses existing Store pool and migration runner; no separate connection pool or domain package.
+4. **Shared Execution Engine:** internal/run/engine/*.go, internal/app/run.go, internal/app/run_runtime.go and focused engine/app/server integration tests. Owns Runner/Action Adapter boundary, security gate orchestration, Critical Audit sequencing, worker loops and platform lifecycle wiring. It consumes frozen domain ports and does not edit persistence adapters or state machine definitions.
+
+Shared integration files outside these exclusive paths require a designated integrator and must not be edited concurrently. The only cross-lane contract change requires review by all four lane owners before implementation continues.

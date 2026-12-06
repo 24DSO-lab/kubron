@@ -148,3 +148,12 @@ Run/Step records are durable source of truth. Events and WebSocket messages carr
 The application service exposes create/get/list/cancel operations with explicit tenant and actor resolution. HTTP request context is used only for the request itself; it is not the long-lived worker lifetime. Web worker lifetime is server process context. Desktop worker lifetime is root App process context, not planCtx, session view or window lifecycle. Process shutdown stops local work; restart performs recovery.
 
 Phase 4 exposes no write Action allowlist. Read-only and side-effect-free Action adapters only.
+
+
+### Audit outcome ordering clarification
+
+Critical Audit and Run/Step persistence are independent durable systems; they cannot be made atomic by sequential calls. Therefore a verified Step outcome is first stored as a provisional result while the Step remains verification_pending, including the intended CriticalOutcome digest and EventID. The Engine then appends the CriticalOutcome using the existing idempotent audit contract. Only after AppendOutcome is confirmed durable may the fenced Step transition to succeeded or failed and the Run aggregate advance.
+
+If AppendOutcome is ambiguous or fails, the Step is classified unknown with reason audit_outcome_pending (or retains an equivalent durable pending-audit marker that recovery must classify as unknown); it is never exposed as succeeded/failed. Recovery reads GetOutcome: if the exact intended outcome exists, it finalizes the Step; if absent, it retries only the idempotent audit append for the already verified result, never the external Action; if conflicting, it fails closed as an integrity incident. If the audit outcome exists but the final Step transition failed, recovery reads the durable provisional result and audit outcome, then completes the same transition with its original command ID/digest.
+
+Audit intent failure occurs before dispatch and therefore leaves the Step undispatched; it is blocked/unavailable, not unknown external outcome. Audit intent lookup/append replay must compare the complete event digest. A CriticalOutcome with CriticalUnknown is used only when action-specific reconciliation establishes that the external result is genuinely unknown; absence of an outcome record is not itself an outcome.
