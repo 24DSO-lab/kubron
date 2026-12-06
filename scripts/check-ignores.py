@@ -59,13 +59,16 @@ def check_osv(path: pathlib.Path, today: dt.date) -> list[str]:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     for i, v in enumerate(data.get("IgnoredVulns", []), 1):
         where = f"{path.name}: IgnoredVulns #{i} ({v.get('id', '?')})"
-        until = v.get("ignoreUntil")
+        # OSV Scanner renamed ignoreUntil to effectiveUntil; accept the legacy
+        # key for existing repositories, but prefer the current spelling.
+        field = "effectiveUntil" if "effectiveUntil" in v else "ignoreUntil"
+        until = v.get(field)
         if until is None:
-            errors.append(f"{where}: нет ignoreUntil")
+            errors.append(f"{where}: нет effectiveUntil")
         else:
             d = until.date() if isinstance(until, dt.datetime) else until
             if not isinstance(d, dt.date):
-                errors.append(f"{where}: ignoreUntil не дата")
+                errors.append(f"{where}: {field} не дата")
             elif d < today:
                 errors.append(f"{where}: срок {d} истёк")
             elif (d - today).days > MAX_DAYS:
