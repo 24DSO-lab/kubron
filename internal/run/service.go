@@ -78,7 +78,8 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	if err != nil {
 		return CreateRunReceipt{}, ErrPlanMismatch
 	}
-	if !p.Owner.Equal(command.Owner) || p.ID != command.PlanID || Digest(p.Digest) != command.PlanDigest {
+	if !p.Owner.Equal(command.Owner) || p.ID != command.PlanID || Digest(p.Digest) != command.PlanDigest ||
+		p.Payload.Provenance != command.Provenance {
 		return CreateRunReceipt{}, ErrPlanMismatch
 	}
 	if err := p.Validate(); err != nil {
@@ -167,12 +168,23 @@ type createRunDigestEnvelope struct {
 	Owner      OwnerScope    `json:"owner"`
 	PlanID     string        `json:"plan_id"`
 	PlanDigest string        `json:"plan_digest"`
+	Trigger    struct {
+		Initiator plan.ActorRef `json:"initiator"`
+		Kind string `json:"kind"`
+		Ref string `json:"ref,omitempty"`
+	} `json:"trigger"`
 	Requester  plan.ActorRef `json:"requester"`
 }
 
 func createRunRequestDigest(c CreateRunCommand) (Digest, error) {
 	envelope := createRunDigestEnvelope{Domain: "kubron.run.create", Version: CanonicalizationVersion,
-		Algorithm: DigestAlgorithm, Owner: c.Owner, PlanID: c.PlanID, PlanDigest: string(c.PlanDigest), Requester: c.RequestedBy}
+		Algorithm: DigestAlgorithm, Owner: c.Owner, PlanID: c.PlanID, PlanDigest: string(c.PlanDigest),
+		Trigger: struct {
+			Initiator plan.ActorRef `json:"initiator"`
+			Kind string `json:"kind"`
+			Ref string `json:"ref,omitempty"`
+		}{c.Provenance.Initiator, c.Provenance.TriggerKind, c.Provenance.TriggerRef},
+		Requester: c.RequestedBy}
 	body, err := json.Marshal(envelope)
 	if err != nil {
 		return "", fmt.Errorf("%w: create digest", ErrInvalid)
