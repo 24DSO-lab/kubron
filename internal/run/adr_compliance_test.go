@@ -52,7 +52,10 @@ func TestDomainSnapshotsRoundTripAndRejectCorruption(t *testing.T) {
 	now := testTime()
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	run := Run{id: "run-1", owner: owner, planID: "plan-1", planDigest: digestValue("plan"),
-		planSchemaVersion: 1, idempotencyKey: "launch-1", requestDigest: digestValue("request"),
+		planSchemaVersion: 1, initiator: plan.ActorRef{Kind: "user", ID: "actor-1"},
+		trigger: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "actor-1"}, TriggerKind: "manual", CreatedAt: now},
+		requestedBy: plan.ActorRef{Kind: "user", ID: "actor-1"},
+		idempotencyKey: "launch-1", requestDigest: digestValue("request"),
 		requestCanonicalizationVersion: CanonicalizationVersion, requestDigestAlgorithm: DigestAlgorithm,
 		state: RunQueued, version: 1, createdAt: now, updatedAt: now, expiresAt: now.Add(time.Hour),
 		stepIDs: []StepID{"step-1"}, manifestDigest: digestValue("manifest")}
