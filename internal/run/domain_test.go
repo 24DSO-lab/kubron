@@ -435,3 +435,57 @@ func TestRunTerminalAggregationRejectsPartialOrUnknownOutcomes(t *testing.T) {
 	toUnknown,_:=NewRunTransition(RunUnknown,"outcome_unknown",now.Add(time.Second))
 	if got,err:=r.Transition(1,toUnknown); err!=nil || got.State()!=RunUnknown { t.Fatalf("unknown aggregate rejected: %v",err) }
 }
+
+func TestTypedCommandDigestsBindVersionAndTransition(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	at:=testTime().Add(time.Second)
+	transition,_:=NewRunTransition(RunRunning,"",at)
+	cmd:=TransitionRunCommand{Owner:owner,RunID:"run-1",ExpectedVersion:4,CommandID:"cmd-1",Transition:transition}
+	digest,err:=TransitionRunCommandDigest(cmd); if err!=nil { t.Fatal(err) }
+	cmd.CommandDigest=digest
+	if err:=cmd.Validate(); err!=nil { t.Fatalf("valid command rejected: %v",err) }
+	cmd.ExpectedVersion++
+	if err:=cmd.Validate(); !errors.Is(err,ErrInvalid) { t.Fatalf("changed expected version retained old digest: %v",err) }
+}
+
+func TestCreateRunRejectsCrossTenantPlanAndUnauthorizedRequester(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	other:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-2"}
+	reader:=&testPlanReader{p:validCommittedPlan(t,other,0)}
+	auth:=&allowRunAuthorizer{}
+	repo:=&captureRunRepository{}
+	svc,err:=NewCreateRunService(CreateRunServiceDeps{Plans:reader,Authorizer:auth,Actions:&allowActionValidator{},Runs:repo,
+		Clock:func()time.Time{return testTime().Add(2*time.Second)}})
+	if err!=nil { t.Fatal(err) }
+	cmd:=CreateRunCommand{Owner:owner,PlanID:reader.p.ID,PlanDigest:Digest(reader.p.Digest),
+		RequestedBy:plan.ActorRef{Kind:"user",ID:"operator"},IdempotencyKey:"launch-1"}
+	if _,err:=svc.CreateRun(context.Background(),cmd); !errors.Is(err,ErrPlanMismatch) { t.Fatalf("cross-tenant Plan accepted: %v",err) }
+	if repo.calls!=0 { t.Fatal("cross-tenant Plan reached repository") }
+	auth.err=ErrForbidden
+	reader.p=validCommittedPlan(t,owner,0)
+	cmd.PlanDigest=Digest(reader.p.Digest)
+	reader.reads=0
+	if _,err:=svc.CreateRun(context.Background(),cmd); !errors.Is(err,ErrForbidden) { t.Fatalf("unauthorized requester accepted: %v",err) }
+	if reader.reads!=0 || repo.calls!=0 { t.Fatal("Plan read or create happened before authorization") }
+}
+
+func TestCommittedPlanCloneDetachesMutableSlices(t *testing.T) {
+	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
+	original:=validCommittedPlan(t,owner,0)
+	cloned,err:=cloneCommittedPlan(original); if err!=nil { t.Fatal(err) }
+	original.Payload.Operation.Actions[0].Action.ID="mutated-action"
+	original.Payload.Identities[0].ClusterID="mutated-cluster"
+	if cloned.Payload.Operation.Actions[0].Action.ID!="action-1" || cloned.Payload.Identities[0].ClusterID!="cluster-1" {
+		t.Fatal("committed Plan snapshot aliases mutable source slices")
+	}
+	if err:=cloned.Validate(); err!=nil { t.Fatalf("cloned immutable Plan no longer validates: %v",err) }
+}
+
+func TestRunCannotExpireBeforePlanExpiry(t *testing.T) {
+	now:=testTime()
+	r:=Run{id:"run-1",state:RunQueued,version:1,createdAt:now,updatedAt:now,expiresAt:now.Add(time.Hour)}
+	expired,_:=NewRunTransition(RunExpired,"expired",now.Add(time.Minute))
+	if _,err:=r.Transition(1,expired); !errors.Is(err,ErrInvalidTransition) { t.Fatalf("Run expired early: %v",err) }
+	expired,_=NewRunTransition(RunExpired,"expired",now.Add(time.Hour))
+	if _,err:=r.Transition(1,expired); err!=nil { t.Fatalf("Run did not expire at Plan expiry: %v",err) }
+}
