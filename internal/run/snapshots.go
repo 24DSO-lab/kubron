@@ -4,7 +4,6 @@
 package run
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -36,7 +35,7 @@ type RunSnapshot struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	CancelRequestedAt time.Time `json:"cancel_requested_at"`
 	CancelReasonCode string `json:"cancel_reason_code"`
-	StepIDs []StepID `json:"step_i_ds"`
+	StepIDs []StepID `json:"step_ids"`
 	ManifestDigest Digest `json:"manifest_digest"`
 	Succeeded int `json:"succeeded"`
 	Failed int `json:"failed"`
@@ -125,17 +124,17 @@ func RestoreRun(s RunSnapshot) (Run, error) {
 		s.RequestDigestAlgorithm != DigestAlgorithm || !validRunState(s.State) || s.Version == 0 ||
 		s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) || s.ExpiresAt.IsZero() || len(s.StepIDs) == 0 ||
 		s.ExpiresAt.Before(s.CreatedAt) || !validDigest(s.ManifestDigest) {
-		return Run{}, fmt.Errorf("%w: invalid persisted Run", ErrInvalid)
+		return Run{}, ErrInvalid
 	}
 	if s.State.Terminal() != !s.FinishedAt.IsZero() {
-		return Run{}, fmt.Errorf("%w: persisted Run terminal timestamp", ErrInvalid)
+		return Run{}, ErrInvalid
 	}
 	if s.State == RunCancelRequested && (s.CancelRequestedAt.IsZero() || !validOpaqueID(s.CancelReasonCode)) {
-		return Run{}, fmt.Errorf("%w: persisted Run cancellation", ErrInvalid)
+		return Run{}, ErrInvalid
 	}
 	if s.CancelRequestedAt.IsZero() != (s.CancelReasonCode == "") || s.CancelRequestedAt.After(s.UpdatedAt) ||
 		(!s.StartedAt.IsZero() && (s.StartedAt.Before(s.CreatedAt) || s.StartedAt.After(s.UpdatedAt))) {
-		return Run{}, fmt.Errorf("%w: persisted Run timestamps", ErrInvalid)
+		return Run{}, ErrInvalid
 	}
 	seen := make(map[StepID]struct{}, len(s.StepIDs))
 	for _, id := range s.StepIDs {
@@ -193,7 +192,7 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 		(s.IntentAuditEventID != "" && !validOpaqueID(s.IntentAuditEventID)) ||
 		(s.ResultCode != "" && !validOpaqueID(s.ResultCode)) ||
 		s.LastFencingToken < s.Lease.FencingToken || s.LastLeaseRevision < s.Lease.Revision {
-		return Step{}, fmt.Errorf("%w: invalid persisted Step", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	lease := Lease{}
 	if s.Lease.Owner != "" || !s.Lease.ExpiresAt.IsZero() || s.Lease.FencingToken != 0 || s.Lease.Revision != 0 || s.Lease.Purpose != "" {
@@ -206,56 +205,56 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 	switch s.State {
 	case StepClaimed, StepPreconditionCheck, StepExecuting, StepVerificationPending:
 		if lease.Empty() || lease.purpose != LeaseExecution {
-			return Step{}, fmt.Errorf("%w: persisted active Step lacks execution lease", ErrInvalid)
+			return Step{}, ErrInvalid
 		}
 	case StepCancelRequested:
 		if s.DispatchCommitted && (lease.Empty() || lease.purpose != LeaseExecution) {
-			return Step{}, fmt.Errorf("%w: dispatched cancellation lacks execution lease", ErrInvalid)
+			return Step{}, ErrInvalid
 		}
 	case StepInterrupted:
 		if s.DispatchCommitted || lease.Empty() || lease.purpose != LeaseReconciliation {
-			return Step{}, fmt.Errorf("%w: persisted interrupted Step lacks recovery lease", ErrInvalid)
+			return Step{}, ErrInvalid
 		}
 	case StepPending, StepBlocked, StepSucceeded, StepFailed, StepUnknown, StepRetryWait:
 		if !lease.Empty() {
-			return Step{}, fmt.Errorf("%w: persisted unowned Step retains lease", ErrInvalid)
+			return Step{}, ErrInvalid
 		}
 	}
 	if (s.State == StepExecuting || s.State == StepVerificationPending || s.State == StepUnknown ||
 		(s.State == StepCancelRequested && s.DispatchCommitted) || s.State == StepSucceeded ||
 		(s.State == StepFailed && s.DispatchCommitted)) &&
 		(!s.DispatchCommitted || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) {
-		return Step{}, fmt.Errorf("%w: persisted dispatched Step lacks Attempt intent", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if s.State == StepUnknown && (!validOpaqueID(s.UnknownReasonCode) ||
 		!validOpaqueID(s.VerificationRef) || !validOpaqueID(s.OutcomeAuditEventID)) {
-		return Step{}, fmt.Errorf("%w: persisted unknown Step lacks reconciliation evidence", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if s.State.TerminalWithoutDispatch() && s.DispatchCommitted {
-		return Step{}, fmt.Errorf("%w: invalid persisted pre-dispatch cancellation", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if s.State == StepCancelRequested && !s.DispatchCommitted && (!lease.Empty() || s.FinishedAt.IsZero()) {
-		return Step{}, fmt.Errorf("%w: invalid pre-dispatch cancellation record", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if (s.State == StepSucceeded || s.State == StepFailed) && s.FinishedAt.IsZero() {
-		return Step{}, fmt.Errorf("%w: terminal Step lacks finish time", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if s.DispatchCommitted && s.StartedAt.IsZero() {
-		return Step{}, fmt.Errorf("%w: dispatched Step lacks start time", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if (s.State == StepSucceeded || s.State == StepFailed) &&
 		(s.State == StepSucceeded || s.DispatchCommitted) &&
 		(!validOpaqueID(s.VerificationRef) || !validOpaqueID(s.OutcomeAuditEventID)) {
-		return Step{}, fmt.Errorf("%w: verified Step lacks verification/audit references", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if !s.StartedAt.IsZero() && (s.StartedAt.Before(s.CreatedAt) || s.StartedAt.After(s.UpdatedAt)) {
-		return Step{}, fmt.Errorf("%w: invalid Step start time", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if !s.FinishedAt.IsZero() && (s.FinishedAt.Before(s.CreatedAt) || s.FinishedAt.After(s.UpdatedAt)) {
-		return Step{}, fmt.Errorf("%w: invalid Step finish time", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	if s.State == StepRetryWait && (s.NextAttemptAt.IsZero() || !s.NextAttemptAt.After(s.UpdatedAt)) {
-		return Step{}, fmt.Errorf("%w: retry Step lacks future retry time", ErrInvalid)
+		return Step{}, ErrInvalid
 	}
 	return Step{
 		id: s.ID, owner: s.Owner, runID: s.RunID, ordinal: s.Ordinal, actionID: s.ActionID, actionVersion: s.ActionVersion,
@@ -284,7 +283,7 @@ func RestoreAttempt(s AttemptSnapshot) (Attempt, error) {
 		!s.DispatchCommittedAt.IsZero() && s.DispatchCommittedAt.Before(s.IntentAt) ||
 		s.VerificationRef != "" && (!validOpaqueID(s.VerificationRef) || s.OutcomeRef == "") ||
 		s.ResultCode != "" && (!validOpaqueID(s.ResultCode) || s.OutcomeRef == "") {
-		return Attempt{}, fmt.Errorf("%w: invalid persisted Attempt", ErrInvalid)
+		return Attempt{}, ErrInvalid
 	}
 	return Attempt{id: s.ID, stepID: s.StepID, number: s.Number, actionID: s.ActionID, actionVersion: s.ActionVersion,
 		inputDigest: s.InputDigest, workerID: s.WorkerID, fencingToken: s.FencingToken, intentAt: utc(s.IntentAt),
