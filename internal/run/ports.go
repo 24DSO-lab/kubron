@@ -52,6 +52,7 @@ type RunRepository interface {
 	RunReader
 	CreateRun(ctx context.Context, request CreateRunRequest) (CreateRunReceipt, error)
 	TransitionRun(ctx context.Context, command TransitionRunCommand) (TransitionRunReceipt, error)
+	UpdateOutcomeSummary(ctx context.Context, command UpdateOutcomeSummaryCommand) (TransitionRunReceipt, error)
 	RequestCancel(ctx context.Context, command CancelRunCommand) (CancelRunReceipt, error)
 }
 type StepRepository interface {
