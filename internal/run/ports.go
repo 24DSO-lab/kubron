@@ -1,0 +1,82 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package run
+
+import (
+	"context"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/plan"
+)
+
+// PlanReader exposes only committed immutable Plan reads and append-only approval history.
+type PlanReader interface {
+	GetPlan(ctx context.Context, owner OwnerScope, planID string) (plan.Plan, error)
+	ListApprovals(ctx context.Context, owner OwnerScope, planID string) ([]plan.ApprovalEvent, error)
+}
+
+// RunAuthorizer verifies that the authenticated requester may launch this tenant-owned Plan.
+// Owner is already resolved by the application boundary and is never trusted from an RPC payload.
+type RunAuthorizer interface {
+	AuthorizeCreateRun(ctx context.Context, requester plan.ActorRef, owner OwnerScope, planID string) error
+}
+
+// Phase4ActionValidator rejects Actions that are not in the frozen read-only/side-effect-free allowlist.
+// The domain owns this consumer port; the catalog adapter is implemented outside this package.
+type Phase4ActionValidator interface {
+	ValidatePhase4Action(ctx context.Context, catalogVersion string, action plan.ActionRef) error
+}
+
+type RunFilter struct {
+	States        []RunState
+	PlanID        string
+	CreatedAfter  time.Time
+	CreatedBefore time.Time
+}
+type PageCursor struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+type RunReader interface {
+	GetRun(ctx context.Context, owner OwnerScope, runID RunID) (Run, error)
+	ListRuns(ctx context.Context, owner OwnerScope, filter RunFilter, cursor PageCursor, limit int) ([]Run, PageCursor, error)
+}
+type StepReader interface {
+	GetStep(ctx context.Context, owner OwnerScope, stepID StepID) (Step, error)
+	ListSteps(ctx context.Context, owner OwnerScope, runID RunID, cursor PageCursor, limit int) ([]Step, PageCursor, error)
+}
+
+// RunRepository owns atomic persistence boundaries. CreateRun must insert the Run, the complete
+// ordered Step manifest, and the tenant-scoped idempotency record in one transaction. Reusing
+// (Owner, IdempotencyKey) with the same RequestDigest returns the original receipt; a different
+// digest returns ErrIdempotencyConflict. All command methods replay the original receipt for the
+// same CommandID/digest and reject a reused ID with different content.
+type RunRepository interface {
+	RunReader
+	ResolveCreateRunIdempotency(ctx context.Context, owner OwnerScope, key IdempotencyKey, digest Digest) (CreateRunReceipt, error)
+	CreateRun(ctx context.Context, request CreateRunRequest) (CreateRunReceipt, error)
+	TransitionRun(ctx context.Context, command TransitionRunCommand) (TransitionRunReceipt, error)
+	// UpdateOutcomeSummary must verify the complete StepOutcomes projection against the Run
+	// manifest and tenant-scoped Step versions/states in the same transaction before persisting.
+	UpdateOutcomeSummary(ctx context.Context, command UpdateOutcomeSummaryCommand) (TransitionRunReceipt, error)
+	RequestCancel(ctx context.Context, command CancelRunCommand) (CancelRunReceipt, error)
+}
+
+// StepRepository methods must atomically enforce OwnerScope, ExpectedVersion, command
+// idempotency, lease owner, fencing token, and LeaseRevision. ClaimStep creates the attempt
+// reservation and a monotonically increasing fencing epoch in the same commit.
+type StepRepository interface {
+	StepReader
+	ClaimStep(ctx context.Context, command ClaimStepCommand) (ClaimStepReceipt, error)
+	RecordStepIntent(ctx context.Context, command RecordStepIntentCommand) (TransitionStepReceipt, error)
+	RenewLease(ctx context.Context, command RenewLeaseCommand) (RenewLeaseReceipt, error)
+	TransitionStep(ctx context.Context, command TransitionStepCommand) (TransitionStepReceipt, error)
+}
+
+// RecoveryRepository is the only persistence boundary allowed to classify interrupted
+// or unknown work. Reconciliation must preserve Attempt history and require durable evidence.
+type RecoveryRepository interface {
+	ReconcileInterrupted(ctx context.Context, command ReconcileCommand) (ReconcileReceipt, error)
+}

@@ -1,0 +1,281 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package run
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/plan"
+)
+
+type ServiceClock func() time.Time
+type IDGenerator func() (string, error)
+
+type CreateRunService struct {
+	plans      PlanReader
+	authorizer RunAuthorizer
+	actions    Phase4ActionValidator
+	runs       RunRepository
+	clock      ServiceClock
+	newID      IDGenerator
+}
+
+type CreateRunServiceDeps struct {
+	Plans      PlanReader
+	Authorizer RunAuthorizer
+	Actions    Phase4ActionValidator
+	Runs       RunRepository
+	Clock      ServiceClock
+	NewID      IDGenerator
+}
+
+func NewCreateRunService(d CreateRunServiceDeps) (*CreateRunService, error) {
+	if d.Plans == nil || d.Authorizer == nil || d.Actions == nil || d.Runs == nil {
+		return nil, ErrInvalid
+	}
+	if d.Clock == nil {
+		d.Clock = time.Now
+	}
+	if d.NewID == nil {
+		d.NewID = NewID
+	}
+	return &CreateRunService{plans: d.Plans, authorizer: d.Authorizer, actions: d.Actions, runs: d.Runs, clock: d.Clock, newID: d.NewID}, nil
+}
+
+// CreateRun accepts only a committed, digest-valid, tenant-owned immutable Plan.
+// The repository is responsible for atomic Run + Step manifest + idempotency persistence.
+func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunCommand) (CreateRunReceipt, error) {
+	if err := command.Validate(); err != nil {
+		return CreateRunReceipt{}, err
+	}
+	if err := s.authorizer.AuthorizeCreateRun(ctx, command.RequestedBy, command.Owner, command.PlanID); err != nil {
+		if errors.Is(err, ErrForbidden) || errors.Is(err, plan.ErrForbidden) {
+			return CreateRunReceipt{}, ErrForbidden
+		}
+		return CreateRunReceipt{}, ErrUnavailable
+	}
+	digest, err := createRunRequestDigest(command)
+	if err != nil {
+		return CreateRunReceipt{}, err
+	}
+	if receipt, lookupErr := s.runs.ResolveCreateRunIdempotency(ctx, command.Owner, command.IdempotencyKey, digest); lookupErr == nil {
+		return receipt, nil
+	} else if !errors.Is(lookupErr, ErrNotFound) {
+		return CreateRunReceipt{}, lookupErr
+	}
+	p, err := s.plans.GetPlan(ctx, command.Owner, command.PlanID)
+	if err != nil {
+		return CreateRunReceipt{}, mapPlanError(err)
+	}
+	p, err = cloneCommittedPlan(p)
+	if err != nil {
+		return CreateRunReceipt{}, ErrPlanMismatch
+	}
+	if !p.Owner.Equal(command.Owner) || p.ID != command.PlanID || Digest(p.Digest) != command.PlanDigest ||
+		p.Payload.Provenance != command.Provenance {
+		return CreateRunReceipt{}, ErrPlanMismatch
+	}
+	if err := p.Validate(); err != nil {
+		return CreateRunReceipt{}, ErrPlanMismatch
+	}
+	now := utc(s.clock())
+	if !now.Before(p.Payload.Expiry.CommitExpiresAt) {
+		return CreateRunReceipt{}, ErrPlanMismatch
+	}
+	switch p.Payload.Provenance.TriggerKind {
+	case "manual", "api":
+	default:
+		return CreateRunReceipt{}, ErrPlanMismatch
+	}
+	approvals, err := s.plans.ListApprovals(ctx, command.Owner, p.ID)
+	if err != nil {
+		return CreateRunReceipt{}, mapPlanError(err)
+	}
+	effective, err := plan.EffectiveApproval(p, approvals, now)
+	if err != nil {
+		return CreateRunReceipt{}, ErrPlanMismatch
+	}
+	if effective.State != plan.ApprovalNotRequired && effective.State != plan.ApprovalApproved {
+		return CreateRunReceipt{}, ErrPlanMismatch
+	}
+	for _, action := range p.Payload.Operation.Actions {
+		if err := s.actions.ValidatePhase4Action(ctx, p.Payload.CatalogVersion, action.Action); err != nil {
+			return CreateRunReceipt{}, ErrPlanMismatch
+		}
+	}
+	runID, err := s.newID()
+	if err != nil || !validOpaqueID(runID) {
+		return CreateRunReceipt{}, ErrUnavailable
+	}
+	created := now
+	run := Run{
+		id: RunID(runID), owner: p.Owner, planID: p.ID, planDigest: Digest(p.Digest),
+		planSchemaVersion: p.Payload.CanonicalizationVersion, initiator: p.Payload.Provenance.Initiator,
+		trigger: p.Payload.Provenance, requestedBy: command.RequestedBy, correlationRef: command.CorrelationRef,
+		idempotencyKey: command.IdempotencyKey, requestDigest: digest,
+		requestCanonicalizationVersion: CanonicalizationVersion, requestDigestAlgorithm: DigestAlgorithm,
+		state: RunQueued, version: 1,
+		createdAt: created, updatedAt: created, expiresAt: utc(p.Payload.Expiry.CommitExpiresAt),
+	}
+	steps := make([]Step, 0, len(p.Payload.Operation.Actions))
+	for i, action := range p.Payload.Operation.Actions {
+		id, e := s.newID()
+		if e != nil || !validOpaqueID(id) {
+			return CreateRunReceipt{}, ErrUnavailable
+		}
+		identity, e := identityForAction(action, p.Payload.Identities)
+		if e != nil {
+			return CreateRunReceipt{}, e
+		}
+		identityRef := identity.CredentialBindingRef
+		if identity.Kind == plan.IdentityBindingLocalUser {
+			identityRef = identity.LocalUserID
+		}
+		identityDigest := digestValue(identity)
+		steps = append(steps, Step{
+			id: StepID(id), owner: p.Owner, runID: run.id, ordinal: uint32(i),
+			actionID: action.Action.ID, actionVersion: action.Action.Version, inputDigest: Digest(action.InputDigest),
+			targetBindingRef: p.Payload.Target.SnapshotRef, targetBindingDigest: Digest(p.Payload.Target.SnapshotDigest),
+			identityBindingRef: identityRef, identityBindingDigest: identityDigest,
+			state: StepPending, version: 1, createdAt: created, updatedAt: created,
+		})
+		run.stepIDs = append(run.stepIDs, StepID(id))
+	}
+	manifest, err := stepManifestDigest(steps)
+	if err != nil {
+		return CreateRunReceipt{}, err
+	}
+	run.manifestDigest = manifest
+	request := CreateRunRequest{Plan: p, RequestedBy: command.RequestedBy, IdempotencyKey: command.IdempotencyKey,
+		CorrelationRef: command.CorrelationRef, RequestDigest: digest, Run: run, Steps: steps, ManifestDigest: manifest}
+	if err := request.Validate(); err != nil {
+		return CreateRunReceipt{}, err
+	}
+	return s.runs.CreateRun(ctx, request)
+}
+
+type createRunDigestEnvelope struct {
+	Domain     string     `json:"domain"`
+	Version    uint32     `json:"version"`
+	Algorithm  string     `json:"algorithm"`
+	Owner      OwnerScope `json:"owner"`
+	PlanID     string     `json:"plan_id"`
+	PlanDigest string     `json:"plan_digest"`
+	Trigger    struct {
+		Initiator plan.ActorRef `json:"initiator"`
+		Kind      string        `json:"kind"`
+		Ref       string        `json:"ref,omitempty"`
+	} `json:"trigger"`
+	Requester plan.ActorRef `json:"requester"`
+}
+
+func createRunRequestDigest(c CreateRunCommand) (Digest, error) {
+	envelope := createRunDigestEnvelope{Domain: "kubron.run.create", Version: CanonicalizationVersion,
+		Algorithm: DigestAlgorithm, Owner: c.Owner, PlanID: c.PlanID, PlanDigest: string(c.PlanDigest),
+		Trigger: struct {
+			Initiator plan.ActorRef `json:"initiator"`
+			Kind      string        `json:"kind"`
+			Ref       string        `json:"ref,omitempty"`
+		}{c.Provenance.Initiator, c.Provenance.TriggerKind, c.Provenance.TriggerRef},
+		Requester: c.RequestedBy}
+	body, err := json.Marshal(envelope)
+	if err != nil {
+		return "", ErrInvalid
+	}
+	sum := sha256.Sum256(append([]byte("kubron.run.create.v1\x00"), body...))
+	return Digest("sha256:" + hex.EncodeToString(sum[:])), nil
+}
+func stepManifestDigest(steps []Step) (Digest, error) {
+	type item struct {
+		ID             string
+		Ordinal        uint32
+		ActionID       string
+		ActionVersion  uint64
+		InputDigest    Digest
+		TargetRef      string
+		TargetDigest   Digest
+		IdentityRef    string
+		IdentityDigest Digest
+	}
+	items := make([]item, len(steps))
+	for i, s := range steps {
+		items[i] = item{string(s.id), s.ordinal, s.actionID, s.actionVersion, s.inputDigest, s.targetBindingRef, s.targetBindingDigest, s.identityBindingRef, s.identityBindingDigest}
+	}
+	body, err := json.Marshal(items)
+	if err != nil {
+		return "", ErrInvalid
+	}
+	sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v1\x00"), body...))
+	return Digest("sha256:" + hex.EncodeToString(sum[:])), nil
+}
+func cloneCommittedPlan(in plan.Plan) (plan.Plan, error) {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return plan.Plan{}, err
+	}
+	var out plan.Plan
+	if err := json.Unmarshal(body, &out); err != nil {
+		return plan.Plan{}, err
+	}
+	if err := out.Validate(); err != nil {
+		return plan.Plan{}, err
+	}
+	return out, nil
+}
+
+func identityForAction(action plan.ActionInput, identities []plan.IdentityBinding) (plan.IdentityBinding, error) {
+	if len(identities) == 1 {
+		return identities[0], nil
+	}
+	var input map[string]any
+	if err := json.Unmarshal(action.CanonicalInputs, &input); err != nil {
+		return plan.IdentityBinding{}, ErrPlanMismatch
+	}
+	clusterID, _ := input["cluster_id"].(string)
+	if clusterID == "" {
+		clusterID, _ = input["clusterId"].(string)
+	}
+	if clusterID == "" {
+		if target, ok := input["target"].(map[string]any); ok {
+			clusterID, _ = target["cluster_id"].(string)
+			if clusterID == "" {
+				clusterID, _ = target["clusterId"].(string)
+			}
+		}
+	}
+	if clusterID == "" {
+		return plan.IdentityBinding{}, ErrPlanMismatch
+	}
+	for _, identity := range identities {
+		if identity.ClusterID == clusterID {
+			return identity, nil
+		}
+	}
+	return plan.IdentityBinding{}, ErrPlanMismatch
+}
+
+func digestValue(v any) Digest {
+	b, _ := json.Marshal(v)
+	sum := sha256.Sum256(b)
+	return Digest("sha256:" + hex.EncodeToString(sum[:]))
+}
+func mapPlanError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, plan.ErrNotFound):
+		return ErrNotFound
+	case errors.Is(err, plan.ErrForbidden):
+		return ErrForbidden
+	case errors.Is(err, plan.ErrUnavailable):
+		return ErrUnavailable
+	default:
+		return ErrPlanMismatch
+	}
+}
