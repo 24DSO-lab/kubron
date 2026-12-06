@@ -110,20 +110,8 @@ func (t StepTransition) MarshalJSON() ([]byte, error) {
 		VerificationRef     string    `json:"verification_ref,omitempty"`
 		OutcomeAuditEventID string    `json:"outcome_audit_event_id,omitempty"`
 		DispatchCommitted   bool      `json:"dispatch_committed"`
-		AttemptID           string    `json:"attempt_id,omitempty"`
-		FencingToken        uint64    `json:"fencing_token,omitempty"`
-		AttemptOutcomeRef string `json:"attempt_outcome_ref,omitempty"`
-		AttemptVerificationRef string `json:"attempt_verification_ref,omitempty"`
-		AttemptResultCode string `json:"attempt_result_code,omitempty"`
-	}{t.next, t.reasonCode, t.at, t.nextAttemptAt, t.verificationRef, t.outcomeAuditEventID, t.dispatchCommitted, func() string {
-		if t.attempt != nil { return string(t.attempt.id) }
-		return ""
-	}(), func() uint64 {
-		if t.attempt != nil { return t.attempt.fencingToken }
-		return 0
-	}(), func() string { if t.attempt!=nil { return t.attempt.outcomeRef }; return "" }(),
-		func() string { if t.attempt!=nil { return t.attempt.verificationRef }; return "" }(),
-		func() string { if t.attempt!=nil { return t.attempt.resultCode }; return "" }()})
+		Attempt *Attempt `json:"attempt,omitempty"`
+	}{t.next,t.reasonCode,t.at,t.nextAttemptAt,t.verificationRef,t.outcomeAuditEventID,t.dispatchCommitted,t.attempt})
 }
 
 // Transition applies only a contract-listed transition and never exposes a state setter.
@@ -236,7 +224,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if s.dispatchCommitted && (transition.next == StepPending || transition.next == StepClaimed) {
 		return Step{}, ErrInvalidTransition
 	}
-	if s.dispatchCommitted && transition.next == StepRetryWait &&
+	if (s.dispatchCommitted || s.state == StepUnknown) && transition.next == StepRetryWait &&
 		(transition.attempt==nil || transition.attempt.id!=s.lastAttemptID ||
 			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
 			!validOpaqueID(transition.attempt.verificationRef) ||
@@ -256,7 +244,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef)) {
 		return Step{},fmt.Errorf("%w: provider outcome reference required",ErrInvalid)
 	}
-	if (transition.next == StepSucceeded || transition.next == StepFailed) && s.dispatchCommitted {
+	if (transition.next == StepSucceeded || transition.next == StepFailed) && (s.dispatchCommitted || s.state == StepUnknown) {
 		if transition.attempt==nil || transition.attempt.id!=s.lastAttemptID ||
 			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
 			!validOpaqueID(transition.verificationRef) || transition.attempt.verificationRef!=transition.verificationRef ||
@@ -268,10 +256,7 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		(transition.next == StepSucceeded || transition.next == StepFailed || transition.next == StepUnknown) {
 		return Step{}, ErrInvalidTransition
 	}
-	if s.state == StepUnknown && !s.dispatchCommitted {
-		return Step{}, ErrInvalidTransition
-	}
-	if s.state == StepUnknown && transition.next == StepBlocked &&
+		if s.state == StepUnknown && transition.next == StepBlocked &&
 		(!validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID)) {
 		return Step{}, fmt.Errorf("%w: blocking unknown requires reconciliation evidence",ErrInvalid)
 	}
