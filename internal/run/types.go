@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -101,7 +100,7 @@ type Lease struct {
 func NewLease(owner WorkerID, expiresAt time.Time, fencing, revision uint64, purpose LeasePurpose) (Lease, error) {
 	if !validOpaqueID(string(owner)) || expiresAt.IsZero() || fencing == 0 || revision == 0 ||
 		(purpose != LeaseExecution && purpose != LeaseReconciliation) {
-		return Lease{}, fmt.Errorf("%w: lease", ErrInvalid)
+		return Lease{}, ErrInvalid
 	}
 	return Lease{owner: owner, expiresAt: expiresAt.UTC(), fencing: fencing, revision: revision, purpose: purpose}, nil
 }
@@ -298,7 +297,7 @@ func (a Attempt) ResultCode() string             { return a.resultCode }
 func NewID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("%w: id entropy", ErrUnavailable)
+		return "", ErrUnavailable
 	}
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
