@@ -48,6 +48,11 @@ type StepReader interface {
 	ListSteps(ctx context.Context, owner OwnerScope, runID RunID, cursor PageCursor, limit int) ([]Step, PageCursor, error)
 }
 
+// RunRepository owns atomic persistence boundaries. CreateRun must insert the Run, the complete
+// ordered Step manifest, and the tenant-scoped idempotency record in one transaction. Reusing
+// (Owner, IdempotencyKey) with the same RequestDigest returns the original receipt; a different
+// digest returns ErrIdempotencyConflict. All command methods replay the original receipt for the
+// same CommandID/digest and reject a reused ID with different content.
 type RunRepository interface {
 	RunReader
 	CreateRun(ctx context.Context, request CreateRunRequest) (CreateRunReceipt, error)
@@ -55,6 +60,9 @@ type RunRepository interface {
 	UpdateOutcomeSummary(ctx context.Context, command UpdateOutcomeSummaryCommand) (TransitionRunReceipt, error)
 	RequestCancel(ctx context.Context, command CancelRunCommand) (CancelRunReceipt, error)
 }
+// StepRepository methods must atomically enforce OwnerScope, ExpectedVersion, command
+// idempotency, lease owner, fencing token, and LeaseRevision. ClaimStep creates the attempt
+// reservation and a monotonically increasing fencing epoch in the same commit.
 type StepRepository interface {
 	StepReader
 	ClaimStep(ctx context.Context, command ClaimStepCommand) (ClaimStepReceipt, error)
@@ -62,6 +70,8 @@ type StepRepository interface {
 	RenewLease(ctx context.Context, command RenewLeaseCommand) (RenewLeaseReceipt, error)
 	TransitionStep(ctx context.Context, command TransitionStepCommand) (TransitionStepReceipt, error)
 }
+// RecoveryRepository is the only persistence boundary allowed to classify interrupted
+// or unknown work. Reconciliation must preserve Attempt history and require durable evidence.
 type RecoveryRepository interface {
 	ReconcileInterrupted(ctx context.Context, command ReconcileCommand) (ReconcileReceipt, error)
 }
