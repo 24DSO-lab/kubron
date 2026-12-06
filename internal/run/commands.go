@@ -250,6 +250,7 @@ type ReconcileCommand struct {
 	WorkerID            WorkerID
 	FencingToken        uint64
 	EvidenceRef         string
+	AuditEventID        string
 	Outcome             StepState
 	ReasonCode          string
 	ReconciledAt        time.Time
