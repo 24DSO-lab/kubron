@@ -259,7 +259,7 @@ func (c ReconcileCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
 		c.ExpectedRunVersion == 0 || c.ExpectedStepVersion == 0 || c.LeaseRevision==0 || !validOpaqueID(string(c.CommandID)) ||
 		!validDigest(c.CommandDigest) || !validOpaqueID(string(c.WorkerID)) || c.FencingToken == 0 ||
-		!validOpaqueID(c.EvidenceRef) || c.ReconciledAt.IsZero() {
+		!validOpaqueID(c.EvidenceRef) || !validOpaqueID(c.AuditEventID) || c.ReconciledAt.IsZero() {
 		return ErrInvalid
 	}
 	switch c.Outcome {
