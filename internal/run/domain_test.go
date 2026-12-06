@@ -604,13 +604,14 @@ func TestUnknownStepCanRetryOnlyAfterExplicitEvidenceAndAudit(t *testing.T) {
 		dispatchCommittedAt: now.Add(time.Second)}
 	// Unknown classification clears the expired execution lease; the Attempt remains immutable.
 	s := Step{id: "step-1", state: StepUnknown, version: 4, updatedAt: now.Add(time.Second),
-		attempt: 2, lastAttemptID: "attempt-1", lastFencingToken: 4, dispatchCommitted: true, unknownReasonCode: "transport_unknown"}
+		attempt: 2, lastAttemptID: "attempt-1", lastFencingToken: 4, lastLeaseRevision: 5, dispatchCommitted: true, unknownReasonCode: "transport_unknown"}
 	retryTransition, _ := NewStepTransition(StepRetryWait, "retry_safe", now.Add(2*time.Second))
 	retry := retryTransition.WithRetryAt(now.Add(time.Minute))
 	if _, err := s.Transition(4, retry); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unknown outcome retried without evidence: %v", err)
 	}
-	retry = retry.WithVerification("reconciliation-1", "audit-outcome-1").WithAttemptOutcome(attempt, "provider-result-1", "reconciliation-1", "not_applied")
+	recoveryLease, _ := NewLease("recovery-1", now.Add(time.Minute), 5, 6, LeaseReconciliation)
+	retry = retry.WithVerification("reconciliation-1", "audit-outcome-1").WithAttemptOutcome(attempt, "provider-result-1", "reconciliation-1", "not_applied").WithRecoveryLease(recoveryLease)
 	got, err := s.Transition(4, retry)
 	if err != nil {
 		t.Fatalf("evidence-backed retry rejected: %v", err)
@@ -635,7 +636,8 @@ func TestUnknownStepRequiresExplicitEvidenceForEveryResolution(t *testing.T) {
 	if _, err := s.Transition(4, blocked); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unknown resolved to blocked without evidence: %v", err)
 	}
-	blocked = blocked.WithVerification("reconciliation-evidence-1", "audit-reconcile-1")
+	recoveryLease, _ := NewLease("recovery-1", now.Add(time.Minute), 5, 6, LeaseReconciliation)
+	blocked = blocked.WithVerification("reconciliation-evidence-1", "audit-reconcile-1").WithRecoveryLease(recoveryLease)
 	if got, err := s.Transition(4, blocked); err != nil || got.State() != StepBlocked {
 		t.Fatalf("evidence-backed unknown block rejected: state=%s err=%v", got.State(), err)
 	}
