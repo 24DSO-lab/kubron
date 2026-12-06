@@ -151,7 +151,7 @@ type ClaimStepCommand struct {
 func (c ClaimStepCommand) Validate() error {
 	if c.Owner.Validate()!=nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
 		!validOpaqueID(string(c.WorkerID)) || c.ExpectedVersion==0 || c.LeaseDuration<=0 ||
-		(c.Purpose!=LeaseExecution && c.Purpose!=LeaseReconciliation) { return ErrInvalid }
+		c.Purpose!=LeaseExecution { return ErrInvalid }
 	return nil
 }
 
