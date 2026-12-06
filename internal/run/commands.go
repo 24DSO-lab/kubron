@@ -196,7 +196,7 @@ func (c ReconcileCommand) Validate() error {
 		c.ExpectedRunVersion==0 || c.ExpectedStepVersion==0 || !validOpaqueID(string(c.CommandID)) ||
 		!validDigest(c.CommandDigest) || !validOpaqueID(string(c.WorkerID)) || c.FencingToken==0 ||
 		!validOpaqueID(c.EvidenceRef) || c.ReconciledAt.IsZero() { return ErrInvalid }
-	switch c.Outcome { case StepSucceeded,StepFailed,StepRetryWait,StepBlocked,StepUnknown: default: return ErrInvalid }
+	switch c.Outcome { case StepPending,StepSucceeded,StepFailed,StepRetryWait,StepBlocked,StepUnknown: default: return ErrInvalid }
 	return nil
 }
 
