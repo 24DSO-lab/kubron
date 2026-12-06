@@ -44,7 +44,18 @@ var _ target.ClusterReader = targetClusterReader{}
 
 // newTargetClusterReader возвращает target.ClusterReader поверх платформы вида App.
 func newTargetClusterReader(a *App) target.ClusterReader {
-	return targetClusterReader{begin: a.beginOp, currentUser: a.auth.Current}
+	if a == nil {
+		return targetClusterReader{}
+	}
+	return targetClusterReader{
+		begin: a.beginOp,
+		currentUser: func() (*auth.UserInfo, error) {
+			if a.auth == nil {
+				return nil, auth.ErrNotAuthenticated
+			}
+			return a.auth.Current()
+		},
+	}
 }
 
 const (
