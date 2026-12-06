@@ -239,7 +239,9 @@ func (a *allowActionValidator) ValidatePhase4Action(context.Context, string, pla
 
 type captureRunRepository struct {
 	request CreateRunRequest
-	calls   int
+	calls int
+	existing *CreateRunReceipt
+	existingDigest Digest
 }
 
 func (r *captureRunRepository) CreateRun(_ context.Context, request CreateRunRequest) (CreateRunReceipt, error) {
@@ -248,7 +250,17 @@ func (r *captureRunRepository) CreateRun(_ context.Context, request CreateRunReq
 	if err := request.Validate(); err != nil {
 		return CreateRunReceipt{}, err
 	}
-	return NewCreateRunReceipt(request.Run, request.Steps, false)
+	receipt,err:=NewCreateRunReceipt(request.Run,request.Steps,false)
+	if err!=nil { return CreateRunReceipt{},err }
+	r.existing=&receipt
+	r.existingDigest=request.RequestDigest
+	return receipt,nil
+}
+func (r *captureRunRepository) ResolveCreateRunIdempotency(_ context.Context, owner OwnerScope, key IdempotencyKey, digest Digest) (CreateRunReceipt,error) {
+	if r.existing==nil { return CreateRunReceipt{},ErrNotFound }
+	if !r.existing.run.owner.Equal(owner) || r.existing.run.idempotencyKey!=key { return CreateRunReceipt{},ErrNotFound }
+	if r.existingDigest!=digest { return CreateRunReceipt{},ErrIdempotencyConflict }
+	return NewCreateRunReceipt(r.existing.run,r.existing.steps,true)
 }
 func (*captureRunRepository) GetRun(context.Context, OwnerScope, RunID) (Run, error) {
 	return Run{}, ErrNotFound
