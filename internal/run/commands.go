@@ -70,7 +70,7 @@ func (r CreateRunRequest) Validate() error {
 	}
 	command := CreateRunCommand{Owner: r.Plan.Owner, PlanID: r.Plan.ID, PlanDigest: Digest(r.Plan.Digest),
 		RequestedBy: r.RequestedBy, IdempotencyKey: r.IdempotencyKey, CorrelationRef: r.CorrelationRef}
-	expectedDigest, digestErr := createRunRequestDigest(command, r.Plan)
+	expectedDigest, digestErr := createRunRequestDigest(command)
 	if digestErr != nil || expectedDigest != r.RequestDigest {
 		return ErrPlanMismatch
 	}
