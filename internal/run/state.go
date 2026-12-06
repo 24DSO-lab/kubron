@@ -262,7 +262,7 @@ func (s Step) RequestCancel(expected uint64, worker WorkerID, fencingToken, leas
 		s.state == StepExecuting || s.state == StepVerificationPending
 	if requiresLease {
 		if s.lease.Empty() || worker != s.lease.owner || fencingToken != s.lease.fencing ||
-			leaseRevision != s.lease.revision {
+			leaseRevision != s.lease.revision || !at.Before(s.lease.expiresAt) {
 			return Step{}, ErrLeaseLost
 		}
 	} else if worker != "" || fencingToken != 0 || leaseRevision != 0 {
