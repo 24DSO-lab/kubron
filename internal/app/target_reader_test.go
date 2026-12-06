@@ -112,17 +112,22 @@ type readerHarness struct {
 
 func newHarness(kube *fakeKubeReader) *readerHarness {
 	h := &readerHarness{kube: kube, user: "u1"}
-	h.reader = targetClusterReader{begin: func(req opsplatform.OpRequest) (context.Context, *opsplatform.Op, error) {
-		h.requests = append(h.requests, req)
-		if h.beginErr != nil {
-			return nil, nil, h.beginErr
-		}
-		opCtx, cancel := context.WithCancel(context.Background())
-		op := opsplatform.NewOp(&opsplatform.Op{Initiator: h.user, Reader: kube, StartedAt: time.Now()}, opsplatform.Hooks{
-			End: func(err error, _ ...string) { h.ends.Add(1); h.endErrs = append(h.endErrs, err); cancel() },
-		})
-		return opCtx, op, nil
-	}}
+	h.reader = targetClusterReader{
+		currentUser: func() (*auth.UserInfo, error) {
+			return &auth.UserInfo{ID: h.user, Username: h.user}, nil
+		},
+		begin: func(req opsplatform.OpRequest) (context.Context, *opsplatform.Op, error) {
+			h.requests = append(h.requests, req)
+			if h.beginErr != nil {
+				return nil, nil, h.beginErr
+			}
+			opCtx, cancel := context.WithCancel(context.Background())
+			op := opsplatform.NewOp(&opsplatform.Op{Initiator: h.user, Reader: kube, StartedAt: time.Now()}, opsplatform.Hooks{
+				End: func(err error, _ ...string) { h.ends.Add(1); h.endErrs = append(h.endErrs, err); cancel() },
+			})
+			return opCtx, op, nil
+		},
+	}
 	return h
 }
 

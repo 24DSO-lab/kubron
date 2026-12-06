@@ -1,12 +1,12 @@
 # Исключения osv-scanner (CI, job `deps-audit`). Те же правила, что и у .trivyignore (scripts/check-ignores.py):
-# у каждой записи обязательны `ignoreUntil` (не дальше 180 дней) и `reason` с обоснованием.
+# у каждой записи обязательны `effectiveUntil` (не дальше 180 дней) и `reason` с обоснованием.
 #
 # [[IgnoredVulns]]
 # id = "GHSA-xxxx-xxxx-xxxx"
-# ignoreUntil = 2027-01-31
+# effectiveUntil = 2027-01-31
 # reason = "Уязвимый код не вызывается: ...; исправление: ...; пересмотр: ..."
 
 [[IgnoredVulns]]
 id = "GHSA-mp7h-j8pr-w35w"
-ignoreUntil = 2026-12-20
+effectiveUntil = 2026-12-20
 reason = "Ложное срабатывание OSV: установлен vue-i18n 11.4.23; upstream GitHub Advisory указывает исправление стабильной ветки в 11.4.14 (уязвимы версии <11.4.14). OSV-ответ ошибочно указывает только 12.0.0-alpha.5. Перепроверить после обновления OSV database не позднее 2026-12-20."

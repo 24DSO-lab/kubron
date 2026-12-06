@@ -1,6 +1,6 @@
 # ADR-0045: Atomic Plan Commit и согласованность Revision
 
-- Статус: In Progress
+- Статус: Implemented (2026-12-05)
 - Дата: 2026-11-28
 - Связано: ADR-0035, ADR-0037, ADR-0038, ADR-0040…0044; ADR-0035…0038
 

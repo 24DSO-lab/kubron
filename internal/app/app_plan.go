@@ -25,6 +25,19 @@ func SetPlanCatalog(a *App, catalog *actioncatalog.Catalog) {
 	}
 }
 
+// planPermissionForAction is the shared Desktop/Web Plan authorization matrix.
+// Owner scoping differs by runtime, but the permission required for each Plan RPC never does.
+func planPermissionForAction(action string) (auth.Permission, error) {
+	switch action {
+	case plan.ActionDraftRead, plan.ActionApprovalRead, plan.ActionPlanRead:
+		return auth.PermRead, nil
+	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionCommit, plan.ActionApprovalAppend:
+		return auth.PermOperate, nil
+	default:
+		return "", plan.ErrForbidden
+	}
+}
+
 type desktopPlanAuthorizer struct{ app *App }
 
 func (d desktopPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context, actor plan.ActorRef,
@@ -41,13 +54,9 @@ func (d desktopPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context,
 	if err != nil || user == nil || user.ID != actor.ID || user.Disabled || user.MustChangePassword {
 		return plan.OwnerScope{}, plan.ErrForbidden
 	}
-	required := auth.PermRead
-	switch action {
-	case plan.ActionDraftRead, plan.ActionApprovalRead, plan.ActionPlanRead:
-	case plan.ActionDraftCreate, plan.ActionDraftUpdate, plan.ActionCommit, plan.ActionApprovalAppend:
-		required = auth.PermOperate
-	default:
-		return plan.OwnerScope{}, plan.ErrForbidden
+	required, err := planPermissionForAction(action)
+	if err != nil {
+		return plan.OwnerScope{}, err
 	}
 	for _, permission := range user.Permissions {
 		if !auth.KnownPermission(permission) {

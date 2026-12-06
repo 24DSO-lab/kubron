@@ -29,27 +29,39 @@ import (
 // операции. Адаптер сам не создаёт Kubernetes-клиентов и не читает kubeconfig.
 //
 // Дополнительно адаптер:
-//   - принимает только requester'а-пользователя и только того, чья сессия владеет операцией (Op.Initiator):
+//   - принимает только requester'а-пользователя, чей trusted ID совпадает с текущей auth-сессии;
 //     чужой requester в запросе не позволяет читать «от чужого имени»;
 //   - наружу отдаёт только идентичность объекта (kind, namespace, name, UID, resourceVersion) — ни spec, ни
 //     data, ни аннотаций (ObservedObject не имеет для них полей);
 //   - не раскрывает существование недоступного: отказ платформы (право, кластер не найден, вид вне allowlist)
 //     — ErrForbidden, а сбой источника, таймаут и отмена — ErrUnavailable, не «пусто».
 type targetClusterReader struct {
-	begin func(req opsplatform.OpRequest) (context.Context, *opsplatform.Op, error)
+	begin       func(req opsplatform.OpRequest) (context.Context, *opsplatform.Op, error)
+	currentUser func() (*auth.UserInfo, error)
 }
 
 var _ target.ClusterReader = targetClusterReader{}
 
 // newTargetClusterReader возвращает target.ClusterReader поверх платформы вида App.
 func newTargetClusterReader(a *App) target.ClusterReader {
-	return targetClusterReader{begin: a.beginOp}
+	if a == nil {
+		return targetClusterReader{}
+	}
+	return targetClusterReader{
+		begin: a.beginOp,
+		currentUser: func() (*auth.UserInfo, error) {
+			if a.auth == nil {
+				return nil, auth.ErrNotAuthenticated
+			}
+			return a.auth.Current()
+		},
+	}
 }
 
 const (
 	targetReadModule = "target"
-	targetReadGet    = "observe-get"
-	targetReadList   = "observe-list"
+	targetReadGet    = "observe_get"
+	targetReadList   = "observe_list"
 )
 
 func (r targetClusterReader) open(ctx context.Context, requester target.Actor, op, clusterID string) (context.Context, *opsplatform.Op, context.CancelFunc, error) {
@@ -66,7 +78,12 @@ func (r targetClusterReader) open(ctx context.Context, requester target.Actor, o
 		}
 		return nil, nil, nil, target.ErrForbidden // нет права, неизвестный/чужой кластер — неразличимо
 	}
-	if o.Initiator != requester.ID {
+	if r.currentUser == nil {
+		o.End(target.ErrForbidden)
+		return nil, nil, nil, target.ErrForbidden
+	}
+	user, userErr := r.currentUser()
+	if userErr != nil || user == nil || user.ID != requester.ID || user.Disabled || user.MustChangePassword {
 		o.End(target.ErrForbidden)
 		return nil, nil, nil, target.ErrForbidden
 	}
