@@ -729,6 +729,21 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err := teamBAdmin.auth.AuthorizeCluster(auth.PermRead, "web-plan-team-b-cluster"); err != nil {
 		t.Fatalf("Team B admin session lacks exact target-cluster read: %v", err)
 	}
+	productionReader, ok := newTargetClusterReader(teamBAdmin).(targetClusterReader)
+	if !ok {
+		t.Fatal("production Target reader did not compose")
+	}
+	readerUser, err := productionReader.currentUser()
+	if err != nil || readerUser == nil || readerUser.ID != teamBAdminID || readerUser.Disabled || readerUser.MustChangePassword {
+		t.Fatalf("production Target reader session identity mismatch: user=%+v err=%v", readerUser, err)
+	}
+	observedTeamB, err := productionReader.GetObject(ctx, target.GetObjectRequest{
+		Requester: teamBActor,
+		Ref: target.ObjectRef{ClusterID: "web-plan-team-b-cluster", Version: "v1", Kind: "Pod", Namespace: "default", Name: "api"},
+	})
+	if err != nil || observedTeamB.UID != "web-plan-team-b-pod-uid" {
+		t.Fatalf("production Target reader could not read exact Team B object identity: observed=%+v err=%v", observedTeamB, err)
+	}
 	teamBOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: pg.OrgID(), TeamID: teamB.ID}
 	teamBActor := target.Actor{Kind: target.ActorUser, ID: teamBAdminID}
 	teamBGroup, err := teamBAdmin.target.CreateGroup(ctx, teamBActor, target.CreateGroupInput{
