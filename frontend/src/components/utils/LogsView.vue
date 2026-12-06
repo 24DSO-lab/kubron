@@ -68,6 +68,7 @@ import { onEvent } from '../../platform/events'
 import { RECONNECTED } from '../../platform/events.web'
 import { newStreamId, retryElsewhere } from '../../platform/streams'
 import { callApp } from '../../platform/api'
+import { highlightMatches } from './logHighlight'
 
 const props = defineProps<{ tab: LogsTab; active: boolean }>()
 const { t } = useI18n()
@@ -112,23 +113,8 @@ const displayedLogs = computed(() => {
   return lines.join('\n')
 })
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-// HTML для v-html: вывод контейнера недоверенный, поэтому всегда экранируется;
-// искомая строка экранируется так же, чтобы совпадать с экранированным текстом.
-const highlightedLogs = computed(() => {
-  const logs = escapeHtml(displayedLogs.value)
-  if (!searchText.value) return logs
-  const term = escapeHtml(searchText.value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return logs.replace(new RegExp(`(${term})`, 'gi'), '<mark class="search-highlight">$1</mark>')
-})
+// HTML для v-html: вывод контейнера недоверенный, поэтому экранируется; подсветка ищет в исходном тексте (logHighlight.ts)
+const highlightedLogs = computed(() => highlightMatches(displayedLogs.value, searchText.value))
 
 async function loadResourcePods() {
   const tab = props.tab
