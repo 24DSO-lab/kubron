@@ -915,7 +915,7 @@ func TestExpiredPostDispatchCancellationRequiresRecoveryLease(t *testing.T) {
 }
 
 func TestReconciledUnknownBlockCanResumeAsFreshAttempt(t *testing.T) {
-	now:=testTime()
+	now := testTime()
 	s := Step{id: "step-1", owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
 		runID: "run-1", state: StepUnknown, version: 4, updatedAt: now, actionID: "action-1",
 		actionVersion: 1, inputDigest: digestValue("input"), attempt: 2, lastAttemptID: "attempt-2",
@@ -924,7 +924,7 @@ func TestReconciledUnknownBlockCanResumeAsFreshAttempt(t *testing.T) {
 	blocked, _ := NewStepTransition(StepBlocked, "manual_review_required", now.Add(time.Second))
 	blocked = blocked.WithVerification("reconciliation-evidence", "audit-reconcile").WithRecoveryLease(recoveryLease)
 	s, err := s.Transition(4, blocked)
-	if err!=nil || s.State() != StepBlocked || s.DispatchCommitted() || !s.Lease().Empty() {
+	if err != nil || s.State() != StepBlocked || s.DispatchCommitted() || !s.Lease().Empty() {
 		t.Fatalf("reconciled blocked Step retained dispatch uncertainty: state=%s err=%v", s.State(), err)
 	}
 	pending, _ := NewStepTransition(StepPending, "", now.Add(2*time.Second))
