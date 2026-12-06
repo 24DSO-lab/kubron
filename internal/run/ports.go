@@ -29,35 +29,38 @@ type Phase4ActionValidator interface {
 }
 
 type RunFilter struct {
-	States []RunState
-	PlanID string
-	CreatedAfter time.Time
+	States        []RunState
+	PlanID        string
+	CreatedAfter  time.Time
 	CreatedBefore time.Time
 }
-type PageCursor struct { CreatedAt time.Time; ID string }
+type PageCursor struct {
+	CreatedAt time.Time
+	ID        string
+}
 
 type RunReader interface {
-	GetRun(ctx context.Context, owner OwnerScope, runID RunID) (Run,error)
-	ListRuns(ctx context.Context, owner OwnerScope, filter RunFilter, cursor PageCursor, limit int) ([]Run,PageCursor,error)
+	GetRun(ctx context.Context, owner OwnerScope, runID RunID) (Run, error)
+	ListRuns(ctx context.Context, owner OwnerScope, filter RunFilter, cursor PageCursor, limit int) ([]Run, PageCursor, error)
 }
 type StepReader interface {
-	GetStep(ctx context.Context, owner OwnerScope, stepID StepID) (Step,error)
-	ListSteps(ctx context.Context, owner OwnerScope, runID RunID, cursor PageCursor, limit int) ([]Step,PageCursor,error)
+	GetStep(ctx context.Context, owner OwnerScope, stepID StepID) (Step, error)
+	ListSteps(ctx context.Context, owner OwnerScope, runID RunID, cursor PageCursor, limit int) ([]Step, PageCursor, error)
 }
 
 type RunRepository interface {
 	RunReader
-	CreateRun(ctx context.Context, request CreateRunRequest) (CreateRunReceipt,error)
-	TransitionRun(ctx context.Context, command TransitionRunCommand) (TransitionRunReceipt,error)
-	RequestCancel(ctx context.Context, command CancelRunCommand) (CancelRunReceipt,error)
+	CreateRun(ctx context.Context, request CreateRunRequest) (CreateRunReceipt, error)
+	TransitionRun(ctx context.Context, command TransitionRunCommand) (TransitionRunReceipt, error)
+	RequestCancel(ctx context.Context, command CancelRunCommand) (CancelRunReceipt, error)
 }
 type StepRepository interface {
 	StepReader
-	ClaimStep(ctx context.Context, command ClaimStepCommand) (ClaimStepReceipt,error)
-	RecordStepIntent(ctx context.Context, command RecordStepIntentCommand) (TransitionStepReceipt,error)
-	RenewLease(ctx context.Context, command RenewLeaseCommand) (RenewLeaseReceipt,error)
-	TransitionStep(ctx context.Context, command TransitionStepCommand) (TransitionStepReceipt,error)
+	ClaimStep(ctx context.Context, command ClaimStepCommand) (ClaimStepReceipt, error)
+	RecordStepIntent(ctx context.Context, command RecordStepIntentCommand) (TransitionStepReceipt, error)
+	RenewLease(ctx context.Context, command RenewLeaseCommand) (RenewLeaseReceipt, error)
+	TransitionStep(ctx context.Context, command TransitionStepCommand) (TransitionStepReceipt, error)
 }
 type RecoveryRepository interface {
-	ReconcileInterrupted(ctx context.Context, command ReconcileCommand) (ReconcileReceipt,error)
+	ReconcileInterrupted(ctx context.Context, command ReconcileCommand) (ReconcileReceipt, error)
 }
