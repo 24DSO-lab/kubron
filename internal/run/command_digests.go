@@ -92,6 +92,7 @@ func UpdateOutcomeSummaryCommandDigest(c UpdateOutcomeSummaryCommand) (Digest, e
 		RunID           RunID
 		ExpectedVersion uint64
 		Summary         OutcomeSummary
+		StepOutcomes    []StepOutcome
 		UpdatedAt       string
-	}{c.Owner, c.RunID, c.ExpectedVersion, c.Summary, c.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")})
+	}{c.Owner, c.RunID, c.ExpectedVersion, c.Summary, c.StepOutcomes, c.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")})
 }
