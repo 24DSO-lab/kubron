@@ -272,6 +272,16 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if s.dispatchCommitted && (transition.next == StepPending || transition.next == StepClaimed) {
 		return Step{}, ErrInvalidTransition
 	}
+	if s.state == StepClaimed && transition.next == StepPending {
+		if s.lease.Empty() || transition.at.Before(s.lease.expiresAt) || s.dispatchCommitted {
+			return Step{}, ErrLeaseLost
+		}
+	}
+	if s.state == StepRetryWait && transition.next == StepPending {
+		if s.nextAttemptAt.IsZero() || transition.at.Before(s.nextAttemptAt) {
+			return Step{}, ErrNotClaimable
+		}
+	}
 	if (s.dispatchCommitted || s.state == StepUnknown) && transition.next == StepRetryWait &&
 		(transition.attempt==nil || transition.attempt.id!=s.lastAttemptID ||
 			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
