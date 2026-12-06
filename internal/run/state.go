@@ -226,44 +226,41 @@ func (r Run) UpdateOutcomeSummary(expected uint64, summary OutcomeSummary, at ti
 }
 
 func validateRunOutcomeTransition(r Run, target RunState) error {
-	total := len(r.stepIDs)
-	s := r.outcome
+	total:=len(r.stepIDs)
+	s:=r.outcome
+	cancelled:=!r.cancelRequestedAt.IsZero()
 	switch target {
 	case RunSucceeded:
-		if s.succeeded != total || s.failed+s.blocked+s.unknown+s.cancelled != 0 {
-			return ErrInvalidTransition
-		}
+		if s.succeeded!=total || s.failed+s.blocked+s.unknown!=0 { return ErrInvalidTransition }
 	case RunPartiallySucceeded:
-		if s.succeeded == 0 || s.failed+s.blocked+s.cancelled == 0 || s.unknown != 0 || s.Total() != total {
+		if s.succeeded==0 || s.unknown!=0 { return ErrInvalidTransition }
+		if cancelled {
+			if s.Total()>total { return ErrInvalidTransition }
+		} else if s.failed+s.blocked==0 || s.Total()!=total {
 			return ErrInvalidTransition
 		}
 	case RunFailed:
-		if s.succeeded != 0 || s.unknown != 0 || s.blocked != 0 {
-			return ErrInvalidTransition
-		}
-		if r.state == RunCancelRequested {
-			if s.failed == 0 || s.failed+s.cancelled != total {
-				return ErrInvalidTransition
-			}
-		} else if s.failed != total || s.cancelled != 0 {
+		if s.succeeded!=0 || s.failed==0 || s.blocked!=0 || s.unknown!=0 { return ErrInvalidTransition }
+		if cancelled {
+			if s.Total()>total { return ErrInvalidTransition }
+		} else if s.failed!=total {
 			return ErrInvalidTransition
 		}
 	case RunCancelled:
-		if s.succeeded != 0 || s.unknown != 0 || s.cancelled != total {
+		if r.state!=RunCancelRequested || s.succeeded+s.failed+s.blocked+s.unknown!=0 {
 			return ErrInvalidTransition
 		}
 	case RunUnknown:
-		if s.unknown == 0 {
-			return ErrInvalidTransition
-		}
+		if s.unknown==0 { return ErrInvalidTransition }
 	case RunVerifying:
-		if s.Total() != total || s.unknown != 0 {
+		if s.unknown!=0 { return ErrInvalidTransition }
+		if cancelled {
+			if s.Total()>total { return ErrInvalidTransition }
+		} else if s.Total()!=total {
 			return ErrInvalidTransition
 		}
 	case RunQueued:
-		if s.unknown != 0 {
-			return ErrInvalidTransition
-		}
+		if s.unknown!=0 { return ErrInvalidTransition }
 	}
 	return nil
 }
