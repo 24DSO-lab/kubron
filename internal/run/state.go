@@ -232,11 +232,19 @@ func validateRunOutcomeTransition(r Run, target RunState) error {
 }
 
 
-func (s Step) RequestCancel(expected uint64, at time.Time) (Step,error) {
+func (s Step) RequestCancel(expected uint64, worker WorkerID, fencingToken, leaseRevision uint64, at time.Time) (Step,error) {
 	at=utc(at)
 	if expected==0 || s.version!=expected { return Step{},ErrVersionConflict }
 	if at.IsZero() || at.Before(s.updatedAt) || !CanTransitionStep(s.state,StepCancelRequested) {
 		return Step{},ErrInvalidTransition
+	}
+	requiresLease:=s.state==StepClaimed || s.state==StepPreconditionCheck ||
+		s.state==StepExecuting || s.state==StepVerificationPending
+	if requiresLease {
+		if s.lease.Empty() || worker!=s.lease.owner || fencingToken!=s.lease.fencing ||
+			leaseRevision!=s.lease.revision { return Step{},ErrLeaseLost }
+	} else if worker!="" || fencingToken!=0 || leaseRevision!=0 {
+		return Step{},ErrInvalid
 	}
 	next:=s
 	next.state=StepCancelRequested
