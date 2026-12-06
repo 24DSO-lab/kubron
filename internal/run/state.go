@@ -331,9 +331,8 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		}
 	}
 	if s.state == StepCancelRequested && s.dispatchCommitted &&
-		(transition.next == StepSucceeded || transition.next == StepFailed || transition.next == StepUnknown) &&
-		!s.lease.Empty() {
-		if transition.at.Before(s.lease.expiresAt) {
+		(transition.next == StepSucceeded || transition.next == StepFailed || transition.next == StepUnknown) {
+		if !s.lease.Empty() && transition.at.Before(s.lease.expiresAt) {
 			if transition.recoveryLease != nil {
 				return Step{}, ErrInvalid
 			}
