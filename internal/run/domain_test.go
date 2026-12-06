@@ -450,6 +450,24 @@ func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 	if a == d {
 		t.Fatal("authenticated requester not included in CreateRun digest")
 	}
+	cmd.RequestedBy.ID = "operator"
+	cmd.Provenance.TriggerRef = "different-trigger"
+	e, err := createRunRequestDigest(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == e {
+		t.Fatal("normalized trigger provenance not included in CreateRun digest")
+	}
+	cmd.Provenance = p.Payload.Provenance
+	cmd.Provenance.CreatedAt = cmd.Provenance.CreatedAt.Add(time.Hour)
+	fresh, err := createRunRequestDigest(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != fresh {
+		t.Fatal("non-semantic provenance timestamp affected CreateRun digest")
+	}
 }
 
 func TestRunOutcomeSummaryIsVersionedAndGuardsTerminalAggregation(t *testing.T) {
@@ -736,7 +754,8 @@ func TestCreateRunReplayPrecedesPlanExpiryAndChangedDigestConflicts(t *testing.T
 		t.Fatal(err)
 	}
 	cmd := CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest),
-		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-replay", CorrelationRef: "transport-1"}
+		Provenance: p.Payload.Provenance, RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"},
+		IdempotencyKey: "launch-replay", CorrelationRef: "transport-1"}
 	first, err := svc.CreateRun(context.Background(), cmd)
 	if err != nil {
 		t.Fatal(err)
