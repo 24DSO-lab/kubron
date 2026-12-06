@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -83,7 +82,7 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 		return CreateRunReceipt{}, ErrPlanMismatch
 	}
 	if err := p.Validate(); err != nil {
-		return CreateRunReceipt{}, fmt.Errorf("%w: invalid committed plan", ErrPlanMismatch)
+		return CreateRunReceipt{}, ErrPlanMismatch
 	}
 	now := utc(s.clock())
 	if !now.Before(p.Payload.Expiry.CommitExpiresAt) {
@@ -187,7 +186,7 @@ func createRunRequestDigest(c CreateRunCommand) (Digest, error) {
 		Requester: c.RequestedBy}
 	body, err := json.Marshal(envelope)
 	if err != nil {
-		return "", fmt.Errorf("%w: create digest", ErrInvalid)
+		return "", ErrInvalid
 	}
 	sum := sha256.Sum256(append([]byte("kubron.run.create.v1\x00"), body...))
 	return Digest("sha256:" + hex.EncodeToString(sum[:])), nil
@@ -277,6 +276,6 @@ func mapPlanError(err error) error {
 	case errors.Is(err, plan.ErrUnavailable):
 		return ErrUnavailable
 	default:
-		return fmt.Errorf("%w: plan source", ErrPlanMismatch)
+		return ErrPlanMismatch
 	}
 }
