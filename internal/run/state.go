@@ -249,6 +249,41 @@ func (r Run) UpdateOutcomeSummary(expected uint64, summary OutcomeSummary, at ti
 	return next, nil
 }
 
+// UpdateOutcomeSummaryFromSteps derives aggregate counts from the exact immutable Step
+// projection. It rejects duplicate, missing, foreign or mismatched Step records.
+func (r Run) UpdateOutcomeSummaryFromSteps(expected uint64, steps []Step, at time.Time) (Run, error) {
+	if len(steps) != len(r.stepIDs) {
+		return Run{}, ErrInvalid
+	}
+	expectedIDs := make(map[StepID]struct{}, len(r.stepIDs))
+	for _, id := range r.stepIDs {
+		expectedIDs[id] = struct{}{}
+	}
+	seen := make(map[StepID]struct{}, len(steps))
+	counts := map[StepState]int{}
+	for _, step := range steps {
+		if step.runID != r.id || !step.owner.Equal(r.owner) {
+			return Run{}, ErrInvalid
+		}
+		if _, ok := expectedIDs[step.id]; !ok {
+			return Run{}, ErrInvalid
+		}
+		if _, ok := seen[step.id]; ok {
+			return Run{}, ErrInvalid
+		}
+		seen[step.id] = struct{}{}
+		if !validStepState(step.state) {
+			return Run{}, ErrInvalid
+		}
+		counts[step.state]++
+	}
+	summary, err := NewOutcomeSummary(counts[StepSucceeded], counts[StepFailed], counts[StepBlocked], counts[StepUnknown])
+	if err != nil {
+		return Run{}, err
+	}
+	return r.UpdateOutcomeSummary(expected, summary, at)
+}
+
 func validateRunOutcomeTransition(r Run, target RunState) error {
 	total := len(r.stepIDs)
 	s := r.outcome
