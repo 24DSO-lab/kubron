@@ -4,6 +4,7 @@
 package app
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -78,5 +79,29 @@ func TestDesktopPlanAuthorizerAllowsReadOnlyUserToReadDraft(t *testing.T) {
 	}
 	if _, err := d.ResolveOwnerAndAuthorizePlan(t.Context(), actor, owner, plan.ActionDraftUpdate); err == nil {
 		t.Fatal("read-only user was allowed to update Draft")
+	}
+}
+
+func TestDesktopAndWebPlanAuthorizationShareActionPermissionMatrix(t *testing.T) {
+	cases := []struct {
+		action string
+		want   auth.Permission
+	}{
+		{action: plan.ActionDraftRead, want: auth.PermRead},
+		{action: plan.ActionPlanRead, want: auth.PermRead},
+		{action: plan.ActionApprovalRead, want: auth.PermRead},
+		{action: plan.ActionDraftCreate, want: auth.PermOperate},
+		{action: plan.ActionDraftUpdate, want: auth.PermOperate},
+		{action: plan.ActionCommit, want: auth.PermOperate},
+		{action: plan.ActionApprovalAppend, want: auth.PermOperate},
+	}
+	for _, tc := range cases {
+		got, err := planPermissionForAction(tc.action)
+		if err != nil || got != tc.want {
+			t.Errorf("Plan action %q permission = %q, err=%v; want %q", tc.action, got, err, tc.want)
+		}
+	}
+	if _, err := planPermissionForAction("unknown.action"); !errors.Is(err, plan.ErrForbidden) {
+		t.Fatalf("unknown Plan action = %v, want fail-closed plan.ErrForbidden", err)
 	}
 }
