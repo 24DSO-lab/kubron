@@ -79,7 +79,7 @@ func TestStepCannotBypassDispatchAndVerification(t *testing.T) {
 	now := testTime()
 	s := Step{id: "step-1", state: StepPreconditionCheck, version: 2, updatedAt: now}
 	exec, _ := NewStepTransition(StepExecuting, "", now.Add(time.Second))
-	if _, err := s.Transition(2, exec.WithDispatchBoundary()); !errors.Is(err, ErrInvalid) {
+	if _, err := s.Transition(2, exec.WithDispatchBoundary(Attempt{})); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("dispatch without durable intent must fail, got %v", err)
 	}
 	s.state = StepVerificationPending
@@ -520,5 +520,20 @@ func TestUnknownStepCanRetryOnlyAfterExplicitEvidenceAndAudit(t *testing.T) {
 	if err!=nil { t.Fatalf("evidence-backed retry rejected: %v",err) }
 	if got.State()!=StepRetryWait || got.DispatchCommitted() || !got.Lease().Empty() {
 		t.Fatal("safe retry did not close the uncertain attempt before a new claim")
+	}
+}
+
+func TestUnknownStepRequiresExplicitEvidenceForEveryResolution(t *testing.T) {
+	now:=testTime()
+	s:=Step{id:"step-unknown",state:StepUnknown,version:4,updatedAt:now,unknownReasonCode:"dispatch_outcome_unknown"}
+	success,_:=NewStepTransition(StepSucceeded,"",now.Add(time.Second))
+	if _,err:=s.Transition(4,success); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown resolved to success without evidence: %v",err) }
+	failed,_:=NewStepTransition(StepFailed,"provider_error",now.Add(time.Second))
+	if _,err:=s.Transition(4,failed); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown resolved to failed without evidence: %v",err) }
+	blocked,_:=NewStepTransition(StepBlocked,"manual_review_required",now.Add(time.Second))
+	if _,err:=s.Transition(4,blocked); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown resolved to blocked without evidence: %v",err) }
+	blocked=blocked.WithVerification("reconciliation-evidence-1","audit-reconcile-1")
+	if got,err:=s.Transition(4,blocked); err!=nil || got.State()!=StepBlocked {
+		t.Fatalf("evidence-backed unknown block rejected: state=%s err=%v",got.State(),err)
 	}
 }
