@@ -85,23 +85,29 @@ func (t StepTransition) WithDispatchBoundary(attempt Attempt) StepTransition {
 	}
 	return t
 }
-func (t StepTransition) WithAttemptProviderOutcome(attempt Attempt,outcomeRef,resultCode string) StepTransition {
-	updated,err:=attempt.WithOutcome(outcomeRef,"",resultCode)
-	if err==nil { t.attempt=&updated }
+func (t StepTransition) WithAttemptProviderOutcome(attempt Attempt, outcomeRef, resultCode string) StepTransition {
+	updated, err := attempt.WithOutcome(outcomeRef, "", resultCode)
+	if err == nil {
+		t.attempt = &updated
+	}
 	return t
 }
 func (t StepTransition) WithAttemptOutcome(attempt Attempt, outcomeRef, verificationRef, resultCode string) StepTransition {
 	var updated Attempt
 	var err error
-	if attempt.outcomeRef=="" {
-		updated,err=attempt.WithOutcome(outcomeRef,"",resultCode)
-	} else if attempt.outcomeRef!=outcomeRef || attempt.resultCode!=resultCode {
+	if attempt.outcomeRef == "" {
+		updated, err = attempt.WithOutcome(outcomeRef, "", resultCode)
+	} else if attempt.outcomeRef != outcomeRef || attempt.resultCode != resultCode {
 		return t
 	} else {
-		updated=attempt
+		updated = attempt
 	}
-	if err==nil { updated,err=updated.WithVerification(verificationRef) }
-	if err==nil { t.attempt=&updated }
+	if err == nil {
+		updated, err = updated.WithVerification(verificationRef)
+	}
+	if err == nil {
+		t.attempt = &updated
+	}
 	return t
 }
 func (t StepTransition) Attempt() (Attempt, bool) {
