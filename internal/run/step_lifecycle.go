@@ -70,7 +70,9 @@ func (s Step) Claim(expectedVersion uint64, worker WorkerID, expiresAt, now time
 // changes the Step domain version or fencing token.
 func (s Step) RenewLease(worker WorkerID, fencingToken, expectedLeaseRevision uint64, expiresAt, now time.Time) (Step, error) {
 	now = utc(now)
-	if now.IsZero() { return Step{},ErrInvalid }
+	if now.IsZero() {
+		return Step{}, ErrInvalid
+	}
 	if s.lease.Empty() || s.lease.owner != worker || s.lease.fencing != fencingToken ||
 		s.lease.revision != expectedLeaseRevision || !now.Before(s.lease.expiresAt) {
 		return Step{}, ErrLeaseLost
