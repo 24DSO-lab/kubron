@@ -537,3 +537,40 @@ func TestUnknownStepRequiresExplicitEvidenceForEveryResolution(t *testing.T) {
 		t.Fatalf("evidence-backed unknown block rejected: state=%s err=%v",got.State(),err)
 	}
 }
+
+func TestInterruptedRecoveryUsesNewFencingAndPreservesDispatchClassification(t *testing.T) {
+	now:=testTime()
+	oldLease,_:=NewLease("worker-1",now.Add(time.Second),2,3,LeaseExecution)
+	recoveryLease,_:=NewLease("recovery-1",now.Add(time.Minute),3,4,LeaseReconciliation)
+	s:=Step{id:"step-1",state:StepExecuting,version:4,updatedAt:now,
+		lease:oldLease,lastFencingToken:2,lastLeaseRevision:3,dispatchCommitted:true,
+		lastAttemptID:"attempt-1",attempt:1}
+	interrupted,_:=NewStepTransition(StepInterrupted,"worker_lost",now.Add(2*time.Second))
+	s,err:=s.Transition(4,interrupted.WithRecoveryLease(recoveryLease))
+	if err!=nil { t.Fatalf("recovery classification rejected: %v",err) }
+	if s.State()!=StepInterrupted || !s.DispatchCommitted() || s.Lease().Purpose()!=LeaseReconciliation ||
+		s.LastFencingToken()!=3 || s.LeaseRevision()!=4 {
+		t.Fatal("interrupted classification lost dispatch marker or recovery fencing")
+	}
+	unknown,_:=NewStepTransition(StepUnknown,"dispatch_outcome_unresolved",now.Add(3*time.Second))
+	s,err=s.Transition(5,unknown)
+	if err!=nil { t.Fatalf("dispatched interrupted Step did not become unknown: %v",err) }
+	if s.State()!=StepUnknown || !s.DispatchCommitted() || !s.Lease().Empty() {
+		t.Fatal("unknown recovery did not preserve dispatch uncertainty")
+	}
+}
+
+func TestInterruptedWithoutDispatchCanReturnToPending(t *testing.T) {
+	now:=testTime()
+	oldLease,_:=NewLease("worker-1",now.Add(time.Second),1,1,LeaseExecution)
+	recoveryLease,_:=NewLease("recovery-1",now.Add(time.Minute),2,2,LeaseReconciliation)
+	s:=Step{id:"step-1",state:StepPreconditionCheck,version:2,updatedAt:now,
+		lease:oldLease,lastFencingToken:1,lastLeaseRevision:1,dispatchCommitted:false}
+	interrupted,_:=NewStepTransition(StepInterrupted,"worker_lost_before_dispatch",now.Add(2*time.Second))
+	s,err:=s.Transition(2,interrupted.WithRecoveryLease(recoveryLease))
+	if err!=nil { t.Fatal(err) }
+	pending,_:=NewStepTransition(StepPending,"dispatch_not_committed",now.Add(3*time.Second))
+	s,err=s.Transition(3,pending)
+	if err!=nil { t.Fatalf("undispatched interrupted Step did not return to pending: %v",err) }
+	if s.State()!=StepPending || s.DispatchCommitted() || !s.Lease().Empty() { t.Fatal("unsafe interrupted-to-pending result") }
+}
