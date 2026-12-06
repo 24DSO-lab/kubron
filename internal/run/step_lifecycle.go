@@ -84,7 +84,8 @@ func NewAttempt(step Step, id AttemptID, worker WorkerID, fencingToken uint64, i
 	intentAt = utc(intentAt)
 	if step.state != StepPreconditionCheck || step.attempt == 0 || !validOpaqueID(string(id)) ||
 		!validOpaqueID(string(worker)) || step.lease.Empty() || step.lease.owner != worker ||
-		step.lease.fencing != fencingToken || step.lease.purpose != LeaseExecution || !intentAt.Before(step.lease.expiresAt) {
+		step.lease.fencing != fencingToken || step.lease.purpose != LeaseExecution ||
+		!intentAt.Before(step.lease.expiresAt) || intentAt.Before(step.updatedAt) {
 		return Attempt{}, ErrLeaseLost
 	}
 	return Attempt{id: id, stepID: step.id, number: step.attempt, actionID: step.actionID,
@@ -103,7 +104,7 @@ func (s Step) RecordIntent(expectedVersion uint64, attempt Attempt, auditEventID
 		attempt.stepID != s.id || attempt.number != s.attempt || attempt.actionID != s.actionID ||
 		attempt.actionVersion != s.actionVersion || attempt.inputDigest != s.inputDigest ||
 		attempt.workerID != s.lease.owner || attempt.fencingToken != s.lease.fencing ||
-		attempt.dispatchCommittedAt.IsZero()==false || attempt.intentAt.After(now) ||
+		!attempt.dispatchCommittedAt.IsZero() || attempt.intentAt.After(now) || attempt.intentAt.Before(s.updatedAt) ||
 		!validOpaqueID(string(attempt.id)) || !validOpaqueID(auditEventID) || !now.Before(s.lease.expiresAt) || now.Before(s.updatedAt) {
 		return Step{}, fmt.Errorf("%w: step intent binding", ErrInvalid)
 	}
