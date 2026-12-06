@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -111,5 +113,32 @@ func TestWebApplicableAutonomyComposesOrganizationAndTeamPolicies(t *testing.T) 
 	}
 	if len(bindings) != 0 || len(profiles) != 0 {
 		t.Fatalf("unexpected unreferenced bindings/profiles: bindings=%+v profiles=%+v", bindings, profiles)
+	}
+}
+
+func TestWebNoApplicablePolicyRemainsObserveAndDeny(t *testing.T) {
+	targetOwner := autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	scope := webFactsTestScope("cluster-1", "uid-1", "team-1")
+	resolved := target.ResolvedTarget{Identity: target.TargetIdentity{
+		ClusterID: "cluster-1", Version: "v1", Resource: "pods", Kind: "Pod",
+		Namespace: "default", Name: "api", UID: "uid-1",
+	}}
+	policies, bindings, profiles, err := webApplicableAutonomy(nil, nil, nil, targetOwner, scope, "group-1", resolved)
+	if err != nil || len(policies) != 0 || len(bindings) != 0 || len(profiles) != 0 {
+		t.Fatalf("empty Web policy set resolved unexpectedly: policies=%+v bindings=%+v profiles=%+v err=%v",
+			policies, bindings, profiles, err)
+	}
+	decision, _, _, _, err := desktopEvaluateAutonomy(
+		time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC), targetOwner, scope,
+		target.TargetSnapshot{GroupID: "group-1"}, ActionRef{ID: "incident.open", Version: 1},
+		actioncatalog.ActionFacts{}, policies, profiles, bindings,
+	)
+	if err != nil {
+		t.Fatalf("evaluate Web no-policy action: %v", err)
+	}
+	if !decision.NoApplicablePolicy || decision.Decision != string(autonomy.Observe) ||
+		decision.Allowed || decision.MutatingAllowed || len(decision.ActionDecisions) != 1 ||
+		decision.ActionDecisions[0].Allowed || decision.ActionDecisions[0].MutatingAllowed {
+		t.Fatalf("NoApplicablePolicy must remain Observe/deny for Web Plan: %+v", decision)
 	}
 }
