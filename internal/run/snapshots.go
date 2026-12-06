@@ -123,7 +123,7 @@ func RestoreRun(s RunSnapshot) (Run, error) {
 		s.Trigger.Initiator != s.Initiator || (s.CorrelationRef != "" && !validOpaqueID(s.CorrelationRef)) ||
 		(s.LastErrorCode != "" && !validOpaqueID(s.LastErrorCode)) || !validDigest(s.RequestDigest) || s.RequestCanonicalizationVersion == 0 ||
 		s.RequestDigestAlgorithm != DigestAlgorithm || !validRunState(s.State) || s.Version == 0 ||
-		s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) || s.ExpiresAt.IsZero() ||
+		s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) || s.ExpiresAt.IsZero() || len(s.StepIDs) == 0 ||
 		s.ExpiresAt.Before(s.CreatedAt) || !validDigest(s.ManifestDigest) {
 		return Run{}, fmt.Errorf("%w: invalid persisted Run", ErrInvalid)
 	}
@@ -213,7 +213,7 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 			return Step{}, fmt.Errorf("%w: dispatched cancellation lacks execution lease", ErrInvalid)
 		}
 	case StepInterrupted:
-		if lease.Empty() || lease.purpose != LeaseReconciliation {
+		if s.DispatchCommitted || lease.Empty() || lease.purpose != LeaseReconciliation {
 			return Step{}, fmt.Errorf("%w: persisted interrupted Step lacks recovery lease", ErrInvalid)
 		}
 	case StepPending, StepBlocked, StepSucceeded, StepFailed, StepUnknown, StepRetryWait:
@@ -239,6 +239,14 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 	}
 	if (s.State == StepSucceeded || s.State == StepFailed) && s.FinishedAt.IsZero() {
 		return Step{}, fmt.Errorf("%w: terminal Step lacks finish time", ErrInvalid)
+	}
+	if s.DispatchCommitted && s.StartedAt.IsZero() {
+		return Step{}, fmt.Errorf("%w: dispatched Step lacks start time", ErrInvalid)
+	}
+	if (s.State == StepSucceeded || s.State == StepFailed) &&
+		(s.State == StepSucceeded || s.DispatchCommitted) &&
+		(!validOpaqueID(s.VerificationRef) || !validOpaqueID(s.OutcomeAuditEventID)) {
+		return Step{}, fmt.Errorf("%w: verified Step lacks verification/audit references", ErrInvalid)
 	}
 	if !s.StartedAt.IsZero() && (s.StartedAt.Before(s.CreatedAt) || s.StartedAt.After(s.UpdatedAt)) {
 		return Step{}, fmt.Errorf("%w: invalid Step start time", ErrInvalid)
