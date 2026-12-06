@@ -163,7 +163,19 @@ func TestPostgresRunClaimIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transitionCommand := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: first.Step().Version(), CommandID: "step-precondition", WorkerID: first.Lease().Owner(), FencingToken: first.Lease().FencingToken(), LeaseRevision: first.Lease().Revision(), Transition: transition}
+	// Regression for the original CI failure: after RenewLease advanced the lease
+	// revision, a command still carrying the pre-renewal revision is stale and must
+	// be fenced. The fence is intentionally strict; the fixture must use the
+	// renewed lease for every later command.
+	staleTransition := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: first.Step().Version(), CommandID: "step-precondition-stale-revision", WorkerID: first.Lease().Owner(), FencingToken: first.Lease().FencingToken(), LeaseRevision: first.Lease().Revision(), Transition: transition}
+	staleTransition.CommandDigest, err = runDomain.TransitionStepCommandDigest(staleTransition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.TransitionStep(context.Background(), staleTransition); !errors.Is(err, runDomain.ErrLeaseLost) {
+		t.Fatalf("transition with a pre-renewal lease revision must be fenced, got %v", err)
+	}
+	transitionCommand := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: first.Step().Version(), CommandID: "step-precondition", WorkerID: renewed.Lease().Owner(), FencingToken: renewed.Lease().FencingToken(), LeaseRevision: renewed.Lease().Revision(), Transition: transition}
 	transitionCommand.CommandDigest, err = runDomain.TransitionStepCommandDigest(transitionCommand)
 	if err != nil {
 		t.Fatal(err)
@@ -173,11 +185,19 @@ func TestPostgresRunClaimIsAtomicAndIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	intentAt := time.Now().UTC()
-	attempt, err := runDomain.NewAttempt(precondition.Step(), "attempt-pg-fixture", first.Lease().Owner(), first.Lease().FencingToken(), intentAt)
+	attempt, err := runDomain.NewAttempt(precondition.Step(), "attempt-pg-fixture", renewed.Lease().Owner(), renewed.Lease().FencingToken(), intentAt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	intentCommand := runDomain.RecordStepIntentCommand{Owner: owner, StepID: stepID, ExpectedVersion: precondition.Step().Version(), CommandID: "step-intent", WorkerID: first.Lease().Owner(), FencingToken: first.Lease().FencingToken(), LeaseRevision: first.Lease().Revision(), Attempt: attempt, AuditEventID: "audit-step-fixture", RecordedAt: intentAt.Add(time.Second)}
+	staleIntent := runDomain.RecordStepIntentCommand{Owner: owner, StepID: stepID, ExpectedVersion: precondition.Step().Version(), CommandID: "step-intent-stale-revision", WorkerID: first.Lease().Owner(), FencingToken: first.Lease().FencingToken(), LeaseRevision: first.Lease().Revision(), Attempt: attempt, AuditEventID: "audit-step-fixture", RecordedAt: intentAt.Add(time.Second)}
+	staleIntent.CommandDigest, err = runDomain.RecordStepIntentCommandDigest(staleIntent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RecordStepIntent(context.Background(), staleIntent); !errors.Is(err, runDomain.ErrLeaseLost) {
+		t.Fatalf("intent with a pre-renewal lease revision must be fenced, got %v", err)
+	}
+	intentCommand := runDomain.RecordStepIntentCommand{Owner: owner, StepID: stepID, ExpectedVersion: precondition.Step().Version(), CommandID: "step-intent", WorkerID: renewed.Lease().Owner(), FencingToken: renewed.Lease().FencingToken(), LeaseRevision: renewed.Lease().Revision(), Attempt: attempt, AuditEventID: "audit-step-fixture", RecordedAt: intentAt.Add(time.Second)}
 	intentCommand.CommandDigest, err = runDomain.RecordStepIntentCommandDigest(intentCommand)
 	if err != nil {
 		t.Fatal(err)

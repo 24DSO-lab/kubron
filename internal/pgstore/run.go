@@ -1129,13 +1129,17 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 	if step.Lease().Owner() != c.WorkerID || step.Lease().FencingToken() != c.FencingToken || step.Lease().Revision() != c.LeaseRevision || !now.Before(step.Lease().ExpiresAt()) {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
 	}
+	// The reservation is bound to the claim: worker and fencing token never change
+	// while the lease is renewed. LeaseRevision does change on every renewal
+	// (ADR-0046), so it is validated against the live, row-locked Step lease above and
+	// deliberately not against the revision captured when the reservation was made.
 	var reservedWorker, reservationStatus string
-	var reservedFence, reservedRevision uint64
-	e = tx.QueryRow(ctx, `SELECT worker_id,fencing_token,lease_revision,status FROM durable_attempt_reservations WHERE step_id=$1 AND attempt_number=$2 FOR UPDATE`, string(c.StepID), c.Attempt.Number()).Scan(&reservedWorker, &reservedFence, &reservedRevision, &reservationStatus)
+	var reservedFence uint64
+	e = tx.QueryRow(ctx, `SELECT worker_id,fencing_token,status FROM durable_attempt_reservations WHERE step_id=$1 AND attempt_number=$2 FOR UPDATE`, string(c.StepID), c.Attempt.Number()).Scan(&reservedWorker, &reservedFence, &reservationStatus)
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
-	if reservationStatus != "reserved" || reservedWorker != string(c.WorkerID) || reservedFence != c.FencingToken || reservedRevision != c.LeaseRevision {
+	if reservationStatus != "reserved" || reservedWorker != string(c.WorkerID) || reservedFence != c.FencingToken {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
 	}
 	next, e := step.RecordIntent(c.ExpectedVersion, c.Attempt, c.AuditEventID, now)
@@ -1147,7 +1151,7 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
-	tag, e := tx.Exec(ctx, `UPDATE durable_attempt_reservations SET status='recorded',attempt_id=$1 WHERE step_id=$2 AND attempt_number=$3 AND status='reserved' AND fencing_token=$4 AND lease_revision=$5`, string(c.Attempt.ID()), string(c.StepID), c.Attempt.Number(), c.FencingToken, c.LeaseRevision)
+	tag, e := tx.Exec(ctx, `UPDATE durable_attempt_reservations SET status='recorded',attempt_id=$1 WHERE step_id=$2 AND attempt_number=$3 AND status='reserved' AND worker_id=$4 AND fencing_token=$5`, string(c.Attempt.ID()), string(c.StepID), c.Attempt.Number(), string(c.WorkerID), c.FencingToken)
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
