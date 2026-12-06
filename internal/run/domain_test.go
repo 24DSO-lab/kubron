@@ -48,7 +48,7 @@ func TestStepTransitionTableMatchesADR0046(t *testing.T) {
 		{StepPreconditionCheck, StepExecuting}: true, {StepPreconditionCheck, StepBlocked}: true, {StepPreconditionCheck, StepFailed}: true, {StepPreconditionCheck, StepCancelRequested}: true, {StepPreconditionCheck, StepInterrupted}: true,
 		{StepExecuting, StepVerificationPending}: true, {StepExecuting, StepFailed}: true, {StepExecuting, StepUnknown}: true, {StepExecuting, StepCancelRequested}: true, {StepExecuting, StepInterrupted}: true,
 		{StepVerificationPending, StepSucceeded}: true, {StepVerificationPending, StepFailed}: true, {StepVerificationPending, StepRetryWait}: true, {StepVerificationPending, StepUnknown}: true, {StepVerificationPending, StepCancelRequested}: true, {StepVerificationPending, StepInterrupted}: true,
-		{StepBlocked, StepPending}: true,
+		{StepBlocked, StepPending}:   true,
 		{StepUnknown, StepSucceeded}: true, {StepUnknown, StepFailed}: true, {StepUnknown, StepRetryWait}: true, {StepUnknown, StepBlocked}: true,
 		{StepInterrupted, StepUnknown}: true, {StepInterrupted, StepPending}: true,
 		{StepCancelRequested, StepSucceeded}: true, {StepCancelRequested, StepFailed}: true, {StepCancelRequested, StepUnknown}: true,
@@ -162,12 +162,16 @@ func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
 	if !s.dispatchCommitted || s.lastAttemptID != "attempt-1" || s.intentAuditEventID != "audit-intent-1" {
 		t.Fatal("dispatch boundary did not preserve durable intent provenance")
 	}
-	outcome, err := dispatchedAttempt.WithOutcome("provider-result-1","verification-1","succeeded")
-	if err != nil { t.Fatal(err) }
-	if _, err := outcome.WithOutcome("provider-result-2","verification-2","failed"); !errors.Is(err,ErrInvalid) {
-		t.Fatalf("immutable Attempt outcome was overwritten: %v",err)
+	outcome, err := dispatchedAttempt.WithOutcome("provider-result-1", "verification-1", "succeeded")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if dispatchedAttempt.outcomeRef != "" { t.Fatal("WithOutcome mutated the original Attempt value") }
+	if _, err := outcome.WithOutcome("provider-result-2", "verification-2", "failed"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("immutable Attempt outcome was overwritten: %v", err)
+	}
+	if dispatchedAttempt.outcomeRef != "" {
+		t.Fatal("WithOutcome mutated the original Attempt value")
+	}
 	s, err = s.RequestCancel(s.version, s.lease.owner, s.lease.fencing, s.lease.revision, now.Add(4*time.Second))
 	if err != nil {
 		t.Fatal(err)
