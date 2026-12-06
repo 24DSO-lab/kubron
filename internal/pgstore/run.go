@@ -171,7 +171,7 @@ func (r *RunRepository) GetStep(ctx context.Context, o runDomain.OwnerScope, id 
 	return v, nil
 }
 func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f runDomain.RunFilter, c runDomain.PageCursor, limit int) ([]runDomain.Run, runDomain.PageCursor, error) {
-	if o.Validate() != nil || limit < 1 || limit > 200 {
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || limit < 1 || limit > 200 {
 		return nil, runDomain.PageCursor{}, runDomain.ErrInvalid
 	}
 	args := []any{runOwnerKey(o)}
@@ -212,45 +212,50 @@ func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f 
 	if err != nil {
 		return nil, runDomain.PageCursor{}, mapRunDBError(err)
 	}
-	defer rows.Close()
-	out := make([]runDomain.Run, 0, limit)
-	var next runDomain.PageCursor
-	hasMore := false
+	candidates := make([]runDomain.Run, 0, limit+1)
 	for rows.Next() {
 		var raw []byte
 		if err := rows.Scan(&raw); err != nil {
-			return nil, next, mapRunDBError(err)
+			rows.Close()
+			return nil, runDomain.PageCursor{}, mapRunDBError(err)
 		}
-		v, e := decodeRun(raw)
-		if e != nil {
-			return nil, next, e
+		v, decodeErr := decodeRun(raw)
+		if decodeErr != nil {
+			rows.Close()
+			return nil, runDomain.PageCursor{}, decodeErr
 		}
-		if e = checkRunScope(v, o, v.ID()); e != nil {
-			return nil, next, e
+		if err = checkRunScope(v, o, v.ID()); err != nil {
+			rows.Close()
+			return nil, runDomain.PageCursor{}, err
 		}
-		if len(out) < limit {
-			steps, validationErr := r.loadRunSteps(ctx, nil, o, v.ID())
-			if validationErr != nil {
-				return nil, next, validationErr
-			}
-			if validationErr = validateRunManifest(v, steps); validationErr != nil {
-				return nil, next, runDomain.ErrUnavailable
-			}
-		}
-		if len(out) == limit {
-			hasMore = true
-			break
-		}
-		out = append(out, v)
+		candidates = append(candidates, v)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, next, mapRunDBError(err)
+	rowsErr := rows.Err()
+	rows.Close()
+	if rowsErr != nil {
+		return nil, runDomain.PageCursor{}, mapRunDBError(rowsErr)
 	}
-	if hasMore && len(out) > 0 {
-		last := out[len(out)-1]
+	hasMore := len(candidates) > limit
+	if hasMore {
+		candidates = candidates[:limit]
+	}
+	// Release the Run query connection before loading Step manifests. This keeps
+	// ListRuns safe with pools configured to a single connection.
+	for _, v := range candidates {
+		steps, validationErr := r.loadRunSteps(ctx, nil, o, v.ID())
+		if validationErr != nil {
+			return nil, runDomain.PageCursor{}, validationErr
+		}
+		if validationErr = validateRunManifest(v, steps); validationErr != nil {
+			return nil, runDomain.PageCursor{}, runDomain.ErrUnavailable
+		}
+	}
+	var next runDomain.PageCursor
+	if hasMore && len(candidates) > 0 {
+		last := candidates[len(candidates)-1]
 		next = runDomain.PageCursor{CreatedAt: last.CreatedAt(), ID: string(last.ID())}
 	}
-	return out, next, nil
+	return candidates, next, nil
 }
 func (r *RunRepository) ListSteps(ctx context.Context, o runDomain.OwnerScope, runID runDomain.RunID, c runDomain.PageCursor, limit int) ([]runDomain.Step, runDomain.PageCursor, error) {
 	if o.Validate() != nil || limit < 1 || limit > 500 {
