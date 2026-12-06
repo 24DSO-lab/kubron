@@ -1,0 +1,130 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package run
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/plan"
+)
+
+func TestRunRecoveryTransitionsRequireEvidenceAndAudit(t *testing.T) {
+	now := testTime()
+	run := Run{id: "run-1", owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
+		state: RunBlocked, version: 3, createdAt: now, updatedAt: now}
+	transition, _ := NewRunTransition(RunQueued, "", now.Add(time.Second))
+	if _, err := run.Transition(3, transition); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("blocked Run resumed without fresh validation evidence: %v", err)
+	}
+	resumed, err := run.Transition(3, transition.WithRecoveryEvidence("validation-1", "audit-1"))
+	if err != nil || resumed.State() != RunQueued {
+		t.Fatalf("evidenced Run resume failed: state=%s err=%v", resumed.State(), err)
+	}
+
+	run.state = RunInterrupted
+	interrupted, _ := NewRunTransition(RunUnknown, "worker_lost", now.Add(time.Second))
+	if _, err := run.Transition(3, interrupted); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("interrupted Run classified without reconciliation evidence: %v", err)
+	}
+	if _, err := run.Transition(3, interrupted.WithRecoveryEvidence("reconcile-1", "audit-2")); err != nil {
+		t.Fatalf("evidenced interrupted classification failed: %v", err)
+	}
+}
+
+func TestBlockedStepResumeRequiresFreshEvidence(t *testing.T) {
+	now := testTime()
+	step := Step{id: "step-1", owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
+		runID: "run-1", state: StepBlocked, version: 4, createdAt: now, updatedAt: now}
+	transition, _ := NewStepTransition(StepPending, "", now.Add(time.Second))
+	if _, err := step.Transition(4, transition); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("blocked Step resumed without fresh validation evidence: %v", err)
+	}
+	resumed, err := step.Transition(4, transition.WithVerification("validation-1", "audit-1"))
+	if err != nil || resumed.State() != StepPending {
+		t.Fatalf("evidenced Step resume failed: state=%s err=%v", resumed.State(), err)
+	}
+}
+
+func TestDomainSnapshotsRoundTripAndRejectCorruption(t *testing.T) {
+	now := testTime()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	run := Run{id: "run-1", owner: owner, planID: "plan-1", planDigest: digestValue("plan"),
+		planSchemaVersion: 1, idempotencyKey: "launch-1", requestDigest: digestValue("request"),
+		requestCanonicalizationVersion: CanonicalizationVersion, requestDigestAlgorithm: DigestAlgorithm,
+		state: RunQueued, version: 1, createdAt: now, updatedAt: now, expiresAt: now.Add(time.Hour),
+		stepIDs: []StepID{"step-1"}, manifestDigest: digestValue("manifest")}
+	restoredRun, err := RestoreRun(run.Snapshot())
+	if err != nil || restoredRun.ID() != run.ID() || restoredRun.StepIDs()[0] != "step-1" {
+		t.Fatalf("Run snapshot round trip failed: %+v %v", restoredRun, err)
+	}
+	badRun := run.Snapshot()
+	badRun.StepIDs = append(badRun.StepIDs, "step-1")
+	if _, err := RestoreRun(badRun); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("duplicate persisted Step ID accepted: %v", err)
+	}
+
+	step := Step{id: "step-1", owner: owner, runID: run.id, actionID: "action-1", actionVersion: 1,
+		inputDigest: digestValue("input"), state: StepPending, version: 1, createdAt: now, updatedAt: now}
+	restoredStep, err := RestoreStep(step.Snapshot())
+	if err != nil || restoredStep.ID() != step.ID() || restoredStep.Owner().Equal(owner) == false {
+		t.Fatalf("Step snapshot round trip failed: %+v %v", restoredStep, err)
+	}
+	badStep := step.Snapshot()
+	badStep.Version = 0
+	if _, err := RestoreStep(badStep); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("zero-version persisted Step accepted: %v", err)
+	}
+
+	attempt := Attempt{id: "attempt-1", stepID: step.id, number: 1, actionID: "action-1",
+		actionVersion: 1, inputDigest: step.inputDigest, workerID: "worker-1", fencingToken: 1,
+		intentAt: now, dispatchCommittedAt: now.Add(time.Second)}
+	restoredAttempt, err := RestoreAttempt(attempt.Snapshot())
+	if err != nil || restoredAttempt.ID() != attempt.ID() || !restoredAttempt.DispatchCommittedAt().Equal(attempt.dispatchCommittedAt) {
+		t.Fatalf("Attempt snapshot round trip failed: %+v %v", restoredAttempt, err)
+	}
+}
+
+func TestRunOutcomeSummaryIsDerivedFromExactStepSet(t *testing.T) {
+	now := testTime()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	run := Run{id: "run-1", owner: owner, state: RunRunning, version: 2, createdAt: now, updatedAt: now,
+		stepIDs: []StepID{"step-1", "step-2"}}
+	steps := []Step{
+		{id: "step-1", owner: owner, runID: run.id, state: StepSucceeded},
+		{id: "step-2", owner: owner, runID: run.id, state: StepFailed},
+	}
+	updated, err := run.UpdateOutcomeSummaryFromSteps(2, steps, now.Add(time.Second))
+	if err != nil || updated.Outcome().Succeeded() != 1 || updated.Outcome().Failed() != 1 {
+		t.Fatalf("aggregate derivation failed: %+v %v", updated.Outcome(), err)
+	}
+	steps[1].id = "foreign-step"
+	if _, err := run.UpdateOutcomeSummaryFromSteps(2, steps, now.Add(time.Second)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("foreign Step accepted into Run aggregate: %v", err)
+	}
+}
+
+func TestUpdateOutcomeSummaryCommandBindsCompleteStepProjection(t *testing.T) {
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	summary, _ := NewOutcomeSummary(1, 1, 0, 0)
+	command := UpdateOutcomeSummaryCommand{
+		Owner: owner, RunID: "run-1", ExpectedVersion: 2, CommandID: "aggregate-1",
+		Summary: summary, StepOutcomes: []StepOutcome{
+			{StepID: "step-1", ExpectedVersion: 3, State: StepSucceeded},
+			{StepID: "step-2", ExpectedVersion: 4, State: StepFailed},
+			{StepID: "step-3", ExpectedVersion: 1, State: StepPending},
+		}, UpdatedAt: testTime(),
+	}
+	digest, err := UpdateOutcomeSummaryCommandDigest(command)
+	if err != nil { t.Fatal(err) }
+	command.CommandDigest = digest
+	if err := command.Validate(); err != nil {
+		t.Fatalf("valid complete Step projection rejected: %v", err)
+	}
+	command.StepOutcomes[2].State = StepSucceeded
+	if err := command.Validate(); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("mismatched aggregate accepted: %v", err)
+	}
+}
