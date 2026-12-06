@@ -230,6 +230,7 @@ type Step struct {
 	unknownReasonCode     string
 	dispatchCommitted     bool
 	lastFencingToken      uint64
+	lastLeaseRevision     uint64
 }
 
 func (s Step) ID() StepID                    { return s.id }
@@ -260,6 +261,8 @@ func (s Step) VerificationRef() string       { return s.verificationRef }
 func (s Step) ResultCode() string            { return s.resultCode }
 func (s Step) UnknownReasonCode() string     { return s.unknownReasonCode }
 func (s Step) DispatchCommitted() bool       { return s.dispatchCommitted }
+func (s Step) LeaseRevision() uint64 { return s.lastLeaseRevision }
+func (s Step) LastFencingToken() uint64 { return s.lastFencingToken }
 
 type Attempt struct {
 	id                  AttemptID
