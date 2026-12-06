@@ -14,212 +14,227 @@ import (
 // They deliberately do not expose mutable domain records: callers must pass them
 // through RestoreRun/RestoreStep/RestoreAttempt before applying domain behavior.
 type RunSnapshot struct {
-	ID RunID
-	Owner OwnerScope
-	PlanID string
-	PlanDigest Digest
-	PlanSchemaVersion uint32
-	Initiator plan.ActorRef
-	Trigger plan.Provenance
-	RequestedBy plan.ActorRef
-	CorrelationRef string
-	IdempotencyKey IdempotencyKey
-	RequestDigest Digest
+	ID                             RunID
+	Owner                          OwnerScope
+	PlanID                         string
+	PlanDigest                     Digest
+	PlanSchemaVersion              uint32
+	Initiator                      plan.ActorRef
+	Trigger                        plan.Provenance
+	RequestedBy                    plan.ActorRef
+	CorrelationRef                 string
+	IdempotencyKey                 IdempotencyKey
+	RequestDigest                  Digest
 	RequestCanonicalizationVersion uint32
-	RequestDigestAlgorithm string
-	State RunState
-	Version uint64
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	StartedAt time.Time
-	FinishedAt time.Time
-	ExpiresAt time.Time
-	CancelRequestedAt time.Time
-	CancelReasonCode string
-	StepIDs []StepID
-	ManifestDigest Digest
-	Succeeded int
-	Failed int
-	Blocked int
-	Unknown int
-	LastErrorCode string
+	RequestDigestAlgorithm         string
+	State                          RunState
+	Version                        uint64
+	CreatedAt                      time.Time
+	UpdatedAt                      time.Time
+	StartedAt                      time.Time
+	FinishedAt                     time.Time
+	ExpiresAt                      time.Time
+	CancelRequestedAt              time.Time
+	CancelReasonCode               string
+	StepIDs                        []StepID
+	ManifestDigest                 Digest
+	Succeeded                      int
+	Failed                         int
+	Blocked                        int
+	Unknown                        int
+	LastErrorCode                  string
 }
 
 type LeaseSnapshot struct {
-	Owner WorkerID
-	ExpiresAt time.Time
+	Owner        WorkerID
+	ExpiresAt    time.Time
 	FencingToken uint64
-	Revision uint64
-	Purpose LeasePurpose
+	Revision     uint64
+	Purpose      LeasePurpose
 }
 
 type StepSnapshot struct {
-	ID StepID
-	Owner OwnerScope
-	RunID RunID
-	Ordinal uint32
-	ActionID string
-	ActionVersion uint64
-	InputDigest Digest
-	InputRef string
-	TargetBindingRef string
-	TargetBindingDigest Digest
-	IdentityBindingRef string
+	ID                    StepID
+	Owner                 OwnerScope
+	RunID                 RunID
+	Ordinal               uint32
+	ActionID              string
+	ActionVersion         uint64
+	InputDigest           Digest
+	InputRef              string
+	TargetBindingRef      string
+	TargetBindingDigest   Digest
+	IdentityBindingRef    string
 	IdentityBindingDigest Digest
-	State StepState
-	Version uint64
-	Attempt uint32
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	StartedAt time.Time
-	FinishedAt time.Time
-	NextAttemptAt time.Time
-	Lease LeaseSnapshot
-	IntentAuditEventID string
-	OutcomeAuditEventID string
-	LastAttemptID AttemptID
-	VerificationRef string
-	ResultCode string
-	UnknownReasonCode string
-	DispatchCommitted bool
-	LastFencingToken uint64
-	LastLeaseRevision uint64
+	State                 StepState
+	Version               uint64
+	Attempt               uint32
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+	StartedAt             time.Time
+	FinishedAt            time.Time
+	NextAttemptAt         time.Time
+	Lease                 LeaseSnapshot
+	IntentAuditEventID    string
+	OutcomeAuditEventID   string
+	LastAttemptID         AttemptID
+	VerificationRef       string
+	ResultCode            string
+	UnknownReasonCode     string
+	DispatchCommitted     bool
+	LastFencingToken      uint64
+	LastLeaseRevision     uint64
 }
 
 type AttemptSnapshot struct {
-	ID AttemptID
-	StepID StepID
-	Number uint32
-	ActionID string
-	ActionVersion uint64
-	InputDigest Digest
-	WorkerID WorkerID
-	FencingToken uint64
-	IntentAt time.Time
+	ID                  AttemptID
+	StepID              StepID
+	Number              uint32
+	ActionID            string
+	ActionVersion       uint64
+	InputDigest         Digest
+	WorkerID            WorkerID
+	FencingToken        uint64
+	IntentAt            time.Time
 	DispatchCommittedAt time.Time
-	OutcomeRef string
-	VerificationRef string
-	ResultCode string
+	OutcomeRef          string
+	VerificationRef     string
+	ResultCode          string
 }
 
 func (r Run) Snapshot() RunSnapshot {
 	return RunSnapshot{
-		ID:r.id, Owner:r.owner, PlanID:r.planID, PlanDigest:r.planDigest, PlanSchemaVersion:r.planSchemaVersion,
-		Initiator:r.initiator, Trigger:r.trigger, RequestedBy:r.requestedBy, CorrelationRef:r.correlationRef,
-		IdempotencyKey:r.idempotencyKey, RequestDigest:r.requestDigest,
-		RequestCanonicalizationVersion:r.requestCanonicalizationVersion, RequestDigestAlgorithm:r.requestDigestAlgorithm,
-		State:r.state, Version:r.version, CreatedAt:r.createdAt, UpdatedAt:r.updatedAt, StartedAt:r.startedAt,
-		FinishedAt:r.finishedAt, ExpiresAt:r.expiresAt, CancelRequestedAt:r.cancelRequestedAt,
-		CancelReasonCode:r.cancelReasonCode, StepIDs:append([]StepID(nil),r.stepIDs...), ManifestDigest:r.manifestDigest,
-		Succeeded:r.outcome.Succeeded(), Failed:r.outcome.Failed(), Blocked:r.outcome.Blocked(), Unknown:r.outcome.Unknown(),
-		LastErrorCode:r.lastErrorCode,
+		ID: r.id, Owner: r.owner, PlanID: r.planID, PlanDigest: r.planDigest, PlanSchemaVersion: r.planSchemaVersion,
+		Initiator: r.initiator, Trigger: r.trigger, RequestedBy: r.requestedBy, CorrelationRef: r.correlationRef,
+		IdempotencyKey: r.idempotencyKey, RequestDigest: r.requestDigest,
+		RequestCanonicalizationVersion: r.requestCanonicalizationVersion, RequestDigestAlgorithm: r.requestDigestAlgorithm,
+		State: r.state, Version: r.version, CreatedAt: r.createdAt, UpdatedAt: r.updatedAt, StartedAt: r.startedAt,
+		FinishedAt: r.finishedAt, ExpiresAt: r.expiresAt, CancelRequestedAt: r.cancelRequestedAt,
+		CancelReasonCode: r.cancelReasonCode, StepIDs: append([]StepID(nil), r.stepIDs...), ManifestDigest: r.manifestDigest,
+		Succeeded: r.outcome.Succeeded(), Failed: r.outcome.Failed(), Blocked: r.outcome.Blocked(), Unknown: r.outcome.Unknown(),
+		LastErrorCode: r.lastErrorCode,
 	}
 }
 
-func RestoreRun(s RunSnapshot) (Run,error) {
-	if !validOpaqueID(string(s.ID)) || s.Owner.Validate()!=nil || !validOpaqueID(s.PlanID) ||
-		!validDigest(s.PlanDigest) || s.PlanSchemaVersion==0 || !validKey(s.IdempotencyKey) ||
-		s.Initiator.Validate()!=nil || s.RequestedBy.Validate()!=nil || s.Trigger.Validate()!=nil ||
-		s.Trigger.Initiator!=s.Initiator || (s.CorrelationRef!="" && !validOpaqueID(s.CorrelationRef)) ||
-		(s.LastErrorCode!="" && !validOpaqueID(s.LastErrorCode)) || !validDigest(s.RequestDigest) || s.RequestCanonicalizationVersion==0 ||
-		s.RequestDigestAlgorithm!=DigestAlgorithm || !validRunState(s.State) || s.Version==0 ||
+func RestoreRun(s RunSnapshot) (Run, error) {
+	if !validOpaqueID(string(s.ID)) || s.Owner.Validate() != nil || !validOpaqueID(s.PlanID) ||
+		!validDigest(s.PlanDigest) || s.PlanSchemaVersion == 0 || !validKey(s.IdempotencyKey) ||
+		s.Initiator.Validate() != nil || s.RequestedBy.Validate() != nil || s.Trigger.Validate() != nil ||
+		s.Trigger.Initiator != s.Initiator || (s.CorrelationRef != "" && !validOpaqueID(s.CorrelationRef)) ||
+		(s.LastErrorCode != "" && !validOpaqueID(s.LastErrorCode)) || !validDigest(s.RequestDigest) || s.RequestCanonicalizationVersion == 0 ||
+		s.RequestDigestAlgorithm != DigestAlgorithm || !validRunState(s.State) || s.Version == 0 ||
 		s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) || s.ExpiresAt.IsZero() ||
 		s.ExpiresAt.Before(s.CreatedAt) || !validDigest(s.ManifestDigest) {
-		return Run{},fmt.Errorf("%w: invalid persisted Run",ErrInvalid)
+		return Run{}, fmt.Errorf("%w: invalid persisted Run", ErrInvalid)
 	}
 	if s.State.Terminal() != !s.FinishedAt.IsZero() {
-		return Run{},fmt.Errorf("%w: persisted Run terminal timestamp",ErrInvalid)
+		return Run{}, fmt.Errorf("%w: persisted Run terminal timestamp", ErrInvalid)
 	}
-	if s.State==RunCancelRequested && (s.CancelRequestedAt.IsZero() || !validOpaqueID(s.CancelReasonCode)) {
-		return Run{},fmt.Errorf("%w: persisted Run cancellation",ErrInvalid)
+	if s.State == RunCancelRequested && (s.CancelRequestedAt.IsZero() || !validOpaqueID(s.CancelReasonCode)) {
+		return Run{}, fmt.Errorf("%w: persisted Run cancellation", ErrInvalid)
 	}
-	if s.CancelRequestedAt.IsZero() != (s.CancelReasonCode=="") || s.CancelRequestedAt.After(s.UpdatedAt) ||
-		(!s.StartedAt.IsZero() && (s.StartedAt.Before(s.CreatedAt)||s.StartedAt.After(s.UpdatedAt))) {
-		return Run{},fmt.Errorf("%w: persisted Run timestamps",ErrInvalid)
+	if s.CancelRequestedAt.IsZero() != (s.CancelReasonCode == "") || s.CancelRequestedAt.After(s.UpdatedAt) ||
+		(!s.StartedAt.IsZero() && (s.StartedAt.Before(s.CreatedAt) || s.StartedAt.After(s.UpdatedAt))) {
+		return Run{}, fmt.Errorf("%w: persisted Run timestamps", ErrInvalid)
 	}
-	seen:=make(map[StepID]struct{},len(s.StepIDs))
-	for _,id:=range s.StepIDs {
-		if !validOpaqueID(string(id)) { return Run{},ErrInvalid }
-		if _,ok:=seen[id];ok { return Run{},ErrInvalid }; seen[id]=struct{}{}
+	seen := make(map[StepID]struct{}, len(s.StepIDs))
+	for _, id := range s.StepIDs {
+		if !validOpaqueID(string(id)) {
+			return Run{}, ErrInvalid
+		}
+		if _, ok := seen[id]; ok {
+			return Run{}, ErrInvalid
+		}
+		seen[id] = struct{}{}
 	}
-	outcome,err:=NewOutcomeSummary(s.Succeeded,s.Failed,s.Blocked,s.Unknown)
-	if err!=nil || outcome.Total()>len(s.StepIDs) { return Run{},ErrInvalid }
+	outcome, err := NewOutcomeSummary(s.Succeeded, s.Failed, s.Blocked, s.Unknown)
+	if err != nil || outcome.Total() > len(s.StepIDs) {
+		return Run{}, ErrInvalid
+	}
 	return Run{
-		id:s.ID,owner:s.Owner,planID:s.PlanID,planDigest:s.PlanDigest,planSchemaVersion:s.PlanSchemaVersion,
-		initiator:s.Initiator,trigger:s.Trigger,requestedBy:s.RequestedBy,correlationRef:s.CorrelationRef,
-		idempotencyKey:s.IdempotencyKey,requestDigest:s.RequestDigest,
-		requestCanonicalizationVersion:s.RequestCanonicalizationVersion,requestDigestAlgorithm:s.RequestDigestAlgorithm,
-		state:s.State,version:s.Version,createdAt:utc(s.CreatedAt),updatedAt:utc(s.UpdatedAt),startedAt:utc(s.StartedAt),
-		finishedAt:utc(s.FinishedAt),expiresAt:utc(s.ExpiresAt),cancelRequestedAt:utc(s.CancelRequestedAt),
-		cancelReasonCode:s.CancelReasonCode,stepIDs:append([]StepID(nil),s.StepIDs...),manifestDigest:s.ManifestDigest,
-		outcome:outcome,lastErrorCode:s.LastErrorCode,
-	},nil
+		id: s.ID, owner: s.Owner, planID: s.PlanID, planDigest: s.PlanDigest, planSchemaVersion: s.PlanSchemaVersion,
+		initiator: s.Initiator, trigger: s.Trigger, requestedBy: s.RequestedBy, correlationRef: s.CorrelationRef,
+		idempotencyKey: s.IdempotencyKey, requestDigest: s.RequestDigest,
+		requestCanonicalizationVersion: s.RequestCanonicalizationVersion, requestDigestAlgorithm: s.RequestDigestAlgorithm,
+		state: s.State, version: s.Version, createdAt: utc(s.CreatedAt), updatedAt: utc(s.UpdatedAt), startedAt: utc(s.StartedAt),
+		finishedAt: utc(s.FinishedAt), expiresAt: utc(s.ExpiresAt), cancelRequestedAt: utc(s.CancelRequestedAt),
+		cancelReasonCode: s.CancelReasonCode, stepIDs: append([]StepID(nil), s.StepIDs...), manifestDigest: s.ManifestDigest,
+		outcome: outcome, lastErrorCode: s.LastErrorCode,
+	}, nil
 }
 
 func (s Step) Snapshot() StepSnapshot {
 	return StepSnapshot{
-		ID:s.id,Owner:s.owner,RunID:s.runID,Ordinal:s.ordinal,ActionID:s.actionID,ActionVersion:s.actionVersion,
-		InputDigest:s.inputDigest,InputRef:s.inputRef,TargetBindingRef:s.targetBindingRef,
-		TargetBindingDigest:s.targetBindingDigest,IdentityBindingRef:s.identityBindingRef,
-		IdentityBindingDigest:s.identityBindingDigest,State:s.state,Version:s.version,Attempt:s.attempt,
-		CreatedAt:s.createdAt,UpdatedAt:s.updatedAt,StartedAt:s.startedAt,FinishedAt:s.finishedAt,
-		NextAttemptAt:s.nextAttemptAt,Lease:LeaseSnapshot{Owner:s.lease.owner,ExpiresAt:s.lease.expiresAt,
-			FencingToken:s.lease.fencing,Revision:s.lease.revision,Purpose:s.lease.purpose},
-		IntentAuditEventID:s.intentAuditEventID,OutcomeAuditEventID:s.outcomeAuditEventID,
-		LastAttemptID:s.lastAttemptID,VerificationRef:s.verificationRef,ResultCode:s.resultCode,
-		UnknownReasonCode:s.unknownReasonCode,DispatchCommitted:s.dispatchCommitted,
-		LastFencingToken:s.lastFencingToken,LastLeaseRevision:s.lastLeaseRevision,
+		ID: s.id, Owner: s.owner, RunID: s.runID, Ordinal: s.ordinal, ActionID: s.actionID, ActionVersion: s.actionVersion,
+		InputDigest: s.inputDigest, InputRef: s.inputRef, TargetBindingRef: s.targetBindingRef,
+		TargetBindingDigest: s.targetBindingDigest, IdentityBindingRef: s.identityBindingRef,
+		IdentityBindingDigest: s.identityBindingDigest, State: s.state, Version: s.version, Attempt: s.attempt,
+		CreatedAt: s.createdAt, UpdatedAt: s.updatedAt, StartedAt: s.startedAt, FinishedAt: s.finishedAt,
+		NextAttemptAt: s.nextAttemptAt, Lease: LeaseSnapshot{Owner: s.lease.owner, ExpiresAt: s.lease.expiresAt,
+			FencingToken: s.lease.fencing, Revision: s.lease.revision, Purpose: s.lease.purpose},
+		IntentAuditEventID: s.intentAuditEventID, OutcomeAuditEventID: s.outcomeAuditEventID,
+		LastAttemptID: s.lastAttemptID, VerificationRef: s.verificationRef, ResultCode: s.resultCode,
+		UnknownReasonCode: s.unknownReasonCode, DispatchCommitted: s.dispatchCommitted,
+		LastFencingToken: s.lastFencingToken, LastLeaseRevision: s.lastLeaseRevision,
 	}
 }
 
-func RestoreStep(s StepSnapshot) (Step,error) {
-	if !validOpaqueID(string(s.ID)) || s.Owner.Validate()!=nil || !validOpaqueID(string(s.RunID)) ||
-		!validOpaqueID(s.ActionID) || s.ActionVersion==0 || !validDigest(s.InputDigest) ||
-		!validStepState(s.State) || s.Version==0 || s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) ||
-		s.DispatchCommitted && (s.Attempt==0 || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) ||
-		(s.TargetBindingRef=="" && s.TargetBindingDigest!="") ||
-		(s.TargetBindingRef!="" && (!validOpaqueID(s.TargetBindingRef) || !validDigest(s.TargetBindingDigest))) ||
-		(s.IdentityBindingRef=="" && s.IdentityBindingDigest!="") ||
-		(s.IdentityBindingRef!="" && (!validOpaqueID(s.IdentityBindingRef) || !validDigest(s.IdentityBindingDigest))) ||
-		(s.VerificationRef!="" && !validOpaqueID(s.VerificationRef)) ||
-		(s.OutcomeAuditEventID!="" && !validOpaqueID(s.OutcomeAuditEventID)) ||
-		(s.IntentAuditEventID!="" && !validOpaqueID(s.IntentAuditEventID)) ||
-		(s.ResultCode!="" && !validOpaqueID(s.ResultCode)) ||
-		s.LastFencingToken<s.Lease.FencingToken || s.LastLeaseRevision<s.Lease.Revision {
-		return Step{},fmt.Errorf("%w: invalid persisted Step",ErrInvalid)
+func RestoreStep(s StepSnapshot) (Step, error) {
+	if !validOpaqueID(string(s.ID)) || s.Owner.Validate() != nil || !validOpaqueID(string(s.RunID)) ||
+		!validOpaqueID(s.ActionID) || s.ActionVersion == 0 || !validDigest(s.InputDigest) ||
+		!validStepState(s.State) || s.Version == 0 || s.CreatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) ||
+		s.DispatchCommitted && (s.Attempt == 0 || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) ||
+		(s.TargetBindingRef == "" && s.TargetBindingDigest != "") ||
+		(s.TargetBindingRef != "" && (!validOpaqueID(s.TargetBindingRef) || !validDigest(s.TargetBindingDigest))) ||
+		(s.IdentityBindingRef == "" && s.IdentityBindingDigest != "") ||
+		(s.IdentityBindingRef != "" && (!validOpaqueID(s.IdentityBindingRef) || !validDigest(s.IdentityBindingDigest))) ||
+		(s.VerificationRef != "" && !validOpaqueID(s.VerificationRef)) ||
+		(s.OutcomeAuditEventID != "" && !validOpaqueID(s.OutcomeAuditEventID)) ||
+		(s.IntentAuditEventID != "" && !validOpaqueID(s.IntentAuditEventID)) ||
+		(s.ResultCode != "" && !validOpaqueID(s.ResultCode)) ||
+		s.LastFencingToken < s.Lease.FencingToken || s.LastLeaseRevision < s.Lease.Revision {
+		return Step{}, fmt.Errorf("%w: invalid persisted Step", ErrInvalid)
 	}
-	lease:=Lease{}
-	if s.Lease.Owner!="" || !s.Lease.ExpiresAt.IsZero() || s.Lease.FencingToken!=0 || s.Lease.Revision!=0 || s.Lease.Purpose!="" {
+	lease := Lease{}
+	if s.Lease.Owner != "" || !s.Lease.ExpiresAt.IsZero() || s.Lease.FencingToken != 0 || s.Lease.Revision != 0 || s.Lease.Purpose != "" {
 		var err error
-		lease,err=NewLease(s.Lease.Owner,s.Lease.ExpiresAt,s.Lease.FencingToken,s.Lease.Revision,s.Lease.Purpose)
-		if err!=nil { return Step{},err }
+		lease, err = NewLease(s.Lease.Owner, s.Lease.ExpiresAt, s.Lease.FencingToken, s.Lease.Revision, s.Lease.Purpose)
+		if err != nil {
+			return Step{}, err
+		}
 	}
 	switch s.State {
 	case StepClaimed, StepPreconditionCheck, StepExecuting, StepVerificationPending:
-		if lease.Empty() || lease.purpose!=LeaseExecution { return Step{},fmt.Errorf("%w: persisted active Step lacks execution lease",ErrInvalid) }
+		if lease.Empty() || lease.purpose != LeaseExecution {
+			return Step{}, fmt.Errorf("%w: persisted active Step lacks execution lease", ErrInvalid)
+		}
 	case StepInterrupted:
-		if lease.Empty() || lease.purpose!=LeaseReconciliation { return Step{},fmt.Errorf("%w: persisted interrupted Step lacks recovery lease",ErrInvalid) }
+		if lease.Empty() || lease.purpose != LeaseReconciliation {
+			return Step{}, fmt.Errorf("%w: persisted interrupted Step lacks recovery lease", ErrInvalid)
+		}
 	case StepPending, StepBlocked, StepSucceeded, StepFailed, StepUnknown, StepRetryWait:
-		if !lease.Empty() { return Step{},fmt.Errorf("%w: persisted unowned Step retains lease",ErrInvalid) }
+		if !lease.Empty() {
+			return Step{}, fmt.Errorf("%w: persisted unowned Step retains lease", ErrInvalid)
+		}
 	}
-	if (s.State==StepExecuting || s.State==StepVerificationPending || s.State==StepUnknown ||
-		(s.State==StepCancelRequested && s.DispatchCommitted) || s.State==StepSucceeded ||
-		(s.State==StepFailed && s.DispatchCommitted)) &&
+	if (s.State == StepExecuting || s.State == StepVerificationPending || s.State == StepUnknown ||
+		(s.State == StepCancelRequested && s.DispatchCommitted) || s.State == StepSucceeded ||
+		(s.State == StepFailed && s.DispatchCommitted)) &&
 		(!s.DispatchCommitted || !validOpaqueID(string(s.LastAttemptID)) || !validOpaqueID(s.IntentAuditEventID)) {
-		return Step{},fmt.Errorf("%w: persisted dispatched Step lacks Attempt intent",ErrInvalid)
+		return Step{}, fmt.Errorf("%w: persisted dispatched Step lacks Attempt intent", ErrInvalid)
 	}
-	if s.State==StepUnknown && (!validOpaqueID(s.UnknownReasonCode) ||
+	if s.State == StepUnknown && (!validOpaqueID(s.UnknownReasonCode) ||
 		!validOpaqueID(s.VerificationRef) || !validOpaqueID(s.OutcomeAuditEventID)) {
-		return Step{},fmt.Errorf("%w: persisted unknown Step lacks reconciliation evidence",ErrInvalid)
+		return Step{}, fmt.Errorf("%w: persisted unknown Step lacks reconciliation evidence", ErrInvalid)
 	}
 	if s.State.TerminalWithoutDispatch() && s.DispatchCommitted {
-		return Step{},fmt.Errorf("%w: invalid persisted pre-dispatch cancellation",ErrInvalid)
+		return Step{}, fmt.Errorf("%w: invalid persisted pre-dispatch cancellation", ErrInvalid)
 	}
-	if s.State==StepCancelRequested && !s.DispatchCommitted && (!lease.Empty() || s.FinishedAt.IsZero()) {
-		return Step{},fmt.Errorf("%w: invalid pre-dispatch cancellation record",ErrInvalid)
+	if s.State == StepCancelRequested && !s.DispatchCommitted && (!lease.Empty() || s.FinishedAt.IsZero()) {
+		return Step{}, fmt.Errorf("%w: invalid pre-dispatch cancellation record", ErrInvalid)
 	}
-	if (s.State==StepSucceeded || s.State==StepFailed) && s.FinishedAt.IsZero() {
-		return Step{},fmt.Errorf("%w: terminal Step lacks finish time",ErrInvalid)
+	if (s.State == StepSucceeded || s.State == StepFailed) && s.FinishedAt.IsZero() {
+		return Step{}, fmt.Errorf("%w: terminal Step lacks finish time", ErrInvalid)
 	}
 	if !s.StartedAt.IsZero() && (s.StartedAt.Before(s.CreatedAt) || s.StartedAt.After(s.UpdatedAt)) {
 		return Step{}, fmt.Errorf("%w: invalid Step start time", ErrInvalid)
@@ -227,56 +242,60 @@ func RestoreStep(s StepSnapshot) (Step,error) {
 	if !s.FinishedAt.IsZero() && (s.FinishedAt.Before(s.CreatedAt) || s.FinishedAt.After(s.UpdatedAt)) {
 		return Step{}, fmt.Errorf("%w: invalid Step finish time", ErrInvalid)
 	}
-	if s.State==StepRetryWait && (s.NextAttemptAt.IsZero() || !s.NextAttemptAt.After(s.UpdatedAt)) {
-		return Step{},fmt.Errorf("%w: retry Step lacks future retry time",ErrInvalid)
+	if s.State == StepRetryWait && (s.NextAttemptAt.IsZero() || !s.NextAttemptAt.After(s.UpdatedAt)) {
+		return Step{}, fmt.Errorf("%w: retry Step lacks future retry time", ErrInvalid)
 	}
 	return Step{
-		id:s.ID,owner:s.Owner,runID:s.RunID,ordinal:s.Ordinal,actionID:s.ActionID,actionVersion:s.ActionVersion,
-		inputDigest:s.InputDigest,inputRef:s.InputRef,targetBindingRef:s.TargetBindingRef,
-		targetBindingDigest:s.TargetBindingDigest,identityBindingRef:s.IdentityBindingRef,
-		identityBindingDigest:s.IdentityBindingDigest,state:s.State,version:s.Version,attempt:s.Attempt,
-		createdAt:utc(s.CreatedAt),updatedAt:utc(s.UpdatedAt),startedAt:utc(s.StartedAt),finishedAt:utc(s.FinishedAt),
-		nextAttemptAt:utc(s.NextAttemptAt),lease:lease,intentAuditEventID:s.IntentAuditEventID,
-		outcomeAuditEventID:s.OutcomeAuditEventID,lastAttemptID:s.LastAttemptID,verificationRef:s.VerificationRef,
-		resultCode:s.ResultCode,unknownReasonCode:s.UnknownReasonCode,dispatchCommitted:s.DispatchCommitted,
-		lastFencingToken:s.LastFencingToken,lastLeaseRevision:s.LastLeaseRevision,
-	},nil
+		id: s.ID, owner: s.Owner, runID: s.RunID, ordinal: s.Ordinal, actionID: s.ActionID, actionVersion: s.ActionVersion,
+		inputDigest: s.InputDigest, inputRef: s.InputRef, targetBindingRef: s.TargetBindingRef,
+		targetBindingDigest: s.TargetBindingDigest, identityBindingRef: s.IdentityBindingRef,
+		identityBindingDigest: s.IdentityBindingDigest, state: s.State, version: s.Version, attempt: s.Attempt,
+		createdAt: utc(s.CreatedAt), updatedAt: utc(s.UpdatedAt), startedAt: utc(s.StartedAt), finishedAt: utc(s.FinishedAt),
+		nextAttemptAt: utc(s.NextAttemptAt), lease: lease, intentAuditEventID: s.IntentAuditEventID,
+		outcomeAuditEventID: s.OutcomeAuditEventID, lastAttemptID: s.LastAttemptID, verificationRef: s.VerificationRef,
+		resultCode: s.ResultCode, unknownReasonCode: s.UnknownReasonCode, dispatchCommitted: s.DispatchCommitted,
+		lastFencingToken: s.LastFencingToken, lastLeaseRevision: s.LastLeaseRevision,
+	}, nil
 }
 
 func (a Attempt) Snapshot() AttemptSnapshot {
-	return AttemptSnapshot{ID:a.id,StepID:a.stepID,Number:a.number,ActionID:a.actionID,ActionVersion:a.actionVersion,
-		InputDigest:a.inputDigest,WorkerID:a.workerID,FencingToken:a.fencingToken,IntentAt:a.intentAt,
-		DispatchCommittedAt:a.dispatchCommittedAt,OutcomeRef:a.outcomeRef,VerificationRef:a.verificationRef,ResultCode:a.resultCode}
+	return AttemptSnapshot{ID: a.id, StepID: a.stepID, Number: a.number, ActionID: a.actionID, ActionVersion: a.actionVersion,
+		InputDigest: a.inputDigest, WorkerID: a.workerID, FencingToken: a.fencingToken, IntentAt: a.intentAt,
+		DispatchCommittedAt: a.dispatchCommittedAt, OutcomeRef: a.outcomeRef, VerificationRef: a.verificationRef, ResultCode: a.resultCode}
 }
 
-func RestoreAttempt(s AttemptSnapshot) (Attempt,error) {
-	if !validOpaqueID(string(s.ID)) || !validOpaqueID(string(s.StepID)) || s.Number==0 ||
-		!validOpaqueID(s.ActionID) || s.ActionVersion==0 || !validDigest(s.InputDigest) ||
-		!validOpaqueID(string(s.WorkerID)) || s.FencingToken==0 || s.IntentAt.IsZero() ||
+func RestoreAttempt(s AttemptSnapshot) (Attempt, error) {
+	if !validOpaqueID(string(s.ID)) || !validOpaqueID(string(s.StepID)) || s.Number == 0 ||
+		!validOpaqueID(s.ActionID) || s.ActionVersion == 0 || !validDigest(s.InputDigest) ||
+		!validOpaqueID(string(s.WorkerID)) || s.FencingToken == 0 || s.IntentAt.IsZero() ||
 		!s.DispatchCommittedAt.IsZero() && s.DispatchCommittedAt.Before(s.IntentAt) ||
-		s.VerificationRef!="" && (!validOpaqueID(s.VerificationRef) || s.OutcomeRef=="") ||
-		s.ResultCode!="" && (!validOpaqueID(s.ResultCode) || s.OutcomeRef=="") {
-		return Attempt{},fmt.Errorf("%w: invalid persisted Attempt",ErrInvalid)
+		s.VerificationRef != "" && (!validOpaqueID(s.VerificationRef) || s.OutcomeRef == "") ||
+		s.ResultCode != "" && (!validOpaqueID(s.ResultCode) || s.OutcomeRef == "") {
+		return Attempt{}, fmt.Errorf("%w: invalid persisted Attempt", ErrInvalid)
 	}
-	return Attempt{id:s.ID,stepID:s.StepID,number:s.Number,actionID:s.ActionID,actionVersion:s.ActionVersion,
-		inputDigest:s.InputDigest,workerID:s.WorkerID,fencingToken:s.FencingToken,intentAt:utc(s.IntentAt),
-		dispatchCommittedAt:utc(s.DispatchCommittedAt),outcomeRef:s.OutcomeRef,verificationRef:s.VerificationRef,
-		resultCode:s.ResultCode},nil
+	return Attempt{id: s.ID, stepID: s.StepID, number: s.Number, actionID: s.ActionID, actionVersion: s.ActionVersion,
+		inputDigest: s.InputDigest, workerID: s.WorkerID, fencingToken: s.FencingToken, intentAt: utc(s.IntentAt),
+		dispatchCommittedAt: utc(s.DispatchCommittedAt), outcomeRef: s.OutcomeRef, verificationRef: s.VerificationRef,
+		resultCode: s.ResultCode}, nil
 }
 
 func validRunState(s RunState) bool {
 	switch s {
-	case RunDraft,RunPlanned,RunAwaitingApproval,RunApproved,RunQueued,RunRunning,RunVerifying,
-		RunSucceeded,RunPartiallySucceeded,RunFailed,RunBlocked,RunCancelRequested,RunCancelled,
-		RunInterrupted,RunUnknown,RunExpired: return true
-	default: return false
+	case RunDraft, RunPlanned, RunAwaitingApproval, RunApproved, RunQueued, RunRunning, RunVerifying,
+		RunSucceeded, RunPartiallySucceeded, RunFailed, RunBlocked, RunCancelRequested, RunCancelled,
+		RunInterrupted, RunUnknown, RunExpired:
+		return true
+	default:
+		return false
 	}
 }
 func validStepState(s StepState) bool {
 	switch s {
-	case StepPending,StepClaimed,StepPreconditionCheck,StepExecuting,StepVerificationPending,
-		StepSucceeded,StepFailed,StepBlocked,StepRetryWait,StepCancelRequested,StepInterrupted,
-		StepUnknown,StepCompensating,StepCompensated,StepCompensationFailed: return true
-	default: return false
+	case StepPending, StepClaimed, StepPreconditionCheck, StepExecuting, StepVerificationPending,
+		StepSucceeded, StepFailed, StepBlocked, StepRetryWait, StepCancelRequested, StepInterrupted,
+		StepUnknown, StepCompensating, StepCompensated, StepCompensationFailed:
+		return true
+	default:
+		return false
 	}
 }
