@@ -350,7 +350,7 @@ func TestCreateRunUsesOnlyCommittedPlanAndPreservesProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest),
+	cmd := CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest), Provenance: p.Payload.Provenance,
 		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-1", CorrelationRef: "request-1"}
 	receipt, err := svc.CreateRun(context.Background(), cmd)
 	if err != nil {
@@ -380,7 +380,7 @@ func TestCreateRunRejectsUncommittedOrDigestMismatchedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := CreateRunCommand{Owner: owner, PlanID: "plan-1", PlanDigest: digestValue("not-a-plan"),
+	cmd := CreateRunCommand{Owner: owner, PlanID: "plan-1", PlanDigest: digestValue("not-a-plan"), Provenance: validCommittedPlan(t, owner, 0).Payload.Provenance,
 		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-1"}
 	if _, err := svc.CreateRun(context.Background(), cmd); !errors.Is(err, ErrPlanMismatch) {
 		t.Fatalf("uncommitted Plan accepted: %v", err)
@@ -407,7 +407,7 @@ func TestCreateRunRequiresSatisfiedApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := CreateRunCommand{Owner: owner, PlanID: reader.p.ID, PlanDigest: Digest(reader.p.Digest),
+	cmd := CreateRunCommand{Owner: owner, PlanID: reader.p.ID, PlanDigest: Digest(reader.p.Digest), Provenance: reader.p.Payload.Provenance,
 		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-1"}
 	if _, err := svc.CreateRun(context.Background(), cmd); !errors.Is(err, ErrPlanMismatch) {
 		t.Fatalf("Plan with pending approval accepted: %v", err)
@@ -420,7 +420,7 @@ func TestCreateRunRequiresSatisfiedApproval(t *testing.T) {
 func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	p := validCommittedPlan(t, owner, 0)
-	cmd := CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest),
+	cmd := CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest), Provenance: p.Payload.Provenance,
 		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-1", CorrelationRef: "request-1"}
 	a, err := createRunRequestDigest(cmd)
 	if err != nil {
@@ -530,7 +530,7 @@ func TestCreateRunRejectsCrossTenantPlanAndUnauthorizedRequester(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := CreateRunCommand{Owner: owner, PlanID: reader.p.ID, PlanDigest: Digest(reader.p.Digest),
+	cmd := CreateRunCommand{Owner: owner, PlanID: reader.p.ID, PlanDigest: Digest(reader.p.Digest), Provenance: reader.p.Payload.Provenance,
 		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-1"}
 	if _, err := svc.CreateRun(context.Background(), cmd); !errors.Is(err, ErrPlanMismatch) {
 		t.Fatalf("cross-tenant Plan accepted: %v", err)
