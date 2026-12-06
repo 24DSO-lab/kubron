@@ -8,7 +8,7 @@
 
 | Инструмент | Версия | Примечания |
 |---|---|---|
-| [Go](https://go.dev/dl/) | Версия из `go.mod` (сейчас **1.27.3**) | Проверка: `go version` |
+| [Go](https://go.dev/dl/) | Версия из `go.mod` (сейчас **1.27.4**) | Проверка: `go version` |
 | [Node.js](https://nodejs.org/) | **22** (с npm) | Для интерфейса на Vue |
 | [Wails CLI](https://wails.io/docs/gettingstarted/installation) | **v2**, та же версия, что в `go.mod` (сейчас v2.17.0) | Десктопная сборка и биндинги |
 | Git | Любая актуальная | |

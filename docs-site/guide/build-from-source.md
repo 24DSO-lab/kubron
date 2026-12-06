@@ -8,7 +8,7 @@ Build Kubron yourself if you want to audit what you run, use a platform without 
 
 | Tool | Version | Notes |
 |---|---|---|
-| [Go](https://go.dev/dl/) | The version in `go.mod` (currently **1.27.3**) | Check with `go version` |
+| [Go](https://go.dev/dl/) | The version in `go.mod` (currently **1.27.4**) | Check with `go version` |
 | [Node.js](https://nodejs.org/) | **22** (with npm) | Used for the Vue frontend |
 | [Wails CLI](https://wails.io/docs/gettingstarted/installation) | **v2**, same version as `go.mod` (currently v2.17.0) | Desktop build and bindings |
 | Git | Any recent version | |

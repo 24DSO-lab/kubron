@@ -6,25 +6,7 @@
 # ignoreUntil = 2027-01-31
 # reason = "Уязвимый код не вызывается: ...; исправление: ...; пересмотр: ..."
 
-# Обход rate limiter через поддельный X-Forwarded-For и проброс атакующего X-Real-IP reverse proxy (CVSS 5.3).
-# echo/v4 — косвенная зависимость (wailsapp/wails dev-сервер, не production-путь); исправления вышли только в echo v5,
-# ветка v4 не поддерживается, fixed version отсутствует. Пересмотр при выходе Wails на echo v5.
-[[IgnoredVulns]]
-id = "GO-2026-6872"
-ignoreUntil = 2027-05-05
-reason = "echo/v4 — косвенная зависимость (wailsapp/wails dev-сервер); уязвимый код не используется в production; фикс только в echo v5, которого нет в wails; пересмотр при переходе Wails на echo v5."
-
-# То же самое для GO-2026-6875 (X-Real-IP): косвенная зависимость, фикс только в echo v5.
-[[IgnoredVulns]]
-id = "GO-2026-6875"
-ignoreUntil = 2027-05-05
-reason = "echo/v4 — косвенная зависимость (wailsapp/wails dev-сервер); уязвимый код не используется в production; фикс только в echo v5, которого нет в wails; пересмотр при переходе Wails на echo v5."
-
-# OSV Scanner currently reports the v12 alpha fix boundary for vue-i18n, although the
-# upstream advisory explicitly marks 11.4.14 as fixed; the lockfile uses 11.4.23.
-# Temporary suppression while the OSV record is corrected; re-check against the
-# upstream advisory before expiry.
 [[IgnoredVulns]]
 id = "GHSA-mp7h-j8pr-w35w"
-ignoreUntil = 2026-12-13
-reason = "False positive: upstream GHSA marks vue-i18n 11.4.14+ fixed; lockfile is 11.4.23, but OSV Scanner reports only the v12 alpha fix boundary. Recheck OSV data by 2026-12-13."
+ignoreUntil = 2026-12-20
+reason = "Ложное срабатывание OSV: установлен vue-i18n 11.4.23; upstream GitHub Advisory указывает исправление стабильной ветки в 11.4.14 (уязвимы версии <11.4.14). OSV-ответ ошибочно указывает только 12.0.0-alpha.5. Перепроверить после обновления OSV database не позднее 2026-12-20."
