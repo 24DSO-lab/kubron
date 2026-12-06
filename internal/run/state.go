@@ -84,10 +84,13 @@ func (t StepTransition) WithDispatchBoundary(attempt Attempt) StepTransition {
 	}
 	return t
 }
+func (t StepTransition) WithAttemptOutcome(attempt Attempt, outcomeRef, verificationRef, resultCode string) StepTransition {
+	updated,err:=attempt.WithOutcome(outcomeRef,verificationRef,resultCode)
+	if err==nil { t.attempt=&updated }
+	return t
+}
 func (t StepTransition) Attempt() (Attempt, bool) {
-	if t.attempt == nil {
-		return Attempt{}, false
-	}
+	if t.attempt == nil { return Attempt{}, false }
 	return *t.attempt, true
 }
 func (t StepTransition) WithRetryAt(at time.Time) StepTransition { t.nextAttemptAt = utc(at); return t }
@@ -178,7 +181,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		return Step{}, fmt.Errorf("%w: durable intent and dispatch marker required", ErrInvalid)
 	}
 	if (transition.next == StepSucceeded || transition.next == StepFailed) && s.dispatchCommitted {
-		if !validOpaqueID(transition.verificationRef) || !validOpaqueID(transition.outcomeAuditEventID) {
+		if transition.attempt==nil || transition.attempt.id!=s.lastAttemptID ||
+			transition.attempt.dispatchCommittedAt.IsZero() || !validOpaqueID(transition.attempt.outcomeRef) ||
+			!validOpaqueID(transition.verificationRef) || transition.attempt.verificationRef!=transition.verificationRef ||
+			!validOpaqueID(transition.outcomeAuditEventID) {
 			return Step{}, fmt.Errorf("%w: verified outcome and audit receipt required", ErrInvalid)
 		}
 	}
@@ -197,6 +203,12 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	next.state, next.version, next.updatedAt = transition.next, s.version+1, transition.at
 	if transition.next == StepUnknown && transition.reasonCode == "" {
 		return Step{}, ErrInvalid
+	}
+	if transition.attempt!=nil && transition.next!=StepExecuting {
+		if transition.attempt.id!=s.lastAttemptID || transition.attempt.stepID!=s.id ||
+			transition.attempt.fencingToken!=s.lease.fencing || transition.attempt.dispatchCommittedAt.IsZero() {
+			return Step{},ErrInvalid
+		}
 	}
 	if transition.next == StepExecuting {
 		next.dispatchCommitted = true
