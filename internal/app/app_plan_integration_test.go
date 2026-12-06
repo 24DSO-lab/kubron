@@ -847,7 +847,8 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	}); err != nil {
 		t.Fatalf("activate Team B technical binding: %v", err)
 	}
-	teamBGrantService, err := authorization.NewService(grantBackend, grantBackend, teamBAdmin.criticalAudit,
+	teamBGrantBackend := pg.AuthorizationBackend()
+	teamBGrantService, err := authorization.NewService(teamBGrantBackend, teamBGrantBackend, teamBAdmin.criticalAudit,
 		webPlanTestGrantAdminAuthorizer{access: teamBAdmin.auth},
 		webAuthorizationOwners{app: teamBAdmin, owners: targetOwners},
 		webIdentityStateReader{identities: teamBIdentities})
