@@ -29,7 +29,7 @@ import (
 // операции. Адаптер сам не создаёт Kubernetes-клиентов и не читает kubeconfig.
 //
 // Дополнительно адаптер:
-//   - принимает только requester'а-пользователя и только того, чья сессия владеет операцией (Op.Initiator):
+//   - принимает только requester'а-пользователя, чей trusted ID совпадает с текущей auth session вида;
 //     чужой requester в запросе не позволяет читать «от чужого имени»;
 //   - наружу отдаёт только идентичность объекта (kind, namespace, name, UID, resourceVersion) — ни spec, ни
 //     data, ни аннотаций (ObservedObject не имеет для них полей);
@@ -83,8 +83,7 @@ func (r targetClusterReader) open(ctx context.Context, requester target.Actor, o
 		return nil, nil, nil, target.ErrForbidden
 	}
 	user, userErr := r.currentUser()
-	if userErr != nil || user == nil || user.ID != requester.ID || user.Disabled || user.MustChangePassword ||
-		o.Initiator != user.Username {
+	if userErr != nil || user == nil || user.ID != requester.ID || user.Disabled || user.MustChangePassword {
 		o.End(target.ErrForbidden)
 		return nil, nil, nil, target.ErrForbidden
 	}
