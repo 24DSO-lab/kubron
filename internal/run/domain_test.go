@@ -740,3 +740,21 @@ func TestCreateRunReplayPrecedesPlanExpiryAndChangedDigestConflicts(t *testing.T
 		t.Fatal("idempotency conflict reached Plan validation or CreateRun")
 	}
 }
+
+func TestPreDispatchStepCancellationIsTerminalAndCannotInventOutcome(t *testing.T) {
+	now:=testTime()
+	step:=Step{id:"step-1",state:StepClaimed,version:2,updatedAt:now}
+	lease,_:=NewLease("worker-1",now.Add(time.Minute),1,1,LeaseExecution)
+	step.lease=lease
+	cancelAt:=now.Add(time.Second)
+	cancelled,err:=step.RequestCancel(2,"worker-1",1,1,cancelAt)
+	if err!=nil { t.Fatal(err) }
+	if cancelled.State()!=StepCancelRequested || !cancelled.TerminalWithoutDispatch() ||
+		!cancelled.Lease().Empty() || !cancelled.FinishedAt().Equal(cancelAt) {
+		t.Fatal("pre-dispatch cancellation did not settle terminally")
+	}
+	success,_:=NewStepTransition(StepSucceeded,"",now.Add(2*time.Second))
+	if _,err:=cancelled.Transition(cancelled.Version(),success); !errors.Is(err,ErrInvalidTransition) {
+		t.Fatalf("pre-dispatch cancellation fabricated a successful outcome: %v",err)
+	}
+}
