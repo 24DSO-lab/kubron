@@ -326,10 +326,19 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 	if transition.next == StepUnknown && transition.reasonCode == "" {
 		return Step{}, ErrInvalid
 	}
-	if transition.attempt!=nil && transition.next!=StepExecuting {
-		if transition.attempt.id!=s.lastAttemptID || transition.attempt.stepID!=s.id ||
-			transition.attempt.fencingToken!=s.lease.fencing || transition.attempt.dispatchCommittedAt.IsZero() {
-			return Step{},ErrInvalid
+	if transition.attempt != nil && transition.next != StepExecuting {
+		attempt := transition.attempt
+		if attempt.id != s.lastAttemptID || attempt.stepID != s.id ||
+			attempt.number != s.attempt || attempt.actionID != s.actionID ||
+			attempt.actionVersion != s.actionVersion || attempt.inputDigest != s.inputDigest ||
+			attempt.fencingToken == 0 || attempt.dispatchCommittedAt.IsZero() {
+			return Step{}, ErrInvalid
+		}
+		// Once a Step is classified unknown, its execution lease is deliberately cleared.
+		// The immutable Attempt still proves the original execution fence; the repository
+		// separately validates the current reconciliation lease on the command.
+		if !s.lease.Empty() && (attempt.workerID != s.lease.owner || attempt.fencingToken != s.lease.fencing) {
+			return Step{}, ErrLeaseLost
 		}
 	}
 	if transition.next==StepInterrupted {
