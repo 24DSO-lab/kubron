@@ -279,7 +279,7 @@ func (c ReconcileCommand) Validate() error {
 		return ErrInvalid
 	}
 	switch c.Outcome {
-	case StepInterrupted, StepUnknown, StepBlocked:
+	case StepUnknown, StepBlocked:
 		if !validOpaqueID(c.ReasonCode) {
 			return ErrInvalid
 		}
