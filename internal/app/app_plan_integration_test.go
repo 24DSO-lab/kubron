@@ -730,6 +730,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil || teamBAdminClusterActor.TeamID != teamB.ID {
 		t.Fatalf("Team B admin exact-cluster authorization scope = %+v err=%v, want TeamID %s", teamBAdminClusterActor, err, teamB.ID)
 	}
+	teamBActor := target.Actor{Kind: target.ActorUser, ID: teamBAdminID}
 	productionReader, ok := newTargetClusterReader(teamBAdmin).(targetClusterReader)
 	if !ok {
 		t.Fatal("production Target reader did not compose")
@@ -746,7 +747,6 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		t.Fatalf("production Target reader could not read exact Team B object identity: observed=%+v err=%v", observedTeamB, err)
 	}
 	teamBOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: pg.OrgID(), TeamID: teamB.ID}
-	teamBActor := target.Actor{Kind: target.ActorUser, ID: teamBAdminID}
 	teamBGroup, err := teamBAdmin.target.CreateGroup(ctx, teamBActor, target.CreateGroupInput{
 		Owner: teamBOwner,
 		Content: target.GroupContent{Name: "web-plan-team-b", Selector: target.SelectorDefinition{Members: []target.ObjectRef{{
