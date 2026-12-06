@@ -42,6 +42,7 @@ type RunTransition struct {
 	at                  time.Time
 	recoveryEvidenceRef  string
 	recoveryAuditEventID string
+	recoveryStepOutcomes []StepOutcome
 }
 
 func NewRunTransition(next RunState, reasonCode string, at time.Time) (RunTransition, error) {
@@ -56,10 +57,11 @@ func (t RunTransition) At() time.Time      { return t.at }
 
 // WithRecoveryEvidence marks an explicit, audited recovery/resume decision. It is
 // required for blocked, interrupted and unknown Runs to re-enter execution/verification.
-func (t RunTransition) WithRecoveryEvidence(evidenceRef, auditEventID string) RunTransition {
+func (t RunTransition) WithRecoveryEvidence(evidenceRef, auditEventID string, stepOutcomes []StepOutcome) RunTransition {
 	if validOpaqueID(evidenceRef) && validOpaqueID(auditEventID) {
 		t.recoveryEvidenceRef = evidenceRef
 		t.recoveryAuditEventID = auditEventID
+		t.recoveryStepOutcomes = append([]StepOutcome(nil), stepOutcomes...)
 	}
 	return t
 }
@@ -69,8 +71,9 @@ func (t RunTransition) MarshalJSON() ([]byte, error) {
 		Reason      string    `json:"reason,omitempty"`
 		At          time.Time `json:"at"`
 		EvidenceRef string    `json:"recovery_evidence_ref,omitempty"`
-		AuditID     string    `json:"recovery_audit_event_id,omitempty"`
-	}{t.next, t.reasonCode, t.at, t.recoveryEvidenceRef, t.recoveryAuditEventID})
+		AuditID     string        `json:"recovery_audit_event_id,omitempty"`
+		StepOutcomes []StepOutcome `json:"recovery_step_outcomes,omitempty"`
+	}{t.next, t.reasonCode, t.at, t.recoveryEvidenceRef, t.recoveryAuditEventID, t.recoveryStepOutcomes})
 }
 
 type StepTransition struct {
@@ -172,10 +175,11 @@ func (r Run) Transition(expected uint64, transition RunTransition) (Run, error) 
 		(r.state == RunInterrupted && (transition.next == RunQueued || transition.next == RunUnknown)) ||
 		(r.state == RunUnknown && (transition.next == RunQueued || transition.next == RunVerifying))
 	if recoveryRequired && (!validOpaqueID(transition.recoveryEvidenceRef) ||
-		!validOpaqueID(transition.recoveryAuditEventID)) {
-		return Run{}, fmt.Errorf("%w: resume requires fresh validation/reconciliation evidence and audit receipt", ErrInvalid)
+		!validOpaqueID(transition.recoveryAuditEventID) ||
+		validateRunRecoveryStepProjection(r.stepIDs, transition.next, transition.recoveryStepOutcomes) != nil) {
+		return Run{}, fmt.Errorf("%w: resume requires complete Step projection, fresh validation/reconciliation evidence and audit receipt", ErrInvalid)
 	}
-	if !recoveryRequired && (transition.recoveryEvidenceRef != "" || transition.recoveryAuditEventID != "") {
+	if !recoveryRequired && (transition.recoveryEvidenceRef != "" || transition.recoveryAuditEventID != "" || len(transition.recoveryStepOutcomes) != 0) {
 		return Run{}, ErrInvalid
 	}
 	if transition.at.IsZero() || transition.at.Before(r.updatedAt) {
@@ -282,6 +286,53 @@ func (r Run) UpdateOutcomeSummaryFromSteps(expected uint64, steps []Step, at tim
 		return Run{}, err
 	}
 	return r.UpdateOutcomeSummary(expected, summary, at)
+}
+
+func validateRunRecoveryStepProjection(stepIDs []StepID, target RunState, outcomes []StepOutcome) error {
+	if len(stepIDs) == 0 || len(outcomes) != len(stepIDs) {
+		return ErrInvalid
+	}
+	expected := make(map[StepID]struct{}, len(stepIDs))
+	for _, id := range stepIDs {
+		expected[id] = struct{}{}
+	}
+	seen := make(map[StepID]struct{}, len(outcomes))
+	unknown := 0
+	for _, outcome := range outcomes {
+		if _, ok := expected[outcome.StepID]; !ok || outcome.ExpectedVersion == 0 || !validStepState(outcome.State) {
+			return ErrInvalid
+		}
+		if _, ok := seen[outcome.StepID]; ok {
+			return ErrInvalid
+		}
+		seen[outcome.StepID] = struct{}{}
+		if outcome.State == StepUnknown {
+			unknown++
+		}
+		switch target {
+		case RunQueued:
+			switch outcome.State {
+			case StepPending, StepBlocked, StepSucceeded, StepFailed:
+			default:
+				return ErrInvalid
+			}
+		case RunVerifying:
+			switch outcome.State {
+			case StepSucceeded, StepFailed, StepBlocked:
+			default:
+				return ErrInvalid
+			}
+		case RunUnknown:
+			// Interrupted work is classified as Run unknown only when at least one
+			// Step crossed dispatch and remains unresolved.
+		default:
+			return ErrInvalid
+		}
+	}
+	if target == RunUnknown && unknown == 0 {
+		return ErrInvalid
+	}
+	return nil
 }
 
 func validateRunOutcomeTransition(r Run, target RunState) error {
