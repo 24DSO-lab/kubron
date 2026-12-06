@@ -44,10 +44,10 @@ func TestStepTransitionTableMatchesADR0046(t *testing.T) {
 	want := map[[2]StepState]bool{
 		{StepPending, StepClaimed}: true, {StepPending, StepBlocked}: true, {StepPending, StepCancelRequested}: true,
 		{StepRetryWait, StepClaimed}: true, {StepRetryWait, StepBlocked}: true, {StepRetryWait, StepPending}: true, {StepRetryWait, StepCancelRequested}: true,
-		{StepClaimed, StepPreconditionCheck}: true, {StepClaimed, StepPending}: true, {StepClaimed, StepBlocked}: true, {StepClaimed, StepCancelRequested}: true, {StepClaimed,StepInterrupted}:true,
-		{StepPreconditionCheck, StepExecuting}: true, {StepPreconditionCheck, StepBlocked}: true, {StepPreconditionCheck, StepFailed}: true, {StepPreconditionCheck, StepCancelRequested}: true, {StepPreconditionCheck,StepInterrupted}:true,
-		{StepExecuting, StepVerificationPending}: true, {StepExecuting, StepFailed}: true, {StepExecuting, StepUnknown}: true, {StepExecuting, StepCancelRequested}: true, {StepExecuting,StepInterrupted}:true,
-		{StepVerificationPending, StepSucceeded}: true, {StepVerificationPending, StepFailed}: true, {StepVerificationPending, StepRetryWait}: true, {StepVerificationPending, StepUnknown}: true, {StepVerificationPending, StepCancelRequested}: true, {StepVerificationPending,StepInterrupted}:true,
+		{StepClaimed, StepPreconditionCheck}: true, {StepClaimed, StepPending}: true, {StepClaimed, StepBlocked}: true, {StepClaimed, StepCancelRequested}: true, {StepClaimed, StepInterrupted}: true,
+		{StepPreconditionCheck, StepExecuting}: true, {StepPreconditionCheck, StepBlocked}: true, {StepPreconditionCheck, StepFailed}: true, {StepPreconditionCheck, StepCancelRequested}: true, {StepPreconditionCheck, StepInterrupted}: true,
+		{StepExecuting, StepVerificationPending}: true, {StepExecuting, StepFailed}: true, {StepExecuting, StepUnknown}: true, {StepExecuting, StepCancelRequested}: true, {StepExecuting, StepInterrupted}: true,
+		{StepVerificationPending, StepSucceeded}: true, {StepVerificationPending, StepFailed}: true, {StepVerificationPending, StepRetryWait}: true, {StepVerificationPending, StepUnknown}: true, {StepVerificationPending, StepCancelRequested}: true, {StepVerificationPending, StepInterrupted}: true,
 		{StepBlocked, StepPending}: true, {StepBlocked, StepCancelRequested}: true,
 		{StepUnknown, StepSucceeded}: true, {StepUnknown, StepFailed}: true, {StepUnknown, StepRetryWait}: true, {StepUnknown, StepBlocked}: true,
 		{StepInterrupted, StepUnknown}: true, {StepInterrupted, StepPending}: true,
@@ -155,23 +155,29 @@ func TestStepIntentAndDispatchRequireFencedAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatchedAttempt,ok:=dispatch.Attempt()
-	if !ok { t.Fatal("dispatch transition did not expose immutable Attempt snapshot") }
+	dispatchedAttempt, ok := dispatch.Attempt()
+	if !ok {
+		t.Fatal("dispatch transition did not expose immutable Attempt snapshot")
+	}
 	if !s.dispatchCommitted || s.lastAttemptID != "attempt-1" || s.intentAuditEventID != "audit-intent-1" {
 		t.Fatal("dispatch boundary did not preserve durable intent provenance")
 	}
-	s, err = s.RequestCancel(s.version,now.Add(4*time.Second))
+	s, err = s.RequestCancel(s.version, now.Add(4*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.lease.Empty() {
 		t.Fatal("post-dispatch cancellation must retain lease for verification/reconciliation")
 	}
-	verified,_:=NewStepTransition(StepSucceeded,"",now.Add(5*time.Second))
-	verified=verified.WithVerification("verification-1","audit-outcome-1").WithAttemptOutcome(dispatchedAttempt,"provider-result-1","verification-1","succeeded")
-	s,err=s.Transition(s.version,verified)
-	if err!=nil { t.Fatalf("cancelled in-flight Step must settle from verified result: %v",err) }
-	if s.state!=StepSucceeded || !s.lease.Empty() { t.Fatal("verified cancellation outcome not settled") }
+	verified, _ := NewStepTransition(StepSucceeded, "", now.Add(5*time.Second))
+	verified = verified.WithVerification("verification-1", "audit-outcome-1").WithAttemptOutcome(dispatchedAttempt, "provider-result-1", "verification-1", "succeeded")
+	s, err = s.Transition(s.version, verified)
+	if err != nil {
+		t.Fatalf("cancelled in-flight Step must settle from verified result: %v", err)
+	}
+	if s.state != StepSucceeded || !s.lease.Empty() {
+		t.Fatal("verified cancellation outcome not settled")
+	}
 }
 
 func TestIdempotencyReplayAndConflict(t *testing.T) {
@@ -238,9 +244,9 @@ func (a *allowActionValidator) ValidatePhase4Action(context.Context, string, pla
 }
 
 type captureRunRepository struct {
-	request CreateRunRequest
-	calls int
-	existing *CreateRunReceipt
+	request        CreateRunRequest
+	calls          int
+	existing       *CreateRunReceipt
 	existingDigest Digest
 }
 
@@ -250,17 +256,25 @@ func (r *captureRunRepository) CreateRun(_ context.Context, request CreateRunReq
 	if err := request.Validate(); err != nil {
 		return CreateRunReceipt{}, err
 	}
-	receipt,err:=NewCreateRunReceipt(request.Run,request.Steps,false)
-	if err!=nil { return CreateRunReceipt{},err }
-	r.existing=&receipt
-	r.existingDigest=request.RequestDigest
-	return receipt,nil
+	receipt, err := NewCreateRunReceipt(request.Run, request.Steps, false)
+	if err != nil {
+		return CreateRunReceipt{}, err
+	}
+	r.existing = &receipt
+	r.existingDigest = request.RequestDigest
+	return receipt, nil
 }
-func (r *captureRunRepository) ResolveCreateRunIdempotency(_ context.Context, owner OwnerScope, key IdempotencyKey, digest Digest) (CreateRunReceipt,error) {
-	if r.existing==nil { return CreateRunReceipt{},ErrNotFound }
-	if !r.existing.run.owner.Equal(owner) || r.existing.run.idempotencyKey!=key { return CreateRunReceipt{},ErrNotFound }
-	if r.existingDigest!=digest { return CreateRunReceipt{},ErrIdempotencyConflict }
-	return NewCreateRunReceipt(r.existing.run,r.existing.steps,true)
+func (r *captureRunRepository) ResolveCreateRunIdempotency(_ context.Context, owner OwnerScope, key IdempotencyKey, digest Digest) (CreateRunReceipt, error) {
+	if r.existing == nil {
+		return CreateRunReceipt{}, ErrNotFound
+	}
+	if !r.existing.run.owner.Equal(owner) || r.existing.run.idempotencyKey != key {
+		return CreateRunReceipt{}, ErrNotFound
+	}
+	if r.existingDigest != digest {
+		return CreateRunReceipt{}, ErrIdempotencyConflict
+	}
+	return NewCreateRunReceipt(r.existing.run, r.existing.steps, true)
 }
 func (*captureRunRepository) GetRun(context.Context, OwnerScope, RunID) (Run, error) {
 	return Run{}, ErrNotFound
@@ -271,7 +285,9 @@ func (*captureRunRepository) ListRuns(context.Context, OwnerScope, RunFilter, Pa
 func (*captureRunRepository) TransitionRun(context.Context, TransitionRunCommand) (TransitionRunReceipt, error) {
 	return TransitionRunReceipt{}, ErrUnavailable
 }
-func (*captureRunRepository) UpdateOutcomeSummary(context.Context, UpdateOutcomeSummaryCommand) (TransitionRunReceipt,error) { return TransitionRunReceipt{},ErrUnavailable }
+func (*captureRunRepository) UpdateOutcomeSummary(context.Context, UpdateOutcomeSummaryCommand) (TransitionRunReceipt, error) {
+	return TransitionRunReceipt{}, ErrUnavailable
+}
 func (*captureRunRepository) RequestCancel(context.Context, CancelRunCommand) (CancelRunReceipt, error) {
 	return CancelRunReceipt{}, ErrUnavailable
 }
@@ -422,218 +438,299 @@ func TestCreateRunDigestBindsRequesterAndCorrelationProvenance(t *testing.T) {
 }
 
 func TestRunOutcomeSummaryIsVersionedAndGuardsTerminalAggregation(t *testing.T) {
-	now:=testTime()
-	r:=Run{id:"run-1",state:RunVerifying,version:1,createdAt:now,updatedAt:now,stepIDs:[]StepID{"step-1","step-2"}}
-	summary,err:=NewOutcomeSummaryCounts(2,0,0,0,0); if err!=nil { t.Fatal(err) }
-	r,err=r.UpdateOutcomeSummary(1,summary,now.Add(time.Second)); if err!=nil { t.Fatal(err) }
-	if r.Version()!=2 { t.Fatalf("summary mutation did not increment version: %d",r.Version()) }
-	transition,_:=NewRunTransition(RunSucceeded,"",now.Add(2*time.Second))
-	r,err=r.Transition(2,transition)
-	if err!=nil || r.State()!=RunSucceeded || r.Version()!=3 { t.Fatalf("valid aggregate transition failed: state=%s version=%d err=%v",r.State(),r.Version(),err) }
-	if _,err=r.UpdateOutcomeSummary(3,summary,now.Add(3*time.Second)); !errors.Is(err,ErrInvalid) { t.Fatalf("terminal Run outcome mutation accepted: %v",err) }
+	now := testTime()
+	r := Run{id: "run-1", state: RunVerifying, version: 1, createdAt: now, updatedAt: now, stepIDs: []StepID{"step-1", "step-2"}}
+	summary, err := NewOutcomeSummaryCounts(2, 0, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = r.UpdateOutcomeSummary(1, summary, now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Version() != 2 {
+		t.Fatalf("summary mutation did not increment version: %d", r.Version())
+	}
+	transition, _ := NewRunTransition(RunSucceeded, "", now.Add(2*time.Second))
+	r, err = r.Transition(2, transition)
+	if err != nil || r.State() != RunSucceeded || r.Version() != 3 {
+		t.Fatalf("valid aggregate transition failed: state=%s version=%d err=%v", r.State(), r.Version(), err)
+	}
+	if _, err = r.UpdateOutcomeSummary(3, summary, now.Add(3*time.Second)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("terminal Run outcome mutation accepted: %v", err)
+	}
 }
 
 func TestRunTerminalAggregationRejectsPartialOrUnknownOutcomes(t *testing.T) {
-	now:=testTime()
-	newRun:=func() Run { return Run{id:"run-1",state:RunVerifying,version:1,createdAt:now,updatedAt:now,stepIDs:[]StepID{"step-1","step-2"}} }
-	failed,_:=NewOutcomeSummaryCounts(0,1,1,0,0)
-	r:=newRun(); r.outcome=failed
-	toFailed,_:=NewRunTransition(RunFailed,"failed",now.Add(time.Second))
-	if _,err:=r.Transition(1,toFailed); !errors.Is(err,ErrInvalidTransition) { t.Fatalf("partial failures aggregated as failed: %v",err) }
-	unknown,_:=NewOutcomeSummaryCounts(1,0,0,1,0)
-	r=newRun(); r.outcome=unknown
-	if _,err:=r.Transition(1,toFailed); !errors.Is(err,ErrInvalidTransition) { t.Fatalf("unknown outcome aggregated as failed: %v",err) }
-	toUnknown,_:=NewRunTransition(RunUnknown,"outcome_unknown",now.Add(time.Second))
-	if got,err:=r.Transition(1,toUnknown); err!=nil || got.State()!=RunUnknown { t.Fatalf("unknown aggregate rejected: %v",err) }
+	now := testTime()
+	newRun := func() Run {
+		return Run{id: "run-1", state: RunVerifying, version: 1, createdAt: now, updatedAt: now, stepIDs: []StepID{"step-1", "step-2"}}
+	}
+	failed, _ := NewOutcomeSummaryCounts(0, 1, 1, 0, 0)
+	r := newRun()
+	r.outcome = failed
+	toFailed, _ := NewRunTransition(RunFailed, "failed", now.Add(time.Second))
+	if _, err := r.Transition(1, toFailed); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("partial failures aggregated as failed: %v", err)
+	}
+	unknown, _ := NewOutcomeSummaryCounts(1, 0, 0, 1, 0)
+	r = newRun()
+	r.outcome = unknown
+	if _, err := r.Transition(1, toFailed); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("unknown outcome aggregated as failed: %v", err)
+	}
+	toUnknown, _ := NewRunTransition(RunUnknown, "outcome_unknown", now.Add(time.Second))
+	if got, err := r.Transition(1, toUnknown); err != nil || got.State() != RunUnknown {
+		t.Fatalf("unknown aggregate rejected: %v", err)
+	}
 }
 
 func TestTypedCommandDigestsBindVersionAndTransition(t *testing.T) {
-	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
-	at:=testTime().Add(time.Second)
-	transition,_:=NewRunTransition(RunRunning,"",at)
-	cmd:=TransitionRunCommand{Owner:owner,RunID:"run-1",ExpectedVersion:4,CommandID:"cmd-1",Transition:transition}
-	digest,err:=TransitionRunCommandDigest(cmd); if err!=nil { t.Fatal(err) }
-	cmd.CommandDigest=digest
-	if err:=cmd.Validate(); err!=nil { t.Fatalf("valid command rejected: %v",err) }
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	at := testTime().Add(time.Second)
+	transition, _ := NewRunTransition(RunRunning, "", at)
+	cmd := TransitionRunCommand{Owner: owner, RunID: "run-1", ExpectedVersion: 4, CommandID: "cmd-1", Transition: transition}
+	digest, err := TransitionRunCommandDigest(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.CommandDigest = digest
+	if err := cmd.Validate(); err != nil {
+		t.Fatalf("valid command rejected: %v", err)
+	}
 	cmd.ExpectedVersion++
-	if err:=cmd.Validate(); !errors.Is(err,ErrInvalid) { t.Fatalf("changed expected version retained old digest: %v",err) }
+	if err := cmd.Validate(); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("changed expected version retained old digest: %v", err)
+	}
 }
 
 func TestCreateRunRejectsCrossTenantPlanAndUnauthorizedRequester(t *testing.T) {
-	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
-	other:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-2"}
-	reader:=&testPlanReader{p:validCommittedPlan(t,other,0)}
-	auth:=&allowRunAuthorizer{}
-	repo:=&captureRunRepository{}
-	svc,err:=NewCreateRunService(CreateRunServiceDeps{Plans:reader,Authorizer:auth,Actions:&allowActionValidator{},Runs:repo,
-		Clock:func()time.Time{return testTime().Add(2*time.Second)}})
-	if err!=nil { t.Fatal(err) }
-	cmd:=CreateRunCommand{Owner:owner,PlanID:reader.p.ID,PlanDigest:Digest(reader.p.Digest),
-		RequestedBy:plan.ActorRef{Kind:"user",ID:"operator"},IdempotencyKey:"launch-1"}
-	if _,err:=svc.CreateRun(context.Background(),cmd); !errors.Is(err,ErrPlanMismatch) { t.Fatalf("cross-tenant Plan accepted: %v",err) }
-	if repo.calls!=0 { t.Fatal("cross-tenant Plan reached repository") }
-	auth.err=ErrForbidden
-	reader.p=validCommittedPlan(t,owner,0)
-	cmd.PlanDigest=Digest(reader.p.Digest)
-	reader.reads=0
-	if _,err:=svc.CreateRun(context.Background(),cmd); !errors.Is(err,ErrForbidden) { t.Fatalf("unauthorized requester accepted: %v",err) }
-	if reader.reads!=0 || repo.calls!=0 { t.Fatal("Plan read or create happened before authorization") }
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	other := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-2"}
+	reader := &testPlanReader{p: validCommittedPlan(t, other, 0)}
+	auth := &allowRunAuthorizer{}
+	repo := &captureRunRepository{}
+	svc, err := NewCreateRunService(CreateRunServiceDeps{Plans: reader, Authorizer: auth, Actions: &allowActionValidator{}, Runs: repo,
+		Clock: func() time.Time { return testTime().Add(2 * time.Second) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := CreateRunCommand{Owner: owner, PlanID: reader.p.ID, PlanDigest: Digest(reader.p.Digest),
+		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-1"}
+	if _, err := svc.CreateRun(context.Background(), cmd); !errors.Is(err, ErrPlanMismatch) {
+		t.Fatalf("cross-tenant Plan accepted: %v", err)
+	}
+	if repo.calls != 0 {
+		t.Fatal("cross-tenant Plan reached repository")
+	}
+	auth.err = ErrForbidden
+	reader.p = validCommittedPlan(t, owner, 0)
+	cmd.PlanDigest = Digest(reader.p.Digest)
+	reader.reads = 0
+	if _, err := svc.CreateRun(context.Background(), cmd); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("unauthorized requester accepted: %v", err)
+	}
+	if reader.reads != 0 || repo.calls != 0 {
+		t.Fatal("Plan read or create happened before authorization")
+	}
 }
 
 func TestCommittedPlanCloneDetachesMutableSlices(t *testing.T) {
-	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
-	original:=validCommittedPlan(t,owner,0)
-	cloned,err:=cloneCommittedPlan(original); if err!=nil { t.Fatal(err) }
-	original.Payload.Operation.Actions[0].Action.ID="mutated-action"
-	original.Payload.Identities[0].ClusterID="mutated-cluster"
-	if cloned.Payload.Operation.Actions[0].Action.ID!="action-1" || cloned.Payload.Identities[0].ClusterID!="cluster-1" {
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	original := validCommittedPlan(t, owner, 0)
+	cloned, err := cloneCommittedPlan(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original.Payload.Operation.Actions[0].Action.ID = "mutated-action"
+	original.Payload.Identities[0].ClusterID = "mutated-cluster"
+	if cloned.Payload.Operation.Actions[0].Action.ID != "action-1" || cloned.Payload.Identities[0].ClusterID != "cluster-1" {
 		t.Fatal("committed Plan snapshot aliases mutable source slices")
 	}
-	if err:=cloned.Validate(); err!=nil { t.Fatalf("cloned immutable Plan no longer validates: %v",err) }
+	if err := cloned.Validate(); err != nil {
+		t.Fatalf("cloned immutable Plan no longer validates: %v", err)
+	}
 }
 
 func TestRunCannotExpireBeforePlanExpiry(t *testing.T) {
-	now:=testTime()
-	r:=Run{id:"run-1",state:RunQueued,version:1,createdAt:now,updatedAt:now,expiresAt:now.Add(time.Hour)}
-	expired,_:=NewRunTransition(RunExpired,"expired",now.Add(time.Minute))
-	if _,err:=r.Transition(1,expired); !errors.Is(err,ErrInvalidTransition) { t.Fatalf("Run expired early: %v",err) }
-	expired,_=NewRunTransition(RunExpired,"expired",now.Add(time.Hour))
-	if _,err:=r.Transition(1,expired); err!=nil { t.Fatalf("Run did not expire at Plan expiry: %v",err) }
+	now := testTime()
+	r := Run{id: "run-1", state: RunQueued, version: 1, createdAt: now, updatedAt: now, expiresAt: now.Add(time.Hour)}
+	expired, _ := NewRunTransition(RunExpired, "expired", now.Add(time.Minute))
+	if _, err := r.Transition(1, expired); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("Run expired early: %v", err)
+	}
+	expired, _ = NewRunTransition(RunExpired, "expired", now.Add(time.Hour))
+	if _, err := r.Transition(1, expired); err != nil {
+		t.Fatalf("Run did not expire at Plan expiry: %v", err)
+	}
 }
 
 func TestRunCancellationUsesDedicatedVersionedCommand(t *testing.T) {
-	now:=testTime()
-	r:=Run{id:"run-1",state:RunQueued,version:2,createdAt:now,updatedAt:now}
-	generic,_:=NewRunTransition(RunCancelRequested,"user_requested",now.Add(time.Second))
-	if _,err:=r.Transition(2,generic); !errors.Is(err,ErrInvalidTransition) {
-		t.Fatalf("generic state transition bypassed RequestCancel: %v",err)
+	now := testTime()
+	r := Run{id: "run-1", state: RunQueued, version: 2, createdAt: now, updatedAt: now}
+	generic, _ := NewRunTransition(RunCancelRequested, "user_requested", now.Add(time.Second))
+	if _, err := r.Transition(2, generic); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("generic state transition bypassed RequestCancel: %v", err)
 	}
-	cancelled,err:=r.RequestCancel(2,"user_requested",now.Add(time.Second))
-	if err!=nil { t.Fatal(err) }
-	if cancelled.State()!=RunCancelRequested || cancelled.Version()!=3 ||
-		cancelled.CancelRequestedAt()!=now.Add(time.Second) || cancelled.CancelReasonCode()!="user_requested" {
+	cancelled, err := r.RequestCancel(2, "user_requested", now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled.State() != RunCancelRequested || cancelled.Version() != 3 ||
+		cancelled.CancelRequestedAt() != now.Add(time.Second) || cancelled.CancelReasonCode() != "user_requested" {
 		t.Fatal("dedicated cancellation transition did not record its immutable receipt fields")
 	}
 }
 
 func TestUnknownStepCanRetryOnlyAfterExplicitEvidenceAndAudit(t *testing.T) {
-	now:=testTime()
-	attempt:=Attempt{id:"attempt-1",stepID:"step-1",number:2,actionID:"action-1",actionVersion:1,
-		inputDigest:digestValue("input"),workerID:"worker-1",fencingToken:3,intentAt:now,
-		dispatchCommittedAt:now.Add(time.Second)}
+	now := testTime()
+	attempt := Attempt{id: "attempt-1", stepID: "step-1", number: 2, actionID: "action-1", actionVersion: 1,
+		inputDigest: digestValue("input"), workerID: "worker-1", fencingToken: 3, intentAt: now,
+		dispatchCommittedAt: now.Add(time.Second)}
 	// Unknown classification clears the expired execution lease; the Attempt remains immutable.
-	s:=Step{id:"step-1",state:StepUnknown,version:4,updatedAt:now.Add(time.Second),
-		attempt:2,lastAttemptID:"attempt-1",lastFencingToken:4,dispatchCommitted:true,unknownReasonCode:"transport_unknown"}
-	retry,_:=NewStepTransition(StepRetryWait,"retry_safe",now.Add(2*time.Second)).WithRetryAt(now.Add(time.Minute))
-	if _,err:=s.Transition(4,retry); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown outcome retried without evidence: %v",err) }
-	retry=retry.WithVerification("reconciliation-1","audit-outcome-1").WithAttemptOutcome(attempt,"provider-result-1","reconciliation-1","not_applied")
-	got,err:=s.Transition(4,retry)
-	if err!=nil { t.Fatalf("evidence-backed retry rejected: %v",err) }
-	if got.State()!=StepRetryWait || got.DispatchCommitted() || !got.Lease().Empty() {
+	s := Step{id: "step-1", state: StepUnknown, version: 4, updatedAt: now.Add(time.Second),
+		attempt: 2, lastAttemptID: "attempt-1", lastFencingToken: 4, dispatchCommitted: true, unknownReasonCode: "transport_unknown"}
+	retry, _ := NewStepTransition(StepRetryWait, "retry_safe", now.Add(2*time.Second)).WithRetryAt(now.Add(time.Minute))
+	if _, err := s.Transition(4, retry); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown outcome retried without evidence: %v", err)
+	}
+	retry = retry.WithVerification("reconciliation-1", "audit-outcome-1").WithAttemptOutcome(attempt, "provider-result-1", "reconciliation-1", "not_applied")
+	got, err := s.Transition(4, retry)
+	if err != nil {
+		t.Fatalf("evidence-backed retry rejected: %v", err)
+	}
+	if got.State() != StepRetryWait || got.DispatchCommitted() || !got.Lease().Empty() {
 		t.Fatal("safe retry did not close the uncertain attempt before a new claim")
 	}
 }
 
 func TestUnknownStepRequiresExplicitEvidenceForEveryResolution(t *testing.T) {
-	now:=testTime()
-	s:=Step{id:"step-unknown",state:StepUnknown,version:4,updatedAt:now,unknownReasonCode:"dispatch_outcome_unknown"}
-	success,_:=NewStepTransition(StepSucceeded,"",now.Add(time.Second))
-	if _,err:=s.Transition(4,success); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown resolved to success without evidence: %v",err) }
-	failed,_:=NewStepTransition(StepFailed,"provider_error",now.Add(time.Second))
-	if _,err:=s.Transition(4,failed); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown resolved to failed without evidence: %v",err) }
-	blocked,_:=NewStepTransition(StepBlocked,"manual_review_required",now.Add(time.Second))
-	if _,err:=s.Transition(4,blocked); !errors.Is(err,ErrInvalid) { t.Fatalf("unknown resolved to blocked without evidence: %v",err) }
-	blocked=blocked.WithVerification("reconciliation-evidence-1","audit-reconcile-1")
-	if got,err:=s.Transition(4,blocked); err!=nil || got.State()!=StepBlocked {
-		t.Fatalf("evidence-backed unknown block rejected: state=%s err=%v",got.State(),err)
+	now := testTime()
+	s := Step{id: "step-unknown", state: StepUnknown, version: 4, updatedAt: now, unknownReasonCode: "dispatch_outcome_unknown"}
+	success, _ := NewStepTransition(StepSucceeded, "", now.Add(time.Second))
+	if _, err := s.Transition(4, success); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown resolved to success without evidence: %v", err)
+	}
+	failed, _ := NewStepTransition(StepFailed, "provider_error", now.Add(time.Second))
+	if _, err := s.Transition(4, failed); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown resolved to failed without evidence: %v", err)
+	}
+	blocked, _ := NewStepTransition(StepBlocked, "manual_review_required", now.Add(time.Second))
+	if _, err := s.Transition(4, blocked); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown resolved to blocked without evidence: %v", err)
+	}
+	blocked = blocked.WithVerification("reconciliation-evidence-1", "audit-reconcile-1")
+	if got, err := s.Transition(4, blocked); err != nil || got.State() != StepBlocked {
+		t.Fatalf("evidence-backed unknown block rejected: state=%s err=%v", got.State(), err)
 	}
 }
 
 func TestInterruptedRecoveryUsesNewFencingAndPreservesDispatchClassification(t *testing.T) {
-	now:=testTime()
-	oldLease,_:=NewLease("worker-1",now.Add(time.Second),2,3,LeaseExecution)
-	recoveryLease,_:=NewLease("recovery-1",now.Add(time.Minute),3,4,LeaseReconciliation)
-	s:=Step{id:"step-1",state:StepExecuting,version:4,updatedAt:now,
-		lease:oldLease,lastFencingToken:2,lastLeaseRevision:3,dispatchCommitted:true,
-		lastAttemptID:"attempt-1",attempt:1}
-	interrupted,_:=NewStepTransition(StepInterrupted,"worker_lost",now.Add(2*time.Second))
-	s,err:=s.Transition(4,interrupted.WithRecoveryLease(recoveryLease))
-	if err!=nil { t.Fatalf("recovery classification rejected: %v",err) }
-	if s.State()!=StepInterrupted || !s.DispatchCommitted() || s.Lease().Purpose()!=LeaseReconciliation ||
-		s.LastFencingToken()!=3 || s.LeaseRevision()!=4 {
+	now := testTime()
+	oldLease, _ := NewLease("worker-1", now.Add(time.Second), 2, 3, LeaseExecution)
+	recoveryLease, _ := NewLease("recovery-1", now.Add(time.Minute), 3, 4, LeaseReconciliation)
+	s := Step{id: "step-1", state: StepExecuting, version: 4, updatedAt: now,
+		lease: oldLease, lastFencingToken: 2, lastLeaseRevision: 3, dispatchCommitted: true,
+		lastAttemptID: "attempt-1", attempt: 1}
+	interrupted, _ := NewStepTransition(StepInterrupted, "worker_lost", now.Add(2*time.Second))
+	s, err := s.Transition(4, interrupted.WithRecoveryLease(recoveryLease))
+	if err != nil {
+		t.Fatalf("recovery classification rejected: %v", err)
+	}
+	if s.State() != StepInterrupted || !s.DispatchCommitted() || s.Lease().Purpose() != LeaseReconciliation ||
+		s.LastFencingToken() != 3 || s.LeaseRevision() != 4 {
 		t.Fatal("interrupted classification lost dispatch marker or recovery fencing")
 	}
-	unknown,_:=NewStepTransition(StepUnknown,"dispatch_outcome_unresolved",now.Add(3*time.Second))
-	s,err=s.Transition(5,unknown)
-	if err!=nil { t.Fatalf("dispatched interrupted Step did not become unknown: %v",err) }
-	if s.State()!=StepUnknown || !s.DispatchCommitted() || !s.Lease().Empty() {
+	unknown, _ := NewStepTransition(StepUnknown, "dispatch_outcome_unresolved", now.Add(3*time.Second))
+	s, err = s.Transition(5, unknown)
+	if err != nil {
+		t.Fatalf("dispatched interrupted Step did not become unknown: %v", err)
+	}
+	if s.State() != StepUnknown || !s.DispatchCommitted() || !s.Lease().Empty() {
 		t.Fatal("unknown recovery did not preserve dispatch uncertainty")
 	}
 }
 
 func TestInterruptedWithoutDispatchCanReturnToPending(t *testing.T) {
-	now:=testTime()
-	oldLease,_:=NewLease("worker-1",now.Add(time.Second),1,1,LeaseExecution)
-	recoveryLease,_:=NewLease("recovery-1",now.Add(time.Minute),2,2,LeaseReconciliation)
-	s:=Step{id:"step-1",state:StepPreconditionCheck,version:2,updatedAt:now,
-		lease:oldLease,lastFencingToken:1,lastLeaseRevision:1,dispatchCommitted:false}
-	interrupted,_:=NewStepTransition(StepInterrupted,"worker_lost_before_dispatch",now.Add(2*time.Second))
-	s,err:=s.Transition(2,interrupted.WithRecoveryLease(recoveryLease))
-	if err!=nil { t.Fatal(err) }
-	pending,_:=NewStepTransition(StepPending,"dispatch_not_committed",now.Add(3*time.Second))
-	s,err=s.Transition(3,pending)
-	if err!=nil { t.Fatalf("undispatched interrupted Step did not return to pending: %v",err) }
-	if s.State()!=StepPending || s.DispatchCommitted() || !s.Lease().Empty() { t.Fatal("unsafe interrupted-to-pending result") }
+	now := testTime()
+	oldLease, _ := NewLease("worker-1", now.Add(time.Second), 1, 1, LeaseExecution)
+	recoveryLease, _ := NewLease("recovery-1", now.Add(time.Minute), 2, 2, LeaseReconciliation)
+	s := Step{id: "step-1", state: StepPreconditionCheck, version: 2, updatedAt: now,
+		lease: oldLease, lastFencingToken: 1, lastLeaseRevision: 1, dispatchCommitted: false}
+	interrupted, _ := NewStepTransition(StepInterrupted, "worker_lost_before_dispatch", now.Add(2*time.Second))
+	s, err := s.Transition(2, interrupted.WithRecoveryLease(recoveryLease))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, _ := NewStepTransition(StepPending, "dispatch_not_committed", now.Add(3*time.Second))
+	s, err = s.Transition(3, pending)
+	if err != nil {
+		t.Fatalf("undispatched interrupted Step did not return to pending: %v", err)
+	}
+	if s.State() != StepPending || s.DispatchCommitted() || !s.Lease().Empty() {
+		t.Fatal("unsafe interrupted-to-pending result")
+	}
 }
 
 func TestPendingRecoveryRequiresExpiredLeaseAndRetryDueTime(t *testing.T) {
-	now:=testTime()
-	lease,_:=NewLease("worker-1",now.Add(time.Minute),1,1,LeaseExecution)
-	claimed:=Step{id:"step-1",state:StepClaimed,version:2,updatedAt:now,lease:lease}
-	toPending,_:=NewStepTransition(StepPending,"",now.Add(time.Second))
-	if _,err:=claimed.Transition(2,toPending); !errors.Is(err,ErrLeaseLost) {
-		t.Fatalf("active claim returned to pending: %v",err)
+	now := testTime()
+	lease, _ := NewLease("worker-1", now.Add(time.Minute), 1, 1, LeaseExecution)
+	claimed := Step{id: "step-1", state: StepClaimed, version: 2, updatedAt: now, lease: lease}
+	toPending, _ := NewStepTransition(StepPending, "", now.Add(time.Second))
+	if _, err := claimed.Transition(2, toPending); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("active claim returned to pending: %v", err)
 	}
-	if _,err:=claimed.Transition(2,func() StepTransition {
-		x,_:=NewStepTransition(StepPending,"",now.Add(2*time.Minute)); return x
-	}()); err!=nil { t.Fatalf("expired undispatched claim did not recover: %v",err) }
+	if _, err := claimed.Transition(2, func() StepTransition {
+		x, _ := NewStepTransition(StepPending, "", now.Add(2*time.Minute))
+		return x
+	}()); err != nil {
+		t.Fatalf("expired undispatched claim did not recover: %v", err)
+	}
 
-	retry:=Step{id:"step-retry",state:StepRetryWait,version:3,updatedAt:now,
-		nextAttemptAt:now.Add(time.Minute)}
-	due,_:=NewStepTransition(StepPending,"",now.Add(time.Second))
-	if _,err:=retry.Transition(3,due); !errors.Is(err,ErrNotClaimable) {
-		t.Fatalf("retry entered pending before NextAttemptAt: %v",err)
+	retry := Step{id: "step-retry", state: StepRetryWait, version: 3, updatedAt: now,
+		nextAttemptAt: now.Add(time.Minute)}
+	due, _ := NewStepTransition(StepPending, "", now.Add(time.Second))
+	if _, err := retry.Transition(3, due); !errors.Is(err, ErrNotClaimable) {
+		t.Fatalf("retry entered pending before NextAttemptAt: %v", err)
 	}
-	due,_=NewStepTransition(StepPending,"",now.Add(time.Minute))
-	if _,err:=retry.Transition(3,due); err!=nil {
-		t.Fatalf("due retry did not return to pending: %v",err)
+	due, _ = NewStepTransition(StepPending, "", now.Add(time.Minute))
+	if _, err := retry.Transition(3, due); err != nil {
+		t.Fatalf("due retry did not return to pending: %v", err)
 	}
 }
 
 func TestCreateRunReplayPrecedesPlanExpiryAndChangedDigestConflicts(t *testing.T) {
-	owner:=plan.OwnerScope{Kind:plan.OwnerOrganization,OrganizationID:"org-1"}
-	p:=validCommittedPlan(t,owner,0)
-	reader:=&testPlanReader{p:p}
-	repo:=&captureRunRepository{}
-	now:=p.CommittedAt.Add(2*time.Second)
-	svc,err:=NewCreateRunService(CreateRunServiceDeps{Plans:reader,Authorizer:&allowRunAuthorizer{},
-		Actions:&allowActionValidator{},Runs:repo,Clock:func()time.Time{return now}})
-	if err!=nil { t.Fatal(err) }
-	cmd:=CreateRunCommand{Owner:owner,PlanID:p.ID,PlanDigest:Digest(p.Digest),
-		RequestedBy:plan.ActorRef{Kind:"user",ID:"operator"},IdempotencyKey:"launch-replay",CorrelationRef:"transport-1"}
-	first,err:=svc.CreateRun(context.Background(),cmd)
-	if err!=nil { t.Fatal(err) }
-	reads:=reader.reads
-	now=p.Payload.Expiry.CommitExpiresAt.Add(time.Second)
-	second,err:=svc.CreateRun(context.Background(),cmd)
-	if err!=nil { t.Fatalf("same key/digest did not replay after Plan expiry: %v",err) }
-	if !second.Replayed() || second.Run().ID()!=first.Run().ID() || repo.calls!=1 || reader.reads!=reads {
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	p := validCommittedPlan(t, owner, 0)
+	reader := &testPlanReader{p: p}
+	repo := &captureRunRepository{}
+	now := p.CommittedAt.Add(2 * time.Second)
+	svc, err := NewCreateRunService(CreateRunServiceDeps{Plans: reader, Authorizer: &allowRunAuthorizer{},
+		Actions: &allowActionValidator{}, Runs: repo, Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest),
+		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "launch-replay", CorrelationRef: "transport-1"}
+	first, err := svc.CreateRun(context.Background(), cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := reader.reads
+	now = p.Payload.Expiry.CommitExpiresAt.Add(time.Second)
+	second, err := svc.CreateRun(context.Background(), cmd)
+	if err != nil {
+		t.Fatalf("same key/digest did not replay after Plan expiry: %v", err)
+	}
+	if !second.Replayed() || second.Run().ID() != first.Run().ID() || repo.calls != 1 || reader.reads != reads {
 		t.Fatal("CreateRun replay created new records or re-read expired Plan")
 	}
-	changed:=cmd
-	changed.RequestedBy.ID="different-actor"
-	if _,err:=svc.CreateRun(context.Background(),changed); !errors.Is(err,ErrIdempotencyConflict) {
-		t.Fatalf("same key with changed requester did not conflict: %v",err)
+	changed := cmd
+	changed.RequestedBy.ID = "different-actor"
+	if _, err := svc.CreateRun(context.Background(), changed); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("same key with changed requester did not conflict: %v", err)
 	}
-	if repo.calls!=1 || reader.reads!=reads { t.Fatal("idempotency conflict reached Plan validation or CreateRun") }
+	if repo.calls != 1 || reader.reads != reads {
+		t.Fatal("idempotency conflict reached Plan validation or CreateRun")
+	}
 }
