@@ -1104,7 +1104,6 @@
   "deleteProvisioningChallenge": "删除凭据配置挑战失败：{p0}",
   "provisioningOutcomeIsNotTerminal": "{p0}: 凭据配置结果尚非终态",
   "provisioningIntentAlreadyHasNonTerminalOutcome": "{p0}: 凭据配置操作已有非终态结果",
-  "settingsAreRequired": "必须提供设置",
   "autonomyInvalid": "autonomy: 无效",
   "autonomyNotFound": "autonomy: 未找到",
   "autonomyRevisionConflict": "autonomy: 版本冲突",
