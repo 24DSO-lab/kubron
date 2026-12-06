@@ -857,6 +857,11 @@ func TestRunCancellationAggregatesWithoutInventingCancelledStepState(t *testing.
 	r.outcome = failed
 	toFailed, _ := NewRunTransition(RunFailed, "failed", now.Add(2*time.Second))
 	if got, err := r.Transition(2, toFailed); err != nil || got.State() != RunFailed {
+		t.Fatalf("definitive failed cancellation did not settle: state=%s err=%v", got.State(), err)
+	}
+}
+
+func TestRunCanEnterVerifyingBeforeEveryOutcomeIsFinal(t *testing.T) {
 	now := testTime()
 	r := Run{id: "run-1", state: RunRunning, version: 2, createdAt: now, updatedAt: now,
 		stepIDs: []StepID{"step-1", "step-2"}}
@@ -865,11 +870,6 @@ func TestRunCancellationAggregatesWithoutInventingCancelledStepState(t *testing.
 	toVerifying, _ := NewRunTransition(RunVerifying, "", now.Add(time.Second))
 	if got, err := r.Transition(2, toVerifying); err != nil || got.State() != RunVerifying {
 		t.Fatalf("aggregate verification rejected incomplete verified counts: state=%s err=%v", got.State(), err)
-	partial,_:=NewOutcomeSummary(1,0,0,0)
-	r.outcome=partial
-	toVerifying,_:=NewRunTransition(RunVerifying,"",now.Add(time.Second))
-	if got,err:=r.Transition(2,toVerifying); err!=nil || got.State()!=RunVerifying {
-		t.Fatalf("aggregate verification rejected incomplete verified counts: state=%s err=%v",got.State(),err)
 	}
 }
 
