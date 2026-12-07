@@ -1163,7 +1163,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID).WithRecoveryLease(l)
 			if c.Outcome == run.StepSucceeded || c.Outcome == run.StepFailed {
-				tr, te = attachAttemptEvidence(d, st, tr, c.EvidenceRef)
+				tr, te = attachAttemptEvidence(d, st, tr, c.EvidenceRef, c.ReasonCode)
 				if te != nil {
 					return run.ReconcileReceipt{}, false, te
 				}
@@ -1198,7 +1198,7 @@ func transitionRecoveryLease(t run.StepTransition) (run.LeaseSnapshot, bool) {
 
 // attachAttemptEvidence binds a reconciliation decision to the already durable
 // provider outcome for the original Attempt. It never fabricates a provider result.
-func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransition, verificationRef string) (run.StepTransition, error) {
+func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransition, verificationRef, reasonCode string) (run.StepTransition, error) {
 	if step.LastAttemptID() == "" {
 		return transition, run.ErrInvalidTransition
 	}
@@ -1210,7 +1210,23 @@ func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransi
 		if err != nil {
 			return transition, run.ErrUnavailable
 		}
-		if attempt.DispatchCommittedAt().IsZero() || attempt.OutcomeRef() == "" || attempt.ResultCode() == "" || attempt.VerificationRef() != "" {
+		if attempt.DispatchCommittedAt().IsZero() || attempt.VerificationRef() != "" {
+			return transition, run.ErrInvalidTransition
+		}
+		if attempt.OutcomeRef() == "" {
+			// ADR-0046 §5 (unknown -> succeeded/failed): without a durable provider response the
+			// fresh reconciliation evidence becomes the Attempt outcome. A provider result is
+			// never invented; the evidence reference says what proved the outcome. PostgreSQL does
+			// the same, so both backends reconcile identically.
+			code := reasonCode
+			if code == "" {
+				code = "verified"
+			}
+			if attempt, err = attempt.WithOutcome(verificationRef, "", code); err != nil {
+				return transition, run.ErrInvalidTransition
+			}
+		}
+		if attempt.OutcomeRef() == "" || attempt.ResultCode() == "" {
 			return transition, run.ErrInvalidTransition
 		}
 		updated := transition.WithAttemptOutcome(attempt, attempt.OutcomeRef(), verificationRef, attempt.ResultCode())

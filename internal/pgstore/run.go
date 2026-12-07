@@ -1269,12 +1269,9 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 				return runDomain.ReconcileReceipt{}, e
 			}
 		}
-		if attempt.VerificationRef() == "" {
-			attempt, e = attempt.WithVerification(c.EvidenceRef)
-			if e != nil {
-				return runDomain.ReconcileReceipt{}, e
-			}
-		}
+		// The verification reference is attached by WithAttemptOutcome together with the
+		// outcome. Applying it here first would make that helper reject (and silently drop)
+		// the Attempt, so reconciliation to succeeded/failed could never commit.
 	}
 
 	var next runDomain.Step
@@ -1337,9 +1334,9 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 			return runDomain.ReconcileReceipt{}, transitionErr
 		}
 		tr = tr.WithRecoveryLease(lease)
-		if c.Outcome == runDomain.StepBlocked || c.Outcome == runDomain.StepUnknown || c.Outcome == runDomain.StepPending {
-			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
-		}
+		// Every settled outcome carries its evidence and the Critical Audit event; the domain
+		// requires both for succeeded/failed too (the File backend always attached them).
+		tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
 		if hasAttempt {
 			tr = tr.WithAttemptOutcome(attempt, attempt.OutcomeRef(), c.EvidenceRef, attempt.ResultCode())
 		}
