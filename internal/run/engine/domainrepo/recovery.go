@@ -14,7 +14,7 @@ import (
 
 // reconcile runs one atomic domain ReconcileInterrupted command. Evidence and recovery audit
 // identifiers are derived deterministically so that a retried command replays its receipt.
-func (r *Repository) reconcile(ctx context.Context, o plan.OwnerScope, step run.Step, outcome run.StepState, reason, worker string, token, revision uint64, auditEventID string) (run.Step, error) {
+func (r *Repository) reconcile(ctx context.Context, o plan.OwnerScope, step run.Step, outcome run.StepState, reason, worker string, token, revision uint64, auditEventID, evidenceRef string) (run.Step, error) {
 	rn, err := r.c.Runs.GetRun(ctx, o, step.RunID())
 	if err != nil {
 		return run.Step{}, mapErr(err)
@@ -23,10 +23,13 @@ func (r *Repository) reconcile(ctx context.Context, o plan.OwnerScope, step run.
 	if auditEventID == "" {
 		auditEventID = opaque("recovery-audit", parts...)
 	}
+	if evidenceRef == "" {
+		evidenceRef = opaque("evidence", parts...)
+	}
 	cmd := run.ReconcileCommand{
 		Owner: o, RunID: rn.ID(), StepID: step.ID(), ExpectedRunVersion: rn.Version(), ExpectedStepVersion: step.Version(),
 		LeaseRevision: revision, CommandID: commandID("reconcile", parts...), WorkerID: run.WorkerID(worker), FencingToken: token,
-		EvidenceRef: opaque("evidence", parts...), AuditEventID: auditEventID, Outcome: outcome, ReasonCode: reason,
+		EvidenceRef: evidenceRef, AuditEventID: auditEventID, Outcome: outcome, ReasonCode: reason,
 		ReconciledAt: notBefore(r.now(), step.UpdatedAt()),
 	}
 	if cmd.CommandDigest, err = run.ReconcileCommandDigest(cmd); err != nil {
@@ -68,7 +71,7 @@ func (r *Repository) ClaimReconciliation(ctx context.Context, req engine.Reconci
 	virtual := false
 	switch step.State() {
 	case run.StepClaimed, run.StepPreconditionCheck, run.StepExecuting, run.StepVerificationPending:
-		step, err = r.reconcile(ctx, req.Owner, step, run.StepInterrupted, "worker_lease_expired", req.WorkerID, step.LastFencingToken()+1, step.LeaseRevision()+1, "")
+		step, err = r.reconcile(ctx, req.Owner, step, run.StepInterrupted, "worker_lease_expired", req.WorkerID, step.LastFencingToken()+1, step.LeaseRevision()+1, "", "")
 		if err != nil {
 			return engine.Claim{}, err
 		}
@@ -86,7 +89,7 @@ func (r *Repository) ClaimReconciliation(ctx context.Context, req engine.Reconci
 	}
 	if step.State() == run.StepInterrupted && !step.DispatchCommitted() {
 		l := step.Lease()
-		step, err = r.reconcile(ctx, req.Owner, step, run.StepPending, "recovered_before_dispatch", req.WorkerID, l.FencingToken(), l.Revision(), "")
+		step, err = r.reconcile(ctx, req.Owner, step, run.StepPending, "recovered_before_dispatch", req.WorkerID, l.FencingToken(), l.Revision(), "", "")
 		if err != nil {
 			return engine.Claim{}, err
 		}
@@ -115,7 +118,7 @@ func (r *Repository) settleToUnknown(ctx context.Context, o plan.OwnerScope, ste
 		if !step.DispatchCommitted() {
 			return run.Step{}, engine.ErrIntegrity
 		}
-		return r.reconcile(ctx, o, step, run.StepUnknown, reason, worker, l.FencingToken(), l.Revision(), auditEventID)
+		return r.reconcile(ctx, o, step, run.StepUnknown, reason, worker, l.FencingToken(), l.Revision(), auditEventID, "")
 	default:
 		return run.Step{}, fmt.Errorf("%w: step state %s", engine.ErrConflict, step.State())
 	}
@@ -136,9 +139,33 @@ func (r *Repository) MarkRecoveredUnknown(ctx context.Context, req engine.Unknow
 // FinalizeRecoveredOutcome completes a Step from its durable provisional result after the
 // matching Critical Audit outcome is confirmed. It never re-invokes the Action.
 func (r *Repository) FinalizeRecoveredOutcome(ctx context.Context, req engine.FinalizeRequest) (engine.Step, error) {
-	step, _, outcome, err := r.provisionalFor(ctx, req)
+	step, err := r.c.Steps.GetStep(ctx, req.Owner, run.StepID(req.StepID))
+	if err != nil {
+		return engine.Step{}, mapErr(err)
+	}
+	if step.IntentAuditEventID() == "" || step.IntentAuditEventID() != req.AuditEventID || string(step.LastAttemptID()) != req.AttemptID {
+		return engine.Step{}, engine.ErrIntegrity
+	}
+	attempt, err := r.c.Steps.GetAttempt(ctx, req.Owner, step.ID(), run.AttemptID(req.AttemptID))
+	if err != nil {
+		return engine.Step{}, mapErr(err)
+	}
+	stored, hasStored, err := decodeProvisional(attempt.OutcomeRef())
 	if err != nil {
 		return engine.Step{}, err
+	}
+	outcome := stored
+	switch {
+	case req.Outcome != nil:
+		if _, err := encodeProvisional(*req.Outcome); err != nil {
+			return engine.Step{}, err
+		}
+		if hasStored && !sameOutcome(stored, *req.Outcome) {
+			return engine.Step{}, engine.ErrIntegrity // never overwrite a different durable result
+		}
+		outcome = *req.Outcome
+	case !hasStored:
+		return engine.Step{}, engine.ErrIntegrity
 	}
 	switch step.State() {
 	case run.StepInterrupted:
@@ -155,6 +182,10 @@ func (r *Repository) FinalizeRecoveredOutcome(ctx context.Context, req engine.Fi
 	if step.State() != run.StepUnknown {
 		return engine.Step{}, engine.ErrIntegrity
 	}
+	evidence, err := encodeProvisional(outcome)
+	if err != nil {
+		return engine.Step{}, err
+	}
 	target, reason := run.StepSucceeded, ""
 	if outcome.Result != "succeeded" {
 		target, reason = run.StepFailed, outcome.ReasonCode
@@ -162,9 +193,13 @@ func (r *Repository) FinalizeRecoveredOutcome(ctx context.Context, req engine.Fi
 			reason = "verified_failed"
 		}
 	}
-	final, err := r.reconcile(ctx, req.Owner, step, target, reason, req.WorkerID, step.LastFencingToken()+1, step.LeaseRevision()+1, req.AuditEventID)
+	final, err := r.reconcile(ctx, req.Owner, step, target, reason, req.WorkerID, step.LastFencingToken()+1, step.LeaseRevision()+1, req.AuditEventID, evidence)
 	if err != nil {
 		return engine.Step{}, err
 	}
 	return r.toStep(ctx, final)
+}
+
+func sameOutcome(a, b engine.VerifiedOutcome) bool {
+	return a.Result == b.Result && a.ReasonCode == b.ReasonCode && a.ResourceRevision == b.ResourceRevision && a.VerifiedAt.Equal(b.VerifiedAt)
 }

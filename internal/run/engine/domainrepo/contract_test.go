@@ -71,9 +71,11 @@ func (g *testGate) Revalidate(_ context.Context, _ engine.SecurityRequest) (engi
 
 // testAdapter is the deterministic Action adapter used only by lifecycle tests.
 type testAdapter struct {
-	dispatches  atomic.Int32
-	delay       time.Duration
-	dispatchErr error
+	dispatches    atomic.Int32
+	delay         time.Duration
+	dispatchErr   error
+	failVerify    bool
+	blockDispatch chan struct{} // closed-on-entry signal; Dispatch then waits for ctx cancellation
 }
 
 func (a *testAdapter) Observe(_ context.Context, c engine.ActionCall) (engine.Observation, error) {
@@ -81,6 +83,11 @@ func (a *testAdapter) Observe(_ context.Context, c engine.ActionCall) (engine.Ob
 }
 func (a *testAdapter) Dispatch(ctx context.Context, _ engine.ActionCall) (engine.InvocationResult, error) {
 	a.dispatches.Add(1)
+	if a.blockDispatch != nil {
+		close(a.blockDispatch)
+		<-ctx.Done()
+		return engine.InvocationResult{}, ctx.Err()
+	}
 	if a.delay > 0 {
 		select {
 		case <-time.After(a.delay):
@@ -94,7 +101,7 @@ func (a *testAdapter) Dispatch(ctx context.Context, _ engine.ActionCall) (engine
 	return engine.InvocationResult{Completed: true, SafeCode: "done", ProviderRevision: "1"}, nil
 }
 func (a *testAdapter) VerifyFresh(_ context.Context, _ engine.ActionCall, o engine.Observation, _ engine.InvocationResult) (engine.Verification, error) {
-	return engine.Verification{Verified: true, Definitive: true, ObservedAt: time.Now().UTC(), TargetRevision: o.TargetRevision, SafeCode: "verified"}, nil
+	return engine.Verification{Verified: !a.failVerify, Definitive: true, ObservedAt: time.Now().UTC(), TargetRevision: o.TargetRevision, SafeCode: "verified"}, nil
 }
 func (a *testAdapter) ReconcileFresh(_ context.Context, _ engine.ActionCall) (engine.Verification, error) {
 	return engine.Verification{Verified: true, Definitive: true, ObservedAt: time.Now().UTC(), TargetRevision: "1", SafeCode: "verified"}, nil
@@ -377,6 +384,201 @@ func TestContractSecurityDenialBlocksBeforeIntent(t *testing.T) {
 		s := e.onlyStep(t)
 		if s.State != engine.StepBlocked || s.IntentAuditEventID != "" || e.adapter.dispatches.Load() != 0 {
 			t.Fatalf("step %+v dispatches=%d", s, e.adapter.dispatches.Load())
+		}
+	})
+}
+
+func (e *env) runState(t *testing.T) engine.RunState {
+	t.Helper()
+	r, err := e.repo.GetRun(context.Background(), e.b.owner, e.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.State
+}
+
+func (e *env) advance(t *testing.T) engine.Run {
+	t.Helper()
+	r, err := e.repo.AdvanceRun(context.Background(), e.b.owner, e.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestContractRunAggregateSucceeds(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		if got := e.advance(t); got.State != engine.RunRunning && got.State != engine.RunQueued {
+			t.Fatalf("a Run with an unstarted Step must not advance: %s", got.State)
+		}
+		if _, err := e.eng.ExecuteNext(context.Background(), e.request("worker-1")); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.advance(t); got.State != engine.RunSucceeded {
+			t.Fatalf("run state %s, want succeeded", got.State)
+		}
+		if got := e.advance(t); got.State != engine.RunSucceeded {
+			t.Fatalf("AdvanceRun must be idempotent, got %s", got.State)
+		}
+	})
+}
+
+func TestContractRunAggregateFailedVerificationBlocksTheRun(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		e.adapter.failVerify = true
+		_, _ = e.eng.ExecuteNext(context.Background(), e.request("worker-1"))
+		s := e.onlyStep(t)
+		if s.State != engine.StepFailed {
+			t.Fatalf("step state %s, want failed", s.State)
+		}
+		if got := e.advance(t); got.State != engine.RunFailed {
+			t.Fatalf("run state %s, want failed", got.State)
+		}
+	})
+}
+
+func TestContractRunAggregateCancelledBeforeStartIsCancelled(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		r, _ := e.repo.GetRun(context.Background(), b.owner, e.runID)
+		if _, err := e.repo.RequestCancel(context.Background(), engine.CancelRequest{Owner: b.owner, RunID: e.runID, ExpectedVersion: r.Version, CommandID: "cancel-1", ReasonCode: "user_requested"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.advance(t); got.State != engine.RunCancelled {
+			t.Fatalf("run state %s, want cancelled", got.State)
+		}
+		if s := e.onlyStep(t); s.State != engine.StepBlocked || e.adapter.dispatches.Load() != 0 {
+			t.Fatalf("step %s dispatches=%d", s.State, e.adapter.dispatches.Load())
+		}
+	})
+}
+
+func TestContractRunAggregateUnknownStepMakesRunUnknown(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		e.adapter.dispatchErr = errors.New("connection reset after send")
+		_, _ = e.eng.ExecuteNext(context.Background(), e.request("worker-1"))
+		if got := e.advance(t); got.State != engine.RunUnknown {
+			t.Fatalf("run state %s, want unknown", got.State)
+		}
+	})
+}
+
+// crashAfterDispatch simulates a worker process that dies while its Action call is in flight:
+// the Action was dispatched, no outcome was recorded, and the lease is left to expire.
+func (e *env) crashAfterDispatch(t *testing.T, worker string, lease time.Duration) {
+	t.Helper()
+	e.adapter.blockDispatch = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := e.request(worker)
+		req.LeaseDuration = lease
+		_, _ = e.eng.ExecuteNext(ctx, req)
+	}()
+	select {
+	case <-e.adapter.blockDispatch:
+	case <-time.After(10 * time.Second):
+		t.Fatal("worker never reached dispatch")
+	}
+	cancel()
+	<-done
+	e.adapter.blockDispatch = nil
+	time.Sleep(lease + 150*time.Millisecond) // the dead worker's lease expires
+}
+
+func TestContractRecoveryAfterDispatchNeverRepeatsTheAction(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		e.crashAfterDispatch(t, "worker-dead", time.Second)
+		if s := e.onlyStep(t); !s.DispatchStarted {
+			t.Fatalf("dispatch boundary must be durable before the crash: %+v", s)
+		}
+		step, err := e.eng.ReconcileStep(context.Background(), b.owner, e.runID, e.onlyStep(t).ID, "worker-recovery", 30*time.Second)
+		if err != nil {
+			t.Fatalf("recovery: %v", err)
+		}
+		if step.State != engine.StepSucceeded {
+			t.Fatalf("recovered step state %s, want succeeded", step.State)
+		}
+		if n := e.adapter.dispatches.Load(); n != 1 {
+			t.Fatalf("recovery repeated the Action: %d dispatches", n)
+		}
+		out, err := b.audit.GetOutcome(context.Background(), b.owner.OrganizationID, e.onlyStep(t).IntentAuditEventID)
+		if err != nil || out.Result != audit.CriticalSucceeded {
+			t.Fatalf("critical audit outcome after recovery: %+v %v", out, err)
+		}
+		if got := e.advance(t); got.State != engine.RunSucceeded {
+			t.Fatalf("run state %s, want succeeded", got.State)
+		}
+	})
+}
+
+func TestContractLiveLeaseCannotBeReconciledByAnotherWorker(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		e.adapter.blockDispatch = make(chan struct{})
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); _, _ = e.eng.ExecuteNext(ctx, e.request("worker-live")) }()
+		<-e.adapter.blockDispatch
+		stepID := e.onlyStep(t).ID
+		if _, err := e.eng.ReconcileStep(context.Background(), b.owner, e.runID, stepID, "worker-thief", 30*time.Second); err == nil {
+			t.Fatal("a worker must not take over a step whose lease is still valid")
+		}
+		cancel()
+		<-done
+		if e.adapter.dispatches.Load() != 1 {
+			t.Fatal("the Action must have been dispatched exactly once")
+		}
+	})
+}
+
+func TestContractRecoveryBeforeDispatchReturnsStepToPending(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		claim, err := e.repo.ClaimNextStep(context.Background(), engine.ClaimRequest{Owner: b.owner, RunID: e.runID, WorkerID: "worker-dead", LeaseUntil: time.Now().Add(time.Second)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(1200 * time.Millisecond)
+		c, err := e.repo.ClaimReconciliation(context.Background(), engine.ReconcileClaimRequest{Owner: b.owner, RunID: e.runID, StepID: claim.Step.ID, WorkerID: "worker-recovery", LeaseUntil: time.Now().Add(30 * time.Second)})
+		if err != nil || c.Step.State != engine.StepPending {
+			t.Fatalf("an undispatched, abandoned step must return to pending: %+v %v", c.Step.State, err)
+		}
+		res, err := e.eng.ExecuteNext(context.Background(), e.request("worker-2"))
+		if err != nil || res.Step.State != engine.StepSucceeded || e.adapter.dispatches.Load() != 1 {
+			t.Fatalf("a new worker must complete the step: %+v %v", res.Step, err)
+		}
+	})
+}
+
+func TestContractStaleWorkerCannotWriteAfterLeaseLoss(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		claim, err := e.repo.ClaimNextStep(context.Background(), engine.ClaimRequest{Owner: b.owner, RunID: e.runID, WorkerID: "worker-old", LeaseUntil: time.Now().Add(time.Second)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(1200 * time.Millisecond)
+		if _, err := e.repo.ClaimReconciliation(context.Background(), engine.ReconcileClaimRequest{Owner: b.owner, RunID: e.runID, StepID: claim.Step.ID, WorkerID: "worker-new", LeaseUntil: time.Now().Add(30 * time.Second)}); err != nil {
+			t.Fatal(err)
+		}
+		l := claim.Step.Lease
+		if _, _, err := e.repo.BeginStepIntent(context.Background(), engine.IntentRequest{Owner: b.owner, RunID: e.runID, StepID: claim.Step.ID, ExpectedVersion: claim.Step.Version, WorkerID: "worker-old", FencingToken: l.FencingToken, LeaseRevision: l.Revision, AttemptID: "attempt-stale", AuditEventID: "audit-stale", At: time.Now().UTC()}); !errors.Is(err, engine.ErrFenced) && !errors.Is(err, engine.ErrConflict) {
+			t.Fatalf("a worker that lost its lease must be fenced, got %v", err)
+		}
+		if err := e.repo.ValidateFence(context.Background(), b.owner, e.runID, claim.Step.ID, "worker-old", l.FencingToken, l.Revision); !errors.Is(err, engine.ErrFenced) {
+			t.Fatalf("ValidateFence for a stale worker = %v", err)
+		}
+		if _, err := e.repo.RenewLease(context.Background(), engine.LeaseRenewalRequest{Owner: b.owner, RunID: e.runID, StepID: claim.Step.ID, WorkerID: "worker-old", FencingToken: l.FencingToken, LeaseRevision: l.Revision, LeaseDuration: time.Minute, CommandID: "renew-stale"}); !errors.Is(err, engine.ErrFenced) {
+			t.Fatalf("an expired/stale lease must not be renewable, got %v", err)
+		}
+		if e.adapter.dispatches.Load() != 0 {
+			t.Fatal("stale worker dispatched")
 		}
 	})
 }
