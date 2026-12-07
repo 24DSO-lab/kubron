@@ -315,10 +315,11 @@ jobs:
       - name: Integration tests of the PostgreSQL store and production Web App
         env:
           KUBRON_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/kubron_test?sslmode=disable
+          KUBRON_REQUIRE_POSTGRES: "1"
         run: |
           psql -c 'CREATE DATABASE kubron_test'
           mkdir -p frontend/dist && touch frontend/dist/.keep
-          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
+          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
 
   # Резервная копия восстанавливается (docs/backup.md): данные (пользователь, команда, кластер с секретом) →
   # pg_dump → пустая БД → сервер с тем же ключом входит и расшифровывает секрет; неверный ключ даёт понятную
