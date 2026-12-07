@@ -754,16 +754,34 @@ func transitionStepFromJSON(t runDomain.StepTransition) (runDomain.StepTransitio
 		v = v.WithVerification(x.Verification, x.Audit)
 	}
 	if x.Attempt != nil {
-		a, e := runDomain.RestoreAttempt(*x.Attempt)
+		// The serialized Attempt is the *result* of the transition. The domain With* helpers
+		// derive that result from the Attempt as it was before the transition and reject (and
+		// silently drop) an Attempt that already carries the new fields. Strip exactly the
+		// fields each helper adds, re-apply it, and require the identical result back.
+		want := *x.Attempt
+		before := want
+		switch {
+		case x.Target == runDomain.StepExecuting && x.Dispatch:
+			before.DispatchCommittedAt = time.Time{}
+		case x.Verification != "":
+			before.VerificationRef = ""
+		case want.OutcomeRef != "":
+			before.OutcomeRef, before.VerificationRef, before.ResultCode = "", "", ""
+		}
+		a, e := runDomain.RestoreAttempt(before)
 		if e != nil {
 			return v, e
 		}
-		if x.Target == runDomain.StepExecuting && x.Dispatch {
+		switch {
+		case x.Target == runDomain.StepExecuting && x.Dispatch:
 			v = v.WithDispatchBoundary(a)
-		} else if x.Verification != "" {
-			v = v.WithAttemptOutcome(a, a.OutcomeRef(), x.Verification, a.ResultCode())
-		} else if a.OutcomeRef() != "" {
-			v = v.WithAttemptProviderOutcome(a, a.OutcomeRef(), a.ResultCode())
+		case x.Verification != "":
+			v = v.WithAttemptOutcome(a, want.OutcomeRef, x.Verification, want.ResultCode)
+		case want.OutcomeRef != "":
+			v = v.WithAttemptProviderOutcome(a, want.OutcomeRef, want.ResultCode)
+		}
+		if got, ok := v.Attempt(); !ok || got.Snapshot() != want {
+			return v, runDomain.ErrInvalid
 		}
 	}
 	if x.Recovery != nil {
