@@ -177,6 +177,28 @@ func main() {
 	app.OnStartup(core)(ctx)
 	app.StartUserRefresh(ctx, core, userRefreshEvery) // другие реплики меняют пользователей и роли
 	defer app.OnShutdown(core)(context.Background())
+	// Durable Run Engine (ADR-0046/0047): воркеры принадлежат процессу, не HTTP-запросу и не сессии.
+	// Реплики делят общие аренды в PostgreSQL; allowlist Фазы 4 пуст, поэтому воркер простаивает.
+	// Ошибка старта — отказ запуска до приёма трафика: частично поднятого сервера не бывает.
+	if pgStore != nil {
+		runEngine, err := app.NewWebRunRuntime(pgStore, catalog, app.RunRuntimeTuning{})
+		if err != nil {
+			fatal("run engine", err)
+		}
+		if err := runEngine.Start(ctx); err != nil {
+			fatal("run engine", err)
+		}
+		slog.Info("run engine workers started", "worker", runEngine.WorkerID(), "allowed_actions", runEngine.AllowedActions())
+		defer func() {
+			// Остановка после HTTP-сервера: текущие элементы дорабатывают до срока, затем отменяются;
+			// недоделанное подхватит recovery при следующем старте.
+			stopCtx, cancel := context.WithTimeout(context.Background(), runEngineStopTimeout)
+			defer cancel()
+			if err := runEngine.Stop(stopCtx); err != nil {
+				slog.Warn("run engine workers stopped with in-flight work cancelled", "error", err)
+			}
+		}()
+	}
 
 	dispatcher, err := server.NewAppDispatcher(core)
 	if err != nil {
@@ -318,6 +340,9 @@ func main() {
 		fatal("server", err)
 	}
 }
+
+// runEngineStopTimeout ограничивает ожидание текущих элементов Run Engine при остановке процесса.
+const runEngineStopTimeout = 20 * time.Second
 
 // openPostgres подключается к БД, применяет миграции и готовит организацию по умолчанию.
 func openPostgres(ctx context.Context, cfg server.Config) (*pgstore.Store, error) {
