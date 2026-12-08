@@ -582,3 +582,71 @@ func TestContractStaleWorkerCannotWriteAfterLeaseLoss(t *testing.T) {
 		}
 	})
 }
+
+func TestContractListWorkIsCrossTenantIdentifiersOnlyAndDropsTerminalRuns(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		src, ok := b.runs.(run.WorkSource)
+		if !ok {
+			t.Fatal("backend must implement run.WorkSource")
+		}
+		refs, next, err := src.ListWork(context.Background(), run.WorkCursor{}, 10)
+		if err != nil || len(refs) != 1 || string(refs[0].RunID) != e.runID || !refs[0].Owner.Equal(b.owner) {
+			t.Fatalf("queued run must be listed: %+v %v", refs, err)
+		}
+		again, _, err := src.ListWork(context.Background(), next, 10)
+		if err != nil || len(again) != 0 {
+			t.Fatalf("cursor must advance past the page: %+v %v", again, err)
+		}
+		if _, err := e.eng.ExecuteNext(context.Background(), e.request("worker-1")); err != nil {
+			t.Fatal(err)
+		}
+		e.advance(t)
+		refs, _, err = src.ListWork(context.Background(), run.WorkCursor{}, 10)
+		if err != nil || len(refs) != 0 {
+			t.Fatalf("terminal run must not be listed: %+v %v", refs, err)
+		}
+		if _, _, err := src.ListWork(context.Background(), run.WorkCursor{}, 0); err == nil {
+			t.Fatal("limit 0 must be rejected")
+		}
+	})
+}
+
+func TestContractInspectDecidesWorkFromDurableState(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		ctx := context.Background()
+		allowed := func(plan.ActionRef) bool { return true }
+
+		w, err := e.repo.Inspect(ctx, b.owner, e.runID, allowed)
+		if err != nil || !w.Execute || len(w.Recover) != 0 {
+			t.Fatalf("fresh run: %+v %v", w, err)
+		}
+		if w, _ := e.repo.Inspect(ctx, b.owner, e.runID, nil); w.Execute {
+			t.Fatal("a nil allowlist must keep the worker idle")
+		}
+		if w, _ := e.repo.Inspect(ctx, b.owner, e.runID, func(plan.ActionRef) bool { return false }); w.Execute {
+			t.Fatal("a non-allowlisted Action must not be executed")
+		}
+
+		e.crashAfterDispatch(t, "worker-dead", time.Second)
+		w, err = e.repo.Inspect(ctx, b.owner, e.runID, allowed)
+		if err != nil || w.Execute || len(w.Recover) != 1 {
+			t.Fatalf("a dispatched, abandoned step needs recovery and no execution: %+v %v", w, err)
+		}
+	})
+}
+
+func TestContractInspectDoesNotTouchALiveLease(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		e := newEnv(t, b, nil, 0)
+		ctx := context.Background()
+		if _, err := e.repo.ClaimNextStep(ctx, engine.ClaimRequest{Owner: b.owner, RunID: e.runID, WorkerID: "worker-live", LeaseUntil: time.Now().Add(time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+		w, err := e.repo.Inspect(ctx, b.owner, e.runID, func(plan.ActionRef) bool { return true })
+		if err != nil || w.Execute || len(w.Recover) != 0 {
+			t.Fatalf("a live lease is not anyone else's work: %+v %v", w, err)
+		}
+	})
+}
