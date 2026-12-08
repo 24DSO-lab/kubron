@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,9 @@ import (
 )
 
 // ---- test-only doubles. None of these may be referenced from non-test code. ----
+
+// envSeq makes every env create its own Run instead of replaying an earlier idempotent request.
+var envSeq atomic.Int64
 
 type testPlans struct{ value plan.Plan }
 
@@ -236,7 +240,7 @@ func newEnv(t *testing.T, b backend, rec audit.CriticalRecorder, heartbeat time.
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := svc.CreateRun(context.Background(), run.CreateRunCommand{Owner: b.owner, PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Provenance: p.Payload.Provenance, RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "contract-key"})
+	created, err := svc.CreateRun(context.Background(), run.CreateRunCommand{Owner: b.owner, PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Provenance: p.Payload.Provenance, RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: run.IdempotencyKey(fmt.Sprintf("contract-key-%d", envSeq.Add(1)))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -647,6 +651,103 @@ func TestContractInspectDoesNotTouchALiveLease(t *testing.T) {
 		w, err := e.repo.Inspect(ctx, b.owner, e.runID, func(plan.ActionRef) bool { return true })
 		if err != nil || w.Execute || len(w.Recover) != 0 {
 			t.Fatalf("a live lease is not anyone else's work: %+v %v", w, err)
+		}
+	})
+}
+
+type failingOutcomeAudit struct {
+	audit.CriticalRecorder
+	fail atomic.Bool
+}
+
+// GetIntent keeps the wrapped recorder's reader capability visible to the Engine, which
+// requires it (and fails closed with an unknown outcome when it is hidden).
+func (f *failingOutcomeAudit) GetIntent(ctx context.Context, org, eventID string) (audit.CriticalIntent, error) {
+	return f.CriticalRecorder.(audit.CriticalIntentReader).GetIntent(ctx, org, eventID)
+}
+
+func (f *failingOutcomeAudit) AppendOutcome(ctx context.Context, o audit.CriticalOutcome) error {
+	if f.fail.Load() {
+		return errors.New("audit unavailable")
+	}
+	return f.CriticalRecorder.AppendOutcome(ctx, o)
+}
+
+// A failed or unknown Critical Audit outcome must never become a successful Step, and the
+// durable verified result must let recovery finish the audit without invoking the Action again.
+func TestContractAuditOutcomeFailureIsNeverSuccessAndRecoversWithoutRedispatch(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		rec := &failingOutcomeAudit{CriticalRecorder: b.audit}
+		rec.fail.Store(true)
+		e := newEnv(t, b, rec, 0)
+		req := e.request("worker-1")
+		req.LeaseDuration = time.Second
+		res, err := e.eng.ExecuteNext(context.Background(), req)
+		if err == nil || res.Step.State == engine.StepSucceeded {
+			t.Fatalf("an audit outcome failure must not look like success: %+v %v", res.Step.State, err)
+		}
+		s := e.onlyStep(t)
+		if s.State == engine.StepSucceeded || s.State == engine.StepFailed || !s.DispatchStarted {
+			t.Fatalf("durable state after audit failure: %+v", s)
+		}
+		if got := e.advance(t).State; got == engine.RunSucceeded {
+			t.Fatalf("the Run must not succeed while the audit outcome is missing, got %s", got)
+		}
+		if _, err := b.audit.GetOutcome(context.Background(), b.owner.OrganizationID, s.IntentAuditEventID); err == nil {
+			t.Fatal("no audit outcome may exist yet")
+		}
+
+		rec.fail.Store(false)
+		time.Sleep(1200 * time.Millisecond) // the worker's lease expires
+		step, err := e.eng.ReconcileStep(context.Background(), b.owner, e.runID, s.ID, "worker-recovery", 30*time.Second)
+		if err != nil || step.State != engine.StepSucceeded {
+			t.Fatalf("recovery must finish the audit and the Step: %+v %v", step.State, err)
+		}
+		if n := e.adapter.dispatches.Load(); n != 1 {
+			t.Fatalf("recovery re-dispatched the Action: %d dispatches", n)
+		}
+		if out, err := b.audit.GetOutcome(context.Background(), b.owner.OrganizationID, s.IntentAuditEventID); err != nil || out.Result != audit.CriticalSucceeded {
+			t.Fatalf("audit outcome after recovery: %+v %v", out, err)
+		}
+	})
+}
+
+// Cancellation races with dispatch. Whatever the interleaving, the outcome is linear: an
+// Action is dispatched if and only if the durable dispatch boundary was committed first.
+func TestContractCancelDispatchRaceIsLinear(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		rounds := 12
+		if b.name == "postgres" {
+			rounds = 6
+		}
+		for i := 0; i < rounds; i++ {
+			e := newEnv(t, b, nil, 0)
+			r, err := e.repo.GetRun(context.Background(), b.owner, e.runID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func(delay time.Duration) {
+				defer close(done)
+				time.Sleep(delay)
+				_, _ = e.repo.RequestCancel(context.Background(), engine.CancelRequest{Owner: b.owner, RunID: e.runID, ExpectedVersion: r.Version, CommandID: "cancel-race", ReasonCode: "user_requested"})
+			}(time.Duration(i) * 700 * time.Microsecond)
+			_, _ = e.eng.ExecuteNext(context.Background(), e.request("worker-1"))
+			<-done
+			s := e.onlyStep(t)
+			dispatched := e.adapter.dispatches.Load()
+			switch {
+			case dispatched == 0 && s.DispatchStarted:
+				t.Fatalf("round %d: boundary committed, nothing dispatched, state=%s unknown=%q lease=%v", i, s.State, s.UnknownReasonCode, s.Lease.Owner)
+			case dispatched == 1 && !s.DispatchStarted:
+				t.Fatalf("round %d: the Action was dispatched without a durable dispatch boundary: %+v", i, s)
+			case dispatched > 1:
+				t.Fatalf("round %d: the Action was dispatched %d times", i, dispatched)
+			}
+			e.advance(t) // the aggregate must settle consistently after the race
+			if st := e.runState(t); st != engine.RunSucceeded && st != engine.RunCancelled && st != engine.RunPartiallySucceeded && st != engine.RunUnknown && st != engine.RunCancelRequested {
+				t.Fatalf("round %d: unexpected Run state %s", i, st)
+			}
 		}
 	})
 }
