@@ -1,0 +1,64 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+)
+
+// desktopRunStopTimeout bounds how long process shutdown waits for in-flight Run Engine items;
+// anything unfinished is recovered at the next launch.
+const desktopRunStopTimeout = 5 * time.Second
+
+// startRunRuntime starts the Desktop Run Engine workers when the process owns the File graph.
+// The workers' lifetime is the application process: window events never touch them, and the
+// runtime is stopped only by shutdown. A failure leaves nothing running and is logged; the
+// rest of the application is unaffected because nothing else depends on the runtime.
+func (a *App) startRunRuntime() {
+	if a == nil || a.runRuntime != nil || a.webPlan || a.auth == nil || a.planCatalog == nil || a.store == nil {
+		return
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok {
+		return // PostgreSQL-backed Web processes start their runtime in the server, not here
+	}
+	graph := graphStore.Phase3Graph()
+	recorder, err := store.OpenCriticalRecorder(a.store)
+	if err != nil {
+		slog.Error("run engine: Desktop workers are not started", "error", err)
+		return
+	}
+	rt, err := NewDesktopRunRuntime(DesktopRunRuntimeDeps{
+		Graph: graph, CurrentUser: a.auth.Current, Recorder: recorder, Catalog: a.planCatalog,
+	}, RunRuntimeTuning{})
+	if err != nil {
+		slog.Error("run engine: Desktop workers are not started", "error", err)
+		return
+	}
+	if err := rt.Start(context.Background()); err != nil {
+		slog.Error("run engine: Desktop workers failed to start", "error", err)
+		return
+	}
+	a.runRuntime = rt
+	slog.Info("run engine workers started", "worker", rt.WorkerID(), "allowed_actions", rt.AllowedActions())
+}
+
+// stopRunRuntime stops the workers. It is idempotent and safe when they never started.
+func (a *App) stopRunRuntime() {
+	if a == nil || a.runRuntime == nil {
+		return
+	}
+	rt := a.runRuntime
+	a.runRuntime = nil
+	ctx, cancel := context.WithTimeout(context.Background(), desktopRunStopTimeout)
+	defer cancel()
+	if err := rt.Stop(ctx); err != nil {
+		slog.Warn("run engine workers stopped with in-flight work cancelled", "error", err)
+	}
+}

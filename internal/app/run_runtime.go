@@ -13,6 +13,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -21,6 +22,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/run/worker"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
 
 // RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
@@ -211,4 +213,51 @@ func newWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, registr
 	return buildRunRuntime(runRuntimeParts{
 		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: pg.CriticalRecorder(), Catalog: catalog,
 	}, registry, tuning)
+}
+
+// DesktopRunRuntimeDeps are the already-open Desktop components the runtime is built on.
+type DesktopRunRuntimeDeps struct {
+	// Graph is the single-process File graph. Its process lock is held for the whole life of the
+	// application process and is released by the application only after Stop has returned.
+	Graph *phase3file.Store
+	// CurrentUser is the local sign-in state used only to recheck the Plan's local-user binding.
+	CurrentUser func() (*auth.UserInfo, error)
+	Recorder    audit.CriticalRecorder
+	Catalog     *actioncatalog.Catalog
+}
+
+// NewDesktopRunRuntime builds the Desktop runtime on the process-owned File graph. The worker
+// belongs to the application process: it is not a daemon, has no autostart and stops when the
+// process ends; at the next launch the first sweep recovers whatever was interrupted. The
+// execution allowlist is the production one, which is empty in Phase 4.
+func NewDesktopRunRuntime(d DesktopRunRuntimeDeps, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	return newDesktopRunRuntime(d, production.Production(), tuning)
+}
+
+func newDesktopRunRuntime(d DesktopRunRuntimeDeps, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	parts, err := desktopRunParts(d)
+	if err != nil {
+		return nil, err
+	}
+	return buildRunRuntime(parts, registry, tuning)
+}
+
+// desktopRunParts assembles the Desktop components. Tests may replace individual parts before
+// calling buildRunRuntime; production code never does.
+func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
+	g := d.Graph
+	if g == nil || g.Runs == nil || g.Plans == nil || g.Coord == nil || d.CurrentUser == nil || d.Recorder == nil || d.Catalog == nil {
+		return runRuntimeParts{}, errors.New("run engine runtime: the Desktop File graph, local sign-in and Action Catalog are required")
+	}
+	// The Desktop revision source is the shared File fence plus the local user and catalog
+	// digest. It does not widen anything: any stale or unavailable fact denies execution.
+	facts, err := securitygate.DesktopFacts(plan.SharedFenceRevisionValidator{
+		Coordinator: g.Coord, CurrentUser: d.CurrentUser, RequireLocalUser: true, CatalogVersion: d.Catalog.Version,
+	})
+	if err != nil {
+		return runRuntimeParts{}, err
+	}
+	return runRuntimeParts{
+		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, Audit: d.Recorder, Catalog: d.Catalog,
+	}, nil
 }

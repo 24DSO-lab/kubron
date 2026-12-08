@@ -37,6 +37,7 @@ type App struct {
 	dir                auth.Directory // команды и участники; nil вне сервисного режима
 	store              store.Store    // общее хранилище настроек и данных
 	fileProcessLock    interface{ Close() error }
+	runRuntime         *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
 	fileOwnershipErr   error
 	webOIDCRedirectURL string // публичный callback URL; задаётся серверной оболочкой до запуска
 	// updates — проверка новых версий (ADR-0028). Один на процесс: виды веб-сессий копируют указатель с корневого
@@ -139,6 +140,7 @@ func NewApp(p Platform) *App {
 func (a *App) shutdown(_ context.Context) {
 	a.CancelSSOLogin()
 	a.pfMgr.StopAll()
+	a.stopRunRuntime() // before the repositories and the data-root lock go away
 	if graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store }); ok {
 		if graph := graphStore.Phase3Graph(); graph != nil {
 			if err := graph.Close(); err != nil {
@@ -182,6 +184,7 @@ func (a *App) startup(ctx context.Context) {
 	a.initAutonomy()
 	if a.planCatalog != nil {
 		a.initPlan()
+		a.startRunRuntime()
 	}
 	go a.runBugReportRetry(ctx) // reports that could not be delivered wait in the outbox (desktop only)
 }
