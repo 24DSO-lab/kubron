@@ -1,0 +1,214 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/run/engine"
+	"github.com/24DSO-lab/kubron/internal/run/engine/domainrepo"
+	"github.com/24DSO-lab/kubron/internal/run/engine/production"
+	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
+	"github.com/24DSO-lab/kubron/internal/run/worker"
+)
+
+// RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
+// configuration: nothing here can widen what the runtime is allowed to execute.
+type RunRuntimeTuning struct {
+	PollInterval  time.Duration // zero selects the worker default
+	LeaseDuration time.Duration // zero selects 30s
+	Concurrency   int           // zero selects the worker default
+}
+
+// runRuntimeStore is everything the runtime needs from one persistence backend.
+type runRuntimeStore interface {
+	run.RunRepository
+	run.StepRepository
+	run.RecoveryRepository
+	run.WorkSource
+}
+
+// runRuntimePlans reads committed Plans and their append-only approval events.
+type runRuntimePlans interface {
+	GetPlan(ctx context.Context, owner plan.OwnerScope, id string) (plan.Plan, error)
+	ListApprovals(ctx context.Context, owner plan.OwnerScope, planID string) ([]plan.ApprovalEvent, error)
+}
+
+// committedPlans adapts a Plan repository to engine.PlanReader and re-validates every Plan read.
+type committedPlans struct{ plans runRuntimePlans }
+
+func (c committedPlans) GetCommittedPlan(ctx context.Context, owner plan.OwnerScope, id string) (plan.Plan, error) {
+	p, err := c.plans.GetPlan(ctx, owner, id)
+	if err != nil {
+		return plan.Plan{}, err
+	}
+	if p.Validate() != nil || p.ID != id || !p.Owner.Equal(owner) {
+		return plan.Plan{}, plan.ErrUnavailable
+	}
+	return p, nil
+}
+
+// runRuntimeParts are the already-built, backend-specific production components.
+type runRuntimeParts struct {
+	Mode    string // "web" or "desktop", used in the worker identity
+	Runs    runRuntimeStore
+	Plans   runRuntimePlans
+	Facts   securitygate.Facts
+	Audit   audit.CriticalRecorder
+	Catalog *actioncatalog.Catalog
+	// Release runs after the worker has stopped (for example, releasing a process lock).
+	Release func() error
+}
+
+// RunRuntime is the Run Engine runtime of one process: one Engine, one worker supervisor and a
+// fail-closed execution allowlist. It is independent of HTTP requests and browser sessions.
+type RunRuntime struct {
+	mode     string
+	workerID string
+	registry *production.Registry
+	sup      *worker.Supervisor
+	release  func() error
+	released sync.Once
+	relErr   error
+}
+
+// releaseOnce runs the release hook exactly once, however Start and Stop interleave, and
+// returns its result to every caller.
+func (r *RunRuntime) releaseOnce() error {
+	r.released.Do(func() {
+		if r.release != nil {
+			r.relErr = r.release()
+		}
+	})
+	return r.relErr
+}
+
+// buildRunRuntime composes the shared Engine for any backend. registry is the execution
+// allowlist: production callers pass production.Production() (empty in Phase 4); only tests in
+// this package pass another registry.
+func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	if parts.Runs == nil || parts.Plans == nil || parts.Facts == nil || parts.Audit == nil || parts.Catalog == nil || registry == nil {
+		return nil, errors.New("run engine runtime: a required production dependency is missing")
+	}
+	resolver, err := engine.NewCatalogResolver(parts.Catalog)
+	if err != nil {
+		return nil, fmt.Errorf("run engine runtime: %w", err)
+	}
+	catalog, err := registry.Catalog(resolver)
+	if err != nil {
+		return nil, err
+	}
+	committed := committedPlans{plans: parts.Plans}
+	bridge, err := domainrepo.New(domainrepo.Config{
+		Runs: parts.Runs, Steps: parts.Runs, Recovery: parts.Runs, Plans: committed, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	gate, err := securitygate.New(securitygate.Config{
+		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	lease := tuning.LeaseDuration
+	if lease == 0 {
+		lease = 30 * time.Second
+	}
+	eng, err := engine.New(engine.Dependencies{
+		Repository: bridge, Plans: committed, Security: gate, Catalog: catalog, Runner: registry.Runner(),
+		Audit: parts.Audit, Clock: time.Now, HeartbeatInterval: lease / 3,
+	})
+	if err != nil {
+		return nil, err
+	}
+	workerID, err := worker.NewWorkerID(parts.Mode)
+	if err != nil {
+		return nil, err
+	}
+	sup, err := worker.New(worker.Config{
+		Executor: eng, Inspector: bridge, Source: parts.Runs, Allowed: registry.Allowed,
+		WorkerID: workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
+		OnError: func(ref run.WorkRef, err error) {
+			slog.Warn("run engine worker", "mode", parts.Mode, "run", string(ref.RunID), "error", err)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &RunRuntime{mode: parts.Mode, workerID: workerID, registry: registry, sup: sup, release: parts.Release}, nil
+}
+
+// Start launches the worker. If it fails, nothing is left running and any held resource is
+// released, so the process can exit cleanly instead of running half-started.
+func (r *RunRuntime) Start(ctx context.Context) error {
+	if r == nil || r.sup == nil {
+		return errors.New("run engine runtime: not configured")
+	}
+	if err := r.sup.Start(ctx); err != nil {
+		_ = r.releaseOnce()
+		return err
+	}
+	return nil
+}
+
+// Stop drains the worker until ctx ends, then cancels in-flight work, and finally releases
+// held resources. It is idempotent and returns the first error.
+func (r *RunRuntime) Stop(ctx context.Context) error {
+	if r == nil || r.sup == nil {
+		return nil
+	}
+	err := r.sup.Stop(ctx)
+	if rerr := r.releaseOnce(); rerr != nil && err == nil {
+		err = rerr
+	}
+	return err
+}
+
+// WorkerID is the unique identity this process uses for leases.
+func (r *RunRuntime) WorkerID() string { return r.workerID }
+
+// AllowedActions reports the size of the execution allowlist (zero in Phase 4 production).
+func (r *RunRuntime) AllowedActions() int { return r.registry.Len() }
+
+// NewWebRunRuntime builds the Web runtime on the shared PostgreSQL store so that every replica
+// competes for the same durable leases. It depends on no session, request or logged-in user.
+// The execution allowlist is the production one: empty in Phase 4, so the worker stays idle.
+func NewWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	return newWebRunRuntime(pg, catalog, production.Production(), tuning)
+}
+
+func newWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	if pg == nil || catalog == nil {
+		return nil, errors.New("run engine runtime: PostgreSQL store and Action Catalog are required")
+	}
+	if err := bindPostgresPlanCatalog(pg, catalog); err != nil {
+		return nil, err
+	}
+	runs, err := pg.RunRepository()
+	if err != nil {
+		return nil, err
+	}
+	plans, err := pg.PlanRepository()
+	if err != nil {
+		return nil, err
+	}
+	facts, err := securitygate.WebFacts(plans)
+	if err != nil {
+		return nil, err
+	}
+	return buildRunRuntime(runRuntimeParts{
+		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: pg.CriticalRecorder(), Catalog: catalog,
+	}, registry, tuning)
+}
