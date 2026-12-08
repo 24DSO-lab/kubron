@@ -12,7 +12,7 @@ Go-модуль: `github.com/24DSO-lab/kubron`. Модулей три: корн�
 | Платформа | `internal/platform/wails`, `internal/platform/web` | оболочки: десктоп и сервер |
 
 ## Обязательные границы (проверяются тестами)
-- **Wails импортируется только** в `internal/platform/wails` и `main.go`. Ядро получает платформенные возможности через `Platform` (`internal/app/platform.go`: `type Platform = ext.Platform`). Тест: `internal/app/imports_test.go`.
+- **Wails:** `internal/app/imports_test.go` проверяет конкретные ограничения импортов пакета `internal/app`. Не трактуй этот тест как доказательство глобального запрета Wails во всех остальных пакетах; соблюдай существующие платформенные границы и проверяй фактические импорты перед изменениями.
 - **`internal/pgstore` не импортирует** `internal/k8s` и `internal/app`; адаптация доменных интерфейсов к хранилищу — в `internal/store`.
 - **`internal/server` не импортирует** Wails.
 - **`pkg/ext` — только stdlib** (ADR-0013): ни импортов из `internal/`, ни сторонних зависимостей.
