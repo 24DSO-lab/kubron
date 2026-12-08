@@ -1237,3 +1237,55 @@ func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransi
 	}
 	return transition, run.ErrInvalidTransition
 }
+
+// ListWork implements run.WorkSource for the Desktop worker runtime.
+func (s *Store) ListWork(ctx context.Context, after run.WorkCursor, limit int) ([]run.WorkRef, run.WorkCursor, error) {
+	if limit < 1 || limit > 500 {
+		return nil, run.WorkCursor{}, run.ErrInvalid
+	}
+	type item struct {
+		ref     run.WorkRef
+		updated time.Time
+	}
+	items, err := transact(s, ctx, func(d *stateDoc) ([]item, bool, error) {
+		var out []item
+		for _, snap := range d.Runs {
+			r, e := run.RestoreRun(snap)
+			if e != nil {
+				return nil, false, run.ErrUnavailable
+			}
+			switch r.State() {
+			case run.RunQueued, run.RunRunning, run.RunCancelRequested, run.RunInterrupted, run.RunUnknown:
+			default:
+				continue
+			}
+			u := r.UpdatedAt().UTC()
+			if u.Before(after.UpdatedAt) || (u.Equal(after.UpdatedAt) && string(r.ID()) <= string(after.RunID)) {
+				continue
+			}
+			out = append(out, item{run.WorkRef{Owner: r.Owner(), RunID: r.ID()}, u})
+		}
+		return out, false, nil
+	})
+	if err != nil {
+		return nil, run.WorkCursor{}, err
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].updated.Equal(items[j].updated) {
+			return items[i].updated.Before(items[j].updated)
+		}
+		return items[i].ref.RunID < items[j].ref.RunID
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	refs := make([]run.WorkRef, 0, len(items))
+	next := after
+	for _, it := range items {
+		refs = append(refs, it.ref)
+		next = run.WorkCursor{UpdatedAt: it.updated, RunID: it.ref.RunID}
+	}
+	return refs, next, nil
+}
+
+var _ run.WorkSource = (*Store)(nil)

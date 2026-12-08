@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/jackc/pgx/v5"
 )
@@ -1418,3 +1419,43 @@ type leaseCommandReceipt struct {
 func restoreLease(s runDomain.LeaseSnapshot) (runDomain.Lease, error) {
 	return runDomain.NewLease(s.Owner, s.ExpiresAt, s.FencingToken, s.Revision, s.Purpose)
 }
+
+// ListWork implements runDomain.WorkSource for the worker runtime. It is the only cross-tenant
+// read of Run data and returns identifiers only; every later read and write is tenant-scoped.
+func (r *RunRepository) ListWork(ctx context.Context, after runDomain.WorkCursor, limit int) ([]runDomain.WorkRef, runDomain.WorkCursor, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || limit < 1 || limit > 500 {
+		return nil, runDomain.WorkCursor{}, runDomain.ErrInvalid
+	}
+	rows, err := r.s.pool.Query(ctx, `SELECT owner_kind, owner_org_id, COALESCE(owner_team_id,''), run_id, updated_at
+		FROM durable_runs
+		WHERE state = ANY($1) AND (updated_at, run_id) > ($2, $3)
+		ORDER BY updated_at, run_id LIMIT $4`,
+		[]string{string(runDomain.RunQueued), string(runDomain.RunRunning), string(runDomain.RunCancelRequested),
+			string(runDomain.RunInterrupted), string(runDomain.RunUnknown)},
+		after.UpdatedAt.UTC(), string(after.RunID), limit)
+	if err != nil {
+		return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]runDomain.WorkRef, 0, limit)
+	next := after
+	for rows.Next() {
+		var kind, org, team, id string
+		var updated time.Time
+		if err := rows.Scan(&kind, &org, &team, &id, &updated); err != nil {
+			return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+		}
+		owner := plan.OwnerScope{Kind: plan.OwnerKind(kind), OrganizationID: org, TeamID: team}
+		if owner.Validate() != nil {
+			return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+		}
+		out = append(out, runDomain.WorkRef{Owner: owner, RunID: runDomain.RunID(id)})
+		next = runDomain.WorkCursor{UpdatedAt: updated.UTC(), RunID: runDomain.RunID(id)}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+	}
+	return out, next, nil
+}
+
+var _ runDomain.WorkSource = (*RunRepository)(nil)

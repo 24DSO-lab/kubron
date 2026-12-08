@@ -39,6 +39,28 @@ type PageCursor struct {
 	ID        string
 }
 
+// WorkRef identifies a non-terminal Run that may need worker attention. It exposes no Run
+// content: the worker re-reads everything through the tenant-scoped repositories.
+type WorkRef struct {
+	Owner OwnerScope
+	RunID RunID
+}
+
+// WorkCursor orders work discovery by (UpdatedAt, RunID) so a sweep can page through all
+// candidates without starving older ones.
+type WorkCursor struct {
+	UpdatedAt time.Time
+	RunID     RunID
+}
+
+// WorkSource is the cross-tenant discovery port used only by the background worker runtime.
+// It returns Runs in queued, running, cancel_requested, interrupted or unknown state; blocked
+// Runs need an operator and terminal Runs need nothing. Implementations must not widen what a
+// tenant-scoped caller can read: the result carries identifiers only.
+type WorkSource interface {
+	ListWork(ctx context.Context, after WorkCursor, limit int) ([]WorkRef, WorkCursor, error)
+}
+
 type RunReader interface {
 	GetRun(ctx context.Context, owner OwnerScope, runID RunID) (Run, error)
 	ListRuns(ctx context.Context, owner OwnerScope, filter RunFilter, cursor PageCursor, limit int) ([]Run, PageCursor, error)
