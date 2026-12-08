@@ -1,7 +1,8 @@
 # Авторизация, арендаторы, ошибки, секреты
 
 ## Права доступа
-- Каждый экспортированный метод `*App` **начинается** с `a.authz(...)` — первым оператором, до работы с аргументами. Требование проверяется AST-тестом `internal/auth/policy_test.go`; обходить его нельзя.
+- Каждый экспортированный метод `*App`, кроме явно публичных методов из `publicMethods` в `internal/auth/policy_test.go`, должен начинаться с `a.authz(...)` — первым оператором, до работы с аргументами. AST-тест требует отсутствия `authz` у публичных методов и наличия проверки у остальных; не обходи эту политику.
+- Публичные методы сейчас включают `AuthStatus`, `SetupAdmin`, `Login`, `LoginSSO`, `CancelSSOLogin`, `Logout`, `CurrentUser`, `ChangePassword`, `ReportActivity`, `GetCapabilities`. При изменении списка сверяйся с актуальным `publicMethods` в тесте — этот список является источником истины.
 - Права (`internal/auth`): `PermRead`, `PermOperate`, `PermWrite`, `PermExec`, `PermSecretsRead`, `PermNodeShell`, `PermDebug`, `PermPortForward`, `PermClusterManage`, `PermUsersManage`, `PermAuditRead`, `PermDiagnosticsLogs`, `PermBaselineManage`.
 - Изменяющие и опасные методы **не** защищаются `PermRead`: действие — правом операции/записи; терминал, секреты, пользователи, управление кластерами — только своими правами.
 - Никаких «если админ — пропустить» вне `internal/auth`. Новая роль/право — сначала в `internal/auth` вместе с тестом политики.
