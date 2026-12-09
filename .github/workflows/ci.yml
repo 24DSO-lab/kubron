@@ -320,6 +320,27 @@ jobs:
           psql -c 'CREATE DATABASE kubron_test'
           mkdir -p frontend/dist && touch frontend/dist/.keep
           go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
+      # Run Engine на PostgreSQL 16 (Phase 4): рабочий runtime Web, production allowlist, две реплики, восстановление
+      # после рестарта и потеря соединения с БД. Тесты Run Engine сами вызывают t.Skip без БД, поэтому шаг
+      # требует базу (KUBRON_REQUIRE_POSTGRES) и дополнительно падает, если хоть один тест пропущен или
+      # какая-то группа не нашлась (опечатка в -run не должна превращаться в зелёный пустой прогон).
+      - name: Run Engine integration tests (production runtime on PostgreSQL)
+        env:
+          KUBRON_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/kubron_test?sslmode=disable
+          KUBRON_REQUIRE_POSTGRES: "1"
+        run: |
+          set -o pipefail
+          mkdir -p frontend/dist && touch frontend/dist/.keep
+          groups='TestWebRunRuntime TestRunRuntime TestBuildRunRuntime TestProductionAllowlist TestTwoWebReplicas TestRestartRecovers TestWebAndDesktop TestRunWorker'
+          pattern="^($(echo $groups | tr ' ' '|'))"
+          go test -race -count=1 -v -run "$pattern" ./internal/app/ | tee run-engine-pg.log
+          if grep -E -- '^[[:space:]]*--- SKIP' run-engine-pg.log; then
+            echo '::error::a Run Engine test was skipped on PostgreSQL'
+            exit 1
+          fi
+          for g in $groups; do
+            grep -Eq -- "^--- PASS: ${g}" run-engine-pg.log || { echo "::error::no passing test in group ${g}"; exit 1; }
+          done
 
   # Резервная копия восстанавливается (docs/backup.md): данные (пользователь, команда, кластер с секретом) →
   # pg_dump → пустая БД → сервер с тем же ключом входит и расшифровывает секрет; неверный ключ даёт понятную

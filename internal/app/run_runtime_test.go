@@ -167,6 +167,14 @@ func isolatedDatabase(t *testing.T, baseURL string) string {
 
 func rrPostgres(t *testing.T) *pgstore.Store {
 	t.Helper()
+	pg, _, _ := rrPostgresDB(t)
+	return pg
+}
+
+// rrPostgresDB is rrPostgres that also returns the URL of the private database and its keyring,
+// so that a test can open a second pool on it (for example through a proxy it controls).
+func rrPostgresDB(t *testing.T) (*pgstore.Store, string, *secretbox.Keyring) {
+	t.Helper()
 	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
 	if url == "" {
 		if os.Getenv("KUBRON_REQUIRE_POSTGRES") != "" {
@@ -196,7 +204,7 @@ func rrPostgres(t *testing.T) *pgstore.Store {
 	if err := pg.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	return pg
+	return pg, url, keys
 }
 
 // rrReplica composes one Web replica from the real PostgreSQL run store and critical audit, the
