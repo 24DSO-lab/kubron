@@ -98,14 +98,14 @@ func rrOpenDesktop(t *testing.T, root string, sealer *credential.Sealer, catalog
 	autonomyLister := rrAutonomy{}
 	p := &rrDesktopProcess{lock: lock, graph: graph,
 		deps: DesktopRunRuntimeDeps{
-			Graph:          graph,
-			CurrentUser:    rrNoSession,
-			UserStore:      authSvc,
-			Autonomy:       autonomyLister,
-			Profiles:       autonomyLister,
-			Bindings:       autonomyLister,
-			Recorder:       recorder,
-			Catalog:        catalog,
+			Graph:       graph,
+			CurrentUser: rrNoSession,
+			UserStore:   authSvc,
+			Autonomy:    autonomyLister,
+			Profiles:    autonomyLister,
+			Bindings:    autonomyLister,
+			Recorder:    recorder,
+			Catalog:     catalog,
 		}}
 	t.Cleanup(p.closeProcess)
 	return p
@@ -197,14 +197,14 @@ func TestDesktopRunRuntimeIsProcessOwnedAndHoldsTheDataRootLockWhileRunning(t *t
 func TestDesktopRunRuntimeRejectsMissingDependencies(t *testing.T) {
 	proc := rrOpenDesktop(t, t.TempDir(), rrSealer(t), rrCatalog(t))
 	for name, mutate := range map[string]func(*DesktopRunRuntimeDeps){
-		"graph":      func(d *DesktopRunRuntimeDeps) { d.Graph = nil },
-		"session":    func(d *DesktopRunRuntimeDeps) { d.CurrentUser = nil },
-		"userstore":  func(d *DesktopRunRuntimeDeps) { d.UserStore = nil },
-		"autonomy":   func(d *DesktopRunRuntimeDeps) { d.Autonomy = nil },
-		"profiles":   func(d *DesktopRunRuntimeDeps) { d.Profiles = nil },
-		"bindings":   func(d *DesktopRunRuntimeDeps) { d.Bindings = nil },
-		"recorder":   func(d *DesktopRunRuntimeDeps) { d.Recorder = nil },
-		"catalog":    func(d *DesktopRunRuntimeDeps) { d.Catalog = nil },
+		"graph":     func(d *DesktopRunRuntimeDeps) { d.Graph = nil },
+		"session":   func(d *DesktopRunRuntimeDeps) { d.CurrentUser = nil },
+		"userstore": func(d *DesktopRunRuntimeDeps) { d.UserStore = nil },
+		"autonomy":  func(d *DesktopRunRuntimeDeps) { d.Autonomy = nil },
+		"profiles":  func(d *DesktopRunRuntimeDeps) { d.Profiles = nil },
+		"bindings":  func(d *DesktopRunRuntimeDeps) { d.Bindings = nil },
+		"recorder":  func(d *DesktopRunRuntimeDeps) { d.Recorder = nil },
+		"catalog":   func(d *DesktopRunRuntimeDeps) { d.Catalog = nil },
 	} {
 		d := proc.deps
 		mutate(&d)
