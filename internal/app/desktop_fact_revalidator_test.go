@@ -24,28 +24,34 @@ import (
 // Autonomy and credential repositories, real Plan commit) with one committed Plan. Nothing here is a
 // mock of the facts under test: every negative test changes the real source and expects a denial.
 type revalFixture struct {
-	t       *testing.T
-	pa      productionPlanApp
-	user    *auth.UserInfo
-	plan    plan.Plan
-	catalog *actioncatalog.Catalog
-	root    string
-	group   target.Group
-	credKey credential.Key
-	reval   *DesktopFactRevalidator
-	facts   securitygate.Facts
+	t           *testing.T
+	pa          productionPlanApp
+	user        *auth.UserInfo
+	plan        plan.Plan
+	catalog     *actioncatalog.Catalog
+	root        string
+	group       target.Group
+	credKey     credential.Key
+	snapshotRef string
+	reval       *DesktopFactRevalidator
+	facts       securitygate.Facts
 }
 
 func newRevalFixture(t *testing.T) *revalFixture {
+	t.Helper()
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newRevalFixtureWith(t, catalog)
+}
+
+func newRevalFixtureWith(t *testing.T, catalog *actioncatalog.Catalog) *revalFixture {
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
 	k8s.SetKubronDir(root)
 	t.Cleanup(func() { k8s.SetKubronDir("") })
-	catalog, err := actioncatalog.NewBuiltinCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
 	pa := openProductionPlanApp(t, root, rrSealer(t), catalog, "", lifecyclePassword)
 	a := pa.app
 	user, err := a.auth.Current()
@@ -79,24 +85,38 @@ func newRevalFixture(t *testing.T) *revalFixture {
 		Meta: credential.Meta{Key: key, Kind: credential.KindStatic}, Secret: []byte("reval-secret")}, 0); err != nil {
 		t.Fatal(err)
 	}
+	f := &revalFixture{t: t, pa: pa, user: user, catalog: catalog, root: root, group: group, credKey: key, snapshotRef: snapshot.ID}
+	f.plan = f.commit("reval-commit")
+	f.rebuild()
+	return f
+}
+
+// draft creates a new Plan Draft over the fixture's snapshot.
+func (f *revalFixture) draft() plan.Draft {
+	f.t.Helper()
 	raw, _ := json.Marshal(map[string]any{"kind": "Pod", "namespace": "default", "name": "api"})
-	operation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
+	operation, _, err := (plan.CatalogAdapter{Catalog: f.catalog}).NormalizeOperation(context.Background(),
 		plan.OperationRef{ID: "incident.investigate", Version: 1},
 		[]plan.ActionInput{{Action: plan.ActionRef{ID: "incident.open", Version: 1}, CanonicalInputs: raw}})
 	if err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	draft, err := a.CreatePlanDraft(plan.Payload{Operation: operation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID}})
+	d, err := f.pa.app.CreatePlanDraft(plan.Payload{Operation: operation, Target: plan.TargetBinding{SnapshotRef: f.snapshotRef}})
 	if err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	committed, err := a.CommitPlanDraft(draft.ID, draft.Revision, "reval-commit")
+	return d
+}
+
+// commit creates and commits a new Plan.
+func (f *revalFixture) commit(key string) plan.Plan {
+	f.t.Helper()
+	d := f.draft()
+	p, err := f.pa.app.CommitPlanDraft(d.ID, d.Revision, key)
 	if err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
-	f := &revalFixture{t: t, pa: pa, user: user, plan: committed, catalog: catalog, root: root, group: group, credKey: key}
-	f.rebuild()
-	return f
+	return p
 }
 
 // rebuild composes the revalidator exactly as the production Desktop runtime does (desktopRunParts).

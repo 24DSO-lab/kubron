@@ -136,6 +136,13 @@ func (w webPhase4ActionValidator) ValidatePhase4Action(ctx context.Context, cata
 // The Plan must be committed, approved, and match the provided digest.
 // Returns the created Run receipt with the Run and its Steps.
 func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
+	return a.createRun(ctx, production.Production(), planID, planDigest, idempotencyKey, correlationRef)
+}
+
+// createRun is CreateRun with the execution allowlist as a parameter. The only production caller passes
+// production.Production() (empty in Phase 4); tests pass a test registry to reach the authorization,
+// approval and idempotency rules that sit behind the allowlist. It carries no other difference.
+func (a *App) createRun(ctx context.Context, registry *production.Registry, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
 	if err := a.authz(auth.PermOperate); err != nil {
 		return run.CreateRunReceipt{}, err
 	}
@@ -177,7 +184,7 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 		plans = planRepo
 		runs = runRepo
 		authorizer = webRunAuthorizer{app: a}
-		actions = webPhase4ActionValidator{registry: production.Production()}
+		actions = webPhase4ActionValidator{registry: registry}
 	} else {
 		// Desktop runtime: use File graph
 		graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
@@ -194,7 +201,7 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 		plans = graph.Plans
 		runs = graph.Runs
 		authorizer = desktopRunAuthorizer{app: a}
-		actions = desktopPhase4ActionValidator{registry: production.Production()}
+		actions = desktopPhase4ActionValidator{registry: registry}
 	}
 
 	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{
