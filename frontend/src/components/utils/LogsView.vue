@@ -29,13 +29,13 @@
       <input v-model="searchText" type="text" :placeholder="$t('utils.logs.searchPlaceholder')" class="input-search" />
     </div>
     <div class="toolbar-actions">
-      <button @click="showTimestamp = !showTimestamp" class="btn-action" :class="{ active: showTimestamp }"><img
-          :src="timestampIcon" class="icon-svg" /></button>
-      <button @click="wrapLines = !wrapLines" class="btn-action" :class="{ active: wrapLines }"><img
-          :src="wrapLinesIcon" class="icon-svg" /></button>
-      <button @click="loadLogs()" class="btn-action btn-refresh"><img :src="restartIcon"
-          class="icon-svg" /></button>
-      <button @click="downloadLogs()" class="btn-action"><img :src="downloadIcon"
+      <button @click="showTimestamp = !showTimestamp" class="btn-action" :class="{ active: showTimestamp }"
+          :title="t('utils.logs.showTimestamp')"><img :src="timestampIcon" class="icon-svg" /></button>
+      <button @click="wrapLines = !wrapLines" class="btn-action" :class="{ active: wrapLines }"
+          :title="t('utils.logs.wrapLines')"><img :src="wrapLinesIcon" class="icon-svg" /></button>
+      <button @click="loadLogs()" class="btn-action btn-refresh" :title="t('utils.logs.refresh')"><img
+          :src="restartIcon" class="icon-svg" /></button>
+      <button @click="downloadLogs()" class="btn-action" :title="t('utils.logs.download')"><img :src="downloadIcon"
           class="icon-svg" /></button>
     </div>
   </div>

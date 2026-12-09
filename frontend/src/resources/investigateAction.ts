@@ -16,6 +16,7 @@ export const investigateAction = (kind: TargetKind): ActionDef => ({
   id: 'investigate',
   permission: Perm.Read,
   label: 'defs.menu.investigate',
+  icon: 'investigate',
   run: (item, ctx) => {
     ctx.closeDetail()
     // Nodes are cluster-scoped; ignore any accidental namespace on the supplied object.

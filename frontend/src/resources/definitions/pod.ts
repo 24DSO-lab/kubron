@@ -155,7 +155,7 @@ export const pod = defineResource<models.PodInfo, models.PodDetail>({
       // Подключение к отладочному контейнеру идёт терминалом (attach), поэтому нужно и право exec
       when: () => hasCapability('debug') && hasCapability('exec') && can(Perm.Exec),
       label: 'defs.menu.debug',
-      icon: 'terminal',
+      icon: 'debug',
       perContainer: true,
       run: (p, ctx, container) => {
         // Целью может быть только обычный контейнер: отладочные и init в подменю не годятся

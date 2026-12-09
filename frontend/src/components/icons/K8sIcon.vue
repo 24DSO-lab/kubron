@@ -77,6 +77,15 @@ import terminalIcon from '../../assets/icons/terminal.svg'
 import timestampIcon from '../../assets/icons/timestamp.svg'
 import wrapLinesIcon from '../../assets/icons/wrap-lines.svg'
 import starIcon from '../../assets/icons/star.svg'
+import debugIcon from '../../assets/icons/debug.svg'
+import investigateIcon from '../../assets/icons/investigate.svg'
+
+import argoSyncIcon from '../../assets/icons/argo-sync.svg'
+import argoHardRefreshIcon from '../../assets/icons/argo-hard-refresh.svg'
+import argoTerminateIcon from '../../assets/icons/argo-terminate.svg'
+import argoUiIcon from '../../assets/icons/argo-ui.svg'
+import argoAutosyncOffIcon from '../../assets/icons/argo-autosync-off.svg'
+import argoAutosyncOnIcon from '../../assets/icons/argo-autosync-on.svg'
 
 const ICON_MAP: Record<string, string> = {
   create: createIcon, clone: cloneIcon, edit: editIcon,
@@ -102,11 +111,16 @@ const ICON_MAP: Record<string, string> = {
   'copy-name': copyNameIcon, 'copy-yaml': copyYamlIcon,
   'add-label': addLabelIcon, 'remove-label': removeLabelIcon,
   dependencies: dependenciesIcon, documentation: documentationIcon,
+  debug: debugIcon, investigate: investigateIcon,
+
   namespace: namespaceIcon, overview: overviewIcon, settings: settingsIcon,
   attach: attachIcon, close: closeIcon, copy: copyIcon,
   download: downloadIcon, evict: evictIcon, terminal: terminalIcon,
   timestamp: timestampIcon, 'wrap-lines': wrapLinesIcon,
   star: starIcon,
+  'argo-sync': argoSyncIcon, 'argo-hard-refresh': argoHardRefreshIcon,
+  'argo-terminate': argoTerminateIcon, 'argo-ui': argoUiIcon,
+  'argo-autosync-off': argoAutosyncOffIcon, 'argo-autosync-on': argoAutosyncOnIcon,
 }
 
 const props = defineProps<{

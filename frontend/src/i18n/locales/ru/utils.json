@@ -22,7 +22,11 @@
     "noPods": "Поды не найдены",
     "streamClosed": "[{pod}поток закрыт{reason}]",
     "streamRestored": "[поток восстановлен: продолжение с текущего момента]",
-    "error": "Ошибка: {message}"
+    "error": "Ошибка: {message}",
+    "showTimestamp": "Показывать таймстампы",
+    "wrapLines": "Перенос строк",
+    "refresh": "Обновить",
+    "download": "Скачать логи"
   },
   "terminal": {
     "shell": "Терминал",

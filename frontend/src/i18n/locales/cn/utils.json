@@ -22,7 +22,11 @@
     "noPods": "未找到 Pod",
     "streamClosed": "[{pod}流已关闭{reason}]",
     "streamRestored": "[流已恢复：从当前时刻继续]",
-    "error": "错误：{message}"
+    "error": "错误：{message}",
+    "showTimestamp": "显示时间戳",
+    "wrapLines": "自动换行",
+    "refresh": "刷新",
+    "download": "下载日志"
   },
   "terminal": {
     "shell": "终端",

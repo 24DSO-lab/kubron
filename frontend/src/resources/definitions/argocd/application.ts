@@ -92,7 +92,7 @@ export const argoApplication = defineResource<ArgoApplicationInfo>({
   ],
   actions: [
     {
-      id: 'sync', label: 'argo.menu.sync', icon: 'refresh', permission: Perm.Operate,
+      id: 'sync', label: 'argo.menu.sync', icon: 'argo-sync', permission: Perm.Operate,
       when: a => !a.operationOn,
       run: a => requestArgoSync([a as ArgoApplicationInfo]),
     },
@@ -101,25 +101,25 @@ export const argoApplication = defineResource<ArgoApplicationInfo>({
       run: a => refreshArgoApps([a as ArgoApplicationInfo], false),
     },
     {
-      id: 'hardrefresh', label: 'argo.menu.hardRefresh', icon: 'restart', permission: Perm.Operate,
+      id: 'hardrefresh', label: 'argo.menu.hardRefresh', icon: 'argo-hard-refresh', permission: Perm.Operate,
       run: a => refreshArgoApps([a as ArgoApplicationInfo], true),
     },
     {
-      id: 'terminate', label: 'argo.menu.terminate', icon: 'stop', danger: true, permission: Perm.Operate,
+      id: 'terminate', label: 'argo.menu.terminate', icon: 'argo-terminate', danger: true, permission: Perm.Operate,
       when: a => !!a.operationOn,
       run: a => terminateArgoOperation([a as ArgoApplicationInfo]),
     },
     {
-      id: 'argoui', label: 'argo.menu.openUi', icon: 'open-browser', permission: Perm.PortForward,
+      id: 'argoui', label: 'argo.menu.openUi', icon: 'argo-ui', permission: Perm.PortForward,
       run: () => openArgoUI(),
     },
         {
-      id: 'disableAutoSync', label: 'argo.menu.disableAutoSync', icon: 'pause', permission: Perm.Write,
+      id: 'disableAutoSync', label: 'argo.menu.disableAutoSync', icon: 'argo-autosync-off', permission: Perm.Write,
       when: a => !!a.autoSync,
       run: a => setArgoAutoSync([a as ArgoApplicationInfo], false),
     },
     {
-      id: 'enableAutoSync', label: 'argo.menu.enableAutoSync', icon: 'play', permission: Perm.Write,
+      id: 'enableAutoSync', label: 'argo.menu.enableAutoSync', icon: 'argo-autosync-on', permission: Perm.Write,
       when: a => !a.autoSync,
       run: a => setArgoAutoSync([a as ArgoApplicationInfo], true),
     },
