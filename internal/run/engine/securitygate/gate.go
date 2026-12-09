@@ -112,16 +112,20 @@ type ClusterFact struct {
 }
 
 func (f ClusterFact) Kind() FactKind { return FactCluster }
-func (f ClusterFact) Key() string    { return "cluster/" + f.ClusterID + "/" + strconv.FormatUint(f.Revision, 10) }
+func (f ClusterFact) Key() string {
+	return "cluster/" + f.ClusterID + "/" + strconv.FormatUint(f.Revision, 10)
+}
 
 // ClusterCredentialsFact represents a cluster credentials fact.
 type ClusterCredentialsFact struct {
-	ClusterID        string
+	ClusterID         string
 	CredentialVersion uint64
 }
 
 func (f ClusterCredentialsFact) Kind() FactKind { return FactClusterCredentials }
-func (f ClusterCredentialsFact) Key() string    { return "cluster-credentials/" + f.ClusterID + "/" + strconv.FormatUint(f.CredentialVersion, 10) }
+func (f ClusterCredentialsFact) Key() string {
+	return "cluster-credentials/" + f.ClusterID + "/" + strconv.FormatUint(f.CredentialVersion, 10)
+}
 
 // AutonomyPolicyFact represents an autonomy policy fact.
 type AutonomyPolicyFact struct {
