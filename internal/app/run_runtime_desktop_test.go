@@ -73,24 +73,48 @@ func (rrAutonomy) ListBindings(ctx context.Context, owner autonomy.OwnerScope, i
 func (rrAutonomy) CreatePolicy(ctx context.Context, v autonomy.Policy) error {
 	return autonomy.ErrUnavailable
 }
-func (rrAutonomy) GetPolicy(ctx context.Context, owner autonomy.OwnerScope, id string) (autonomy.Policy, error) { return autonomy.Policy{}, autonomy.ErrUnavailable }
-func (rrAutonomy) GetPolicyRevision(ctx context.Context, owner autonomy.OwnerScope, id string, revision uint64) (autonomy.Policy, error) { return autonomy.Policy{}, autonomy.ErrUnavailable }
-func (rrAutonomy) UpdatePolicy(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, next autonomy.Policy) (autonomy.Policy, error) { return autonomy.Policy{}, autonomy.ErrUnavailable }
-func (rrAutonomy) DeactivatePolicy(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, meta autonomy.MutationMeta) (autonomy.Policy, error) { return autonomy.Policy{}, autonomy.ErrUnavailable }
+func (rrAutonomy) GetPolicy(ctx context.Context, owner autonomy.OwnerScope, id string) (autonomy.Policy, error) {
+	return autonomy.Policy{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) GetPolicyRevision(ctx context.Context, owner autonomy.OwnerScope, id string, revision uint64) (autonomy.Policy, error) {
+	return autonomy.Policy{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) UpdatePolicy(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, next autonomy.Policy) (autonomy.Policy, error) {
+	return autonomy.Policy{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) DeactivatePolicy(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, meta autonomy.MutationMeta) (autonomy.Policy, error) {
+	return autonomy.Policy{}, autonomy.ErrUnavailable
+}
 func (rrAutonomy) CreateProfile(ctx context.Context, v autonomy.Profile) error {
 	return autonomy.ErrUnavailable
 }
-func (rrAutonomy) GetProfile(ctx context.Context, owner autonomy.OwnerScope, id string) (autonomy.Profile, error) { return autonomy.Profile{}, autonomy.ErrUnavailable }
-func (rrAutonomy) GetProfileRevision(ctx context.Context, owner autonomy.OwnerScope, id string, revision uint64) (autonomy.Profile, error) { return autonomy.Profile{}, autonomy.ErrUnavailable }
-func (rrAutonomy) UpdateProfile(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, next autonomy.Profile) (autonomy.Profile, error) { return autonomy.Profile{}, autonomy.ErrUnavailable }
-func (rrAutonomy) DeactivateProfile(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, meta autonomy.MutationMeta) (autonomy.Profile, error) { return autonomy.Profile{}, autonomy.ErrUnavailable }
+func (rrAutonomy) GetProfile(ctx context.Context, owner autonomy.OwnerScope, id string) (autonomy.Profile, error) {
+	return autonomy.Profile{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) GetProfileRevision(ctx context.Context, owner autonomy.OwnerScope, id string, revision uint64) (autonomy.Profile, error) {
+	return autonomy.Profile{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) UpdateProfile(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, next autonomy.Profile) (autonomy.Profile, error) {
+	return autonomy.Profile{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) DeactivateProfile(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, meta autonomy.MutationMeta) (autonomy.Profile, error) {
+	return autonomy.Profile{}, autonomy.ErrUnavailable
+}
 func (rrAutonomy) CreateBinding(ctx context.Context, v autonomy.Binding) error {
 	return autonomy.ErrUnavailable
 }
-func (rrAutonomy) GetBinding(ctx context.Context, owner autonomy.OwnerScope, id string) (autonomy.Binding, error) { return autonomy.Binding{}, autonomy.ErrUnavailable }
-func (rrAutonomy) GetBindingRevision(ctx context.Context, owner autonomy.OwnerScope, id string, revision uint64) (autonomy.Binding, error) { return autonomy.Binding{}, autonomy.ErrUnavailable }
-func (rrAutonomy) UpdateBinding(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, next autonomy.Binding) (autonomy.Binding, error) { return autonomy.Binding{}, autonomy.ErrUnavailable }
-func (rrAutonomy) DeactivateBinding(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, meta autonomy.MutationMeta) (autonomy.Binding, error) { return autonomy.Binding{}, autonomy.ErrUnavailable }
+func (rrAutonomy) GetBinding(ctx context.Context, owner autonomy.OwnerScope, id string) (autonomy.Binding, error) {
+	return autonomy.Binding{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) GetBindingRevision(ctx context.Context, owner autonomy.OwnerScope, id string, revision uint64) (autonomy.Binding, error) {
+	return autonomy.Binding{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) UpdateBinding(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, next autonomy.Binding) (autonomy.Binding, error) {
+	return autonomy.Binding{}, autonomy.ErrUnavailable
+}
+func (rrAutonomy) DeactivateBinding(ctx context.Context, owner autonomy.OwnerScope, id string, expectedRevision uint64, meta autonomy.MutationMeta) (autonomy.Binding, error) {
+	return autonomy.Binding{}, autonomy.ErrUnavailable
+}
 
 func rrOpenDesktop(t *testing.T, root string, sealer *credential.Sealer, catalog *actioncatalog.Catalog) *rrDesktopProcess {
 	t.Helper()
