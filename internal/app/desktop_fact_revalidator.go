@@ -5,7 +5,7 @@ package app
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -58,16 +58,15 @@ type AutonomyBindingLister interface {
 }
 
 // DesktopFactRevalidator implements securitygate.FactRevalidator for Desktop mode.
-// It performs full 7-domain + catalog + autonomy validation against the phase3file graph.
 //
-// All validations are fail-closed: any error, unavailability, or unexpected state
-// results in denial. This matches the Web reference implementation in
-// pgstore.PlanRepository.ValidateForExecution.
-//
-// IMPORTANT: No positive caching is used. Every fact is re-validated on every call.
-// Caching positive results would violate fail-closed semantics because a security
-// fact change (credential revocation, policy update, target group deactivation, etc.)
-// would not invalidate the cache in time to prevent an unauthorized execution.
+// Every security-relevant domain of the committed Plan's RevisionVector is proven against its
+// trusted source, exactly and fail-closed. There is no positive cache (PR #364): every call reads the
+// sources again. The Web reference is pgstore.PlanRepository.ValidateForExecution; the rules are the same:
+//   - the owner argument, the Plan and the repository lookup must name the same tenant (the local one);
+//   - the expected revision set is derived from the stored Plan, every item must be expected with exactly
+//     that value, every expected item must be present, and an unknown domain is a denial;
+//   - a zero or missing expected revision or version is a denial, never "skip the comparison";
+//   - identities are matched one by one (user + cluster + exact credential record version).
 type DesktopFactRevalidator struct {
 	graph          *phase3file.Store
 	userStore      UserStore
@@ -95,329 +94,469 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 	}
 }
 
-// ValidateFact implements securitygate.FactRevalidator.
-// No caching - every validation reads directly from the trusted source.
+var desktopLocalOwner = plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+
+func stale(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{plan.ErrConflict}, args...)...)
+}
+
+func unavailable(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{plan.ErrUnavailable}, args...)...)
+}
+
+// ValidateFact implements securitygate.FactRevalidator. Every validation reads the trusted source.
 func (r *DesktopFactRevalidator) ValidateFact(ctx context.Context, fact securitygate.Fact) error {
-	// Validate the fact based on its kind
-	switch fact.Kind() {
-	case securitygate.FactLocalUser:
-		return r.validateLocalUser(ctx, fact)
-	case securitygate.FactLocalUserRBAC:
-		return r.validateLocalUserRBAC(ctx, fact)
-	case securitygate.FactPlan:
-		return r.validatePlan(ctx, fact)
-	case securitygate.FactPlanBinding:
-		return r.validatePlanBinding(ctx, fact)
-	case securitygate.FactPlanRevisionFence:
-		return r.validatePlanRevisionFence(ctx, fact)
-	case securitygate.FactCatalog:
-		return r.validateCatalog(ctx, fact)
-	case securitygate.FactCluster:
-		return r.validateCluster(ctx, fact)
-	case securitygate.FactClusterCredentials:
-		return r.validateClusterCredentials(ctx, fact)
-	case securitygate.FactAutonomyPolicy:
-		return r.validateAutonomyPolicy(ctx, fact)
-	case securitygate.FactAutonomyProfile:
-		return r.validateAutonomyProfile(ctx, fact)
-	case securitygate.FactAutonomyBinding:
-		return r.validateAutonomyBinding(ctx, fact)
+	if ctx.Err() != nil {
+		return unavailable("context done")
+	}
+	switch f := fact.(type) {
+	case securitygate.LocalUserFact:
+		return r.validateLocalUser(f)
+	case securitygate.LocalUserRBACFact:
+		return r.validateLocalUserRBAC(f)
+	case securitygate.PlanFact:
+		return r.validatePlan(ctx, f)
+	case securitygate.PlanBindingFact:
+		return r.validatePlanBinding(ctx, f)
+	case securitygate.CatalogFact:
+		return r.validateCatalog(f)
+	case securitygate.ClusterFact:
+		return r.validateCluster(ctx, f)
+	case securitygate.ClusterCredentialsFact:
+		return r.validateClusterCredentials(ctx, f)
+	case securitygate.AutonomyPolicyFact:
+		return r.validateAutonomyPolicy(ctx, f)
+	case securitygate.AutonomyProfileFact:
+		return r.validateAutonomyProfile(ctx, f)
+	case securitygate.AutonomyBindingFact:
+		return r.validateAutonomyBinding(ctx, f)
+	case securitygate.PlanRevisionFenceFact:
+		// The fence is only meaningful together with the whole vector (ValidateForExecution).
+		return unavailable("the revision fence is validated only with the complete revision vector")
 	default:
-		return errors.New("unknown fact kind: " + string(fact.Kind()))
+		return unavailable("unknown fact kind %T", fact)
 	}
 }
 
-func (r *DesktopFactRevalidator) validateLocalUser(ctx context.Context, fact securitygate.Fact) error {
-	userID := fact.(securitygate.LocalUserFact).UserID
+// liveUser reads the user from the trusted, session-independent store and requires it to be exactly
+// the expected, active user.
+func (r *DesktopFactRevalidator) liveUser(userID string) (*auth.LocalUserInfo, error) {
+	if userID == "" {
+		return nil, unavailable("missing local user id")
+	}
 	info, err := r.userStore.GetLocalUserForBackgroundCheck(userID)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("%w: local user unavailable", plan.ErrForbidden)
+	}
+	if info == nil || info.ID != userID {
+		return nil, stale("local user identity mismatch")
 	}
 	if !info.Active {
-		return errors.New("local user is not active")
+		return nil, fmt.Errorf("%w: local user is not active", plan.ErrForbidden)
 	}
-	return nil
+	return info, nil
 }
 
-func (r *DesktopFactRevalidator) validateLocalUserRBAC(ctx context.Context, fact securitygate.Fact) error {
-	userID := fact.(securitygate.LocalUserRBACFact).UserID
-	info, err := r.userStore.GetLocalUserForBackgroundCheck(userID)
-	if err != nil {
-		return err
-	}
-	if !info.Active {
-		return errors.New("local user is not active")
-	}
-	// The RBAC digest is computed from the user's permissions and must match the plan's revision.
-	// For Desktop, the digest is always "1" (single revision) but we verify the user is active.
-	// The actual digest comparison is done via the plan's RevisionVector in ValidateForExecution.
-	return nil
-}
-
-func (r *DesktopFactRevalidator) validatePlan(ctx context.Context, fact securitygate.Fact) error {
-	pf := fact.(securitygate.PlanFact)
-	// For Desktop, we use a single-tenant scope
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
-	_, err := r.graph.Plans.GetPlan(ctx, owner, pf.PlanID)
+func (r *DesktopFactRevalidator) validateLocalUser(f securitygate.LocalUserFact) error {
+	_, err := r.liveUser(f.UserID)
 	return err
 }
 
-func (r *DesktopFactRevalidator) validatePlanBinding(ctx context.Context, fact securitygate.Fact) error {
-	bf := fact.(securitygate.PlanBindingFact)
-	// For Desktop, we use a single-tenant scope
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
-	planObj, err := r.graph.Plans.GetPlan(ctx, owner, bf.PlanID)
+func (r *DesktopFactRevalidator) validateLocalUserRBAC(f securitygate.LocalUserRBACFact) error {
+	if f.ExpectedDigest == "" {
+		return unavailable("missing expected RBAC digest")
+	}
+	info, err := r.liveUser(f.UserID)
 	if err != nil {
 		return err
 	}
-	// Exact-match the plan-binding fact against the plan's identities (ADR-0064).
-	// For local-user bindings, we must match: LocalUserID, ClusterID, CredentialVersion.
-	for _, ident := range planObj.Payload.Identities {
-		if ident.Kind == plan.IdentityBindingLocalUser {
-			if ident.LocalUserID != bf.LocalUserID {
-				return errors.New("plan binding local user ID mismatch")
-			}
-			// The PlanBindingFact only carries PlanID and LocalUserID.
-			// We need to verify the ClusterID and CredentialVersion from the plan's identity.
-			// Since the fact doesn't carry them, we check them by finding the matching identity.
-			// Note: The plan may have multiple identities (one per cluster), so we match by LocalUserID.
-			if ident.CredentialVersion == 0 {
-				return errors.New("plan identity missing credential version")
-			}
-			return nil
-		}
-	}
-	// If plan has no local-user identity but fact provides one, it's a mismatch.
-	return errors.New("plan does not require local user binding")
-}
-
-func (r *DesktopFactRevalidator) validatePlanRevisionFence(ctx context.Context, fact securitygate.Fact) error {
-	rf := fact.(securitygate.PlanRevisionFenceFact)
-	// For Desktop, we use a single-tenant scope
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
-	revs := plan.RevisionVector{
-		FenceDomain:   "local",
-		FenceRevision: rf.Revision,
-		Items:         []plan.Revision{},
-	}
-	return r.fenceValidator.ValidateRevisionVector(ctx, owner, revs)
-}
-
-func (r *DesktopFactRevalidator) validateCatalog(ctx context.Context, fact securitygate.Fact) error {
-	cf := fact.(securitygate.CatalogFact)
-	if cf.CatalogVersion != r.catalogVersion {
-		return errors.New("catalog version mismatch")
+	if info.RBACDigest == "" || info.RBACDigest != f.ExpectedDigest {
+		return stale("local user RBAC changed")
 	}
 	return nil
 }
 
-func (r *DesktopFactRevalidator) validateCluster(ctx context.Context, fact securitygate.Fact) error {
-	clf := fact.(securitygate.ClusterFact)
-	// For Desktop, we use a single-tenant scope with a Viewer
+func (r *DesktopFactRevalidator) storedPlan(ctx context.Context, planID string) (plan.Plan, error) {
+	if r.graph.Plans == nil || planID == "" {
+		return plan.Plan{}, unavailable("plan source unavailable")
+	}
+	stored, err := r.graph.Plans.GetPlan(ctx, desktopLocalOwner, planID)
+	if err != nil {
+		return plan.Plan{}, unavailable("plan unavailable")
+	}
+	if stored.ID != planID || !stored.Owner.Equal(desktopLocalOwner) || stored.Validate() != nil {
+		return plan.Plan{}, stale("stored plan mismatch")
+	}
+	return stored, nil
+}
+
+func (r *DesktopFactRevalidator) validatePlan(ctx context.Context, f securitygate.PlanFact) error {
+	_, err := r.storedPlan(ctx, f.PlanID)
+	return err
+}
+
+// validatePlanBinding matches the full local-user identity of one cluster of the stored Plan:
+// user, cluster and exact credential-store record version. The first identity of a user is never taken.
+func (r *DesktopFactRevalidator) validatePlanBinding(ctx context.Context, f securitygate.PlanBindingFact) error {
+	if f.LocalUserID == "" || f.ClusterID == "" || f.CredentialVersion == 0 {
+		return unavailable("incomplete plan binding fact")
+	}
+	stored, err := r.storedPlan(ctx, f.PlanID)
+	if err != nil {
+		return err
+	}
+	matches := 0
+	for _, ident := range stored.Payload.Identities {
+		if ident.Kind != plan.IdentityBindingLocalUser {
+			return stale("unsupported identity kind on Desktop")
+		}
+		if ident.ClusterID != f.ClusterID {
+			continue
+		}
+		if ident.LocalUserID != f.LocalUserID || ident.CredentialVersion != f.CredentialVersion {
+			return stale("plan identity does not match the binding")
+		}
+		matches++
+	}
+	if matches != 1 {
+		return stale("plan has no unique identity for the cluster")
+	}
+	return nil
+}
+
+func (r *DesktopFactRevalidator) validateCatalog(f securitygate.CatalogFact) error {
+	if f.CatalogVersion == "" || r.catalogVersion == "" || f.CatalogVersion != r.catalogVersion {
+		return stale("catalog version mismatch")
+	}
+	return nil
+}
+
+// validateCluster checks the target group the Plan was bound to. The expected revision is mandatory.
+func (r *DesktopFactRevalidator) validateCluster(ctx context.Context, f securitygate.ClusterFact) error {
+	if f.ClusterID == "" || f.Revision == 0 {
+		return unavailable("missing expected target group revision")
+	}
+	if r.graph.Target == nil {
+		return unavailable("target source unavailable")
+	}
 	viewer := target.Viewer{Scopes: []target.OwnerScope{{Kind: target.OwnerOrganization, OrgID: target.LocalOrgID}}}
-	group, err := r.graph.Target.GetGroup(ctx, viewer, clf.ClusterID)
+	group, err := r.graph.Target.GetGroup(ctx, viewer, f.ClusterID)
 	if err != nil {
-		return err
+		return stale("target group unavailable")
 	}
-	// Verify the cluster group is active and owned by the local organization
-	if group.State != target.GroupActive {
-		return errors.New("cluster group is not active")
+	if group.ID != f.ClusterID || group.State != target.GroupActive {
+		return stale("target group is not active")
 	}
-	// Verify ownership compatibility
 	if group.Owner.Kind != target.OwnerOrganization || group.Owner.OrgID != target.LocalOrgID {
-		return errors.New("cluster group ownership mismatch")
+		return stale("target group ownership mismatch")
 	}
-	// Verify the target group revision matches the expected revision from the plan
-	if clf.Revision != 0 && group.Revision != clf.Revision {
-		return errors.New("target group revision mismatch")
+	if group.Revision != f.Revision {
+		return stale("target group revision mismatch")
 	}
 	return nil
 }
 
-func (r *DesktopFactRevalidator) validateClusterCredentials(ctx context.Context, fact securitygate.Fact) error {
-	ccf := fact.(securitygate.ClusterCredentialsFact)
-	// For Desktop, we need to verify the specific credential binding for this cluster is still valid.
-	// We must find the exact credential record that matches:
-	// - ClusterID (matches the cluster)
-	// - ScopeUser (local user credential)
-	// - Version (exact credential-store record version from the plan)
-	// - Not expired
-	// - Valid metadata (Version > 0, UpdatedAt set, KeyID set, EncEnvelopeV1)
-	// This matches the Web reference implementation in pgstore/plan.go ValidateForExecution
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
-	creds, err := r.graph.Credentials.List(ctx, owner.OrganizationID)
-	if err != nil {
-		return err
+func desktopCredentialKindValid(kind credential.Kind) bool {
+	switch kind {
+	case credential.KindStatic, credential.KindOIDC, credential.KindEKS, credential.KindGKE,
+		credential.KindAKS, credential.KindExec:
+		return true
 	}
-	// Find the exact credential record matching the plan's credential version
-	now := time.Now().UTC()
-	found := false
-	for _, cred := range creds {
-		if cred.ClusterID != ccf.ClusterID {
+	return false
+}
+
+// validateClusterCredentials proves the one credential-store record the Plan names: user-scoped, owned by
+// the Plan's local user, for this cluster, at exactly the recorded version. Another valid credential is
+// no evidence. A deleted/revoked record is absent and therefore denied. The credential store is keyed by
+// owner (the local user), so the lookup is by user, never by organization.
+func (r *DesktopFactRevalidator) validateClusterCredentials(ctx context.Context, f securitygate.ClusterCredentialsFact) error {
+	if f.ClusterID == "" || f.LocalUserID == "" || f.CredentialVersion == 0 {
+		return unavailable("incomplete credential fact")
+	}
+	if r.graph.Credentials == nil {
+		return unavailable("credential source unavailable")
+	}
+	records, err := r.graph.Credentials.List(ctx, f.LocalUserID)
+	if err != nil {
+		return unavailable("credential source unavailable")
+	}
+	var found *credential.Meta
+	for i := range records {
+		rec := &records[i]
+		if rec.ClusterID != f.ClusterID || rec.Scope != credential.ScopeUser || rec.OwnerID != f.LocalUserID {
 			continue
 		}
-		if cred.Scope != credential.ScopeUser {
+		if found != nil {
+			return stale("ambiguous credential binding")
+		}
+		found = rec
+	}
+	if found == nil {
+		return stale("credential binding is absent or revoked")
+	}
+	if found.ValidateAny() != nil || found.Version <= 0 || found.UpdatedAt.IsZero() || found.KeyID == "" ||
+		found.EncFormat != credential.EncEnvelopeV1 || !desktopCredentialKindValid(found.Kind) {
+		return stale("credential metadata is invalid")
+	}
+	if uint64(found.Version) != f.CredentialVersion {
+		return stale("credential version mismatch")
+	}
+	if found.ExpiresAt != nil && !found.ExpiresAt.After(time.Now().UTC()) {
+		return stale("credential is expired")
+	}
+	return nil
+}
+
+// The autonomy facts compare against the CURRENT head revision, not merely an existing historical one:
+// a superseded revision must be rejected exactly as the Web reference does.
+func (r *DesktopFactRevalidator) validateAutonomyPolicy(ctx context.Context, f securitygate.AutonomyPolicyFact) error {
+	if f.PolicyID == "" || f.Revision == 0 {
+		return unavailable("missing expected policy revision")
+	}
+	head, err := r.autonomy.GetPolicy(ctx, autonomyLocalOwner(), f.PolicyID)
+	if err != nil {
+		return stale("autonomy policy unavailable")
+	}
+	if head.ID != f.PolicyID || head.Revision != f.Revision || head.Lifecycle != autonomy.Active {
+		return stale("autonomy policy changed or inactive")
+	}
+	return nil
+}
+
+func (r *DesktopFactRevalidator) validateAutonomyProfile(ctx context.Context, f securitygate.AutonomyProfileFact) error {
+	if f.ProfileID == "" || f.Revision == 0 {
+		return unavailable("missing expected profile revision")
+	}
+	head, err := r.profiles.GetProfile(ctx, autonomyLocalOwner(), f.ProfileID)
+	if err != nil {
+		return stale("autonomy profile unavailable")
+	}
+	if head.ID != f.ProfileID || head.Revision != f.Revision || head.Lifecycle != autonomy.Active {
+		return stale("autonomy profile changed or inactive")
+	}
+	return nil
+}
+
+func (r *DesktopFactRevalidator) validateAutonomyBinding(ctx context.Context, f securitygate.AutonomyBindingFact) error {
+	if f.BindingID == "" || f.Revision == 0 {
+		return unavailable("missing expected binding revision")
+	}
+	head, err := r.bindings.GetBinding(ctx, autonomyLocalOwner(), f.BindingID)
+	if err != nil {
+		return stale("autonomy binding unavailable")
+	}
+	if head.ID != f.BindingID || head.Revision != f.Revision || head.Lifecycle != autonomy.Active {
+		return stale("autonomy binding changed or inactive")
+	}
+	return nil
+}
+
+func autonomyLocalOwner() autonomy.OwnerScope {
+	return autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
+}
+
+// expectedRevisions derives, from the stored Plan alone, exactly which revision items a complete
+// Desktop vector must contain and with which value. The local-user-rbac item carries its digest in Ref.
+func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]uint64, string, string, error) {
+	exp := map[string]uint64{}
+	add := func(domain, ref string, value uint64) error {
+		if domain == "" || ref == "" || value == 0 {
+			return unavailable("missing expected revision for %s", domain)
+		}
+		key := domain + "/" + ref
+		if prior, ok := exp[key]; ok && prior != value {
+			return stale("conflicting expected revision for %s", key)
+		}
+		exp[key] = value
+		return nil
+	}
+	rv := p.Payload.Revisions
+	if rv.FenceDomain != "local" || rv.FenceRevision == 0 {
+		return nil, "", "", unavailable("missing local fence")
+	}
+	if err := add("phase3-fence", "local", rv.FenceRevision); err != nil {
+		return nil, "", "", err
+	}
+	if p.Payload.CatalogVersion == "" || p.Payload.CatalogVersion != catalogVersion {
+		return nil, "", "", stale("catalog version mismatch")
+	}
+	if err := add("action-catalog", p.Payload.CatalogVersion, 1); err != nil {
+		return nil, "", "", err
+	}
+	tg := p.Payload.Target
+	if err := add("target-group", tg.TargetGroupID, tg.TargetGroupRevision); err != nil {
+		return nil, "", "", err
+	}
+	if len(p.Payload.Identities) == 0 {
+		return nil, "", "", unavailable("plan has no identity binding")
+	}
+	userID := ""
+	clusters := map[string]struct{}{}
+	for _, ident := range p.Payload.Identities {
+		if ident.Kind != plan.IdentityBindingLocalUser || ident.Validate() != nil {
+			return nil, "", "", stale("unsupported or invalid identity binding on Desktop")
+		}
+		if userID == "" {
+			userID = ident.LocalUserID
+		} else if userID != ident.LocalUserID {
+			return nil, "", "", stale("plan binds more than one local user")
+		}
+		if _, dup := clusters[ident.ClusterID]; dup {
+			return nil, "", "", stale("duplicate identity for cluster %s", ident.ClusterID)
+		}
+		clusters[ident.ClusterID] = struct{}{}
+		if err := add("credential-user", ident.ClusterID, ident.CredentialVersion); err != nil {
+			return nil, "", "", err
+		}
+	}
+	if err := add("local-user", userID, 1); err != nil {
+		return nil, "", "", err
+	}
+	rbac := ""
+	for _, item := range rv.Items {
+		if item.Domain != "local-user-rbac" {
 			continue
 		}
-		// Exact version match required (matches Web's credential version validation)
-		if ccf.CredentialVersion != 0 && cred.Version != int64(ccf.CredentialVersion) {
-			continue
+		if rbac != "" || item.Value != 1 {
+			return nil, "", "", stale("ambiguous RBAC revision")
 		}
-		if cred.ExpiresAt != nil && !cred.ExpiresAt.After(now) {
-			continue // expired
+		rbac = item.Ref
+	}
+	if err := add("local-user-rbac", rbac, 1); err != nil {
+		return nil, "", "", err
+	}
+	pol := p.Payload.Policy
+	switch pol.Version {
+	case 0:
+		if pol.PolicyRef != "" {
+			if err := add("autonomy-policy", pol.PolicyRef, pol.PolicyRevision); err != nil {
+				return nil, "", "", err
+			}
 		}
-		if cred.Version <= 0 || cred.UpdatedAt.IsZero() || cred.KeyID == "" || cred.EncFormat != credential.EncEnvelopeV1 {
-			continue // invalid metadata
+		if pol.ProfileRef != "" {
+			if err := add("autonomy-profile", pol.ProfileRef, pol.ProfileRevision); err != nil {
+				return nil, "", "", err
+			}
 		}
-		found = true
-		break
+		if pol.BindingRef != "" {
+			if err := add("autonomy-binding", pol.BindingRef, pol.BindingRevision); err != nil {
+				return nil, "", "", err
+			}
+		}
+	case plan.PolicyDecisionVersion:
+		for _, ref := range pol.Policies {
+			if err := add("autonomy-policy", ref.Ref, ref.Revision); err != nil {
+				return nil, "", "", err
+			}
+		}
+		for _, ref := range pol.Profiles {
+			if err := add("autonomy-profile", ref.Ref, ref.Revision); err != nil {
+				return nil, "", "", err
+			}
+		}
+		for _, ref := range pol.Bindings {
+			if err := add("autonomy-binding", ref.Ref, ref.Revision); err != nil {
+				return nil, "", "", err
+			}
+		}
+	default:
+		return nil, "", "", unavailable("unsupported policy decision version")
 	}
-	if !found {
-		return errors.New("no valid credential binding for cluster")
-	}
-	return nil
+	return exp, userID, rbac, nil
 }
 
-func (r *DesktopFactRevalidator) validateAutonomyPolicy(ctx context.Context, fact securitygate.Fact) error {
-	apf := fact.(securitygate.AutonomyPolicyFact)
-	// For Desktop, we use a single-tenant scope
-	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
-	// Use trusted resolver: read the exact policy revision the plan was bound to
-	policy, err := r.autonomy.GetPolicyRevision(ctx, owner, apf.PolicyID, apf.Revision)
-	if err != nil {
-		return err
-	}
-	if policy.Lifecycle != autonomy.Active {
-		return errors.New("autonomy policy is not active")
-	}
-	return nil
-}
-
-func (r *DesktopFactRevalidator) validateAutonomyProfile(ctx context.Context, fact securitygate.Fact) error {
-	apf := fact.(securitygate.AutonomyProfileFact)
-	// For Desktop, we use a single-tenant scope
-	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
-	// Use trusted resolver: read the exact profile revision the plan was bound to
-	profile, err := r.profiles.GetProfileRevision(ctx, owner, apf.ProfileID, apf.Revision)
-	if err != nil {
-		return err
-	}
-	if profile.Lifecycle != autonomy.Active {
-		return errors.New("autonomy profile is not active")
-	}
-	return nil
-}
-
-func (r *DesktopFactRevalidator) validateAutonomyBinding(ctx context.Context, fact securitygate.Fact) error {
-	abf := fact.(securitygate.AutonomyBindingFact)
-	// For Desktop, we use a single-tenant scope
-	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
-	// Use trusted resolver: read the exact binding revision the plan was bound to
-	binding, err := r.bindings.GetBindingRevision(ctx, owner, abf.BindingID, abf.Revision)
-	if err != nil {
-		return err
-	}
-	if binding.Lifecycle != autonomy.Active {
-		return errors.New("autonomy binding is not active")
-	}
-	return nil
-}
-
-// ValidateForExecution implements securitygate.FactRevalidator.
-// It extracts all facts from the Plan's RevisionVector and validates each one.
-// The Plan's revisions contain the fence and all domain revisions the plan was bound to.
+// ValidateForExecution implements securitygate.FactRevalidator. The owner argument, the Plan's owner and
+// the stored Plan's owner must all be the local tenant; the Plan is re-read from the trusted repository and
+// must be the same Plan (ID and digest). Every domain is then proven against its own source.
 func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
-	revs := p.Payload.Revisions
+	if ctx.Err() != nil {
+		return unavailable("context done")
+	}
+	if owner.Validate() != nil || owner != desktopLocalOwner || !p.Owner.Equal(owner) {
+		return fmt.Errorf("%w: tenant mismatch", plan.ErrForbidden)
+	}
+	if err := p.Validate(); err != nil {
+		return stale("plan integrity")
+	}
+	stored, err := r.storedPlan(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	if stored.Digest != p.Digest {
+		return stale("plan digest differs from the stored plan")
+	}
+	p = stored // from here on, only the trusted copy is used
 
-	// Validate the fence fact first
-	if err := r.ValidateFact(ctx, securitygate.PlanRevisionFenceFact{PlanID: p.ID, Revision: revs.FenceRevision}); err != nil {
+	exp, userID, rbacDigest, err := expectedDesktopRevisions(p, r.catalogVersion)
+	if err != nil {
+		return err
+	}
+	if err := r.fenceValidator.ValidateRevisionVector(ctx, owner, p.Payload.Revisions); err != nil {
 		return err
 	}
 
-	// Validate catalog fact
-	if err := r.ValidateFact(ctx, securitygate.CatalogFact{CatalogVersion: r.catalogVersion}); err != nil {
-		return err
-	}
-
-	// Build a map of credential versions by cluster ID from the plan's identities
-	credVersions := make(map[string]uint64)
-	for _, ident := range p.Payload.Identities {
-		if ident.Kind == plan.IdentityBindingLocalUser && ident.ClusterID != "" && ident.CredentialVersion != 0 {
-			credVersions[ident.ClusterID] = ident.CredentialVersion
+	seen := make(map[string]bool, len(exp))
+	for _, item := range p.Payload.Revisions.Items {
+		key := item.Domain + "/" + item.Ref
+		want, ok := exp[key]
+		if !ok {
+			return unavailable("unexpected or unknown revision item %s", item.Domain)
 		}
-	}
-
-	// Validate each domain revision in the plan
-	for _, rev := range revs.Items {
-		switch rev.Domain {
-		case "target-group":
-			// Target group revision -> Cluster fact (clusterID is the target group ID)
-			// Pass the expected revision for validation
-			if err := r.ValidateFact(ctx, securitygate.ClusterFact{ClusterID: rev.Ref, Revision: rev.Value}); err != nil {
-				return err
-			}
-		case "credential-user":
-			// Credential revision -> ClusterCredentials fact (clusterID is the cluster ID)
-			// Pass the expected credential version for exact matching
-			credVer := credVersions[rev.Ref]
-			if err := r.ValidateFact(ctx, securitygate.ClusterCredentialsFact{ClusterID: rev.Ref, CredentialVersion: credVer}); err != nil {
-				return err
-			}
-		case "local-user":
-			// Local user revision -> LocalUser fact
-			if err := r.ValidateFact(ctx, securitygate.LocalUserFact{UserID: rev.Ref}); err != nil {
-				return err
-			}
-		case "local-user-rbac":
-			// Local user RBAC revision -> LocalUserRBAC fact
-			if err := r.ValidateFact(ctx, securitygate.LocalUserRBACFact{UserID: rev.Ref}); err != nil {
-				return err
-			}
-		case "autonomy-policy":
-			// Autonomy policy revision -> AutonomyPolicy fact (exact revision match)
-			if err := r.ValidateFact(ctx, securitygate.AutonomyPolicyFact{PolicyID: rev.Ref, Revision: rev.Value}); err != nil {
-				return err
-			}
-		case "autonomy-profile":
-			// Autonomy profile revision -> AutonomyProfile fact (exact revision match)
-			if err := r.ValidateFact(ctx, securitygate.AutonomyProfileFact{ProfileID: rev.Ref, Revision: rev.Value}); err != nil {
-				return err
-			}
-		case "autonomy-binding":
-			// Autonomy binding revision -> AutonomyBinding fact (exact revision match)
-			if err := r.ValidateFact(ctx, securitygate.AutonomyBindingFact{BindingID: rev.Ref, Revision: rev.Value}); err != nil {
-				return err
-			}
+		if seen[key] {
+			return stale("duplicate revision item %s", key)
+		}
+		if item.Value != want {
+			return stale("revision value mismatch for %s", item.Domain)
+		}
+		seen[key] = true
+		var ferr error
+		switch item.Domain {
+		case "phase3-fence":
+			// validated against the coordinator by fenceValidator above
 		case "action-catalog":
-			// Action catalog is validated via the catalog version fact above
-			// No additional per-catalog fact needed
+			ferr = r.ValidateFact(ctx, securitygate.CatalogFact{CatalogVersion: item.Ref})
+		case "target-group":
+			ferr = r.ValidateFact(ctx, securitygate.ClusterFact{ClusterID: item.Ref, Revision: item.Value})
+		case "credential-user":
+			ferr = r.ValidateFact(ctx, securitygate.ClusterCredentialsFact{ClusterID: item.Ref, LocalUserID: userID, CredentialVersion: item.Value})
+		case "local-user":
+			ferr = r.ValidateFact(ctx, securitygate.LocalUserFact{UserID: item.Ref})
+		case "local-user-rbac":
+			ferr = r.ValidateFact(ctx, securitygate.LocalUserRBACFact{UserID: userID, ExpectedDigest: item.Ref})
+		case "autonomy-policy":
+			ferr = r.ValidateFact(ctx, securitygate.AutonomyPolicyFact{PolicyID: item.Ref, Revision: item.Value})
+		case "autonomy-profile":
+			ferr = r.ValidateFact(ctx, securitygate.AutonomyProfileFact{ProfileID: item.Ref, Revision: item.Value})
+		case "autonomy-binding":
+			ferr = r.ValidateFact(ctx, securitygate.AutonomyBindingFact{BindingID: item.Ref, Revision: item.Value})
 		default:
-			// Unknown domain - fail closed (ADR-0062)
-			return errors.New("unknown revision domain: " + rev.Domain)
+			ferr = unavailable("unknown revision domain %s", item.Domain)
+		}
+		if ferr != nil {
+			return ferr
 		}
 	}
-
-	// Validate the plan itself exists
-	if err := r.ValidateFact(ctx, securitygate.PlanFact{PlanID: p.ID}); err != nil {
-		return err
+	for key := range exp {
+		if !seen[key] {
+			return unavailable("required revision item %s is missing", key)
+		}
 	}
-
-	// Validate local user if the plan has local user identity
+	if rbacDigest == "" {
+		return unavailable("missing RBAC digest")
+	}
+	// Each identity is validated individually and exactly (user + cluster + credential record version).
 	for _, ident := range p.Payload.Identities {
-		if ident.Kind == plan.IdentityBindingLocalUser {
-			if err := r.ValidateFact(ctx, securitygate.LocalUserFact{UserID: ident.LocalUserID}); err != nil {
-				return err
-			}
-			if err := r.ValidateFact(ctx, securitygate.LocalUserRBACFact{UserID: ident.LocalUserID}); err != nil {
-				return err
-			}
-			// Also validate the plan-binding fact
-			if err := r.ValidateFact(ctx, securitygate.PlanBindingFact{PlanID: p.ID, LocalUserID: ident.LocalUserID}); err != nil {
-				return err
-			}
-			break
+		if err := r.ValidateFact(ctx, securitygate.PlanBindingFact{
+			PlanID: p.ID, LocalUserID: ident.LocalUserID, ClusterID: ident.ClusterID,
+			CredentialVersion: ident.CredentialVersion,
+		}); err != nil {
+			return err
+		}
+		if err := r.ValidateFact(ctx, securitygate.ClusterCredentialsFact{
+			ClusterID: ident.ClusterID, LocalUserID: ident.LocalUserID, CredentialVersion: ident.CredentialVersion,
+		}); err != nil {
+			return err
 		}
 	}
-
 	return nil
 }
