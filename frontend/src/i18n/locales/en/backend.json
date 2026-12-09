@@ -1313,6 +1313,21 @@
   "run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required": "run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required",
   "run engine security gate: nil Desktop fence validator": "run engine security gate: nil Desktop fence validator",
   "run engine security gate: nil Desktop fact revalidator": "run engine security gate: nil Desktop fact revalidator",
+  "autonomyBindingIsNotActive": "autonomy binding is not active",
+  "autonomyBindingNotFoundOrRevisionMismatch": "autonomy binding not found or revision mismatch",
+  "autonomyPolicyIsNotActive": "autonomy policy is not active",
+  "autonomyPolicyNotFoundOrRevisionMismatch": "autonomy policy not found or revision mismatch",
+  "autonomyProfileIsNotActive": "autonomy profile is not active",
+  "autonomyProfileNotFoundOrRevisionMismatch": "autonomy profile not found or revision mismatch",
+  "clusterGroupIsNotActive": "cluster group is not active",
+  "clusterGroupOwnershipMismatch": "cluster group ownership mismatch",
   "fence validation: {p0}": "fence validation: {p0}",
-  "fact revalidation: {p0}": "fact revalidation: {p0}"
+  "fact revalidation: {p0}": "fact revalidation: {p0}",
+  "localUserIsNotActive": "local user is not active",
+  "noValidCredentialBindingForCluster": "no valid credential binding for cluster",
+  "planBindingLocalUserIdMismatch": "plan binding local user ID mismatch",
+  "planDoesNotRequireLocalUserBinding": "plan does not require local user binding",
+  "planIdentityMissingCredentialVersion": "plan identity missing credential version",
+  "runEngineRuntimeMissingComponents": "run engine runtime: the Desktop File graph, local sign-in, UserStore, Autonomy, Profiles, Bindings and Action Catalog are required",
+  "unknownRevisionDomain": "unknown revision domain: "
 }

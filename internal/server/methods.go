@@ -199,6 +199,7 @@ var allowedMethods = []string{
 	"GetVersionInfo",
 	"GetUpdateStatus",
 	"CheckForUpdates",
+	"CreateRun",
 	"InspectKubeconfig",
 	"InstallHelmChart",
 	"InstallMetricsStack",

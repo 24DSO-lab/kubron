@@ -1313,6 +1313,21 @@
   "run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required": "执行引擎运行时：需要桌面文件图、本地登录、用户存储和操作目录",
   "run engine security gate: nil Desktop fence validator": "执行引擎安全网关：桌面围栏校验器为空",
   "run engine security gate: nil Desktop fact revalidator": "执行引擎安全网关：桌面事实重新校验器为空",
+  "autonomyBindingIsNotActive": "自治：绑定未激活",
+  "autonomyBindingNotFoundOrRevisionMismatch": "自治：未找到绑定或修订不匹配",
+  "autonomyPolicyIsNotActive": "自治：策略未激活",
+  "autonomyPolicyNotFoundOrRevisionMismatch": "自治：未找到策略或修订不匹配",
+  "autonomyProfileIsNotActive": "自治：配置文件未激活",
+  "autonomyProfileNotFoundOrRevisionMismatch": "自治：未找到配置文件或修订不匹配",
+  "clusterGroupIsNotActive": "集群组未激活",
+  "clusterGroupOwnershipMismatch": "集群组所有权不匹配",
   "fence validation: {p0}": "围栏校验：{p0}",
-  "fact revalidation: {p0}": "事实重新校验：{p0}"
+  "fact revalidation: {p0}": "事实重新校验：{p0}",
+  "localUserIsNotActive": "本地用户未激活",
+  "noValidCredentialBindingForCluster": "集群没有有效的凭据绑定",
+  "planBindingLocalUserIdMismatch": "计划绑定本地用户 ID 不匹配",
+  "planDoesNotRequireLocalUserBinding": "计划不需要本地用户绑定",
+  "planIdentityMissingCredentialVersion": "计划标识缺少凭据版本",
+  "runEngineRuntimeMissingComponents": "执行引擎运行时：需要桌面文件图、本地登录、用户存储、自治、配置文件、绑定和操作目录",
+  "unknownRevisionDomain": "未知的修订域："
 }

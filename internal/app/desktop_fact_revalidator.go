@@ -5,11 +5,7 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"sort"
-	"strconv"
 	"sync"
 	"time"
 
@@ -79,36 +75,7 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 
 // cacheKey builds a cache key that includes the RunID, PlanID, all fact identifiers, and all domain revisions.
 // This prevents stale positives when any domain revision changes.
-func cacheKey(runID, planID string, fact securitygate.Fact, revisions plan.RevisionVector) string {
-	h := sha256.New()
-	h.Write([]byte(runID))
-	h.Write([]byte{0})
-	h.Write([]byte(planID))
-	h.Write([]byte{0})
-	h.Write([]byte(fact.Key()))
-	h.Write([]byte{0})
-	// Include all domain revisions in the key (canonicalized: sorted by Domain, then Ref)
-	items := append([]plan.Revision(nil), revisions.Items...)
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].Domain != items[j].Domain {
-			return items[i].Domain < items[j].Domain
-		}
-		return items[i].Ref < items[j].Ref
-	})
-	for _, rev := range items {
-		h.Write([]byte(rev.Domain))
-		h.Write([]byte{0})
-		h.Write([]byte(rev.Ref))
-		h.Write([]byte{0})
-		h.Write([]byte(strconv.FormatUint(rev.Value, 10)))
-		h.Write([]byte{0})
-	}
-	// Include fence
-	h.Write([]byte(revisions.FenceDomain))
-	h.Write([]byte{0})
-	h.Write([]byte(strconv.FormatUint(revisions.FenceRevision, 10)))
-	return "factcache/" + hex.EncodeToString(h.Sum(nil))[:64]
-}
+
 
 // ValidateFact implements securitygate.FactRevalidator.
 func (r *DesktopFactRevalidator) ValidateFact(ctx context.Context, fact securitygate.Fact) error {
@@ -281,10 +248,10 @@ func (r *DesktopFactRevalidator) validateClusterCredentials(ctx context.Context,
 	now := time.Now().UTC()
 	found := false
 	for _, cred := range creds {
-		if cred.Key.ClusterID != ccf.ClusterID {
+		if cred.ClusterID != ccf.ClusterID {
 			continue
 		}
-		if cred.Key.Scope != credential.ScopeUser {
+		if cred.Scope != credential.ScopeUser {
 			continue
 		}
 		if cred.ExpiresAt != nil && !cred.ExpiresAt.After(now) {

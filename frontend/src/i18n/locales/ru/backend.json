@@ -1313,6 +1313,21 @@
   "run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required": "среда движка выполнения: нужны файловый граф Desktop, локальный вход, хранилище пользователей и каталог действий",
   "run engine security gate: nil Desktop fence validator": "шлюз безопасности движка выполнения: не задан проверяющий ограждения Desktop",
   "run engine security gate: nil Desktop fact revalidator": "шлюз безопасности движка выполнения: не задан перепроверяющий факты Desktop",
+  "autonomyBindingIsNotActive": "автономность: привязка неактивна",
+  "autonomyBindingNotFoundOrRevisionMismatch": "автономность: привязка не найдена или несовпадение ревизии",
+  "autonomyPolicyIsNotActive": "автономность: политика неактивна",
+  "autonomyPolicyNotFoundOrRevisionMismatch": "автономность: политика не найдена или несовпадение ревизии",
+  "autonomyProfileIsNotActive": "автономность: профиль неактивен",
+  "autonomyProfileNotFoundOrRevisionMismatch": "автономность: профиль не найден или несовпадение ревизии",
+  "clusterGroupIsNotActive": "группа кластеров неактивна",
+  "clusterGroupOwnershipMismatch": "несоответствие владельца группы кластеров",
   "fence validation: {p0}": "проверка ограждения: {p0}",
-  "fact revalidation: {p0}": "перепроверка факта: {p0}"
+  "fact revalidation: {p0}": "перепроверка факта: {p0}",
+  "localUserIsNotActive": "локальный пользователь неактивен",
+  "noValidCredentialBindingForCluster": "нет действительной привязки учётных данных для кластера",
+  "planBindingLocalUserIdMismatch": "несоответствие ID локального пользователя в привязке плана",
+  "planDoesNotRequireLocalUserBinding": "план не требует привязку локального пользователя",
+  "planIdentityMissingCredentialVersion": "в идентичности плана отсутствует версия учётных данных",
+  "runEngineRuntimeMissingComponents": "среда движка выполнения: нужны файловый граф Desktop, локальный вход, хранилище пользователей, Autonomy, Profiles, Bindings и каталог действий",
+  "unknownRevisionDomain": "неизвестный домен ревизии: "
 }

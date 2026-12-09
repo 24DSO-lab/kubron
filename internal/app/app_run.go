@@ -136,6 +136,9 @@ func (w webPhase4ActionValidator) ValidatePhase4Action(ctx context.Context, cata
 // The Plan must be committed, approved, and match the provided digest.
 // Returns the created Run receipt with the Run and its Steps.
 func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
+	if err := a.authz(auth.PermOperate); err != nil {
+		return run.CreateRunReceipt{}, err
+	}
 	if a == nil || a.auth == nil {
 		return run.CreateRunReceipt{}, run.ErrForbidden
 	}
