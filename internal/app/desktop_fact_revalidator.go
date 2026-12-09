@@ -76,7 +76,6 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 // cacheKey builds a cache key that includes the RunID, PlanID, all fact identifiers, and all domain revisions.
 // This prevents stale positives when any domain revision changes.
 
-
 // ValidateFact implements securitygate.FactRevalidator.
 func (r *DesktopFactRevalidator) ValidateFact(ctx context.Context, fact securitygate.Fact) error {
 	// NOTE: This method is called for individual fact validation without full revision context.
