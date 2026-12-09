@@ -1,12 +1,19 @@
 # Go: стиль, ошибки, тесты, линтеры
 
 ## Заголовки и формат
-- Каждый новый файл `.go`, `.ts`, `.vue` начинается с шапки:
-  ```
-  // Copyright 2026 The Kubron Authors
-  // SPDX-License-Identifier: Apache-2.0
-  ```
-  Массовая простановка — `scripts/license-headers.py`; в CI отдельная джоба.
+- Каждый новый исходный файл `.go`, `.ts`, `.vue` должен иметь лицензионную шапку из `CONTRIBUTING.md`:
+  - Go и TypeScript (`.go`, `.ts`):
+    ```
+    // Copyright 2026 The Kubron Authors
+    // SPDX-License-Identifier: Apache-2.0
+    ```
+  - Vue (`.vue`):
+    ```
+    <!-- Copyright 2026 The Kubron Authors -->
+    <!-- SPDX-License-Identifier: Apache-2.0 -->
+    ```
+- **Исключения должны совпадать со скриптом** `scripts/license-headers.py`: не добавляй шапки в `frontend/wailsjs/`, `frontend/node_modules/`, `build/` и в Go-файлы с маркером `Code generated` в первых 400 символах. Скрипт проверяет только отслеживаемые Git файлы `.go`, `.ts`, `.vue`. Не редактируй генерируемые файлы вручную.
+- Для проверки/добавления шапок используй `python3 scripts/license-headers.py` / `python3 scripts/license-headers.py --fix`. Не запускай `--fix` без необходимости: он изменяет все отслеживаемые файлы без шапки, а не только текущую задачу.
 - `gofmt` обязателен для новых правок. Не запускай форматтер по всему репозиторию (см. про CRLF в `00-workflow.md`).
 - Экспортируемые идентификаторы — с doc-комментарием, начинающимся с имени.
 
