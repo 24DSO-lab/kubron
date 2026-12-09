@@ -1321,6 +1321,7 @@
   "autonomyProfileNotFoundOrRevisionMismatch": "自治：未找到配置文件或修订不匹配",
   "clusterGroupIsNotActive": "集群组未激活",
   "clusterGroupOwnershipMismatch": "集群组所有权不匹配",
+  "targetGroupRevisionMismatch": "目标集群组版本不匹配",
   "fence validation: {p0}": "围栏校验：{p0}",
   "fact revalidation: {p0}": "事实重新校验：{p0}",
   "localUserIsNotActive": "本地用户未激活",

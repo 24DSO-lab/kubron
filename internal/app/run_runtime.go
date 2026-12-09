@@ -14,7 +14,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
-	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -227,12 +226,12 @@ type DesktopRunRuntimeDeps struct {
 	UserStore interface {
 		GetLocalUserForBackgroundCheck(userID string) (*auth.LocalUserInfo, error)
 	}
-	// Autonomy is the PolicyLister for autonomy policy revalidation.
-	Autonomy autonomy.PolicyLister
-	// Profiles is the ProfileLister for autonomy profile revalidation.
-	Profiles autonomy.ProfileLister
-	// Bindings is the BindingLister for autonomy binding revalidation.
-	Bindings autonomy.BindingLister
+	// Autonomy is the PolicyLister+PolicyRepository for autonomy policy revalidation.
+	Autonomy AutonomyPolicyLister
+	// Profiles is the ProfileLister+ProfileRepository for autonomy profile revalidation.
+	Profiles AutonomyProfileLister
+	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
+	Bindings AutonomyBindingLister
 	Recorder audit.CriticalRecorder
 	Catalog  *actioncatalog.Catalog
 }

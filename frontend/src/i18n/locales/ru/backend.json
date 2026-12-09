@@ -1321,6 +1321,7 @@
   "autonomyProfileNotFoundOrRevisionMismatch": "автономность: профиль не найден или несовпадение ревизии",
   "clusterGroupIsNotActive": "группа кластеров неактивна",
   "clusterGroupOwnershipMismatch": "несоответствие владельца группы кластеров",
+  "targetGroupRevisionMismatch": "несовпадение ревизии целевой группы кластеров",
   "fence validation: {p0}": "проверка ограждения: {p0}",
   "fact revalidation: {p0}": "перепроверка факта: {p0}",
   "localUserIsNotActive": "локальный пользователь неактивен",
