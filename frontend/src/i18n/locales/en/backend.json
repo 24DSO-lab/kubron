@@ -1321,6 +1321,7 @@
   "autonomyProfileNotFoundOrRevisionMismatch": "autonomy profile not found or revision mismatch",
   "clusterGroupIsNotActive": "cluster group is not active",
   "clusterGroupOwnershipMismatch": "cluster group ownership mismatch",
+  "targetGroupRevisionMismatch": "target group revision mismatch",
   "fence validation: {p0}": "fence validation: {p0}",
   "fact revalidation: {p0}": "fact revalidation: {p0}",
   "localUserIsNotActive": "local user is not active",
