@@ -21,6 +21,7 @@ export const argoCluster = defineResource<ArgoClusterInfo>({
   view: 'argo-clusters',
   title: 'Clusters',
   namespaced: true,
+  ignoreNamespaceFilter: true,
   editable: false,
   nav: { group: 'argocd-settings', label: 'Clusters' },
 

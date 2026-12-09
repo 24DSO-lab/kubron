@@ -6,7 +6,7 @@ import { useK8s } from '../composables/useK8s'
 import { useNotifications } from '../composables/useNotifications'
 import { useAppSettings } from '../composables/useAppSettings'
 import type { ResourceDefinition } from './types'
-import { matchesSearch } from './utils'
+import { matchesSearch, nsFilterApplies } from './utils'
 import { tl } from '../i18n'
 import { errorText } from '../composables/errorText'
 
@@ -26,7 +26,8 @@ let activeDef: ResourceDefinition | null = null
  */
 export async function loadResource(def: ResourceDefinition): Promise<void> {
   const seq = (seqByView[def.view] = (seqByView[def.view] ?? 0) + 1)
-  const ns = def.namespaced ? k8s.selectedNamespaces.value : []
+  // Отбор по namespace применяется только к спискам, которые ему подчиняются (Argo CD — нет)
+  const ns = nsFilterApplies(def) ? k8s.selectedNamespaces.value : []
   const nsKey = ns.join(',')
   const nsChanged = nsKeyByView[def.view] !== nsKey
   nsKeyByView[def.view] = nsKey
@@ -133,7 +134,7 @@ export function useResourceList(getDef: () => ResourceDefinition) {
   watch(
     () => k8s.selectedNamespaces.value,
     () => {
-      if (getDef().namespaced) doReload()
+      if (nsFilterApplies(getDef())) doReload()
     },
   )
 

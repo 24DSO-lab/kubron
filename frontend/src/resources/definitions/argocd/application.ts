@@ -31,6 +31,7 @@ export const argoApplication = defineResource<ArgoApplicationInfo>({
   view: 'argo-applications',
   title: 'Applications',
   namespaced: true,
+  ignoreNamespaceFilter: true,
   nav: { group: 'argocd', label: 'Applications' },
 
   autoRefresh: true,

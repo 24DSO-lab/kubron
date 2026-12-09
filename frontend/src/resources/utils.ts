@@ -1,6 +1,8 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ResourceDefinition } from './types'
+
 /** В списках встречаются оба формата: плоский (name) и k8s-подобный (metadata.name) */
 export function itemName(item: any): string {
   return item?.name ?? item?.metadata?.name ?? ''
@@ -34,6 +36,15 @@ export function matchesSearch(item: any, search: string): boolean {
   const s = search.trim().toLowerCase()
   if (!s) return true
   return itemName(item).toLowerCase().includes(s) || itemNs(item).toLowerCase().includes(s)
+}
+
+/**
+ * Подчиняется ли список глобальному отбору по namespace (Sidebar): только namespaced-ресурсы
+ * без ignoreNamespaceFilter. Списки Argo CD отбор игнорируют: их объекты живут в служебных
+ * namespace контроллера (дашборд Argo тоже показывает все — useArgoApplications).
+ */
+export function nsFilterApplies(def: Pick<ResourceDefinition, 'namespaced' | 'ignoreNamespaceFilter'>): boolean {
+  return def.namespaced && !def.ignoreNamespaceFilter
 }
 
 const PHASE_ORDER = ['Running', 'Pending', 'Succeeded', 'Failed', 'Unknown']

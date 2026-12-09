@@ -18,6 +18,7 @@ export const argoApplicationSet = defineResource<ArgoApplicationSetInfo>({
   view: 'argo-applicationsets',
   title: 'Application Sets',
   namespaced: true,
+  ignoreNamespaceFilter: true,
   nav: { group: 'argocd', label: 'Application Sets' },
 
   autoRefresh: true,

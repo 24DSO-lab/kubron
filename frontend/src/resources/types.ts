@@ -159,6 +159,13 @@ export interface ResourceDefinition<T = any, D = {}> {
   title: string
   icon?: string
   namespaced: boolean
+  /**
+   * true — список не подчиняется глобальному отбору по namespace (Sidebar).
+   * Раздел Argo CD: объекты живут в namespace контроллера, отбор пользовательских
+   * namespace делал списки раздела пустыми. Не отменяет namespaced: колонка namespace,
+   * детали и ссылки продолжают работать.
+   */
+  ignoreNamespaceFilter?: boolean
   /** Пункт в Sidebar; порядок внутри группы — порядок в resources/registry.ts */
   nav?: ResourceNav
 

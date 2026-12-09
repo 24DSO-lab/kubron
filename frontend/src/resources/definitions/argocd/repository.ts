@@ -20,6 +20,7 @@ export const argoRepository = defineResource<ArgoRepositoryInfo>({
   view: 'argo-repositories',
   title: 'Repositories',
   namespaced: true,
+  ignoreNamespaceFilter: true,
   editable: false,
   nav: { group: 'argocd-settings', label: 'Repositories' },
 

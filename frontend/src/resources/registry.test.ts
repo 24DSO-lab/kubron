@@ -40,3 +40,24 @@ describe('registry: резолвция application', () => {
     expect(getResourceByView('applications')?.id).toBe('app-instance')
   })
 })
+
+describe('registry: раздел Argo CD и отбор по namespace', () => {
+  // Объекты Argo CD живут в namespace контроллера: глобальный отбор по namespace
+  // делал списки раздела пустыми, поэтому они отбору не подчиняются (см. store.ts).
+  // Новый ресурс, добавленный в группы argocd/argocd-settings, тоже попадёт под проверку.
+  it('все списки раздела Argo CD игнорируют отбор по namespace', () => {
+    const argoDefs = resources.filter(r => r.nav?.group === 'argocd' || r.nav?.group === 'argocd-settings')
+    expect(argoDefs.map(r => r.view)).toEqual([
+      'argo-applications',
+      'argo-applicationsets',
+      'argo-projects',
+      'argo-repositories',
+      'argo-clusters',
+    ])
+    for (const def of argoDefs) {
+      expect(def.ignoreNamespaceFilter, def.view).toBe(true)
+      // namespace остаётся: колонка в списке, шапка деталей, ссылки в графе и ресурсах
+      expect(def.namespaced, def.view).toBe(true)
+    }
+  })
+})

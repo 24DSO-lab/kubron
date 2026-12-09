@@ -10,6 +10,7 @@ import {
   itemName,
   itemNs,
   matchesSearch,
+  nsFilterApplies,
   podOwner,
   podStatusSummary,
   type PodOwnerKind,
@@ -74,6 +75,22 @@ describe('matchesSearch', () => {
 
   it('не находит чужое', () => {
     expect(matchesSearch(item, 'redis')).toBe(false)
+  })
+})
+
+describe('nsFilterApplies', () => {
+  it('namespaced-ресурс без флага подчиняется отбору', () => {
+    expect(nsFilterApplies({ namespaced: true })).toBe(true)
+    expect(nsFilterApplies({ namespaced: true, ignoreNamespaceFilter: undefined })).toBe(true)
+  })
+
+  it('ignoreNamespaceFilter выключает отбор', () => {
+    expect(nsFilterApplies({ namespaced: true, ignoreNamespaceFilter: true })).toBe(false)
+  })
+
+  it('cluster-scoped ресурс отбору не подчиняется', () => {
+    expect(nsFilterApplies({ namespaced: false })).toBe(false)
+    expect(nsFilterApplies({ namespaced: false, ignoreNamespaceFilter: true })).toBe(false)
   })
 })
 

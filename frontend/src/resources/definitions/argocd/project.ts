@@ -16,6 +16,7 @@ export const argoProject = defineResource<ArgoProjectInfo>({
   view: 'argo-projects',
   title: 'Projects',
   namespaced: true,
+  ignoreNamespaceFilter: true,
   nav: { group: 'argocd', label: 'Projects' },
 
   autoRefresh: true,
