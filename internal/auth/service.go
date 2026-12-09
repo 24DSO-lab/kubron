@@ -232,9 +232,9 @@ func LocalUserRBACDigest(user *UserInfo) string {
 // LocalUserInfo — минимальная информация о локальном пользователе для фоновой перепроверки фактов.
 // Используется SecurityGate для revalidation local-user/local-user-rbac без сессии.
 type LocalUserInfo struct {
-	ID           string
-	Active       bool // !Disabled && !MustChangePassword
-	RBACDigest   string
+	ID         string
+	Active     bool // !Disabled && !MustChangePassword
+	RBACDigest string
 }
 
 // GetLocalUserForBackgroundCheck возвращает информацию о локальном пользователе по ID без требования сессии.

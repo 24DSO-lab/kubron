@@ -34,14 +34,14 @@ const (
 type FactKind string
 
 const (
-	FactLocalUser           FactKind = "local-user"
-	FactLocalUserRBAC       FactKind = "local-user-rbac"
-	FactPlan                FactKind = "plan"
-	FactPlanBinding         FactKind = "plan-binding"
-	FactPlanRevisionFence   FactKind = "plan-revision-fence"
-	FactCatalog             FactKind = "catalog"
-	FactCluster             FactKind = "cluster"
-	FactClusterCredentials  FactKind = "cluster-credentials"
+	FactLocalUser          FactKind = "local-user"
+	FactLocalUserRBAC      FactKind = "local-user-rbac"
+	FactPlan               FactKind = "plan"
+	FactPlanBinding        FactKind = "plan-binding"
+	FactPlanRevisionFence  FactKind = "plan-revision-fence"
+	FactCatalog            FactKind = "catalog"
+	FactCluster            FactKind = "cluster"
+	FactClusterCredentials FactKind = "cluster-credentials"
 )
 
 // Fact is a durable fact that can be revalidated against the authoritative state.
@@ -76,7 +76,7 @@ func (f PlanFact) Key() string    { return "plan/" + f.PlanID }
 
 // PlanBindingFact represents a plan binding fact.
 type PlanBindingFact struct {
-	PlanID     string
+	PlanID      string
 	LocalUserID string
 }
 
@@ -90,7 +90,9 @@ type PlanRevisionFenceFact struct {
 }
 
 func (f PlanRevisionFenceFact) Kind() FactKind { return FactPlanRevisionFence }
-func (f PlanRevisionFenceFact) Key() string    { return "plan-revision-fence/" + f.PlanID + "/" + strconv.FormatUint(f.Revision, 10) }
+func (f PlanRevisionFenceFact) Key() string {
+	return "plan-revision-fence/" + f.PlanID + "/" + strconv.FormatUint(f.Revision, 10)
+}
 
 // CatalogFact represents a catalog fact.
 type CatalogFact struct {

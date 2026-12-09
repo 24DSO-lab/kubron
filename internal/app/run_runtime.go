@@ -260,10 +260,10 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		return runRuntimeParts{}, err
 	}
 	fenceValidator := plan.SharedFenceRevisionValidator{
-		Coordinator:     g.Coord,
-		CurrentUser:     d.CurrentUser,
+		Coordinator:      g.Coord,
+		CurrentUser:      d.CurrentUser,
 		RequireLocalUser: true,
-		CatalogVersion:  func() (string, error) { return catalogVersion, nil },
+		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
 	}
 	// Per-fact revalidator for full 7-domain + catalog validation against phase3file graph.
 	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
