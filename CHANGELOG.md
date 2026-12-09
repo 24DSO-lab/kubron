@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Durable Run Engine runtime (Phase 4):** the web server (with PostgreSQL) and the desktop application now start background workers that drive existing Runs through the shared Engine with durable leases, fencing, Critical Audit before any dispatch and restart recovery. Workers belong to the process, not to a request, window or session, and replicas share leases in PostgreSQL. The execution allowlist is empty in this phase, so the workers stay idle and no Action can run; Kubernetes write Actions are not part of it.
 - **Helm OCI index URLs:** Chart Catalog can now download chart packages from `oci://` URLs published in a traditional Helm `index.yaml`, including README and values, while reusing the existing OCI registry client and its network protections.
 
 - **Single sign-on:** sign-in through standard OpenID Connect (Keycloak, Authentik, Microsoft Entra ID and any compatible IdP) in Web and Desktop, using Authorization Code + PKCE.
