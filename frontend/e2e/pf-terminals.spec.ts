@@ -36,7 +36,7 @@ async function result<T = unknown>(c: Client, method: string, args: unknown[] = 
 }
 
 /** Ответ метода целиком: ошибка не валит тест, её проверяет вызывающий. */
-async function raw(c: Client, method: string, args: unknown[] = []): Promise<{ status: number; body: any }> {
+async function raw(c: Client, method: string, args: unknown[] = []): Promise<{ status: number; body: unknown }> {
   const res = await call(c, method, args)
   return { status: res.status(), body: await res.json().catch(() => ({})) }
 }

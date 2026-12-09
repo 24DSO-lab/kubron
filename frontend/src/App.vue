@@ -288,7 +288,7 @@ const activeViewComponent = computed(() => activeViewConfig.value?.component || 
 
 const activeViewProps = computed(() => {
   const view = currentView.value
-  const props: Record<string, any> = {}
+  const props: Record<string, unknown> = {}
 
   if (view === 'overview') {
     props.clusterName = activeClusterId.value
@@ -306,7 +306,7 @@ const activeViewProps = computed(() => {
 })
 
 /** Действия view -> обработчики. Это единственное место, где view связываются с логикой */
-const viewHandlers: Record<string, () => Record<string, (...args: any[]) => void>> = {
+const viewHandlers: Record<string, () => Record<string, (view: string) => void>> = {
   overview: () => ({ navigate: onNavigate }),
   'argo-dashboard': () => ({ navigate: onNavigate }),
   'flux-dashboard': () => ({ navigate: onNavigate }),
@@ -343,7 +343,7 @@ async function applyYAMLTabbed(tabId: string) {
     tab.originalContent = applied
     notifications.notifySuccess(t('app.yaml.updated', { type: tab.resourceType, name: tab.resourceName }))
     await refreshAll()
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t(tab.mode === 'create' ? 'app.yaml.createError' : 'app.yaml.applyError', { message: errorText(e) }))
   } finally {
     tab.saving = false

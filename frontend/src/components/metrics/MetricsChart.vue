@@ -159,15 +159,15 @@ const chartOptions = computed(() => ({
       padding: 8,
       displayColors: false,
       callbacks: {
-        title: (items: any[]) => {
+        title: (items: { dataIndex: number }[]) => {
           if (!items.length) return ''
           const idx = items[0].dataIndex
           const ts = dataPoints.value[idx]?.[0]
           if (!ts) return ''
           return formatDateTime(ts * 1000)
         },
-        label: (context: any) => {
-          const val = context.parsed.y
+        label: (context: { parsed: { y: number | null } }) => {
+          const val = context.parsed.y ?? 0
           const formatted = props.formatValue ? props.formatValue(val) : val.toFixed(2)
           return `${formatted} ${props.unit}`.trim()
         },

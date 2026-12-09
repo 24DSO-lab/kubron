@@ -14,11 +14,16 @@ const PASSWORD = 'e2e-password-1'
 /** Собирает нарушения CSP двумя независимыми путями: событием браузера и сообщением консоли. */
 async function collectViolations(page: Page): Promise<string[]> {
   const found: string[] = []
-  await page.addInitScript(() => {
+  interface WindowWithCSPViolations extends Window {
+  __cspViolations?: string[]
+}
+
+await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (e) => {
       const v = e as SecurityPolicyViolationEvent
-      ;(window as any).__cspViolations = ((window as any).__cspViolations ?? []) as string[]
-      ;(window as any).__cspViolations.push(`${v.violatedDirective} blocked ${v.blockedURI || 'inline'} (${v.sourceFile}:${v.lineNumber})`)
+      const win = window as WindowWithCSPViolations
+      win.__cspViolations = (win.__cspViolations ?? []) as string[]
+      win.__cspViolations.push(`${v.violatedDirective} blocked ${v.blockedURI || 'inline'} (${v.sourceFile}:${v.lineNumber})`)
     })
   })
   page.on('console', (m) => {
@@ -32,7 +37,10 @@ async function collectViolations(page: Page): Promise<string[]> {
 }
 
 async function pageViolations(page: Page, found: string[]): Promise<string[]> {
-  const fromEvents = await page.evaluate(() => ((window as any).__cspViolations ?? []) as string[])
+  const fromEvents = await page.evaluate(() => {
+    const win = window as WindowWithCSPViolations
+    return (win.__cspViolations ?? []) as string[]
+  })
   return [...found, ...fromEvents.map((v) => `event: ${v}`)]
 }
 
