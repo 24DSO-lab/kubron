@@ -35,7 +35,7 @@ func (a *App) startRunRuntime() {
 		return
 	}
 	rt, err := NewDesktopRunRuntime(DesktopRunRuntimeDeps{
-		Graph: graph, CurrentUser: a.auth.Current, Recorder: recorder, Catalog: a.planCatalog,
+		Graph: graph, CurrentUser: a.auth.Current, UserStore: a.auth, Recorder: recorder, Catalog: a.planCatalog,
 	}, RunRuntimeTuning{})
 	if err != nil {
 		slog.Error("run engine: Desktop workers are not started", "error", err)
