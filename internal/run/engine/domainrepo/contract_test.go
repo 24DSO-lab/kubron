@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,14 +195,7 @@ func postgresBackend(t *testing.T) backend {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
-		t.Fatal(err)
-	}
-	_ = conn.Close(ctx)
+	url = isolatedDatabase(t, url)
 	s, err := pgstore.Open(ctx, url, keys)
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +212,42 @@ func postgresBackend(t *testing.T) backend {
 		t.Fatal(err)
 	}
 	return backend{name: "postgres", owner: run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.OrgID()}, runs: repo, steps: repo, recovery: repo, audit: s.CriticalRecorder()}
+}
+
+// isolatedDatabase creates a private database on the same server and drops it when the test
+// ends. Several test packages share one server in CI and run in parallel; each of them resets its
+// schema, so tests that do must never share a database with another package.
+func isolatedDatabase(t *testing.T, baseURL string) string {
+	t.Helper()
+	u, err := neturl.Parse(baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		t.Fatal(err)
+	}
+	name := "kubron_test_" + hex.EncodeToString(suffix)
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+		_ = admin.Close(ctx)
+		t.Fatal(err)
+	}
+	_ = admin.Close(ctx)
+	t.Cleanup(func() {
+		c, err := pgx.Connect(context.Background(), baseURL)
+		if err != nil {
+			return
+		}
+		defer c.Close(context.Background())
+		_, _ = c.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
+	})
+	u.Path = "/" + name
+	return u.String()
 }
 
 type env struct {
