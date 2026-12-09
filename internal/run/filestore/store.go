@@ -1163,7 +1163,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID).WithRecoveryLease(l)
 			if c.Outcome == run.StepSucceeded || c.Outcome == run.StepFailed {
-				tr, te = attachAttemptEvidence(d, st, tr, c.EvidenceRef)
+				tr, te = attachAttemptEvidence(d, st, tr, c.EvidenceRef, c.ReasonCode)
 				if te != nil {
 					return run.ReconcileReceipt{}, false, te
 				}
@@ -1198,7 +1198,7 @@ func transitionRecoveryLease(t run.StepTransition) (run.LeaseSnapshot, bool) {
 
 // attachAttemptEvidence binds a reconciliation decision to the already durable
 // provider outcome for the original Attempt. It never fabricates a provider result.
-func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransition, verificationRef string) (run.StepTransition, error) {
+func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransition, verificationRef, reasonCode string) (run.StepTransition, error) {
 	if step.LastAttemptID() == "" {
 		return transition, run.ErrInvalidTransition
 	}
@@ -1210,7 +1210,23 @@ func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransi
 		if err != nil {
 			return transition, run.ErrUnavailable
 		}
-		if attempt.DispatchCommittedAt().IsZero() || attempt.OutcomeRef() == "" || attempt.ResultCode() == "" || attempt.VerificationRef() != "" {
+		if attempt.DispatchCommittedAt().IsZero() || attempt.VerificationRef() != "" {
+			return transition, run.ErrInvalidTransition
+		}
+		if attempt.OutcomeRef() == "" {
+			// ADR-0046 §5 (unknown -> succeeded/failed): without a durable provider response the
+			// fresh reconciliation evidence becomes the Attempt outcome. A provider result is
+			// never invented; the evidence reference says what proved the outcome. PostgreSQL does
+			// the same, so both backends reconcile identically.
+			code := reasonCode
+			if code == "" {
+				code = "verified"
+			}
+			if attempt, err = attempt.WithOutcome(verificationRef, "", code); err != nil {
+				return transition, run.ErrInvalidTransition
+			}
+		}
+		if attempt.OutcomeRef() == "" || attempt.ResultCode() == "" {
 			return transition, run.ErrInvalidTransition
 		}
 		updated := transition.WithAttemptOutcome(attempt, attempt.OutcomeRef(), verificationRef, attempt.ResultCode())
@@ -1221,3 +1237,55 @@ func attachAttemptEvidence(d *stateDoc, step run.Step, transition run.StepTransi
 	}
 	return transition, run.ErrInvalidTransition
 }
+
+// ListWork implements run.WorkSource for the Desktop worker runtime.
+func (s *Store) ListWork(ctx context.Context, after run.WorkCursor, limit int) ([]run.WorkRef, run.WorkCursor, error) {
+	if limit < 1 || limit > 500 {
+		return nil, run.WorkCursor{}, run.ErrInvalid
+	}
+	type item struct {
+		ref     run.WorkRef
+		updated time.Time
+	}
+	items, err := transact(s, ctx, func(d *stateDoc) ([]item, bool, error) {
+		var out []item
+		for _, snap := range d.Runs {
+			r, e := run.RestoreRun(snap)
+			if e != nil {
+				return nil, false, run.ErrUnavailable
+			}
+			switch r.State() {
+			case run.RunQueued, run.RunRunning, run.RunCancelRequested, run.RunInterrupted, run.RunUnknown:
+			default:
+				continue
+			}
+			u := r.UpdatedAt().UTC()
+			if u.Before(after.UpdatedAt) || (u.Equal(after.UpdatedAt) && string(r.ID()) <= string(after.RunID)) {
+				continue
+			}
+			out = append(out, item{run.WorkRef{Owner: r.Owner(), RunID: r.ID()}, u})
+		}
+		return out, false, nil
+	})
+	if err != nil {
+		return nil, run.WorkCursor{}, err
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if !items[i].updated.Equal(items[j].updated) {
+			return items[i].updated.Before(items[j].updated)
+		}
+		return items[i].ref.RunID < items[j].ref.RunID
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	refs := make([]run.WorkRef, 0, len(items))
+	next := after
+	for _, it := range items {
+		refs = append(refs, it.ref)
+		next = run.WorkCursor{UpdatedAt: it.updated, RunID: it.ref.RunID}
+	}
+	return refs, next, nil
+}
+
+var _ run.WorkSource = (*Store)(nil)

@@ -1,6 +1,6 @@
 # ADR-0046: Durable Run/Step Execution, leases и fencing
 
-- Статус: принято (ретроспективная фиксация согласованной модели)
+- Статус: принято (ретроспективная фиксация согласованной модели); реализация Phase 4 в процессе (см. ADR-0052)
 - Дата: 2026-11-28
 - Связано: ADR-0007, ADR-0016, ADR-0026, ADR-0038, ADR-0039, ADR-0043…0045; Execution Identity & Durable Operations Design
 
@@ -273,3 +273,10 @@ The in-memory revision coordinator serializes goroutines only; filejournal is ex
 ### Recovery entry into Step interrupted
 
 interrupted is a durable recovery classification and has explicit incoming transitions. Recovery may move claimed, precondition_check, executing or verification_pending to interrupted only after the prior process/lease is known to be gone and while holding the repository's reconciliation claim/fencing token. It must preserve the dispatch-boundary marker and last durable provider/audit observations. Reconciliation then deterministically moves interrupted to pending only when the dispatch marker is absent, or to unknown when dispatch may have begun and no authoritative outcome exists. It may never move interrupted directly to succeeded/failed without recording the corresponding fresh verification/reconciliation evidence and audit outcome. This makes interrupted observable without treating process loss as proof of external failure.
+
+## Phase 4 implementation notes (2026-12-08)
+
+- The Engine port is implemented over the Run domain repositories by `internal/run/engine/domainrepo`; File and PostgreSQL run the same contract tests. The domain stays the owner of every transition rule; the bridge only orders domain commands and maps errors.
+- Lease renewal increments the lease revision while the owner and fencing token stay fixed. An attempt reservation is therefore bound to worker and fencing token, and the current revision is checked against the row-locked live lease using the database clock.
+- The domain has no durable reconciliation claim for an `unknown` Step. Recovery uses a virtual claim carrying the next fencing token and revision; the single atomic reconcile command that follows carries that fence, so only one concurrent reconciler can win. An abandoned Step that never crossed the dispatch boundary returns to `pending`.
+- The Run aggregate is advanced by ordered domain commands (outcome summary, `verifying`, terminal state); pending Steps behind a failed or blocked Step, or in a cancelled Run, are blocked first. With no successful Step and a blocked Step the Run waits `blocked`.

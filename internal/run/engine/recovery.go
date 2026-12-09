@@ -48,18 +48,31 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 
 	outcome, err := e.deps.Audit.GetOutcome(ctx, owner.OrganizationID, step.IntentAuditEventID)
 	if err == nil {
-		if outcome.Validate() != nil || step.Provisional == nil || !matchesOutcome(outcome, *step.Provisional) {
+		if outcome.Validate() != nil || outcome.EventID != step.IntentAuditEventID {
 			return Step{}, ErrIntegrity
 		}
-		return e.deps.Repository.FinalizeRecoveredOutcome(ctx, FinalizeRequest{Owner: owner, RunID: runID, StepID: step.ID,
+		finalize := FinalizeRequest{Owner: owner, RunID: runID, StepID: step.ID,
 			ExpectedVersion: step.Version, WorkerID: workerID, FencingToken: step.Lease.FencingToken,
-			AttemptID: step.LastAttemptID, AuditEventID: step.IntentAuditEventID})
+			AttemptID: step.LastAttemptID, AuditEventID: step.IntentAuditEventID}
+		if step.Provisional != nil {
+			// A durable provisional result must equal the Critical Audit outcome exactly.
+			if !matchesOutcome(outcome, *step.Provisional) {
+				return Step{}, ErrIntegrity
+			}
+		} else {
+			// The outcome was appended but the Step was not finalized (crash in between). The
+			// immutable Critical Audit outcome is the durable verified result; no Action is invoked.
+			finalize.Outcome = &VerifiedOutcome{Result: outcome.Result, ReasonCode: outcome.ReasonCode,
+				ResourceRevision: outcome.ResourceRevision, VerifiedAt: outcome.CompletedAt}
+		}
+		return e.deps.Repository.FinalizeRecoveredOutcome(ctx, finalize)
 	}
 	if !errors.Is(err, audit.ErrCriticalNotFound) {
 		return Step{}, ErrUnknown
 	}
 
 	provisional := step.Provisional
+	var carried *VerifiedOutcome
 	if provisional == nil {
 		if claim.Run.ID != runID || claim.Run.PlanID != claim.Plan.ID || claim.Run.PlanDigest != claim.Plan.Digest ||
 			!claim.Run.Owner.Equal(owner) || !claim.Step.Owner.Equal(owner) || claim.Plan.Validate() != nil ||
@@ -114,14 +127,10 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 			revision, _ = strconv.ParseUint(verification.TargetRevision, 10, 64)
 		}
 		value := VerifiedOutcome{Result: result, ReasonCode: reason, ResourceRevision: revision, VerifiedAt: verification.ObservedAt}
-		updated, err := e.deps.Repository.RecordProvisionalOutcome(ctx, ProvisionalRequest{Owner: owner, RunID: runID, StepID: step.ID,
-			ExpectedVersion: step.Version, WorkerID: workerID, FencingToken: step.Lease.FencingToken, AttemptID: step.LastAttemptID,
-			AuditEventID: step.IntentAuditEventID, Outcome: value})
-		if err != nil {
-			return Step{}, err
-		}
-		step, provisional = updated, &value
-		claim.Step = updated
+		// An unknown/interrupted Step has no verification_pending stage (ADR-0046 §5): the result
+		// is carried by the reconciliation command that follows the idempotent audit append.
+		provisional = &value
+		carried = &value
 	}
 	// Append only the outcome already durably recorded provisionally. A failed/ambiguous
 	// audit write is recoverable; it must never cause another Runner.Invoke.
@@ -132,7 +141,7 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 	}
 	return e.deps.Repository.FinalizeRecoveredOutcome(ctx, FinalizeRequest{Owner: owner, RunID: runID, StepID: step.ID,
 		ExpectedVersion: step.Version, WorkerID: workerID, FencingToken: step.Lease.FencingToken,
-		AttemptID: step.LastAttemptID, AuditEventID: step.IntentAuditEventID})
+		AttemptID: step.LastAttemptID, AuditEventID: step.IntentAuditEventID, Outcome: carried})
 }
 
 func (e *Engine) reconcileUnknown(ctx context.Context, c Claim, worker, reason string) (Step, error) {

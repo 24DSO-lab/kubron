@@ -185,10 +185,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		_, err = fmt.Fprintf(out, "matrix %s is up to date\n", version)
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(*outPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(*outPath), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(*outPath, data, 0o644); err != nil {
+	if err := os.WriteFile(*outPath, data, 0o600); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(out, "wrote %s: %d entries, version %s\n", *outPath, len(entries), version)
@@ -255,8 +255,8 @@ func (f *fetcher) store(path string, b []byte) {
 	if path == "" {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	_ = os.WriteFile(path, b, 0o644)
+	_ = os.MkdirAll(filepath.Dir(path), 0o750)
+	_ = os.WriteFile(path, b, 0o600)
 }
 
 // schedule — нужная часть data/releases/schedule.yaml репозитория kubernetes/website.

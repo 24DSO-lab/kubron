@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/jackc/pgx/v5"
 )
@@ -754,16 +755,34 @@ func transitionStepFromJSON(t runDomain.StepTransition) (runDomain.StepTransitio
 		v = v.WithVerification(x.Verification, x.Audit)
 	}
 	if x.Attempt != nil {
-		a, e := runDomain.RestoreAttempt(*x.Attempt)
+		// The serialized Attempt is the *result* of the transition. The domain With* helpers
+		// derive that result from the Attempt as it was before the transition and reject (and
+		// silently drop) an Attempt that already carries the new fields. Strip exactly the
+		// fields each helper adds, re-apply it, and require the identical result back.
+		want := *x.Attempt
+		before := want
+		switch {
+		case x.Target == runDomain.StepExecuting && x.Dispatch:
+			before.DispatchCommittedAt = time.Time{}
+		case x.Verification != "":
+			before.VerificationRef = ""
+		case want.OutcomeRef != "":
+			before.OutcomeRef, before.VerificationRef, before.ResultCode = "", "", ""
+		}
+		a, e := runDomain.RestoreAttempt(before)
 		if e != nil {
 			return v, e
 		}
-		if x.Target == runDomain.StepExecuting && x.Dispatch {
+		switch {
+		case x.Target == runDomain.StepExecuting && x.Dispatch:
 			v = v.WithDispatchBoundary(a)
-		} else if x.Verification != "" {
-			v = v.WithAttemptOutcome(a, a.OutcomeRef(), x.Verification, a.ResultCode())
-		} else if a.OutcomeRef() != "" {
-			v = v.WithAttemptProviderOutcome(a, a.OutcomeRef(), a.ResultCode())
+		case x.Verification != "":
+			v = v.WithAttemptOutcome(a, want.OutcomeRef, x.Verification, want.ResultCode)
+		case want.OutcomeRef != "":
+			v = v.WithAttemptProviderOutcome(a, want.OutcomeRef, want.ResultCode)
+		}
+		if got, ok := v.Attempt(); !ok || got.Snapshot() != want {
+			return v, runDomain.ErrInvalid
 		}
 	}
 	if x.Recovery != nil {
@@ -1129,13 +1148,17 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 	if step.Lease().Owner() != c.WorkerID || step.Lease().FencingToken() != c.FencingToken || step.Lease().Revision() != c.LeaseRevision || !now.Before(step.Lease().ExpiresAt()) {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
 	}
+	// The reservation is bound to the claim: worker and fencing token never change
+	// while the lease is renewed. LeaseRevision does change on every renewal
+	// (ADR-0046), so it is validated against the live, row-locked Step lease above and
+	// deliberately not against the revision captured when the reservation was made.
 	var reservedWorker, reservationStatus string
-	var reservedFence, reservedRevision uint64
-	e = tx.QueryRow(ctx, `SELECT worker_id,fencing_token,lease_revision,status FROM durable_attempt_reservations WHERE step_id=$1 AND attempt_number=$2 FOR UPDATE`, string(c.StepID), c.Attempt.Number()).Scan(&reservedWorker, &reservedFence, &reservedRevision, &reservationStatus)
+	var reservedFence uint64
+	e = tx.QueryRow(ctx, `SELECT worker_id,fencing_token,status FROM durable_attempt_reservations WHERE step_id=$1 AND attempt_number=$2 FOR UPDATE`, string(c.StepID), c.Attempt.Number()).Scan(&reservedWorker, &reservedFence, &reservationStatus)
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
-	if reservationStatus != "reserved" || reservedWorker != string(c.WorkerID) || reservedFence != c.FencingToken || reservedRevision != c.LeaseRevision {
+	if reservationStatus != "reserved" || reservedWorker != string(c.WorkerID) || reservedFence != c.FencingToken {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
 	}
 	next, e := step.RecordIntent(c.ExpectedVersion, c.Attempt, c.AuditEventID, now)
@@ -1147,7 +1170,7 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
-	tag, e := tx.Exec(ctx, `UPDATE durable_attempt_reservations SET status='recorded',attempt_id=$1 WHERE step_id=$2 AND attempt_number=$3 AND status='reserved' AND fencing_token=$4 AND lease_revision=$5`, string(c.Attempt.ID()), string(c.StepID), c.Attempt.Number(), c.FencingToken, c.LeaseRevision)
+	tag, e := tx.Exec(ctx, `UPDATE durable_attempt_reservations SET status='recorded',attempt_id=$1 WHERE step_id=$2 AND attempt_number=$3 AND status='reserved' AND worker_id=$4 AND fencing_token=$5`, string(c.Attempt.ID()), string(c.StepID), c.Attempt.Number(), string(c.WorkerID), c.FencingToken)
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
@@ -1247,12 +1270,9 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 				return runDomain.ReconcileReceipt{}, e
 			}
 		}
-		if attempt.VerificationRef() == "" {
-			attempt, e = attempt.WithVerification(c.EvidenceRef)
-			if e != nil {
-				return runDomain.ReconcileReceipt{}, e
-			}
-		}
+		// The verification reference is attached by WithAttemptOutcome together with the
+		// outcome. Applying it here first would make that helper reject (and silently drop)
+		// the Attempt, so reconciliation to succeeded/failed could never commit.
 	}
 
 	var next runDomain.Step
@@ -1315,9 +1335,9 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 			return runDomain.ReconcileReceipt{}, transitionErr
 		}
 		tr = tr.WithRecoveryLease(lease)
-		if c.Outcome == runDomain.StepBlocked || c.Outcome == runDomain.StepUnknown || c.Outcome == runDomain.StepPending {
-			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
-		}
+		// Every settled outcome carries its evidence and the Critical Audit event; the domain
+		// requires both for succeeded/failed too (the File backend always attached them).
+		tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
 		if hasAttempt {
 			tr = tr.WithAttemptOutcome(attempt, attempt.OutcomeRef(), c.EvidenceRef, attempt.ResultCode())
 		}
@@ -1399,3 +1419,43 @@ type leaseCommandReceipt struct {
 func restoreLease(s runDomain.LeaseSnapshot) (runDomain.Lease, error) {
 	return runDomain.NewLease(s.Owner, s.ExpiresAt, s.FencingToken, s.Revision, s.Purpose)
 }
+
+// ListWork implements runDomain.WorkSource for the worker runtime. It is the only cross-tenant
+// read of Run data and returns identifiers only; every later read and write is tenant-scoped.
+func (r *RunRepository) ListWork(ctx context.Context, after runDomain.WorkCursor, limit int) ([]runDomain.WorkRef, runDomain.WorkCursor, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || limit < 1 || limit > 500 {
+		return nil, runDomain.WorkCursor{}, runDomain.ErrInvalid
+	}
+	rows, err := r.s.pool.Query(ctx, `SELECT owner_kind, owner_org_id, COALESCE(owner_team_id,''), run_id, updated_at
+		FROM durable_runs
+		WHERE state = ANY($1) AND (updated_at, run_id) > ($2, $3)
+		ORDER BY updated_at, run_id LIMIT $4`,
+		[]string{string(runDomain.RunQueued), string(runDomain.RunRunning), string(runDomain.RunCancelRequested),
+			string(runDomain.RunInterrupted), string(runDomain.RunUnknown)},
+		after.UpdatedAt.UTC(), string(after.RunID), limit)
+	if err != nil {
+		return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]runDomain.WorkRef, 0, limit)
+	next := after
+	for rows.Next() {
+		var kind, org, team, id string
+		var updated time.Time
+		if err := rows.Scan(&kind, &org, &team, &id, &updated); err != nil {
+			return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+		}
+		owner := plan.OwnerScope{Kind: plan.OwnerKind(kind), OrganizationID: org, TeamID: team}
+		if owner.Validate() != nil {
+			return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+		}
+		out = append(out, runDomain.WorkRef{Owner: owner, RunID: runDomain.RunID(id)})
+		next = runDomain.WorkCursor{UpdatedAt: updated.UTC(), RunID: runDomain.RunID(id)}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+	}
+	return out, next, nil
+}
+
+var _ runDomain.WorkSource = (*RunRepository)(nil)

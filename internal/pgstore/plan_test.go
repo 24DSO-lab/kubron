@@ -1939,3 +1939,37 @@ func TestPostgresTeamPlanRevisionVectorRejectsAmbiguousAutonomyFactOwner(t *test
 		t.Fatalf("ambiguous Organization/Team autonomy ID was accepted: %v", err)
 	}
 }
+
+func TestPostgresPlanValidateForExecutionIsReadOnlyAndDetectsStaleFacts(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixture(t, s, "exec-validate", "audit-exec-validate")
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "exec-validate-commit")
+	ctx := context.Background()
+	if err := repo.ValidateForExecution(ctx, owner, p); err != nil {
+		t.Fatalf("a freshly committed Plan must validate for execution: %v", err)
+	}
+	// Same Plan under another owner must never validate.
+	other := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: owner.OrganizationID + "-other"}
+	if err := repo.ValidateForExecution(ctx, other, p); !errors.Is(err, plan.ErrUnavailable) {
+		t.Fatalf("foreign owner = %v, want unavailable", err)
+	}
+	// A revision advanced after commit invalidates the Plan for execution (fail closed).
+	if _, err := s.pool.Exec(ctx, `UPDATE autonomy_heads SET revision=revision+1
+		WHERE kind='policy' AND owner_org_id=$1 AND id=$2`, owner.OrganizationID, p.Payload.Policy.PolicyRef); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ValidateForExecution(ctx, owner, p); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("stale policy revision = %v, want conflict", err)
+	}
+	// The check must be read-only: it never changes the durable revision it just rejected.
+	var revision uint64
+	if err := s.pool.QueryRow(ctx, `SELECT revision FROM autonomy_heads WHERE kind='policy' AND owner_org_id=$1 AND id=$2`,
+		owner.OrganizationID, p.Payload.Policy.PolicyRef).Scan(&revision); err != nil || revision != 2 {
+		t.Fatalf("revision after validation = %d, %v", revision, err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := repo.ValidateForExecution(cancelled, owner, p); err == nil {
+		t.Fatal("a cancelled context must not validate")
+	}
+}

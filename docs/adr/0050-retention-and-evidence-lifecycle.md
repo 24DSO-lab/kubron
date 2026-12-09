@@ -1,6 +1,6 @@
 # ADR-0050: Retention Run/Step, Evidence и Critical Audit
 
-- Статус: принято (ретроспективная фиксация ранее согласованной модели)
+- Статус: принято (ретроспективная фиксация ранее согласованной модели); Phase 4: ограничения соблюдены, cleanup вне объёма (см. ADR-0052)
 - Дата: 2026-11-28
 - Связано: ADR-0007, ADR-0008, ADR-0012, ADR-0022, ADR-0038, ADR-0044…0049; Execution Identity & Durable Operations Design
 
@@ -41,3 +41,9 @@ Operation history, evidence и audit имеют разные цели, чувс�
 3. Critical Audit is never deleted as a side effect of Run/Step retention. Run/Step keep opaque EventID references; deleting history does not delete or rewrite Critical Audit.
 4. Evidence required for verification/reconciliation is retained until the owning Run/Step is terminal and its reconciliation retention requirement has elapsed. Evidence remains independently authorized and tenant-scoped; Run records store references and digests only.
 5. Phase 4 defines no retention cleanup worker or destructive deletion API. Retention execution is a later separately gated implementation; this clarification constrains its future behavior.
+
+## Phase 4 conformance (2026-12-08)
+
+- Phase 4 adds no cleanup, purge or retention worker, and nothing in the Run Engine deletes Run, Step, Attempt, Evidence or Critical Audit records, so no non-terminal Run or unknown outcome can be removed as a side effect.
+- The Run Engine stores only opaque identifiers, digests and safe codes. The encoded provisional result holds the result, resource revision, verification time and a safe reason code; it holds no input values, credentials or provider response bodies.
+- Critical Audit is used append-only through the existing recorders: intent before any dispatch, outcome after verification, idempotent re-append during recovery.

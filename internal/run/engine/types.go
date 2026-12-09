@@ -278,6 +278,10 @@ type FinalizeRequest struct {
 	LeaseRevision   uint64
 	AttemptID       string
 	AuditEventID    string
+	// Outcome is set only when recovery finalizes an unknown/interrupted Step that has no durable
+	// provisional result: such a Step cannot enter verification_pending, so the freshly verified
+	// (or Critical-Audit-confirmed) result travels with the atomic reconciliation command.
+	Outcome *VerifiedOutcome
 }
 type BlockRequest struct {
 	Owner           plan.OwnerScope

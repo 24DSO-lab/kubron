@@ -10,6 +10,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -69,6 +70,26 @@ func (d desktopPlanAuthorizer) ResolveOwnerAndAuthorizePlan(ctx context.Context,
 	return plan.OwnerScope{}, plan.ErrForbidden
 }
 
+// bindPostgresPlanCatalog binds the immutable server-owned Action Catalog facts to the root
+// PostgreSQL Store. It is idempotent for the same catalog and is shared by the Web Plan
+// service and the Run Engine runtime, so both validate against exactly the same catalog.
+func bindPostgresPlanCatalog(pg *pgstore.Store, catalog *actioncatalog.Catalog) error {
+	if pg == nil || catalog == nil {
+		return plan.ErrUnavailable
+	}
+	version, err := catalog.Version()
+	if err != nil || pg.SetPlanCatalogVersion(version) != nil {
+		return plan.ErrUnavailable
+	}
+	return pg.SetPlanActionFactsResolver(func(operationID, actionID string) (bool, error) {
+		facts, err := catalog.ActionFactsForIDs(operationID, actionID)
+		if err != nil || facts.Historical {
+			return false, plan.ErrUnavailable
+		}
+		return facts.Execution == actioncatalog.ExecutionMutating, nil
+	})
+}
+
 // initPlan wires the production Desktop Plan service to the already-open Phase 3 graph.
 // It never opens a second repository, coordinator, target reader or credential path.
 func (a *App) initPlan() {
@@ -83,18 +104,7 @@ func (a *App) initPlan() {
 	// Bind immutable server-owned catalog facts once on the root PostgreSQL Store before
 	// session views are created. Each view later receives its own repository wrapper and Service.
 	if pg, ok := a.postgresStore(); ok {
-		version, err := a.planCatalog.Version()
-		if err != nil || pg.SetPlanCatalogVersion(version) != nil {
-			fail(plan.ErrUnavailable)
-			return
-		}
-		if err := pg.SetPlanActionFactsResolver(func(operationID, actionID string) (bool, error) {
-			facts, err := a.planCatalog.ActionFactsForIDs(operationID, actionID)
-			if err != nil || facts.Historical {
-				return false, plan.ErrUnavailable
-			}
-			return facts.Execution == actioncatalog.ExecutionMutating, nil
-		}); err != nil {
+		if err := bindPostgresPlanCatalog(pg, a.planCatalog); err != nil {
 			fail(err)
 			return
 		}

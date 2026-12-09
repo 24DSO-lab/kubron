@@ -30,6 +30,28 @@ type PlanRepository struct {
 	actionFactsResolver func(operationID, actionID string) (bool, error)
 }
 
+// ValidateForExecution re-validates, read-only and in one consistent snapshot, every durable
+// fact a committed Plan was bound to: the Action Catalog version, target group and snapshot,
+// Autonomy policy/profile/binding revisions, technical identity and credential binding
+// revisions, and Kubron grant/delegation revisions. It is the execution-time counterpart of the
+// check CommitPlan performs, reuses exactly the same rules, writes nothing and never consults a
+// browser session. Any stale, missing or unavailable fact fails closed.
+func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
+	if r == nil || r.s == nil || r.s.pool == nil || r.catalogVersion == "" || r.actionFactsResolver == nil ||
+		owner.Validate() != nil || !p.Owner.Equal(owner) || p.Validate() != nil {
+		return plan.ErrUnavailable
+	}
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return plan.ErrUnavailable
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver); err != nil {
+		return err
+	}
+	return validatePlanTargetSnapshot(ctx, tx, owner, p)
+}
+
 // SetCatalogVersion binds this repository view to the server-owned immutable Action Catalog.
 func (r *PlanRepository) SetCatalogVersion(version string) error {
 	if r == nil || r.s == nil || version == "" {

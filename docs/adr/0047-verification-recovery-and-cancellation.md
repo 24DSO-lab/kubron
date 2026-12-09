@@ -1,6 +1,6 @@
 # ADR-0047: Verification, Recovery и безопасная отмена операций
 
-- Статус: принято (ретроспективная фиксация согласованной модели)
+- Статус: принято (ретроспективная фиксация согласованной модели); реализация Phase 4 в процессе (см. ADR-0052)
 - Дата: 2026-11-28
 - Связано: ADR-0038, ADR-0043…0046; Execution Identity & Durable Operations Design; Executable Platform Architecture Specification
 
@@ -157,3 +157,10 @@ Critical Audit and Run/Step persistence are independent durable systems; they ca
 If AppendOutcome is ambiguous or fails, the Step is classified unknown with reason audit_outcome_pending (or retains an equivalent durable pending-audit marker that recovery must classify as unknown); it is never exposed as succeeded/failed. Recovery reads GetOutcome: if the exact intended outcome exists, it finalizes the Step; if absent, it retries only the idempotent audit append for the already verified result, never the external Action; if conflicting, it fails closed as an integrity incident. If the audit outcome exists but the final Step transition failed, recovery reads the durable provisional result and audit outcome, then completes the same transition with its original command ID/digest.
 
 Audit intent failure occurs before dispatch and therefore leaves the Step undispatched; it is blocked/unavailable, not unknown external outcome. Audit intent lookup/append replay must compare the complete event digest. A CriticalOutcome with CriticalUnknown is used only when action-specific reconciliation establishes that the external result is genuinely unknown; absence of an outcome record is not itself an outcome.
+
+## Phase 4 implementation notes (2026-12-08)
+
+- An `unknown` or `interrupted` Step has no transition into `verification_pending` (ADR-0046 §5). Recovery therefore does not record a provisional result for such a Step: the freshly verified result is carried by the reconciliation command that follows the idempotent Critical Audit append. If the process stops between the append and the finalization, the immutable Critical Audit outcome is the durable verified result and finalizes the Step; a durable provisional result must still equal it exactly. The Action is never invoked again.
+- `unknown` to `succeeded`/`failed` binds the reconciliation evidence as the Attempt outcome when no provider response was recorded; a provider result is never invented. File and PostgreSQL behave identically, and the step-level evidence and audit event are attached for every settled outcome.
+- A provisional result is stored in the immutable Attempt outcome reference with its result, resource revision, verification time and safe reason code, so recovery can re-append the audit outcome without calling the Action.
+- The production Security Gate revalidates Plan integrity, tenant ownership, commit expiry, the Phase 4 allowlist, the approval bound to the exact Plan and the durable facts before every claim and before every potential side effect. It never uses a browser session or the logged-in initiator for Web; the Desktop limitation is open item 1 of ADR-0052.
