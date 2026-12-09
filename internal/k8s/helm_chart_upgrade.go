@@ -264,7 +264,7 @@ func (m *Manager) PreviewHelmChartUpgrade(req HelmChartUpgradeRequest) (*HelmCha
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(m.baseCtx(), 90*time.Second)
 	defer cancel()
 
 	rev, err := m.latestHelmRevision(req.Namespace, req.Name)

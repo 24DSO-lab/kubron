@@ -28,12 +28,11 @@
 
 <script lang="ts" setup>
 import { onMounted, onUnmounted, ref } from 'vue'
-import { timeAgo } from '../overview/format'
 import { badgeClass } from '../../resources/status'
 import { callApp } from '../../platform/api'
 
 const props = defineProps<{ resource: any }>()
-const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void }>()
+defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void }>()
 
 interface EventRow {
   uid: string

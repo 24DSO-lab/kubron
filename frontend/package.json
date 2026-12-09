@@ -14,27 +14,31 @@
     "test:e2e": "playwright test",
     "test:e2e:pg": "playwright test -c playwright.pg.config.ts",
     "test:e2e:ha": "playwright test -c playwright.ha.config.ts",
-    "i18n:check": "node ../scripts/i18n-check.mjs"
+    "i18n:check": "node ../scripts/i18n-check.mjs",
+    "lint": "eslint ."
   },
   "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "chart.js": "^4.6.2",
     "modern-screenshot": "4.7.0",
-
     "monaco-editor": "^0.58.0",
     "vue": "^3.5.47",
     "vue-chartjs": "^5.3.7",
-    "vue-i18n": "^11.4.25",
-
-    "@xterm/xterm": "^6.0.0",
-    "@xterm/addon-fit": "^0.11.0"
+"vue-i18n": "^11.4.25"
   },
   "overrides": {
     "dompurify": "3.5.1"
   },
   "devDependencies": {
+"@eslint/js": "^9.39.5",
     "@playwright/test": "^1.65.2",
     "@vitejs/plugin-vue": "^6.1.1",
+    "eslint": "^9.39.5",
+    "eslint-plugin-vue": "^10.13.0",
+    "globals": "^17.15.0",
     "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0",
     "vite": "^8.4.1",
     "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"

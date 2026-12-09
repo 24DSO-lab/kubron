@@ -116,7 +116,7 @@ func (m *Manager) PreviewHelmUpgrade(namespace, name, valuesYAML string) (*HelmU
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(m.baseCtx(), 60*time.Second)
 	defer cancel()
 
 	cur, next, curVals, err := m.helmUpgrade(ctx, namespace, name, nil, vals, true, nil)

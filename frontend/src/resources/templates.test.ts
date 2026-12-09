@@ -83,7 +83,7 @@ describe('manifestTemplate: namespace', () => {
       'storageclass','ingressclass','priorityclass','runtimeclass','lease','application','appproject']
     for (const id of ids) {
       const y = manifestTemplate(def(id, id, true))!
-      expect(y, id).toMatch(/^apiVersion: \S+\nkind: \S+\nmetadata:\n  name: new-[a-z0-9-]+\n/)
+      expect(y, id).toMatch(/^apiVersion: \S+\nkind: \S+\nmetadata:\n {2}name: new-[a-z0-9-]+\n/)
       expect(y, id).not.toMatch(/namespace:\s*$/m)
     }
   })

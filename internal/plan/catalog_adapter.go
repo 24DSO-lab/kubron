@@ -57,7 +57,7 @@ func (a CatalogAdapter) NormalizeOperation(ctx context.Context, operation Operat
 	}
 	out := OperationPayload{Operation: operation, Actions: make([]ActionInput, 0, len(inputs))}
 	for i, ar := range op.ActionRefs {
-		in := inputs[i]
+		in := inputs[i] //nolint:gosec // G602: len(inputs) == len(op.ActionRefs) is checked above
 		if in.Action.ID != ar.ID || in.Action.Version != ar.Version {
 			return OperationPayload{}, "", fmt.Errorf("%w: operation action order", ErrInvalid)
 		}

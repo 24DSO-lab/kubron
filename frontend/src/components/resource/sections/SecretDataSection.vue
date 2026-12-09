@@ -43,7 +43,7 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, reactive, onMounted } from 'vue'
+import { computed, reactive, onMounted } from 'vue'
 import K8sIcon from '../../icons/K8sIcon.vue'
 import { callApp } from '../../../resources/wails'
 import { useNotifications } from '../../../composables/useNotifications'

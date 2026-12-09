@@ -105,6 +105,7 @@
 
     <!-- Дополнительные вкладки из определения ресурса -->
     <template v-for="t in tabList" #[t.slot]>
+      <!-- eslint-disable-next-line vue/valid-v-for -- слот динамический: ключом слота служит его имя -->
       <component :is="tabComponents[t.id]" :resource="resource" @open="onOpen" />
     </template>
 

@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest'
 const sources = import.meta.glob<string>('/src/**/*.{ts,vue}', { query: '?raw', import: 'default', eager: true })
 const html = import.meta.glob<string>('/index.html', { query: '?raw', import: 'default', eager: true })
 
-// Единственные места с v-html: оба экранируют &, < и > перед выводом (LogsView — ещё и кавычки).
+// Единственные места с v-html: оба экранируют &, < и > перед выводом (LogsView через logHighlight.ts — ещё и кавычки).
 const V_HTML_ALLOWED = new Set([
   '/src/components/utils/LogsView.vue',
   '/src/components/resource/sections/CodeBlockSection.vue',
@@ -28,7 +28,11 @@ describe('источники совместимы с CSP и не выводят 
   })
 
   it('проверенные v-html экранируют вывод', () => {
-    expect(sources['/src/components/utils/LogsView.vue']).toMatch(/function escapeHtml[\s\S]*&amp;[\s\S]*&lt;[\s\S]*&gt;/)
+    // LogsView выводит только результат highlightMatches, а тот экранирует каждый кусок текста (logHighlight.ts)
+    const logs = sources['/src/components/utils/LogsView.vue']
+    expect(logs).toMatch(/v-html="highlightedLogs"/)
+    expect(logs).toMatch(/highlightedLogs = computed\(\(\) => highlightMatches\(/)
+    expect(sources['/src/components/utils/logHighlight.ts']).toMatch(/function escapeHtml[\s\S]*&amp;[\s\S]*&lt;[\s\S]*&gt;[\s\S]*&quot;[\s\S]*&#39;/)
     expect(sources['/src/components/resource/sections/CodeBlockSection.vue']).toMatch(/const esc = .*&amp;.*&lt;.*&gt;/)
   })
 

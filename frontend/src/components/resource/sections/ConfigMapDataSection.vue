@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <template>
   <div v-if="entries.length" class="rd-wide cm-data">
-    <div v-for="[key, val] in entries" :key="key" class="cm-data-item">
+    <div v-for="[key] in entries" :key="key" class="cm-data-item">
       <div class="cm-data-header">
         <div class="cm-data-key">{{ key }}</div>
       </div>
@@ -55,7 +55,6 @@ function detectLanguage(val: string): string {
     try { JSON.parse(trimmed); return 'json' } catch { /* not valid JSON */ }
   }
   // YAML: key: value lines, lists with -, comments with #
-  const yamlLine = /^(?:[^\s#][^:]*:\s?.*|[-#]\s?.*)$/m
   const yamlLike = (trimmed.match(/^[^\s#][^:]*:/gm) || []).length >= 1
   if (yamlLike) return 'yaml'
   // ENV: KEY=value lines

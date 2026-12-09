@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -22,6 +23,13 @@ import (
 
 // maxRPCBody — предел тела запроса (манифесты YAML крупные, но не мегабайты).
 const maxRPCBody = 4 << 20
+
+// rpcBodyReadTimeout — сколько клиенту дано на то, чтобы прислать тело запроса RPC. Размер тела ограничен
+// maxRPCBody, а время нет: без срока клиент, который шлёт тело по байту в минуту, держал бы соединение и
+// горутину неограниченно долго. Общий ReadTimeout у http.Server не задан намеренно: он действовал бы и на
+// WebSocket и потоки на том же сервере, поэтому срок ставится только на чтение тела, а после него снимается.
+// Переменная, а не константа: тест подменяет срок на короткий.
+var rpcBodyReadTimeout = 60 * time.Second
 
 type rpcError struct {
 	Code    string `json:"code"`
@@ -134,8 +142,24 @@ func RPCHandler(d *Dispatcher, g *Guard) http.Handler {
 			}
 		}
 
+		// Срок на чтение тела (ADR-0020). Ошибка установки срока (ResponseWriter без поддержки, например в тестах)
+		// не мешает запросу: тогда действует только ограничение размера.
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(time.Now().Add(rpcBodyReadTimeout))
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRPCBody))
+		if err == nil {
+			_ = rc.SetReadDeadline(time.Time{}) // срок относится к чтению тела; выполнение метода им не ограничивается
+		} else {
+			// Тело дочитано не до конца: просим закрыть соединение после ответа. Иначе net/http перед ответом пытается
+			// выбросить остаток тела и ждёт клиента, а срок чтения уже сброшен или истёк.
+			w.Header().Set("Connection", "close")
+		}
 		if err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				writeError(w, http.StatusRequestTimeout, "bad_request", "request body was not received in time")
+				return
+			}
 			writeError(w, http.StatusRequestEntityTooLarge, "bad_request", "request body is too large or could not be read")
 			return
 		}

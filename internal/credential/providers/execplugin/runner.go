@@ -77,7 +77,7 @@ func (osRunner) Run(ctx context.Context, c Command) (Output, error) {
 	stdout.limit, stdout.fail = MaxStdoutBytes, true
 	stderr.limit = maxStderrBytes
 
-	cmd := exec.CommandContext(ctx, c.Path, c.Args...)
+	cmd := exec.CommandContext(ctx, c.Path, c.Args...) //nolint:gosec // G204: the command comes from a kubeconfig exec block that the user approved (desktop only)
 	cmd.Env = c.Env
 	cmd.Stdin = nil // the null device: the plugin is never interactive here
 	cmd.Stdout = &stdout

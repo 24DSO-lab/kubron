@@ -21,7 +21,6 @@
 
 <script lang="ts" setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -33,7 +32,6 @@ import { useTheme } from '../../composables/useTheme'
 import { terminalPalette } from '../../composables/themePalettes'
 
 const props = defineProps<{ tab: TerminalTab; active: boolean }>()
-const { t } = useI18n()
 const { resolved: appTheme } = useTheme()
 
 const DEFAULT_COLS = 80

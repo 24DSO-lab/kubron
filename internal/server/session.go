@@ -747,7 +747,7 @@ func (g *Guard) token(r *http.Request) string {
 }
 
 func (g *Guard) setCookie(w http.ResponseWriter, r *http.Request, token string, ttl time.Duration) {
-	c := &http.Cookie{
+	c := &http.Cookie{ //nolint:gosec // G124: Secure follows the scheme of the request (g.secure); the cookie is HttpOnly and SameSite=Lax
 		Name: cookieName, Value: token, Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: g.secure(r),
 	}

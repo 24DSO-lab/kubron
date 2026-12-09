@@ -38,7 +38,7 @@ export function useClusterConnection(deps: {
 }) {
   const {
     clusters, activeClusterId,
-    namespaces, currentView,
+    currentView,
     connectToCluster, loadNamespaces, restoreNamespaces, refreshData,
     k8sDisconnect, loadClusters,
     pickKubeconfigFile, addClusterFromFile, addClusterFromText, addInCluster,

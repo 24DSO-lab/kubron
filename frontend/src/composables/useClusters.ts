@@ -133,7 +133,9 @@ async function autoConnect() {
         return true
       }
     }
-  } catch (e) {}
+  } catch {
+    // сохранённого кластера нет или он недоступен: остаёмся на экране выбора
+  }
   return false
 }
 

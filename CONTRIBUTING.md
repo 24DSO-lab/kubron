@@ -83,7 +83,7 @@ different license (including GPL/AGPL/SSPL) cannot be added without discussion.
 ```
 gofmt -l .
 go vet ./... && go test -race ./internal/...
-cd frontend && npm test && npm run i18n:check
+cd frontend && npm test && npm run i18n:check && npm run lint
 ```
 
 ## Branches
