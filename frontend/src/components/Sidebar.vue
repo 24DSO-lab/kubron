@@ -38,7 +38,7 @@
       <!-- Settings -->
       <div class="nav-separator"></div>
       <div :class="['nav-item', { active: currentView === 'settings' }]" @click="emit('navigate', 'settings')">
-        <span class="nav-icon">⚙️</span> {{ $t('nav.settings') }}
+        <span class="nav-icon"></span> {{ $t('nav.settings') }}
       </div>
       <div v-if="capabilities.teams" :class="['nav-item', { active: currentView === 'teams' }]"
         @click="emit('navigate', 'teams')">
@@ -46,15 +46,15 @@
       </div>
       <div :class="['nav-item', { active: currentView === 'incidents' }]" data-testid="nav-incidents"
         @click="emit('navigate', 'incidents')">
-        <span class="nav-icon">🩺</span> {{ $t('nav.incidents') }}
+        <span class="nav-icon"></span> {{ $t('nav.incidents') }}
       </div>
       <div v-if="can(Perm.UsersManage)" :class="['nav-item', { active: currentView === 'users' }]"
         @click="emit('navigate', 'users')">
-        <span class="nav-icon">👥</span> {{ $t('nav.users') }}
+        <span class="nav-icon"></span> {{ $t('nav.users') }}
       </div>
       <div v-if="can(Perm.AuditRead)" :class="['nav-item', { active: currentView === 'audit' }]"
         @click="emit('navigate', 'audit')">
-        <span class="nav-icon">📜</span> {{ $t('nav.audit') }}
+        <span class="nav-icon"></span> {{ $t('nav.audit') }}
       </div>
       <NavGroupNode
         v-if="lifecycleGroup"

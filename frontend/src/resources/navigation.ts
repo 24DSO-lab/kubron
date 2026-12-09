@@ -17,17 +17,18 @@ export interface NavGroupMeta {
 }
 
 export const NAV_GROUPS: Record<NavGroupId, NavGroupMeta> = {
-  workloads: { title: 'nav.groups.workloads', expanded: true },
+  // При открытии программы все группы первого уровня свёрнуты; пользователь раскрывает нужную самостоятельно.
+  workloads: { title: 'nav.groups.workloads', expanded: false },
   config: { title: 'nav.groups.config', expanded: false },
   'audit-compliance': {
     title: 'nav.groups.auditCompliance',
-    expanded: true,
+    expanded: false,
     views: [
       { view: 'readiness', label: 'nav.views.readiness' },
       { view: 'baseline', label: 'nav.views.baseline' },
     ],
   },
-  network: { title: 'nav.groups.network', expanded: true },
+  network: { title: 'nav.groups.network', expanded: false },
   storage: { title: 'nav.groups.storage', expanded: false },
   helm: {
     title: 'nav.groups.helm',
@@ -41,14 +42,14 @@ export const NAV_GROUPS: Record<NavGroupId, NavGroupMeta> = {
   access: { title: 'nav.groups.access', expanded: false },
   argocd: {
     title: 'nav.groups.argocd',
-    expanded: true,
+    expanded: false,
     requires: 'argocd',
     views: [{ view: 'argo-dashboard', label: 'nav.views.argoDashboard' }],
   },
   'argocd-settings': { title: 'nav.groups.argocdSettings', expanded: false, parent: 'argocd' },
   flux: {
     title: 'nav.groups.flux',
-    expanded: true,
+    expanded: false,
     requires: 'flux',
     views: [{ view: 'flux-dashboard', label: 'nav.views.fluxDashboard' }],
   },

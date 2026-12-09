@@ -118,7 +118,8 @@ body {
 .nav-group-title { font-size: 12px; }
 
 .nav-group-items {
-  padding-left: 12px;
+  /* пункты второго и глубже уровней выровнены по левому краю с пунктами первого уровня */
+  padding-left: 0;
 }
 
 /* Nav Item */
