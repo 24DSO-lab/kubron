@@ -34,14 +34,17 @@ const (
 type FactKind string
 
 const (
-	FactLocalUser          FactKind = "local-user"
-	FactLocalUserRBAC      FactKind = "local-user-rbac"
-	FactPlan               FactKind = "plan"
-	FactPlanBinding        FactKind = "plan-binding"
-	FactPlanRevisionFence  FactKind = "plan-revision-fence"
-	FactCatalog            FactKind = "catalog"
-	FactCluster            FactKind = "cluster"
-	FactClusterCredentials FactKind = "cluster-credentials"
+	FactLocalUser              FactKind = "local-user"
+	FactLocalUserRBAC          FactKind = "local-user-rbac"
+	FactPlan                   FactKind = "plan"
+	FactPlanBinding            FactKind = "plan-binding"
+	FactPlanRevisionFence      FactKind = "plan-revision-fence"
+	FactCatalog                FactKind = "catalog"
+	FactCluster                FactKind = "cluster"
+	FactClusterCredentials     FactKind = "cluster-credentials"
+	FactAutonomyPolicy         FactKind = "autonomy-policy"
+	FactAutonomyProfile        FactKind = "autonomy-profile"
+	FactAutonomyBinding        FactKind = "autonomy-binding"
 )
 
 // Fact is a durable fact that can be revalidated against the authoritative state.
@@ -117,6 +120,33 @@ type ClusterCredentialsFact struct {
 
 func (f ClusterCredentialsFact) Kind() FactKind { return FactClusterCredentials }
 func (f ClusterCredentialsFact) Key() string    { return "cluster-credentials/" + f.ClusterID }
+
+// AutonomyPolicyFact represents an autonomy policy fact.
+type AutonomyPolicyFact struct {
+	PolicyID string
+	Revision uint64
+}
+
+func (f AutonomyPolicyFact) Kind() FactKind { return FactAutonomyPolicy }
+func (f AutonomyPolicyFact) Key() string    { return "autonomy-policy/" + f.PolicyID + "/" + strconv.FormatUint(f.Revision, 10) }
+
+// AutonomyProfileFact represents an autonomy profile fact.
+type AutonomyProfileFact struct {
+	ProfileID string
+	Revision  uint64
+}
+
+func (f AutonomyProfileFact) Kind() FactKind { return FactAutonomyProfile }
+func (f AutonomyProfileFact) Key() string    { return "autonomy-profile/" + f.ProfileID + "/" + strconv.FormatUint(f.Revision, 10) }
+
+// AutonomyBindingFact represents an autonomy binding fact.
+type AutonomyBindingFact struct {
+	BindingID string
+	Revision  uint64
+}
+
+func (f AutonomyBindingFact) Kind() FactKind { return FactAutonomyBinding }
+func (f AutonomyBindingFact) Key() string    { return "autonomy-binding/" + f.BindingID + "/" + strconv.FormatUint(f.Revision, 10) }
 
 // Facts revalidates the durable facts a committed Plan was bound to (revisions of policy,
 // profile, bindings, identity, credential binding, grants, delegation, target and catalog).

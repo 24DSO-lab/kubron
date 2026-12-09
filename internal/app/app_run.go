@@ -1,0 +1,261 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/run/engine/production"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
+)
+
+// runPermissionForAction returns the permission required for each Run RPC.
+// Owner scoping differs by runtime (Desktop vs Web), but the permission required for each Run RPC never does.
+func runPermissionForAction(action string) (auth.Permission, error) {
+	switch action {
+	case "CreateRun":
+		return auth.PermOperate, nil
+	default:
+		return "", run.ErrForbidden
+	}
+}
+
+// desktopRunAuthorizer implements run.RunAuthorizer for the Desktop runtime.
+// It authorizes Run creation against the local organization owner and the current local user.
+type desktopRunAuthorizer struct{ app *App }
+
+func (d desktopRunAuthorizer) AuthorizeCreateRun(ctx context.Context, requester plan.ActorRef, owner run.OwnerScope, planID string) error {
+	if ctx.Err() != nil {
+		return run.ErrUnavailable
+	}
+	localOwner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	if d.app == nil || owner != localOwner || requester.Kind != "user" || requester.Validate() != nil || d.app.auth == nil {
+		return run.ErrForbidden
+	}
+	user, err := d.app.auth.Current()
+	if err != nil || user == nil || user.ID != requester.ID || user.Disabled || user.MustChangePassword {
+		return run.ErrForbidden
+	}
+	required, err := runPermissionForAction("CreateRun")
+	if err != nil {
+		return err
+	}
+	for _, permission := range user.Permissions {
+		if !auth.KnownPermission(permission) {
+			return run.ErrUnavailable
+		}
+		if permission == required {
+			return nil
+		}
+	}
+	return run.ErrForbidden
+}
+
+// webRunAuthorizer implements run.RunAuthorizer for the Web runtime.
+// It authorizes Run creation against the PostgreSQL organization/team owner and the current authenticated user.
+type webRunAuthorizer struct{ app *App }
+
+func (w webRunAuthorizer) AuthorizeCreateRun(ctx context.Context, requester plan.ActorRef, owner run.OwnerScope, planID string) error {
+	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || owner.Validate() != nil || requester.Kind != string(identity.ActorUser) {
+		return run.ErrForbidden
+	}
+	user, err := w.app.auth.Current()
+	if err != nil || user == nil || user.ID != requester.ID || user.Disabled || user.MustChangePassword {
+		return run.ErrForbidden
+	}
+	required, err := runPermissionForAction("CreateRun")
+	if err != nil {
+		return err
+	}
+	pg, ok := w.app.postgresStore()
+	if !ok {
+		return run.ErrForbidden
+	}
+	switch owner.Kind {
+	case plan.OwnerTeam:
+		if owner.TeamID == "" || owner.TeamID != pg.OrgID() {
+			return run.ErrForbidden
+		}
+		member := false
+		for _, teamID := range w.app.auth.TeamsWith(required) {
+			if teamID == owner.TeamID {
+				member = true
+				break
+			}
+		}
+		if !member {
+			return run.ErrForbidden
+		}
+	case plan.OwnerOrganization:
+		// Organization-owned Plans are visible only to Organization Admins.
+		if _, err := w.app.auth.Check(auth.PermUsersManage); err != nil {
+			return run.ErrForbidden
+		}
+		if owner.OrganizationID != pg.OrgID() {
+			return run.ErrForbidden
+		}
+	default:
+		return run.ErrForbidden
+	}
+	return nil
+}
+
+// desktopPhase4ActionValidator implements run.Phase4ActionValidator for the Desktop runtime.
+// It uses the production execution allowlist (empty in Phase 4).
+type desktopPhase4ActionValidator struct{ registry *production.Registry }
+
+func (d desktopPhase4ActionValidator) ValidatePhase4Action(ctx context.Context, catalogVersion string, action plan.ActionRef) error {
+	if d.registry == nil || !d.registry.Allowed(action) {
+		return run.ErrPlanMismatch // treated as unsafe action
+	}
+	return nil
+}
+
+// webPhase4ActionValidator implements run.Phase4ActionValidator for the Web runtime.
+// It uses the production execution allowlist (empty in Phase 4).
+type webPhase4ActionValidator struct{ registry *production.Registry }
+
+func (w webPhase4ActionValidator) ValidatePhase4Action(ctx context.Context, catalogVersion string, action plan.ActionRef) error {
+	if w.registry == nil || !w.registry.Allowed(action) {
+		return run.ErrPlanMismatch // treated as unsafe action
+	}
+	return nil
+}
+
+// CreateRun creates a new Run from a committed Plan.
+// The caller must have the PermOperate permission (enforced by the authorizer).
+// The Plan must be committed, approved, and match the provided digest.
+// Returns the created Run receipt with the Run and its Steps.
+func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
+	if a == nil || a.auth == nil {
+		return run.CreateRunReceipt{}, run.ErrForbidden
+	}
+
+	// Get current user (requester)
+	user, err := a.auth.Current()
+	if err != nil || user == nil || user.Disabled || user.MustChangePassword {
+		return run.CreateRunReceipt{}, run.ErrForbidden
+	}
+	requester := plan.ActorRef{Kind: "user", ID: user.ID}
+	if requester.Validate() != nil {
+		return run.CreateRunReceipt{}, run.ErrForbidden
+	}
+
+	var (
+		plans      run.PlanReader
+		authorizer run.RunAuthorizer
+		actions    run.Phase4ActionValidator
+		runs       run.RunRepository
+	)
+
+	if a.webPlan {
+		// Web runtime: use PostgreSQL store
+		pg, ok := a.postgresStore()
+		if !ok || pg == nil {
+			return run.CreateRunReceipt{}, run.ErrUnavailable
+		}
+		planRepo, err := pg.PlanRepository()
+		if err != nil {
+			return run.CreateRunReceipt{}, run.ErrUnavailable
+		}
+		runRepo, err := pg.RunRepository()
+		if err != nil {
+			return run.CreateRunReceipt{}, run.ErrUnavailable
+		}
+		plans = planRepo
+		runs = runRepo
+		authorizer = webRunAuthorizer{app: a}
+		actions = webPhase4ActionValidator{registry: production.Production()}
+	} else {
+		// Desktop runtime: use File graph
+		graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+		if !ok || a.store == nil {
+			return run.CreateRunReceipt{}, run.ErrUnavailable
+		}
+		graph := graphStore.Phase3Graph()
+		if graph == nil || graph.Plans == nil || graph.Runs == nil {
+			return run.CreateRunReceipt{}, run.ErrUnavailable
+		}
+		if a.planCatalog == nil {
+			return run.CreateRunReceipt{}, run.ErrUnavailable
+		}
+		plans = graph.Plans
+		runs = graph.Runs
+		authorizer = desktopRunAuthorizer{app: a}
+		actions = desktopPhase4ActionValidator{registry: production.Production()}
+	}
+
+	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{
+		Plans:      plans,
+		Authorizer: authorizer,
+		Actions:    actions,
+		Runs:       runs,
+		Clock:      time.Now,
+		NewID:      run.NewID,
+	})
+	if err != nil {
+		slog.Error("run: failed to create CreateRunService", "error", err)
+		return run.CreateRunReceipt{}, run.ErrUnavailable
+	}
+
+	// Determine the owner scope
+	var owner run.OwnerScope
+	if a.webPlan {
+		pg, _ := a.postgresStore()
+		if pg != nil {
+			owner = run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()}
+		}
+	} else {
+		owner = run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	}
+	if owner.Validate() != nil {
+		return run.CreateRunReceipt{}, run.ErrForbidden
+	}
+
+	// Get the Plan's provenance for the command
+	// We need to read the Plan first to get its provenance
+	p, err := plans.GetPlan(ctx, owner, planID)
+	if err != nil {
+		return run.CreateRunReceipt{}, run.ErrPlanMismatch
+	}
+	if p.ID != planID || run.Digest(p.Digest) != planDigest {
+		return run.CreateRunReceipt{}, run.ErrPlanMismatch
+	}
+
+	cmd := run.CreateRunCommand{
+		Owner:          owner,
+		PlanID:         planID,
+		PlanDigest:     planDigest,
+		Provenance:     p.Payload.Provenance,
+		RequestedBy:    requester,
+		IdempotencyKey: idempotencyKey,
+		CorrelationRef: correlationRef,
+	}
+
+	receipt, err := svc.CreateRun(ctx, cmd)
+	if err != nil {
+		return run.CreateRunReceipt{}, err
+	}
+
+	// Record audit event for Run creation
+	if a.audit != nil {
+		a.audit.Record(audit.Event{
+			User:   requester.ID,
+			Action: "CreateRun",
+			Result: audit.ResultOK,
+			Detail: "plan=" + planID + " run=" + string(receipt.Run().ID()) + " idempotency=" + string(idempotencyKey),
+			Source: "desktop",
+		})
+	}
+
+	return receipt, nil
+}

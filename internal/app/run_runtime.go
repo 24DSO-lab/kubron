@@ -14,6 +14,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -226,6 +227,12 @@ type DesktopRunRuntimeDeps struct {
 	UserStore interface {
 		GetLocalUserForBackgroundCheck(userID string) (*auth.LocalUserInfo, error)
 	}
+	// Autonomy is the PolicyLister for autonomy policy revalidation.
+	Autonomy autonomy.PolicyLister
+	// Profiles is the ProfileLister for autonomy profile revalidation.
+	Profiles autonomy.ProfileLister
+	// Bindings is the BindingLister for autonomy binding revalidation.
+	Bindings autonomy.BindingLister
 	Recorder audit.CriticalRecorder
 	Catalog  *actioncatalog.Catalog
 }
@@ -250,8 +257,9 @@ func newDesktopRunRuntime(d DesktopRunRuntimeDeps, registry *production.Registry
 // calling buildRunRuntime; production code never does.
 func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 	g := d.Graph
-	if g == nil || g.Runs == nil || g.Plans == nil || g.Coord == nil || d.CurrentUser == nil || d.UserStore == nil || d.Recorder == nil || d.Catalog == nil {
-		return runRuntimeParts{}, errors.New("run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required")
+	if g == nil || g.Runs == nil || g.Plans == nil || g.Coord == nil || d.CurrentUser == nil || d.UserStore == nil ||
+		d.Autonomy == nil || d.Profiles == nil || d.Bindings == nil || d.Recorder == nil || d.Catalog == nil {
+		return runRuntimeParts{}, errors.New("run engine runtime: the Desktop File graph, local sign-in, UserStore, Autonomy, Profiles, Bindings and Action Catalog are required")
 	}
 	// The Desktop revision source is the shared File fence plus the local user and catalog
 	// digest. It does not widen anything: any stale or unavailable fact denies execution.
@@ -265,12 +273,15 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		RequireLocalUser: true,
 		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
 	}
-	// Per-fact revalidator for full 7-domain + catalog validation against phase3file graph.
+	// Per-fact revalidator for full 7-domain + catalog + autonomy validation against phase3file graph.
 	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
 		Graph:          g,
 		UserStore:      d.UserStore,
 		CatalogVersion: catalogVersion,
 		FenceValidator: fenceValidator,
+		Autonomy:       d.Autonomy,
+		Profiles:       d.Profiles,
+		Bindings:       d.Bindings,
 	})
 	facts, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -55,6 +56,19 @@ type rrDesktopProcess struct {
 	deps  DesktopRunRuntimeDeps
 }
 
+// rrAutonomy is a minimal autonomy lister for tests.
+type rrAutonomy struct{}
+
+func (rrAutonomy) ListPolicies(ctx context.Context, owner autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Policy, error) {
+	return nil, nil
+}
+func (rrAutonomy) ListProfiles(ctx context.Context, owner autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Profile, error) {
+	return nil, nil
+}
+func (rrAutonomy) ListBindings(ctx context.Context, owner autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Binding, error) {
+	return nil, nil
+}
+
 func rrOpenDesktop(t *testing.T, root string, sealer *credential.Sealer, catalog *actioncatalog.Catalog) *rrDesktopProcess {
 	t.Helper()
 	lock, err := fileprocesslock.Open(root)
@@ -80,8 +94,19 @@ func rrOpenDesktop(t *testing.T, root string, sealer *credential.Sealer, catalog
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Autonomy listers for autonomy fact revalidation.
+	autonomyLister := rrAutonomy{}
 	p := &rrDesktopProcess{lock: lock, graph: graph,
-		deps: DesktopRunRuntimeDeps{Graph: graph, CurrentUser: rrNoSession, UserStore: authSvc, Recorder: recorder, Catalog: catalog}}
+		deps: DesktopRunRuntimeDeps{
+			Graph:          graph,
+			CurrentUser:    rrNoSession,
+			UserStore:      authSvc,
+			Autonomy:       autonomyLister,
+			Profiles:       autonomyLister,
+			Bindings:       autonomyLister,
+			Recorder:       recorder,
+			Catalog:        catalog,
+		}}
 	t.Cleanup(p.closeProcess)
 	return p
 }
@@ -172,11 +197,14 @@ func TestDesktopRunRuntimeIsProcessOwnedAndHoldsTheDataRootLockWhileRunning(t *t
 func TestDesktopRunRuntimeRejectsMissingDependencies(t *testing.T) {
 	proc := rrOpenDesktop(t, t.TempDir(), rrSealer(t), rrCatalog(t))
 	for name, mutate := range map[string]func(*DesktopRunRuntimeDeps){
-		"graph":     func(d *DesktopRunRuntimeDeps) { d.Graph = nil },
-		"session":   func(d *DesktopRunRuntimeDeps) { d.CurrentUser = nil },
-		"userstore": func(d *DesktopRunRuntimeDeps) { d.UserStore = nil },
-		"recorder":  func(d *DesktopRunRuntimeDeps) { d.Recorder = nil },
-		"catalog":   func(d *DesktopRunRuntimeDeps) { d.Catalog = nil },
+		"graph":      func(d *DesktopRunRuntimeDeps) { d.Graph = nil },
+		"session":    func(d *DesktopRunRuntimeDeps) { d.CurrentUser = nil },
+		"userstore":  func(d *DesktopRunRuntimeDeps) { d.UserStore = nil },
+		"autonomy":   func(d *DesktopRunRuntimeDeps) { d.Autonomy = nil },
+		"profiles":   func(d *DesktopRunRuntimeDeps) { d.Profiles = nil },
+		"bindings":   func(d *DesktopRunRuntimeDeps) { d.Bindings = nil },
+		"recorder":   func(d *DesktopRunRuntimeDeps) { d.Recorder = nil },
+		"catalog":    func(d *DesktopRunRuntimeDeps) { d.Catalog = nil },
 	} {
 		d := proc.deps
 		mutate(&d)
