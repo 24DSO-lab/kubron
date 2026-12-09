@@ -1306,5 +1306,13 @@
   "{p0}: run is not bound to this plan": "{p0}：运行未绑定到此计划",
   "{p0}: run state {p1}": "{p0}：运行状态 {p1}",
   "{p0}: step state {p1}": "{p0}：步骤状态 {p1}",
-  "{p0}: tenant ownership": "{p0}：租户归属"
+  "{p0}: tenant ownership": "{p0}：租户归属",
+  "unknown fact kind: ": "未知事实类型：",
+  "plan requires local user binding": "计划要求本地用户绑定",
+  "catalog version mismatch": "目录版本不匹配",
+  "run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required": "执行引擎运行时：需要桌面文件图、本地登录、用户存储和操作目录",
+  "run engine security gate: nil Desktop fence validator": "执行引擎安全网关：桌面围栏校验器为空",
+  "run engine security gate: nil Desktop fact revalidator": "执行引擎安全网关：桌面事实重新校验器为空",
+  "fence validation: {p0}": "围栏校验：{p0}",
+  "fact revalidation: {p0}": "事实重新校验：{p0}"
 }

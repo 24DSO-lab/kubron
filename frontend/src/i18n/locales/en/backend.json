@@ -1306,5 +1306,13 @@
   "{p0}: run is not bound to this plan": "{p0}: run is not bound to this plan",
   "{p0}: run state {p1}": "{p0}: run state {p1}",
   "{p0}: step state {p1}": "{p0}: step state {p1}",
-  "{p0}: tenant ownership": "{p0}: tenant ownership"
+  "{p0}: tenant ownership": "{p0}: tenant ownership",
+  "unknown fact kind: ": "unknown fact kind: ",
+  "plan requires local user binding": "plan requires local user binding",
+  "catalog version mismatch": "catalog version mismatch",
+  "run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required": "run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required",
+  "run engine security gate: nil Desktop fence validator": "run engine security gate: nil Desktop fence validator",
+  "run engine security gate: nil Desktop fact revalidator": "run engine security gate: nil Desktop fact revalidator",
+  "fence validation: {p0}": "fence validation: {p0}",
+  "fact revalidation: {p0}": "fact revalidation: {p0}"
 }

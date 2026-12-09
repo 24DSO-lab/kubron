@@ -1306,5 +1306,13 @@
   "{p0}: run is not bound to this plan": "{p0}: Run не привязан к этому плану",
   "{p0}: run state {p1}": "{p0}: состояние Run {p1}",
   "{p0}: step state {p1}": "{p0}: состояние шага {p1}",
-  "{p0}: tenant ownership": "{p0}: принадлежность арендатору"
+  "{p0}: tenant ownership": "{p0}: принадлежность арендатору",
+  "unknown fact kind: ": "неизвестный вид факта: ",
+  "plan requires local user binding": "план требует привязку локального пользователя",
+  "catalog version mismatch": "несоответствие версии каталога",
+  "run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required": "среда движка выполнения: нужны файловый граф Desktop, локальный вход, хранилище пользователей и каталог действий",
+  "run engine security gate: nil Desktop fence validator": "шлюз безопасности движка выполнения: не задан проверяющий ограждения Desktop",
+  "run engine security gate: nil Desktop fact revalidator": "шлюз безопасности движка выполнения: не задан перепроверяющий факты Desktop",
+  "fence validation: {p0}": "проверка ограждения: {p0}",
+  "fact revalidation: {p0}": "перепроверка факта: {p0}"
 }
