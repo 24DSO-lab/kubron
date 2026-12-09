@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -28,6 +29,92 @@ const (
 	defaultDecisionTTL = 30 * time.Second
 	maxDecisionTTL     = time.Minute
 )
+
+// FactKind identifies a durable fact kind for revalidation.
+type FactKind string
+
+const (
+	FactLocalUser           FactKind = "local-user"
+	FactLocalUserRBAC       FactKind = "local-user-rbac"
+	FactPlan                FactKind = "plan"
+	FactPlanBinding         FactKind = "plan-binding"
+	FactPlanRevisionFence   FactKind = "plan-revision-fence"
+	FactCatalog             FactKind = "catalog"
+	FactCluster             FactKind = "cluster"
+	FactClusterCredentials  FactKind = "cluster-credentials"
+)
+
+// Fact is a durable fact that can be revalidated against the authoritative state.
+type Fact interface {
+	Kind() FactKind
+	Key() string
+}
+
+// LocalUserFact represents a local user fact.
+type LocalUserFact struct {
+	UserID string
+}
+
+func (f LocalUserFact) Kind() FactKind { return FactLocalUser }
+func (f LocalUserFact) Key() string    { return "local-user/" + f.UserID }
+
+// LocalUserRBACFact represents a local user RBAC digest fact.
+type LocalUserRBACFact struct {
+	UserID string
+}
+
+func (f LocalUserRBACFact) Kind() FactKind { return FactLocalUserRBAC }
+func (f LocalUserRBACFact) Key() string    { return "local-user-rbac/" + f.UserID }
+
+// PlanFact represents a plan fact.
+type PlanFact struct {
+	PlanID string
+}
+
+func (f PlanFact) Kind() FactKind { return FactPlan }
+func (f PlanFact) Key() string    { return "plan/" + f.PlanID }
+
+// PlanBindingFact represents a plan binding fact.
+type PlanBindingFact struct {
+	PlanID     string
+	LocalUserID string
+}
+
+func (f PlanBindingFact) Kind() FactKind { return FactPlanBinding }
+func (f PlanBindingFact) Key() string    { return "plan-binding/" + f.PlanID }
+
+// PlanRevisionFenceFact represents a plan revision fence fact.
+type PlanRevisionFenceFact struct {
+	PlanID   string
+	Revision uint64
+}
+
+func (f PlanRevisionFenceFact) Kind() FactKind { return FactPlanRevisionFence }
+func (f PlanRevisionFenceFact) Key() string    { return "plan-revision-fence/" + f.PlanID + "/" + strconv.FormatUint(f.Revision, 10) }
+
+// CatalogFact represents a catalog fact.
+type CatalogFact struct {
+	CatalogVersion string
+}
+
+func (f CatalogFact) Kind() FactKind { return FactCatalog }
+func (f CatalogFact) Key() string    { return "catalog/" + f.CatalogVersion }
+
+// ClusterFact represents a cluster fact.
+type ClusterFact struct {
+	ClusterID string
+}
+
+func (f ClusterFact) Kind() FactKind { return FactCluster }
+func (f ClusterFact) Key() string    { return "cluster/" + f.ClusterID }
+
+// ClusterCredentialsFact represents a cluster credentials fact.
+type ClusterCredentialsFact struct {
+	ClusterID string
+}
+
+func (f ClusterCredentialsFact) Kind() FactKind { return FactClusterCredentials }
+func (f ClusterCredentialsFact) Key() string    { return "cluster-credentials/" + f.ClusterID }
 
 // Facts revalidates the durable facts a committed Plan was bound to (revisions of policy,
 // profile, bindings, identity, credential binding, grants, delegation, target and catalog).
@@ -60,6 +147,36 @@ func DesktopFacts(v plan.RevisionValidator) (Facts, error) {
 	}
 	return FactsFunc(func(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
 		return v.ValidateRevisionVector(ctx, owner, p.Payload.Revisions)
+	}), nil
+}
+
+// FactRevalidator performs per-fact validation against durable state.
+// It is implemented by the Desktop runtime (internal/app) and the Web runtime (internal/pgstore).
+type FactRevalidator interface {
+	ValidateForExecution(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error
+}
+
+// DesktopFactsWithRevalidator binds the gate to both the fence validator and the per-fact
+// revalidator. The fence validator checks the shared fence + local-user binding; the revalidator
+// performs full per-fact validation (target-group, credential-user, local-user, local-user-rbac,
+// autonomy-*, catalog) against durable state. Both must pass (fail-closed).
+func DesktopFactsWithRevalidator(fenceValidator plan.RevisionValidator, revalidator FactRevalidator) (Facts, error) {
+	if fenceValidator == nil {
+		return nil, errors.New("run engine security gate: nil Desktop fence validator")
+	}
+	if revalidator == nil {
+		return nil, errors.New("run engine security gate: nil Desktop fact revalidator")
+	}
+	return FactsFunc(func(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
+		// First: fence validation (shared fence + local-user binding)
+		if err := fenceValidator.ValidateRevisionVector(ctx, owner, p.Payload.Revisions); err != nil {
+			return fmt.Errorf("fence validation: %w", err)
+		}
+		// Second: per-fact revalidation against durable state
+		if err := revalidator.ValidateForExecution(ctx, owner, p); err != nil {
+			return fmt.Errorf("fact revalidation: %w", err)
+		}
+		return nil
 	}), nil
 }
 

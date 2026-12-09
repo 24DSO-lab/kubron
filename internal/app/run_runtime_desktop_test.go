@@ -74,8 +74,14 @@ func rrOpenDesktop(t *testing.T, root string, sealer *credential.Sealer, catalog
 	if err != nil {
 		t.Fatal(err)
 	}
+	// UserStore for background fact revalidation (local-user/local-user-rbac checks).
+	authDir := root + "/auth"
+	authSvc, err := auth.NewService(authDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	p := &rrDesktopProcess{lock: lock, graph: graph,
-		deps: DesktopRunRuntimeDeps{Graph: graph, CurrentUser: rrNoSession, Recorder: recorder, Catalog: catalog}}
+		deps: DesktopRunRuntimeDeps{Graph: graph, CurrentUser: rrNoSession, UserStore: authSvc, Recorder: recorder, Catalog: catalog}}
 	t.Cleanup(p.closeProcess)
 	return p
 }
@@ -166,10 +172,11 @@ func TestDesktopRunRuntimeIsProcessOwnedAndHoldsTheDataRootLockWhileRunning(t *t
 func TestDesktopRunRuntimeRejectsMissingDependencies(t *testing.T) {
 	proc := rrOpenDesktop(t, t.TempDir(), rrSealer(t), rrCatalog(t))
 	for name, mutate := range map[string]func(*DesktopRunRuntimeDeps){
-		"graph":    func(d *DesktopRunRuntimeDeps) { d.Graph = nil },
-		"session":  func(d *DesktopRunRuntimeDeps) { d.CurrentUser = nil },
-		"recorder": func(d *DesktopRunRuntimeDeps) { d.Recorder = nil },
-		"catalog":  func(d *DesktopRunRuntimeDeps) { d.Catalog = nil },
+		"graph":     func(d *DesktopRunRuntimeDeps) { d.Graph = nil },
+		"session":   func(d *DesktopRunRuntimeDeps) { d.CurrentUser = nil },
+		"userstore": func(d *DesktopRunRuntimeDeps) { d.UserStore = nil },
+		"recorder":  func(d *DesktopRunRuntimeDeps) { d.Recorder = nil },
+		"catalog":   func(d *DesktopRunRuntimeDeps) { d.Catalog = nil },
 	} {
 		d := proc.deps
 		mutate(&d)

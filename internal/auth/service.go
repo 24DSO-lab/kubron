@@ -5,8 +5,11 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -197,7 +200,63 @@ const missRefreshEvery = time.Second
 // Stats — счётчики защиты входа для метрик: сколько попыток отклонено блокировкой, сколько блокировок
 // началось с запуска процесса и сколько проверок и записей неудач прошло без общего хранилища (режим деградации,
 // по росту этого счётчика настраивается оповещение). Только числа: ни логинов, ни адресов.
-type Stats struct{ LoginBlocked, LockoutsStarted, SharedDegraded int64 }
+type Stats struct {
+	LoginBlocked    int64
+	LockoutsStarted int64
+	SharedDegraded  int64
+}
+
+// LocalUserRBACDigest fingerprints only authorization-relevant local user state.
+// It is stored in the Plan revision vector and re-read at commit so role/permission
+// changes outside the Phase 3 coordinator cannot leave a stale local authorization.
+func LocalUserRBACDigest(user *UserInfo) string {
+	if user == nil {
+		return ""
+	}
+	permissions := append([]Permission(nil), user.Permissions...)
+	sort.Slice(permissions, func(i, j int) bool { return permissions[i] < permissions[j] })
+	payload, err := json.Marshal(struct {
+		ID                 string
+		Role               Role
+		Permissions        []Permission
+		Disabled           bool
+		MustChangePassword bool
+	}{user.ID, user.Role, permissions, user.Disabled, user.MustChangePassword})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(payload)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// LocalUserInfo — минимальная информация о локальном пользователе для фоновой перепроверки фактов.
+// Используется SecurityGate для revalidation local-user/local-user-rbac без сессии.
+type LocalUserInfo struct {
+	ID           string
+	Active       bool // !Disabled && !MustChangePassword
+	RBACDigest   string
+}
+
+// GetLocalUserForBackgroundCheck возвращает информацию о локальном пользователе по ID без требования сессии.
+// Возвращает ErrUserNotFound, если пользователь не существует.
+// Это используется Desktop SecurityGate для перепроверки фактов local-user/local-user-rbac при выполнении Плана
+// в фоновом режиме (после выхода пользователя из системы).
+func (s *Service) GetLocalUserForBackgroundCheck(userID string) (*LocalUserInfo, error) {
+	if s == nil || s.shared == nil {
+		return nil, ErrUserNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.st.findByID(userID)
+	if u == nil {
+		return nil, ErrUserNotFound
+	}
+	return &LocalUserInfo{
+		ID:         u.ID,
+		Active:     !u.Disabled && !u.MustChangePassword,
+		RBACDigest: LocalUserRBACDigest(toInfo(u)),
+	}, nil
+}
 
 // Stats возвращает счётчики общего состояния; безопасно вызывать из любого вида.
 func (s *Service) Stats() Stats {

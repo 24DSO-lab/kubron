@@ -4,11 +4,7 @@
 package plan
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"sort"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -58,21 +54,5 @@ func IsLocalAuthorizationFailure(err error) bool {
 // It is stored in the Plan revision vector and re-read at commit so role/permission
 // changes outside the Phase 3 coordinator cannot leave a stale local authorization.
 func LocalUserRBACDigest(user *auth.UserInfo) string {
-	if user == nil {
-		return ""
-	}
-	permissions := append([]auth.Permission(nil), user.Permissions...)
-	sort.Slice(permissions, func(i, j int) bool { return permissions[i] < permissions[j] })
-	payload, err := json.Marshal(struct {
-		ID                 string
-		Role               auth.Role
-		Permissions        []auth.Permission
-		Disabled           bool
-		MustChangePassword bool
-	}{user.ID, user.Role, permissions, user.Disabled, user.MustChangePassword})
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(payload)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return auth.LocalUserRBACDigest(user)
 }

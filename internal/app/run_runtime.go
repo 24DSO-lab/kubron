@@ -222,8 +222,12 @@ type DesktopRunRuntimeDeps struct {
 	Graph *phase3file.Store
 	// CurrentUser is the local sign-in state used only to recheck the Plan's local-user binding.
 	CurrentUser func() (*auth.UserInfo, error)
-	Recorder    audit.CriticalRecorder
-	Catalog     *actioncatalog.Catalog
+	// UserStore provides session-independent access to local-user info for background fact revalidation.
+	UserStore interface {
+		GetLocalUserForBackgroundCheck(userID string) (*auth.LocalUserInfo, error)
+	}
+	Recorder audit.CriticalRecorder
+	Catalog  *actioncatalog.Catalog
 }
 
 // NewDesktopRunRuntime builds the Desktop runtime on the process-owned File graph. The worker
@@ -246,14 +250,29 @@ func newDesktopRunRuntime(d DesktopRunRuntimeDeps, registry *production.Registry
 // calling buildRunRuntime; production code never does.
 func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 	g := d.Graph
-	if g == nil || g.Runs == nil || g.Plans == nil || g.Coord == nil || d.CurrentUser == nil || d.Recorder == nil || d.Catalog == nil {
-		return runRuntimeParts{}, errors.New("run engine runtime: the Desktop File graph, local sign-in and Action Catalog are required")
+	if g == nil || g.Runs == nil || g.Plans == nil || g.Coord == nil || d.CurrentUser == nil || d.UserStore == nil || d.Recorder == nil || d.Catalog == nil {
+		return runRuntimeParts{}, errors.New("run engine runtime: the Desktop File graph, local sign-in, UserStore and Action Catalog are required")
 	}
 	// The Desktop revision source is the shared File fence plus the local user and catalog
 	// digest. It does not widen anything: any stale or unavailable fact denies execution.
-	facts, err := securitygate.DesktopFacts(plan.SharedFenceRevisionValidator{
-		Coordinator: g.Coord, CurrentUser: d.CurrentUser, RequireLocalUser: true, CatalogVersion: d.Catalog.Version,
+	catalogVersion, err := d.Catalog.Version()
+	if err != nil {
+		return runRuntimeParts{}, err
+	}
+	fenceValidator := plan.SharedFenceRevisionValidator{
+		Coordinator:     g.Coord,
+		CurrentUser:     d.CurrentUser,
+		RequireLocalUser: true,
+		CatalogVersion:  func() (string, error) { return catalogVersion, nil },
+	}
+	// Per-fact revalidator for full 7-domain + catalog validation against phase3file graph.
+	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
+		Graph:          g,
+		UserStore:      d.UserStore,
+		CatalogVersion: catalogVersion,
+		FenceValidator: fenceValidator,
 	})
+	facts, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {
 		return runRuntimeParts{}, err
 	}
