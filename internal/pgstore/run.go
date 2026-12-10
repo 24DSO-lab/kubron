@@ -1312,7 +1312,8 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 		if lease.Empty() || lease.Purpose() != runDomain.LeaseReconciliation {
 			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
 		}
-		if now.Before(lease.ExpiresAt()) {
+		takeover := !now.Before(lease.ExpiresAt())
+		if !takeover {
 			if lease.Owner() != c.WorkerID || lease.FencingToken() != c.FencingToken || lease.Revision() != c.LeaseRevision {
 				return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
 			}
@@ -1328,6 +1329,13 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 			return runDomain.ReconcileReceipt{}, settleErr
 		}
 		settle = settle.WithVerification(c.EvidenceRef, c.AuditEventID)
+		if takeover {
+			recoveryLease, leaseErr := runDomain.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, runDomain.LeaseReconciliation)
+			if leaseErr != nil {
+				return runDomain.ReconcileReceipt{}, leaseErr
+			}
+			settle = settle.WithRecoveryLease(recoveryLease)
+		}
 		next, e = step.Transition(c.ExpectedStepVersion, settle)
 		if e != nil {
 			return runDomain.ReconcileReceipt{}, e
