@@ -132,6 +132,12 @@ Action-specific preconditions: exact ClusterID and tenant ownership; exact `apps
 
 Expected postcondition is only the desired replica count on the same Deployment UID. Pod readiness, rollout completion and application health are not implied and are not success criteria for this Action. Verification must use a new API read, not the Scale object returned by the mutation call.
 
+#### HPA and controller concurrency semantics
+
+The HPA exclusion is a dispatch precondition, not a durable lock on the Deployment's replica count. The adapter must perform a fresh check and deny dispatch when a HorizontalPodAutoscaler currently targets the Deployment. However, Kubernetes does not provide an atomic transaction spanning the Deployment scale subresource and the HPA resource: an HPA can be created or changed after the check, and a controller can subsequently reconcile the replica count. A Deployment resourceVersion precondition protects the Deployment write from a stale Deployment version; it does not serialize that write against HPA creation or updates.
+
+Accordingly, the Action's postcondition and independent verification have point-in-time semantics: they establish that, at verification time, the same Deployment UID has the requested `spec.replicas`. They do not promise that this value remains stable after verification, prevent a later controller reconciliation, or guarantee a particular number of running/ready Pods. The Action must not claim persistent scaling or rollout completion. If product requirements demand a replica count that remains fixed despite HPA/controller activity, `kubernetes.deployment.scale@1` must remain excluded until a separate safe contract is designed; this Action must not attempt to disable, modify or bypass an HPA.
+
 The candidate is narrowly scoped and has a measurable postcondition, which makes it preferable for a future first implementation. It is not safe to enable merely because client-go exposes `GetScale`/`UpdateScale`: the existing Manager method uses the active interactive connection, does not implement the Engine's immutable Plan-bound execution contract, and does not independently verify the postcondition.
 
 ### 4. Explicit exclusions
