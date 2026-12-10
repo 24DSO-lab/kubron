@@ -336,7 +336,7 @@ type rrOutageInspector struct {
 
 func (r *rrOutageInspector) AdvanceRun(ctx context.Context, owner plan.OwnerScope, runID string) (engine.Run, error) {
 	advanced, err := r.Inspector.AdvanceRun(ctx, owner, runID)
-	if err == nil && r.adapter.afterAdvanceRun != nil {
+	if err == nil && advanced.State == engine.RunSucceeded && r.adapter.afterAdvanceRun != nil {
 		var hookErr error
 		r.once.Do(func() { hookErr = r.adapter.afterAdvanceRun() })
 		if hookErr != nil {
