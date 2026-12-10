@@ -1482,10 +1482,13 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	if err != nil || !replayedRun.Replayed() || replayedRun.Run().ID() != createdRun.Run().ID() {
 		t.Fatalf("production Web CreateRun idempotency replay: receipt=%+v err=%v", replayedRun, err)
 	}
-	productionRuns, err := pg2.RunRepository()
+	productionRunRepository, err := pg2.RunRepository()
 	if err != nil {
 		t.Fatalf("production Web RunRepository: %v", err)
 	}
+	// Keep the test coupled to the domain ports, not the concrete PostgreSQL type.
+	var productionRuns run.RunRepository = productionRunRepository
+	var productionSteps run.StepRepository = productionRunRepository
 	webRuntime, err := NewWebRunRuntime(pg2, catalog, RunRuntimeTuning{PollInterval: 30 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("compose production Web Run runtime: %v", err)
@@ -1498,7 +1501,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		return rrRunState(t, productionRuns, committed.Owner, string(createdRun.Run().ID())) == run.RunBlocked
 	})
 	rrStop(t, webRuntime)
-	blockedSteps, _, err := productionRuns.ListSteps(ctx, committed.Owner, createdRun.Run().ID(), run.PageCursor{}, 10)
+	blockedSteps, _, err := productionSteps.ListSteps(ctx, committed.Owner, createdRun.Run().ID(), run.PageCursor{}, 10)
 	if err != nil || len(blockedSteps) != 1 {
 		t.Fatalf("read production Web Run Steps: %+v err=%v", blockedSteps, err)
 	}
