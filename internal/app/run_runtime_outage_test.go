@@ -539,10 +539,7 @@ func (o *rrOutage) finish(t *testing.T, expectedDispatches ...int) {
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer deadline.Stop()
 	defer ticker.Stop()
-	for {
-		if o.state(t) == run.RunSucceeded {
-			break
-		}
+	for o.state(t) != run.RunSucceeded {
 		select {
 		case <-ticker.C:
 		case <-deadline.C:
