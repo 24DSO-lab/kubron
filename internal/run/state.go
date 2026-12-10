@@ -606,6 +606,10 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		next.lastFencingToken = transition.recoveryLease.fencing
 		next.lastLeaseRevision = transition.recoveryLease.revision
 	}
+	if s.state == StepInterrupted && transition.recoveryLease != nil {
+		next.lastFencingToken = transition.recoveryLease.fencing
+		next.lastLeaseRevision = transition.recoveryLease.revision
+	}
 	if s.state == StepUnknown && transition.recoveryLease != nil {
 		next.lastFencingToken = transition.recoveryLease.fencing
 		next.lastLeaseRevision = transition.recoveryLease.revision
