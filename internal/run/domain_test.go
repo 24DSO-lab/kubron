@@ -710,6 +710,33 @@ func TestInterruptedRecoveryUsesNewFencingAndPreservesDispatchClassification(t *
 	}
 }
 
+func TestInterruptedReconciliationLeaseCanBeTakenOverAfterExpiry(t *testing.T) {
+	now := testTime()
+	oldLease, _ := NewLease("worker-1", now.Add(time.Second), 3, 4, LeaseReconciliation)
+	s := Step{id: "step-1", state: StepInterrupted, version: 5, updatedAt: now,
+		lease: oldLease, lastFencingToken: 3, lastLeaseRevision: 4, dispatchCommitted: true,
+		lastAttemptID: "attempt-1", attempt: 1}
+
+	unknown, _ := NewStepTransition(StepUnknown, "dispatch_outcome_unresolved", now.Add(2*time.Second))
+	staleLease, _ := NewLease("worker-2", now.Add(time.Minute), 3, 4, LeaseReconciliation)
+	stale := unknown.WithVerification("evidence-1", "audit-1").WithRecoveryLease(staleLease)
+	if _, err := s.Transition(5, stale); !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("expired reconciliation lease accepted a stale takeover fence: %v", err)
+	}
+
+	takeoverLease, _ := NewLease("worker-2", now.Add(time.Minute), 4, 5, LeaseReconciliation)
+	takeover := unknown.WithVerification("evidence-1", "audit-1").WithRecoveryLease(takeoverLease)
+	got, err := s.Transition(5, takeover)
+	if err != nil {
+		t.Fatalf("expired reconciliation lease could not be taken over with a higher fence: %v", err)
+	}
+	if got.State() != StepUnknown || !got.DispatchCommitted() || !got.Lease().Empty() ||
+		got.LastFencingToken() != 4 || got.LeaseRevision() != 5 {
+		t.Fatalf("takeover lost dispatch uncertainty or fencing: state=%s dispatch=%t lease=%+v token=%d revision=%d",
+			got.State(), got.DispatchCommitted(), got.Lease(), got.LastFencingToken(), got.LeaseRevision())
+	}
+}
+
 func TestInterruptedWithoutDispatchCanReturnToPending(t *testing.T) {
 	now := testTime()
 	oldLease, _ := NewLease("worker-1", now.Add(time.Second), 1, 1, LeaseExecution)
