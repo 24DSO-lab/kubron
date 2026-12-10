@@ -1,6 +1,6 @@
 # ADR-0052: Поэтапная реализация и gates для Kubernetes write actions
 
-- Статус: принято (ретроспективная фиксация согласованной последовательности); Phase 4 — **in progress; exit criteria evidenced on PR branch, pending integration** (см. «Phase 4 implementation evidence»); независимый Security Review — **Accepted**.
+- Статус: принято (ретроспективная фиксация согласованной последовательности); Phase 4 — **Implemented** (доказательства PR #367 и PR #368; PR #368 ожидает merge в `refactor`); независимый Security Review — **Accepted**.
 - Дата: 2026-11-28
 - Связано: ADR-0035…0051
 
@@ -44,7 +44,7 @@
 ## Phase 4 status and exit gates (updated 2026-12-08)
 
 - Phase 4 architecture contract is frozen by the Phase 4 implementation sections in ADR-0046/0047 and retention clarification in ADR-0050.
-- Phase 4 remains in progress until PR #367 is merged and all four lanes are integrated. The evidence below records the verified exit criteria on the current PR branch; green CI does not substitute for integration.
+- PR #367 merged into `refactor` (base commit `886ad592`). The final transaction-abort evidence is covered by PR #368. All Phase 4 exit criteria are implemented and evidenced; Phase 4 is **Implemented** on the PR branch, with PR #368 pending merge.
 - Parallel implementation is permitted only with package/file ownership in ADR-0046 §8 and shared contracts fixed before lane work. Shared domain contracts cannot be independently redefined by a lane.
 - Phase 4 production execution allowlist remains empty: no production Action adapter is executable. Test-only adapters exercise the shared read-only/side-effect-free Engine contract. No Kubernetes write allowlist, autonomous execution, scheduler, periodic schedule, cross-cluster orchestration, parent/sub-runs, goal decomposition, general compensation, shell/kubectl/scripts, plugin runtime/dynamic Action loading or Desktop daemon.
 - Exit requires: (1) Run/Step domain transition and idempotency contract tests; (2) File crash-recovery, single-process serialization and fail-closed tests; (3) PostgreSQL 16 multi-connection claim/fencing/DB-time/unique-key tests; (4) shared Engine audit-before-dispatch, verification, cancellation and failure-injection tests; (5) race detector, unit/contract/integration/E2E CI; (6) Desktop/Web runtime ownership and reconnect/restart tests, including dedicated failure-injection coverage for PostgreSQL connection loss while Web workers are active; (7) security review proving tenant isolation, Plan integrity and per-Step identity/authorization revalidation.
@@ -52,7 +52,7 @@
 
 ## Phase 4 implementation evidence (updated 2026-12-08)
 
-Status: **in progress; exit criteria (1)–(7) are evidenced on the tested PR branch, pending merge/integration.** Criterion (5) passed on code HEAD `e76eedb66a4c23c2b6c17cb75058b21190b0d9b0`; criterion (6) is now met by the deterministic Web worker PostgreSQL outage suite below; criterion (7) remains covered by the independent Security Review (**Accepted**, 2026-12-10). Phase 4 is not marked Implemented before PR #367 is merged. Nothing below widens the Phase 4 scope.
+Status: **Implemented** (2026-12-10; final evidence on PR #368, pending merge into `refactor`). Criteria (1)–(7) are met: criteria (5)–(6) passed on the integrated PR #367 code and final PostgreSQL 16 transaction-abort coverage passed on PR #368; criterion (7) is covered by the independent Security Review (**Accepted**, 2026-12-10). PR #367 is merged into `refactor`. Nothing below widens the Phase 4 scope.
 
 Integrated components: `internal/run/engine/domainrepo` (Engine port over the Run domain repositories, File and PostgreSQL), `internal/run/engine/production` (immutable execution allowlist, empty in Phase 4, fail-closed catalog and Runner), `internal/run/engine/securitygate` (production security gate), `internal/run/worker` (worker supervisor), the `run.WorkSource` discovery port, `app.NewWebRunRuntime` wired into `cmd/kubron-server`, and `app.NewDesktopRunRuntime` wired into `App.startup`/`App.shutdown`. A test adapter exists only in `_test.go` files; an architecture test fails the build if production code calls `production.NewRegistry`.
 
@@ -69,9 +69,9 @@ Exit criteria and evidence:
 
 7. Security review of tenant isolation, Plan integrity and per-Step identity/authorization revalidation: **met**. Tenant ownership, Plan integrity, Approval binding and the Phase 4 allowlist are enforced and tested. Per-fact revalidation exists for Web (`PlanRepository.ValidateForExecution`: catalog, target, policy/profile/binding, identity, credential binding, grants, delegations) and Desktop (`DesktopFactRevalidator`: exact TargetSnapshot/digest, Target Group and Autonomy revisions, identity/credential binding, local-user and RBAC state). The independent Security Review of the final Run creation/dispatch change returned **Accepted** on 2026-12-10; see «Independent Security Review» below.
 
-Integration gate outstanding:
+Integration status:
 
-- The technical exit criteria are evidenced on the tested PR branch. Phase 4 remains **in progress / not Implemented** until PR #367 is merged and the implementation is integrated into `refactor`.
+- PR #367 is merged into `refactor`. PR #368 adds the final deterministic Claim/Recovery transaction-abort tests and this evidence update. Phase 4 is **Implemented** on the PR branch; PR #368 is pending merge so the final tests and status record enter `refactor` together.
 
 Accepted residual test limitation:
 
@@ -83,7 +83,7 @@ Accepted residual test limitation:
 
 ## Run creation / dispatch separation follow-up (2026-12-10)
 
-Status: **implementation verified on the PR branch; pending merge/integration.** This follow-up does not widen Phase 4 and does not change the empty production Action allowlist.
+Status: **Implemented** (included in the Phase 4 evidence integrated by PR #368; merge pending). This follow-up does not widen Phase 4 and does not change the empty production Action allowlist.
 
 - Production `App.CreateRun` now uses one Web/Desktop CreateRunService contract. It validates the committed Plan/digest, owner scope, requester authorization, current Approval and idempotency, then checks every exact Operation/Action against the immutable catalog snapshot. Catalog membership is not execution permission; Run creation no longer requires a registered adapter.
 - The production execution registry remains empty. No `incident.investigate@1`, `incident.open@1`, test adapter or Kubernetes write Action was registered. No dispatch bypass or Autonomous Mode was added.
@@ -94,7 +94,7 @@ Status: **implementation verified on the PR branch; pending merge/integration.**
 - Independent Security Review: **Accepted** on 2026-12-10 after review of the actual code and tests; see «Independent Security Review» below.
 - CI: **passed** on tested code HEAD `e76eedb66a4c23c2b6c17cb75058b21190b0d9b0`; all required CI jobs passed, including the `Record verified tree` gate. See the run links in «CI evidence» below.
 
-The Security Review is Accepted and the required CI gate passed on tested code HEAD `e76eedb66a4c23c2b6c17cb75058b21190b0d9b0`. All Phase 4 technical exit criteria are evidenced on PR #367. Phase 4 remains **in progress / not Implemented** until the PR is merged and integrated. The split Web full-chain test fixture is an explicitly accepted, non-blocking residual limitation.
+The Security Review is Accepted and the required CI gate passed on tested code HEAD `e76eedb66a4c23c2b6c17cb75058b21190b0d9b0`. PR #367 is merged into `refactor`; the final Claim/Recovery pre-COMMIT rollback gap is closed by PR #368. Phase 4 is **Implemented**. The split Web full-chain test fixture remains an explicitly accepted, non-blocking residual limitation.
 
 
 ## CI evidence (2026-12-10)
@@ -120,7 +120,7 @@ Both surfaces continue to use the common `run.CreateRunService`; their authorize
 
 The production execution allowlist remains empty. No Kubernetes write Action, autonomous execution path, scheduler, or daemon was added.
 
-**Exit status remains in progress pending integration.** The independent Security Review is **Accepted** and criterion (6) is now evidenced by the PostgreSQL 16 outage suite on the tested PR HEAD. The local `.test/vendor.tar.gz` archive was out of sync with `go.mod` (AWS SDK and Kubernetes modules differ), so a local canonical `-mod=vendor` run was unavailable; this did not block the authoritative GitHub Actions run, which passed on code HEAD `e76eedb66a4c23c2b6c17cb75058b21190b0d9b0` (see «CI evidence»).
+**Phase 4 exit status: Implemented.** The independent Security Review is **Accepted** and criterion (6) is evidenced by the PostgreSQL 16 outage suite on tested PR HEAD `e76eedb66a4c23c2b6c17cb75058b21190b0d9b0`. The final pre-COMMIT Claim/Recovery rollback gap is closed by PR #368 (see «Phase 4 closure evidence — PR #368»). The local `.test/vendor.tar.gz` archive was out of sync with `go.mod` (AWS SDK and Kubernetes modules differ), so a local canonical `-mod=vendor` run was unavailable; this did not block the authoritative GitHub Actions runs recorded below.
 
 
 ## Independent Security Review (2026-12-10)
@@ -147,3 +147,40 @@ Reviewed implementation commit: `5025becdb59312fdbeb88ba47039edca72ee5a2a`. At r
 **Findings:** No blocking security defect was identified in the reviewed scope. The production execution allowlist remains empty. No Kubernetes write Action, dispatch bypass or Autonomous Mode is enabled by Phase 4.
 
 **Remaining limitation at the time of this review:** The Web worker outage suite then lacked dedicated failure-injection coverage for reconciliation-claim acknowledgement loss, recovered-outcome finalization and Run aggregate finalization, plus complete per-scenario durable-state assertions. That historical gap is now closed on tested PR code HEAD `e76eedb66a4c23c2b6c17cb75058b21190b0d9b0`; see the Phase 4 implementation evidence and CI run [48539316715](https://github.com/24DSO-lab/kubron/actions/runs/48539316715). The separate Web Plan-to-Run test-fixture split remains an accepted, non-blocking verification limitation; it is not represented as a single end-to-end test.
+
+
+## Phase 4 closure evidence — PR #368 (2026-12-10)
+
+Status: **Phase 4 — Implemented.** PR #367 is already merged into `refactor` at base commit `886ad5920166a00c81692c214d09cbb5838eec0c`. PR #368 closes the final missing pre-COMMIT transaction rollback evidence. The PR targets `refactor` and is intentionally left open for the repository owner to merge.
+
+Verified code HEAD: `907f92a8555a0b8ee277511096159ddba589abce` (`phase4/pg-transaction-abort-tests`).
+
+### Claim transaction abort
+
+- `TestRunWorkerClaimTransactionRollback` passed against PostgreSQL **16.16**.
+- A test-only trigger blocks the Claim transaction after its durable Run/Step writes and before COMMIT, using a transaction-scoped advisory lock.
+- The test observes the backend waiting on that lock through `pg_stat_activity`, cuts the worker TCP connection, and waits for backend exit. No `time.Sleep` and no production failure hook are used.
+- An independent connection verifies rollback: Run remains queued at its original version; Step remains pending at its original version; no lease, fencing-token advance, attempt reservation or Claim command receipt remains; Action dispatch count is zero.
+- After removing the test trigger and restoring connectivity, the Run completes with exactly one dispatch.
+
+### Recovery transaction abort
+
+- `TestRunWorkerRecoveryTransactionRollback` passed against PostgreSQL **16.16**.
+- A test-only trigger blocks the Recovery/Reconcile transaction after its Step write and before COMMIT, again using an advisory-lock barrier observed through `pg_stat_activity`.
+- The worker TCP connection is cut and backend exit is observed before checking state from an independent connection.
+- Run and Step snapshots remain byte-for-byte equivalent at the domain snapshot level; the original dispatch marker and fencing state remain intact; no reconciliation command receipt is committed; dispatch count remains exactly one.
+- After removing the trigger and restoring connectivity, recovery completes without a second Action dispatch.
+
+### CI evidence
+
+- [CI workflow — successful](https://github.com/24DSO-lab/kubron/actions/runs/48553606483), on code HEAD `907f92a8555a0b8ee277511096159ddba589abce`.
+- [PostgreSQL 16 job](https://github.com/24DSO-lab/kubron/actions/runs/48553606483/job/149177096927) ran with `KUBRON_REQUIRE_POSTGRES=1`; PostgreSQL server log reports **16.16**. Both new tests passed:
+  - `TestRunWorkerClaimTransactionRollback` — PASS (0.30s).
+  - `TestRunWorkerRecoveryTransactionRollback` — PASS (2.30s).
+  - The no-skip guard passed; neither test was skipped.
+- The full CI workflow completed successfully, including Go build/vet/test, race, Windows, golangci-lint, frontend, PostgreSQL integration, restore, vulnerability/dependency checks, and Web/HA/Teams E2E.
+- Separate workflows also passed: [Firefox CSP E2E](https://github.com/24DSO-lab/kubron/actions/runs/48553606617), [Keycloak integration](https://github.com/24DSO-lab/kubron/actions/runs/48553606556), and [CodeQL](https://github.com/24DSO-lab/kubron/actions/runs/48553606629). The PR also records successful GitLab mirror validation.
+
+PR #368 changes tests and CI only; it does not change Engine, SecurityGate, ActionAdapter, production allowlist, or runtime behavior. The production Action allowlist remains empty. No Kubernetes write Action, autonomous execution path, scheduler, or daemon is enabled by Phase 4.
+
+This ADR update records the verified evidence and Phase 4 status. It does not merge PR #368; the repository owner performs the merge.

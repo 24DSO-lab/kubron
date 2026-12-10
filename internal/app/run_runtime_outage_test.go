@@ -354,6 +354,7 @@ const rrOutageLease = time.Second
 type rrOutage struct {
 	direct  *pgstore.Store
 	replica *pgstore.Store
+	dbURL   string
 	proxy   *rrDBProxy
 	owner   plan.OwnerScope
 	plan    plan.Plan
@@ -383,7 +384,7 @@ func rrOutageSetup(t *testing.T) *rrOutage {
 	p := rrPlan(t, owner)
 	runs, runID := rrCreateRun(t, direct, p)
 
-	o := &rrOutage{direct: direct, replica: replica, proxy: proxy, owner: owner, plan: p, runs: runs, runID: runID, adapter: &rrOutageAdapter{}}
+	o := &rrOutage{direct: direct, replica: replica, dbURL: dbURL, proxy: proxy, owner: owner, plan: p, runs: runs, runID: runID, adapter: &rrOutageAdapter{}}
 	o.adapter.checkIntent = o.confirmedIntent
 	registry, err := production.NewRegistry(production.Entry{Action: rrAction, Adapter: o.adapter})
 	if err != nil {
