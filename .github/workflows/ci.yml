@@ -121,6 +121,7 @@ jobs:
           echo "go=$go" | tee -a "$GITHUB_OUTPUT"
           echo "deps=$deps" | tee -a "$GITHUB_OUTPUT"
 
+  # DCO is a merge gate for every PR, including same-repository branches.
   dco:
     name: DCO (Signed-off-by)
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
