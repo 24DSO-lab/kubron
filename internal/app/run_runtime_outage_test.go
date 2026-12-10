@@ -159,17 +159,17 @@ var errRRLostAcknowledgement = errors.New("test: PostgreSQL commit acknowledgeme
 
 type rrOutageAdapter struct {
 	rrAdapter
-	afterObserve            func() // once, during the first precondition Observe
-	beforeClaim             func() // once, immediately before ClaimNextStep
+	afterObserve            func()       // once, during the first precondition Observe
+	beforeClaim             func()       // once, immediately before ClaimNextStep
 	afterClaim              func() error // once, after commit but before the Engine receives confirmation
 	afterLeaseRenewal       func() error // once, after commit but before the Engine receives confirmation
 	afterDispatchBoundary   func() error // once, after commit but before the Engine receives confirmation
-	beforeFenceRecheck      func() // once, before ValidateFence before Runner
-	afterDispatch           func() // once, after the Action has taken effect
+	beforeFenceRecheck      func()       // once, before ValidateFence before Runner
+	afterDispatch           func()       // once, after the Action has taken effect
 	afterProvisionalOutcome func() error // once, after commit but before the Engine receives confirmation
 	afterAuditOutcome       func() error // once, after commit but before the Engine receives confirmation
 	afterFinalizeStep       func() error // once, after commit but before the Engine receives confirmation
-	afterReconcileClaim      func() error // once, after ClaimReconciliation commits but before confirmation
+	afterReconcileClaim     func() error // once, after ClaimReconciliation commits but before confirmation
 	afterRecoveredFinalize  func() error // once, after recovered Step finalization commits
 	afterAdvanceRun         func() error // once, after aggregate advancement commits
 	checkIntent             func(context.Context) error
