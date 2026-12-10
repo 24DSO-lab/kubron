@@ -402,6 +402,7 @@ func TestRunWorkerRepeatedRecoveryNoRedispatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		rt := rrReplica(t, o.replica, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
+		o.rt = rt
 		rrStart(t, rt)
 		rrEventually(t, "recovery cycle to finish", func() bool {
 			return o.state(t) == run.RunSucceeded
@@ -411,6 +412,7 @@ func TestRunWorkerRepeatedRecoveryNoRedispatch(t *testing.T) {
 			t.Fatalf("after recovery cycle %d: %d dispatches, want 1", i+1, n)
 		}
 	}
+	o.finish(t)
 }
 
 // TestRunWorkerUnknownOutcomeRemainsUnknownUntilResolved verifies that an unknown outcome
