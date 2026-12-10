@@ -562,7 +562,9 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker", FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", ReconciledAt: time.Now().UTC()}
+	firstReconciledAt := time.Now().UTC()
+	firstLeaseUntil := firstReconciledAt.Add(200 * time.Millisecond)
+	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker", FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", LeaseUntil: firstLeaseUntil, ReconciledAt: firstReconciledAt}
 	command.CommandDigest, err = runDomain.ReconcileCommandDigest(command)
 	if err != nil {
 		t.Fatal(err)
@@ -571,10 +573,29 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if interrupted.Step().State() != runDomain.StepInterrupted || !interrupted.Step().DispatchCommitted() || interrupted.Step().Lease().Purpose() != runDomain.LeaseReconciliation {
+	if interrupted.Step().State() != runDomain.StepInterrupted || !interrupted.Step().DispatchCommitted() ||
+		interrupted.Step().Lease().Purpose() != runDomain.LeaseReconciliation ||
+		interrupted.Step().Lease().Owner() != "recovery-worker" || interrupted.Step().LastFencingToken() != 2 {
 		t.Fatalf("dispatched interruption was not preserved: %+v", interrupted.Step())
 	}
-	settle := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().Lease().Revision(), CommandID: "settle-dispatched-unknown", WorkerID: "recovery-worker", FencingToken: interrupted.Step().Lease().FencingToken(), EvidenceRef: "still-unknown", AuditEventID: "audit-unknown", Outcome: runDomain.StepUnknown, ReasonCode: "external_outcome_unknown", ReconciledAt: time.Now().UTC()}
+
+	expiry := time.Until(interrupted.Step().Lease().ExpiresAt())
+	if expiry > 0 {
+		timer := time.NewTimer(expiry)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			t.Fatal(ctx.Err())
+		}
+	}
+	takeoverAt := time.Now().UTC()
+	settle := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2,
+		ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().LeaseRevision() + 1,
+		CommandID: "settle-dispatched-unknown", WorkerID: "recovery-worker-2",
+		FencingToken: interrupted.Step().LastFencingToken() + 1, EvidenceRef: "still-unknown",
+		AuditEventID: "audit-unknown", Outcome: runDomain.StepUnknown, ReasonCode: "external_outcome_unknown",
+		LeaseUntil: takeoverAt.Add(time.Minute), ReconciledAt: takeoverAt}
 	settle.CommandDigest, err = runDomain.ReconcileCommandDigest(settle)
 	if err != nil {
 		t.Fatal(err)
@@ -583,8 +604,10 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if receipt.Step().State() != runDomain.StepUnknown || !receipt.Step().DispatchCommitted() || !receipt.Step().Lease().Empty() || receipt.Step().LastFencingToken() != 2 {
-		t.Fatalf("expired dispatched work was not preserved as unknown: %+v", receipt.Step())
+	if receipt.Step().State() != runDomain.StepUnknown || !receipt.Step().DispatchCommitted() ||
+		!receipt.Step().Lease().Empty() || receipt.Step().LastFencingToken() != 3 ||
+		receipt.Step().LeaseRevision() != 3 {
+		t.Fatalf("expired dispatched work was not taken over with a higher fence: %+v", receipt.Step())
 	}
 }
 
