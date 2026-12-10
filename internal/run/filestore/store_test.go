@@ -628,8 +628,10 @@ func TestRestartRecoveryClassifiesDispatchedClaimAsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recovered.Step().State() != run.StepUnknown || !recovered.Step().DispatchCommitted() || recovered.Step().UnknownReasonCode() != "outcome_unknown" {
-		t.Fatalf("dispatched work was not classified unknown: %+v", recovered.Step())
+	if recovered.Step().State() != run.StepUnknown || !recovered.Step().DispatchCommitted() ||
+		recovered.Step().UnknownReasonCode() != "outcome_unknown" || recovered.Step().LastFencingToken() != 3 ||
+		recovered.Step().LeaseRevision() != 3 {
+		t.Fatalf("dispatched work was not taken over with a higher fence: %+v", recovered.Step())
 	}
 }
 
