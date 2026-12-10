@@ -1102,6 +1102,10 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			return run.ReconcileReceipt{}, false, run.ErrVersionConflict
 		}
 		now := c.ReconciledAt.UTC()
+		leaseUntil := c.LeaseUntil
+		if leaseUntil.IsZero() {
+			leaseUntil = now.Add(s.recoveryLease)
+		}
 		var next run.Step
 		// Recovery classification is itself durable and observable. The caller must
 		// perform a second fenced reconciliation to settle interrupted as pending or unknown.
@@ -1113,7 +1117,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			if old.Empty() || old.Purpose() != run.LeaseExecution || now.Before(old.ExpiresAt()) {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}
-			lease, le := run.NewLease(c.WorkerID, now.Add(s.recoveryLease), c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
+			lease, le := run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}
@@ -1128,8 +1132,15 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			}
 		} else if st.State() == run.StepInterrupted {
 			l := st.Lease()
-			if l.Empty() || l.Purpose() != run.LeaseReconciliation || l.Owner() != c.WorkerID ||
-				l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision || !now.Before(l.ExpiresAt()) {
+			if l.Empty() || l.Purpose() != run.LeaseReconciliation {
+				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+			}
+			takeover := !now.Before(l.ExpiresAt())
+			if !takeover {
+				if l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision {
+					return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				}
+			} else if c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}
 			if (st.DispatchCommitted() && c.Outcome != run.StepUnknown) ||
@@ -1141,6 +1152,13 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 				return run.ReconcileReceipt{}, false, te
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
+			if takeover {
+				recoveryLease, leaseErr := run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
+				if leaseErr != nil {
+					return run.ReconcileReceipt{}, false, leaseErr
+				}
+				tr = tr.WithRecoveryLease(recoveryLease)
+			}
 			next, te = st.Transition(c.ExpectedStepVersion, tr)
 			if te != nil {
 				return run.ReconcileReceipt{}, false, te
@@ -1150,7 +1168,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 				l  run.Lease
 				le error
 			)
-			l, le = run.NewLease(c.WorkerID, now.Add(s.recoveryLease), c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
+			l, le = run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}

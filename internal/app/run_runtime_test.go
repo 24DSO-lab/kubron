@@ -27,6 +27,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
+	"github.com/24DSO-lab/kubron/internal/run/worker"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/store"
 )
@@ -221,16 +222,32 @@ func rrPostgresDB(t *testing.T) (*pgstore.Store, string, *secretbox.Keyring) {
 
 // rrReplica composes one Web replica from the real PostgreSQL run store and critical audit, the
 // shared builder and the given execution allowlist. Only the Plan/facts sources are test doubles.
-func rrReplica(t *testing.T, pg *pgstore.Store, catalog *actioncatalog.Catalog, p plan.Plan, registry *production.Registry, tuning RunRuntimeTuning) *RunRuntime {
+func rrReplica(t *testing.T, pg *pgstore.Store, catalog *actioncatalog.Catalog, p plan.Plan, registry *production.Registry, tuning RunRuntimeTuning, outageAdapters ...*rrOutageAdapter) *RunRuntime {
 	t.Helper()
+	if tuning.RecoveryLease == 0 && tuning.LeaseDuration > 0 {
+		tuning.RecoveryLease = tuning.LeaseDuration
+	}
 	runs, err := pg.RunRepository()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := buildRunRuntime(runRuntimeParts{
+	parts := runRuntimeParts{
 		Mode: "web", Runs: runs, Plans: rrPlans{p}, Audit: pg.CriticalRecorder(), Catalog: catalog,
 		Facts: securitygate.FactsFunc(func(context.Context, plan.OwnerScope, plan.Plan) error { return nil }),
-	}, registry, tuning)
+	}
+	if len(outageAdapters) > 0 && outageAdapters[0] != nil {
+		adapter := outageAdapters[0]
+		parts.WrapRepository = func(repository engine.Repository) engine.Repository {
+			return &rrOutageRepository{Repository: repository, adapter: adapter}
+		}
+		parts.WrapAudit = func(recorder audit.CriticalRecorder) audit.CriticalRecorder {
+			return &rrOutageAudit{CriticalRecorder: recorder, adapter: adapter}
+		}
+		parts.WrapInspector = func(inspector worker.Inspector) worker.Inspector {
+			return &rrOutageInspector{Inspector: inspector, adapter: adapter}
+		}
+	}
+	rt, err := buildRunRuntime(parts, registry, tuning)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,14 +298,20 @@ func rrRunState(t *testing.T, runs run.RunRepository, owner plan.OwnerScope, id 
 
 func rrEventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.NewTimer(20 * time.Second)
+	defer timeout.Stop()
+	for {
 		if cond() {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-ticker.C:
+		case <-timeout.C:
+			t.Fatalf("timed out waiting for %s", what)
+		}
 	}
-	t.Fatalf("timed out waiting for %s", what)
 }
 
 // ---- tests ----
@@ -398,12 +421,11 @@ func TestWebRunRuntimeStartAndStopAreDeterministic(t *testing.T) {
 		t.Fatal("start with a cancelled caller must fail")
 	}
 	rrStop(t, rt)
-	// Fresh replicas start, run idle against the shared store, and stop in any order.
+	// Fresh replicas start and stop in any order without a fixed synchronization delay.
 	a, _ := NewWebRunRuntime(pg, catalog, RunRuntimeTuning{PollInterval: 50 * time.Millisecond})
 	b, _ := NewWebRunRuntime(pg, catalog, RunRuntimeTuning{PollInterval: 50 * time.Millisecond})
 	rrStart(t, a)
 	rrStart(t, b)
-	time.Sleep(200 * time.Millisecond)
 	rrStop(t, a)
 	rrStop(t, a) // idempotent
 	rrStop(t, b)

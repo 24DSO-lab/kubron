@@ -26,6 +26,11 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 		return Step{}, err
 	}
 	step := claim.Step
+	// An expired reconciliation lease on a never-dispatched Step is safely reset to pending.
+	// The supervisor will inspect it again and run the normal fenced execution path.
+	if step.State == StepPending {
+		return step, nil
+	}
 	if step.State != StepUnknown && step.State != StepInterrupted && step.State != StepVerificationPending {
 		return Step{}, ErrConflict
 	}

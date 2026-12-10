@@ -273,6 +273,7 @@ type ReconcileCommand struct {
 	AuditEventID        string
 	Outcome             StepState
 	ReasonCode          string
+	LeaseUntil          time.Time
 	ReconciledAt        time.Time
 }
 
@@ -280,7 +281,8 @@ func (c ReconcileCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(string(c.RunID)) || !validOpaqueID(string(c.StepID)) ||
 		c.ExpectedRunVersion == 0 || c.ExpectedStepVersion == 0 || c.LeaseRevision == 0 || !validOpaqueID(string(c.CommandID)) ||
 		!validDigest(c.CommandDigest) || !validOpaqueID(string(c.WorkerID)) || c.FencingToken == 0 ||
-		!validOpaqueID(c.EvidenceRef) || !validOpaqueID(c.AuditEventID) || c.ReconciledAt.IsZero() {
+		!validOpaqueID(c.EvidenceRef) || !validOpaqueID(c.AuditEventID) || c.ReconciledAt.IsZero() ||
+		(!c.LeaseUntil.IsZero() && (!c.LeaseUntil.After(c.ReconciledAt) || c.LeaseUntil.After(c.ReconciledAt.Add(MaxLeaseDuration)))) {
 		return ErrInvalid
 	}
 	switch c.Outcome {

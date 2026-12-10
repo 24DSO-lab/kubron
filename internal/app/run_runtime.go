@@ -30,6 +30,7 @@ import (
 type RunRuntimeTuning struct {
 	PollInterval  time.Duration // zero selects the worker default
 	LeaseDuration time.Duration // zero selects 30s
+	RecoveryLease time.Duration // zero selects 30s
 	Concurrency   int           // zero selects the worker default
 }
 
@@ -69,6 +70,11 @@ type runRuntimeParts struct {
 	Facts   securitygate.Facts
 	Audit   audit.CriticalRecorder
 	Catalog *actioncatalog.Catalog
+	// WrapRepository and WrapAudit are optional composition seams used by integration tests
+	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
+	WrapRepository func(engine.Repository) engine.Repository
+	WrapAudit      func(audit.CriticalRecorder) audit.CriticalRecorder
+	WrapInspector  func(worker.Inspector) worker.Inspector
 	// Release runs after the worker has stopped (for example, releasing a process lock).
 	Release func() error
 }
@@ -116,6 +122,14 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if err != nil {
 		return nil, err
 	}
+	engineRepository := engine.Repository(bridge)
+	if parts.WrapRepository != nil {
+		engineRepository = parts.WrapRepository(engineRepository)
+	}
+	criticalAudit := parts.Audit
+	if parts.WrapAudit != nil {
+		criticalAudit = parts.WrapAudit(criticalAudit)
+	}
 	gate, err := securitygate.New(securitygate.Config{
 		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry, Clock: time.Now,
 	})
@@ -127,19 +141,24 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		lease = 30 * time.Second
 	}
 	eng, err := engine.New(engine.Dependencies{
-		Repository: bridge, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
-		Audit: parts.Audit, Clock: time.Now, HeartbeatInterval: lease / 3,
+		Repository: engineRepository, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
+		Audit: criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
 	})
 	if err != nil {
 		return nil, err
+	}
+	inspector := worker.Inspector(bridge)
+	if parts.WrapInspector != nil {
+		inspector = parts.WrapInspector(inspector)
 	}
 	workerID, err := worker.NewWorkerID(parts.Mode)
 	if err != nil {
 		return nil, err
 	}
 	sup, err := worker.New(worker.Config{
-		Executor: eng, Inspector: bridge, Source: parts.Runs,
+		Executor: eng, Inspector: inspector, Source: parts.Runs,
 		WorkerID: workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
+		RecoveryLease: tuning.RecoveryLease,
 		OnError: func(ref run.WorkRef, err error) {
 			slog.Warn("run engine worker", "mode", parts.Mode, "run", string(ref.RunID), "error", err)
 		},

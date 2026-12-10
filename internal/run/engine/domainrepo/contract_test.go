@@ -503,28 +503,46 @@ func TestContractRunAggregateUnknownStepMakesRunUnknown(t *testing.T) {
 	})
 }
 
-// crashAfterDispatch simulates a worker process that dies while its Action call is in flight:
-// the Action was dispatched, no outcome was recorded, and the lease is left to expire.
+// crashAfterDispatch simulates a worker losing its Action call after the durable dispatch
+// boundary. The ambiguous result must be persisted as StepUnknown without redispatch.
 func (e *env) crashAfterDispatch(t *testing.T, worker string, lease time.Duration) {
 	t.Helper()
 	e.adapter.blockDispatch = make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
 		req := e.request(worker)
 		req.LeaseDuration = lease
-		_, _ = e.eng.ExecuteNext(ctx, req)
+		_, err := e.eng.ExecuteNext(ctx, req)
+		done <- err
 	}()
 	select {
 	case <-e.adapter.blockDispatch:
-	case <-time.After(10 * time.Second):
-		t.Fatal("worker never reached dispatch")
+	case err := <-done:
+		cancel()
+		t.Fatalf("worker exited before dispatch: %v", err)
+	case <-time.After(30 * time.Second):
+		cancel()
+		select {
+		case err := <-done:
+			t.Fatalf("worker did not reach dispatch before timeout: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not stop after dispatch wait was cancelled")
+		}
 	}
 	cancel()
 	<-done
 	e.adapter.blockDispatch = nil
-	time.Sleep(lease + 150*time.Millisecond) // the dead worker's lease expires
+
+	step := e.onlyStep(t)
+	if !step.DispatchStarted || step.State != engine.StepUnknown ||
+		step.UnknownReasonCode != "dispatch_outcome_ambiguous" || step.Lease.Owner != "" ||
+		step.Lease.FencingToken != 0 || step.Lease.Revision != 0 || !step.Lease.ExpiresAt.IsZero() {
+		t.Fatalf("ambiguous dispatch was not durably recorded as unknown without an active lease: %+v", step)
+	}
+	if got := e.adapter.dispatches.Load(); got != 1 {
+		t.Fatalf("ambiguous Action was dispatched %d times, want exactly once", got)
+	}
 }
 
 func TestContractRecoveryAfterDispatchNeverRepeatsTheAction(t *testing.T) {

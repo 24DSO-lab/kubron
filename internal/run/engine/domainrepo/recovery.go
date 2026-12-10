@@ -6,6 +6,7 @@ package domainrepo
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -14,12 +15,17 @@ import (
 
 // reconcile runs one atomic domain ReconcileInterrupted command. Evidence and recovery audit
 // identifiers are derived deterministically so that a retried command replays its receipt.
-func (r *Repository) reconcile(ctx context.Context, o plan.OwnerScope, step run.Step, outcome run.StepState, reason, worker string, token, revision uint64, auditEventID, evidenceRef string) (run.Step, error) {
+func (r *Repository) reconcile(ctx context.Context, o plan.OwnerScope, step run.Step, outcome run.StepState, reason, worker string, token, revision uint64, auditEventID, evidenceRef string, leaseUntil time.Time) (run.Step, error) {
 	rn, err := r.c.Runs.GetRun(ctx, o, step.RunID())
 	if err != nil {
 		return run.Step{}, mapErr(err)
 	}
-	parts := []string{string(step.ID()), fmt.Sprint(step.Version()), string(outcome), worker, fmt.Sprint(token), fmt.Sprint(revision)}
+	reconciledAt := notBefore(r.now(), step.UpdatedAt())
+	if leaseUntil.IsZero() {
+		leaseUntil = reconciledAt.Add(30 * time.Second)
+	}
+	parts := []string{string(step.ID()), fmt.Sprint(step.Version()), string(outcome), worker, fmt.Sprint(token), fmt.Sprint(revision),
+		leaseUntil.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")}
 	if auditEventID == "" {
 		auditEventID = opaque("recovery-audit", parts...)
 	}
@@ -30,7 +36,7 @@ func (r *Repository) reconcile(ctx context.Context, o plan.OwnerScope, step run.
 		Owner: o, RunID: rn.ID(), StepID: step.ID(), ExpectedRunVersion: rn.Version(), ExpectedStepVersion: step.Version(),
 		LeaseRevision: revision, CommandID: commandID("reconcile", parts...), WorkerID: run.WorkerID(worker), FencingToken: token,
 		EvidenceRef: evidenceRef, AuditEventID: auditEventID, Outcome: outcome, ReasonCode: reason,
-		ReconciledAt: notBefore(r.now(), step.UpdatedAt()),
+		LeaseUntil: leaseUntil, ReconciledAt: reconciledAt,
 	}
 	if cmd.CommandDigest, err = run.ReconcileCommandDigest(cmd); err != nil {
 		return run.Step{}, mapErr(err)
@@ -52,7 +58,8 @@ func ownsReconciliation(s run.Step, worker string, now func() bool) bool {
 //   - claimed/precondition_check/executing/verification_pending: the repository classifies the
 //     Step interrupted under a durable reconciliation lease, but only if the worker's
 //     execution lease has expired by the repository clock.
-//   - interrupted: the caller must already own the durable reconciliation lease.
+//   - interrupted: the current owner may continue while its reconciliation lease is active;
+//     after expiry, a new worker takes over with a higher fencing token and lease revision.
 //   - unknown: the domain has no durable claim for unknown Steps. A virtual claim with the next
 //     fencing token/revision is returned; the single atomic reconcile command that follows
 //     carries that fence, so only one concurrent reconciler can win it.
@@ -71,13 +78,26 @@ func (r *Repository) ClaimReconciliation(ctx context.Context, req engine.Reconci
 	virtual := false
 	switch step.State() {
 	case run.StepClaimed, run.StepPreconditionCheck, run.StepExecuting, run.StepVerificationPending:
-		step, err = r.reconcile(ctx, req.Owner, step, run.StepInterrupted, "worker_lease_expired", req.WorkerID, step.LastFencingToken()+1, step.LeaseRevision()+1, "", "")
+		step, err = r.reconcile(ctx, req.Owner, step, run.StepInterrupted, "worker_lease_expired", req.WorkerID, step.LastFencingToken()+1, step.LeaseRevision()+1, "", "", req.LeaseUntil)
 		if err != nil {
 			return engine.Claim{}, err
 		}
 	case run.StepInterrupted:
-		if !ownsReconciliation(step, req.WorkerID, func() bool { return r.now().Before(step.Lease().ExpiresAt()) }) {
-			return engine.Claim{}, engine.ErrFenced
+		lease := step.Lease()
+		if !ownsReconciliation(step, req.WorkerID, func() bool { return r.now().Before(lease.ExpiresAt()) }) {
+			if lease.Empty() || lease.Purpose() != run.LeaseReconciliation || r.now().Before(lease.ExpiresAt()) {
+				return engine.Claim{}, engine.ErrFenced
+			}
+			target, reason := run.StepUnknown, "reconciliation_lease_expired"
+			if !step.DispatchCommitted() {
+				target, reason = run.StepPending, "recovered_before_dispatch"
+			}
+			step, err = r.reconcile(ctx, req.Owner, step, target, reason, req.WorkerID,
+				step.LastFencingToken()+1, step.LeaseRevision()+1, "", "", req.LeaseUntil)
+			if err != nil {
+				return engine.Claim{}, err
+			}
+			virtual = target == run.StepUnknown
 		}
 	case run.StepUnknown:
 		if !step.Lease().Empty() {
@@ -89,7 +109,7 @@ func (r *Repository) ClaimReconciliation(ctx context.Context, req engine.Reconci
 	}
 	if step.State() == run.StepInterrupted && !step.DispatchCommitted() {
 		l := step.Lease()
-		step, err = r.reconcile(ctx, req.Owner, step, run.StepPending, "recovered_before_dispatch", req.WorkerID, l.FencingToken(), l.Revision(), "", "")
+		step, err = r.reconcile(ctx, req.Owner, step, run.StepPending, "recovered_before_dispatch", req.WorkerID, l.FencingToken(), l.Revision(), "", "", req.LeaseUntil)
 		if err != nil {
 			return engine.Claim{}, err
 		}
@@ -118,7 +138,7 @@ func (r *Repository) settleToUnknown(ctx context.Context, o plan.OwnerScope, ste
 		if !step.DispatchCommitted() {
 			return run.Step{}, engine.ErrIntegrity
 		}
-		return r.reconcile(ctx, o, step, run.StepUnknown, reason, worker, l.FencingToken(), l.Revision(), auditEventID, "")
+		return r.reconcile(ctx, o, step, run.StepUnknown, reason, worker, l.FencingToken(), l.Revision(), auditEventID, "", time.Time{})
 	default:
 		return run.Step{}, fmt.Errorf("%w: step state %s", engine.ErrConflict, step.State())
 	}
@@ -193,7 +213,7 @@ func (r *Repository) FinalizeRecoveredOutcome(ctx context.Context, req engine.Fi
 			reason = "verified_failed"
 		}
 	}
-	final, err := r.reconcile(ctx, req.Owner, step, target, reason, req.WorkerID, step.LastFencingToken()+1, step.LeaseRevision()+1, req.AuditEventID, evidence)
+	final, err := r.reconcile(ctx, req.Owner, step, target, reason, req.WorkerID, step.LastFencingToken()+1, step.LeaseRevision()+1, req.AuditEventID, evidence, time.Time{})
 	if err != nil {
 		return engine.Step{}, err
 	}
