@@ -159,6 +159,22 @@ type AuditRequirements struct {
 	Events   []string `json:"events,omitempty"`
 }
 
+// CrossFieldRuleType identifies a cross-field validation rule.
+type CrossFieldRuleType string
+
+const (
+	// CrossFieldRuleDelta validates that the absolute difference between two integer fields is within bounds.
+	CrossFieldRuleDelta CrossFieldRuleType = "delta"
+)
+
+// CrossFieldRule defines a cross-field validation constraint.
+// Currently supports delta validation between two integer fields.
+type CrossFieldRule struct {
+	Type       CrossFieldRuleType `json:"type"`
+	Fields     [2]string          `json:"fields"`      // exactly two field names
+	MaxDelta   int64              `json:"maxDelta"`    // maximum allowed absolute difference
+}
+
 // ActionFacts is a trusted, exact-version view for authorization and policy adapters.
 // It contains catalog facts only; it is not an authorization decision.
 type ActionFacts struct {
@@ -175,23 +191,24 @@ type ActionFacts struct {
 	Audit                    *AuditRequirements
 }
 type ActionDefinition struct {
-	ID              string                     `json:"id"`
-	Version         uint64                     `json:"version"`
-	Execution       ExecutionClass             `json:"executionClass"`
-	Risk            Risk                       `json:"risk"`
-	InputSchema     Schema                     `json:"inputSchema"`
-	ContractVersion uint32                     `json:"contractVersion,omitempty"`
-	Targets         *TargetConstraints         `json:"targets,omitempty"`
-	Authorization   *AuthorizationRequirements `json:"authorization,omitempty"`
-	Preconditions   []ContractRef              `json:"preconditions,omitempty"`
-	Postconditions  []ContractRef              `json:"postconditions,omitempty"`
-	Approvals       *ApprovalRequirements      `json:"approvals,omitempty"`
-	Retry           RetryClass                 `json:"retry,omitempty"`
-	Idempotency     *ContractRef               `json:"idempotency,omitempty"`
-	Verification    *ContractRef               `json:"verification,omitempty"`
-	Recovery        *RecoveryContract          `json:"recovery,omitempty"`
-	Budget          *ExecutionBudget           `json:"budget,omitempty"`
-	Audit           *AuditRequirements         `json:"audit,omitempty"`
+	ID                 string                     `json:"id"`
+	Version            uint64                     `json:"version"`
+	Execution          ExecutionClass             `json:"executionClass"`
+	Risk               Risk                       `json:"risk"`
+	InputSchema        Schema                     `json:"inputSchema"`
+	ContractVersion    uint32                     `json:"contractVersion,omitempty"`
+	Targets            *TargetConstraints         `json:"targets,omitempty"`
+	Authorization      *AuthorizationRequirements `json:"authorization,omitempty"`
+	Preconditions      []ContractRef              `json:"preconditions,omitempty"`
+	Postconditions     []ContractRef              `json:"postconditions,omitempty"`
+	Approvals          *ApprovalRequirements      `json:"approvals,omitempty"`
+	Retry              RetryClass                 `json:"retry,omitempty"`
+	Idempotency        *ContractRef               `json:"idempotency,omitempty"`
+	Verification       *ContractRef               `json:"verification,omitempty"`
+	Recovery           *RecoveryContract          `json:"recovery,omitempty"`
+	Budget             *ExecutionBudget           `json:"budget,omitempty"`
+	Audit              *AuditRequirements         `json:"audit,omitempty"`
+	CrossFieldRules    []CrossFieldRule           `json:"crossFieldRules,omitempty"`
 }
 
 type OperationDefinition struct {
@@ -358,7 +375,49 @@ func validateActionCore(a *ActionDefinition) error {
 		!validRiskToken(string(a.Risk.Impact)) || !validRiskToken(string(a.Risk.BlastRadius)) {
 		return invalid("action.risk")
 	}
-	return validateSchema(a.InputSchema, true)
+	if err := validateSchema(a.InputSchema, true); err != nil {
+		return err
+	}
+	if len(a.CrossFieldRules) > 0 {
+		if err := validateCrossFieldRules(a.CrossFieldRules, a.InputSchema); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCrossFieldRules(rules []CrossFieldRule, schema Schema) error {
+	if schema.Type != TypeObject {
+		return invalid("crossFieldRules: root schema must be object")
+	}
+	seen := map[string]bool{}
+	for _, rule := range rules {
+		if rule.Type != CrossFieldRuleDelta {
+			return invalid("crossFieldRules: unknown rule type")
+		}
+		if rule.Fields[0] == "" || rule.Fields[1] == "" || rule.Fields[0] == rule.Fields[1] {
+			return invalid("crossFieldRules: fields")
+		}
+		if rule.MaxDelta < 0 {
+			return invalid("crossFieldRules: maxDelta")
+		}
+		// Both fields must exist in schema and be integers
+		for _, field := range rule.Fields {
+			prop, ok := schema.Properties[field]
+			if !ok {
+				return invalid("crossFieldRules: field not in schema")
+			}
+			if prop.Type != TypeInteger {
+				return invalid("crossFieldRules: field not integer")
+			}
+		}
+		key := rule.Fields[0] + "," + rule.Fields[1]
+		if seen[key] {
+			return invalid("crossFieldRules: duplicate")
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 func validateTargets(t TargetConstraints) error {

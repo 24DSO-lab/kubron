@@ -177,7 +177,47 @@ func (c *Catalog) ValidateInput(ref Ref, input map[string]any) (map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	return Normalize(def.InputSchema, input)
+	normalized, err := Normalize(def.InputSchema, input)
+	if err != nil {
+		return nil, err
+	}
+	if len(def.CrossFieldRules) > 0 {
+		if err := validateCrossFieldInput(def.CrossFieldRules, normalized); err != nil {
+			return nil, err
+		}
+	}
+	return normalized, nil
+}
+
+func validateCrossFieldInput(rules []CrossFieldRule, input map[string]any) error {
+	for _, rule := range rules {
+		if rule.Type != CrossFieldRuleDelta {
+			continue // validated at registration time
+		}
+		v1, ok1 := input[rule.Fields[0]]
+		v2, ok2 := input[rule.Fields[1]]
+		if !ok1 || !ok2 {
+			continue // missing fields handled by schema validation
+		}
+		n1, ok1 := v1.(json.Number)
+		n2, ok2 := v2.(json.Number)
+		if !ok1 || !ok2 {
+			return invalid("crossFieldRules: input values not normalized")
+		}
+		i1, err1 := n1.Int64()
+		i2, err2 := n2.Int64()
+		if err1 != nil || err2 != nil {
+			return invalid("crossFieldRules: input values not integers")
+		}
+		delta := i1 - i2
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta > rule.MaxDelta {
+			return invalid("crossFieldRules: delta exceeds maximum")
+		}
+	}
+	return nil
 }
 
 // Validate verifies cross-definition references after all trusted definitions have been registered.
@@ -384,6 +424,9 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 		audit.Events = append([]string(nil), in.Audit.Events...)
 		sort.Strings(audit.Events)
 		out.Audit = &audit
+	}
+	if len(in.CrossFieldRules) > 0 {
+		out.CrossFieldRules = append([]CrossFieldRule(nil), in.CrossFieldRules...)
 	}
 	return out
 }
