@@ -98,7 +98,7 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 var desktopLocalOwner = plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
 
 func stale(format string, args ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{plan.ErrConflict}, args...)...)
+	return fmt.Errorf("%w: %s", plan.ErrConflict, fmt.Sprintf(format, args...))
 }
 
 func unavailable(format string, args ...any) error {

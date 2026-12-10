@@ -1330,5 +1330,8 @@
   "planDoesNotRequireLocalUserBinding": "计划不需要本地用户绑定",
   "planIdentityMissingCredentialVersion": "计划标识缺少凭据版本",
   "runEngineRuntimeMissingComponents": "执行引擎运行时：需要桌面文件图、本地登录、用户存储、自治、配置文件、绑定和操作目录",
-  "unknownRevisionDomain": "未知的修订域："
+  "unknownRevisionDomain": "未知的修订域：",
+  "{p0}: local user unavailable": "{p0}: 本地用户不可用",
+  "{p0}: local user is not active": "{p0}: 本地用户未激活",
+  "{p0}: tenant mismatch": "{p0}: 租户不匹配"
 }
