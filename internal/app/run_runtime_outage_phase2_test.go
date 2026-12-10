@@ -80,7 +80,7 @@ func TestRunWorkerRestartAfterFailedClaimNoDoubleClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -323,7 +323,7 @@ func TestRunWorkerRecoveryDuringOutageFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -354,7 +354,7 @@ func TestRunWorkerRecoveryInterruptedThenRestored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -385,7 +385,7 @@ func TestRunWorkerRepeatedRecoveryNoRedispatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rt := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+		rt := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
 		rrStart(t, rt)
 		rrEventually(t, "recovery cycle to finish", func() bool {
 			return o.state(t) == run.RunSucceeded
