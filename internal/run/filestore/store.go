@@ -1102,7 +1102,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			return run.ReconcileReceipt{}, false, run.ErrVersionConflict
 		}
 		now := c.ReconciledAt.UTC()
-		leaseUntil := leaseUntil
+		leaseUntil := c.LeaseUntil
 		if leaseUntil.IsZero() {
 			leaseUntil = now.Add(s.recoveryLease)
 		}
