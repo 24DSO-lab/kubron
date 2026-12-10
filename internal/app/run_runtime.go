@@ -271,6 +271,8 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		CurrentUser:      d.CurrentUser,
 		RequireLocalUser: true,
 		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
+		// Execution-time: each domain is proven individually by the revalidator below.
+		SkipFenceRevision: true,
 	}
 	// Per-fact revalidator for full 7-domain + catalog + autonomy validation against phase3file graph.
 	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{

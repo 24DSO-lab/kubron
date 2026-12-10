@@ -141,7 +141,7 @@ func (f *revalFixture) rebuild() {
 		Graph: f.pa.graph, UserStore: a.auth, CatalogVersion: version,
 		FenceValidator: plan.SharedFenceRevisionValidator{Coordinator: f.pa.graph.Coord,
 			CurrentUser: func() (*auth.UserInfo, error) { return a.auth.Current() }, RequireLocalUser: true,
-			CatalogVersion: f.catalog.Version},
+			CatalogVersion: f.catalog.Version, SkipFenceRevision: true},
 		Autonomy: f.pa.graph.Autonomy, Profiles: f.pa.graph.Autonomy, Bindings: f.pa.graph.Autonomy,
 	})
 }
@@ -204,7 +204,7 @@ func (f *revalFixture) sessionlessDirect() error {
 	r := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
 		Graph: f.pa.graph, UserStore: a.auth, CatalogVersion: version,
 		FenceValidator: plan.SharedFenceRevisionValidator{Coordinator: f.pa.graph.Coord, CurrentUser: lookup,
-			RequireLocalUser: true, CatalogVersion: f.catalog.Version},
+			RequireLocalUser: true, CatalogVersion: f.catalog.Version, SkipFenceRevision: true},
 		Autonomy: f.pa.graph.Autonomy, Profiles: f.pa.graph.Autonomy, Bindings: f.pa.graph.Autonomy,
 	})
 	return f.pa.graph.Coord.WithExclusive(context.Background(), func(locked context.Context) error {
