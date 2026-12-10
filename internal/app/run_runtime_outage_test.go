@@ -152,12 +152,13 @@ func (p *rrDBProxy) serve() {
 	}
 }
 
-// rrOutageAdapter is the test Action adapter with two one-shot hooks and an invariant check that
-// runs at every Dispatch: the Action may only run after the Step's intent is durable.
+// rrOutageAdapter is the test Action adapter and owns the one-shot failure hooks used by the
+// repository/audit decorators below. Its Dispatch invariant verifies that intent is durable.
 type rrOutageAdapter struct {
 	rrAdapter
 	afterObserve            func() // once, during the first precondition Observe
-	afterClaim              func() // once, after ClaimNextStep returns
+	beforeClaim             func() // once, immediately before ClaimNextStep
+	afterClaim              func() // once, after ClaimNextStep returns successfully
 	afterLeaseRenewal       func() // once, after a successful lease renewal
 	afterDispatchBoundary   func() // once, after MarkDispatchBoundary returns
 	beforeFenceRecheck      func() // once, before ValidateFence before Runner
@@ -202,6 +203,93 @@ func (a *rrOutageAdapter) intentProblems() []string {
 	return append([]string(nil), a.problems...)
 }
 
+// rrOutageRepository injects failures at the Engine's semantic persistence boundaries. Keeping
+// these hooks in a test decorator avoids adding mutable failure switches to production code.
+type rrOutageRepository struct {
+	engine.Repository
+	adapter *rrOutageAdapter
+	once    [8]sync.Once
+}
+
+func (r *rrOutageRepository) fire(index int, hook func()) {
+	if hook != nil {
+		r.once[index].Do(hook)
+	}
+}
+
+func (r *rrOutageRepository) ClaimNextStep(ctx context.Context, req engine.ClaimRequest) (engine.Claim, error) {
+	r.fire(0, r.adapter.beforeClaim)
+	claim, err := r.Repository.ClaimNextStep(ctx, req)
+	if err == nil {
+		r.fire(1, r.adapter.afterClaim)
+	}
+	return claim, err
+}
+func (r *rrOutageRepository) RenewLease(ctx context.Context, req engine.LeaseRenewalRequest) (engine.Lease, error) {
+	lease, err := r.Repository.RenewLease(ctx, req)
+	if err == nil {
+		r.fire(2, r.adapter.afterLeaseRenewal)
+	}
+	return lease, err
+}
+func (r *rrOutageRepository) MarkDispatchBoundary(ctx context.Context, req engine.DispatchRequest) (engine.Step, error) {
+	step, err := r.Repository.MarkDispatchBoundary(ctx, req)
+	if err == nil {
+		r.fire(3, r.adapter.afterDispatchBoundary)
+	}
+	return step, err
+}
+func (r *rrOutageRepository) ValidateFence(ctx context.Context, owner plan.OwnerScope, runID, stepID, worker string, token, revision uint64) error {
+	r.fire(4, r.adapter.beforeFenceRecheck)
+	return r.Repository.ValidateFence(ctx, owner, runID, stepID, worker, token, revision)
+}
+func (r *rrOutageRepository) RecordProvisionalOutcome(ctx context.Context, req engine.ProvisionalRequest) (engine.Step, error) {
+	step, err := r.Repository.RecordProvisionalOutcome(ctx, req)
+	if err == nil {
+		r.fire(5, r.adapter.afterProvisionalOutcome)
+	}
+	return step, err
+}
+func (r *rrOutageRepository) FinalizeStepOutcome(ctx context.Context, req engine.FinalizeRequest) (engine.Step, error) {
+	step, err := r.Repository.FinalizeStepOutcome(ctx, req)
+	if err == nil {
+		r.fire(6, r.adapter.afterFinalizeStep)
+	}
+	return step, err
+}
+func (r *rrOutageRepository) ClaimReconciliation(ctx context.Context, req engine.ReconcileClaimRequest) (engine.Claim, error) {
+	claim, err := r.Repository.ClaimReconciliation(ctx, req)
+	if err == nil {
+		r.fire(7, r.adapter.afterReconcileStep)
+	}
+	return claim, err
+}
+
+type rrOutageAudit struct {
+	audit.CriticalRecorder
+	adapter *rrOutageAdapter
+	once    sync.Once
+}
+
+func (r *rrOutageAudit) AppendOutcome(ctx context.Context, out audit.CriticalOutcome) error {
+	err := r.CriticalRecorder.AppendOutcome(ctx, out)
+	if err == nil && r.adapter.afterAuditOutcome != nil {
+		r.once.Do(r.adapter.afterAuditOutcome)
+	}
+	return err
+}
+func (r *rrOutageAudit) GetIntent(ctx context.Context, orgID, eventID string) (audit.CriticalIntent, error) {
+	reader, ok := r.CriticalRecorder.(audit.CriticalIntentReader)
+	if !ok {
+		return audit.CriticalIntent{}, errors.New("critical recorder does not support intent reads")
+	}
+	return reader.GetIntent(ctx, orgID, eventID)
+}
+
+var _ engine.Repository = (*rrOutageRepository)(nil)
+var _ audit.CriticalRecorder = (*rrOutageAudit)(nil)
+var _ audit.CriticalIntentReader = (*rrOutageAudit)(nil)
+
 const rrOutageLease = time.Second
 
 // rrOutage is one Web replica whose only route to PostgreSQL is a proxy that the test can cut.
@@ -210,6 +298,7 @@ type rrOutage struct {
 	direct  *pgstore.Store
 	proxy   *rrDBProxy
 	owner   plan.OwnerScope
+	plan    plan.Plan
 	runs    run.RunRepository
 	runID   string
 	adapter *rrOutageAdapter
@@ -236,13 +325,13 @@ func rrOutageSetup(t *testing.T) *rrOutage {
 	p := rrPlan(t, owner)
 	runs, runID := rrCreateRun(t, direct, p)
 
-	o := &rrOutage{direct: direct, proxy: proxy, owner: owner, runs: runs, runID: runID, adapter: &rrOutageAdapter{}}
+	o := &rrOutage{direct: direct, proxy: proxy, owner: owner, plan: p, runs: runs, runID: runID, adapter: &rrOutageAdapter{}}
 	o.adapter.checkIntent = o.confirmedIntent
 	registry, err := production.NewRegistry(production.Entry{Action: rrAction, Adapter: o.adapter})
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.rt = rrReplica(t, replica, rrCatalog(t), p, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+	o.rt = rrReplica(t, replica, rrCatalog(t), p, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
 	t.Cleanup(func() {
 		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -325,12 +414,16 @@ func (o *rrOutage) waitDownFor(t *testing.T, d time.Duration) {
 // finish waits for the Run to succeed after the database came back, stops the replica and checks
 // what must hold in every scenario: the Action ran exactly once and left a succeeded audit outcome
 // behind its confirmed intent.
-func (o *rrOutage) finish(t *testing.T) {
+func (o *rrOutage) finish(t *testing.T, expectedDispatches ...int) {
 	t.Helper()
+	wantDispatches := 1
+	if len(expectedDispatches) > 0 {
+		wantDispatches = expectedDispatches[0]
+	}
 	rrEventually(t, "the Run to succeed after the database returned", func() bool { return o.state(t) == run.RunSucceeded })
 	rrStop(t, o.rt)
-	if n := o.adapter.dispatches.Load(); n != 1 {
-		t.Fatalf("the Action was dispatched %d times across the outage, want exactly 1", n)
+	if n := int(o.adapter.dispatches.Load()); n != wantDispatches {
+		t.Fatalf("the Action was dispatched %d times across the outage, want %d", n, wantDispatches)
 	}
 	if p := o.adapter.intentProblems(); len(p) != 0 {
 		t.Fatalf("dispatch without a confirmed intent: %v", p)
@@ -408,7 +501,8 @@ func TestRunWorkerDoesNotDeclareSuccessOrRepeatTheActionWhenTheDatabaseIsLostAft
 func TestRunWorkerClaimFailsWhenDatabaseLostDuringClaim(t *testing.T) {
 	o := rrOutageSetup(t)
 	claimCh := make(chan struct{})
-	o.adapter.afterClaim = func() {
+	o.adapter.beforeClaim = func() {
+		close(claimCh)
 		o.proxy.Cut()
 	}
 	rrStart(t, o.rt)

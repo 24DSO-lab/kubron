@@ -19,7 +19,7 @@ import (
 func TestRunWorkerClaimFailsWhenDatabaseLostDuringClaimPhase2(t *testing.T) {
 	o := rrOutageSetup(t)
 	claimCh := make(chan struct{})
-	o.adapter.afterClaim = func() {
+	o.adapter.beforeClaim = func() {
 		close(claimCh)
 		o.proxy.Cut()
 	}
@@ -80,7 +80,7 @@ func TestRunWorkerRestartAfterFailedClaimNoDoubleClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), rrPlan(t, o.owner), registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -98,6 +98,7 @@ func TestRunWorkerRestartAfterFailedClaimNoDoubleClaim(t *testing.T) {
 func TestRunWorkerLeaseRenewalLossDoesNotContinue(t *testing.T) {
 	o := rrOutageSetup(t)
 	renewalCh := make(chan struct{})
+	o.adapter.afterObserve = func() { time.Sleep(2 * rrOutageLease) }
 	o.adapter.afterLeaseRenewal = func() {
 		select {
 		case renewalCh <- struct{}{}:
@@ -141,7 +142,7 @@ func TestRunWorkerLeaseValidityCheckLossFailsClosed(t *testing.T) {
 		t.Fatalf("step must not be terminal after fence check loss, got %s", s.State())
 	}
 	o.proxy.Restore()
-	o.finish(t)
+	o.finish(t, 0)
 }
 
 // TestRunWorkerStaleWorkerCannotTransitionOrDispatch verifies that a worker whose lease
@@ -159,7 +160,7 @@ func TestRunWorkerStaleWorkerCannotTransitionOrDispatch(t *testing.T) {
 		t.Fatalf("stale worker step must not be terminal, got %s", s.State())
 	}
 	o.proxy.Restore()
-	o.finish(t)
+	o.finish(t, 0)
 }
 
 // TestRunWorkerDispatchBoundaryLossFailsClosed verifies that if the database connection
@@ -176,7 +177,7 @@ func TestRunWorkerDispatchBoundaryLossFailsClosed(t *testing.T) {
 		t.Fatalf("Run must not be terminal without confirmed dispatch boundary, got %s", got)
 	}
 	o.proxy.Restore()
-	o.finish(t)
+	o.finish(t, 0)
 }
 
 // TestRunWorkerDispatchBoundaryConfirmedButFenceRecheckLost verifies that if the dispatch
@@ -195,7 +196,7 @@ func TestRunWorkerDispatchBoundaryConfirmedButFenceRecheckLost(t *testing.T) {
 		t.Fatalf("step must not be terminal after fence re-check loss, got %s", s.State())
 	}
 	o.proxy.Restore()
-	o.finish(t)
+	o.finish(t, 0)
 }
 
 // TestRunWorkerNoUndefinedDispatchPermission verifies that no undefined write result
@@ -236,9 +237,9 @@ func TestRunWorkerProvisionalOutcomeLossRemainsUnknown(t *testing.T) {
 	o.finish(t)
 }
 
-// TestRunWorkerAuditOutcomeLossRemainsUnknown verifies that if the database connection
-// is lost when appending the Critical Audit outcome, the Step remains in unknown state.
-func TestRunWorkerAuditOutcomeLossRemainsUnknown(t *testing.T) {
+// TestRunWorkerAuditOutcomeCommittedBeforeDatabaseLossCanFinalize verifies that a durable
+// Critical Audit outcome is recovered and finalized after the connection returns.
+func TestRunWorkerAuditOutcomeCommittedBeforeDatabaseLossCanFinalize(t *testing.T) {
 	o := rrOutageSetup(t)
 	o.adapter.afterAuditOutcome = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -253,16 +254,17 @@ func TestRunWorkerAuditOutcomeLossRemainsUnknown(t *testing.T) {
 	if s.State() == run.StepSucceeded || s.State() == run.StepFailed {
 		t.Fatalf("step must not be terminal without audit outcome, got %s", s.State())
 	}
-	if _, err := o.direct.CriticalRecorder().GetOutcome(context.Background(), o.owner.OrganizationID, s.IntentAuditEventID()); !errors.Is(err, audit.ErrCriticalNotFound) {
-		t.Fatalf("no audit outcome may exist while it was not stored, got %v", err)
+	if outcome, err := o.direct.CriticalRecorder().GetOutcome(context.Background(), o.owner.OrganizationID, s.IntentAuditEventID()); err != nil || outcome.Result != audit.CriticalSucceeded {
+		t.Fatalf("the committed audit outcome must remain succeeded, got %+v %v", outcome, err)
 	}
 	o.proxy.Restore()
 	o.finish(t)
 }
 
-// TestRunWorkerFinalizeStepLossRemainsUnknown verifies that if the database connection
-// is lost during the final Step finalization, the Run does not complete.
-func TestRunWorkerFinalizeStepLossRemainsUnknown(t *testing.T) {
+// TestRunWorkerFinalizeStepCommittedBeforeDatabaseLossCanCompleteRun verifies that a
+// successful finalization remains durable even when the connection is lost before the worker
+// can advance the Run aggregate.
+func TestRunWorkerFinalizeStepCommittedBeforeDatabaseLossCanCompleteRun(t *testing.T) {
 	o := rrOutageSetup(t)
 	o.adapter.afterFinalizeStep = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -274,8 +276,8 @@ func TestRunWorkerFinalizeStepLossRemainsUnknown(t *testing.T) {
 		t.Fatalf("Run must not be terminal without finalization, got %s", got)
 	}
 	s := o.step(t)
-	if s.State() == run.StepSucceeded || s.State() == run.StepFailed {
-		t.Fatalf("step must not be terminal without finalization, got %s", s.State())
+	if s.State() != run.StepSucceeded {
+		t.Fatalf("the committed finalization must remain succeeded, got %s", s.State())
 	}
 	if outcome, err := o.direct.CriticalRecorder().GetOutcome(context.Background(), o.owner.OrganizationID, s.IntentAuditEventID()); err != nil || outcome.Result != audit.CriticalSucceeded {
 		t.Fatalf("audit outcome must exist and be succeeded: %+v %v", outcome, err)
@@ -321,7 +323,7 @@ func TestRunWorkerRecoveryDuringOutageFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), rrPlan(t, o.owner), registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -352,7 +354,7 @@ func TestRunWorkerRecoveryInterruptedThenRestored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), rrPlan(t, o.owner), registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -383,7 +385,7 @@ func TestRunWorkerRepeatedRecoveryNoRedispatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rt := rrReplica(t, o.direct, rrCatalog(t), rrPlan(t, o.owner), registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+		rt := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
 		rrStart(t, rt)
 		rrEventually(t, "recovery cycle to finish", func() bool {
 			return o.state(t) == run.RunSucceeded
@@ -442,32 +444,35 @@ func TestRunWorkerHAReplicasSingleArbitration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), rrPlan(t, o.owner), registry2, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease})
+	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry2, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = rt2.Stop(ctx)
 	}()
-	started := make(chan struct{}, 2)
-	origCheck := o.adapter.checkIntent
-	o.adapter.checkIntent = func(ctx context.Context) error {
-		select {
-		case started <- struct{}{}:
-		default:
-		}
-		if origCheck != nil {
-			return origCheck(ctx)
-		}
-		return nil
+
+	// Hold both replicas immediately before ClaimNextStep so their claims race against the
+	// same durable Run. The database must arbitrate one winner; only that worker may dispatch.
+	arrived := make(chan struct{}, 2)
+	releaseClaims := make(chan struct{})
+	o.adapter.beforeClaim = func() {
+		arrived <- struct{}{}
+		<-releaseClaims
 	}
+	o.adapter.afterDispatch = o.proxy.Cut
 	rrStart(t, o.rt)
 	rrStart(t, rt2)
-	<-started
-	<-started
-	o.proxy.Cut()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-arrived:
+		case <-time.After(10 * time.Second):
+			t.Fatal("both replicas did not reach the claim boundary")
+		}
+	}
+	close(releaseClaims)
 	o.waitDownFor(t, 3*rrOutageLease)
-	if n := o.adapter.dispatches.Load(); n != 0 {
-		t.Fatalf("HA replicas dispatched %d times during outage", n)
+	if n := o.adapter.dispatches.Load(); n != 1 {
+		t.Fatalf("HA replicas dispatched %d times before/during outage, want exactly 1", n)
 	}
 	o.proxy.Restore()
 	o.finish(t)
@@ -476,16 +481,17 @@ func TestRunWorkerHAReplicasSingleArbitration(t *testing.T) {
 // TestRunWorkerFailClosedOnDatabaseUnavailability verifies that database unavailability
 // always results in fail-closed behavior.
 func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
-	o := rrOutageSetup(t)
 	type scenario struct {
-		setup func()
-		check func(*testing.T)
+		name               string
+		setup              func(*rrOutage)
+		check              func(*testing.T, *rrOutage)
+		expectedDispatches int
 	}
-	scenarioNames := []string{"claim", "observe", "dispatch_boundary", "fence_recheck", "provisional_outcome", "audit_outcome", "finalize_step"}
 	scenarios := []scenario{
 		{
-			setup: func() { o.adapter.afterClaim = func() { o.proxy.Cut() } },
-			check: func(t *testing.T) {
+			name: "claim", expectedDispatches: 1,
+			setup: func(o *rrOutage) { o.adapter.beforeClaim = func() { o.proxy.Cut() } },
+			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 0 {
 					t.Fatalf("claim: dispatched %d times", n)
 				}
@@ -495,8 +501,9 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 			},
 		},
 		{
-			setup: func() { o.adapter.afterObserve = func() { o.proxy.Cut() } },
-			check: func(t *testing.T) {
+			name: "observe", expectedDispatches: 1,
+			setup: func(o *rrOutage) { o.adapter.afterObserve = func() { o.proxy.Cut() } },
+			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 0 {
 					t.Fatalf("observe: dispatched %d times", n)
 				}
@@ -506,8 +513,9 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 			},
 		},
 		{
-			setup: func() { o.adapter.afterDispatchBoundary = func() { o.proxy.Cut() } },
-			check: func(t *testing.T) {
+			name: "dispatch_boundary", expectedDispatches: 0,
+			setup: func(o *rrOutage) { o.adapter.afterDispatchBoundary = func() { o.proxy.Cut() } },
+			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 0 {
 					t.Fatalf("dispatch_boundary: dispatched %d times", n)
 				}
@@ -517,8 +525,9 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 			},
 		},
 		{
-			setup: func() { o.adapter.beforeFenceRecheck = func() { o.proxy.Cut() } },
-			check: func(t *testing.T) {
+			name: "fence_recheck", expectedDispatches: 0,
+			setup: func(o *rrOutage) { o.adapter.beforeFenceRecheck = func() { o.proxy.Cut() } },
+			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 0 {
 					t.Fatalf("fence_recheck: dispatched %d times", n)
 				}
@@ -528,71 +537,66 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 			},
 		},
 		{
-			setup: func() { o.adapter.afterProvisionalOutcome = func() { o.proxy.Cut() } },
-			check: func(t *testing.T) {
+			name: "provisional_outcome", expectedDispatches: 1,
+			setup: func(o *rrOutage) { o.adapter.afterProvisionalOutcome = func() { o.proxy.Cut() } },
+			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 1 {
 					t.Fatalf("provisional_outcome: dispatched %d times, want 1", n)
 				}
 				if got := o.state(t); got.Terminal() {
 					t.Fatalf("provisional_outcome: Run terminal %s", got)
 				}
-				s := o.step(t)
-				if s.State() == run.StepSucceeded || s.State() == run.StepFailed {
-					t.Fatalf("provisional_outcome: step terminal %s", s.State())
+				step := o.step(t)
+				if step.State() == run.StepSucceeded || step.State() == run.StepFailed {
+					t.Fatalf("provisional_outcome: step terminal %s", step.State())
 				}
 			},
 		},
 		{
-			setup: func() { o.adapter.afterAuditOutcome = func() { o.proxy.Cut() } },
-			check: func(t *testing.T) {
+			name: "audit_outcome", expectedDispatches: 1,
+			setup: func(o *rrOutage) { o.adapter.afterAuditOutcome = func() { o.proxy.Cut() } },
+			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 1 {
 					t.Fatalf("audit_outcome: dispatched %d times, want 1", n)
 				}
 				if got := o.state(t); got.Terminal() {
 					t.Fatalf("audit_outcome: Run terminal %s", got)
 				}
-				s := o.step(t)
-				if s.State() == run.StepSucceeded || s.State() == run.StepFailed {
-					t.Fatalf("audit_outcome: step terminal %s", s.State())
+				step := o.step(t)
+				if step.State() == run.StepSucceeded || step.State() == run.StepFailed {
+					t.Fatalf("audit_outcome: step terminal %s", step.State())
 				}
 			},
 		},
 		{
-			setup: func() { o.adapter.afterFinalizeStep = func() { o.proxy.Cut() } },
-			check: func(t *testing.T) {
+			name: "finalize_step", expectedDispatches: 1,
+			setup: func(o *rrOutage) { o.adapter.afterFinalizeStep = func() { o.proxy.Cut() } },
+			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 1 {
 					t.Fatalf("finalize_step: dispatched %d times, want 1", n)
 				}
 				if got := o.state(t); got.Terminal() {
 					t.Fatalf("finalize_step: Run terminal %s", got)
 				}
-				s := o.step(t)
-				if s.State() == run.StepSucceeded || s.State() == run.StepFailed {
-					t.Fatalf("finalize_step: step terminal %s", s.State())
+				step := o.step(t)
+				if step.State() != run.StepSucceeded {
+					t.Fatalf("finalize_step: expected committed success, got %s", step.State())
 				}
-				if outcome, err := o.direct.CriticalRecorder().GetOutcome(context.Background(), o.owner.OrganizationID, s.IntentAuditEventID()); err != nil || outcome.Result != audit.CriticalSucceeded {
+				if outcome, err := o.direct.CriticalRecorder().GetOutcome(context.Background(), o.owner.OrganizationID, step.IntentAuditEventID()); err != nil || outcome.Result != audit.CriticalSucceeded {
 					t.Fatalf("finalize_step: audit outcome missing or not succeeded: %+v %v", outcome, err)
 				}
 			},
 		},
 	}
-	for i, sc := range scenarios {
-		t.Run(scenarioNames[i], func(t *testing.T) {
-			o.adapter.afterClaim = nil
-			o.adapter.afterObserve = nil
-			o.adapter.afterDispatchBoundary = nil
-			o.adapter.beforeFenceRecheck = nil
-			o.adapter.afterDispatch = nil
-			o.adapter.afterProvisionalOutcome = nil
-			o.adapter.afterAuditOutcome = nil
-			o.adapter.afterFinalizeStep = nil
-			o.adapter.afterReconcileStep = nil
-			sc.setup()
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			o := rrOutageSetup(t)
+			sc.setup(o)
 			rrStart(t, o.rt)
 			o.waitDownFor(t, 2*rrOutageLease)
-			sc.check(t)
+			sc.check(t, o)
 			o.proxy.Restore()
-			o.finish(t)
+			o.finish(t, sc.expectedDispatches)
 		})
 	}
 }

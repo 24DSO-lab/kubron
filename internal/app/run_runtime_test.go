@@ -221,16 +221,26 @@ func rrPostgresDB(t *testing.T) (*pgstore.Store, string, *secretbox.Keyring) {
 
 // rrReplica composes one Web replica from the real PostgreSQL run store and critical audit, the
 // shared builder and the given execution allowlist. Only the Plan/facts sources are test doubles.
-func rrReplica(t *testing.T, pg *pgstore.Store, catalog *actioncatalog.Catalog, p plan.Plan, registry *production.Registry, tuning RunRuntimeTuning) *RunRuntime {
+func rrReplica(t *testing.T, pg *pgstore.Store, catalog *actioncatalog.Catalog, p plan.Plan, registry *production.Registry, tuning RunRuntimeTuning, outageAdapters ...*rrOutageAdapter) *RunRuntime {
 	t.Helper()
 	runs, err := pg.RunRepository()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := buildRunRuntime(runRuntimeParts{
+	parts := runRuntimeParts{
 		Mode: "web", Runs: runs, Plans: rrPlans{p}, Audit: pg.CriticalRecorder(), Catalog: catalog,
 		Facts: securitygate.FactsFunc(func(context.Context, plan.OwnerScope, plan.Plan) error { return nil }),
-	}, registry, tuning)
+	}
+	if len(outageAdapters) > 0 && outageAdapters[0] != nil {
+		adapter := outageAdapters[0]
+		parts.WrapRepository = func(repository engine.Repository) engine.Repository {
+			return &rrOutageRepository{Repository: repository, adapter: adapter}
+		}
+		parts.WrapAudit = func(recorder audit.CriticalRecorder) audit.CriticalRecorder {
+			return &rrOutageAudit{CriticalRecorder: recorder, adapter: adapter}
+		}
+	}
+	rt, err := buildRunRuntime(parts, registry, tuning)
 	if err != nil {
 		t.Fatal(err)
 	}

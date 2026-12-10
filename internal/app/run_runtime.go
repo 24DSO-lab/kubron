@@ -69,6 +69,10 @@ type runRuntimeParts struct {
 	Facts   securitygate.Facts
 	Audit   audit.CriticalRecorder
 	Catalog *actioncatalog.Catalog
+	// WrapRepository and WrapAudit are optional composition seams used by integration tests
+	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
+	WrapRepository func(engine.Repository) engine.Repository
+	WrapAudit      func(audit.CriticalRecorder) audit.CriticalRecorder
 	// Release runs after the worker has stopped (for example, releasing a process lock).
 	Release func() error
 }
@@ -116,6 +120,14 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if err != nil {
 		return nil, err
 	}
+	engineRepository := engine.Repository(bridge)
+	if parts.WrapRepository != nil {
+		engineRepository = parts.WrapRepository(engineRepository)
+	}
+	criticalAudit := parts.Audit
+	if parts.WrapAudit != nil {
+		criticalAudit = parts.WrapAudit(criticalAudit)
+	}
 	gate, err := securitygate.New(securitygate.Config{
 		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry, Clock: time.Now,
 	})
@@ -127,8 +139,8 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		lease = 30 * time.Second
 	}
 	eng, err := engine.New(engine.Dependencies{
-		Repository: bridge, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
-		Audit: parts.Audit, Clock: time.Now, HeartbeatInterval: lease / 3,
+		Repository: engineRepository, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
+		Audit: criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
 	})
 	if err != nil {
 		return nil, err
