@@ -176,6 +176,7 @@ type rrOutageAdapter struct {
 
 	observed   atomic.Int32
 	dispatched atomic.Bool
+	once       [11]sync.Once
 	mu         sync.Mutex
 	problems   []string
 }
@@ -214,20 +215,19 @@ func (a *rrOutageAdapter) intentProblems() []string {
 type rrOutageRepository struct {
 	engine.Repository
 	adapter *rrOutageAdapter
-	once    [9]sync.Once
 }
 
 func (r *rrOutageRepository) fire(index int, hook func() error) error {
 	var hookErr error
 	if hook != nil {
-		r.once[index].Do(func() { hookErr = hook() })
+		r.adapter.once[index].Do(func() { hookErr = hook() })
 	}
 	return hookErr
 }
 
 func (r *rrOutageRepository) ClaimNextStep(ctx context.Context, req engine.ClaimRequest) (engine.Claim, error) {
 	if r.adapter.beforeClaim != nil {
-		r.once[0].Do(r.adapter.beforeClaim)
+		r.adapter.once[0].Do(r.adapter.beforeClaim)
 	}
 	claim, err := r.Repository.ClaimNextStep(ctx, req)
 	if err == nil {
@@ -257,7 +257,7 @@ func (r *rrOutageRepository) MarkDispatchBoundary(ctx context.Context, req engin
 }
 func (r *rrOutageRepository) ValidateFence(ctx context.Context, owner plan.OwnerScope, runID, stepID, worker string, token, revision uint64) error {
 	if r.adapter.beforeFenceRecheck != nil {
-		r.once[4].Do(r.adapter.beforeFenceRecheck)
+		r.adapter.once[4].Do(r.adapter.beforeFenceRecheck)
 	}
 	return r.Repository.ValidateFence(ctx, owner, runID, stepID, worker, token, revision)
 }
@@ -302,14 +302,13 @@ func (r *rrOutageRepository) FinalizeRecoveredOutcome(ctx context.Context, req e
 type rrOutageAudit struct {
 	audit.CriticalRecorder
 	adapter *rrOutageAdapter
-	once    sync.Once
 }
 
 func (r *rrOutageAudit) AppendOutcome(ctx context.Context, out audit.CriticalOutcome) error {
 	err := r.CriticalRecorder.AppendOutcome(ctx, out)
 	if err == nil && r.adapter.afterAuditOutcome != nil {
 		var hookErr error
-		r.once.Do(func() { hookErr = r.adapter.afterAuditOutcome() })
+		r.adapter.once[9].Do(func() { hookErr = r.adapter.afterAuditOutcome() })
 		if hookErr != nil {
 			return hookErr
 		}
@@ -331,14 +330,13 @@ var _ audit.CriticalIntentReader = (*rrOutageAudit)(nil)
 type rrOutageInspector struct {
 	worker.Inspector
 	adapter *rrOutageAdapter
-	once    sync.Once
 }
 
 func (r *rrOutageInspector) AdvanceRun(ctx context.Context, owner plan.OwnerScope, runID string) (engine.Run, error) {
 	advanced, err := r.Inspector.AdvanceRun(ctx, owner, runID)
 	if err == nil && advanced.State == engine.RunSucceeded && r.adapter.afterAdvanceRun != nil {
 		var hookErr error
-		r.once.Do(func() { hookErr = r.adapter.afterAdvanceRun() })
+		r.adapter.once[10].Do(func() { hookErr = r.adapter.afterAdvanceRun() })
 		if hookErr != nil {
 			return engine.Run{}, hookErr
 		}
