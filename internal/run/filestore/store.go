@@ -1113,7 +1113,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			if old.Empty() || old.Purpose() != run.LeaseExecution || now.Before(old.ExpiresAt()) {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}
-			lease, le := run.NewLease(c.WorkerID, now.Add(s.recoveryLease), c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
+			lease, le := run.NewLease(c.WorkerID, c.LeaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}
@@ -1128,8 +1128,14 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			}
 		} else if st.State() == run.StepInterrupted {
 			l := st.Lease()
-			if l.Empty() || l.Purpose() != run.LeaseReconciliation || l.Owner() != c.WorkerID ||
-				l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision || !now.Before(l.ExpiresAt()) {
+			if l.Empty() || l.Purpose() != run.LeaseReconciliation {
+				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+			}
+			if now.Before(l.ExpiresAt()) {
+				if l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision {
+					return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				}
+			} else if c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}
 			if (st.DispatchCommitted() && c.Outcome != run.StepUnknown) ||
@@ -1150,7 +1156,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 				l  run.Lease
 				le error
 			)
-			l, le = run.NewLease(c.WorkerID, now.Add(s.recoveryLease), c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
+			l, le = run.NewLease(c.WorkerID, c.LeaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}
