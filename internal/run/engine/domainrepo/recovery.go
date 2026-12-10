@@ -57,7 +57,8 @@ func ownsReconciliation(s run.Step, worker string, now func() bool) bool {
 //   - claimed/precondition_check/executing/verification_pending: the repository classifies the
 //     Step interrupted under a durable reconciliation lease, but only if the worker's
 //     execution lease has expired by the repository clock.
-//   - interrupted: the caller must already own the durable reconciliation lease.
+//   - interrupted: the current owner may continue while its reconciliation lease is active;
+//     after expiry, a new worker takes over with a higher fencing token and lease revision.
 //   - unknown: the domain has no durable claim for unknown Steps. A virtual claim with the next
 //     fencing token/revision is returned; the single atomic reconcile command that follows
 //     carries that fence, so only one concurrent reconciler can win it.
