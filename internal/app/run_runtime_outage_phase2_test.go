@@ -395,6 +395,7 @@ func TestRunWorkerRepeatedRecoveryNoRedispatch(t *testing.T) {
 		t.Fatalf("initial dispatch: %d", n)
 	}
 	rrStop(t, o.rt)
+	o.proxy.Restore()
 	for i := 0; i < 3; i++ {
 		registry, err := production.NewRegistry(production.Entry{Action: rrAction, Adapter: o.adapter})
 		if err != nil {
