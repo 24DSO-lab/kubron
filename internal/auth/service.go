@@ -239,8 +239,9 @@ type LocalUserInfo struct {
 
 // GetLocalUserForBackgroundCheck возвращает информацию о локальном пользователе по ID без требования сессии.
 // Возвращает ErrUserNotFound, если пользователь не существует.
-// Это используется Desktop SecurityGate для перепроверки фактов local-user/local-user-rbac при выполнении Плана
-// в фоновом режиме (после выхода пользователя из системы).
+// Desktop SecurityGate использует этот путь, чтобы проверять активность пользователя и RBAC digest по
+// доверенному auth store, а не по данным UI-сессии. Отдельная проверка session binding требует, чтобы
+// текущая сессия соответствовала пользователю Plan; logout или вход под другим пользователем блокирует Run.
 func (s *Service) GetLocalUserForBackgroundCheck(userID string) (*LocalUserInfo, error) {
 	if s == nil || s.shared == nil {
 		return nil, ErrUserNotFound

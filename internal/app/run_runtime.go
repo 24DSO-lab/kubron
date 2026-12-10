@@ -271,6 +271,8 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		CurrentUser:      d.CurrentUser,
 		RequireLocalUser: true,
 		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
+		// Execution-time: each domain is proven individually by the revalidator below.
+		SkipFenceRevision: true,
 	}
 	// Per-fact revalidator for full 7-domain + catalog + autonomy validation against phase3file graph.
 	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
@@ -282,10 +284,19 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		Profiles:       d.Profiles,
 		Bindings:       d.Bindings,
 	})
-	facts, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
+	inner, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {
 		return runRuntimeParts{}, err
 	}
+	// The shared fence validator and the repositories refuse to answer unless the store-wide revision
+	// fence is held (it is what gives the check one consistent snapshot, like the Web read-only
+	// RepeatableRead transaction). The gate is called by workers outside any fence, so the whole fact
+	// check runs under the exclusive fence; without it every Desktop revalidation fails closed.
+	facts := securitygate.FactsFunc(func(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
+		return g.Coord.WithExclusive(ctx, func(locked context.Context) error {
+			return inner.ValidateExecutionFacts(locked, owner, p)
+		})
+	})
 	return runRuntimeParts{
 		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, Audit: d.Recorder, Catalog: d.Catalog,
 	}, nil

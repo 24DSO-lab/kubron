@@ -89,7 +89,9 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 		return CreateRunReceipt{}, ErrPlanMismatch
 	}
 	switch p.Payload.Provenance.TriggerKind {
-	case "manual", "api":
+	case "user", "manual", "api":
+		// "user" is what both Plan resolvers (Web and Desktop) record for an interactively created Plan;
+		// it is part of the immutable Plan digest. Scheduled, autonomous and any unknown trigger stay refused.
 	default:
 		return CreateRunReceipt{}, ErrPlanMismatch
 	}

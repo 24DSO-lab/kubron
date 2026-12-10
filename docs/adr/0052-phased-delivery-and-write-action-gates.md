@@ -72,3 +72,17 @@ Open items:
 2. Run creation is not exposed by any production surface: `run.RunAuthorizer` has no production implementation. Phase 4 workers only drive existing Runs, and with the empty allowlist no Run is executable.
 3. The Web full-chain tests use test doubles for the Plan and facts sources, because committing a real Plan needs the full Team/Target/grant fixture. The real sources are covered separately by `pgstore` and `securitygate` tests.
 4. The security review in criterion (7).
+
+
+## Security closure follow-up (2026-12-10)
+
+The implementation follow-up closes two concrete gaps found while reviewing the Phase 4 production graph:
+
+1. Desktop execution-time revalidation now checks the exact stored TargetSnapshot and its canonical digest, in addition to the current Target Group revision and the other Plan-bound fact domains. Missing/corrupt snapshot data is a denial.
+2. Web Run creation now resolves the Plan owner from a committed Plan row constrained to the PostgreSQL runtime organization, rejects ambiguous IDs, then performs exact owner authorization. Organization-owned Plans require organization administration; Team-owned Plans require `PermOperate` in that Team. The Team identifier is no longer compared to the Organization identifier.
+
+Both surfaces continue to use the common `run.CreateRunService`; their authorizers remain runtime-specific. Desktop additionally validates its local Plan-bound user through both the current session binding and the session-independent local-user directory/RBAC digest. Logout and a different signed-in user remain fail-closed, as required by the current Desktop policy.
+
+The production execution allowlist remains empty. No Kubernetes write Action, autonomous execution path, scheduler, or daemon was added.
+
+**Exit status remains in progress.** These code changes and focused regression tests are not a substitute for the independent security review and complete CI evidence required by this ADR. The uploaded `.test/vendor.tar.gz` is out of sync with `go.mod` (AWS SDK and Kubernetes modules differ), so the canonical `-mod=vendor` test run cannot start in this environment. No claim of full CI completion is made.

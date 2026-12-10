@@ -61,13 +61,17 @@ type LocalUserFact struct {
 func (f LocalUserFact) Kind() FactKind { return FactLocalUser }
 func (f LocalUserFact) Key() string    { return "local-user/" + f.UserID }
 
-// LocalUserRBACFact represents a local user RBAC digest fact.
+// LocalUserRBACFact represents a local user RBAC digest fact. ExpectedDigest is the digest the
+// Plan was bound to; an empty value is never accepted.
 type LocalUserRBACFact struct {
-	UserID string
+	UserID         string
+	ExpectedDigest string
 }
 
 func (f LocalUserRBACFact) Kind() FactKind { return FactLocalUserRBAC }
-func (f LocalUserRBACFact) Key() string    { return "local-user-rbac/" + f.UserID }
+func (f LocalUserRBACFact) Key() string {
+	return "local-user-rbac/" + f.UserID + "/" + f.ExpectedDigest
+}
 
 // PlanFact represents a plan fact.
 type PlanFact struct {
@@ -77,14 +81,19 @@ type PlanFact struct {
 func (f PlanFact) Kind() FactKind { return FactPlan }
 func (f PlanFact) Key() string    { return "plan/" + f.PlanID }
 
-// PlanBindingFact represents a plan binding fact.
+// PlanBindingFact represents the exact local-user identity binding of one cluster in a Plan
+// (ADR-0064): LocalUserID, ClusterID and the credential-store record version. All fields are required.
 type PlanBindingFact struct {
-	PlanID      string
-	LocalUserID string
+	PlanID            string
+	LocalUserID       string
+	ClusterID         string
+	CredentialVersion uint64
 }
 
 func (f PlanBindingFact) Kind() FactKind { return FactPlanBinding }
-func (f PlanBindingFact) Key() string    { return "plan-binding/" + f.PlanID }
+func (f PlanBindingFact) Key() string {
+	return "plan-binding/" + f.PlanID + "/" + f.LocalUserID + "/" + f.ClusterID + "/" + strconv.FormatUint(f.CredentialVersion, 10)
+}
 
 // PlanRevisionFenceFact represents a plan revision fence fact.
 type PlanRevisionFenceFact struct {
@@ -116,15 +125,17 @@ func (f ClusterFact) Key() string {
 	return "cluster/" + f.ClusterID + "/" + strconv.FormatUint(f.Revision, 10)
 }
 
-// ClusterCredentialsFact represents a cluster credentials fact.
+// ClusterCredentialsFact names one exact user-scoped credential record: the cluster, the local user
+// that owns it and its record version. Any other record, however valid, is not evidence.
 type ClusterCredentialsFact struct {
 	ClusterID         string
+	LocalUserID       string
 	CredentialVersion uint64
 }
 
 func (f ClusterCredentialsFact) Kind() FactKind { return FactClusterCredentials }
 func (f ClusterCredentialsFact) Key() string {
-	return "cluster-credentials/" + f.ClusterID + "/" + strconv.FormatUint(f.CredentialVersion, 10)
+	return "cluster-credentials/" + f.ClusterID + "/" + f.LocalUserID + "/" + strconv.FormatUint(f.CredentialVersion, 10)
 }
 
 // AutonomyPolicyFact represents an autonomy policy fact.
