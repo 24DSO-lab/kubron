@@ -60,12 +60,28 @@ func (d desktopRunAuthorizer) AuthorizeCreateRun(ctx context.Context, requester 
 	return run.ErrForbidden
 }
 
+// webRunOwnerScopeMatches binds a requested owner to the PostgreSQL runtime tenant.
+// A TeamID is a distinct identifier; it must never be compared to the organization ID.
+func webRunOwnerScopeMatches(owner run.OwnerScope, organizationID string) bool {
+	if owner.Validate() != nil || organizationID == "" || owner.OrganizationID != organizationID {
+		return false
+	}
+	switch owner.Kind {
+	case plan.OwnerOrganization:
+		return owner.TeamID == ""
+	case plan.OwnerTeam:
+		return owner.TeamID != ""
+	default:
+		return false
+	}
+}
+
 // webRunAuthorizer implements run.RunAuthorizer for the Web runtime.
 // It authorizes Run creation against the PostgreSQL organization/team owner and the current authenticated user.
 type webRunAuthorizer struct{ app *App }
 
 func (w webRunAuthorizer) AuthorizeCreateRun(ctx context.Context, requester plan.ActorRef, owner run.OwnerScope, planID string) error {
-	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || owner.Validate() != nil || requester.Kind != string(identity.ActorUser) {
+	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || requester.Kind != string(identity.ActorUser) {
 		return run.ErrForbidden
 	}
 	user, err := w.app.auth.Current()
@@ -77,14 +93,11 @@ func (w webRunAuthorizer) AuthorizeCreateRun(ctx context.Context, requester plan
 		return err
 	}
 	pg, ok := w.app.postgresStore()
-	if !ok {
+	if !ok || pg == nil || !webRunOwnerScopeMatches(owner, pg.OrgID()) {
 		return run.ErrForbidden
 	}
 	switch owner.Kind {
 	case plan.OwnerTeam:
-		if owner.TeamID == "" || owner.TeamID != pg.OrgID() {
-			return run.ErrForbidden
-		}
 		member := false
 		for _, teamID := range w.app.auth.TeamsWith(required) {
 			if teamID == owner.TeamID {
@@ -131,14 +144,44 @@ func (w webPhase4ActionValidator) ValidatePhase4Action(ctx context.Context, cata
 	return nil
 }
 
+// authorizeRunCreate checks the exact owner scope before the common CreateRunService is called.
+// The service's RunAuthorizer repeats the check at its own boundary.
+func (a *App) authorizeRunCreate(owner run.OwnerScope) error {
+	if a == nil || a.auth == nil || owner.Validate() != nil {
+		return run.ErrForbidden
+	}
+	if !a.webPlan {
+		return a.authz(auth.PermOperate)
+	}
+	switch owner.Kind {
+	case plan.OwnerTeam:
+		return a.authzTeam(auth.PermOperate, owner.TeamID)
+	case plan.OwnerOrganization:
+		return a.authz(auth.PermUsersManage)
+	default:
+		return run.ErrForbidden
+	}
+}
+
 // CreateRun creates a new Run from a committed Plan.
 // The caller must have the PermOperate permission (enforced by the authorizer).
 // The Plan must be committed, approved, and match the provided digest.
 // Returns the created Run receipt with the Run and its Steps.
 func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
-	if err := a.authz(auth.PermOperate); err != nil {
-		return run.CreateRunReceipt{}, err
+	// Desktop has a fixed local owner, so retain the first-statement permission guard
+	// required for Wails RPC methods. Web authorization is owner-scoped after Plan lookup.
+	if a != nil && !a.webPlan {
+		if err := a.authz(auth.PermOperate); err != nil {
+			return run.CreateRunReceipt{}, err
+		}
 	}
+	return a.createRun(ctx, production.Production(), planID, planDigest, idempotencyKey, correlationRef)
+}
+
+// createRun is CreateRun with the execution allowlist as a parameter. The only production caller passes
+// production.Production() (empty in Phase 4); tests pass a test registry to reach the authorization,
+// approval and idempotency rules that sit behind the allowlist. It carries no other difference.
+func (a *App) createRun(ctx context.Context, registry *production.Registry, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
 	if a == nil || a.auth == nil {
 		return run.CreateRunReceipt{}, run.ErrForbidden
 	}
@@ -152,12 +195,24 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 	if requester.Validate() != nil {
 		return run.CreateRunReceipt{}, run.ErrForbidden
 	}
+	// Avoid disclosing whether a tenant Plan exists to a caller with no Run-related
+	// permission. The exact Team/Organization scope is checked after owner resolution.
+	if a.webPlan {
+		if err := a.authzAny(auth.PermOperate, auth.PermUsersManage); err != nil {
+			return run.CreateRunReceipt{}, err
+		}
+	} else if err := a.authz(auth.PermOperate); err != nil {
+		return run.CreateRunReceipt{}, err
+	}
 
 	var (
-		plans      run.PlanReader
-		authorizer run.RunAuthorizer
-		actions    run.Phase4ActionValidator
-		runs       run.RunRepository
+		plans        run.PlanReader
+		authorizer   run.RunAuthorizer
+		actions      run.Phase4ActionValidator
+		runs         run.RunRepository
+		owner        run.OwnerScope
+		resolvedPlan plan.Plan
+		planResolved bool
 	)
 
 	if a.webPlan {
@@ -177,7 +232,13 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 		plans = planRepo
 		runs = runRepo
 		authorizer = webRunAuthorizer{app: a}
-		actions = webPhase4ActionValidator{registry: production.Production()}
+		actions = webPhase4ActionValidator{registry: registry}
+		resolvedPlan, err = planRepo.GetPlanByID(ctx, planID)
+		if err != nil {
+			return run.CreateRunReceipt{}, run.ErrPlanMismatch
+		}
+		owner = resolvedPlan.Owner
+		planResolved = true
 	} else {
 		// Desktop runtime: use File graph
 		graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
@@ -194,7 +255,7 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 		plans = graph.Plans
 		runs = graph.Runs
 		authorizer = desktopRunAuthorizer{app: a}
-		actions = desktopPhase4ActionValidator{registry: production.Production()}
+		actions = desktopPhase4ActionValidator{registry: registry}
 	}
 
 	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{
@@ -210,28 +271,32 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 		return run.CreateRunReceipt{}, run.ErrUnavailable
 	}
 
-	// Determine the owner scope
-	var owner run.OwnerScope
-	if a.webPlan {
-		pg, _ := a.postgresStore()
-		if pg != nil {
-			owner = run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()}
-		}
-	} else {
+	// Desktop has one fixed local owner. Web resolves the owner from the Plan row
+	// constrained to the current PostgreSQL organization, never from an RPC argument.
+	if !a.webPlan {
 		owner = run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
 	}
 	if owner.Validate() != nil {
 		return run.CreateRunReceipt{}, run.ErrForbidden
 	}
 
-	// Get the Plan's provenance for the command
-	// We need to read the Plan first to get its provenance
-	p, err := plans.GetPlan(ctx, owner, planID)
-	if err != nil {
+	p := resolvedPlan
+	if !planResolved {
+		p, err = plans.GetPlan(ctx, owner, planID)
+		if err != nil {
+			return run.CreateRunReceipt{}, run.ErrPlanMismatch
+		}
+	}
+	if p.ID != planID || !p.Owner.Equal(owner) || run.Digest(p.Digest) != planDigest {
 		return run.CreateRunReceipt{}, run.ErrPlanMismatch
 	}
-	if p.ID != planID || run.Digest(p.Digest) != planDigest {
-		return run.CreateRunReceipt{}, run.ErrPlanMismatch
+	if err := a.authorizeRunCreate(owner); err != nil {
+		if a.webPlan {
+			// A Plan outside the requester's exact Team/Organization scope is
+			// indistinguishable from a missing Plan at the RPC boundary.
+			return run.CreateRunReceipt{}, run.ErrPlanMismatch
+		}
+		return run.CreateRunReceipt{}, err
 	}
 
 	cmd := run.CreateRunCommand{
@@ -251,12 +316,16 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 
 	// Record audit event for Run creation
 	if a.audit != nil {
+		source := "desktop"
+		if a.webPlan {
+			source = "web"
+		}
 		a.audit.Record(audit.Event{
 			User:   requester.ID,
 			Action: "CreateRun",
 			Result: audit.ResultOK,
 			Detail: "plan=" + planID + " run=" + string(receipt.Run().ID()) + " idempotency=" + string(idempotencyKey),
-			Source: "desktop",
+			Source: source,
 		})
 	}
 

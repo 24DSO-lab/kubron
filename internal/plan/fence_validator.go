@@ -17,6 +17,13 @@ type SharedFenceRevisionValidator struct {
 	CurrentUser      func() (*auth.UserInfo, error)
 	RequireLocalUser bool
 	CatalogVersion   func() (string, error)
+	// SkipFenceRevision is for EXECUTION-time revalidation only. The store-wide fence advances on every
+	// write to the File graph (Run state, step claims, credential refreshes), so a committed Plan can never
+	// match it once anything else has been written. At execution each security domain is proven
+	// individually against its own source (internal/app.DesktopFactRevalidator) and that replaces the
+	// global comparison. Plan Commit and every other caller leave this false. The sign-in binding,
+	// RBAC digest and catalog checks below are not affected.
+	SkipFenceRevision bool
 }
 
 func (v SharedFenceRevisionValidator) ValidateRevisionVector(ctx context.Context, owner OwnerScope, expected RevisionVector) error {
@@ -26,12 +33,14 @@ func (v SharedFenceRevisionValidator) ValidateRevisionVector(ctx context.Context
 		v.Coordinator.RequireHeld(ctx) != nil {
 		return ErrUnavailable
 	}
-	current, err := v.Coordinator.Current(ctx)
-	if err != nil {
-		return ErrUnavailable
-	}
-	if current != expected.FenceRevision {
-		return ErrConflict
+	if !v.SkipFenceRevision {
+		current, err := v.Coordinator.Current(ctx)
+		if err != nil {
+			return ErrUnavailable
+		}
+		if current != expected.FenceRevision {
+			return ErrConflict
+		}
 	}
 
 	var userID, userRBACDigest string

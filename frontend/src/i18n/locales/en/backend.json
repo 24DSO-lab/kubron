@@ -1330,5 +1330,8 @@
   "planDoesNotRequireLocalUserBinding": "plan does not require local user binding",
   "planIdentityMissingCredentialVersion": "plan identity missing credential version",
   "runEngineRuntimeMissingComponents": "run engine runtime: the Desktop File graph, local sign-in, UserStore, Autonomy, Profiles, Bindings and Action Catalog are required",
-  "unknownRevisionDomain": "unknown revision domain: "
+  "unknownRevisionDomain": "unknown revision domain: ",
+  "{p0}: local user unavailable": "{p0}: local user unavailable",
+  "{p0}: local user is not active": "{p0}: local user is not active",
+  "{p0}: tenant mismatch": "{p0}: tenant mismatch"
 }

@@ -1973,3 +1973,31 @@ func TestPostgresPlanValidateForExecutionIsReadOnlyAndDetectsStaleFacts(t *testi
 		t.Fatal("a cancelled context must not validate")
 	}
 }
+
+func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
+	t.Run("organization owner", func(t *testing.T) {
+		s := newTestStore(t, keyString("k1"))
+		p, owner, digest := pgPlanFixture(t, s, "resolve-plan-owner-org", "audit-resolve-plan-owner-org")
+		repo := commitPGPlan(t, s, p, owner, digest, "resolve-plan-owner-org-key")
+		got, err := repo.GetPlanByID(context.Background(), p.ID)
+		if err != nil {
+			t.Fatalf("GetPlanByID: %v", err)
+		}
+		if got.ID != p.ID || !got.Owner.Equal(owner) || got.Digest != p.Digest {
+			t.Fatalf("resolved Plan does not preserve its exact owner and digest: got=%+v wantOwner=%+v", got, owner)
+		}
+	})
+	t.Run("team owner", func(t *testing.T) {
+		s := newTestStore(t, keyString("k1"))
+		owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+		p, _, digest := pgPlanFixtureForOwner(t, s, "resolve-plan-owner-team", "audit-resolve-plan-owner-team", owner)
+		repo := commitPGPlan(t, s, p, owner, digest, "resolve-plan-owner-team-key")
+		got, err := repo.GetPlanByID(context.Background(), p.ID)
+		if err != nil {
+			t.Fatalf("GetPlanByID: %v", err)
+		}
+		if got.ID != p.ID || !got.Owner.Equal(owner) || got.Digest != p.Digest {
+			t.Fatalf("resolved Team Plan does not preserve its exact owner and digest: got=%+v wantOwner=%+v", got, owner)
+		}
+	})
+}
