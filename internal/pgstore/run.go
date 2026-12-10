@@ -1243,6 +1243,10 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 	if e != nil {
 		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
 	}
+	leaseUntil := leaseUntil
+	if leaseUntil.IsZero() {
+		leaseUntil = now.Add(30 * time.Second)
+	}
 	var attempt runDomain.Attempt
 	hasAttempt := false
 	if c.Outcome == runDomain.StepSucceeded || c.Outcome == runDomain.StepFailed {
@@ -1286,7 +1290,7 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 		if step.Lease().Empty() || step.Lease().Purpose() != runDomain.LeaseExecution || now.Before(step.Lease().ExpiresAt()) {
 			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
 		}
-		lease, leaseErr := runDomain.NewLease(c.WorkerID, c.LeaseUntil, c.FencingToken, c.LeaseRevision, runDomain.LeaseReconciliation)
+		lease, leaseErr := runDomain.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, runDomain.LeaseReconciliation)
 		if leaseErr != nil || c.FencingToken <= step.LastFencingToken() || c.LeaseRevision <= step.LeaseRevision() {
 			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
 		}
@@ -1332,7 +1336,7 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 		if !step.Lease().Empty() {
 			return runDomain.ReconcileReceipt{}, runDomain.ErrLeaseLost
 		}
-		lease, leaseErr := runDomain.NewLease(c.WorkerID, c.LeaseUntil, c.FencingToken, c.LeaseRevision, runDomain.LeaseReconciliation)
+		lease, leaseErr := runDomain.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, runDomain.LeaseReconciliation)
 		if leaseErr != nil {
 			return runDomain.ReconcileReceipt{}, leaseErr
 		}
