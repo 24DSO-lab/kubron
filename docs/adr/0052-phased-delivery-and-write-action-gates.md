@@ -118,12 +118,12 @@ Both surfaces continue to use the common `run.CreateRunService`; their authorize
 
 The production execution allowlist remains empty. No Kubernetes write Action, autonomous execution path, scheduler, or daemon was added.
 
-**Exit status remains in progress.** The independent security review remains outstanding. The local `.test/vendor.tar.gz` archive was out of sync with `go.mod` (AWS SDK and Kubernetes modules differ), so a local canonical `-mod=vendor` run was unavailable; this did not block the authoritative GitHub Actions run, which passed on code commit `5025becdb59312fdbeb88ba47039edca72ee5a2a` (see «CI evidence»).
+**Exit status remains in progress.** The independent Security Review is **Accepted**; the sole outstanding Phase 4 exit criterion is comprehensive Web worker PostgreSQL connection-loss failure-injection coverage, as detailed above. The local `.test/vendor.tar.gz` archive was out of sync with `go.mod` (AWS SDK and Kubernetes modules differ), so a local canonical `-mod=vendor` run was unavailable; this did not block the authoritative GitHub Actions run, which passed on code commit `5025becdb59312fdbeb88ba47039edca72ee5a2a` (see «CI evidence»).
 
 
 ## Independent Security Review (2026-12-10)
 
-Reviewed implementation commit: `5025becdb59312fdbeb88ba47039edca72ee5a2a`. The current PR HEAD is `2bd8d5b2bd7483ebb4275024f331771c0679c8b1`; comparison confirms that the two commits after the reviewed implementation change only this ADR, not application code.
+Reviewed implementation commit: `5025becdb59312fdbeb88ba47039edca72ee5a2a`. At review time, the PR code HEAD was `2bd8d5b2bd7483ebb4275024f331771c0679c8b1`; the review/closure commit `07efcac037944e5ef3aac2f73de2c130b4a921de` changes only this ADR, not application code.
 
 **Verdict: Accepted.** The review examined the implementation and tests for each requested area:
 
