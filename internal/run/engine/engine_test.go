@@ -176,8 +176,8 @@ func TestSecurityRevalidationBeforeEveryStepAndDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.security.calls != 2 {
-		t.Fatalf("security checks=%d, want before Step and immediately before dispatch", f.security.calls)
+	if f.security.calls != 3 {
+		t.Fatalf("security checks=%d, want initial, pre-intent and final pre-dispatch revalidation", f.security.calls)
 	}
 	for _, intent := range f.audit.intents {
 		if intent.ClusterID != "cluster" {
