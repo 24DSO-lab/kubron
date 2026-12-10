@@ -26,6 +26,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -1461,6 +1462,55 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	replayed, err := reviewerAfterRestart.AppendPlanApproval(approvalInput)
 	if err != nil || replayed.ID != approval.ID || replayed.AuditEventID != approval.AuditEventID {
 		t.Fatalf("Web Approval idempotency replay: %+v, %v", replayed, err)
+	}
+
+	// Exercise the actual Web App.CreateRun path with the committed PostgreSQL Plan,
+	// durable Approval, current session actor, immutable Catalog and production RunRepository.
+	// The production allowlist is empty, so the Run must persist first and the worker
+	// must subsequently block its Step before dispatch.
+	runKey := run.IdempotencyKey("web-production-run-create")
+	createdRun, err := reviewerAfterRestart.CreateRun(ctx, committed.ID, run.Digest(committed.Digest), runKey, "web-production-run")
+	if err != nil {
+		t.Fatalf("production Web CreateRun: %v", err)
+	}
+	if createdRun.Run().State() != run.RunQueued || len(createdRun.Steps()) != 1 ||
+		createdRun.Steps()[0].State() != run.StepPending {
+		t.Fatalf("production Web CreateRun did not persist a queued Run and pending Step: run=%s steps=%+v",
+			createdRun.Run().State(), createdRun.Steps())
+	}
+	replayedRun, err := reviewerAfterRestart.CreateRun(ctx, committed.ID, run.Digest(committed.Digest), runKey, "web-production-run")
+	if err != nil || !replayedRun.Replayed() || replayedRun.Run().ID() != createdRun.Run().ID() {
+		t.Fatalf("production Web CreateRun idempotency replay: receipt=%+v err=%v", replayedRun, err)
+	}
+	productionRuns, err := pg2.RunRepository()
+	if err != nil {
+		t.Fatalf("production Web RunRepository: %v", err)
+	}
+	webRuntime, err := NewWebRunRuntime(pg2, catalog, RunRuntimeTuning{PollInterval: 30 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("compose production Web Run runtime: %v", err)
+	}
+	if webRuntime.AllowedActions() != 0 {
+		t.Fatalf("production Web allowlist must remain empty, got %d", webRuntime.AllowedActions())
+	}
+	rrStart(t, webRuntime)
+	rrEventually(t, "production Web Run to become durably blocked by the empty allowlist", func() bool {
+		return rrRunState(t, productionRuns, committed.Owner, string(createdRun.Run().ID())) == run.RunBlocked
+	})
+	rrStop(t, webRuntime)
+	stepsRepo, ok := productionRuns.(run.StepRepository)
+	if !ok {
+		t.Fatal("PostgreSQL RunRepository must expose Steps")
+	}
+	blockedSteps, _, err := stepsRepo.ListSteps(ctx, committed.Owner, createdRun.Run().ID(), run.PageCursor{}, 10)
+	if err != nil || len(blockedSteps) != 1 {
+		t.Fatalf("read production Web Run Steps: %+v err=%v", blockedSteps, err)
+	}
+	blockedStep := blockedSteps[0]
+	if blockedStep.State() != run.StepBlocked || blockedStep.DispatchCommitted() ||
+		blockedStep.Attempt() != 1 || blockedStep.IntentAuditEventID() != "" {
+		t.Fatalf("production Web disallowed Action crossed dispatch boundary: state=%s dispatch=%v attempt=%d intent=%q",
+			blockedStep.State(), blockedStep.DispatchCommitted(), blockedStep.Attempt(), blockedStep.IntentAuditEventID())
 	}
 
 	// Exercise the Organization-owned ServicePrincipal path separately. It is
