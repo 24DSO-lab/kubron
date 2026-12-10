@@ -82,8 +82,10 @@ func ReconcileCommandDigest(c ReconcileCommand) (Digest, error) {
 		AuditEventID        string
 		Outcome             StepState
 		ReasonCode          string
+		LeaseUntil          string
 		ReconciledAt        string
 	}{c.Owner, c.RunID, c.StepID, c.ExpectedRunVersion, c.ExpectedStepVersion, c.LeaseRevision, c.WorkerID, c.FencingToken, c.EvidenceRef, c.AuditEventID, c.Outcome, c.ReasonCode,
+		c.LeaseUntil.UTC().Format("2006-01-02T15:04:05.999999999Z07:00"),
 		c.ReconciledAt.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")})
 }
 func UpdateOutcomeSummaryCommandDigest(c UpdateOutcomeSummaryCommand) (Digest, error) {
