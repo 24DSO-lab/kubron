@@ -1243,7 +1243,7 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 	if e != nil {
 		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
 	}
-	leaseUntil := leaseUntil
+	leaseUntil := c.LeaseUntil
 	if leaseUntil.IsZero() {
 		leaseUntil = now.Add(30 * time.Second)
 	}
