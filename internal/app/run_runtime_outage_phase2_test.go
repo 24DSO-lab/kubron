@@ -6,10 +6,7 @@ package app
 import (
 	"context"
 	"errors"
-<<<<<<< HEAD
-=======
 	"sync"
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	"testing"
 	"time"
 
@@ -49,13 +46,7 @@ func TestRunWorkerClaimFailsWhenDatabaseLostDuringClaimPhase2(t *testing.T) {
 // treat it as a successful claim.
 func TestRunWorkerClaimUnconfirmedDoesNotProceed(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	o.adapter.afterClaim = func() {
-		o.proxy.Cut()
-	}
-=======
 	o.adapter.afterClaim = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	rrStart(t, o.rt)
 	o.waitDownFor(t, 2*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 0 {
@@ -76,11 +67,7 @@ func TestRunWorkerClaimUnconfirmedDoesNotProceed(t *testing.T) {
 // after a failed/unconfirmed claim does not result in double-claim or fencing violations.
 func TestRunWorkerRestartAfterFailedClaimNoDoubleClaim(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	o.adapter.afterClaim = func() { o.proxy.Cut() }
-=======
 	o.adapter.afterClaim = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	rrStart(t, o.rt)
 	o.waitDownFor(t, 2*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 0 {
@@ -92,11 +79,7 @@ func TestRunWorkerRestartAfterFailedClaimNoDoubleClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-<<<<<<< HEAD
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
-=======
 	rt2 := rrReplica(t, o.replica, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -113,11 +96,6 @@ func TestRunWorkerRestartAfterFailedClaimNoDoubleClaim(t *testing.T) {
 // is lost during lease renewal, the worker stops executing and does not proceed with dispatch.
 func TestRunWorkerLeaseRenewalLossDoesNotContinue(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	renewalCh := make(chan struct{})
-	o.adapter.afterObserve = func() { time.Sleep(2 * rrOutageLease) }
-	o.adapter.afterLeaseRenewal = func() {
-=======
 	observed := make(chan struct{})
 	releaseObserve := make(chan struct{})
 	renewalCh := make(chan struct{})
@@ -131,17 +109,11 @@ func TestRunWorkerLeaseRenewalLossDoesNotContinue(t *testing.T) {
 		<-releaseObserve
 	}
 	o.adapter.afterLeaseRenewal = func() error {
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 		select {
 		case renewalCh <- struct{}{}:
 		default:
 		}
 		o.proxy.Cut()
-<<<<<<< HEAD
-	}
-	rrStart(t, o.rt)
-	select {
-=======
 		return errRRLostAcknowledgement
 	}
 	rrStart(t, o.rt)
@@ -151,15 +123,11 @@ func TestRunWorkerLeaseRenewalLossDoesNotContinue(t *testing.T) {
 		t.Fatal("precondition observation was not reached")
 	}
 	select {
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	case <-renewalCh:
 	case <-time.After(10 * time.Second):
 		t.Fatal("lease renewal hook was not triggered")
 	}
-<<<<<<< HEAD
-=======
 	release()
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	o.waitDownFor(t, 3*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 0 {
 		t.Fatalf("the Action was dispatched %d times after lease renewal failure", n)
@@ -197,11 +165,7 @@ func TestRunWorkerLeaseValidityCheckLossFailsClosed(t *testing.T) {
 // has expired (stale) cannot make durable transitions or dispatch.
 func TestRunWorkerStaleWorkerCannotTransitionOrDispatch(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	o.adapter.afterDispatchBoundary = func() { o.proxy.Cut() }
-=======
 	o.adapter.afterDispatchBoundary = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	rrStart(t, o.rt)
 	o.waitDownFor(t, 3*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 0 {
@@ -219,11 +183,7 @@ func TestRunWorkerStaleWorkerCannotTransitionOrDispatch(t *testing.T) {
 // is lost when saving the dispatch boundary, the dispatch is not considered committed.
 func TestRunWorkerDispatchBoundaryLossFailsClosed(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	o.adapter.afterDispatchBoundary = func() { o.proxy.Cut() }
-=======
 	o.adapter.afterDispatchBoundary = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	rrStart(t, o.rt)
 	o.waitDownFor(t, 2*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 0 {
@@ -273,11 +233,7 @@ func TestRunWorkerNoUndefinedDispatchPermission(t *testing.T) {
 // is lost when saving the provisional result, the Step remains in unknown state.
 func TestRunWorkerProvisionalOutcomeLossRemainsUnknown(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	o.adapter.afterProvisionalOutcome = func() { o.proxy.Cut() }
-=======
 	o.adapter.afterProvisionalOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	rrStart(t, o.rt)
 	o.waitDownFor(t, 2*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 1 {
@@ -301,11 +257,7 @@ func TestRunWorkerProvisionalOutcomeLossRemainsUnknown(t *testing.T) {
 // Critical Audit outcome is recovered and finalized after the connection returns.
 func TestRunWorkerAuditOutcomeCommittedBeforeDatabaseLossCanFinalize(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	o.adapter.afterAuditOutcome = func() { o.proxy.Cut() }
-=======
 	o.adapter.afterAuditOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	rrStart(t, o.rt)
 	o.waitDownFor(t, 2*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 1 {
@@ -330,11 +282,7 @@ func TestRunWorkerAuditOutcomeCommittedBeforeDatabaseLossCanFinalize(t *testing.
 // can advance the Run aggregate.
 func TestRunWorkerFinalizeStepCommittedBeforeDatabaseLossCanCompleteRun(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	o.adapter.afterFinalizeStep = func() { o.proxy.Cut() }
-=======
 	o.adapter.afterFinalizeStep = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	rrStart(t, o.rt)
 	o.waitDownFor(t, 2*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 1 {
@@ -386,30 +334,18 @@ func TestRunWorkerRecoveryDuringOutageFailsClosed(t *testing.T) {
 		t.Fatalf("initial dispatch count: %d, want 1", n)
 	}
 	rrStop(t, o.rt)
-<<<<<<< HEAD
-	o.adapter.afterReconcileStep = func() { o.proxy.Cut() }
-=======
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	registry, err := production.NewRegistry(production.Entry{Action: rrAction, Adapter: o.adapter})
 	if err != nil {
 		t.Fatal(err)
 	}
-<<<<<<< HEAD
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
-=======
 	rt2 := rrReplica(t, o.replica, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = rt2.Stop(ctx)
 	}()
 	rrStart(t, rt2)
-<<<<<<< HEAD
-	time.Sleep(3 * rrOutageLease)
-=======
 	o.waitDownFor(t, 3*rrOutageLease)
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	if n := o.adapter.dispatches.Load(); n != 1 {
 		t.Fatalf("recovery dispatched %d additional times during outage", n-1)
 	}
@@ -433,22 +369,14 @@ func TestRunWorkerRecoveryInterruptedThenRestored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-<<<<<<< HEAD
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
-=======
 	rt2 := rrReplica(t, o.replica, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = rt2.Stop(ctx)
 	}()
 	rrStart(t, rt2)
-<<<<<<< HEAD
-	time.Sleep(2 * rrOutageLease)
-=======
 	o.waitDownFor(t, 2*rrOutageLease)
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	if n := o.adapter.dispatches.Load(); n != 1 {
 		t.Fatalf("recovery dispatched during outage: %d total", n)
 	}
@@ -473,11 +401,7 @@ func TestRunWorkerRepeatedRecoveryNoRedispatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-<<<<<<< HEAD
-		rt := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
-=======
 		rt := rrReplica(t, o.replica, rrCatalog(t), o.plan, registry, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 		rrStart(t, rt)
 		rrEventually(t, "recovery cycle to finish", func() bool {
 			return o.state(t) == run.RunSucceeded
@@ -511,11 +435,7 @@ func TestRunWorkerUnknownOutcomeRemainsUnknownUntilResolved(t *testing.T) {
 // cannot confirm the state of a Step, it does not optimistically complete the Run as succeeded.
 func TestRunWorkerInabilityToConfirmStateNotOptimisticCompletion(t *testing.T) {
 	o := rrOutageSetup(t)
-<<<<<<< HEAD
-	o.adapter.afterProvisionalOutcome = func() { o.proxy.Cut() }
-=======
 	o.adapter.afterProvisionalOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	rrStart(t, o.rt)
 	o.waitDownFor(t, 2*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 1 {
@@ -540,11 +460,7 @@ func TestRunWorkerHAReplicasSingleArbitration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-<<<<<<< HEAD
-	rt2 := rrReplica(t, o.direct, rrCatalog(t), o.plan, registry2, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
-=======
 	rt2 := rrReplica(t, o.replica, rrCatalog(t), o.plan, registry2, RunRuntimeTuning{PollInterval: 30 * time.Millisecond, LeaseDuration: rrOutageLease}, o.adapter)
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -555,12 +471,9 @@ func TestRunWorkerHAReplicasSingleArbitration(t *testing.T) {
 	// same durable Run. The database must arbitrate one winner; only that worker may dispatch.
 	arrived := make(chan struct{}, 2)
 	releaseClaims := make(chan struct{})
-<<<<<<< HEAD
-=======
 	var releaseClaimsOnce sync.Once
 	release := func() { releaseClaimsOnce.Do(func() { close(releaseClaims) }) }
 	defer release()
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	o.adapter.beforeClaim = func() {
 		arrived <- struct{}{}
 		<-releaseClaims
@@ -575,11 +488,7 @@ func TestRunWorkerHAReplicasSingleArbitration(t *testing.T) {
 			t.Fatal("both replicas did not reach the claim boundary")
 		}
 	}
-<<<<<<< HEAD
-	close(releaseClaims)
-=======
 	release()
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
 	o.waitDownFor(t, 3*rrOutageLease)
 	if n := o.adapter.dispatches.Load(); n != 1 {
 		t.Fatalf("HA replicas dispatched %d times before/during outage, want exactly 1", n)
@@ -851,4 +760,3 @@ func TestRunWorkerAggregateFinalizationLostAcknowledgementRecovers(t *testing.T)
 	o.proxy.Restore()
 	o.finish(t)
 }
->>>>>>> 6327aa1575b2a97b977ccbc7b6c22a320fc3830a
