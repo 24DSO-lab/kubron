@@ -156,9 +156,17 @@ func (p *rrDBProxy) serve() {
 // runs at every Dispatch: the Action may only run after the Step's intent is durable.
 type rrOutageAdapter struct {
 	rrAdapter
-	afterObserve  func() // once, during the first precondition Observe
-	afterDispatch func() // once, after the Action has taken effect
-	checkIntent   func(context.Context) error
+	afterObserve            func() // once, during the first precondition Observe
+	afterClaim              func() // once, after ClaimNextStep returns
+	afterLeaseRenewal       func() // once, after a successful lease renewal
+	afterDispatchBoundary   func() // once, after MarkDispatchBoundary returns
+	beforeFenceRecheck      func() // once, before ValidateFence before Runner
+	afterDispatch           func() // once, after the Action has taken effect
+	afterProvisionalOutcome func() // once, after RecordProvisionalOutcome returns
+	afterAuditOutcome       func() // once, after Audit.AppendOutcome returns
+	afterFinalizeStep       func() // once, after FinalizeStepOutcome returns
+	afterReconcileStep      func() // once, after ReconcileStep returns
+	checkIntent             func(context.Context) error
 
 	observed   atomic.Int32
 	dispatched atomic.Bool
@@ -291,6 +299,19 @@ func (o *rrOutage) pendingIntents(t *testing.T) int {
 	return len(pending)
 }
 
+func (o *rrOutage) step(t *testing.T) run.Step {
+	t.Helper()
+	steps, ok := o.runs.(run.StepRepository)
+	if !ok {
+		t.Fatal("store must also be a StepRepository")
+	}
+	list, _, err := steps.ListSteps(context.Background(), o.owner, run.RunID(o.runID), run.PageCursor{}, 10)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("steps: %v %v", list, err)
+	}
+	return list[0]
+}
+
 // waitDownFor holds the outage for at least d and until the workers have demonstrably kept
 // trying to reach the database, so that leases lapse while it is gone.
 func (o *rrOutage) waitDownFor(t *testing.T, d time.Duration) {
@@ -380,4 +401,29 @@ func TestRunWorkerDoesNotDeclareSuccessOrRepeatTheActionWhenTheDatabaseIsLostAft
 	}
 	o.proxy.Restore()
 	o.finish(t) // recovery reconciles the interrupted Step; a second dispatch fails finish()
+}
+
+// TestRunWorkerClaimFailsWhenDatabaseLostDuringClaim verifies that a connection loss during
+// ClaimNextStep does not result in a successful claim.
+func TestRunWorkerClaimFailsWhenDatabaseLostDuringClaim(t *testing.T) {
+	o := rrOutageSetup(t)
+	claimCh := make(chan struct{})
+	o.adapter.afterClaim = func() {
+		o.proxy.Cut()
+	}
+	rrStart(t, o.rt)
+	select {
+	case <-claimCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("claim hook was not triggered")
+	}
+	o.waitDownFor(t, 2*rrOutageLease)
+	if n := o.adapter.dispatches.Load(); n != 0 {
+		t.Fatalf("the Action was dispatched %d times without a successful claim", n)
+	}
+	if got := o.state(t); got != run.RunQueued {
+		t.Fatalf("the Run must stay queued when claim fails, got %s", got)
+	}
+	o.proxy.Restore()
+	o.finish(t)
 }
