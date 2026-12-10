@@ -102,7 +102,7 @@ func stale(format string, args ...any) error {
 }
 
 func unavailable(format string, args ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{plan.ErrUnavailable}, args...)...)
+	return fmt.Errorf("%w: %s", plan.ErrUnavailable, fmt.Sprintf(format, args...))
 }
 
 // ValidateFact implements securitygate.FactRevalidator. Every validation reads the trusted source.

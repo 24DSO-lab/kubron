@@ -168,6 +168,13 @@ func (a *App) authorizeRunCreate(owner run.OwnerScope) error {
 // The Plan must be committed, approved, and match the provided digest.
 // Returns the created Run receipt with the Run and its Steps.
 func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
+	// Desktop has a fixed local owner, so retain the first-statement permission guard
+	// required for Wails RPC methods. Web authorization is owner-scoped after Plan lookup.
+	if a != nil && !a.webPlan {
+		if err := a.authz(auth.PermOperate); err != nil {
+			return run.CreateRunReceipt{}, err
+		}
+	}
 	return a.createRun(ctx, production.Production(), planID, planDigest, idempotencyKey, correlationRef)
 }
 
