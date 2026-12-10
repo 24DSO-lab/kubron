@@ -722,12 +722,19 @@ func TestRunWorkerRecoveredOutcomeFinalizationLostAcknowledgementRecovers(t *tes
 // Run aggregate transition is not rolled back or optimistically re-applied after a lost ack.
 func TestRunWorkerAggregateFinalizationLostAcknowledgementRecovers(t *testing.T) {
 	o := rrOutageSetup(t)
+	aggregateCommitted := make(chan struct{})
 	o.adapter.afterAdvanceRun = func() error {
 		o.proxy.Cut()
+		close(aggregateCommitted)
 		return errRRLostAcknowledgement
 	}
 	rrStart(t, o.rt)
-	o.waitDownFor(t, 300*time.Millisecond)
+	select {
+	case <-aggregateCommitted:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run aggregate finalization hook was not reached")
+	}
+	o.assertDurableSnapshot(t, "during outage")
 
 	if got := o.state(t); got != run.RunSucceeded {
 		t.Fatalf("Run aggregate commit must remain succeeded after lost acknowledgement, got %s", got)
