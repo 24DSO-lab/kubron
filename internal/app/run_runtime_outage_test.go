@@ -215,6 +215,7 @@ func (a *rrOutageAdapter) intentProblems() []string {
 type rrOutageRepository struct {
 	engine.Repository
 	adapter *rrOutageAdapter
+	once    [2]sync.Once // per-replica barriers; post-commit failures are shared by the adapter
 }
 
 func (r *rrOutageRepository) fire(index int, hook func() error) error {
@@ -227,7 +228,7 @@ func (r *rrOutageRepository) fire(index int, hook func() error) error {
 
 func (r *rrOutageRepository) ClaimNextStep(ctx context.Context, req engine.ClaimRequest) (engine.Claim, error) {
 	if r.adapter.beforeClaim != nil {
-		r.adapter.once[0].Do(r.adapter.beforeClaim)
+		r.once[0].Do(r.adapter.beforeClaim)
 	}
 	claim, err := r.Repository.ClaimNextStep(ctx, req)
 	if err == nil {
@@ -257,7 +258,7 @@ func (r *rrOutageRepository) MarkDispatchBoundary(ctx context.Context, req engin
 }
 func (r *rrOutageRepository) ValidateFence(ctx context.Context, owner plan.OwnerScope, runID, stepID, worker string, token, revision uint64) error {
 	if r.adapter.beforeFenceRecheck != nil {
-		r.adapter.once[4].Do(r.adapter.beforeFenceRecheck)
+		r.once[1].Do(r.adapter.beforeFenceRecheck)
 	}
 	return r.Repository.ValidateFence(ctx, owner, runID, stepID, worker, token, revision)
 }
@@ -534,7 +535,22 @@ func (o *rrOutage) finish(t *testing.T, expectedDispatches ...int) {
 	if len(expectedDispatches) > 0 {
 		wantDispatches = expectedDispatches[0]
 	}
-	rrEventually(t, "the Run to succeed after the database returned", func() bool { return o.state(t) == run.RunSucceeded })
+	deadline := time.NewTimer(20 * time.Second)
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer deadline.Stop()
+	defer ticker.Stop()
+	for {
+		if o.state(t) == run.RunSucceeded {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			step := o.step(t)
+			t.Fatalf("timed out waiting for the Run to succeed after the database returned: Run=%s Step=%s lease=%+v lastFence=%d intent=%q dispatches=%d",
+				o.state(t), step.State(), step.Lease(), step.LastFencingToken(), step.IntentAuditEventID(), o.adapter.dispatches.Load())
+		}
+	}
 	rrStop(t, o.rt)
 	if n := int(o.adapter.dispatches.Load()); n != wantDispatches {
 		t.Fatalf("the Action was dispatched %d times across the outage, want %d", n, wantDispatches)
