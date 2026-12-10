@@ -73,6 +73,7 @@ type runRuntimeParts struct {
 	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
 	WrapRepository func(engine.Repository) engine.Repository
 	WrapAudit      func(audit.CriticalRecorder) audit.CriticalRecorder
+	WrapInspector  func(worker.Inspector) worker.Inspector
 	// Release runs after the worker has stopped (for example, releasing a process lock).
 	Release func() error
 }
@@ -145,12 +146,16 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if err != nil {
 		return nil, err
 	}
+	inspector := worker.Inspector(bridge)
+	if parts.WrapInspector != nil {
+		inspector = parts.WrapInspector(inspector)
+	}
 	workerID, err := worker.NewWorkerID(parts.Mode)
 	if err != nil {
 		return nil, err
 	}
 	sup, err := worker.New(worker.Config{
-		Executor: eng, Inspector: bridge, Source: parts.Runs,
+		Executor: eng, Inspector: inspector, Source: parts.Runs,
 		WorkerID: workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
 		OnError: func(ref run.WorkRef, err error) {
 			slog.Warn("run engine worker", "mode", parts.Mode, "run", string(ref.RunID), "error", err)
