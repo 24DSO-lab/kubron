@@ -484,6 +484,14 @@ func (o *rrOutage) assertDurableSnapshot(t *testing.T, phase string) {
 	if step.LastFencingToken() < lease.FencingToken() {
 		t.Fatalf("%s: last fencing token %d is behind lease token %d", phase, step.LastFencingToken(), lease.FencingToken())
 	}
+	if phase == "before outage" && (rn.State() != run.RunQueued || step.State() != run.StepPending ||
+		!lease.Empty() || step.IntentAuditEventID() != "" || o.adapter.dispatches.Load() != 0) {
+		t.Fatalf("initial durable state is not pristine: Run=%s Step=%s lease=%+v intent=%q dispatches=%d",
+			rn.State(), step.State(), lease, step.IntentAuditEventID(), o.adapter.dispatches.Load())
+	}
+	if phase == "after recovery" && (rn.State() != run.RunSucceeded || step.State() != run.StepSucceeded) {
+		t.Fatalf("recovered durable state is not complete: Run=%s Step=%s", rn.State(), step.State())
+	}
 	if step.DispatchCommitted() && (step.LastFencingToken() == 0 || step.IntentAuditEventID() == "") {
 		t.Fatalf("%s: dispatch boundary has no durable fence or audit intent", phase)
 	}
