@@ -224,6 +224,9 @@ func rrPostgresDB(t *testing.T) (*pgstore.Store, string, *secretbox.Keyring) {
 // shared builder and the given execution allowlist. Only the Plan/facts sources are test doubles.
 func rrReplica(t *testing.T, pg *pgstore.Store, catalog *actioncatalog.Catalog, p plan.Plan, registry *production.Registry, tuning RunRuntimeTuning, outageAdapters ...*rrOutageAdapter) *RunRuntime {
 	t.Helper()
+	if tuning.RecoveryLease == 0 && tuning.LeaseDuration > 0 {
+		tuning.RecoveryLease = tuning.LeaseDuration
+	}
 	runs, err := pg.RunRepository()
 	if err != nil {
 		t.Fatal(err)
