@@ -58,7 +58,7 @@ The shared Engine coordinates, but does not implement, Action semantics. Respons
 7. Critical Audit is an independent durable gate using existing audit.CriticalRecorder; Run/Step repositories store event IDs and safe summaries, not a second audit log.
 8. Platform Runtime owns worker lifetime: Desktop process root or Web server process root. HTTP request, RPC call, browser tab, WebSocket and UI window do not own a Run.
 
-No side-effect-capable adapter call may happen before both the Step intent and its Critical Audit intent have been durably confirmed. Phase 4 adapters are read-only/side-effect-free; this ordering is nevertheless frozen for future gated write phases.
+No adapter call may happen before both the Step intent and its Critical Audit intent have been durably confirmed. The Phase 4 production execution allowlist is empty, so no production adapter is currently executable; test-only adapters exercise the Engine contract. Any future production adapter must be read-only/side-effect-free until a later phase passes its own reviewed gates.
 
 ### 2. Security and identity revalidation
 
@@ -74,6 +74,13 @@ Before each Step is claimed for execution, and again immediately before every po
 - fail closed on missing, stale, ambiguous, expired or unavailable facts.
 
 The actor who clicks Run is provenance and request authorization, not execution identity. The committed Plan binding determines which identity is eligible. No ambient permission inheritance, credential fallback or automatic identity substitution is permitted. If a Plan-bound credential is unavailable, expired or revoked, block the Step; do not silently select another credential.
+
+### Catalog membership and execution allowlist are separate gates (2026-12-10)
+
+- Run creation resolves each exact Operation/Action pair against the immutable catalog version bound into the committed Plan. This proves that the Action is known and belongs to the Plan's Operation; it does not authorize dispatch.
+- The production execution allowlist is evaluated by the SecurityGate in the shared Engine, not by the Run creation service or worker discovery loop. A catalog-known Action absent from the Phase 4 production allowlist is durably blocked before any Step intent or adapter call; the aggregate Run becomes blocked. A missing adapter remains a second fail-closed boundary in the registry Runner.
+- The SecurityGate revalidates the allowlist and Plan-bound security facts after the durable Critical Audit intent and immediately before the fenced dispatch boundary. A denial at this point closes the already-written intent with a definitive failed CriticalOutcome where possible, then transitions the still-undispatched Step to blocked; it must not cross the dispatch boundary. If the audit outcome write is ambiguous, the Step remains blocked and the Action is never invoked or retried.
+- Phase 4 production allowlist remains empty. The empty registry does not prevent durable Run creation, and no test adapter or Kubernetes write Action is registered in production.
 
 ### 3. Critical Audit protocol
 

@@ -263,16 +263,27 @@ func TestDesktopRunRuntimeRejectsMissingDependencies(t *testing.T) {
 	}
 }
 
-func TestDesktopWorkerIdlesWithTheProductionAllowlist(t *testing.T) {
+func TestDesktopWorkerBlocksKnownActionWithEmptyProductionAllowlist(t *testing.T) {
 	proc := rrOpenDesktop(t, t.TempDir(), rrSealer(t), rrCatalog(t))
 	p := rrPlan(t, rrLocalOwner)
 	runID := rrCreateRunIn(t, proc.graph.Runs, p)
 	rt := rrDesktopReplica(t, proc, production.Production(), rrPlans{p}, rrAllowFacts, RunRuntimeTuning{PollInterval: 30 * time.Millisecond})
+	if rt.AllowedActions() != 0 {
+		t.Fatalf("production allowlist must remain empty, got %d", rt.AllowedActions())
+	}
 	rrStart(t, rt)
-	time.Sleep(500 * time.Millisecond)
+	rrEventually(t, "the Run to be durably blocked by the empty production allowlist", func() bool {
+		return rrRunState(t, proc.graph.Runs, rrLocalOwner, runID) == run.RunBlocked
+	})
 	rrStop(t, rt)
-	if got := rrRunState(t, proc.graph.Runs, rrLocalOwner, runID); got != run.RunQueued {
-		t.Fatalf("with an empty allowlist the Run must stay untouched and queued, got %s", got)
+	steps, _, err := proc.graph.Runs.ListSteps(context.Background(), rrLocalOwner, run.RunID(runID), run.PageCursor{}, 10)
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("Steps: %v %v", steps, err)
+	}
+	step := steps[0]
+	if step.State() != run.StepBlocked || step.DispatchCommitted() || step.Attempt() != 1 || step.IntentAuditEventID() != "" {
+		t.Fatalf("disallowed Action crossed dispatch boundary: state=%s dispatch=%v attempt=%d intent=%q",
+			step.State(), step.DispatchCommitted(), step.Attempt(), step.IntentAuditEventID())
 	}
 }
 

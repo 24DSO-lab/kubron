@@ -20,7 +20,7 @@ type IDGenerator func() (string, error)
 type CreateRunService struct {
 	plans      PlanReader
 	authorizer RunAuthorizer
-	actions    Phase4ActionValidator
+	actions    ActionCatalogValidator
 	runs       RunRepository
 	clock      ServiceClock
 	newID      IDGenerator
@@ -29,7 +29,7 @@ type CreateRunService struct {
 type CreateRunServiceDeps struct {
 	Plans      PlanReader
 	Authorizer RunAuthorizer
-	Actions    Phase4ActionValidator
+	Actions    ActionCatalogValidator
 	Runs       RunRepository
 	Clock      ServiceClock
 	NewID      IDGenerator
@@ -48,8 +48,10 @@ func NewCreateRunService(d CreateRunServiceDeps) (*CreateRunService, error) {
 	return &CreateRunService{plans: d.Plans, authorizer: d.Authorizer, actions: d.Actions, runs: d.Runs, clock: d.Clock, newID: d.NewID}, nil
 }
 
-// CreateRun accepts only a committed, digest-valid, tenant-owned immutable Plan.
-// The repository is responsible for atomic Run + Step manifest + idempotency persistence.
+// CreateRun accepts a committed, digest-valid, tenant-owned immutable Plan whose Actions
+// belong to its committed catalog snapshot. Execution permission is intentionally not required
+// here: the worker/SecurityGate makes that separate decision before any dispatch. The repository
+// atomically persists the Run, complete Step manifest and idempotency record.
 func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunCommand) (CreateRunReceipt, error) {
 	if err := command.Validate(); err != nil {
 		return CreateRunReceipt{}, err
@@ -107,7 +109,7 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 		return CreateRunReceipt{}, ErrPlanMismatch
 	}
 	for _, action := range p.Payload.Operation.Actions {
-		if err := s.actions.ValidatePhase4Action(ctx, p.Payload.CatalogVersion, action.Action); err != nil {
+		if err := s.actions.ValidateAction(ctx, p.Payload.CatalogVersion, p.Payload.Operation.Operation, action.Action); err != nil {
 			return CreateRunReceipt{}, ErrPlanMismatch
 		}
 	}
@@ -233,12 +235,11 @@ func cloneCommittedPlan(in plan.Plan) (plan.Plan, error) {
 }
 
 func identityForAction(action plan.ActionInput, identities []plan.IdentityBinding) (plan.IdentityBinding, error) {
-	if len(identities) == 1 {
-		return identities[0], nil
-	}
 	var input map[string]any
-	if err := json.Unmarshal(action.CanonicalInputs, &input); err != nil {
-		return plan.IdentityBinding{}, ErrPlanMismatch
+	if len(action.CanonicalInputs) > 0 {
+		if err := json.Unmarshal(action.CanonicalInputs, &input); err != nil {
+			return plan.IdentityBinding{}, ErrPlanMismatch
+		}
 	}
 	clusterID, _ := input["cluster_id"].(string)
 	if clusterID == "" {
@@ -251,6 +252,14 @@ func identityForAction(action plan.ActionInput, identities []plan.IdentityBindin
 				clusterID, _ = target["clusterId"].(string)
 			}
 		}
+	}
+	if len(identities) == 1 {
+		// A single Plan identity is a valid fallback only when the Action does not name a
+		// different cluster. Never bind a request for cluster A to credentials for cluster B.
+		if clusterID != "" && identities[0].ClusterID != clusterID {
+			return plan.IdentityBinding{}, ErrPlanMismatch
+		}
+		return identities[0], nil
 	}
 	if clusterID == "" {
 		return plan.IdentityBinding{}, ErrPlanMismatch

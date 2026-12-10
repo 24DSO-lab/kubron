@@ -254,7 +254,7 @@ type allowActionValidator struct {
 	calls int
 }
 
-func (a *allowActionValidator) ValidatePhase4Action(context.Context, string, plan.ActionRef) error {
+func (a *allowActionValidator) ValidateAction(context.Context, string, plan.OperationRef, plan.ActionRef) error {
 	a.calls++
 	return a.err
 }
@@ -958,6 +958,37 @@ func TestReconciledUnknownBlockCanResumeAsFreshAttempt(t *testing.T) {
 	}
 	if s.Attempt() != 3 || s.LastAttemptID() != "" || s.VerificationRef() != "" || s.ResultCode() != "" {
 		t.Fatal("fresh claim retained prior Attempt outcome metadata")
+	}
+}
+
+func TestCreateRunRejectsSingleIdentityForDifferentActionCluster(t *testing.T) {
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	p := validCommittedPlan(t, owner, 0)
+	p.Payload.Identities[0].ClusterID = "cluster-2"
+	digest, err := plan.PayloadDigest(p.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Digest = digest
+	reader, repo := &testPlanReader{p: p}, &captureRunRepository{}
+	ids := 0
+	svc, err := NewCreateRunService(CreateRunServiceDeps{
+		Plans: reader, Authorizer: &allowRunAuthorizer{}, Actions: &allowActionValidator{}, Runs: repo,
+		Clock: func() time.Time { return testTime().Add(2 * time.Second) },
+		NewID: func() (string, error) { ids++; return fmt.Sprintf("opaque-id-%d", ids), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := CreateRunCommand{
+		Owner: owner, PlanID: p.ID, PlanDigest: Digest(p.Digest), Provenance: p.Payload.Provenance,
+		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "identity-cluster-mismatch",
+	}
+	if _, err := svc.CreateRun(context.Background(), command); !errors.Is(err, ErrPlanMismatch) {
+		t.Fatalf("single identity for another cluster accepted: %v", err)
+	}
+	if repo.request.Plan.ID != "" {
+		t.Fatal("Run was persisted with an identity bound to a different Action cluster")
 	}
 }
 

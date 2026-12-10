@@ -4,10 +4,10 @@
 // Package production defines the Phase 4 execution allowlist and the fail-closed Action
 // boundary used by the production Run Engine composition.
 //
-// Phase 4 intentionally has NO executable production Actions (ADR-0052, ADR-0065): the
-// production registry is empty, so a worker stays idle and nothing can be dispatched. This is
-// a deliberate restriction, not an unfinished integration. Executable read-only Actions are
-// added to the registry by a later, reviewed change, never through configuration.
+// Phase 4 intentionally has NO executable production Actions (ADR-0052, ADR-0065). Durable
+// Run creation is independent from this registry: a worker may discover a catalog-known Action,
+// but the SecurityGate blocks its Step and the empty Runner cannot dispatch it. This is a deliberate
+// restriction, not an unfinished integration. Executable Actions require a later reviewed change.
 package production
 
 import (
@@ -31,7 +31,8 @@ type Registry struct {
 	entries map[plan.ActionRef]engine.ActionAdapter
 }
 
-// Production returns the Phase 4 production registry. It is empty by design.
+// Production returns the Phase 4 execution allowlist. It is empty by design; this does not
+// prevent durable Run creation, but it prevents every Step from reaching an Action adapter.
 func Production() *Registry { return &Registry{entries: map[plan.ActionRef]engine.ActionAdapter{}} }
 
 // NewRegistry builds a registry from explicit entries. Only the production package and tests
@@ -68,8 +69,9 @@ func (r *Registry) Allowed(ref plan.ActionRef) bool {
 	return ok && a != nil
 }
 
-// Catalog wraps the Action Catalog resolver so that an Action outside the allowlist is rejected
-// with ErrUnsafeAction before the Engine records any intent or dispatches anything.
+// Catalog is a defense-in-depth resolver wrapper for callers that explicitly need an
+// allowlist-filtered catalog. The production runtime uses the immutable catalog resolver directly
+// and applies this registry through SecurityGate plus Runner so denied Steps become durable blocked state.
 func (r *Registry) Catalog(inner engine.ActionCatalog) (engine.ActionCatalog, error) {
 	if inner == nil {
 		return nil, errors.New("run engine production registry: nil action catalog")

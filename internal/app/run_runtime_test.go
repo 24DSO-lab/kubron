@@ -28,6 +28,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
+	"github.com/24DSO-lab/kubron/internal/store"
 )
 
 // ---- test-only doubles; none are reachable from production code ----
@@ -49,7 +50,9 @@ type rrAllowCreate struct{}
 func (rrAllowCreate) AuthorizeCreateRun(context.Context, plan.ActorRef, run.OwnerScope, string) error {
 	return nil
 }
-func (rrAllowCreate) ValidatePhase4Action(context.Context, string, plan.ActionRef) error { return nil }
+func (rrAllowCreate) ValidateAction(context.Context, string, plan.OperationRef, plan.ActionRef) error {
+	return nil
+}
 
 type rrAdapter struct {
 	dispatches atomic.Int32
@@ -90,11 +93,16 @@ func rrCatalog(t *testing.T) *actioncatalog.Catalog {
 	if err != nil {
 		t.Fatal(err)
 	}
+	operation, err := builtin.Operation(actioncatalog.Ref{ID: "incident.investigate", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation.ActionRefs = []actioncatalog.Ref{{ID: rrAction.ID, Version: rrAction.Version}}
 	a := base
 	a.ID, a.Version, a.Execution, a.Approvals = rrAction.ID, rrAction.Version, actioncatalog.ExecutionReadOnly, nil
 	a.Retry, a.Idempotency, a.Verification, a.Recovery = "", nil, nil, nil // non-mutating contract
 	a.Budget = &actioncatalog.ExecutionBudget{TimeoutMillis: 5000, MaxTargets: 1, MaxRequests: 1}
-	c, err := actioncatalog.New(actioncatalog.Definition{Action: &a})
+	c, err := actioncatalog.New(actioncatalog.Definition{Action: &a}, actioncatalog.Definition{Operation: &operation})
 	if err != nil {
 		t.Fatalf("cannot derive a test catalog from the builtin one: %v", err)
 	}
@@ -103,14 +111,18 @@ func rrCatalog(t *testing.T) *actioncatalog.Catalog {
 
 func rrPlan(t *testing.T, owner plan.OwnerScope) plan.Plan {
 	t.Helper()
+	catalogVersion, err := rrCatalog(t).Version()
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC().Truncate(time.Second)
 	payload := plan.Payload{
 		CanonicalizationVersion: plan.CanonicalizationVersion,
-		Operation: plan.OperationPayload{Operation: plan.OperationRef{ID: "operation-1", Version: 1}, Actions: []plan.ActionInput{{
+		Operation: plan.OperationPayload{Operation: plan.OperationRef{ID: "incident.investigate", Version: 1}, Actions: []plan.ActionInput{{
 			Action: rrAction, SchemaVersion: 1,
 			CanonicalInputs: []byte(`{"cluster_id":"cluster-1","safe":true}`), InputDigest: plan.Digest([]byte("input")),
 		}}},
-		CatalogVersion: plan.Digest([]byte("catalog")),
+		CatalogVersion: catalogVersion,
 		Target:         plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
 		Identities:     []plan.IdentityBinding{{PrincipalRef: "principal-1", PrincipalRevision: 1, CredentialBindingRef: "credential-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
 		Provenance:     plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "creator"}, TriggerKind: "manual", CreatedAt: now},
@@ -281,6 +293,66 @@ func rrEventually(t *testing.T, what string, cond func() bool) {
 
 // ---- tests ----
 
+func TestWebRunCreationPersistsKnownActionWithEmptyProductionAllowlist(t *testing.T) {
+	pg := rrPostgres(t)
+	catalog := rrCatalog(t)
+	st := store.FromPostgres(pg)
+	a := NewApp(nil)
+	SetStore(a, st)
+	a.initAuthWith(st)
+	if a.authErr != nil || a.auth == nil {
+		t.Fatalf("initialize Web auth service: %v", a.authErr)
+	}
+	if _, err := a.auth.Setup("web-run-admin", lifecyclePassword); err != nil {
+		t.Fatalf("setup Web administrator: %v", err)
+	}
+	if _, err := a.auth.Login(context.Background(), "web-run-admin", lifecyclePassword); err != nil {
+		t.Fatalf("login Web administrator: %v", err)
+	}
+	a.webPlan = true
+	user, err := a.auth.Current()
+	if err != nil || user == nil {
+		t.Fatalf("resolve authenticated Web actor: %v", err)
+	}
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()}
+	p := rrPlan(t, owner)
+	runs, err := pg.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{
+		Plans: rrPlans{p}, Authorizer: webRunAuthorizer{app: a}, Actions: runActionCatalogValidator{catalog: catalog}, Runs: runs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := run.CreateRunCommand{
+		Owner: owner, PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Provenance: p.Payload.Provenance,
+		RequestedBy: plan.ActorRef{Kind: "user", ID: user.ID}, IdempotencyKey: "web-empty-production-allowlist",
+	}
+	unauthorized := command
+	unauthorized.RequestedBy = plan.ActorRef{Kind: "user", ID: "different-actor"}
+	if _, err := svc.CreateRun(context.Background(), unauthorized); err == nil {
+		t.Fatal("Web Run creation accepted a requester different from the authenticated actor")
+	}
+	foreignTenant := command
+	foreignTenant.Owner.OrganizationID = "another-tenant"
+	if _, err := svc.CreateRun(context.Background(), foreignTenant); err == nil {
+		t.Fatal("Web Run creation accepted a foreign tenant")
+	}
+	first, err := svc.CreateRun(context.Background(), command)
+	if err != nil {
+		t.Fatalf("Web Run creation must not depend on execution allowlist: %v", err)
+	}
+	if first.Run().State() != run.RunQueued || len(first.Steps()) != 1 || first.Steps()[0].State() != run.StepPending {
+		t.Fatalf("Web Run/Step state is not honestly pending: Run=%s Steps=%+v", first.Run().State(), first.Steps())
+	}
+	replay, err := svc.CreateRun(context.Background(), command)
+	if err != nil || replay.Run().ID() != first.Run().ID() || !replay.Replayed() {
+		t.Fatalf("Web idempotent replay = %+v, %v", replay, err)
+	}
+}
+
 func TestWebRunRuntimeUsesTheEmptyProductionAllowlistAndFailsClosedWithoutDependencies(t *testing.T) {
 	catalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
@@ -394,7 +466,7 @@ func TestBuildRunRuntimeRejectsEveryMissingDependency(t *testing.T) {
 	}
 }
 
-func TestProductionAllowlistKeepsTheWorkerIdleOnARunnableRun(t *testing.T) {
+func TestProductionAllowlistBlocksKnownActionBeforeDispatchInWebRuntime(t *testing.T) {
 	pg := rrPostgres(t)
 	catalog := rrCatalog(t)
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()}
@@ -402,11 +474,26 @@ func TestProductionAllowlistKeepsTheWorkerIdleOnARunnableRun(t *testing.T) {
 	runs, runID := rrCreateRun(t, pg, p)
 
 	rt := rrReplica(t, pg, catalog, p, production.Production(), RunRuntimeTuning{PollInterval: 30 * time.Millisecond})
+	if rt.AllowedActions() != 0 {
+		t.Fatalf("production allowlist must remain empty, got %d", rt.AllowedActions())
+	}
 	rrStart(t, rt)
-	time.Sleep(600 * time.Millisecond) // many sweeps
+	rrEventually(t, "the Run to be durably blocked by the empty production allowlist", func() bool {
+		return rrRunState(t, runs, owner, runID) == run.RunBlocked
+	})
 	rrStop(t, rt)
-	if got := rrRunState(t, runs, owner, runID); got != run.RunQueued {
-		t.Fatalf("with an empty allowlist the Run must stay untouched and queued, got %s", got)
+	stepsRepo, ok := runs.(run.StepRepository)
+	if !ok {
+		t.Fatal("production Run repository must expose Steps")
+	}
+	steps, _, err := stepsRepo.ListSteps(context.Background(), owner, run.RunID(runID), run.PageCursor{}, 10)
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("Steps: %v %v", steps, err)
+	}
+	step := steps[0]
+	if step.State() != run.StepBlocked || step.DispatchCommitted() || step.Attempt() != 1 || step.IntentAuditEventID() != "" {
+		t.Fatalf("disallowed Action crossed the dispatch boundary: state=%s dispatch=%v attempt=%d intent=%q",
+			step.State(), step.DispatchCommitted(), step.Attempt(), step.IntentAuditEventID())
 	}
 }
 

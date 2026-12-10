@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
-	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -122,24 +122,24 @@ func (w webRunAuthorizer) AuthorizeCreateRun(ctx context.Context, requester plan
 	return nil
 }
 
-// desktopPhase4ActionValidator implements run.Phase4ActionValidator for the Desktop runtime.
-// It uses the production execution allowlist (empty in Phase 4).
-type desktopPhase4ActionValidator struct{ registry *production.Registry }
+// runActionCatalogValidator checks only immutable catalog membership. It is shared by
+// Web and Desktop; the production execution allowlist is not consulted during Run creation.
+type runActionCatalogValidator struct{ catalog *actioncatalog.Catalog }
 
-func (d desktopPhase4ActionValidator) ValidatePhase4Action(ctx context.Context, catalogVersion string, action plan.ActionRef) error {
-	if d.registry == nil || !d.registry.Allowed(action) {
-		return run.ErrPlanMismatch // treated as unsafe action
+func (v runActionCatalogValidator) ValidateAction(ctx context.Context, catalogVersion string, operation plan.OperationRef, action plan.ActionRef) error {
+	if ctx.Err() != nil || v.catalog == nil {
+		return run.ErrUnavailable
 	}
-	return nil
-}
-
-// webPhase4ActionValidator implements run.Phase4ActionValidator for the Web runtime.
-// It uses the production execution allowlist (empty in Phase 4).
-type webPhase4ActionValidator struct{ registry *production.Registry }
-
-func (w webPhase4ActionValidator) ValidatePhase4Action(ctx context.Context, catalogVersion string, action plan.ActionRef) error {
-	if w.registry == nil || !w.registry.Allowed(action) {
-		return run.ErrPlanMismatch // treated as unsafe action
+	version, err := v.catalog.Version()
+	if err != nil || version != catalogVersion || v.catalog.IsHistorical() {
+		return run.ErrPlanMismatch
+	}
+	_, err = v.catalog.ActionFacts(
+		actioncatalog.Ref{ID: operation.ID, Version: operation.Version},
+		actioncatalog.Ref{ID: action.ID, Version: action.Version},
+	)
+	if err != nil {
+		return run.ErrPlanMismatch
 	}
 	return nil
 }
@@ -175,13 +175,12 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 			return run.CreateRunReceipt{}, err
 		}
 	}
-	return a.createRun(ctx, production.Production(), planID, planDigest, idempotencyKey, correlationRef)
+	return a.createRun(ctx, planID, planDigest, idempotencyKey, correlationRef)
 }
 
-// createRun is CreateRun with the execution allowlist as a parameter. The only production caller passes
-// production.Production() (empty in Phase 4); tests pass a test registry to reach the authorization,
-// approval and idempotency rules that sit behind the allowlist. It carries no other difference.
-func (a *App) createRun(ctx context.Context, registry *production.Registry, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
+// createRun is the shared Web/Desktop application path. Catalog membership is validated here;
+// execution allowlisting remains exclusively in the production Run Engine.
+func (a *App) createRun(ctx context.Context, planID string, planDigest run.Digest, idempotencyKey run.IdempotencyKey, correlationRef string) (run.CreateRunReceipt, error) {
 	if a == nil || a.auth == nil {
 		return run.CreateRunReceipt{}, run.ErrForbidden
 	}
@@ -208,7 +207,7 @@ func (a *App) createRun(ctx context.Context, registry *production.Registry, plan
 	var (
 		plans        run.PlanReader
 		authorizer   run.RunAuthorizer
-		actions      run.Phase4ActionValidator
+		actions      run.ActionCatalogValidator
 		runs         run.RunRepository
 		owner        run.OwnerScope
 		resolvedPlan plan.Plan
@@ -218,7 +217,7 @@ func (a *App) createRun(ctx context.Context, registry *production.Registry, plan
 	if a.webPlan {
 		// Web runtime: use PostgreSQL store
 		pg, ok := a.postgresStore()
-		if !ok || pg == nil {
+		if !ok || pg == nil || a.planCatalog == nil {
 			return run.CreateRunReceipt{}, run.ErrUnavailable
 		}
 		planRepo, err := pg.PlanRepository()
@@ -232,7 +231,7 @@ func (a *App) createRun(ctx context.Context, registry *production.Registry, plan
 		plans = planRepo
 		runs = runRepo
 		authorizer = webRunAuthorizer{app: a}
-		actions = webPhase4ActionValidator{registry: registry}
+		actions = runActionCatalogValidator{catalog: a.planCatalog}
 		resolvedPlan, err = planRepo.GetPlanByID(ctx, planID)
 		if err != nil {
 			return run.CreateRunReceipt{}, run.ErrPlanMismatch
@@ -255,7 +254,7 @@ func (a *App) createRun(ctx context.Context, registry *production.Registry, plan
 		plans = graph.Plans
 		runs = graph.Runs
 		authorizer = desktopRunAuthorizer{app: a}
-		actions = desktopPhase4ActionValidator{registry: registry}
+		actions = runActionCatalogValidator{catalog: a.planCatalog}
 	}
 
 	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{

@@ -47,7 +47,7 @@ Operation должна переживать закрытие UI, потерю We
 
 ## Phase 4 implementation contract (frozen 2026-12-06)
 
-This section is normative for Phase 4. It refines, and does not remove, the state vocabulary and guarantees above. Phase 4 enables only read-only and side-effect-free Actions. It defines infrastructure that later write-enabled phases may use; it does not authorize Kubernetes writes.
+This section is normative for Phase 4. It refines, and does not remove, the state vocabulary and guarantees above. The Phase 4 production execution allowlist is empty: no production Action adapter is currently executable. Test-only adapters may exercise the shared Engine contract. Any future production allowlist entry must be read-only and side-effect-free until a later phase passes its own reviewed gates. This infrastructure does not authorize Kubernetes writes.
 
 ### 1. Domain ownership and immutable inputs
 
@@ -103,6 +103,17 @@ The following are semantic structures, not a prescribed serialization or public 
 6. Run row(s), ordered Step manifest, and idempotency record are one logical durable commit. Either all are visible or none are. The unique constraint is the final arbitration point for concurrent CreateRun calls. The loser re-reads the winner and applies the same digest rule.
 7. An ambiguous CreateRun storage response is resolved by reading the idempotency key. Do not blindly create with a replacement key. If the record cannot be read, return ErrOutcomeUnknown/ErrUnavailable and require retry with the same key.
 8. Idempotency records are retained at least as long as their Run and cannot be removed while a retry could create a duplicate. Run retention preserves the idempotency tombstone (key + digest + Run ID) for the full configured idempotency horizon.
+
+### Run creation and execution permission are separate decisions (2026-12-10)
+
+Phase 4 separates the durable registration of a Run from permission to execute its Steps:
+
+1. CreateRun validates the committed Plan, canonical digest, exact tenant owner, currently satisfied Approval, authenticated requester/actor, provenance and idempotency. It validates every exact Operation/Action pair against the immutable Action Catalog version committed in the Plan. Unknown Actions, unknown Operations, mismatched catalog versions and Actions not belonging to that Operation are rejected.
+2. Catalog membership is not execution permission. CreateRun does not require an Action adapter and does not consult the production execution allowlist. A known, committed and approved Plan may therefore produce a durable Run and a complete Step manifest while its Actions remain unavailable for execution.
+3. The Phase 4 production execution registry remains empty. No planning-only Action, test adapter or Kubernetes write Action is registered. No dispatch path bypasses the registry or SecurityGate.
+4. Worker inspection identifies pending Steps without filtering them through the allowlist. The shared Engine resolves the immutable catalog Action and the SecurityGate checks the production allowlist and current security facts. A known but non-allowlisted Action is durably transitioned to StepBlocked before Step intent, Critical Audit intent, dispatch boundary or adapter invocation; Run aggregation transitions the Run to RunBlocked. The existing pending/claimed/blocked states are sufficient; no new state is introduced.
+5. The SecurityGate is revalidated after the durable Critical Audit intent and immediately before the fenced dispatch boundary. The registry Runner independently rejects any missing adapter. Web and Desktop use the same Engine, worker, allowlist and state-transition rules.
+6. Same owner/idempotency key/request digest replays the original Run and Step IDs; a different digest conflicts. Idempotent replay is not a new Run creation and never enqueues another execution.
 
 ### 4. Run state machine
 

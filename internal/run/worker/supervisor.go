@@ -35,17 +35,14 @@ type Executor interface {
 
 // Inspector decides what a Run needs and advances its aggregate (domainrepo.Repository).
 type Inspector interface {
-	Inspect(ctx context.Context, owner plan.OwnerScope, runID string, allowed func(plan.ActionRef) bool) (domainrepo.WorkPlan, error)
+	Inspect(ctx context.Context, owner plan.OwnerScope, runID string) (domainrepo.WorkPlan, error)
 	AdvanceRun(ctx context.Context, owner plan.OwnerScope, runID string) (engine.Run, error)
 }
 
 type Config struct {
-	Executor  Executor
-	Inspector Inspector
-	Source    run.WorkSource
-	// Allowed reports whether an Action may be executed. Nil allows nothing: the worker idles.
-	Allowed func(plan.ActionRef) bool
-
+	Executor      Executor
+	Inspector     Inspector
+	Source        run.WorkSource
 	WorkerID      string        // unique per process; see NewWorkerID
 	Concurrency   int           // 0 selects 2; at most 16
 	PollInterval  time.Duration // 0 selects 2s; at least 20ms
@@ -305,7 +302,7 @@ func (s *Supervisor) process(ref run.WorkRef) {
 // visit performs one round for a Run: recovery, then execution, then aggregate advance.
 func (s *Supervisor) visit(ctx context.Context, ref run.WorkRef) (bool, error) {
 	owner, runID := ref.Owner, string(ref.RunID)
-	work, err := s.cfg.Inspector.Inspect(ctx, owner, runID, s.cfg.Allowed)
+	work, err := s.cfg.Inspector.Inspect(ctx, owner, runID)
 	if err != nil {
 		return false, fmt.Errorf("inspect: %w", err)
 	}

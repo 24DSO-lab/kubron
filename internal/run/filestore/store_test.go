@@ -150,7 +150,9 @@ func (allowAuthorizer) AuthorizeCreateRun(context.Context, plan.ActorRef, run.Ow
 
 type allowActions struct{}
 
-func (allowActions) ValidatePhase4Action(context.Context, string, plan.ActionRef) error { return nil }
+func (allowActions) ValidateAction(context.Context, string, plan.OperationRef, plan.ActionRef) error {
+	return nil
+}
 
 func committedPlan(t *testing.T, owner run.OwnerScope) plan.Plan {
 	t.Helper()

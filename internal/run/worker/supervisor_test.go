@@ -78,12 +78,8 @@ type fakeInspector struct {
 	adv     atomic.Int32
 }
 
-func (f *fakeInspector) Inspect(_ context.Context, _ plan.OwnerScope, _ string, allowed func(plan.ActionRef) bool) (domainrepo.WorkPlan, error) {
-	w := f.plans(int(f.n.Add(1)))
-	if w.Execute && (allowed == nil || !allowed(plan.ActionRef{ID: "a", Version: 1})) {
-		w.Execute = false
-	}
-	return w, nil
+func (f *fakeInspector) Inspect(_ context.Context, _ plan.OwnerScope, _ string) (domainrepo.WorkPlan, error) {
+	return f.plans(int(f.n.Add(1))), nil
 }
 func (f *fakeInspector) AdvanceRun(context.Context, plan.OwnerScope, string) (engine.Run, error) {
 	f.adv.Add(1)
@@ -93,12 +89,9 @@ func (f *fakeInspector) AdvanceRun(context.Context, plan.OwnerScope, string) (en
 
 func ref(id string) run.WorkRef { return run.WorkRef{Owner: owner, RunID: run.RunID(id)} }
 
-func newSup(t *testing.T, e *fakeEngine, i *fakeInspector, src *source, allowed bool, mutate func(*worker.Config)) *worker.Supervisor {
+func newSup(t *testing.T, e *fakeEngine, i *fakeInspector, src *source, _ bool, mutate func(*worker.Config)) *worker.Supervisor {
 	t.Helper()
 	cfg := worker.Config{Executor: e, Inspector: i, Source: src, WorkerID: "worker-test", Concurrency: 2, PollInterval: 20 * time.Millisecond}
-	if allowed {
-		cfg.Allowed = func(plan.ActionRef) bool { return true }
-	}
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -227,22 +220,26 @@ func TestOrderIsRecoverThenExecuteThenAdvance(t *testing.T) {
 	}
 }
 
-func TestWorkerIdlesWhenNothingIsAllowed(t *testing.T) {
-	e := &fakeEngine{}
+func TestWorkerDoesNotShortCircuitBeforeEngineSecurityGate(t *testing.T) {
+	e := &fakeEngine{executeFn: func(context.Context) (engine.Result, error) {
+		return engine.Result{}, engine.ErrBlocked
+	}}
 	i := &fakeInspector{fakeEng: e, plans: func(int) domainrepo.WorkPlan { return domainrepo.WorkPlan{Execute: true} }}
 	src := &source{}
 	src.set(ref("run-1"))
-	s := newSup(t, e, i, src, false, nil) // Allowed == nil: the Phase 4 production default
+	s := newSup(t, e, i, src, false, nil)
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "several sweeps", func() bool { return i.n.Load() >= 3 })
-	stop(t, s)
-	for _, c := range e.snapshot() {
-		if c == "execute" {
-			t.Fatal("a worker without an allowlist executed something")
+	eventually(t, "the Engine to receive the pending Step", func() bool {
+		for _, call := range e.snapshot() {
+			if call == "execute" {
+				return true
+			}
 		}
-	}
+		return false
+	})
+	stop(t, s)
 }
 
 func TestSameRunIsNeverProcessedConcurrently(t *testing.T) {

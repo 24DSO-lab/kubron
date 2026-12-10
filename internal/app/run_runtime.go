@@ -107,10 +107,8 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if err != nil {
 		return nil, fmt.Errorf("run engine runtime: %w", err)
 	}
-	catalog, err := registry.Catalog(resolver)
-	if err != nil {
-		return nil, err
-	}
+	// Catalog resolution is independent from execution permission. The immutable catalog
+	// identifies known Actions; SecurityGate and the registry Runner enforce the allowlist.
 	committed := committedPlans{plans: parts.Plans}
 	bridge, err := domainrepo.New(domainrepo.Config{
 		Runs: parts.Runs, Steps: parts.Runs, Recovery: parts.Runs, Plans: committed, Clock: time.Now,
@@ -129,7 +127,7 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		lease = 30 * time.Second
 	}
 	eng, err := engine.New(engine.Dependencies{
-		Repository: bridge, Plans: committed, Security: gate, Catalog: catalog, Runner: registry.Runner(),
+		Repository: bridge, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
 		Audit: parts.Audit, Clock: time.Now, HeartbeatInterval: lease / 3,
 	})
 	if err != nil {
@@ -140,7 +138,7 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		return nil, err
 	}
 	sup, err := worker.New(worker.Config{
-		Executor: eng, Inspector: bridge, Source: parts.Runs, Allowed: registry.Allowed,
+		Executor: eng, Inspector: bridge, Source: parts.Runs,
 		WorkerID: workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
 		OnError: func(ref run.WorkRef, err error) {
 			slog.Warn("run engine worker", "mode", parts.Mode, "run", string(ref.RunID), "error", err)
@@ -186,7 +184,8 @@ func (r *RunRuntime) AllowedActions() int { return r.registry.Len() }
 
 // NewWebRunRuntime builds the Web runtime on the shared PostgreSQL store so that every replica
 // competes for the same durable leases. It depends on no session, request or logged-in user.
-// The execution allowlist is the production one: empty in Phase 4, so the worker stays idle.
+// The execution allowlist is the production one: empty in Phase 4, so known Actions are durably
+// blocked by the shared Engine and no adapter can be dispatched.
 func NewWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	return newWebRunRuntime(pg, catalog, production.Production(), tuning)
 }

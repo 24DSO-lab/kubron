@@ -46,7 +46,7 @@
 - Phase 4 architecture contract is frozen by the Phase 4 implementation sections in ADR-0046/0047 and retention clarification in ADR-0050.
 - Phase 4 implementation is not declared complete by this ADR update. Status remains in progress until all four lanes integrate and the evidence below is reviewed.
 - Parallel implementation is permitted only with package/file ownership in ADR-0046 §8 and shared contracts fixed before lane work. Shared domain contracts cannot be independently redefined by a lane.
-- Phase 4 scope remains read-only and side-effect-free Actions. No Kubernetes write allowlist, autonomous execution, scheduler, periodic schedule, cross-cluster orchestration, parent/sub-runs, goal decomposition, general compensation, shell/kubectl/scripts, plugin runtime/dynamic Action loading or Desktop daemon.
+- Phase 4 production execution allowlist remains empty: no production Action adapter is executable. Test-only adapters exercise the shared read-only/side-effect-free Engine contract. No Kubernetes write allowlist, autonomous execution, scheduler, periodic schedule, cross-cluster orchestration, parent/sub-runs, goal decomposition, general compensation, shell/kubectl/scripts, plugin runtime/dynamic Action loading or Desktop daemon.
 - Exit requires: (1) Run/Step domain transition and idempotency contract tests; (2) File crash-recovery, single-process serialization and fail-closed tests; (3) PostgreSQL 16 multi-connection claim/fencing/DB-time/unique-key tests; (4) shared Engine audit-before-dispatch, verification, cancellation and failure-injection tests; (5) race detector, unit/contract/integration/E2E CI; (6) Desktop/Web runtime ownership and reconnect/restart tests; (7) security review proving tenant isolation, Plan integrity and per-Step identity/authorization revalidation.
 - Green CI alone is insufficient. No phase gate permits Kubernetes writes; those remain Phase 5 and require their own Action-specific security and verification gates.
 
@@ -64,15 +64,32 @@ Exit criteria and evidence:
 4. Shared Engine audit-before-dispatch, verification, cancellation and failure injection: met. Contract tests: audit-intent failure blocks dispatch; audit-outcome failure never becomes success and recovery finalizes without a second dispatch; ambiguous dispatch becomes unknown and is never repeated; security denial blocks before any intent; cancellation before dispatch and a cancel/dispatch race are linear; a crash after dispatch recovers without repeating the Action; a live lease cannot be taken over; a stale worker is fenced for intent, fence validation and renewal; lease renewal during an Action keeps fencing valid.
 5. Race detector and unit/contract/integration/E2E CI: the Run Engine packages and the Web/Desktop runtime tests run under `-race`; the result is that of the CI run on the pull request, not asserted here.
 6. Desktop/Web runtime ownership and restart: met for ownership and restart. Web: two replicas on one PostgreSQL execute a Run exactly once; an interrupted Run is recovered by a later process without repeating the Action; startup and shutdown are deterministic and a failed start leaves nothing running. Desktop: workers belong to the process, outlive the start context, stop with the process, recover at the next launch, and the data-root lock is held for the whole process lifetime. Loss of the PostgreSQL connection while workers run is not covered.
-7. Security review of tenant isolation, Plan integrity and per-Step identity/authorization revalidation: **not met.** Tenant ownership, Plan integrity, approval bound to the exact Plan and the Phase 4 allowlist are enforced and tested in the gate. Per-fact revalidation exists only for Web (`PlanRepository.ValidateForExecution`: catalog, target, policy/profile/binding, identity, credential binding, grants, delegations). Desktop has no equivalent (open item 1). A human security review has not been performed.
+7. Security review of tenant isolation, Plan integrity and per-Step identity/authorization revalidation: **not met.** Tenant ownership, Plan integrity, approval bound to the exact Plan and the Phase 4 allowlist are enforced and tested in the gate. Per-fact revalidation exists for Web (`PlanRepository.ValidateForExecution`: catalog, target, policy/profile/binding, identity, credential binding, grants, delegations) and Desktop (`DesktopFactRevalidator`: exact TargetSnapshot/digest, Target Group and Autonomy revisions, identity/credential binding, local-user and RBAC state). An independent human security review of the final Run creation/dispatch change has not yet been completed.
 
 Open items:
 
-1. Desktop execution-time revalidation. The only File revalidator is the shared fence validator, which compares the global fence and the local user taken from the current sign-in. Any later change to the File graph makes a committed Plan stale (it fails closed), and background execution after the local user signs out is denied. Executing any Desktop Action requires a File equivalent of `ValidateForExecution` that checks the individual facts, and a session-independent local-user directory in `auth`. Until then Desktop execution is blocked by design; this is the integration blocker, not a stub.
-2. Run creation is not exposed by any production surface: `run.RunAuthorizer` has no production implementation. Phase 4 workers only drive existing Runs, and with the empty allowlist no Run is executable.
-3. The Web full-chain tests use test doubles for the Plan and facts sources, because committing a real Plan needs the full Team/Target/grant fixture. The real sources are covered separately by `pgstore` and `securitygate` tests.
-4. The security review in criterion (7).
+1. Full Web Plan-to-Run integration still has a test-fixture limitation: the new Web Run creation test uses the production `webRunAuthorizer`, immutable catalog validator and PostgreSQL RunRepository, while its committed Plan reader remains a test source. The Web runtime worker test uses the shared production runtime builder and real PostgreSQL Run/Step persistence, with test Plan/facts sources. The full Web Plan/TrustedFacts graph is covered separately by its own integration tests but is not yet exercised end-to-end in one test.
+2. Independent Security Review for this final Run creation/dispatch change has not yet been completed. No Accepted verdict is claimed.
+3. The complete CI run for this follow-up is pending. Skipped checks do not satisfy the exit gate.
 
+
+
+
+
+## Run creation / dispatch separation follow-up (2026-12-10)
+
+Status: **in progress; not Implemented.** This follow-up does not widen Phase 4 and does not change the empty production Action allowlist.
+
+- Production `App.CreateRun` now uses one Web/Desktop CreateRunService contract. It validates the committed Plan/digest, owner scope, requester authorization, current Approval and idempotency, then checks every exact Operation/Action against the immutable catalog snapshot. Catalog membership is not execution permission; Run creation no longer requires a registered adapter.
+- The production execution registry remains empty. No `incident.investigate@1`, `incident.open@1`, test adapter or Kubernetes write Action was registered. No dispatch bypass or Autonomous Mode was added.
+- Worker discovery no longer silently leaves non-allowlisted Runs queued. A pending Step reaches the shared Engine; SecurityGate denies the empty production allowlist and the existing state machine records StepBlocked and RunBlocked before Step intent, Critical Audit intent, dispatch boundary or adapter invocation.
+- SecurityGate checks the allowlist during initial execution revalidation and again after the durable Critical Audit intent immediately before the fenced dispatch boundary. The production registry Runner remains a separate fail-closed adapter boundary.
+- Focused tests added/updated: Web durable Run creation with the production Web authorizer and PostgreSQL RunRepository; Desktop App.CreateRun through the real File graph; Web and Desktop production-worker blocking of known but non-allowlisted Actions; immutable catalog unknown/mismatched Action rejection; worker handoff to Engine; final allowlist revalidation denial after Critical Audit intent but before dispatch; ambiguous `audit.ErrOutcomeUnknown` handling without a second Action dispatch; unknown Action blocking before any intent or dispatch; single-identity/Action-cluster mismatch rejection.
+- Web and Desktop share the same Engine/worker/allowlist and state transitions. Existing Run/Step states are reused; no new persisted state or migration is introduced.
+- Independent Security Review: **pending**. It must be performed by a reviewer other than the implementation author, against the actual code and tests. The review report and verdict will be recorded only after that review occurs.
+- CI: **pending** for the follow-up branch. No tests are claimed as passed until the required workflows finish; skipped checks will not be treated as passed.
+
+The exit criteria remain open until the independent review returns Accepted, the required CI jobs all pass without required skips, and the remaining Web full-chain integration limitation is assessed and closed or explicitly accepted by the reviewer.
 
 ## Security closure follow-up (2026-12-10)
 

@@ -17,14 +17,16 @@ type WorkPlan struct {
 	// Recover lists Steps whose owner lost its lease, or that are interrupted/unknown, and
 	// must go through Engine reconciliation.
 	Recover []string
-	// Execute is true when the next Step is runnable now and its Action is allowlisted.
+	// Execute is true when a pending Step needs an Engine decision. The Engine resolves the
+	// immutable catalog and the SecurityGate applies the execution allowlist; Inspect must not
+	// silently leave a non-allowlisted Run queued forever.
 	Execute bool
 }
 
-// Inspect reads the Run and its Steps and decides what is worth attempting. allowed must
-// report whether an Action may be executed in this runtime; a nil function allows nothing, so
-// a worker built without an allowlist stays idle (fail closed).
-func (r *Repository) Inspect(ctx context.Context, owner plan.OwnerScope, runID string, allowed func(plan.ActionRef) bool) (WorkPlan, error) {
+// Inspect reads the Run and its Steps and identifies the next pending Step. It does not make
+// execution-allowlist decisions; those are revalidated by the Engine/SecurityGate immediately
+// before dispatch so a denied Step is durably marked blocked rather than silently left queued.
+func (r *Repository) Inspect(ctx context.Context, owner plan.OwnerScope, runID string) (WorkPlan, error) {
 	rn, err := r.c.Runs.GetRun(ctx, owner, run.RunID(runID))
 	if err != nil {
 		return WorkPlan{}, mapErr(err)
@@ -76,8 +78,7 @@ func (r *Repository) Inspect(ctx context.Context, owner plan.OwnerScope, runID s
 		default:
 			return out, nil
 		}
-		ref := plan.ActionRef{ID: s.ActionID(), Version: s.ActionVersion()}
-		out.Execute = allowed != nil && allowed(ref)
+		out.Execute = true
 		return out, nil
 	}
 	return out, nil
