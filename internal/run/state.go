@@ -513,7 +513,16 @@ func (s Step) Transition(expected uint64, transition StepTransition) (Step, erro
 		return Step{}, ErrInvalid
 	}
 	if s.state == StepInterrupted {
-		if s.lease.purpose != LeaseReconciliation || !transition.at.Before(s.lease.expiresAt) {
+		if s.lease.purpose != LeaseReconciliation {
+			return Step{}, ErrLeaseLost
+		}
+		if transition.at.Before(s.lease.expiresAt) {
+			if transition.recoveryLease != nil {
+				return Step{}, ErrInvalid
+			}
+		} else if transition.recoveryLease == nil || transition.recoveryLease.purpose != LeaseReconciliation ||
+			!validOpaqueID(string(transition.recoveryLease.owner)) || !transition.at.Before(transition.recoveryLease.expiresAt) ||
+			transition.recoveryLease.fencing <= s.lastFencingToken || transition.recoveryLease.revision <= s.lastLeaseRevision {
 			return Step{}, ErrLeaseLost
 		}
 		if transition.next == StepPending && s.dispatchCommitted {
