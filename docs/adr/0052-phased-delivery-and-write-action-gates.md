@@ -52,7 +52,7 @@
 
 ## Phase 4 implementation evidence (updated 2026-12-08)
 
-Status: **in progress; not Implemented.** Exit criterion (7) is not met and criterion (5) is confirmed only by the CI of the integration pull request. Nothing below widens the Phase 4 scope.
+Status: **in progress; not Implemented.** Exit criterion (5) is met by the required CI on code commit `5025becdb59312fdbeb88ba47039edca72ee5a2a`; criterion (7) remains not met pending independent human security review. Nothing below widens the Phase 4 scope.
 
 Integrated components: `internal/run/engine/domainrepo` (Engine port over the Run domain repositories, File and PostgreSQL), `internal/run/engine/production` (immutable execution allowlist, empty in Phase 4, fail-closed catalog and Runner), `internal/run/engine/securitygate` (production security gate), `internal/run/worker` (worker supervisor), the `run.WorkSource` discovery port, `app.NewWebRunRuntime` wired into `cmd/kubron-server`, and `app.NewDesktopRunRuntime` wired into `App.startup`/`App.shutdown`. A test adapter exists only in `_test.go` files; an architecture test fails the build if production code calls `production.NewRegistry`.
 
@@ -62,7 +62,7 @@ Exit criteria and evidence:
 2. File crash recovery, single-process serialization and fail-closed behavior: met. `filestore` tests; `fileprocesslock` tests (exclusive across processes, released when a process exits without Close); Desktop lifecycle tests in `internal/app` (the data-root lock is held while workers run and until the process releases the graph).
 3. PostgreSQL 16 multi-connection claim, fencing, DB time and unique keys: met. `internal/pgstore` run tests, including independent-connection claim serialization, renewed-lease revision, read-only revalidation of a committed Plan and the dispatch/outcome transitions. Each PostgreSQL integration test uses a private database because test packages run in parallel against one server.
 4. Shared Engine audit-before-dispatch, verification, cancellation and failure injection: met. Contract tests: audit-intent failure blocks dispatch; audit-outcome failure never becomes success and recovery finalizes without a second dispatch; ambiguous dispatch becomes unknown and is never repeated; security denial blocks before any intent; cancellation before dispatch and a cancel/dispatch race are linear; a crash after dispatch recovers without repeating the Action; a live lease cannot be taken over; a stale worker is fenced for intent, fence validation and renewal; lease renewal during an Action keeps fencing valid.
-5. Race detector and unit/contract/integration/E2E CI: the Run Engine packages and the Web/Desktop runtime tests run under `-race`; the result is that of the CI run on the pull request, not asserted here.
+5. Race detector and unit/contract/integration/E2E CI: **met** on code commit `5025becdb59312fdbeb88ba47039edca72ee5a2a`. The full CI workflow passed, including Go build/vet/test, race, Windows, lint, frontend, Web build, PostgreSQL 16 integration, and all web/HA/Teams E2E jobs. Separate Firefox E2E, Credential integration and CodeQL workflows also passed; see the linked run evidence below.
 6. Desktop/Web runtime ownership and restart: met for ownership and restart. Web: two replicas on one PostgreSQL execute a Run exactly once; an interrupted Run is recovered by a later process without repeating the Action; startup and shutdown are deterministic and a failed start leaves nothing running. Desktop: workers belong to the process, outlive the start context, stop with the process, recover at the next launch, and the data-root lock is held for the whole process lifetime. Loss of the PostgreSQL connection while workers run is not covered.
 7. Security review of tenant isolation, Plan integrity and per-Step identity/authorization revalidation: **not met.** Tenant ownership, Plan integrity, approval bound to the exact Plan and the Phase 4 allowlist are enforced and tested in the gate. Per-fact revalidation exists for Web (`PlanRepository.ValidateForExecution`: catalog, target, policy/profile/binding, identity, credential binding, grants, delegations) and Desktop (`DesktopFactRevalidator`: exact TargetSnapshot/digest, Target Group and Autonomy revisions, identity/credential binding, local-user and RBAC state). An independent human security review of the final Run creation/dispatch change has not yet been completed.
 
@@ -70,7 +70,6 @@ Open items:
 
 1. Full Web Plan-to-Run integration still has a test-fixture limitation: the new Web Run creation test uses the production `webRunAuthorizer`, immutable catalog validator and PostgreSQL RunRepository, while its committed Plan reader remains a test source. The Web runtime worker test uses the shared production runtime builder and real PostgreSQL Run/Step persistence, with test Plan/facts sources. The full Web Plan/TrustedFacts graph is covered separately by its own integration tests but is not yet exercised end-to-end in one test.
 2. Independent Security Review for this final Run creation/dispatch change has not yet been completed. No Accepted verdict is claimed.
-3. The complete CI run for this follow-up is pending. Skipped checks do not satisfy the exit gate.
 
 
 
@@ -87,9 +86,23 @@ Status: **in progress; not Implemented.** This follow-up does not widen Phase 4 
 - Focused tests added/updated: Web durable Run creation with the production Web authorizer and PostgreSQL RunRepository; Desktop App.CreateRun through the real File graph; Web and Desktop production-worker blocking of known but non-allowlisted Actions; immutable catalog unknown/mismatched Action rejection; worker handoff to Engine; final allowlist revalidation denial after Critical Audit intent but before dispatch; ambiguous `audit.ErrOutcomeUnknown` handling without a second Action dispatch; unknown Action blocking before any intent or dispatch; single-identity/Action-cluster mismatch rejection.
 - Web and Desktop share the same Engine/worker/allowlist and state transitions. Existing Run/Step states are reused; no new persisted state or migration is introduced.
 - Independent Security Review: **pending**. It must be performed by a reviewer other than the implementation author, against the actual code and tests. The review report and verdict will be recorded only after that review occurs.
-- CI: **pending** for the follow-up branch. No tests are claimed as passed until the required workflows finish; skipped checks will not be treated as passed.
+- CI: **passed** on code commit `5025becdb59312fdbeb88ba47039edca72ee5a2a`; all required CI jobs passed, including the `Record verified tree` gate. See the run links in «CI evidence» below.
 
-The exit criteria remain open until the independent review returns Accepted, the required CI jobs all pass without required skips, and the remaining Web full-chain integration limitation is assessed and closed or explicitly accepted by the reviewer.
+The exit criteria remain open until the independent review returns Accepted and the remaining Web full-chain integration limitation is assessed and closed or explicitly accepted by the reviewer. The required CI gate is passed on code commit `5025becdb59312fdbeb88ba47039edca72ee5a2a`.
+
+
+## CI evidence (2026-12-10)
+
+Verified code HEAD: `5025becdb59312fdbeb88ba47039edca72ee5a2a` on `phase4/run-creation-security-review`.
+
+- [CI — all jobs successful](https://github.com/24DSO-lab/kubron/actions/runs/48479224216). Includes Go build/vet/test, Go race, Windows, golangci-lint, frontend test/type-check/build, Web server build, PostgreSQL 16 store/Web App integration, Run Engine PostgreSQL integration, and Web/Teams/HA Playwright E2E. The `Record verified tree` job also succeeded; it requires no failed, cancelled or skipped required jobs.
+- [E2E (Firefox, CSP) — successful](https://github.com/24DSO-lab/kubron/actions/runs/48479223961).
+- [Credential integration (Keycloak) — successful](https://github.com/24DSO-lab/kubron/actions/runs/48479224055).
+- [CodeQL — successful](https://github.com/24DSO-lab/kubron/actions/runs/48479224084).
+- [Mirror to GitLab — successful](https://github.com/24DSO-lab/kubron/actions/runs/48479218738).
+- Cloudflare Pages check: successful on the same code HEAD.
+
+The evidence is pinned to the tested code HEAD above. The subsequent ADR-only evidence update does not alter application code, security contracts, or the production Action allowlist.
 
 ## Security closure follow-up (2026-12-10)
 
@@ -102,4 +115,4 @@ Both surfaces continue to use the common `run.CreateRunService`; their authorize
 
 The production execution allowlist remains empty. No Kubernetes write Action, autonomous execution path, scheduler, or daemon was added.
 
-**Exit status remains in progress.** These code changes and focused regression tests are not a substitute for the independent security review and complete CI evidence required by this ADR. The uploaded `.test/vendor.tar.gz` is out of sync with `go.mod` (AWS SDK and Kubernetes modules differ), so the canonical `-mod=vendor` test run cannot start in this environment. No claim of full CI completion is made.
+**Exit status remains in progress.** The independent security review remains outstanding. The local `.test/vendor.tar.gz` archive was out of sync with `go.mod` (AWS SDK and Kubernetes modules differ), so a local canonical `-mod=vendor` run was unavailable; this did not block the authoritative GitHub Actions run, which passed on code commit `5025becdb59312fdbeb88ba47039edca72ee5a2a` (see «CI evidence»).

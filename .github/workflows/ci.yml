@@ -332,7 +332,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p frontend/dist && touch frontend/dist/.keep
-          groups='TestWebRunRuntime TestWebRunCreation TestRunRuntime TestBuildRunRuntime TestProductionAllowlist TestTwoWebReplicas TestRestartRecovers TestWebAndDesktop TestRunWorker'
+          groups='TestWebRunRuntime TestWebRunCreation TestWebPostgresPlanLifecycle TestRunRuntime TestBuildRunRuntime TestProductionAllowlist TestTwoWebReplicas TestRestartRecovers TestWebAndDesktop TestRunWorker'
           pattern="^($(echo $groups | tr ' ' '|'))"
           go test -race -count=1 -v -run "$pattern" ./internal/app/ | tee run-engine-pg.log
           if grep -E -- '^[[:space:]]*--- SKIP' run-engine-pg.log; then
