@@ -579,7 +579,9 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 		t.Fatalf("dispatched interruption was not preserved: %+v", interrupted.Step())
 	}
 
-	expiry := time.Until(interrupted.Step().Lease().ExpiresAt())
+	// Allow a small clock/scheduler margin so PostgreSQL's clock has certainly
+	// crossed the persisted lease deadline before the takeover command is issued.
+	expiry := time.Until(interrupted.Step().Lease().ExpiresAt()) + 100*time.Millisecond
 	if expiry > 0 {
 		timer := time.NewTimer(expiry)
 		select {
