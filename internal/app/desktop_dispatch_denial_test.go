@@ -54,7 +54,7 @@ func (f *revalFixture) runtimeOnRealFacts(adapter *rrAdapter) (*RunRuntime, stri
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	receipt, err := a.createRun(ctx, registry, f.plan.ID, run.Digest(f.plan.Digest), "dispatch-test", "")
+	receipt, err := a.createRun(ctx, f.plan.ID, run.Digest(f.plan.Digest), "dispatch-test", "")
 	if err != nil {
 		f.t.Fatalf("create the Run: %v", err)
 	}

@@ -121,9 +121,10 @@ jobs:
           echo "go=$go" | tee -a "$GITHUB_OUTPUT"
           echo "deps=$deps" | tee -a "$GITHUB_OUTPUT"
 
+  # DCO is a merge gate for every PR, including same-repository branches.
   dco:
     name: DCO (Signed-off-by)
-    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name != github.repository
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -331,7 +332,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p frontend/dist && touch frontend/dist/.keep
-          groups='TestWebRunRuntime TestRunRuntime TestBuildRunRuntime TestProductionAllowlist TestTwoWebReplicas TestRestartRecovers TestWebAndDesktop TestRunWorker'
+          groups='TestWebRunRuntime TestWebRunCreation TestRunRuntime TestBuildRunRuntime TestProductionAllowlist TestTwoWebReplicas TestRestartRecovers TestWebAndDesktop TestRunWorker'
           pattern="^($(echo $groups | tr ' ' '|'))"
           go test -race -count=1 -v -run "$pattern" ./internal/app/ | tee run-engine-pg.log
           if grep -E -- '^[[:space:]]*--- SKIP' run-engine-pg.log; then

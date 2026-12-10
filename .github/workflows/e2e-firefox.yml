@@ -47,7 +47,7 @@ jobs:
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
         run: |
-          relevant='^(internal/server/headers\.go|internal/server/server\.go|frontend/e2e/|frontend/playwright\.config\.ts|frontend/index\.html|frontend/vite\.config\.ts|\.github/workflows/e2e-firefox\.yml)'
+          relevant='^(internal/server/headers\.go|internal/server/server\.go|internal/app/.*run.*|internal/run/|internal/pgstore/run.*|frontend/e2e/|frontend/playwright\.config\.ts|frontend/index\.html|frontend/vite\.config\.ts|\.github/workflows/e2e-firefox\.yml)'
           base=
           if [[ $EVENT == pull_request ]]; then
             base=HEAD^1

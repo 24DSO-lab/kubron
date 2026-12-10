@@ -67,16 +67,18 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return e.block(ctx, heartbeat, claim, req, "action_unavailable", err)
 	}
-	if contract.Action != claim.Step.Action || !contract.ReadOnly || !contract.SideEffectFree ||
-		contract.Timeout <= 0 || !validRetryClass(contract.Retry) {
-		return e.block(ctx, heartbeat, claim, req, "action_not_phase4_safe", ErrUnsafeAction)
-	}
+	// The catalog answers "is this a known immutable Action?". The SecurityGate separately
+	// answers "may this runtime execute it?". Keep that decision before any adapter call.
 	decision, err := e.deps.Security.Revalidate(ctx, SecurityRequest{Run: claim.Run, Step: claim.Step, Plan: claim.Plan, Action: contract})
 	if err != nil || !validDecision(decision, e.deps.Clock()) {
 		if err == nil {
 			err = ErrBlocked
 		}
-		return e.block(ctx, heartbeat, claim, req, "security_revalidation_denied", err)
+		return e.block(ctx, heartbeat, claim, req, securityBlockReason(err), err)
+	}
+	if contract.Action != claim.Step.Action || !contract.ReadOnly || !contract.SideEffectFree ||
+		contract.Timeout <= 0 || !validRetryClass(contract.Retry) {
+		return e.block(ctx, heartbeat, claim, req, "action_not_phase4_safe", ErrUnsafeAction)
 	}
 	call, err := makeCall(claim, contract, decision)
 	if err != nil {
@@ -100,7 +102,7 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		if err == nil {
 			err = ErrBlocked
 		}
-		return e.block(ctx, heartbeat, claim, req, "security_revalidation_denied", err)
+		return e.block(ctx, heartbeat, claim, req, securityBlockReason(err), err)
 	}
 	call.DecisionRef = decision.DecisionRef
 
@@ -143,6 +145,18 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		}
 		return Result{Run: claim.Run, Step: blocked}, fmt.Errorf("%w: critical audit intent", ErrBlocked)
 	}
+	// Revalidate the allowlist and every durable security fact after the durable audit intent,
+	// immediately before the dispatch boundary. A denial is still pre-dispatch and is blocked.
+	decision, err = e.deps.Security.Revalidate(ctx, SecurityRequest{
+		Run: claim.Run, Step: step, Plan: claim.Plan, Action: contract, BeforeDispatch: true,
+	})
+	if err != nil || !validDecision(decision, e.deps.Clock()) {
+		if err == nil {
+			err = ErrBlocked
+		}
+		return e.blockStep(ctx, heartbeat, claim, step, req, securityBlockReason(err))
+	}
+	call.DecisionRef = decision.DecisionRef
 	// This fenced CAS is the durable dispatch boundary. Cancellation racing this call is
 	// linearized by the repository: cancellation first rejects dispatch; dispatch first may proceed.
 	err = heartbeat.withLease(func(lease Lease) error {
@@ -287,12 +301,32 @@ func (e *Engine) validateClaim(ctx context.Context, c Claim) error {
 	return nil
 }
 
+func securityBlockReason(err error) string {
+	if errors.Is(err, ErrUnsafeAction) {
+		return "action_not_executable"
+	}
+	return "security_revalidation_denied"
+}
+
 func (e *Engine) block(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, req Request, reason string, cause error) (Result, error) {
-	var step Step
+	return e.blockStep(ctx, heartbeat, c, c.Step, req, reason)
+}
+
+func (e *Engine) blockStep(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, current Step, req Request, reason string) (Result, error) {
+	// If a durable Critical Audit intent already exists, close it as a definitive pre-dispatch
+	// failure. The Step is still undispatched, so an audit write error must never trigger Action
+	// invocation or convert this known-no-dispatch case into an external-outcome unknown.
+	var auditErr error
+	if eventID := current.IntentAuditEventID; eventID != "" {
+		auditErr = e.deps.Audit.AppendOutcome(context.WithoutCancel(ctx), audit.CriticalOutcome{
+			EventID: eventID, Result: audit.CriticalFailed, ReasonCode: reason, CompletedAt: e.deps.Clock().UTC(),
+		})
+	}
+	var blocked Step
 	err := heartbeat.withLease(func(lease Lease) error {
 		var blockErr error
-		step, blockErr = e.deps.Repository.BlockUndispatchedStep(context.WithoutCancel(ctx), BlockRequest{
-			Owner: req.Owner, RunID: c.Run.ID, StepID: c.Step.ID, ExpectedVersion: c.Step.Version, WorkerID: req.WorkerID,
+		blocked, blockErr = e.deps.Repository.BlockUndispatchedStep(context.WithoutCancel(ctx), BlockRequest{
+			Owner: req.Owner, RunID: c.Run.ID, StepID: current.ID, ExpectedVersion: current.Version, WorkerID: req.WorkerID,
 			FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, ReasonCode: reason,
 		})
 		return blockErr
@@ -300,7 +334,10 @@ func (e *Engine) block(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, 
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Run: c.Run, Step: step}, fmt.Errorf("%w: %s", ErrBlocked, reason)
+	if auditErr != nil {
+		return Result{Run: c.Run, Step: blocked}, fmt.Errorf("%w: %w", ErrBlocked, auditErr)
+	}
+	return Result{Run: c.Run, Step: blocked}, fmt.Errorf("%w: %s", ErrBlocked, reason)
 }
 func (e *Engine) unknown(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, step Step, req Request, reason string, cause error) (Result, error) {
 	var unknown Step

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package securitygate is the production engine.SecurityGate (ADR-0047 §2). It revalidates,
-// immediately before a Step is claimed for execution and again before every potential side
-// effect, that the committed Plan is still intact and approved, owned by the Run's tenant,
+// before a pending Step is advanced and again after its audit intent immediately before the
+// dispatch boundary, that the committed Plan is still intact and approved, owned by the Run's tenant,
 // allowlisted for Phase 4, and that every durable fact it was bound to is still current.
 //
 // The gate holds no permissive fallback: it never consults a browser session, the logged-in
@@ -299,8 +299,12 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 		return engine.SecurityDecision{}, fmt.Errorf("%w: plan expired", engine.ErrBlocked)
 	}
 
-	// Phase 4 allowlist, enforced again here independently of the Engine catalog wrapper.
-	if step.Action != req.Action.Action || !req.Action.ReadOnly || !req.Action.SideEffectFree || !g.c.Allowlist.Allowed(step.Action) {
+	// Execution permission is independent from catalog membership. The allowlist is checked
+	// on every Revalidate call, including the final BeforeDispatch check.
+	if step.Action != req.Action.Action || !g.c.Allowlist.Allowed(step.Action) {
+		return engine.SecurityDecision{}, engine.ErrUnsafeAction
+	}
+	if !req.Action.ReadOnly || !req.Action.SideEffectFree {
 		return engine.SecurityDecision{}, engine.ErrUnsafeAction
 	}
 

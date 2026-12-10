@@ -56,6 +56,58 @@ func TestEngineAmbiguousDispatchBecomesUnknown(t *testing.T) {
 	}
 }
 
+func TestEngineBlocksUnknownActionBeforeIntentOrDispatch(t *testing.T) {
+	f := newFixture(t)
+	f.engine.deps.Catalog = memoryCatalog{err: ErrUnsafeAction}
+	_, err := f.engine.ExecuteNext(context.Background(), f.request)
+	if !errors.Is(err, ErrBlocked) {
+		t.Fatalf("unknown Action must be blocked: %v", err)
+	}
+	if f.repo.step.State != StepBlocked || f.repo.intentPersisted || len(f.audit.intents) != 0 ||
+		f.repo.dispatches != 0 || f.runner.invocations != 0 {
+		t.Fatalf("unknown Action crossed a security boundary: step=%s intent=%v audit=%d dispatch=%d invoke=%d",
+			f.repo.step.State, f.repo.intentPersisted, len(f.audit.intents), f.repo.dispatches, f.runner.invocations)
+	}
+}
+
+func TestEngineRevalidatesAllowlistAfterAuditIntentBeforeDispatch(t *testing.T) {
+	f := newFixture(t)
+	// Initial gate and pre-intent gate allow the Action; the final gate immediately before
+	// MarkDispatchBoundary denies it. The durable intent may exist, but no dispatch may start.
+	f.security.denyOnCall = 3
+	_, err := f.engine.ExecuteNext(context.Background(), f.request)
+	if !errors.Is(err, ErrBlocked) {
+		t.Fatalf("final security denial must block the Step, got %v", err)
+	}
+	if f.security.calls != 3 || !f.repo.intentPersisted || len(f.audit.intents) != 1 || len(f.audit.outcomes) != 1 {
+		t.Fatalf("security/audit sequence: calls=%d intentPersisted=%v intents=%d outcomes=%d",
+			f.security.calls, f.repo.intentPersisted, len(f.audit.intents), len(f.audit.outcomes))
+	}
+	for _, outcome := range f.audit.outcomes {
+		if outcome.Result != audit.CriticalFailed || outcome.ReasonCode != "action_not_executable" {
+			t.Fatalf("pre-dispatch denial did not close the audit intent as failed: %+v", outcome)
+		}
+	}
+	if f.repo.step.State != StepBlocked || f.repo.dispatches != 0 || f.runner.invocations != 0 {
+		t.Fatalf("denied Step crossed dispatch boundary: state=%s dispatches=%d invocations=%d",
+			f.repo.step.State, f.repo.dispatches, f.runner.invocations)
+	}
+}
+
+func TestAmbiguousAuditOutcomeForPreDispatchBlockNeverInvokesAction(t *testing.T) {
+	f := newFixture(t)
+	f.security.denyOnCall = 3
+	f.audit.outcomeErr = audit.ErrOutcomeUnknown
+	_, err := f.engine.ExecuteNext(context.Background(), f.request)
+	if !errors.Is(err, ErrBlocked) || !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("ambiguous audit outcome for blocked Step = %v", err)
+	}
+	if f.repo.step.State != StepBlocked || f.repo.dispatches != 0 || f.runner.invocations != 0 {
+		t.Fatalf("audit ambiguity caused dispatch: state=%s dispatches=%d invocations=%d",
+			f.repo.step.State, f.repo.dispatches, f.runner.invocations)
+	}
+}
+
 func TestEngineRequiresFreshPostconditionVerification(t *testing.T) {
 	f := newFixture(t)
 	f.runner.verification = Verification{Verified: true, Definitive: false, ObservedAt: f.now, SafeCode: "ok"}
@@ -70,7 +122,7 @@ func TestEngineRequiresFreshPostconditionVerification(t *testing.T) {
 
 func TestAuditOutcomeFailureRecoveryDoesNotRepeatAction(t *testing.T) {
 	f := newFixture(t)
-	f.audit.outcomeErr = errors.New("audit outcome unavailable")
+	f.audit.outcomeErr = audit.ErrOutcomeUnknown
 	result, err := f.engine.ExecuteNext(context.Background(), f.request)
 	if !errors.Is(err, ErrUnknown) || !result.Unknown {
 		t.Fatalf("result=%+v err=%v", result, err)
@@ -124,8 +176,8 @@ func TestSecurityRevalidationBeforeEveryStepAndDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.security.calls != 2 {
-		t.Fatalf("security checks=%d, want before Step and immediately before dispatch", f.security.calls)
+	if f.security.calls != 3 {
+		t.Fatalf("security checks=%d, want initial, pre-intent and final pre-dispatch revalidation", f.security.calls)
 	}
 	for _, intent := range f.audit.intents {
 		if intent.ClusterID != "cluster" {
@@ -261,19 +313,29 @@ func (m memoryPlans) GetCommittedPlan(context.Context, plan.OwnerScope, string) 
 	return m.plan, nil
 }
 
-type memoryCatalog struct{ contract ActionContract }
+type memoryCatalog struct {
+	contract ActionContract
+	err      error
+}
 
 func (m memoryCatalog) Resolve(context.Context, plan.ActionRef) (ActionContract, error) {
+	if m.err != nil {
+		return ActionContract{}, m.err
+	}
 	return m.contract, nil
 }
 
 type memorySecurity struct {
-	calls int
-	now   time.Time
+	calls      int
+	denyOnCall int
+	now        time.Time
 }
 
 func (m *memorySecurity) Revalidate(context.Context, SecurityRequest) (SecurityDecision, error) {
 	m.calls++
+	if m.denyOnCall > 0 && m.calls == m.denyOnCall {
+		return SecurityDecision{}, ErrUnsafeAction
+	}
 	return SecurityDecision{Allowed: true, DecisionRef: "decision", CheckedAt: m.now, ExpiresAt: m.now.Add(time.Minute)}, nil
 }
 

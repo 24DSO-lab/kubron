@@ -57,7 +57,9 @@ type allowCreate struct{}
 func (allowCreate) AuthorizeCreateRun(context.Context, plan.ActorRef, run.OwnerScope, string) error {
 	return nil
 }
-func (allowCreate) ValidatePhase4Action(context.Context, string, plan.ActionRef) error { return nil }
+func (allowCreate) ValidateAction(context.Context, string, plan.OperationRef, plan.ActionRef) error {
+	return nil
+}
 
 type testCatalog struct{}
 
@@ -651,21 +653,18 @@ func TestContractInspectDecidesWorkFromDurableState(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		e := newEnv(t, b, nil, 0)
 		ctx := context.Background()
-		allowed := func(plan.ActionRef) bool { return true }
-
-		w, err := e.repo.Inspect(ctx, b.owner, e.runID, allowed)
+		w, err := e.repo.Inspect(ctx, b.owner, e.runID)
 		if err != nil || !w.Execute || len(w.Recover) != 0 {
 			t.Fatalf("fresh run: %+v %v", w, err)
 		}
-		if w, _ := e.repo.Inspect(ctx, b.owner, e.runID, nil); w.Execute {
-			t.Fatal("a nil allowlist must keep the worker idle")
-		}
-		if w, _ := e.repo.Inspect(ctx, b.owner, e.runID, func(plan.ActionRef) bool { return false }); w.Execute {
-			t.Fatal("a non-allowlisted Action must not be executed")
+		// Inspection identifies pending work but does not make the security decision.
+		// Even an empty execution allowlist must let the Engine record a durable blocked Step.
+		if w, _ := e.repo.Inspect(ctx, b.owner, e.runID); !w.Execute {
+			t.Fatal("pending Step was silently hidden from the Engine")
 		}
 
 		e.crashAfterDispatch(t, "worker-dead", time.Second)
-		w, err = e.repo.Inspect(ctx, b.owner, e.runID, allowed)
+		w, err = e.repo.Inspect(ctx, b.owner, e.runID)
 		if err != nil || w.Execute || len(w.Recover) != 1 {
 			t.Fatalf("a dispatched, abandoned step needs recovery and no execution: %+v %v", w, err)
 		}
@@ -679,7 +678,7 @@ func TestContractInspectDoesNotTouchALiveLease(t *testing.T) {
 		if _, err := e.repo.ClaimNextStep(ctx, engine.ClaimRequest{Owner: b.owner, RunID: e.runID, WorkerID: "worker-live", LeaseUntil: time.Now().Add(time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
-		w, err := e.repo.Inspect(ctx, b.owner, e.runID, func(plan.ActionRef) bool { return true })
+		w, err := e.repo.Inspect(ctx, b.owner, e.runID)
 		if err != nil || w.Execute || len(w.Recover) != 0 {
 			t.Fatalf("a live lease is not anyone else's work: %+v %v", w, err)
 		}

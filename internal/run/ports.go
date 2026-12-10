@@ -22,10 +22,11 @@ type RunAuthorizer interface {
 	AuthorizeCreateRun(ctx context.Context, requester plan.ActorRef, owner OwnerScope, planID string) error
 }
 
-// Phase4ActionValidator rejects Actions that are not in the frozen read-only/side-effect-free allowlist.
-// The domain owns this consumer port; the catalog adapter is implemented outside this package.
-type Phase4ActionValidator interface {
-	ValidatePhase4Action(ctx context.Context, catalogVersion string, action plan.ActionRef) error
+// ActionCatalogValidator verifies that an exact Operation/Action pair belongs to the immutable
+// catalog snapshot committed into a Plan. It deliberately does not decide whether execution is
+// allowlisted; that is a separate worker/SecurityGate decision.
+type ActionCatalogValidator interface {
+	ValidateAction(ctx context.Context, catalogVersion string, operation plan.OperationRef, action plan.ActionRef) error
 }
 
 type RunFilter struct {

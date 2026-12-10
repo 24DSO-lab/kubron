@@ -317,7 +317,7 @@ func (pgRunTestAuthorizer) AuthorizeCreateRun(context.Context, plan.ActorRef, pl
 
 type pgRunTestActionValidator struct{}
 
-func (pgRunTestActionValidator) ValidatePhase4Action(context.Context, string, plan.ActionRef) error {
+func (pgRunTestActionValidator) ValidateAction(context.Context, string, plan.OperationRef, plan.ActionRef) error {
 	return nil
 }
 
