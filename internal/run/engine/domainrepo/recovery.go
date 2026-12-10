@@ -20,16 +20,17 @@ func (r *Repository) reconcile(ctx context.Context, o plan.OwnerScope, step run.
 	if err != nil {
 		return run.Step{}, mapErr(err)
 	}
-	parts := []string{string(step.ID()), fmt.Sprint(step.Version()), string(outcome), worker, fmt.Sprint(token), fmt.Sprint(revision)}
+	reconciledAt := notBefore(r.now(), step.UpdatedAt())
+	if leaseUntil.IsZero() {
+		leaseUntil = reconciledAt.Add(30 * time.Second)
+	}
+	parts := []string{string(step.ID()), fmt.Sprint(step.Version()), string(outcome), worker, fmt.Sprint(token), fmt.Sprint(revision),
+		leaseUntil.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")}
 	if auditEventID == "" {
 		auditEventID = opaque("recovery-audit", parts...)
 	}
 	if evidenceRef == "" {
 		evidenceRef = opaque("evidence", parts...)
-	}
-	reconciledAt := notBefore(r.now(), step.UpdatedAt())
-	if leaseUntil.IsZero() {
-		leaseUntil = reconciledAt.Add(30 * time.Second)
 	}
 	cmd := run.ReconcileCommand{
 		Owner: o, RunID: rn.ID(), StepID: step.ID(), ExpectedRunVersion: rn.Version(), ExpectedStepVersion: step.Version(),
