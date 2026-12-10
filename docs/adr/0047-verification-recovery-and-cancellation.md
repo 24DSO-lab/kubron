@@ -1,6 +1,6 @@
 # ADR-0047: Verification, Recovery и безопасная отмена операций
 
-- Статус: принято (ретроспективная фиксация согласованной модели); реализация Phase 4 в процессе (см. ADR-0052)
+- Статус: принято; Phase 4 — Implemented (PR #368 merged; см. ADR-0052); Phase 5 — architecture frozen
 - Дата: 2026-11-28
 - Связано: ADR-0038, ADR-0043…0046; Execution Identity & Durable Operations Design; Executable Platform Architecture Specification
 
@@ -170,7 +170,7 @@ Audit intent failure occurs before dispatch and therefore leaves the Step undisp
 - An `unknown` or `interrupted` Step has no transition into `verification_pending` (ADR-0046 §5). Recovery therefore does not record a provisional result for such a Step: the freshly verified result is carried by the reconciliation command that follows the idempotent Critical Audit append. If the process stops between the append and the finalization, the immutable Critical Audit outcome is the durable verified result and finalizes the Step; a durable provisional result must still equal it exactly. The Action is never invoked again.
 - `unknown` to `succeeded`/`failed` binds the reconciliation evidence as the Attempt outcome when no provider response was recorded; a provider result is never invented. File and PostgreSQL behave identically, and the step-level evidence and audit event are attached for every settled outcome.
 - A provisional result is stored in the immutable Attempt outcome reference with its result, resource revision, verification time and safe reason code, so recovery can re-append the audit outcome without calling the Action.
-- The production Security Gate revalidates Plan integrity, tenant ownership, commit expiry, the Phase 4 allowlist, the approval bound to the exact Plan and the durable facts before every claim and before every potential side effect. It never uses a browser session or the logged-in initiator for Web; the Desktop limitation is open item 1 of ADR-0052.
+- The production Security Gate revalidates Plan integrity, tenant ownership, commit expiry, the Phase 4 allowlist, the approval bound to the exact Plan and the durable facts before every claim and before every potential side effect. It never uses a browser session or the logged-in initiator for Web. The Desktop revalidation limitation identified at the time was subsequently closed by the Phase 4 Desktop security revalidation closure recorded below and in ADR-0052.
 
 
 ### Phase 4 Desktop security revalidation closure (2026-12-10)
@@ -180,3 +180,37 @@ Audit intent failure occurs before dispatch and therefore leaves the Step undisp
 - Local-user execution identity remains exact: the Plan-bound user must still be the current Desktop sign-in, and the session-independent user directory must independently confirm that the account is active and that its current RBAC digest matches the Plan. Logout or signing in as another user blocks execution; no ambient-user or credential fallback is allowed. The directory lookup is deliberately session-independent so account status/RBAC are checked from durable auth state, not inferred from a UI session.
 - Each local-user identity is checked for its exact (user, cluster, credential record version); credential metadata must remain user-scoped, owned by that user, unexpired and structurally valid. Target Group, catalog, autonomy policy/profile/binding, local-user and RBAC facts are re-read under the shared File revision coordinator.
 - This implementation evidence does not authorize Kubernetes writes or alter the Phase 4 read-only/side-effect-free allowlist.
+
+## Phase 5 mutation verification and recovery contract (2026-12-10)
+
+The Phase 4 verification/recovery protocol remains frozen. The following requirements apply to every Phase 5 mutating Action and are additive.
+
+### 1. Independent postcondition verification
+
+1. A Kubernetes API success response, HTTP status, returned object or accepted request is not proof of a completed Action.
+2. After a mutation, the Action adapter performs a new API read through the trusted platform client. It must not use a cache, the precondition observation, the mutation response object or a read issued before the mutation.
+3. Verification resolves the exact Plan-bound ClusterID and API Group/Version/Kind/Resource/Namespace/Name/UID. It rejects a missing object, changed UID, changed API Resource, unexpected namespace or ambiguous result.
+4. The Action definition lists every postcondition and the exact fields/semantics used to evaluate it. A desired-state mutation does not imply controller convergence, Pod readiness or application health unless those are explicitly part of a separately reviewed Action contract.
+5. Verification evidence is bounded and secret-free. The durable Step outcome and Critical Audit outcome are finalized only under the existing Phase 4 audit-outcome ordering contract.
+
+### 2. Unknown outcomes and reconciliation
+
+- A timeout, connection reset, context cancellation after invocation, process crash, response decode failure, lost acknowledgement or persistence/audit ambiguity after possible dispatch is an unknown external outcome unless the adapter can prove no request was sent.
+- Unknown is not retried because of elapsed time, lease expiry, process restart or a generic retry policy.
+- Recovery acquires the existing valid lease/fencing token, revalidates the full Plan-bound security context and Approval, and invokes only the Action-specific fresh-read reconciliation method.
+- Reconciliation may settle the original Attempt only when fresh evidence proves its postcondition or proves that the mutation did not apply and retry is safe. If the target UID changed, observations conflict, the read is unavailable or the state is not classifiable, the result remains unknown and requires operator attention.
+- Recovery never creates a new Kubernetes mutation merely to discover what happened. It never substitutes a new target or credential binding.
+- A lost/ambiguous Critical Audit intent is resolved using the existing exact EventID/digest readback contract. Until the intent is durably proven, the adapter is not invoked. An ambiguous outcome remains unknown; recovery may complete only the existing audit/outcome protocol and never re-dispatch the original mutation.
+
+### 3. Retry and compensation
+
+1. Retry classification is immutable and Action-specific. A retry requires fresh proof that the previous attempt did not apply, or a formally specified idempotency guarantee for the exact operation and observed target state.
+2. Before a retry, all Plan, owner, actor, identity, credential binding, grant, delegation, Approval, policy, target, precondition, lease and fencing checks run again. A new Attempt, Step intent and Critical Audit intent are required.
+3. A generic exponential backoff or transport retry cannot override an Action's retry classification. Client-library retries that may repeat a mutation must be disabled or proven safe under the exact Action contract.
+4. Compensation is a separate typed Action. It has its own Plan, Approval, risk/blast-radius limit, permissions, target identity, preconditions, audit, verification and recovery. No Phase 5 Action may silently restore an earlier value or claim automatic rollback.
+
+### 4. Failure-injection and recovery evidence
+
+For every allowlisted mutating Action, tests must inject failures before dispatch, after the durable dispatch boundary, during/after request transmission, after server-side mutation with response loss, during fresh verification, during Step outcome persistence, during Critical Audit outcome persistence and during process restart/reconciliation. Assertions must prove that no ambiguous path performs a blind second mutation and that the final state is either independently verified or explicitly unknown. Web and Desktop must produce the same semantic outcome for equivalent facts and failures.
+
+The Desktop revalidation limitation mentioned in the Phase 4 implementation note above was closed by the Phase 4 Desktop security revalidation closure recorded later in this ADR and in ADR-0052. The earlier sentence is historical, not an outstanding Phase 5 prerequisite.

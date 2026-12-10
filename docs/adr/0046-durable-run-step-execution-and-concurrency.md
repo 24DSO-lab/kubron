@@ -1,6 +1,6 @@
 # ADR-0046: Durable Run/Step Execution, leases и fencing
 
-- Статус: принято (ретроспективная фиксация согласованной модели); реализация Phase 4 в процессе (см. ADR-0052)
+- Статус: принято; Phase 4 — Implemented (PR #368 merged; см. ADR-0052); Phase 5 — architecture frozen
 - Дата: 2026-11-28
 - Связано: ADR-0007, ADR-0016, ADR-0026, ADR-0038, ADR-0039, ADR-0043…0045; Execution Identity & Durable Operations Design
 
@@ -298,3 +298,54 @@ interrupted is a durable recovery classification and has explicit incoming trans
 - Production Run creation is exposed through one `run.CreateRunService` for both Web/PostgreSQL and Desktop/File. Runtime-specific `RunAuthorizer` implementations remain at the application boundary and bind the authenticated requester to the exact Plan owner scope. Web resolves the owner only through `PlanRepository.GetPlanByID`, which searches inside the store's configured Organization and rejects ambiguous Plan IDs; the resolved owner is then used for the ordinary tenant-scoped Plan read and Run write.
 - Web owner authorization first binds `owner.OrganizationID` to the PostgreSQL runtime organization. Team-owned Runs additionally require membership in that exact Team with `PermOperate`; TeamID is never treated as an OrganizationID. Organization-owned Runs require the organization-admin permission.
 - The production Phase 4 Action allowlist remains empty. Run creation is therefore an auditable, tenant-scoped durable record path, not permission to dispatch a Kubernetes Action.
+
+## Phase 5 restricted mutating execution contract (2026-12-10)
+
+This section extends eligibility at the existing Engine/Runner boundary only. It does not replace Phase 4 Run/Step state machines, durable repository semantics, lease ownership, fencing, idempotency, cancellation, recovery or runtime ownership.
+
+### 1. Frozen execution mode and composition
+
+1. Phase 5 is Assisted-only. Run creation is an explicit user-requested application operation against a committed Plan. Autonomous execution, Autonomy Policy-triggered dispatch, schedules, periodic execution, event-triggered execution, cross-cluster orchestration, parent/sub-runs, goal decomposition and Desktop daemon are out of scope and denied.
+2. Web and Desktop use the same Action definitions, catalog validation, Run/Step Engine, SecurityGate, production registry, typed Action adapters, precondition semantics, verification and recovery semantics. Runtime-specific authorization and identity resolution remain separate trusted inputs to the shared gate; neither runtime gets weaker checks.
+3. The production registry remains an immutable explicit allowlist keyed by exact Action ID and Version. A catalog entry alone does not authorize dispatch. Unknown IDs/versions, missing adapters, test-only adapters and unlisted Actions fail closed.
+4. No generic Kubernetes write interface is introduced. An adapter exposes only the narrow typed operation required by its immutable Action definition. No generic patch, update, delete, apply-manifest, shell, kubectl or script entry point exists.
+
+### 2. Per-side-effect security and dispatch boundary
+
+Before every potential side effect, the shared Engine/SecurityGate must revalidate all applicable facts against the Plan-bound owner and identity:
+
+- tenant ownership and exact Run/Step/Plan owner scope;
+- authenticated requester authority and current actor permissions;
+- exact Plan ID, canonical digest, committed state and expiry;
+- exact Operation/Action ID and Version, catalog revision and production allowlist membership;
+- Plan-bound Execution Identity, principal status and cluster binding;
+- credential-binding reference/version and current availability/revocation state, without fallback;
+- technical grant, delegation and their revisions;
+- current Approval quorum, exact binding, expiry and revocation;
+- policy revision and explicit Assisted decision;
+- exact Target Snapshot ID/digest and Kubernetes Group/Version/Kind/Resource/Namespace/Name/UID;
+- action-specific fresh preconditions and concurrency token;
+- current lease/fencing ownership and cancellation state.
+
+The existing Phase 4 ordering remains normative: durable Step/Attempt intent and Critical Audit intent are confirmed before dispatch; security facts and allowlist are revalidated after Critical Audit intent; the fenced dispatch boundary is crossed only after the final checks. If any fact is missing, stale, unavailable, ambiguous or mismatched, dispatch is denied. No credentials are written to durable records or audit.
+
+### 3. Mutation, verification and outcomes
+
+1. A successful Kubernetes API response is only adapter evidence. It is not a successful Step outcome.
+2. Every mutating Action must define its exact postconditions and perform independent fresh-read verification against the exact target identity after the mutation. The verification read must not reuse a pre-mutation cache, the mutation response object or an earlier observation.
+3. Verification must confirm target UID and API Resource as well as action-specific postconditions. A replacement object with the same name is not the original target.
+4. If the adapter may have sent a request but cannot establish the result, the Step enters the existing unknown/reconciliation path. Unknown is never converted to success or ordinary failure merely because a timeout elapsed, a lease expired or an API request returned an error.
+5. No blind retry. Retry is permitted only where the immutable Action retry classification and fresh reconciliation prove that repeating this exact Action against the same target is safe, all security facts and Approval are still valid, and a new durable Attempt and Critical Audit intent are recorded before the next dispatch.
+6. Compensation is not rollback. Any compensation is another typed Action with a new immutable Plan/Approval, authorization, risk review, audit, preconditions, verification and recovery contract.
+7. Existing Critical Audit intent/outcome and reconciliation semantics remain unchanged. Audit intent must be durable before the adapter call; ambiguous audit intent is fail-closed; an unresolved audit outcome cannot be reported as success or cause a second mutation dispatch.
+
+### 4. Runtime and credential isolation
+
+- The Action adapter receives only typed validated input, immutable target references and a short-lived trusted execution context. It does not select a cluster, principal or credentials.
+- Credential resolution happens server-side/in the trusted runtime boundary. Credential bytes are never serialized into Plan/Run/Step/Audit, logs, frontend payloads, errors or evidence.
+- Web uses the server-side Plan-bound identity/credential resolver; Desktop uses its existing Plan-bound local identity and credential revalidator. Both pass the same semantic identity binding to the shared Engine.
+- The interactive `k8s.Manager` active-connection path is not a Phase 5 Runner and must not be called as a shortcut from an Action adapter.
+
+### 5. Phase 4 preservation
+
+The Phase 4 contracts remain frozen: durable Run/Step transitions, repository CAS/idempotency, PostgreSQL DB-time arbitration, File single-process ownership, lease/fencing, dispatch marker semantics, unknown classification, cancellation race serialization, recovery ownership, Critical Audit idempotency and audit-outcome finalization. Phase 5 may add narrowly scoped mutating Action eligibility and adapters, but must not weaken or bypass these contracts. A change to one of these foundations requires a separately justified architecture review; it is not implied by Phase 5.

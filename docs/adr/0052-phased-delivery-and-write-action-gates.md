@@ -1,6 +1,6 @@
 # ADR-0052: Поэтапная реализация и gates для Kubernetes write actions
 
-- Статус: принято (ретроспективная фиксация согласованной последовательности); Phase 4 — **Implemented** (доказательства PR #367 и PR #368; PR #368 ); независимый Security Review — **Accepted**.
+- Статус: принято; Phase 4 — **Implemented** в `refactor` (PR #368 merged); Phase 5 — **Architecture Frozen / implementation not started**; независимый Security Review Phase 4 — **Accepted**.
 - Дата: 2026-11-28
 - Связано: ADR-0035…0051
 
@@ -41,10 +41,10 @@
 - Phase 3 включает задачу Atomic Plan Commit, но не подменяет Phase 2 prerequisites.
 - Write actions и Autonomous Mode остаются заблокированными до прохождения всех соответствующих gates.
 
-## Phase 4 status and exit gates (updated 2026-12-08)
+## Phase 4 status and exit gates (updated 2026-12-10)
 
 - Phase 4 architecture contract is frozen by the Phase 4 implementation sections in ADR-0046/0047 and retention clarification in ADR-0050.
-- PR #367 merged into `refactor` (base commit `886ad592`). The final transaction-abort evidence is covered by PR #368. All Phase 4 exit criteria are implemented and evidenced; Phase 4 is **Implemented** on the PR branch, with PR #368 pending merge.
+- PR #367 and PR #368 are merged into `refactor`. PR #368 merge commit / Phase 4 base commit: `aaec659fb01b97784fb4d77be93916bd6c550250`. All Phase 4 exit criteria are implemented and evidenced on `refactor`; Phase 4 is **Implemented**. The historical PR-branch evidence and tested HEADs below remain unchanged.
 - Parallel implementation is permitted only with package/file ownership in ADR-0046 §8 and shared contracts fixed before lane work. Shared domain contracts cannot be independently redefined by a lane.
 - Phase 4 production execution allowlist remains empty: no production Action adapter is executable. Test-only adapters exercise the shared read-only/side-effect-free Engine contract. No Kubernetes write allowlist, autonomous execution, scheduler, periodic schedule, cross-cluster orchestration, parent/sub-runs, goal decomposition, general compensation, shell/kubectl/scripts, plugin runtime/dynamic Action loading or Desktop daemon.
 - Exit requires: (1) Run/Step domain transition and idempotency contract tests; (2) File crash-recovery, single-process serialization and fail-closed tests; (3) PostgreSQL 16 multi-connection claim/fencing/DB-time/unique-key tests; (4) shared Engine audit-before-dispatch, verification, cancellation and failure-injection tests; (5) race detector, unit/contract/integration/E2E CI; (6) Desktop/Web runtime ownership and reconnect/restart tests, including dedicated failure-injection coverage for PostgreSQL connection loss while Web workers are active; (7) security review proving tenant isolation, Plan integrity and per-Step identity/authorization revalidation.
@@ -52,7 +52,7 @@
 
 ## Phase 4 implementation evidence (updated 2026-12-08)
 
-Status: **Implemented** (2026-12-10; final evidence on PR #368, pending merge into `refactor`). Criteria (1)–(7) are met: criteria (5)–(6) passed on the integrated PR #367 code and final PostgreSQL 16 transaction-abort coverage passed on PR #368; criterion (7) is covered by the independent Security Review (**Accepted**, 2026-12-10). PR #367 is merged into `refactor`. Nothing below widens the Phase 4 scope.
+Status: **Implemented on `refactor`** (2026-12-10; PR #368 merged at `aaec659fb01b97784fb4d77be93916bd6c550250`). Criteria (1)–(7) are met: criteria (5)–(6) passed on the integrated PR #367 code and final PostgreSQL 16 transaction-abort coverage passed on PR #368; criterion (7) is covered by the independent Security Review (**Accepted**, 2026-12-10). The historical tested PR HEADs and CI evidence below are retained. Nothing below widens the Phase 4 scope.
 
 Integrated components: `internal/run/engine/domainrepo` (Engine port over the Run domain repositories, File and PostgreSQL), `internal/run/engine/production` (immutable execution allowlist, empty in Phase 4, fail-closed catalog and Runner), `internal/run/engine/securitygate` (production security gate), `internal/run/worker` (worker supervisor), the `run.WorkSource` discovery port, `app.NewWebRunRuntime` wired into `cmd/kubron-server`, and `app.NewDesktopRunRuntime` wired into `App.startup`/`App.shutdown`. A test adapter exists only in `_test.go` files; an architecture test fails the build if production code calls `production.NewRegistry`.
 
@@ -71,7 +71,7 @@ Exit criteria and evidence:
 
 Integration status:
 
-- PR #367 is merged into `refactor`. PR #368 adds the final deterministic Claim/Recovery transaction-abort tests and this evidence update. Phase 4 is **Implemented** on the PR branch; PR #368 is pending merge so the final tests and status record enter `refactor` together.
+- PR #367 and PR #368 are merged into `refactor`. PR #368 added the final deterministic Claim/Recovery transaction-abort tests and this evidence update. Phase 4 is **Implemented** on `refactor`; the tested PR-branch HEAD and historical CI records are retained as evidence.
 
 Accepted residual test limitation:
 
@@ -83,7 +83,7 @@ Accepted residual test limitation:
 
 ## Run creation / dispatch separation follow-up (2026-12-10)
 
-Status: **Implemented** (included in the Phase 4 evidence integrated by PR #368; merge pending). This follow-up does not widen Phase 4 and does not change the empty production Action allowlist.
+Status: **Implemented on `refactor`** (included in the Phase 4 evidence integrated by merged PR #368). This follow-up does not widen Phase 4 and does not change the empty production Action allowlist.
 
 - Production `App.CreateRun` now uses one Web/Desktop CreateRunService contract. It validates the committed Plan/digest, owner scope, requester authorization, current Approval and idempotency, then checks every exact Operation/Action against the immutable catalog snapshot. Catalog membership is not execution permission; Run creation no longer requires a registered adapter.
 - The production execution registry remains empty. No `incident.investigate@1`, `incident.open@1`, test adapter or Kubernetes write Action was registered. No dispatch bypass or Autonomous Mode was added.
@@ -151,7 +151,7 @@ Reviewed implementation commit: `5025becdb59312fdbeb88ba47039edca72ee5a2a`. At r
 
 ## Phase 4 closure evidence — PR #368 (2026-12-10)
 
-Status: **Phase 4 — Implemented.** PR #367 is already merged into `refactor` at base commit `886ad5920166a00c81692c214d09cbb5838eec0c`. PR #368 closes the final missing pre-COMMIT transaction rollback evidence. The PR targets `refactor` and is intentionally left open for the repository owner to merge.
+Status: **Phase 4 — Implemented.** PR #367 is merged into `refactor` at base commit `886ad5920166a00c81692c214d09cbb5838eec0c`. PR #368 closed the final missing pre-COMMIT transaction rollback evidence and was subsequently merged into `refactor` at `aaec659fb01b97784fb4d77be93916bd6c550250`. The statement that the PR was intentionally left open describes its historical state before that merge.
 
 Verified code HEAD: `907f92a8555a0b8ee277511096159ddba589abce` (`phase4/pg-transaction-abort-tests`).
 
@@ -183,4 +183,82 @@ Verified code HEAD: `907f92a8555a0b8ee277511096159ddba589abce` (`phase4/pg-trans
 
 PR #368 changes tests and CI only; it does not change Engine, SecurityGate, ActionAdapter, production allowlist, or runtime behavior. The production Action allowlist remains empty. No Kubernetes write Action, autonomous execution path, scheduler, or daemon is enabled by Phase 4.
 
-This ADR update records the verified evidence and Phase 4 status. It does not merge PR #368; the repository owner performs the merge.
+This ADR records the verified evidence and current Phase 4 status. PR #368 is merged into `refactor` at `aaec659fb01b97784fb4d77be93916bd6c550250`; the earlier instruction that the repository owner should perform the merge is historical and no longer pending.
+
+## Phase 5 architecture freeze and exit gates (2026-12-10)
+
+**Phase 5 status: Architecture Frozen. Implementation has not started.** This section is the phase contract and acceptance gate; it does not register or enable any write Action. The production execution allowlist remains empty.
+
+### 1. Verified infrastructure baseline
+
+- `internal/actioncatalog` supplies immutable versioned Operation/Action definitions, typed input schemas and risk/target/authorization/approval/retry/verification/recovery metadata. The current built-in definitions are planning/read-oriented; catalog membership is not execution permission.
+- `internal/target` supplies immutable Target Snapshots with exact ClusterID, Group, Version, Kind, Resource, Namespace, Name and UID identity; ResourceVersion is a separate precondition. Owner-chain data is available for scope analysis.
+- `internal/opsplatform.Reader` is read-only (`Get`, `List`, logs and discovery). The `opsplatform` allowlist is a read allowlist, not a write adapter.
+- Existing `internal/k8s.Manager` write methods operate through the interactive active-connection/session path. They do not implement Plan-bound Execution Identity, immutable target UID, Critical Audit ordering, shared Engine invocation or independent verification and are not Phase 5 production adapters.
+- Phase 4 provides immutable committed Plans, append-only Approval events, Run/Step persistence and state machines, leases/fencing, SecurityGate, Critical Audit, unknown/reconciliation, shared Web/Desktop Engine and an immutable fail-closed production registry. Its production Action allowlist is empty.
+- Existing local permissions distinguish `operate` (including scale/restart/rollback) from `write` (higher-risk resource mutation). These local permissions do not replace exact technical grants/delegation or Kubernetes RBAC.
+- No existing production write interface currently satisfies the complete Phase 5 contract. Consequently no existing write Action qualifies for the first production allowlist without a dedicated typed adapter and action-specific security work.
+
+### 2. First allowlist decision
+
+The Phase 5 architecture freeze approves **zero production write Actions**. The only candidate for a later, focused implementation/review is `kubernetes.deployment.scale@1`, as specified in ADR-0043. It remains excluded until all of the following are proven: exact UID/resource and concurrency-safe mutation; Plan-bound credential and identity resolution; HPA exclusion or a reviewed interaction policy; actor permission plus exact grant/delegation and Kubernetes RBAC; mandatory exact Plan Approval; Critical Audit-before-dispatch; independent fresh-read verification; unknown/reconciliation behavior; action-specific retry safety; Web/Desktop parity; and independent security review.
+
+Deployment restart, rollback, Pod eviction, generic apply, generic patch/update/delete and arbitrary scripts are excluded for the reasons recorded in ADR-0043. No Phase 5 gate may infer permission to enable them from the candidate scale review.
+
+### 3. Frozen security and execution scope
+
+1. Assisted execution only; Autonomous execution is prohibited.
+2. Every Run is created by an explicit authenticated user request for one committed immutable Plan. No schedules, periodic/event-driven triggers or policy-created Runs.
+3. Approval binds exact Plan ID/digest, target snapshot/digest, tenant owner, actor/provenance, execution identity and credential-binding reference/version, grant/delegation/ownership facts, policy revision and explicit Assisted decision, Action ID/version, risk/blast-radius context, approval scope and expiry.
+4. Any Plan change requires a new Plan and Approval. Any changed security-relevant fact is revalidated; mismatch, revocation, expiry, missing evidence or unavailable source denies dispatch.
+5. Target identity is exact: ClusterID + API Group + API Version + Kind + API Resource + Namespace + Name + UID. ResourceVersion is a separate concurrency precondition. No name-only, Kind-only, selector-at-execution or mutable target expansion.
+6. Before every side effect recheck tenant ownership, actor permissions, identity, credential binding/version, technical grant, delegation, Approval/revocation, policy and Assisted decision, exact Action allowlist/version, target identity/preconditions, cancellation and lease/fencing.
+7. Kubernetes credentials are resolved only inside the trusted backend/runtime boundary. They never enter client payloads, Plan, Run, Step, Evidence, Audit or logs.
+8. Critical Audit intent must be durably confirmed before the Kubernetes adapter is invoked. The existing Phase 4 final SecurityGate/fencing checks after intent remain mandatory.
+9. Every mutation requires independent fresh-read verification. Kubernetes/API/HTTP success alone is not success.
+10. Ambiguous outcomes enter the existing unknown/reconciliation model. Blind retry is forbidden. Retry requires action-specific proof and a new audited Attempt.
+11. Compensation is a separate typed Action with its own Plan/Approval/security contract; no automatic rollback.
+12. Web and Desktop use the same Action definitions, Engine, SecurityGate, registry, adapter semantics, verification and recovery. Runtime-specific authorization remains.
+13. Production registry and SecurityGate accept only exact explicitly allowlisted Action IDs and versions; everything else fails closed.
+
+### 4. Explicit Phase 5 non-goals
+
+Phase 5 does not include Autonomous Mode, Autonomy Policy-triggered execution, schedules/periodic execution, cross-cluster orchestration, parent/sub-runs, goal decomposition, arbitrary shell/kubectl/scripts, arbitrary Kubernetes patch/update/delete, generic manifest apply, dynamically loaded executable plugins, automatic rollback or Desktop daemon. These are not implied by Phase 5 completion and require separate future architecture decisions.
+
+### 5. Phase 5 exit criteria
+
+Phase 5 is complete only when every Action proposed for production allowlisting has all applicable evidence below. A criterion is not met by documentation alone; tests and review evidence must be linked to the exact tested commit.
+
+1. **Action contract/schema tests:** stable Action ID/version, exact GVR and Kind/scope, typed schema, unknown-field rejection, type/range/overflow/cross-field validation, canonical input digest and immutable risk/budget metadata.
+2. **Authorization and tenant isolation:** actor permission, technical grant, delegation, tenant owner and cross-tenant denial tests for every runtime.
+3. **Approval binding/revocation:** exact Plan ID/digest, target snapshot, identity, credential binding, policy revision, risk context, approver separation/quorum, expiry and append-only revocation; changes between approval and dispatch must deny.
+4. **Exact target and UID/resource preconditions:** wrong cluster, Group, Version, Kind, Resource, namespace, name, UID, owner, ResourceVersion, delete/recreate and stale-target tests.
+5. **Audit-before-dispatch:** failure injection for Step intent, Critical Audit intent, ambiguous intent readback and final SecurityGate denial after intent; assert zero adapter calls when intent is not durably proven.
+6. **Mutation failure injection:** definitive pre-dispatch failure, request not sent, request sent with lost response, API error, timeout, connection reset, process crash and credential revocation around dispatch.
+7. **Independent postcondition verification:** fresh read after mutation; stale cache and mutation-response-only verification rejected; wrong UID and mismatched postconditions cannot succeed.
+8. **Unknown outcome and recovery:** crash/restart, lease expiry/takeover, lost acknowledgement, unavailable/conflicting read, ambiguous Audit outcome and reconciliation; prove no blind redispatch.
+9. **Retry safety:** positive and negative action-specific retry tests, including proof of non-application, changed preconditions, same/different UID, and no transport-layer mutation retries outside the contract.
+10. **Compensation isolation:** prove no automatic rollback; any compensation is separately typed, approved, authorized, audited and verified.
+11. **Web/Desktop parity:** same Plan/action/fact/failure fixtures produce the same security decision and Step outcome; runtime-specific identity sources are independently validated.
+12. **Production allowlist enforcement:** exact ID/version registration, no unknown/missing/test adapter, no dynamic registration, no production reference to test constructors; empty registry remains fail-closed.
+13. **Independent security review:** review the actual code, tests, production composition and negative cases; acceptance must identify the exact reviewed commit and any residual limitations.
+14. **Full CI:** all repository-required Go build/vet/test/race, frontend checks, Windows/Web builds, PostgreSQL 16 integration, E2E, dependency/security scans and verified-tree gates pass on the same candidate commit.
+
+No Phase 5 production allowlist entry is enabled until every relevant criterion passes for that Action and the independent review explicitly accepts it. A later Action must repeat its own action-specific gates.
+
+### 6. Independent implementation lanes and file ownership
+
+These lanes are an implementation handoff only; they do not authorize concurrent edits to shared contracts before the contracts are fixed.
+
+- **Lane A — Action catalog contract (foundation):** `internal/actioncatalog/**` and its tests; catalog-related changes in ADR-0043. Owns Action ID/version, typed schema, risk, target, permission/grant, approval, retry, verification and recovery metadata. No adapters or registry enablement.
+- **Lane B — Kubernetes typed adapter:** `internal/k8s/**` plus a narrowly scoped new writer/adapter package and its contract tests. Depends on Lane A's frozen Action schema and target contract. Must not reuse the interactive active-connection Manager as execution identity or introduce a generic writer.
+- **Lane C — Shared Engine/SecurityGate/registry:** `internal/run/engine/**`, `internal/run/engine/securitygate/**`, `internal/run/engine/production/**` and tests. Depends on the Action and adapter contracts. Owns dispatch eligibility and fail-closed allowlist; must preserve Phase 4 repository/state/fencing/audit semantics.
+- **Lane D — Web authorization/credential facts:** `internal/app/web_plan.go`, relevant `internal/authorization/**`, `internal/identity/**`, `internal/credential/**`, and narrowly scoped persistence integration/tests. Owns Web actor/tenant/grant/delegation/credential revalidation; does not implement another Engine.
+- **Lane E — Desktop parity:** `internal/app/desktop_fact_revalidator.go`, `internal/app/run_runtime.go`, `internal/app/app_run_runtime.go` and Desktop integration tests. Owns local Plan-bound identity and credential revalidation; no daemon and no weaker SecurityGate.
+- **Lane F — Integration/security validation:** focused tests under `internal/app/**`, `internal/run/engine/**`, `internal/audit/**` and PostgreSQL integration tests; coordinates the exit evidence and independent security review. ADR-0044/0046/0047/0052 changes are limited to decisions proven necessary by implementation review.
+
+Dependencies: A freezes the Action contract before B/C begin. B implements only the frozen adapter boundary. C integrates B with the shared Engine. D and E provide trusted runtime facts to the same shared gate and may proceed in parallel only after its input contract is fixed. F validates the integrated candidate and cannot weaken contracts to make tests pass. Each shared file has one integration owner; no lane may redefine a shared security contract independently.
+
+### 7. Phase 5 implementation boundary
+
+The Phase 5 implementation may add only ADR-approved typed Action definitions/adapters, their authorization and verification integration, tests and the minimal shared Engine eligibility required to run them. It must not change the Phase 4 durable state machine, persistence schema, lease/fencing protocol, Critical Audit semantics or recovery ownership unless a concrete defect is demonstrated and separately reviewed. This architecture freeze itself changes no production code, Action definition or allowlist.
