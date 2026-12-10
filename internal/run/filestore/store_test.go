@@ -607,7 +607,7 @@ func TestRestartRecoveryClassifiesDispatchedClaimAsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reconcile := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: current.Version(), LeaseRevision: claimed.Lease().Revision() + 1, CommandID: "classify-interrupted-unknown", WorkerID: "recovery-worker", FencingToken: claimed.Lease().FencingToken() + 1, EvidenceRef: "recovery-evidence", AuditEventID: "recovery-audit", Outcome: run.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", ReconciledAt: recoveryAt}
+	reconcile := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: current.Version(), LeaseRevision: claimed.Lease().Revision() + 1, CommandID: "classify-interrupted-unknown", WorkerID: "recovery-worker", FencingToken: claimed.Lease().FencingToken() + 1, EvidenceRef: "recovery-evidence", AuditEventID: "recovery-audit", Outcome: run.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", LeaseUntil: recoveryAt.Add(time.Second), ReconciledAt: recoveryAt}
 	reconcile.CommandDigest, err = run.ReconcileCommandDigest(reconcile)
 	if err != nil {
 		t.Fatal(err)
@@ -619,7 +619,7 @@ func TestRestartRecoveryClassifiesDispatchedClaimAsUnknown(t *testing.T) {
 	if interrupted.Step().State() != run.StepInterrupted || !interrupted.Step().DispatchCommitted() || interrupted.Step().Lease().Purpose() != run.LeaseReconciliation {
 		t.Fatalf("dispatched interruption was not durably preserved: %+v", interrupted.Step())
 	}
-	settle := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().Lease().Revision(), CommandID: "settle-interrupted-unknown", WorkerID: "recovery-worker", FencingToken: interrupted.Step().Lease().FencingToken(), EvidenceRef: "outcome-still-unknown", AuditEventID: "audit-unknown", Outcome: run.StepUnknown, ReasonCode: "outcome_unknown", ReconciledAt: recoveryAt.Add(time.Second)}
+	settle := run.ReconcileCommand{Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), ExpectedRunVersion: created.Run().Version() + 1, ExpectedStepVersion: interrupted.Step().Version(), LeaseRevision: interrupted.Step().LeaseRevision() + 1, CommandID: "settle-interrupted-unknown", WorkerID: "recovery-worker-2", FencingToken: interrupted.Step().LastFencingToken() + 1, EvidenceRef: "outcome-still-unknown", AuditEventID: "audit-unknown", Outcome: run.StepUnknown, ReasonCode: "outcome_unknown", LeaseUntil: recoveryAt.Add(3 * time.Second), ReconciledAt: recoveryAt.Add(2 * time.Second)}
 	settle.CommandDigest, err = run.ReconcileCommandDigest(settle)
 	if err != nil {
 		t.Fatal(err)
