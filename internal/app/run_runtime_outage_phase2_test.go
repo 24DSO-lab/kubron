@@ -532,7 +532,9 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 		},
 		{
 			name: "dispatch_boundary", expectedDispatches: 0,
-			setup: func(o *rrOutage) { o.adapter.afterDispatchBoundary = func() error { o.proxy.Cut(); return errRRLostAcknowledgement } },
+			setup: func(o *rrOutage) {
+				o.adapter.afterDispatchBoundary = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
+			},
 			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 0 {
 					t.Fatalf("dispatch_boundary: dispatched %d times", n)
@@ -556,7 +558,9 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 		},
 		{
 			name: "provisional_outcome", expectedDispatches: 1,
-			setup: func(o *rrOutage) { o.adapter.afterProvisionalOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement } },
+			setup: func(o *rrOutage) {
+				o.adapter.afterProvisionalOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
+			},
 			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 1 {
 					t.Fatalf("provisional_outcome: dispatched %d times, want 1", n)
@@ -572,7 +576,9 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 		},
 		{
 			name: "audit_outcome", expectedDispatches: 1,
-			setup: func(o *rrOutage) { o.adapter.afterAuditOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement } },
+			setup: func(o *rrOutage) {
+				o.adapter.afterAuditOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
+			},
 			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 1 {
 					t.Fatalf("audit_outcome: dispatched %d times, want 1", n)
@@ -588,7 +594,9 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 		},
 		{
 			name: "finalize_step", expectedDispatches: 1,
-			setup: func(o *rrOutage) { o.adapter.afterFinalizeStep = func() error { o.proxy.Cut(); return errRRLostAcknowledgement } },
+			setup: func(o *rrOutage) {
+				o.adapter.afterFinalizeStep = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
+			},
 			check: func(t *testing.T, o *rrOutage) {
 				if n := o.adapter.dispatches.Load(); n != 1 {
 					t.Fatalf("finalize_step: dispatched %d times, want 1", n)
@@ -618,7 +626,6 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 		})
 	}
 }
-
 
 // TestRunWorkerClaimReconciliationLostAcknowledgementRecovers verifies that a committed
 // reconciliation claim whose acknowledgement is lost remains fenced and can be retried by
