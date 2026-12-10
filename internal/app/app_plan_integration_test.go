@@ -1498,11 +1498,7 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 		return rrRunState(t, productionRuns, committed.Owner, string(createdRun.Run().ID())) == run.RunBlocked
 	})
 	rrStop(t, webRuntime)
-	stepsRepo, ok := productionRuns.(run.StepRepository)
-	if !ok {
-		t.Fatal("PostgreSQL RunRepository must expose Steps")
-	}
-	blockedSteps, _, err := stepsRepo.ListSteps(ctx, committed.Owner, createdRun.Run().ID(), run.PageCursor{}, 10)
+	blockedSteps, _, err := productionRuns.ListSteps(ctx, committed.Owner, createdRun.Run().ID(), run.PageCursor{}, 10)
 	if err != nil || len(blockedSteps) != 1 {
 		t.Fatalf("read production Web Run Steps: %+v err=%v", blockedSteps, err)
 	}
