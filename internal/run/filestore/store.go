@@ -1135,7 +1135,8 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			if l.Empty() || l.Purpose() != run.LeaseReconciliation {
 				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 			}
-			if now.Before(l.ExpiresAt()) {
+			takeover := !now.Before(l.ExpiresAt())
+			if !takeover {
 				if l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision {
 					return run.ReconcileReceipt{}, false, run.ErrLeaseLost
 				}
@@ -1151,6 +1152,13 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 				return run.ReconcileReceipt{}, false, te
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
+			if takeover {
+				recoveryLease, leaseErr := run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
+				if leaseErr != nil {
+					return run.ReconcileReceipt{}, false, leaseErr
+				}
+				tr = tr.WithRecoveryLease(recoveryLease)
+			}
 			next, te = st.Transition(c.ExpectedStepVersion, tr)
 			if te != nil {
 				return run.ReconcileReceipt{}, false, te
