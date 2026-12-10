@@ -5,8 +5,12 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -479,4 +483,14 @@ func TestDesktopExpectedRevisionDerivationFailsClosed(t *testing.T) {
 			t.Errorf("%s: an incomplete or contradictory Plan produced an expected-revision set", name)
 		}
 	}
+}
+
+func TestDesktopRevalidatorDeniesMissingCommittedTargetSnapshot(t *testing.T) {
+	f := newRevalFixture(t)
+	sum := sha256.Sum256([]byte(f.snapshotRef))
+	path := filepath.Join(f.root, "target", "target-snapshots", hex.EncodeToString(sum[:])+".json")
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove target snapshot fixture: %v", err)
+	}
+	mustDeny(t, "missing immutable target snapshot", f.full())
 }

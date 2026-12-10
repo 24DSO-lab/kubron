@@ -1200,6 +1200,48 @@ func (r *PlanRepository) GetCommitByIdempotency(ctx context.Context, o plan.Owne
 	return plan.CommitReceipt{Plan: p, AuditEventID: auditID, RequestDigest: digest, Replayed: true}, nil
 }
 
+// GetPlanByID resolves one committed Plan inside this repository's organization tenant.
+// The owner scope is read from the durable row, never supplied by the caller. Ambiguous IDs
+// across owner scopes fail closed rather than selecting an arbitrary Plan.
+func (r *PlanRepository) GetPlanByID(ctx context.Context, id string) (plan.Plan, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || r.s.orgID == "" || id == "" {
+		return plan.Plan{}, plan.ErrInvalid
+	}
+	rows, err := r.s.pool.Query(ctx, `SELECT owner_kind, team_id, document FROM committed_plans
+		WHERE organization_id=$1 AND plan_id=$2 ORDER BY owner_kind, team_id LIMIT 2`, r.s.orgID, id)
+	if err != nil {
+		return plan.Plan{}, plan.ErrUnavailable
+	}
+	defer rows.Close()
+
+	var found plan.Plan
+	count := 0
+	for rows.Next() {
+		var ownerKind, teamID string
+		var raw []byte
+		if err := rows.Scan(&ownerKind, &teamID, &raw); err != nil {
+			return plan.Plan{}, plan.ErrUnavailable
+		}
+		candidate, err := decodePlan(raw)
+		if err != nil || candidate.ID != id || candidate.Owner.OrganizationID != r.s.orgID ||
+			string(candidate.Owner.Kind) != ownerKind || candidate.Owner.TeamID != teamID {
+			return plan.Plan{}, plan.ErrUnavailable
+		}
+		count++
+		if count > 1 {
+			return plan.Plan{}, plan.ErrConflict
+		}
+		found = candidate
+	}
+	if rows.Err() != nil {
+		return plan.Plan{}, plan.ErrUnavailable
+	}
+	if count == 0 {
+		return plan.Plan{}, plan.ErrNotFound
+	}
+	return found, nil
+}
+
 func (r *PlanRepository) GetPlan(ctx context.Context, o plan.OwnerScope, id string) (plan.Plan, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || id == "" {
 		return plan.Plan{}, plan.ErrInvalid

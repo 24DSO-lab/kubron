@@ -280,3 +280,10 @@ interrupted is a durable recovery classification and has explicit incoming trans
 - Lease renewal increments the lease revision while the owner and fencing token stay fixed. An attempt reservation is therefore bound to worker and fencing token, and the current revision is checked against the row-locked live lease using the database clock.
 - The domain has no durable reconciliation claim for an `unknown` Step. Recovery uses a virtual claim carrying the next fencing token and revision; the single atomic reconcile command that follows carries that fence, so only one concurrent reconciler can win. An abandoned Step that never crossed the dispatch boundary returns to `pending`.
 - The Run aggregate is advanced by ordered domain commands (outcome summary, `verifying`, terminal state); pending Steps behind a failed or blocked Step, or in a cancelled Run, are blocked first. With no successful Step and a blocked Step the Run waits `blocked`.
+
+
+### Phase 4 application service wiring (2026-12-10)
+
+- Production Run creation is exposed through one `run.CreateRunService` for both Web/PostgreSQL and Desktop/File. Runtime-specific `RunAuthorizer` implementations remain at the application boundary and bind the authenticated requester to the exact Plan owner scope. Web resolves the owner only through `PlanRepository.GetPlanByID`, which searches inside the store's configured Organization and rejects ambiguous Plan IDs; the resolved owner is then used for the ordinary tenant-scoped Plan read and Run write.
+- Web owner authorization first binds `owner.OrganizationID` to the PostgreSQL runtime organization. Team-owned Runs additionally require membership in that exact Team with `PermOperate`; TeamID is never treated as an OrganizationID. Organization-owned Runs require the organization-admin permission.
+- The production Phase 4 Action allowlist remains empty. Run creation is therefore an auditable, tenant-scoped durable record path, not permission to dispatch a Kubernetes Action.

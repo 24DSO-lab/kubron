@@ -202,3 +202,26 @@ func TestDesktopRunAuthorizerRejectsOtherTenantsAndActors(t *testing.T) {
 		t.Fatal("a Plan was readable under another tenant")
 	}
 }
+
+func TestWebRunOwnerScopeMatchesOrganizationTenant(t *testing.T) {
+	org := "org-1"
+	tests := []struct {
+		name  string
+		owner run.OwnerScope
+		want  bool
+	}{
+		{name: "organization owner", owner: run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: org}, want: true},
+		{name: "team owner in organization", owner: run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: org, TeamID: "team-1"}, want: true},
+		{name: "team id is not organization id", owner: run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: org, TeamID: "org-1"}, want: true},
+		{name: "foreign organization", owner: run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-2", TeamID: "team-1"}, want: false},
+		{name: "missing team id", owner: run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: org}, want: false},
+		{name: "empty owner", owner: run.OwnerScope{}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := webRunOwnerScopeMatches(tt.owner, org); got != tt.want {
+				t.Fatalf("webRunOwnerScopeMatches(%+v, %q) = %v, want %v", tt.owner, org, got, tt.want)
+			}
+		})
+	}
+}

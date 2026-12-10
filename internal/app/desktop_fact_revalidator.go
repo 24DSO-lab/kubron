@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -232,6 +233,34 @@ func (r *DesktopFactRevalidator) validateCatalog(f securitygate.CatalogFact) err
 }
 
 // validateCluster checks the target group the Plan was bound to. The expected revision is mandatory.
+func (r *DesktopFactRevalidator) validateTargetSnapshot(ctx context.Context, p plan.Plan) error {
+	binding := p.Payload.Target
+	if binding.SnapshotRef == "" || binding.SnapshotDigest == "" || binding.TargetGroupID == "" || binding.TargetGroupRevision == 0 {
+		return unavailable("incomplete target snapshot binding")
+	}
+	if r.graph.Target == nil {
+		return unavailable("target snapshot source unavailable")
+	}
+	viewer := target.Viewer{Scopes: []target.OwnerScope{target.OrganizationOwner(target.LocalOrgID)}}
+	snapshot, err := r.graph.Target.GetSnapshot(ctx, viewer, binding.SnapshotRef)
+	if err != nil {
+		return unavailable("target snapshot unavailable")
+	}
+	if snapshot.ID != binding.SnapshotRef || snapshot.Validate() != nil ||
+		snapshot.GroupID != binding.TargetGroupID || snapshot.GroupRevision != binding.TargetGroupRevision ||
+		snapshot.Owner != target.OrganizationOwner(target.LocalOrgID) {
+		return stale("target snapshot binding mismatch")
+	}
+	raw, err := json.Marshal(snapshot.Canonical())
+	if err != nil {
+		return unavailable("target snapshot encoding failed")
+	}
+	if digest := plan.Digest(raw); digest != binding.SnapshotDigest {
+		return stale("target snapshot digest mismatch")
+	}
+	return nil
+}
+
 func (r *DesktopFactRevalidator) validateCluster(ctx context.Context, f securitygate.ClusterFact) error {
 	if f.ClusterID == "" || f.Revision == 0 {
 		return unavailable("missing expected target group revision")
@@ -486,6 +515,9 @@ func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner
 		return stale("plan digest differs from the stored plan")
 	}
 	p = stored // from here on, only the trusted copy is used
+	if err := r.validateTargetSnapshot(ctx, p); err != nil {
+		return err
+	}
 
 	exp, userID, rbacDigest, err := expectedDesktopRevisions(p, r.catalogVersion)
 	if err != nil {
