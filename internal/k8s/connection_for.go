@@ -28,6 +28,31 @@ func (m *Manager) ConnectionForCluster(clusterID string) (*ClusterConnection, er
 	return conn, nil
 }
 
+// ConnectionForPlan возвращает (при необходимости создаёт) подключение для указанного плана
+// соединения. Это используется для Plan-bound технических принципалов (Team/Service), где
+// ключ пула включает идентификатор принципала и биндинга.
+//
+// Метод не меняет активный кластер вида. Подключение берётся из общего пула или создаётся
+// заново по переданному плану. Вызывающий отвечает за время жизни соединения на время операции.
+func (m *Manager) ConnectionForPlan(p ConnPlan) (*ClusterConnection, error) {
+	if p.ClusterID == "" {
+		return nil, errors.New("k8s: empty cluster id in plan")
+	}
+	if p.Key == "" {
+		return nil, errors.New("k8s: empty pool key in plan")
+	}
+	build := m.build
+	if build == nil {
+		build = buildPlanConnection
+	}
+	conn, err := m.pool.getOrCreate(p.Key, func() (*ClusterConnection, error) { return build(p) })
+	if err != nil {
+		return nil, err
+	}
+	m.authLost.Delete(p.Key) // вход действует: пометка «нужен вход» снимается до первого отказа брокера
+	return conn, nil
+}
+
 // AppsV1 exposes the apps/v1 API group for typed clients.
 func (c *ClusterConnection) AppsV1() typedappsv1.AppsV1Interface {
 	return c.Client.AppsV1()
