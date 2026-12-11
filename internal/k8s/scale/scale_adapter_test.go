@@ -156,7 +156,7 @@ func (m *mockSnapshotResolver) ResolveSnapshot(_ context.Context, _ string) (tar
 }
 
 type fakeConn struct {
-	cs             *fake.Clientset
+	cs               *fake.Clientset
 	updateScaleCalls int
 }
 
