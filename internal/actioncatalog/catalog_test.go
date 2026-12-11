@@ -6,6 +6,7 @@ package actioncatalog
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -915,5 +916,128 @@ func TestHistoricalCatalogDigestsUnchanged(t *testing.T) {
 	const want = "sha256:e94a511aff456eebf619b7e0ad08ddb1d8da38c1febdebc56470fda6c9de5298"
 	if got != want {
 		t.Fatalf("canonicalization v1 digest changed: got %s want %s", got, want)
+	}
+}
+
+func TestCrossFieldDeltaOverflowSafeValidation(t *testing.T) {
+	// Test overflow-safe absolute difference in cross-field delta validation.
+	// Use values within JSON safe integer range (2^53) since schema validation rejects larger values.
+	const safeMax = 1 << 53 // 9007199254740992
+	action := sampleAction("deployment.scale", 1)
+	action.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(-safeMax)), Maximum: ptr(int64(safeMax))}
+	action.InputSchema.Properties["replicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(-safeMax)), Maximum: ptr(int64(safeMax))}
+	action.InputSchema.Required = []string{"expectedReplicas", "replicas"}
+	action.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 10},
+	}
+	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action.ID, Version: action.Version}}}
+	catalog := mustCatalog(t, actionDefinition(action), operationDefinition(op))
+	ref := Ref{ID: action.ID, Version: action.Version}
+
+	testCases := []struct {
+		name        string
+		input       map[string]any
+		expectError bool
+		description string
+	}{
+		{
+			name:        "boundary values within MaxDelta",
+			input:       map[string]any{"expectedReplicas": int64(0), "replicas": int64(5)},
+			expectError: false,
+			description: "difference = 5 <= MaxDelta (10)",
+		},
+		{
+			name:        "boundary values exceeding MaxDelta",
+			input:       map[string]any{"expectedReplicas": int64(0), "replicas": int64(15)},
+			expectError: true,
+			description: "difference = 15 > MaxDelta (10)",
+		},
+		{
+			name:        "positive boundary within MaxDelta",
+			input:       map[string]any{"expectedReplicas": int64(safeMax), "replicas": int64(safeMax - 5)},
+			expectError: false,
+			description: "difference = 5 <= MaxDelta (10)",
+		},
+		{
+			name:        "negative boundary within MaxDelta",
+			input:       map[string]any{"expectedReplicas": int64(-safeMax), "replicas": int64(-safeMax + 5)},
+			expectError: false,
+			description: "difference = 5 <= MaxDelta (10)",
+		},
+		{
+			name:        "positive boundary exceeding MaxDelta",
+			input:       map[string]any{"expectedReplicas": int64(safeMax), "replicas": int64(safeMax - 15)},
+			expectError: true,
+			description: "difference = 15 > MaxDelta (10)",
+		},
+		{
+			name:        "negative boundary exceeding MaxDelta",
+			input:       map[string]any{"expectedReplicas": int64(-safeMax), "replicas": int64(-safeMax + 15)},
+			expectError: true,
+			description: "difference = 15 > MaxDelta (10)",
+		},
+		{
+			name:        "zero and safeMax (different signs, exceeds MaxDelta)",
+			input:       map[string]any{"expectedReplicas": int64(0), "replicas": int64(safeMax)},
+			expectError: true,
+			description: "difference = safeMax > MaxDelta (10)",
+		},
+		{
+			name:        "zero and -safeMax (different signs, exceeds MaxDelta)",
+			input:       map[string]any{"expectedReplicas": int64(0), "replicas": int64(-safeMax)},
+			expectError: true,
+			description: "difference = safeMax > MaxDelta (10)",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := catalog.ValidateInput(ref, tc.input)
+			if tc.expectError {
+				if err == nil || !errors.Is(err, ErrInvalid) {
+					t.Fatalf("expected ErrInvalid for %s (%s), got %v", tc.name, tc.description, err)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("unexpected error for %s (%s): %v", tc.name, tc.description, err)
+				}
+			}
+		})
+	}
+}
+
+func TestSafeAbsDiffUnit(t *testing.T) {
+	// Unit tests for safeAbsDiff function covering edge cases including theoretical overflow scenarios
+	testCases := []struct {
+		name     string
+		a, b     int64
+		wantDiff int64
+		wantOver bool
+	}{
+		{"zero and zero", 0, 0, 0, false},
+		{"positive same", 10, 5, 5, false},
+		{"negative same", -10, -5, 5, false},
+		{"mixed signs small", 5, -3, 8, false},
+		{"mixed signs small reverse", -5, 3, 8, false},
+		{"MaxInt64 and 0", math.MaxInt64, 0, math.MaxInt64, false},
+		{"MinInt64 and 0", math.MinInt64, 0, math.MaxInt64, true}, // -MinInt64 overflows int64
+		{"MaxInt64 and MinInt64", math.MaxInt64, math.MinInt64, math.MaxInt64, true},
+		{"MinInt64 and MaxInt64", math.MinInt64, math.MaxInt64, math.MaxInt64, true},
+		{"MaxInt64 and MaxInt64-10", math.MaxInt64, math.MaxInt64 - 10, 10, false},
+		{"MinInt64 and MinInt64+10", math.MinInt64, math.MinInt64 + 10, 10, false},
+		{"large positive diff no overflow", math.MaxInt64 - 100, 100, math.MaxInt64 - 200, false},
+		{"large negative diff no overflow", -math.MaxInt64 + 100, -100, math.MaxInt64 - 200, false},
+		// The following would overflow if computed naively:
+		{"overflow case a>0 b<0", math.MaxInt64, -1, math.MaxInt64, true},
+		{"overflow case a<0 b>0", -1, math.MaxInt64, math.MaxInt64, true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotDiff, gotOver := safeAbsDiff(tc.a, tc.b)
+			if gotDiff != tc.wantDiff || gotOver != tc.wantOver {
+				t.Fatalf("safeAbsDiff(%d, %d) = (%d, %v), want (%d, %v)", tc.a, tc.b, gotDiff, gotOver, tc.wantDiff, tc.wantOver)
+			}
+		})
 	}
 }

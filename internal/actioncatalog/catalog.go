@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 )
@@ -209,15 +210,40 @@ func validateCrossFieldInput(rules []CrossFieldRule, input map[string]any) error
 		if err1 != nil || err2 != nil {
 			return invalid("crossFieldRules: input values not integers")
 		}
-		delta := i1 - i2
-		if delta < 0 {
-			delta = -delta
+		delta, overflow := safeAbsDiff(i1, i2)
+		if overflow {
+			// True mathematical difference exceeds MaxInt64, therefore exceeds any valid MaxDelta.
+			return invalid("crossFieldRules: delta exceeds maximum")
 		}
 		if delta > rule.MaxDelta {
 			return invalid("crossFieldRules: delta exceeds maximum")
 		}
 	}
 	return nil
+}
+
+// safeAbsDiff returns the absolute difference |a-b| without overflow.
+// If the true mathematical difference exceeds MaxInt64, it returns (MaxInt64, true).
+func safeAbsDiff(a, b int64) (int64, bool) {
+	// Same sign (including zero): subtraction is safe, max difference is MaxInt64.
+	if (a >= 0 && b >= 0) || (a < 0 && b < 0) {
+		if a >= b {
+			return a - b, false
+		}
+		return b - a, false
+	}
+	// Different signs: |a-b| = |a| + |b|, which can exceed MaxInt64.
+	if a >= 0 { // a >= 0, b < 0
+		if a > math.MaxInt64+b { // a + (-b) would overflow
+			return math.MaxInt64, true
+		}
+		return a - b, false // a - b = a + (-b)
+	}
+	// a < 0, b >= 0
+	if b > math.MaxInt64+a { // b + (-a) would overflow
+		return math.MaxInt64, true
+	}
+	return b - a, false // b - a = b + (-a)
 }
 
 // Validate verifies cross-definition references after all trusted definitions have been registered.
