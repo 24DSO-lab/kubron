@@ -183,7 +183,12 @@ func TestGateRequiresPlanBoundKubernetesRBACReviewerForScale(t *testing.T) {
 	h.now = p.CommittedAt.Add(time.Minute)
 	h.allow = allow{action: true}
 	scaleApproval := approvalEvent(p, "scale-approval", plan.DecisionApprove, "", p.CommittedAt.Add(time.Second))
-	scaleApproval.PolicyRef, scaleApproval.PolicyRevision = policyRef.Ref, policyRef.Revision
+	scaleApproval.PolicyRef, scaleApproval.PolicyRevision = "", 0
+	scaleApproval.PolicyDecisionVersion = plan.PolicyDecisionVersion
+	scaleApproval.PolicyDecisionDigest, err = plan.PolicyDecisionDigest(p.Payload.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h.appr.events = []plan.ApprovalEvent{scaleApproval}
 	r := h.request()
 	r.Plan = p
