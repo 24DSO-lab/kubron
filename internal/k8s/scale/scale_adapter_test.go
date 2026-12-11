@@ -40,7 +40,7 @@ func testSnapshot() target.TargetSnapshot {
 		GroupRevision: 1,
 		Owner:         target.OrganizationOwner("org-1"),
 		RequestedBy:   target.Actor{Kind: target.ActorUser, ID: "user-1"},
-		ResolvedAt:    time.Now().UTC(),
+		ResolvedAt:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		Coverage: []target.ClusterCoverage{{
 			ClusterID: testClusterID,
 			Outcome:   target.OutcomeComplete,
