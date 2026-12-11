@@ -72,11 +72,11 @@ func NewBuiltinCatalog() (*Catalog, error) {
 		ContractVersion: SupportedActionContractVersion,
 		Execution:       ExecutionMutating,
 		Risk: Risk{
-			Score:        40,
-			Level:        "medium",
-			Impact:       "workload",
-			BlastRadius:  "namespace",
-			Destructive:  false,
+			Score:       40,
+			Level:       "medium",
+			Impact:      "workload",
+			BlastRadius: "namespace",
+			Destructive: false,
 		},
 		InputSchema: Schema{
 			Version: 1, Type: TypeObject,
@@ -119,8 +119,8 @@ func NewBuiltinCatalog() (*Catalog, error) {
 			Quorum:                               1,
 			RequireApproverDistinctFromInitiator: true,
 		},
-		Retry:       RetryAfterReconciliation,
-		Idempotency: &ContractRef{ID: "deployment.scale.idempotency", Version: 1},
+		Retry:        RetryAfterReconciliation,
+		Idempotency:  &ContractRef{ID: "deployment.scale.idempotency", Version: 1},
 		Verification: &ContractRef{ID: "deployment.scale.verify", Version: 1},
 		Recovery: &RecoveryContract{
 			Class:          RecoveryManualReconciliation,
@@ -146,4 +146,4 @@ func NewBuiltinCatalog() (*Catalog, error) {
 }
 
 func uint32Ptr(v uint32) *uint32 { return &v }
-func int64Ptr(v int64) *int64 { return &v }
+func int64Ptr(v int64) *int64    { return &v }

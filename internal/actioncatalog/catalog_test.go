@@ -749,8 +749,8 @@ func TestCrossFieldRuleDeltaValidationAtValidateInput(t *testing.T) {
 
 	// Schema validation should still catch type/range errors first
 	typeRangeCases := []map[string]any{
-		{"expectedReplicas": 3.5, "replicas": int64(3)},    // fractional
-		{"expectedReplicas": int64(0), "replicas": int64(3)}, // below minimum
+		{"expectedReplicas": 3.5, "replicas": int64(3)},       // fractional
+		{"expectedReplicas": int64(0), "replicas": int64(3)},  // below minimum
 		{"expectedReplicas": int64(21), "replicas": int64(3)}, // above maximum
 	}
 	for _, input := range typeRangeCases {
