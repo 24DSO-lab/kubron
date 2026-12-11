@@ -427,6 +427,19 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 	}
 	if len(in.CrossFieldRules) > 0 {
 		out.CrossFieldRules = append([]CrossFieldRule(nil), in.CrossFieldRules...)
+		sort.Slice(out.CrossFieldRules, func(i, j int) bool {
+			a, b := out.CrossFieldRules[i], out.CrossFieldRules[j]
+			if a.Type != b.Type {
+				return a.Type < b.Type
+			}
+			if a.Fields[0] != b.Fields[0] {
+				return a.Fields[0] < b.Fields[0]
+			}
+			if a.Fields[1] != b.Fields[1] {
+				return a.Fields[1] < b.Fields[1]
+			}
+			return a.MaxDelta < b.MaxDelta
+		})
 	}
 	return out
 }

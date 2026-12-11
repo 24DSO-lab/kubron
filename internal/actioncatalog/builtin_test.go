@@ -166,7 +166,7 @@ func TestBuiltinCatalogContainsDeploymentScaleAction(t *testing.T) {
 	}
 
 	// Verify budget
-	if action.Budget == nil || action.Budget.TimeoutMillis != 30000 || action.Budget.MaxTargets != 1 || action.Budget.MaxRequests != 3 {
+	if action.Budget == nil || action.Budget.TimeoutMillis != 30000 || action.Budget.MaxTargets != 1 || action.Budget.MaxRequests != 4 {
 		t.Fatalf("unexpected budget: %#v", action.Budget)
 	}
 
@@ -254,6 +254,26 @@ func TestDeploymentScaleInputValidation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDeploymentScaleMinSafeMaxRequests(t *testing.T) {
+	// The minimum safe Scale cycle requires at least 4 Kubernetes API calls:
+	// 1. Fresh Deployment check
+	// 2. HPA check
+	// 3. Scale subresource mutation
+	// 4. Independent Deployment read after mutation
+	// Budget must cover this cycle without reducing mandatory checks.
+	catalog, err := NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := catalog.Action(Ref{ID: "kubernetes.deployment.scale", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action.Budget.MaxRequests < 4 {
+		t.Fatalf("MaxRequests=%d must be >= 4 to cover minimum safe scale cycle", action.Budget.MaxRequests)
 	}
 }
 

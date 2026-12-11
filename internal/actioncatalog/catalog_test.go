@@ -802,3 +802,118 @@ func TestValidateInputRejectsUnknownAction(t *testing.T) {
 		t.Fatalf("expected unknown action rejection, got %v", err)
 	}
 }
+
+func TestCrossFieldRulesDeterministicCanonicalization(t *testing.T) {
+	// Same rules in different orders must produce identical catalog digest
+	action1 := sampleAction("deployment.scale", 1)
+	action1.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action1.InputSchema.Properties["a"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action1.InputSchema.Properties["b"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action1.InputSchema.Required = []string{"expectedReplicas", "replicas", "a", "b"}
+	action1.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"a", "b"}, MaxDelta: 1},
+	}
+	op1 := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action1.ID, Version: action1.Version}}}
+
+	action2 := sampleAction("deployment.scale", 1)
+	action2.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action2.InputSchema.Properties["a"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action2.InputSchema.Properties["b"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action2.InputSchema.Required = []string{"expectedReplicas", "replicas", "a", "b"}
+	action2.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"a", "b"}, MaxDelta: 1},
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+	}
+	op2 := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action2.ID, Version: action2.Version}}}
+
+	c1 := mustCatalog(t, actionDefinition(action1), operationDefinition(op1))
+	c2 := mustCatalog(t, actionDefinition(action2), operationDefinition(op2))
+
+	v1, err := c1.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := c2.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1 != v2 {
+		t.Fatalf("same cross-field rules in different order changed catalog digest: %s != %s", v1, v2)
+	}
+}
+
+func TestCrossFieldRulesContentChangeAltersCatalogVersion(t *testing.T) {
+	action := sampleAction("deployment.scale", 1)
+	action.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action.InputSchema.Required = []string{"expectedReplicas", "replicas"}
+	action.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+	}
+	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action.ID, Version: action.Version}}}
+	c1 := mustCatalog(t, actionDefinition(action), operationDefinition(op))
+
+	// Change MaxDelta
+	action2 := sampleAction("deployment.scale", 1)
+	action2.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action2.InputSchema.Required = []string{"expectedReplicas", "replicas"}
+	action2.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 5},
+	}
+	op2 := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action2.ID, Version: action2.Version}}}
+	c2 := mustCatalog(t, actionDefinition(action2), operationDefinition(op2))
+
+	v1, err := c1.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := c2.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1 == v2 {
+		t.Fatal("cross-field rule content change did not change catalog digest")
+	}
+}
+
+func TestCrossFieldRulesRejectDuplicatesIncludingReverseOrder(t *testing.T) {
+	// Duplicate rules with same fields in reverse order should be rejected at registration
+	action := sampleAction("deployment.scale", 1)
+	action.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action.InputSchema.Properties["replicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action.InputSchema.Required = []string{"expectedReplicas", "replicas"}
+	action.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"replicas", "expectedReplicas"}, MaxDelta: 3}, // reverse order - duplicate
+	}
+	if _, err := New(actionDefinition(action)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected duplicate cross-field rule with reversed fields to be rejected, got %v", err)
+	}
+}
+
+func TestHistoricalCatalogRejectsCrossFieldRules(t *testing.T) {
+	// NewHistorical must reject CrossFieldRules in historical definitions
+	legacy := sampleLegacyAction()
+	legacy.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+	}
+	if _, err := NewHistorical(actionDefinition(legacy)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("expected NewHistorical to reject CrossFieldRules, got %v", err)
+	}
+}
+
+func TestHistoricalCatalogDigestsUnchanged(t *testing.T) {
+	// Existing historical Plan and Catalog digests must not change
+	catalog, err := NewHistorical(actionDefinition(sampleLegacyAction()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := catalog.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "sha256:e94a511aff456eebf619b7e0ad08ddb1d8da38c1febdebc56470fda6c9de5298"
+	if got != want {
+		t.Fatalf("canonicalization v1 digest changed: got %s want %s", got, want)
+	}
+}

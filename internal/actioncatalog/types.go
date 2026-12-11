@@ -359,6 +359,9 @@ func validateHistoricalActionCore(a *ActionDefinition) error {
 		strings.TrimSpace(string(a.Risk.Impact)) == "" || strings.TrimSpace(string(a.Risk.BlastRadius)) == "" {
 		return invalid("action.risk")
 	}
+	if len(a.CrossFieldRules) > 0 {
+		return invalid("historical.action_cross_field_rules")
+	}
 	return validateSchema(a.InputSchema, true)
 }
 
@@ -411,11 +414,14 @@ func validateCrossFieldRules(rules []CrossFieldRule, schema Schema) error {
 				return invalid("crossFieldRules: field not integer")
 			}
 		}
-		key := rule.Fields[0] + "," + rule.Fields[1]
-		if seen[key] {
+		// Detect duplicates regardless of field order (a,b) == (b,a)
+		key1 := rule.Fields[0] + "," + rule.Fields[1]
+		key2 := rule.Fields[1] + "," + rule.Fields[0]
+		if seen[key1] || seen[key2] {
 			return invalid("crossFieldRules: duplicate")
 		}
-		seen[key] = true
+		seen[key1] = true
+		seen[key2] = true
 	}
 	return nil
 }

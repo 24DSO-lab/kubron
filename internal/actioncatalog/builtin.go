@@ -126,7 +126,7 @@ func NewBuiltinCatalog() (*Catalog, error) {
 			Class:          RecoveryManualReconciliation,
 			Reconciliation: ContractRef{ID: "deployment.scale.reconcile", Version: 1},
 		},
-		Budget: &ExecutionBudget{TimeoutMillis: 30000, MaxTargets: 1, MaxRequests: 3},
+		Budget: &ExecutionBudget{TimeoutMillis: 30000, MaxTargets: 1, MaxRequests: 4},
 		Audit: &AuditRequirements{
 			Critical: true,
 			Events:   []string{"action.intent", "action.outcome"},
