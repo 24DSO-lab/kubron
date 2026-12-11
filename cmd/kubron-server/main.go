@@ -181,8 +181,7 @@ func main() {
 	// Реплики делят общие аренды в PostgreSQL; allowlist Фазы 4 пуст, поэтому воркер простаивает.
 	// Ошибка старта — отказ запуска до приёма трафика: частично поднятого сервера не бывает.
 	if pgStore != nil {
-		mgr := k8s.NewManager()
-		runEngine, err := app.NewWebRunRuntimeWithScale(pgStore, catalog, mgr, app.RunRuntimeTuning{})
+		runEngine, err := app.NewWebRunRuntime(pgStore, catalog, app.RunRuntimeTuning{})
 		if err != nil {
 			fatal("run engine", err)
 		}

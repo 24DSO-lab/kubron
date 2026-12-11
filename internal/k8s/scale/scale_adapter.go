@@ -130,6 +130,19 @@ func (a *ScaleAdapter) Dispatch(ctx context.Context, call engine.ActionCall) (en
 	if ctx.Err() != nil {
 		return engine.InvocationResult{}, ctx.Err()
 	}
+	if call.Preflight == nil {
+		return engine.InvocationResult{DefinitivelyNotDispatched: true},
+			errors.New("scale: missing preflight — refuse dispatch")
+	}
+	if call.Preflight.Action != call.Action {
+		return engine.InvocationResult{DefinitivelyNotDispatched: true},
+			errors.New("scale: preflight is for a different action")
+	}
+	if call.Preflight.TargetSnapshotRef != call.Target.SnapshotRef ||
+		call.Preflight.TargetSnapshotDigest != call.Target.SnapshotDigest {
+		return engine.InvocationResult{DefinitivelyNotDispatched: true},
+			errors.New("scale: preflight target snapshot mismatch")
+	}
 	conn, identity, err := a.resolveClientAndTarget(ctx, call)
 	if err != nil {
 		return engine.InvocationResult{DefinitivelyNotDispatched: true}, err
@@ -143,6 +156,19 @@ func (a *ScaleAdapter) Dispatch(ctx context.Context, call engine.ActionCall) (en
 		return engine.InvocationResult{DefinitivelyNotDispatched: true},
 			fmt.Errorf("scale: get deployment scale %s/%s: %w", identity.Namespace, identity.Name, err)
 	}
+	if string(scale.UID) != call.Preflight.Target.UID {
+		return engine.InvocationResult{DefinitivelyNotDispatched: true},
+			errors.New("scale: deployment UID changed since preflight — delete/recreate with same name")
+	}
+	if scale.ResourceVersion != call.Preflight.ResourceVersion {
+		return engine.InvocationResult{DefinitivelyNotDispatched: true},
+			errors.New("scale: deployment resource version changed since preflight")
+	}
+	currentReplicas := scale.Spec.Replicas
+	if currentReplicas != call.Preflight.Replicas {
+		return engine.InvocationResult{DefinitivelyNotDispatched: true},
+			fmt.Errorf("scale: deployment replicas changed since preflight: %d != %d", currentReplicas, call.Preflight.Replicas)
+	}
 	if string(scale.UID) != identity.UID {
 		return engine.InvocationResult{DefinitivelyNotDispatched: true},
 			errors.New("scale: deployment UID mismatch — delete/recreate with same name")
@@ -151,7 +177,6 @@ func (a *ScaleAdapter) Dispatch(ctx context.Context, call engine.ActionCall) (en
 		return engine.InvocationResult{DefinitivelyNotDispatched: true},
 			errors.New("scale: deployment is being deleted")
 	}
-	currentReplicas := scale.Spec.Replicas
 	if currentReplicas != input.ExpectedReplicas {
 		return engine.InvocationResult{DefinitivelyNotDispatched: true},
 			fmt.Errorf("scale: current replicas %d != expectedReplicas %d", currentReplicas, input.ExpectedReplicas)
