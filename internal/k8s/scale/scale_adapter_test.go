@@ -77,7 +77,7 @@ func testActionCall(replicas, expectedReplicas int32) engine.ActionCall {
 		InputDigest:     "digest",
 		Target:          plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: "sha256:deadbeef"},
 		Identity: plan.IdentityBinding{
-			Kind:     plan.IdentityBindingTechnical,
+			Kind:      plan.IdentityBindingTechnical,
 			ClusterID: testClusterID,
 		},
 		DecisionRef:  "decision-1",

@@ -385,14 +385,14 @@ func NewWebRunRuntimeWithScale(pg *pgstore.Store, catalog *actioncatalog.Catalog
 	}
 	viewer := target.Viewer{Scopes: []target.OwnerScope{target.OrganizationOwner(target.LocalOrgID)}}
 	return buildRunRuntime(runRuntimeParts{
-		Mode:               "web",
-		Runs:               runs,
-		Plans:              plans,
-		Facts:              facts,
-		Audit:              pg.CriticalRecorder(),
-		Catalog:            catalog,
-		K8sClientGetter:    &managerAdapter{mgr: mgr},
-		SnapshotResolver:   &targetSnapshotResolver{backend: pg.TargetBackend(), viewer: viewer},
+		Mode:             "web",
+		Runs:             runs,
+		Plans:            plans,
+		Facts:            facts,
+		Audit:            pg.CriticalRecorder(),
+		Catalog:          catalog,
+		K8sClientGetter:  &managerAdapter{mgr: mgr},
+		SnapshotResolver: &targetSnapshotResolver{backend: pg.TargetBackend(), viewer: viewer},
 	}, production.Production(), tuning)
 }
 

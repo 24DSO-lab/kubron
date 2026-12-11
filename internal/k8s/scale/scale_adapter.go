@@ -209,9 +209,9 @@ func (a *ScaleAdapter) Dispatch(ctx context.Context, call engine.ActionCall) (en
 		return engine.InvocationResult{}, fmt.Errorf("scale: update deployment scale %s/%s: %w", identity.Namespace, identity.Name, err)
 	}
 	return engine.InvocationResult{
-		Completed:         true,
-		ProviderRevision:  scale.ResourceVersion,
-		SafeCode:          "dispatched",
+		Completed:        true,
+		ProviderRevision: scale.ResourceVersion,
+		SafeCode:         "dispatched",
 	}, nil
 }
 
