@@ -1334,6 +1334,7 @@
   "{p0}: local user unavailable": "{p0}: local user unavailable",
   "{p0}: local user is not active": "{p0}: local user is not active",
   "{p0}: tenant mismatch": "{p0}: tenant mismatch",
+
   "run engine runtime: build scale registry: {p0}": "run engine runtime: build scale registry: {p0}",
   "run engine runtime: PostgreSQL store, Action Catalog and k8s Manager are required": "run engine runtime: PostgreSQL store, Action Catalog and k8s Manager are required",
   "run engine runtime: Desktop File graph and k8s Manager are required": "run engine runtime: Desktop File graph and k8s Manager are required",
@@ -1356,5 +1357,11 @@
   "scale: update deployment scale {p0}/{p1}: {p2}": "scale: update deployment scale {p0}/{p1}: {p2}",
   "decode scale input: {p0}": "decode scale input: {p0}",
   "expectedReplicas {p0} out of range 1..10": "expectedReplicas {p0} out of range 1..10",
-  "replicas {p0} out of range 1..10": "replicas {p0} out of range 1..10"
+  "replicas {p0} out of range 1..10": "replicas {p0} out of range 1..10",
+
+  "planBoundKubernetesRBACReviewUnavailable": "run engine: plan-bound Kubernetes RBAC review unavailable",
+  "assistedPolicyRequiredForMutatingAction": "{p0}: mutating Action requires explicit Assisted policy decision",
+  "explicitAssistedRequestProvenance": "{p0}: explicit Assisted request provenance",
+  "distinctHumanApprovalRequiredForScaleAction": "{p0}: scale Action requires distinct human approval"
+
 }

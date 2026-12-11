@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 )
@@ -246,11 +247,12 @@ type Allowlist interface {
 }
 
 type Config struct {
-	Facts       Facts
-	Approvals   Approvals
-	Allowlist   Allowlist
-	Clock       engine.Clock
-	DecisionTTL time.Duration // zero selects 30s; values above one minute are rejected
+	Facts          Facts
+	Approvals      Approvals
+	Allowlist      Allowlist
+	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
+	Clock          engine.Clock
+	DecisionTTL    time.Duration // zero selects 30s; values above one minute are rejected
 }
 
 type Gate struct{ c Config }
@@ -304,7 +306,21 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 	if step.Action != req.Action.Action || !g.c.Allowlist.Allowed(step.Action) {
 		return engine.SecurityDecision{}, engine.ErrUnsafeAction
 	}
-	if !req.Action.ReadOnly || !req.Action.SideEffectFree {
+	scaleAction := plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion}
+	isScale := step.Action == scaleAction
+	if isScale {
+		if !assistedMutationPolicyAllows(p.Payload.Policy, step.Action) {
+			return engine.SecurityDecision{}, fmt.Errorf("%w: mutating Action requires explicit Assisted policy decision", engine.ErrBlocked)
+		}
+		if err := engine.ValidateAssistedRun(run, p); err != nil {
+			return engine.SecurityDecision{}, fmt.Errorf("%w: explicit Assisted request provenance", engine.ErrBlocked)
+		}
+	}
+	if req.Action.ReadOnly {
+		if !req.Action.SideEffectFree || req.Action.RequiresPreflight {
+			return engine.SecurityDecision{}, engine.ErrUnsafeAction
+		}
+	} else if !isScale || req.Action.SideEffectFree || !req.Action.RequiresPreflight {
 		return engine.SecurityDecision{}, engine.ErrUnsafeAction
 	}
 
@@ -318,7 +334,12 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 	if err != nil {
 		return engine.SecurityDecision{}, fmt.Errorf("%w: approval evaluation", engine.ErrBlocked)
 	}
-	if summary.State != plan.ApprovalNotRequired && summary.State != plan.ApprovalApproved {
+	if isScale {
+		if p.Payload.Approvals.Quorum < 1 || !p.Payload.Approvals.RequireApproverDistinctFromInitiator ||
+			summary.State != plan.ApprovalApproved {
+			return engine.SecurityDecision{}, fmt.Errorf("%w: scale Action requires distinct human approval", engine.ErrBlocked)
+		}
+	} else if summary.State != plan.ApprovalNotRequired && summary.State != plan.ApprovalApproved {
 		return engine.SecurityDecision{}, fmt.Errorf("%w: approval state %s", engine.ErrBlocked, summary.State)
 	}
 
@@ -328,6 +349,23 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 	}
 	if ctx.Err() != nil {
 		return engine.SecurityDecision{}, engine.ErrBlocked
+	}
+	if isScale {
+		if g.c.KubernetesRBAC == nil {
+			return engine.SecurityDecision{}, engine.ErrPlanBoundRBACUnavailable
+		}
+		identity, ok := planIdentityForStep(p, step)
+		if !ok || identity.Kind == plan.IdentityBindingLocalUser {
+			return engine.SecurityDecision{}, engine.ErrBlocked
+		}
+		reviewRequest := engine.PlanBoundKubernetesRBACRequest{
+			Owner: p.Owner, PlanID: p.ID, PlanDigest: p.Digest, Action: step.Action,
+			Target: p.Payload.Target, Identity: identity,
+		}
+		review, reviewErr := g.c.KubernetesRBAC.ReviewPlanBoundKubernetesRBAC(ctx, reviewRequest)
+		if reviewErr != nil || engine.ValidatePlanBoundKubernetesRBACReview(reviewRequest, review) != nil {
+			return engine.SecurityDecision{}, engine.ErrBlocked
+		}
 	}
 
 	h := sha256.New()
@@ -339,4 +377,61 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 		Allowed: true, DecisionRef: "dec." + hex.EncodeToString(h.Sum(nil))[:32],
 		CheckedAt: now, ExpiresAt: now.Add(g.c.DecisionTTL),
 	}, nil
+}
+
+func planIdentityForStep(p plan.Plan, step engine.Step) (plan.IdentityBinding, bool) {
+	for _, identity := range p.Payload.Identities {
+		ref := identity.CredentialBindingRef
+		if identity.Kind == plan.IdentityBindingLocalUser {
+			ref = identity.LocalUserID
+		}
+		if identity.ClusterID == step.ClusterID && ref == step.IdentityBindingRef {
+			return identity, true
+		}
+	}
+	return plan.IdentityBinding{}, false
+}
+
+func assistedMutationPolicyAllows(policy plan.PolicyDecision, action plan.ActionRef) bool {
+	if policy.Version != plan.PolicyDecisionVersion || autonomy.Mode(policy.Decision) != autonomy.Assisted ||
+		!policy.Allowed || !policy.MutatingAllowed || policy.NoApplicablePolicy ||
+		policy.Effective == nil || policy.Effective.Mode != autonomy.Assisted ||
+		policy.Risk > policy.Effective.MaxRisk || len(policy.UnknownInputs) != 0 ||
+		!effectiveConstraintsAllowAction(policy.Effective, action) {
+		return false
+	}
+	for _, decision := range policy.ActionDecisions {
+		if decision.Action != action {
+			continue
+		}
+		return autonomy.Mode(decision.Decision) == autonomy.Assisted && decision.Allowed &&
+			decision.MutatingAllowed && decision.Effective != nil &&
+			decision.Effective.Mode == autonomy.Assisted && decision.Risk <= decision.Effective.MaxRisk &&
+			len(decision.UnknownInputs) == 0 && effectiveConstraintsAllowAction(decision.Effective, action)
+	}
+	return false
+}
+
+func effectiveConstraintsAllowAction(effective *autonomy.EffectiveConstraints, action plan.ActionRef) bool {
+	if effective == nil || effective.Mode != autonomy.Assisted {
+		return false
+	}
+	if len(effective.AllowedActions) > 0 {
+		allowed := false
+		for _, candidate := range effective.AllowedActions {
+			if candidate.ID == action.ID && candidate.Version == action.Version {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return false
+		}
+	}
+	for _, denied := range effective.DeniedActions {
+		if denied.ID == action.ID && denied.Version == action.Version {
+			return false
+		}
+	}
+	return true
 }

@@ -1334,6 +1334,7 @@
   "{p0}: local user unavailable": "{p0}: 本地用户不可用",
   "{p0}: local user is not active": "{p0}: 本地用户未激活",
   "{p0}: tenant mismatch": "{p0}: 租户不匹配",
+
   "run engine runtime: build scale registry: {p0}": "执行引擎运行时：构建缩放注册表：{p0}",
   "run engine runtime: PostgreSQL store, Action Catalog and k8s Manager are required": "执行引擎运行时：需要 PostgreSQL 存储、操作目录和 k8s Manager",
   "run engine runtime: Desktop File graph and k8s Manager are required": "执行引擎运行时：需要桌面文件图和 k8s Manager",
@@ -1356,5 +1357,11 @@
   "scale: update deployment scale {p0}/{p1}: {p2}": "缩放：更新 deployment 缩放 {p0}/{p1}: {p2}",
   "decode scale input: {p0}": "解码缩放输入：{p0}",
   "expectedReplicas {p0} out of range 1..10": "expectedReplicas {p0} 超出范围 1..10",
-  "replicas {p0} out of range 1..10": "replicas {p0} 超出范围 1..10"
+  "replicas {p0} out of range 1..10": "replicas {p0} 超出范围 1..10",
+
+  "planBoundKubernetesRBACReviewUnavailable": "运行引擎：Plan 绑定的 Kubernetes RBAC 检查不可用",
+  "assistedPolicyRequiredForMutatingAction": "{p0}: 修改操作需要明确的 Assisted 策略决策",
+  "explicitAssistedRequestProvenance": "{p0}: 未能验证明确的 Assisted 请求来源",
+  "distinctHumanApprovalRequiredForScaleAction": "{p0}: Scale 操作需要独立的人工批准"
+
 }

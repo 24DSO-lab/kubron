@@ -99,7 +99,8 @@ func (r *CatalogResolver) Resolve(ctx context.Context, ref plan.ActionRef) (Acti
 	if err != nil {
 		return ActionContract{}, err
 	}
-	contract := ActionContract{Action: ref, Retry: RetryNever}
+	contract := ActionContract{Action: ref, Retry: RetryNever,
+		RequiresPreflight: ref == (plan.ActionRef{ID: KubernetesDeploymentScaleActionID, Version: KubernetesDeploymentScaleActionVersion})}
 	if definition.Execution == actioncatalog.ExecutionReadOnly {
 		contract.ReadOnly = true
 		contract.SideEffectFree = true

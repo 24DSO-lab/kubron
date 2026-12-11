@@ -64,6 +64,10 @@ type Run struct {
 	Owner           plan.OwnerScope
 	PlanID          string
 	PlanDigest      string
+	Initiator       plan.ActorRef
+	Trigger         plan.Provenance
+	RequestedBy     plan.ActorRef
+	CreatedAt       time.Time
 	State           RunState
 	Version         uint64
 	CancelRequested bool
@@ -122,11 +126,12 @@ type Claim struct {
 }
 
 type ActionContract struct {
-	Action         plan.ActionRef
-	ReadOnly       bool
-	SideEffectFree bool
-	Retry          RetryClass
-	Timeout        time.Duration
+	Action            plan.ActionRef
+	ReadOnly          bool
+	SideEffectFree    bool
+	RequiresPreflight bool
+	Retry             RetryClass
+	Timeout           time.Duration
 }
 
 type RetryClass string
@@ -149,6 +154,7 @@ type ActionCall struct {
 	Identity        plan.IdentityBinding
 	DecisionRef     string
 	FencingToken    uint64
+	Preflight       *DeploymentScalePreflight
 }
 
 type Observation struct {
@@ -343,6 +349,7 @@ type Dependencies struct {
 	Security          SecurityGate
 	Catalog           ActionCatalog
 	Runner            Runner
+	Preflight         ActionPreflight
 	Audit             audit.CriticalRecorder
 	Clock             Clock
 	HeartbeatInterval time.Duration
