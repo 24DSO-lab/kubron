@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 )
@@ -177,7 +178,72 @@ func (c *Catalog) ValidateInput(ref Ref, input map[string]any) (map[string]any, 
 	if err != nil {
 		return nil, err
 	}
-	return Normalize(def.InputSchema, input)
+	normalized, err := Normalize(def.InputSchema, input)
+	if err != nil {
+		return nil, err
+	}
+	if len(def.CrossFieldRules) > 0 {
+		if err := validateCrossFieldInput(def.CrossFieldRules, normalized); err != nil {
+			return nil, err
+		}
+	}
+	return normalized, nil
+}
+
+func validateCrossFieldInput(rules []CrossFieldRule, input map[string]any) error {
+	for _, rule := range rules {
+		if rule.Type != CrossFieldRuleDelta {
+			continue // validated at registration time
+		}
+		v1, ok1 := input[rule.Fields[0]]
+		v2, ok2 := input[rule.Fields[1]]
+		if !ok1 || !ok2 {
+			continue // missing fields handled by schema validation
+		}
+		n1, ok1 := v1.(json.Number)
+		n2, ok2 := v2.(json.Number)
+		if !ok1 || !ok2 {
+			return invalid("crossFieldRules: input values not normalized")
+		}
+		i1, err1 := n1.Int64()
+		i2, err2 := n2.Int64()
+		if err1 != nil || err2 != nil {
+			return invalid("crossFieldRules: input values not integers")
+		}
+		delta, overflow := safeAbsDiff(i1, i2)
+		if overflow {
+			// True mathematical difference exceeds MaxInt64, therefore exceeds any valid MaxDelta.
+			return invalid("crossFieldRules: delta exceeds maximum")
+		}
+		if delta > rule.MaxDelta {
+			return invalid("crossFieldRules: delta exceeds maximum")
+		}
+	}
+	return nil
+}
+
+// safeAbsDiff returns the absolute difference |a-b| without overflow.
+// If the true mathematical difference exceeds MaxInt64, it returns (MaxInt64, true).
+func safeAbsDiff(a, b int64) (int64, bool) {
+	// Same sign (including zero): subtraction is safe, max difference is MaxInt64.
+	if (a >= 0 && b >= 0) || (a < 0 && b < 0) {
+		if a >= b {
+			return a - b, false
+		}
+		return b - a, false
+	}
+	// Different signs: |a-b| = |a| + |b|, which can exceed MaxInt64.
+	if a >= 0 { // a >= 0, b < 0
+		if a > math.MaxInt64+b { // a + (-b) would overflow
+			return math.MaxInt64, true
+		}
+		return a - b, false // a - b = a + (-b)
+	}
+	// a < 0, b >= 0
+	if b > math.MaxInt64+a { // b + (-a) would overflow
+		return math.MaxInt64, true
+	}
+	return b - a, false // b - a = b + (-a)
 }
 
 // Validate verifies cross-definition references after all trusted definitions have been registered.
@@ -384,6 +450,32 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 		audit.Events = append([]string(nil), in.Audit.Events...)
 		sort.Strings(audit.Events)
 		out.Audit = &audit
+	}
+	if len(in.CrossFieldRules) > 0 {
+		out.CrossFieldRules = append([]CrossFieldRule(nil), in.CrossFieldRules...)
+		// Canonicalize fields order for Delta rules: the pair (a,b) and (b,a) are semantically
+		// equivalent, so sort the two field names lexicographically before catalog digest computation.
+		for i := range out.CrossFieldRules {
+			if out.CrossFieldRules[i].Type == CrossFieldRuleDelta {
+				if out.CrossFieldRules[i].Fields[0] > out.CrossFieldRules[i].Fields[1] {
+					out.CrossFieldRules[i].Fields[0], out.CrossFieldRules[i].Fields[1] =
+						out.CrossFieldRules[i].Fields[1], out.CrossFieldRules[i].Fields[0]
+				}
+			}
+		}
+		sort.Slice(out.CrossFieldRules, func(i, j int) bool {
+			a, b := out.CrossFieldRules[i], out.CrossFieldRules[j]
+			if a.Type != b.Type {
+				return a.Type < b.Type
+			}
+			if a.Fields[0] != b.Fields[0] {
+				return a.Fields[0] < b.Fields[0]
+			}
+			if a.Fields[1] != b.Fields[1] {
+				return a.Fields[1] < b.Fields[1]
+			}
+			return a.MaxDelta < b.MaxDelta
+		})
 	}
 	return out
 }
