@@ -76,7 +76,10 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		}
 		return e.block(ctx, heartbeat, claim, req, securityBlockReason(err), err)
 	}
-	if contract.Action != claim.Step.Action || !contract.ReadOnly || !contract.SideEffectFree ||
+	scaleCandidate := contract.Action == (plan.ActionRef{ID: KubernetesDeploymentScaleActionID, Version: KubernetesDeploymentScaleActionVersion}) &&
+		!contract.ReadOnly && !contract.SideEffectFree && contract.RequiresPreflight
+	readOnlySafe := contract.ReadOnly && contract.SideEffectFree && !contract.RequiresPreflight
+	if contract.Action != claim.Step.Action || (!readOnlySafe && !scaleCandidate) ||
 		contract.Timeout <= 0 || !validRetryClass(contract.Retry) {
 		return e.block(ctx, heartbeat, claim, req, "action_not_phase4_safe", ErrUnsafeAction)
 	}
@@ -84,15 +87,40 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return e.block(ctx, heartbeat, claim, req, "plan_integrity_invalid", err)
 	}
-
-	actionCtx, cancel := context.WithTimeout(ctx, contract.Timeout)
-	observation, err := e.deps.Runner.ObservePreconditions(actionCtx, call)
-	cancel()
-	if err != nil || !freshObservation(observation, e.deps.Clock()) || observation.SnapshotDigest != call.Target.SnapshotDigest {
-		if err == nil {
-			err = ErrBlocked
+	requiresPreflight := call.Action == (plan.ActionRef{ID: KubernetesDeploymentScaleActionID, Version: KubernetesDeploymentScaleActionVersion})
+	if contract.RequiresPreflight != requiresPreflight {
+		return e.block(ctx, heartbeat, claim, req, "action_preflight_contract_mismatch", ErrIntegrity)
+	}
+	var observation Observation
+	var actionCtx context.Context
+	var cancel context.CancelFunc
+	if requiresPreflight {
+		if e.deps.Preflight == nil {
+			return e.block(ctx, heartbeat, claim, req, "action_preflight_unavailable", ErrBlocked)
 		}
-		return e.block(ctx, heartbeat, claim, req, "precondition_unavailable", err)
+		preflightCtx, preflightCancel := context.WithTimeout(ctx, contract.Timeout)
+		preflight, preflightErr := e.deps.Preflight.PreflightDeploymentScale(preflightCtx, call)
+		preflightCancel()
+		if preflightErr != nil || ValidateDeploymentScalePreflight(call, preflight, e.deps.Clock()) != nil {
+			return e.block(ctx, heartbeat, claim, req, "action_preflight_denied", ErrBlocked)
+		}
+		call.Preflight = &preflight
+		// The typed ActionPreflight is the single Engine-level scale preflight API.
+		// Do not run Runner.ObservePreconditions as a second competing preflight.
+		observation = Observation{
+			ObservedAt: preflight.ObservedAt, TargetRevision: preflight.ResourceVersion,
+			SnapshotDigest: call.Target.SnapshotDigest, SafeCode: "deployment_scale_preflight",
+		}
+	} else {
+		actionCtx, cancel = context.WithTimeout(ctx, contract.Timeout)
+		observation, err = e.deps.Runner.ObservePreconditions(actionCtx, call)
+		cancel()
+		if err != nil || !freshObservation(observation, e.deps.Clock()) || observation.SnapshotDigest != call.Target.SnapshotDigest {
+			if err == nil {
+				err = ErrBlocked
+			}
+			return e.block(ctx, heartbeat, claim, req, "precondition_unavailable", err)
+		}
 	}
 
 	// Revalidate immediately before dispatch; approval, identity, credential, policy and target

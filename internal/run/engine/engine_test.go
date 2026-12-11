@@ -16,6 +16,49 @@ import (
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
+func TestEngineScaleCandidateWithoutActionPreflightBlocksBeforeIntent(t *testing.T) {
+	f := newFixture(t)
+	p := f.committed
+	action := plan.ActionRef{ID: KubernetesDeploymentScaleActionID, Version: KubernetesDeploymentScaleActionVersion}
+	p.Payload.Operation.Actions[0].Action = action
+	p.Payload.Operation.Actions[0].CanonicalInputs = json.RawMessage(`{"expectedReplicas":2,"replicas":3}`)
+	identity := plan.IdentityBinding{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: "principal", PrincipalRevision: 1,
+		CredentialBindingRef: "credential", CredentialBindingRevision: 1, CredentialVersion: 1,
+		ClusterID: "cluster",
+	}
+	p.Payload.Identities = []plan.IdentityBinding{identity}
+	digest, err := plan.PayloadDigest(p.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Digest = digest
+	if err := p.Validate(); err != nil {
+		t.Fatalf("scale fixture plan: %v", err)
+	}
+	identityDigest, err := digestIdentity(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.repo.plan, f.committed = p, p
+	f.repo.run.PlanDigest = p.Digest
+	f.repo.step.Action = action
+	f.repo.step.IdentityBindingRef = identity.CredentialBindingRef
+	f.repo.step.IdentityDigest = identityDigest
+	f.engine.deps.Plans = memoryPlans{plan: p}
+	f.engine.deps.Catalog = memoryCatalog{contract: ActionContract{
+		Action: action, ReadOnly: false, SideEffectFree: false, RequiresPreflight: true,
+		Retry: RetryIdempotentAfterReconciliation, Timeout: time.Minute,
+	}}
+
+	result, err := f.engine.ExecuteNext(context.Background(), f.request)
+	if !errors.Is(err, ErrBlocked) || result.Dispatched || f.repo.intentPersisted ||
+		f.repo.dispatches != 0 || f.runner.invocations != 0 || f.repo.step.State != StepBlocked {
+		t.Fatalf("missing ActionPreflight must block before intent: result=%+v err=%v repo=%+v runner=%d",
+			result, err, f.repo.step, f.runner.invocations)
+	}
+}
+
 func TestEngineAuditIntentFailureBlocksDispatch(t *testing.T) {
 	f := newFixture(t)
 	f.audit.intentErr = errors.New("audit unavailable")

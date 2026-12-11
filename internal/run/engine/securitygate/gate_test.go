@@ -88,8 +88,10 @@ func newHarness(t *testing.T, quorum uint16) *harness {
 func (h *harness) request() engine.SecurityRequest {
 	ref := plan.ActionRef{ID: "action-1", Version: 1}
 	return engine.SecurityRequest{
-		Plan:   h.p,
-		Run:    engine.Run{ID: "run-1", Owner: owner, PlanID: h.p.ID, PlanDigest: h.p.Digest},
+		Plan: h.p,
+		Run: engine.Run{ID: "run-1", Owner: owner, PlanID: h.p.ID, PlanDigest: h.p.Digest,
+			Initiator: h.p.Payload.Provenance.Initiator, Trigger: h.p.Payload.Provenance,
+			RequestedBy: h.p.Payload.Provenance.Initiator, CreatedAt: h.p.CommittedAt},
 		Step:   engine.Step{ID: "step-1", RunID: "run-1", Owner: owner, Action: ref},
 		Action: engine.ActionContract{Action: ref, ReadOnly: true, SideEffectFree: true}, BeforeDispatch: true,
 	}
@@ -147,6 +149,58 @@ func TestGateFailsClosed(t *testing.T) {
 				t.Fatalf("want %v with no decision, got %+v %v", tc.want, d, err)
 			}
 		})
+	}
+}
+
+func TestGateRequiresPlanBoundKubernetesRBACReviewerForScale(t *testing.T) {
+	h := newHarness(t, 1)
+	p := h.p
+	action := plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion}
+	p.Payload.Operation.Actions[0].Action = action
+	p.Payload.Operation.Actions[0].CanonicalInputs = []byte(`{"expectedReplicas":2,"replicas":3}`)
+	p.Payload.Identities[0].CredentialVersion = 1
+	p.Payload.Approvals.RequireApproverDistinctFromInitiator = true
+	policyRef := plan.PolicyFactRef{Ref: "policy-1", Revision: 1}
+	p.Payload.Policy = plan.PolicyDecision{
+		Version: plan.PolicyDecisionVersion, Policies: []plan.PolicyFactRef{policyRef},
+		Decision: string(autonomy.Assisted), Allowed: true, MutatingAllowed: true, Risk: 10,
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 100},
+		ActionDecisions: []plan.ActionPolicyDecision{{
+			Action: action, Decision: string(autonomy.Assisted), Allowed: true, MutatingAllowed: true, Risk: 10,
+			Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Assisted, MaxRisk: 100},
+			Policies:  []plan.PolicyFactRef{policyRef},
+		}},
+	}
+	digest, err := plan.PayloadDigest(p.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Digest = digest
+	if err := p.Validate(); err != nil {
+		t.Fatalf("scale plan: %v", err)
+	}
+	h.p = p
+	h.now = p.CommittedAt.Add(time.Minute)
+	h.allow = allow{action: true}
+	scaleApproval := approvalEvent(p, "scale-approval", plan.DecisionApprove, "", p.CommittedAt.Add(time.Second))
+	scaleApproval.PolicyRef, scaleApproval.PolicyRevision = "", 0
+	scaleApproval.PolicyDecisionVersion = plan.PolicyDecisionVersion
+	scaleApproval.PolicyDecisionDigest, err = plan.PolicyDecisionDigest(p.Payload.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.appr.events = []plan.ApprovalEvent{scaleApproval}
+	r := h.request()
+	r.Plan = p
+	r.Run.PlanID, r.Run.PlanDigest = p.ID, p.Digest
+	r.Run.Initiator, r.Run.Trigger = p.Payload.Provenance.Initiator, p.Payload.Provenance
+	r.Run.RequestedBy, r.Run.CreatedAt = p.Payload.Provenance.Initiator, p.CommittedAt
+	r.Step.Action, r.Step.ClusterID, r.Step.IdentityBindingRef = action, "cluster-1", "credential-1"
+	r.Action = engine.ActionContract{Action: action, RequiresPreflight: true}
+
+	decision, err := h.gate(t).Revalidate(context.Background(), r)
+	if !errors.Is(err, engine.ErrPlanBoundRBACUnavailable) || decision.Allowed || decision.DecisionRef != "" {
+		t.Fatalf("scale must fail closed without Plan-bound RBAC reviewer: %+v %v", decision, err)
 	}
 }
 
