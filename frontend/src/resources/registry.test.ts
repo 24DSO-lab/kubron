@@ -9,7 +9,10 @@ vi.mock('monaco-editor', () => ({ editor: {} }))
 vi.mock('monaco-editor/editor/editor.api', () => ({ editor: {}, KeyMod: {}, KeyCode: {} }))
 vi.mock('monaco-editor/editor/editor.worker?worker', () => ({ default: class {} }))
 
-import { getResourceById, getResourceByView, resources } from './registry'
+import { afterEach } from 'vitest'
+import { getResourceById, getResourceByView, resolveView, resources, screenProps, screens } from './registry'
+import { clearDynamicResources, registerDynamicResource } from './dynamicRegistry'
+import { defineResource } from './types'
 
 describe('registry: уникальность идентификаторов', () => {
   it('id всех ресурсов уникальны (дубликат молча перекрывает определение в byId)', () => {
@@ -59,5 +62,92 @@ describe('registry: раздел Argo CD и отбор по namespace', () => {
       // namespace остаётся: колонка в списке, шапка деталей, ссылки в графе и ресурсах
       expect(def.namespaced, def.view).toBe(true)
     }
+  })
+})
+
+// view, которые до миграции были в composables/useViewRegistry.ts (viewRegistry): потерять экран при переносе нельзя
+const LEGACY_SCREEN_VIEWS = [
+  'overview', 'argo-dashboard', 'flux-dashboard', 'readiness', 'helm-repos', 'helm-catalog',
+  'helm-ops', 'baseline', 'settings', 'users', 'teams', 'incidents', 'audit',
+]
+
+describe('registry: экраны', () => {
+  it('все экраны старого viewRegistry зарегистрированы', () => {
+    for (const view of LEGACY_SCREEN_VIEWS) {
+      expect(resolveView(view)?.kind, view).toBe('screen')
+    }
+    expect(screens.map(s => s.view).sort()).toEqual([...LEGACY_SCREEN_VIEWS].sort())
+  })
+
+  it('у каждого экрана есть компонент', () => {
+    for (const s of screens) expect(s.component, s.view).toBeTruthy()
+  })
+
+  it('view экранов уникальны и не пересекаются с view ресурсов', () => {
+    const views = screens.map(s => s.view)
+    expect(new Set(views).size).toBe(views.length)
+    for (const v of views) expect(getResourceByView(v), v).toBeUndefined()
+  })
+
+  it('имя кластера получают ровно те экраны, что получали его раньше', () => {
+    expect(screens.filter(s => s.clusterScoped).map(s => s.view).sort())
+      .toEqual(['argo-dashboard', 'flux-dashboard', 'overview', 'settings'])
+  })
+
+  it('событие navigate слушают ровно дашборды (overview, Argo CD, Flux)', () => {
+    expect(screens.filter(s => s.navigates).map(s => s.view).sort())
+      .toEqual(['argo-dashboard', 'flux-dashboard', 'overview'])
+  })
+})
+
+describe('registry: resolveView', () => {
+  afterEach(() => clearDynamicResources())
+
+  it('ресурс каркаса возвращает его определение', () => {
+    const r = resolveView('pods')
+    expect(r?.kind).toBe('resource')
+    if (r?.kind === 'resource') expect(r.def.id).toBe('pod')
+  })
+
+  it('экран возвращает определение экрана', () => {
+    const r = resolveView('settings')
+    expect(r?.kind).toBe('screen')
+    if (r?.kind === 'screen') expect(r.screen.view).toBe('settings')
+  })
+
+  it('неизвестный и пустой view не резолвятся', () => {
+    expect(resolveView('no-such-view')).toBeNull()
+    expect(resolveView('')).toBeNull()
+  })
+
+  it('id ресурса не является view: резолвится только по view', () => {
+    // id 'pod' — тип ресурса, view — 'pods'
+    expect(resolveView('pod')).toBeNull()
+  })
+
+  it('ресурс, созданный на лету, резолвится, а после сброса кластера — нет', () => {
+    const def = defineResource<{ name: string }>({
+      id: 'widget.example.com', kind: 'Widget', view: 'cr-widget.example.com', title: 'Widgets',
+      namespaced: true, columns: [], api: { list: async () => [] },
+    })
+    registerDynamicResource(def)
+    const r = resolveView('cr-widget.example.com')
+    expect(r?.kind === 'resource' && r.def).toBe(def)
+    clearDynamicResources()
+    expect(resolveView('cr-widget.example.com')).toBeNull()
+  })
+
+  it('каждый пункт бокового меню (ресурсы и экраны групп) резолвится', () => {
+    for (const r of resources.filter(x => x.nav)) expect(resolveView(r.view)?.kind, r.view).toBe('resource')
+    for (const s of screens.filter(x => x.nav)) expect(resolveView(s.view)?.kind, s.view).toBe('screen')
+  })
+})
+
+describe('registry: screenProps', () => {
+  it('clusterScoped-экран получает clusterName, остальные — пустые props', () => {
+    const overview = screens.find(s => s.view === 'overview')!
+    const users = screens.find(s => s.view === 'users')!
+    expect(screenProps(overview, 'prod-1')).toEqual({ clusterName: 'prod-1' })
+    expect(screenProps(users, 'prod-1')).toEqual({})
   })
 })

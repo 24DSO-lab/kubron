@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { resources } from './registry'
+import { resources, screens } from './registry'
 import type { NavGroupId } from './types'
 
 /** Заголовки групп и начальное состояние (свёрнута/развёрнута); title — ключ nav.groups.*, текст рисует tl() */
@@ -12,8 +12,6 @@ export interface NavGroupMeta {
   parent?: NavGroupId
   /** Группа показывается, только если выполнено условие (например, в кластере есть Argo CD или Flux) */
   requires?: 'argocd' | 'flux'
-  /** Пункты-кастомные view (viewRegistry), которые стоят в группе перед пунктами ресурсов */
-  views?: NavItem[]
 }
 
 export const NAV_GROUPS: Record<NavGroupId, NavGroupMeta> = {
@@ -23,35 +21,24 @@ export const NAV_GROUPS: Record<NavGroupId, NavGroupMeta> = {
   'audit-compliance': {
     title: 'nav.groups.auditCompliance',
     expanded: false,
-    views: [
-      { view: 'readiness', label: 'nav.views.readiness' },
-      { view: 'baseline', label: 'nav.views.baseline' },
-    ],
   },
   network: { title: 'nav.groups.network', expanded: false },
   storage: { title: 'nav.groups.storage', expanded: false },
   helm: {
     title: 'nav.groups.helm',
     expanded: false,
-    views: [
-      { view: 'helm-repos', label: 'nav.views.helmRepos' },
-      { view: 'helm-catalog', label: 'nav.views.helmCatalog' },
-      { view: 'helm-ops', label: 'nav.views.helmOps' },
-    ],
   },
   access: { title: 'nav.groups.access', expanded: false },
   argocd: {
     title: 'nav.groups.argocd',
     expanded: false,
     requires: 'argocd',
-    views: [{ view: 'argo-dashboard', label: 'nav.views.argoDashboard' }],
   },
   'argocd-settings': { title: 'nav.groups.argocdSettings', expanded: false, parent: 'argocd' },
   flux: {
     title: 'nav.groups.flux',
     expanded: false,
     requires: 'flux',
-    views: [{ view: 'flux-dashboard', label: 'nav.views.fluxDashboard' }],
   },
   // Подгруппы показываются, только если в кластере есть соответствующий контроллер Flux (см. Sidebar.vue)
   'flux-sources': { title: 'nav.groups.fluxSources', expanded: false, parent: 'flux', requires: 'flux' },
@@ -112,7 +99,10 @@ export function buildNav(): NavEntry[] {
 /** Группа с пунктами и вложенными группами; пустая (без пунктов и детей) не показывается */
 function buildGroup(id: NavGroupId): NavGroup | null {
   const items: NavItem[] = [
-    ...(NAV_GROUPS[id].views ?? []),
+    // Экраны (дашборды, Helm-репозитории ...) стоят в группе перед пунктами ресурсов
+    ...screens
+      .filter(sc => sc.nav?.group === id)
+      .map(sc => ({ view: sc.view, label: sc.nav!.label })),
     ...resources
       .filter(r => r.nav?.group === id)
       .map(r => ({ view: r.view, label: r.nav!.label, icon: r.icon })),

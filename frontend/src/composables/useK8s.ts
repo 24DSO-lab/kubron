@@ -16,11 +16,10 @@ import { errorText } from './errorText'
 import { t } from '../i18n'
 
 /*
- * useK8s: состояние и загрузка данных для СТАРЫХ view.
+ * useK8s: состояние приложения, общее для всех view: активный view, выбор namespace, поиск.
  *
- * Ресурсы, перенесённые на новый каркас (src/resources/registry.ts), здесь больше не хранятся:
- * их данные грузит resources/store.ts. refreshData() для таких view ничего не делает.
- * Сейчас на каркасе: все ресурсы из resources/registry.ts (включая nodes, helm, port forwarding).
+ * Данные списков здесь не хранятся: их грузит resources/store.ts. Какой компонент рисует view,
+ * решает реестр (resources/registry.ts, resolveView), см. components/ActiveView.vue.
  *
  * Правила обработки ошибок:
  *  - функции, у которых есть вызывающий с собственным catch, только бросают исключение;
@@ -55,7 +54,6 @@ const selectedNamespaces = ref<string[]>([])
 let namespaceScopeId = ''
 const currentView = ref('overview')
 const search = ref('')
-const loading = ref(false)
 
 // ─── Фильтрация по поиску ───
 // (списки нового каркаса фильтруются в resources/store.ts)
@@ -64,7 +62,6 @@ function disconnect() {
   for (const l of clearableLists) l.value = []
   selectedNamespaces.value = []
   namespaceScopeId = ''
-  loadedViews.clear()
 }
 
 async function loadNamespaces() {
@@ -72,67 +69,16 @@ async function loadNamespaces() {
   catch (e) { fail(t('app.errors.loadNamespaces'), e) }
 }
 
-// ─── Загрузка данных текущего view ───
-
-/**
- * Загрузчик принимает namespace и isCurrent(). Результат применяется, только если
- * за время запроса не стартовал более свежий refresh: так медленный ответ
- * для старого namespace не затирает новый.
- */
-type Loader = (ns: string[], isCurrent: () => boolean) => Promise<void>
-
-/**
- * view -> как его грузить. Для view, которых здесь нет (новый каркас, settings),
- * refreshData() ничего не делает.
- */
-const loaders: Record<string, Loader> = {}
-
-let refreshSeq = 0
-/** view, данные которых уже загружались: для них обновление идёт "тихо", без лоадера */
-const loadedViews = new Set<string>()
-
-/**
- * `loading` включается только при ПЕРВОЙ загрузке view. Дальше список остаётся на экране,
- * пока приходит новый, поэтому таблица не размонтируется и не теряет скролл.
- */
-async function refreshData() {
-  const view = currentView.value
-
-  const loader = loaders[view]
-  if (!loader) { loading.value = false; return }
-
-  const seq = ++refreshSeq
-  const isCurrent = () => seq === refreshSeq
-  loading.value = !loadedViews.has(view)
-
-  try {
-    await loader(selectedNamespaces.value, isCurrent)
-    if (isCurrent()) loadedViews.add(view)
-  } catch (e) {
-    if (isCurrent()) fail(t('app.errors.generic'), e)
-  } finally {
-    if (isCurrent()) loading.value = false
-  }
-}
-
-let refreshTimeout: ReturnType<typeof setTimeout> | null = null
-function debouncedRefresh() {
-  if (refreshTimeout) clearTimeout(refreshTimeout)
-  refreshTimeout = setTimeout(() => { refreshData() }, 100)
-}
-
 // ─── Навигация ───
 
 function switchView(view: string) {
   search.value = ''
-  if (refreshTimeout) { clearTimeout(refreshTimeout); refreshTimeout = null }
   currentView.value = view
-  debouncedRefresh()
 }
 
 /**
- * Выбор пользователя: нормализуется по списку namespace кластера, запоминается для кластера
- * и применяется перезагрузкой данных.
+ * Выбор пользователя: нормализуется по списку namespace кластера и запоминается для кластера.
+ * Открытый список перезагружается по watch в resources/store.ts.
  */
 function selectNamespaces(next: string[]) {
   const available = namespaces.value.map(n => n.name)
@@ -141,7 +87,6 @@ function selectNamespaces(next: string[]) {
   selectedNamespaces.value = normalized
   resetListFailures()
   saveSelection(namespaceScopeId, normalized)
-  onNamespaceChange()
 }
 
 /**
@@ -152,11 +97,6 @@ function restoreNamespaces(clusterId: string, defaultNamespace: string) {
   namespaceScopeId = clusterId
   resetListFailures()
   selectedNamespaces.value = restoreSelection(clusterId, namespaces.value.map(n => n.name), defaultNamespace)
-}
-
-function onNamespaceChange() {
-  if (refreshTimeout) { clearTimeout(refreshTimeout); refreshTimeout = null }
-  refreshData()
 }
 
 // ─── YAML ───
@@ -199,14 +139,13 @@ export function useK8s() {
     namespaces,
     podMetrics, portForwards,
     selectedNamespaces, selectNamespaces, restoreNamespaces, currentView, search,
-    loading,
 
     // Helpers
     formatCpu, formatMemory, mergePodMetrics,
 
-    // Connection / navigation / data
+    // Connection / navigation
     disconnect, loadNamespaces,
-    switchView, onNamespaceChange, refreshData,
+    switchView,
 
     // YAML
     applyYAML,

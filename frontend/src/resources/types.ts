@@ -58,6 +58,24 @@ export interface ResourceNav {
   label: string
 }
 
+/**
+ * Самостоятельный экран: дашборд, настройки, управление. Не вписывается в каркас ресурсов
+ * (список + панель деталей), поэтому у него нет api/columns, но view живёт в том же реестре
+ * и в том же пространстве имён, что и ResourceDefinition.view (см. resolveView в registry.ts).
+ */
+export interface ScreenDefinition {
+  /** id во view / в Sidebar: 'overview', 'helm-repos' */
+  view: string
+  /** Компонент экрана; тяжёлые и редкие загружаются лениво */
+  component: Component
+  /** true — экрану передаётся имя активного кластера в проп clusterName */
+  clusterScoped?: boolean
+  /** true — экран шлёт событие navigate(view): карточки дашборда ведут в списки ресурсов */
+  navigates?: boolean
+  /** Пункт в группе бокового меню (перед пунктами ресурсов). Без nav Sidebar рисует пункт сам */
+  nav?: { group: NavGroupId; label: string }
+}
+
 export interface MenuItemDef {
   /** Уже готовый текст (ResourceList переводит через tl()) */
   label: string

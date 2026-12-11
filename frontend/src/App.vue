@@ -53,7 +53,7 @@
           <button type="button" class="mgmt-tab" @click="closeManagement">{{ $t('app.management.back') }}</button>
         </nav>
         <main class="content">
-          <component :is="activeViewComponent" v-if="activeViewComponent" />
+          <ActiveView :view="currentView" :cluster-name="activeClusterId" @navigate="onNavigate" />
         </main>
       </div>
 
@@ -85,16 +85,8 @@
           :clusterName="activeClusterMeta?.displayName" @navigate="onNavigate" @nsChange="onNsChange" />
 
         <main class="content">
-          <!-- Ресурсы нового каркаса (src/resources): список рисует ResourceList -->
-          <ResourceList v-if="activeResource" :key="`${activeClusterId}/${activeResource.view}`"
-            :def="activeResource" />
-
-          <!-- Остальные view (старый механизм) -->
-          <template v-else>
-            <div v-if="loading" class="loading">⏳ {{ $t('common.loading') }}</div>
-            <component v-else-if="activeViewComponent" :is="activeViewComponent" v-bind="activeViewProps"
-              v-on="activeViewEvents" />
-          </template>
+          <!-- Список ресурса или экран: выбор делает реестр (resources/registry.ts) -->
+          <ActiveView :view="currentView" :cluster-name="activeClusterId" @navigate="onNavigate" />
         </main>
       </template>
     </div>
@@ -140,9 +132,7 @@ import { useClusters } from './composables/useClusters'
 import { useClusterConnection } from './composables/useClusterConnection'
 import { useNotifications } from './composables/useNotifications'
 import { useAppSettings } from './composables/useAppSettings'
-import { viewRegistry } from './composables/useViewRegistry'
 import { globalTabbedPanel } from './composables/useTabbedPanel'
-import { getResourceByView } from './resources/registry'
 import { resourceActions } from './resources/actions'
 import { DEFAULT_NAMESPACE } from './resources/templates'
 import { clusterNameKey } from './resources/context'
@@ -171,7 +161,7 @@ import Sidebar from './components/Sidebar.vue'
 import NotificationToast from './components/NotificationToast.vue'
 import ClusterAuthHost from './components/credential/ClusterAuthHost.vue'
 import { AuthCancelledError, useClusterAuth } from './composables/useClusterAuth'
-import ResourceList from './components/resource/ResourceList.vue'
+import ActiveView from './components/ActiveView.vue'
 import ResourceHost from './components/resource/ResourceHost.vue'
 import TabbedPanel from './components/utils/TabbedPanel.vue'
 import { navigationRequest } from './resources/customResources'
@@ -189,8 +179,8 @@ const notifications = useNotifications()
 const clusterAuth = useClusterAuth()
 
 const {
-  namespaces, selectedNamespaces, selectNamespaces, restoreNamespaces, currentView, loading,
-  switchView, refreshData,
+  namespaces, selectedNamespaces, selectNamespaces, restoreNamespaces, currentView,
+  switchView,
   loadNamespaces,
 } = k8s
 
@@ -208,7 +198,6 @@ const clusterConn = useClusterConnection({
   connectToCluster,
   loadNamespaces,
   restoreNamespaces,
-  refreshData,
   k8sDisconnect: k8s.disconnect,
   loadClusters,
   pickKubeconfigFile,
@@ -243,8 +232,8 @@ watch(activeClusterId, () => {
 // Обновление данных
 // ═══════════════════════════════════════════════
 
-/** После изменений: обновить и старый стор (если view старый), и новый (если открыт ResourceList) */
-const refreshAll = () => Promise.all([refreshData(), reloadActive()])
+/** После изменений обновить список, открытый в ResourceList */
+const refreshAll = reloadActive
 
 // ═══════════════════════════════════════════════
 // Навигация и открытие ресурсов по ссылке
@@ -260,7 +249,7 @@ function onNsChange(ns: string[]) {
 }
 
 // ═══════════════════════════════════════════════
-// Динамический view
+// Разделы управления
 // ═══════════════════════════════════════════════
 
 // Разделы управления открываются и без кластера: боковое меню есть только при подключении к кластеру,
@@ -281,41 +270,6 @@ function closeManagement() {
   currentView.value = 'overview'
 }
 
-const activeResource = computed(() => getResourceByView(currentView.value))
-
-const activeViewConfig = computed(() => viewRegistry[currentView.value] || null)
-const activeViewComponent = computed(() => activeViewConfig.value?.component || null)
-
-const activeViewProps = computed(() => {
-  const view = currentView.value
-  const props: Record<string, unknown> = {}
-
-  if (view === 'overview') {
-    props.clusterName = activeClusterId.value
-  }
-  if (view === 'argo-dashboard') {
-    props.clusterName = activeClusterId.value
-  }
-  if (view === 'flux-dashboard') {
-    props.clusterName = activeClusterId.value
-  }
-  if (view === 'settings') {
-    props.clusterName = activeClusterId.value
-  }
-  return props
-})
-
-/** Действия view -> обработчики. Это единственное место, где view связываются с логикой */
-const viewHandlers: Record<string, () => Record<string, (view: string) => void>> = {
-  overview: () => ({ navigate: onNavigate }),
-  'argo-dashboard': () => ({ navigate: onNavigate }),
-  'flux-dashboard': () => ({ navigate: onNavigate }),
-}
-
-const activeViewEvents = computed(() => ({
-  refresh: refreshData,
-  ...viewHandlers[currentView.value]?.(),
-}))
 
 // ═══════════════════════════════════════════════
 // YAML из TabbedPanel
@@ -388,12 +342,11 @@ watch(navigationRequest, view => {
 
 onMounted(() => auth.init())
 
-// Бэкенд просит войти заново (истёк сохранённый вход): показываем диалог и обновляем данные
+// Бэкенд просит войти заново (истёк сохранённый вход): показываем диалог
 async function onAuthRequired(clusterId: string) {
   if (clusterId !== activeClusterId.value) return
   try {
     await clusterAuth.connect(clusterId)
-    await refreshData()
   } catch (e) {
     if (!(e instanceof AuthCancelledError)) notifications.notifyError(t('cluster.connectionError', { message: errorText(e) }))
   }

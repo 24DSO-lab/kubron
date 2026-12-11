@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ResourceDefinition } from './types'
+import type { ResourceDefinition, ScreenDefinition } from './types'
 import { role } from './definitions/role'
 import { roleBinding } from './definitions/rolebinding'
 import { clusterRole } from './definitions/clusterrole'
@@ -60,8 +60,13 @@ import { fluxImageUpdateAutomation } from './definitions/flux/imageupdateautomat
 import { dynamicById, dynamicByView } from './dynamicRegistry'
 import { customResourceDefinition } from './definitions/crd'
 import { application } from './definitions/application'
+import { screens } from './screens'
 
-/** Добавляя новый ресурс, достаточно дописать его сюда. */
+/**
+ * Добавляя новый ресурс, достаточно дописать его сюда.
+ * Самостоятельные экраны (дашборды, настройки) — не списки ресурсов: они регистрируются в screens.ts.
+ * Какой из двух видов view открыт, решает resolveView.
+ */
 export const resources: ResourceDefinition[] = [
   // Порядок задаёт порядок пунктов внутри групп бокового меню (см. navigation.ts)
   // workloads
@@ -145,6 +150,38 @@ for (const r of resources) {
   byId.set(r.id, r)
 }
 
+// Ресурсы и экраны делят одно пространство view: resolveView ищет сначала ресурс, и одноимённый экран
+// остался бы недостижимым. Дубликаты ловит registry.test.ts, в dev предупреждаем сразу.
+const screenByView = new Map<string, ScreenDefinition>()
+for (const s of screens) {
+  if (import.meta.env.DEV && (screenByView.has(s.view) || byView.has(s.view))) {
+    console.warn(`duplicate view '${s.view}': screen is shadowed by an earlier definition`)
+  }
+  if (!screenByView.has(s.view)) screenByView.set(s.view, s)
+}
 
 export const getResourceByView = (view: string) => byView.get(view) ?? dynamicByView.get(view)
 export const getResourceById = (id: string) => byId.get(id.toLowerCase()) ?? dynamicById.get(id.toLowerCase())
+
+/** Что показывать для view: список ресурса (каркас ResourceList) или самостоятельный экран */
+export type ResolvedView =
+  | { kind: 'resource'; def: ResourceDefinition }
+  | { kind: 'screen'; screen: ScreenDefinition }
+
+/**
+ * Единая точка выбора представления по id view (currentView). Ресурсы, в том числе созданные на лету
+ * (custom resources), проверяются раньше экранов. Неизвестный view — null: вызывающий ничего не рисует.
+ */
+export function resolveView(view: string): ResolvedView | null {
+  const def = getResourceByView(view)
+  if (def) return { kind: 'resource', def }
+  const screen = screenByView.get(view)
+  return screen ? { kind: 'screen', screen } : null
+}
+
+/** Props экрана: имя кластера получают только экраны с clusterScoped */
+export function screenProps(screen: ScreenDefinition, clusterName: string): Record<string, unknown> {
+  return screen.clusterScoped ? { clusterName } : {}
+}
+
+export { screens }

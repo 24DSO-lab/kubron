@@ -25,7 +25,6 @@ export function useClusterConnection(deps: {
   connectToCluster: (id: string) => Promise<void>
   loadNamespaces: () => Promise<void>
   restoreNamespaces: (clusterId: string, defaultNamespace: string) => void
-  refreshData: () => Promise<void>
   k8sDisconnect: () => void
   loadClusters: () => Promise<void>
   pickKubeconfigFile: () => Promise<string>
@@ -39,7 +38,7 @@ export function useClusterConnection(deps: {
   const {
     clusters, activeClusterId,
     currentView,
-    connectToCluster, loadNamespaces, restoreNamespaces, refreshData,
+    connectToCluster, loadNamespaces, restoreNamespaces,
     k8sDisconnect, loadClusters,
     pickKubeconfigFile, addClusterFromFile, addClusterFromText, addInCluster,
     deleteCluster, updateCluster, autoConnect,
@@ -82,7 +81,6 @@ export function useClusterConnection(deps: {
       void loadCustomResources()
       void refreshArgo()
       void refreshFlux()
-      await refreshData()
     } catch (e: any) {
       if (!(e instanceof AuthCancelledError)) notifications.notifyError(t('cluster.connectionError', { message: errorText(e) }))
     } finally {
@@ -153,7 +151,6 @@ export function useClusterConnection(deps: {
       void refreshArgo()
       void refreshFlux()
       void loadCustomResources()
-      await refreshData()
     }
   }
 
