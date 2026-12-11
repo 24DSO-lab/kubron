@@ -17,9 +17,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/24DSO-lab/kubron/internal/k8s/scale"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 type countingAdapter struct{ calls atomic.Int32 }
@@ -116,7 +118,7 @@ func TestRegistryHasNoMutators(t *testing.T) {
 	typ := reflect.TypeOf(&production.Registry{})
 	for i := 0; i < typ.NumMethod(); i++ {
 		switch name := typ.Method(i).Name; name {
-		case "Len", "Allowed", "Catalog", "Runner":
+		case "Len", "Allowed", "Catalog", "Runner", "Preflight":
 		default:
 			t.Fatalf("unexpected exported Registry method %q: the allowlist must stay immutable", name)
 		}
@@ -172,6 +174,81 @@ func TestNewRegistryIsNotUsedByProductionCode(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// stubPlanBoundConnector satisfies scale.PlanBoundK8sClientGetter for registry
+// creation tests. ScaleRegistry never invokes it; a non-nil value is sufficient.
+type stubPlanBoundConnector struct{}
+
+func (stubPlanBoundConnector) ClientForPlanIdentity(context.Context, scale.PlanBoundIdentity) (scale.K8sClientInterface, error) {
+	return nil, nil
+}
+
+// stubSnapshotResolver satisfies scale.SnapshotResolver for registry creation tests.
+type stubSnapshotResolver struct{}
+
+func (stubSnapshotResolver) ResolveSnapshot(context.Context, string) (target.TargetSnapshot, error) {
+	return target.TargetSnapshot{}, nil
+}
+
+func TestScaleRegistryRejectsNilConnector(t *testing.T) {
+	r, err := production.ScaleRegistry(nil, stubSnapshotResolver{})
+	if err == nil {
+		t.Fatal("expected error for nil PlanBoundK8sClientGetter")
+	}
+	if r != nil {
+		t.Fatal("expected nil registry for nil PlanBoundK8sClientGetter")
+	}
+}
+
+func TestScaleRegistryRejectsNilSnapshots(t *testing.T) {
+	r, err := production.ScaleRegistry(stubPlanBoundConnector{}, nil)
+	if err == nil {
+		t.Fatal("expected error for nil SnapshotResolver")
+	}
+	if r != nil {
+		t.Fatal("expected nil registry for nil SnapshotResolver")
+	}
+}
+
+func TestScaleRegistryRejectsAllNil(t *testing.T) {
+	r, err := production.ScaleRegistry(nil, nil)
+	if err == nil {
+		t.Fatal("expected error for nil PlanBoundK8sClientGetter and nil SnapshotResolver")
+	}
+	if r != nil {
+		t.Fatal("expected nil registry when both dependencies are nil")
+	}
+}
+
+func TestScaleRegistryCreatesWithValidDependencies(t *testing.T) {
+	r, err := production.ScaleRegistry(stubPlanBoundConnector{}, stubSnapshotResolver{})
+	if err != nil {
+		t.Fatalf("expected registry to be created, got: %v", err)
+	}
+	if r == nil {
+		t.Fatal("expected non-nil registry")
+	}
+	if r.Len() != 1 {
+		t.Fatalf("expected 1 allowlisted action, got %d", r.Len())
+	}
+	ref := plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1}
+	if !r.Allowed(ref) {
+		t.Fatal("kubernetes.deployment.scale@1 must be allowlisted by ScaleRegistry")
+	}
+	if r.Preflight() == nil {
+		t.Fatal("expected preflight from the registered scale adapter")
+	}
+}
+
+func TestProductionAllowlistRemainsEmptyAndExcludesScale(t *testing.T) {
+	r := production.Production()
+	if r.Len() != 0 {
+		t.Fatalf("Phase 4 production allowlist must be empty, has %d entries", r.Len())
+	}
+	if r.Allowed(plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1}) {
+		t.Fatal("kubernetes.deployment.scale@1 must not be in the production allowlist")
 	}
 }
 

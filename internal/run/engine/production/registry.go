@@ -39,7 +39,22 @@ func Production() *Registry { return &Registry{entries: map[plan.ActionRef]engin
 // ScaleRegistry returns the production allowlist with kubernetes.deployment.scale@1 enabled.
 // It is used when the execution contract for the scale Action is reviewed and approved;
 // until then, Production() remains empty and the Action stays planning-only.
-func ScaleRegistry(connector scale.K8sClientGetter, snapshots scale.SnapshotResolver) (*Registry, error) {
+// The connector must be a PlanBoundK8sClientGetter: the Kubernetes client is bound to the
+// exact Plan-bound Execution Identity, not to an interactive cluster connection.
+// ScaleRegistry returns the production allowlist with kubernetes.deployment.scale@1 enabled.
+// It is used when the execution contract for the scale Action is reviewed and approved;
+// until then, Production() remains empty and the Action stays planning-only.
+// The connector must be a PlanBoundK8sClientGetter: the Kubernetes client is bound to the
+// exact Plan-bound Execution Identity, not to an interactive cluster connection.
+// Both dependencies are mandatory: ScaleRegistry fails closed instead of building a
+// partially usable Registry.
+func ScaleRegistry(connector scale.PlanBoundK8sClientGetter, snapshots scale.SnapshotResolver) (*Registry, error) {
+	if connector == nil {
+		return nil, errors.New("run engine production registry: nil PlanBoundK8sClientGetter")
+	}
+	if snapshots == nil {
+		return nil, errors.New("run engine production registry: nil SnapshotResolver")
+	}
 	return NewRegistry(Entry{
 		Action:  plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1},
 		Adapter: scale.NewScaleAdapter(connector, snapshots),
@@ -93,6 +108,22 @@ func (r *Registry) Catalog(inner engine.ActionCatalog) (engine.ActionCatalog, er
 // Runner returns the typed Action boundary. Calls for an Action without a registered adapter
 // fail with ErrUnsafeAction and never reach any adapter.
 func (r *Registry) Runner() engine.Runner { return registryRunner{registry: r} }
+
+// Preflight returns the engine.ActionPreflight for the registered scale adapter, or nil
+// when no adapter implements ActionPreflight. Production() returns nil because the
+// allowlist is empty and the Scale Action is blocked at the SecurityGate before Preflight
+// is ever consulted.
+func (r *Registry) Preflight() engine.ActionPreflight {
+	if r == nil {
+		return nil
+	}
+	for _, a := range r.entries {
+		if preflight, ok := a.(engine.ActionPreflight); ok {
+			return preflight
+		}
+	}
+	return nil
+}
 
 type allowlistCatalog struct {
 	registry *Registry

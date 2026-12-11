@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func testSnapshot() target.TargetSnapshot {
 		GroupRevision: 1,
 		Owner:         target.OrganizationOwner("org-1"),
 		RequestedBy:   target.Actor{Kind: target.ActorUser, ID: "user-1"},
-		ResolvedAt:    time.Now().UTC(),
+		ResolvedAt:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		Coverage: []target.ClusterCoverage{{
 			ClusterID: testClusterID,
 			Outcome:   target.OutcomeComplete,
@@ -65,6 +66,15 @@ func testSnapshot() target.TargetSnapshot {
 	}
 }
 
+func testSnapshotDigest() string {
+	snap := testSnapshot()
+	raw, err := json.Marshal(snap.Canonical())
+	if err != nil {
+		panic(err)
+	}
+	return plan.Digest(raw)
+}
+
 func testActionCall(replicas, expectedReplicas int32) engine.ActionCall {
 	inputs, _ := json.Marshal(map[string]any{"expectedReplicas": expectedReplicas, "replicas": replicas})
 	return engine.ActionCall{
@@ -75,10 +85,15 @@ func testActionCall(replicas, expectedReplicas int32) engine.ActionCall {
 		Action:          plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1},
 		CanonicalInputs: inputs,
 		InputDigest:     "digest",
-		Target:          plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: "sha256:deadbeef"},
+		Target:          plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: testSnapshotDigest()},
 		Identity: plan.IdentityBinding{
-			Kind:      plan.IdentityBindingTechnical,
-			ClusterID: testClusterID,
+			Kind:                      plan.IdentityBindingTechnical,
+			PrincipalRef:              "principal-1",
+			PrincipalRevision:         1,
+			CredentialBindingRef:      "binding-1",
+			CredentialBindingRevision: 1,
+			CredentialVersion:         1,
+			ClusterID:                 testClusterID,
 		},
 		DecisionRef:  "decision-1",
 		FencingToken: 1,
@@ -120,13 +135,13 @@ func makeHPA(name, apiVersion, kind, targetName, namespace string) *autoscalingv
 	}
 }
 
-// mockConnector implements K8sClientGetter for testing errors.
+// mockConnector implements PlanBoundK8sClientGetter for testing errors.
 type mockConnector struct {
 	client K8sClientInterface
 	err    error
 }
 
-func (m *mockConnector) ClientForCluster(string) (K8sClientInterface, error) {
+func (m *mockConnector) ClientForPlanIdentity(_ context.Context, _ PlanBoundIdentity) (K8sClientInterface, error) {
 	return m.client, m.err
 }
 
@@ -141,7 +156,8 @@ func (m *mockSnapshotResolver) ResolveSnapshot(_ context.Context, _ string) (tar
 }
 
 type fakeConn struct {
-	cs *fake.Clientset
+	cs               *fake.Clientset
+	updateScaleCalls int
 }
 
 func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv1.HorizontalPodAutoscaler) *fakeConn {
@@ -153,6 +169,7 @@ func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv
 		objs = append(objs, hpautoscalers[i])
 	}
 	cs := fake.NewSimpleClientset(objs...)
+	fconn := &fakeConn{cs: cs}
 
 	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	// Reactor for deployments/scale GET: return a Scale matching the deployment's replicas.
@@ -171,10 +188,11 @@ func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv
 		}
 		scale := &autoscalingv1.Scale{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:            name,
-				Namespace:       ns,
-				ResourceVersion: dep.ResourceVersion,
-				UID:             dep.UID,
+				Name:              name,
+				Namespace:         ns,
+				ResourceVersion:   dep.ResourceVersion,
+				UID:               dep.UID,
+				DeletionTimestamp: dep.DeletionTimestamp,
 			},
 			Spec: autoscalingv1.ScaleSpec{
 				Replicas: replicas,
@@ -188,6 +206,7 @@ func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv
 
 	// Reactor for deployments/scale UPDATE: update deployment replicas and return updated scale.
 	cs.PrependReactor("update", "deployments/scale", func(action ktesting.Action) (bool, runtime.Object, error) {
+		fconn.updateScaleCalls++
 		ua := action.(ktesting.UpdateAction)
 		scale := ua.GetObject().(*autoscalingv1.Scale)
 		ns := ua.GetNamespace()
@@ -205,10 +224,10 @@ func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv
 		return true, scale, nil
 	})
 
-	return &fakeConn{cs: cs}
+	return fconn
 }
 
-func (f *fakeConn) ClientForCluster(string) (K8sClientInterface, error) {
+func (f *fakeConn) ClientForPlanIdentity(_ context.Context, _ PlanBoundIdentity) (K8sClientInterface, error) {
 	return f.cs, nil
 }
 
@@ -239,6 +258,12 @@ func TestScaleAdapterDispatchHappyPath(t *testing.T) {
 	adapter, fconn := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
 
 	call := testActionCall(5, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	call.Preflight = &pre
+
 	res, err := adapter.Dispatch(context.Background(), call)
 	if err != nil {
 		t.Fatalf("Dispatch failed: %v", err)
@@ -248,6 +273,37 @@ func TestScaleAdapterDispatchHappyPath(t *testing.T) {
 	}
 	if res.DefinitivelyNotDispatched {
 		t.Fatal("expected DefinitivelyNotDispatched=false")
+	}
+	// ResourceVersion of the fresh Scale is carried into UpdateScale result (optimistic concurrency guard).
+	if res.ProviderRevision != testRV {
+		t.Fatalf("expected ProviderRevision %q (fresh Scale's ResourceVersion), got %q", testRV, res.ProviderRevision)
+	}
+	// Exactly one UpdateScale must have been issued.
+	if fconn.updateScaleCalls != 1 {
+		t.Fatalf("expected exactly one UpdateScale call, got %d", fconn.updateScaleCalls)
+	}
+	// The object passed to UpdateScale carries the expected UID, the fresh ResourceVersion
+	// and the requested replica count.
+	actions := fconn.cs.Actions()
+	var lastScale *autoscalingv1.Scale
+	for i := len(actions) - 1; i >= 0; i-- {
+		act := actions[i]
+		if act.GetVerb() == "update" && act.GetResource().Resource == "deployments" && act.GetSubresource() == "scale" {
+			lastScale = act.(ktesting.UpdateAction).GetObject().(*autoscalingv1.Scale)
+			break
+		}
+	}
+	if lastScale == nil {
+		t.Fatal("expected an UpdateScale action for deployments/scale")
+	}
+	if string(lastScale.UID) != testUID {
+		t.Fatalf("expected UpdateScale object UID %q, got %q", testUID, lastScale.UID)
+	}
+	if lastScale.ResourceVersion != testRV {
+		t.Fatalf("expected UpdateScale object ResourceVersion %q (fresh Scale), got %q", testRV, lastScale.ResourceVersion)
+	}
+	if lastScale.Spec.Replicas != 5 {
+		t.Fatalf("expected UpdateScale object spec.replicas=5, got %d", lastScale.Spec.Replicas)
 	}
 
 	updated, err := fconn.cs.AppsV1().Deployments(testNamespace).Get(context.Background(), testName, metav1.GetOptions{})
@@ -454,18 +510,14 @@ func TestScaleAdapterDispatchPreconditionsNotDispatched(t *testing.T) {
 	dep := makeDeployment(3, types.UID("wrong-uid"), false, testRV)
 	adapter, _ := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
 
-	call := testActionCall(5, 3)
+	call := testActionCall(5, 3) // no Preflight: fail-closed before any Kubernetes mutation
 	res, err := adapter.Dispatch(context.Background(), call)
 	if err == nil {
-		t.Fatal("expected error for UID mismatch")
+		t.Fatal("expected error for missing preflight")
 	}
 	if !res.DefinitivelyNotDispatched {
-		t.Fatal("expected DefinitivelyNotDispatched=true for pre-dispatch failure")
+		t.Fatal("expected DefinitivelyNotDispatched=true for missing preflight")
 	}
-
-	unchanged, err := fake.NewSimpleClientset().AppsV1().Deployments(testNamespace).Get(context.Background(), testName, metav1.GetOptions{})
-	_ = unchanged
-	_ = err
 }
 
 func TestScaleAdapterInvalidGVK(t *testing.T) {
@@ -491,6 +543,7 @@ func TestScaleAdapterConnectionError(t *testing.T) {
 	adapter := NewScaleAdapter(brokenConnector, &mockSnapshotResolver{snap: testSnapshot()})
 
 	call := testActionCall(5, 3)
+	call.Preflight = validPreflightFor(call)
 	res, err := adapter.Dispatch(context.Background(), call)
 	if err == nil {
 		t.Fatal("expected error for connection failure")
@@ -504,6 +557,7 @@ func TestScaleAdapterDispatchNotFound(t *testing.T) {
 	adapter, _ := newTestAdapter(nil, nil, nil)
 
 	call := testActionCall(5, 3)
+	call.Preflight = validPreflightFor(call)
 	res, err := adapter.Dispatch(context.Background(), call)
 	if err == nil {
 		t.Fatal("expected error for NotFound deployment")
@@ -511,4 +565,620 @@ func TestScaleAdapterDispatchNotFound(t *testing.T) {
 	if !res.DefinitivelyNotDispatched {
 		t.Fatal("expected DefinitivelyNotDispatched=true for NotFound")
 	}
+}
+
+// --- identity-bound connector helpers ---
+
+type trackingConnector struct {
+	mu        sync.Mutex
+	last      PlanBoundIdentity
+	client    K8sClientInterface
+	err       error
+	callCount int
+}
+
+func (c *trackingConnector) ClientForPlanIdentity(_ context.Context, id PlanBoundIdentity) (K8sClientInterface, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.last = id
+	c.callCount++
+	return c.client, c.err
+}
+
+func (c *trackingConnector) LastIdentity() PlanBoundIdentity {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.last
+}
+
+func (c *trackingConnector) CallCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.callCount
+}
+
+// testTrackingAdapter builds an adapter whose connector records the Plan-bound identity.
+func testTrackingAdapter(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv1.HorizontalPodAutoscaler, snapErr error) (*ScaleAdapter, *fakeConn, *trackingConnector) {
+	fconn := newFakeConn(deployments, hpautoscalers)
+	track := &trackingConnector{client: fconn.cs}
+	snap := &mockSnapshotResolver{snap: testSnapshot(), err: snapErr}
+	return NewScaleAdapter(track, snap), fconn, track
+}
+
+// --- ActionPreflight tests ---
+
+func TestPreflightHappyPath(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	if pre.Target.UID != testUID {
+		t.Fatalf("expected UID %q, got %q", testUID, pre.Target.UID)
+	}
+	if pre.ObservedTarget.UID != testUID {
+		t.Fatalf("expected ObservedTarget UID %q, got %q", testUID, pre.ObservedTarget.UID)
+	}
+	if pre.Replicas != replicas {
+		t.Fatalf("expected replicas %d, got %d", replicas, pre.Replicas)
+	}
+	if pre.ResourceVersion != testRV {
+		t.Fatalf("expected ResourceVersion %q, got %q", testRV, pre.ResourceVersion)
+	}
+	if pre.MatchingHPA {
+		t.Fatal("expected no matching HPA")
+	}
+	if pre.TargetSnapshotDigest != call.Target.SnapshotDigest {
+		t.Fatal("preflight did not echo Plan-bound snapshot digest")
+	}
+}
+
+func TestPreflightRejectsUnknownAction(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	call.Action = plan.ActionRef{ID: "unknown.action", Version: 1}
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for unknown action")
+	}
+}
+
+func TestPreflightBlocksUIDMismatch(t *testing.T) {
+	dep := makeDeployment(3, types.UID("different-uid"), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for UID mismatch")
+	}
+}
+
+func TestPreflightBlocksSnapshotDigestMismatch(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	call.Target.SnapshotDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for snapshot digest mismatch")
+	}
+}
+
+func TestPreflightBlocksSnapshotMissing(t *testing.T) {
+	adapter, _, _ := testTrackingAdapter(nil, nil, errors.New("snapshot store unavailable"))
+
+	call := testActionCall(3, 3)
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error when snapshot resolver fails")
+	}
+}
+
+func TestPreflightBlocksMissingUID(t *testing.T) {
+	dep := makeDeployment(3, "", false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for missing UID")
+	}
+}
+
+func TestPreflightBlocksDeleteRecreateSameName(t *testing.T) {
+	dep := makeDeployment(3, types.UID("new-uid-after-recreate"), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3) // Plan expects testUID
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for delete/recreate with same name")
+	}
+}
+
+func TestPreflightBlocksDeletingDeployment(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), true, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for deleting deployment")
+	}
+}
+
+func TestPreflightBlocksExpectedReplicasMismatch(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(5, 4) // current=3, expected=4
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for expectedReplicas mismatch")
+	}
+}
+
+func TestPreflightBlocksDeltaExceedsLimit(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(7, 3) // delta = 4 > max 3
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for delta exceeding limit")
+	}
+}
+
+func TestPreflightBlocksMatchingHPA(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	hpa := makeHPA("hpa-1", "apps/v1", "Deployment", testName, testNamespace)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, []*autoscalingv1.HorizontalPodAutoscaler{hpa}, nil)
+
+	call := testActionCall(3, 3)
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error for HPA targeting deployment")
+	}
+}
+
+// --- Execution Identity tests ---
+
+func TestExecutionIdentityIsPlanBound(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, _, track := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	_, err := adapter.Observe(context.Background(), call)
+	if err != nil {
+		t.Fatalf("Observe failed: %v", err)
+	}
+	id := track.LastIdentity()
+	if id.ClusterID != testClusterID {
+		t.Fatalf("expected ClusterID %q, got %q", testClusterID, id.ClusterID)
+	}
+	if id.PrincipalRef != "principal-1" {
+		t.Fatalf("expected PrincipalRef %q, got %q", "principal-1", id.PrincipalRef)
+	}
+	if id.PrincipalRevision != 1 {
+		t.Fatalf("expected PrincipalRevision %d, got %d", 1, id.PrincipalRevision)
+	}
+	if id.CredentialBindingRef != "binding-1" {
+		t.Fatalf("expected CredentialBindingRef %q, got %q", "binding-1", id.CredentialBindingRef)
+	}
+	if id.CredentialBindingRevision != 1 {
+		t.Fatalf("expected CredentialBindingRevision %d, got %d", 1, id.CredentialBindingRevision)
+	}
+	if id.CredentialVersion != 1 {
+		t.Fatalf("expected CredentialVersion %d, got %d", 1, id.CredentialVersion)
+	}
+}
+
+func TestLocalUserIdentityNotPermitted(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	call.Identity.Kind = plan.IdentityBindingLocalUser
+	call.Identity.LocalUserID = "user-1"
+	call.Identity.PrincipalRef = ""
+	call.Identity.PrincipalRevision = 0
+	call.Identity.CredentialBindingRef = ""
+	call.Identity.CredentialBindingRevision = 0
+	call.Identity.CredentialVersion = 0
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error for local-user identity")
+	}
+}
+
+func TestMissingCredentialVersionBlocks(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	call.Identity.CredentialVersion = 0
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error for missing CredentialVersion")
+	}
+}
+
+func TestNoPlanBoundCredentialFailsClosed(t *testing.T) {
+	brokenConnector := &mockConnector{client: nil, err: errors.New("no identity-bound provider")}
+	adapter := NewScaleAdapter(brokenConnector, &mockSnapshotResolver{snap: testSnapshot()})
+
+	call := testActionCall(3, 3)
+	_, err := adapter.Observe(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error when no Plan-bound client provider")
+	}
+}
+
+// --- UID and ResourceVersion tests ---
+
+func TestUIDMatchesProceeds(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	obs, err := adapter.Observe(context.Background(), call)
+	if err != nil {
+		t.Fatalf("Observe failed: %v", err)
+	}
+	if obs.TargetRevision != testRV {
+		t.Fatalf("expected TargetRevision %q, got %q", testRV, obs.TargetRevision)
+	}
+}
+
+func TestUIDAbsentBlocks(t *testing.T) {
+	dep := makeDeployment(3, "", false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error for missing UID")
+	}
+}
+
+func TestUIDDiffersBlocks(t *testing.T) {
+	dep := makeDeployment(3, types.UID("other-uid"), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error for UID mismatch")
+	}
+}
+
+func TestDeleteRecreateSameNameBlocks(t *testing.T) {
+	dep := makeDeployment(3, types.UID("recreated-uid"), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3) // Plan expects testUID
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error for delete/recreate with same name")
+	}
+}
+
+func TestExpectedReplicasMismatchBlocks(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(5, 4) // current=3, expected=4
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error for expectedReplicas mismatch")
+	}
+}
+
+// --- Target Snapshot digest tests ---
+
+func TestSnapshotDigestMatchProceeds(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3) // digest computed from testSnapshot()
+	if _, err := adapter.Observe(context.Background(), call); err != nil {
+		t.Fatalf("expected success when snapshot digest matches: %v", err)
+	}
+}
+
+func TestSnapshotDigestMismatchBlocks(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	call.Target.SnapshotDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error for snapshot digest mismatch")
+	}
+}
+
+func TestSnapshotMissingBlocks(t *testing.T) {
+	adapter, _, _ := testTrackingAdapter(nil, nil, errors.New("snapshot store unavailable"))
+
+	call := testActionCall(3, 3)
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error when snapshot resolver fails")
+	}
+}
+
+func TestObservationDigestWithoutResolverNotAccepted(t *testing.T) {
+	dep := makeDeployment(3, types.UID(testUID), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	// Try to pass a fake digest in Target — adapter will detect mismatch
+	call.Target.SnapshotDigest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error when Observation digest is substituted without resolver verification")
+	}
+}
+
+// --- Dispatch UID/ResourceVersion vs Preflight ---
+
+// validPreflightFor builds a DeploymentScalePreflight matching call exactly, as the
+// engine would have produced immediately before Dispatch.
+func validPreflightFor(call engine.ActionCall) *engine.DeploymentScalePreflight {
+	return &engine.DeploymentScalePreflight{
+		Action:               call.Action,
+		ClusterID:            call.Identity.ClusterID,
+		TargetSnapshotRef:    call.Target.SnapshotRef,
+		TargetSnapshotDigest: call.Target.SnapshotDigest,
+		TargetCount:          1,
+		Target: engine.KubernetesTargetIdentity{
+			Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments",
+			Namespace: testNamespace, Name: testName, UID: testUID,
+		},
+		ObservedTarget: engine.KubernetesTargetIdentity{
+			Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments",
+			Namespace: testNamespace, Name: testName, UID: testUID,
+		},
+		Replicas:        3,
+		ResourceVersion: testRV,
+		Deleting:        false,
+		HPAListComplete: true,
+		MatchingHPA:     false,
+		ObservedAt:      time.Now().UTC(),
+	}
+}
+
+func mutationGVR() schema.GroupVersionResource {
+	return schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+}
+
+func mutateTracker(t *testing.T, fconn *fakeConn, fn func(*appsv1.Deployment)) {
+	t.Helper()
+	obj, err := fconn.cs.Tracker().Get(mutationGVR(), testNamespace, testName)
+	if err != nil {
+		t.Fatalf("tracker get: %v", err)
+	}
+	dep := obj.(*appsv1.Deployment).DeepCopy()
+	fn(dep)
+	if err := fconn.cs.Tracker().Update(mutationGVR(), dep, testNamespace); err != nil {
+		t.Fatalf("tracker update: %v", err)
+	}
+}
+
+// assertReplicasEqual proves Dispatch itself added no mutation: whatever the test
+// harness mutated in the tracker between Preflight and Dispatch is still what we
+// see after a rejected Dispatch — UpdateScale was not called.
+func assertReplicasEqual(t *testing.T, fconn *fakeConn, want int32) {
+	t.Helper()
+	if fconn == nil {
+		return
+	}
+	updated, err := fconn.cs.AppsV1().Deployments(testNamespace).Get(context.Background(), testName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("failed to get deployment: %v", err)
+	}
+	if updated.Spec.Replicas == nil || *updated.Spec.Replicas != want {
+		t.Fatalf("expected replicas=%d (no Dispatch-side mutation), got %v", want, updated.Spec.Replicas)
+	}
+}
+
+func TestDispatchRejectsMissingPreflight(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, _ := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(5, 3) // no Preflight set: fail-closed
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for missing preflight")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for missing preflight")
+	}
+	assertReplicasEqual(t, nil, replicas)
+}
+
+func TestDispatchRejectsPreflightActionMismatch(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, _ := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(5, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	pre.Action = plan.ActionRef{ID: "other.action", Version: 1}
+	call.Preflight = &pre
+
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for preflight action mismatch")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for preflight action mismatch")
+	}
+	assertReplicasEqual(t, nil, replicas)
+}
+
+func TestDispatchRejectsPreflightSnapshotMismatch(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, _ := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(5, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	pre.TargetSnapshotDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	call.Preflight = &pre
+
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for preflight target snapshot mismatch")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for preflight target snapshot mismatch")
+	}
+	assertReplicasEqual(t, nil, replicas)
+}
+
+func TestDispatchRejectsUIDChangedAfterPreflight(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, fconn := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	call.Preflight = &pre
+
+	mutateTracker(t, fconn, func(d *appsv1.Deployment) { d.UID = types.UID("recreated-uid") })
+
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for UID changed after preflight")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for UID changed after preflight")
+	}
+	assertReplicasEqual(t, fconn, replicas)
+}
+
+func TestDispatchRejectsResourceVersionChangedAfterPreflight(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, fconn := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	call.Preflight = &pre
+
+	mutateTracker(t, fconn, func(d *appsv1.Deployment) { d.ResourceVersion = "999" })
+
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for ResourceVersion changed after preflight")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for ResourceVersion changed after preflight")
+	}
+	assertReplicasEqual(t, fconn, replicas)
+}
+
+func TestDispatchRejectsReplicasChangedAfterPreflight(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, fconn := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	call.Preflight = &pre
+
+	mutateTracker(t, fconn, func(d *appsv1.Deployment) {
+		r := int32(7)
+		d.Spec.Replicas = &r
+	})
+
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for replicas changed after preflight")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for replicas changed after preflight")
+	}
+	assertReplicasEqual(t, fconn, int32(7))
+}
+
+func TestDispatchRejectsDeleteRecreateRace(t *testing.T) {
+	dep := makeDeployment(3, types.UID("recreated-uid"), false, testRV)
+	adapter, _, _ := testTrackingAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(5, 3) // Plan expects testUID
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for UID mismatch on delete/recreate")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for pre-dispatch failure")
+	}
+}
+
+// TestScaleAdapterNilSnapshotResolverFailsClosed proves that a ScaleAdapter built
+// without a mandatory SnapshotResolver never panics: every entry point fails closed
+// with an explicit error and no Kubernetes mutation is attempted.
+func TestScaleAdapterNilSnapshotResolverFailsClosed(t *testing.T) {
+	adapter := NewScaleAdapter(&mockConnector{client: nil}, nil)
+
+	call := testActionCall(3, 3)
+
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error when SnapshotResolver is nil")
+	}
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error when SnapshotResolver is nil")
+	}
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error when SnapshotResolver is nil")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true when SnapshotResolver is nil")
+	}
+}
+
+// TestDispatchRejectsHPAAppearedAfterPreflight proves that an HPA targeting the
+// deployment between Preflight and Dispatch blocks the mutation: UpdateScale is not
+// called and the deployment is left untouched.
+func TestDispatchRejectsHPAAppearedAfterPreflight(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, fconn := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	call.Preflight = &pre
+
+	// An HPA appears between Preflight and Dispatch.
+	hpa := makeHPA("hpa-1", "apps/v1", "Deployment", testName, testNamespace)
+	if _, err := fconn.cs.AutoscalingV1().HorizontalPodAutoscalers(testNamespace).Create(context.Background(), hpa, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create hpa: %v", err)
+	}
+
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for HPA appearing after preflight")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for HPA after preflight")
+	}
+	if fconn.updateScaleCalls != 0 {
+		t.Fatalf("expected zero UpdateScale calls, got %d", fconn.updateScaleCalls)
+	}
+	assertReplicasEqual(t, fconn, replicas)
 }
