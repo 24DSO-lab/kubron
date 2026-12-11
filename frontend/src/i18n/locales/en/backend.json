@@ -1379,5 +1379,7 @@
   "scale: deployment UID changed since preflight — delete/recreate with same name": "scale: deployment UID changed since preflight — delete/recreate with same name",
   "scale: deployment resource version changed since preflight": "scale: deployment resource version changed since preflight",
   "scale: deployment replicas changed since preflight: {p0} != {p1}": "scale: deployment replicas changed since preflight: {p0} != {p1}",
-  "scale: no SnapshotResolver": "scale: no SnapshotResolver"
+  "scale: no SnapshotResolver": "scale: no SnapshotResolver",
+  "run engine production registry: nil PlanBoundK8sClientGetter": "run engine production registry: nil PlanBoundK8sClientGetter",
+  "run engine production registry: nil SnapshotResolver": "run engine production registry: nil SnapshotResolver"
 }
