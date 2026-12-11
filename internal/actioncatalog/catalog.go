@@ -453,6 +453,16 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 	}
 	if len(in.CrossFieldRules) > 0 {
 		out.CrossFieldRules = append([]CrossFieldRule(nil), in.CrossFieldRules...)
+		// Canonicalize fields order for Delta rules: the pair (a,b) and (b,a) are semantically
+		// equivalent, so sort the two field names lexicographically before catalog digest computation.
+		for i := range out.CrossFieldRules {
+			if out.CrossFieldRules[i].Type == CrossFieldRuleDelta {
+				if out.CrossFieldRules[i].Fields[0] > out.CrossFieldRules[i].Fields[1] {
+					out.CrossFieldRules[i].Fields[0], out.CrossFieldRules[i].Fields[1] =
+						out.CrossFieldRules[i].Fields[1], out.CrossFieldRules[i].Fields[0]
+				}
+			}
+		}
 		sort.Slice(out.CrossFieldRules, func(i, j int) bool {
 			a, b := out.CrossFieldRules[i], out.CrossFieldRules[j]
 			if a.Type != b.Type {
