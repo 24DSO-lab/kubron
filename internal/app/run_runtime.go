@@ -118,17 +118,11 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if parts.Runs == nil || parts.Plans == nil || parts.Facts == nil || parts.Audit == nil || parts.Catalog == nil || registry == nil {
 		return nil, errors.New("run engine runtime: a required production dependency is missing")
 	}
-	// When K8sManager and SnapshotResolver are provided, rebuild the registry with the
-	// scale adapter enabled. This is the Lane C integration point for
-	// kubernetes.deployment.scale@1; until a reviewed change enables it, Production()
-	// stays empty and the allowlist is fail-closed.
-	if parts.K8sClientGetter != nil && parts.SnapshotResolver != nil {
-		scaleReg, err := production.ScaleRegistry(parts.K8sClientGetter, parts.SnapshotResolver)
-		if err != nil {
-			return nil, fmt.Errorf("run engine runtime: build scale registry: %w", err)
-		}
-		registry = scaleReg
-	}
+	// The production execution allowlist stays empty in Phase 5 (ADR-0052). ScaleRegistry
+	// is intentionally not called from buildRunRuntime: kubernetes.deployment.scale@1
+	// remains planning-only until a dedicated action-specific security review approves it.
+	// parts.K8sClientGetter and parts.SnapshotResolver are accepted for interface
+	// compatibility but do not enable Scale execution in production composition.
 	resolver, err := engine.NewCatalogResolver(parts.Catalog)
 	if err != nil {
 		return nil, fmt.Errorf("run engine runtime: %w", err)
@@ -162,7 +156,8 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	}
 	eng, err := engine.New(engine.Dependencies{
 		Repository: engineRepository, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
-		Audit: criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
+		Preflight: registry.Preflight(),
+		Audit:     criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
 	})
 	if err != nil {
 		return nil, err

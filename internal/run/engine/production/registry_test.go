@@ -116,7 +116,7 @@ func TestRegistryHasNoMutators(t *testing.T) {
 	typ := reflect.TypeOf(&production.Registry{})
 	for i := 0; i < typ.NumMethod(); i++ {
 		switch name := typ.Method(i).Name; name {
-		case "Len", "Allowed", "Catalog", "Runner":
+		case "Len", "Allowed", "Catalog", "Runner", "Preflight":
 		default:
 			t.Fatalf("unexpected exported Registry method %q: the allowlist must stay immutable", name)
 		}

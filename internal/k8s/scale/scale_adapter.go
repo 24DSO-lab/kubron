@@ -15,6 +15,7 @@ import (
 	typedappsv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
 	typedautoscalingv1 "k8s.io/client-go/kubernetes/typed/autoscaling/v1"
 
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -30,8 +31,27 @@ type SnapshotResolver interface {
 	ResolveSnapshot(ctx context.Context, ref string) (target.TargetSnapshot, error)
 }
 
+// PlanBoundIdentity is the exact Plan-bound Execution Identity that a Kubernetes
+// client must be resolved for. It is derived from the committed Plan's IdentityBinding
+// and contains no credential bytes.
+type PlanBoundIdentity struct {
+	ClusterID                 string
+	PrincipalRef              string
+	PrincipalRevision         uint64
+	CredentialBindingRef      string
+	CredentialBindingRevision uint64
+	CredentialVersion         uint64
+}
+
+// PlanBoundK8sClientGetter resolves a Kubernetes client bound to the exact
+// Plan-bound Execution Identity. Credential bytes never cross this interface.
+// Implementations must fail closed when they cannot prove the identity binding.
+type PlanBoundK8sClientGetter interface {
+	ClientForPlanIdentity(ctx context.Context, identity PlanBoundIdentity) (K8sClientInterface, error)
+}
+
 // K8sClientInterface is the narrow Kubernetes client surface the adapter uses:
-// AppsV1 Deployments Get/GetScale/UpdateScale and AutoscalingV1 HPA List.
+// AppsV1 Deployments GetScale/UpdateScale and AutoscalingV1 HPA List.
 // *k8s.ClusterConnection satisfies this via wrapper methods in connection_for.go.
 // *fake.Clientset satisfies it for tests.
 type K8sClientInterface interface {
@@ -40,67 +60,45 @@ type K8sClientInterface interface {
 }
 
 // K8sClientGetter returns a client for a specific cluster without making it active.
-// *k8s.Manager satisfies this via ConnectionForCluster plus wrapper methods.
+// Kept for backward compatibility; the ScaleAdapter uses PlanBoundK8sClientGetter
+// instead so that the client is bound to the exact Plan-bound Execution Identity.
 type K8sClientGetter interface {
 	ClientForCluster(string) (K8sClientInterface, error)
 }
 
 type ScaleAdapter struct {
-	connector K8sClientGetter
+	planBound PlanBoundK8sClientGetter
 	snapshots SnapshotResolver
 }
 
-func NewScaleAdapter(connector K8sClientGetter, snapshots SnapshotResolver) *ScaleAdapter {
-	return &ScaleAdapter{connector: connector, snapshots: snapshots}
+func NewScaleAdapter(planBound PlanBoundK8sClientGetter, snapshots SnapshotResolver) *ScaleAdapter {
+	return &ScaleAdapter{planBound: planBound, snapshots: snapshots}
 }
 
 func (a *ScaleAdapter) Observe(ctx context.Context, call engine.ActionCall) (engine.Observation, error) {
 	if ctx.Err() != nil {
 		return engine.Observation{}, ctx.Err()
 	}
-	clusterID := call.Identity.ClusterID
-	if clusterID == "" {
-		return engine.Observation{}, errors.New("scale: missing cluster identity")
-	}
-	targetBinding := call.Target
-	if targetBinding.SnapshotRef == "" || targetBinding.SnapshotDigest == "" {
-		return engine.Observation{}, errors.New("scale: missing target snapshot binding")
-	}
-	snapshot, err := a.snapshots.ResolveSnapshot(ctx, targetBinding.SnapshotRef)
+	conn, identity, err := a.resolveClientAndTarget(ctx, call)
 	if err != nil {
-		return engine.Observation{}, fmt.Errorf("scale: resolve target snapshot: %w", err)
-	}
-	if len(snapshot.Targets) != 1 {
-		return engine.Observation{}, errors.New("scale: target snapshot must contain exactly one target")
-	}
-	identity := snapshot.Targets[0].Identity
-	if identity.Group != "apps" || identity.Version != "v1" || identity.Kind != "Deployment" || identity.Resource != "deployments" {
-		return engine.Observation{}, errors.New("scale: target must be apps/v1 Deployment deployments")
-	}
-	if identity.Namespace == "" || identity.Name == "" || identity.UID == "" {
-		return engine.Observation{}, errors.New("scale: target identity missing namespace, name or UID")
-	}
-	conn, err := a.connector.ClientForCluster(clusterID)
-	if err != nil {
-		return engine.Observation{}, fmt.Errorf("scale: connect to cluster %s: %w", clusterID, err)
+		return engine.Observation{}, err
 	}
 	input, err := parseScaleInput(call.CanonicalInputs)
 	if err != nil {
 		return engine.Observation{}, fmt.Errorf("scale: parse input: %w", err)
 	}
-	dep, err := conn.AppsV1().Deployments(identity.Namespace).Get(ctx, identity.Name, metav1.GetOptions{})
-	if err != nil {
-		return engine.Observation{}, fmt.Errorf("scale: get deployment %s/%s: %w", identity.Namespace, identity.Name, err)
-	}
-	if string(dep.UID) != identity.UID {
-		return engine.Observation{}, errors.New("scale: deployment UID mismatch — delete/recreate with same name")
-	}
-	if dep.DeletionTimestamp != nil {
-		return engine.Observation{}, errors.New("scale: deployment is being deleted")
-	}
 	scale, err := conn.AppsV1().Deployments(identity.Namespace).GetScale(ctx, identity.Name, metav1.GetOptions{})
 	if err != nil {
 		return engine.Observation{}, fmt.Errorf("scale: get deployment scale %s/%s: %w", identity.Namespace, identity.Name, err)
+	}
+	if string(scale.UID) != identity.UID {
+		return engine.Observation{}, errors.New("scale: deployment UID mismatch — delete/recreate with same name")
+	}
+	if scale.DeletionTimestamp != nil {
+		return engine.Observation{}, errors.New("scale: deployment is being deleted")
+	}
+	if scale.ResourceVersion == "" {
+		return engine.Observation{}, errors.New("scale: missing resource version")
 	}
 	currentReplicas := scale.Spec.Replicas
 	if currentReplicas != input.ExpectedReplicas {
@@ -122,7 +120,7 @@ func (a *ScaleAdapter) Observe(ctx context.Context, call engine.ActionCall) (eng
 	}
 	return engine.Observation{
 		ObservedAt:     time.Now().UTC(),
-		TargetRevision: dep.ResourceVersion,
+		TargetRevision: scale.ResourceVersion,
 		SnapshotDigest: call.Target.SnapshotDigest,
 		SafeCode:       "observed",
 	}, nil
@@ -132,54 +130,26 @@ func (a *ScaleAdapter) Dispatch(ctx context.Context, call engine.ActionCall) (en
 	if ctx.Err() != nil {
 		return engine.InvocationResult{}, ctx.Err()
 	}
-	clusterID := call.Identity.ClusterID
-	if clusterID == "" {
-		return engine.InvocationResult{}, errors.New("scale: missing cluster identity")
-	}
-	targetBinding := call.Target
-	if targetBinding.SnapshotRef == "" || targetBinding.SnapshotDigest == "" {
-		return engine.InvocationResult{}, errors.New("scale: missing target snapshot binding")
-	}
-	snapshot, err := a.snapshots.ResolveSnapshot(ctx, targetBinding.SnapshotRef)
+	conn, identity, err := a.resolveClientAndTarget(ctx, call)
 	if err != nil {
-		return engine.InvocationResult{}, fmt.Errorf("scale: resolve target snapshot: %w", err)
-	}
-	if len(snapshot.Targets) != 1 {
-		return engine.InvocationResult{}, errors.New("scale: target snapshot must contain exactly one target")
-	}
-	identity := snapshot.Targets[0].Identity
-	if identity.Group != "apps" || identity.Version != "v1" || identity.Kind != "Deployment" || identity.Resource != "deployments" {
-		return engine.InvocationResult{}, errors.New("scale: target must be apps/v1 Deployment deployments")
-	}
-	if identity.Namespace == "" || identity.Name == "" || identity.UID == "" {
-		return engine.InvocationResult{}, errors.New("scale: target identity missing namespace, name or UID")
-	}
-	conn, err := a.connector.ClientForCluster(clusterID)
-	if err != nil {
-		return engine.InvocationResult{DefinitivelyNotDispatched: true},
-			fmt.Errorf("scale: connect to cluster %s: %w", clusterID, err)
+		return engine.InvocationResult{DefinitivelyNotDispatched: true}, err
 	}
 	input, err := parseScaleInput(call.CanonicalInputs)
 	if err != nil {
 		return engine.InvocationResult{}, fmt.Errorf("scale: parse input: %w", err)
 	}
-	dep, err := conn.AppsV1().Deployments(identity.Namespace).Get(ctx, identity.Name, metav1.GetOptions{})
-	if err != nil {
-		return engine.InvocationResult{DefinitivelyNotDispatched: true},
-			fmt.Errorf("scale: get deployment %s/%s: %w", identity.Namespace, identity.Name, err)
-	}
-	if string(dep.UID) != identity.UID {
-		return engine.InvocationResult{DefinitivelyNotDispatched: true},
-			errors.New("scale: deployment UID mismatch — delete/recreate with same name")
-	}
-	if dep.DeletionTimestamp != nil {
-		return engine.InvocationResult{DefinitivelyNotDispatched: true},
-			errors.New("scale: deployment is being deleted")
-	}
 	scale, err := conn.AppsV1().Deployments(identity.Namespace).GetScale(ctx, identity.Name, metav1.GetOptions{})
 	if err != nil {
 		return engine.InvocationResult{DefinitivelyNotDispatched: true},
 			fmt.Errorf("scale: get deployment scale %s/%s: %w", identity.Namespace, identity.Name, err)
+	}
+	if string(scale.UID) != identity.UID {
+		return engine.InvocationResult{DefinitivelyNotDispatched: true},
+			errors.New("scale: deployment UID mismatch — delete/recreate with same name")
+	}
+	if scale.DeletionTimestamp != nil {
+		return engine.InvocationResult{DefinitivelyNotDispatched: true},
+			errors.New("scale: deployment is being deleted")
 	}
 	currentReplicas := scale.Spec.Replicas
 	if currentReplicas != input.ExpectedReplicas {
@@ -219,55 +189,33 @@ func (a *ScaleAdapter) VerifyFresh(ctx context.Context, call engine.ActionCall, 
 	if ctx.Err() != nil {
 		return engine.Verification{}, ctx.Err()
 	}
-	clusterID := call.Identity.ClusterID
-	if clusterID == "" {
-		return engine.Verification{}, errors.New("scale: missing cluster identity")
-	}
-	targetBinding := call.Target
-	if targetBinding.SnapshotRef == "" || targetBinding.SnapshotDigest == "" {
-		return engine.Verification{}, errors.New("scale: missing target snapshot binding")
-	}
-	snapshot, err := a.snapshots.ResolveSnapshot(ctx, targetBinding.SnapshotRef)
+	conn, identity, err := a.resolveClientAndTarget(ctx, call)
 	if err != nil {
-		return engine.Verification{}, fmt.Errorf("scale: resolve target snapshot: %w", err)
-	}
-	if len(snapshot.Targets) != 1 {
-		return engine.Verification{}, errors.New("scale: target snapshot must contain exactly one target")
-	}
-	identity := snapshot.Targets[0].Identity
-	if identity.Group != "apps" || identity.Version != "v1" || identity.Kind != "Deployment" || identity.Resource != "deployments" {
-		return engine.Verification{}, errors.New("scale: target must be apps/v1 Deployment deployments")
-	}
-	if identity.Namespace == "" || identity.Name == "" || identity.UID == "" {
-		return engine.Verification{}, errors.New("scale: target identity missing namespace, name or UID")
+		return engine.Verification{}, err
 	}
 	input, err := parseScaleInput(call.CanonicalInputs)
 	if err != nil {
 		return engine.Verification{}, fmt.Errorf("scale: parse input: %w", err)
 	}
-	conn, err := a.connector.ClientForCluster(clusterID)
+	scale, err := conn.AppsV1().Deployments(identity.Namespace).GetScale(ctx, identity.Name, metav1.GetOptions{})
 	if err != nil {
-		return engine.Verification{}, fmt.Errorf("scale: connect to cluster %s: %w", clusterID, err)
+		return engine.Verification{}, fmt.Errorf("scale: get deployment scale %s/%s: %w", identity.Namespace, identity.Name, err)
 	}
-	dep, err := conn.AppsV1().Deployments(identity.Namespace).Get(ctx, identity.Name, metav1.GetOptions{})
-	if err != nil {
-		return engine.Verification{}, fmt.Errorf("scale: get deployment %s/%s: %w", identity.Namespace, identity.Name, err)
-	}
-	if string(dep.UID) != identity.UID {
+	if string(scale.UID) != identity.UID {
 		return engine.Verification{
 			Verified:       false,
 			Definitive:     true,
 			ObservedAt:     time.Now().UTC(),
-			TargetRevision: dep.ResourceVersion,
+			TargetRevision: scale.ResourceVersion,
 			SafeCode:       "uid-mismatch",
 		}, nil
 	}
-	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != input.Replicas {
+	if scale.Spec.Replicas != input.Replicas {
 		return engine.Verification{
 			Verified:       false,
 			Definitive:     true,
 			ObservedAt:     time.Now().UTC(),
-			TargetRevision: dep.ResourceVersion,
+			TargetRevision: scale.ResourceVersion,
 			SafeCode:       "replicas-mismatch",
 		}, nil
 	}
@@ -275,70 +223,193 @@ func (a *ScaleAdapter) VerifyFresh(ctx context.Context, call engine.ActionCall, 
 		Verified:       true,
 		Definitive:     true,
 		ObservedAt:     time.Now().UTC(),
-		TargetRevision: dep.ResourceVersion,
+		TargetRevision: scale.ResourceVersion,
 		SafeCode:       "verified",
 	}, nil
 }
 
 func (a *ScaleAdapter) ReconcileFresh(ctx context.Context, call engine.ActionCall) (engine.Verification, error) {
-	input, err := parseScaleInput(call.CanonicalInputs)
-	if err != nil {
-		return engine.Verification{}, fmt.Errorf("scale: parse input: %w", err)
+	return a.VerifyFresh(ctx, call, engine.Observation{}, engine.InvocationResult{})
+}
+
+// validateCall checks the immutable parts of the ActionCall that are common to every
+// adapter entry point. It fails closed on missing or invalid Plan-bound identity.
+func (a *ScaleAdapter) validateCall(call engine.ActionCall) (PlanBoundIdentity, target.TargetSnapshot, target.ResolvedTarget, error) {
+	if err := call.Action.Validate(); err != nil {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: invalid action: %w", err)
 	}
-	clusterID := call.Identity.ClusterID
-	if clusterID == "" {
-		return engine.Verification{}, errors.New("scale: missing cluster identity")
+	if err := call.Identity.Validate(); err != nil {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: invalid identity: %w", err)
 	}
+	if call.Identity.Kind == plan.IdentityBindingLocalUser {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: local-user identity not permitted")
+	}
+	if call.Identity.CredentialVersion == 0 {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: missing credential version")
+	}
+
 	targetBinding := call.Target
 	if targetBinding.SnapshotRef == "" || targetBinding.SnapshotDigest == "" {
-		return engine.Verification{}, errors.New("scale: missing target snapshot binding")
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: missing target snapshot binding")
 	}
-	snapshot, err := a.snapshots.ResolveSnapshot(ctx, targetBinding.SnapshotRef)
+
+	snapshot, err := a.snapshots.ResolveSnapshot(context.Background(), targetBinding.SnapshotRef)
 	if err != nil {
-		return engine.Verification{}, fmt.Errorf("scale: resolve target snapshot: %w", err)
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: resolve target snapshot: %w", err)
 	}
+
+	raw, marshalErr := json.Marshal(snapshot.Canonical())
+	if marshalErr != nil {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: encode target snapshot: %w", marshalErr)
+	}
+	if digest := plan.Digest(raw); digest != targetBinding.SnapshotDigest {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: target snapshot digest mismatch")
+	}
+
 	if len(snapshot.Targets) != 1 {
-		return engine.Verification{}, errors.New("scale: target snapshot must contain exactly one target")
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: target snapshot must contain exactly one target")
 	}
-	identity := snapshot.Targets[0].Identity
+	resolved := snapshot.Targets[0]
+	identity := resolved.Identity
 	if identity.Group != "apps" || identity.Version != "v1" || identity.Kind != "Deployment" || identity.Resource != "deployments" {
-		return engine.Verification{}, errors.New("scale: target must be apps/v1 Deployment deployments")
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: target must be apps/v1 Deployment deployments")
 	}
 	if identity.Namespace == "" || identity.Name == "" || identity.UID == "" {
-		return engine.Verification{}, errors.New("scale: target identity missing namespace, name or UID")
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: target identity missing namespace, name or UID")
 	}
-	conn, err := a.connector.ClientForCluster(clusterID)
+	if identity.ClusterID != call.Identity.ClusterID {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: cluster ID mismatch")
+	}
+
+	planIdentity := PlanBoundIdentity{
+		ClusterID:                 call.Identity.ClusterID,
+		PrincipalRef:              call.Identity.PrincipalRef,
+		PrincipalRevision:         call.Identity.PrincipalRevision,
+		CredentialBindingRef:      call.Identity.CredentialBindingRef,
+		CredentialBindingRevision: call.Identity.CredentialBindingRevision,
+		CredentialVersion:         call.Identity.CredentialVersion,
+	}
+	return planIdentity, snapshot, resolved, nil
+}
+
+func (a *ScaleAdapter) clientFor(ctx context.Context, planIdentity PlanBoundIdentity) (K8sClientInterface, error) {
+	if a.planBound == nil {
+		return nil, errors.New("scale: no Plan-bound client provider")
+	}
+	conn, err := a.planBound.ClientForPlanIdentity(ctx, planIdentity)
 	if err != nil {
-		return engine.Verification{}, fmt.Errorf("scale: connect to cluster %s: %w", clusterID, err)
+		return nil, err
 	}
-	dep, err := conn.AppsV1().Deployments(identity.Namespace).Get(ctx, identity.Name, metav1.GetOptions{})
+	if conn == nil {
+		return nil, errors.New("scale: nil client for Plan-bound identity")
+	}
+	return conn, nil
+}
+
+// resolveClientAndTarget validates the ActionCall, resolves the TargetSnapshot,
+// verifies its digest against the Plan-bound digest, and returns a Kubernetes
+// client bound to the exact Plan-bound Execution Identity plus the resolved target.
+func (a *ScaleAdapter) resolveClientAndTarget(ctx context.Context, call engine.ActionCall) (K8sClientInterface, target.TargetIdentity, error) {
+	planIdentity, _, resolved, err := a.validateCall(call)
 	if err != nil {
-		return engine.Verification{}, fmt.Errorf("scale: get deployment %s/%s: %w", identity.Namespace, identity.Name, err)
+		return nil, target.TargetIdentity{}, err
 	}
-	if string(dep.UID) != identity.UID {
-		return engine.Verification{
-			Verified:       false,
-			Definitive:     true,
-			ObservedAt:     time.Now().UTC(),
-			TargetRevision: dep.ResourceVersion,
-			SafeCode:       "uid-mismatch",
-		}, nil
+	conn, err := a.clientFor(ctx, planIdentity)
+	if err != nil {
+		return nil, target.TargetIdentity{}, fmt.Errorf("scale: connect to cluster %s: %w", call.Identity.ClusterID, err)
 	}
-	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != input.Replicas {
-		return engine.Verification{
-			Verified:       false,
-			Definitive:     true,
-			ObservedAt:     time.Now().UTC(),
-			TargetRevision: dep.ResourceVersion,
-			SafeCode:       "replicas-mismatch",
-		}, nil
+	return conn, resolved.Identity, nil
+}
+
+// PreflightDeploymentScale implements engine.ActionPreflight. It performs a fresh,
+// side-effect-free observation of the exact Deployment and HPA state immediately
+// before execution. It never mutates Kubernetes resources.
+func (a *ScaleAdapter) PreflightDeploymentScale(ctx context.Context, call engine.ActionCall) (engine.DeploymentScalePreflight, error) {
+	if ctx.Err() != nil {
+		return engine.DeploymentScalePreflight{}, ctx.Err()
 	}
-	return engine.Verification{
-		Verified:       true,
-		Definitive:     true,
-		ObservedAt:     time.Now().UTC(),
-		TargetRevision: dep.ResourceVersion,
-		SafeCode:       "verified",
+	want := plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion}
+	if call.Action != want {
+		return engine.DeploymentScalePreflight{}, errors.New("scale: unexpected action for preflight")
+	}
+
+	conn, identity, err := a.resolveClientAndTarget(ctx, call)
+	if err != nil {
+		return engine.DeploymentScalePreflight{}, err
+	}
+
+	input, err := parseScaleInput(call.CanonicalInputs)
+	if err != nil {
+		return engine.DeploymentScalePreflight{}, fmt.Errorf("scale: parse input: %w", err)
+	}
+
+	scale, err := conn.AppsV1().Deployments(identity.Namespace).GetScale(ctx, identity.Name, metav1.GetOptions{})
+	if err != nil {
+		return engine.DeploymentScalePreflight{}, fmt.Errorf("scale: get deployment scale %s/%s: %w", identity.Namespace, identity.Name, err)
+	}
+	if string(scale.UID) != identity.UID {
+		return engine.DeploymentScalePreflight{}, errors.New("scale: deployment UID mismatch — delete/recreate with same name")
+	}
+	if scale.DeletionTimestamp != nil {
+		return engine.DeploymentScalePreflight{}, errors.New("scale: deployment is being deleted")
+	}
+	if scale.ResourceVersion == "" {
+		return engine.DeploymentScalePreflight{}, errors.New("scale: missing resource version")
+	}
+	currentReplicas := scale.Spec.Replicas
+	if currentReplicas != input.ExpectedReplicas {
+		return engine.DeploymentScalePreflight{}, fmt.Errorf("scale: current replicas %d != expectedReplicas %d", currentReplicas, input.ExpectedReplicas)
+	}
+	if delta := absInt32(input.Replicas - currentReplicas); delta > maxScaleDelta {
+		return engine.DeploymentScalePreflight{}, fmt.Errorf("scale: desired change %d exceeds max delta %d", delta, maxScaleDelta)
+	}
+	hpas, err := conn.AutoscalingV1().HorizontalPodAutoscalers(identity.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return engine.DeploymentScalePreflight{}, fmt.Errorf("scale: list horizontal pod autoscalers: %w", err)
+	}
+	matchingHPA := false
+	for i := range hpas.Items {
+		hpa := &hpas.Items[i]
+		ref := hpa.Spec.ScaleTargetRef
+		if ref.APIVersion == "apps/v1" && ref.Kind == "Deployment" && ref.Name == identity.Name {
+			matchingHPA = true
+			break
+		}
+	}
+	if matchingHPA {
+		return engine.DeploymentScalePreflight{}, errors.New("scale: deployment is targeted by a HorizontalPodAutoscaler")
+	}
+
+	return engine.DeploymentScalePreflight{
+		Action:               call.Action,
+		ClusterID:            call.Identity.ClusterID,
+		TargetSnapshotRef:    call.Target.SnapshotRef,
+		TargetSnapshotDigest: call.Target.SnapshotDigest,
+		TargetCount:          1,
+		Target: engine.KubernetesTargetIdentity{
+			Group:     identity.Group,
+			Version:   identity.Version,
+			Kind:      identity.Kind,
+			Resource:  identity.Resource,
+			Namespace: identity.Namespace,
+			Name:      identity.Name,
+			UID:       identity.UID,
+		},
+		ObservedTarget: engine.KubernetesTargetIdentity{
+			Group:     identity.Group,
+			Version:   identity.Version,
+			Kind:      identity.Kind,
+			Resource:  identity.Resource,
+			Namespace: identity.Namespace,
+			Name:      identity.Name,
+			UID:       identity.UID,
+		},
+		Replicas:        currentReplicas,
+		ResourceVersion: scale.ResourceVersion,
+		Deleting:        scale.DeletionTimestamp != nil,
+		HPAListComplete: true,
+		MatchingHPA:     matchingHPA,
+		ObservedAt:      time.Now().UTC(),
 	}, nil
 }
 
@@ -364,3 +435,4 @@ func absInt32(x int32) int32 {
 }
 
 var _ engine.ActionAdapter = (*ScaleAdapter)(nil)
+var _ engine.ActionPreflight = (*ScaleAdapter)(nil)
