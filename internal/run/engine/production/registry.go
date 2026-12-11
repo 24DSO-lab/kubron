@@ -41,7 +41,20 @@ func Production() *Registry { return &Registry{entries: map[plan.ActionRef]engin
 // until then, Production() remains empty and the Action stays planning-only.
 // The connector must be a PlanBoundK8sClientGetter: the Kubernetes client is bound to the
 // exact Plan-bound Execution Identity, not to an interactive cluster connection.
+// ScaleRegistry returns the production allowlist with kubernetes.deployment.scale@1 enabled.
+// It is used when the execution contract for the scale Action is reviewed and approved;
+// until then, Production() remains empty and the Action stays planning-only.
+// The connector must be a PlanBoundK8sClientGetter: the Kubernetes client is bound to the
+// exact Plan-bound Execution Identity, not to an interactive cluster connection.
+// Both dependencies are mandatory: ScaleRegistry fails closed instead of building a
+// partially usable Registry.
 func ScaleRegistry(connector scale.PlanBoundK8sClientGetter, snapshots scale.SnapshotResolver) (*Registry, error) {
+	if connector == nil {
+		return nil, errors.New("run engine production registry: nil PlanBoundK8sClientGetter")
+	}
+	if snapshots == nil {
+		return nil, errors.New("run engine production registry: nil SnapshotResolver")
+	}
 	return NewRegistry(Entry{
 		Action:  plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1},
 		Adapter: scale.NewScaleAdapter(connector, snapshots),
