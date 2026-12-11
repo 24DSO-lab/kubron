@@ -7,7 +7,7 @@ import type { OpenIncidentRequest } from '../types/incident'
 // Внешняя зависимость composable — useK8s (тянет Wails, i18n, уведомления). Подменяем её целиком:
 // проверяется только логика incidentLaunch, а Monaco и остальной UI-граф в Node-окружение не загружаются.
 const { switchView } = vi.hoisted(() => ({ switchView: vi.fn<(view: string) => void>() }))
-vi.mock('./useK8s', () => ({ useK8s: () => ({ switchView }) }))
+vi.mock('./useActiveView', () => ({ useActiveView: () => ({ switchView }) }))
 
 import { investigate, pendingInvestigation, takeInvestigation } from './incidentLaunch'
 

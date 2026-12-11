@@ -74,6 +74,18 @@ export interface ScreenDefinition {
   navigates?: boolean
   /** Пункт в группе бокового меню (перед пунктами ресурсов). Без nav Sidebar рисует пункт сам */
   nav?: { group: NavGroupId; label: string }
+  /**
+   * Постоянный пункт бокового меню (вне групп): 'top' — над деревом ресурсов, 'bottom' — под ним.
+   * Порядок внутри — порядок в screens.ts; requires скрывает пункт без права или возможности.
+   */
+  sidebar?: {
+    slot: 'top' | 'bottom'
+    /** Ключ i18n (nav.*) */
+    label: string
+    icon?: string
+    testid?: string
+    requires?: 'teams' | 'users.manage' | 'audit.read'
+  }
 }
 
 export interface MenuItemDef {

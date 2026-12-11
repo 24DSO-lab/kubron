@@ -1,8 +1,9 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ref, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { useNotifications } from './useNotifications'
+import { useActiveView } from './useActiveView'
 import { formatCpu, formatMemory, mergePodMetrics } from '../resources/podUsage'
 
 import type {
@@ -16,10 +17,9 @@ import { errorText } from './errorText'
 import { t } from '../i18n'
 
 /*
- * useK8s: состояние приложения, общее для всех view: активный view, выбор namespace, поиск.
+ * useK8s: состояние приложения, общее для всех view: выбор namespace, поиск. Активный view — в useActiveView.
  *
- * Данные списков здесь не хранятся: их грузит resources/store.ts. Какой компонент рисует view,
- * решает реестр (resources/registry.ts, resolveView), см. components/ActiveView.vue.
+ * Данные списков здесь не хранятся: их грузит resources/store.ts.
  *
  * Правила обработки ошибок:
  *  - функции, у которых есть вызывающий с собственным catch, только бросают исключение;
@@ -52,8 +52,10 @@ const clearableLists: Ref<any[]>[] = [
 const selectedNamespaces = ref<string[]>([])
 /** Кластер, под которым сохраняется выбор namespace (пусто — до подключения) */
 let namespaceScopeId = ''
-const currentView = ref('overview')
+const { currentView } = useActiveView()
 const search = ref('')
+// Поиск относится к списку на экране: при смене view он сбрасывается
+watch(currentView, () => { search.value = '' }, { flush: 'sync' })
 
 // ─── Фильтрация по поиску ───
 // (списки нового каркаса фильтруются в resources/store.ts)
@@ -67,13 +69,6 @@ function disconnect() {
 async function loadNamespaces() {
   try { namespaces.value = await callApp('GetNamespaces') }
   catch (e) { fail(t('app.errors.loadNamespaces'), e) }
-}
-
-// ─── Навигация ───
-
-function switchView(view: string) {
-  search.value = ''
-  currentView.value = view
 }
 
 /**
@@ -138,14 +133,13 @@ export function useK8s() {
     // State
     namespaces,
     podMetrics, portForwards,
-    selectedNamespaces, selectNamespaces, restoreNamespaces, currentView, search,
+    selectedNamespaces, selectNamespaces, restoreNamespaces, search,
 
     // Helpers
     formatCpu, formatMemory, mergePodMetrics,
 
-    // Connection / navigation
+    // Connection
     disconnect, loadNamespaces,
-    switchView,
 
     // YAML
     applyYAML,

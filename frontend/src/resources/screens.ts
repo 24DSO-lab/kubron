@@ -26,6 +26,7 @@ export const screens: ScreenDefinition[] = [
     component: defineAsyncComponent(() => import('../components/views/OverviewView.vue')),
     clusterScoped: true,
     navigates: true,
+    sidebar: { slot: 'top', label: 'nav.overview' },
   },
   {
     view: 'readiness',
@@ -70,21 +71,26 @@ export const screens: ScreenDefinition[] = [
     view: 'settings',
     component: defineAsyncComponent(() => import('../components/views/ClusterSettings.vue')),
     clusterScoped: true,
-  },
-  {
-    view: 'users',
-    component: defineAsyncComponent(() => import('../components/views/UsersView.vue')),
+    sidebar: { slot: 'bottom', label: 'nav.settings' },
   },
   {
     view: 'teams',
     component: defineAsyncComponent(() => import('../components/views/TeamsView.vue')),
+    sidebar: { slot: 'bottom', label: 'nav.teams', icon: '🧩', requires: 'teams' },
   },
   {
     view: 'incidents',
     component: defineAsyncComponent(() => import('../components/views/IncidentsView.vue')),
+    sidebar: { slot: 'bottom', label: 'nav.incidents', testid: 'nav-incidents' },
+  },
+  {
+    view: 'users',
+    component: defineAsyncComponent(() => import('../components/views/UsersView.vue')),
+    sidebar: { slot: 'bottom', label: 'nav.users', requires: 'users.manage' },
   },
   {
     view: 'audit',
     component: defineAsyncComponent(() => import('../components/views/AuditView.vue')),
+    sidebar: { slot: 'bottom', label: 'nav.audit', requires: 'audit.read' },
   },
 ]

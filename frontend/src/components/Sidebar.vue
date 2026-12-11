@@ -9,8 +9,9 @@
 
     <!-- Navigation Tree: пункты строятся из resources/navigation.ts -->
     <nav class="nav-tree">
-      <div :class="['nav-item', { active: currentView === 'overview' }]" @click="emit('navigate', 'overview')">
-        <span class="nav-icon"></span> {{ $t('nav.overview') }}
+      <div v-for="s in topScreens" :key="s.view" :class="['nav-item', { active: currentView === s.view }]"
+        :data-testid="s.sidebar?.testid" @click="emit('navigate', s.view)">
+        <span class="nav-icon">{{ s.sidebar?.icon }}</span> {{ $t(s.sidebar?.label ?? '') }}
       </div>
 
       <template v-for="entry in visibleEntries" :key="entry.type === 'group' ? entry.id : entry.view">
@@ -37,24 +38,9 @@
 
       <!-- Settings -->
       <div class="nav-separator"></div>
-      <div :class="['nav-item', { active: currentView === 'settings' }]" @click="emit('navigate', 'settings')">
-        <span class="nav-icon"></span> {{ $t('nav.settings') }}
-      </div>
-      <div v-if="capabilities.teams" :class="['nav-item', { active: currentView === 'teams' }]"
-        @click="emit('navigate', 'teams')">
-        <span class="nav-icon">🧩</span> {{ $t('nav.teams') }}
-      </div>
-      <div :class="['nav-item', { active: currentView === 'incidents' }]" data-testid="nav-incidents"
-        @click="emit('navigate', 'incidents')">
-        <span class="nav-icon"></span> {{ $t('nav.incidents') }}
-      </div>
-      <div v-if="can(Perm.UsersManage)" :class="['nav-item', { active: currentView === 'users' }]"
-        @click="emit('navigate', 'users')">
-        <span class="nav-icon"></span> {{ $t('nav.users') }}
-      </div>
-      <div v-if="can(Perm.AuditRead)" :class="['nav-item', { active: currentView === 'audit' }]"
-        @click="emit('navigate', 'audit')">
-        <span class="nav-icon"></span> {{ $t('nav.audit') }}
+      <div v-for="s in bottomScreens" :key="s.view" :class="['nav-item', { active: currentView === s.view }]"
+        :data-testid="s.sidebar?.testid" @click="emit('navigate', s.view)">
+        <span class="nav-icon">{{ s.sidebar?.icon }}</span> {{ $t(s.sidebar?.label ?? '') }}
       </div>
       <NavGroupNode
         v-if="lifecycleGroup"
@@ -106,11 +92,25 @@ import type { FluxControllers } from '../types/flux'
 import { can } from '../composables/useAuth'
 import { useCapabilities } from '../composables/useCapabilities'
 import { Perm } from '../types/auth'
+import { screens } from '../resources/registry'
+import type { ScreenDefinition } from '../resources/types'
 import CustomResourcesNav from './nav/CustomResourcesNav.vue'
 import { SIDEBAR_DEFAULT_WIDTH, useSidebarWidth } from '../composables/useSidebarWidth'
 
 const { width, setWidth } = useSidebarWidth()
 const { capabilities } = useCapabilities()
+
+/** Постоянные пункты меню берутся из реестра (ScreenDefinition.sidebar); права и возможности — здесь */
+function screenVisible(s: ScreenDefinition): boolean {
+  switch (s.sidebar?.requires) {
+    case 'teams': return capabilities.value.teams
+    case 'users.manage': return can(Perm.UsersManage)
+    case 'audit.read': return can(Perm.AuditRead)
+    default: return true
+  }
+}
+const topScreens = computed(() => screens.filter(s => s.sidebar?.slot === 'top' && screenVisible(s)))
+const bottomScreens = computed(() => screens.filter(s => s.sidebar?.slot === 'bottom' && screenVisible(s)))
 
 let dragStartX = 0
 let dragStartWidth = 0

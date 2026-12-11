@@ -54,4 +54,19 @@ describe('navigation: пункты меню и реестр', () => {
     expect(group(nav, 'argocd').items[0]?.view).toBe('argo-dashboard')
     expect(group(nav, 'flux').items[0]?.view).toBe('flux-dashboard')
   })
+
+  // Постоянные пункты Sidebar берутся из реестра: порядок и условия показа — часть интерфейса
+  it('постоянные пункты бокового меню: порядок и условия показа', () => {
+    const at = (slot: 'top' | 'bottom') => screens.filter(s => s.sidebar?.slot === slot)
+    expect(at('top').map(s => s.view)).toEqual(['overview'])
+    expect(at('bottom').map(s => [s.view, s.sidebar?.requires ?? null])).toEqual([
+      ['settings', null],
+      ['teams', 'teams'],
+      ['incidents', null],
+      ['users', 'users.manage'],
+      ['audit', 'audit.read'],
+    ])
+    expect(screens.find(s => s.view === 'incidents')?.sidebar?.testid).toBe('nav-incidents')
+    for (const s of screens.filter(x => x.sidebar)) expect(resolveView(s.view)?.kind, s.view).toBe('screen')
+  })
 })

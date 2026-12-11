@@ -128,6 +128,7 @@ import { listenClusterEvents } from './composables/useClusterEvents'
 import { errorText } from './composables/errorText'
 import { tl } from './i18n'
 import { useK8s } from './composables/useK8s'
+import { useActiveView } from './composables/useActiveView'
 import { useClusters } from './composables/useClusters'
 import { useClusterConnection } from './composables/useClusterConnection'
 import { useNotifications } from './composables/useNotifications'
@@ -179,10 +180,10 @@ const notifications = useNotifications()
 const clusterAuth = useClusterAuth()
 
 const {
-  namespaces, selectedNamespaces, selectNamespaces, restoreNamespaces, currentView,
-  switchView,
+  namespaces, selectedNamespaces, selectNamespaces, restoreNamespaces,
   loadNamespaces,
 } = k8s
+const { currentView, switchView } = useActiveView()
 
 const {
   clusters, activeClusterId,
@@ -342,11 +343,12 @@ watch(navigationRequest, view => {
 
 onMounted(() => auth.init())
 
-// Бэкенд просит войти заново (истёк сохранённый вход): показываем диалог
+// Бэкенд просит войти заново (истёк сохранённый вход): показываем диалог и перечитываем открытый список
 async function onAuthRequired(clusterId: string) {
   if (clusterId !== activeClusterId.value) return
   try {
     await clusterAuth.connect(clusterId)
+    await reloadActive()
   } catch (e) {
     if (!(e instanceof AuthCancelledError)) notifications.notifyError(t('cluster.connectionError', { message: errorText(e) }))
   }

@@ -14,7 +14,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { te } from '../../i18n'
-import { useK8s } from '../../composables/useK8s'
+import { useActiveView } from '../../composables/useActiveView'
 import type { MissingContext } from '../../types/incident'
 
 /**
@@ -23,7 +23,7 @@ import type { MissingContext } from '../../types/incident'
  */
 const props = defineProps<{ missing?: MissingContext[] }>()
 const { t } = useI18n()
-const { switchView } = useK8s()
+const { switchView } = useActiveView()
 
 /** Приоритет причин: сначала то, что пользователь может исправить сам. */
 const ORDER = ['not_installed', 'forbidden']
