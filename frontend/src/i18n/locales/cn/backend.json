@@ -1372,5 +1372,11 @@
   "assistedPolicyRequiredForMutatingAction": "{p0}: 修改操作需要明确的 Assisted 策略决策",
   "explicitAssistedRequestProvenance": "{p0}: 未能验证明确的 Assisted 请求来源",
   "distinctHumanApprovalRequiredForScaleAction": "{p0}: Scale 操作需要独立的人工批准",
-  "k8s: empty cluster id": "k8s: 缺少集群标识"
+  "k8s: empty cluster id": "k8s: 缺少集群标识",
+  "scale: missing preflight — refuse dispatch": "缩放：缺少 preflight，拒绝调度",
+  "scale: preflight is for a different action": "缩放：preflight 对应的不是此操作",
+  "scale: preflight target snapshot mismatch": "缩放：preflight 的目标快照不匹配",
+  "scale: deployment UID changed since preflight — delete/recreate with same name": "缩放：Deployment UID 自 preflight 以来已更改 — 请删除并使用相同名称重新创建",
+  "scale: deployment resource version changed since preflight": "缩放：Deployment 资源版本自 preflight 以来已更改",
+  "scale: deployment replicas changed since preflight: {p0} != {p1}": "缩放：Deployment 副本数自 preflight 以来已更改：{p0} != {p1}"
 }
