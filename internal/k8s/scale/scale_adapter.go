@@ -234,7 +234,7 @@ func (a *ScaleAdapter) ReconcileFresh(ctx context.Context, call engine.ActionCal
 
 // validateCall checks the immutable parts of the ActionCall that are common to every
 // adapter entry point. It fails closed on missing or invalid Plan-bound identity.
-func (a *ScaleAdapter) validateCall(call engine.ActionCall) (PlanBoundIdentity, target.TargetSnapshot, target.ResolvedTarget, error) {
+func (a *ScaleAdapter) validateCall(ctx context.Context, call engine.ActionCall) (PlanBoundIdentity, target.TargetSnapshot, target.ResolvedTarget, error) {
 	if err := call.Action.Validate(); err != nil {
 		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: invalid action: %w", err)
 	}
@@ -253,7 +253,7 @@ func (a *ScaleAdapter) validateCall(call engine.ActionCall) (PlanBoundIdentity, 
 		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: missing target snapshot binding")
 	}
 
-	snapshot, err := a.snapshots.ResolveSnapshot(context.Background(), targetBinding.SnapshotRef)
+	snapshot, err := a.snapshots.ResolveSnapshot(ctx, targetBinding.SnapshotRef)
 	if err != nil {
 		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: resolve target snapshot: %w", err)
 	}
@@ -310,7 +310,7 @@ func (a *ScaleAdapter) clientFor(ctx context.Context, planIdentity PlanBoundIden
 // verifies its digest against the Plan-bound digest, and returns a Kubernetes
 // client bound to the exact Plan-bound Execution Identity plus the resolved target.
 func (a *ScaleAdapter) resolveClientAndTarget(ctx context.Context, call engine.ActionCall) (K8sClientInterface, target.TargetIdentity, error) {
-	planIdentity, _, resolved, err := a.validateCall(call)
+	planIdentity, _, resolved, err := a.validateCall(ctx, call)
 	if err != nil {
 		return nil, target.TargetIdentity{}, err
 	}
