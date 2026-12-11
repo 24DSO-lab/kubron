@@ -14,7 +14,6 @@
   },
   "connecting": "Connecting…",
   "errors": {
-    "unknownResource": "Unknown resource type: {kind}",
     "noWritePermission": "Insufficient permissions to modify resources",
     "loadNamespaces": "Error loading namespaces",
     "generic": "Error"

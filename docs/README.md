@@ -28,6 +28,7 @@
 
 | Документ | О чём |
 |---|---|
+| [frontend-views.md](frontend-views.md) | Как устроены представления интерфейса: реестр ресурсов и экранов, как добавить ресурс или экран |
 | [adr/](adr/README.md) | Архитектурные решения (ADR-0001…0038): почему устроено так |
 | [intelligence-rule-improvement.md](intelligence-rule-improvement.md) | Как мантейнеры улучшают правила Intelligence по выгруженной статистике (ADR-0034 §9) |
 | [architecture-reviews/2026-11-26-intelligence-lifecycle-stabilization.md](architecture-reviews/2026-11-26-intelligence-lifecycle-stabilization.md) | Техническая фиксация исправлений LIFE-01 и INT-01 |

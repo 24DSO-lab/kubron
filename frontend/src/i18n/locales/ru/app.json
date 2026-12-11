@@ -14,7 +14,6 @@
   },
   "connecting": "Подключение...",
   "errors": {
-    "unknownResource": "Неизвестный тип ресурса: {kind}",
     "noWritePermission": "Недостаточно прав для изменения ресурсов",
     "loadNamespaces": "Ошибка загрузки namespaces",
     "generic": "Ошибка"

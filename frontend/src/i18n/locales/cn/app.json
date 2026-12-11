@@ -14,7 +14,6 @@
   },
   "connecting": "连接中…",
   "errors": {
-    "unknownResource": "未知资源类型：{kind}",
     "noWritePermission": "权限不足，无法修改资源",
     "loadNamespaces": "加载命名空间出错",
     "generic": "错误"

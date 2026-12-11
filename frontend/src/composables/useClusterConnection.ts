@@ -81,7 +81,7 @@ export function useClusterConnection(deps: {
       void loadCustomResources()
       void refreshArgo()
       void refreshFlux()
-    } catch (e: any) {
+    } catch (e) {
       if (!(e instanceof AuthCancelledError)) notifications.notifyError(t('cluster.connectionError', { message: errorText(e) }))
     } finally {
       connecting.value = false

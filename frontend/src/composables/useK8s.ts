@@ -40,7 +40,7 @@ const podMetrics = ref<PodMetricsInfo[]>([])
 const portForwards = ref<PortForwardSession[]>([])
 
 /** Всё, что надо очистить при отключении от кластера */
-const clearableLists: Ref<any[]>[] = [
+const clearableLists: Ref<unknown[]>[] = [
   namespaces,
   podMetrics, portForwards,
 ]
