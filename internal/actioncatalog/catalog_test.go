@@ -662,3 +662,143 @@ func TestAuthorizationRequiresExplicitLocalPermission(t *testing.T) {
 		t.Fatalf("unknown local RBAC requirement was accepted: %v", err)
 	}
 }
+
+func TestCrossFieldRuleDeltaValidationAtRegistration(t *testing.T) {
+	cases := map[string]func(*ActionDefinition){
+		"unknown rule type": func(a *ActionDefinition) {
+			a.CrossFieldRules = []CrossFieldRule{{Type: "unknown", Fields: [2]string{"a", "b"}, MaxDelta: 1}}
+		},
+		"empty field": func(a *ActionDefinition) {
+			a.CrossFieldRules = []CrossFieldRule{{Type: CrossFieldRuleDelta, Fields: [2]string{"", "b"}, MaxDelta: 1}}
+		},
+		"same field": func(a *ActionDefinition) {
+			a.CrossFieldRules = []CrossFieldRule{{Type: CrossFieldRuleDelta, Fields: [2]string{"a", "a"}, MaxDelta: 1}}
+		},
+		"negative maxDelta": func(a *ActionDefinition) {
+			a.CrossFieldRules = []CrossFieldRule{{Type: CrossFieldRuleDelta, Fields: [2]string{"a", "b"}, MaxDelta: -1}}
+		},
+		"field not in schema": func(a *ActionDefinition) {
+			a.CrossFieldRules = []CrossFieldRule{{Type: CrossFieldRuleDelta, Fields: [2]string{"missing", "b"}, MaxDelta: 1}}
+		},
+		"field not integer": func(a *ActionDefinition) {
+			a.InputSchema.Properties["str"] = Schema{Version: 1, Type: TypeString}
+			a.CrossFieldRules = []CrossFieldRule{{Type: CrossFieldRuleDelta, Fields: [2]string{"str", "replicas"}, MaxDelta: 1}}
+		},
+		"duplicate rule": func(a *ActionDefinition) {
+			a.CrossFieldRules = []CrossFieldRule{
+				{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+				{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+			}
+		},
+		"non-object root schema": func(a *ActionDefinition) {
+			a.InputSchema = Schema{Version: 1, Type: TypeString}
+			a.CrossFieldRules = []CrossFieldRule{{Type: CrossFieldRuleDelta, Fields: [2]string{"a", "b"}, MaxDelta: 1}}
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			def := sampleAction("deployment.scale", 1)
+			mutate(&def)
+			if _, err := New(actionDefinition(def)); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected invalid cross-field rule, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCrossFieldRuleDeltaValidationAtValidateInput(t *testing.T) {
+	action := sampleAction("deployment.scale", 1)
+	// Add expectedReplicas to schema for cross-field validation
+	action.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action.InputSchema.Required = []string{"expectedReplicas", "replicas"}
+	action.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+	}
+	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action.ID, Version: action.Version}}}
+	catalog := mustCatalog(t, actionDefinition(action), operationDefinition(op))
+	ref := Ref{ID: action.ID, Version: action.Version}
+
+	validCases := []map[string]any{
+		{"expectedReplicas": int64(3), "replicas": int64(3)},
+		{"expectedReplicas": int64(3), "replicas": int64(4)},
+		{"expectedReplicas": int64(3), "replicas": int64(6)},
+		{"expectedReplicas": int64(6), "replicas": int64(3)},
+	}
+	for _, input := range validCases {
+		t.Run("valid", func(t *testing.T) {
+			_, err := catalog.ValidateInput(ref, input)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+
+	invalidCases := []map[string]any{
+		{"expectedReplicas": int64(3), "replicas": int64(7)},  // delta 4
+		{"expectedReplicas": int64(3), "replicas": int64(8)},  // delta 5
+		{"expectedReplicas": int64(10), "replicas": int64(6)}, // delta 4
+	}
+	for _, input := range invalidCases {
+		t.Run("invalid delta", func(t *testing.T) {
+			_, err := catalog.ValidateInput(ref, input)
+			if err == nil || !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected ErrInvalid for delta > 3, got %v", err)
+			}
+		})
+	}
+
+	// Schema validation should still catch type/range errors first
+	typeRangeCases := []map[string]any{
+		{"expectedReplicas": 3.5, "replicas": int64(3)},       // fractional
+		{"expectedReplicas": int64(0), "replicas": int64(3)},  // below minimum
+		{"expectedReplicas": int64(21), "replicas": int64(3)}, // above maximum
+	}
+	for _, input := range typeRangeCases {
+		t.Run("schema validation first", func(t *testing.T) {
+			_, err := catalog.ValidateInput(ref, input)
+			if err == nil || !errors.Is(err, ErrInvalid) {
+				t.Fatalf("expected ErrInvalid for schema violation, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCrossFieldRulesPreservedInCatalogVersion(t *testing.T) {
+	action := sampleAction("deployment.scale", 1)
+	action.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action.InputSchema.Required = []string{"expectedReplicas", "replicas"}
+	action.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 3},
+	}
+	op := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action.ID, Version: action.Version}}}
+	c1 := mustCatalog(t, actionDefinition(action), operationDefinition(op))
+
+	// Change cross-field rule
+	action2 := sampleAction("deployment.scale", 1)
+	action2.InputSchema.Properties["expectedReplicas"] = Schema{Version: 1, Type: TypeInteger, Minimum: ptr(int64(1)), Maximum: ptr(int64(20))}
+	action2.InputSchema.Required = []string{"expectedReplicas", "replicas"}
+	action2.CrossFieldRules = []CrossFieldRule{
+		{Type: CrossFieldRuleDelta, Fields: [2]string{"expectedReplicas", "replicas"}, MaxDelta: 5},
+	}
+	op2 := OperationDefinition{ID: "workload.scale", Version: 1, ActionRefs: []Ref{{ID: action2.ID, Version: action2.Version}}}
+	c2 := mustCatalog(t, actionDefinition(action2), operationDefinition(op2))
+
+	v1, err := c1.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := c2.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1 == v2 {
+		t.Fatal("cross-field rule change did not change catalog digest")
+	}
+}
+
+func TestValidateInputRejectsUnknownAction(t *testing.T) {
+	catalog := mustCatalog(t)
+	if _, err := catalog.ValidateInput(Ref{ID: "not.registered", Version: 1}, map[string]any{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected unknown action rejection, got %v", err)
+	}
+}
