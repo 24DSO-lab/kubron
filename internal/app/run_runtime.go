@@ -14,6 +14,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/k8s/scale"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -23,6 +25,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/run/worker"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 // RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
@@ -70,6 +73,12 @@ type runRuntimeParts struct {
 	Facts   securitygate.Facts
 	Audit   audit.CriticalRecorder
 	Catalog *actioncatalog.Catalog
+	// K8sClientGetter, when non-nil, enables the kubernetes.deployment.scale@1 adapter via
+	// production.ScaleRegistry. When nil (Phase 4 default), the allowlist stays empty.
+	K8sClientGetter scale.K8sClientGetter
+	// SnapshotResolver resolves TargetSnapshot refs for the scale adapter. Required when
+	// K8sManager is set.
+	SnapshotResolver scale.SnapshotResolver
 	// WrapRepository and WrapAudit are optional composition seams used by integration tests
 	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
 	WrapRepository func(engine.Repository) engine.Repository
@@ -108,6 +117,17 @@ func (r *RunRuntime) releaseOnce() error {
 func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if parts.Runs == nil || parts.Plans == nil || parts.Facts == nil || parts.Audit == nil || parts.Catalog == nil || registry == nil {
 		return nil, errors.New("run engine runtime: a required production dependency is missing")
+	}
+	// When K8sManager and SnapshotResolver are provided, rebuild the registry with the
+	// scale adapter enabled. This is the Lane C integration point for
+	// kubernetes.deployment.scale@1; until a reviewed change enables it, Production()
+	// stays empty and the allowlist is fail-closed.
+	if parts.K8sClientGetter != nil && parts.SnapshotResolver != nil {
+		scaleReg, err := production.ScaleRegistry(parts.K8sClientGetter, parts.SnapshotResolver)
+		if err != nil {
+			return nil, fmt.Errorf("run engine runtime: build scale registry: %w", err)
+		}
+		registry = scaleReg
 	}
 	resolver, err := engine.NewCatalogResolver(parts.Catalog)
 	if err != nil {
@@ -318,4 +338,77 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 	return runRuntimeParts{
 		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, Audit: d.Recorder, Catalog: d.Catalog,
 	}, nil
+}
+
+// targetSnapshotResolver adapts a target.Backend to scale.SnapshotResolver using a fixed viewer.
+type targetSnapshotResolver struct {
+	backend target.Backend
+	viewer  target.Viewer
+}
+
+func (r *targetSnapshotResolver) ResolveSnapshot(ctx context.Context, ref string) (target.TargetSnapshot, error) {
+	return r.backend.GetSnapshot(ctx, r.viewer, ref)
+}
+
+// managerAdapter adapts *k8s.Manager to scale.K8sClientGetter so the scale adapter can
+// obtain a cluster-scoped client without changing the ambient active connection.
+type managerAdapter struct {
+	mgr *k8s.Manager
+}
+
+func (a *managerAdapter) ClientForCluster(clusterID string) (scale.K8sClientInterface, error) {
+	return a.mgr.ConnectionForCluster(clusterID)
+}
+
+// Compile-time check: *k8s.ClusterConnection satisfies scale.K8sClientInterface via
+// AppsV1() and AutoscalingV1() wrapper methods in connection_for.go.
+var _ scale.K8sClientInterface = (*k8s.ClusterConnection)(nil)
+
+// NewWebRunRuntimeWithScale is like NewWebRunRuntime but enables the
+// kubernetes.deployment.scale@1 adapter using the provided k8s Manager and
+// PostgreSQL target backend.
+func NewWebRunRuntimeWithScale(pg *pgstore.Store, catalog *actioncatalog.Catalog, mgr *k8s.Manager, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	if pg == nil || catalog == nil || mgr == nil {
+		return nil, errors.New("run engine runtime: PostgreSQL store, Action Catalog and k8s Manager are required")
+	}
+	runs, err := pg.RunRepository()
+	if err != nil {
+		return nil, err
+	}
+	plans, err := pg.PlanRepository()
+	if err != nil {
+		return nil, err
+	}
+	facts, err := securitygate.WebFacts(plans)
+	if err != nil {
+		return nil, err
+	}
+	viewer := target.Viewer{Scopes: []target.OwnerScope{target.OrganizationOwner(target.LocalOrgID)}}
+	return buildRunRuntime(runRuntimeParts{
+		Mode:             "web",
+		Runs:             runs,
+		Plans:            plans,
+		Facts:            facts,
+		Audit:            pg.CriticalRecorder(),
+		Catalog:          catalog,
+		K8sClientGetter:  &managerAdapter{mgr: mgr},
+		SnapshotResolver: &targetSnapshotResolver{backend: pg.TargetBackend(), viewer: viewer},
+	}, production.Production(), tuning)
+}
+
+// NewDesktopRunRuntimeWithScale is like NewDesktopRunRuntime but enables the
+// kubernetes.deployment.scale@1 adapter using the provided k8s Manager and
+// file target backend.
+func NewDesktopRunRuntimeWithScale(d DesktopRunRuntimeDeps, mgr *k8s.Manager, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	if d.Graph == nil || mgr == nil {
+		return nil, errors.New("run engine runtime: Desktop File graph and k8s Manager are required")
+	}
+	parts, err := desktopRunParts(d)
+	if err != nil {
+		return nil, err
+	}
+	viewer := target.Viewer{Scopes: []target.OwnerScope{target.OrganizationOwner(target.LocalOrgID)}}
+	parts.K8sClientGetter = &managerAdapter{mgr: mgr}
+	parts.SnapshotResolver = &targetSnapshotResolver{backend: d.Graph.Target, viewer: viewer}
+	return buildRunRuntime(parts, production.Production(), tuning)
 }
