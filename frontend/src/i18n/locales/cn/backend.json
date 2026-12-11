@@ -1333,5 +1333,9 @@
   "unknownRevisionDomain": "未知的修订域：",
   "{p0}: local user unavailable": "{p0}: 本地用户不可用",
   "{p0}: local user is not active": "{p0}: 本地用户未激活",
-  "{p0}: tenant mismatch": "{p0}: 租户不匹配"
+  "{p0}: tenant mismatch": "{p0}: 租户不匹配",
+  "planBoundKubernetesRBACReviewUnavailable": "运行引擎：Plan 绑定的 Kubernetes RBAC 检查不可用",
+  "assistedPolicyRequiredForMutatingAction": "{p0}: 修改操作需要明确的 Assisted 策略决策",
+  "explicitAssistedRequestProvenance": "{p0}: 未能验证明确的 Assisted 请求来源",
+  "distinctHumanApprovalRequiredForScaleAction": "{p0}: Scale 操作需要独立的人工批准"
 }

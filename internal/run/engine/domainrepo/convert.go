@@ -18,6 +18,7 @@ func toRun(r run.Run) engine.Run {
 	}
 	return engine.Run{
 		ID: string(r.ID()), Owner: r.Owner(), PlanID: r.PlanID(), PlanDigest: string(r.PlanDigest()),
+		Initiator: r.Initiator(), Trigger: r.Trigger(), RequestedBy: r.RequestedBy(), CreatedAt: r.CreatedAt(),
 		State: engine.RunState(r.State()), Version: r.Version(),
 		CancelRequested: !r.CancelRequestedAt().IsZero() || r.State() == run.RunCancelRequested, StepIDs: ids,
 	}
