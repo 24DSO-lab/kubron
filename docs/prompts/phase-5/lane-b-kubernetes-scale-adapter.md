@@ -47,7 +47,7 @@ Lane B НЕ владеет и не изменяет:
 - Phase 4 persistence, lease/fencing, state machine, Critical Audit contract;
 - ADR и общие execution interfaces.
 
-Использовать существующий typed Engine adapter contract. Не вводить новый общий writer или generic mutation interface. Если существующий интерфейс невозможно реализовать без изменения `internal/run/engine/**`, остановиться и передать точный минимальный контрактный gap интегратору; не редактировать чужую зону.
+Использовать существующий typed Engine adapter contract. Lane C владеет всеми изменениями `internal/run/engine/**`, включая возможный узкий read-only ActionPreflight contract. Если Lane C публикует такой интерфейс, реализовать его в своей adapter зоне и согласовать точную сигнатуру с интегратором; не редактировать `internal/run/engine/**` самостоятельно. Если нужного интерфейса ещё нет, не блокировать параллельную работу и не придумывать локальный fork: продолжить независимую часть adapter, затем подключить опубликованный контракт Lane C. Не вводить новый общий writer или generic mutation interface.
 
 ## Требования к реализации
 
