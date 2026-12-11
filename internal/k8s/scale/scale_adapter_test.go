@@ -156,7 +156,8 @@ func (m *mockSnapshotResolver) ResolveSnapshot(_ context.Context, _ string) (tar
 }
 
 type fakeConn struct {
-	cs *fake.Clientset
+	cs             *fake.Clientset
+	updateScaleCalls int
 }
 
 func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv1.HorizontalPodAutoscaler) *fakeConn {
@@ -168,6 +169,7 @@ func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv
 		objs = append(objs, hpautoscalers[i])
 	}
 	cs := fake.NewSimpleClientset(objs...)
+	fconn := &fakeConn{cs: cs}
 
 	gvr := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	// Reactor for deployments/scale GET: return a Scale matching the deployment's replicas.
@@ -204,6 +206,7 @@ func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv
 
 	// Reactor for deployments/scale UPDATE: update deployment replicas and return updated scale.
 	cs.PrependReactor("update", "deployments/scale", func(action ktesting.Action) (bool, runtime.Object, error) {
+		fconn.updateScaleCalls++
 		ua := action.(ktesting.UpdateAction)
 		scale := ua.GetObject().(*autoscalingv1.Scale)
 		ns := ua.GetNamespace()
@@ -221,7 +224,7 @@ func newFakeConn(deployments []*appsv1.Deployment, hpautoscalers []*autoscalingv
 		return true, scale, nil
 	})
 
-	return &fakeConn{cs: cs}
+	return fconn
 }
 
 func (f *fakeConn) ClientForPlanIdentity(_ context.Context, _ PlanBoundIdentity) (K8sClientInterface, error) {
@@ -274,6 +277,33 @@ func TestScaleAdapterDispatchHappyPath(t *testing.T) {
 	// ResourceVersion of the fresh Scale is carried into UpdateScale result (optimistic concurrency guard).
 	if res.ProviderRevision != testRV {
 		t.Fatalf("expected ProviderRevision %q (fresh Scale's ResourceVersion), got %q", testRV, res.ProviderRevision)
+	}
+	// Exactly one UpdateScale must have been issued.
+	if fconn.updateScaleCalls != 1 {
+		t.Fatalf("expected exactly one UpdateScale call, got %d", fconn.updateScaleCalls)
+	}
+	// The object passed to UpdateScale carries the expected UID, the fresh ResourceVersion
+	// and the requested replica count.
+	actions := fconn.cs.Actions()
+	var lastScale *autoscalingv1.Scale
+	for i := len(actions) - 1; i >= 0; i-- {
+		act := actions[i]
+		if act.GetVerb() == "update" && act.GetResource().Resource == "deployments" && act.GetSubresource() == "scale" {
+			lastScale = act.(ktesting.UpdateAction).GetObject().(*autoscalingv1.Scale)
+			break
+		}
+	}
+	if lastScale == nil {
+		t.Fatal("expected an UpdateScale action for deployments/scale")
+	}
+	if string(lastScale.UID) != testUID {
+		t.Fatalf("expected UpdateScale object UID %q, got %q", testUID, lastScale.UID)
+	}
+	if lastScale.ResourceVersion != testRV {
+		t.Fatalf("expected UpdateScale object ResourceVersion %q (fresh Scale), got %q", testRV, lastScale.ResourceVersion)
+	}
+	if lastScale.Spec.Replicas != 5 {
+		t.Fatalf("expected UpdateScale object spec.replicas=5, got %d", lastScale.Spec.Replicas)
 	}
 
 	updated, err := fconn.cs.AppsV1().Deployments(testNamespace).Get(context.Background(), testName, metav1.GetOptions{})
@@ -1094,4 +1124,61 @@ func TestDispatchRejectsDeleteRecreateRace(t *testing.T) {
 	if !res.DefinitivelyNotDispatched {
 		t.Fatal("expected DefinitivelyNotDispatched=true for pre-dispatch failure")
 	}
+}
+
+// TestScaleAdapterNilSnapshotResolverFailsClosed proves that a ScaleAdapter built
+// without a mandatory SnapshotResolver never panics: every entry point fails closed
+// with an explicit error and no Kubernetes mutation is attempted.
+func TestScaleAdapterNilSnapshotResolverFailsClosed(t *testing.T) {
+	adapter := NewScaleAdapter(&mockConnector{client: nil}, nil)
+
+	call := testActionCall(3, 3)
+
+	if _, err := adapter.Observe(context.Background(), call); err == nil {
+		t.Fatal("expected error when SnapshotResolver is nil")
+	}
+	if _, err := adapter.PreflightDeploymentScale(context.Background(), call); err == nil {
+		t.Fatal("expected error when SnapshotResolver is nil")
+	}
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error when SnapshotResolver is nil")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true when SnapshotResolver is nil")
+	}
+}
+
+// TestDispatchRejectsHPAAppearedAfterPreflight proves that an HPA targeting the
+// deployment between Preflight and Dispatch blocks the mutation: UpdateScale is not
+// called and the deployment is left untouched.
+func TestDispatchRejectsHPAAppearedAfterPreflight(t *testing.T) {
+	replicas := int32(3)
+	dep := makeDeployment(replicas, types.UID(testUID), false, testRV)
+	adapter, fconn := newTestAdapter([]*appsv1.Deployment{dep}, nil, nil)
+
+	call := testActionCall(3, 3)
+	pre, err := adapter.PreflightDeploymentScale(context.Background(), call)
+	if err != nil {
+		t.Fatalf("PreflightDeploymentScale failed: %v", err)
+	}
+	call.Preflight = &pre
+
+	// An HPA appears between Preflight and Dispatch.
+	hpa := makeHPA("hpa-1", "apps/v1", "Deployment", testName, testNamespace)
+	if _, err := fconn.cs.AutoscalingV1().HorizontalPodAutoscalers(testNamespace).Create(context.Background(), hpa, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("create hpa: %v", err)
+	}
+
+	res, err := adapter.Dispatch(context.Background(), call)
+	if err == nil {
+		t.Fatal("expected error for HPA appearing after preflight")
+	}
+	if !res.DefinitivelyNotDispatched {
+		t.Fatal("expected DefinitivelyNotDispatched=true for HPA after preflight")
+	}
+	if fconn.updateScaleCalls != 0 {
+		t.Fatalf("expected zero UpdateScale calls, got %d", fconn.updateScaleCalls)
+	}
+	assertReplicasEqual(t, fconn, replicas)
 }

@@ -278,6 +278,10 @@ func (a *ScaleAdapter) validateCall(ctx context.Context, call engine.ActionCall)
 		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: missing target snapshot binding")
 	}
 
+	if a.snapshots == nil {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: no SnapshotResolver")
+	}
+
 	snapshot, err := a.snapshots.ResolveSnapshot(ctx, targetBinding.SnapshotRef)
 	if err != nil {
 		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: resolve target snapshot: %w", err)
