@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/24DSO-lab/kubron/internal/k8s/scale"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 )
@@ -34,6 +35,16 @@ type Registry struct {
 // Production returns the Phase 4 execution allowlist. It is empty by design; this does not
 // prevent durable Run creation, but it prevents every Step from reaching an Action adapter.
 func Production() *Registry { return &Registry{entries: map[plan.ActionRef]engine.ActionAdapter{}} }
+
+// ScaleRegistry returns the production allowlist with kubernetes.deployment.scale@1 enabled.
+// It is used when the execution contract for the scale Action is reviewed and approved;
+// until then, Production() remains empty and the Action stays planning-only.
+func ScaleRegistry(connector scale.K8sClientGetter, snapshots scale.SnapshotResolver) (*Registry, error) {
+	return NewRegistry(Entry{
+		Action:  plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1},
+		Adapter: scale.NewScaleAdapter(connector, snapshots),
+	})
+}
 
 // NewRegistry builds a registry from explicit entries. Only the production package and tests
 // may call it; production composition must use Production(). The repository architecture test
