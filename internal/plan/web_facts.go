@@ -163,7 +163,8 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 	var revisions []Revision
 	revisions = append(revisions, identityRevisions...)
 	seenActions := make(map[ActionRef]bool, len(operation.Actions))
-	grantRefs := make(map[string]uint64)
+	type grantRevisionRef struct{ domain, ref string }
+	grantRefs := make(map[grantRevisionRef]uint64)
 	for _, actionInput := range operation.Actions {
 		action := actionInput.Action
 		if seenActions[action] {
@@ -205,23 +206,25 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		grant, err := r.d.Grants.EvaluateKubronGrant(ctx, authorization.GrantRequest{
 			Principal: principal, OperationID: operation.Operation.ID, ActionID: action.ID, Target: targetRef,
 		})
-		if err != nil || !grant.Granted {
+		if err != nil || !validWebGrantDecision(grant, principal.Revision) {
 			return TrustedPlanFacts{}, ErrForbidden
 		}
 		for i, id := range grant.GrantIDs {
 			if i >= len(grant.GrantRevisions) {
 				return TrustedPlanFacts{}, ErrUnavailable
 			}
-			if prior, ok := grantRefs[id]; ok && prior != grant.GrantRevisions[i] {
+			key := grantRevisionRef{domain: "grant", ref: id}
+			if prior, ok := grantRefs[key]; ok && prior != grant.GrantRevisions[i] {
 				return TrustedPlanFacts{}, ErrConflict
 			}
-			grantRefs[id] = grant.GrantRevisions[i]
+			grantRefs[key] = grant.GrantRevisions[i]
 		}
 		if grant.DelegationID != "" {
-			if prior, ok := grantRefs["delegation:"+grant.DelegationID]; ok && prior != grant.DelegationRevision {
+			key := grantRevisionRef{domain: "delegation", ref: grant.DelegationID}
+			if prior, ok := grantRefs[key]; ok && prior != grant.DelegationRevision {
 				return TrustedPlanFacts{}, ErrConflict
 			}
-			grantRefs["delegation:"+grant.DelegationID] = grant.DelegationRevision
+			grantRefs[key] = grant.DelegationRevision
 		}
 
 		scope := autonomy.ScopeRef{
@@ -255,12 +258,8 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 			return TrustedPlanFacts{}, err
 		}
 	}
-	for id, revision := range grantRefs {
-		domain, ref := "grant", id
-		if len(id) > len("delegation:") && id[:len("delegation:")] == "delegation:" {
-			domain, ref = "delegation", id[len("delegation:"):]
-		}
-		revisions = append(revisions, Revision{Domain: domain, Ref: ref, Value: revision})
+	for key, revision := range grantRefs {
+		revisions = append(revisions, Revision{Domain: key.domain, Ref: key.ref, Value: revision})
 	}
 	for _, ref := range policyRefs {
 		revisions = append(revisions, Revision{Domain: "autonomy-policy", Ref: ref.Ref, Value: ref.Revision})
@@ -307,6 +306,27 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		return TrustedPlanFacts{}, ErrUnavailable
 	}
 	return facts, nil
+}
+
+func validWebGrantDecision(decision authorization.GrantDecision, principalRevision uint64) bool {
+	if !decision.Granted || principalRevision == 0 || decision.PrincipalRevision != principalRevision ||
+		len(decision.GrantIDs) == 0 || len(decision.GrantIDs) != len(decision.GrantRevisions) {
+		return false
+	}
+	seen := make(map[string]struct{}, len(decision.GrantIDs))
+	for i, id := range decision.GrantIDs {
+		if id == "" || decision.GrantRevisions[i] == 0 {
+			return false
+		}
+		if _, exists := seen[id]; exists {
+			return false
+		}
+		seen[id] = struct{}{}
+	}
+	if decision.DelegationID == "" {
+		return decision.DelegationRevision == 0
+	}
+	return decision.DelegationRevision != 0
 }
 
 func webApplicableAutonomy(policies []autonomy.Policy, profiles []autonomy.Profile, bindings []autonomy.Binding,
