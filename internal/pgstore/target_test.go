@@ -25,6 +25,43 @@ var (
 func tgViewer(s ...target.OwnerScope) target.Viewer { return target.Viewer{Scopes: s} }
 
 // Каждый подтест получает чистую схему, поэтому контрактный набор запускается на одном Store по очереди.
+
+
+func TestResolveSnapshotIsTenantBound(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	owner := target.OrganizationOwner(s.OrgID())
+	group := targettest.ValidGroup("worker-snapshot-group", owner)
+	if _, err := s.TargetBackend().CreateGroup(ctx, group); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TargetBackend().PublishSnapshot(ctx, targettest.Snapshot("worker-snapshot", group)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ResolveSnapshot(ctx, "worker-snapshot")
+	if err != nil {
+		t.Fatalf("ResolveSnapshot in owning tenant: %v", err)
+	}
+	if got.ID != "worker-snapshot" || got.Owner != owner {
+		t.Fatalf("ResolveSnapshot returned unexpected snapshot: %+v", got)
+	}
+
+	foreign := target.OrganizationOwner("another-tenant")
+	foreignGroup := targettest.ValidGroup("foreign-worker-group", foreign)
+	if _, err := s.TargetBackend().CreateGroup(ctx, foreignGroup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TargetBackend().PublishSnapshot(ctx, targettest.Snapshot("foreign-worker-snapshot", foreignGroup)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveSnapshot(ctx, "foreign-worker-snapshot"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatalf("cross-tenant snapshot = %v, want not_found", err)
+	}
+	if _, err := s.ResolveSnapshot(ctx, "missing-worker-snapshot"); !errors.Is(err, target.ErrNotFound) {
+		t.Fatalf("missing snapshot = %v, want not_found", err)
+	}
+}
+
 func TestTargetBackendContract(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
