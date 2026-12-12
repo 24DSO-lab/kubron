@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"runtime"
 	"strings"
@@ -72,18 +73,55 @@ func (a *App) endSessionResources() {
 	a.k8sMgr.StopAllLogStreams()
 }
 
-// NewSessionView создаёт вид ядра для одной веб-сессии: общие менеджеры и хранилища, но своя
-// сессия пользователя (вход, права, простой). source — адрес клиента для блокировки перебора паролей.
+// Ошибки создания вида веб-сессии.
+var (
+	errSessionRoot    = errors.New("app: корневой экземпляр ядра не задан")
+	errSessionNoCore  = errors.New("app: у корневого экземпляра нет менеджера кластеров")
+	errSessionStopped = errors.New("app: ядро остановлено, вид сессии не создан")
+)
+
+// NewSessionView создаёт вид ядра для одной веб-сессии (см. OpenSessionView). При ошибке возвращает nil: вызывающий
+// обязан отказать во входе, а не подставлять общий экземпляр. Серверная оболочка использует OpenSessionView.
 // Это функция пакета, а не метод App: она не должна попадать в привязки Wails и RPC.
 func NewSessionView(root *App, source string) *App {
-	v := *root
-	// Web session views never inherit a Desktop/File Plan Service.
-	v.planService, v.planErr = nil, plan.ErrUnavailable
-	// Свой вид менеджеров: активный кластер, терминалы, логи и port-forward принадлежат сессии;
-	// пул подключений (informers) общий.
-	v.k8sMgr = root.k8sMgr.ForSession()
-	v.conn = signin.NewState() // входы принадлежат сессии
-	v.k8sMgr.SetNotifier(nil)  // события пойдут владельцу после BindView; до входа адресата нет
+	v, err := OpenSessionView(root, source)
+	if err != nil {
+		slog.Error("app: session view was not created", "error", err)
+		return nil
+	}
+	return v
+}
+
+// OpenSessionView создаёт вид ядра для одной веб-сессии: общие зависимости процесса, но своя сессия пользователя
+// (вход, права, простой). source — адрес клиента для блокировки перебора паролей.
+//
+// Владение зависимостями задано явно (поля App сгруппированы в app.go и app_deps.go):
+//   - processDeps — общие для всего процесса, вид получает их снимок (хранилища, аудит, брокер, лимитеры…);
+//   - принадлежат виду и создаются заново: менеджер кластеров и port-forward, состояние входов, сессия
+//     пользователя, контекст жизни, Target, Autonomy, Web Plan, состояние Desktop SSO;
+//   - принадлежат только корню и виду не передаются: блокировка файлового корня данных, Run Engine.
+//
+// Весь App не копируется, поэтому новое изменяемое поле корня не попадает в вид само по себе.
+// При ошибке ничего не создано и освобождать нечего.
+func OpenSessionView(root *App, source string) (*App, error) {
+	switch {
+	case root == nil:
+		return nil, errSessionRoot
+	case root.k8sMgr == nil:
+		return nil, errSessionNoCore
+	case root.baseContext().Err() != nil:
+		return nil, errSessionStopped
+	}
+	v := &App{
+		processDeps: root.processDeps,
+		// Web session views never inherit a Desktop/File Plan Service.
+		planErr: plan.ErrUnavailable,
+		// Активный кластер, терминалы, логи и port-forward принадлежат сессии; пул подключений (informers) общий.
+		k8sMgr:     root.k8sMgr.ForSession(),
+		conn:       signin.NewState(), // входы принадлежат сессии
+		desktopSSO: &desktopSSOState{settings: defaultDesktopSSOSettings()},
+	}
+	v.k8sMgr.SetNotifier(nil) // события пойдут владельцу после BindView; до входа адресата нет
 	v.pfMgr = k8s.NewSessionPortForwardManager(v.k8sMgr)
 	// Своя граница отмены: операции вида кончаются с его освобождением (ReleaseView) или остановкой ядра.
 	v.base, v.cancel = context.WithCancel(root.baseContext())
@@ -92,7 +130,7 @@ func NewSessionView(root *App, source string) *App {
 	v.initTarget()           // читатель Target вызывает beginOp этого вида, а не корня: действует от сессии владельца
 	v.initAutonomy()         // Access Autonomy сверяет actor с сессией именно этого вида, а не корня
 	if root.auth == nil {
-		return &v
+		return v, nil
 	}
 	v.sessionView = true
 	v.auth = root.auth.NewSession(source)
@@ -101,7 +139,7 @@ func NewSessionView(root *App, source string) *App {
 	if _, ok := v.postgresStore(); ok {
 		v.initWebPlan()
 	}
-	return &v
+	return v, nil
 }
 
 // sessionEmitter — платформа, умеющая адресовать событие одной сессии (веб).
