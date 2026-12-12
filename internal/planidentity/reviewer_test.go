@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -174,6 +175,22 @@ func TestRBACReviewerRejectsEveryIncompleteOrDeniedSSAR(t *testing.T) {
 				t.Fatal("expected error for ambiguous SSAR result")
 			}
 		})
+	}
+}
+
+func TestRBACReviewerTreatsAuthorizationTimeoutAsDenied(t *testing.T) {
+	client := newReviewerClient(func(ctx context.Context, _ *authv1.SelfSubjectAccessReview, _ metav1.CreateOptions) (*authv1.SelfSubjectAccessReview, error) {
+		return nil, ctx.Err()
+	})
+	reviewer, req, _ := reviewerFixture(t, client)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	review, err := reviewer.ReviewPlanBoundKubernetesRBAC(ctx, req)
+	if err == nil || review.AllAllowed {
+		t.Fatalf("expired Authorization API context was accepted: review=%+v err=%v", review, err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timeout error was not preserved: %v", err)
 	}
 }
 
