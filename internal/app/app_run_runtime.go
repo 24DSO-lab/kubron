@@ -34,10 +34,13 @@ func (a *App) startRunRuntime() {
 		slog.Error("run engine: Desktop workers are not started", "error", err)
 		return
 	}
-	reviewer, err := a.newDesktopPlanBoundReviewer(graph)
-	if err != nil {
-		slog.Error("run engine: D1 Plan-bound reviewer is unavailable; Desktop workers are not started", "error", err)
-		return
+	reviewer, reviewerErr := a.newDesktopPlanBoundReviewer(graph)
+	if reviewerErr != nil {
+		// Non-Scale workers may start without the D1 path. The Security Gate rejects
+		// Scale whenever the reviewer is nil, so missing identity/grant/credential
+		// dependencies can never fall back to the local-user execution identity.
+		slog.Warn("run engine: D1 Plan-bound reviewer is unavailable; Scale remains denied", "error", reviewerErr)
+		reviewer = nil
 	}
 	rt, err := NewDesktopRunRuntime(DesktopRunRuntimeDeps{
 		Graph: graph, CurrentUser: a.auth.Current, UserStore: a.auth,
