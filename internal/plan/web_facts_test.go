@@ -4,12 +4,15 @@
 package plan
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
-
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
@@ -142,3 +145,134 @@ func TestWebNoApplicablePolicyRemainsObserveAndDeny(t *testing.T) {
 		t.Fatalf("NoApplicablePolicy must remain Observe/deny for Web Plan: %+v", decision)
 	}
 }
+
+
+type webFactsAuditStub struct{}
+
+func (webFactsAuditStub) AppendIntent(context.Context, audit.CriticalIntent) error { return nil }
+func (webFactsAuditStub) AppendOutcome(context.Context, audit.CriticalOutcome) error { return nil }
+func (webFactsAuditStub) GetOutcome(_ context.Context, orgID, eventID string) (audit.CriticalOutcome, error) {
+	return audit.CriticalOutcome{OrgID: orgID, EventID: eventID, Result: audit.CriticalSucceeded}, nil
+}
+func (webFactsAuditStub) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
+	return nil, nil
+}
+
+type webFactsIdentityAdminAllow struct{}
+
+func (webFactsIdentityAdminAllow) AuthorizeIdentityAdmin(context.Context, identity.ActorRef, identity.AdminAction, identity.OwnerScope) error {
+	return nil
+}
+
+type webFactsClusterOwnerStub struct{ owner identity.OwnerScope }
+
+func (s webFactsClusterOwnerStub) ResolveClusterOwner(context.Context, string) (identity.OwnerScope, error) {
+	return s.owner, nil
+}
+
+type webFactsPrincipalStoreStub struct{ metas []credential.Meta }
+
+func (s webFactsPrincipalStoreStub) Get(context.Context, credential.Key) (credential.Record, error) {
+	return credential.Record{}, credential.ErrNotFound
+}
+func (s webFactsPrincipalStoreStub) Put(context.Context, credential.Record, int64) (credential.Meta, error) {
+	return credential.Meta{}, credential.ErrInvalidKey
+}
+func (s webFactsPrincipalStoreStub) Delete(context.Context, credential.Key) error { return nil }
+func (s webFactsPrincipalStoreStub) DeleteIfVersion(context.Context, credential.Key, int64) error { return nil }
+func (s webFactsPrincipalStoreStub) List(context.Context, string) ([]credential.Meta, error) {
+	return nil, nil
+}
+func (s webFactsPrincipalStoreStub) Revoke(context.Context, credential.RevokeFilter) (int, error) {
+	return 0, nil
+}
+func (s webFactsPrincipalStoreStub) ListPrincipal(context.Context, identity.PrincipalRef) ([]credential.Meta, error) {
+	return append([]credential.Meta(nil), s.metas...), nil
+}
+
+func webFactsTechnicalIdentityFixture(t *testing.T, principal identity.PrincipalRef, meta credential.Meta) *WebTrustedPlanFactsResolver {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	backend, err := identity.OpenFile(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "user-1"}
+	owner, err := principal.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = backend.Create(ctx, identity.Identity{
+		Ref: principal, Owner: owner, DisplayName: "technical principal", State: identity.IdentityActive,
+		CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
+		LastMutationID: "create-principal", LastAuditEventID: "audit-principal",
+	})
+	if err != nil {
+		t.Fatalf("create principal: %v", err)
+	}
+	_, err = backend.PutBinding(ctx, identity.CredentialBinding{
+		ID: "binding-1", Principal: principal, ClusterID: "cluster-1",
+		State: identity.BindingPending, CreatedBy: actor, CreatedAt: now,
+	}, 0, "create-binding", "audit-binding")
+	if err != nil {
+		t.Fatalf("create binding: %v", err)
+	}
+	if _, err := backend.ActivateBinding(ctx, "binding-1", 1, "activate-binding", "audit-binding-active"); err != nil {
+		t.Fatalf("activate binding: %v", err)
+	}
+	identities, err := identity.NewService(
+		backend, webFactsAuditStub{}, webFactsIdentityAdminAllow{},
+		webFactsClusterOwnerStub{owner: owner}, identity.WithClock(func() time.Time { return now }),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &WebTrustedPlanFactsResolver{d: WebTrustedPlanFactsDeps{
+		Identities: identities, Credentials: webFactsPrincipalStoreStub{metas: []credential.Meta{meta}},
+		Outcomes: webFactsAuditStub{},
+	}}
+}
+
+func TestWebTechnicalIdentityUsesIndependentTeamOwnerForOrganizationPlan(t *testing.T) {
+	principal := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-1", OrgID: "org-1", TeamID: "team-1"}
+	meta := credential.Meta{
+		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"},
+		Kind: credential.KindStatic, Version: 7, UpdatedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC),
+		KeyID: "master-key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "audit-credential-1",
+	}
+	resolver := webFactsTechnicalIdentityFixture(t, principal, meta)
+	binding, got, revisions, err := resolver.resolveTechnicalIdentity(
+		context.Background(),
+		OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"},
+		target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"},
+		"cluster-1", time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		t.Fatalf("TeamPrincipal on its own Team target in Organization Plan: %v", err)
+	}
+	if got != principal || binding.CredentialBindingRef != "binding-1" || len(revisions) != 3 {
+		t.Fatalf("wrong TeamPrincipal binding resolved: principal=%+v binding=%+v revisions=%+v", got, binding, revisions)
+	}
+}
+
+func TestWebTechnicalIdentityRejectsCredentialForDifferentPrincipal(t *testing.T) {
+	principal := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-1", OrgID: "org-1", TeamID: "team-1"}
+	other := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-2", OrgID: "org-1", TeamID: "team-1"}
+	meta := credential.Meta{
+		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: other, BindingID: "binding-1"},
+		Kind: credential.KindStatic, Version: 7, UpdatedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC),
+		KeyID: "master-key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "audit-credential-1",
+	}
+	resolver := webFactsTechnicalIdentityFixture(t, principal, meta)
+	_, _, _, err := resolver.resolveTechnicalIdentity(
+		context.Background(),
+		OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"},
+		target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"},
+		"cluster-1", time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
+	)
+	if err != ErrForbidden {
+		t.Fatalf("foreign credential principal must fail closed, got %v", err)
+	}
+}
+
