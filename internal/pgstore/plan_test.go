@@ -2038,3 +2038,14 @@ func TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster(t 
 	}
 	commitPGPlan(t, s, p, owner, requestDigest, "organization-cluster-plan-key")
 }
+
+func TestPostgresTeamPlanCanUseOrganizationOwnedClusterWithOrganizationGrant(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
+	p, _, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "team-plan-organization-cluster", "audit-team-plan-organization-cluster",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	commitPGPlan(t, s, p, owner, requestDigest, "team-plan-organization-cluster-key")
+}
