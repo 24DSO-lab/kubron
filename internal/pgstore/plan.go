@@ -156,7 +156,8 @@ func resolvePlanPrincipalRef(ctx context.Context, tx pgx.Tx, encoded string, own
 			return identity.PrincipalRef{}, plan.ErrConflict
 		}
 	case identity.PrincipalTeam:
-		if owner.Kind != plan.OwnerTeam || actualOwner.Kind != identity.OwnerTeam || teamID != owner.TeamID {
+		if actualOwner.Kind != identity.OwnerTeam || teamID == "" ||
+			(owner.Kind == plan.OwnerTeam && teamID != owner.TeamID) {
 			return identity.PrincipalRef{}, plan.ErrConflict
 		}
 	}
@@ -261,9 +262,8 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		if err != nil || principal.OrgID != owner.OrganizationID {
 			return fmt.Errorf("%w: decode Plan principal reference %q", plan.ErrUnavailable, binding.PrincipalRef)
 		}
-		if owner.Kind == plan.OwnerTeam {
-			if !(principal.Kind == identity.PrincipalTeam && principal.TeamID == owner.TeamID) &&
-				!(principal.Kind == identity.PrincipalService && principal.TeamID == "") {
+		if principal.Kind == identity.PrincipalTeam {
+			if principal.TeamID == "" || (owner.Kind == plan.OwnerTeam && principal.TeamID != owner.TeamID) {
 				return plan.ErrConflict
 			}
 		} else if principal.Kind != identity.PrincipalService || principal.TeamID != "" {
