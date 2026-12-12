@@ -145,7 +145,7 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 	backend := s.AuthorizationBackend()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	newGrant := authorization.Grant{
-		ID: "grant-fence-test", Principal: principal.Ref,
+		ID: "grant-fence-test", Principal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
 		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
@@ -206,7 +206,7 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 	fence = assertFenceAdvanced(t, s, fence, "grant revoke")
 
 	delegation := authorization.Delegation{
-		ID: "delegation-fence-test", OrgID: s.orgID, OwnerTeamID: s.teamID, ServicePrincipal: principal.Ref,
+		ID: "delegation-fence-test", OrgID: s.orgID, OwnerTeamID: s.teamID, ServicePrincipal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
 		State:   authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
@@ -262,7 +262,7 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 		t.Fatal(err)
 	}
 	if _, err := s.AuthorizationBackend().CreateGrant(ctx, authorization.Grant{
-		ID: "phase3-fence-serialization-grant", Principal: principal.Ref,
+		ID: "phase3-fence-serialization-grant", Principal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, ClusterIDs: []string{clusterID}},
 		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
@@ -272,7 +272,7 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 	}
 	if _, err := s.AuthorizationBackend().CreateDelegation(ctx, authorization.Delegation{
 		ID: "phase3-fence-serialization-delegation", OrgID: s.orgID, OwnerTeamID: s.teamID,
-		ServicePrincipal: principal.Ref,
+		ServicePrincipal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions:          []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets:          authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
 		State:            authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
