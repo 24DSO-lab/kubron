@@ -5,6 +5,7 @@ package planidentity
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"testing"
 	"time"
@@ -15,18 +16,15 @@ import (
 )
 
 type identityRecordsStub struct {
-	listed                 []identity.Identity
 	principal              identity.Identity
 	binding                identity.CredentialBinding
 	resolveErr, bindingErr error
-	gotOwner               identity.OwnerScope
 }
 
-func (s *identityRecordsStub) List(_ context.Context, o identity.OwnerScope) ([]identity.Identity, error) {
-	s.gotOwner = o
-	return s.listed, nil
-}
-func (s *identityRecordsStub) Resolve(context.Context, identity.PrincipalRef) (identity.Identity, error) {
+func (s *identityRecordsStub) ResolveByID(_ context.Context, kind identity.PrincipalKind, id string) (identity.Identity, error) {
+	if s.principal.Ref.Kind != kind || s.principal.Ref.ID != id {
+		return identity.Identity{}, identity.ErrNotFound
+	}
 	return s.principal, s.resolveErr
 }
 func (s *identityRecordsStub) ResolveBinding(context.Context, identity.PrincipalRef, string) (identity.CredentialBinding, error) {
@@ -48,9 +46,15 @@ func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsSt
 	identityOwner := identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-1"}
 	current := identity.Identity{Ref: principal, Owner: identityOwner, State: identity.IdentityActive, Revision: 3}
 	binding := identity.CredentialBinding{ID: "binding-1", Principal: principal, ClusterID: "cluster-1", State: identity.BindingActive, Revision: 4}
-	planBinding := plan.IdentityBinding{PrincipalRef: principal.ID, PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
-	meta := credential.Meta{Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"}, Version: 5}
-	records := &identityRecordsStub{listed: []identity.Identity{current}, principal: current, binding: binding}
+	selector := base64.RawURLEncoding.EncodeToString([]byte(string(principal.Kind) + "\x00" + principal.ID))
+	planBinding := plan.IdentityBinding{Kind: plan.IdentityBindingTechnical, PrincipalRef: selector, PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
+	meta := credential.Meta{
+		Scope: credential.ScopePrincipal,
+		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"},
+		Kind: credential.KindStatic, Version: 5, UpdatedAt: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
+		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1,
+	}
+	records := &identityRecordsStub{principal: current, binding: binding}
 	return owner, planBinding, records, credentialListStub{metas: []credential.Meta{meta}}
 }
 
@@ -62,7 +66,7 @@ func TestTrustedResolverChecksAllCurrentIdentityAndCredentialRevisions(t *testin
 	if err != nil {
 		t.Fatalf("ResolvePlanIdentity: %v", err)
 	}
-	if principal.ID != binding.PrincipalRef || records.gotOwner.OrgID != owner.OrganizationID {
+	if principal.ID != "service-1" || principal.Kind != identity.PrincipalService {
 		t.Fatalf("wrong principal/owner: %+v %+v", principal, records.gotOwner)
 	}
 }
