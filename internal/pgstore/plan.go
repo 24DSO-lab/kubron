@@ -508,9 +508,8 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			if err != nil {
 				return fmt.Errorf("%w: read authorization Delegation %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
-			// Delegations are granted by, and scoped to, exactly one Team. They can
-			// never authorize an Organization-owned Plan, even when the Team belongs
-			// to the same Organization.
+			// Delegations are granted by, and scoped to, exactly one Team. Their
+			// applicability follows the exact Cluster Owner and target scope, not Plan Owner.
 			matchedService := false
 			for _, principal := range principalBindings {
 				if principal.Kind == identity.PrincipalService && principal.ID == servicePrincipalID &&
