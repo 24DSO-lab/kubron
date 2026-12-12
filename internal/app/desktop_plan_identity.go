@@ -114,9 +114,11 @@ func (r desktopAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref 
 	return facts, nil
 }
 
-type desktopPrincipalOwners struct{ identities interface {
-	ResolveByID(context.Context, identity.PrincipalKind, string) (identity.Identity, error)
-} }
+type desktopPrincipalOwners struct {
+	identities interface {
+		ResolveByID(context.Context, identity.PrincipalKind, string) (identity.Identity, error)
+	}
+}
 
 func (r desktopPrincipalOwners) GetPrincipalOwner(ctx context.Context, principal identity.PrincipalRef) (identity.OwnerScope, error) {
 	if r.identities == nil || ctx.Err() != nil || principal.Validate() != nil {
@@ -178,11 +180,11 @@ func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store, recorder audi
 	}
 	grants, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: graph.Authorization, Delegations: graph.Authorization,
-		Owners: desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: owners, coord: graph.Coord},
-		Principals: authorization.NewIdentityStateReader(ids),
+		Owners:          desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: owners, coord: graph.Coord},
+		Principals:      authorization.NewIdentityStateReader(ids),
 		PrincipalOwners: desktopPrincipalOwners{identities: ids},
-		Actions: desktopActionFactsResolver{catalog: a.planCatalog},
-		Outcomes: outcomes, Clock: authorization.ClockFunc(time.Now),
+		Actions:         desktopActionFactsResolver{catalog: a.planCatalog},
+		Outcomes:        outcomes, Clock: authorization.ClockFunc(time.Now),
 	})
 	if err != nil {
 		return nil, err
