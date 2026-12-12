@@ -4,14 +4,16 @@
 package plan
 
 import (
+	"encoding/base64"
 	"errors"
 	"testing"
 )
 
 func TestUntrustedPrincipalSelectorForScale(t *testing.T) {
+	selector := base64.RawURLEncoding.EncodeToString([]byte("service\x00service-a"))
 	operation := OperationPayload{Actions: []ActionInput{{Action: ActionRef{ID: desktopScaleActionID, Version: 1}}}}
 	identities := []IdentityBinding{{
-		PrincipalRef: "service-a", PrincipalRevision: 999,
+		PrincipalRef: selector, PrincipalRevision: 999,
 		CredentialBindingRef: "forged-binding", CredentialBindingRevision: 888,
 		CredentialVersion: 777, ClusterID: "forged-cluster",
 	}}
@@ -19,12 +21,14 @@ func TestUntrustedPrincipalSelectorForScale(t *testing.T) {
 	if err != nil {
 		t.Fatalf("untrusted selector rejected: %v", err)
 	}
-	if got != "service-a" {
-		t.Fatalf("selector = %q, want service-a", got)
+	if got != selector {
+		t.Fatalf("selector = %q, want %q", got, selector)
 	}
 }
 
 func TestUntrustedPrincipalSelectorFailsClosed(t *testing.T) {
+	serviceA := base64.RawURLEncoding.EncodeToString([]byte("service\x00service-a"))
+	serviceB := base64.RawURLEncoding.EncodeToString([]byte("service\x00service-b"))
 	scale := OperationPayload{Actions: []ActionInput{{Action: ActionRef{ID: desktopScaleActionID, Version: 1}}}}
 	tests := []struct {
 		name       string
@@ -33,10 +37,10 @@ func TestUntrustedPrincipalSelectorFailsClosed(t *testing.T) {
 	}{
 		{name: "missing selector", operation: scale},
 		{name: "ambiguous selectors", operation: scale, identities: []IdentityBinding{
-			{PrincipalRef: "service-a"}, {PrincipalRef: "service-b"},
+			{PrincipalRef: serviceA}, {PrincipalRef: serviceB},
 		}},
 		{name: "local user is not technical selector", operation: scale, identities: []IdentityBinding{
-			{Kind: IdentityBindingLocalUser, LocalUserID: "local-user", PrincipalRef: "service-a"},
+			{Kind: IdentityBindingLocalUser, LocalUserID: "local-user", PrincipalRef: serviceA},
 		}},
 		{name: "missing principal ref", operation: scale, identities: []IdentityBinding{{ClusterID: "cluster-a"}}},
 		{name: "wrong scale version", operation: OperationPayload{Actions: []ActionInput{
