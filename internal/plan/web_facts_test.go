@@ -151,8 +151,8 @@ type webFactsAuditStub struct{}
 
 func (webFactsAuditStub) AppendIntent(context.Context, audit.CriticalIntent) error { return nil }
 func (webFactsAuditStub) AppendOutcome(context.Context, audit.CriticalOutcome) error { return nil }
-func (webFactsAuditStub) GetOutcome(_ context.Context, orgID, eventID string) (audit.CriticalOutcome, error) {
-	return audit.CriticalOutcome{OrgID: orgID, EventID: eventID, Result: audit.CriticalSucceeded}, nil
+func (webFactsAuditStub) GetOutcome(_ context.Context, _ string, eventID string) (audit.CriticalOutcome, error) {
+	return audit.CriticalOutcome{EventID: eventID, Result: audit.CriticalSucceeded}, nil
 }
 func (webFactsAuditStub) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
 	return nil, nil
