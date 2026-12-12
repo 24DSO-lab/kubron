@@ -20,7 +20,6 @@ type identityRecordsStub struct {
 	principal              identity.Identity
 	binding                identity.CredentialBinding
 	resolveErr, bindingErr error
-	gotOwner               identity.OwnerScope
 	gotKind                identity.PrincipalKind
 	gotID                  string
 }
@@ -84,7 +83,8 @@ func TestTrustedResolverDoesNotInferServicePrincipalOwnerFromTeamPlan(t *testing
 		t.Fatalf("Organization-owned ServicePrincipal must resolve for same-Organization Team Plan: %v", err)
 	}
 	if got.Kind != identity.PrincipalService || records.gotKind != identity.PrincipalService ||
-		records.gotID != "service-1" || records.gotOwner.OrgID != "" {
+		records.gotID != "service-1" || records.principal.Owner.Kind != identity.OwnerOrganization ||
+		records.principal.Owner.OrgID != owner.OrganizationID {
 		t.Fatalf("resolver inferred principal ownership from Plan Owner: %+v %+v", got, records)
 	}
 }
