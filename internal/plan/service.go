@@ -26,6 +26,34 @@ const (
 	ActionPlanRead       = "plan-read"
 )
 
+const desktopScaleActionID = "kubernetes.deployment.scale"
+
+// untrustedPrincipalSelector extracts only the requested principal ID for the Scale Action.
+// Every other identity field supplied by the UI is ignored; the trusted facts resolver must
+// independently resolve all technical identity facts. Diagnostics do not consume this selector.
+func untrustedPrincipalSelector(operation OperationPayload, identities []IdentityBinding) (string, error) {
+	scale := false
+	for _, input := range operation.Actions {
+		if input.Action.ID == desktopScaleActionID {
+			if input.Action.Version != 1 || scale || len(operation.Actions) != 1 {
+				return "", ErrInvalid
+			}
+			scale = true
+		}
+	}
+	if !scale {
+		return "", nil
+	}
+	if len(identities) != 1 {
+		return "", ErrInvalid
+	}
+	selector := identities[0]
+	if selector.Kind == IdentityBindingLocalUser || selector.LocalUserID != "" || !validID(selector.PrincipalRef) {
+		return "", ErrInvalid
+	}
+	return selector.PrincipalRef, nil
+}
+
 type ServiceDeps struct {
 	Drafts  DraftRepository
 	Commits CommitRepository
@@ -65,13 +93,17 @@ func (s *Service) CreateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if !validID(id) {
 		return Draft{}, invalid("draft_id")
 	}
-	selection := TargetSelection{SnapshotRef: payload.Target.SnapshotRef}
-	if err := selection.Validate(); err != nil {
-		return Draft{}, err
-	}
 	op, catalogVersion, err := s.catalog.NormalizeOperation(ctx, payload.Operation.Operation, payload.Operation.Actions)
 	if err != nil {
 		return Draft{}, normalize(err)
+	}
+	principalSelector, err := untrustedPrincipalSelector(op, payload.Identities)
+	if err != nil {
+		return Draft{}, err
+	}
+	selection := TargetSelection{SnapshotRef: payload.Target.SnapshotRef, PrincipalRef: principalSelector}
+	if err := selection.Validate(); err != nil {
+		return Draft{}, err
 	}
 	payload.Operation = op
 	payload.CatalogVersion = catalogVersion
@@ -111,13 +143,17 @@ func (s *Service) UpdateDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if cur.Revision != expected {
 		return Draft{}, ErrConflict
 	}
-	selection := TargetSelection{SnapshotRef: payload.Target.SnapshotRef}
-	if err := selection.Validate(); err != nil {
-		return Draft{}, err
-	}
 	op, catalogVersion, err := s.catalog.NormalizeOperation(ctx, payload.Operation.Operation, payload.Operation.Actions)
 	if err != nil {
 		return Draft{}, normalize(err)
+	}
+	principalSelector, err := untrustedPrincipalSelector(op, payload.Identities)
+	if err != nil {
+		return Draft{}, err
+	}
+	selection := TargetSelection{SnapshotRef: payload.Target.SnapshotRef, PrincipalRef: principalSelector}
+	if err := selection.Validate(); err != nil {
+		return Draft{}, err
 	}
 	payload.Operation = op
 	payload.CatalogVersion = catalogVersion
