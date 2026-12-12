@@ -58,7 +58,7 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 
 	// PrincipalRef is only a selector. Resolve the actual record by immutable kind+ID;
 	// never search within Plan.Owner and infer principal ownership from that tenant.
-	rawRef, err := base64.RawURLEncoding.DecodeString(binding.PrincipalRef)
+	rawRef, err := base64.RawStdEncoding.DecodeString(binding.PrincipalRef)
 	if err != nil {
 		return identity.PrincipalRef{}, ErrIdentityMismatch
 	}
