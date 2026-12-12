@@ -145,16 +145,16 @@ func (a *App) initPlan() {
 		slog.Warn("technical Plan identity is unavailable", "error", err)
 	}
 	facts, err := plan.NewDesktopTrustedPlanFactsResolver(plan.DesktopTrustedPlanFactsDeps{
-		Coordinator: graph.Coord,
-		Targets:     a.target,
-		Owners:      store.NewTargetOwnership(a.store),
+		Coordinator:         graph.Coord,
+		Targets:             a.target,
+		Owners:              store.NewTargetOwnership(a.store),
 		Credentials:         graph.Credentials,
 		TechnicalIdentities: a.planTrustedIdentity,
 		TechnicalGrants:     a.planGrantEvaluator,
-		Autonomy:             graph.Autonomy,
-		CurrentUser: a.auth.Current,
-		Catalog:     plan.CatalogAdapter{Catalog: a.planCatalog},
-		Clock:       time.Now,
+		Autonomy:            graph.Autonomy,
+		CurrentUser:         a.auth.Current,
+		Catalog:             plan.CatalogAdapter{Catalog: a.planCatalog},
+		Clock:               time.Now,
 	})
 	if err != nil {
 		fail(err)
