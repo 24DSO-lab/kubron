@@ -462,7 +462,7 @@ func (e *GrantEvaluator) recheck(ctx context.Context, p identity.PrincipalRef, g
 		// ID, principal, owner Team and revision must describe the exact record selected from the list.
 		// Never copy the revision from the stale list result into GrantDecision.
 		if cur.ID != del.ID || cur.ServicePrincipal != p || cur.OrgID != p.OrgID ||
-			cur.OwnerTeamID != del.OwnerTeamID || cur.Revision != del.Revision ||
+			cur.OwnerTeamID != del.OwnerTeamID || cur.CreatedBy != del.CreatedBy || cur.Revision != del.Revision ||
 			cur.LastMutationID != del.LastMutationID || cur.LastAuditEventID != del.LastAuditEventID {
 			return stale(ReasonStaleRevision)
 		}
@@ -502,7 +502,7 @@ func (e *GrantEvaluator) recheck(ctx context.Context, p identity.PrincipalRef, g
 		case err != nil:
 			return nil, nil, unavailable("grant store")
 		}
-		if cur.ID != g.ID || cur.Principal != p || cur.Revision != g.Revision ||
+		if cur.ID != g.ID || cur.Principal != p || cur.CreatedBy != g.CreatedBy || cur.Revision != g.Revision ||
 			cur.LastMutationID != g.LastMutationID || cur.LastAuditEventID != g.LastAuditEventID {
 			return stale(ReasonStaleRevision)
 		}
