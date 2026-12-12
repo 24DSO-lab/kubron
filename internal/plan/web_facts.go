@@ -475,8 +475,9 @@ func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Conte
 					return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
 				}
 			case identity.PrincipalTeam:
-				if owner.Kind != OwnerTeam || resolved.Owner.Kind != identity.OwnerTeam ||
-					resolved.Owner.TeamID != owner.TeamID {
+				if clusterOwner.Kind != target.OwnerTeam || resolved.Owner.Kind != identity.OwnerTeam ||
+					resolved.Owner.TeamID != clusterOwner.TeamID ||
+					(owner.Kind == OwnerTeam && resolved.Owner.TeamID != owner.TeamID) {
 					return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
 				}
 			default:
