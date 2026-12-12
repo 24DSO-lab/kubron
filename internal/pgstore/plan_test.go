@@ -211,8 +211,8 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 		t.Fatal(err)
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_grants
-		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,document)
-		VALUES ($1,$2,$3,$4,$5,$6,1,$7::jsonb)`,
+		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,principal_revision,document)
+		VALUES ($1,$2,$3,$4,$5,$6,1,1,$7::jsonb)`,
 		grant.ID, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID, string(grant.State), string(grantDoc)); err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +236,8 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 			t.Fatal(err)
 		}
 		if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_delegations
-			(delegation_id,org_id,owner_team_id,service_principal_id,state,revision,document)
-			VALUES ($1,$2,$3,$4,$5,1,$6::jsonb)`,
+			(delegation_id,org_id,owner_team_id,service_principal_id,state,revision,principal_revision,document)
+			VALUES ($1,$2,$3,$4,$5,1,1,$6::jsonb)`,
 			delegation.ID, delegation.OrgID, delegation.OwnerTeamID, principal.ID, string(delegation.State), string(delegationDoc)); err != nil {
 			t.Fatal(err)
 		}
