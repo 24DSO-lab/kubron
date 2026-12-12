@@ -2051,7 +2051,6 @@ func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
 	})
 }
 
-
 func TestPostgresPlanCommitRejectsOrganizationGrantChangedAfterDraft(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
