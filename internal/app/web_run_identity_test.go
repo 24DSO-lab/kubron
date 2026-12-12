@@ -91,9 +91,9 @@ func TestNewWebPlanBoundRunRuntimeRejectsMissingTopLevelDependencies(t *testing.
 		broker     *credential.Service
 		identities *identity.Service
 	}{
-		"PostgreSQL": {nil, catalog, broker, identities},
-		"Action Catalog": {pgStore, nil, broker, identities},
-		"credential broker": {pgStore, catalog, nil, identities},
+		"PostgreSQL":                  {nil, catalog, broker, identities},
+		"Action Catalog":              {pgStore, nil, broker, identities},
+		"credential broker":           {pgStore, catalog, nil, identities},
 		"Execution Identity Resolver": {pgStore, catalog, broker, nil},
 	}
 	for name, tc := range cases {
