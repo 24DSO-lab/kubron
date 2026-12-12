@@ -39,6 +39,9 @@ function compile(): Template[] {
   const messages = i18n.global.getLocaleMessage(DEFAULT_LOCALE) as unknown as { backend?: Record<string, string> }
   const out: Template[] = []
   for (const [key, raw] of Object.entries(messages.backend ?? {})) {
+    // Locale namespaces must contain strings. Ignore malformed nested values defensively:
+    // one bad translation must never break error handling across the whole application.
+    if (typeof raw !== 'string') continue
     const text = unescapeMessage(raw)
     // Последний плейсхолдер после «: » — это обёрнутая ошибка (%w): «failed to read: <причина>»
     const wrapped = /: \{p\d+\}$/.test(text)
