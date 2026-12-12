@@ -109,6 +109,22 @@ func rebindSnapshotForTest(t *testing.T, p *plan.Plan, s target.TargetSnapshot, 
 	}
 }
 
+func TestPrincipalSelectorEncodingSupportsUnderscoreIDs(t *testing.T) {
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service_with_underscore", OrgID: "org-1"}
+	selector := base64.RawStdEncoding.EncodeToString([]byte("service\x00service_with_underscore"))
+	binding := plan.IdentityBinding{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: selector, PrincipalRevision: 1,
+		CredentialBindingRef: "binding-1", CredentialBindingRevision: 1,
+		CredentialVersion: 1, ClusterID: "cluster-1",
+	}
+	if err := binding.Validate(); err != nil {
+		t.Fatalf("Plan rejected a valid immutable principal selector: %v", err)
+	}
+	if !principalSelectorMatches(principal, selector) {
+		t.Fatal("encoded principal selector did not match the exact kind+ID")
+	}
+}
+
 func TestResolverBindsExactCommittedPlanAndSnapshot(t *testing.T) {
 	committed, snapshot, call := resolverFixture(t)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
