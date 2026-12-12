@@ -13,7 +13,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
-	"github.com/24DSO-lab/kubron/internal/identity"
+	identitydomain "github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
@@ -34,7 +34,7 @@ type DesktopCredentials interface {
 // DesktopTechnicalIdentityResolver derives the current technical identity binding from an opaque selector.
 // Implementations must use the shared planidentity.TrustedResolver; caller-supplied revisions are never trusted.
 type DesktopTechnicalIdentityResolver interface {
-	ResolvePlanIdentityBinding(context.Context, OwnerScope, string, string) (IdentityBinding, identity.PrincipalRef, error)
+	ResolvePlanIdentityBinding(context.Context, OwnerScope, string, string) (IdentityBinding, identitydomain.PrincipalRef, error)
 }
 
 // DesktopAutonomy is the complete owner-scoped discovery contract required for policy evaluation.
