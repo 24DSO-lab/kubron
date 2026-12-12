@@ -298,7 +298,7 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 	fenceValidator := plan.SharedFenceRevisionValidator{
 		Coordinator:      g.Coord,
 		CurrentUser:      d.CurrentUser,
-		RequireLocalUser: false,
+		RequireLocalUser: true,
 		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
 		// Execution-time: each domain is proven individually by the revalidator below.
 		SkipFenceRevision: true,
