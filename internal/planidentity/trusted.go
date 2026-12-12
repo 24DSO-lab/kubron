@@ -92,7 +92,7 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 		return identity.PrincipalRef{}, ErrIdentityMismatch
 	}
 	// Plan Owner is a tenant boundary, not the Principal Owner. Organization ServicePrincipals
-	// may be used by Team-owned Plans in the same Organization; TeamPrincipals remain Team-bound.
+	// ServicePrincipals may be used by Team-owned Plans in the same Organization. A TeamPrincipal may be used by an Organization Plan only for its own Team target; a Team-owned Plan cannot borrow another Team's TeamPrincipal.
 	if current.Owner.OrgID != owner.OrganizationID {
 		return identity.PrincipalRef{}, ErrIdentityMismatch
 	}
