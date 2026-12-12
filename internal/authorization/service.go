@@ -710,8 +710,10 @@ func (s *Service) checkClusters(ctx context.Context, orgID, teamID string, t Tar
 		case err != nil:
 			return unavailable("ownership resolver")
 		}
-		if !validID(f.OrgID) || (f.TeamID != "" && !validID(f.TeamID)) {
-			return unavailable("ownership resolver") // пустой TeamID — конкретный Organization owner
+		if !validID(f.OrgID) || f.OwnerKind.Validate() != nil ||
+			(f.OwnerKind == identity.OwnerOrganization && f.TeamID != "") ||
+			(f.OwnerKind == identity.OwnerTeam && !validID(f.TeamID)) {
+			return unavailable("ownership resolver")
 		}
 		if f.OrgID != orgID || (teamID != "" && f.TeamID != teamID) {
 			return invalid("Targets")
