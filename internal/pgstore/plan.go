@@ -114,7 +114,7 @@ func planRevisionScopeKey(owner plan.OwnerScope) string {
 // by this adapter. Unknown domains fail closed until their durable writer participates
 // in the same organization fence and exposes an authoritative revision.
 func resolvePlanPrincipalRef(ctx context.Context, tx pgx.Tx, encoded string, owner plan.OwnerScope, expectedRevision uint64) (identity.PrincipalRef, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	raw, err := base64.RawStdEncoding.DecodeString(encoded)
 	if err != nil {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
