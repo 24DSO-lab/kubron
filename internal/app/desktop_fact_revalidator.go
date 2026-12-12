@@ -483,7 +483,7 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]ui
 		}
 	} else {
 		initiator := p.Payload.Provenance.Initiator
-		if initiator.Kind != string(auth.ActorUser) || !validDesktopUserID(initiator.ID) {
+		if initiator.Kind != "user" || initiator.Validate() != nil {
 			return nil, "", "", stale("technical Plan has no valid local initiator")
 		}
 		userID = initiator.ID
