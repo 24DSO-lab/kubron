@@ -16,7 +16,6 @@ import (
 )
 
 type identityRecordsStub struct {
-	listed                 []identity.Identity
 	principal              identity.Identity
 	binding                identity.CredentialBinding
 	resolveErr, bindingErr error
@@ -24,10 +23,6 @@ type identityRecordsStub struct {
 	gotID                  string
 }
 
-func (s *identityRecordsStub) List(_ context.Context, o identity.OwnerScope) ([]identity.Identity, error) {
-	s.gotOwner = o
-	return s.listed, nil
-}
 func (s *identityRecordsStub) ResolveByID(_ context.Context, kind identity.PrincipalKind, id string) (identity.Identity, error) {
 	s.gotKind, s.gotID = kind, id
 	if s.principal.Ref.Kind != kind || s.principal.Ref.ID != id {
@@ -54,9 +49,9 @@ func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsSt
 	identityOwner := identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-1"}
 	current := identity.Identity{Ref: principal, Owner: identityOwner, State: identity.IdentityActive, Revision: 3}
 	binding := identity.CredentialBinding{ID: "binding-1", Principal: principal, ClusterID: "cluster-1", State: identity.BindingActive, Revision: 4}
-	planBinding := plan.IdentityBinding{PrincipalRef: principal.ID, PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
+	planBinding := plan.IdentityBinding{PrincipalRef: base64.RawStdEncoding.EncodeToString([]byte("service\\x00service-1")), PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
 	meta := credential.Meta{Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"}, Version: 5}
-	records := &identityRecordsStub{listed: []identity.Identity{current}, principal: current, binding: binding}
+	records := &identityRecordsStub{principal: current, binding: binding}
 	return owner, planBinding, records, credentialListStub{metas: []credential.Meta{meta}}
 }
 
