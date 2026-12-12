@@ -14,18 +14,18 @@ import (
 
 // Cluster — метаданные кластера в БД. Поля повторяют k8s.ClusterMeta, добавлены команда и режим подключения.
 type Cluster struct {
-	ID               string
-	TeamID           string // пусто при OrganizationOwned; иначе пустое значение использует default Team
+	ID                string
+	TeamID            string // пусто при OrganizationOwned; иначе пустое значение использует default Team
 	OrganizationOwned bool
-	DisplayName      string
-	Icon             string
-	Color            string
-	Environment      string
-	DefaultNamespace string
-	ContextName      string
-	ArgoURL          string // опубликованный адрес Argo CD; пусто — через port-forward
-	Mode             string // kubeconfig | in-cluster | oidc-password; пусто → kubeconfig
-	AddedAt          string // RFC3339; пусто → текущее время
+	DisplayName       string
+	Icon              string
+	Color             string
+	Environment       string
+	DefaultNamespace  string
+	ContextName       string
+	ArgoURL           string // опубликованный адрес Argo CD; пусто — через port-forward
+	Mode              string // kubeconfig | in-cluster | oidc-password; пусто → kubeconfig
+	AddedAt           string // RFC3339; пусто → текущее время
 }
 
 func kubeconfigAAD(id string) []byte { return []byte("cluster/" + id + "/kubeconfig") }
