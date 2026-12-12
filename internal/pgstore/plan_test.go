@@ -85,7 +85,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 	clusterTeam := clusterOwner.TeamID
 	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,org_id,team_id,display_name,mode)
 		VALUES ('cluster-1',$1,NULLIF($2,''),'Plan fixture cluster','in-cluster') ON CONFLICT (id) DO NOTHING`,
-		s.orgID, clusterTeam); err != nil {
+		owner.OrganizationID, clusterTeam); err != nil {
 		t.Fatal(err)
 	}
 
