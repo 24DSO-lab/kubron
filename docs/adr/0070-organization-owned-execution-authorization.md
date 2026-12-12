@@ -2,7 +2,7 @@
 
 - Status: In Progress
 - Date: 2026-12-12
-- Связано: ADR-0035, ADR-0036, ADR-0037, ADR-0043, ADR-0045, ADR-0052, ADR-0053, ADR-0063, ADR-0064
+- Связано: ADR-0035, ADR-0036, ADR-0037, ADR-0043, ADR-0045, ADR-0052, ADR-0053, ADR-0055, ADR-0063, ADR-0064
 
 ## Контекст
 
@@ -20,7 +20,7 @@ Phase 5 требует единого authorization contract для Organization
 8. Binding ownership проверяется отдельно: trusted identity record должен подтвердить Principal Owner; точный CredentialBinding должен быть получен по этому PrincipalRef и ClusterID, принадлежать тому же principal, быть active и иметь ожидаемую revision. Grant/delegation не дают права использовать чужой binding. CredentialVersion проверяется отдельно и без fallback.
 9. Общий Evaluator принимает только доверенные target facts. Пустой TeamID — конкретный Organization-owned owner, а не wildcard; malformed/unknown owner, mismatch, missing grant/delegation, stale revision, lookup/audit failure дают Deny. `tenant.Scope.Valid()` и storage scope semantics не ослабляются.
 10. Grant create/update/revoke используют существующий Service, CAS backend, Critical Audit intent/outcome и Organization Revision Fence. Grant/delegation revisions входят в Plan RevisionVector; CommitPlan проверяет fence и exact revisions атомарно, execution SecurityGate повторно читает актуальные grants/delegations и отказывает после revoke/update.
-11. D1 TrustedResolver не фильтрует Principal Owner через Plan.Owner. Он разрешает principal независимо по trusted identity catalog, проверяет actual Principal Owner, binding owner, Cluster Owner, relationship, grant/delegation и exact CredentialVersion. Plan Owner остаётся отдельной проверкой tenant compatibility.
+11. D1 Plan-bound resolution использует независимые trusted readers: TrustedResolver не фильтрует Principal Owner через Plan.Owner, а отдельно разрешает principal, exact CredentialBinding и CredentialVersion; Resolver отдельно разрешает текущего Cluster Owner, а общий Evaluator проверяет Grant/Delegation. Plan Owner остаётся только проверкой tenant compatibility.
 12. Existing Team delegation semantics, historical Plan wire representation и canonical digests сохраняются. Новые security facts добавляются только в revision fence/vector и новые Plan facts; старые Plans не переинтерпретируются как имеющие новые grants.
 13. Production Scale allowlist остаётся пустым: `production.Production().Len() == 0`.
 
