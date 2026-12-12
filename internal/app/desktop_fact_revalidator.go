@@ -199,7 +199,7 @@ func (r *DesktopFactRevalidator) validatePlan(ctx context.Context, f securitygat
 // validatePlanBinding matches the full local-user identity of one cluster of the stored Plan:
 // user, cluster and exact credential-store record version. The first identity of a user is never taken.
 func (r *DesktopFactRevalidator) validatePlanBinding(ctx context.Context, f securitygate.PlanBindingFact) error {
-	if f.LocalUserID == "" || f.ClusterID == "" || f.CredentialVersion == 0 {
+	if f.ClusterID == "" || f.CredentialVersion == 0 {
 		return unavailable("incomplete plan binding fact")
 	}
 	stored, err := r.storedPlan(ctx, f.PlanID)
@@ -208,14 +208,22 @@ func (r *DesktopFactRevalidator) validatePlanBinding(ctx context.Context, f secu
 	}
 	matches := 0
 	for _, ident := range stored.Payload.Identities {
-		if ident.Kind != plan.IdentityBindingLocalUser {
-			return stale("unsupported identity kind on Desktop")
-		}
 		if ident.ClusterID != f.ClusterID {
 			continue
 		}
-		if ident.LocalUserID != f.LocalUserID || ident.CredentialVersion != f.CredentialVersion {
-			return stale("plan identity does not match the binding")
+		switch ident.Kind {
+		case plan.IdentityBindingLocalUser:
+			if f.LocalUserID == "" || ident.LocalUserID != f.LocalUserID || ident.CredentialVersion != f.CredentialVersion {
+				return stale("plan identity does not match the local-user binding")
+			}
+		case "", plan.IdentityBindingTechnical:
+			if f.LocalUserID != "" || ident.Validate() != nil || ident.CredentialVersion != f.CredentialVersion {
+				return stale("plan identity does not match the technical binding")
+			}
+			// The D1 Plan-bound reviewer re-resolves the principal, binding, credential
+			// metadata and grants/delegation immediately before Kubernetes RBAC review.
+		default:
+			return stale("unsupported identity kind on Desktop")
 		}
 		matches++
 	}
@@ -419,40 +427,76 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]ui
 	if len(p.Payload.Identities) == 0 {
 		return nil, "", "", unavailable("plan has no identity binding")
 	}
-	userID := ""
+	userID, rbac := "", ""
 	clusters := map[string]struct{}{}
+	technical := false
 	for _, ident := range p.Payload.Identities {
-		if ident.Kind != plan.IdentityBindingLocalUser || ident.Validate() != nil {
-			return nil, "", "", stale("unsupported or invalid identity binding on Desktop")
-		}
-		if userID == "" {
-			userID = ident.LocalUserID
-		} else if userID != ident.LocalUserID {
-			return nil, "", "", stale("plan binds more than one local user")
+		if ident.Validate() != nil {
+			return nil, "", "", stale("invalid identity binding on Desktop")
 		}
 		if _, dup := clusters[ident.ClusterID]; dup {
 			return nil, "", "", stale("duplicate identity for cluster %s", ident.ClusterID)
 		}
 		clusters[ident.ClusterID] = struct{}{}
-		if err := add("credential-user", ident.ClusterID, ident.CredentialVersion); err != nil {
+		switch ident.Kind {
+		case plan.IdentityBindingLocalUser:
+			if technical || (userID != "" && userID != ident.LocalUserID) {
+				return nil, "", "", stale("mixed or multiple local-user identities")
+			}
+			userID = ident.LocalUserID
+			if err := add("credential-user", ident.ClusterID, ident.CredentialVersion); err != nil {
+				return nil, "", "", err
+			}
+		case "", plan.IdentityBindingTechnical:
+			if userID != "" {
+				return nil, "", "", stale("mixed local-user and technical identities")
+			}
+			technical = true
+			if err := add("technical-principal", ident.PrincipalRef, ident.PrincipalRevision); err != nil {
+				return nil, "", "", err
+			}
+			if err := add("technical-binding", ident.CredentialBindingRef, ident.CredentialBindingRevision); err != nil {
+				return nil, "", "", err
+			}
+			if err := add("technical-credential", ident.ClusterID, ident.CredentialVersion); err != nil {
+				return nil, "", "", err
+			}
+		default:
+			return nil, "", "", stale("unsupported identity kind on Desktop")
+		}
+	}
+	if !technical {
+		if err := add("local-user", userID, 1); err != nil {
 			return nil, "", "", err
 		}
-	}
-	if err := add("local-user", userID, 1); err != nil {
-		return nil, "", "", err
-	}
-	rbac := ""
-	for _, item := range rv.Items {
-		if item.Domain != "local-user-rbac" {
-			continue
+		for _, item := range rv.Items {
+			if item.Domain != "local-user-rbac" {
+				continue
+			}
+			if rbac != "" || item.Value != 1 {
+				return nil, "", "", stale("ambiguous RBAC revision")
+			}
+			rbac = item.Ref
 		}
-		if rbac != "" || item.Value != 1 {
-			return nil, "", "", stale("ambiguous RBAC revision")
+		if err := add("local-user-rbac", rbac, 1); err != nil {
+			return nil, "", "", err
 		}
-		rbac = item.Ref
-	}
-	if err := add("local-user-rbac", rbac, 1); err != nil {
-		return nil, "", "", err
+	} else {
+		grantCount := 0
+		for _, item := range rv.Items {
+			switch item.Domain {
+			case "grant", "authorization-grant", "delegation", "authorization-delegation":
+				if err := add(item.Domain, item.Ref, item.Value); err != nil {
+					return nil, "", "", err
+				}
+				if item.Domain == "grant" || item.Domain == "authorization-grant" {
+					grantCount++
+				}
+			}
+		}
+		if grantCount == 0 {
+			return nil, "", "", unavailable("technical Plan has no grant revisions")
+		}
 	}
 	pol := p.Payload.Policy
 	switch pol.Version {
@@ -561,6 +605,8 @@ func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner
 			ferr = r.ValidateFact(ctx, securitygate.AutonomyProfileFact{ProfileID: item.Ref, Revision: item.Value})
 		case "autonomy-binding":
 			ferr = r.ValidateFact(ctx, securitygate.AutonomyBindingFact{BindingID: item.Ref, Revision: item.Value})
+		case "technical-principal", "technical-binding", "technical-credential", "grant", "authorization-grant", "delegation", "authorization-delegation":
+			// Re-resolved by the shared D1 Plan-bound reviewer after this complete vector check.
 		default:
 			ferr = unavailable("unknown revision domain %s", item.Domain)
 		}
@@ -573,21 +619,24 @@ func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner
 			return unavailable("required revision item %s is missing", key)
 		}
 	}
-	if rbacDigest == "" {
+	if userID != "" && rbacDigest == "" {
 		return unavailable("missing RBAC digest")
 	}
-	// Each identity is validated individually and exactly (user + cluster + credential record version).
+	// Local-user credentials are checked here. Technical identity, credential, grants and
+	// delegation are re-resolved by D1 immediately before the Kubernetes RBAC review.
 	for _, ident := range p.Payload.Identities {
-		if err := r.ValidateFact(ctx, securitygate.PlanBindingFact{
-			PlanID: p.ID, LocalUserID: ident.LocalUserID, ClusterID: ident.ClusterID,
-			CredentialVersion: ident.CredentialVersion,
-		}); err != nil {
-			return err
-		}
-		if err := r.ValidateFact(ctx, securitygate.ClusterCredentialsFact{
-			ClusterID: ident.ClusterID, LocalUserID: ident.LocalUserID, CredentialVersion: ident.CredentialVersion,
-		}); err != nil {
-			return err
+		if ident.Kind == plan.IdentityBindingLocalUser {
+			if err := r.ValidateFact(ctx, securitygate.PlanBindingFact{
+				PlanID: p.ID, LocalUserID: ident.LocalUserID, ClusterID: ident.ClusterID,
+				CredentialVersion: ident.CredentialVersion,
+			}); err != nil {
+				return err
+			}
+			if err := r.ValidateFact(ctx, securitygate.ClusterCredentialsFact{
+				ClusterID: ident.ClusterID, LocalUserID: ident.LocalUserID, CredentialVersion: ident.CredentialVersion,
+			}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
