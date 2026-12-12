@@ -46,7 +46,7 @@ func TestResolveSnapshotIsTenantBound(t *testing.T) {
 		t.Fatalf("ResolveSnapshot returned unexpected snapshot: %+v", got)
 	}
 
-	foreign := target.OrganizationOwner("another-tenant")
+	foreign := target.OrganizationOwner("org-b")
 	foreignGroup := targettest.ValidGroup("foreign-worker-group", foreign)
 	if _, err := s.TargetBackend().CreateGroup(ctx, foreignGroup); err != nil {
 		t.Fatal(err)
