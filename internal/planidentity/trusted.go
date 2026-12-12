@@ -163,6 +163,9 @@ func (r *TrustedResolver) ResolvePlanIdentityBinding(ctx context.Context, owner 
 }
 
 func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
+	if r == nil || nilDependency(r.identities) || nilDependency(r.credentials) {
+		return identity.PrincipalRef{}, ErrIdentityResolverUnavailable
+	}
 	if err := binding.Validate(); err != nil || binding.Kind == plan.IdentityBindingLocalUser || binding.CredentialVersion == 0 {
 		return identity.PrincipalRef{}, ErrIdentityMismatch
 	}
