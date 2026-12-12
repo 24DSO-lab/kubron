@@ -5,8 +5,10 @@ package planidentity
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -22,8 +24,8 @@ var (
 )
 
 type IdentityRecords interface {
-	List(context.Context, identity.OwnerScope) ([]identity.Identity, error)
-	Resolve(context.Context, identity.PrincipalRef) (identity.Identity, error)
+	// ResolveByID performs a trusted lookup by immutable principal kind+ID, without Plan Owner filtering.
+	ResolveByID(context.Context, identity.PrincipalKind, string) (identity.Identity, error)
 	ResolveBinding(context.Context, identity.PrincipalRef, string) (identity.CredentialBinding, error)
 }
 
@@ -43,88 +45,137 @@ func NewTrustedResolver(ids IdentityRecords, credentials PrincipalCredentialList
 	return &TrustedResolver{identities: ids, credentials: credentials, now: time.Now}
 }
 
-func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
+func validTechnicalCredentialKind(kind credential.Kind) bool {
+	switch kind {
+	case credential.KindStatic, credential.KindOIDC, credential.KindEKS, credential.KindGKE,
+		credential.KindAKS, credential.KindExec:
+		return true
+	default:
+		return false
+	}
+}
+
+// ResolvePlanIdentityBinding turns the untrusted immutable principal selector into the exact
+// current technical binding and credential version. It is the only supported way for Desktop
+// Plan facts to derive execution identity fields.
+func (r *TrustedResolver) ResolvePlanIdentityBinding(ctx context.Context, owner plan.OwnerScope, selector, clusterID string) (plan.IdentityBinding, identity.PrincipalRef, error) {
 	if r == nil || nilDependency(r.identities) || nilDependency(r.credentials) {
-		return identity.PrincipalRef{}, ErrIdentityResolverUnavailable
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityResolverUnavailable
 	}
-	if err := owner.Validate(); err != nil {
-		return identity.PrincipalRef{}, err
+	if err := owner.Validate(); err != nil || !identity.ValidID(clusterID) {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
-	if err := binding.Validate(); err != nil || binding.Kind == plan.IdentityBindingLocalUser || binding.CredentialVersion == 0 {
-		return identity.PrincipalRef{}, ErrIdentityMismatch
-	}
-	wantOwner := identity.OwnerScope{OrgID: owner.OrganizationID}
-	if owner.Kind == plan.OwnerTeam {
-		wantOwner.Kind, wantOwner.TeamID = identity.OwnerTeam, owner.TeamID
-	} else {
-		wantOwner.Kind = identity.OwnerOrganization
-	}
-	if err := wantOwner.Validate(); err != nil {
-		return identity.PrincipalRef{}, err
-	}
-
-	listed, err := r.identities.List(ctx, wantOwner)
+	rawRef, err := base64.RawStdEncoding.DecodeString(selector)
 	if err != nil {
-		return identity.PrincipalRef{}, fmt.Errorf("plan identity: list principals: %w", err)
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
-	var principal identity.PrincipalRef
-	found := false
-	for _, candidate := range listed {
-		if candidate.Ref.ID != binding.PrincipalRef {
-			continue
+	parts := strings.Split(string(rawRef), "\x00")
+	if len(parts) != 2 || !identity.ValidID(parts[1]) {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
+	}
+	kind := identity.PrincipalKind(parts[0])
+	if kind != identity.PrincipalTeam && kind != identity.PrincipalService {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
+	}
+	current, err := r.identities.ResolveByID(ctx, kind, parts[1])
+	if err != nil {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve principal independently: %w", err)
+	}
+	principal := current.Ref
+	actualOwner, ownerErr := principal.Owner()
+	if ownerErr != nil || current.Ref.Kind != kind || current.Ref.ID != parts[1] ||
+		current.Validate() != nil || current.Owner.Validate() != nil || current.Owner != actualOwner ||
+		current.Revision == 0 || current.State != identity.IdentityActive {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
+	}
+	// Plan Owner is a tenant boundary, not the Principal Owner. Organization ServicePrincipals
+	// may be used by Team-owned Plans in the same Organization. A TeamPrincipal may be used by
+	// an Organization Plan only for its own Team; a Team-owned Plan cannot borrow another Team.
+	if current.Owner.OrgID != owner.OrganizationID {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
+	}
+	switch kind {
+	case identity.PrincipalService:
+		if current.Owner.Kind != identity.OwnerOrganization {
+			return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 		}
-		if found {
-			return identity.PrincipalRef{}, ErrIdentityMismatch
+	case identity.PrincipalTeam:
+		if current.Owner.Kind != identity.OwnerTeam || current.Owner.TeamID == "" ||
+			(owner.Kind == plan.OwnerTeam && current.Owner.TeamID != owner.TeamID) {
+			return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 		}
-		principal, found = candidate.Ref, true
-	}
-	if !found || !principal.IsTechnical() {
-		return identity.PrincipalRef{}, ErrIdentityMismatch
 	}
 
-	current, err := r.identities.Resolve(ctx, principal)
+	currentBinding, err := r.identities.ResolveBinding(ctx, principal, clusterID)
 	if err != nil {
-		return identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve principal: %w", err)
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve credential binding: %w", err)
 	}
-	if current.Ref != principal || current.Revision != binding.PrincipalRevision || current.Owner != wantOwner {
-		return identity.PrincipalRef{}, ErrIdentityMismatch
+	if currentBinding.Validate() != nil || currentBinding.ID == "" || currentBinding.Revision == 0 ||
+		currentBinding.ClusterID != clusterID || currentBinding.Principal != principal ||
+		currentBinding.State != identity.BindingActive {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
-
-	currentBinding, err := r.identities.ResolveBinding(ctx, principal, binding.ClusterID)
-	if err != nil {
-		return identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve credential binding: %w", err)
-	}
-	if currentBinding.ID != binding.CredentialBindingRef || currentBinding.Revision != binding.CredentialBindingRevision ||
-		currentBinding.ClusterID != binding.ClusterID || currentBinding.Principal != principal || currentBinding.State != identity.BindingActive {
-		return identity.PrincipalRef{}, ErrIdentityMismatch
-	}
-
 	metas, err := r.credentials.ListPrincipal(ctx, principal)
 	if err != nil {
-		return identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve credential metadata: %w", err)
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve credential metadata: %w", err)
 	}
 	var meta *credential.Meta
 	for i := range metas {
 		m := &metas[i]
-		if m.ClusterID == binding.ClusterID && m.BindingID == binding.CredentialBindingRef {
-			if meta != nil {
-				return identity.PrincipalRef{}, ErrIdentityMismatch
-			}
-			meta = m
+		if m.ClusterID != clusterID || m.BindingID != currentBinding.ID {
+			continue
 		}
+		if meta != nil {
+			return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
+		}
+		meta = m
 	}
-	if meta == nil || meta.Version <= 0 {
-		return identity.PrincipalRef{}, credential.ErrNotFound
+	if meta == nil {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, credential.ErrNotFound
 	}
-	if uint64(meta.Version) != binding.CredentialVersion {
-		return identity.PrincipalRef{}, ErrCredentialVersionMismatch
+	if meta.ValidateAny() != nil || meta.Scope != credential.ScopePrincipal ||
+		meta.Key.Principal != principal || meta.ClusterID != clusterID ||
+		meta.BindingID != currentBinding.ID || meta.Version <= 0 ||
+		!identity.ValidID(meta.KeyID) || meta.EncFormat != credential.EncEnvelopeV1 ||
+		!validTechnicalCredentialKind(meta.Kind) {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
 	now := time.Now
 	if r.now != nil {
 		now = r.now
 	}
-	if meta.ExpiresAt != nil && !meta.ExpiresAt.After(now()) {
-		return identity.PrincipalRef{}, ErrCredentialExpired
+	currentTime := now()
+	if currentTime.IsZero() || meta.UpdatedAt.IsZero() {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
+	}
+	if meta.ExpiresAt != nil && !meta.ExpiresAt.After(currentTime) {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrCredentialExpired
+	}
+	binding := plan.IdentityBinding{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: selector, PrincipalRevision: current.Revision,
+		CredentialBindingRef: currentBinding.ID, CredentialBindingRevision: currentBinding.Revision,
+		CredentialVersion: uint64(meta.Version), ClusterID: clusterID,
+	}
+	if binding.Validate() != nil {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
+	}
+	return binding, principal, nil
+}
+
+func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
+	if err := binding.Validate(); err != nil || binding.Kind == plan.IdentityBindingLocalUser || binding.CredentialVersion == 0 {
+		return identity.PrincipalRef{}, ErrIdentityMismatch
+	}
+	resolved, principal, err := r.ResolvePlanIdentityBinding(ctx, owner, binding.PrincipalRef, binding.ClusterID)
+	if err != nil {
+		return identity.PrincipalRef{}, err
+	}
+	expected := binding
+	if expected.Kind == "" {
+		expected.Kind = plan.IdentityBindingTechnical
+	}
+	if resolved != expected {
+		return identity.PrincipalRef{}, ErrIdentityMismatch
 	}
 	return principal, nil
 }
