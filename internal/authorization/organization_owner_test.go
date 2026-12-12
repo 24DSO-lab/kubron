@@ -52,7 +52,8 @@ func TestEvaluator_ServicePrincipalOrganizationGrantIsExplicitAndClusterBound(t 
 	w.ids.setOwner(spoof, identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-a"})
 	w.wantDenied(spoof, restart, "c-org", authorization.ReasonPrincipalUnknown)
 }
-\nfunc TestEvaluator_UnknownTargetOwnerKindFailsClosed(t *testing.T) {
+
+func TestEvaluator_UnknownTargetOwnerKindFailsClosed(t *testing.T) {
 	w := newWorld(t)
 	w.cat.clusters["c-org"] = authorization.TargetFacts{OrgID: "org-a", Environment: "prod"}
 	w.wantDenied(svc1, restart, "c-org", authorization.ReasonTargetNotAccessible)
