@@ -545,10 +545,10 @@ type resolverStateReader struct{ r identityResolver }
 func NewIdentityStateReader(r identityResolver) IdentityStateReader { return resolverStateReader{r: r} }
 
 func (a resolverStateReader) GetPrincipalState(ctx context.Context, p identity.PrincipalRef) (identity.IdentityState, error) {
-	_, err := a.r.Resolve(ctx, p)
+	current, err := a.r.Resolve(ctx, p)
 	switch {
 	case err == nil:
-		return identity.IdentityActive, nil
+		return current.State, nil
 	case errors.Is(err, identity.ErrRevoked):
 		return identity.IdentityRevoked, nil
 	case errors.Is(err, identity.ErrForbidden):
@@ -557,5 +557,19 @@ func (a resolverStateReader) GetPrincipalState(ctx context.Context, p identity.P
 		return "", ErrNotFound
 	default:
 		return "", unavailable("identity resolver")
+	}
+}
+
+func (a resolverStateReader) GetPrincipalRevision(ctx context.Context, p identity.PrincipalRef) (uint64, error) {
+	current, err := a.r.Resolve(ctx, p)
+	switch {
+	case err == nil && current.Revision > 0:
+		return current.Revision, nil
+	case errors.Is(err, identity.ErrNotFound):
+		return 0, ErrNotFound
+	case err != nil:
+		return 0, unavailable("identity resolver")
+	default:
+		return 0, unavailable("identity revision")
 	}
 }
