@@ -171,6 +171,36 @@ func TestResolverAllowsTeamPlanToUseOrganizationOwnedClusterWithExplicitGrant(t 
 	}
 }
 
+func TestResolverAllowsOrganizationPlanWithTeamPrincipalOnItsOwnTeamCluster(t *testing.T) {
+	committed, snapshot, call := resolverFixture(t)
+	principal := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-1", OrgID: "org-1", TeamID: "team-1"}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
+	snapshot.Owners[0].Owner = clusterOwner
+	call.Identity.PrincipalRef = base64.RawStdEncoding.EncodeToString([]byte("team\x00team-principal-1"))
+	rebindSnapshotForTest(t, &committed, snapshot, &call)
+	resolver := NewResolver(
+		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
+		planIdentityResolverFunc(func(_ context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
+			if owner != committed.Owner || binding != call.Identity {
+				t.Fatalf("unexpected Plan identity lookup: owner=%+v binding=%+v", owner, binding)
+			}
+			return principal, nil
+		}),
+		clusterOwnerResolverFunc(func(context.Context, string) (target.ClusterOwner, error) {
+			return target.ClusterOwner{OrgID: "org-1", TeamID: "team-1"}, nil
+		}),
+		grantEvaluatorFunc(func(_ context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {
+			if req.Target.ClusterID != "cluster-1" {
+				t.Fatalf("unexpected TeamPrincipal target: %+v", req.Target)
+			}
+			return authorization.GrantDecision{Granted: true, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{1}}, nil
+		}),
+	)
+	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); err != nil {
+		t.Fatalf("Organization Plan with TeamPrincipal on its own Team cluster was denied: %v", err)
+	}
+}
+
 func TestResolverRechecksCurrentClusterOwnerInsteadOfTrustingPlanOwner(t *testing.T) {
 	committed, snapshot, call := resolverFixture(t)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
