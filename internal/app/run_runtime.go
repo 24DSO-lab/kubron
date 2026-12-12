@@ -288,8 +288,9 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		d.Autonomy == nil || d.Profiles == nil || d.Bindings == nil || d.Recorder == nil || d.Catalog == nil {
 		return runRuntimeParts{}, errors.New("run engine runtime: the Desktop File graph, local sign-in, UserStore, Autonomy, Profiles, Bindings and Action Catalog are required")
 	}
-	// The Desktop revision source is the shared File fence plus the local user and catalog
-	// digest. It does not widen anything: any stale or unavailable fact denies execution.
+	// The Desktop revision source is the shared File fence plus the catalog digest.
+	// Local-user plans carry and revalidate their own user/RBAC facts; technical plans
+	// carry D1 identity, credential, grant and delegation revisions.
 	catalogVersion, err := d.Catalog.Version()
 	if err != nil {
 		return runRuntimeParts{}, err
@@ -297,7 +298,7 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 	fenceValidator := plan.SharedFenceRevisionValidator{
 		Coordinator:      g.Coord,
 		CurrentUser:      d.CurrentUser,
-		RequireLocalUser: true,
+		RequireLocalUser: false,
 		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
 		// Execution-time: each domain is proven individually by the revalidator below.
 		SkipFenceRevision: true,
