@@ -105,7 +105,7 @@ func (r *RunRuntime) releaseOnce() error {
 }
 
 // buildRunRuntime composes the shared Engine for any backend. registry is the execution
-// allowlist: production callers pass production.Production() (empty in Phase 4); only tests in
+// allowlist: production callers pass production.Production() (empty in Phase 5); only tests in
 // this package pass another registry.
 func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if parts.Runs == nil || parts.Plans == nil || parts.Facts == nil || parts.Audit == nil || parts.Catalog == nil || registry == nil {
@@ -205,12 +205,12 @@ func (r *RunRuntime) Stop(ctx context.Context) error {
 // WorkerID is the unique identity this process uses for leases.
 func (r *RunRuntime) WorkerID() string { return r.workerID }
 
-// AllowedActions reports the size of the execution allowlist (zero in Phase 4 production).
+// AllowedActions reports the size of the execution allowlist (zero in Phase 5 production).
 func (r *RunRuntime) AllowedActions() int { return r.registry.Len() }
 
 // NewWebRunRuntime builds the Web runtime on the shared PostgreSQL store so that every replica
 // competes for the same durable leases. It depends on no session, request or logged-in user.
-// The execution allowlist is the production one: empty in Phase 4, so known Actions are durably
+// The execution allowlist is the production one: empty in Phase 5, so known Actions are durably
 // blocked by the shared Engine and no adapter can be dispatched.
 func NewWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	return newWebRunRuntime(pg, catalog, production.Production(), tuning)
@@ -267,7 +267,7 @@ type DesktopRunRuntimeDeps struct {
 // NewDesktopRunRuntime builds the Desktop runtime on the process-owned File graph. The worker
 // belongs to the application process: it is not a daemon, has no autostart and stops when the
 // process ends; at the next launch the first sweep recovers whatever was interrupted. The
-// execution allowlist is the production one, which is empty in Phase 4.
+// execution allowlist is the production one, which is empty in Phase 5.
 func NewDesktopRunRuntime(d DesktopRunRuntimeDeps, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	return newDesktopRunRuntime(d, production.Production(), tuning)
 }
