@@ -1426,5 +1426,14 @@
   "plan identity: resolve principal: {p0}": "plan identity: разрешение субъекта: {p0}",
   "plan identity: resolve credential binding: {p0}": "plan identity: разрешение привязки учётных данных: {p0}",
   "plan identity: resolve credential metadata: {p0}": "plan identity: разрешение метаданных учётных данных: {p0}",
-  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "Для подключения Kubernetes, привязанного к Plan, требуется технический план субъекта с точно закреплённой версией учётных данных."
+  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "Для подключения Kubernetes, привязанного к Plan, требуется технический план субъекта с точно закреплённой версией учётных данных.",
+  "Organization-owned cluster cannot have a Team owner": "Кластер организации не может иметь владельца-команду",
+  "cluster was saved but its trusted owner could not be reloaded": "Кластер сохранён, но не удалось повторно получить его доверенного владельца",
+  "invalid cluster owner": "Некорректный владелец кластера",
+  "cluster Team owner is required": "Для кластера требуется владелец-команда",
+  "{p0}: resolve trusted Principal Owner: {p1}": "{p0}: получение доверенного владельца субъекта: {p1}",
+  "plan identity: no cluster owner resolver": "plan identity: не задан резолвер владельца кластера",
+  "plan identity: no grant evaluator": "plan identity: не задан оценщик полномочий",
+  "plan identity: resolve current cluster owner: {p0}": "plan identity: получение текущего владельца кластера: {p0}",
+  "plan identity: resolve principal independently: {p0}": "plan identity: независимое получение субъекта: {p0}"
 }
