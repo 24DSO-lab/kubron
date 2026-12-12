@@ -65,7 +65,7 @@ func (r *TrustedResolver) ResolvePlanIdentityBinding(ctx context.Context, owner 
 	if err := owner.Validate(); err != nil || !identity.ValidID(clusterID) {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
-	rawRef, err := base64.RawStdEncoding.DecodeString(selector)
+	rawRef, err := base64.RawURLEncoding.DecodeString(selector)
 	if err != nil {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
