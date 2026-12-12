@@ -137,6 +137,15 @@ func TestTrustedResolverFailsClosedForEveryMismatch(t *testing.T) {
 		"revoked principal": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
 			r.resolveErr = identity.ErrRevoked
 		},
+		"principal owner mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
+			r.principal.Owner = identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
+		},
+		"binding principal mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
+			r.binding.Principal = identity.PrincipalRef{Kind: identity.PrincipalService, ID: "other-service", OrgID: "org-1"}
+		},
+		"binding cluster mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
+			r.binding.ClusterID = "other-cluster"
+		},
 		"revoked binding": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
 			r.bindingErr = identity.ErrRevoked
 		},
