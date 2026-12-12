@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineResource } from '../types'
+import type { K8sRoleBinding } from '../k8sObjects'
 import { callApp } from '../wails'
 import { nameCol, ageCol, controlledByProp, managedByProp } from './common'
 import BindingSection from '../../components/resource/sections/BindingSection.vue'
 
-export const clusterRoleBinding = defineResource({
+export const clusterRoleBinding = defineResource<K8sRoleBinding>({
   id: 'clusterrolebinding',
   kind: 'ClusterRoleBinding',
   view: 'clusterrolebindings',

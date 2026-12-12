@@ -1,18 +1,18 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ColumnDef, PropertyDef } from '../types'
+import type { ColumnDef, ItemLike, OwnerRef, PropertyDef } from '../types'
 import { ageToMinutes } from '../utils'
 
 // Элементы Role/RoleBinding/... приходят в k8s-формате (metadata.name)
-export const nameCol: ColumnDef = { key: 'metadata.name', label: 'common.name', className: 'resource-name' }
-export const nsCol: ColumnDef = { key: 'metadata.namespace', label: 'common.namespace', className: 'ns-label' }
+export const nameCol: ColumnDef<ItemLike> = { key: 'metadata.name', label: 'common.name', className: 'resource-name' }
+export const nsCol: ColumnDef<ItemLike> = { key: 'metadata.namespace', label: 'common.namespace', className: 'ns-label' }
 
 // Остальные приходят плоскими (name, namespace)
-export const flatNameCol: ColumnDef = { key: 'name', label: 'common.name', className: 'resource-name' }
-export const flatNsCol: ColumnDef = { key: 'namespace', label: 'common.namespace', className: 'ns-label' }
+export const flatNameCol: ColumnDef<ItemLike> = { key: 'name', label: 'common.name', className: 'resource-name' }
+export const flatNsCol: ColumnDef<ItemLike> = { key: 'namespace', label: 'common.namespace', className: 'ns-label' }
 
-export const ageCol: ColumnDef = { key: 'age', label: 'common.age', sortValue: (r: any) => ageToMinutes(r.age) }
+export const ageCol: ColumnDef<ItemLike> = { key: 'age', label: 'common.age', sortValue: r => ageToMinutes(r.age) }
 
 // ─── Controlled By / Managed by ───
 // Бэкенд отдаёт оба поля строкой "Kind/name" (controlledBy — владелец из ownerReferences,
@@ -39,18 +39,18 @@ const splitRef = (ref?: string): [string, string] => {
   return i < 0 ? [ref, ''] : [ref.slice(0, i), ref.slice(i + 1)]
 }
 
-const metaOf = (r: any) => ({
-  labels: (r?.labels ?? r?.metadata?.labels ?? {}) as Record<string, string>,
-  annotations: (r?.annotations ?? r?.metadata?.annotations ?? {}) as Record<string, string>,
+const metaOf = (r?: ItemLike | null) => ({
+  labels: r?.labels ?? r?.metadata?.labels ?? {},
+  annotations: r?.annotations ?? r?.metadata?.annotations ?? {},
 })
 
 /**
  * Владелец: готовое поле controlledBy от бэкенда, иначе из metadata.ownerReferences
  * (Role, ClusterRole и другие ресурсы приходят в k8s-формате). Берётся controller-владелец.
  */
-function controlledByOf(r: any): string {
+function controlledByOf(r?: ItemLike | null): string {
   if (r?.controlledBy) return r.controlledBy
-  const refs: any[] = r?.metadata?.ownerReferences ?? r?.ownerReferences ?? []
+  const refs: OwnerRef[] = r?.metadata?.ownerReferences ?? r?.ownerReferences ?? []
   const ref = refs.find(x => x.controller) ?? refs[0]
   return ref ? `${ref.kind}/${ref.name}` : ''
 }
@@ -61,7 +61,7 @@ function controlledByOf(r: any): string {
  * kustomize.toolkit.fluxcd.io/name и helm.toolkit.fluxcd.io/name), затем Helm. Нужны на фронтенде для ресурсов,
  * которые бэкенд отдаёт без поля managedBy.
  */
-export function managedByOf(r: any): string {
+export function managedByOf(r?: ItemLike | null): string {
   if (r?.managedBy) return r.managedBy
   const { labels, annotations } = metaOf(r)
   const trackingApp = annotations['argocd.argoproj.io/tracking-id']?.split(':')[0]
@@ -76,16 +76,16 @@ export function managedByOf(r: any): string {
 }
 
 /** Свойство «Controlled By»: "Kind name"; имя — ссылка, если kind известен приложению. Пустое скрывается */
-export const controlledByProp: PropertyDef = {
+export const controlledByProp: PropertyDef<ItemLike> = {
   label: 'defs.props.controlledBy',
   hideEmpty: true,
-  value: (r: any) => {
+  value: r => {
     const [kind, name] = splitRef(controlledByOf(r))
     if (!kind) return null
     return OWNER_IDS[kind] && name ? `${kind} ` : `${kind} ${name}`.trim()
   },
-  linkLabel: (r: any) => splitRef(controlledByOf(r))[1] || null,
-  link: (r: any) => {
+  linkLabel: r => splitRef(controlledByOf(r))[1] || null,
+  link: r => {
     const [kind, name] = splitRef(controlledByOf(r))
     const id = OWNER_IDS[kind]
     return id && name ? { id, ns: r.namespace ?? r.metadata?.namespace ?? '', name } : null
@@ -93,8 +93,8 @@ export const controlledByProp: PropertyDef = {
 }
 
 /** Свойство «Managed by»: "Application/name" (Argo CD), "Kustomization/name" или "HelmRelease/name" (Flux), "Helm/release". Ссылок нет: эти ресурсы приложение не открывает */
-export const managedByProp: PropertyDef = {
+export const managedByProp: PropertyDef<ItemLike> = {
   label: 'defs.columns.managedBy',
   hideEmpty: true,
-  value: (r: any) => managedByOf(r) || null,
+  value: r => managedByOf(r) || null,
 }

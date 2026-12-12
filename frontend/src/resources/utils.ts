@@ -1,14 +1,14 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ResourceDefinition } from './types'
+import type { ItemLike, ResourceDefinition } from './types'
 
 /** В списках встречаются оба формата: плоский (name) и k8s-подобный (metadata.name) */
-export function itemName(item: any): string {
+export function itemName(item?: ItemLike | null): string {
   return item?.name ?? item?.metadata?.name ?? ''
 }
 
-export function itemNs(item: any): string {
+export function itemNs(item?: ItemLike | null): string {
   return item?.namespace ?? item?.metadata?.namespace ?? ''
 }
 
@@ -28,11 +28,11 @@ export function formatMap(m?: Record<string, string> | null): string {
 }
 
 /** Обычные (не init) контейнеры пода: их предлагаем в attach/shell/logs */
-export function containersOf(item: any): { name: string }[] {
-  return ((item?.containers ?? []) as { name: string; isInit?: boolean }[]).filter(c => !c.isInit)
+export function containersOf(item?: { containers?: { name: string; isInit?: boolean }[] } | null): { name: string }[] {
+  return (item?.containers ?? []).filter(c => !c.isInit)
 }
 
-export function matchesSearch(item: any, search: string): boolean {
+export function matchesSearch(item: ItemLike, search: string): boolean {
   const s = search.trim().toLowerCase()
   if (!s) return true
   return itemName(item).toLowerCase().includes(s) || itemNs(item).toLowerCase().includes(s)
@@ -50,8 +50,8 @@ export function nsFilterApplies(def: Pick<ResourceDefinition, 'namespaced' | 'ig
 const PHASE_ORDER = ['Running', 'Pending', 'Succeeded', 'Failed', 'Unknown']
 
 /** Pod Status из счётчиков фаз: "Running: 1" / "Running: 1, Pending: 2" */
-export function podStatusSummary(item: any): string {
-  const entries = Object.entries(item?.podStatuses ?? {}).filter(([, n]) => (n as number) > 0)
+export function podStatusSummary(item?: { podStatuses?: Record<string, number> } | null): string {
+  const entries = Object.entries(item?.podStatuses ?? {}).filter(([, n]) => n > 0)
   if (!entries.length) return ''
   entries.sort((a, b) => {
     const ia = PHASE_ORDER.indexOf(a[0])

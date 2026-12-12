@@ -7,11 +7,55 @@ import type { Permission } from '../types/auth'
 /**
  * Wails генерирует классы с методами (convertValues), а по сети приходят обычные JSON-объекты.
  * Item<T> оставляет только данные, поэтому `{ ...pod, cpu }` остаётся совместимым с типом.
- * Для T = any (ресурсы без модели: Role, ClusterRole ...) остаётся any.
+ * Ресурсам без Wails-модели (Role, ClusterRole ...) типы дают локальные интерфейсы из k8sObjects.ts.
  */
-export type Item<T> = 0 extends 1 & T
-  ? any
-  : { [K in keyof T as T[K] extends (...a: any[]) => any ? never : K]: T[K] }
+export type Item<T> = { [K in keyof T as T[K] extends (...a: never[]) => unknown ? never : K]: T[K] }
+
+/** Ссылка на владельца из metadata.ownerReferences */
+export interface OwnerRef {
+  kind: string
+  name: string
+  controller?: boolean
+}
+
+/** Метаданные k8s-объекта: то, что приложение читает у ресурсов в k8s-формате */
+export interface K8sMeta {
+  name?: string
+  namespace?: string
+  labels?: Record<string, string> | null
+  annotations?: Record<string, string> | null
+  ownerReferences?: OwnerRef[]
+  creationTimestamp?: string
+}
+
+/**
+ * Поля, общие для элементов списка обоих форматов: плоского (name, namespace) и k8s-подобного (metadata.*).
+ * Все необязательные: общие колонки, свойства и хелперы (common.ts, utils.ts) читают только их,
+ * поэтому подходит любой элемент, у которого эти поля совместимы по типу.
+ */
+export interface ItemLike {
+  name?: string
+  namespace?: string
+  age?: string
+  labels?: Record<string, string> | null
+  annotations?: Record<string, string> | null
+  controlledBy?: string
+  managedBy?: string
+  ownerReferences?: OwnerRef[]
+  metadata?: K8sMeta
+}
+
+/** Элемент списка, который вызывает диалог масштабирования (Deployment, StatefulSet, ReplicaSet) */
+export interface ScaleItem {
+  name: string
+  namespace: string
+  replicas?: number
+  desired?: number
+  kind?: string
+}
+
+/** Цель диалога масштабирования: элемент плюс вид ресурса, который подставил requestScale */
+export type ScaleTarget = ScaleItem & { _kind?: string }
 
 /**
  * Элемент в панели деталей: поля элемента списка (T) плюс то, что добавляет api.get (D).
@@ -19,19 +63,26 @@ export type Item<T> = 0 extends 1 & T
  */
 export type PanelItem<T, D> = Item<T> & Partial<Item<D>>
 
+/*
+ * Колбэки ColumnDef / PropertyDef / ActionDef / ResourceDefinition объявлены методами, а не свойствами-функциями:
+ * параметры методов сравниваются двусторонне, поэтому ResourceDefinition<k8s.PodInfo> присваивается к ResourceDefinition
+ * (реестр, стор и таблица работают с ресурсами разных типов, не прибегая к any). Внутри самого определения
+ * типы элементов по-прежнему выводятся из defineResource<T, D>.
+ */
+
 /** Колонка списка */
-export interface ColumnDef<T = any> {
+export interface ColumnDef<T = object> {
   key: string // dotted-path: 'metadata.name'; он же стабильный идентификатор колонки (настройки, сортировка)
   /** Ключ i18n (defs.*); рисуется через tl(), готовый текст (CRD) проходит как есть. Не идентификатор: для этого есть key */
   label: string
   className?: string
   component?: Component // кастомная ячейка (props: item, col)
-  formatter?: (item: T) => string // вычисляемое значение
-  colorFn?: (item: T) => string // цвет значения
+  formatter?(item: T): string // вычисляемое значение
+  colorFn?(item: T): string // цвет значения
   /** Ссылка на другой ресурс (как в PropertyDef) */
-  link?: (item: T) => { id: string; ns: string; name: string } | null | undefined
+  link?(item: T): { id: string; ns: string; name: string } | null | undefined
   /** Текст ссылки (если отличается от formatter/value) */
-  linkLabel?: (item: T) => string | null | undefined
+  linkLabel?(item: T): string | null | undefined
   /** Значение меняется «барабаном» (для метрик) */
   animated?: boolean
   /** Начальная ширина в px (иначе замеряется по содержимому) */
@@ -43,7 +94,7 @@ export interface ColumnDef<T = any> {
    * Нужен, когда показываемый текст не сортируется как есть: «1.5 GiB», возраст «3h5m», полоски-компоненты.
    * null/undefined — «нет данных», такие строки всегда внизу.
    */
-  sortValue?: (item: T) => string | number | null | undefined
+  sortValue?(item: T): string | number | null | undefined
 }
 
 /** Группы бокового меню; заголовки и порядок — в resources/navigation.ts */
@@ -99,7 +150,7 @@ export interface MenuItemDef {
 
 /** Единая точка действий. Реализация: resources/actions.ts */
 export interface ActionContext {
-  open(id: string, ns: string, name: string, item?: any): void
+  open(id: string, ns: string, name: string, item?: object): void
   /** Закрыть открытую панель деталей */
   closeDetail(): void
   edit(id: string, ns: string, name: string): Promise<void>
@@ -112,7 +163,7 @@ export interface ActionContext {
   /** Открыть диалог отладочного (ephemeral) контейнера; target — контейнер пода, чьи пространства имён он разделит */
   requestDebug(ns: string, pod: string, containers: string[], target?: string): void
   /** Открыть диалог масштабирования (Deployment / StatefulSet) */
-  requestScale(item: any, kind?: string): void
+  requestScale(item: ScaleItem, kind?: string): void
   /** Диалог подтверждения (рисует ResourceHost). Резолвится true по «Подтвердить», false по отмене */
   confirm(message: string): Promise<boolean>
   /** try/catch + тосты + обновление списка. Бросать исключение внутри fn безопасно */
@@ -123,25 +174,25 @@ export interface ActionContext {
 
 }
 
-export interface PropertyDef<T = any> {
+export interface PropertyDef<T = object> {
   /** Ключ i18n (defs.*); рисуется через tl(), готовый текст (CRD) проходит как есть */
   label: string
   /** Значение многострочное (переводы строк \n сохраняются): например, Addresses узла */
   multiline?: boolean
-  value: (item: T) => string | number | null | undefined
+  value(item: T): string | number | null | undefined
   /** Показать значение бейджем: функция возвращает css-класс (см. resources/status.ts) */
-  badge?: (item: T) => string
+  badge?(item: T): string
   /** Ссылка на другой ресурс: 'pod', 'namespace', 'node' ... */
-  link?: (item: T) => { id: string; ns: string; name: string } | null | undefined
+  link?(item: T): { id: string; ns: string; name: string } | null | undefined
   /** Текст ссылки (если отличается от value). value рендерится как обычный текст, linkLabel — как ссылка */
-  linkLabel?: (item: T) => string | null | undefined
+  linkLabel?(item: T): string | null | undefined
   /** Несколько ссылок списком (например, поды PVC). value при этом можно возвращать null */
-  links?: (item: T) => { id: string; ns: string; name: string; label?: string }[]
+  links?(item: T): { id: string; ns: string; name: string; label?: string }[]
   /** Не показывать строку, если значение пустое (Controlled By, Managed by) */
   hideEmpty?: boolean
 }
 
-export interface ActionDef<T = any> {
+export interface ActionDef<T = object> {
   id: string // 'logs' | 'shell' | 'scale' ...
   /** Ключ i18n (defs.menu.*); рисуется через tl() */
   label: string
@@ -155,14 +206,14 @@ export interface ActionDef<T = any> {
    */
   permission?: Permission
   /** Видимость кнопки в шапке панели деталей */
-  when?: (item: T) => boolean
+  when?(item: T): boolean
   /**
    * Действие над контейнером пода (attach/shell/logs): если у ресурса больше одного контейнера,
    * панель показывает выпадающий список и передаёт выбранный контейнер третьим аргументом run.
    * Контейнеры берутся из item.containers.
    */
   perContainer?: boolean
-  run: (item: T, ctx: ActionContext, container?: string) => void | Promise<void>
+  run(item: T, ctx: ActionContext, container?: string): void | Promise<void>
 }
 
 export interface TabDef {
@@ -176,9 +227,9 @@ export interface TabDef {
 /**
  * T — элемент списка (api.list), D — что добавляет api.get (панель деталей).
  * Типы берём из wailsjs: defineResource<k8s.PodInfo, k8s.PodDetail>(...).
- * Без параметров (T = any) проверки типов нет.
+ * Без параметров — определение «с неизвестным элементом»: так реестр хранит ресурсы разных типов.
  */
-export interface ResourceDefinition<T = any, D = {}> {
+export interface ResourceDefinition<T = object, D = {}> {
   /** lowercase-тип; он же `kind` для GetResourceYAML: 'role', 'pod' ... */
   id: string
   /** Отображаемое имя типа: 'Role' */
@@ -229,7 +280,7 @@ export interface ResourceDefinition<T = any, D = {}> {
    * (данные меняются не только из списка: например, port forward запускают из панели pod/service).
    * Функция читает ref'ы: `refreshOn: () => k8s.portForwards.value`.
    */
-  refreshOn?: () => unknown
+  refreshOn?(): unknown
   
   /**
    * true — при срабатывании `refreshOn` открытая панель деталей перечитывается через `api.get`
@@ -254,7 +305,7 @@ export interface ResourceDefinition<T = any, D = {}> {
    * Если вернуть массив, он заменит список в сторе: данные не мутируем на месте,
    * иначе shallowRef не заметит изменений и таблица не перерисуется.
    */
-  onLoaded?: (items: Item<T>[]) => void | Item<T>[] | Promise<void | Item<T>[]>
+  onLoaded?(items: Item<T>[]): void | Item<T>[] | Promise<void | Item<T>[]>
 
   api: {
     list: (ns: string[]) => Promise<T[]>
@@ -264,4 +315,4 @@ export interface ResourceDefinition<T = any, D = {}> {
   }
 }
 
-export const defineResource = <T = any, D = {}>(d: ResourceDefinition<T, D>) => d
+export const defineResource = <T = object, D = {}>(d: ResourceDefinition<T, D>) => d
