@@ -28,13 +28,13 @@ func TestValidWebGrantDecisionRequiresExactPrincipalAndGrantRevisions(t *testing
 	}
 	cases := map[string]func(*authorization.GrantDecision){
 		"principal revision mismatch": func(d *authorization.GrantDecision) { d.PrincipalRevision = 8 },
-		"missing grant": func(d *authorization.GrantDecision) { d.GrantIDs = nil; d.GrantRevisions = nil },
-		"missing grant revision": func(d *authorization.GrantDecision) { d.GrantRevisions = []uint64{2} },
-		"zero grant revision": func(d *authorization.GrantDecision) { d.GrantRevisions[0] = 0 },
-		"duplicate grant": func(d *authorization.GrantDecision) { d.GrantIDs[1] = d.GrantIDs[0] },
+		"missing grant":               func(d *authorization.GrantDecision) { d.GrantIDs = nil; d.GrantRevisions = nil },
+		"missing grant revision":      func(d *authorization.GrantDecision) { d.GrantRevisions = []uint64{2} },
+		"zero grant revision":         func(d *authorization.GrantDecision) { d.GrantRevisions[0] = 0 },
+		"duplicate grant":             func(d *authorization.GrantDecision) { d.GrantIDs[1] = d.GrantIDs[0] },
 		"delegation without revision": func(d *authorization.GrantDecision) { d.DelegationRevision = 0 },
 		"revision without delegation": func(d *authorization.GrantDecision) { d.DelegationID = ""; d.DelegationRevision = 3 },
-		"not granted": func(d *authorization.GrantDecision) { d.Granted = false },
+		"not granted":                 func(d *authorization.GrantDecision) { d.Granted = false },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
