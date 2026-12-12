@@ -589,7 +589,7 @@ func TestDirectory(t *testing.T) {
 	if err := dir.MoveCluster("nope", blue.ID); !errors.Is(err, ErrClusterNotFound) {
 		t.Errorf("%v", err)
 	}
-	saveCluster(t, s, "c2", "C1", []byte("kc")) // то же имя в Default допустимо
+	saveCluster(t, s, "c2", "C2", []byte("kc")) // второй кластер в Default должен иметь уникальное имя
 	if err := dir.MoveCluster("c2", blue.ID); !errors.Is(err, ErrConflict) {
 		t.Errorf("ownership transfer must be rejected: %v", err)
 	}
