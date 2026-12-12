@@ -20,7 +20,7 @@ import (
 var (
 	ErrInvalidCall            = errors.New("plan identity: invalid action call")
 	ErrMissingSnapshotBinding = errors.New("plan identity: missing target snapshot binding")
-	ErrNoSnapshotResolver      = errors.New("plan identity: no target snapshot resolver")
+	ErrNoSnapshotResolver     = errors.New("plan identity: no target snapshot resolver")
 	ErrNoClusterOwnerResolver = errors.New("plan identity: no cluster owner resolver")
 	ErrNoGrantEvaluator       = errors.New("plan identity: no grant evaluator")
 	ErrSnapshotDigestMismatch = errors.New("plan identity: target snapshot digest mismatch")
