@@ -29,14 +29,14 @@ import (
 
 // Deps — зависимости Evaluator'а. Все обязательны: «разрешающих» заглушек нет.
 type Deps struct {
-	Grants      GrantReader
-	Delegations DelegationReader
-	Owners      OwnershipResolver
+	Grants          GrantReader
+	Delegations     DelegationReader
+	Owners          OwnershipResolver
 	Principals      IdentityStateReader
 	PrincipalOwners PrincipalOwnerReader
 	Actions         ActionFactsResolver
-	Outcomes    OutcomeReader
-	Clock       Clock
+	Outcomes        OutcomeReader
+	Clock           Clock
 }
 
 // GrantEvaluator — реализация Evaluator. Не хранит состояния между вызовами и потокобезопасен, если
