@@ -69,8 +69,8 @@ func TestTrustedResolverChecksAllCurrentIdentityAndCredentialRevisions(t *testin
 }
 
 func TestTrustedResolverDoesNotInferServicePrincipalOwnerFromTeamPlan(t *testing.T) {
-	owner, binding, records, credentials := trustedFixture()
-	owner = plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	_, binding, records, credentials := trustedFixture()
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
 	resolver := NewTrustedResolver(records, credentials)
 	resolver.now = func() time.Time { return time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC) }
 	got, err := resolver.ResolvePlanIdentity(context.Background(), owner, binding)
