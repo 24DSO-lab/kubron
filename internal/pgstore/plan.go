@@ -113,24 +113,51 @@ func planRevisionScopeKey(owner plan.OwnerScope) string {
 // validatePlanRevisionVector resolves the PostgreSQL-owned revision sources supported
 // by this adapter. Unknown domains fail closed until their durable writer participates
 // in the same organization fence and exposes an authoritative revision.
-func decodePlanPrincipalRef(encoded string, owner plan.OwnerScope) (identity.PrincipalRef, error) {
+func resolvePlanPrincipalRef(ctx context.Context, tx pgx.Tx, encoded string, owner plan.OwnerScope, expectedRevision uint64) (identity.PrincipalRef, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
 	parts := strings.Split(string(raw), "\x00")
-	if len(parts) != 2 || owner.Validate() != nil {
+	if len(parts) != 2 || parts[1] == "" || owner.Validate() != nil || expectedRevision == 0 {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
-	ref := identity.PrincipalRef{Kind: identity.PrincipalKind(parts[0]), ID: parts[1], OrgID: owner.OrganizationID}
-	if ref.Kind == identity.PrincipalTeam {
-		if owner.Kind != plan.OwnerTeam {
-			return identity.PrincipalRef{}, plan.ErrUnavailable
+	kind := identity.PrincipalKind(parts[0])
+	if kind != identity.PrincipalTeam && kind != identity.PrincipalService {
+		return identity.PrincipalRef{}, plan.ErrUnavailable
+	}
+
+	// Resolve actual Principal Owner from the trusted catalog by immutable kind+ID.
+	// Plan Owner is only a tenant boundary and is never copied into PrincipalRef.
+	var orgID, teamID, state string
+	var revision int64
+	err = tx.QueryRow(ctx, `SELECT org_id,team_id,state,revision FROM technical_identities
+		WHERE principal_kind=$1 AND principal_id=$2`, string(kind), parts[1]).
+		Scan(&orgID, &teamID, &state, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return identity.PrincipalRef{}, plan.ErrConflict
+	}
+	if err != nil {
+		return identity.PrincipalRef{}, fmt.Errorf("%w: resolve trusted Principal Owner: %v", plan.ErrUnavailable, err)
+	}
+	ref := identity.PrincipalRef{Kind: kind, ID: parts[1], OrgID: orgID, TeamID: teamID}
+	actualOwner, ownerErr := ref.Owner()
+	if ownerErr != nil || ref.Validate() != nil || !ref.IsTechnical() ||
+		state != string(identity.IdentityActive) || revision <= 0 || uint64(revision) != expectedRevision {
+		return identity.PrincipalRef{}, plan.ErrConflict
+	}
+	if actualOwner.OrgID != owner.OrganizationID {
+		return identity.PrincipalRef{}, plan.ErrConflict
+	}
+	switch kind {
+	case identity.PrincipalService:
+		if actualOwner.Kind != identity.OwnerOrganization || teamID != "" {
+			return identity.PrincipalRef{}, plan.ErrConflict
 		}
-		ref.TeamID = owner.TeamID
-	}
-	if ref.Validate() != nil || !ref.IsTechnical() {
-		return identity.PrincipalRef{}, plan.ErrUnavailable
+	case identity.PrincipalTeam:
+		if owner.Kind != plan.OwnerTeam || actualOwner.Kind != identity.OwnerTeam || teamID != owner.TeamID {
+			return identity.PrincipalRef{}, plan.ErrConflict
+		}
 	}
 	return ref, nil
 }
@@ -229,7 +256,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		} else {
 			return fmt.Errorf("%w: missing credential version for binding %q", plan.ErrUnavailable, binding.CredentialBindingRef)
 		}
-		principal, err := decodePlanPrincipalRef(binding.PrincipalRef, owner)
+		principal, err := resolvePlanPrincipalRef(ctx, tx, binding.PrincipalRef, owner, binding.PrincipalRevision)
 		if err != nil || principal.OrgID != owner.OrganizationID {
 			return fmt.Errorf("%w: decode Plan principal reference %q", plan.ErrUnavailable, binding.PrincipalRef)
 		}
