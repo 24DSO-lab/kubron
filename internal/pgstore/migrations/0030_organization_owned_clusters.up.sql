@@ -23,7 +23,7 @@ BEGIN
             RAISE EXCEPTION 'cluster Team must belong to its Organization' USING ERRCODE='23514';
         END IF;
     END IF;
-    IF TG_OP = 'UPDATE' THEN
+    IF TG_OP = 'UPDATE' AND OLD.org_id IS NOT NULL THEN
         IF OLD.org_id IS DISTINCT FROM NEW.org_id THEN
             RAISE EXCEPTION 'cluster Organization ownership is immutable' USING ERRCODE='23514';
         END IF;
