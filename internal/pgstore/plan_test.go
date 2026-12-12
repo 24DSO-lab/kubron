@@ -197,10 +197,11 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	}
 	now = time.Now().UTC().Truncate(time.Microsecond)
 	targetOwner := target.OwnerScope{Kind: target.OwnerKind(owner.Kind), OrgID: owner.OrganizationID, TeamID: owner.TeamID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: owner.OrganizationID, TeamID: clusterTeam}
 	snapshot := target.TargetSnapshot{
 		ID: "snapshot-" + id, GroupID: groupID, GroupRevision: 1, Owner: targetOwner,
 		RequestedBy: target.Actor{Kind: target.ActorUser, ID: "initiator"}, ResolvedAt: now,
-		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: targetOwner}},
+		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: clusterOwner}},
 		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
 		Targets: []target.ResolvedTarget{{
 			Identity: target.TargetIdentity{ClusterID: "cluster-1", Group: "apps", Version: "v1", Kind: "Deployment",
