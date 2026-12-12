@@ -127,7 +127,7 @@ func TestResolverBindsExactCommittedPlanAndSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePlanCall: %v", err)
 	}
-	if got.ClusterID != call.Identity.ClusterID || got.PrincipalRef != principal.ID || got.CredentialVersion != call.Identity.CredentialVersion || got.Owner != committed.Owner || snap.ID != snapshot.ID || resolved.Identity.UID != "uid-1" {
+	if got.ClusterID != call.Identity.ClusterID || got.PrincipalRef != call.Identity.PrincipalRef || got.CredentialVersion != call.Identity.CredentialVersion || got.Owner != committed.Owner || snap.ID != snapshot.ID || resolved.Identity.UID != "uid-1" {
 		t.Fatalf("wrong resolved identity/target: %+v %+v", got, resolved)
 	}
 }
