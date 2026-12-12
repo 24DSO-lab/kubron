@@ -1436,7 +1436,7 @@
   "plan identity: no grant evaluator": "plan identity: no grant evaluator",
   "plan identity: resolve current cluster owner: {p0}": "plan identity: resolve current cluster owner: {p0}",
   "plan identity: resolve principal independently: {p0}": "plan identity: resolve principal independently: {p0}",
-  "app: root core instance is not set": "root core instance is not set",
-  "app: root instance has no cluster manager": "root instance has no cluster manager",
-  "app: core is stopped; session view was not created": "core is stopped; the session view was not created"
+  "sessionRootInstanceMissing": "app: root core instance is not set",
+  "sessionRootClusterManagerMissing": "app: root instance has no cluster manager",
+  "sessionCoreStopped": "app: core is stopped; session view was not created"
 }
