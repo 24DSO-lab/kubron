@@ -29,15 +29,28 @@ func (a *App) startRunRuntime() {
 		return // PostgreSQL-backed Web processes start their runtime in the server, not here
 	}
 	graph := graphStore.Phase3Graph()
-	recorder, err := store.OpenCriticalRecorder(a.store)
-	if err != nil {
-		slog.Error("run engine: Desktop workers are not started", "error", err)
-		return
+	recorder := a.criticalAudit
+	if recorder == nil {
+		var err error
+		recorder, err = store.OpenCriticalRecorder(a.store)
+		if err != nil {
+			slog.Error("run engine: Desktop workers are not started", "error", err)
+			return
+		}
+		a.criticalAudit = recorder
+	}
+	reviewer, reviewerErr := a.newDesktopPlanBoundReviewer(graph)
+	if reviewerErr != nil {
+		// Non-Scale workers may start without the D1 path. The Security Gate rejects
+		// Scale whenever the reviewer is nil, so missing identity/grant/credential
+		// dependencies can never fall back to the local-user execution identity.
+		slog.Warn("run engine: D1 Plan-bound reviewer is unavailable; Scale remains denied", "error", reviewerErr)
+		reviewer = nil
 	}
 	rt, err := NewDesktopRunRuntime(DesktopRunRuntimeDeps{
 		Graph: graph, CurrentUser: a.auth.Current, UserStore: a.auth,
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
-		Recorder: recorder, Catalog: a.planCatalog,
+		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
 	}, RunRuntimeTuning{})
 	if err != nil {
 		slog.Error("run engine: Desktop workers are not started", "error", err)

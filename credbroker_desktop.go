@@ -60,8 +60,9 @@ func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform
 		slog.Error("phase 3: the shared file repository graph cannot be opened", "error", err.Error())
 		return
 	}
-	// The catalog is shipped code, not client input. The commit validator also rechecks
-	// the current local RBAC fingerprint and catalog digest, which are outside the file fence.
+	// The catalog is shipped code, not client input. Every Plan carries the authenticated
+	// initiator's RBAC fingerprint; technical Plans additionally carry principal, binding,
+	// credential, grant and delegation revisions protected by the shared Phase 3 fence.
 	builtinCatalog, catalogErr := actioncatalog.NewBuiltinCatalog()
 	if catalogErr != nil {
 		slog.Error("phase 3: the built-in Action Catalog cannot be initialized", "error", catalogErr.Error())

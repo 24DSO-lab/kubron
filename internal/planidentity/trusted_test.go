@@ -43,24 +43,41 @@ func (s credentialListStub) ListPrincipal(context.Context, identity.PrincipalRef
 	return s.metas, s.err
 }
 
+func (s credentialListStub) ListPrincipalForCluster(_ context.Context, principal identity.PrincipalRef, clusterID, bindingID string) ([]credential.Meta, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	var out []credential.Meta
+	for _, meta := range s.metas {
+		if meta.ClusterID == clusterID && meta.BindingID == bindingID && meta.Key.Principal == principal {
+			out = append(out, meta)
+		}
+	}
+	return out, nil
+}
+
 func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsStub, credentialListStub) {
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	identityOwner := identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-1"}
-	createdAt := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
-	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "actor-1"}
+	created := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "admin-1"}
 	current := identity.Identity{
-		Ref: principal, Owner: identityOwner, DisplayName: "Service principal", State: identity.IdentityActive, Revision: 3,
-		CreatedBy: actor, CreatedAt: createdAt, UpdatedAt: createdAt,
-		LastMutationID: "mutation-identity-1", LastAuditEventID: "audit-identity-1",
+		Ref: principal, Owner: identityOwner, DisplayName: "Service principal",
+		State: identity.IdentityActive, Revision: 3, CreatedBy: actor,
+		CreatedAt: created, UpdatedAt: created, LastMutationID: "identity-mutation-1", LastAuditEventID: "identity-audit-1",
 	}
 	binding := identity.CredentialBinding{
 		ID: "binding-1", Principal: principal, ClusterID: "cluster-1", State: identity.BindingActive, Revision: 4,
-		CreatedBy: actor, CreatedAt: createdAt, UpdatedAt: createdAt,
-		LastMutationID: "mutation-binding-1", LastAuditEventID: "audit-binding-1",
+		CreatedBy: actor, CreatedAt: created, UpdatedAt: created,
+		LastMutationID: "binding-mutation-1", LastAuditEventID: "binding-audit-1",
 	}
-	planBinding := plan.IdentityBinding{PrincipalRef: base64.RawStdEncoding.EncodeToString([]byte("service\x00service-1")), PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
-	meta := credential.Meta{Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"}, Kind: credential.KindStatic, Version: 5, UpdatedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), KeyID: "master-key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "audit-credential-1"}
+	selector := base64.RawURLEncoding.EncodeToString([]byte(string(principal.Kind) + "\x00" + principal.ID))
+	planBinding := plan.IdentityBinding{Kind: plan.IdentityBindingTechnical, PrincipalRef: selector, PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
+	meta := credential.Meta{Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"},
+		Kind: credential.KindStatic, Version: 5, UpdatedAt: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
+		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "credential-audit-1",
+	}
 	records := &identityRecordsStub{principal: current, binding: binding}
 	return owner, planBinding, records, credentialListStub{metas: []credential.Meta{meta}}
 }
@@ -73,8 +90,8 @@ func TestTrustedResolverChecksAllCurrentIdentityAndCredentialRevisions(t *testin
 	if err != nil {
 		t.Fatalf("ResolvePlanIdentity: %v", err)
 	}
-	if principal.ID != "service-1" || records.gotKind != identity.PrincipalService || records.gotID != "service-1" {
-		t.Fatalf("principal must be resolved by trusted kind+ID, not Plan Owner: %+v %+v", principal, records)
+	if principal.ID != "service-1" || principal.Kind != identity.PrincipalService || records.gotKind != identity.PrincipalService || records.gotID != "service-1" {
+		t.Fatalf("principal must be resolved by trusted kind+ID: %+v %+v", principal, records)
 	}
 }
 
@@ -102,7 +119,7 @@ func TestTrustedResolverAllowsTeamPrincipalOnItsOwnTeamForOrganizationPlan(t *te
 	current.Owner = identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: "org-1", TeamID: "team-2"}
 	records.principal = current
 	records.binding.Principal = principal
-	binding.PrincipalRef = base64.RawStdEncoding.EncodeToString([]byte("team\x00team-principal-1"))
+	binding.PrincipalRef = base64.RawURLEncoding.EncodeToString([]byte("team\x00team-principal-1"))
 	credentials.metas[0].Key.Principal = principal
 	resolver := NewTrustedResolver(records, credentials)
 	resolver.now = func() time.Time { return time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC) }
