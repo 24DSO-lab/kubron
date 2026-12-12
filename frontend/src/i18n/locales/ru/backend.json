@@ -1430,15 +1430,13 @@
   "app: session view requires a core instance": "app: для вида сессии нужен экземпляр ядра",
   "app: the core instance has no cluster manager": "app: у экземпляра ядра нет менеджера кластеров",
   "app: the core is stopped, session view was not created": "app: ядро остановлено, вид сессии не создан",
-  "backend": {
-    "organizationOwnedClusterCannotHaveTeamOwner": "Кластером, принадлежащим организации, не может владеть команда",
-    "clusterSavedButTrustedOwnerCouldNotBeReloaded": "кластер сохранён, но не удалось повторно загрузить подтверждённые сведения о владельце",
-    "invalidClusterOwner": "недопустимый владелец кластера",
-    "clusterTeamOwnerRequired": "для кластера требуется владелец-команда",
-    "resolveTrustedPrincipalOwner": "{p0}: не удалось определить подтверждённого владельца Principal: {p1}",
-    "planIdentityNoClusterOwnerResolver": "идентификация плана: отсутствует резолвер владельца кластера",
-    "planIdentityNoGrantEvaluator": "идентификация плана: отсутствует оценщик Grant",
-    "planIdentityResolveCurrentClusterOwner": "идентификация плана: не удалось определить текущего владельца кластера: {p0}",
-    "planIdentityResolvePrincipalIndependently": "идентификация плана: не удалось независимо определить Principal: {p0}"
-  }
+  "organizationOwnedClusterCannotHaveTeamOwner": "Кластером, принадлежащим организации, не может владеть команда",
+  "clusterSavedButTrustedOwnerCouldNotBeReloaded": "кластер сохранён, но не удалось повторно загрузить подтверждённые сведения о владельце",
+  "invalidClusterOwner": "недопустимый владелец кластера",
+  "clusterTeamOwnerRequired": "для кластера требуется владелец-команда",
+  "resolveTrustedPrincipalOwner": "{p0}: не удалось определить подтверждённого владельца Principal: {p1}",
+  "planIdentityNoClusterOwnerResolver": "идентификация плана: отсутствует резолвер владельца кластера",
+  "planIdentityNoGrantEvaluator": "идентификация плана: отсутствует оценщик Grant",
+  "planIdentityResolveCurrentClusterOwner": "идентификация плана: не удалось определить текущего владельца кластера: {p0}",
+  "planIdentityResolvePrincipalIndependently": "идентификация плана: не удалось независимо определить Principal: {p0}"
 }
