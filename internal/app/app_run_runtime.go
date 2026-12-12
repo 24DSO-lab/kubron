@@ -34,10 +34,15 @@ func (a *App) startRunRuntime() {
 		slog.Error("run engine: Desktop workers are not started", "error", err)
 		return
 	}
+	reviewer, err := a.newDesktopPlanBoundReviewer(graph, recorder)
+	if err != nil {
+		slog.Error("run engine: D1 Plan-bound reviewer is unavailable; Desktop workers are not started", "error", err)
+		return
+	}
 	rt, err := NewDesktopRunRuntime(DesktopRunRuntimeDeps{
 		Graph: graph, CurrentUser: a.auth.Current, UserStore: a.auth,
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
-		Recorder: recorder, Catalog: a.planCatalog,
+		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
 	}, RunRuntimeTuning{})
 	if err != nil {
 		slog.Error("run engine: Desktop workers are not started", "error", err)
