@@ -46,11 +46,11 @@ var pTargets = []authorization.TargetRef{
 }
 
 var pFacts = map[string]authorization.TargetFacts{
-	"c1": {OrgID: "org-a", TeamID: "team-a", Environment: "prod"},
-	"c2": {OrgID: "org-a", TeamID: "team-a", Environment: "staging"},
-	"c3": {OrgID: "org-a", TeamID: "team-b", Environment: "prod"},
-	"c4": {OrgID: "org-a", TeamID: "team-b", Environment: "staging"},
-	"c5": {OrgID: "org-b", TeamID: "team-x", Environment: "prod"},
+	"c1": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
+	"c2": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "staging"},
+	"c3": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "prod"},
+	"c4": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "staging"},
+	"c5": {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-x", Environment: "prod"},
 }
 
 type pRecord struct {
