@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource } from '../types'
+import { defineResource, type Item } from '../types'
 import { investigateAction } from '../investigateAction'
 import { Perm } from '../../types/auth'
 import type { k8s } from '../../../wailsjs/go/models'
@@ -16,11 +16,11 @@ import JobStatsSection from '../../components/resource/sections/JobStatsSection.
 import PodsTab from '../../components/resource/sections/PodsTab.vue'
 import { t } from '../../i18n'
 
-const jobStatus = (j: any): string => j.status || 'Running'
+const jobStatus = (j: Item<k8s.JobInfo>): string => j.status || 'Running'
 
 /** conditions теперь объекты; в колонке показываем только активные (status=True) */
-const jobConditions = (j: any): string => {
-  const active = (j.conditions ?? []).filter((c: any) => c.status === 'True').map((c: any) => c.type)
+const jobConditions = (j: Item<k8s.JobInfo>): string => {
+  const active = (j.conditions ?? []).filter(c => c.status === 'True').map(c => c.type)
   return active.length ? active.join(', ') : jobStatus(j)
 }
 
@@ -35,7 +35,7 @@ export const job = defineResource<k8s.JobInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (j: any) => j.namespace ? { id: 'namespace', ns: '', name: j.namespace } : null },
+    { ...flatNsCol, link: j => j.namespace ? { id: 'namespace', ns: '', name: j.namespace } : null },
     { key: 'completions', label: 'defs.columns.completions' },
     ageCol,
     {

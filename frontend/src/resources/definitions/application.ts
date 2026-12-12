@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource } from '../types'
+import { defineResource, type Item } from '../types'
 import type { k8s } from '../../../wailsjs/go/models'
 import { callApp } from '../wails'
 import { flatNsCol, ageCol } from './common'
@@ -13,7 +13,7 @@ import ApplicationPodsSection from '../../components/resource/sections/Applicati
 import ApplicationResourcesSection from '../../components/resource/sections/ApplicationResourcesSection.vue'
 
 /** «ready/desired» по подам всех workload-ов приложения */
-const podsText = (a: any) => {
+const podsText = (a: Item<k8s.ApplicationInfo>) => {
   const { ready, desired } = applicationReplicas(a)
   return `${ready}/${desired}`
 }
@@ -47,14 +47,14 @@ export const application = defineResource<k8s.ApplicationInfo>({
       key: 'pods',
       label: 'defs.columns.pods',
       formatter: podsText,
-      sortValue: (a: any) => applicationReplicas(a).ready,
-      colorFn: (a: any) => {
+      sortValue: a => applicationReplicas(a).ready,
+      colorFn: a => {
         const { ready, desired } = applicationReplicas(a)
         return ready >= desired ? 'var(--green)' : 'var(--yellow)'
       },
     },
     ageCol,
-    { key: 'status', label: 'common.status', colorFn: (a: any) => statusColor(a.status) },
+    { key: 'status', label: 'common.status', colorFn: a => statusColor(a.status) },
   ],
 
   headSections: [ApplicationMetricsSection],

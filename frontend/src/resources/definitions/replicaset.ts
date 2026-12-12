@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource } from '../types'
+import { defineResource, type Item } from '../types'
 import { investigateAction } from '../investigateAction'
 import { Perm } from '../../types/auth'
 import type { k8s } from '../../../wailsjs/go/models'
@@ -25,7 +25,7 @@ const kindToId: Record<string, string> = {
   CronJob: 'cronjob',
 }
 
-function controlledByLink(r: any): { id: string; ns: string; name: string } | null {
+function controlledByLink(r: Item<k8s.ReplicaSetInfo>): { id: string; ns: string; name: string } | null {
   const cb = r.controlledBy
   if (!cb) return null
   const [kind, name] = cb.split('/')
@@ -36,7 +36,7 @@ function controlledByLink(r: any): { id: string; ns: string; name: string } | nu
 }
 
 /** Статус ReplicaSet на основе подов */
-export function replicaSetStatus(rs: any): string {
+export function replicaSetStatus(rs: { desired?: number; ready?: number }): string {
   const desired = rs.desired ?? 0
   const ready = rs.ready ?? 0
   if (desired === 0) return 'Scaled to 0'
@@ -57,7 +57,7 @@ export const replicaSet = defineResource<k8s.ReplicaSetInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (r: any) => r.namespace ? { id: 'namespace', ns: '', name: r.namespace } : null },
+    { ...flatNsCol, link: r => r.namespace ? { id: 'namespace', ns: '', name: r.namespace } : null },
     { key: 'desired', label: 'defs.columns.desired' },
     { key: 'current', label: 'defs.columns.current' },
     { key: 'ready', label: 'defs.columns.ready' },

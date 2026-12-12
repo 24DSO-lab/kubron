@@ -16,7 +16,10 @@ import PodsTab from '../../components/resource/sections/PodsTab.vue'
 import { t } from '../../i18n'
 
 /** Статус DaemonSet на основе подов */
-export function daemonsetStatus(ds: any): string {
+/** Поля DaemonSet в плоском (desired, ready) и k8s-формате (desiredNumberScheduled, numberReady) */
+interface DaemonSetCounts { desired?: number; ready?: number; desiredNumberScheduled?: number; numberReady?: number }
+
+export function daemonsetStatus(ds: DaemonSetCounts): string {
   const desired = ds.desired ?? ds.desiredNumberScheduled ?? 0
   const ready = ds.ready ?? ds.numberReady ?? 0
 
@@ -37,7 +40,7 @@ export const daemonSet = defineResource<k8s.DaemonSetInfo>({
   autoRefresh: true,
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (d: any) => d.namespace ? { id: 'namespace', ns: '', name: d.namespace } : null },
+    { ...flatNsCol, link: d => d.namespace ? { id: 'namespace', ns: '', name: d.namespace } : null },
     { key: 'current', label: 'defs.columns.current' },
     { key: 'desired', label: 'defs.columns.desired' },
     { key: 'ready', label: 'defs.columns.ready' },

@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource } from '../types'
+import { defineResource, type Item } from '../types'
 import { investigateAction } from '../investigateAction'
 import { Perm } from '../../types/auth'
 import type { k8s } from '../../../wailsjs/go/models'
@@ -18,8 +18,8 @@ import RevisionsTab from '../../components/resource/sections/RevisionsTab.vue'
 import { t } from '../../i18n'
 
 /** Статус по conditions (Available + Progressing) */
-export function deploymentStatus(dep: any): string {
-  const conds: any[] = dep?.conditions ?? []
+export function deploymentStatus(dep?: { conditions?: { type: string; status: string; reason?: string }[] | null } | null): string {
+  const conds = dep?.conditions ?? []
   if (conds.length === 0) return 'Pending'
   const available = conds.find(c => c.type === 'Available')
   const progressing = conds.find(c => c.type === 'Progressing')
@@ -30,7 +30,7 @@ export function deploymentStatus(dep: any): string {
   return 'Pending'
 }
 
-function replicasSummary(d: any): string {
+function replicasSummary(d: Item<k8s.DeploymentInfo>): string {
   const desired = d.replicas ?? 0
   const ready = d.readyReplicas ?? 0
   return t('defs.deployment.replicasSummary', { desired, updated: d.updatedReplicas ?? 0, total: desired, available: ready, unavailable: Math.max(0, desired - ready) })
@@ -47,7 +47,7 @@ export const deployment = defineResource<k8s.DeploymentInfo>({
   autoRefresh: true,
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (d: any) => d.namespace ? { id: 'namespace', ns: '', name: d.namespace } : null },
+    { ...flatNsCol, link: d => d.namespace ? { id: 'namespace', ns: '', name: d.namespace } : null },
     {
       key: 'pods',
       label: 'defs.columns.pods',

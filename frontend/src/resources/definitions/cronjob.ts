@@ -22,7 +22,7 @@ export const cronJob = defineResource<k8s.CronJobInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (c: any) => c.namespace ? { id: 'namespace', ns: '', name: c.namespace } : null },
+    { ...flatNsCol, link: c => c.namespace ? { id: 'namespace', ns: '', name: c.namespace } : null },
     { key: 'schedule', label: 'defs.columns.schedule' },
     {
       key: 'suspend',

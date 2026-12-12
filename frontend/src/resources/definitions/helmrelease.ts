@@ -33,7 +33,7 @@ export const helmRelease = defineResource<k8s.HelmReleaseInfo, k8s.HelmReleaseDe
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (h: any) => h.namespace ? { id: 'namespace', ns: '', name: h.namespace } : null },
+    { ...flatNsCol, link: h => h.namespace ? { id: 'namespace', ns: '', name: h.namespace } : null },
     { key: 'chartVersion', label: 'defs.columns.chartVersion' },
     { key: 'appVersion', label: 'defs.columns.appVersion' },
     { key: 'revision', label: 'defs.columns.revision' },
@@ -104,7 +104,7 @@ actions: [
           ctx.notifySuccess(t('defs.helmRelease.uninstalled', { name: r.name }))
           ctx.closeDetail()
           await ctx.reload()
-        } catch (e: any) {
+        } catch (e) {
           ctx.notifyError(t('defs.helmRelease.uninstallError', { message: errorText(e) }))
         }
       },

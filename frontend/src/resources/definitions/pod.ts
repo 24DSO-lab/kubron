@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource } from '../types'
+import { defineResource, type Item } from '../types'
 import { investigateAction } from '../investigateAction'
 import { Perm } from '../../types/auth'
 import type { k8s as models } from '../../../wailsjs/go/models'
@@ -24,7 +24,7 @@ import { can } from '../../composables/useAuth'
 
 const k8s = useK8s()
 
-function podStatus(p: any): string {
+function podStatus(p: Item<models.PodInfo>): string {
   return p.status || 'Unknown'
 }
 
@@ -40,7 +40,7 @@ const kindToId: Record<string, string> = {
   Service: 'service',
 }
 
-function controlledByLink(p: any): { id: string; ns: string; name: string } | null {
+function controlledByLink(p: Item<models.PodInfo>): { id: string; ns: string; name: string } | null {
   const cb = p.controlledBy
   if (!cb) return null
   const [kind, name] = cb.split('/')
@@ -61,7 +61,7 @@ export const pod = defineResource<models.PodInfo, models.PodDetail>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (p: any) => p.namespace ? { id: 'namespace', ns: '', name: p.namespace } : null },
+    { ...flatNsCol, link: p => p.namespace ? { id: 'namespace', ns: '', name: p.namespace } : null },
     podCpuCol,
     podMemoryCol,
     {
@@ -76,14 +76,14 @@ export const pod = defineResource<models.PodInfo, models.PodDetail>({
       formatter: podStatus,
       colorFn: p => statusColor(podStatus(p)),
     },
-    { key: 'restarts', label: 'defs.columns.restarts', sortValue: (p: any) => Number.parseInt(p.restarts, 10) },
+    { key: 'restarts', label: 'defs.columns.restarts', sortValue: p => Number.parseInt(String(p.restarts), 10) },
     ageCol,
-    { key: 'node', label: 'defs.columns.node', link: (p: any) => p.node ? { id: 'node', ns: '', name: p.node } : null },
+    { key: 'node', label: 'defs.columns.node', link: p => p.node ? { id: 'node', ns: '', name: p.node } : null },
     {
       key: 'controlledBy',
       label: 'defs.columns.controller',
       className: 'ns-label',
-      formatter: (p: any) => p.controlledBy?.split('/')[0] || '—',
+      formatter: p => p.controlledBy?.split('/')[0] || '—',
       link: controlledByLink,
     },
     { key: 'qos', label: 'defs.columns.qos' },

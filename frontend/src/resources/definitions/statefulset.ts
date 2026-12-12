@@ -17,7 +17,7 @@ import PodAntiAffinitySection from '../../components/resource/sections/PodAntiAf
 import PodsTab from '../../components/resource/sections/PodsTab.vue'
 import { t } from '../../i18n'
 
-function stsStatus(s: any): string {
+function stsStatus(s: { replicas?: number; readyReplicas?: number }): string {
   const desired = s.replicas ?? 0
   const ready = s.readyReplicas ?? 0
   if (desired === 0) return 'Scaled to 0'
@@ -37,7 +37,7 @@ export const statefulSet = defineResource<k8s.StatefulSetInfo>({
   autoRefresh: true,
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (s: any) => s.namespace ? { id: 'namespace', ns: '', name: s.namespace } : null },
+    { ...flatNsCol, link: s => s.namespace ? { id: 'namespace', ns: '', name: s.namespace } : null },
     {
       key: 'pods',
       label: 'defs.columns.pods',

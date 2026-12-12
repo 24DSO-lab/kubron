@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource } from '../types'
+import { defineResource, type Item } from '../types'
 import { investigateAction } from '../investigateAction'
 import type { k8s } from '../../../wailsjs/go/models'
 import { callApp } from '../wails'
@@ -18,13 +18,19 @@ import { t } from '../../i18n'
 import { errorText } from '../../composables/errorText'
 import { hasCapability } from '../../composables/useCapabilities'
 
+/** Полоска использования ресурса узла (метрики Prometheus): процент, занято, всего */
+interface UsageBar { pct: number; used: number; total: number }
+
+/** Строка списка узлов: поля NodeInfo плюс использование, которое onLoaded подмешивает, когда приходят метрики */
+type NodeRow = k8s.NodeInfo & { usage?: { cpu: UsageBar; memory: UsageBar; disk: UsageBar } }
+
 /** Цвет Conditions: зелёный — Ready без проблем, жёлтый — Ready с pressure, красный — NotReady */
-const conditionsColor = (n: any): string => {
+const conditionsColor = (n: Item<NodeRow>): string => {
   if (n.status !== 'Ready') return 'var(--red)'
   return n.conditions === 'Ready' ? 'var(--green)' : 'var(--yellow)'
 }
 
-export const node = defineResource<k8s.NodeInfo, k8s.NodeDetail>({
+export const node = defineResource<NodeRow, k8s.NodeDetail>({
   id: 'node',
   kind: 'Node',
   view: 'nodes',
@@ -38,8 +44,8 @@ export const node = defineResource<k8s.NodeInfo, k8s.NodeDetail>({
   columns: [
     flatNameCol,
     { key: 'cpu', label: 'defs.columns.cpu', width: 100, component: NodeUsageCell },
-    { key: 'memory', label: 'defs.columns.memory', width: 100, component: NodeUsageCell, sortValue: (n: any) => n.usage?.memory?.pct },
-    { key: 'disk', label: 'defs.columns.disk', width: 100, component: NodeUsageCell, sortValue: (n: any) => n.usage?.disk?.pct },
+    { key: 'memory', label: 'defs.columns.memory', width: 100, component: NodeUsageCell, sortValue: n => n.usage?.memory?.pct },
+    { key: 'disk', label: 'defs.columns.disk', width: 100, component: NodeUsageCell, sortValue: n => n.usage?.disk?.pct },
     { key: 'taints', label: 'defs.columns.taints', width: 80 },
     // kubectl показывает <none> для worker, в списке оставляем пусто
     { key: 'roles', label: 'defs.columns.roles', formatter: n => (n.roles === '<none>' ? '' : n.roles) },
@@ -50,9 +56,9 @@ export const node = defineResource<k8s.NodeInfo, k8s.NodeDetail>({
 
   // Использование CPU / памяти / диска подмешивается к строкам, когда придут метрики
   onLoaded: async items => {
-    let list: any[] = []
+    let list: k8s.NodeMetrics[] = []
     try {
-      list = ((await callApp('GetNodeMetrics')) as any[]) ?? []
+      list = (await callApp('GetNodeMetrics')) ?? []
     } catch {
       /* стек метрик не установлен или Prometheus недоступен: список остаётся без полосок */
     }
@@ -69,7 +75,7 @@ export const node = defineResource<k8s.NodeInfo, k8s.NodeDetail>({
           disk: { pct: m.diskPercent, used: m.diskUsedBytes, total: m.diskTotalBytes },
         },
       }
-    }) as any[]
+    })
   },
 
   // Панель: Metrics -> Labels -> Annotations -> properties -> sections (Taints, Conditions)
@@ -109,7 +115,7 @@ export const node = defineResource<k8s.NodeInfo, k8s.NodeDetail>({
         try {
           const s = await callApp('StartNodeShell', n.name)
           await ctx.openAttach(s.namespace, s.pod, s.container)
-        } catch (e: any) {
+        } catch (e) {
           ctx.notifyError(t('defs.node.shellError', { error: errorText(e) }))
         }
       },
