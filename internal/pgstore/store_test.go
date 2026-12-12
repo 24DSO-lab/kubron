@@ -395,6 +395,9 @@ func TestRekeyAndCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Close()
+	if err := n.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	rep, err := n.Rekey(context.Background())
 	if err != nil || rep.Clusters != 2 || rep.Tokens != 1 {
 		t.Fatalf("%+v %v", rep, err)
@@ -409,6 +412,9 @@ func TestRekeyAndCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
+	if err := m.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if b, err := m.Clusters().Kubeconfig("b"); err != nil || string(b) != "kc-b" {
 		t.Errorf("%q %v", b, err)
 	}
