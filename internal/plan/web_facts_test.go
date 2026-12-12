@@ -146,7 +146,6 @@ func TestWebNoApplicablePolicyRemainsObserveAndDeny(t *testing.T) {
 	}
 }
 
-
 type webFactsAuditStub struct{}
 
 func (webFactsAuditStub) AppendIntent(context.Context, audit.CriticalIntent) error   { return nil }
@@ -277,4 +276,3 @@ func TestWebTechnicalIdentityRejectsCredentialForDifferentPrincipal(t *testing.T
 		t.Fatalf("foreign credential principal must fail closed, got %v", err)
 	}
 }
-
