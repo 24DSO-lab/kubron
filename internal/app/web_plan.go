@@ -111,6 +111,17 @@ func (r webIdentityStateReader) GetPrincipalState(ctx context.Context, principal
 	return resolved.State, nil
 }
 
+func (r webIdentityStateReader) GetPrincipalRevision(ctx context.Context, principal identity.PrincipalRef) (uint64, error) {
+	if r.identities == nil {
+		return 0, authorization.ErrUnavailable
+	}
+	resolved, err := r.identities.Resolve(ctx, principal)
+	if err != nil || resolved.Revision == 0 {
+		return 0, authorization.ErrUnavailable
+	}
+	return resolved.Revision, nil
+}
+
 func (r webIdentityStateReader) GetPrincipalOwner(ctx context.Context, principal identity.PrincipalRef) (identity.OwnerScope, error) {
 	if r.identities == nil {
 		return identity.OwnerScope{}, authorization.ErrUnavailable
