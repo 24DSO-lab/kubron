@@ -249,7 +249,7 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	case err != nil:
 		return GrantDecision{}, unavailable("ownership resolver")
 	}
-	if !validID(facts.OrgID) || facts.OwnerKind.Validate() != nil ||
+	if !validID(facts.OrgID) || (facts.OwnerKind != identity.OwnerOrganization && facts.OwnerKind != identity.OwnerTeam) ||
 		(facts.OwnerKind == identity.OwnerOrganization && facts.TeamID != "") ||
 		(facts.OwnerKind == identity.OwnerTeam && !validID(facts.TeamID)) ||
 		(facts.Environment != "" && !validID(facts.Environment)) {
