@@ -1436,7 +1436,7 @@
   "plan identity: no grant evaluator": "plan identity: не задан оценщик полномочий",
   "plan identity: resolve current cluster owner: {p0}": "plan identity: получение текущего владельца кластера: {p0}",
   "plan identity: resolve principal independently: {p0}": "plan identity: независимое получение субъекта: {p0}",
-  "app: root core instance is not set": "корневой экземпляр ядра не задан",
-  "app: root instance has no cluster manager": "у корневого экземпляра нет менеджера кластеров",
-  "app: core is stopped; session view was not created": "ядро остановлено; вид сессии не создан"
+  "sessionRootInstanceMissing": "app: корневой экземпляр ядра не задан",
+  "sessionRootClusterManagerMissing": "app: у корневого экземпляра нет менеджера кластеров",
+  "sessionCoreStopped": "app: ядро остановлено; вид сессии не создан"
 }
