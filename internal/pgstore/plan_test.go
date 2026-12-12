@@ -117,12 +117,12 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "initiator"}
 	identityAuditID := "audit-identity-" + id
 	bindingAuditID := "audit-binding-" + id
-	appendDomainOutcome := func(eventID, mutationID, action, resourceType, resourceID, clusterID string) {
+	appendDomainOutcome := func(eventID, mutationID, action, resourceType, resourceID, clusterID, auditTeamID string) {
 		digest := plan.Digest([]byte(eventID))
 		if err := s.CriticalRecorder().AppendIntent(ctx, audit.CriticalIntent{
 			EventID: eventID, MutationID: mutationID, RequestDigest: digest,
 			ActorKind: string(actor.Kind), ActorID: actor.ID, OrgID: owner.OrganizationID,
-			TeamID: owner.TeamID, ClusterID: clusterID, Action: action,
+			TeamID: auditTeamID, ClusterID: clusterID, Action: action,
 			ResourceType: resourceType, ResourceID: resourceID, OccurredAt: now,
 		}); err != nil {
 			t.Fatal(err)
@@ -133,8 +133,8 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 			t.Fatal(err)
 		}
 	}
-	appendDomainOutcome(identityAuditID, "identity-mutation-"+id, "identity.create", "identity", principalID, "")
-	appendDomainOutcome(bindingAuditID, "binding-mutation-"+id, "identity.assign-credential", "binding", bindingID, "cluster-1")
+	appendDomainOutcome(identityAuditID, "identity-mutation-"+id, "identity.create", "identity", principalID, "", principal.TeamID)
+	appendDomainOutcome(bindingAuditID, "binding-mutation-"+id, "identity.assign-credential", "binding", bindingID, "cluster-1", principal.TeamID)
 	ident := identity.Identity{
 		Ref: principal, Owner: identityOwner, DisplayName: "Plan fixture identity", State: identity.IdentityActive,
 		Revision: 1, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
@@ -175,7 +175,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 	}
 
 	credentialAuditID := "audit-credential-" + id
-	appendDomainOutcome(credentialAuditID, "credential-mutation-"+id, "credential.put", "credential", bindingID, "cluster-1")
+	appendDomainOutcome(credentialAuditID, "credential-mutation-"+id, "credential.put", "credential", bindingID, "cluster-1", principal.TeamID)
 	credentialKey := credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: bindingID}
 	credentialMeta, err := s.Credentials().Put(ctx, credential.Record{
 		Meta:   credential.Meta{Key: credentialKey, Kind: credential.KindStatic, LastAuditEventID: credentialAuditID},
@@ -187,7 +187,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 
 	grantID := "grant-" + id
 	grantAuditID := "audit-grant-" + id
-	appendDomainOutcome(grantAuditID, "grant-mutation-"+id, "authorization.grant.create", "authorization-grant", grantID, "cluster-1")
+	appendDomainOutcome(grantAuditID, "grant-mutation-"+id, "authorization.grant.create", "authorization-grant", grantID, "cluster-1", principal.TeamID)
 	grant := authorization.Grant{
 		ID: grantID, Principal: principal,
 		Actions: []authorization.OperationAction{{OperationID: "op.test", ActionID: "action.test"}},
@@ -220,7 +220,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 	if principal.Kind == identity.PrincipalService && clusterOwner.Kind == target.OwnerTeam {
 		delegationID = "delegation-" + id
 		delegationAuditID := "audit-delegation-" + id
-		appendDomainOutcome(delegationAuditID, "delegation-mutation-"+id, "authorization.delegation.create", "authorization-delegation", delegationID, "cluster-1")
+		appendDomainOutcome(delegationAuditID, "delegation-mutation-"+id, "authorization.delegation.create", "authorization-delegation", delegationID, "cluster-1", clusterTeam)
 		delegation := authorization.Delegation{
 			ID: delegationID, OrgID: owner.OrganizationID, OwnerTeamID: clusterTeam, ServicePrincipal: principal,
 			Actions: []authorization.OperationAction{{OperationID: "op.test", ActionID: "action.test"}},
