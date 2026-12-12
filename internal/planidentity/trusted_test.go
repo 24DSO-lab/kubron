@@ -84,6 +84,33 @@ func TestTrustedResolverDoesNotInferServicePrincipalOwnerFromTeamPlan(t *testing
 	}
 }
 
+func TestTrustedResolverAllowsTeamPrincipalOnItsOwnTeamForOrganizationPlan(t *testing.T) {
+	owner, binding, records, credentials := trustedFixture()
+	principal := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-1", OrgID: "org-1", TeamID: "team-2"}
+	current := records.principal
+	current.Ref = principal
+	current.Owner = identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: "org-1", TeamID: "team-2"}
+	records.principal = current
+	records.binding.Principal = principal
+	binding.PrincipalRef = base64.RawStdEncoding.EncodeToString([]byte("team\x00team-principal-1"))
+	credentials.metas[0].Key.Principal = principal
+	resolver := NewTrustedResolver(records, credentials)
+	resolver.now = func() time.Time { return time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC) }
+	got, err := resolver.ResolvePlanIdentity(context.Background(), owner, binding)
+	if err != nil {
+		t.Fatalf("TeamPrincipal must resolve from its own trusted Team owner for an Organization Plan: %v", err)
+	}
+	if got != principal || records.gotKind != identity.PrincipalTeam || records.gotID != principal.ID {
+		t.Fatalf("wrong TeamPrincipal resolved: %+v %+v", got, records)
+	}
+
+	// A Team-owned Plan cannot borrow a different Team's TeamPrincipal.
+	otherTeamPlan := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	if _, err := resolver.ResolvePlanIdentity(context.Background(), otherTeamPlan, binding); !errors.Is(err, ErrIdentityMismatch) {
+		t.Fatalf("cross-Team Plan borrowed TeamPrincipal: %v", err)
+	}
+}
+
 func TestTrustedResolverFailsClosedForEveryMismatch(t *testing.T) {
 	cases := map[string]func(*plan.OwnerScope, *plan.IdentityBinding, *identityRecordsStub, *credentialListStub){
 		"principal ref mismatch": func(_ *plan.OwnerScope, b *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
