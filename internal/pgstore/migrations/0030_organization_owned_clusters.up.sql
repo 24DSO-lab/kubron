@@ -61,10 +61,8 @@ ALTER TABLE clusters ADD CONSTRAINT clusters_team_org_fkey
 CREATE UNIQUE INDEX clusters_org_name_key
     ON clusters (org_id, lower(display_name)) WHERE team_id IS NULL;
 
--- Cluster metadata and ownership changes are security-relevant facts.
-CREATE TRIGGER clusters_revision_fence
-    AFTER INSERT OR UPDATE OR DELETE ON clusters
-    FOR EACH ROW EXECUTE FUNCTION kubron_fence_row_change();
+-- The clusters_revision_fence trigger was installed by migration 0020. Its function is
+-- replaced below so the existing trigger continues to advance the Organization fence.
 
 -- Cluster-owned credentials resolve their Organization directly from the trusted cluster row.
 CREATE OR REPLACE FUNCTION kubron_fence_cluster_owned_row_change() RETURNS trigger LANGUAGE plpgsql AS $fence_fn$
