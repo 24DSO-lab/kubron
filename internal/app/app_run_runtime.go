@@ -34,7 +34,7 @@ func (a *App) startRunRuntime() {
 		slog.Error("run engine: Desktop workers are not started", "error", err)
 		return
 	}
-	reviewer, err := a.newDesktopPlanBoundReviewer(graph, recorder)
+	reviewer, err := a.newDesktopPlanBoundReviewer(graph)
 	if err != nil {
 		slog.Error("run engine: D1 Plan-bound reviewer is unavailable; Desktop workers are not started", "error", err)
 		return
