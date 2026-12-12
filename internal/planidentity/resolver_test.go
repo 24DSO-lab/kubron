@@ -46,7 +46,7 @@ func testResolver(snapshots SnapshotResolver, identities TrustedIdentityResolver
 				req.Target.ClusterID != "cluster-1" || req.Target.UID != "uid-1" {
 				return authorization.GrantDecision{}, authorization.ErrInvalid
 			}
-			return authorization.GrantDecision{Granted: true}, nil
+			return authorization.GrantDecision{Granted: true, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{1}}, nil
 		}))
 }
 
@@ -77,7 +77,9 @@ func resolverFixture(t *testing.T) (plan.Plan, target.TargetSnapshot, engine.Act
 		Operation:      plan.OperationPayload{Operation: plan.OperationRef{ID: "operation-1", Version: 1}, Actions: []plan.ActionInput{{Action: ref, SchemaVersion: 1, CanonicalInputs: []byte(`{"expectedReplicas":2,"replicas":3}`), InputDigest: plan.Digest([]byte("input"))}}},
 		CatalogVersion: plan.Digest([]byte("catalog")), Target: plan.TargetBinding{SnapshotRef: snapshot.ID, SnapshotDigest: plan.Digest(rawSnapshot)},
 		Identities: []plan.IdentityBinding{binding}, Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}, TriggerKind: "manual", CreatedAt: now},
-		Revisions: plan.RevisionVector{FenceDomain: "organization", FenceRevision: 1, Items: []plan.Revision{{Domain: "target", Ref: "snapshot-1", Value: 1}}},
+		Revisions: plan.RevisionVector{FenceDomain: "organization", FenceRevision: 1, Items: []plan.Revision{
+			{Domain: "target", Ref: "snapshot-1", Value: 1}, {Domain: "grant", Ref: "grant-1", Value: 1},
+		}},
 		Policy:    plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: string(autonomy.Assisted), Risk: 10},
 		Approvals: plan.ApprovalRequirements{Quorum: 1}, Expiry: plan.ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour)}}
 	digest, err := plan.PayloadDigest(payload)
