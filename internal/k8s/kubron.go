@@ -38,6 +38,9 @@ type ClusterMeta struct {
 	Environment string `json:"environment"`
 	// TeamID — команда-владелец (только сервисное хранилище; в файловом пусто).
 	TeamID string `json:"teamId,omitempty"`
+	// OrganizationOwned explicitly selects the Organization as cluster owner in service storage.
+	// It is separate from TeamID omission, which retains the legacy default-Team behavior.
+	OrganizationOwned bool `json:"organizationOwned,omitempty"`
 	// Mode — способ подключения: kubeconfig (пусто), in-cluster, oidc-password (только сервисное хранилище).
 	Mode string `json:"mode,omitempty"`
 	// ArgoURL — опубликованный адрес Argo CD; пусто — открытие через port-forward или прокси (ADR-0017).
