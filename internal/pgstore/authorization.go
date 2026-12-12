@@ -49,6 +49,17 @@ func (b *AuthorizationBackend) begin(ctx context.Context, orgID string) (pgx.Tx,
 	return tx, nil
 }
 
+// advanceAuthorizationFence makes grant/delegation mutations visible to Plan Commit's
+// organization revision fence in the same transaction as the record revision update.
+func advanceAuthorizationFence(ctx context.Context, tx pgx.Tx, orgID string) error {
+	tag, err := tx.Exec(ctx, `UPDATE organization_revision_fences
+		SET revision=revision+1 WHERE organization_id=$1 AND revision < 9223372036854775807`, orgID)
+	if err != nil || tag.RowsAffected() != 1 {
+		return authorization.ErrUnavailable
+	}
+	return nil
+}
+
 func finishAuthorizationTx(ctx context.Context, tx pgx.Tx, operationErr error) error {
 	if operationErr != nil {
 		_ = tx.Rollback(context.Background())
@@ -202,6 +213,10 @@ func (b *AuthorizationBackend) CreateGrant(ctx context.Context, in authorization
 		}
 		return authorization.Grant{}, authorization.ErrUnavailable
 	}
+	if err := advanceAuthorizationFence(ctx, tx, in.Principal.OrgID); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Grant{}, err
+	}
 	if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 		return authorization.Grant{}, err
 	}
@@ -291,6 +306,10 @@ func (b *AuthorizationBackend) UpdateGrant(ctx context.Context, in authorization
 		_ = tx.Rollback(context.Background())
 		return authorization.Grant{}, err
 	}
+	if err := advanceAuthorizationFence(ctx, tx, cur.Principal.OrgID); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Grant{}, err
+	}
 	if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 		return authorization.Grant{}, err
 	}
@@ -342,6 +361,10 @@ func (b *AuthorizationBackend) RevokeGrant(ctx context.Context, id string, expec
 	cur.Revision++
 	cur.LastMutationID, cur.LastAuditEventID = mutationID, auditEventID
 	if err := saveGrant(ctx, tx, cur); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Grant{}, err
+	}
+	if err := advanceAuthorizationFence(ctx, tx, orgID); err != nil {
 		_ = tx.Rollback(context.Background())
 		return authorization.Grant{}, err
 	}
@@ -412,6 +435,10 @@ func (b *AuthorizationBackend) CreateDelegation(ctx context.Context, in authoriz
 			return authorization.Delegation{}, authorization.ErrConflict
 		}
 		return authorization.Delegation{}, authorization.ErrUnavailable
+	}
+	if err := advanceAuthorizationFence(ctx, tx, in.OrgID); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Delegation{}, err
 	}
 	if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 		return authorization.Delegation{}, err
@@ -503,6 +530,10 @@ func (b *AuthorizationBackend) UpdateDelegation(ctx context.Context, in authoriz
 		_ = tx.Rollback(context.Background())
 		return authorization.Delegation{}, err
 	}
+	if err := advanceAuthorizationFence(ctx, tx, cur.OrgID); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Delegation{}, err
+	}
 	if err := finishAuthorizationTx(ctx, tx, nil); err != nil {
 		return authorization.Delegation{}, err
 	}
@@ -554,6 +585,10 @@ func (b *AuthorizationBackend) RevokeDelegation(ctx context.Context, id string, 
 	cur.Revision++
 	cur.LastMutationID, cur.LastAuditEventID = mutationID, auditEventID
 	if err := saveDelegation(ctx, tx, cur); err != nil {
+		_ = tx.Rollback(context.Background())
+		return authorization.Delegation{}, err
+	}
+	if err := advanceAuthorizationFence(ctx, tx, orgID); err != nil {
 		_ = tx.Rollback(context.Background())
 		return authorization.Delegation{}, err
 	}
