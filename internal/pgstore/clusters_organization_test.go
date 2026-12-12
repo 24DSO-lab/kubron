@@ -39,6 +39,35 @@ func TestClustersSaveCannotReassignExistingOrganizationOwner(t *testing.T) {
 	}
 }
 
+func TestClustersDatabaseRejectsOwnershipTransferWithinOrganization(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	clusters := s.Clusters()
+	if err := clusters.Save(&Cluster{
+		ID: "immutable-team-owner", DisplayName: "Team cluster", TeamID: s.teamID,
+	}, []byte("team kubeconfig")); err != nil {
+		t.Fatalf("create Team-owned cluster: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE clusters SET team_id=NULL WHERE id=$1 AND org_id=$2`,
+		"immutable-team-owner", s.orgID); err == nil {
+		t.Fatal("database allowed Team-owned Cluster to become Organization-owned")
+	}
+	if err := clusters.Save(&Cluster{
+		ID: "immutable-org-owner", DisplayName: "Organization cluster", OrganizationOwned: true,
+	}, []byte("organization kubeconfig")); err != nil {
+		t.Fatalf("create Organization-owned cluster: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE clusters SET team_id=$1 WHERE id=$2 AND org_id=$3`,
+		s.teamID, "immutable-org-owner", s.orgID); err == nil {
+		t.Fatal("database allowed Organization-owned Cluster to become Team-owned")
+	}
+	var teamID *string
+	if err := s.pool.QueryRow(ctx, `SELECT team_id FROM clusters WHERE id=$1 AND org_id=$2`,
+		"immutable-org-owner", s.orgID).Scan(&teamID); err != nil || teamID != nil {
+		t.Fatalf("Organization owner changed after rejected transfer: teamID=%v err=%v", teamID, err)
+	}
+}
+
 func TestClustersOrganizationOwnedRoundTrip(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	c := s.Clusters()
