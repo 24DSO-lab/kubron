@@ -273,9 +273,9 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 	if _, err := s.AuthorizationBackend().CreateDelegation(ctx, authorization.Delegation{
 		ID: "phase3-fence-serialization-delegation", OrgID: s.orgID, OwnerTeamID: s.teamID,
 		ServicePrincipal: principal.Ref, PrincipalRevision: principal.Revision,
-		Actions:          []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
-		Targets:          authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
-		State:            authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
+		State:   authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "phase3-delegation-create", LastAuditEventID: "phase3-delegation-audit",
 	}); err != nil {
 		t.Fatal(err)
