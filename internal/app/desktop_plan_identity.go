@@ -5,13 +5,19 @@ package app
 
 import (
 	"context"
+	"errors"
+	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -19,8 +25,8 @@ import (
 )
 
 // desktopIdentityAdminAuthorizer keeps identity administration behind the existing Desktop RBAC.
-// The runtime uses identity.Service only for trusted reads today; the same service cannot acquire
-// mutation authority from a background worker or a UI-provided actor.
+// The runtime uses identity.Service for trusted reads; background execution does not gain mutation
+// authority from a UI-provided actor.
 type desktopIdentityAdminAuthorizer struct{ app *App }
 
 func (a desktopIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, actor identity.ActorRef, _ identity.AdminAction, owner identity.OwnerScope) error {
@@ -37,7 +43,6 @@ func (a desktopIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Conte
 }
 
 // desktopIdentityClusterOwners adapts the existing trusted cluster catalog ownership resolver.
-// No ownership field is accepted from a Plan or a renderer.
 type desktopIdentityClusterOwners struct{ owners target.OwnershipResolver }
 
 func (r desktopIdentityClusterOwners) ResolveClusterOwner(ctx context.Context, clusterID string) (identity.OwnerScope, error) {
@@ -73,15 +78,84 @@ func (r desktopPlanSnapshotResolver) ResolveSnapshot(ctx context.Context, ref st
 	return snapshot, nil
 }
 
-// newDesktopPlanBoundReviewer composes the shared D1 resolver, credential metadata resolver,
-// Plan-bound Kubernetes client provider and RBAC reviewer over the process-owned Phase 3 graph.
+// desktopAuthorizationOwners resolves owner and environment from the same fenced cluster catalog read.
+type desktopAuthorizationOwners struct {
+	clusters k8s.ClusterStore
+	owners   target.OwnershipResolver
+	coord    *revisioncoord.Coordinator
+}
+
+func (r desktopAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref authorization.TargetRef) (authorization.TargetFacts, error) {
+	if ctx.Err() != nil || r.clusters == nil || r.owners == nil || r.coord == nil || ref.Validate() != nil {
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	var facts authorization.TargetFacts
+	err := r.coord.WithExclusive(ctx, func(locked context.Context) error {
+		owner, err := r.owners.ResolveClusterOwner(locked, ref.ClusterID)
+		if err != nil {
+			return authorization.ErrUnavailable
+		}
+		meta, err := r.clusters.Get(ref.ClusterID)
+		if err != nil || meta == nil || meta.ID != ref.ClusterID || meta.TeamID != owner.TeamID {
+			return authorization.ErrUnavailable
+		}
+		kind := identity.OwnerOrganization
+		if owner.TeamID != "" {
+			kind = identity.OwnerTeam
+		}
+		facts = authorization.TargetFacts{
+			OrgID: owner.OrgID, OwnerKind: kind, TeamID: owner.TeamID, Environment: meta.Environment,
+		}
+		return nil
+	})
+	if err != nil {
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	return facts, nil
+}
+
+type desktopPrincipalOwners struct{ identities interface {
+	ResolveByID(context.Context, identity.PrincipalKind, string) (identity.Identity, error)
+} }
+
+func (r desktopPrincipalOwners) GetPrincipalOwner(ctx context.Context, principal identity.PrincipalRef) (identity.OwnerScope, error) {
+	if r.identities == nil || ctx.Err() != nil || principal.Validate() != nil {
+		return identity.OwnerScope{}, authorization.ErrUnavailable
+	}
+	current, err := r.identities.ResolveByID(ctx, principal.Kind, principal.ID)
+	if err != nil || current.Ref != principal || current.Owner.Validate() != nil {
+		return identity.OwnerScope{}, authorization.ErrUnavailable
+	}
+	return current.Owner, nil
+}
+
+type desktopActionFactsResolver struct{ catalog *actioncatalog.Catalog }
+
+func (r desktopActionFactsResolver) ResolveActionFacts(ctx context.Context, operationID, actionID string) (authorization.ActionFacts, error) {
+	if ctx.Err() != nil || r.catalog == nil {
+		return authorization.ActionFacts{}, authorization.ErrUnavailable
+	}
+	facts, err := r.catalog.ActionFactsForIDs(operationID, actionID)
+	if errors.Is(err, actioncatalog.ErrNotFound) {
+		return authorization.ActionFacts{}, authorization.ErrNotFound
+	}
+	if err != nil || facts.Historical {
+		return authorization.ActionFacts{}, authorization.ErrUnavailable
+	}
+	return authorization.ActionFacts{Destructive: facts.Risk.Destructive}, nil
+}
+
+// newDesktopPlanBoundReviewer composes the shared D1 resolver, grant/delegation evaluator,
+// credential metadata resolver, Plan-bound Kubernetes client provider and RBAC reviewer.
 func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store, recorder audit.CriticalRecorder) (engineReviewer, error) {
-	if a == nil || graph == nil || graph.Identity == nil || graph.Target == nil || graph.Plans == nil ||
-		recorder == nil || a.store == nil || a.k8sMgr == nil || a.broker == nil {
+	if a == nil || graph == nil || graph.Identity == nil || graph.Target == nil || graph.Authorization == nil ||
+		graph.Credentials == nil || graph.Plans == nil || graph.Coord == nil ||
+		recorder == nil || a.store == nil || a.k8sMgr == nil || a.broker == nil || a.planCatalog == nil {
 		return nil, plan.ErrUnavailable
 	}
+	owners := store.NewTargetOwnership(a.store)
 	ids, err := identity.NewService(graph.Identity, recorder,
-		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: store.NewTargetOwnership(a.store)})
+		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: owners})
 	if err != nil {
 		return nil, err
 	}
@@ -98,8 +172,23 @@ func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store, recorder audi
 	if !ok {
 		return nil, plan.ErrUnavailable
 	}
+	outcomes, ok := recorder.(authorization.OutcomeReader)
+	if !ok {
+		return nil, plan.ErrUnavailable
+	}
+	grants, err := authorization.NewEvaluator(authorization.Deps{
+		Grants: graph.Authorization, Delegations: graph.Authorization,
+		Owners: desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: owners, coord: graph.Coord},
+		Principals: authorization.NewIdentityStateReader(ids),
+		PrincipalOwners: desktopPrincipalOwners{identities: ids},
+		Actions: desktopActionFactsResolver{catalog: a.planCatalog},
+		Outcomes: outcomes, Clock: authorization.ClockFunc(time.Now),
+	})
+	if err != nil {
+		return nil, err
+	}
 	trusted := planidentity.NewTrustedResolver(ids, credentials)
-	resolver := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, trusted)
+	resolver := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, trusted, owners, grants)
 	clients := planidentity.NewClientProvider(a.k8sMgr, a.broker, trusted)
 	return planidentity.NewRBACReviewer(committedPlans{plans: graph.Plans}, resolver, clients), nil
 }
