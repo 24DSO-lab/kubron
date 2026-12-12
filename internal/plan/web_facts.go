@@ -206,7 +206,7 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		grant, err := r.d.Grants.EvaluateKubronGrant(ctx, authorization.GrantRequest{
 			Principal: principal, OperationID: operation.Operation.ID, ActionID: action.ID, Target: targetRef,
 		})
-		if err != nil || !validWebGrantDecision(grant, binding.PrincipalRevision) {
+		if err != nil || !validWebGrantDecision(grant, identityBinding.PrincipalRevision) {
 			return TrustedPlanFacts{}, ErrForbidden
 		}
 		for i, id := range grant.GrantIDs {
