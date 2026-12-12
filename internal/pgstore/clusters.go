@@ -184,9 +184,9 @@ func (c *Clusters) SaveWithSecret(cl *Cluster, kubeconfig, secret []byte) error 
 				context_name = $7, mode = $8, argo_url = $11, updated_at = now(),
 				secret_enc = COALESCE($9::bytea, secret_enc),
 				secret_key_id = CASE WHEN $9::bytea IS NULL THEN secret_key_id ELSE $10::text END
-			WHERE id = $1 AND org_id = $12`,
+			WHERE id = $1 AND org_id = $12 AND (NOT $13 OR team_id IS NULL)`,
 			cl.ID, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
-			secEnc, secKeyID, cl.ArgoURL, c.s.orgID)
+			secEnc, secKeyID, cl.ArgoURL, c.s.orgID, cl.OrganizationOwned)
 		if err != nil {
 			return clusterErr(cl, err)
 		}
@@ -204,7 +204,7 @@ func (c *Clusters) SaveWithSecret(cl *Cluster, kubeconfig, secret []byte) error 
 			kubeconfig_enc = EXCLUDED.kubeconfig_enc, key_id = EXCLUDED.key_id,
 			secret_enc = COALESCE(EXCLUDED.secret_enc, clusters.secret_enc),
 			secret_key_id = CASE WHEN EXCLUDED.secret_enc IS NULL THEN clusters.secret_key_id ELSE EXCLUDED.secret_key_id END
-		WHERE clusters.org_id = EXCLUDED.org_id`,
+		WHERE clusters.org_id = EXCLUDED.org_id AND (EXCLUDED.team_id IS NOT NULL OR clusters.team_id IS NULL)`,
 		cl.ID, c.s.orgID, team, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
 		enc, keyID, secEnc, secKeyID, added, cl.ArgoURL)
 	if err == nil && tag.RowsAffected() == 0 {
