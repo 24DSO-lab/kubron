@@ -75,6 +75,7 @@ type DelegationReader interface {
 }
 
 // TargetFacts — доверенные факты о цели из серверного каталога (ADR-0012). Не принимаются от клиента.
+// TeamID пуст только для конкретного Organization-owned Cluster; это не wildcard и не отсутствие owner.
 type TargetFacts struct {
 	OrgID       string
 	TeamID      string
@@ -83,7 +84,7 @@ type TargetFacts struct {
 
 // OwnershipResolver возвращает ТЕКУЩИЕ факты владения целью. Контракт ошибок: ErrNotFound — цель неизвестна;
 // ErrUnavailable (или любая иная ошибка) — каталог недоступен/неоднозначен. Результат обязан указывать ровно
-// одну Organization и одну Team; пустой/некорректный результат трактуется как отказ.
+// одну Organization и либо одну Team, либо Organization-owned Cluster с пустым TeamID.
 //
 // Это порт authorization. Он отличен от identity.ClusterOwnerResolver: адаптеры могут читать один каталог,
 // но контракты не взаимозаменяемы. Резолвер не оценивает grants, delegation, Kubernetes RBAC и credentials.
