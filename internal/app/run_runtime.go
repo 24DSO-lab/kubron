@@ -288,9 +288,9 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		d.Autonomy == nil || d.Profiles == nil || d.Bindings == nil || d.Recorder == nil || d.Catalog == nil {
 		return runRuntimeParts{}, errors.New("run engine runtime: the Desktop File graph, local sign-in, UserStore, Autonomy, Profiles, Bindings and Action Catalog are required")
 	}
-	// The Desktop revision source is the shared File fence plus the catalog digest.
-	// Local-user plans carry and revalidate their own user/RBAC facts; technical plans
-	// carry D1 identity, credential, grant and delegation revisions.
+	// The Desktop revision source is the shared File fence plus catalog and initiator
+	// RBAC facts. Technical Plans additionally carry D1 identity, credential, grant and
+	// delegation revisions, which are re-resolved by the Plan-bound reviewer.
 	catalogVersion, err := d.Catalog.Version()
 	if err != nil {
 		return runRuntimeParts{}, err
