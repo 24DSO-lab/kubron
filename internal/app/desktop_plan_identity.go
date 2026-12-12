@@ -90,7 +90,7 @@ func (r desktopAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref 
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
 	var facts authorization.TargetFacts
-	err := r.coord.WithExclusive(ctx, func(locked context.Context) error {
+	read := func(locked context.Context) error {
 		owner, err := r.owners.ResolveClusterOwner(locked, ref.ClusterID)
 		if err != nil {
 			return authorization.ErrUnavailable
@@ -107,7 +107,13 @@ func (r desktopAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref 
 			OrgID: owner.OrgID, OwnerKind: kind, TeamID: owner.TeamID, Environment: meta.Environment,
 		}
 		return nil
-	})
+	}
+	var err error
+	if r.coord.Held(ctx) {
+		err = read(ctx)
+	} else {
+		err = r.coord.WithExclusive(ctx, read)
+	}
 	if err != nil {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
