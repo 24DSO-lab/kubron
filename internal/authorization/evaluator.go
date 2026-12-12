@@ -25,7 +25,6 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/tenant"
 )
 
 // Deps — зависимости Evaluator'а. Все обязательны: «разрешающих» заглушек нет.
@@ -99,7 +98,7 @@ type evalCtx struct {
 	op     string
 	act    string
 	target TargetRef
-	scope  tenant.Scope // доверенные OrgID/TeamID владельца + ClusterID цели
+	scope  TargetFacts // доверенные OrgID/TeamID владельца; пустой TeamID означает Organization owner
 	facts  evalFacts
 }
 
@@ -236,17 +235,17 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	case err != nil:
 		return GrantDecision{}, unavailable("ownership resolver")
 	}
-	scope := tenant.Scope{OrgID: facts.OrgID, TeamID: facts.TeamID, ClusterID: req.Target.ClusterID}
-	if !scope.Valid() || !validID(scope.OrgID) || !validID(scope.TeamID) ||
+	if !validID(facts.OrgID) || (facts.TeamID != "" && !validID(facts.TeamID)) ||
 		(facts.Environment != "" && !validID(facts.Environment)) {
-		return deny(ReasonTargetNotAccessible), nil // пустое/некорректное владение — отказ, не «любая»
-	}
-	if scope.OrgID != p.OrgID {
 		return deny(ReasonTargetNotAccessible), nil
 	}
-	if p.Kind == identity.PrincipalTeam && scope.TeamID != p.TeamID {
+	if facts.OrgID != p.OrgID {
+		return deny(ReasonTargetNotAccessible), nil
+	}
+	if p.Kind == identity.PrincipalTeam && facts.TeamID != p.TeamID {
 		return deny(ReasonTargetNotAccessible), nil // TeamPrincipal строго внутри своей Team; delegation не расширяет
 	}
+	scope := facts
 
 	// 3. Факты действия из доверенного каталога.
 	af, err := e.d.Actions.ResolveActionFacts(ctx, req.OperationID, req.ActionID)
@@ -262,9 +261,11 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 		facts: evalFacts{now: now, environment: facts.Environment, destructive: af.Destructive},
 	}
 
-	// 4. ServicePrincipal: обязательная delegation от Team-владельца цели.
+	// 4. ServicePrincipal: Organization-owned targets use an explicit Organization Grant only.
+	// Team-owned targets additionally require delegation from that exact Team; an Organization
+	// Grant never substitutes for Team delegation.
 	var del *Delegation
-	if p.Kind == identity.PrincipalService {
+	if p.Kind == identity.PrincipalService && scope.TeamID != "" {
 		d, reason, err := e.findDelegation(ctx, p, ec)
 		if err != nil {
 			return GrantDecision{}, err
