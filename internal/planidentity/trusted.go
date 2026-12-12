@@ -102,8 +102,8 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 			return identity.PrincipalRef{}, ErrIdentityMismatch
 		}
 	case identity.PrincipalTeam:
-		if owner.Kind != plan.OwnerTeam || current.Owner.Kind != identity.OwnerTeam ||
-			current.Owner.TeamID != owner.TeamID {
+		if current.Owner.Kind != identity.OwnerTeam || current.Owner.TeamID == "" ||
+			(owner.Kind == plan.OwnerTeam && current.Owner.TeamID != owner.TeamID) {
 			return identity.PrincipalRef{}, ErrIdentityMismatch
 		}
 	}
