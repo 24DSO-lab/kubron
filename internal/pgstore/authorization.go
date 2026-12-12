@@ -54,6 +54,9 @@ func finishAuthorizationTx(ctx context.Context, tx pgx.Tx, operationErr error) e
 		_ = tx.Rollback(context.Background())
 		return operationErr
 	}
+	// The AFTER INSERT/UPDATE triggers in migration 0025 advance the Organization
+	// fence in this same transaction. Do not increment it here: that would double-count
+	// one authorization mutation and diverge from all other Phase 3 security writers.
 	if err := tx.Commit(ctx); err != nil {
 		return authorization.ErrUnavailable
 	}
@@ -159,8 +162,8 @@ func (b *AuthorizationBackend) CreateGrant(ctx context.Context, in authorization
 	}
 	var principalActive bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM technical_identities
-		WHERE principal_kind=$1 AND principal_id=$2 AND org_id=$3 AND team_id=$4 AND state='active')`,
-		string(in.Principal.Kind), in.Principal.ID, in.Principal.OrgID, in.Principal.TeamID).Scan(&principalActive); err != nil {
+		WHERE principal_kind=$1 AND principal_id=$2 AND org_id=$3 AND team_id=$4 AND state='active' AND revision=$5)`,
+		string(in.Principal.Kind), in.Principal.ID, in.Principal.OrgID, in.Principal.TeamID, in.PrincipalRevision).Scan(&principalActive); err != nil {
 		_ = tx.Rollback(context.Background())
 		return authorization.Grant{}, authorization.ErrUnavailable
 	}
@@ -191,10 +194,10 @@ func (b *AuthorizationBackend) CreateGrant(ctx context.Context, in authorization
 		return authorization.Grant{}, authorization.ErrUnavailable
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO authorization_grants
-		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,document)
-		VALUES ($1,$2,$3,$4,$5,$6,1,$7::jsonb)`,
+		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,principal_revision,document)
+		VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8::jsonb)`,
 		in.ID, string(in.Principal.Kind), in.Principal.ID, in.Principal.OrgID, in.Principal.TeamID,
-		string(in.State), string(raw))
+		string(in.State), in.PrincipalRevision, string(raw))
 	if err != nil {
 		_ = tx.Rollback(context.Background())
 		if isUnique(err) {
@@ -262,7 +265,7 @@ func (b *AuthorizationBackend) UpdateGrant(ctx context.Context, in authorization
 		_ = tx.Rollback(context.Background())
 		return authorization.Grant{}, err
 	}
-	if cur.Principal != in.Principal || cur.CreatedBy != in.CreatedBy {
+	if cur.Principal != in.Principal || cur.PrincipalRevision != in.PrincipalRevision || cur.CreatedBy != in.CreatedBy {
 		_ = tx.Rollback(context.Background())
 		return authorization.Grant{}, authorization.ErrInvalid
 	}
@@ -371,8 +374,8 @@ func (b *AuthorizationBackend) CreateDelegation(ctx context.Context, in authoriz
 		return authorization.Delegation{}, authorization.ErrUnavailable
 	}
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM technical_identities
-		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND state='active')`,
-		in.ServicePrincipal.ID, in.OrgID).Scan(&servicePrincipalActive); err != nil {
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND state='active' AND revision=$3)`,
+		in.ServicePrincipal.ID, in.OrgID, in.PrincipalRevision).Scan(&servicePrincipalActive); err != nil {
 		_ = tx.Rollback(context.Background())
 		return authorization.Delegation{}, authorization.ErrUnavailable
 	}
@@ -403,9 +406,9 @@ func (b *AuthorizationBackend) CreateDelegation(ctx context.Context, in authoriz
 		return authorization.Delegation{}, authorization.ErrUnavailable
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO authorization_delegations
-		(delegation_id,org_id,owner_team_id,service_principal_kind,service_principal_id,state,revision,document)
-		VALUES ($1,$2,$3,'service',$4,$5,1,$6::jsonb)`,
-		in.ID, in.OrgID, in.OwnerTeamID, in.ServicePrincipal.ID, string(in.State), string(raw))
+		(delegation_id,org_id,owner_team_id,service_principal_kind,service_principal_id,state,revision,principal_revision,document)
+		VALUES ($1,$2,$3,'service',$4,$5,1,$6,$7::jsonb)`,
+		in.ID, in.OrgID, in.OwnerTeamID, in.ServicePrincipal.ID, string(in.State), in.PrincipalRevision, string(raw))
 	if err != nil {
 		_ = tx.Rollback(context.Background())
 		if isUnique(err) {
@@ -474,7 +477,7 @@ func (b *AuthorizationBackend) UpdateDelegation(ctx context.Context, in authoriz
 		return authorization.Delegation{}, err
 	}
 	if cur.OrgID != in.OrgID || cur.OwnerTeamID != in.OwnerTeamID ||
-		cur.ServicePrincipal != in.ServicePrincipal || cur.CreatedBy != in.CreatedBy {
+		cur.ServicePrincipal != in.ServicePrincipal || cur.PrincipalRevision != in.PrincipalRevision || cur.CreatedBy != in.CreatedBy {
 		_ = tx.Rollback(context.Background())
 		return authorization.Delegation{}, authorization.ErrInvalid
 	}

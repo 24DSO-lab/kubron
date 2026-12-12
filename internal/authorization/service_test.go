@@ -402,7 +402,10 @@ func TestNewConstructorsRejectNilDependencies(t *testing.T) {
 type stubResolver struct{ err error }
 
 func (s stubResolver) Resolve(context.Context, identity.PrincipalRef) (identity.Identity, error) {
-	return identity.Identity{}, s.err
+	if s.err != nil {
+		return identity.Identity{}, s.err
+	}
+	return identity.Identity{State: identity.IdentityActive, Revision: 1}, nil
 }
 
 func TestIdentityStateReaderAdapter(t *testing.T) {

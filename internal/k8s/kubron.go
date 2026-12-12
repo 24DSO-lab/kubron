@@ -36,8 +36,11 @@ type ClusterMeta struct {
 	ContextName      string `json:"contextName"`
 	// Environment — метка окружения (dev, test, stage, prod); пусто, если не задана.
 	Environment string `json:"environment"`
-	// TeamID — команда-владелец (только сервисное хранилище; в файловом пусто).
+	// TeamID — команда-владелец; пусто для Organization-owned и локальных Desktop clusters.
 	TeamID string `json:"teamId,omitempty"`
+	// OrganizationOwned explicitly selects the Organization as cluster owner in service storage.
+	// It is separate from TeamID omission, which retains the legacy default-Team behavior.
+	OrganizationOwned bool `json:"organizationOwned,omitempty"`
 	// Mode — способ подключения: kubeconfig (пусто), in-cluster, oidc-password (только сервисное хранилище).
 	Mode string `json:"mode,omitempty"`
 	// ArgoURL — опубликованный адрес Argo CD; пусто — открытие через port-forward или прокси (ADR-0017).
@@ -198,6 +201,9 @@ func AddClusterFromTextToTeam(kubeconfigText string, settings ClusterSettings, t
 // addClusterFromData регистрирует кластер. settings.SharedAccount — общая учётная запись команды (ModeTeamAccount):
 // сам вход здесь не выполняется, его вводит администратор при первом подключении (брокер, ScopeTeam).
 func addClusterFromData(data []byte, settings ClusterSettings, teamID string) (*ClusterMeta, error) {
+	if settings.OrganizationOwned && teamID != "" {
+		return nil, errors.New("Organization-owned cluster cannot have a Team owner")
+	}
 	settings, err := settings.normalize("")
 	if err != nil {
 		return nil, err
@@ -225,26 +231,32 @@ func addClusterFromData(data []byte, settings ClusterSettings, teamID string) (*
 	id := uniqueClusterID(settings.DisplayName)
 
 	meta := &ClusterMeta{
-		ID:               id,
-		DisplayName:      settings.DisplayName,
-		Icon:             settings.Icon,
-		Color:            settings.Color,
-		Environment:      settings.Environment,
-		DefaultNamespace: settings.DefaultNamespace,
-		ArgoURL:          settings.ArgoURL,
-		KubeconfigFile:   id + ".kubeconfig",
-		AddedAt:          time.Now().Format(time.RFC3339),
-		ContextName:      contextName,
-		TeamID:           teamID,
-		Mode:             mode,
+		ID:                id,
+		DisplayName:       settings.DisplayName,
+		Icon:              settings.Icon,
+		Color:             settings.Color,
+		Environment:       settings.Environment,
+		DefaultNamespace:  settings.DefaultNamespace,
+		ArgoURL:           settings.ArgoURL,
+		KubeconfigFile:    id + ".kubeconfig",
+		AddedAt:           time.Now().Format(time.RFC3339),
+		ContextName:       contextName,
+		TeamID:            teamID,
+		OrganizationOwned: settings.OrganizationOwned,
+		Mode:              mode,
 	}
 
 	// Хранилище записывает kubeconfig и метаданные вместе: при сбое не остаётся полузаписанного кластера.
 	if err := clusterStore.Save(meta, data); err != nil {
 		return nil, err
 	}
-
-	return meta, nil
+	// The service store may apply the legacy default-Team owner. Return the trusted persisted metadata,
+	// not the pre-save request object, so callers never confuse an omitted TeamID with Organization ownership.
+	stored, err := clusterStore.Get(id)
+	if err != nil || stored == nil {
+		return nil, errors.New("cluster was saved but its trusted owner could not be reloaded")
+	}
+	return stored, nil
 }
 
 func DeleteCluster(id string) error {

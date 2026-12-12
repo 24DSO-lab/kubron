@@ -5,6 +5,7 @@ package pgstore
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -112,24 +113,53 @@ func planRevisionScopeKey(owner plan.OwnerScope) string {
 // validatePlanRevisionVector resolves the PostgreSQL-owned revision sources supported
 // by this adapter. Unknown domains fail closed until their durable writer participates
 // in the same organization fence and exposes an authoritative revision.
-func decodePlanPrincipalRef(encoded string, owner plan.OwnerScope) (identity.PrincipalRef, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+func resolvePlanPrincipalRef(ctx context.Context, tx pgx.Tx, encoded string, owner plan.OwnerScope, expectedRevision uint64) (identity.PrincipalRef, error) {
+	raw, err := base64.RawStdEncoding.DecodeString(encoded)
 	if err != nil {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
 	parts := strings.Split(string(raw), "\x00")
-	if len(parts) != 2 || owner.Validate() != nil {
+	if len(parts) != 2 || parts[1] == "" || owner.Validate() != nil || expectedRevision == 0 {
 		return identity.PrincipalRef{}, plan.ErrUnavailable
 	}
-	ref := identity.PrincipalRef{Kind: identity.PrincipalKind(parts[0]), ID: parts[1], OrgID: owner.OrganizationID}
-	if ref.Kind == identity.PrincipalTeam {
-		if owner.Kind != plan.OwnerTeam {
-			return identity.PrincipalRef{}, plan.ErrUnavailable
+	kind := identity.PrincipalKind(parts[0])
+	if kind != identity.PrincipalTeam && kind != identity.PrincipalService {
+		return identity.PrincipalRef{}, plan.ErrUnavailable
+	}
+
+	// Resolve actual Principal Owner from the trusted catalog by immutable kind+ID.
+	// Plan Owner is only a tenant boundary and is never copied into PrincipalRef.
+	var orgID, teamID, ownerKind, ownerTeamID, state string
+	var revision int64
+	err = tx.QueryRow(ctx, `SELECT org_id,team_id,owner_kind,owner_team_id,state,revision FROM technical_identities
+		WHERE principal_kind=$1 AND principal_id=$2`, string(kind), parts[1]).
+		Scan(&orgID, &teamID, &ownerKind, &ownerTeamID, &state, &revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return identity.PrincipalRef{}, plan.ErrConflict
+	}
+	if err != nil {
+		return identity.PrincipalRef{}, fmt.Errorf("%w: resolve trusted Principal Owner: %v", plan.ErrUnavailable, err)
+	}
+	ref := identity.PrincipalRef{Kind: kind, ID: parts[1], OrgID: orgID, TeamID: teamID}
+	actualOwner, ownerErr := ref.Owner()
+	if ownerErr != nil || ref.Validate() != nil || !ref.IsTechnical() ||
+		ownerKind != string(actualOwner.Kind) || ownerTeamID != actualOwner.TeamID ||
+		state != string(identity.IdentityActive) || revision <= 0 || uint64(revision) != expectedRevision {
+		return identity.PrincipalRef{}, plan.ErrConflict
+	}
+	if actualOwner.OrgID != owner.OrganizationID {
+		return identity.PrincipalRef{}, plan.ErrConflict
+	}
+	switch kind {
+	case identity.PrincipalService:
+		if actualOwner.Kind != identity.OwnerOrganization || teamID != "" {
+			return identity.PrincipalRef{}, plan.ErrConflict
 		}
-		ref.TeamID = owner.TeamID
-	}
-	if ref.Validate() != nil || !ref.IsTechnical() {
-		return identity.PrincipalRef{}, plan.ErrUnavailable
+	case identity.PrincipalTeam:
+		if actualOwner.Kind != identity.OwnerTeam || teamID == "" ||
+			(owner.Kind == plan.OwnerTeam && teamID != owner.TeamID) {
+			return identity.PrincipalRef{}, plan.ErrConflict
+		}
 	}
 	return ref, nil
 }
@@ -228,13 +258,12 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		} else {
 			return fmt.Errorf("%w: missing credential version for binding %q", plan.ErrUnavailable, binding.CredentialBindingRef)
 		}
-		principal, err := decodePlanPrincipalRef(binding.PrincipalRef, owner)
+		principal, err := resolvePlanPrincipalRef(ctx, tx, binding.PrincipalRef, owner, binding.PrincipalRevision)
 		if err != nil || principal.OrgID != owner.OrganizationID {
 			return fmt.Errorf("%w: decode Plan principal reference %q", plan.ErrUnavailable, binding.PrincipalRef)
 		}
-		if owner.Kind == plan.OwnerTeam {
-			if !(principal.Kind == identity.PrincipalTeam && principal.TeamID == owner.TeamID) &&
-				!(principal.Kind == identity.PrincipalService && principal.TeamID == "") {
+		if principal.Kind == identity.PrincipalTeam {
+			if principal.TeamID == "" || (owner.Kind == plan.OwnerTeam && principal.TeamID != owner.TeamID) {
 				return plan.ErrConflict
 			}
 		} else if principal.Kind != identity.PrincipalService || principal.TeamID != "" {
@@ -366,9 +395,9 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			var clusterOwned bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(
-				SELECT 1 FROM clusters c JOIN teams t ON t.id=c.team_id
-				WHERE c.id=$1 AND t.org_id=$2 AND ($3='' OR t.id=$3))`,
-				clusterID, owner.OrganizationID, owner.TeamID).Scan(&clusterOwned); err != nil {
+				SELECT 1 FROM clusters c
+				WHERE c.id=$1 AND c.org_id=$2)`,
+				clusterID, owner.OrganizationID).Scan(&clusterOwned); err != nil {
 				return fmt.Errorf("%w: verify credential cluster ownership %q: %v", plan.ErrUnavailable, clusterID, err)
 			}
 			if !clusterOwned {
@@ -407,10 +436,10 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 		case "grant", "authorization-grant":
-			var current uint64
+			var current, grantPrincipalRevision, currentPrincipalRevision uint64
 			var state, principalKind, principalID, teamID, auditEventID string
 			var document []byte
-			err := tx.QueryRow(ctx, `SELECT g.revision,g.state,g.principal_kind,g.principal_id,g.team_id,g.document->>'LastAuditEventID',g.document
+			err := tx.QueryRow(ctx, `SELECT g.revision,g.state,g.principal_kind,g.principal_id,g.team_id,g.principal_revision,i.revision,g.document->>'LastAuditEventID',g.document
 				FROM authorization_grants g
 				JOIN technical_identities i ON i.principal_kind=g.principal_kind AND i.principal_id=g.principal_id
 					AND i.org_id=g.org_id AND i.team_id=g.team_id AND i.state='active'
@@ -418,14 +447,15 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 					(g.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
 					(g.document #>> '{Constraints,NotBefore}' IS NULL OR
 					 (g.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
-				item.Ref, owner.OrganizationID).Scan(&current, &state, &principalKind, &principalID, &teamID, &auditEventID, &document)
+				item.Ref, owner.OrganizationID).Scan(&current, &state, &principalKind, &principalID, &teamID, &grantPrincipalRevision, &currentPrincipalRevision, &auditEventID, &document)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
 			}
 			if err != nil {
 				return fmt.Errorf("%w: read authorization Grant %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
-			if current != item.Value || state != "active" {
+			if current != item.Value || state != "active" || grantPrincipalRevision == 0 ||
+				grantPrincipalRevision != currentPrincipalRevision {
 				return plan.ErrConflict
 			}
 			matchedPrincipal := false
@@ -439,12 +469,21 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			if !matchedPrincipal {
 				return plan.ErrConflict
 			}
-			if owner.Kind == plan.OwnerTeam {
+			switch owner.Kind {
+			case plan.OwnerTeam:
 				if !((principalKind == string(identity.PrincipalTeam) && teamID == owner.TeamID) ||
 					(principalKind == string(identity.PrincipalService) && teamID == "")) {
 					return plan.ErrConflict
 				}
-			} else if principalKind != string(identity.PrincipalService) || teamID != "" {
+			case plan.OwnerOrganization:
+				// Organization Plans may use a TeamPrincipal only for its own Team target.
+				// validatePlanAuthorizationCoverage independently resolves Cluster Owner and
+				// requires that exact Team to own the target; Plan Owner never supplies it.
+				if !((principalKind == string(identity.PrincipalService) && teamID == "") ||
+					(principalKind == string(identity.PrincipalTeam) && teamID != "")) {
+					return plan.ErrConflict
+				}
+			default:
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
@@ -460,10 +499,10 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			validGrants = append(validGrants, grant)
 		case "delegation", "authorization-delegation":
-			var current uint64
+			var current, delegationPrincipalRevision, currentPrincipalRevision uint64
 			var state, ownerTeamID, servicePrincipalID, auditEventID string
 			var document []byte
-			err := tx.QueryRow(ctx, `SELECT d.revision,d.state,d.owner_team_id,d.service_principal_id,d.document->>'LastAuditEventID',d.document
+			err := tx.QueryRow(ctx, `SELECT d.revision,d.state,d.owner_team_id,d.service_principal_id,d.principal_revision,i.revision,d.document->>'LastAuditEventID',d.document
 				FROM authorization_delegations d
 				JOIN teams t ON t.id=d.owner_team_id AND t.org_id=d.org_id
 				JOIN technical_identities i ON i.principal_kind='service' AND i.principal_id=d.service_principal_id
@@ -472,16 +511,15 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 					(d.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
 					(d.document #>> '{Constraints,NotBefore}' IS NULL OR
 					 (d.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
-				item.Ref, owner.OrganizationID).Scan(&current, &state, &ownerTeamID, &servicePrincipalID, &auditEventID, &document)
+				item.Ref, owner.OrganizationID).Scan(&current, &state, &ownerTeamID, &servicePrincipalID, &delegationPrincipalRevision, &currentPrincipalRevision, &auditEventID, &document)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
 			}
 			if err != nil {
 				return fmt.Errorf("%w: read authorization Delegation %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
-			// Delegations are granted by, and scoped to, exactly one Team. They can
-			// never authorize an Organization-owned Plan, even when the Team belongs
-			// to the same Organization.
+			// Delegations are granted by, and scoped to, exactly one Team. Their
+			// applicability follows the exact Cluster Owner and target scope, not Plan Owner.
 			matchedService := false
 			for _, principal := range principalBindings {
 				if principal.Kind == identity.PrincipalService && principal.ID == servicePrincipalID &&
@@ -490,7 +528,8 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 					break
 				}
 			}
-			if current != item.Value || state != "active" || ownerTeamID == "" || !matchedService {
+			if current != item.Value || state != "active" || ownerTeamID == "" || !matchedService ||
+				delegationPrincipalRevision == 0 || delegationPrincipalRevision != currentPrincipalRevision {
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
@@ -745,6 +784,22 @@ func planFactRefsEqual(actual []plan.PolicyFactRef, expected map[string]uint64) 
 	return true
 }
 
+func snapshotClusterOwner(snapshot target.TargetSnapshot, clusterID string) (target.OwnerScope, error) {
+	var found target.OwnerScope
+	matches := 0
+	for _, observation := range snapshot.Owners {
+		if observation.ClusterID != clusterID {
+			continue
+		}
+		matches++
+		found = observation.Owner
+	}
+	if matches != 1 || found.Validate() != nil {
+		return target.OwnerScope{}, plan.ErrConflict
+	}
+	return found, nil
+}
+
 func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan,
 	principals map[string]identity.PrincipalRef, grants []authorization.Grant,
 	delegations []authorization.Delegation, actionFactsResolver func(string, string) (bool, error)) error {
@@ -754,6 +809,23 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	var principal identity.PrincipalRef
 	for _, ref := range principals {
 		principal = ref
+	}
+	// A stored Grant/Delegation with PrincipalRevision=0 (or an older revision) is
+	// inspectable/revocable legacy state, not an applicable authorization rule. Resolve
+	// the exact Plan-bound revision once and exclude stale records from coverage below.
+	var principalRevision uint64
+	for _, binding := range p.Payload.Identities {
+		ref, err := resolvePlanPrincipalRef(ctx, tx, binding.PrincipalRef, owner, binding.PrincipalRevision)
+		if err != nil || ref != principal {
+			return plan.ErrConflict
+		}
+		if principalRevision != 0 && principalRevision != binding.PrincipalRevision {
+			return plan.ErrConflict
+		}
+		principalRevision = binding.PrincipalRevision
+	}
+	if principalRevision == 0 {
+		return plan.ErrConflict
 	}
 	var snapshotDoc []byte
 	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
@@ -771,12 +843,29 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	}
 	resolved := snapshot.Targets[0]
 	t := resolved.Identity
-	var teamID, environment string
-	if err := tx.QueryRow(ctx, `SELECT c.team_id,c.environment FROM clusters c JOIN teams tm ON tm.id=c.team_id
-		WHERE c.id=$1 AND tm.org_id=$2`, t.ClusterID, owner.OrganizationID).Scan(&teamID, &environment); err != nil {
+	expectedClusterOwner, err := snapshotClusterOwner(snapshot, t.ClusterID)
+	if err != nil {
 		return plan.ErrConflict
 	}
-	if principal.Kind == identity.PrincipalTeam && principal.TeamID != teamID {
+	var clusterOrgID string
+	var teamOwner sql.NullString
+	var environment string
+	if err := tx.QueryRow(ctx, `SELECT c.org_id,c.team_id,c.environment FROM clusters c
+		LEFT JOIN teams tm ON tm.id=c.team_id AND tm.org_id=c.org_id
+		WHERE c.id=$1 AND c.org_id=$2 AND (c.team_id IS NULL OR tm.id IS NOT NULL)`,
+		t.ClusterID, owner.OrganizationID).Scan(&clusterOrgID, &teamOwner, &environment); err != nil {
+		return plan.ErrConflict
+	}
+	teamID := teamOwner.String
+	currentClusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: clusterOrgID}
+	if teamID != "" {
+		currentClusterOwner.Kind = target.OwnerTeam
+		currentClusterOwner.TeamID = teamID
+	}
+	if currentClusterOwner.Validate() != nil || currentClusterOwner != expectedClusterOwner {
+		return plan.ErrConflict
+	}
+	if principal.Kind == identity.PrincipalTeam && (teamID == "" || principal.TeamID != teamID) {
 		return plan.ErrConflict
 	}
 	if principal.Kind != identity.PrincipalTeam && principal.Kind != identity.PrincipalService {
@@ -884,7 +973,8 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		if principal.Kind == identity.PrincipalService && teamID != "" {
 			var matching []authorization.Delegation
 			for _, delegation := range allDelegations {
-				if delegation.OrgID != owner.OrganizationID || delegation.OwnerTeamID != teamID ||
+				if delegation.PrincipalRevision != principalRevision ||
+					delegation.OrgID != owner.OrganizationID || delegation.OwnerTeamID != teamID ||
 					!delegation.ExpiresAt.After(now) ||
 					!containsAuthorizationAction(delegation.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) ||
 					!planTargetScopeCovers(delegation.Targets, owner.OrganizationID, teamID, targetRef) ||
@@ -904,7 +994,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		}
 		matched := 0
 		for _, grant := range allGrants {
-			if !grant.ExpiresAt.After(now) ||
+			if grant.PrincipalRevision != principalRevision || !grant.ExpiresAt.After(now) ||
 				!containsAuthorizationAction(grant.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) ||
 				!planTargetScopeCovers(grant.Targets, owner.OrganizationID, teamID, targetRef) ||
 				!planAuthorizationConstraintsAllow(grant.Constraints, environment, destructive, now) {

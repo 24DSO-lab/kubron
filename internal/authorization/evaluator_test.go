@@ -139,7 +139,7 @@ func TestEvaluator_ConstraintsAndedWithinGrant(t *testing.T) {
 	})
 	t.Run("environment unknown to catalog fails closed", func(t *testing.T) {
 		w := newWorld(t)
-		w.cat.clusters["c-a1"] = authorization.TargetFacts{OrgID: "org-a", TeamID: "team-a"} // окружение не задано
+		w.cat.clusters["c-a1"] = authorization.TargetFacts{OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a"} // окружение не задано
 		w.grant(tpA, []authorization.OperationAction{restart}, org("c-a1"), authorization.ConstraintSet{AllowedEnvironments: []string{"prod"}})
 		w.wantDenied(tpA, restart, "c-a1", authorization.ReasonGrantConstraintNotMet)
 	})
@@ -584,10 +584,10 @@ func TestEvaluator_UnknownOwnershipAndMalformedFactsDeny(t *testing.T) {
 	w.grant(tpA, []authorization.OperationAction{restart}, org("c-a1"), authorization.ConstraintSet{})
 	for name, f := range map[string]authorization.TargetFacts{
 		"empty team":  {OrgID: "org-a", Environment: "prod"},
-		"empty org":   {TeamID: "team-a", Environment: "prod"},
-		"bad team id": {OrgID: "org-a", TeamID: "team a", Environment: "prod"},
-		"bad env":     {OrgID: "org-a", TeamID: "team-a", Environment: "pro d"},
-		"other org":   {OrgID: "org-b", TeamID: "team-a", Environment: "prod"},
+		"empty org":   {OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
+		"bad team id": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team a", Environment: "prod"},
+		"bad env":     {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "pro d"},
+		"other org":   {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
 	} {
 		w.cat.clusters["c-a1"] = f
 		d, err := w.eval(tpA, restart, "c-a1")
@@ -640,7 +640,7 @@ func TestEvaluator_TargetSelectors(t *testing.T) {
 	check := func(scope authorization.TargetScope, target authorization.TargetRef) bool {
 		t.Helper()
 		w := newWorld(t)
-		w.cat.clusters["c-a1"] = authorization.TargetFacts{OrgID: "org-a", TeamID: "team-a", Environment: "prod"}
+		w.cat.clusters["c-a1"] = authorization.TargetFacts{OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"}
 		w.grant(tpA, []authorization.OperationAction{restart}, scope, authorization.ConstraintSet{})
 		d, err := w.ev.EvaluateKubronGrant(ctx, authorization.GrantRequest{Principal: tpA, OperationID: "workload", ActionID: "restart", Target: target})
 		if err != nil {

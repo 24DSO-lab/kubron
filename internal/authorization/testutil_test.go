@@ -93,6 +93,7 @@ func (c *catalog) ResolveActionFacts(_ context.Context, op, act string) (authori
 type principals struct {
 	mu     sync.Mutex
 	states map[identity.PrincipalRef]identity.IdentityState
+	owners map[identity.PrincipalRef]identity.OwnerScope
 	err    error
 	hook   func()
 }
@@ -114,9 +115,37 @@ func (p *principals) GetPrincipalState(_ context.Context, r identity.PrincipalRe
 	return st, nil
 }
 
+func (p *principals) GetPrincipalRevision(_ context.Context, r identity.PrincipalRef) (uint64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.states[r]; !ok {
+		return 0, identity.ErrNotFound
+	}
+	return 1, nil
+}
+
+func (p *principals) GetPrincipalOwner(_ context.Context, r identity.PrincipalRef) (identity.OwnerScope, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	owner, ok := p.owners[r]
+	if !ok {
+		return identity.OwnerScope{}, identity.ErrNotFound
+	}
+	return owner, nil
+}
+
 func (p *principals) set(r identity.PrincipalRef, s identity.IdentityState) {
 	p.mu.Lock()
 	p.states[r] = s
+	if owner, err := r.Owner(); err == nil {
+		p.owners[r] = owner
+	}
+	p.mu.Unlock()
+}
+
+func (p *principals) setOwner(r identity.PrincipalRef, owner identity.OwnerScope) {
+	p.mu.Lock()
+	p.owners[r] = owner
 	p.mu.Unlock()
 }
 
@@ -293,20 +322,30 @@ func newWorld(t *testing.T) *world {
 		t: t, backend: b, rec: newRecorder(), clk: &clock{t: t0},
 		cat: &catalog{
 			clusters: map[string]authorization.TargetFacts{
-				"c-a1": {OrgID: "org-a", TeamID: "team-a", Environment: "prod"},
-				"c-a2": {OrgID: "org-a", TeamID: "team-a", Environment: "staging"},
-				"c-b1": {OrgID: "org-a", TeamID: "team-b", Environment: "prod"},
-				"c-x1": {OrgID: "org-b", TeamID: "team-x", Environment: "prod"},
+				"c-a1":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
+				"c-a2":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "staging"},
+				"c-b1":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "prod"},
+				"c-x1":   {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-x", Environment: "prod"},
+				"c-org":  {OrgID: "org-a", OwnerKind: identity.OwnerOrganization, Environment: "prod"},
+				"c-org2": {OrgID: "org-a", OwnerKind: identity.OwnerOrganization, Environment: "staging"},
 			},
 			actions: map[authorization.OperationAction]authorization.ActionFacts{
 				restart: {}, scale: {}, del: {Destructive: true},
 			},
 			shared: map[string][]string{},
 		},
-		ids: &principals{states: map[identity.PrincipalRef]identity.IdentityState{
-			tpA: identity.IdentityActive, tpB: identity.IdentityActive,
-			svc1: identity.IdentityActive, svc2: identity.IdentityActive,
-		}},
+		ids: &principals{
+			states: map[identity.PrincipalRef]identity.IdentityState{
+				tpA: identity.IdentityActive, tpB: identity.IdentityActive,
+				svc1: identity.IdentityActive, svc2: identity.IdentityActive,
+			},
+			owners: map[identity.PrincipalRef]identity.OwnerScope{
+				tpA:  {Kind: identity.OwnerTeam, OrgID: "org-a", TeamID: "team-a"},
+				tpB:  {Kind: identity.OwnerTeam, OrgID: "org-a", TeamID: "team-b"},
+				svc1: {Kind: identity.OwnerOrganization, OrgID: "org-a"},
+				svc2: {Kind: identity.OwnerOrganization, OrgID: "org-a"},
+			},
+		},
 		authz: &authz{
 			teamAdmins: map[string]string{adminA.ID: "team-a", adminB.ID: "team-b"},
 			orgAdmins:  map[string]string{orgAdmin.ID: "org-a"},
@@ -325,7 +364,8 @@ func newWorld(t *testing.T) *world {
 func (w *world) evaluator(g authorization.GrantReader, d authorization.DelegationReader) *authorization.GrantEvaluator {
 	w.t.Helper()
 	ev, err := authorization.NewEvaluator(authorization.Deps{
-		Grants: g, Delegations: d, Owners: w.cat, Principals: w.ids, Actions: w.cat, Outcomes: w.rec, Clock: w.clk,
+		Grants: g, Delegations: d, Owners: w.cat, Principals: w.ids, PrincipalOwners: w.ids,
+		Actions: w.cat, Outcomes: w.rec, Clock: w.clk,
 	})
 	if err != nil {
 		w.t.Fatal(err)

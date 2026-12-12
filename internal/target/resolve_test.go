@@ -26,6 +26,31 @@ func covReason(rep target.ResolutionReport, cluster string) target.ReasonCode {
 	return "<none>"
 }
 
+func TestTeamGroupCanResolveOrganizationOwnedCluster(t *testing.T) {
+	e := newEnv(t, nil)
+	e.reader.Objects["c1"] = []targettestObject{obj("ConfigMap", "default", "cm", "uid-cm", "1")}
+	g := e.group(teamA1, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
+	snap, rep, err := e.svc.CreateSnapshot(context.Background(), req(g))
+	ok(t, err)
+	if !rep.IsComplete() || snap.Owner != teamA1 || len(snap.Owners) != 1 || snap.Owners[0].Owner != orgA {
+		t.Fatalf("Target Group owner and Organization Cluster owner were conflated: snapshot=%+v report=%+v", snap, rep)
+	}
+}
+
+func TestTeamGroupCanResolveAnotherTeamClusterWithinSameOrganization(t *testing.T) {
+	e := newEnv(t, nil)
+	e.owners.Owners["c1"] = target.ClusterOwner{OrgID: "org-a", TeamID: "team-2"}
+	e.reader.Objects["c1"] = []targettestObject{obj("ConfigMap", "default", "cm", "uid-cm", "1")}
+	g := e.group(teamA1, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
+	snap, rep, err := e.svc.CreateSnapshot(context.Background(), req(g))
+	ok(t, err)
+	wantClusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-a", TeamID: "team-2"}
+	if !rep.IsComplete() || snap.Owner != teamA1 || len(snap.Owners) != 1 ||
+		snap.Owners[0].Owner != wantClusterOwner {
+		t.Fatalf("same-Organization cross-Team target owner was conflated with Target Group owner: snapshot=%+v report=%+v", snap, rep)
+	}
+}
+
 func TestCompleteResolutionPublishesSnapshotWithUIDAndSeparateResourceVersion(t *testing.T) {
 	e := newEnv(t, nil)
 	e.reader.Objects["c1"] = []targettestObject{
@@ -384,12 +409,13 @@ func TestOwnershipChangeDuringResolution(t *testing.T) {
 	if e.backend.SnapshotCount() != 0 {
 		t.Fatal("snapshot published after ownership change")
 	}
-	// Новая resolution блокируется, пока владелец несовместим (fail closed, без повышения scope).
+	// Новая resolution фиксирует нового owner как отдельное наблюдение в том же tenant.
+	// Это не grant: будущий Plan должен отдельно проверить principal Grant/Delegation.
 	e.owners.OnResolve = nil
-	rep, err := e.svc.PreviewResolution(context.Background(), req(g))
+	snap, rep, err := e.svc.CreateSnapshot(context.Background(), req(g))
 	ok(t, err)
-	if covReason(rep, "c1") != target.ReasonClusterNotVisible || rep.Outcome != target.OutcomePartial {
-		t.Fatalf("%+v", rep)
+	if !rep.IsComplete() || snap.Owner != orgA || len(snap.Owners) != 1 || snap.Owners[0].Owner != teamA1 {
+		t.Fatalf("same-tenant owner change was not recorded independently: snapshot=%+v report=%+v", snap, rep)
 	}
 }
 

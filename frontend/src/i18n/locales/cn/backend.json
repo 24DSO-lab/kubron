@@ -1429,5 +1429,14 @@
   "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "Plan 绑定的 Kubernetes 连接需要具有精确固定凭据版本的技术主体计划。",
   "app: session view requires a core instance": "app: 创建会话视图需要核心实例",
   "app: the core instance has no cluster manager": "app: 核心实例没有集群管理器",
-  "app: the core is stopped, session view was not created": "app: 核心已停止，未创建会话视图"
+  "app: the core is stopped, session view was not created": "app: 核心已停止，未创建会话视图",
+  "organizationOwnedClusterCannotHaveTeamOwner": "组织所有的集群不能由 Team 拥有",
+  "clusterSavedButTrustedOwnerCouldNotBeReloaded": "集群已保存，但无法重新加载可信的所有者信息",
+  "invalidClusterOwner": "集群所有者无效",
+  "clusterTeamOwnerRequired": "集群必须指定 Team 所有者",
+  "resolveTrustedPrincipalOwner": "{p0}：无法解析可信的 Principal 所有者：{p1}",
+  "planIdentityNoClusterOwnerResolver": "计划身份：缺少集群所有者解析器",
+  "planIdentityNoGrantEvaluator": "计划身份：缺少 Grant 评估器",
+  "planIdentityResolveCurrentClusterOwner": "计划身份：无法解析当前集群所有者：{p0}",
+  "planIdentityResolvePrincipalIndependently": "计划身份：无法独立解析 Principal：{p0}"
 }

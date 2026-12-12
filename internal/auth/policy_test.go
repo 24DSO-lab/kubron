@@ -91,8 +91,9 @@ var exactPermission = map[string]Permission{
 	"StopPortForward":         PermPortForward,
 	"GetPortForwardURL":       PermPortForward,
 	"PickKubeconfigFile":      PermClusterManage,
-	"AddClusterFromFile":      PermClusterManage,
-	"AddClusterFromText":      PermClusterManage,
+	// Organization-owned creation requires users.manage; the Team-owned branch remains team-scoped clusters.manage.
+	"AddClusterFromFile":      PermUsersManage,
+	"AddClusterFromText":      PermUsersManage,
 	"UpdateCluster":           PermClusterManage,
 	"InspectKubeconfig":       PermClusterManage,
 	"TestKubeconfig":          PermClusterManage,

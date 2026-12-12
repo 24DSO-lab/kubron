@@ -59,10 +59,11 @@ type ClusterSettings struct {
 	// ArgoURL — опубликованный адрес Argo CD (Ingress). Если задан, OpenArgoUI открывает его и не создаёт
 	// port-forward; пусто — открытие через port-forward или прокси потоков (ADR-0017).
 	ArgoURL string `json:"argoUrl"`
-	// SharedAccount — общая учётная запись команды: все участники входят в кластер под одной записью, которую вводит
-	// администратор кластера (ModeTeamAccount). Имеет смысл только для kubeconfig с входом через провайдера
-	// (oidc-login, облачный плагин) и только у кластера команды.
+	// SharedAccount — общая учётная запись команды; недоступна для Organization-owned clusters.
 	SharedAccount bool `json:"sharedAccount"`
+	// OrganizationOwned явно выбирает Organization как владельца в сервисном хранилище.
+	// При false сохраняется legacy-поведение: пустой TeamID означает default Team.
+	OrganizationOwned bool `json:"organizationOwned,omitempty"`
 }
 
 var (

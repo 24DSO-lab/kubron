@@ -440,17 +440,18 @@ const (
 // Grant — явное разрешение техническому principal'у на точные пары действий над целями. Не наследуется от
 // создателя/администратора/команды. Явных Deny нет.
 type Grant struct {
-	ID               string
-	Principal        identity.PrincipalRef
-	Actions          []OperationAction
-	Targets          TargetScope
-	Constraints      ConstraintSet
-	State            GrantState
-	Revision         uint64
-	ExpiresAt        time.Time // исключительно: при now >= ExpiresAt grant не действует
-	CreatedBy        identity.ActorRef
-	LastMutationID   string
-	LastAuditEventID string
+	ID                string
+	Principal         identity.PrincipalRef
+	PrincipalRevision uint64 // exact technical identity revision authorized by this Grant
+	Actions           []OperationAction
+	Targets           TargetScope
+	Constraints       ConstraintSet
+	State             GrantState
+	Revision          uint64
+	ExpiresAt         time.Time // исключительно: при now >= ExpiresAt grant не действует
+	CreatedBy         identity.ActorRef
+	LastMutationID    string
+	LastAuditEventID  string
 }
 
 // canon — каноническая форма метки времени: UTC без monotonic-части.
@@ -478,6 +479,9 @@ func (g Grant) validate(stored bool) error {
 	}
 	if !g.Principal.IsTechnical() {
 		return invalid("Grant.Principal.Kind") // UserPrincipal не получает technical grants
+	}
+	if g.PrincipalRevision == 0 && !stored {
+		return invalid("Grant.PrincipalRevision")
 	}
 	if err := validateActions(g.Actions); err != nil {
 		return err
@@ -538,7 +542,7 @@ func (g Grant) Validate() error { return g.validate(true) }
 
 func sameGrantContent(a, b Grant) bool {
 	a, b = a.Canonical(), b.Canonical()
-	return a.Principal == b.Principal && slices.Equal(a.Actions, b.Actions) && sameScope(a.Targets, b.Targets) &&
+	return a.Principal == b.Principal && a.PrincipalRevision == b.PrincipalRevision && slices.Equal(a.Actions, b.Actions) && sameScope(a.Targets, b.Targets) &&
 		sameConstraints(a.Constraints, b.Constraints) && a.ExpiresAt.Equal(b.ExpiresAt)
 }
 
@@ -563,19 +567,20 @@ const (
 // Organization. Выдаётся только Team (Organization Admin за Team её не выдаёт). Сужает, а не расширяет:
 // без grant сама по себе ничего не разрешает.
 type Delegation struct {
-	ID               string
-	OrgID            string
-	OwnerTeamID      string
-	ServicePrincipal identity.PrincipalRef
-	Actions          []OperationAction
-	Targets          TargetScope
-	Constraints      ConstraintSet
-	State            DelegationState
-	Revision         uint64
-	ExpiresAt        time.Time // исключительно
-	CreatedBy        identity.ActorRef
-	LastMutationID   string
-	LastAuditEventID string
+	ID                string
+	OrgID             string
+	OwnerTeamID       string
+	ServicePrincipal  identity.PrincipalRef
+	PrincipalRevision uint64 // exact technical identity revision authorized by this Delegation
+	Actions           []OperationAction
+	Targets           TargetScope
+	Constraints       ConstraintSet
+	State             DelegationState
+	Revision          uint64
+	ExpiresAt         time.Time // исключительно
+	CreatedBy         identity.ActorRef
+	LastMutationID    string
+	LastAuditEventID  string
 }
 
 // Canonical — глубокая каноническая копия (см. Grant.Canonical).
@@ -605,6 +610,9 @@ func (d Delegation) validate(stored bool) error {
 	if d.ServicePrincipal.Kind != identity.PrincipalService || d.ServicePrincipal.OrgID != d.OrgID {
 		// Только ServicePrincipal той же Organization; TeamPrincipal delegation получить не может.
 		return invalid("Delegation.ServicePrincipal")
+	}
+	if d.PrincipalRevision == 0 && !stored {
+		return invalid("Delegation.PrincipalRevision")
 	}
 	if err := validateActions(d.Actions); err != nil {
 		return err
@@ -663,7 +671,7 @@ func (d Delegation) Validate() error { return d.validate(true) }
 func sameDelegationContent(a, b Delegation) bool {
 	a, b = a.Canonical(), b.Canonical()
 	return a.OrgID == b.OrgID && a.OwnerTeamID == b.OwnerTeamID && a.ServicePrincipal == b.ServicePrincipal &&
-		slices.Equal(a.Actions, b.Actions) && sameScope(a.Targets, b.Targets) &&
+		a.PrincipalRevision == b.PrincipalRevision && slices.Equal(a.Actions, b.Actions) && sameScope(a.Targets, b.Targets) &&
 		sameConstraints(a.Constraints, b.Constraints) && a.ExpiresAt.Equal(b.ExpiresAt) && a.State == b.State
 }
 

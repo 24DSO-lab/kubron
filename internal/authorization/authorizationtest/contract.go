@@ -60,7 +60,7 @@ func ServicePrincipal(org, id string) identity.PrincipalRef {
 // NewGrant строит валидный grant на создание (Revision 0) для principal: одна пара действий, один кластер.
 func NewGrant(p identity.PrincipalRef) authorization.Grant {
 	return authorization.Grant{
-		ID: next("grt"), Principal: p,
+		ID: next("grt"), Principal: p, PrincipalRevision: 1,
 		Actions:   []authorization.OperationAction{{OperationID: "workload", ActionID: "restart"}},
 		Targets:   authorization.TargetScope{OrgID: p.OrgID, ClusterIDs: []string{"c-1"}},
 		State:     authorization.GrantActive,
@@ -72,7 +72,7 @@ func NewGrant(p identity.PrincipalRef) authorization.Grant {
 // NewDelegation строит валидную delegation на создание от team для service.
 func NewDelegation(service identity.PrincipalRef, team string) authorization.Delegation {
 	return authorization.Delegation{
-		ID: next("dlg"), OrgID: service.OrgID, OwnerTeamID: team, ServicePrincipal: service,
+		ID: next("dlg"), OrgID: service.OrgID, OwnerTeamID: team, ServicePrincipal: service, PrincipalRevision: 1,
 		Actions:   []authorization.OperationAction{{OperationID: "workload", ActionID: "restart"}},
 		Targets:   authorization.TargetScope{OrgID: service.OrgID, TeamIDs: []string{team}},
 		State:     authorization.DelegationActive,

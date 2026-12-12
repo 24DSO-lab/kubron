@@ -1065,9 +1065,10 @@ func TestWebPostgresPlanLifecycleThroughProductionSessionsAndStores(t *testing.T
 	authzBackend := pg.AuthorizationBackend()
 	grantEvaluator, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: authzBackend, Delegations: authzBackend,
-		Owners:     webAuthorizationOwners{app: initiator, owners: owners},
-		Principals: webIdentityStateReader{identities: identities},
-		Actions:    webActionFactsResolver{catalog: catalog}, Outcomes: outcomes,
+		Owners:          webAuthorizationOwners{app: initiator, owners: owners},
+		Principals:      webIdentityStateReader{identities: identities},
+		PrincipalOwners: webIdentityStateReader{identities: identities},
+		Actions:         webActionFactsResolver{catalog: catalog}, Outcomes: outcomes,
 		Clock: authorization.ClockFunc(time.Now),
 	})
 	if err != nil {

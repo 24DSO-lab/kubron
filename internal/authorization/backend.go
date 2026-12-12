@@ -75,15 +75,17 @@ type DelegationReader interface {
 }
 
 // TargetFacts — доверенные факты о цели из серверного каталога (ADR-0012). Не принимаются от клиента.
+// TeamID пуст только для конкретного Organization-owned Cluster; это не wildcard и не отсутствие owner.
 type TargetFacts struct {
 	OrgID       string
+	OwnerKind   identity.OwnerKind
 	TeamID      string
 	Environment string
 }
 
 // OwnershipResolver возвращает ТЕКУЩИЕ факты владения целью. Контракт ошибок: ErrNotFound — цель неизвестна;
-// ErrUnavailable (или любая иная ошибка) — каталог недоступен/неоднозначен. Результат обязан указывать ровно
-// одну Organization и одну Team; пустой/некорректный результат трактуется как отказ.
+// ErrUnavailable (или любая иная ошибка) — каталог недоступен/неоднозначен. OwnerKind обязателен:
+// Organization требует пустой TeamID; Team требует непустой TeamID. Пустой TeamID без OwnerKind — Deny.
 //
 // Это порт authorization. Он отличен от identity.ClusterOwnerResolver: адаптеры могут читать один каталог,
 // но контракты не взаимозаменяемы. Резолвер не оценивает grants, delegation, Kubernetes RBAC и credentials.
@@ -91,11 +93,18 @@ type OwnershipResolver interface {
 	ResolveTargetFacts(ctx context.Context, target TargetRef) (TargetFacts, error)
 }
 
+// PrincipalOwnerReader independently resolves the current trusted owner of a technical principal.
+// The result must come from the identity catalog, never from Plan Owner or caller-provided metadata.
+type PrincipalOwnerReader interface {
+	GetPrincipalOwner(ctx context.Context, principal identity.PrincipalRef) (identity.OwnerScope, error)
+}
+
 // IdentityStateReader сообщает состояние технического principal'а. ВАЖНО: реализация обязана возвращать
 // IdentityActive только для identity, чей критичный аудит последней мутации подтверждён (см.
 // NewIdentityStateReader поверх identity.Service.Resolve). Неизвестный principal — ErrNotFound.
 type IdentityStateReader interface {
 	GetPrincipalState(ctx context.Context, principal identity.PrincipalRef) (identity.IdentityState, error)
+	GetPrincipalRevision(ctx context.Context, principal identity.PrincipalRef) (uint64, error)
 }
 
 // ActionFacts — доверенные факты версионированного каталога Operation/Action.
@@ -172,6 +181,7 @@ type GrantRequest struct {
 type GrantDecision struct {
 	Granted            bool
 	ReasonCode         string
+	PrincipalRevision  uint64   // exact technical identity revision evaluated
 	GrantIDs           []string // отсортированы; GrantRevisions[i] — revision GrantIDs[i]
 	GrantRevisions     []uint64
 	DelegationID       string // для ServicePrincipal; при нескольких подходящих — наименьший ID

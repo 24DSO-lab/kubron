@@ -20,13 +20,18 @@ type ExecutionIdentity = scale.PlanBoundIdentity
 // PlanBoundK8sClientGetter is the Lane B contract.
 type PlanBoundK8sClientGetter = scale.PlanBoundK8sClientGetter
 
+// ClusterOwnerResolver independently resolves the current owner of an exact cluster.
+type ClusterOwnerResolver interface {
+	ResolveClusterOwner(context.Context, string) (target.ClusterOwner, error)
+}
+
 // SnapshotResolver resolves immutable target snapshots by their exact reference.
 type SnapshotResolver interface {
 	ResolveSnapshot(context.Context, string) (target.TargetSnapshot, error)
 }
 
 // TrustedIdentityResolver resolves current principal, binding and credential metadata
-// against the owner and six identity fields committed in the Plan.
+// independently of Plan Owner, using the immutable principal selector and exact Plan fields.
 type TrustedIdentityResolver interface {
 	ResolvePlanIdentity(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error)
 }

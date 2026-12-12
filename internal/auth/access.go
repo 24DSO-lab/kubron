@@ -16,7 +16,8 @@ var ErrClusterNotFound = errors.New("cluster not found")
 // Реализация (PostgreSQL) должна отвечать быстро: вызывается на каждый вызов API, поэтому кэширует снимок.
 // Пока Access не задан (десктоп, личный режим), действует прежняя глобальная роль пользователя.
 type Access interface {
-	// ClusterTeam возвращает команду-владельца кластера; ok=false — кластера нет.
+	// ClusterTeam возвращает Team владельца кластера; пустая строка означает Organization-owned cluster.
+	// ok=false — кластера нет.
 	ClusterTeam(clusterID string) (teamID string, ok bool)
 	// TeamRole возвращает роль пользователя в команде; ok=false — он не её член.
 	TeamRole(userID, teamID string) (Role, bool)
@@ -49,8 +50,7 @@ func ClusterScoped(p Permission) bool {
 // Возвращает роль, по которой принято решение (для журнала). Вызывать под s.mu; s.access != nil.
 //
 // Правила:
-//   - с кластером: чужой или отсутствующий → ErrClusterNotFound; иначе право определяет роль в его команде
-//     (администратор организации без членства доступа к кластеру не получает);
+//   - с кластером: Organization-owned доступен Organization Admin; Team-owned — только членам Team-владельца;
 //   - без кластера, права кластера: достаточно иметь это право хотя бы в одной команде (списки, переключение;
 //     сами операции всегда идут с активным кластером и проверяются по нему);
 //   - clusters.manage без кластера (добавление): администратор хотя бы одной команды (команда назначается в 3.3);
@@ -60,6 +60,12 @@ func (s *Service) accessLocked(u *UserRecord, p Permission, clusterID string) (R
 	if clusterID != "" {
 		team, ok := a.ClusterTeam(clusterID)
 		if !ok {
+			return u.Role, ErrClusterNotFound
+		}
+		if team == "" {
+			if a.IsOrgAdmin(u.ID) && (ClusterScoped(p) || p == PermClusterManage) {
+				return u.Role, nil
+			}
 			return u.Role, ErrClusterNotFound
 		}
 		role, ok := a.TeamRole(u.ID, team)
@@ -101,7 +107,8 @@ func (s *Service) AuthorizeCluster(p Permission, clusterID string) error {
 	return err
 }
 
-// CanSeeCluster сообщает, видит ли вошедший пользователь кластер (его команда — команда пользователя).
+// CanSeeCluster сообщает, видит ли вошедший пользователь кластер: Organization Admin видит Organization-owned,
+// член Team видит Team-owned только при членстве в команде-владельце.
 // Без Access видны все кластеры, если пользователь вошёл. Используется для фильтрации списков.
 func (s *Service) CanSeeCluster(clusterID string) bool {
 	s.mu.Lock()
@@ -116,6 +123,9 @@ func (s *Service) CanSeeCluster(clusterID string) bool {
 	team, ok := s.access.ClusterTeam(clusterID)
 	if !ok {
 		return false
+	}
+	if team == "" {
+		return s.access.IsOrgAdmin(u.ID)
 	}
 	_, ok = s.access.TeamRole(u.ID, team)
 	return ok

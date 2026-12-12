@@ -25,18 +25,18 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/tenant"
 )
 
 // Deps — зависимости Evaluator'а. Все обязательны: «разрешающих» заглушек нет.
 type Deps struct {
-	Grants      GrantReader
-	Delegations DelegationReader
-	Owners      OwnershipResolver
-	Principals  IdentityStateReader
-	Actions     ActionFactsResolver
-	Outcomes    OutcomeReader
-	Clock       Clock
+	Grants          GrantReader
+	Delegations     DelegationReader
+	Owners          OwnershipResolver
+	Principals      IdentityStateReader
+	PrincipalOwners PrincipalOwnerReader
+	Actions         ActionFactsResolver
+	Outcomes        OutcomeReader
+	Clock           Clock
 }
 
 // GrantEvaluator — реализация Evaluator. Не хранит состояния между вызовами и потокобезопасен, если
@@ -56,6 +56,8 @@ func NewEvaluator(d Deps) (*GrantEvaluator, error) {
 		return nil, invalid("Deps.Owners")
 	case d.Principals == nil:
 		return nil, invalid("Deps.Principals")
+	case d.PrincipalOwners == nil:
+		return nil, invalid("Deps.PrincipalOwners")
 	case d.Actions == nil:
 		return nil, invalid("Deps.Actions")
 	case d.Outcomes == nil:
@@ -73,6 +75,7 @@ type verdict int
 const (
 	vNotApplicable verdict = iota
 	vInvalid
+	vStaleRevision
 	vRevoked
 	vSuspended
 	vExpired
@@ -84,23 +87,25 @@ const (
 
 // ruleView — общий вид grant/delegation для единой проверки.
 type ruleView struct {
-	actions       []OperationAction
-	targets       TargetScope
-	constraints   ConstraintSet
-	expiresAt     time.Time
-	revoked       bool
-	suspended     bool
-	validErr      error
-	constraintErr error
+	principalRevision uint64
+	actions           []OperationAction
+	targets           TargetScope
+	constraints       ConstraintSet
+	expiresAt         time.Time
+	revoked           bool
+	suspended         bool
+	validErr          error
+	constraintErr     error
 }
 
 type evalCtx struct {
-	now    time.Time
-	op     string
-	act    string
-	target TargetRef
-	scope  tenant.Scope // доверенные OrgID/TeamID владельца + ClusterID цели
-	facts  evalFacts
+	principalRevision uint64
+	now               time.Time
+	op                string
+	act               string
+	target            TargetRef
+	scope             TargetFacts // доверенные OrgID/TeamID владельца; пустой TeamID означает Organization owner
+	facts             evalFacts
 }
 
 // judge — проверка записи без обращения к аудиту. Применимость (пара действия + цель) определяется по
@@ -122,6 +127,8 @@ func judge(r ruleView, ec evalCtx) verdict {
 		return vSuspended
 	case !ec.now.Before(r.expiresAt): // ExpiresAt исключителен
 		return vExpired
+	case r.principalRevision == 0 || r.principalRevision != ec.principalRevision:
+		return vStaleRevision
 	case !r.constraints.satisfied(ec.facts):
 		return vConstraintNotMet
 	}
@@ -130,14 +137,14 @@ func judge(r ruleView, ec evalCtx) verdict {
 
 func viewGrant(g Grant) ruleView {
 	return ruleView{
-		actions: g.Actions, targets: g.Targets, constraints: g.Constraints, expiresAt: g.ExpiresAt,
+		principalRevision: g.PrincipalRevision, actions: g.Actions, targets: g.Targets, constraints: g.Constraints, expiresAt: g.ExpiresAt,
 		revoked: g.State == GrantRevoked, validErr: g.validate(true), constraintErr: g.Constraints.Validate(),
 	}
 }
 
 func viewDelegation(d Delegation) ruleView {
 	return ruleView{
-		actions: d.Actions, targets: d.Targets, constraints: d.Constraints, expiresAt: d.ExpiresAt,
+		principalRevision: d.PrincipalRevision, actions: d.Actions, targets: d.Targets, constraints: d.Constraints, expiresAt: d.ExpiresAt,
 		revoked: d.State == DelegationRevoked, suspended: d.State == DelegationSuspended,
 		validErr: d.validate(true), constraintErr: d.Constraints.Validate(),
 	}
@@ -147,6 +154,8 @@ func grantReason(v verdict) string {
 	switch v {
 	case vInvalid:
 		return ReasonGrantInvalid
+	case vStaleRevision:
+		return ReasonStaleRevision
 	case vRevoked:
 		return ReasonGrantRevoked
 	case vExpired:
@@ -165,6 +174,8 @@ func delegationReason(v verdict) string {
 	switch v {
 	case vInvalid:
 		return ReasonDelegationInvalid
+	case vStaleRevision:
+		return ReasonStaleRevision
 	case vRevoked:
 		return ReasonDelegationRevoked
 	case vSuspended:
@@ -220,11 +231,23 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	now = now.UTC()
 
 	// 1. Principal: существует и active (адаптер подтверждает и критичный аудит identity).
-	if dec, err := e.checkPrincipal(ctx, p); err != nil || dec != nil {
-		if err != nil {
-			return GrantDecision{}, err
-		}
+	principalRevision, dec, err := e.checkPrincipal(ctx, p)
+	if err != nil {
+		return GrantDecision{}, err
+	}
+	if dec != nil {
 		return *dec, nil
+	}
+	expectedPrincipalOwner, ownerErr := p.Owner()
+	if ownerErr != nil {
+		return deny(ReasonPrincipalUnknown), nil
+	}
+	actualPrincipalOwner, ownerErr := e.d.PrincipalOwners.GetPrincipalOwner(ctx, p)
+	if ownerErr != nil {
+		return GrantDecision{}, unavailable("principal owner resolver")
+	}
+	if actualPrincipalOwner.Validate() != nil || actualPrincipalOwner != expectedPrincipalOwner {
+		return deny(ReasonPrincipalUnknown), nil
 	}
 
 	// 2. Доверенное владение целью. Всё, что не доказывает «цель в моей Organization/Team», неотличимо от
@@ -236,17 +259,19 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	case err != nil:
 		return GrantDecision{}, unavailable("ownership resolver")
 	}
-	scope := tenant.Scope{OrgID: facts.OrgID, TeamID: facts.TeamID, ClusterID: req.Target.ClusterID}
-	if !scope.Valid() || !validID(scope.OrgID) || !validID(scope.TeamID) ||
+	if !validID(facts.OrgID) || (facts.OwnerKind != identity.OwnerOrganization && facts.OwnerKind != identity.OwnerTeam) ||
+		(facts.OwnerKind == identity.OwnerOrganization && facts.TeamID != "") ||
+		(facts.OwnerKind == identity.OwnerTeam && !validID(facts.TeamID)) ||
 		(facts.Environment != "" && !validID(facts.Environment)) {
-		return deny(ReasonTargetNotAccessible), nil // пустое/некорректное владение — отказ, не «любая»
-	}
-	if scope.OrgID != p.OrgID {
 		return deny(ReasonTargetNotAccessible), nil
 	}
-	if p.Kind == identity.PrincipalTeam && scope.TeamID != p.TeamID {
+	if facts.OrgID != p.OrgID {
+		return deny(ReasonTargetNotAccessible), nil
+	}
+	if p.Kind == identity.PrincipalTeam && (facts.OwnerKind != identity.OwnerTeam || facts.TeamID != p.TeamID) {
 		return deny(ReasonTargetNotAccessible), nil // TeamPrincipal строго внутри своей Team; delegation не расширяет
 	}
+	scope := facts
 
 	// 3. Факты действия из доверенного каталога.
 	af, err := e.d.Actions.ResolveActionFacts(ctx, req.OperationID, req.ActionID)
@@ -258,13 +283,15 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	}
 
 	ec := evalCtx{
-		now: now, op: req.OperationID, act: req.ActionID, target: req.Target, scope: scope,
+		principalRevision: principalRevision, now: now, op: req.OperationID, act: req.ActionID, target: req.Target, scope: scope,
 		facts: evalFacts{now: now, environment: facts.Environment, destructive: af.Destructive},
 	}
 
-	// 4. ServicePrincipal: обязательная delegation от Team-владельца цели.
+	// 4. ServicePrincipal: Organization-owned targets use an explicit Organization Grant only.
+	// Team-owned targets additionally require delegation from that exact Team; an Organization
+	// Grant never substitutes for Team delegation.
 	var del *Delegation
-	if p.Kind == identity.PrincipalService {
+	if p.Kind == identity.PrincipalService && scope.OwnerKind == identity.OwnerTeam {
 		d, reason, err := e.findDelegation(ctx, p, ec)
 		if err != nil {
 			return GrantDecision{}, err
@@ -286,7 +313,7 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 
 	// 6. TOCTOU: перед выдачей убеждаемся, что principal и использованные записи не изменились.
 	// Для delegation наружу возвращается только объект, заново прочитанный и подтверждённый ниже.
-	checkedDel, dec, err := e.recheck(ctx, p, grants, del)
+	checkedDel, dec, err := e.recheck(ctx, p, principalRevision, grants, del)
 	if err != nil {
 		return GrantDecision{}, err
 	}
@@ -295,7 +322,7 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	}
 	del = checkedDel
 
-	out := GrantDecision{Granted: true, ReasonCode: ReasonGranted}
+	out := GrantDecision{Granted: true, ReasonCode: ReasonGranted, PrincipalRevision: principalRevision}
 	for _, g := range grants {
 		out.GrantIDs = append(out.GrantIDs, g.ID)
 		out.GrantRevisions = append(out.GrantRevisions, g.Revision)
@@ -308,20 +335,30 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 }
 
 // checkPrincipal: nil-решение и nil-ошибка — principal active.
-func (e *GrantEvaluator) checkPrincipal(ctx context.Context, p identity.PrincipalRef) (*GrantDecision, error) {
+func (e *GrantEvaluator) checkPrincipal(ctx context.Context, p identity.PrincipalRef) (uint64, *GrantDecision, error) {
 	st, err := e.d.Principals.GetPrincipalState(ctx, p)
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, identity.ErrNotFound):
 		d := deny(ReasonPrincipalUnknown)
-		return &d, nil
+		return 0, &d, nil
 	case err != nil:
-		return nil, unavailable("identity state")
+		return 0, nil, unavailable("identity state")
 	}
 	if st != identity.IdentityActive {
 		d := deny(ReasonPrincipalNotActive)
-		return &d, nil
+		return 0, &d, nil
 	}
-	return nil, nil
+	revision, err := e.d.Principals.GetPrincipalRevision(ctx, p)
+	switch {
+	case errors.Is(err, ErrNotFound), errors.Is(err, identity.ErrNotFound):
+		d := deny(ReasonPrincipalUnknown)
+		return 0, &d, nil
+	case err != nil:
+		return 0, nil, unavailable("identity revision")
+	case revision == 0:
+		return 0, nil, unavailable("identity revision")
+	}
+	return revision, nil, nil
 }
 
 // confirmed — «пригодность» записи: подтверждённый succeeded outcome её LastAuditEventID. Отсутствующий,
@@ -408,11 +445,32 @@ func (e *GrantEvaluator) qualifyingGrants(ctx context.Context, p identity.Princi
 
 // recheck повторно читает principal и использованные записи по ID: изменившаяся revision, отзыв,
 // приостановка, исчезновение или истечение за время оценки — отказ (stale_revision и т.п.).
-func (e *GrantEvaluator) recheck(ctx context.Context, p identity.PrincipalRef, grants []Grant, del *Delegation) (*Delegation, *GrantDecision, error) {
-	if dec, err := e.checkPrincipal(ctx, p); err != nil || dec != nil {
+func (e *GrantEvaluator) recheck(ctx context.Context, p identity.PrincipalRef, principalRevision uint64, grants []Grant, del *Delegation) (*Delegation, *GrantDecision, error) {
+	currentPrincipalRevision, dec, err := e.checkPrincipal(ctx, p)
+	if err != nil || dec != nil {
 		return nil, dec, err
 	}
-	now := e.d.Clock.Now().UTC()
+	if currentPrincipalRevision != principalRevision {
+		d := deny(ReasonStaleRevision)
+		return nil, &d, nil
+	}
+	expectedOwner, err := p.Owner()
+	if err != nil {
+		return nil, nil, unavailable("principal owner")
+	}
+	currentOwner, err := e.d.PrincipalOwners.GetPrincipalOwner(ctx, p)
+	if err != nil {
+		return nil, nil, unavailable("principal owner resolver")
+	}
+	if currentOwner.Validate() != nil || currentOwner != expectedOwner {
+		d := deny(ReasonPrincipalUnknown)
+		return nil, &d, nil
+	}
+	now := e.d.Clock.Now()
+	if now.IsZero() {
+		return nil, nil, unavailable("clock")
+	}
+	now = now.UTC()
 	stale := func(reason string) (*Delegation, *GrantDecision, error) {
 		d := deny(reason)
 		return nil, &d, nil
@@ -429,7 +487,7 @@ func (e *GrantEvaluator) recheck(ctx context.Context, p identity.PrincipalRef, g
 		// ID, principal, owner Team and revision must describe the exact record selected from the list.
 		// Never copy the revision from the stale list result into GrantDecision.
 		if cur.ID != del.ID || cur.ServicePrincipal != p || cur.OrgID != p.OrgID ||
-			cur.OwnerTeamID != del.OwnerTeamID || cur.Revision != del.Revision ||
+			cur.OwnerTeamID != del.OwnerTeamID || cur.PrincipalRevision != principalRevision || cur.CreatedBy != del.CreatedBy || cur.Revision != del.Revision ||
 			cur.LastMutationID != del.LastMutationID || cur.LastAuditEventID != del.LastAuditEventID {
 			return stale(ReasonStaleRevision)
 		}
@@ -469,11 +527,29 @@ func (e *GrantEvaluator) recheck(ctx context.Context, p identity.PrincipalRef, g
 		case err != nil:
 			return nil, nil, unavailable("grant store")
 		}
-		if cur.Revision != g.Revision || cur.State != GrantActive {
+		if cur.ID != g.ID || cur.Principal != p || cur.PrincipalRevision != principalRevision || cur.CreatedBy != g.CreatedBy || cur.Revision != g.Revision ||
+			cur.LastMutationID != g.LastMutationID || cur.LastAuditEventID != g.LastAuditEventID {
+			return stale(ReasonStaleRevision)
+		}
+		if cur.validate(true) != nil {
+			return stale(ReasonGrantInvalid)
+		}
+		if cur.State != GrantActive {
 			return stale(ReasonStaleRevision)
 		}
 		if !now.Before(cur.ExpiresAt) {
 			return stale(ReasonGrantExpired)
+		}
+		// Reconfirm the exact grant returned by GetGrant; list-time audit evidence is not enough.
+		ok, err := e.confirmed(ctx, cur.Principal.OrgID, cur.LastAuditEventID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			return stale(ReasonGrantAuditUnconfirmed)
+		}
+		if !sameGrantContent(cur, g) {
+			return stale(ReasonStaleRevision)
 		}
 	}
 	return checkedDel, nil, nil
@@ -494,10 +570,10 @@ type resolverStateReader struct{ r identityResolver }
 func NewIdentityStateReader(r identityResolver) IdentityStateReader { return resolverStateReader{r: r} }
 
 func (a resolverStateReader) GetPrincipalState(ctx context.Context, p identity.PrincipalRef) (identity.IdentityState, error) {
-	_, err := a.r.Resolve(ctx, p)
+	current, err := a.r.Resolve(ctx, p)
 	switch {
 	case err == nil:
-		return identity.IdentityActive, nil
+		return current.State, nil
 	case errors.Is(err, identity.ErrRevoked):
 		return identity.IdentityRevoked, nil
 	case errors.Is(err, identity.ErrForbidden):
@@ -506,5 +582,19 @@ func (a resolverStateReader) GetPrincipalState(ctx context.Context, p identity.P
 		return "", ErrNotFound
 	default:
 		return "", unavailable("identity resolver")
+	}
+}
+
+func (a resolverStateReader) GetPrincipalRevision(ctx context.Context, p identity.PrincipalRef) (uint64, error) {
+	current, err := a.r.Resolve(ctx, p)
+	switch {
+	case err == nil && current.Revision > 0:
+		return current.Revision, nil
+	case errors.Is(err, identity.ErrNotFound):
+		return 0, ErrNotFound
+	case err != nil:
+		return 0, unavailable("identity resolver")
+	default:
+		return 0, unavailable("identity revision")
 	}
 }

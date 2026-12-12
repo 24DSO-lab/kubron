@@ -395,6 +395,9 @@ func TestRekeyAndCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer n.Close()
+	if err := n.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	rep, err := n.Rekey(context.Background())
 	if err != nil || rep.Clusters != 2 || rep.Tokens != 1 {
 		t.Fatalf("%+v %v", rep, err)
@@ -409,6 +412,9 @@ func TestRekeyAndCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
+	if err := m.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if b, err := m.Clusters().Kubeconfig("b"); err != nil || string(b) != "kc-b" {
 		t.Errorf("%q %v", b, err)
 	}
@@ -569,13 +575,13 @@ func TestDirectory(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 
-	// Передача кластера и удаление команды.
+	// D0: владелец кластера задаётся при создании и не может быть изменён.
 	saveCluster(t, s, "c1", "C1", []byte("kc"))
-	if err := dir.MoveCluster("c1", blue.ID); err != nil {
-		t.Fatal(err)
+	if err := dir.MoveCluster("c1", blue.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("ownership transfer must be rejected: %v", err)
 	}
-	if team, _ := acc.ClusterTeam("c1"); team != blue.ID {
-		t.Errorf("владелец после передачи: %q", team)
+	if team, _ := acc.ClusterTeam("c1"); team != dir.DefaultTeam() {
+		t.Errorf("owner changed after rejected transfer: %q", team)
 	}
 	if err := dir.MoveCluster("c1", "nope"); !errors.Is(err, auth.ErrTeamNotFound) {
 		t.Errorf("%v", err)
@@ -583,17 +589,15 @@ func TestDirectory(t *testing.T) {
 	if err := dir.MoveCluster("nope", blue.ID); !errors.Is(err, ErrClusterNotFound) {
 		t.Errorf("%v", err)
 	}
-	saveCluster(t, s, "c2", "C1", []byte("kc")) // то же имя, но в Default — допустимо
+	saveCluster(t, s, "c2", "C2", []byte("kc")) // второй кластер в Default должен иметь уникальное имя
 	if err := dir.MoveCluster("c2", blue.ID); !errors.Is(err, ErrConflict) {
-		t.Errorf("одноимённый кластер в целевой команде: %v", err)
-	}
-	if err := dir.DeleteTeam(blue.ID); !errors.Is(err, ErrTeamNotEmpty) {
-		t.Errorf("команда с кластерами: %v", err)
+		t.Errorf("ownership transfer must be rejected: %v", err)
 	}
 	if err := dir.DeleteTeam(dir.DefaultTeam()); !errors.Is(err, ErrDefaultTeam) {
 		t.Errorf("команда по умолчанию: %v", err)
 	}
 	_ = s.Clusters().Delete("c1")
+	_ = s.Clusters().Delete("c2")
 	if err := dir.RemoveMember(blue.ID, "bob"); err != nil {
 		t.Fatal(err)
 	}

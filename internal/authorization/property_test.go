@@ -46,11 +46,11 @@ var pTargets = []authorization.TargetRef{
 }
 
 var pFacts = map[string]authorization.TargetFacts{
-	"c1": {OrgID: "org-a", TeamID: "team-a", Environment: "prod"},
-	"c2": {OrgID: "org-a", TeamID: "team-a", Environment: "staging"},
-	"c3": {OrgID: "org-a", TeamID: "team-b", Environment: "prod"},
-	"c4": {OrgID: "org-a", TeamID: "team-b", Environment: "staging"},
-	"c5": {OrgID: "org-b", TeamID: "team-x", Environment: "prod"},
+	"c1": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
+	"c2": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "staging"},
+	"c3": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "prod"},
+	"c4": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "staging"},
+	"c5": {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-x", Environment: "prod"},
 }
 
 type pRecord struct {
@@ -168,7 +168,7 @@ func (w pWorld) grantObjs() []authorization.Grant {
 			st = authorization.GrantRevoked
 		}
 		out = append(out, authorization.Grant{
-			ID: g.id, Principal: w.principal, Actions: g.actions, Targets: g.scope, Constraints: g.cons, State: st, Revision: 1,
+			ID: g.id, Principal: w.principal, PrincipalRevision: 1, Actions: g.actions, Targets: g.scope, Constraints: g.cons, State: st, Revision: 1,
 			ExpiresAt: g.expires, CreatedBy: adminA, LastMutationID: "mut-" + g.id, LastAuditEventID: g.eventID,
 		})
 	}
@@ -186,7 +186,7 @@ func (w pWorld) delegationObjs() []authorization.Delegation {
 			st = authorization.DelegationSuspended
 		}
 		out = append(out, authorization.Delegation{
-			ID: d.id, OrgID: "org-a", OwnerTeamID: d.owner, ServicePrincipal: w.principal, Actions: d.actions, Targets: d.scope,
+			ID: d.id, OrgID: "org-a", OwnerTeamID: d.owner, ServicePrincipal: w.principal, PrincipalRevision: 1, Actions: d.actions, Targets: d.scope,
 			Constraints: d.cons, State: st, Revision: 1, ExpiresAt: d.expires, CreatedBy: adminA, LastMutationID: "mut-" + d.id,
 			LastAuditEventID: d.eventID,
 		})
@@ -330,10 +330,17 @@ func (w pWorld) evaluator(t *testing.T, outcomesErr error) *authorization.GrantE
 	for _, a := range pOps {
 		cat.actions[a] = authorization.ActionFacts{Destructive: pDestructive(a)}
 	}
-	ids := &principals{states: map[identity.PrincipalRef]identity.IdentityState{w.principal: w.state}}
+	owner, err := w.principal.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := &principals{
+		states: map[identity.PrincipalRef]identity.IdentityState{w.principal: w.state},
+		owners: map[identity.PrincipalRef]identity.OwnerScope{w.principal: owner},
+	}
 	ev, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: memGrants{w.grantObjs()}, Delegations: memDelegations{w.delegationObjs()}, Owners: cat, Principals: ids,
-		Actions: cat, Outcomes: memOutcomes{confirmed: conf, err: outcomesErr}, Clock: &clock{t: t0},
+		PrincipalOwners: ids, Actions: cat, Outcomes: memOutcomes{confirmed: conf, err: outcomesErr}, Clock: &clock{t: t0},
 	})
 	if err != nil {
 		t.Fatal(err)
