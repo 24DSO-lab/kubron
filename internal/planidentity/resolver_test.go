@@ -294,6 +294,52 @@ func TestResolverRejectsUntrustedOrIncompleteTarget(t *testing.T) {
 	}
 }
 
+func TestGrantDecisionMustMatchCommittedGrantAndDelegationRevisions(t *testing.T) {
+	vector := plan.RevisionVector{Items: []plan.Revision{
+		{Domain: "grant", Ref: "grant-1", Value: 3},
+		{Domain: "delegation", Ref: "delegation-1", Value: 5},
+	}}
+	cases := []struct {
+		name     string
+		decision authorization.GrantDecision
+		want     bool
+	}{
+		{name: "exact revisions", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}, want: true},
+		{name: "updated Organization Grant", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{4},
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}},
+		{name: "new applicable Grant", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1", "grant-2"}, GrantRevisions: []uint64{3, 1},
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}},
+		{name: "revoked Grant", decision: authorization.GrantDecision{
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}},
+		{name: "revoked Team delegation", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+		}},
+		{name: "updated Team delegation", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			DelegationID: "delegation-1", DelegationRevision: 6,
+		}},
+		{name: "new applicable Team delegation", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			DelegationID: "delegation-2", DelegationRevision: 1,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := grantDecisionMatchesPlan(tc.decision, vector); got != tc.want {
+				t.Fatalf("grantDecisionMatchesPlan() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolverRequiresSnapshotAndIdentityResolvers(t *testing.T) {
 	p, _, c := resolverFixture(t)
 	if _, _, _, err := NewResolver(nil, nil, nil, nil).ResolvePlanCall(context.Background(), p, c); err == nil {
