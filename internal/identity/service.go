@@ -58,8 +58,9 @@ type AdminAuthorizer interface {
 	AuthorizeIdentityAdmin(ctx context.Context, actor ActorRef, action AdminAction, owner OwnerScope) error
 }
 
-// ClusterOwnerResolver возвращает владельца кластера из доверенного серверного каталога (не из запроса клиента).
-// Владелец кластера — команда (OwnerTeam). Неизвестный кластер — ErrNotFound; недоступность — ErrUnavailable.
+// ClusterOwnerResolver возвращает независимого владельца кластера из доверенного серверного каталога.
+// OwnerOrganization означает Organization-owned cluster, OwnerTeam — Team-owned cluster; пустой TeamID
+// никогда не означает wildcard. Неизвестный кластер — ErrNotFound; недоступность — ErrUnavailable.
 //
 // Интерфейс добавлен Lane A: Contract Freeze §4 требует «trusted server-side cluster ownership resolution» для
 // привязок, но не задаёт его сигнатуру. Адаптер к каталогу кластеров — зона integration owner.
@@ -487,13 +488,13 @@ func (s *Service) checkClusterOwnership(ctx context.Context, p PrincipalRef, clu
 		}
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	if owner.Validate() != nil || owner.Kind != OwnerTeam {
+	if owner.Validate() != nil {
 		return fmt.Errorf("%w: %s", ErrUnavailable, "cluster owner is not resolvable")
 	}
 	if owner.OrgID != p.OrgID {
 		return ErrNotFound // чужая организация неотличима от отсутствующего кластера
 	}
-	if p.Kind == PrincipalTeam && owner.TeamID != p.TeamID {
+	if p.Kind == PrincipalTeam && (owner.Kind != OwnerTeam || owner.TeamID != p.TeamID) {
 		return invalid("binding cluster owner")
 	}
 	return nil
