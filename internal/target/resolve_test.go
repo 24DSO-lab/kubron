@@ -37,6 +37,20 @@ func TestTeamGroupCanResolveOrganizationOwnedCluster(t *testing.T) {
 	}
 }
 
+func TestTeamGroupCanResolveAnotherTeamClusterWithinSameOrganization(t *testing.T) {
+	e := newEnv(t, nil)
+	e.owners.Owners["c1"] = target.ClusterOwner{OrgID: "org-a", TeamID: "team-2"}
+	e.reader.Objects["c1"] = []targettestObject{obj("ConfigMap", "default", "cm", "uid-cm", "1")}
+	g := e.group(teamA1, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
+	snap, rep, err := e.svc.CreateSnapshot(context.Background(), req(g))
+	ok(t, err)
+	wantClusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-a", TeamID: "team-2"}
+	if !rep.IsComplete() || snap.Owner != teamA1 || len(snap.Owners) != 1 ||
+		snap.Owners[0].Owner != wantClusterOwner {
+		t.Fatalf("same-Organization cross-Team target owner was conflated with Target Group owner: snapshot=%+v report=%+v", snap, rep)
+	}
+}
+
 func TestCompleteResolutionPublishesSnapshotWithUIDAndSeparateResourceVersion(t *testing.T) {
 	e := newEnv(t, nil)
 	e.reader.Objects["c1"] = []targettestObject{
