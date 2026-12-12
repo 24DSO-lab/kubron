@@ -93,6 +93,7 @@ func (c *catalog) ResolveActionFacts(_ context.Context, op, act string) (authori
 type principals struct {
 	mu     sync.Mutex
 	states map[identity.PrincipalRef]identity.IdentityState
+	owners map[identity.PrincipalRef]identity.OwnerScope
 	err    error
 	hook   func()
 }
@@ -114,9 +115,22 @@ func (p *principals) GetPrincipalState(_ context.Context, r identity.PrincipalRe
 	return st, nil
 }
 
+func (p *principals) GetPrincipalOwner(_ context.Context, r identity.PrincipalRef) (identity.OwnerScope, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	owner, ok := p.owners[r]
+	if !ok {
+		return identity.OwnerScope{}, identity.ErrNotFound
+	}
+	return owner, nil
+}
+
 func (p *principals) set(r identity.PrincipalRef, s identity.IdentityState) {
 	p.mu.Lock()
 	p.states[r] = s
+	if owner, err := r.Owner(); err == nil {
+		p.owners[r] = owner
+	}
 	p.mu.Unlock()
 }
 
@@ -305,10 +319,18 @@ func newWorld(t *testing.T) *world {
 			},
 			shared: map[string][]string{},
 		},
-		ids: &principals{states: map[identity.PrincipalRef]identity.IdentityState{
-			tpA: identity.IdentityActive, tpB: identity.IdentityActive,
-			svc1: identity.IdentityActive, svc2: identity.IdentityActive,
-		}},
+		ids: &principals{
+			states: map[identity.PrincipalRef]identity.IdentityState{
+				tpA: identity.IdentityActive, tpB: identity.IdentityActive,
+				svc1: identity.IdentityActive, svc2: identity.IdentityActive,
+			},
+			owners: map[identity.PrincipalRef]identity.OwnerScope{
+				tpA: {Kind: identity.OwnerTeam, OrgID: "org-a", TeamID: "team-a"},
+				tpB: {Kind: identity.OwnerTeam, OrgID: "org-a", TeamID: "team-b"},
+				svc1: {Kind: identity.OwnerOrganization, OrgID: "org-a"},
+				svc2: {Kind: identity.OwnerOrganization, OrgID: "org-a"},
+			},
+		},
 		authz: &authz{
 			teamAdmins: map[string]string{adminA.ID: "team-a", adminB.ID: "team-b"},
 			orgAdmins:  map[string]string{orgAdmin.ID: "org-a"},
@@ -327,7 +349,8 @@ func newWorld(t *testing.T) *world {
 func (w *world) evaluator(g authorization.GrantReader, d authorization.DelegationReader) *authorization.GrantEvaluator {
 	w.t.Helper()
 	ev, err := authorization.NewEvaluator(authorization.Deps{
-		Grants: g, Delegations: d, Owners: w.cat, Principals: w.ids, Actions: w.cat, Outcomes: w.rec, Clock: w.clk,
+		Grants: g, Delegations: d, Owners: w.cat, Principals: w.ids, PrincipalOwners: w.ids,
+		Actions: w.cat, Outcomes: w.rec, Clock: w.clk,
 	})
 	if err != nil {
 		w.t.Fatal(err)
