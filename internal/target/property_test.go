@@ -76,7 +76,11 @@ func randomReport(rng *rand.Rand) target.ResolutionReport {
 		c := fmt.Sprintf("c%d", i)
 		n := rng.Intn(4)
 		rep.Coverage = append(rep.Coverage, target.ClusterCoverage{ClusterID: c, Outcome: target.OutcomeComplete, Targets: n})
-		rep.Owners = append(rep.Owners, target.OwnerObservation{ClusterID: c, Owner: orgA})
+		clusterOwner := orgA
+		if rng.Intn(2) == 0 {
+			clusterOwner = teamA1
+		}
+		rep.Owners = append(rep.Owners, target.OwnerObservation{ClusterID: c, Owner: clusterOwner})
 		for j := 0; j < n; j++ {
 			rep.Targets = append(rep.Targets, target.ResolvedTarget{
 				Identity:        target.TargetIdentity{ClusterID: c, Version: "v1", Kind: "ConfigMap", Namespace: "ns", Name: fmt.Sprintf("n%d", j), UID: fmt.Sprintf("u-%s-%d", c, j)},
@@ -97,7 +101,7 @@ func TestPropertyOnlyCompleteReportsBecomeSnapshots(t *testing.T) {
 			t.Fatalf("seed %d: valid complete report rejected: %v", seed, err)
 		}
 		corrupt := rep.Clone()
-		switch rng.Intn(7) {
+		switch rng.Intn(8) {
 		case 0:
 			corrupt.Outcome = target.OutcomePartial
 		case 1:
@@ -118,6 +122,8 @@ func TestPropertyOnlyCompleteReportsBecomeSnapshots(t *testing.T) {
 			corrupt.Owners = corrupt.Owners[:len(corrupt.Owners)-1]
 		case 6:
 			corrupt.Coverage = nil
+		case 7:
+			corrupt.Owners[0].Owner = orgB // cross-tenant observation is invalid
 		}
 		s, err := target.NewSnapshot(corrupt, "ts-1", user)
 		if err == nil {
