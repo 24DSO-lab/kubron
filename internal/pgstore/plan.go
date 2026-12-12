@@ -436,10 +436,10 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return plan.ErrConflict
 			}
 		case "grant", "authorization-grant":
-			var current uint64
+			var current, grantPrincipalRevision, currentPrincipalRevision uint64
 			var state, principalKind, principalID, teamID, auditEventID string
 			var document []byte
-			err := tx.QueryRow(ctx, `SELECT g.revision,g.state,g.principal_kind,g.principal_id,g.team_id,g.document->>'LastAuditEventID',g.document
+			err := tx.QueryRow(ctx, `SELECT g.revision,g.state,g.principal_kind,g.principal_id,g.team_id,g.principal_revision,i.revision,g.document->>'LastAuditEventID',g.document
 				FROM authorization_grants g
 				JOIN technical_identities i ON i.principal_kind=g.principal_kind AND i.principal_id=g.principal_id
 					AND i.org_id=g.org_id AND i.team_id=g.team_id AND i.state='active'
@@ -447,14 +447,15 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 					(g.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
 					(g.document #>> '{Constraints,NotBefore}' IS NULL OR
 					 (g.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
-				item.Ref, owner.OrganizationID).Scan(&current, &state, &principalKind, &principalID, &teamID, &auditEventID, &document)
+				item.Ref, owner.OrganizationID).Scan(&current, &state, &principalKind, &principalID, &teamID, &grantPrincipalRevision, &currentPrincipalRevision, &auditEventID, &document)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
 			}
 			if err != nil {
 				return fmt.Errorf("%w: read authorization Grant %q: %v", plan.ErrUnavailable, item.Ref, err)
 			}
-			if current != item.Value || state != "active" {
+			if current != item.Value || state != "active" || grantPrincipalRevision == 0 ||
+				grantPrincipalRevision != currentPrincipalRevision {
 				return plan.ErrConflict
 			}
 			matchedPrincipal := false
@@ -498,10 +499,10 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			validGrants = append(validGrants, grant)
 		case "delegation", "authorization-delegation":
-			var current uint64
+			var current, delegationPrincipalRevision, currentPrincipalRevision uint64
 			var state, ownerTeamID, servicePrincipalID, auditEventID string
 			var document []byte
-			err := tx.QueryRow(ctx, `SELECT d.revision,d.state,d.owner_team_id,d.service_principal_id,d.document->>'LastAuditEventID',d.document
+			err := tx.QueryRow(ctx, `SELECT d.revision,d.state,d.owner_team_id,d.service_principal_id,d.principal_revision,i.revision,d.document->>'LastAuditEventID',d.document
 				FROM authorization_delegations d
 				JOIN teams t ON t.id=d.owner_team_id AND t.org_id=d.org_id
 				JOIN technical_identities i ON i.principal_kind='service' AND i.principal_id=d.service_principal_id
@@ -510,7 +511,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 					(d.document->>'ExpiresAt')::timestamptz > clock_timestamp() AND
 					(d.document #>> '{Constraints,NotBefore}' IS NULL OR
 					 (d.document #>> '{Constraints,NotBefore}')::timestamptz <= clock_timestamp())`,
-				item.Ref, owner.OrganizationID).Scan(&current, &state, &ownerTeamID, &servicePrincipalID, &auditEventID, &document)
+				item.Ref, owner.OrganizationID).Scan(&current, &state, &ownerTeamID, &servicePrincipalID, &delegationPrincipalRevision, &currentPrincipalRevision, &auditEventID, &document)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return plan.ErrConflict
 			}
@@ -527,7 +528,8 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 					break
 				}
 			}
-			if current != item.Value || state != "active" || ownerTeamID == "" || !matchedService {
+			if current != item.Value || state != "active" || ownerTeamID == "" || !matchedService ||
+				delegationPrincipalRevision == 0 || delegationPrincipalRevision != currentPrincipalRevision {
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
