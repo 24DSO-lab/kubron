@@ -36,7 +36,7 @@ func (m *planManagerSpy) ConnectionForPlan(p k8s.ConnPlan) (*k8s.ClusterConnecti
 }
 
 func validExecutionIdentity() ExecutionIdentity {
-	return ExecutionIdentity{Owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}, ClusterID: "cluster-1", PrincipalRef: base64.RawURLEncoding.EncodeToString([]byte("service\x00service-1")), PrincipalRevision: 4, CredentialBindingRef: "binding-1", CredentialBindingRevision: 7, CredentialVersion: 12}
+	return ExecutionIdentity{Owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}, ClusterID: "cluster-1", PrincipalRef: base64.RawStdEncoding.EncodeToString([]byte("service\x00service-1")), PrincipalRevision: 4, CredentialBindingRef: "binding-1", CredentialBindingRevision: 7, CredentialVersion: 12}
 }
 
 func TestClientProviderUsesOnlyConnectionForPlan(t *testing.T) {
