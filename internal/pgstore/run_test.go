@@ -298,26 +298,28 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if len(migrations) != 30 {
 		t.Fatalf("expected migrations 0001..0030, got %d migrations", len(migrations))
 	}
-	var runMigration, organizationClusterMigration *migrate.Migration
-	for i := range migrations {
-		switch migrations[i].Version {
+	var runName, runUp, runDown string
+	var organizationClusterName, organizationClusterUp, organizationClusterDown string
+	for _, migration := range migrations {
+		switch migration.Version {
 		case 29:
-			runMigration = &migrations[i]
+			runName, runUp, runDown = migration.Name, migration.Up, migration.Down
 		case 30:
-			organizationClusterMigration = &migrations[i]
+			organizationClusterName, organizationClusterUp, organizationClusterDown =
+				migration.Name, migration.Up, migration.Down
 		}
 	}
-	if runMigration == nil || runMigration.Name != "run_step" || runMigration.Up == "" || runMigration.Down == "" {
-		t.Fatalf("unexpected Run/Step migration: %+v", runMigration)
+	if runName != "run_step" || runUp == "" || runDown == "" {
+		t.Fatalf("unexpected Run/Step migration: name=%q up=%t down=%t", runName, runUp != "", runDown != "")
 	}
 	for _, required := range []string{"durable_runs", "durable_steps", "durable_attempts", "durable_attempt_reservations", "durable_run_commands", "clock_timestamp()"} {
-		if !strings.Contains(runMigration.Up, required) {
+		if !strings.Contains(runUp, required) {
 			t.Errorf("migration 0029 is missing required contract element %q", required)
 		}
 	}
-	if organizationClusterMigration == nil || organizationClusterMigration.Name != "organization_owned_clusters" ||
-		organizationClusterMigration.Up == "" || organizationClusterMigration.Down == "" {
-		t.Fatalf("unexpected Organization-owned Cluster migration: %+v", organizationClusterMigration)
+	if organizationClusterName != "organization_owned_clusters" || organizationClusterUp == "" || organizationClusterDown == "" {
+		t.Fatalf("unexpected Organization-owned Cluster migration: name=%q up=%t down=%t",
+			organizationClusterName, organizationClusterUp != "", organizationClusterDown != "")
 	}
 }
 
