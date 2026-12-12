@@ -120,6 +120,9 @@ func TestWebCredentialProvisioningAndRotationRemainUnavailableWithoutProvisionin
 	// reject setup, activation recovery and revocation at provisioningStore.
 	subject := credential.Subject{}
 	by := credential.ProvisioningContext{}
+	if _, err := broker.BeginProvisioning(context.Background(), subject, by, credential.Descriptor{Kind: credential.KindOIDC}); !errors.Is(err, credential.ErrNotConfigured) {
+		t.Fatalf("initial setup/rotation without provisioning authorization = %v, want ErrNotConfigured", err)
+	}
 	if err := broker.ActivateProvisionedBinding(context.Background(), subject, by); !errors.Is(err, credential.ErrNotConfigured) {
 		t.Fatalf("technical credential activation without provisioning authorization = %v, want ErrNotConfigured", err)
 	}
