@@ -2052,6 +2052,72 @@ func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
 }
 
 
+
+func TestPostgresPlanCommitRejectsOrganizationGrantChangedAfterDraft(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
+	p, _, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "organization-grant-stale-commit", "audit-organization-grant-stale-commit",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	var grantID string
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "grant" || revision.Domain == "authorization-grant" {
+			grantID = revision.Ref
+			break
+		}
+	}
+	if grantID == "" {
+		t.Fatal("Organization Grant revision missing from Plan draft")
+	}
+	backend := s.AuthorizationBackend()
+	current, err := backend.GetGrant(context.Background(), grantID)
+	if err != nil {
+		t.Fatalf("read Organization Grant: %v", err)
+	}
+	current.Revision = 0
+	current.ExpiresAt = current.ExpiresAt.Add(time.Hour)
+	current.LastMutationID = "update-organization-grant-before-commit"
+	current.LastAuditEventID = "audit-update-organization-grant-before-commit"
+	if _, err := backend.UpdateGrant(context.Background(), current, 1); err != nil {
+		t.Fatalf("update Organization Grant after draft: %v", err)
+	}
+	if _, err := commitPGPlanExpectError(t, s, p, owner, requestDigest, "organization-grant-stale-commit-key"); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("Plan committed after its Organization Grant changed: %v", err)
+	}
+}
+
+func TestPostgresPlanCommitRejectsTeamDelegationChangedAfterDraft(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixture(t, s, "team-delegation-stale-commit", "audit-team-delegation-stale-commit")
+	var delegationID string
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "delegation" || revision.Domain == "authorization-delegation" {
+			delegationID = revision.Ref
+			break
+		}
+	}
+	if delegationID == "" {
+		t.Fatal("Team delegation revision missing from Plan draft")
+	}
+	backend := s.AuthorizationBackend()
+	current, err := backend.GetDelegation(context.Background(), delegationID)
+	if err != nil {
+		t.Fatalf("read Team delegation: %v", err)
+	}
+	current.Revision = 0
+	current.State = authorization.DelegationSuspended
+	current.LastMutationID = "suspend-team-delegation-before-commit"
+	current.LastAuditEventID = "audit-suspend-team-delegation-before-commit"
+	if _, err := backend.UpdateDelegation(context.Background(), current, 1); err != nil {
+		t.Fatalf("suspend Team delegation after draft: %v", err)
+	}
+	if _, err := commitPGPlanExpectError(t, s, p, owner, requestDigest, "team-delegation-stale-commit-key"); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("Plan committed after its Team delegation changed: %v", err)
+	}
+}
+
 func TestPostgresPlanExecutionRejectsRevokedOrganizationGrant(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
