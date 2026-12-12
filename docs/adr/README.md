@@ -88,3 +88,4 @@
 | [0067](0067-exact-workload-scope-and-owner-chain.md) | Exact workload scope and trusted Kubernetes owner chain |
 | [0068](0068-per-action-autonomy-provenance.md) | Per-action autonomy provenance and restrictive Plan composition |
 | [0069](0069-origin-scheme-and-trusted-proxy.md) | Origin check compares scheme and authority behind an explicit proxy trust boundary |
+| [0070](0070-organization-owned-execution-authorization.md) | Organization-owned execution authorization через explicit Organization Grants и Team delegation |
