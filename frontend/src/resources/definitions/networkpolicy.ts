@@ -18,17 +18,17 @@ export const networkPolicy = defineResource<k8s.NetworkPolicyInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (np: any) => np.namespace ? { id: 'namespace', ns: '', name: np.namespace } : null },
+    { ...flatNsCol, link: np => np.namespace ? { id: 'namespace', ns: '', name: np.namespace } : null },
     { key: 'podSelector', label: 'defs.columns.podSelector' },
-    { key: 'policyTypes', label: 'defs.columns.policyTypes', formatter: (np: any) => (np.policyTypes ?? []).join(', ') },
+    { key: 'policyTypes', label: 'defs.columns.policyTypes', formatter: np => (np.policyTypes ?? []).join(', ') },
     ageCol,
   ],
 
   properties: [
-    { label: 'defs.columns.podSelector', value: (np: any) => np.podSelector },
-    { label: 'defs.columns.policyTypes', value: (np: any) => (np.policyTypes ?? []).join(', ') },
-    { label: 'defs.props.ingressRules', value: (np: any) => (np.policyTypes ?? []).includes('Ingress') ? (np.ingress?.length ?? 0) : '—' },
-    { label: 'defs.props.egressRules', value: (np: any) => (np.policyTypes ?? []).includes('Egress') ? (np.egress?.length ?? 0) : '—' },
+    { label: 'defs.columns.podSelector', value: np => np.podSelector },
+    { label: 'defs.columns.policyTypes', value: np => (np.policyTypes ?? []).join(', ') },
+    { label: 'defs.props.ingressRules', value: np => (np.policyTypes ?? []).includes('Ingress') ? (np.ingress?.length ?? 0) : '—' },
+    { label: 'defs.props.egressRules', value: np => (np.policyTypes ?? []).includes('Egress') ? (np.egress?.length ?? 0) : '—' },
     controlledByProp,
     managedByProp,
   ],

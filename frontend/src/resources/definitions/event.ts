@@ -30,7 +30,7 @@ export const event = defineResource<k8s.EventInfo>({
     },
     { key: 'reason', label: 'defs.columns.reason' },
     { key: 'object', label: 'defs.columns.object' },
-    { ...flatNsCol, link: (e: any) => e.namespace ? { id: 'namespace', ns: '', name: e.namespace } : null },
+    { ...flatNsCol, link: e => e.namespace ? { id: 'namespace', ns: '', name: e.namespace } : null },
     { key: 'message', label: 'defs.columns.message' },
     { key: 'count', label: 'defs.columns.count' },
     ageCol,

@@ -33,8 +33,8 @@ const webhookConfig = (opts: {
     ],
 
     properties: [
-      { label: 'defs.columns.webhooks', value: (c: any) => c.webhookCount },
-      { label: 'defs.props.finalizers', value: (c: any) => (c.finalizers ?? []).join(', ') },
+      { label: 'defs.columns.webhooks', value: c => c.webhookCount },
+      { label: 'defs.props.finalizers', value: c => (c.finalizers ?? []).join(', ') },
       controlledByProp,
       managedByProp,
     ],

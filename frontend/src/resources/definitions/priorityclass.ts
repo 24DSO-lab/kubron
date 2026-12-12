@@ -24,16 +24,16 @@ export const priorityClass = defineResource<k8s.PriorityClassInfo>({
   columns: [
     flatNameCol,
     { key: 'value', label: 'defs.columns.value' },
-    { key: 'globalDefault', label: 'defs.columns.globalDefault', formatter: (p: any) => yesNo(p.globalDefault), colorFn: (p: any) => (p.globalDefault ? 'var(--green)' : 'var(--text-gray)') },
+    { key: 'globalDefault', label: 'defs.columns.globalDefault', formatter: p => yesNo(p.globalDefault), colorFn: p => (p.globalDefault ? 'var(--green)' : 'var(--text-gray)') },
     ageCol,
   ],
 
   properties: [
-    { label: 'defs.columns.value', value: (p: any) => p.value },
-    { label: 'defs.columns.globalDefault', value: (p: any) => yesNo(p.globalDefault), badge: (p: any) => (p.globalDefault ? badgeClass('Active') : 'rd-unk') },
-    { label: 'defs.props.preemptionPolicy', value: (p: any) => p.preemptionPolicy },
-    { label: 'defs.props.description', value: (p: any) => p.description },
-    { label: 'defs.props.finalizers', value: (p: any) => (p.finalizers ?? []).join(', ') },
+    { label: 'defs.columns.value', value: p => p.value },
+    { label: 'defs.columns.globalDefault', value: p => yesNo(p.globalDefault), badge: p => (p.globalDefault ? badgeClass('Active') : 'rd-unk') },
+    { label: 'defs.props.preemptionPolicy', value: p => p.preemptionPolicy },
+    { label: 'defs.props.description', value: p => p.description },
+    { label: 'defs.props.finalizers', value: p => (p.finalizers ?? []).join(', ') },
     controlledByProp,
     managedByProp,
   ],

@@ -19,13 +19,13 @@ export const limitRange = defineResource<k8s.LimitRangeInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (lr: any) => lr.namespace ? { id: 'namespace', ns: '', name: lr.namespace } : null },
+    { ...flatNsCol, link: lr => lr.namespace ? { id: 'namespace', ns: '', name: lr.namespace } : null },
     { key: 'items', label: 'defs.columns.limits' },
     ageCol,
   ],
 
   properties: [
-    { label: 'defs.props.finalizers', value: (lr: any) => (lr.finalizers ?? []).join(', ') },
+    { label: 'defs.props.finalizers', value: lr => (lr.finalizers ?? []).join(', ') },
     controlledByProp,
     managedByProp,
   ],

@@ -26,14 +26,14 @@ export const service = defineResource<k8s.ServiceInfo, k8s.ServiceDetail>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (s: any) => s.namespace ? { id: 'namespace', ns: '', name: s.namespace } : null },
+    { ...flatNsCol, link: s => s.namespace ? { id: 'namespace', ns: '', name: s.namespace } : null },
     { key: 'type', label: 'defs.columns.type' },
     { key: 'clusterIP', label: 'defs.columns.clusterIp' },
     { key: 'ports', label: 'defs.columns.ports' },
     { key: 'externalIP', label: 'defs.columns.externalIp' },
-    { key: 'selector', label: 'defs.columns.selector', formatter: (s: any) => formatMap(s.selector) },
+    { key: 'selector', label: 'defs.columns.selector', formatter: s => formatMap(s.selector) },
     ageCol,
-    { key: 'status', label: 'common.status', colorFn: (s: any) => statusColor(s.status) },
+    { key: 'status', label: 'common.status', colorFn: s => statusColor(s.status) },
   ],
 
   properties: [
@@ -41,10 +41,10 @@ export const service = defineResource<k8s.ServiceInfo, k8s.ServiceDetail>({
     { label: 'defs.columns.type', value: s => s.type },
     { label: 'defs.columns.selector', value: s => formatMap(s.selector) },
     { label: 'defs.props.finalizers', value: s => s.finalizers?.join(', ') },
-    { label: 'defs.props.externalName', value: (s: any) => s.externalName },
-    { label: 'defs.props.loadBalancer', value: (s: any) => (s.loadBalancer ?? []).join(', ') },
-    { label: 'defs.props.externalTrafficPolicy', value: (s: any) => s.externalTrafficPolicy },
-    { label: 'defs.props.internalTrafficPolicy', value: (s: any) => s.internalTrafficPolicy },
+    { label: 'defs.props.externalName', value: s => s.externalName },
+    { label: 'defs.props.loadBalancer', value: s => (s.loadBalancer ?? []).join(', ') },
+    { label: 'defs.props.externalTrafficPolicy', value: s => s.externalTrafficPolicy },
+    { label: 'defs.props.internalTrafficPolicy', value: s => s.internalTrafficPolicy },
     
     controlledByProp,
     managedByProp,

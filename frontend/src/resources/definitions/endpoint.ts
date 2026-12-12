@@ -18,7 +18,7 @@ export const endpoint = defineResource<k8s.EndpointListInfo>({
   // Endpoints создаёт control plane по Service: удаление не предлагаем
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (e: any) => e.namespace ? { id: 'namespace', ns: '', name: e.namespace } : null },
+    { ...flatNsCol, link: e => e.namespace ? { id: 'namespace', ns: '', name: e.namespace } : null },
     { key: 'endpoints', label: 'defs.columns.endpoints' },
     ageCol,
   ],

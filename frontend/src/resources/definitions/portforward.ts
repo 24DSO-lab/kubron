@@ -27,25 +27,25 @@ export const portForward = defineResource<models.PortForwardSession>({
 
   columns: [
     { key: 'target', label: 'defs.columns.target', className: 'resource-name' },
-    { ...flatNsCol, link: (pf: any) => pf.namespace ? { id: 'namespace', ns: '', name: pf.namespace } : null },
-    { key: 'localPort', label: 'defs.columns.localPort', formatter: (pf: any) => (pf.mode === 'proxy' ? t('sections.portForward.viaProxy') : `localhost:${pf.localPort}`) },
+    { ...flatNsCol, link: pf => pf.namespace ? { id: 'namespace', ns: '', name: pf.namespace } : null },
+    { key: 'localPort', label: 'defs.columns.localPort', formatter: pf => (pf.mode === 'proxy' ? t('sections.portForward.viaProxy') : `localhost:${pf.localPort}`) },
     { key: 'podPort', label: 'defs.columns.remotePort' },
     { key: 'status', label: 'common.status', colorFn: pf => statusColor(pf.status) },
   ],
 
   properties: [
-    { label: 'defs.columns.target', value: (pf: any) => pf.target },
-    { label: 'common.namespace', value: pf => pf.namespace, link: (pf: any) => pf.namespace ? { id: 'namespace', ns: '', name: pf.namespace } : null },
-    { label: 'defs.props.pod', value: pf => pf.pod, link: (pf: any) => ({ id: 'pod', ns: pf.namespace, name: pf.pod }) },
+    { label: 'defs.columns.target', value: pf => pf.target },
+    { label: 'common.namespace', value: pf => pf.namespace, link: pf => pf.namespace ? { id: 'namespace', ns: '', name: pf.namespace } : null },
+    { label: 'defs.props.pod', value: pf => pf.pod, link: pf => ({ id: 'pod', ns: pf.namespace, name: pf.pod }) },
     {
       label: 'defs.props.service',
-      value: (pf: any) => (pf.service ? `${pf.service}:${pf.servicePort}` : '—'),
-      link: (pf: any) => (pf.service ? { id: 'service', ns: pf.namespace, name: pf.service } : null),
+      value: pf => (pf.service ? `${pf.service}:${pf.servicePort}` : '—'),
+      link: pf => (pf.service ? { id: 'service', ns: pf.namespace, name: pf.service } : null),
     },
-    { label: 'defs.columns.localPort', value: (pf: any) => (pf.mode === 'proxy' ? t('sections.portForward.viaProxy') : pf.localPort) },
+    { label: 'defs.columns.localPort', value: pf => (pf.mode === 'proxy' ? t('sections.portForward.viaProxy') : pf.localPort) },
     { label: 'defs.columns.remotePort', value: pf => pf.podPort },
     { label: 'common.status', value: pf => pf.status, badge: pf => badgeClass(pf.status) },
-    { label: 'common.error', value: (pf: any) => pf.error || '—' },
+    { label: 'common.error', value: pf => pf.error || '—' },
   ],
 
   actions: [
@@ -54,8 +54,8 @@ export const portForward = defineResource<models.PortForwardSession>({
       permission: Perm.PortForward,
       label: 'defs.menu.openInBrowser',
       icon: 'open-browser',
-      when: (pf: any) => pf.status === 'active',
-      run: async (pf: any) => openUrl(await getPortForwardUrl(pf.id)),
+      when: pf => pf.status === 'active',
+      run: async pf => openUrl(await getPortForwardUrl(pf.id)),
     },
     {
       id: 'stop',
@@ -63,7 +63,7 @@ export const portForward = defineResource<models.PortForwardSession>({
       label: 'defs.menu.stop',
       icon: 'stop',
       danger: true,
-      run: (pf: any, ctx) =>
+      run: (pf, ctx) =>
         ctx.perform(
           () => stopPortForward(pf.id),
           t('defs.portForward.stopped', { port: pf.localPort, target: pf.target }),

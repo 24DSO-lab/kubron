@@ -20,7 +20,7 @@ export const podDisruptionBudget = defineResource<k8s.PDBInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (p: any) => p.namespace ? { id: 'namespace', ns: '', name: p.namespace } : null },
+    { ...flatNsCol, link: p => p.namespace ? { id: 'namespace', ns: '', name: p.namespace } : null },
     { key: 'minAvailable', label: 'defs.columns.minAvailable' },
     { key: 'maxUnavailable', label: 'defs.columns.maxUnavailable' },
     { key: 'currentHealthy', label: 'defs.columns.currentHealthy' },
@@ -30,14 +30,14 @@ export const podDisruptionBudget = defineResource<k8s.PDBInfo>({
   ],
 
   properties: [
-    { label: 'defs.columns.minAvailable', value: (p: any) => p.minAvailable },
-    { label: 'defs.columns.maxUnavailable', value: (p: any) => p.maxUnavailable },
-    { label: 'defs.columns.currentHealthy', value: (p: any) => p.currentHealthy },
-    { label: 'defs.columns.desiredHealthy', value: (p: any) => p.desiredHealthy },
-    { label: 'defs.columns.allowedDisruptions', value: (p: any) => p.disruptionsAllowed },
-    { label: 'defs.props.expectedPods', value: (p: any) => p.expectedPods },
-    { label: 'defs.props.unhealthyPodEviction', value: (p: any) => p.unhealthyPodEvictionPolicy },
-    { label: 'defs.props.finalizers', value: (p: any) => (p.finalizers ?? []).join(', ') },
+    { label: 'defs.columns.minAvailable', value: p => p.minAvailable },
+    { label: 'defs.columns.maxUnavailable', value: p => p.maxUnavailable },
+    { label: 'defs.columns.currentHealthy', value: p => p.currentHealthy },
+    { label: 'defs.columns.desiredHealthy', value: p => p.desiredHealthy },
+    { label: 'defs.columns.allowedDisruptions', value: p => p.disruptionsAllowed },
+    { label: 'defs.props.expectedPods', value: p => p.expectedPods },
+    { label: 'defs.props.unhealthyPodEviction', value: p => p.unhealthyPodEvictionPolicy },
+    { label: 'defs.props.finalizers', value: p => (p.finalizers ?? []).join(', ') },
     controlledByProp,
     managedByProp,
   ],

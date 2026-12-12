@@ -20,7 +20,7 @@ export const secret = defineResource<k8s.SecretInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (s: any) => s.namespace ? { id: 'namespace', ns: '', name: s.namespace } : null },
+    { ...flatNsCol, link: s => s.namespace ? { id: 'namespace', ns: '', name: s.namespace } : null },
     { key: 'dataCount', label: 'defs.columns.keys' },
     { key: 'type', label: 'defs.columns.type' },
     ageCol,

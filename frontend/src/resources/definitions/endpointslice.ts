@@ -18,22 +18,22 @@ export const endpointSlice = defineResource<k8s.EndpointSliceInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (e: any) => e.namespace ? { id: 'namespace', ns: '', name: e.namespace } : null },
+    { ...flatNsCol, link: e => e.namespace ? { id: 'namespace', ns: '', name: e.namespace } : null },
     { key: 'addressType', label: 'defs.columns.addressType' },
-    { key: 'ports', label: 'defs.columns.ports', formatter: (e: any) => (e.ports ?? []).join(', ') || '—' },
-        { key: 'endpointList', label: 'defs.columns.endpoints', formatter: (e: any) => e.endpointList || '<none>' },
+    { key: 'ports', label: 'defs.columns.ports', formatter: e => (e.ports ?? []).join(', ') || '—' },
+        { key: 'endpointList', label: 'defs.columns.endpoints', formatter: e => e.endpointList || '<none>' },
     ageCol,
   ],
 
   properties: [
     {
       label: 'defs.props.service',
-      value: (e: any) => e.service,
-      link: (e: any) => (e.service ? { id: 'service', ns: e.namespace, name: e.service } : null),
+      value: e => e.service,
+      link: e => (e.service ? { id: 'service', ns: e.namespace, name: e.service } : null),
     },
-    { label: 'defs.columns.addressType', value: (e: any) => e.addressType },
-    { label: 'defs.columns.ports', value: (e: any) => (e.ports ?? []).join(', ') },
-    { label: 'defs.props.readyEndpoints', value: (e: any) => e.endpoints },
+    { label: 'defs.columns.addressType', value: e => e.addressType },
+    { label: 'defs.columns.ports', value: e => (e.ports ?? []).join(', ') },
+    { label: 'defs.props.readyEndpoints', value: e => e.endpoints },
     controlledByProp,
     managedByProp,
   ],

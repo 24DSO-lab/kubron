@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource } from '../types'
+import { defineResource, type Item } from '../types'
 import { investigateAction } from '../investigateAction'
 import type { k8s } from '../../../wailsjs/go/models'
 import { callApp } from '../wails'
@@ -10,7 +10,7 @@ import IngressRulesSection from '../../components/resource/sections/IngressRules
 import IngressMetricsSection from '../../components/resource/sections/IngressMetricsSection.vue'
 import { t } from '../../i18n'
 
-const classLink = (i: any) => (i.class ? { id: 'ingressclass', ns: '', name: i.class } : null)
+const classLink = (i: Item<k8s.IngressInfo>) => (i.class ? { id: 'ingressclass', ns: '', name: i.class } : null)
 
 export const ingress = defineResource<k8s.IngressInfo>({
   id: 'ingress',
@@ -24,22 +24,22 @@ export const ingress = defineResource<k8s.IngressInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (i: any) => i.namespace ? { id: 'namespace', ns: '', name: i.namespace } : null },
+    { ...flatNsCol, link: i => i.namespace ? { id: 'namespace', ns: '', name: i.namespace } : null },
     { key: 'class', label: 'defs.columns.class', link: classLink },
-    { key: 'address', label: 'defs.columns.loadBalancers', formatter: (i: any) => i.address || '—' },
-    { key: 'hosts', label: 'defs.columns.hosts', formatter: (i: any) => [...new Set(i.hosts ?? [])].join(', ') || '—' },
-    { key: 'paths', label: 'defs.columns.rules', formatter: (i: any) => i.paths || '—' },
-    { key: 'tls', label: 'defs.columns.tls', formatter: (i: any) => (i.tls ? t('defs.values.true') : t('defs.values.false')) },
+    { key: 'address', label: 'defs.columns.loadBalancers', formatter: i => i.address || '—' },
+    { key: 'hosts', label: 'defs.columns.hosts', formatter: i => [...new Set(i.hosts ?? [])].join(', ') || '—' },
+    { key: 'paths', label: 'defs.columns.rules', formatter: i => i.paths || '—' },
+    { key: 'tls', label: 'defs.columns.tls', formatter: i => (i.tls ? t('defs.values.true') : t('defs.values.false')) },
     ageCol,
   ],
 
   headSections: [IngressMetricsSection],
   properties: [
-    { label: 'defs.props.ingressClass', value: (i: any) => i.class, link: classLink },
-    { label: 'defs.columns.ports', value: (i: any) => i.ports },
-    { label: 'defs.columns.loadBalancers', value: (i: any) => i.address },
-    { label: 'defs.columns.hosts', value: (i: any) => [...new Set(i.hosts ?? [])].join(', ') },
-    { label: 'defs.columns.tls', value: (i: any) => (i.tls ? t('defs.values.true') : t('defs.values.false')) },
+    { label: 'defs.props.ingressClass', value: i => i.class, link: classLink },
+    { label: 'defs.columns.ports', value: i => i.ports },
+    { label: 'defs.columns.loadBalancers', value: i => i.address },
+    { label: 'defs.columns.hosts', value: i => [...new Set(i.hosts ?? [])].join(', ') },
+    { label: 'defs.columns.tls', value: i => (i.tls ? t('defs.values.true') : t('defs.values.false')) },
   ],
   sections: [IngressRulesSection],
 

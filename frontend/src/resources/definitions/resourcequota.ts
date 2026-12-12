@@ -19,12 +19,12 @@ export const resourceQuota = defineResource<k8s.ResourceQuotaInfo>({
 
   columns: [
     flatNameCol,
-    { ...flatNsCol, link: (r: any) => r.namespace ? { id: 'namespace', ns: '', name: r.namespace } : null },
+    { ...flatNsCol, link: r => r.namespace ? { id: 'namespace', ns: '', name: r.namespace } : null },
     ageCol,
   ],
 
   properties: [
-    { label: 'defs.props.finalizers', value: (q: any) => (q.finalizers ?? []).join(', ') },
+    { label: 'defs.props.finalizers', value: q => (q.finalizers ?? []).join(', ') },
     controlledByProp,
     managedByProp,
   ],

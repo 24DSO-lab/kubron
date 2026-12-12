@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource } from '../types'
+import { defineResource, type Item } from '../types'
 import type { k8s } from '../../../wailsjs/go/models'
 import { callApp } from '../wails'
 import { flatNameCol, ageCol, controlledByProp, managedByProp } from './common'
@@ -11,8 +11,8 @@ import PVMetricsSection from '../../components/resource/sections/PVMetricsSectio
 import PVProviderTab from '../../components/resource/sections/PVProviderTab.vue'
 import PVClaimTab from '../../components/resource/sections/PVClaimTab.vue'
 
-const scLink = (p: any) => (p.storageClass ? { id: 'storageclass', ns: '', name: p.storageClass } : null)
-const claimLink = (p: any) =>
+const scLink = (p: Item<k8s.PVInfo>) => (p.storageClass ? { id: 'storageclass', ns: '', name: p.storageClass } : null)
+const claimLink = (p: Item<k8s.PVInfo>) =>
   p.claimName ? { id: 'persistentvolumeclaim', ns: p.claimNamespace, name: p.claimName } : null
 
 export const persistentVolume = defineResource<k8s.PVInfo>({
@@ -38,12 +38,12 @@ export const persistentVolume = defineResource<k8s.PVInfo>({
 
   // Name / Age / Created выводит шапка панели; Labels и Annotations — общие секции
   properties: [
-    { label: 'defs.props.finalizers', value: (p: any) => (p.finalizers ?? []).join(', ') },
+    { label: 'defs.props.finalizers', value: p => (p.finalizers ?? []).join(', ') },
     { label: 'defs.columns.capacity', value: p => p.capacity },
-    { label: 'defs.props.accessModes', value: (p: any) => expandAccessModes(p.accessModes) },
+    { label: 'defs.props.accessModes', value: p => expandAccessModes(p.accessModes) },
     { label: 'defs.columns.reclaimPolicy', value: p => p.reclaimPolicy },
     { label: 'defs.props.storageClassName', value: p => p.storageClass, link: scLink },
-    { label: 'defs.props.volumeMode', value: (p: any) => p.volumeMode },
+    { label: 'defs.props.volumeMode', value: p => p.volumeMode },
     
     { label: 'defs.columns.claim', value: p => p.claim, link: claimLink },
     { label: 'common.status', value: p => p.status, badge: p => badgeClass(p.status) },
