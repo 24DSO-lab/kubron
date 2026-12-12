@@ -330,10 +330,17 @@ func (w pWorld) evaluator(t *testing.T, outcomesErr error) *authorization.GrantE
 	for _, a := range pOps {
 		cat.actions[a] = authorization.ActionFacts{Destructive: pDestructive(a)}
 	}
-	ids := &principals{states: map[identity.PrincipalRef]identity.IdentityState{w.principal: w.state}}
+	owner, err := w.principal.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := &principals{
+		states: map[identity.PrincipalRef]identity.IdentityState{w.principal: w.state},
+		owners: map[identity.PrincipalRef]identity.OwnerScope{w.principal: owner},
+	}
 	ev, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: memGrants{w.grantObjs()}, Delegations: memDelegations{w.delegationObjs()}, Owners: cat, Principals: ids,
-		Actions: cat, Outcomes: memOutcomes{confirmed: conf, err: outcomesErr}, Clock: &clock{t: t0},
+		PrincipalOwners: ids, Actions: cat, Outcomes: memOutcomes{confirmed: conf, err: outcomesErr}, Clock: &clock{t: t0},
 	})
 	if err != nil {
 		t.Fatal(err)
