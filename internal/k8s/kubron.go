@@ -36,7 +36,7 @@ type ClusterMeta struct {
 	ContextName      string `json:"contextName"`
 	// Environment — метка окружения (dev, test, stage, prod); пусто, если не задана.
 	Environment string `json:"environment"`
-	// TeamID — команда-владелец (только сервисное хранилище; в файловом пусто).
+	// TeamID — команда-владелец; пусто для Organization-owned и локальных Desktop clusters.
 	TeamID string `json:"teamId,omitempty"`
 	// OrganizationOwned explicitly selects the Organization as cluster owner in service storage.
 	// It is separate from TeamID omission, which retains the legacy default-Team behavior.
