@@ -433,6 +433,7 @@ func TestPostgresPlanCommitIgnoresLegacyStaleGrantRevision(t *testing.T) {
 		string(stale.State), string(raw)); err != nil {
 		t.Fatalf("insert legacy stale Grant: %v", err)
 	}
+	refreshPGPlanFence(t, s, &p) // the inserted legacy record advances the Organization fence
 	commitPGPlan(t, s, p, owner, requestDigest, "commit-stale-legacy-grant")
 }
 
@@ -471,6 +472,7 @@ func TestPostgresPlanCommitIgnoresLegacyStaleDelegationRevision(t *testing.T) {
 		stale.ID, stale.OrgID, stale.OwnerTeamID, principal.ID, string(stale.State), string(raw)); err != nil {
 		t.Fatalf("insert legacy stale Delegation: %v", err)
 	}
+	refreshPGPlanFence(t, s, &p) // the inserted legacy record advances the Organization fence
 	commitPGPlan(t, s, p, owner, requestDigest, "commit-stale-legacy-delegation")
 }
 
