@@ -1426,5 +1426,14 @@
   "plan identity: resolve principal: {p0}": "plan identity：解析主体：{p0}",
   "plan identity: resolve credential binding: {p0}": "plan identity：解析凭据绑定：{p0}",
   "plan identity: resolve credential metadata: {p0}": "plan identity：解析凭据元数据：{p0}",
-  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "Plan 绑定的 Kubernetes 连接需要具有精确固定凭据版本的技术主体计划。"
+  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "Plan 绑定的 Kubernetes 连接需要具有精确固定凭据版本的技术主体计划。",
+  "Organization-owned cluster cannot have a Team owner": "组织所有的集群不能设置团队所有者",
+  "cluster was saved but its trusted owner could not be reloaded": "集群已保存，但无法重新加载其可信所有者",
+  "invalid cluster owner": "集群所有者无效",
+  "cluster Team owner is required": "集群必须指定团队所有者",
+  "{p0}: resolve trusted Principal Owner: {p1}": "{p0}：解析可信主体所有者：{p1}",
+  "plan identity: no cluster owner resolver": "plan identity：缺少集群所有者解析器",
+  "plan identity: no grant evaluator": "plan identity：缺少授权评估器",
+  "plan identity: resolve current cluster owner: {p0}": "plan identity：解析当前集群所有者：{p0}",
+  "plan identity: resolve principal independently: {p0}": "plan identity：独立解析主体：{p0}"
 }
