@@ -82,7 +82,7 @@ func reviewerFixture(t *testing.T, client scale.K8sClientInterface) (*RBACReview
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
 	resolver := NewResolver(snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }), planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) {
 		return principal, nil
-	}))
+	}), resolverClusterOwner(), resolverGrantEvaluator())
 	clients := &planClientStub{client: client}
 	reviewer := NewRBACReviewer(committedPlanStub{plan: p}, resolver, clients)
 	req := engine.PlanBoundKubernetesRBACRequest{Owner: p.Owner, PlanID: p.ID, PlanDigest: p.Digest, Action: p.Payload.Operation.Actions[0].Action, Target: p.Payload.Target, Identity: p.Payload.Identities[0]}
