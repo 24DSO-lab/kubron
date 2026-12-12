@@ -774,6 +774,22 @@ func planFactRefsEqual(actual []plan.PolicyFactRef, expected map[string]uint64) 
 	return true
 }
 
+func snapshotClusterOwner(snapshot target.TargetSnapshot, clusterID string) (target.OwnerScope, error) {
+	var found target.OwnerScope
+	matches := 0
+	for _, observation := range snapshot.Owners {
+		if observation.ClusterID != clusterID {
+			continue
+		}
+		matches++
+		found = observation.Owner
+	}
+	if matches != 1 || found.Validate() != nil {
+		return target.OwnerScope{}, plan.ErrConflict
+	}
+	return found, nil
+}
+
 func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan,
 	principals map[string]identity.PrincipalRef, grants []authorization.Grant,
 	delegations []authorization.Delegation, actionFactsResolver func(string, string) (bool, error)) error {
@@ -800,15 +816,28 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	}
 	resolved := snapshot.Targets[0]
 	t := resolved.Identity
+	expectedClusterOwner, err := snapshotClusterOwner(snapshot, t.ClusterID)
+	if err != nil {
+		return plan.ErrConflict
+	}
+	var clusterOrgID string
 	var teamOwner sql.NullString
 	var environment string
-	if err := tx.QueryRow(ctx, `SELECT c.team_id,c.environment FROM clusters c
+	if err := tx.QueryRow(ctx, `SELECT c.org_id,c.team_id,c.environment FROM clusters c
 		LEFT JOIN teams tm ON tm.id=c.team_id AND tm.org_id=c.org_id
 		WHERE c.id=$1 AND c.org_id=$2 AND (c.team_id IS NULL OR tm.id IS NOT NULL)`,
-		t.ClusterID, owner.OrganizationID).Scan(&teamOwner, &environment); err != nil {
+		t.ClusterID, owner.OrganizationID).Scan(&clusterOrgID, &teamOwner, &environment); err != nil {
 		return plan.ErrConflict
 	}
 	teamID := teamOwner.String
+	currentClusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: clusterOrgID}
+	if teamID != "" {
+		currentClusterOwner.Kind = target.OwnerTeam
+		currentClusterOwner.TeamID = teamID
+	}
+	if currentClusterOwner.Validate() != nil || currentClusterOwner != expectedClusterOwner {
+		return plan.ErrConflict
+	}
 	if principal.Kind == identity.PrincipalTeam && (teamID == "" || principal.TeamID != teamID) {
 		return plan.ErrConflict
 	}
