@@ -73,7 +73,7 @@ func resolverFixture(t *testing.T) (plan.Plan, target.TargetSnapshot, engine.Act
 		t.Fatal(err)
 	}
 	ref := plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion}
-	binding := plan.IdentityBinding{PrincipalRef: base64.RawURLEncoding.EncodeToString([]byte("service\x00service-1")), PrincipalRevision: 3, CredentialBindingRef: "binding-1", CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
+	binding := plan.IdentityBinding{PrincipalRef: base64.RawStdEncoding.EncodeToString([]byte("service\x00service-1")), PrincipalRevision: 3, CredentialBindingRef: "binding-1", CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
 	payload := plan.Payload{CanonicalizationVersion: plan.CanonicalizationVersion,
 		Operation:      plan.OperationPayload{Operation: plan.OperationRef{ID: "operation-1", Version: 1}, Actions: []plan.ActionInput{{Action: ref, SchemaVersion: 1, CanonicalInputs: []byte(`{"expectedReplicas":2,"replicas":3}`), InputDigest: plan.Digest([]byte("input"))}}},
 		CatalogVersion: plan.Digest([]byte("catalog")), Target: plan.TargetBinding{SnapshotRef: snapshot.ID, SnapshotDigest: plan.Digest(rawSnapshot)},
