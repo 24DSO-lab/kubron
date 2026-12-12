@@ -2024,3 +2024,17 @@ func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
 		}
 	})
 }
+
+func TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
+	p, planOwner, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "organization-cluster-plan", "audit-organization-cluster-plan",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	if planOwner != owner {
+		t.Fatalf("fixture changed Plan Owner: %+v", planOwner)
+	}
+	commitPGPlan(t, s, p, owner, requestDigest, "organization-cluster-plan-key")
+}
