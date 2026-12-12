@@ -810,6 +810,23 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	for _, ref := range principals {
 		principal = ref
 	}
+	// A stored Grant/Delegation with PrincipalRevision=0 (or an older revision) is
+	// inspectable/revocable legacy state, not an applicable authorization rule. Resolve
+	// the exact Plan-bound revision once and exclude stale records from coverage below.
+	var principalRevision uint64
+	for _, binding := range p.Payload.Identities {
+		ref, err := resolvePlanPrincipalRef(ctx, tx, binding.PrincipalRef, owner, binding.PrincipalRevision)
+		if err != nil || ref != principal {
+			return plan.ErrConflict
+		}
+		if principalRevision != 0 && principalRevision != binding.PrincipalRevision {
+			return plan.ErrConflict
+		}
+		principalRevision = binding.PrincipalRevision
+	}
+	if principalRevision == 0 {
+		return plan.ErrConflict
+	}
 	var snapshotDoc []byte
 	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
 		return fmt.Errorf("%w: authorization coverage read TargetSnapshot %q: %v", plan.ErrUnavailable, p.Payload.Target.SnapshotRef, err)
@@ -956,7 +973,8 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		if principal.Kind == identity.PrincipalService && teamID != "" {
 			var matching []authorization.Delegation
 			for _, delegation := range allDelegations {
-				if delegation.OrgID != owner.OrganizationID || delegation.OwnerTeamID != teamID ||
+				if delegation.PrincipalRevision != principalRevision ||
+					delegation.OrgID != owner.OrganizationID || delegation.OwnerTeamID != teamID ||
 					!delegation.ExpiresAt.After(now) ||
 					!containsAuthorizationAction(delegation.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) ||
 					!planTargetScopeCovers(delegation.Targets, owner.OrganizationID, teamID, targetRef) ||
@@ -976,7 +994,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		}
 		matched := 0
 		for _, grant := range allGrants {
-			if !grant.ExpiresAt.After(now) ||
+			if grant.PrincipalRevision != principalRevision || !grant.ExpiresAt.After(now) ||
 				!containsAuthorizationAction(grant.Actions, p.Payload.Operation.Operation.ID, actionInput.Action.ID) ||
 				!planTargetScopeCovers(grant.Targets, owner.OrganizationID, teamID, targetRef) ||
 				!planAuthorizationConstraintsAllow(grant.Constraints, environment, destructive, now) {
