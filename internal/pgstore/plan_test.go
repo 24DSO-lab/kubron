@@ -2187,10 +2187,11 @@ func TestPostgresOrganizationPlanCanUseTeamPrincipalOnItsOwnTeamCluster(t *testi
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
 	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: s.orgID, TeamID: s.teamID}
-	p, auditID := pgPlanFixtureWithOwners(t, s, "organization-plan-team-principal", owner, clusterOwner, identity.PrincipalTeam)
-	if err := s.Plans().Commit(context.Background(), p, 0, auditID); err != nil {
-		t.Fatalf("Organization-owned Plan with TeamPrincipal on its own Team cluster: %v", err)
-	}
+	p, planOwner, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "organization-plan-team-principal", "audit-organization-plan-team-principal",
+		owner, clusterOwner, identity.PrincipalTeam,
+	)
+	commitPGPlan(t, s, p, planOwner, requestDigest, "organization-plan-team-principal-key")
 }
 
 func TestPostgresTeamPlanCanUseOrganizationOwnedClusterWithOrganizationGrant(t *testing.T) {
