@@ -168,7 +168,7 @@ func (w pWorld) grantObjs() []authorization.Grant {
 			st = authorization.GrantRevoked
 		}
 		out = append(out, authorization.Grant{
-			ID: g.id, Principal: w.principal, Actions: g.actions, Targets: g.scope, Constraints: g.cons, State: st, Revision: 1,
+			ID: g.id, Principal: w.principal, PrincipalRevision: 1, Actions: g.actions, Targets: g.scope, Constraints: g.cons, State: st, Revision: 1,
 			ExpiresAt: g.expires, CreatedBy: adminA, LastMutationID: "mut-" + g.id, LastAuditEventID: g.eventID,
 		})
 	}
@@ -186,7 +186,7 @@ func (w pWorld) delegationObjs() []authorization.Delegation {
 			st = authorization.DelegationSuspended
 		}
 		out = append(out, authorization.Delegation{
-			ID: d.id, OrgID: "org-a", OwnerTeamID: d.owner, ServicePrincipal: w.principal, Actions: d.actions, Targets: d.scope,
+			ID: d.id, OrgID: "org-a", OwnerTeamID: d.owner, ServicePrincipal: w.principal, PrincipalRevision: 1, Actions: d.actions, Targets: d.scope,
 			Constraints: d.cons, State: st, Revision: 1, ExpiresAt: d.expires, CreatedBy: adminA, LastMutationID: "mut-" + d.id,
 			LastAuditEventID: d.eventID,
 		})
