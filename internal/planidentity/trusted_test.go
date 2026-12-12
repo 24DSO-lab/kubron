@@ -73,6 +73,21 @@ func TestTrustedResolverChecksAllCurrentIdentityAndCredentialRevisions(t *testin
 	}
 }
 
+func TestTrustedResolverDoesNotInferServicePrincipalOwnerFromTeamPlan(t *testing.T) {
+	owner, binding, records, credentials := trustedFixture()
+	owner = plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	resolver := NewTrustedResolver(records, credentials)
+	resolver.now = func() time.Time { return time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC) }
+	got, err := resolver.ResolvePlanIdentity(context.Background(), owner, binding)
+	if err != nil {
+		t.Fatalf("Organization-owned ServicePrincipal must resolve for same-Organization Team Plan: %v", err)
+	}
+	if got.Kind != identity.PrincipalService || records.gotKind != identity.PrincipalService ||
+		records.gotID != "service-1" || records.gotOwner.OrgID != "" {
+		t.Fatalf("resolver inferred principal ownership from Plan Owner: %+v %+v", got, records)
+	}
+}
+
 func TestTrustedResolverFailsClosedForEveryMismatch(t *testing.T) {
 	cases := map[string]func(*plan.OwnerScope, *plan.IdentityBinding, *identityRecordsStub, *credentialListStub){
 		"principal ref mismatch": func(_ *plan.OwnerScope, b *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
