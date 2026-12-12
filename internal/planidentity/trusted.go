@@ -59,7 +59,7 @@ func validTechnicalCredentialKind(kind credential.Kind) bool {
 // current technical binding and credential version. It is the only supported way for Desktop
 // Plan facts to derive execution identity fields.
 func (r *TrustedResolver) ResolvePlanIdentityBinding(ctx context.Context, owner plan.OwnerScope, selector, clusterID string) (plan.IdentityBinding, identity.PrincipalRef, error) {
-	if r == nil || nilDependency(r.identities) || nilDependency(r.credentials) {
+	if r == nil || r.identities == nil || r.credentials == nil {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityResolverUnavailable
 	}
 	if err := owner.Validate(); err != nil || !identity.ValidID(clusterID) {
