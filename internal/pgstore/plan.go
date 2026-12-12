@@ -5,6 +5,7 @@ package pgstore
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -771,12 +772,16 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	}
 	resolved := snapshot.Targets[0]
 	t := resolved.Identity
-	var teamID, environment string
-	if err := tx.QueryRow(ctx, `SELECT c.team_id,c.environment FROM clusters c JOIN teams tm ON tm.id=c.team_id
-		WHERE c.id=$1 AND tm.org_id=$2`, t.ClusterID, owner.OrganizationID).Scan(&teamID, &environment); err != nil {
+	var teamOwner sql.NullString
+	var environment string
+	if err := tx.QueryRow(ctx, `SELECT c.team_id,c.environment FROM clusters c
+		LEFT JOIN teams tm ON tm.id=c.team_id AND tm.org_id=c.org_id
+		WHERE c.id=$1 AND c.org_id=$2 AND (c.team_id IS NULL OR tm.id IS NOT NULL)`,
+		t.ClusterID, owner.OrganizationID).Scan(&teamOwner, &environment); err != nil {
 		return plan.ErrConflict
 	}
-	if principal.Kind == identity.PrincipalTeam && principal.TeamID != teamID {
+	teamID := teamOwner.String
+	if principal.Kind == identity.PrincipalTeam && (teamID == "" || principal.TeamID != teamID) {
 		return plan.ErrConflict
 	}
 	if principal.Kind != identity.PrincipalTeam && principal.Kind != identity.PrincipalService {
