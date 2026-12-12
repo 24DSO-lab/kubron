@@ -1,6 +1,6 @@
 # ADR-0052: Поэтапная реализация и gates для Kubernetes write actions
 
-- Статус: принято; Phase 4 — **Implemented** в `refactor` (PR #368 merged); Phase 5 — **Architecture Frozen / implementation not started**; независимый Security Review Phase 4 — **Accepted**.
+- Статус: принято; Phase 4 — **Implemented** в `refactor` (PR #368 merged); Phase 5 — **Architecture Frozen / Lane D0 In Progress**; D1 infrastructure integrated in `refactor`; независимый Security Review Phase 4 — **Accepted**.
 - Дата: 2026-11-28
 - Связано: ADR-0035…0051
 
