@@ -79,7 +79,7 @@ func (c *Clusters) List() ([]Cluster, error) {
 func (c *Clusters) Get(id string) (*Cluster, error) {
 	ctx, cancel := opCtx()
 	defer cancel()
-	cl, err := scanCluster(c.s.pool.QueryRow(ctx, "SELECT "+clusterCols+" FROM clusters WHERE id = $1 AND org_id = $2", id))
+	cl, err := scanCluster(c.s.pool.QueryRow(ctx, "SELECT "+clusterCols+" FROM clusters WHERE id = $1 AND org_id = $2", id, c.s.orgID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %q", ErrClusterNotFound, id)
 	}
