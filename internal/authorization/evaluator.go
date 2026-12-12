@@ -429,7 +429,23 @@ func (e *GrantEvaluator) recheck(ctx context.Context, p identity.PrincipalRef, g
 	if dec, err := e.checkPrincipal(ctx, p); err != nil || dec != nil {
 		return nil, dec, err
 	}
-	now := e.d.Clock.Now().UTC()
+	expectedOwner, err := p.Owner()
+	if err != nil {
+		return nil, nil, unavailable("principal owner")
+	}
+	currentOwner, err := e.d.PrincipalOwners.GetPrincipalOwner(ctx, p)
+	if err != nil {
+		return nil, nil, unavailable("principal owner resolver")
+	}
+	if currentOwner.Validate() != nil || currentOwner != expectedOwner {
+		d := deny(ReasonPrincipalUnknown)
+		return nil, &d, nil
+	}
+	now := e.d.Clock.Now()
+	if now.IsZero() {
+		return nil, nil, unavailable("clock")
+	}
+	now = now.UTC()
 	stale := func(reason string) (*Delegation, *GrantDecision, error) {
 		d := deny(reason)
 		return nil, &d, nil
@@ -486,11 +502,29 @@ func (e *GrantEvaluator) recheck(ctx context.Context, p identity.PrincipalRef, g
 		case err != nil:
 			return nil, nil, unavailable("grant store")
 		}
-		if cur.Revision != g.Revision || cur.State != GrantActive {
+		if cur.ID != g.ID || cur.Principal != p || cur.Revision != g.Revision ||
+			cur.LastMutationID != g.LastMutationID || cur.LastAuditEventID != g.LastAuditEventID {
+			return stale(ReasonStaleRevision)
+		}
+		if cur.validate(true) != nil {
+			return stale(ReasonGrantInvalid)
+		}
+		if cur.State != GrantActive {
 			return stale(ReasonStaleRevision)
 		}
 		if !now.Before(cur.ExpiresAt) {
 			return stale(ReasonGrantExpired)
+		}
+		// Reconfirm the exact grant returned by GetGrant; list-time audit evidence is not enough.
+		ok, err := e.confirmed(ctx, cur.Principal.OrgID, cur.LastAuditEventID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			return stale(ReasonGrantAuditUnconfirmed)
+		}
+		if !sameGrantContent(cur, g) {
+			return stale(ReasonStaleRevision)
 		}
 	}
 	return checkedDel, nil, nil
