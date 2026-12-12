@@ -53,7 +53,7 @@ type DesktopTrustedPlanFactsDeps struct {
 	Credentials         DesktopCredentials
 	TechnicalIdentities DesktopTechnicalIdentityResolver
 	TechnicalGrants     authorization.Evaluator
-	Autonomy             DesktopAutonomy
+	Autonomy            DesktopAutonomy
 	CurrentUser         func() (*auth.UserInfo, error)
 	Catalog             CatalogAdapter
 	Clock               func() time.Time
@@ -136,7 +136,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 				r.d.TechnicalIdentities == nil || r.d.TechnicalGrants == nil {
 				return ErrForbidden
 			}
-			var principal identity.PrincipalRef
+			var principal identitydomain.PrincipalRef
 			binding, principal, err = r.d.TechnicalIdentities.ResolvePlanIdentityBinding(
 				locked, owner, selection.PrincipalRef, identity.ClusterID,
 			)

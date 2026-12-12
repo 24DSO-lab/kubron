@@ -13,20 +13,13 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"github.com/24DSO-lab/kubron/internal/clusterhealth"
-	"github.com/24DSO-lab/kubron/internal/credential"
-	"github.com/24DSO-lab/kubron/internal/incident"
 	"github.com/24DSO-lab/kubron/internal/k8s"
-	"github.com/24DSO-lab/kubron/internal/pfproxy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
-	"github.com/24DSO-lab/kubron/internal/readiness"
-	"github.com/24DSO-lab/kubron/internal/replicaevents"
 	"github.com/24DSO-lab/kubron/internal/signin"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
-	"github.com/24DSO-lab/kubron/internal/update"
 )
 
 type App struct {
