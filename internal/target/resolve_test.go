@@ -384,12 +384,13 @@ func TestOwnershipChangeDuringResolution(t *testing.T) {
 	if e.backend.SnapshotCount() != 0 {
 		t.Fatal("snapshot published after ownership change")
 	}
-	// Новая resolution блокируется, пока владелец несовместим (fail closed, без повышения scope).
+	// Новая resolution фиксирует нового owner как отдельное наблюдение в том же tenant.
+	// Это не grant: будущий Plan должен отдельно проверить principal Grant/Delegation.
 	e.owners.OnResolve = nil
-	rep, err := e.svc.PreviewResolution(context.Background(), req(g))
+	snap, rep, err := e.svc.CreateSnapshot(context.Background(), req(g))
 	ok(t, err)
-	if covReason(rep, "c1") != target.ReasonClusterNotVisible || rep.Outcome != target.OutcomePartial {
-		t.Fatalf("%+v", rep)
+	if !rep.IsComplete() || snap.Owner != orgA || len(snap.Owners) != 1 || snap.Owners[0].Owner != teamA1 {
+		t.Fatalf("same-tenant owner change was not recorded independently: snapshot=%+v report=%+v", snap, rep)
 	}
 }
 
