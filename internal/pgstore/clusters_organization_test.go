@@ -6,8 +6,8 @@ package pgstore
 import (
 	"bytes"
 	"context"
-	"errors"
 	"database/sql"
+	"errors"
 	"testing"
 )
 
