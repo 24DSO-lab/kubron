@@ -5,15 +5,13 @@ package app
 
 import (
 	"context"
-	"errors"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
+	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -101,6 +99,3 @@ type engineReviewer interface {
 	ReviewPlanBoundKubernetesRBAC(context.Context, engine.PlanBoundKubernetesRBACRequest) (engine.PlanBoundKubernetesRBACReview, error)
 }
 
-var _ credential.Broker = (*credential.Service)(nil)
-var _ = errors.Is
-var _ = k8s.ConnPlan{}
