@@ -125,8 +125,22 @@ func TestRBACReviewerUsesAllFiveExactSSARAttributes(t *testing.T) {
 	if review.Checks[1].Permission.Resource != "deployments/scale" || review.Checks[2].Permission.Resource != "deployments/scale" {
 		t.Fatal("Lane C review lost the scale subresource permission")
 	}
-	if provider.identity.CredentialBindingRef != req.Identity.CredentialBindingRef || provider.identity.CredentialVersion != req.Identity.CredentialVersion || provider.identity.PrincipalRef != req.Identity.PrincipalRef {
-		t.Fatal("reviewer did not use the committed technical identity")
+	if provider.identity.Owner != req.Owner || provider.identity.ClusterID != req.Identity.ClusterID ||
+		provider.identity.PrincipalRef != req.Identity.PrincipalRef ||
+		provider.identity.PrincipalRevision != req.Identity.PrincipalRevision ||
+		provider.identity.CredentialBindingRef != req.Identity.CredentialBindingRef ||
+		provider.identity.CredentialBindingRevision != req.Identity.CredentialBindingRevision ||
+		provider.identity.CredentialVersion != req.Identity.CredentialVersion {
+		t.Fatalf("RBAC client provider did not receive the exact Plan-bound Execution Identity: got %+v, want owner=%+v identity=%+v",
+			provider.identity, req.Owner, req.Identity)
+	}
+	if review.PrincipalRef != provider.identity.PrincipalRef ||
+		review.PrincipalRevision != provider.identity.PrincipalRevision ||
+		review.CredentialBindingRef != provider.identity.CredentialBindingRef ||
+		review.CredentialBindingRevision != provider.identity.CredentialBindingRevision ||
+		review.CredentialVersion != provider.identity.CredentialVersion {
+		t.Fatalf("RBAC review evidence is not bound to the identity used to create its Kubernetes client: review=%+v clientIdentity=%+v",
+			review, provider.identity)
 	}
 }
 
