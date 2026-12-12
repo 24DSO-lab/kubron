@@ -99,7 +99,7 @@ func (s *Store) loadAccess() (*accessSnap, error) {
 		}
 		out.clusters[id] = team.String
 		return nil
-	}); err != nil {
+	}, s.orgID); err != nil {
 		return nil, err
 	}
 	// Отключённый пользователь не получает доступа, даже если сессия ещё жива.
@@ -131,8 +131,8 @@ func (s *Store) loadAccess() (*accessSnap, error) {
 
 type scanner interface{ Scan(dest ...any) error }
 
-func (s *Store) scan(ctx context.Context, q string, fn func(scanner) error) error {
-	rows, err := s.pool.Query(ctx, q)
+func (s *Store) scan(ctx context.Context, q string, fn func(scanner) error, args ...any) error {
+	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return err
 	}
