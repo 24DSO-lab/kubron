@@ -147,36 +147,36 @@ func (r desktopActionFactsResolver) ResolveActionFacts(ctx context.Context, oper
 	return authorization.ActionFacts{Destructive: facts.Risk.Destructive}, nil
 }
 
-// newDesktopPlanBoundReviewer composes the shared D1 resolver, grant/delegation evaluator,
-// credential metadata resolver, Plan-bound Kubernetes client provider and RBAC reviewer.
-func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store, recorder audit.CriticalRecorder) (engineReviewer, error) {
-	if a == nil || graph == nil || graph.Identity == nil || graph.Target == nil || graph.Authorization == nil ||
-		graph.Credentials == nil || graph.Plans == nil || graph.Coord == nil ||
-		recorder == nil || a.store == nil || a.k8sMgr == nil || a.broker == nil || a.planCatalog == nil {
-		return nil, plan.ErrUnavailable
+// newDesktopPlanIdentityServices composes D1 trusted identity and grant/delegation evaluation
+// over the one process-owned Phase 3 graph. It runs before Plan and Run services are exposed.
+func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder audit.CriticalRecorder) (*planidentity.TrustedResolver, authorization.Evaluator, error) {
+	if a == nil || graph == nil || graph.Identity == nil || graph.Authorization == nil ||
+		graph.Credentials == nil || graph.Coord == nil || recorder == nil ||
+		a.store == nil || a.broker == nil || a.planCatalog == nil {
+		return nil, nil, plan.ErrUnavailable
 	}
 	owners := store.NewTargetOwnership(a.store)
 	ids, err := identity.NewService(graph.Identity, recorder,
 		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: owners})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	configurer, ok := a.broker.(interface {
 		ConfigurePrincipalIdentity(credential.IdentityResolver, audit.CriticalRecorder) error
 	})
 	if !ok {
-		return nil, plan.ErrUnavailable
+		return nil, nil, plan.ErrUnavailable
 	}
 	if err := configurer.ConfigurePrincipalIdentity(ids, recorder); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	credentials, ok := a.broker.(planidentity.PrincipalCredentialLister)
 	if !ok {
-		return nil, plan.ErrUnavailable
+		return nil, nil, plan.ErrUnavailable
 	}
 	outcomes, ok := recorder.(authorization.OutcomeReader)
 	if !ok {
-		return nil, plan.ErrUnavailable
+		return nil, nil, plan.ErrUnavailable
 	}
 	grants, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: graph.Authorization, Delegations: graph.Authorization,
@@ -187,11 +187,23 @@ func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store, recorder audi
 		Outcomes:        outcomes, Clock: authorization.ClockFunc(time.Now),
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	trusted := planidentity.NewTrustedResolver(ids, credentials)
-	resolver := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, trusted, owners, grants)
-	clients := planidentity.NewClientProvider(a.k8sMgr, a.broker, trusted)
+	return planidentity.NewTrustedResolver(ids, credentials), grants, nil
+}
+
+// newDesktopPlanBoundReviewer wires the shared D1 resolver and Kubernetes RBAC reviewer.
+// Missing identity, grant, delegation or credential dependencies keep the runtime unavailable.
+func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store) (engineReviewer, error) {
+	if a == nil || graph == nil || graph.Plans == nil || a.k8sMgr == nil ||
+		a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
+		return nil, plan.ErrUnavailable
+	}
+	resolver := planidentity.NewResolver(
+		desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
+		store.NewTargetOwnership(a.store), a.planGrantEvaluator,
+	)
+	clients := planidentity.NewClientProvider(a.k8sMgr, a.broker, a.planTrustedIdentity)
 	return planidentity.NewRBACReviewer(committedPlans{plans: graph.Plans}, resolver, clients), nil
 }
 
