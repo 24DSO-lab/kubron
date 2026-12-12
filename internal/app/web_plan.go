@@ -82,10 +82,20 @@ func (r webAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref auth
 	if err != nil || meta == nil || meta.ID != ref.ClusterID {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
-	if _, err := owner.Scope(); err != nil {
+	scope, err := owner.Scope()
+	if err != nil {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
-	return authorization.TargetFacts{OrgID: owner.OrgID, TeamID: owner.TeamID, Environment: meta.Environment}, nil
+	ownerKind := identity.OwnerOrganization
+	switch scope.Kind {
+	case target.OwnerOrganization:
+		ownerKind = identity.OwnerOrganization
+	case target.OwnerTeam:
+		ownerKind = identity.OwnerTeam
+	default:
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	return authorization.TargetFacts{OrgID: owner.OrgID, OwnerKind: ownerKind, TeamID: owner.TeamID, Environment: meta.Environment}, nil
 }
 
 type webIdentityStateReader struct{ identities *identity.Service }
