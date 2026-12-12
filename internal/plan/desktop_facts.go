@@ -12,6 +12,8 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
@@ -29,6 +31,12 @@ type DesktopCredentials interface {
 	List(context.Context, string) ([]credential.Meta, error)
 }
 
+// DesktopTechnicalIdentityResolver derives the current technical identity binding from an opaque selector.
+// Implementations must use the shared planidentity.TrustedResolver; caller-supplied revisions are never trusted.
+type DesktopTechnicalIdentityResolver interface {
+	ResolvePlanIdentityBinding(context.Context, OwnerScope, string, string) (IdentityBinding, identity.PrincipalRef, error)
+}
+
 // DesktopAutonomy is the complete owner-scoped discovery contract required for policy evaluation.
 type DesktopAutonomy interface {
 	autonomy.PolicyLister
@@ -42,8 +50,10 @@ type DesktopTrustedPlanFactsDeps struct {
 	Coordinator *revisioncoord.Coordinator
 	Targets     DesktopTargetSnapshots
 	Owners      target.OwnershipResolver
-	Credentials DesktopCredentials
-	Autonomy    DesktopAutonomy
+	Credentials         DesktopCredentials
+	TechnicalIdentities DesktopTechnicalIdentityResolver
+	TechnicalGrants     authorization.Evaluator
+	Autonomy             DesktopAutonomy
 	CurrentUser func() (*auth.UserInfo, error)
 	Catalog     CatalogAdapter
 	Clock       func() time.Time
@@ -118,13 +128,43 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			return ErrForbidden
 		}
 
-		credentialRecords, err := r.d.Credentials.List(locked, actor.ID)
-		if err != nil {
-			return ErrUnavailable
-		}
-		binding, err := ResolveLocalUserIdentityBinding(actor, identity.ClusterID, credentialRecords, now)
-		if err != nil {
-			return err
+		var binding IdentityBinding
+		var grantDecision authorization.GrantDecision
+		technical := selection.PrincipalRef != ""
+		if technical {
+			if len(operation.Actions) != 1 || operation.Actions[0].Action != (ActionRef{ID: desktopScaleActionID, Version: 1}) ||
+				r.d.TechnicalIdentities == nil || r.d.TechnicalGrants == nil {
+				return ErrForbidden
+			}
+			var principal identity.PrincipalRef
+			binding, principal, err = r.d.TechnicalIdentities.ResolvePlanIdentityBinding(
+				locked, owner, selection.PrincipalRef, identity.ClusterID,
+			)
+			if err != nil || binding.Validate() != nil || principal.Validate() != nil ||
+				binding.Kind != IdentityBindingTechnical || binding.ClusterID != identity.ClusterID {
+				return ErrUnavailable
+			}
+			targetRef := authorization.TargetRef{
+				ClusterID: identity.ClusterID, Group: identity.Group, Version: identity.Version,
+				Resource: identity.Resource, Namespace: identity.Namespace, Name: identity.Name, UID: identity.UID,
+			}
+			grantDecision, err = r.d.TechnicalGrants.EvaluateKubronGrant(locked, authorization.GrantRequest{
+				Principal: principal, OperationID: operation.Operation.ID,
+				ActionID: operation.Actions[0].Action.ID, Target: targetRef,
+			})
+			if err != nil || !grantDecision.Granted || grantDecision.PrincipalRevision != binding.PrincipalRevision ||
+				len(grantDecision.GrantIDs) == 0 || len(grantDecision.GrantIDs) != len(grantDecision.GrantRevisions) {
+				return ErrForbidden
+			}
+		} else {
+			credentialRecords, err := r.d.Credentials.List(locked, actor.ID)
+			if err != nil {
+				return ErrUnavailable
+			}
+			binding, err = ResolveLocalUserIdentityBinding(actor, identity.ClusterID, credentialRecords, now)
+			if err != nil {
+				return err
+			}
 		}
 
 		autonomyOwner := autonomy.OwnerScope{
@@ -159,8 +199,10 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			if err != nil {
 				return ErrUnavailable
 			}
+			scaleExecution := technical && action == (ActionRef{ID: desktopScaleActionID, Version: 1}) &&
+				actionFacts.Execution == actioncatalog.ExecutionMutating
 			if actionFacts.Execution != actioncatalog.ExecutionPlanning &&
-				actionFacts.Execution != actioncatalog.ExecutionReadOnly {
+				actionFacts.Execution != actioncatalog.ExecutionReadOnly && !scaleExecution {
 				return ErrUnavailable
 			}
 			if len(actionFacts.RequiredCapabilities) != 0 {
@@ -244,10 +286,26 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		revisionItems := []Revision{
 			{Domain: "phase3-fence", Ref: "local", Value: fence},
 			{Domain: "target-group", Ref: snapshot.GroupID, Value: snapshot.GroupRevision},
-			{Domain: "credential-user", Ref: identity.ClusterID, Value: uint64(binding.CredentialVersion)},
-			{Domain: "local-user", Ref: user.ID, Value: 1},
-			{Domain: "local-user-rbac", Ref: LocalUserRBACDigest(user), Value: 1},
 			{Domain: "action-catalog", Ref: catalogVersion, Value: 1},
+		}
+		if technical {
+			revisionItems = append(revisionItems,
+				Revision{Domain: "technical-principal", Ref: binding.PrincipalRef, Value: binding.PrincipalRevision},
+				Revision{Domain: "technical-binding", Ref: binding.CredentialBindingRef, Value: binding.CredentialBindingRevision},
+				Revision{Domain: "technical-credential", Ref: identity.ClusterID, Value: binding.CredentialVersion},
+			)
+			for i, grantID := range grantDecision.GrantIDs {
+				revisionItems = append(revisionItems, Revision{Domain: "grant", Ref: grantID, Value: grantDecision.GrantRevisions[i]})
+			}
+			if grantDecision.DelegationID != "" {
+				revisionItems = append(revisionItems, Revision{Domain: "delegation", Ref: grantDecision.DelegationID, Value: grantDecision.DelegationRevision})
+			}
+		} else {
+			revisionItems = append(revisionItems,
+				Revision{Domain: "credential-user", Ref: identity.ClusterID, Value: uint64(binding.CredentialVersion)},
+				Revision{Domain: "local-user", Ref: user.ID, Value: 1},
+				Revision{Domain: "local-user-rbac", Ref: LocalUserRBACDigest(user), Value: 1},
+			)
 		}
 		for _, ref := range policyRefs {
 			revisionItems = append(revisionItems, Revision{Domain: "autonomy-policy", Ref: ref.Ref, Value: ref.Revision})
