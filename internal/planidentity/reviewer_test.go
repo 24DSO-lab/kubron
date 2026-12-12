@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,9 +81,12 @@ func reviewerFixture(t *testing.T, client scale.K8sClientInterface) (*RBACReview
 	t.Helper()
 	p, snapshot, _ := resolverFixture(t)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
-	resolver := NewResolver(snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }), planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) {
-		return principal, nil
-	}), resolverClusterOwner(), resolverGrantEvaluator())
+	resolver := testResolver(
+		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
+		planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) {
+			return principal, nil
+		}),
+	)
 	clients := &planClientStub{client: client}
 	reviewer := NewRBACReviewer(committedPlanStub{plan: p}, resolver, clients)
 	req := engine.PlanBoundKubernetesRBACRequest{Owner: p.Owner, PlanID: p.ID, PlanDigest: p.Digest, Action: p.Payload.Operation.Actions[0].Action, Target: p.Payload.Target, Identity: p.Payload.Identities[0]}
@@ -122,8 +126,22 @@ func TestRBACReviewerUsesAllFiveExactSSARAttributes(t *testing.T) {
 	if review.Checks[1].Permission.Resource != "deployments/scale" || review.Checks[2].Permission.Resource != "deployments/scale" {
 		t.Fatal("Lane C review lost the scale subresource permission")
 	}
-	if provider.identity.CredentialBindingRef != req.Identity.CredentialBindingRef || provider.identity.CredentialVersion != req.Identity.CredentialVersion || provider.identity.PrincipalRef != req.Identity.PrincipalRef {
-		t.Fatal("reviewer did not use the committed technical identity")
+	if provider.identity.Owner != req.Owner || provider.identity.ClusterID != req.Identity.ClusterID ||
+		provider.identity.PrincipalRef != req.Identity.PrincipalRef ||
+		provider.identity.PrincipalRevision != req.Identity.PrincipalRevision ||
+		provider.identity.CredentialBindingRef != req.Identity.CredentialBindingRef ||
+		provider.identity.CredentialBindingRevision != req.Identity.CredentialBindingRevision ||
+		provider.identity.CredentialVersion != req.Identity.CredentialVersion {
+		t.Fatalf("RBAC client provider did not receive the exact Plan-bound Execution Identity: got %+v, want owner=%+v identity=%+v",
+			provider.identity, req.Owner, req.Identity)
+	}
+	if review.PrincipalRef != provider.identity.PrincipalRef ||
+		review.PrincipalRevision != provider.identity.PrincipalRevision ||
+		review.CredentialBindingRef != provider.identity.CredentialBindingRef ||
+		review.CredentialBindingRevision != provider.identity.CredentialBindingRevision ||
+		review.CredentialVersion != provider.identity.CredentialVersion {
+		t.Fatalf("RBAC review evidence is not bound to the identity used to create its Kubernetes client: review=%+v clientIdentity=%+v",
+			review, provider.identity)
 	}
 }
 
@@ -157,6 +175,19 @@ func TestRBACReviewerRejectsEveryIncompleteOrDeniedSSAR(t *testing.T) {
 				t.Fatal("expected error for ambiguous SSAR result")
 			}
 		})
+	}
+}
+
+func TestRBACReviewerTreatsAuthorizationTimeoutAsDenied(t *testing.T) {
+	client := newReviewerClient(func(ctx context.Context, _ *authv1.SelfSubjectAccessReview, _ metav1.CreateOptions) (*authv1.SelfSubjectAccessReview, error) {
+		return nil, ctx.Err()
+	})
+	reviewer, req, _ := reviewerFixture(t, client)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	review, err := reviewer.ReviewPlanBoundKubernetesRBAC(ctx, req)
+	if err == nil || review.AllAllowed {
+		t.Fatalf("expired Authorization API context was accepted: review=%+v err=%v", review, err)
 	}
 }
 

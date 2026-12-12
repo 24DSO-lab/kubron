@@ -64,14 +64,13 @@ func (c committedPlans) GetCommittedPlan(ctx context.Context, owner plan.OwnerSc
 
 // runRuntimeParts are the already-built, backend-specific production components.
 type runRuntimeParts struct {
-	Mode  string // "web" or "desktop", used in the worker identity
-	Runs  runRuntimeStore
-	Plans runRuntimePlans
-	Facts securitygate.Facts
-	// KubernetesRBAC is the shared D1 Plan-bound reviewer. Nil keeps Scale fail-closed.
-	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
+	Mode           string // "web" or "desktop", used in the worker identity
+	Runs           runRuntimeStore
+	Plans          runRuntimePlans
+	Facts          securitygate.Facts
 	Audit          audit.CriticalRecorder
 	Catalog        *actioncatalog.Catalog
+	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
 	// WrapRepository and WrapAudit are optional composition seams used by integration tests
 	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
 	WrapRepository func(engine.Repository) engine.Repository
@@ -105,7 +104,7 @@ func (r *RunRuntime) releaseOnce() error {
 }
 
 // buildRunRuntime composes the shared Engine for any backend. registry is the execution
-// allowlist: production callers pass production.Production() (empty in Phase 5); only tests in
+// allowlist: production callers pass production.Production() (empty in Phase 4); only tests in
 // this package pass another registry.
 func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if parts.Runs == nil || parts.Plans == nil || parts.Facts == nil || parts.Audit == nil || parts.Catalog == nil || registry == nil {
@@ -136,8 +135,7 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		criticalAudit = parts.WrapAudit(criticalAudit)
 	}
 	gate, err := securitygate.New(securitygate.Config{
-		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry,
-		KubernetesRBAC: parts.KubernetesRBAC, Clock: time.Now,
+		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry, KubernetesRBAC: parts.KubernetesRBAC, Clock: time.Now,
 	})
 	if err != nil {
 		return nil, err
@@ -205,12 +203,12 @@ func (r *RunRuntime) Stop(ctx context.Context) error {
 // WorkerID is the unique identity this process uses for leases.
 func (r *RunRuntime) WorkerID() string { return r.workerID }
 
-// AllowedActions reports the size of the execution allowlist (zero in Phase 5 production).
+// AllowedActions reports the size of the execution allowlist (zero in Phase 4 production).
 func (r *RunRuntime) AllowedActions() int { return r.registry.Len() }
 
 // NewWebRunRuntime builds the Web runtime on the shared PostgreSQL store so that every replica
 // competes for the same durable leases. It depends on no session, request or logged-in user.
-// The execution allowlist is the production one: empty in Phase 5, so known Actions are durably
+// The execution allowlist is the production one: empty in Phase 4, so known Actions are durably
 // blocked by the shared Engine and no adapter can be dispatched.
 func NewWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	return newWebRunRuntime(pg, catalog, production.Production(), tuning)
@@ -267,7 +265,7 @@ type DesktopRunRuntimeDeps struct {
 // NewDesktopRunRuntime builds the Desktop runtime on the process-owned File graph. The worker
 // belongs to the application process: it is not a daemon, has no autostart and stops when the
 // process ends; at the next launch the first sweep recovers whatever was interrupted. The
-// execution allowlist is the production one, which is empty in Phase 5.
+// execution allowlist is the production one, which is empty in Phase 4.
 func NewDesktopRunRuntime(d DesktopRunRuntimeDeps, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	return newDesktopRunRuntime(d, production.Production(), tuning)
 }
