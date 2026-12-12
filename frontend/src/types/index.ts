@@ -49,6 +49,8 @@ export interface ClusterSettings {
   argoUrl: string
   /** Общая учётная запись команды: вход под одной записью вводит администратор кластера (только кластер команды) */
   sharedAccount: boolean
+  /** Явный Organization owner; без поля сохраняется legacy default-Team behavior */
+  organizationOwned?: boolean
 }
 
 /** Источник kubeconfig: задаётся ровно одно поле (зеркало k8s.KubeconfigSource) */
