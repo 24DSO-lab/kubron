@@ -113,8 +113,17 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		return TrustedPlanFacts{}, ErrForbidden
 	}
 	clusterOwnerScope, err := clusterOwner.Scope()
-	if err != nil || len(snapshot.Owners) != 1 || snapshot.Owners[0].ClusterID != tid.ClusterID ||
-		snapshot.Owners[0].Owner != clusterOwnerScope {
+	if err != nil {
+		return TrustedPlanFacts{}, ErrConflict
+	}
+	var snapshotClusterOwner target.OwnerScope
+	for _, observed := range snapshot.Owners {
+		if observed.ClusterID == tid.ClusterID {
+			snapshotClusterOwner = observed.Owner
+			break
+		}
+	}
+	if snapshotClusterOwner.Validate() != nil || snapshotClusterOwner != clusterOwnerScope {
 		return TrustedPlanFacts{}, ErrConflict
 	}
 	identityBinding, principal, identityRevisions, err := r.resolveTechnicalIdentity(ctx, owner, clusterOwnerScope, tid.ClusterID, now)
