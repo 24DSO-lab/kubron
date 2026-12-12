@@ -418,7 +418,8 @@ func (b *IdentityBackend) PutBinding(ctx context.Context, in identity.Credential
 		return identity.CredentialBinding{}, err
 	}
 	var clusterOrg, clusterTeam string
-	if err := tx.QueryRow(ctx, `SELECT t.org_id,t.id FROM clusters c JOIN teams t ON t.id=c.team_id WHERE c.id=$1`,
+	if err := tx.QueryRow(ctx, `SELECT c.org_id,COALESCE(c.team_id,'') FROM clusters c
+		WHERE c.id=$1 AND (c.team_id IS NULL OR EXISTS (SELECT 1 FROM teams t WHERE t.id=c.team_id AND t.org_id=c.org_id))`,
 		in.ClusterID).Scan(&clusterOrg, &clusterTeam); err != nil {
 		_ = tx.Rollback(context.Background())
 		if errors.Is(err, pgx.ErrNoRows) {
