@@ -313,11 +313,11 @@ func newWorld(t *testing.T) *world {
 		t: t, backend: b, rec: newRecorder(), clk: &clock{t: t0},
 		cat: &catalog{
 			clusters: map[string]authorization.TargetFacts{
-				"c-a1": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
-				"c-a2": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "staging"},
-				"c-b1": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "prod"},
-				"c-x1": {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-x", Environment: "prod"},
-				"c-org": {OrgID: "org-a", OwnerKind: identity.OwnerOrganization, Environment: "prod"},
+				"c-a1":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
+				"c-a2":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "staging"},
+				"c-b1":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "prod"},
+				"c-x1":   {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-x", Environment: "prod"},
+				"c-org":  {OrgID: "org-a", OwnerKind: identity.OwnerOrganization, Environment: "prod"},
 				"c-org2": {OrgID: "org-a", OwnerKind: identity.OwnerOrganization, Environment: "staging"},
 			},
 			actions: map[authorization.OperationAction]authorization.ActionFacts{
@@ -331,8 +331,8 @@ func newWorld(t *testing.T) *world {
 				svc1: identity.IdentityActive, svc2: identity.IdentityActive,
 			},
 			owners: map[identity.PrincipalRef]identity.OwnerScope{
-				tpA: {Kind: identity.OwnerTeam, OrgID: "org-a", TeamID: "team-a"},
-				tpB: {Kind: identity.OwnerTeam, OrgID: "org-a", TeamID: "team-b"},
+				tpA:  {Kind: identity.OwnerTeam, OrgID: "org-a", TeamID: "team-a"},
+				tpB:  {Kind: identity.OwnerTeam, OrgID: "org-a", TeamID: "team-b"},
 				svc1: {Kind: identity.OwnerOrganization, OrgID: "org-a"},
 				svc2: {Kind: identity.OwnerOrganization, OrgID: "org-a"},
 			},
