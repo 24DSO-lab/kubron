@@ -1436,7 +1436,7 @@
   "plan identity: no grant evaluator": "plan identity：缺少授权评估器",
   "plan identity: resolve current cluster owner: {p0}": "plan identity：解析当前集群所有者：{p0}",
   "plan identity: resolve principal independently: {p0}": "plan identity：独立解析主体：{p0}",
-  "app: root core instance is not set": "未设置核心根实例",
-  "app: root instance has no cluster manager": "核心根实例没有集群管理器",
-  "app: core is stopped; session view was not created": "核心已停止，未创建会话视图"
+  "sessionRootInstanceMissing": "app: 未设置核心根实例",
+  "sessionRootClusterManagerMissing": "app: 根实例没有集群管理器",
+  "sessionCoreStopped": "app: 核心已停止，未创建会话视图"
 }
