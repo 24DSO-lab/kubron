@@ -95,6 +95,7 @@ func bindPostgresPlanCatalog(pg *pgstore.Store, catalog *actioncatalog.Catalog) 
 func (a *App) initPlan() {
 	fail := func(err error) {
 		a.planService, a.planErr = nil, err
+		a.planTrustedIdentity, a.planGrantEvaluator = nil, nil
 		slog.Error("trusted Plan service is unavailable", "error", err)
 	}
 	if a == nil || a.store == nil || a.planCatalog == nil {
@@ -114,6 +115,7 @@ func (a *App) initPlan() {
 			return
 		}
 		a.criticalAudit = recorder
+		a.planTrustedIdentity, a.planGrantEvaluator = nil, nil
 		a.planService, a.planErr = nil, plan.ErrUnavailable
 		return
 	}
