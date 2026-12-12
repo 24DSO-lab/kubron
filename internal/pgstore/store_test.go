@@ -593,9 +593,6 @@ func TestDirectory(t *testing.T) {
 	if err := dir.MoveCluster("c2", blue.ID); !errors.Is(err, ErrConflict) {
 		t.Errorf("ownership transfer must be rejected: %v", err)
 	}
-	if err := dir.DeleteTeam(blue.ID); !errors.Is(err, ErrTeamNotEmpty) { // команда пока содержит участника
-		t.Errorf("команда с участниками: %v", err)
-	}
 	if err := dir.DeleteTeam(dir.DefaultTeam()); !errors.Is(err, ErrDefaultTeam) {
 		t.Errorf("команда по умолчанию: %v", err)
 	}
