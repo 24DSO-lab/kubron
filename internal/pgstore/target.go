@@ -340,7 +340,6 @@ func (b targetBackend) GetSnapshot(ctx context.Context, v target.Viewer, id stri
 	return s.Clone(), nil
 }
 
-
 // ResolveSnapshot is the process-worker read path for a committed Plan. It discovers the
 // persisted owner, constrains it to this Store's tenant, then performs the ordinary Viewer-scoped
 // read with exactly that owner. It never grants a cross-tenant or wildcard viewer.

@@ -28,8 +28,8 @@ type BrokerOptions struct {
 	// Store keeps the saved sign-ins; Challenges keeps the pending requests (memory is enough with one replica).
 	Store      credential.CredentialStore
 	Challenges credential.ChallengeStore
-	Identities  credential.IdentityResolver
-	Audit       audit.CriticalRecorder
+	Identities credential.IdentityResolver
+	Audit      audit.CriticalRecorder
 	// OpenURL opens the browser (desktop only).
 	OpenURL func(url string) error
 	DataDir string

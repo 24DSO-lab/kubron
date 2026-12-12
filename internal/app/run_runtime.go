@@ -64,9 +64,9 @@ func (c committedPlans) GetCommittedPlan(ctx context.Context, owner plan.OwnerSc
 
 // runRuntimeParts are the already-built, backend-specific production components.
 type runRuntimeParts struct {
-	Mode    string // "web" or "desktop", used in the worker identity
-	Runs    runRuntimeStore
-	Plans   runRuntimePlans
+	Mode           string // "web" or "desktop", used in the worker identity
+	Runs           runRuntimeStore
+	Plans          runRuntimePlans
 	Facts          securitygate.Facts
 	Audit          audit.CriticalRecorder
 	Catalog        *actioncatalog.Catalog

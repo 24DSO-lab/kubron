@@ -1438,5 +1438,7 @@
   "planIdentityNoClusterOwnerResolver": "计划身份：缺少集群所有者解析器",
   "planIdentityNoGrantEvaluator": "计划身份：缺少 Grant 评估器",
   "planIdentityResolveCurrentClusterOwner": "计划身份：无法解析当前集群所有者：{p0}",
-  "planIdentityResolvePrincipalIndependently": "计划身份：无法独立解析 Principal：{p0}"
+  "planIdentityResolvePrincipalIndependently": "计划身份：无法独立解析 Principal：{p0}",
+  "Run Engine 运行环境：需要 PostgreSQL、目录、凭据代理和身份服务": "Run Engine 运行环境：需要 PostgreSQL、目录、凭据代理和身份服务",
+  "Run Engine 运行环境：可信授权或关键审计读取器不可用": "Run Engine 运行环境：可信授权或关键审计读取器不可用"
 }

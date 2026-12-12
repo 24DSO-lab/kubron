@@ -26,7 +26,6 @@ func tgViewer(s ...target.OwnerScope) target.Viewer { return target.Viewer{Scope
 
 // Каждый подтест получает чистую схему, поэтому контрактный набор запускается на одном Store по очереди.
 
-
 func TestResolveSnapshotIsTenantBound(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
