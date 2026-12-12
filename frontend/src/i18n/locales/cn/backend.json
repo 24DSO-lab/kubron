@@ -1426,5 +1426,8 @@
   "plan identity: resolve principal: {p0}": "plan identity：解析主体：{p0}",
   "plan identity: resolve credential binding: {p0}": "plan identity：解析凭据绑定：{p0}",
   "plan identity: resolve credential metadata: {p0}": "plan identity：解析凭据元数据：{p0}",
-  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "Plan 绑定的 Kubernetes 连接需要具有精确固定凭据版本的技术主体计划。"
+  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "Plan 绑定的 Kubernetes 连接需要具有精确固定凭据版本的技术主体计划。",
+  "app: session view requires a core instance": "app: 创建会话视图需要核心实例",
+  "app: the core instance has no cluster manager": "app: 核心实例没有集群管理器",
+  "app: the core is stopped, session view was not created": "app: 核心已停止，未创建会话视图"
 }

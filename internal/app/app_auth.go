@@ -75,9 +75,9 @@ func (a *App) endSessionResources() {
 
 // Ошибки создания вида веб-сессии.
 var (
-	errSessionRoot    = errors.New("app: корневой экземпляр ядра не задан")
-	errSessionNoCore  = errors.New("app: у корневого экземпляра нет менеджера кластеров")
-	errSessionStopped = errors.New("app: ядро остановлено, вид сессии не создан")
+	errSessionRoot    = errors.New("app: session view requires a core instance")
+	errSessionNoCore  = errors.New("app: the core instance has no cluster manager")
+	errSessionStopped = errors.New("app: the core is stopped, session view was not created")
 )
 
 // NewSessionView создаёт вид ядра для одной веб-сессии (см. OpenSessionView). При ошибке возвращает nil: вызывающий
