@@ -52,15 +52,17 @@ func (r webIdentityClusterOwner) ResolveClusterOwner(ctx context.Context, cluste
 		return identity.OwnerScope{}, identity.ErrUnavailable
 	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, clusterID)
-	if err != nil || owner.Scope() == (target.OwnerScope{}) {
+	if err != nil {
 		return identity.OwnerScope{}, identity.ErrNotFound
 	}
-	switch owner.TeamID {
-	case "":
-		return identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: owner.OrgID}, nil
-	default:
-		return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
+	scope, err := owner.Scope()
+	if err != nil {
+		return identity.OwnerScope{}, identity.ErrUnavailable
 	}
+	if scope.Kind == target.OwnerOrganization {
+		return identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: owner.OrgID}, nil
+	}
+	return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
 }
 
 type webAuthorizationOwners struct {
@@ -80,7 +82,7 @@ func (r webAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref auth
 	if err != nil || meta == nil || meta.ID != ref.ClusterID {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
-	if owner.Scope() == (target.OwnerScope{}) {
+	if _, err := owner.Scope(); err != nil {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
 	return authorization.TargetFacts{OrgID: owner.OrgID, TeamID: owner.TeamID, Environment: meta.Environment}, nil
