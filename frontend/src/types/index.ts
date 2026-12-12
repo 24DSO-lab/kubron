@@ -13,8 +13,10 @@ export interface ClusterMeta {
   contextName: string
   /** dev | test | stage | prod; '' — не задано */
   environment: string
-  /** Команда-владелец (только сервисный режим) */
+  /** Команда-владелец (только сервисный режим); отсутствует для Organization owner */
   teamId?: string
+  /** Явный Organization owner в сервисном режиме */
+  organizationOwned?: boolean
   /** Способ подключения: kubeconfig (или пусто), in-cluster, oidc-password — общая учётная запись команды (сервисный режим) */
   mode?: string
   /** Опубликованный адрес Argo CD; '' — открытие через port-forward или прокси */
