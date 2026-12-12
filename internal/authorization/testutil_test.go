@@ -314,7 +314,7 @@ func newWorld(t *testing.T) *world {
 		cat: &catalog{
 			clusters: map[string]authorization.TargetFacts{
 				"c-a1": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
-				"c-a2": {OrgID: "org-a", TeamID: "team-a", Environment: "staging"},
+				"c-a2": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "staging"},
 				"c-b1": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "prod"},
 				"c-x1": {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-x", Environment: "prod"},
 				"c-org": {OrgID: "org-a", OwnerKind: identity.OwnerOrganization, Environment: "prod"},
