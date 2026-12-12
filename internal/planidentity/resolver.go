@@ -5,6 +5,7 @@ package planidentity
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,7 +126,7 @@ func (r *Resolver) ResolvePlanCall(ctx context.Context, committed plan.Plan, cal
 	if err != nil {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("plan identity: resolve trusted identity: %w", err)
 	}
-	if !principal.IsTechnical() || principal.ID != call.Identity.PrincipalRef {
+	if !principal.IsTechnical() || !principalSelectorMatches(principal, call.Identity.PrincipalRef) {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrIdentityMismatch
 	}
 	grant, err := r.grants.EvaluateKubronGrant(ctx, authorization.GrantRequest{
@@ -135,7 +136,7 @@ func (r *Resolver) ResolvePlanCall(ctx context.Context, committed plan.Plan, cal
 			Resource: targetID.Resource, Namespace: targetID.Namespace, Name: targetID.Name, UID: targetID.UID,
 		},
 	})
-	if err != nil || !grant.Granted {
+	if err != nil || !grant.Granted || !grantDecisionMatchesPlan(grant, committed.Payload.Revisions) {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrIdentityMismatch
 	}
 
@@ -149,6 +150,49 @@ func (r *Resolver) ResolvePlanCall(ctx context.Context, committed plan.Plan, cal
 		CredentialVersion:         call.Identity.CredentialVersion,
 	}
 	return execIdentity, snapshot, resolved, nil
+}
+
+func principalSelectorMatches(principal identity.PrincipalRef, selector string) bool {
+	if !principal.IsTechnical() || selector == "" {
+		return false
+	}
+	raw := string(principal.Kind) + "\x00" + principal.ID
+	return base64.RawURLEncoding.EncodeToString([]byte(raw)) == selector
+}
+
+// grantDecisionMatchesPlan prevents an active but changed/replaced grant from silently
+// authorizing a Plan committed against a different Grant or delegation revision.
+func grantDecisionMatchesPlan(decision authorization.GrantDecision, vector plan.RevisionVector) bool {
+	expectedGrants := make(map[string]uint64)
+	expectedDelegations := make(map[string]uint64)
+	for _, item := range vector.Items {
+		switch item.Domain {
+		case "grant", "authorization-grant":
+			expectedGrants[item.Ref] = item.Value
+		case "delegation", "authorization-delegation":
+			expectedDelegations[item.Ref] = item.Value
+		}
+	}
+	if len(decision.GrantIDs) != len(decision.GrantRevisions) || len(decision.GrantIDs) != len(expectedGrants) {
+		return false
+	}
+	for i, id := range decision.GrantIDs {
+		if expectedGrants[id] == 0 || expectedGrants[id] != decision.GrantRevisions[i] {
+			return false
+		}
+		delete(expectedGrants, id)
+	}
+	if len(expectedGrants) != 0 {
+		return false
+	}
+	if decision.DelegationID == "" {
+		return decision.DelegationRevision == 0 && len(expectedDelegations) == 0
+	}
+	if len(expectedDelegations) != 1 || expectedDelegations[decision.DelegationID] != decision.DelegationRevision ||
+		decision.DelegationRevision == 0 {
+		return false
+	}
+	return true
 }
 
 func sameTargetBinding(a, b plan.TargetBinding) bool { return a == b }
