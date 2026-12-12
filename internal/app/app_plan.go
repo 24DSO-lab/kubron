@@ -139,6 +139,7 @@ func (a *App) initPlan() {
 		fail(err)
 		return
 	}
+	a.criticalAudit = recorder
 	a.planTrustedIdentity, a.planGrantEvaluator, err = a.newDesktopPlanIdentityServices(graph, recorder)
 	if err != nil {
 		// Local-user diagnostic Plans remain available; technical Scale Plans fail closed
