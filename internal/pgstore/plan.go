@@ -468,12 +468,21 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			if !matchedPrincipal {
 				return plan.ErrConflict
 			}
-			if owner.Kind == plan.OwnerTeam {
+			switch owner.Kind {
+			case plan.OwnerTeam:
 				if !((principalKind == string(identity.PrincipalTeam) && teamID == owner.TeamID) ||
 					(principalKind == string(identity.PrincipalService) && teamID == "")) {
 					return plan.ErrConflict
 				}
-			} else if principalKind != string(identity.PrincipalService) || teamID != "" {
+			case plan.OwnerOrganization:
+				// Organization Plans may use a TeamPrincipal only for its own Team target.
+				// validatePlanAuthorizationCoverage independently resolves Cluster Owner and
+				// requires that exact Team to own the target; Plan Owner never supplies it.
+				if !((principalKind == string(identity.PrincipalService) && teamID == "") ||
+					(principalKind == string(identity.PrincipalTeam) && teamID != "")) {
+					return plan.ErrConflict
+				}
+			default:
 				return plan.ErrConflict
 			}
 			succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, owner.OrganizationID, auditEventID)
