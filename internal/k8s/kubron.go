@@ -231,19 +231,19 @@ func addClusterFromData(data []byte, settings ClusterSettings, teamID string) (*
 	id := uniqueClusterID(settings.DisplayName)
 
 	meta := &ClusterMeta{
-		ID:               id,
-		DisplayName:      settings.DisplayName,
-		Icon:             settings.Icon,
-		Color:            settings.Color,
-		Environment:      settings.Environment,
-		DefaultNamespace: settings.DefaultNamespace,
-		ArgoURL:          settings.ArgoURL,
-		KubeconfigFile:   id + ".kubeconfig",
-		AddedAt:          time.Now().Format(time.RFC3339),
-		ContextName:      contextName,
-		TeamID:           teamID,
+		ID:                id,
+		DisplayName:       settings.DisplayName,
+		Icon:              settings.Icon,
+		Color:             settings.Color,
+		Environment:       settings.Environment,
+		DefaultNamespace:  settings.DefaultNamespace,
+		ArgoURL:           settings.ArgoURL,
+		KubeconfigFile:    id + ".kubeconfig",
+		AddedAt:           time.Now().Format(time.RFC3339),
+		ContextName:       contextName,
+		TeamID:            teamID,
 		OrganizationOwned: settings.OrganizationOwned,
-		Mode:             mode,
+		Mode:              mode,
 	}
 
 	// Хранилище записывает kubeconfig и метаданные вместе: при сбое не остаётся полузаписанного кластера.
