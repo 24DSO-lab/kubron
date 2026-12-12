@@ -42,7 +42,7 @@ import type { ResourceDefinition, ScreenDefinition } from '../resources/types'
 /*
  * В node-окружении SFC компилируются в SSR-режиме, а DOM-окружения (jsdom) в проекте нет,
  * поэтому проверяем результат выбора и привязки (что рисуется, какие props, проброс navigate)
- * через серверный рендер. Жизненный цикл mount/unmount проверяет e2e.
+ * через серверный рендер. Фактический mount/unmount, подписки и cleanup проверяет ActiveView.lifecycle.test.ts (DOM-окружение).
  */
 
 function resourceView(view: string): ResolvedView {

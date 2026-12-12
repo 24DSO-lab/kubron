@@ -5,8 +5,11 @@
   <ResourceList v-if="resolved?.kind === 'resource'" :key="`${clusterName}/${resolved.def.view}`"
     :def="resolved.def" />
 
-  <!-- Самостоятельный экран: сменился компонент — старый размонтируется, ленивый новый загружается -->
+  <!-- Самостоятельный экран: сменился компонент — старый размонтируется, ленивый новый загружается.
+       Экран с clusterScoped привязан к кластеру: ключ пересоздаёт его при смене кластера, иначе остаются
+       данные, подписки и таймеры прежнего (как у ResourceList выше). Остальные экраны смена кластера не трогает -->
   <component :is="resolved.screen.component" v-else-if="resolved?.kind === 'screen'"
+    :key="resolved.screen.clusterScoped ? clusterName : undefined"
     v-bind="screenProps(resolved.screen, clusterName)" v-on="screenEvents" />
 </template>
 
