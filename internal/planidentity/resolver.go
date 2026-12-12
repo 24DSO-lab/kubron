@@ -141,7 +141,7 @@ func (r *Resolver) ResolvePlanCall(ctx context.Context, committed plan.Plan, cal
 			Resource: targetID.Resource, Namespace: targetID.Namespace, Name: targetID.Name, UID: targetID.UID,
 		},
 	})
-	if err != nil || !grant.Granted || !grantDecisionMatchesPlan(grant, committed.Payload.Revisions) {
+	if err != nil || !grant.Granted || !grantDecisionMatchesPlan(grant, committed.Payload.Revisions, call.Identity.PrincipalRevision) {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrIdentityMismatch
 	}
 
@@ -167,7 +167,10 @@ func principalSelectorMatches(principal identity.PrincipalRef, selector string) 
 
 // grantDecisionMatchesPlan prevents an active but changed/replaced grant from silently
 // authorizing a Plan committed against a different Grant or delegation revision.
-func grantDecisionMatchesPlan(decision authorization.GrantDecision, vector plan.RevisionVector) bool {
+func grantDecisionMatchesPlan(decision authorization.GrantDecision, vector plan.RevisionVector, principalRevision uint64) bool {
+	if principalRevision == 0 || decision.PrincipalRevision != principalRevision {
+		return false
+	}
 	expectedGrants := make(map[string]uint64)
 	expectedDelegations := make(map[string]uint64)
 	for _, item := range vector.Items {
