@@ -584,10 +584,10 @@ func TestEvaluator_UnknownOwnershipAndMalformedFactsDeny(t *testing.T) {
 	w.grant(tpA, []authorization.OperationAction{restart}, org("c-a1"), authorization.ConstraintSet{})
 	for name, f := range map[string]authorization.TargetFacts{
 		"empty team":  {OrgID: "org-a", Environment: "prod"},
-		"empty org":   {TeamID: "team-a", Environment: "prod"},
-		"bad team id": {OrgID: "org-a", TeamID: "team a", Environment: "prod"},
-		"bad env":     {OrgID: "org-a", TeamID: "team-a", Environment: "pro d"},
-		"other org":   {OrgID: "org-b", TeamID: "team-a", Environment: "prod"},
+		"empty org":   {OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
+		"bad team id": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team a", Environment: "prod"},
+		"bad env":     {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "pro d"},
+		"other org":   {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
 	} {
 		w.cat.clusters["c-a1"] = f
 		d, err := w.eval(tpA, restart, "c-a1")
