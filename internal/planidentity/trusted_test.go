@@ -44,8 +44,18 @@ func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsSt
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
 	identityOwner := identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-1"}
-	current := identity.Identity{Ref: principal, Owner: identityOwner, State: identity.IdentityActive, Revision: 3}
-	binding := identity.CredentialBinding{ID: "binding-1", Principal: principal, ClusterID: "cluster-1", State: identity.BindingActive, Revision: 4}
+	created := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "admin-1"}
+	current := identity.Identity{
+		Ref: principal, Owner: identityOwner, DisplayName: "Service principal",
+		State: identity.IdentityActive, Revision: 3, CreatedBy: actor,
+		CreatedAt: created, UpdatedAt: created, LastMutationID: "identity-mutation-1", LastAuditEventID: "identity-audit-1",
+	}
+	binding := identity.CredentialBinding{
+		ID: "binding-1", Principal: principal, ClusterID: "cluster-1", State: identity.BindingActive, Revision: 4,
+		CreatedBy: actor, CreatedAt: created, UpdatedAt: created,
+		LastMutationID: "binding-mutation-1", LastAuditEventID: "binding-audit-1",
+	}
 	selector := base64.RawURLEncoding.EncodeToString([]byte(string(principal.Kind) + "\x00" + principal.ID))
 	planBinding := plan.IdentityBinding{Kind: plan.IdentityBindingTechnical, PrincipalRef: selector, PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
 	meta := credential.Meta{
