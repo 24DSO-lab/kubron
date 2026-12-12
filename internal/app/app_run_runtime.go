@@ -29,10 +29,15 @@ func (a *App) startRunRuntime() {
 		return // PostgreSQL-backed Web processes start their runtime in the server, not here
 	}
 	graph := graphStore.Phase3Graph()
-	recorder, err := store.OpenCriticalRecorder(a.store)
-	if err != nil {
-		slog.Error("run engine: Desktop workers are not started", "error", err)
-		return
+	recorder := a.criticalAudit
+	if recorder == nil {
+		var err error
+		recorder, err = store.OpenCriticalRecorder(a.store)
+		if err != nil {
+			slog.Error("run engine: Desktop workers are not started", "error", err)
+			return
+		}
+		a.criticalAudit = recorder
 	}
 	reviewer, reviewerErr := a.newDesktopPlanBoundReviewer(graph)
 	if reviewerErr != nil {
