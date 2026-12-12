@@ -43,7 +43,14 @@ func (a *App) PickKubeconfigFile(title string) (string, error) {
 // AddClusterFromFile adds a cluster from a kubeconfig file previously chosen
 // with PickKubeconfigFile.
 func (a *App) AddClusterFromFile(path string, settings k8s.ClusterSettings) (*k8s.ClusterMeta, error) {
-	if err := a.authzTeam(auth.PermClusterManage, a.defaultTeam(), "displayName", settings.DisplayName); err != nil {
+	if settings.OrganizationOwned {
+		if _, ok := a.postgresStore(); !ok {
+			return nil, auth.ErrForbidden
+		}
+		if err := a.authz(auth.PermUsersManage, "displayName", settings.DisplayName, "owner", "organization"); err != nil {
+			return nil, err
+		}
+	} else if err := a.authzTeam(auth.PermClusterManage, a.defaultTeam(), "displayName", settings.DisplayName); err != nil {
 		return nil, err
 	}
 	if path == "" {
@@ -53,8 +60,15 @@ func (a *App) AddClusterFromFile(path string, settings k8s.ClusterSettings) (*k8
 }
 
 func (a *App) AddClusterFromText(kubeconfigText string, settings k8s.ClusterSettings) (*k8s.ClusterMeta, error) {
-	// Без указания команды кластер попадает в команду по умолчанию: добавлять в неё может только её администратор.
-	if err := a.authzTeam(auth.PermClusterManage, a.defaultTeam(), "displayName", settings.DisplayName); err != nil {
+	// Organization-owned clusters are managed by Organization Admins; otherwise legacy default-Team behavior applies.
+	if settings.OrganizationOwned {
+		if _, ok := a.postgresStore(); !ok {
+			return nil, auth.ErrForbidden
+		}
+		if err := a.authz(auth.PermUsersManage, "displayName", settings.DisplayName, "owner", "organization"); err != nil {
+			return nil, err
+		}
+	} else if err := a.authzTeam(auth.PermClusterManage, a.defaultTeam(), "displayName", settings.DisplayName); err != nil {
 		return nil, err
 	}
 	return k8s.AddClusterFromText(kubeconfigText, settings)
