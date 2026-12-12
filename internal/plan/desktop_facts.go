@@ -290,6 +290,8 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 		}
 		if technical {
 			revisionItems = append(revisionItems,
+				Revision{Domain: "local-user", Ref: user.ID, Value: 1},
+				Revision{Domain: "local-user-rbac", Ref: LocalUserRBACDigest(user), Value: 1},
 				Revision{Domain: "technical-principal", Ref: binding.PrincipalRef, Value: binding.PrincipalRevision},
 				Revision{Domain: "technical-binding", Ref: binding.CredentialBindingRef, Value: binding.CredentialBindingRevision},
 				Revision{Domain: "technical-credential", Ref: identity.ClusterID, Value: binding.CredentialVersion},
