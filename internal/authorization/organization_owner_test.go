@@ -44,4 +44,11 @@ func TestEvaluator_ServicePrincipalOrganizationGrantIsExplicitAndClusterBound(t 
 	foreign.OrgID = "org-b"
 	w.ids.set(foreign, identity.IdentityActive)
 	w.wantDenied(foreign, restart, "c-org", authorization.ReasonTargetNotAccessible)
+
+	// A forged PrincipalRef owner must not override the owner stored in the trusted identity catalog.
+	spoof := svc1
+	spoof.OrgID = "org-b"
+	w.ids.set(spoof, identity.IdentityActive)
+	w.ids.setOwner(spoof, identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-a"})
+	w.wantDenied(spoof, restart, "c-org", authorization.ReasonPrincipalUnknown)
 }
