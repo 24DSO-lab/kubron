@@ -121,12 +121,12 @@ func (a *App) RemoveTeamMember(teamID, userID string) error {
 // Общая учётная запись (settings.SharedAccount) выбирается здесь же: право то же, вход вводит администратор кластера
 // при первом подключении, а не в этом вызове.
 func (a *App) AddClusterToTeam(teamID, kubeconfigText string, settings k8s.ClusterSettings) (*k8s.ClusterMeta, error) {
-	if settings.OrganizationOwned {
-		return nil, auth.ErrForbidden
-	}
 	if err := a.authzTeam(auth.PermClusterManage, teamID, "team", teamID, "displayName", settings.DisplayName,
 		"sharedAccount", strconv.FormatBool(settings.SharedAccount)); err != nil {
 		return nil, err
+	}
+	if settings.OrganizationOwned {
+		return nil, auth.ErrForbidden
 	}
 	if a.dir == nil {
 		return nil, errNoTeams
@@ -137,11 +137,11 @@ func (a *App) AddClusterToTeam(teamID, kubeconfigText string, settings k8s.Clust
 // AddInClusterToTeam добавляет кластер, в котором работает сам сервер (под его ServiceAccount). Это доступ с правами
 // пода, поэтому, кроме администратора команды, нужен администратор организации.
 func (a *App) AddInClusterToTeam(teamID string, settings k8s.ClusterSettings) (*k8s.ClusterMeta, error) {
-	if settings.OrganizationOwned {
-		return nil, auth.ErrForbidden
-	}
 	if err := a.authzTeam(auth.PermClusterManage, teamID, "team", teamID, "displayName", settings.DisplayName, "mode", k8s.ModeInCluster); err != nil {
 		return nil, err
+	}
+	if settings.OrganizationOwned {
+		return nil, auth.ErrForbidden
 	}
 	if a.dir == nil {
 		return nil, errNoTeams
