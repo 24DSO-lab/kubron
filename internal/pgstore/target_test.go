@@ -31,10 +31,11 @@ func TestResolveSnapshotIsTenantBound(t *testing.T) {
 	ctx := context.Background()
 	owner := target.OrganizationOwner(s.OrgID())
 	group := targettest.ValidGroup("worker-snapshot-group", owner)
-	if _, err := s.TargetBackend().CreateGroup(ctx, group); err != nil {
+	createdGroup, err := s.TargetBackend().CreateGroup(ctx, group)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.TargetBackend().PublishSnapshot(ctx, targettest.Snapshot("worker-snapshot", group)); err != nil {
+	if _, err := s.TargetBackend().PublishSnapshot(ctx, targettest.Snapshot("worker-snapshot", createdGroup)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.ResolveSnapshot(ctx, "worker-snapshot")
@@ -47,10 +48,11 @@ func TestResolveSnapshotIsTenantBound(t *testing.T) {
 
 	foreign := target.OrganizationOwner("org-b")
 	foreignGroup := targettest.ValidGroup("foreign-worker-group", foreign)
-	if _, err := s.TargetBackend().CreateGroup(ctx, foreignGroup); err != nil {
+	createdForeignGroup, err := s.TargetBackend().CreateGroup(ctx, foreignGroup)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.TargetBackend().PublishSnapshot(ctx, targettest.Snapshot("foreign-worker-snapshot", foreignGroup)); err != nil {
+	if _, err := s.TargetBackend().PublishSnapshot(ctx, targettest.Snapshot("foreign-worker-snapshot", createdForeignGroup)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ResolveSnapshot(ctx, "foreign-worker-snapshot"); !errors.Is(err, target.ErrNotFound) {
