@@ -137,12 +137,21 @@ func (a *App) initPlan() {
 		fail(err)
 		return
 	}
+	a.planTrustedIdentity, a.planGrantEvaluator, err = a.newDesktopPlanIdentityServices(graph, recorder)
+	if err != nil {
+		// Local-user diagnostic Plans remain available; technical Scale Plans fail closed
+		// because their trusted identity and grant/delegation dependencies are absent.
+		a.planTrustedIdentity, a.planGrantEvaluator = nil, nil
+		slog.Warn("technical Plan identity is unavailable", "error", err)
+	}
 	facts, err := plan.NewDesktopTrustedPlanFactsResolver(plan.DesktopTrustedPlanFactsDeps{
 		Coordinator: graph.Coord,
 		Targets:     a.target,
 		Owners:      store.NewTargetOwnership(a.store),
-		Credentials: graph.Credentials,
-		Autonomy:    graph.Autonomy,
+		Credentials:         graph.Credentials,
+		TechnicalIdentities: a.planTrustedIdentity,
+		TechnicalGrants:     a.planGrantEvaluator,
+		Autonomy:             graph.Autonomy,
 		CurrentUser: a.auth.Current,
 		Catalog:     plan.CatalogAdapter{Catalog: a.planCatalog},
 		Clock:       time.Now,
