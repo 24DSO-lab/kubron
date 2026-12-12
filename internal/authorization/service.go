@@ -271,13 +271,6 @@ func (s *Service) UpdateGrant(ctx context.Context, req UpdateGrantRequest) (Gran
 	if err := s.authorizeGrant(ctx, req.Actor, cur.Principal, AdminGrantUpdate); err != nil {
 		return Grant{}, err
 	}
-	currentPrincipalRevision, err := s.principalRevision(ctx, cur.Principal)
-	if err != nil {
-		return Grant{}, err
-	}
-	if currentPrincipalRevision != cur.PrincipalRevision {
-		return Grant{}, conflict("principal revision changed; create a new grant")
-	}
 	next := cur
 	next.Actions, next.Targets, next.Constraints, next.ExpiresAt = req.Actions, req.Targets, req.Constraints, req.ExpiresAt
 	next.State, next.Revision = GrantActive, 0
@@ -296,6 +289,13 @@ func (s *Service) UpdateGrant(ctx context.Context, req UpdateGrantRequest) (Gran
 	if cur.State == GrantRevoked {
 		return Grant{}, fmt.Errorf("%w: %s", ErrRevoked, "grant")
 	}
+	currentPrincipalRevision, err := s.principalRevision(ctx, cur.Principal)
+	if err != nil {
+		return Grant{}, err
+	}
+	if currentPrincipalRevision != cur.PrincipalRevision {
+		return Grant{}, conflict("principal revision changed; create a new grant")
+	}
 	if err := s.checkFuture(next.ExpiresAt); err != nil {
 		return Grant{}, err
 	}
@@ -309,7 +309,7 @@ func (s *Service) UpdateGrant(ctx context.Context, req UpdateGrantRequest) (Gran
 		actor: req.Actor, action: "grant.update", resourceType: "grant", resourceID: cur.ID,
 		principal: p, orgID: p.OrgID, teamID: p.TeamID, mutationID: req.MutationID, expectedRev: req.ExpectedRevision,
 		digest: requestDigest(append([]string{"grant.update", cur.ID, fmt.Sprint(req.ExpectedRevision),
-			string(req.Actor.Kind), req.Actor.ID, req.MutationID}, contentParts(next.Actions, next.Targets, next.Constraints, next.ExpiresAt)...)...),
+			string(req.Actor.Kind), req.Actor.ID, req.MutationID, fmt.Sprint(next.PrincipalRevision)}, contentParts(next.Actions, next.Targets, next.Constraints, next.ExpiresAt)...)...),
 	}, func(eventID string) (uint64, string, error) {
 		in := next
 		in.LastAuditEventID = eventID
@@ -356,8 +356,8 @@ func (s *Service) RevokeGrant(ctx context.Context, req RevokeGrantRequest) (Gran
 	err = s.protect(ctx, protected{
 		actor: req.Actor, action: "grant.revoke", resourceType: "grant", resourceID: cur.ID,
 		principal: p, orgID: p.OrgID, teamID: p.TeamID, mutationID: req.MutationID, expectedRev: req.ExpectedRevision,
-		digest: requestDigest("grant.revoke", cur.ID, fmt.Sprint(req.ExpectedRevision), string(req.Actor.Kind),
-			req.Actor.ID, req.MutationID),
+		digest: requestDigest("grant.revoke", cur.ID, fmt.Sprint(req.ExpectedRevision), fmt.Sprint(cur.PrincipalRevision),
+			string(req.Actor.Kind), req.Actor.ID, req.MutationID),
 	}, func(eventID string) (uint64, string, error) {
 		got, err := s.grants.RevokeGrant(ctx, cur.ID, req.ExpectedRevision, req.MutationID, eventID)
 		if err != nil {
@@ -465,13 +465,6 @@ func (s *Service) UpdateDelegation(ctx context.Context, req UpdateDelegationRequ
 	if err := s.authorizeDelegation(ctx, req.Actor, cur.OwnerTeamID, AdminDelegationUpdate); err != nil {
 		return Delegation{}, err
 	}
-	currentPrincipalRevision, err := s.principalRevision(ctx, cur.ServicePrincipal)
-	if err != nil {
-		return Delegation{}, err
-	}
-	if currentPrincipalRevision != cur.PrincipalRevision {
-		return Delegation{}, conflict("principal revision changed; create a new delegation")
-	}
 	next := cur
 	next.Actions, next.Targets, next.Constraints, next.ExpiresAt = req.Actions, req.Targets, req.Constraints, req.ExpiresAt
 	next.Revision = 0
@@ -490,6 +483,13 @@ func (s *Service) UpdateDelegation(ctx context.Context, req UpdateDelegationRequ
 	}
 	if cur.State == DelegationRevoked {
 		return Delegation{}, fmt.Errorf("%w: %s", ErrRevoked, "delegation")
+	}
+	currentPrincipalRevision, err := s.principalRevision(ctx, cur.ServicePrincipal)
+	if err != nil {
+		return Delegation{}, err
+	}
+	if currentPrincipalRevision != cur.PrincipalRevision {
+		return Delegation{}, conflict("principal revision changed; create a new delegation")
 	}
 	if err := s.checkFuture(next.ExpiresAt); err != nil {
 		return Delegation{}, err
@@ -562,7 +562,7 @@ func (s *Service) mutateDelegation(ctx context.Context, cur, next Delegation, ac
 		actor: actor, action: auditAction, resourceType: "delegation", resourceID: cur.ID,
 		principal: cur.ServicePrincipal, orgID: cur.OrgID, teamID: cur.OwnerTeamID, mutationID: mutationID, expectedRev: expected,
 		digest: requestDigest(append([]string{auditAction, cur.ID, fmt.Sprint(expected), string(next.State),
-			string(actor.Kind), actor.ID, mutationID}, contentParts(next.Actions, next.Targets, next.Constraints, next.ExpiresAt)...)...),
+			string(actor.Kind), actor.ID, mutationID, fmt.Sprint(next.PrincipalRevision)}, contentParts(next.Actions, next.Targets, next.Constraints, next.ExpiresAt)...)...),
 	}, func(eventID string) (uint64, string, error) {
 		in := next
 		in.LastAuditEventID = eventID
@@ -608,8 +608,8 @@ func (s *Service) RevokeDelegation(ctx context.Context, req DelegationTransition
 		actor: req.Actor, action: "delegation.revoke", resourceType: "delegation", resourceID: cur.ID,
 		principal: cur.ServicePrincipal, orgID: cur.OrgID, teamID: cur.OwnerTeamID, mutationID: req.MutationID,
 		expectedRev: req.ExpectedRevision,
-		digest: requestDigest("delegation.revoke", cur.ID, fmt.Sprint(req.ExpectedRevision), string(req.Actor.Kind),
-			req.Actor.ID, req.MutationID),
+		digest: requestDigest("delegation.revoke", cur.ID, fmt.Sprint(req.ExpectedRevision), fmt.Sprint(cur.PrincipalRevision),
+			string(req.Actor.Kind), req.Actor.ID, req.MutationID),
 	}, func(eventID string) (uint64, string, error) {
 		got, err := s.delegs.RevokeDelegation(ctx, cur.ID, req.ExpectedRevision, req.MutationID, eventID)
 		if err != nil {
