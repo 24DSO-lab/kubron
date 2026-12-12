@@ -50,7 +50,7 @@ func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsSt
 	current := identity.Identity{Ref: principal, Owner: identityOwner, State: identity.IdentityActive, Revision: 3}
 	binding := identity.CredentialBinding{ID: "binding-1", Principal: principal, ClusterID: "cluster-1", State: identity.BindingActive, Revision: 4}
 	planBinding := plan.IdentityBinding{PrincipalRef: base64.RawStdEncoding.EncodeToString([]byte("service\x00service-1")), PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
-	meta := credential.Meta{Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"}, Version: 5}
+	meta := credential.Meta{Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"}, Kind: credential.KindStatic, Version: 5, UpdatedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), KeyID: "master-key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "audit-credential-1"}
 	records := &identityRecordsStub{principal: current, binding: binding}
 	return owner, planBinding, records, credentialListStub{metas: []credential.Meta{meta}}
 }
@@ -118,6 +118,21 @@ func TestTrustedResolverFailsClosedForEveryMismatch(t *testing.T) {
 		},
 		"credential storage unavailable": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
 			c.err = errors.New("store unavailable")
+		},
+		"credential principal mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].Principal = identity.PrincipalRef{Kind: identity.PrincipalService, ID: "other-service", OrgID: "org-1"}
+		},
+		"credential legacy scope": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].Scope = credential.ScopeTeam
+		},
+		"credential envelope mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].EncFormat = credential.EncLegacyV1
+		},
+		"credential key id missing": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].KeyID = ""
+		},
+		"credential updated timestamp missing": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].UpdatedAt = time.Time{}
 		},
 	}
 	for name, mutate := range cases {
