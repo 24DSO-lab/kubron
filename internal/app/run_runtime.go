@@ -64,14 +64,14 @@ func (c committedPlans) GetCommittedPlan(ctx context.Context, owner plan.OwnerSc
 
 // runRuntimeParts are the already-built, backend-specific production components.
 type runRuntimeParts struct {
-	Mode    string // "web" or "desktop", used in the worker identity
-	Runs    runRuntimeStore
-	Plans   runRuntimePlans
-	Facts   securitygate.Facts
+	Mode  string // "web" or "desktop", used in the worker identity
+	Runs  runRuntimeStore
+	Plans runRuntimePlans
+	Facts securitygate.Facts
 	// KubernetesRBAC is the shared D1 Plan-bound reviewer. Nil keeps Scale fail-closed.
 	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
-	Audit   audit.CriticalRecorder
-	Catalog *actioncatalog.Catalog
+	Audit          audit.CriticalRecorder
+	Catalog        *actioncatalog.Catalog
 	// WrapRepository and WrapAudit are optional composition seams used by integration tests
 	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
 	WrapRepository func(engine.Repository) engine.Repository
@@ -261,7 +261,7 @@ type DesktopRunRuntimeDeps struct {
 	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
 	// It is optional only for non-Scale configurations; Scale is denied without it.
 	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
-	Catalog  *actioncatalog.Catalog
+	Catalog        *actioncatalog.Catalog
 }
 
 // NewDesktopRunRuntime builds the Desktop runtime on the process-owned File graph. The worker
