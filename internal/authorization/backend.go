@@ -93,6 +93,12 @@ type OwnershipResolver interface {
 	ResolveTargetFacts(ctx context.Context, target TargetRef) (TargetFacts, error)
 }
 
+// PrincipalOwnerReader independently resolves the current trusted owner of a technical principal.
+// The result must come from the identity catalog, never from Plan Owner or caller-provided metadata.
+type PrincipalOwnerReader interface {
+	GetPrincipalOwner(ctx context.Context, principal identity.PrincipalRef) (identity.OwnerScope, error)
+}
+
 // IdentityStateReader сообщает состояние технического principal'а. ВАЖНО: реализация обязана возвращать
 // IdentityActive только для identity, чей критичный аудит последней мутации подтверждён (см.
 // NewIdentityStateReader поверх identity.Service.Resolve). Неизвестный principal — ErrNotFound.
