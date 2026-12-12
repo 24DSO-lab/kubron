@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"database/sql"
 	"testing"
 )
 
@@ -25,13 +26,13 @@ func TestClustersOrganizationOwnedRoundTrip(t *testing.T) {
 		t.Fatalf("Organization owner was not preserved: %+v, %v", got, err)
 	}
 	var orgID string
-	var teamID *string
+	var teamID sql.NullString
 	if err := s.pool.QueryRow(context.Background(),
 		`SELECT org_id,team_id FROM clusters WHERE id=$1`, got.ID).Scan(&orgID, &teamID); err != nil {
 		t.Fatal(err)
 	}
-	if orgID != s.orgID || teamID != nil {
-		t.Fatalf("wrong persisted ownership: org=%q team=%v", orgID, teamID)
+	if orgID != s.orgID || teamID.Valid {
+		t.Fatalf("wrong persisted ownership: org=%q team=%+v", orgID, teamID)
 	}
 	if raw, err := c.Kubeconfig(got.ID); err != nil || !bytes.Equal(raw, kubeconfig) {
 		t.Fatalf("Organization-owned kubeconfig: %q, %v", raw, err)
