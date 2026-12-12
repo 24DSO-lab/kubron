@@ -108,4 +108,3 @@ func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store, recorder audi
 type engineReviewer interface {
 	ReviewPlanBoundKubernetesRBAC(context.Context, engine.PlanBoundKubernetesRBACRequest) (engine.PlanBoundKubernetesRBACReview, error)
 }
-
