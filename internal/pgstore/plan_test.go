@@ -69,7 +69,16 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		clusterTeam = s.teamID
 	}
 	if clusterTeam != "" {
-		clusterKind = target.OwnerTeam
+		var teamExists bool
+		if err := s.pool.QueryRow(context.Background(), `SELECT EXISTS(
+			SELECT 1 FROM teams WHERE id=$1 AND org_id=$2)`, clusterTeam, owner.OrganizationID).Scan(&teamExists); err != nil {
+			t.Fatal(err)
+		}
+		if !teamExists {
+			clusterTeam = "" // missing Plan Team is tested independently; fixture target remains Organization-owned
+		} else {
+			clusterKind = target.OwnerTeam
+		}
 	}
 	clusterOwner := target.OwnerScope{Kind: clusterKind, OrgID: owner.OrganizationID, TeamID: clusterTeam}
 	principalKind := identity.PrincipalService
