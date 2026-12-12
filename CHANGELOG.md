@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Stricter browser Origin check:** the web server now compares the scheme, host and port of `Origin` with the request (default ports are normalised) for RPC, `/api/session`, `/api/ws` and terminals. The request scheme comes from TLS or, only with `KUBRON_TRUST_PROXY=1` (and a listed peer when `KUBRON_TRUSTED_PROXIES` is set), from `X-Forwarded-Proto`; untrusted proxy headers are ignored. If TLS ends on a proxy, enable `KUBRON_TRUST_PROXY`, otherwise browser requests are rejected with `forbidden_origin` (ADR-0069).
+
 ### Improved
 
 - **Helm installation progress:** group created resources by kind, summarize readiness waits and repeated resource statuses, collect Pod/container states and related Kubernetes Warning Events after a readiness timeout, explain image-pull failures, and keep raw Helm output available on demand.

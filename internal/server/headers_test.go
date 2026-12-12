@@ -74,7 +74,7 @@ func TestContentSecurityPolicyRejectsHostInjection(t *testing.T) {
 }
 
 func TestSecurityHeadersOnEveryPath(t *testing.T) {
-	h := securityHeaders(ok200(), false, handlerOptions{})
+	h := securityHeaders(ok200(), ProxyTrust{}, handlerOptions{})
 	for _, path := range []string{"/", "/index.html", "/assets/app-abc.js", "/api/rpc/Login", "/api/session", "/api/unknown", "/healthz", "/missing/route"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Host = "kubron.example.com"
@@ -115,7 +115,7 @@ func TestSecurityHeadersOnErrorResponses(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusInternalServerError, http.StatusServiceUnavailable} {
 		h := securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "boom", status)
-		}), false, handlerOptions{})
+		}), ProxyTrust{}, handlerOptions{})
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
 		if rec.Code != status || rec.Header().Get("Content-Security-Policy") == "" || rec.Header().Get("X-Frame-Options") != "DENY" {
@@ -125,7 +125,7 @@ func TestSecurityHeadersOnErrorResponses(t *testing.T) {
 }
 
 func TestCSPReportOnlyMode(t *testing.T) {
-	h := securityHeaders(ok200(), false, handlerOptions{cspReportOnly: true})
+	h := securityHeaders(ok200(), ProxyTrust{}, handlerOptions{cspReportOnly: true})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Header().Get("Content-Security-Policy") != "" {
@@ -169,7 +169,7 @@ func TestHSTSOnlyOnSecureNonLoopbackRequests(t *testing.T) {
 			req.Header.Set("X-Forwarded-Proto", c.xfp)
 		}
 		rec := httptest.NewRecorder()
-		securityHeaders(ok200(), c.trustProxy, handlerOptions{}).ServeHTTP(rec, req)
+		securityHeaders(ok200(), ProxyTrust{Enabled: c.trustProxy}, handlerOptions{}).ServeHTTP(rec, req)
 		got := rec.Header().Get("Strict-Transport-Security")
 		if (got != "") != c.want {
 			t.Errorf("%s: HSTS=%q, want present=%v", c.name, got, c.want)

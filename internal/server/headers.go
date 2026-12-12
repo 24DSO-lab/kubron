@@ -90,10 +90,10 @@ func contentSecurityPolicy(host string) string {
 }
 
 // isSecure — запрос пришёл по защищённому каналу: напрямую по TLS или через доверенный прокси,
-// сообщивший X-Forwarded-Proto: https. Та же проверка решает, помечать ли cookie Secure (Guard.secure)
-// и отправлять ли HSTS.
-func isSecure(r *http.Request, trustProxy bool) bool {
-	return r.TLS != nil || (trustProxy && r.Header.Get("X-Forwarded-Proto") == "https")
+// сообщивший X-Forwarded-Proto: https (см. ProxyTrust.Scheme). Та же проверка решает, помечать ли
+// cookie Secure (Guard.secure), отправлять ли HSTS и какой схемы ждать от Origin.
+func isSecure(r *http.Request, trust ProxyTrust) bool {
+	return trust.Scheme(r) == "https"
 }
 
 // isLoopbackRequest — запрос к loopback-адресу (localhost, 127.0.0.0/8, ::1) по заголовку Host.
@@ -107,7 +107,7 @@ func isLoopbackRequest(r *http.Request) bool {
 }
 
 // securityHeaders выставляет заголовки безопасности на каждый ответ (страницы, статику, API, ошибки).
-func securityHeaders(next http.Handler, trustProxy bool, o handlerOptions) http.Handler {
+func securityHeaders(next http.Handler, trust ProxyTrust, o handlerOptions) http.Handler {
 	cspHeader := "Content-Security-Policy"
 	if o.cspReportOnly {
 		cspHeader = "Content-Security-Policy-Report-Only"
@@ -123,7 +123,7 @@ func securityHeaders(next http.Handler, trustProxy bool, o handlerOptions) http.
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		// HSTS только по защищённому каналу и не на loopback: по обычному HTTP заголовок игнорируется
 		// браузером, а на loopback он вредит
-		if isSecure(r, trustProxy) && !isLoopbackRequest(r) {
+		if isSecure(r, trust) && !isLoopbackRequest(r) {
 			h.Set("Strict-Transport-Security", hstsValue)
 		}
 		next.ServeHTTP(w, r)

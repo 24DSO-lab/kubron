@@ -6,7 +6,6 @@ package server
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -25,7 +24,7 @@ const (
 // шлёт Origin при установке WebSocket, а заголовок CSRF для него недоступен.
 // Сессия перепроверяется на каждом ping: если она закрыта, соединение закрывается.
 func WSHandler(g *Guard) http.Handler {
-	up := newUpgrader()
+	up := newUpgrader(g)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g.refuseIfDraining(w) { // реплика останавливается: клиент подключится к другой
 			return
@@ -46,17 +45,14 @@ func WSHandler(g *Guard) http.Handler {
 	})
 }
 
-// newUpgrader — общие настройки WebSocket: Origin обязателен и должен совпадать с Host.
-func newUpgrader() websocket.Upgrader {
+// newUpgrader — общие настройки WebSocket: Origin обязателен и должен совпадать с источником запроса
+// (схема, хост, порт — см. originMatches; схему определяет Guard.proxyTrust).
+func newUpgrader(g *Guard) websocket.Upgrader {
 	return websocket.Upgrader{
 		ReadBufferSize: 4 << 10, WriteBufferSize: 16 << 10,
 		CheckOrigin: func(r *http.Request) bool {
-			o := r.Header.Get("Origin")
-			if o == "" {
-				return false
-			}
-			u, err := url.Parse(o)
-			return err == nil && u.Host == r.Host
+			origins := r.Header.Values("Origin")
+			return len(origins) == 1 && originMatches(origins[0], r.Host, g.proxyTrust().Scheme(r))
 		},
 	}
 }

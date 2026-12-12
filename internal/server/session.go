@@ -706,7 +706,16 @@ func (g *Guard) CloseSession(sessionID string) {
 	g.termConns.closeSession(sessionID)
 }
 
-func (g *Guard) secure(r *http.Request) bool { return isSecure(r, g.TrustProxy) }
+// proxyTrust — граница доверия к заголовкам обратного прокси, заданная настройками Guard. Безопасна для
+// nil: без Guard заголовки прокси не учитываются.
+func (g *Guard) proxyTrust() ProxyTrust {
+	if g == nil {
+		return ProxyTrust{}
+	}
+	return ProxyTrust{Enabled: g.TrustProxy, Hops: g.TrustedProxyHops, CIDRs: g.TrustedProxies}
+}
+
+func (g *Guard) secure(r *http.Request) bool { return isSecure(r, g.proxyTrust()) }
 
 // unknownClient — ключ клиента, чей адрес определить нельзя (пустой RemoteAddr, например у unix-сокета).
 // Пустой адрес отключил бы блокировку по адресу (auth.Service.ipKey), поэтому такие клиенты делят один общий
@@ -715,12 +724,7 @@ const unknownClient = "unknown"
 
 // clientIP — адрес клиента для журнала и блокировки перебора паролей (см. ProxyTrust). Не бывает пустым.
 func (g *Guard) clientIP(r *http.Request) string {
-	var ip string
-	if g == nil {
-		ip = remoteHost(r)
-	} else {
-		ip = ProxyTrust{Enabled: g.TrustProxy, Hops: g.TrustedProxyHops, CIDRs: g.TrustedProxies}.ClientIP(r)
-	}
+	ip := g.proxyTrust().ClientIP(r)
 	if ip == "" {
 		return unknownClient
 	}

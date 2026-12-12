@@ -49,7 +49,7 @@ func NewHandler(d *Dispatcher, static fs.FS, g *Guard, opts ...HandlerOption) ht
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")
 	})
 	mux.Handle("/", spaHandler(static))
-	return securityHeaders(mux, g != nil && g.TrustProxy, o)
+	return securityHeaders(mux, g.proxyTrust(), o)
 }
 
 // spaHandler отдаёт файлы фронтенда; для любого пути без файла (клиентский роутинг) — index.html.

@@ -48,7 +48,7 @@ func (s *wsSink) ping() error {
 // Идентификатор неугадываемый (128 бит) и выдаётся сервером; к одному терминалу может быть
 // подключено одно соединение.
 func TerminalHandler(g *Guard) http.Handler {
-	up := newUpgrader()
+	up := newUpgrader(g)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if g.refuseIfDraining(w) {
 			return

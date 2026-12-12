@@ -12,7 +12,6 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -95,7 +94,7 @@ var publicMethods = map[string]bool{
 // guard == nil отключает сессии (тесты).
 func RPCHandler(d *Dispatcher, g *Guard) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !sameOrigin(r) {
+		if !sameOrigin(r, g.proxyTrust()) {
 			writeError(w, http.StatusForbidden, "forbidden_origin", "cross-origin request rejected")
 			return
 		}
@@ -318,7 +317,7 @@ func writeUnavailable(w http.ResponseWriter) {
 // (после перезагрузки страницы) и признак входа. Без сессии токена нет.
 func SessionHandler(g *Guard) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !sameOrigin(r) {
+		if !sameOrigin(r, g.proxyTrust()) {
 			writeError(w, http.StatusForbidden, "forbidden_origin", "cross-origin request rejected")
 			return
 		}
@@ -335,23 +334,6 @@ func SessionHandler(g *Guard) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
-}
-
-// sameOrigin: запрос без Origin (не браузерный клиент, curl) пропускается; с Origin —
-// только если его хост совпадает с Host запроса. Если браузер сообщает Sec-Fetch-Site,
-// допустимы только same-origin и none.
-func sameOrigin(r *http.Request) bool {
-	switch r.Header.Get("Sec-Fetch-Site") {
-	case "", "same-origin", "none":
-	default:
-		return false
-	}
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	return err == nil && u.Host == r.Host
 }
 
 func writeError(w http.ResponseWriter, status int, code, msg string) {
