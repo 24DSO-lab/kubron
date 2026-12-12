@@ -132,30 +132,28 @@ func TestResolverBindsExactCommittedPlanAndSnapshot(t *testing.T) {
 	}
 }
 
-func TestResolverKeepsPlanAndTargetGroupOwnerSeparateFromClusterOwner(t *testing.T) {
+func TestResolverRechecksCurrentClusterOwnerInsteadOfTrustingPlanOwner(t *testing.T) {
 	committed, snapshot, call := resolverFixture(t)
-	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
-	snapshot.Owner = target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
-	// The Target Group is Team-owned, while the exact Kubernetes Cluster is Organization-owned.
-	// The latter must come from the independent Cluster Owner resolver and be authorized by its Grant.
-	committed.Owner = teamOwner
-	call.Owner = teamOwner
-	rebindSnapshotForTest(t, &committed, snapshot, &call)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
-	resolver := testResolver(
+	resolver := NewResolver(
 		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
-		planIdentityResolverFunc(func(_ context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
-			if owner != teamOwner || binding != call.Identity {
-				t.Fatalf("unexpected Plan identity lookup: owner=%+v binding=%+v", owner, binding)
-			}
+		planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) {
 			return principal, nil
 		}),
+		clusterOwnerResolverFunc(func(context.Context, string) (target.ClusterOwner, error) {
+			// Same tenant, but the trusted catalog now reports a Team owner rather than
+			// the Organization owner recorded in the immutable TargetSnapshot.
+			return target.ClusterOwner{OrgID: "org-1", TeamID: "team-1"}, nil
+		}),
+		grantEvaluatorFunc(func(context.Context, authorization.GrantRequest) (authorization.GrantDecision, error) {
+			t.Fatal("grant evaluator must not run after current Cluster Owner mismatch")
+			return authorization.GrantDecision{}, nil
+		}),
 	)
-	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); err != nil {
-		t.Fatalf("Team Plan with Organization-owned Cluster and explicit Organization Grant was denied: %v", err)
+	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); !errors.Is(err, ErrInvalidTargetSnapshot) {
+		t.Fatalf("changed Cluster Owner must fail closed even when Plan Owner is unchanged: %v", err)
 	}
 }
-
 func TestResolverRejectsUntrustedOrIncompleteTarget(t *testing.T) {
 	basePlan, baseSnapshot, baseCall := resolverFixture(t)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
