@@ -1,0 +1,183 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package planidentity
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run/engine"
+	"github.com/24DSO-lab/kubron/internal/target"
+)
+
+type snapshotResolverFunc func(context.Context, string) (target.TargetSnapshot, error)
+
+func (f snapshotResolverFunc) ResolveSnapshot(ctx context.Context, ref string) (target.TargetSnapshot, error) {
+	return f(ctx, ref)
+}
+
+type planIdentityResolverFunc func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error)
+
+func (f planIdentityResolverFunc) ResolvePlanIdentity(ctx context.Context, o plan.OwnerScope, b plan.IdentityBinding) (identity.PrincipalRef, error) {
+	return f(ctx, o, b)
+}
+
+func resolverFixture(t *testing.T) (plan.Plan, target.TargetSnapshot, engine.ActionCall) {
+	t.Helper()
+	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	targetOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: "org-1"}
+	snapshot := target.TargetSnapshot{ID: "snapshot-1", GroupID: "group-1", GroupRevision: 1, Owner: targetOwner,
+		RequestedBy: target.Actor{Kind: target.ActorUser, ID: "user-1"}, ResolvedAt: now,
+		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
+		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: targetOwner}},
+		Targets:  []target.ResolvedTarget{{Identity: target.TargetIdentity{ClusterID: "cluster-1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "production", Name: "api", UID: "uid-1"}, ResourceVersion: "42"}},
+	}.Canonical()
+	rawSnapshot, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion}
+	binding := plan.IdentityBinding{PrincipalRef: "service-1", PrincipalRevision: 3, CredentialBindingRef: "binding-1", CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
+	payload := plan.Payload{CanonicalizationVersion: plan.CanonicalizationVersion,
+		Operation:      plan.OperationPayload{Operation: plan.OperationRef{ID: "operation-1", Version: 1}, Actions: []plan.ActionInput{{Action: ref, SchemaVersion: 1, CanonicalInputs: []byte(`{"expectedReplicas":2,"replicas":3}`), InputDigest: plan.Digest([]byte("input"))}}},
+		CatalogVersion: plan.Digest([]byte("catalog")), Target: plan.TargetBinding{SnapshotRef: snapshot.ID, SnapshotDigest: plan.Digest(rawSnapshot)},
+		Identities: []plan.IdentityBinding{binding}, Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}, TriggerKind: "manual", CreatedAt: now},
+		Revisions: plan.RevisionVector{FenceDomain: "organization", FenceRevision: 1, Items: []plan.Revision{{Domain: "target", Ref: "snapshot-1", Value: 1}}},
+		Policy:    plan.PolicyDecision{PolicyRef: "policy-1", PolicyRevision: 1, Decision: string(autonomy.Assisted), Risk: 10},
+		Approvals: plan.ApprovalRequirements{Quorum: 1}, Expiry: plan.ExpiryConstraints{CommitExpiresAt: now.Add(time.Hour)}}
+	digest, err := plan.PayloadDigest(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed := plan.Plan{ID: "plan-1", Owner: owner, Digest: digest, Payload: payload, CommittedAt: now.Add(time.Second), AuditEventID: "audit-1"}
+	if err := committed.Validate(); err != nil {
+		t.Fatalf("invalid fixture Plan: %v", err)
+	}
+	call := engine.ActionCall{Owner: owner, Action: ref, Target: payload.Target, Identity: binding, CanonicalInputs: append([]byte(nil), payload.Operation.Actions[0].CanonicalInputs...)}
+	return committed, snapshot, call
+}
+
+func rebindSnapshotForTest(t *testing.T, p *plan.Plan, s target.TargetSnapshot, c *engine.ActionCall) {
+	t.Helper()
+	raw, err := json.Marshal(s.Canonical())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Payload.Target.SnapshotDigest = plan.Digest(raw)
+	c.Target = p.Payload.Target
+	p.Digest, err = plan.PayloadDigest(p.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolverBindsExactCommittedPlanAndSnapshot(t *testing.T) {
+	committed, snapshot, call := resolverFixture(t)
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
+	resolver := NewResolver(snapshotResolverFunc(func(_ context.Context, ref string) (target.TargetSnapshot, error) {
+		if ref != snapshot.ID {
+			t.Fatalf("unexpected snapshot ref %q", ref)
+		}
+		return snapshot, nil
+	}), planIdentityResolverFunc(func(_ context.Context, owner plan.OwnerScope, b plan.IdentityBinding) (identity.PrincipalRef, error) {
+		if owner != committed.Owner || b != call.Identity {
+			t.Fatal("trusted resolver received wrong immutable identity")
+		}
+		return principal, nil
+	}))
+	got, snap, resolved, err := resolver.ResolvePlanCall(context.Background(), committed, call)
+	if err != nil {
+		t.Fatalf("ResolvePlanCall: %v", err)
+	}
+	if got.ClusterID != call.Identity.ClusterID || got.PrincipalRef != principal.ID || got.CredentialVersion != call.Identity.CredentialVersion || got.Owner != committed.Owner || snap.ID != snapshot.ID || resolved.Identity.UID != "uid-1" {
+		t.Fatalf("wrong resolved identity/target: %+v %+v", got, resolved)
+	}
+}
+
+func TestResolverRejectsUntrustedOrIncompleteTarget(t *testing.T) {
+	basePlan, baseSnapshot, baseCall := resolverFixture(t)
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
+	cases := map[string]struct {
+		mutate func(*plan.Plan, *target.TargetSnapshot, *engine.ActionCall)
+		rebind bool
+	}{
+		"snapshot digest mismatch": {mutate: func(_ *plan.Plan, _ *target.TargetSnapshot, c *engine.ActionCall) {
+			c.Target.SnapshotDigest = plan.Digest([]byte("wrong"))
+		}},
+		"missing snapshot ref": {mutate: func(_ *plan.Plan, _ *target.TargetSnapshot, c *engine.ActionCall) { c.Target.SnapshotRef = "" }},
+		"multiple targets": {mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			s.Targets = append(s.Targets, s.Targets[0])
+		}},
+		"snapshot ref mismatch": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) { s.ID = "other-snapshot" }},
+		"target group revision mismatch": {rebind: true, mutate: func(p *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			p.Payload.Target.TargetGroupID = s.GroupID
+			p.Payload.Target.TargetGroupRevision = s.GroupRevision + 1
+		}},
+		"wrong group": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			s.Targets[0].Identity.Group = "core"
+		}},
+		"wrong version": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			s.Targets[0].Identity.Version = "v2"
+		}},
+		"wrong kind": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			s.Targets[0].Identity.Kind = "StatefulSet"
+		}},
+		"wrong resource": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			s.Targets[0].Identity.Resource = "statefulsets"
+		}},
+		"missing uid": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) { s.Targets[0].Identity.UID = "" }},
+		"missing namespace": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			s.Targets[0].Identity.Namespace = ""
+		}},
+		"missing name": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) { s.Targets[0].Identity.Name = "" }},
+		"cluster mismatch": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			s.Targets[0].Identity.ClusterID = "other"
+			s.Coverage[0].ClusterID = "other"
+			s.Owners[0].ClusterID = "other"
+		}},
+		"snapshot owner mismatch": {rebind: true, mutate: func(_ *plan.Plan, s *target.TargetSnapshot, _ *engine.ActionCall) {
+			other := target.OrganizationOwner("other-org")
+			s.Owner = other
+			s.Owners[0].Owner = other
+		}},
+		"local user": {mutate: func(_ *plan.Plan, _ *target.TargetSnapshot, c *engine.ActionCall) {
+			c.Identity = plan.IdentityBinding{Kind: plan.IdentityBindingLocalUser, LocalUserID: "user-1", CredentialVersion: 1, ClusterID: "cluster-1"}
+		}},
+		"wrong action version": {mutate: func(_ *plan.Plan, _ *target.TargetSnapshot, c *engine.ActionCall) { c.Action.Version++ }},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, s, c := basePlan, baseSnapshot, baseCall
+			tc.mutate(&p, &s, &c)
+			if tc.rebind {
+				rebindSnapshotForTest(t, &p, s, &c)
+			}
+			resolver := NewResolver(snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return s, nil }), planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) {
+				return principal, nil
+			}))
+			_, _, _, err := resolver.ResolvePlanCall(context.Background(), p, c)
+			if err == nil {
+				t.Fatal("invalid request accepted")
+			}
+		})
+	}
+}
+
+func TestResolverRequiresSnapshotAndIdentityResolvers(t *testing.T) {
+	p, _, c := resolverFixture(t)
+	if _, _, _, err := NewResolver(nil, nil).ResolvePlanCall(context.Background(), p, c); err == nil {
+		t.Fatal("missing resolver accepted")
+	}
+	resolver := NewResolver(snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return target.TargetSnapshot{}, nil }), nil)
+	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), p, c); err == nil {
+		t.Fatal("missing identity resolver accepted")
+	}
+}

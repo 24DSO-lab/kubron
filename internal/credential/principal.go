@@ -260,6 +260,52 @@ func (s *Service) principalMeta(ctx context.Context, ps PrincipalStore, key Key)
 	return Meta{}, ErrChallengeRequired
 }
 
+// TokenAtVersion returns a token only while the stored technical credential still has the
+// exact version committed in a Plan. It checks the version both before and after token
+// acquisition so a refresh/rotation cannot silently advance a Plan to a newer credential.
+// A version mismatch is fail-closed and never falls back to another subject.
+func (s *Service) TokenAtVersion(ctx context.Context, sub Subject, d Descriptor, expectedVersion uint64) (Token, error) {
+	if expectedVersion == 0 || !sub.IsPrincipal() || sub.Validate() != nil {
+		return Token{}, ErrInvalidKey
+	}
+	ps, err := s.principalStore()
+	if err != nil {
+		return Token{}, err
+	}
+	if _, err := s.usableBinding(ctx, sub); err != nil {
+		return Token{}, err
+	}
+	key := sub.key()
+	meta, err := s.principalMeta(ctx, ps, key)
+	if err != nil {
+		return Token{}, err
+	}
+	if meta.Version <= 0 || uint64(meta.Version) != expectedVersion ||
+		(meta.ExpiresAt != nil && !meta.ExpiresAt.After(s.now())) {
+		s.pcache.remove(key)
+		return Token{}, ErrVersionConflict
+	}
+	tok, err := s.tokenPrincipal(ctx, sub, d)
+	if err != nil {
+		return Token{}, err
+	}
+	if _, err := s.usableBinding(ctx, sub); err != nil {
+		s.pcache.remove(key)
+		return Token{}, err
+	}
+	meta, err = s.principalMeta(ctx, ps, key)
+	if err != nil {
+		s.pcache.remove(key)
+		return Token{}, err
+	}
+	if meta.Version <= 0 || uint64(meta.Version) != expectedVersion ||
+		(meta.ExpiresAt != nil && !meta.ExpiresAt.After(s.now())) {
+		s.pcache.remove(key)
+		return Token{}, ErrVersionConflict
+	}
+	return tok, nil
+}
+
 // tokenPrincipal is Token for a technical subject. It never starts or stores a challenge.
 func (s *Service) tokenPrincipal(ctx context.Context, sub Subject, d Descriptor) (Token, error) {
 	if err := sub.Validate(); err != nil {
