@@ -482,6 +482,26 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]ui
 			return nil, "", "", err
 		}
 	} else {
+		initiator := p.Payload.Provenance.Initiator
+		if initiator.Kind != string(auth.ActorUser) || !validDesktopUserID(initiator.ID) {
+			return nil, "", "", stale("technical Plan has no valid local initiator")
+		}
+		userID = initiator.ID
+		if err := add("local-user", userID, 1); err != nil {
+			return nil, "", "", err
+		}
+		for _, item := range rv.Items {
+			if item.Domain != "local-user-rbac" {
+				continue
+			}
+			if rbac != "" || item.Value != 1 {
+				return nil, "", "", stale("ambiguous initiator RBAC revision")
+			}
+			rbac = item.Ref
+		}
+		if err := add("local-user-rbac", rbac, 1); err != nil {
+			return nil, "", "", err
+		}
 		grantCount := 0
 		for _, item := range rv.Items {
 			switch item.Domain {
@@ -497,6 +517,9 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]ui
 		if grantCount == 0 {
 			return nil, "", "", unavailable("technical Plan has no grant revisions")
 		}
+	}
+	if userID == "" || rbac == "" {
+		return nil, "", "", unavailable("Plan has no initiator RBAC binding")
 	}
 	pol := p.Payload.Policy
 	switch pol.Version {
@@ -619,7 +642,7 @@ func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner
 			return unavailable("required revision item %s is missing", key)
 		}
 	}
-	if userID != "" && rbacDigest == "" {
+	if userID == "" || rbacDigest == "" {
 		return unavailable("missing RBAC digest")
 	}
 	// Local-user credentials are checked here. Technical identity, credential, grants and
