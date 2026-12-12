@@ -201,8 +201,8 @@ func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder a
 // newDesktopPlanBoundReviewer wires the shared D1 resolver and Kubernetes RBAC reviewer.
 // Missing identity, grant, delegation or credential dependencies keep the runtime unavailable.
 func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store) (engineReviewer, error) {
-	if a == nil || graph == nil || graph.Plans == nil || a.k8sMgr == nil ||
-		a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
+	if a == nil || a.store == nil || a.broker == nil || graph == nil || graph.Target == nil ||
+		graph.Plans == nil || a.k8sMgr == nil || a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
 		return nil, plan.ErrUnavailable
 	}
 	resolver := planidentity.NewResolver(
