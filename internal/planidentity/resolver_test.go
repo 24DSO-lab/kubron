@@ -132,11 +132,15 @@ func TestResolverBindsExactCommittedPlanAndSnapshot(t *testing.T) {
 	}
 }
 
-func TestResolverAllowsTeamPlanToUseOrganizationOwnedClusterWithExplicitGrant(t *testing.T) {
+func TestResolverKeepsPlanAndTargetGroupOwnerSeparateFromClusterOwner(t *testing.T) {
 	committed, snapshot, call := resolverFixture(t)
 	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	snapshot.Owner = target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
+	// The Target Group is Team-owned, while the exact Kubernetes Cluster is Organization-owned.
+	// The latter must come from the independent Cluster Owner resolver and be authorized by its Grant.
 	committed.Owner = teamOwner
 	call.Owner = teamOwner
+	rebindSnapshotForTest(t, &committed, snapshot, &call)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
 	resolver := testResolver(
 		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
@@ -148,7 +152,7 @@ func TestResolverAllowsTeamPlanToUseOrganizationOwnedClusterWithExplicitGrant(t 
 		}),
 	)
 	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); err != nil {
-		t.Fatalf("Team-owned Plan with Organization-owned Cluster and explicit Organization Grant was denied: %v", err)
+		t.Fatalf("Team Plan with Organization-owned Cluster and explicit Organization Grant was denied: %v", err)
 	}
 }
 
