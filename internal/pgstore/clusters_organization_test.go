@@ -1,3 +1,16 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package pgstore
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"database/sql"
+	"testing"
+)
+
 func TestClustersSaveCannotReassignExistingOrganizationOwner(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	c := s.Clusters()
@@ -25,19 +38,6 @@ func TestClustersSaveCannotReassignExistingOrganizationOwner(t *testing.T) {
 		t.Fatalf("Organization kubeconfig changed after rejected Team Save: %q, %v", stored, err)
 	}
 }
-
-// Copyright 2026 The Kubron Authors
-// SPDX-License-Identifier: Apache-2.0
-
-package pgstore
-
-import (
-	"bytes"
-	"context"
-	"errors"
-	"database/sql"
-	"testing"
-)
 
 func TestClustersOrganizationOwnedRoundTrip(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
