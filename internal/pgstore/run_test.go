@@ -295,17 +295,21 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 30 {
-		t.Fatalf("expected migrations 0001..0030, got %d migrations", len(migrations))
+	if len(migrations) != 31 {
+		t.Fatalf("expected migrations 0001..0031, got %d migrations", len(migrations))
 	}
 	var runName, runUp, runDown string
 	var organizationClusterName, organizationClusterUp, organizationClusterDown string
+	var authorizationRevisionName, authorizationRevisionUp, authorizationRevisionDown string
 	for _, migration := range migrations {
 		switch migration.Version {
 		case 29:
 			runName, runUp, runDown = migration.Name, migration.Up, migration.Down
 		case 30:
 			organizationClusterName, organizationClusterUp, organizationClusterDown =
+				migration.Name, migration.Up, migration.Down
+		case 31:
+			authorizationRevisionName, authorizationRevisionUp, authorizationRevisionDown =
 				migration.Name, migration.Up, migration.Down
 		}
 	}
@@ -316,6 +320,10 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 		if !strings.Contains(runUp, required) {
 			t.Errorf("migration 0029 is missing required contract element %q", required)
 		}
+	}
+	if authorizationRevisionName != "authorization_principal_revision" || authorizationRevisionUp == "" || authorizationRevisionDown == "" {
+		t.Fatalf("unexpected authorization principal revision migration: name=%q up=%t down=%t",
+			authorizationRevisionName, authorizationRevisionUp != "", authorizationRevisionDown != "")
 	}
 	if organizationClusterName != "organization_owned_clusters" || organizationClusterUp == "" || organizationClusterDown == "" {
 		t.Fatalf("unexpected Organization-owned Cluster migration: name=%q up=%t down=%t",
