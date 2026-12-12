@@ -112,7 +112,12 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 	if err := r.d.AuthorizeCluster(auth.PermOperate, tid.ClusterID); err != nil {
 		return TrustedPlanFacts{}, ErrForbidden
 	}
-	identityBinding, principal, identityRevisions, err := r.resolveTechnicalIdentity(ctx, owner, tid.ClusterID, now)
+	clusterOwnerScope, err := clusterOwner.Scope()
+	if err != nil || len(snapshot.Owners) != 1 || snapshot.Owners[0].ClusterID != tid.ClusterID ||
+		snapshot.Owners[0].Owner != clusterOwnerScope {
+		return TrustedPlanFacts{}, ErrConflict
+	}
+	identityBinding, principal, identityRevisions, err := r.resolveTechnicalIdentity(ctx, owner, clusterOwnerScope, tid.ClusterID, now)
 	if err != nil {
 		return TrustedPlanFacts{}, err
 	}
@@ -411,11 +416,20 @@ func encodeTechnicalPrincipal(ref identity.PrincipalRef) (string, error) {
 }
 
 func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Context, owner OwnerScope,
-	clusterID string, now time.Time) (IdentityBinding, identity.PrincipalRef, []Revision, error) {
-	owners := []identity.OwnerScope{{Kind: identity.OwnerOrganization, OrgID: owner.OrganizationID}}
-	if owner.Kind == OwnerTeam {
-		owners = append([]identity.OwnerScope{{Kind: identity.OwnerTeam, OrgID: owner.OrganizationID, TeamID: owner.TeamID}}, owners...)
+	clusterOwner target.OwnerScope, clusterID string, now time.Time) (IdentityBinding, identity.PrincipalRef, []Revision, error) {
+	owners := []identity.OwnerScope{}
+	if clusterOwner.Kind == target.OwnerTeam &&
+		(owner.Kind == OwnerOrganization || owner.TeamID == clusterOwner.TeamID) {
+		owners = append(owners, identity.OwnerScope{
+			Kind: identity.OwnerTeam, OrgID: owner.OrganizationID, TeamID: clusterOwner.TeamID,
+		})
 	}
+	// ServicePrincipals are Organization-owned and may cross into a Team only through
+	// the shared Evaluator's exact Team delegation.
+	if clusterOwner.Kind != target.OwnerOrganization && clusterOwner.Kind != target.OwnerTeam {
+		return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden
+	}
+	owners = append(owners, identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: owner.OrganizationID})
 	type candidate struct {
 		identity identity.Identity
 		binding  identity.CredentialBinding
@@ -430,7 +444,7 @@ func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Conte
 			if item.State != identity.IdentityActive {
 				continue
 			}
-			if owner.Kind == OwnerTeam && identityOwner.Kind == identity.OwnerTeam && item.Ref.Kind != identity.PrincipalTeam {
+			if identityOwner.Kind == identity.OwnerTeam && item.Ref.Kind != identity.PrincipalTeam {
 				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
 			}
 			if identityOwner.Kind == identity.OwnerOrganization && item.Ref.Kind != identity.PrincipalService {
