@@ -64,12 +64,13 @@ func (c committedPlans) GetCommittedPlan(ctx context.Context, owner plan.OwnerSc
 
 // runRuntimeParts are the already-built, backend-specific production components.
 type runRuntimeParts struct {
-	Mode    string // "web" or "desktop", used in the worker identity
-	Runs    runRuntimeStore
-	Plans   runRuntimePlans
-	Facts   securitygate.Facts
-	Audit   audit.CriticalRecorder
-	Catalog *actioncatalog.Catalog
+	Mode           string // "web" or "desktop", used in the worker identity
+	Runs           runRuntimeStore
+	Plans          runRuntimePlans
+	Facts          securitygate.Facts
+	Audit          audit.CriticalRecorder
+	Catalog        *actioncatalog.Catalog
+	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
 	// WrapRepository and WrapAudit are optional composition seams used by integration tests
 	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
 	WrapRepository func(engine.Repository) engine.Repository
@@ -134,7 +135,7 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		criticalAudit = parts.WrapAudit(criticalAudit)
 	}
 	gate, err := securitygate.New(securitygate.Config{
-		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry, Clock: time.Now,
+		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry, KubernetesRBAC: parts.KubernetesRBAC, Clock: time.Now,
 	})
 	if err != nil {
 		return nil, err

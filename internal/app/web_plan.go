@@ -18,6 +18,23 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
+type denyWebWorkerIdentityAdmin struct{}
+
+func (denyWebWorkerIdentityAdmin) AuthorizeIdentityAdmin(context.Context, identity.ActorRef, identity.AdminAction, identity.OwnerScope) error {
+	return identity.ErrForbidden
+}
+
+// NewWebExecutionIdentityService creates the session-independent identity reader used by the
+// process-owned Worker and credential broker. Administrative mutations remain unavailable here.
+func NewWebExecutionIdentityService(pg *pgstore.Store) (*identity.Service, error) {
+	if pg == nil || pg.CriticalRecorder() == nil {
+		return nil, identity.ErrUnavailable
+	}
+	owners := store.NewTargetOwnership(store.FromPostgres(pg))
+	return identity.NewService(pg.IdentityBackend(), pg.CriticalRecorder(),
+		denyWebWorkerIdentityAdmin{}, webIdentityClusterOwner{owners: owners})
+}
+
 type webIdentityAdminAuthorizer struct{ app *App }
 
 func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, actor identity.ActorRef, _ identity.AdminAction, owner identity.OwnerScope) error {

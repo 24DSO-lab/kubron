@@ -1,0 +1,132 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"testing"
+
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run/engine/production"
+	"github.com/24DSO-lab/kubron/internal/secretbox"
+)
+
+func webRuntimeBroker(t *testing.T, pgStore *pgstore.Store, identities *identity.Service) *credential.Service {
+	t.Helper()
+	raw := make([]byte, secretbox.KeySize)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := secretbox.ParseKeyring("k1:" + base64.StdEncoding.EncodeToString(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// BuildBroker is the production constructor; the broker receives the exact process-owned
+	// identity service and critical audit used by the Web Worker.
+	broker, err := BuildBroker(BrokerOptions{
+		Keyring: keys, Store: pgStore.Credentials(), Challenges: pgStore.Challenges(),
+		Identities: identities, Audit: pgStore.CriticalRecorder(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return broker
+}
+
+func TestNewWebPlanBoundRunRuntimeComposesProductionDependenciesAndKeepsScaleDisabled(t *testing.T) {
+	pgStore := rrPostgres(t)
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identities, err := NewWebExecutionIdentityService(pgStore)
+	if err != nil {
+		t.Fatalf("NewWebExecutionIdentityService: %v", err)
+	}
+	broker := webRuntimeBroker(t, pgStore, identities)
+	defer broker.Close()
+
+	runtime, err := NewWebPlanBoundRunRuntime(pgStore, catalog, broker, identities, RunRuntimeTuning{})
+	if err != nil {
+		t.Fatalf("NewWebPlanBoundRunRuntime: %v", err)
+	}
+	if runtime.AllowedActions() != 0 || production.Production().Len() != 0 {
+		t.Fatalf("Web production execution allowlist must remain empty: runtime=%d production=%d",
+			runtime.AllowedActions(), production.Production().Len())
+	}
+	scale := plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1}
+	if runtime.registry.Allowed(scale) {
+		t.Fatal("Scale must remain absent from the Web production registry")
+	}
+	if err := runtime.Start(context.Background()); err != nil {
+		t.Fatalf("start composed Web runtime: %v", err)
+	}
+	rrStop(t, runtime)
+}
+
+func TestNewWebPlanBoundRunRuntimeRejectsMissingTopLevelDependencies(t *testing.T) {
+	pgStore := rrPostgres(t)
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identities, err := NewWebExecutionIdentityService(pgStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker := webRuntimeBroker(t, pgStore, identities)
+	defer broker.Close()
+
+	cases := map[string]struct {
+		pg         *pgstore.Store
+		catalog    *actioncatalog.Catalog
+		broker     *credential.Service
+		identities *identity.Service
+	}{
+		"PostgreSQL":                  {nil, catalog, broker, identities},
+		"Action Catalog":              {pgStore, nil, broker, identities},
+		"credential broker":           {pgStore, catalog, nil, identities},
+		"Execution Identity Resolver": {pgStore, catalog, broker, nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			runtime, err := NewWebPlanBoundRunRuntime(tc.pg, tc.catalog, tc.broker, tc.identities, RunRuntimeTuning{})
+			if err == nil || runtime != nil {
+				t.Fatalf("constructor accepted missing %s: runtime=%v err=%v", name, runtime, err)
+			}
+		})
+	}
+}
+
+func TestWebCredentialProvisioningAndRotationRemainUnavailableWithoutProvisioningAuthorizer(t *testing.T) {
+	pgStore := rrPostgres(t)
+	identities, err := NewWebExecutionIdentityService(pgStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker := webRuntimeBroker(t, pgStore, identities)
+	defer broker.Close()
+
+	// Web intentionally injects the read/execution identity resolver and critical audit only.
+	// It does not inject ProvisioningAuthorizer, so the existing credential use cases must
+	// reject setup, activation recovery and revocation at provisioningStore.
+	subject := credential.Subject{}
+	by := credential.ProvisioningContext{}
+	if _, err := broker.BeginProvisioning(context.Background(), subject, by, credential.Descriptor{Kind: credential.KindOIDC}); !errors.Is(err, credential.ErrNotConfigured) {
+		t.Fatalf("initial setup/rotation without provisioning authorization = %v, want ErrNotConfigured", err)
+	}
+	if err := broker.ActivateProvisionedBinding(context.Background(), subject, by); !errors.Is(err, credential.ErrNotConfigured) {
+		t.Fatalf("technical credential activation without provisioning authorization = %v, want ErrNotConfigured", err)
+	}
+	if err := broker.RevokePrincipal(context.Background(), subject, by); !errors.Is(err, credential.ErrNotConfigured) {
+		t.Fatalf("technical credential revocation without provisioning authorization = %v, want ErrNotConfigured", err)
+	}
+}

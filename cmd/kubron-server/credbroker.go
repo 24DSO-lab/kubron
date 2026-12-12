@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/app"
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/credential/filestore"
 	"github.com/24DSO-lab/kubron/internal/credential/providers/gke"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/logging"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/secrets"
@@ -30,8 +32,16 @@ const (
 
 // setupBroker builds the sign-in broker and gives it to the core. With PostgreSQL the saved sign-ins and the
 // pending requests are shared by the replicas; without it they live in the data directory and in memory.
-func setupBroker(ctx context.Context, cfg server.Config, pg *pgstore.Store, core *app.App) error {
+func setupBroker(ctx context.Context, cfg server.Config, pg *pgstore.Store, core *app.App) (*credential.Service, *identity.Service, error) {
 	app.SetWebOIDCRedirectURL(core, cfg.PublicURL)
+	var identities *identity.Service
+	if pg != nil {
+		var err error
+		identities, err = app.NewWebExecutionIdentityService(pg)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	mode := secrets.ModeServerLocal
 	if pg != nil {
 		mode = secrets.ModeServerPG
@@ -40,7 +50,7 @@ func setupBroker(ctx context.Context, cfg server.Config, pg *pgstore.Store, core
 		Mode: mode, EnvKey: cfg.SecretKey, EnvPrevious: cfg.PreviousSecretKeys, DataDir: cfg.DataDir,
 	})
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	for _, w := range sel.Warnings {
 		slog.Warn("secrets: master key warning", "code", w)
@@ -57,22 +67,28 @@ func setupBroker(ctx context.Context, cfg server.Config, pg *pgstore.Store, core
 	} else {
 		env, err := secrets.NewEnvelope(sel.Keyring)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		fs, err := filestore.New(filepath.Join(cfg.DataDir, "credentials.json"), credential.NewSealer(env))
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		o.Store, o.Challenges = fs, credential.NewMemoryChallengeStore()
 	}
+	o.Identities, o.Audit = identities, func() audit.CriticalRecorder {
+		if pg == nil {
+			return nil
+		}
+		return pg.CriticalRecorder()
+	}()
 	svc, err := app.BuildBroker(o)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	app.SetBroker(core, svc)
 	app.SetAnswerLimiters(core, server.NewRateLimiter(answerUserRate, answerUserBurst), server.NewRateLimiter(answerIdPRate, answerIdPBurst))
 	go sweepChallenges(ctx, svc)
-	return nil
+	return svc, identities, nil
 }
 
 // sweepChallenges removes expired pending requests.
