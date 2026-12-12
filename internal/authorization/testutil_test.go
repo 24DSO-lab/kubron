@@ -134,6 +134,12 @@ func (p *principals) set(r identity.PrincipalRef, s identity.IdentityState) {
 	p.mu.Unlock()
 }
 
+func (p *principals) setOwner(r identity.PrincipalRef, owner identity.OwnerScope) {
+	p.mu.Lock()
+	p.owners[r] = owner
+	p.mu.Unlock()
+}
+
 // ---------- критичный аудит ----------
 
 type recorder struct {
