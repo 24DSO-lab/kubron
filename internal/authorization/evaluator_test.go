@@ -139,7 +139,7 @@ func TestEvaluator_ConstraintsAndedWithinGrant(t *testing.T) {
 	})
 	t.Run("environment unknown to catalog fails closed", func(t *testing.T) {
 		w := newWorld(t)
-		w.cat.clusters["c-a1"] = authorization.TargetFacts{OrgID: "org-a", TeamID: "team-a"} // окружение не задано
+		w.cat.clusters["c-a1"] = authorization.TargetFacts{OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a"} // окружение не задано
 		w.grant(tpA, []authorization.OperationAction{restart}, org("c-a1"), authorization.ConstraintSet{AllowedEnvironments: []string{"prod"}})
 		w.wantDenied(tpA, restart, "c-a1", authorization.ReasonGrantConstraintNotMet)
 	})
@@ -640,7 +640,7 @@ func TestEvaluator_TargetSelectors(t *testing.T) {
 	check := func(scope authorization.TargetScope, target authorization.TargetRef) bool {
 		t.Helper()
 		w := newWorld(t)
-		w.cat.clusters["c-a1"] = authorization.TargetFacts{OrgID: "org-a", TeamID: "team-a", Environment: "prod"}
+		w.cat.clusters["c-a1"] = authorization.TargetFacts{OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"}
 		w.grant(tpA, []authorization.OperationAction{restart}, scope, authorization.ConstraintSet{})
 		d, err := w.ev.EvaluateKubronGrant(ctx, authorization.GrantRequest{Principal: tpA, OperationID: "workload", ActionID: "restart", Target: target})
 		if err != nil {
