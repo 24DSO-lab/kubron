@@ -189,7 +189,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 	grantAuditID := "audit-grant-" + id
 	appendDomainOutcome(grantAuditID, "grant-mutation-"+id, "authorization.grant.create", "authorization-grant", grantID, "cluster-1", principal.TeamID)
 	grant := authorization.Grant{
-		ID: grantID, Principal: principal,
+		ID: grantID, Principal: principal, PrincipalRevision: 1,
 		Actions: []authorization.OperationAction{{OperationID: "op.test", ActionID: "action.test"}},
 		Targets: func() authorization.TargetScope {
 			scope := authorization.TargetScope{OrgID: owner.OrganizationID}
@@ -222,7 +222,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 		delegationAuditID := "audit-delegation-" + id
 		appendDomainOutcome(delegationAuditID, "delegation-mutation-"+id, "authorization.delegation.create", "authorization-delegation", delegationID, "cluster-1", clusterTeam)
 		delegation := authorization.Delegation{
-			ID: delegationID, OrgID: owner.OrganizationID, OwnerTeamID: clusterTeam, ServicePrincipal: principal,
+			ID: delegationID, OrgID: owner.OrganizationID, OwnerTeamID: clusterTeam, ServicePrincipal: principal, PrincipalRevision: 1,
 			Actions: []authorization.OperationAction{{OperationID: "op.test", ActionID: "action.test"}},
 			Targets: authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{clusterTeam}},
 			State:   authorization.DelegationActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
