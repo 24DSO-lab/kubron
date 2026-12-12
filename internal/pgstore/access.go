@@ -5,6 +5,7 @@ package pgstore
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -90,12 +91,13 @@ func (s *Store) loadAccess() (*accessSnap, error) {
 	ctx, cancel := opCtx()
 	defer cancel()
 	out := &accessSnap{loaded: time.Now(), clusters: map[string]string{}, members: map[string]map[string]auth.Role{}, orgAdmin: map[string]bool{}}
-	if err := s.scan(ctx, `SELECT id, team_id FROM clusters`, func(sc scanner) error {
-		var id, team string
+	if err := s.scan(ctx, `SELECT id, team_id FROM clusters WHERE org_id=$1`, func(sc scanner) error {
+		var id string
+		var team sql.NullString
 		if err := sc.Scan(&id, &team); err != nil {
 			return err
 		}
-		out.clusters[id] = team
+		out.clusters[id] = team.String
 		return nil
 	}); err != nil {
 		return nil, err
