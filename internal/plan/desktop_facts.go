@@ -213,6 +213,7 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			}
 			if actionFacts.Targets == nil || actionFacts.Targets.Scope != actioncatalog.ResourceScopeObject ||
 				!actionFacts.Targets.RequireUID || actionFacts.Budget == nil ||
+				(actionFacts.Targets.RequireResourceVersion && resolved.ResourceVersion == "") ||
 				!desktopActionTargetAllowed(*actionFacts.Targets, identity) {
 				return ErrForbidden
 			}
