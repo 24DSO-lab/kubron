@@ -541,6 +541,30 @@ func (b *FileBackend) Get(ctx context.Context, ref PrincipalRef) (Identity, erro
 	return out, nil
 }
 
+// GetByID resolves a principal by its immutable kind+ID without constraining lookup to Plan ownership.
+// The returned record's stored Owner and complete PrincipalRef remain authoritative.
+func (b *FileBackend) GetByID(ctx context.Context, kind PrincipalKind, id string) (Identity, error) {
+	if (kind != PrincipalTeam && kind != PrincipalService) || !validID(id) {
+		return Identity{}, ErrInvalid
+	}
+	var out Identity
+	err := b.read(ctx, func(s *snapshot) error {
+		got, ok := s.identities[idKey{kind: kind, id: id}]
+		if !ok {
+			return ErrNotFound
+		}
+		if got.Validate() != nil || got.Ref.Kind != kind || got.Ref.ID != id {
+			return ErrUnavailable
+		}
+		out = got
+		return nil
+	})
+	if err != nil {
+		return Identity{}, err
+	}
+	return out, nil
+}
+
 // List — см. Backend.
 func (b *FileBackend) List(ctx context.Context, owner OwnerScope) ([]Identity, error) {
 	if err := owner.Validate(); err != nil {
