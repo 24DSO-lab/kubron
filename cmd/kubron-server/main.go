@@ -171,7 +171,8 @@ func main() {
 	if err != nil {
 		fatal("incidents", err)
 	}
-	if err := setupBroker(ctx, cfg, pgStore, core); err != nil {
+	broker, executionIdentities, err := setupBroker(ctx, cfg, pgStore, core)
+	if err != nil {
 		fatal("sign-in", err)
 	}
 	app.OnStartup(core)(ctx)
@@ -181,7 +182,7 @@ func main() {
 	// Реплики делят общие аренды в PostgreSQL; allowlist Фазы 4 пуст, поэтому воркер простаивает.
 	// Ошибка старта — отказ запуска до приёма трафика: частично поднятого сервера не бывает.
 	if pgStore != nil {
-		runEngine, err := app.NewWebRunRuntime(pgStore, catalog, app.RunRuntimeTuning{})
+		runEngine, err := app.NewWebPlanBoundRunRuntime(pgStore, catalog, broker, executionIdentities, app.RunRuntimeTuning{})
 		if err != nil {
 			fatal("run engine", err)
 		}

@@ -362,7 +362,9 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 			Owner: p.Owner, PlanID: p.ID, PlanDigest: p.Digest, Action: step.Action,
 			Target: p.Payload.Target, Identity: identity,
 		}
-		review, reviewErr := g.c.KubernetesRBAC.ReviewPlanBoundKubernetesRBAC(ctx, reviewRequest)
+		reviewCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		review, reviewErr := g.c.KubernetesRBAC.ReviewPlanBoundKubernetesRBAC(reviewCtx, reviewRequest)
+		cancel()
 		if reviewErr != nil || engine.ValidatePlanBoundKubernetesRBACReview(reviewRequest, review) != nil {
 			return engine.SecurityDecision{}, engine.ErrBlocked
 		}

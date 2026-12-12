@@ -1,0 +1,122 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/planidentity"
+	"github.com/24DSO-lab/kubron/internal/run/engine/production"
+	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
+	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/target"
+)
+
+type webWorkerSnapshots struct{ pg *pgstore.Store }
+
+func (r webWorkerSnapshots) ResolveSnapshot(ctx context.Context, id string) (target.TargetSnapshot, error) {
+	if r.pg == nil || ctx.Err() != nil {
+		return target.TargetSnapshot{}, target.ErrUnavailable
+	}
+	return r.pg.ResolveSnapshot(ctx, id)
+}
+
+type webWorkerAuthorizationOwners struct {
+	clusters interface {
+		Get(string) (*k8s.ClusterMeta, error)
+	}
+	owners target.OwnershipResolver
+}
+
+func (r webWorkerAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref authorization.TargetRef) (authorization.TargetFacts, error) {
+	if ctx.Err() != nil || r.clusters == nil || r.owners == nil {
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	owner, err := r.owners.ResolveClusterOwner(ctx, ref.ClusterID)
+	if err != nil {
+		return authorization.TargetFacts{}, authorization.ErrNotFound
+	}
+	meta, err := r.clusters.Get(ref.ClusterID)
+	if err != nil || meta == nil || meta.ID != ref.ClusterID {
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	scope, err := owner.Scope()
+	if err != nil {
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	var kind identity.OwnerKind
+	switch scope.Kind {
+	case target.OwnerOrganization:
+		kind = identity.OwnerOrganization
+	case target.OwnerTeam:
+		kind = identity.OwnerTeam
+	default:
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	return authorization.TargetFacts{OrgID: owner.OrgID, OwnerKind: kind, TeamID: owner.TeamID, Environment: meta.Environment}, nil
+}
+
+// NewWebPlanBoundRunRuntime composes the production Web Worker with the same trusted identity
+// and credential services used by the broker. The production execution allowlist remains empty.
+func NewWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
+	identities *identity.Service, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	if pg == nil || catalog == nil || broker == nil || identities == nil {
+		return nil, errors.New("run engine runtime: PostgreSQL, catalog, credential broker and identity service are required")
+	}
+	return newWebPlanBoundRunRuntime(pg, catalog, broker, identities, production.Production(), tuning)
+}
+
+func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
+	identities *identity.Service, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	if err := bindPostgresPlanCatalog(pg, catalog); err != nil {
+		return nil, err
+	}
+	runs, err := pg.RunRepository()
+	if err != nil {
+		return nil, err
+	}
+	plans, err := pg.PlanRepository()
+	if err != nil {
+		return nil, err
+	}
+	facts, err := securitygate.WebFacts(plans)
+	if err != nil {
+		return nil, err
+	}
+
+	st := store.FromPostgres(pg)
+	owners := store.NewTargetOwnership(st)
+	trusted := planidentity.NewTrustedResolver(identities, broker)
+	authzBackend := pg.AuthorizationBackend()
+	outcomes, ok := pg.CriticalRecorder().(authorization.OutcomeReader)
+	if !ok || authzBackend == nil {
+		return nil, errors.New("run engine runtime: trusted authorization or critical audit reader unavailable")
+	}
+	grants, err := authorization.NewEvaluator(authorization.Deps{
+		Grants: authzBackend, Delegations: authzBackend,
+		Owners:          webWorkerAuthorizationOwners{clusters: st.Clusters(), owners: owners},
+		Principals:      webIdentityStateReader{identities: identities},
+		PrincipalOwners: webIdentityStateReader{identities: identities},
+		Actions:         webActionFactsResolver{catalog: catalog}, Outcomes: outcomes,
+		Clock: authorization.ClockFunc(time.Now),
+	})
+	if err != nil {
+		return nil, err
+	}
+	resolver := planidentity.NewResolver(webWorkerSnapshots{pg: pg}, trusted, owners, grants)
+	clients := planidentity.NewClientProvider(k8s.NewManager(), broker, trusted)
+	reviewer := planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients)
+	return buildRunRuntime(runRuntimeParts{
+		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: pg.CriticalRecorder(),
+		Catalog: catalog, KubernetesRBAC: reviewer,
+	}, registry, tuning)
+}
