@@ -2051,6 +2051,58 @@ func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
 	})
 }
 
+
+func TestPostgresPlanExecutionRejectsRevokedOrganizationGrant(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
+	p, _, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "organization-grant-revoked", "audit-organization-grant-revoked",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "organization-grant-revoked-commit")
+	var grantID string
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "grant" || revision.Domain == "authorization-grant" {
+			grantID = revision.Ref
+			break
+		}
+	}
+	if grantID == "" {
+		t.Fatal("Organization Grant revision missing from committed Plan")
+	}
+	if _, err := s.AuthorizationBackend().RevokeGrant(context.Background(), grantID, 1,
+		"revoke-organization-grant", "audit-revoke-organization-grant"); err != nil {
+		t.Fatalf("revoke Organization Grant: %v", err)
+	}
+	if err := repo.ValidateForExecution(context.Background(), owner, p); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("execution accepted Plan after Organization Grant revoke: %v", err)
+	}
+}
+
+func TestPostgresPlanExecutionRejectsRevokedTeamDelegation(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixture(t, s, "team-delegation-revoked", "audit-team-delegation-revoked")
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "team-delegation-revoked-commit")
+	var delegationID string
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "delegation" || revision.Domain == "authorization-delegation" {
+			delegationID = revision.Ref
+			break
+		}
+	}
+	if delegationID == "" {
+		t.Fatal("Team delegation revision missing from committed Plan")
+	}
+	if _, err := s.AuthorizationBackend().RevokeDelegation(context.Background(), delegationID, 1,
+		"revoke-team-delegation", "audit-revoke-team-delegation"); err != nil {
+		t.Fatalf("revoke Team delegation: %v", err)
+	}
+	if err := repo.ValidateForExecution(context.Background(), owner, p); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("execution accepted Plan after Team delegation revoke: %v", err)
+	}
+}
+
 func TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
