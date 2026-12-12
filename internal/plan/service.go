@@ -6,11 +6,13 @@ package plan
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -48,10 +50,19 @@ func untrustedPrincipalSelector(operation OperationPayload, identities []Identit
 		return "", ErrInvalid
 	}
 	selector := identities[0]
-	if selector.Kind == IdentityBindingLocalUser || selector.LocalUserID != "" || !validID(selector.PrincipalRef) {
+	if selector.Kind == IdentityBindingLocalUser || selector.LocalUserID != "" || !validTechnicalPrincipalSelector(selector.PrincipalRef) {
 		return "", ErrInvalid
 	}
 	return selector.PrincipalRef, nil
+}
+
+func validTechnicalPrincipalSelector(selector string) bool {
+	raw, err := base64.RawURLEncoding.DecodeString(selector)
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(string(raw), "\x00")
+	return len(parts) == 2 && (parts[0] == "team" || parts[0] == "service") && validID(parts[1])
 }
 
 type ServiceDeps struct {
