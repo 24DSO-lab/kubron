@@ -26,7 +26,7 @@ type Authorizer interface {
 // a lookup hint, never a trusted identity assertion; the facts resolver must resolve the principal,
 // binding, ownership, revisions, credential version and grants from trusted sources.
 type TargetSelection struct {
-	SnapshotRef string
+	SnapshotRef  string
 	PrincipalRef string
 }
 
