@@ -451,7 +451,26 @@ func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Conte
 				continue
 			}
 			resolved, err := r.d.Identities.Resolve(ctx, item.Ref)
-			if err != nil || resolved.State != identity.IdentityActive {
+			if err != nil || resolved.Validate() != nil || resolved.Ref != item.Ref ||
+				resolved.State != identity.IdentityActive || resolved.Owner.Validate() != nil {
+				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+			}
+			actualOwner, ownerErr := resolved.Ref.Owner()
+			if ownerErr != nil || resolved.Owner != actualOwner || resolved.Owner != identityOwner ||
+				resolved.Owner.OrgID != owner.OrganizationID {
+				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+			}
+			switch item.Ref.Kind {
+			case identity.PrincipalService:
+				if resolved.Owner.Kind != identity.OwnerOrganization {
+					return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+				}
+			case identity.PrincipalTeam:
+				if owner.Kind != OwnerTeam || resolved.Owner.Kind != identity.OwnerTeam ||
+					resolved.Owner.TeamID != owner.TeamID {
+					return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+				}
+			default:
 				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
 			}
 			bindings, err := r.d.Identities.ListBindings(ctx, item.Ref)
@@ -467,11 +486,15 @@ func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Conte
 			if len(clusterBindings) == 0 {
 				continue
 			}
-			if len(clusterBindings) != 1 || clusterBindings[0].State != identity.BindingActive {
+			if len(clusterBindings) != 1 || clusterBindings[0].Validate() != nil ||
+				clusterBindings[0].Principal != resolved.Ref || clusterBindings[0].ClusterID != clusterID ||
+				clusterBindings[0].State != identity.BindingActive {
 				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
 			}
 			active, err := r.d.Identities.ResolveBinding(ctx, item.Ref, clusterID)
-			if err != nil || active.ID != clusterBindings[0].ID || active.State != identity.BindingActive {
+			if err != nil || active.Validate() != nil || active.ID != clusterBindings[0].ID ||
+				active.Principal != resolved.Ref || active.ClusterID != clusterID ||
+				active.Revision != clusterBindings[0].Revision || active.State != identity.BindingActive {
 				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
 			}
 			candidates = append(candidates, candidate{identity: resolved, binding: active})
@@ -495,8 +518,11 @@ func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Conte
 		return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden
 	}
 	meta := matching[0]
-	if meta.Version <= 0 || (meta.ExpiresAt != nil && !meta.ExpiresAt.After(now)) ||
-		meta.LastAuditEventID == "" {
+	if meta.ValidateAny() != nil || meta.Scope != credential.ScopePrincipal ||
+		meta.Key.Principal != selected.identity.Ref || meta.ClusterID != clusterID ||
+		meta.BindingID != selected.binding.ID || meta.Version <= 0 || meta.UpdatedAt.IsZero() ||
+		!identity.ValidID(meta.KeyID) || meta.EncFormat != credential.EncEnvelopeV1 ||
+		!validCredentialKind(meta.Kind) || (meta.ExpiresAt != nil && !meta.ExpiresAt.After(now)) {
 		return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrForbidden
 	}
 	outcome, err := r.d.Outcomes.GetOutcome(ctx, owner.OrganizationID, meta.LastAuditEventID)
