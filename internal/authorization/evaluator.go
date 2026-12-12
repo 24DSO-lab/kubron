@@ -88,24 +88,24 @@ const (
 // ruleView — общий вид grant/delegation для единой проверки.
 type ruleView struct {
 	principalRevision uint64
-	actions       []OperationAction
-	targets       TargetScope
-	constraints   ConstraintSet
-	expiresAt     time.Time
-	revoked       bool
-	suspended     bool
-	validErr      error
-	constraintErr error
+	actions           []OperationAction
+	targets           TargetScope
+	constraints       ConstraintSet
+	expiresAt         time.Time
+	revoked           bool
+	suspended         bool
+	validErr          error
+	constraintErr     error
 }
 
 type evalCtx struct {
 	principalRevision uint64
-	now    time.Time
-	op     string
-	act    string
-	target TargetRef
-	scope  TargetFacts // доверенные OrgID/TeamID владельца; пустой TeamID означает Organization owner
-	facts  evalFacts
+	now               time.Time
+	op                string
+	act               string
+	target            TargetRef
+	scope             TargetFacts // доверенные OrgID/TeamID владельца; пустой TeamID означает Organization owner
+	facts             evalFacts
 }
 
 // judge — проверка записи без обращения к аудиту. Применимость (пара действия + цель) определяется по
