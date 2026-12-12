@@ -95,8 +95,8 @@ describe('problemRank', () => {
       healthStatus: 'Degraded',
       syncStatus: 'OutOfSync',
       lastSyncPhase: 'Failed',
-      conditions: [{ type: 'ComparisonError' }],
-    } as any)).toBe(4 + 2 + 3 + 2)
+      conditions: [{ type: 'ComparisonError', status: 'True', lastTransitionTime: '', reason: '', message: '' }],
+    })).toBe(4 + 2 + 3 + 2)
   })
 
   it('Progressing/Unknown — слабый сигнал', () => {

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { FluxGraph, FluxGraphEdge, FluxGraphNode } from '../types/flux'
 import {
   cleanEdges, collapseKinds, edgePath, graphMode, GROUP_PREFIX, KIND_COLLAPSE_AT, layoutFluxGraph, nodeStateCode, nodeTone,
-  worstState,
+  worstState, type PlacedFluxNode,
 } from './fluxGraph'
 
 const node = (id: string, p: Partial<FluxGraphNode> = {}): FluxGraphNode => ({
@@ -192,7 +192,9 @@ describe('схлопывание одиночных ресурсов одног�
 })
 
 describe('edgePath', () => {
-  const p = (layer: number, x: number, y: number) => ({ layer, x, y, w: 190, h: 46 }) as any
+  const p = (layer: number, x: number, y: number): PlacedFluxNode => ({
+    id: `n${layer}`, kind: 'ConfigMap', name: `n${layer}`, namespace: '', role: 'resource', state: '', layer, x, y, w: 190, h: 46, count: 1, members: [],
+  })
   it('между слоями — кривая из правого края левого узла в левый край правого, в любом порядке аргументов', () => {
     const a = p(0, 0, 0)
     const b = p(1, 260, 60)

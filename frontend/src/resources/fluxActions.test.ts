@@ -169,7 +169,7 @@ describe('последствия удаления', () => {
     expect(deleteConsequenceText(c)!.key).toBe('fluxActions.delete.helmUninstall')
   })
   it('неизвестный вид — без специального последствия, без исключения', () => {
-    expect(deleteConsequence({ kind: 'Bucket' } as any)).toEqual({ kind: 'none' })
+    expect(deleteConsequence({ kind: 'Bucket' } as Partial<FluxHelmReleaseInfo>)).toEqual({ kind: 'none' })
     expect(deleteConsequenceText({ kind: 'none' })).toBeNull()
     expect(() => deleteConsequence({})).not.toThrow()
   })

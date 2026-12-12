@@ -28,6 +28,7 @@ import { reconcileFlux, requestFluxDelete, setFluxSuspended } from '../../fluxAc
 import { Perm } from '../../../types/auth'
 import type { FluxHelmReleaseInfo } from '../../../types/flux'
 import { fluxHelmRelease as def, helmChart, HelmResourcesTab } from './helmrelease'
+import { fakeCtx } from '../../testing'
 
 const hr = (p: Partial<FluxHelmReleaseInfo> = {}): FluxHelmReleaseInfo => ({
   kind: 'HelmRelease', name: 'podinfo', namespace: 'apps', age: '2d', interval: '10m', suspended: false, state: 'Ready',
@@ -39,7 +40,7 @@ const hr = (p: Partial<FluxHelmReleaseInfo> = {}): FluxHelmReleaseInfo => ({
 
 const col = (key: string) => def.columns.find(c => c.key === key)!
 const act = (id: string) => def.actions!.find(a => a.id === id)!
-const ctx = { edit: vi.fn(async () => {}) } as any
+const ctx = fakeCtx({ edit: vi.fn(async () => {}) })
 
 beforeEach(() => { vi.clearAllMocks() })
 

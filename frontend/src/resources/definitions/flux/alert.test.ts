@@ -34,7 +34,7 @@ const ALL = [
   [fluxReceiver, 'flux-receiver', 'flux-receivers', 'Receiver'],
 ] as const
 
-beforeEach(() => { vi.clearAllMocks(); vi.mocked(callApp as any).mockResolvedValue(data) })
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(callApp).mockResolvedValue(data) })
 
 describe('регистрация', () => {
   it('id, view, вид и группа меню; уникальны', () => {
@@ -76,7 +76,7 @@ describe('данные', () => {
     expect(callApp).toHaveBeenCalledWith('GetFluxNotifications', ['a'])
   })
   it('пустые и отсутствующие списки дают пустой массив', async () => {
-    vi.mocked(callApp as any).mockResolvedValue({ providers: [], alerts: null, receivers: undefined })
+    vi.mocked(callApp).mockResolvedValue({ providers: [], alerts: null, receivers: undefined })
     expect(await fluxProvider.api.list([])).toEqual([])
     expect(await fluxAlert.api.list([])).toEqual([])
     expect(await fluxReceiver.api.list([])).toEqual([])
@@ -100,7 +100,7 @@ describe('колонки', () => {
     expect(col(fluxReceiver, 'resources').formatter!(receiver)).toBe('GitRepository/flux-system')
   })
   it('пустые данные не роняют колонки', () => {
-    for (const [d] of ALL) for (const c of d.columns) if (c.formatter) expect(() => c.formatter!({} as any)).not.toThrow()
+    for (const [d] of ALL) for (const c of (d as ResourceDefinition).columns) if (c.formatter) expect(() => c.formatter!({})).not.toThrow()
     expect(refList(null)).toBe('')
     expect(refList([])).toBe('')
   })

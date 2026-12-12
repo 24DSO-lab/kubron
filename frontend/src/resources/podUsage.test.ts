@@ -44,15 +44,15 @@ describe('колонки CPU / Memory пода', () => {
   )
 
   it('показывает текст как есть, без повторного форматирования', () => {
-    expect(col('cpu').formatter!(b as any)).toBe('1.50') // раньше превращалось в «1.5m»
-    expect(col('memory').formatter!(b as any)).toBe('1024.0MiB') // раньше — «0.0MiB»
-    expect(col('cpu').formatter!(none as any)).toBe('—')
+    expect(col('cpu').formatter!(b)).toBe('1.50') // раньше превращалось в «1.5m»
+    expect(col('memory').formatter!(b)).toBe('1024.0MiB') // раньше — «0.0MiB»
+    expect(col('cpu').formatter!(none)).toBe('—')
   })
 
   it('сортирует по числам, а не по тексту', () => {
     // как строки "1.50" < "900.0m", как числа 1500 > 900
-    expect(col('cpu').sortValue!(a as any)).toBeLessThan(col('cpu').sortValue!(b as any) as number)
-    expect(col('memory').sortValue!(a as any)).toBeLessThan(col('memory').sortValue!(b as any) as number)
-    expect(col('cpu').sortValue!(none as any)).toBeNull()
+    expect(col('cpu').sortValue!(a)).toBeLessThan(col('cpu').sortValue!(b) as number)
+    expect(col('memory').sortValue!(a)).toBeLessThan(col('memory').sortValue!(b) as number)
+    expect(col('cpu').sortValue!(none)).toBeNull()
   })
 })

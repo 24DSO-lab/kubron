@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest'
-import { isSortable, nextSort, parsePrefs, resolveColumns, sortItems } from './columns'
+import { isSortable, nextSort, parsePrefs, resolveColumns, sortItems, type SortValue } from './columns'
 
-const val = (x: any) => x.v
+interface Row { v: SortValue; id?: string }
+const val = (x: Row) => x.v
 
 describe('sortItems', () => {
   it('сравнивает строки «по-человечески»: pod-2 раньше pod-10', () => {
@@ -31,8 +32,8 @@ describe('sortItems', () => {
 
   it('стабильна: равные значения сохраняют исходный порядок в обоих направлениях', () => {
     const items = [{ v: 1, id: 'x' }, { v: 1, id: 'y' }, { v: 1, id: 'z' }]
-    expect(sortItems(items, val, 'asc').map((i: any) => i.id)).toEqual(['x', 'y', 'z'])
-    expect(sortItems(items, val, 'desc').map((i: any) => i.id)).toEqual(['x', 'y', 'z'])
+    expect(sortItems(items, val, 'asc').map(i => i.id)).toEqual(['x', 'y', 'z'])
+    expect(sortItems(items, val, 'desc').map(i => i.id)).toEqual(['x', 'y', 'z'])
   })
 
   it('не мутирует исходный массив', () => {

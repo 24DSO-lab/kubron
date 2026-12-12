@@ -27,6 +27,7 @@ import { fluxOCIRepository } from './source-ocirepository'
 import { fluxHelmRepository } from './source-helmrepository'
 import { fluxHelmChart } from './source-helmchart'
 import { fluxBucket } from './source-bucket'
+import { fakeCtx } from '../../testing'
 
 const ALL = [
   [fluxGitRepository, 'GitRepository', 'flux-gitrepository', 'flux-gitrepositories', 'gitrepositories'],
@@ -45,7 +46,7 @@ const src = (p: Partial<FluxSourceInfo> = {}): FluxSourceInfo => ({
   secretRef: 'git-auth', chart: '', chartVersion: '', bucketName: '', ...p,
 })
 
-const ctx = { edit: vi.fn(async () => {}) } as any
+const ctx = fakeCtx({ edit: vi.fn(async () => {}) })
 beforeEach(() => { vi.clearAllMocks() })
 
 describe('регистрация пяти источников', () => {
@@ -124,7 +125,7 @@ describe('sourceRefText', () => {
 
 describe('данные и действия', () => {
   it('list берёт общий GetFluxSources и оставляет свой вид', async () => {
-    vi.mocked(callApp as any).mockResolvedValue([src(), src({ kind: 'Bucket', name: 'b' }), src({ name: 'other' })])
+    vi.mocked(callApp).mockResolvedValue([src(), src({ kind: 'Bucket', name: 'b' }), src({ name: 'other' })])
     const list = await fluxGitRepository.api.list(['flux-system'])
     expect(callApp).toHaveBeenCalledWith('GetFluxSources', ['flux-system'])
     expect(list.map(s => s.name)).toEqual(['flux-system', 'other'])

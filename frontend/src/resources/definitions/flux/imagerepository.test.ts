@@ -21,6 +21,8 @@ import type { FluxImageAutomation, FluxImagePolicyInfo, FluxImageRepositoryInfo,
 import { fluxImageRepository } from './imagerepository'
 import { fluxImagePolicy } from './imagepolicy'
 import { fluxImageUpdateAutomation } from './imageupdateautomation'
+import type { ResourceDefinition } from '../../types'
+import { fakeCtx } from '../../testing'
 
 const base = {
   namespace: 'flux-system', age: '1d', interval: '5m', suspended: false, state: 'Ready' as const, sourceRef: null, dependsOn: [],
@@ -39,10 +41,10 @@ const ALL = [
   [fluxImagePolicy, 'flux-imagepolicy', 'flux-imagepolicies', 'ImagePolicy'],
   [fluxImageUpdateAutomation, 'flux-imageupdateautomation', 'flux-imageupdateautomations', 'ImageUpdateAutomation'],
 ] as const
-const ctx = { edit: vi.fn(async () => {}) } as any
-const col = (d: { columns: { key: string; formatter?: (row: any) => unknown }[] }, key: string) => d.columns.find(c => c.key === key)!
+const ctx = fakeCtx({ edit: vi.fn(async () => {}) })
+const col = <T>(d: ResourceDefinition<T>, key: string) => d.columns.find(c => c.key === key)!
 
-beforeEach(() => { vi.clearAllMocks(); vi.mocked(callApp as any).mockResolvedValue(data) })
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(callApp).mockResolvedValue(data) })
 
 describe('регистрация', () => {
   it('id, view, вид, группа меню; уникальны', () => {
@@ -95,7 +97,7 @@ describe('данные и колонки', () => {
     expect(callApp).toHaveBeenCalledWith('GetFluxImageAutomation', ['a'])
   })
   it('пустые и отсутствующие списки — пустой массив', async () => {
-    vi.mocked(callApp as any).mockResolvedValue({ repositories: null, policies: undefined, automations: [] })
+    vi.mocked(callApp).mockResolvedValue({ repositories: null, policies: undefined, automations: [] })
     for (const [d] of ALL) expect(await d.api.list([])).toEqual([])
   })
   it('ImageRepository: образ, число тегов, последний скан', () => {
@@ -114,6 +116,6 @@ describe('данные и колонки', () => {
     expect(col(fluxImageUpdateAutomation, 'lastPushCommit').formatter!(auto)).toBe('0123456')
   })
   it('пустой DTO не роняет колонки', () => {
-    for (const [d] of ALL) for (const c of d.columns) if (c.formatter) expect(() => c.formatter!({} as any)).not.toThrow()
+    for (const [d] of ALL) for (const c of (d as ResourceDefinition).columns) if (c.formatter) expect(() => c.formatter!({})).not.toThrow()
   })
 })

@@ -30,6 +30,7 @@ import { reconcileFlux, requestFluxDelete, setFluxSuspended } from '../../fluxAc
 import { Perm } from '../../../types/auth'
 import type { FluxKustomizationInfo } from '../../../types/flux'
 import { fluxKustomization as def } from './kustomization'
+import { fakeCtx } from '../../testing'
 
 const SHA = '0123456789abcdef0123456789abcdef01234567'
 
@@ -43,7 +44,7 @@ const ks = (p: Partial<FluxKustomizationInfo> = {}): FluxKustomizationInfo => ({
 
 const col = (key: string) => def.columns.find(c => c.key === key)!
 const act = (id: string) => def.actions!.find(a => a.id === id)!
-const ctx = { edit: vi.fn(async () => {}) } as any
+const ctx = fakeCtx({ edit: vi.fn(async () => {}) })
 
 beforeEach(() => { vi.clearAllMocks() })
 
@@ -115,7 +116,9 @@ describe('колонки на данных DTO', () => {
 
   it('подпись состояния для значения вне контракта — как у Unknown', () => {
     const f = col('state').formatter!
-    expect(f(ks({ state: 'Weird' as any }))).toBe(f(ks({ state: 'Unknown' })))
+    // значение вне контракта (внешние данные): тип сужаем от string, а не от литерала
+    const weird: string = 'Weird'
+    expect(f(ks({ state: weird as FluxKustomizationInfo['state'] }))).toBe(f(ks({ state: 'Unknown' })))
   })
 })
 
