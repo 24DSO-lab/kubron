@@ -141,7 +141,7 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 	// exact credential-binding record. A foreign principal, mixed legacy key, stale
 	// envelope or malformed metadata must never be treated as the Plan's credential.
 	if meta.ValidateAny() != nil || meta.Scope != credential.ScopePrincipal ||
-		meta.Principal != principal || meta.ClusterID != binding.ClusterID ||
+		meta.Key.Principal != principal || meta.ClusterID != binding.ClusterID ||
 		meta.BindingID != binding.CredentialBindingRef || meta.Version <= 0 ||
 		!identity.ValidID(meta.KeyID) || meta.EncFormat != credential.EncEnvelopeV1 ||
 		!validTechnicalCredentialKind(meta.Kind) {
