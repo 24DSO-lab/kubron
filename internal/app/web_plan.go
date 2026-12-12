@@ -101,6 +101,17 @@ func (r webIdentityStateReader) GetPrincipalState(ctx context.Context, principal
 	return resolved.State, nil
 }
 
+func (r webIdentityStateReader) GetPrincipalOwner(ctx context.Context, principal identity.PrincipalRef) (identity.OwnerScope, error) {
+	if r.identities == nil {
+		return identity.OwnerScope{}, authorization.ErrUnavailable
+	}
+	resolved, err := r.identities.Resolve(ctx, principal)
+	if err != nil {
+		return identity.OwnerScope{}, authorization.ErrNotFound
+	}
+	return resolved.Owner, nil
+}
+
 type webActionFactsResolver struct{ catalog *actioncatalog.Catalog }
 
 func (r webActionFactsResolver) ResolveActionFacts(ctx context.Context, operationID, actionID string) (authorization.ActionFacts, error) {
