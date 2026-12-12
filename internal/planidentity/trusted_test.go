@@ -5,6 +5,7 @@ package planidentity
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"testing"
 	"time"
