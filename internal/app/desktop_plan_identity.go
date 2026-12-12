@@ -9,6 +9,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
@@ -79,14 +80,23 @@ func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store, recorder audi
 		recorder == nil || a.store == nil || a.k8sMgr == nil || a.broker == nil {
 		return nil, plan.ErrUnavailable
 	}
-	credentials, ok := a.broker.(planidentity.PrincipalCredentialLister)
-	if !ok {
-		return nil, plan.ErrUnavailable
-	}
 	ids, err := identity.NewService(graph.Identity, recorder,
 		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: store.NewTargetOwnership(a.store)})
 	if err != nil {
 		return nil, err
+	}
+	configurer, ok := a.broker.(interface {
+		ConfigurePrincipalIdentity(credential.IdentityResolver, audit.CriticalRecorder) error
+	})
+	if !ok {
+		return nil, plan.ErrUnavailable
+	}
+	if err := configurer.ConfigurePrincipalIdentity(ids, recorder); err != nil {
+		return nil, err
+	}
+	credentials, ok := a.broker.(planidentity.PrincipalCredentialLister)
+	if !ok {
+		return nil, plan.ErrUnavailable
 	}
 	trusted := planidentity.NewTrustedResolver(ids, credentials)
 	resolver := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, trusted)
