@@ -77,7 +77,7 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 	principal := current.Ref
 	actualOwner, ownerErr := principal.Owner()
 	if ownerErr != nil || current.Ref.Kind != kind || current.Ref.ID != parts[1] ||
-		current.Owner.Validate() != nil || current.Owner != actualOwner ||
+		current.Validate() != nil || current.Owner.Validate() != nil || current.Owner != actualOwner ||
 		current.Revision != binding.PrincipalRevision || current.State != identity.IdentityActive {
 		return identity.PrincipalRef{}, ErrIdentityMismatch
 	}
