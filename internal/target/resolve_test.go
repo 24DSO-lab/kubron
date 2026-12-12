@@ -26,7 +26,7 @@ func covReason(rep target.ResolutionReport, cluster string) target.ReasonCode {
 	return "<none>"
 }
 
-func TestTeamGroupCanResolveOrganizationOwnedClusterWithoutGrantingAccess(t *testing.T) {
+func TestTeamGroupCanResolveOrganizationOwnedCluster(t *testing.T) {
 	e := newEnv(t, nil)
 	e.reader.Objects["c1"] = []targettestObject{obj("ConfigMap", "default", "cm", "uid-cm", "1")}
 	g := e.group(teamA1, target.SelectorDefinition{Queries: []target.QuerySelector{cmQuery("c1")}})
