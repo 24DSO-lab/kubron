@@ -34,6 +34,9 @@ func TestClustersOrganizationOwnedRoundTrip(t *testing.T) {
 	if orgID != s.orgID || teamID.Valid {
 		t.Fatalf("wrong persisted ownership: org=%q team=%+v", orgID, teamID)
 	}
+	if team, ok := s.Access().ClusterTeam(got.ID); !ok || team != "" {
+		t.Fatalf("Organization-owned cluster access snapshot = %q, %t", team, ok)
+	}
 	if raw, err := c.Kubeconfig(got.ID); err != nil || !bytes.Equal(raw, kubeconfig) {
 		t.Fatalf("Organization-owned kubeconfig: %q, %v", raw, err)
 	}
