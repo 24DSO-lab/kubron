@@ -86,7 +86,7 @@ func (r webAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref auth
 	if err != nil {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
-	ownerKind := identity.OwnerOrganization
+	var ownerKind identity.OwnerKind
 	switch scope.Kind {
 	case target.OwnerOrganization:
 		ownerKind = identity.OwnerOrganization
