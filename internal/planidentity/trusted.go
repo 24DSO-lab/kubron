@@ -102,7 +102,8 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 	if err != nil {
 		return identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve credential binding: %w", err)
 	}
-	if currentBinding.ID != binding.CredentialBindingRef || currentBinding.Revision != binding.CredentialBindingRevision ||
+	if currentBinding.Validate() != nil || currentBinding.ID != binding.CredentialBindingRef ||
+		currentBinding.Revision != binding.CredentialBindingRevision ||
 		currentBinding.ClusterID != binding.ClusterID || currentBinding.Principal != principal ||
 		currentBinding.State != identity.BindingActive {
 		return identity.PrincipalRef{}, ErrIdentityMismatch
