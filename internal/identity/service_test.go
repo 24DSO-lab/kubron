@@ -968,7 +968,7 @@ func TestService_Binding_ClusterOwnershipIsResolvedByTheServer(t *testing.T) {
 	e.clusters.err = nil
 	e.clusters.owners["cl-weird"] = identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-a"}
 	_, err = e.assign(adminA, team.Ref, "cl-weird")
-	is(t, "unusable owner from catalog", err, identity.ErrUnavailable)
+	is(t, "Team principal cannot bind to Organization-owned cluster", err, identity.ErrInvalid)
 	if n, _ := e.rec.count(); n != 2 {
 		t.Fatalf("rejected assignments must not reach the audit journal or Backend, intents=%d", n)
 	}
