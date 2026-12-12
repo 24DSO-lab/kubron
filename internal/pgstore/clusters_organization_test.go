@@ -1,3 +1,31 @@
+func TestClustersSaveCannotReassignExistingOrganizationOwner(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	c := s.Clusters()
+	original := []byte("apiVersion: v1\nkind: Config\n")
+	if err := c.Save(&Cluster{
+		ID: "org-owner-immutable", DisplayName: "Organization cluster", Environment: "prod",
+		ContextName: "org-context", OrganizationOwned: true,
+	}, original); err != nil {
+		t.Fatalf("create Organization-owned cluster: %v", err)
+	}
+	// A Team-scoped Save must not take ownership of an Organization-owned Cluster,
+	// regardless of whether the caller supplies a replacement kubeconfig.
+	if err := c.Save(&Cluster{ID: "org-owner-immutable", DisplayName: "Team takeover"}, []byte("replacement kubeconfig")); !errors.Is(err, ErrClusterNotFound) {
+		t.Fatalf("Team Save changed Organization ownership = %v, want not-found", err)
+	}
+	if err := c.Save(&Cluster{ID: "org-owner-immutable", DisplayName: "Team takeover"}, nil); !errors.Is(err, ErrClusterNotFound) {
+		t.Fatalf("Team metadata-only Save changed Organization ownership = %v, want not-found", err)
+	}
+	got, err := c.Get("org-owner-immutable")
+	if err != nil || !got.OrganizationOwned || got.TeamID != "" || got.DisplayName != "Organization cluster" {
+		t.Fatalf("Organization owner or metadata changed after rejected Team Save: %+v, %v", got, err)
+	}
+	stored, err := c.Kubeconfig(got.ID)
+	if err != nil || !bytes.Equal(stored, original) {
+		t.Fatalf("Organization kubeconfig changed after rejected Team Save: %q, %v", stored, err)
+	}
+}
+
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
