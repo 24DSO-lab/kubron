@@ -227,7 +227,9 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			if err := decoder.Decode(&trailing); err != io.EOF {
 				return ErrInvalid
 			}
-			if input["kind"] != identity.Kind || input["namespace"] != identity.Namespace || input["name"] != identity.Name {
+			// Diagnostic Actions carry their target in canonical inputs. Scale binds its
+			// target exclusively through the committed snapshot, never through UI input fields.
+			if !scaleExecution && (input["kind"] != identity.Kind || input["namespace"] != identity.Namespace || input["name"] != identity.Name) {
 				return ErrForbidden
 			}
 			if disableLogsValue, exists := input["disableLogs"]; exists {
