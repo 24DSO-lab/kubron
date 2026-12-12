@@ -82,7 +82,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	}
 	clusterOwner := target.OwnerScope{Kind: clusterKind, OrgID: owner.OrganizationID, TeamID: clusterTeam}
 	principalKind := identity.PrincipalService
-	if owner.Kind == plan.OwnerTeam {
+	if owner.Kind == plan.OwnerTeam && clusterKind == target.OwnerTeam && clusterTeam == owner.TeamID {
 		principalKind = identity.PrincipalTeam
 	}
 	return pgPlanFixtureWithOwners(t, s, id, auditID, owner, clusterOwner, principalKind)
