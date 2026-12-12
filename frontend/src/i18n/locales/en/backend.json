@@ -1440,5 +1440,5 @@
   "planIdentityResolveCurrentClusterOwner": "plan identity: resolve current cluster owner: {p0}",
   "planIdentityResolvePrincipalIndependently": "plan identity: resolve principal independently: {p0}",
   "run engine runtime: trusted authorization or critical audit reader unavailable": "run engine runtime: trusted authorization or critical audit reader unavailable",
-  "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required": "run engine runtime: PostgreSQL, catalog, credential broker and identity service"
+  "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required": "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required"
 }
