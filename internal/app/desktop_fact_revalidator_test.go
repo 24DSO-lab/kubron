@@ -499,6 +499,7 @@ func TestDesktopRevalidatorDeniesMissingCommittedTargetSnapshot(t *testing.T) {
 func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *testing.T) {
 	p := plan.Plan{Payload: plan.Payload{
 		CatalogVersion: "catalog-1",
+		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}},
 		Target: plan.TargetBinding{TargetGroupID: "group-1", TargetGroupRevision: 2},
 		Identities: []plan.IdentityBinding{{
 			Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzZXJ2aWNlLTE",
@@ -508,6 +509,7 @@ func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *test
 		Revisions: plan.RevisionVector{
 			FenceDomain: "local", FenceRevision: 7,
 			Items: []plan.Revision{
+				{Domain: "local-user-rbac", Ref: "rbac-digest", Value: 1},
 				{Domain: "grant", Ref: "grant-1", Value: 9},
 				{Domain: "delegation", Ref: "delegation-1", Value: 10},
 			},
@@ -517,10 +519,12 @@ func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *test
 	if err != nil {
 		t.Fatalf("expectedDesktopRevisions: %v", err)
 	}
-	if userID != "" || rbacDigest != "" {
-		t.Fatalf("technical identity unexpectedly depends on local-user facts: user=%q rbac=%q", userID, rbacDigest)
+	if userID != "user-1" || rbacDigest != "rbac-digest" {
+		t.Fatalf("technical Plan lost initiator RBAC facts: user=%q rbac=%q", userID, rbacDigest)
 	}
 	for key, want := range map[string]uint64{
+		"local-user/user-1":                           1,
+		"local-user-rbac/rbac-digest":                  1,
 		"technical-principal/c2VydmljZQBzZXJ2aWNlLTE": 3,
 		"technical-binding/binding-1":                 4,
 		"technical-credential/cluster-1":              5,
@@ -531,7 +535,10 @@ func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *test
 			t.Fatalf("revision %s = %d, want %d", key, expected[key], want)
 		}
 	}
-	p.Payload.Revisions.Items = []plan.Revision{{Domain: "delegation", Ref: "delegation-1", Value: 10}}
+	p.Payload.Revisions.Items = []plan.Revision{
+		{Domain: "local-user-rbac", Ref: "rbac-digest", Value: 1},
+		{Domain: "delegation", Ref: "delegation-1", Value: 10},
+	}
 	if _, _, _, err := expectedDesktopRevisions(p, "catalog-1"); err == nil {
 		t.Fatal("technical Plan without a grant revision was accepted")
 	}
