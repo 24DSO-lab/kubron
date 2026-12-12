@@ -68,6 +68,8 @@ type runRuntimeParts struct {
 	Runs    runRuntimeStore
 	Plans   runRuntimePlans
 	Facts   securitygate.Facts
+	// KubernetesRBAC is the shared D1 Plan-bound reviewer. Nil keeps Scale fail-closed.
+	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
 	Audit   audit.CriticalRecorder
 	Catalog *actioncatalog.Catalog
 	// WrapRepository and WrapAudit are optional composition seams used by integration tests
@@ -134,7 +136,8 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		criticalAudit = parts.WrapAudit(criticalAudit)
 	}
 	gate, err := securitygate.New(securitygate.Config{
-		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry, Clock: time.Now,
+		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry,
+		KubernetesRBAC: parts.KubernetesRBAC, Clock: time.Now,
 	})
 	if err != nil {
 		return nil, err
@@ -255,6 +258,9 @@ type DesktopRunRuntimeDeps struct {
 	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
 	Bindings AutonomyBindingLister
 	Recorder audit.CriticalRecorder
+	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
+	// It is optional only for non-Scale configurations; Scale is denied without it.
+	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
 	Catalog  *actioncatalog.Catalog
 }
 
