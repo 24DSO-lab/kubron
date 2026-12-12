@@ -148,6 +148,29 @@ func TestResolverBindsExactCommittedPlanAndSnapshot(t *testing.T) {
 	}
 }
 
+func TestResolverAllowsTeamPlanToUseOrganizationOwnedClusterWithExplicitGrant(t *testing.T) {
+	committed, snapshot, call := resolverFixture(t)
+	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	snapshot.Owner = target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
+	// Target Group is Team-owned, while the immutable per-cluster observation is Organization-owned.
+	committed.Owner = teamOwner
+	call.Owner = teamOwner
+	rebindSnapshotForTest(t, &committed, snapshot, &call)
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
+	resolver := testResolver(
+		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
+		planIdentityResolverFunc(func(_ context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
+			if owner != teamOwner || binding != call.Identity {
+				t.Fatalf("unexpected Plan identity lookup: owner=%+v binding=%+v", owner, binding)
+			}
+			return principal, nil
+		}),
+	)
+	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); err != nil {
+		t.Fatalf("Team Plan with Organization-owned Cluster and explicit Organization Grant was denied: %v", err)
+	}
+}
+
 func TestResolverRechecksCurrentClusterOwnerInsteadOfTrustingPlanOwner(t *testing.T) {
 	committed, snapshot, call := resolverFixture(t)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
