@@ -115,6 +115,15 @@ func (p *principals) GetPrincipalState(_ context.Context, r identity.PrincipalRe
 	return st, nil
 }
 
+func (p *principals) GetPrincipalRevision(_ context.Context, r identity.PrincipalRef) (uint64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.states[r]; !ok {
+		return 0, identity.ErrNotFound
+	}
+	return 1, nil
+}
+
 func (p *principals) GetPrincipalOwner(_ context.Context, r identity.PrincipalRef) (identity.OwnerScope, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
