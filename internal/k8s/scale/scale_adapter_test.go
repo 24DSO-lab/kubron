@@ -78,6 +78,7 @@ func testSnapshotDigest() string {
 func testActionCall(replicas, expectedReplicas int32) engine.ActionCall {
 	inputs, _ := json.Marshal(map[string]any{"expectedReplicas": expectedReplicas, "replicas": replicas})
 	return engine.ActionCall{
+		Owner:           plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"},
 		RunID:           "run-1",
 		StepID:          "step-1",
 		AttemptID:       "attempt-1",
