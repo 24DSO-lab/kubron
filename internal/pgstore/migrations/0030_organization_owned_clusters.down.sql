@@ -9,7 +9,6 @@ BEGIN
 END;
 $rollback$;
 
-DROP TRIGGER IF EXISTS clusters_revision_fence ON clusters;
 DROP TRIGGER IF EXISTS clusters_set_owner ON clusters;
 DROP FUNCTION IF EXISTS kubron_clusters_set_owner();
 DROP INDEX IF EXISTS clusters_org_name_key;
