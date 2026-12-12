@@ -30,6 +30,11 @@ export default defineConfig(
     },
   },
   {
+    // Реестр ресурсов типизирован без any (см. resources/types.ts): новые any не допускаются
+    files: ['src/resources/**/*.ts'],
+    rules: { '@typescript-eslint/no-explicit-any': 'error' },
+  },
+  {
     // Состояние вкладки хранится в объекте tab, который приходит свойством (TabbedPanel); перенос состояния
     // в хранилище вне задач линтера
     files: ['src/components/utils/*.vue'],
