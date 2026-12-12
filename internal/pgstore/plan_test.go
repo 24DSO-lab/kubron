@@ -37,24 +37,39 @@ func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.
 }
 
 func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner plan.OwnerScope) (plan.Plan, plan.OwnerScope, string) {
-	t.Helper()
-	ctx := context.Background()
 	clusterTeam := owner.TeamID
 	if clusterTeam == "" {
 		clusterTeam = s.teamID
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,team_id,display_name,mode)
-		VALUES ('cluster-1',$1,'Plan fixture cluster','in-cluster') ON CONFLICT (id) DO NOTHING`, clusterTeam); err != nil {
+	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: owner.OrganizationID, TeamID: clusterTeam}
+	principalKind := identity.PrincipalService
+	if owner.Kind == plan.OwnerTeam {
+		principalKind = identity.PrincipalTeam
+	}
+	return pgPlanFixtureWithOwners(t, s, id, auditID, owner, clusterOwner, principalKind)
+}
+
+func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner plan.OwnerScope,
+	clusterOwner target.OwnerScope, principalKind identity.PrincipalKind) (plan.Plan, plan.OwnerScope, string) {
+	t.Helper()
+	ctx := context.Background()
+	if clusterOwner.Validate() != nil || clusterOwner.OrgID != owner.OrganizationID {
+		t.Fatal("fixture cluster owner must be valid and in the Plan tenant")
+	}
+	clusterTeam := clusterOwner.TeamID
+	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,org_id,team_id,display_name,mode)
+		VALUES ('cluster-1',$1,NULLIF($2,''),'Plan fixture cluster','in-cluster') ON CONFLICT (id) DO NOTHING`,
+		s.orgID, clusterTeam); err != nil {
 		t.Fatal(err)
 	}
 
 	principalID := "principal-" + id
 	bindingID := "credential-" + id
-	principalKind := identity.PrincipalService
-	if owner.Kind == plan.OwnerTeam {
-		principalKind = identity.PrincipalTeam
+	principalTeamID := ""
+	if principalKind == identity.PrincipalTeam {
+		principalTeamID = owner.TeamID
 	}
-	principal := identity.PrincipalRef{Kind: principalKind, ID: principalID, OrgID: owner.OrganizationID, TeamID: owner.TeamID}
+	principal := identity.PrincipalRef{Kind: principalKind, ID: principalID, OrgID: owner.OrganizationID, TeamID: principalTeamID}
 	identityOwner, err := principal.Owner()
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +152,15 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	grant := authorization.Grant{
 		ID: grantID, Principal: principal,
 		Actions: []authorization.OperationAction{{OperationID: "op.test", ActionID: "action.test"}},
-		Targets: authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{clusterTeam}},
+		Targets: func() authorization.TargetScope {
+			scope := authorization.TargetScope{OrgID: owner.OrganizationID}
+			if clusterTeam == "" {
+				scope.ClusterIDs = []string{"cluster-1"}
+			} else {
+				scope.TeamIDs = []string{clusterTeam}
+			}
+			return scope
+		}(),
 		State:   authorization.GrantActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedBy: actor, LastMutationID: "grant-mutation-" + id, LastAuditEventID: grantAuditID,
 	}
@@ -155,7 +178,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		t.Fatal(err)
 	}
 	delegationID := ""
-	if principal.Kind == identity.PrincipalService {
+	if principal.Kind == identity.PrincipalService && clusterOwner.Kind == target.OwnerTeam {
 		delegationID = "delegation-" + id
 		delegationAuditID := "audit-delegation-" + id
 		appendDomainOutcome(delegationAuditID, "delegation-mutation-"+id, "authorization.delegation.create", "authorization-delegation", delegationID, "cluster-1")
@@ -197,7 +220,6 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	}
 	now = time.Now().UTC().Truncate(time.Microsecond)
 	targetOwner := target.OwnerScope{Kind: target.OwnerKind(owner.Kind), OrgID: owner.OrganizationID, TeamID: owner.TeamID}
-	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: owner.OrganizationID, TeamID: clusterTeam}
 	snapshot := target.TargetSnapshot{
 		ID: "snapshot-" + id, GroupID: groupID, GroupRevision: 1, Owner: targetOwner,
 		RequestedBy: target.Actor{Kind: target.ActorUser, ID: "initiator"}, ResolvedAt: now,
