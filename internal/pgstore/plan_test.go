@@ -402,6 +402,78 @@ func appendApprovalIntent(t *testing.T, s *Store, event plan.ApprovalEvent, dige
 	appendPlanIntent(t, s, event.AuditEventID, event.ID, digest, "plan-approval-append", "plan-approval", event.ID, event.Approver.ID, event.OccurredAt)
 }
 
+func TestPostgresPlanCommitIgnoresLegacyStaleGrantRevision(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-stale-legacy-grant", "audit-plan-stale-legacy-grant")
+	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants, err := s.AuthorizationBackend().ListGrants(ctx, principal)
+	if err != nil || len(grants) != 1 {
+		t.Fatalf("read fixture Grant: count=%d err=%v", len(grants), err)
+	}
+	stale := grants[0]
+	stale.ID = "legacy-stale-grant"
+	stale.PrincipalRevision = 0
+	stale.LastMutationID = "legacy-stale-grant-mutation"
+	stale.LastAuditEventID = "legacy-stale-grant-audit"
+	if err := stale.Validate(); err != nil {
+		t.Fatalf("legacy stale Grant must remain inspectable: %v", err)
+	}
+	raw, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_grants
+		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,principal_revision,document)
+		VALUES ($1,$2,$3,$4,$5,$6,1,0,$7::jsonb)`,
+		stale.ID, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
+		string(stale.State), string(raw)); err != nil {
+		t.Fatalf("insert legacy stale Grant: %v", err)
+	}
+	commitPGPlan(t, s, p, owner, requestDigest, "commit-stale-legacy-grant")
+}
+
+func TestPostgresPlanCommitIgnoresLegacyStaleDelegationRevision(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: s.orgID, TeamID: s.teamID}
+	p, owner, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "plan-stale-legacy-delegation", "audit-plan-stale-legacy-delegation",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegations, err := s.AuthorizationBackend().ListDelegations(ctx, principal, s.teamID)
+	if err != nil || len(delegations) != 1 {
+		t.Fatalf("read fixture Delegation: count=%d err=%v", len(delegations), err)
+	}
+	stale := delegations[0]
+	stale.ID = "legacy-stale-delegation"
+	stale.PrincipalRevision = 0
+	stale.LastMutationID = "legacy-stale-delegation-mutation"
+	stale.LastAuditEventID = "legacy-stale-delegation-audit"
+	if err := stale.Validate(); err != nil {
+		t.Fatalf("legacy stale Delegation must remain inspectable: %v", err)
+	}
+	raw, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_delegations
+		(delegation_id,org_id,owner_team_id,service_principal_kind,service_principal_id,state,revision,principal_revision,document)
+		VALUES ($1,$2,$3,'service',$4,$5,1,0,$6::jsonb)`,
+		stale.ID, stale.OrgID, stale.OwnerTeamID, principal.ID, string(stale.State), string(raw)); err != nil {
+		t.Fatalf("insert legacy stale Delegation: %v", err)
+	}
+	commitPGPlan(t, s, p, owner, requestDigest, "commit-stale-legacy-delegation")
+}
+
 func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
