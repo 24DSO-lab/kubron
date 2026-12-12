@@ -249,14 +249,16 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	case err != nil:
 		return GrantDecision{}, unavailable("ownership resolver")
 	}
-	if !validID(facts.OrgID) || (facts.TeamID != "" && !validID(facts.TeamID)) ||
+	if !validID(facts.OrgID) || facts.OwnerKind.Validate() != nil ||
+		(facts.OwnerKind == identity.OwnerOrganization && facts.TeamID != "") ||
+		(facts.OwnerKind == identity.OwnerTeam && !validID(facts.TeamID)) ||
 		(facts.Environment != "" && !validID(facts.Environment)) {
 		return deny(ReasonTargetNotAccessible), nil
 	}
 	if facts.OrgID != p.OrgID {
 		return deny(ReasonTargetNotAccessible), nil
 	}
-	if p.Kind == identity.PrincipalTeam && facts.TeamID != p.TeamID {
+	if p.Kind == identity.PrincipalTeam && (facts.OwnerKind != identity.OwnerTeam || facts.TeamID != p.TeamID) {
 		return deny(ReasonTargetNotAccessible), nil // TeamPrincipal строго внутри своей Team; delegation не расширяет
 	}
 	scope := facts
@@ -279,7 +281,7 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	// Team-owned targets additionally require delegation from that exact Team; an Organization
 	// Grant never substitutes for Team delegation.
 	var del *Delegation
-	if p.Kind == identity.PrincipalService && scope.TeamID != "" {
+	if p.Kind == identity.PrincipalService && scope.OwnerKind == identity.OwnerTeam {
 		d, reason, err := e.findDelegation(ctx, p, ec)
 		if err != nil {
 			return GrantDecision{}, err
