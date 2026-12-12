@@ -219,9 +219,17 @@ func snapshotClusterOwner(snapshot target.TargetSnapshot, clusterID string) (tar
 }
 
 func snapshotOwnerMatchesPlan(owner target.OwnerScope, planOwner plan.OwnerScope) bool {
-	// Plan Owner is the tenant boundary, not the owner of the selected Cluster.
-	// Exact principal/cluster ownership and any required grant/delegation are
-	// independently verified by TrustedIdentityResolver and the shared Evaluator.
-	return owner.Validate() == nil && planOwner.Validate() == nil &&
-		owner.OrgID == planOwner.OrganizationID
+	// TargetSnapshot.Owner is the Target Group owner, not the Kubernetes Cluster owner.
+	// Keep the Plan bound to its Target Group owner; Cluster Owner is resolved independently below.
+	if owner.OrgID != planOwner.OrganizationID {
+		return false
+	}
+	switch planOwner.Kind {
+	case plan.OwnerOrganization:
+		return owner.Kind == target.OwnerOrganization && owner.TeamID == ""
+	case plan.OwnerTeam:
+		return owner.Kind == target.OwnerTeam && owner.TeamID == planOwner.TeamID
+	default:
+		return false
+	}
 }
