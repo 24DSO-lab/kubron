@@ -91,7 +91,7 @@ type Service struct {
 // the Desktop Phase 3 graph has been opened. It must be called during application startup, before
 // technical-principal operations are exposed. Ordinary user-scoped broker operations are unaffected.
 func (s *Service) ConfigurePrincipalIdentity(ids IdentityResolver, rec audit.CriticalRecorder) error {
-	if s == nil || ids == nil || rec == nil || s.ids != nil || s.crit != nil {
+	if s == nil || ids == nil || rec == nil {
 		return ErrNotConfigured
 	}
 	s.ids, s.crit = ids, rec
