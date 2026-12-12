@@ -1,7 +1,6 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package planidentity provides the shared Plan-bound Execution Identity infrastructure.
 package planidentity
 
 import (
@@ -11,91 +10,107 @@ import (
 	"fmt"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
-// ErrInvalidCall is returned when the ActionCall validation fails.
-var ErrInvalidCall = errors.New("plan identity: invalid call")
+var (
+	ErrInvalidCall            = errors.New("plan identity: invalid action call")
+	ErrMissingSnapshotBinding = errors.New("plan identity: missing target snapshot binding")
+	ErrNoSnapshotResolver     = errors.New("plan identity: no target snapshot resolver")
+	ErrSnapshotDigestMismatch = errors.New("plan identity: target snapshot digest mismatch")
+	ErrInvalidTargetSnapshot  = errors.New("plan identity: invalid target snapshot")
+	ErrClusterIDMismatch      = errors.New("plan identity: target cluster mismatch")
+	ErrLocalUserNotPermitted  = errors.New("plan identity: local-user identity not permitted")
+)
 
-// ErrMissingSnapshotBinding is returned when the target snapshot binding is missing.
-var ErrMissingSnapshotBinding = errors.New("plan identity: missing target snapshot binding")
-
-// ErrNoSnapshotResolver is returned when no SnapshotResolver is provided.
-var ErrNoSnapshotResolver = errors.New("plan identity: no SnapshotResolver")
-
-// ErrSnapshotDigestMismatch is returned when the target snapshot digest doesn't match.
-var ErrSnapshotDigestMismatch = errors.New("plan identity: target snapshot digest mismatch")
-
-// ErrInvalidTargetSnapshot is returned when the target snapshot is invalid for the action.
-var ErrInvalidTargetSnapshot = errors.New("plan identity: invalid target snapshot")
-
-// ErrClusterIDMismatch is returned when the cluster ID in the snapshot doesn't match the identity.
-var ErrClusterIDMismatch = errors.New("plan identity: cluster ID mismatch")
-
-// ErrLocalUserNotPermitted is returned when a local user identity is used where only technical identities are allowed.
-var ErrLocalUserNotPermitted = errors.New("plan identity: local-user identity not permitted")
-
-// Resolver validates an ActionCall, resolves the TargetSnapshot, verifies its digest
-// against the Plan-bound digest, and returns the ExecutionIdentity and resolved target.
-// This replicates the Scale adapter's validateCall logic for shared use.
 type Resolver struct {
-	snapshots SnapshotResolver
+	snapshots  SnapshotResolver
+	identities TrustedIdentityResolver
 }
 
-// NewResolver creates a new Resolver with the given SnapshotResolver.
-func NewResolver(snapshots SnapshotResolver) *Resolver {
-	return &Resolver{snapshots: snapshots}
+func NewResolver(snapshots SnapshotResolver, identities TrustedIdentityResolver) *Resolver {
+	return &Resolver{snapshots: snapshots, identities: identities}
 }
 
-// ResolveCall validates the ActionCall, resolves the TargetSnapshot, verifies its digest
-// against the Plan-bound digest, and returns the ExecutionIdentity and the resolved target.
-// This is the shared implementation that both Web and Desktop runtimes must use.
-func (r *Resolver) ResolveCall(ctx context.Context, call ActionCall) (ExecutionIdentity, target.TargetSnapshot, target.ResolvedTarget, error) {
-	if err := call.Action.Validate(); err != nil {
-		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("%w: action: %v", ErrInvalidCall, err)
+// ResolvePlanCall validates the call against a committed immutable Plan, resolves its exact
+// snapshot, verifies the snapshot digest and target identity, then resolves current identity records.
+func (r *Resolver) ResolvePlanCall(ctx context.Context, committed plan.Plan, call engine.ActionCall) (ExecutionIdentity, target.TargetSnapshot, target.ResolvedTarget, error) {
+	if committed.Validate() != nil || call.Owner != committed.Owner || call.Action != (plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion}) ||
+		call.Target.Validate() != nil || call.Identity.Validate() != nil || call.Identity.Kind == plan.IdentityBindingLocalUser ||
+		call.Identity.CredentialVersion == 0 {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidCall
 	}
-	if err := call.Identity.Validate(); err != nil {
-		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("%w: identity: %v", ErrInvalidCall, err)
+	if !sameTargetBinding(committed.Payload.Target, call.Target) {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidCall
 	}
-	if call.Identity.Kind == plan.IdentityBindingLocalUser {
-		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrLocalUserNotPermitted
+	if len(committed.Payload.Operation.Actions) != 1 || committed.Payload.Operation.Actions[0].Action != call.Action {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidCall
 	}
-	if call.Identity.CredentialVersion == 0 {
-		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("plan identity: missing credential version")
+	foundIdentity := false
+	for _, binding := range committed.Payload.Identities {
+		if binding.ClusterID == call.Identity.ClusterID && binding == call.Identity {
+			foundIdentity = true
+			break
+		}
 	}
-
-	targetBinding := call.Target
-	if targetBinding.SnapshotRef == "" || targetBinding.SnapshotDigest == "" {
+	if !foundIdentity || call.Identity.ClusterID == "" {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidCall
+	}
+	if call.Target.SnapshotRef == "" || call.Target.SnapshotDigest == "" {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrMissingSnapshotBinding
 	}
-
-	if r.snapshots == nil {
+	if r == nil || r.snapshots == nil {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrNoSnapshotResolver
 	}
+	if r.identities == nil {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrIdentityResolverUnavailable
+	}
 
-	snapshot, err := r.snapshots.ResolveSnapshot(ctx, targetBinding.SnapshotRef)
+	snapshot, err := r.snapshots.ResolveSnapshot(ctx, call.Target.SnapshotRef)
 	if err != nil {
-		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("plan identity: resolve target snapshot: %w", err)
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("plan identity: resolve snapshot: %w", err)
 	}
-
-	raw, marshalErr := json.Marshal(snapshot.Canonical())
-	if marshalErr != nil {
-		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("plan identity: encode target snapshot: %w", marshalErr)
+	if err := snapshot.Validate(); err != nil {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("%w: %v", ErrInvalidTargetSnapshot, err)
 	}
-	if digest := plan.Digest(raw); digest != targetBinding.SnapshotDigest {
+	if snapshot.ID != call.Target.SnapshotRef ||
+		(call.Target.TargetGroupID != "" && (snapshot.GroupID != call.Target.TargetGroupID || snapshot.GroupRevision != call.Target.TargetGroupRevision)) {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidTargetSnapshot
+	}
+	raw, err := json.Marshal(snapshot.Canonical())
+	if err != nil {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("plan identity: encode snapshot: %w", err)
+	}
+	if plan.Digest(raw) != call.Target.SnapshotDigest {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrSnapshotDigestMismatch
 	}
-
 	if len(snapshot.Targets) != 1 {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidTargetSnapshot
 	}
+	if !snapshotOwnerMatchesPlan(snapshot.Owner, committed.Owner) {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidTargetSnapshot
+	}
+
 	resolved := snapshot.Targets[0]
-	identity := resolved.Identity
-	if identity.ClusterID != call.Identity.ClusterID {
+	targetID := resolved.Identity
+	if targetID.ClusterID != call.Identity.ClusterID {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrClusterIDMismatch
+	}
+	if targetID.Group != "apps" || targetID.Version != "v1" || targetID.Kind != "Deployment" || targetID.Resource != "deployments" ||
+		targetID.Namespace == "" || targetID.Name == "" || targetID.UID == "" {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidTargetSnapshot
+	}
+	principal, err := r.identities.ResolvePlanIdentity(ctx, committed.Owner, call.Identity)
+	if err != nil {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("plan identity: resolve trusted identity: %w", err)
+	}
+	if !principal.IsTechnical() || principal.ID != call.Identity.PrincipalRef {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrIdentityMismatch
 	}
 
 	execIdentity := ExecutionIdentity{
+		Owner:                     committed.Owner,
 		ClusterID:                 call.Identity.ClusterID,
 		PrincipalRef:              call.Identity.PrincipalRef,
 		PrincipalRevision:         call.Identity.PrincipalRevision,
@@ -103,14 +118,21 @@ func (r *Resolver) ResolveCall(ctx context.Context, call ActionCall) (ExecutionI
 		CredentialBindingRevision: call.Identity.CredentialBindingRevision,
 		CredentialVersion:         call.Identity.CredentialVersion,
 	}
-
 	return execIdentity, snapshot, resolved, nil
 }
 
-// ActionCall is the minimal subset of engine.ActionCall needed for identity resolution.
-type ActionCall struct {
-	Action    plan.ActionRef
-	Target    plan.TargetBinding
-	Identity  plan.IdentityBinding
-	CanonicalInputs []byte
+func sameTargetBinding(a, b plan.TargetBinding) bool { return a == b }
+
+func snapshotOwnerMatchesPlan(owner target.OwnerScope, planOwner plan.OwnerScope) bool {
+	if owner.OrgID != planOwner.OrganizationID {
+		return false
+	}
+	switch planOwner.Kind {
+	case plan.OwnerOrganization:
+		return owner.Kind == target.OwnerOrganization && owner.TeamID == ""
+	case plan.OwnerTeam:
+		return owner.Kind == target.OwnerTeam && owner.TeamID == planOwner.TeamID
+	default:
+		return false
+	}
 }

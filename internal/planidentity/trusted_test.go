@@ -1,0 +1,135 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package planidentity
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/plan"
+)
+
+type identityRecordsStub struct {
+	listed                 []identity.Identity
+	principal              identity.Identity
+	binding                identity.CredentialBinding
+	resolveErr, bindingErr error
+	gotOwner               identity.OwnerScope
+}
+
+func (s *identityRecordsStub) List(_ context.Context, o identity.OwnerScope) ([]identity.Identity, error) {
+	s.gotOwner = o
+	return s.listed, nil
+}
+func (s *identityRecordsStub) Resolve(context.Context, identity.PrincipalRef) (identity.Identity, error) {
+	return s.principal, s.resolveErr
+}
+func (s *identityRecordsStub) ResolveBinding(context.Context, identity.PrincipalRef, string) (identity.CredentialBinding, error) {
+	return s.binding, s.bindingErr
+}
+
+type credentialListStub struct {
+	metas []credential.Meta
+	err   error
+}
+
+func (s credentialListStub) ListPrincipal(context.Context, identity.PrincipalRef) ([]credential.Meta, error) {
+	return s.metas, s.err
+}
+
+func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsStub, credentialListStub) {
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	identityOwner := identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-1"}
+	current := identity.Identity{Ref: principal, Owner: identityOwner, State: identity.IdentityActive, Revision: 3}
+	binding := identity.CredentialBinding{ID: "binding-1", Principal: principal, ClusterID: "cluster-1", State: identity.BindingActive, Revision: 4}
+	planBinding := plan.IdentityBinding{PrincipalRef: principal.ID, PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
+	meta := credential.Meta{Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"}, Version: 5}
+	records := &identityRecordsStub{listed: []identity.Identity{current}, principal: current, binding: binding}
+	return owner, planBinding, records, credentialListStub{metas: []credential.Meta{meta}}
+}
+
+func TestTrustedResolverChecksAllCurrentIdentityAndCredentialRevisions(t *testing.T) {
+	owner, binding, records, credentials := trustedFixture()
+	resolver := NewTrustedResolver(records, credentials)
+	resolver.now = func() time.Time { return time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC) }
+	principal, err := resolver.ResolvePlanIdentity(context.Background(), owner, binding)
+	if err != nil {
+		t.Fatalf("ResolvePlanIdentity: %v", err)
+	}
+	if principal.ID != binding.PrincipalRef || records.gotOwner.OrgID != owner.OrganizationID {
+		t.Fatalf("wrong principal/owner: %+v %+v", principal, records.gotOwner)
+	}
+}
+
+func TestTrustedResolverFailsClosedForEveryMismatch(t *testing.T) {
+	cases := map[string]func(*plan.OwnerScope, *plan.IdentityBinding, *identityRecordsStub, *credentialListStub){
+		"principal ref mismatch": func(_ *plan.OwnerScope, b *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
+			b.PrincipalRef = "missing"
+		},
+		"principal revision mismatch": func(_ *plan.OwnerScope, b *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
+			b.PrincipalRevision++
+		},
+		"binding ref mismatch": func(_ *plan.OwnerScope, b *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
+			b.CredentialBindingRef = "other"
+		},
+		"binding revision mismatch": func(_ *plan.OwnerScope, b *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
+			b.CredentialBindingRevision++
+		},
+		"credential version mismatch": func(_ *plan.OwnerScope, b *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
+			b.CredentialVersion++
+		},
+		"cluster mismatch": func(_ *plan.OwnerScope, b *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
+			b.ClusterID = "other"
+		},
+		"tenant mismatch": func(o *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, _ *credentialListStub) {
+			o.OrganizationID = "other-org"
+		},
+		"revoked principal": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
+			r.resolveErr = identity.ErrRevoked
+		},
+		"revoked binding": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
+			r.bindingErr = identity.ErrRevoked
+		},
+		"missing credential": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas = nil
+		},
+		"credential storage unavailable": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.err = errors.New("store unavailable")
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			o, b, r, c := trustedFixture()
+			mutate(&o, &b, r, &c)
+			resolver := NewTrustedResolver(r, c)
+			resolver.now = func() time.Time { return time.Now() }
+			if _, err := resolver.ResolvePlanIdentity(context.Background(), o, b); err == nil {
+				t.Fatal("mismatched or unavailable trusted record accepted")
+			}
+		})
+	}
+}
+
+func TestTrustedResolverRejectsExpiredCredential(t *testing.T) {
+	o, b, r, c := trustedFixture()
+	expired := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	c.metas[0].ExpiresAt = &expired
+	resolver := NewTrustedResolver(r, c)
+	resolver.now = func() time.Time { return time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC) }
+	if _, err := resolver.ResolvePlanIdentity(context.Background(), o, b); !errors.Is(err, ErrCredentialExpired) {
+		t.Fatalf("expected expiry rejection, got %v", err)
+	}
+}
+
+func TestTrustedResolverRequiresBothServices(t *testing.T) {
+	resolver := NewTrustedResolver(nil, nil)
+	if _, err := resolver.ResolvePlanIdentity(context.Background(), plan.OwnerScope{}, plan.IdentityBinding{}); !errors.Is(err, ErrIdentityResolverUnavailable) {
+		t.Fatalf("expected missing resolver error, got %v", err)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	typedappsv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
+	typedauthorizationv1 "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	typedautoscalingv1 "k8s.io/client-go/kubernetes/typed/autoscaling/v1"
 )
 
@@ -41,6 +42,10 @@ func (m *Manager) ConnectionForPlan(p ConnPlan) (*ClusterConnection, error) {
 	if p.Key == "" {
 		return nil, errors.New("k8s: empty pool key in plan")
 	}
+	if p.principal == nil || !p.Subject.IsPrincipal() || p.Subject.Validate() != nil ||
+		p.Subject.ClusterID != p.ClusterID || p.Key != principalPoolKey(p.ClusterID, p.Subject.Principal, p.Subject.BindingID) {
+		return nil, errors.New("k8s: ConnectionForPlan requires an exact technical principal plan")
+	}
 	build := m.build
 	if build == nil {
 		build = buildPlanConnection
@@ -61,4 +66,9 @@ func (c *ClusterConnection) AppsV1() typedappsv1.AppsV1Interface {
 // AutoscalingV1 exposes the autoscaling/v1 API group for typed clients.
 func (c *ClusterConnection) AutoscalingV1() typedautoscalingv1.AutoscalingV1Interface {
 	return c.Client.AutoscalingV1()
+}
+
+// AuthorizationV1 exposes the authorization/v1 API group on this exact connection.
+func (c *ClusterConnection) AuthorizationV1() typedauthorizationv1.AuthorizationV1Interface {
+	return c.Client.AuthorizationV1()
 }

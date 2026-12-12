@@ -8,105 +8,107 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/k8s/scale"
-	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
-// ErrNoK8sManager is returned when no k8s Manager is provided.
-var ErrNoK8sManager = errors.New("plan identity: no k8s Manager")
+var (
+	ErrNoK8sManager              = errors.New("plan identity: no k8s Manager")
+	ErrNoCredentialBroker        = errors.New("plan identity: no credential Broker")
+	ErrNoTrustedIdentityResolver = errors.New("plan identity: no trusted identity resolver")
+	ErrPlanIdentityMismatch      = errors.New("plan identity: Plan-bound identity mismatch")
+)
 
-// ErrNoCredentialBroker is returned when no credential Broker is provided.
-var ErrNoCredentialBroker = errors.New("plan identity: no credential Broker")
+// ClientProvider is the sole Plan-bound Kubernetes connection provider shared by Lane B and Lane C.
+// It resolves trusted records before creating a connection and never uses an interactive connection path.
+type PlanConnectionManager interface {
+	ConnectionForPlan(k8s.ConnPlan) (*k8s.ClusterConnection, error)
+}
 
-// ErrPrincipalNotTechnical is returned when the principal is not a technical principal (Team/Service).
-var ErrPrincipalNotTechnical = errors.New("plan identity: principal is not technical")
+type PrincipalPlanBuilder func(context.Context, credential.Broker, identity.PrincipalRef, string, string, uint64) (k8s.ConnPlan, error)
 
-// ErrBindingMismatch is returned when the binding doesn't match the identity.
-var ErrBindingMismatch = errors.New("plan identity: binding mismatch")
-
-// ErrCredentialUnavailable is returned when the credential cannot be resolved.
-var ErrCredentialUnavailable = errors.New("plan identity: credential unavailable")
-
-// BindingResolver resolves a CredentialBinding by its ID.
-// This is used by ClientProvider to look up the full PrincipalRef from the binding.
-// The resolver should return the binding with its full PrincipalRef (including Kind, OrgID, TeamID).
-type BindingResolver func(ctx context.Context, bindingID string) (identity.CredentialBinding, error)
-
-// ClientProvider is the shared Kubernetes client provider that satisfies
-// PlanBoundK8sClientGetter. It uses the same connection planning logic as
-// k8s.PlanForPrincipal to build a client bound to the exact Plan-bound
-// Execution Identity.
 type ClientProvider struct {
-	mgr            *k8s.Manager
-	broker         credential.Broker
-	bindingResolver BindingResolver
+	mgr         PlanConnectionManager
+	broker      credential.Broker
+	identities  TrustedIdentityResolver
+	planBuilder PrincipalPlanBuilder
 }
 
-// NewClientProvider creates a new ClientProvider with the given k8s Manager,
-// credential Broker, and BindingResolver.
-func NewClientProvider(mgr *k8s.Manager, broker credential.Broker, resolver BindingResolver) *ClientProvider {
-	return &ClientProvider{mgr: mgr, broker: broker, bindingResolver: resolver}
+func NewClientProvider(mgr PlanConnectionManager, broker credential.Broker, identities TrustedIdentityResolver) *ClientProvider {
+	return &ClientProvider{mgr: mgr, broker: broker, identities: identities}
 }
 
-// ClientForPlanIdentity returns a Kubernetes client bound to the exact Plan-bound
-// Execution Identity. This replicates the logic in k8s.PlanForPrincipal and
-// k8s.ConfigFor to build a technical connection.
-//
-// The identity must reference a technical principal (Team or Service) with an
-// active CredentialBinding. The credential version is validated against the
-// stored record's LastAuditEventID via the broker's token acquisition path.
 func (p *ClientProvider) ClientForPlanIdentity(ctx context.Context, execIdentity ExecutionIdentity) (scale.K8sClientInterface, error) {
-	if p.mgr == nil {
+	if p == nil || nilDependency(p.mgr) {
 		return nil, ErrNoK8sManager
 	}
-	if p.broker == nil {
+	if nilDependency(p.broker) && p.planBuilder == nil {
 		return nil, ErrNoCredentialBroker
 	}
-	if p.bindingResolver == nil {
-		return nil, errors.New("plan identity: no binding resolver")
+	if nilDependency(p.identities) {
+		return nil, ErrNoTrustedIdentityResolver
 	}
-	if err := execIdentity.Validate(); err != nil {
-		return nil, fmt.Errorf("plan identity: %w", err)
+	if execIdentity.Owner.Validate() != nil || execIdentity.ClusterID == "" || execIdentity.PrincipalRef == "" || execIdentity.PrincipalRevision == 0 ||
+		execIdentity.CredentialBindingRef == "" || execIdentity.CredentialBindingRevision == 0 || execIdentity.CredentialVersion == 0 {
+		return nil, ErrPlanIdentityMismatch
 	}
 
-	// Resolve the credential binding by ID to get the full PrincipalRef.
-	// The binding contains the complete PrincipalRef with Kind, OrgID, and TeamID.
-	binding, err := p.bindingResolver(ctx, execIdentity.CredentialBindingRef)
+	binding := plan.IdentityBinding{
+		Kind:                      plan.IdentityBindingTechnical,
+		PrincipalRef:              execIdentity.PrincipalRef,
+		PrincipalRevision:         execIdentity.PrincipalRevision,
+		CredentialBindingRef:      execIdentity.CredentialBindingRef,
+		CredentialBindingRevision: execIdentity.CredentialBindingRevision,
+		CredentialVersion:         execIdentity.CredentialVersion,
+		ClusterID:                 execIdentity.ClusterID,
+	}
+	principal, err := p.identities.ResolvePlanIdentity(ctx, execIdentity.Owner, binding)
 	if err != nil {
-		return nil, fmt.Errorf("plan identity: resolve binding %s: %w", execIdentity.CredentialBindingRef, err)
+		return nil, fmt.Errorf("plan identity: verify current execution identity: %w", err)
+	}
+	if !principal.IsTechnical() || principal.ID != execIdentity.PrincipalRef {
+		return nil, ErrPlanIdentityMismatch
 	}
 
-	// Verify the binding matches the cluster in the execution identity.
-	if binding.ClusterID != execIdentity.ClusterID {
-		return nil, ErrBindingMismatch
+	builder := p.planBuilder
+	if builder == nil {
+		builder = k8s.PlanForPrincipalVersion
 	}
-
-	// Verify the binding's principal is technical (Team or Service).
-	principal := binding.Principal
-	if !principal.IsTechnical() {
-		return nil, ErrPrincipalNotTechnical
-	}
-
-	// Build the connection plan using the full PrincipalRef from the binding.
-	plan, err := k8s.PlanForPrincipal(p.broker, principal, execIdentity.CredentialBindingRef, execIdentity.ClusterID)
+	connPlan, err := builder(ctx, p.broker, principal, execIdentity.CredentialBindingRef,
+		execIdentity.ClusterID, execIdentity.CredentialVersion)
 	if err != nil {
-		return nil, fmt.Errorf("plan identity: plan for principal: %w", err)
+		return nil, fmt.Errorf("plan identity: create Plan-bound connection plan: %w", err)
 	}
-
-	// Get the connection from the manager's pool.
-	conn, err := p.mgr.ConnectionForCluster(plan.Key)
+	conn, err := p.mgr.ConnectionForPlan(connPlan)
 	if err != nil {
-		return nil, fmt.Errorf("plan identity: connect to cluster %s: %w", execIdentity.ClusterID, err)
+		return nil, fmt.Errorf("plan identity: create Plan-bound Kubernetes connection: %w", err)
 	}
-	if conn == nil {
-		return nil, errors.New("plan identity: nil client for Plan-bound identity")
+	if conn == nil || conn.Client == nil {
+		return nil, errors.New("plan identity: nil Plan-bound Kubernetes connection")
 	}
-
 	return conn, nil
 }
 
-// Ensure ClientProvider implements PlanBoundK8sClientGetter.
-var _ PlanBoundK8sClientGetter = (*ClientProvider)(nil)
+var (
+	_ PlanBoundK8sClientGetter       = (*ClientProvider)(nil)
+	_ scale.PlanBoundK8sClientGetter = (*ClientProvider)(nil)
+	_ PlanConnectionManager          = (*k8s.Manager)(nil)
+)
+
+func nilDependency(value any) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
+}

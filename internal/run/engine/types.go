@@ -143,6 +143,7 @@ const (
 )
 
 type ActionCall struct {
+	Owner           plan.OwnerScope
 	RunID           string
 	StepID          string
 	AttemptID       string

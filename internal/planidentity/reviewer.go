@@ -1,7 +1,6 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package planidentity provides the shared Plan-bound Execution Identity infrastructure.
 package planidentity
 
 import (
@@ -11,174 +10,105 @@ import (
 
 	authv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
+
+	"github.com/24DSO-lab/kubron/internal/k8s/scale"
+	"github.com/24DSO-lab/kubron/internal/run/engine"
 )
 
-// ErrNoReviewerClientProvider is returned when no client provider is set.
-var ErrNoReviewerClientProvider = errors.New("plan identity: no reviewer client provider")
+var (
+	ErrNoReviewerDependencies = errors.New("plan identity: RBAC reviewer dependencies unavailable")
+	ErrSSARFailed             = errors.New("plan identity: Kubernetes SelfSubjectAccessReview failed")
+)
 
-// ErrInvalidGVR is returned when the GVR string is invalid.
-var ErrInvalidGVR = errors.New("plan identity: invalid GVR")
-
-// ErrSSARFailed is returned when the SelfSubjectAccessReview fails.
-var ErrSSARFailed = errors.New("plan identity: SSAR failed")
-
-// RBACReviewer is the shared Kubernetes RBAC reviewer that performs
-// SelfSubjectAccessReviews for the exact Plan-bound Execution Identity.
-// It uses the same PlanBoundK8sClientGetter as the Scale adapter — no
-// separate code paths.
 type RBACReviewer struct {
-	clientProvider PlanBoundK8sClientGetter
+	plans    engine.PlanReader
+	resolver *Resolver
+	clients  scale.PlanBoundK8sClientGetter
 }
 
-// NewRBACReviewer creates a new RBACReviewer with the given client provider.
-func NewRBACReviewer(clientProvider PlanBoundK8sClientGetter) *RBACReviewer {
-	return &RBACReviewer{clientProvider: clientProvider}
+func NewRBACReviewer(plans engine.PlanReader, resolver *Resolver, clients scale.PlanBoundK8sClientGetter) *RBACReviewer {
+	return &RBACReviewer{plans: plans, resolver: resolver, clients: clients}
 }
 
-// CanCreate checks if the identity can create the given resource.
-func (r *RBACReviewer) CanCreate(ctx context.Context, identity ExecutionIdentity, gvr string, namespace string) (bool, error) {
-	return r.ssar(ctx, identity, "create", gvr, namespace, "")
-}
+var _ engine.PlanBoundKubernetesRBACReviewer = (*RBACReviewer)(nil)
 
-// CanUpdate checks if the identity can update the given resource.
-func (r *RBACReviewer) CanUpdate(ctx context.Context, identity ExecutionIdentity, gvr string, namespace string, name string) (bool, error) {
-	return r.ssar(ctx, identity, "update", gvr, namespace, name)
-}
-
-// CanDelete checks if the identity can delete the given resource.
-func (r *RBACReviewer) CanDelete(ctx context.Context, identity ExecutionIdentity, gvr string, namespace string, name string) (bool, error) {
-	return r.ssar(ctx, identity, "delete", gvr, namespace, name)
-}
-
-// CanGet checks if the identity can get the given resource.
-func (r *RBACReviewer) CanGet(ctx context.Context, identity ExecutionIdentity, gvr string, namespace string, name string) (bool, error) {
-	return r.ssar(ctx, identity, "get", gvr, namespace, name)
-}
-
-// CanList checks if the identity can list the given resource.
-func (r *RBACReviewer) CanList(ctx context.Context, identity ExecutionIdentity, gvr string, namespace string) (bool, error) {
-	return r.ssar(ctx, identity, "list", gvr, namespace, "")
-}
-
-func (r *RBACReviewer) ssar(ctx context.Context, identity ExecutionIdentity, verb, gvr, namespace, name string) (bool, error) {
-	if r.clientProvider == nil {
-		return false, ErrNoReviewerClientProvider
+func (r *RBACReviewer) ReviewPlanBoundKubernetesRBAC(ctx context.Context, req engine.PlanBoundKubernetesRBACRequest) (engine.PlanBoundKubernetesRBACReview, error) {
+	if r == nil || nilDependency(r.plans) || nilDependency(r.resolver) || nilDependency(r.clients) {
+		return engine.PlanBoundKubernetesRBACReview{}, ErrNoReviewerDependencies
 	}
-
-	conn, err := r.clientProvider.ClientForPlanIdentity(ctx, identity)
+	committed, err := r.plans.GetCommittedPlan(ctx, req.Owner, req.PlanID)
 	if err != nil {
-		return false, fmt.Errorf("plan identity: get client for SSAR: %w", err)
+		return engine.PlanBoundKubernetesRBACReview{}, fmt.Errorf("plan identity: read committed Plan: %w", err)
 	}
-
-	gr, vr, resource := parseGVR(gvr)
-	if resource == "" {
-		return false, ErrInvalidGVR
+	if committed.Owner != req.Owner || committed.ID != req.PlanID || committed.Digest != req.PlanDigest {
+		return engine.PlanBoundKubernetesRBACReview{}, engine.ErrBlocked
 	}
-
-	// Get the kubernetes client from the connection
-	type k8sClientGetter interface {
-		kubernetes.Interface
-	}
-	if kcg, ok := conn.(k8sClientGetter); ok {
-		return r.doSSAR(ctx, kcg, verb, gr, vr, resource, namespace, name)
-	}
-
-	// Try to get authorization client
-	type authClientGetter interface {
-		AuthorizationV1() authorizationV1Interface
-	}
-	if acg, ok := conn.(authClientGetter); ok {
-		return r.doSSARWithAuth(ctx, acg.AuthorizationV1(), verb, gr, vr, resource, namespace, name)
-	}
-
-	return false, errors.New("plan identity: client does not support SSAR")
-}
-
-type authorizationV1Interface interface {
-	SelfSubjectAccessReviews() selfSubjectAccessReviewInterface
-}
-
-type selfSubjectAccessReviewInterface interface {
-	Create(ctx context.Context, review *authv1.SelfSubjectAccessReview, opts metav1.CreateOptions) (*authv1.SelfSubjectAccessReview, error)
-}
-
-func (r *RBACReviewer) doSSAR(ctx context.Context, k8sClient kubernetes.Interface, verb, group, version, resource, namespace, name string) (bool, error) {
-	review := &authv1.SelfSubjectAccessReview{
-		Spec: authv1.SelfSubjectAccessReviewSpec{
-			ResourceAttributes: &authv1.ResourceAttributes{
-				Verb:      verb,
-				Group:     group,
-				Version:   version,
-				Resource:  resource,
-				Namespace: namespace,
-				Name:      name,
-			},
-		},
-	}
-
-	res, err := k8sClient.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
+	call := engine.ActionCall{Owner: req.Owner, Action: req.Action, Target: req.Target, Identity: req.Identity}
+	execIdentity, snapshot, resolved, err := r.resolver.ResolvePlanCall(ctx, committed, call)
 	if err != nil {
-		return false, fmt.Errorf("%w: %v", ErrSSARFailed, err)
+		return engine.PlanBoundKubernetesRBACReview{}, fmt.Errorf("plan identity: resolve Plan-bound target and identity: %w", err)
+	}
+	if err := snapshot.Validate(); err != nil {
+		return engine.PlanBoundKubernetesRBACReview{}, fmt.Errorf("plan identity: invalid target snapshot: %w", err)
+	}
+	if len(snapshot.Targets) != 1 || resolved.Identity != snapshot.Targets[0].Identity {
+		return engine.PlanBoundKubernetesRBACReview{}, ErrInvalidTargetSnapshot
 	}
 
-	return res.Status.Allowed, nil
-}
-
-func (r *RBACReviewer) doSSARWithAuth(ctx context.Context, authClient authorizationV1Interface, verb, group, version, resource, namespace, name string) (bool, error) {
-	review := &authv1.SelfSubjectAccessReview{
-		Spec: authv1.SelfSubjectAccessReviewSpec{
-			ResourceAttributes: &authv1.ResourceAttributes{
-				Verb:      verb,
-				Group:     group,
-				Version:   version,
-				Resource:  resource,
-				Namespace: namespace,
-				Name:      name,
-			},
-		},
-	}
-
-	res, err := authClient.SelfSubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
+	client, err := r.clients.ClientForPlanIdentity(ctx, execIdentity)
 	if err != nil {
-		return false, fmt.Errorf("%w: %v", ErrSSARFailed, err)
+		return engine.PlanBoundKubernetesRBACReview{}, fmt.Errorf("plan identity: create Plan-bound RBAC client: %w", err)
+	}
+	if client == nil || client.AuthorizationV1() == nil {
+		return engine.PlanBoundKubernetesRBACReview{}, errors.New("plan identity: Authorization API unavailable")
 	}
 
-	return res.Status.Allowed, nil
-}
-
-// parseGVR parses a GVR string in the format "group/version/resource" or "resource".
-func parseGVR(gvr string) (group, version, resource string) {
-	if gvr == "" {
-		return "", "", ""
+	targetID := resolved.Identity
+	review := engine.PlanBoundKubernetesRBACReview{
+		Owner: req.Owner, PlanID: req.PlanID, PlanDigest: req.PlanDigest, Action: req.Action,
+		ClusterID: execIdentity.ClusterID, PrincipalRef: execIdentity.PrincipalRef, PrincipalRevision: execIdentity.PrincipalRevision,
+		CredentialBindingRef: execIdentity.CredentialBindingRef, CredentialBindingRevision: execIdentity.CredentialBindingRevision,
+		CredentialVersion: execIdentity.CredentialVersion, TargetSnapshotRef: req.Target.SnapshotRef,
+		TargetSnapshotDigest: req.Target.SnapshotDigest,
+		Target: engine.KubernetesTargetIdentity{Group: targetID.Group, Version: targetID.Version, Kind: targetID.Kind,
+			Resource: targetID.Resource, Namespace: targetID.Namespace, Name: targetID.Name, UID: targetID.UID},
+		TargetCount: len(snapshot.Targets), Checks: make([]engine.KubernetesPermissionCheck, 0, 5),
 	}
-	parts := splitGVR(gvr)
-	if len(parts) == 3 {
-		return parts[0], parts[1], parts[2]
-	} else if len(parts) == 1 {
-		return "", "v1", parts[0]
-	}
-	return "", "", ""
-}
 
-func splitGVR(gvr string) []string {
-	result := []string{}
-	current := ""
-	for _, c := range gvr {
-		if c == '/' {
-			if current != "" {
-				result = append(result, current)
-				current = ""
-			}
-		} else {
-			current += string(c)
+	checks := []struct {
+		permission engine.KubernetesPermission
+		attributes authv1.ResourceAttributes
+	}{
+		{engine.KubernetesPermission{Group: "apps", Resource: "deployments", Verb: "get", Namespace: targetID.Namespace}, authv1.ResourceAttributes{Verb: "get", Group: "apps", Version: "v1", Resource: "deployments", Namespace: targetID.Namespace, Name: targetID.Name}},
+		{engine.KubernetesPermission{Group: "apps", Resource: "deployments/scale", Verb: "get", Namespace: targetID.Namespace}, authv1.ResourceAttributes{Verb: "get", Group: "apps", Version: "v1", Resource: "deployments", Subresource: "scale", Namespace: targetID.Namespace, Name: targetID.Name}},
+		{engine.KubernetesPermission{Group: "apps", Resource: "deployments/scale", Verb: "update", Namespace: targetID.Namespace}, authv1.ResourceAttributes{Verb: "update", Group: "apps", Version: "v1", Resource: "deployments", Subresource: "scale", Namespace: targetID.Namespace, Name: targetID.Name}},
+		{engine.KubernetesPermission{Group: "autoscaling", Resource: "horizontalpodautoscalers", Verb: "get", Namespace: targetID.Namespace}, authv1.ResourceAttributes{Verb: "get", Group: "autoscaling", Version: "v1", Resource: "horizontalpodautoscalers", Namespace: targetID.Namespace}},
+		{engine.KubernetesPermission{Group: "autoscaling", Resource: "horizontalpodautoscalers", Verb: "list", Namespace: targetID.Namespace}, authv1.ResourceAttributes{Verb: "list", Group: "autoscaling", Version: "v1", Resource: "horizontalpodautoscalers", Namespace: targetID.Namespace}},
+	}
+	allAllowed := true
+	var firstErr error
+	for _, check := range checks {
+		response, callErr := client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authv1.SelfSubjectAccessReview{
+			Spec: authv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &check.attributes},
+		}, metav1.CreateOptions{})
+		allowed := callErr == nil && response != nil && response.Status.Allowed && !response.Status.Denied && response.Status.EvaluationError == ""
+		review.Checks = append(review.Checks, engine.KubernetesPermissionCheck{Permission: check.permission, Allowed: allowed})
+		if !allowed {
+			allAllowed = false
+		}
+		if callErr != nil && firstErr == nil {
+			firstErr = fmt.Errorf("%w: %v", ErrSSARFailed, callErr)
+		}
+		if response == nil && callErr == nil && firstErr == nil {
+			firstErr = fmt.Errorf("%w: nil response", ErrSSARFailed)
+		}
+		if response != nil && response.Status.EvaluationError != "" && firstErr == nil {
+			firstErr = fmt.Errorf("%w: evaluation error", ErrSSARFailed)
 		}
 	}
-	if current != "" {
-		result = append(result, current)
+	review.AllAllowed = allAllowed && firstErr == nil && len(review.Checks) == len(checks)
+	if firstErr != nil {
+		return review, firstErr
 	}
-	return result
+	return review, nil
 }
-
-// Ensure RBACReviewer implements PlanBoundKubernetesRBACReviewer.
-var _ PlanBoundKubernetesRBACReviewer = (*RBACReviewer)(nil)

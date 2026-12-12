@@ -466,7 +466,7 @@ func makeCall(c Claim, contract ActionContract, d SecurityDecision) (ActionCall,
 	if identity == nil {
 		return ActionCall{}, ErrIntegrity
 	}
-	return ActionCall{RunID: c.Run.ID, StepID: c.Step.ID, Ordinal: c.Step.Ordinal, Action: contract.Action,
+	return ActionCall{Owner: c.Plan.Owner, RunID: c.Run.ID, StepID: c.Step.ID, Ordinal: c.Step.Ordinal, Action: contract.Action,
 		CanonicalInputs: append([]byte(nil), input.CanonicalInputs...), InputDigest: input.InputDigest, Target: c.Plan.Payload.Target,
 		Identity: *identity, DecisionRef: d.DecisionRef, FencingToken: c.Step.Lease.FencingToken}, nil
 }

@@ -13,6 +13,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	typedappsv1 "k8s.io/client-go/kubernetes/typed/apps/v1"
+	typedauthorizationv1 "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	typedautoscalingv1 "k8s.io/client-go/kubernetes/typed/autoscaling/v1"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -35,6 +36,7 @@ type SnapshotResolver interface {
 // client must be resolved for. It is derived from the committed Plan's IdentityBinding
 // and contains no credential bytes.
 type PlanBoundIdentity struct {
+	Owner                     plan.OwnerScope
 	ClusterID                 string
 	PrincipalRef              string
 	PrincipalRevision         uint64
@@ -51,12 +53,13 @@ type PlanBoundK8sClientGetter interface {
 }
 
 // K8sClientInterface is the narrow Kubernetes client surface the adapter uses:
-// AppsV1 Deployments GetScale/UpdateScale and AutoscalingV1 HPA List.
+// AppsV1 Deployments GetScale/UpdateScale, AutoscalingV1 HPA List and AuthorizationV1 SSAR.
 // *k8s.ClusterConnection satisfies this via wrapper methods in connection_for.go.
 // *fake.Clientset satisfies it for tests.
 type K8sClientInterface interface {
 	AppsV1() typedappsv1.AppsV1Interface
 	AutoscalingV1() typedautoscalingv1.AutoscalingV1Interface
+	AuthorizationV1() typedauthorizationv1.AuthorizationV1Interface
 }
 
 // K8sClientGetter returns a client for a specific cluster without making it active.
@@ -260,8 +263,11 @@ func (a *ScaleAdapter) ReconcileFresh(ctx context.Context, call engine.ActionCal
 // validateCall checks the immutable parts of the ActionCall that are common to every
 // adapter entry point. It fails closed on missing or invalid Plan-bound identity.
 func (a *ScaleAdapter) validateCall(ctx context.Context, call engine.ActionCall) (PlanBoundIdentity, target.TargetSnapshot, target.ResolvedTarget, error) {
-	if err := call.Action.Validate(); err != nil {
-		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: invalid action: %w", err)
+	if err := call.Action.Validate(); err != nil || call.Action != (plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion}) {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: unsupported action identity")
+	}
+	if err := call.Owner.Validate(); err != nil {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: missing or invalid Plan owner")
 	}
 	if err := call.Identity.Validate(); err != nil {
 		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: invalid identity: %w", err)
@@ -285,6 +291,20 @@ func (a *ScaleAdapter) validateCall(ctx context.Context, call engine.ActionCall)
 	snapshot, err := a.snapshots.ResolveSnapshot(ctx, targetBinding.SnapshotRef)
 	if err != nil {
 		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: resolve target snapshot: %w", err)
+	}
+
+	if err := snapshot.Validate(); err != nil {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("scale: invalid target snapshot: %w", err)
+	}
+	if snapshot.ID != targetBinding.SnapshotRef ||
+		(targetBinding.TargetGroupID != "" && (snapshot.GroupID != targetBinding.TargetGroupID || snapshot.GroupRevision != targetBinding.TargetGroupRevision)) {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: target snapshot binding mismatch")
+	}
+	ownerMatches := snapshot.Owner.OrgID == call.Owner.OrganizationID &&
+		((call.Owner.Kind == plan.OwnerOrganization && snapshot.Owner.Kind == target.OwnerOrganization && snapshot.Owner.TeamID == "") ||
+			(call.Owner.Kind == plan.OwnerTeam && snapshot.Owner.Kind == target.OwnerTeam && snapshot.Owner.TeamID == call.Owner.TeamID))
+	if !ownerMatches {
+		return PlanBoundIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, errors.New("scale: target snapshot owner mismatch")
 	}
 
 	raw, marshalErr := json.Marshal(snapshot.Canonical())
@@ -311,6 +331,7 @@ func (a *ScaleAdapter) validateCall(ctx context.Context, call engine.ActionCall)
 	}
 
 	planIdentity := PlanBoundIdentity{
+		Owner:                     call.Owner,
 		ClusterID:                 call.Identity.ClusterID,
 		PrincipalRef:              call.Identity.PrincipalRef,
 		PrincipalRevision:         call.Identity.PrincipalRevision,
