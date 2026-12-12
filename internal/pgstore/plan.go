@@ -129,11 +129,11 @@ func resolvePlanPrincipalRef(ctx context.Context, tx pgx.Tx, encoded string, own
 
 	// Resolve actual Principal Owner from the trusted catalog by immutable kind+ID.
 	// Plan Owner is only a tenant boundary and is never copied into PrincipalRef.
-	var orgID, teamID, state string
+	var orgID, teamID, ownerKind, ownerTeamID, state string
 	var revision int64
-	err = tx.QueryRow(ctx, `SELECT org_id,team_id,state,revision FROM technical_identities
+	err = tx.QueryRow(ctx, `SELECT org_id,team_id,owner_kind,owner_team_id,state,revision FROM technical_identities
 		WHERE principal_kind=$1 AND principal_id=$2`, string(kind), parts[1]).
-		Scan(&orgID, &teamID, &state, &revision)
+		Scan(&orgID, &teamID, &ownerKind, &ownerTeamID, &state, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return identity.PrincipalRef{}, plan.ErrConflict
 	}
@@ -143,6 +143,7 @@ func resolvePlanPrincipalRef(ctx context.Context, tx pgx.Tx, encoded string, own
 	ref := identity.PrincipalRef{Kind: kind, ID: parts[1], OrgID: orgID, TeamID: teamID}
 	actualOwner, ownerErr := ref.Owner()
 	if ownerErr != nil || ref.Validate() != nil || !ref.IsTechnical() ||
+		ownerKind != string(actualOwner.Kind) || ownerTeamID != actualOwner.TeamID ||
 		state != string(identity.IdentityActive) || revision <= 0 || uint64(revision) != expectedRevision {
 		return identity.PrincipalRef{}, plan.ErrConflict
 	}
