@@ -201,6 +201,9 @@ func AddClusterFromTextToTeam(kubeconfigText string, settings ClusterSettings, t
 // addClusterFromData регистрирует кластер. settings.SharedAccount — общая учётная запись команды (ModeTeamAccount):
 // сам вход здесь не выполняется, его вводит администратор при первом подключении (брокер, ScopeTeam).
 func addClusterFromData(data []byte, settings ClusterSettings, teamID string) (*ClusterMeta, error) {
+	if settings.OrganizationOwned && teamID != "" {
+		return nil, errors.New("Organization-owned cluster cannot have a Team owner")
+	}
 	settings, err := settings.normalize("")
 	if err != nil {
 		return nil, err
@@ -239,6 +242,7 @@ func addClusterFromData(data []byte, settings ClusterSettings, teamID string) (*
 		AddedAt:          time.Now().Format(time.RFC3339),
 		ContextName:      contextName,
 		TeamID:           teamID,
+		OrganizationOwned: settings.OrganizationOwned,
 		Mode:             mode,
 	}
 
