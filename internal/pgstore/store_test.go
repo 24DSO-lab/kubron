@@ -575,13 +575,13 @@ func TestDirectory(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 
-	// Передача кластера и удаление команды.
+	// D0: владелец кластера задаётся при создании и не может быть изменён.
 	saveCluster(t, s, "c1", "C1", []byte("kc"))
-	if err := dir.MoveCluster("c1", blue.ID); err != nil {
-		t.Fatal(err)
+	if err := dir.MoveCluster("c1", blue.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("ownership transfer must be rejected: %v", err)
 	}
-	if team, _ := acc.ClusterTeam("c1"); team != blue.ID {
-		t.Errorf("владелец после передачи: %q", team)
+	if team, _ := acc.ClusterTeam("c1"); team != dir.DefaultTeam() {
+		t.Errorf("owner changed after rejected transfer: %q", team)
 	}
 	if err := dir.MoveCluster("c1", "nope"); !errors.Is(err, auth.ErrTeamNotFound) {
 		t.Errorf("%v", err)
@@ -589,17 +589,18 @@ func TestDirectory(t *testing.T) {
 	if err := dir.MoveCluster("nope", blue.ID); !errors.Is(err, ErrClusterNotFound) {
 		t.Errorf("%v", err)
 	}
-	saveCluster(t, s, "c2", "C1", []byte("kc")) // то же имя, но в Default — допустимо
+	saveCluster(t, s, "c2", "C1", []byte("kc")) // то же имя в Default допустимо
 	if err := dir.MoveCluster("c2", blue.ID); !errors.Is(err, ErrConflict) {
-		t.Errorf("одноимённый кластер в целевой команде: %v", err)
+		t.Errorf("ownership transfer must be rejected: %v", err)
 	}
-	if err := dir.DeleteTeam(blue.ID); !errors.Is(err, ErrTeamNotEmpty) {
-		t.Errorf("команда с кластерами: %v", err)
+	if err := dir.DeleteTeam(blue.ID); !errors.Is(err, ErrTeamNotEmpty) { // команда пока содержит участника
+		t.Errorf("команда с участниками: %v", err)
 	}
 	if err := dir.DeleteTeam(dir.DefaultTeam()); !errors.Is(err, ErrDefaultTeam) {
 		t.Errorf("команда по умолчанию: %v", err)
 	}
 	_ = s.Clusters().Delete("c1")
+	_ = s.Clusters().Delete("c2")
 	if err := dir.RemoveMember(blue.ID, "bob"); err != nil {
 		t.Fatal(err)
 	}
