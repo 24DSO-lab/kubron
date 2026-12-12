@@ -426,13 +426,31 @@ func (s *Service) ListPrincipal(ctx context.Context, principal identity.Principa
 	if err != nil {
 		return nil, err
 	}
+	return ps.ListPrincipal(ctx, principal)
+}
+
+// ListPrincipalForCluster returns only the exact cluster's technical credential metadata and
+// requires its assignment audit outcome to be durably confirmed. Unrelated cluster records do
+// not affect resolution for this Plan target.
+func (s *Service) ListPrincipalForCluster(ctx context.Context, principal identity.PrincipalRef, clusterID string) ([]Meta, error) {
+	if !principal.IsTechnical() || principal.Validate() != nil || !identity.ValidID(clusterID) {
+		return nil, ErrInvalidKey
+	}
+	ps, err := s.principalStore()
+	if err != nil {
+		return nil, err
+	}
 	metas, err := ps.ListPrincipal(ctx, principal)
 	if err != nil {
 		return nil, err
 	}
+	var selected []Meta
 	for _, meta := range metas {
+		if meta.ClusterID != clusterID {
+			continue
+		}
 		if meta.ValidateAny() != nil || meta.Scope != ScopePrincipal || meta.Key.Principal != principal ||
-			meta.BindingID == "" || meta.ClusterID == "" || meta.Version <= 0 {
+			meta.BindingID == "" || meta.Version <= 0 {
 			return nil, ErrBindingUnusable
 		}
 		outcome, err := s.crit.GetOutcome(ctx, principal.OrgID, meta.LastAuditEventID)
@@ -445,10 +463,10 @@ func (s *Service) ListPrincipal(ctx context.Context, principal identity.Principa
 		if outcome.Result != audit.CriticalSucceeded {
 			return nil, ErrCredentialUnconfirmed
 		}
+		selected = append(selected, meta)
 	}
-	return metas, nil
+	return selected, nil
 }
-
 // ---------------------------------------------------------------------------------------------------------------
 // critical audit helpers (Contract Freeze 7.2)
 
