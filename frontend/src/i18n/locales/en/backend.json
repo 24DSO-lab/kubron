@@ -1426,5 +1426,14 @@
   "plan identity: resolve principal: {p0}": "plan identity: resolve principal: {p0}",
   "plan identity: resolve credential binding: {p0}": "plan identity: resolve credential binding: {p0}",
   "plan identity: resolve credential metadata: {p0}": "plan identity: resolve credential metadata: {p0}",
-  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "k8s: ConnectionForPlan requires an exact version-pinned technical principal plan"
+  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "k8s: ConnectionForPlan requires an exact version-pinned technical principal plan",
+  "Organization-owned cluster cannot have a Team owner": "Organization-owned cluster cannot have a Team owner",
+  "cluster was saved but its trusted owner could not be reloaded": "cluster was saved but its trusted owner could not be reloaded",
+  "invalid cluster owner": "invalid cluster owner",
+  "cluster Team owner is required": "cluster Team owner is required",
+  "{p0}: resolve trusted Principal Owner: {p1}": "{p0}: resolve trusted Principal Owner: {p1}",
+  "plan identity: no cluster owner resolver": "plan identity: no cluster owner resolver",
+  "plan identity: no grant evaluator": "plan identity: no grant evaluator",
+  "plan identity: resolve current cluster owner: {p0}": "plan identity: resolve current cluster owner: {p0}",
+  "plan identity: resolve principal independently: {p0}": "plan identity: resolve principal independently: {p0}"
 }
