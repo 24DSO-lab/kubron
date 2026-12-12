@@ -1439,6 +1439,6 @@
   "planIdentityNoGrantEvaluator": "идентификация плана: отсутствует оценщик Grant",
   "planIdentityResolveCurrentClusterOwner": "идентификация плана: не удалось определить текущего владельца кластера: {p0}",
   "planIdentityResolvePrincipalIndependently": "идентификация плана: не удалось независимо определить Principal: {p0}",
-  "run engine runtime: PostgreSQL, catalog, credential broker and identity service": "Среда выполнения Run Engine: необходимы PostgreSQL, каталог, брокер учётных данных и сервис идентификации",
-  "run engine runtime: trusted authorization or critical audit reader unavailable": "Среда выполнения Run Engine: доверенная авторизация или средство чтения критического аудита недоступны"
+  "run engine runtime: trusted authorization or critical audit reader unavailable": "Среда выполнения Run Engine: доверенная авторизация или средство чтения критического аудита недоступны",
+  "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required": "Среда выполнения Run Engine: необходимы PostgreSQL, каталог, брокер учётных данных и сервис идентификации"
 }
