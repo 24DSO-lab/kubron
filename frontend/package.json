@@ -30,10 +30,10 @@
   "overrides": {
     "dompurify": "3.5.1",
     "js-beautify": {
-      "glob": "14.0.9",
-      "editorconfig": {
-        "minimatch": "11.0.12"
-      }
+      "glob": "14.0.9"
+    },
+    "editorconfig": {
+      "minimatch": "11.0.12"
     }
   },
   "devDependencies": {
