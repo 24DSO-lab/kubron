@@ -4,6 +4,7 @@
 package pgstore
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -14,7 +15,8 @@ import (
 // Cluster — метаданные кластера в БД. Поля повторяют k8s.ClusterMeta, добавлены команда и режим подключения.
 type Cluster struct {
 	ID               string
-	TeamID           string // при Save пусто → команда по умолчанию (у существующего кластера команда не меняется)
+	TeamID           string // пусто при OrganizationOwned; иначе пустое значение использует default Team
+	OrganizationOwned bool
 	DisplayName      string
 	Icon             string
 	Color            string
@@ -42,10 +44,13 @@ const clusterCols = `id, team_id, display_name, icon, color, environment, defaul
 func scanCluster(row pgx.Row) (*Cluster, error) {
 	var c Cluster
 	var added time.Time
-	if err := row.Scan(&c.ID, &c.TeamID, &c.DisplayName, &c.Icon, &c.Color, &c.Environment, &c.DefaultNamespace,
+	var teamID sql.NullString
+	if err := row.Scan(&c.ID, &teamID, &c.DisplayName, &c.Icon, &c.Color, &c.Environment, &c.DefaultNamespace,
 		&c.ContextName, &c.Mode, &c.ArgoURL, &added); err != nil {
 		return nil, err
 	}
+	c.TeamID = teamID.String
+	c.OrganizationOwned = !teamID.Valid
 	c.AddedAt = added.UTC().Format(time.RFC3339)
 	return &c, nil
 }
@@ -54,7 +59,7 @@ func scanCluster(row pgx.Row) (*Cluster, error) {
 func (c *Clusters) List() ([]Cluster, error) {
 	ctx, cancel := opCtx()
 	defer cancel()
-	rows, err := c.s.pool.Query(ctx, `SELECT `+clusterCols+` FROM clusters ORDER BY added_at, id`)
+	rows, err := c.s.pool.Query(ctx, `SELECT `+clusterCols+` FROM clusters WHERE org_id=$1 ORDER BY added_at, id`, c.s.orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +79,7 @@ func (c *Clusters) List() ([]Cluster, error) {
 func (c *Clusters) Get(id string) (*Cluster, error) {
 	ctx, cancel := opCtx()
 	defer cancel()
-	cl, err := scanCluster(c.s.pool.QueryRow(ctx, `SELECT `+clusterCols+` FROM clusters WHERE id = $1`, id))
+	cl, err := scanCluster(c.s.pool.QueryRow(ctx, "SELECT "+clusterCols+" FROM clusters WHERE id = $1 AND org_id = $2", id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %q", ErrClusterNotFound, id)
 	}
@@ -87,7 +92,7 @@ func (c *Clusters) Kubeconfig(id string) ([]byte, error) {
 	defer cancel()
 	var ct []byte
 	var keyID string
-	err := c.s.pool.QueryRow(ctx, `SELECT kubeconfig_enc, key_id FROM clusters WHERE id = $1`, id).Scan(&ct, &keyID)
+	err := c.s.pool.QueryRow(ctx, `SELECT kubeconfig_enc, key_id FROM clusters WHERE id = $1 AND org_id = $2`, id, c.s.orgID).Scan(&ct, &keyID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %q", ErrClusterNotFound, id)
 	}
@@ -106,7 +111,7 @@ func (c *Clusters) Secret(id string) ([]byte, error) {
 	defer cancel()
 	var ct []byte
 	var keyID string
-	err := c.s.pool.QueryRow(ctx, `SELECT secret_enc, secret_key_id FROM clusters WHERE id = $1`, id).Scan(&ct, &keyID)
+	err := c.s.pool.QueryRow(ctx, `SELECT secret_enc, secret_key_id FROM clusters WHERE id = $1 AND org_id = $2`, id, c.s.orgID).Scan(&ct, &keyID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("%w: %q", ErrClusterNotFound, id)
 	}
@@ -135,9 +140,17 @@ func (c *Clusters) SaveWithSecret(cl *Cluster, kubeconfig, secret []byte) error 
 	if mode == "" {
 		mode = "kubeconfig"
 	}
+	if c.s.orgID == "" || (cl.OrganizationOwned && cl.TeamID != "") {
+		return fmt.Errorf("invalid cluster owner")
+	}
 	team := cl.TeamID
-	if team == "" {
+	if cl.OrganizationOwned {
+		team = ""
+	} else if team == "" {
 		team = c.s.teamID
+	}
+	if team == "" && !cl.OrganizationOwned {
+		return fmt.Errorf("cluster Team owner is required")
 	}
 	added := time.Now()
 	if cl.AddedAt != "" {
@@ -171,9 +184,9 @@ func (c *Clusters) SaveWithSecret(cl *Cluster, kubeconfig, secret []byte) error 
 				context_name = $7, mode = $8, argo_url = $11, updated_at = now(),
 				secret_enc = COALESCE($9::bytea, secret_enc),
 				secret_key_id = CASE WHEN $9::bytea IS NULL THEN secret_key_id ELSE $10::text END
-			WHERE id = $1`,
+			WHERE id = $1 AND org_id = $12`,
 			cl.ID, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
-			secEnc, secKeyID, cl.ArgoURL)
+			secEnc, secKeyID, cl.ArgoURL, c.s.orgID)
 		if err != nil {
 			return clusterErr(cl, err)
 		}
@@ -181,18 +194,22 @@ func (c *Clusters) SaveWithSecret(cl *Cluster, kubeconfig, secret []byte) error 
 			return nil
 		}
 	}
-	_, err = c.s.pool.Exec(ctx, `
-		INSERT INTO clusters (id, team_id, display_name, icon, color, environment, default_namespace, context_name, mode,
+	tag, err := c.s.pool.Exec(ctx, `
+		INSERT INTO clusters (id, org_id, team_id, display_name, icon, color, environment, default_namespace, context_name, mode,
 			kubeconfig_enc, key_id, secret_enc, secret_key_id, added_at, argo_url)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name, icon = EXCLUDED.icon, color = EXCLUDED.color,
 			environment = EXCLUDED.environment, default_namespace = EXCLUDED.default_namespace,
 			context_name = EXCLUDED.context_name, mode = EXCLUDED.mode, argo_url = EXCLUDED.argo_url, updated_at = now(),
 			kubeconfig_enc = EXCLUDED.kubeconfig_enc, key_id = EXCLUDED.key_id,
 			secret_enc = COALESCE(EXCLUDED.secret_enc, clusters.secret_enc),
-			secret_key_id = CASE WHEN EXCLUDED.secret_enc IS NULL THEN clusters.secret_key_id ELSE EXCLUDED.secret_key_id END`,
-		cl.ID, team, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
+			secret_key_id = CASE WHEN EXCLUDED.secret_enc IS NULL THEN clusters.secret_key_id ELSE EXCLUDED.secret_key_id END
+		WHERE clusters.org_id = EXCLUDED.org_id`,
+		cl.ID, c.s.orgID, team, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
 		enc, keyID, secEnc, secKeyID, added, cl.ArgoURL)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrClusterNotFound
+	}
 	return clusterErr(cl, err)
 }
 
@@ -213,6 +230,6 @@ func (c *Clusters) Delete(id string) error {
 	ctx, cancel := opCtx()
 	defer cancel()
 	defer c.s.invalidateAccess()
-	_, err := c.s.pool.Exec(ctx, `DELETE FROM clusters WHERE id = $1`, id)
+	_, err := c.s.pool.Exec(ctx, `DELETE FROM clusters WHERE id = $1 AND org_id = $2`, id, c.s.orgID)
 	return err
 }
