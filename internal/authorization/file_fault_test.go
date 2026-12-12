@@ -26,7 +26,7 @@ var (
 
 func fGrant(id, mut string) Grant {
 	return Grant{
-		ID: id, Principal: identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "tp-1", OrgID: "org-a", TeamID: "team-a"},
+		ID: id, Principal: identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "tp-1", OrgID: "org-a", TeamID: "team-a"}, PrincipalRevision: 1,
 		Actions: []OperationAction{{OperationID: "workload", ActionID: "restart"}},
 		Targets: TargetScope{OrgID: "org-a", ClusterIDs: []string{"c-1"}}, State: GrantActive,
 		ExpiresAt: fbase.Add(time.Hour), CreatedBy: factor, LastMutationID: mut, LastAuditEventID: "ev-" + mut,
