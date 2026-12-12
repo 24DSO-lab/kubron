@@ -494,3 +494,45 @@ func TestDesktopRevalidatorDeniesMissingCommittedTargetSnapshot(t *testing.T) {
 	}
 	mustDeny(t, "missing immutable target snapshot", f.full())
 }
+
+
+func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *testing.T) {
+	p := plan.Plan{Payload: plan.Payload{
+		CatalogVersion: "catalog-1",
+		Target: plan.TargetBinding{TargetGroupID: "group-1", TargetGroupRevision: 2},
+		Identities: []plan.IdentityBinding{{
+			Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzZXJ2aWNlLTE",
+			PrincipalRevision: 3, CredentialBindingRef: "binding-1", CredentialBindingRevision: 4,
+			CredentialVersion: 5, ClusterID: "cluster-1",
+		}},
+		Revisions: plan.RevisionVector{
+			FenceDomain: "local", FenceRevision: 7,
+			Items: []plan.Revision{
+				{Domain: "grant", Ref: "grant-1", Value: 9},
+				{Domain: "delegation", Ref: "delegation-1", Value: 10},
+			},
+		},
+	}}
+	expected, userID, rbacDigest, err := expectedDesktopRevisions(p, "catalog-1")
+	if err != nil {
+		t.Fatalf("expectedDesktopRevisions: %v", err)
+	}
+	if userID != "" || rbacDigest != "" {
+		t.Fatalf("technical identity unexpectedly depends on local-user facts: user=%q rbac=%q", userID, rbacDigest)
+	}
+	for key, want := range map[string]uint64{
+		"technical-principal/c2VydmljZQBzZXJ2aWNlLTE": 3,
+		"technical-binding/binding-1":                 4,
+		"technical-credential/cluster-1":              5,
+		"grant/grant-1":                               9,
+		"delegation/delegation-1":                     10,
+	} {
+		if expected[key] != want {
+			t.Fatalf("revision %s = %d, want %d", key, expected[key], want)
+		}
+	}
+	p.Payload.Revisions.Items = []plan.Revision{{Domain: "delegation", Ref: "delegation-1", Value: 10}}
+	if _, _, _, err := expectedDesktopRevisions(p, "catalog-1"); err == nil {
+		t.Fatal("technical Plan without a grant revision was accepted")
+	}
+}
