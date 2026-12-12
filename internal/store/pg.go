@@ -110,6 +110,7 @@ func toPG(m *k8s.ClusterMeta) *pgstore.Cluster {
 	return &pgstore.Cluster{
 		ID: m.ID, DisplayName: m.DisplayName, Icon: m.Icon, Color: m.Color, Environment: m.Environment,
 		DefaultNamespace: m.DefaultNamespace, ContextName: m.ContextName, AddedAt: m.AddedAt, TeamID: m.TeamID,
+		OrganizationOwned: m.OrganizationOwned,
 		Mode: m.Mode, ArgoURL: m.ArgoURL,
 	}
 }
@@ -120,6 +121,7 @@ func toMeta(c *pgstore.Cluster) k8s.ClusterMeta {
 	return k8s.ClusterMeta{
 		ID: c.ID, DisplayName: c.DisplayName, Icon: c.Icon, Color: c.Color, Environment: c.Environment,
 		DefaultNamespace: c.DefaultNamespace, ContextName: c.ContextName, AddedAt: c.AddedAt, TeamID: c.TeamID,
+		OrganizationOwned: c.OrganizationOwned,
 		Mode: c.Mode, ArgoURL: c.ArgoURL,
 	}
 }
