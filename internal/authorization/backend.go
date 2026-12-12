@@ -84,8 +84,8 @@ type TargetFacts struct {
 }
 
 // OwnershipResolver возвращает ТЕКУЩИЕ факты владения целью. Контракт ошибок: ErrNotFound — цель неизвестна;
-// ErrUnavailable (или любая иная ошибка) — каталог недоступен/неоднозначен. Результат обязан указывать ровно
-// одну Organization и либо одну Team, либо Organization-owned Cluster с пустым TeamID.
+// ErrUnavailable (или любая иная ошибка) — каталог недоступен/неоднозначен. OwnerKind обязателен:
+// Organization требует пустой TeamID; Team требует непустой TeamID. Пустой TeamID без OwnerKind — Deny.
 //
 // Это порт authorization. Он отличен от identity.ClusterOwnerResolver: адаптеры могут читать один каталог,
 // но контракты не взаимозаменяемы. Резолвер не оценивает grants, delegation, Kubernetes RBAC и credentials.
