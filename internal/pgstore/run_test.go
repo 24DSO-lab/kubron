@@ -464,12 +464,17 @@ func TestPostgresCancelAndClaimShareRunSerializationBoundary(t *testing.T) {
 	go func() { defer wg.Done(); _, claimErr = r2.ClaimStep(context.Background(), claim) }()
 	go func() { defer wg.Done(); _, cancelErr = r1.RequestCancel(context.Background(), cancel) }()
 	wg.Wait()
-	if errors.Is(cancelErr, runDomain.ErrVersionConflict) && claimErr == nil {
+	if (errors.Is(cancelErr, runDomain.ErrVersionConflict) || errors.Is(cancelErr, runDomain.ErrInvalidTransition)) && claimErr == nil {
+		// ClaimStep may win the Run row lock and advance UpdatedAt after this test
+		// constructed the cancellation command. Retry with a fresh version and
+		// timestamp so the test exercises the serialized cancellation outcome,
+		// rather than submitting a stale command timestamp.
 		currentRun, getErr := r1.GetRun(context.Background(), owner, runID)
 		if getErr != nil {
 			t.Fatal(getErr)
 		}
 		cancel.ExpectedVersion = currentRun.Version()
+		cancel.RequestedAt = time.Now().UTC()
 		cancel.CommandID = "cancel-run-after-start"
 		cancel.CommandDigest, err = runDomain.CancelRunCommandDigest(cancel)
 		if err != nil {
