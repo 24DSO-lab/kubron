@@ -120,6 +120,30 @@ func (r desktopAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref 
 	return facts, nil
 }
 
+type desktopIdentityStateReader struct{ identities *identity.Service }
+
+func (r desktopIdentityStateReader) GetPrincipalState(ctx context.Context, principal identity.PrincipalRef) (identity.IdentityState, error) {
+	if r.identities == nil {
+		return "", authorization.ErrUnavailable
+	}
+	current, err := r.identities.Resolve(ctx, principal)
+	if err != nil {
+		return "", err
+	}
+	return current.State, nil
+}
+
+func (r desktopIdentityStateReader) GetPrincipalRevision(ctx context.Context, principal identity.PrincipalRef) (uint64, error) {
+	if r.identities == nil {
+		return 0, authorization.ErrUnavailable
+	}
+	current, err := r.identities.Resolve(ctx, principal)
+	if err != nil {
+		return 0, err
+	}
+	return current.Revision, nil
+}
+
 type desktopPrincipalOwners struct {
 	identities interface {
 		ResolveByID(context.Context, identity.PrincipalKind, string) (identity.Identity, error)
@@ -187,7 +211,7 @@ func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder a
 	grants, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: graph.Authorization, Delegations: graph.Authorization,
 		Owners:          desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: owners, coord: graph.Coord},
-		Principals:      authorization.NewIdentityStateReader(ids),
+		Principals:      desktopIdentityStateReader{identities: ids},
 		PrincipalOwners: desktopPrincipalOwners{identities: ids},
 		Actions:         desktopActionFactsResolver{catalog: a.planCatalog},
 		Outcomes:        outcomes, Clock: authorization.ClockFunc(time.Now),
