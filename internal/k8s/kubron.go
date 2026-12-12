@@ -250,8 +250,13 @@ func addClusterFromData(data []byte, settings ClusterSettings, teamID string) (*
 	if err := clusterStore.Save(meta, data); err != nil {
 		return nil, err
 	}
-
-	return meta, nil
+	// The service store may apply the legacy default-Team owner. Return the trusted persisted metadata,
+	// not the pre-save request object, so callers never confuse an omitted TeamID with Organization ownership.
+	stored, err := clusterStore.Get(id)
+	if err != nil || stored == nil {
+		return nil, errors.New("cluster was saved but its trusted owner could not be reloaded")
+	}
+	return stored, nil
 }
 
 func DeleteCluster(id string) error {
