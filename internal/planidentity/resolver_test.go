@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
@@ -300,11 +300,15 @@ func TestResolverRequiresSnapshotAndIdentityResolvers(t *testing.T) {
 		t.Fatal("missing snapshot resolver accepted")
 	}
 	snapshots := snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return target.TargetSnapshot{}, nil })
-	identities := planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) { return identity.PrincipalRef{}, nil })
+	identities := planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) {
+		return identity.PrincipalRef{}, nil
+	})
 	if _, _, _, err := NewResolver(snapshots, identities, nil, nil).ResolvePlanCall(context.Background(), p, c); !errors.Is(err, ErrNoClusterOwnerResolver) {
 		t.Fatalf("missing cluster owner resolver accepted: %v", err)
 	}
-	owners := clusterOwnerResolverFunc(func(context.Context, string) (target.ClusterOwner, error) { return target.ClusterOwner{OrgID: "org-1"}, nil })
+	owners := clusterOwnerResolverFunc(func(context.Context, string) (target.ClusterOwner, error) {
+		return target.ClusterOwner{OrgID: "org-1"}, nil
+	})
 	if _, _, _, err := NewResolver(snapshots, identities, owners, nil).ResolvePlanCall(context.Background(), p, c); !errors.Is(err, ErrNoGrantEvaluator) {
 		t.Fatalf("missing grant evaluator accepted: %v", err)
 	}
