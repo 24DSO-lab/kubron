@@ -11,6 +11,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/clusterhealth"
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -18,6 +19,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/pfproxy"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/readiness"
 	"github.com/24DSO-lab/kubron/internal/replicaevents"
 	"github.com/24DSO-lab/kubron/internal/signin"
@@ -95,9 +97,11 @@ type App struct {
 
 	// planService is the Desktop/File immutable planning service. It remains unavailable unless
 	// the shared Phase 3 graph, built-in catalog, local session and trusted facts resolver are ready.
-	planService   *plan.Service
-	planErr       error
-	planCatalog   *actioncatalog.Catalog
+	planService         *plan.Service
+	planErr             error
+	planCatalog         *actioncatalog.Catalog
+	planTrustedIdentity *planidentity.TrustedResolver
+	planGrantEvaluator  authorization.Evaluator
 	criticalAudit audit.CriticalRecorder
 	webPlan       bool
 	sessionView   bool
