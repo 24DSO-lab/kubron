@@ -61,10 +61,10 @@ func TestClustersDatabaseRejectsOwnershipTransferWithinOrganization(t *testing.T
 		s.teamID, "immutable-org-owner", s.orgID); err == nil {
 		t.Fatal("database allowed Organization-owned Cluster to become Team-owned")
 	}
-	var teamID *string
-	if err := s.pool.QueryRow(ctx, `SELECT team_id FROM clusters WHERE id=$1 AND org_id=$2`,
-		"immutable-org-owner", s.orgID).Scan(&teamID); err != nil || teamID != nil {
-		t.Fatalf("Organization owner changed after rejected transfer: teamID=%v err=%v", teamID, err)
+	var organizationOwned bool
+	if err := s.pool.QueryRow(ctx, `SELECT team_id IS NULL FROM clusters WHERE id=$1 AND org_id=$2`,
+		"immutable-org-owner", s.orgID).Scan(&organizationOwned); err != nil || !organizationOwned {
+		t.Fatalf("Organization owner changed after rejected transfer: organizationOwned=%v err=%v", organizationOwned, err)
 	}
 }
 
