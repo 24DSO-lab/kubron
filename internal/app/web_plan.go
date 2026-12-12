@@ -240,9 +240,9 @@ func (a *App) initWebPlan() {
 	authzBackend := pg.AuthorizationBackend()
 	grants, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: authzBackend, Delegations: authzBackend, Owners: webAuthorizationOwners{app: a, owners: owners},
-		Principals: webIdentityStateReader{identities: identityService},
+		Principals:      webIdentityStateReader{identities: identityService},
 		PrincipalOwners: webIdentityStateReader{identities: identityService},
-		Actions:    webActionFactsResolver{catalog: a.planCatalog}, Outcomes: outcomes, Clock: authorization.ClockFunc(time.Now),
+		Actions:         webActionFactsResolver{catalog: a.planCatalog}, Outcomes: outcomes, Clock: authorization.ClockFunc(time.Now),
 	})
 	if err != nil {
 		fail(err)
