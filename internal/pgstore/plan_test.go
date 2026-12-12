@@ -187,7 +187,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 			}
 			return scope
 		}(),
-		State:   authorization.GrantActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
+		State: authorization.GrantActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedBy: actor, LastMutationID: "grant-mutation-" + id, LastAuditEventID: grantAuditID,
 	}
 	if err := grant.Validate(); err != nil {
@@ -2050,7 +2050,6 @@ func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
 		}
 	})
 }
-
 
 
 func TestPostgresPlanCommitRejectsOrganizationGrantChangedAfterDraft(t *testing.T) {
