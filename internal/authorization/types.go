@@ -440,18 +440,18 @@ const (
 // Grant — явное разрешение техническому principal'у на точные пары действий над целями. Не наследуется от
 // создателя/администратора/команды. Явных Deny нет.
 type Grant struct {
-	ID               string
-	Principal        identity.PrincipalRef
+	ID                string
+	Principal         identity.PrincipalRef
 	PrincipalRevision uint64 // exact technical identity revision authorized by this Grant
-	Actions          []OperationAction
-	Targets          TargetScope
-	Constraints      ConstraintSet
-	State            GrantState
-	Revision         uint64
-	ExpiresAt        time.Time // исключительно: при now >= ExpiresAt grant не действует
-	CreatedBy        identity.ActorRef
-	LastMutationID   string
-	LastAuditEventID string
+	Actions           []OperationAction
+	Targets           TargetScope
+	Constraints       ConstraintSet
+	State             GrantState
+	Revision          uint64
+	ExpiresAt         time.Time // исключительно: при now >= ExpiresAt grant не действует
+	CreatedBy         identity.ActorRef
+	LastMutationID    string
+	LastAuditEventID  string
 }
 
 // canon — каноническая форма метки времени: UTC без monotonic-части.
@@ -573,14 +573,14 @@ type Delegation struct {
 	ServicePrincipal  identity.PrincipalRef
 	PrincipalRevision uint64 // exact technical identity revision authorized by this Delegation
 	Actions           []OperationAction
-	Targets          TargetScope
-	Constraints      ConstraintSet
-	State            DelegationState
-	Revision         uint64
-	ExpiresAt        time.Time // исключительно
-	CreatedBy        identity.ActorRef
-	LastMutationID   string
-	LastAuditEventID string
+	Targets           TargetScope
+	Constraints       ConstraintSet
+	State             DelegationState
+	Revision          uint64
+	ExpiresAt         time.Time // исключительно
+	CreatedBy         identity.ActorRef
+	LastMutationID    string
+	LastAuditEventID  string
 }
 
 // Canonical — глубокая каноническая копия (см. Grant.Canonical).
