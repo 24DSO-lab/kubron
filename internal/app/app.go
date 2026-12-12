@@ -8,76 +8,34 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/actioncatalog"
-	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"github.com/24DSO-lab/kubron/internal/clusterhealth"
-	"github.com/24DSO-lab/kubron/internal/credential"
-	"github.com/24DSO-lab/kubron/internal/incident"
 	"github.com/24DSO-lab/kubron/internal/k8s"
-	"github.com/24DSO-lab/kubron/internal/pfproxy"
 	"github.com/24DSO-lab/kubron/internal/plan"
-	"github.com/24DSO-lab/kubron/internal/readiness"
-	"github.com/24DSO-lab/kubron/internal/replicaevents"
 	"github.com/24DSO-lab/kubron/internal/signin"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
-	"github.com/24DSO-lab/kubron/internal/update"
 )
 
 type App struct {
-	platform           Platform
-	k8sMgr             *k8s.Manager
-	pfMgr              *k8s.PortForwardManager
-	audit              *audit.Logger
-	auth               *auth.Service // nil, если хранилище пользователей не открылось (см. authErr)
-	authErr            error
-	dir                auth.Directory // команды и участники; nil вне сервисного режима
-	store              store.Store    // общее хранилище настроек и данных
-	fileProcessLock    interface{ Close() error }
-	runRuntime         *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
-	fileOwnershipErr   error
-	webOIDCRedirectURL string // публичный callback URL; задаётся серверной оболочкой до запуска
-	// updates — проверка новых версий (ADR-0028). Один на процесс: виды веб-сессий копируют указатель с корневого
-	// экземпляра. nil — оболочка проверку не подключала (тесты).
-	updates *update.Checker
-	// incidents — сервис расследований Kubron Intelligence (ADR-0024); один на процесс, виды веб-сессий копируют
-	// указатель. nil — оболочка сервис не подключала (тесты): методы Incident* отвечают ошибкой.
-	incidents *incident.Service
+	// processDeps — зависимости уровня процесса: общие для корня и всех видов веб-сессий (см. app_deps.go).
+	processDeps
+
+	// ── Принадлежат только корневому экземпляру: вид их не получает ───────────────────────────────────────────
+	fileProcessLock  interface{ Close() error }
+	fileOwnershipErr error
+	runRuntime       *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
+
+	// ── Принадлежат виду: корень и каждая веб-сессия имеют свои (NewSessionView создаёт их заново) ──────────────
+	k8sMgr *k8s.Manager // активный кластер, терминалы, логи вида; пул подключений общий
+	pfMgr  *k8s.PortForwardManager
+	auth   *auth.Service // nil, если хранилище пользователей не открылось (см. authErr)
+	conn   *signin.State // состояние входов этого вида
+	// desktopSSO — локальные настройки и активный native OIDC flow (только Wails); изменяемое состояние с mutex.
+	desktopSSO *desktopSSOState
 	// sessionID — веб-сессия владельца вида (пусто у корневого экземпляра и в десктопе).
 	sessionID string
-	// Port-forward в вебе (ADR-0017): режим и прокси; задаются до создания видов (SetPortForwardMode/Proxy).
-	pfMode    string
-	pfService *pfproxy.Service
-	// Сообщения между репликами (ADR-0016): publish отправляет их другим репликам (nil — реплика одна),
-	// health — монитор проверок кластеров (для немедленного чтения результатов лидера).
-	publish func(replicaevents.Message)
-	health  *clusterhealth.Monitor
-	// replicaID — идентификатор этой реплики (ADR-0016): потоки терминала и логов несут его в идентификаторе, чужие
-	// отклоняются. Пусто — реплика одна (десктоп, режим без PostgreSQL): идентификаторы принимаются любые.
-	replicaID string
-	// interactive — отключённые администратором терминалы и оболочка узла (KUBRON_DISABLE_*).
-	interactive InteractivePolicy
-	// broker — вход в кластеры (ADR-0018); nil — старый путь без вызовов. conn — состояние входов этого вида.
-	broker credential.Broker
-	// desktopSSO — локальные настройки и активный native OIDC flow (только Wails).
-	desktopSSO *desktopSSOState
-	// gkeOAuth — хранилище настройки OAuth-клиента Google (только десктоп); gkeOAuthActive — клиент, с которым
-	// собран запущенный broker.
-	// readiness — Upgrade Readiness (ADR-0025); readinessErr — почему сервис не создан. Виды веб-сессий делят сервис.
-	readiness      *readiness.Service
-	readinessErr   error
-	gkeOAuth       *GKEOAuthStore
-	gkeOAuthActive string
-	conn           *signin.State
-	bugReport      *bugReportService // доставка отчётов «Сообщить об ошибке»: почта, relay, очередь (десктоп)
-	rev            *revocations      // отозванные личные входы реплики; общий для всех видов
-	// limitUser и limitIDP ограничивают попытки AnswerChallenge на пользователя и на провайдера входа; nil — без лимита.
-	limitUser, limitIDP AttemptLimiter
-	// finish подменяется в тестах: подключение и проверка кластера после успешного входа.
-	finish func(clusterID string) error
 	// base — контекст жизни вида: у корневого вида это контекст startup (до остановки ядра), у веб-сессии —
 	// дочерний контекст, который отменяет ReleaseView. nil — без отмены (тесты). См. opCtx.
 	base   context.Context
@@ -95,14 +53,12 @@ type App struct {
 
 	// planService is the Desktop/File immutable planning service. It remains unavailable unless
 	// the shared Phase 3 graph, built-in catalog, local session and trusted facts resolver are ready.
-	planService   *plan.Service
-	planErr       error
-	planCatalog   *actioncatalog.Catalog
-	criticalAudit audit.CriticalRecorder
-	webPlan       bool
-	sessionView   bool
-	planCtx       context.Context
-	planCancel    context.CancelFunc
+	planService *plan.Service
+	planErr     error
+	webPlan     bool
+	sessionView bool
+	planCtx     context.Context
+	planCancel  context.CancelFunc
 }
 
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:

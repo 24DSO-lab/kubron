@@ -147,3 +147,27 @@ func TestCallOnTargetValidation(t *testing.T) {
 		t.Error("nil is the shared instance (no user): a login error was expected")
 	}
 }
+
+// Вид не создан (ядро остановлено, ошибка сборки): вход отклоняется, а не выполняется на общем экземпляре.
+func TestLoginIsRefusedWhenTheViewCannotBeCreated(t *testing.T) {
+	f := newViewFixture(t, false)
+	g := &Guard{Sessions: f.ss, TrustProxy: true}
+	g.NewView = func(string) any { return nil }
+	d, err := NewDispatcher(f.def, []string{"Login", "Logout", "AuthStatus", "Add"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(d, nil, g)
+
+	rec, rep := call(h, "Login", `["ann","pw"]`, nil, "")
+
+	if rec.Code != http.StatusServiceUnavailable || rep.Error == nil || rep.Error.Code != "unavailable" {
+		t.Fatalf("status %d, error %+v", rec.Code, rep.Error)
+	}
+	if f.def.user != nil {
+		t.Fatal("the shared instance must not get a user when a view cannot be created")
+	}
+	if len(f.ss.Views()) != 0 {
+		t.Fatal("no session may be opened")
+	}
+}

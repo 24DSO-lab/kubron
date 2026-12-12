@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Stricter browser Origin check:** the web server now compares the scheme, host and port of `Origin` with the request (default ports are normalised) for RPC, `/api/session`, `/api/ws` and terminals. The request scheme comes from TLS or, only with `KUBRON_TRUST_PROXY=1` (and a listed peer when `KUBRON_TRUSTED_PROXIES` is set), from `X-Forwarded-Proto`; untrusted proxy headers are ignored. If TLS ends on a proxy, enable `KUBRON_TRUST_PROXY`, otherwise browser requests are rejected with `forbidden_origin` (ADR-0069).
+- **Web session views no longer inherit root-only state:** a session view is now built from an explicit set of process-level dependencies instead of a copy of the whole core, so Desktop SSO state, the Run Engine, the file-root lock and the plan context are never shared with the root or other sessions. If a view cannot be created, sign-in over RPC answers `503 unavailable` instead of running on the shared instance (ADR-0070).
 
 ### Improved
 

@@ -2,7 +2,7 @@
 
 - Статус: принято; Phase 4 — **Implemented** в `refactor` (PR #368 merged); Phase 5 — **Architecture Frozen / Lane D0 In Progress**; D1 infrastructure integrated in `refactor`; независимый Security Review Phase 4 — **Accepted**.
 - Дата: 2026-11-28
-- Связано: ADR-0035…0051, ADR-0070
+- Связано: ADR-0035…0051, ADR-0071
 
 ## Контекст
 
@@ -187,7 +187,7 @@ This ADR records the verified evidence and current Phase 4 status. PR #368 is me
 
 ## Phase 5 architecture freeze and exit gates (2026-12-10)
 
-**Phase 5 status: Architecture Frozen. Lane D0 (ADR-0070) is In Progress and is a prerequisite for Lane D3.** D1 infrastructure is integrated in `refactor`; D3 must rebase/revalidate against the accepted D0 ownership and authorization contract before continuing. This section remains the phase contract and acceptance gate; it does not register or enable any write Action. The production execution allowlist remains empty.
+**Phase 5 status: Architecture Frozen. Lane D0 (ADR-0071) is In Progress and is a prerequisite for Lane D3.** D1 infrastructure is integrated in `refactor`; D3 must rebase/revalidate against the accepted D0 ownership and authorization contract before continuing. This section remains the phase contract and acceptance gate; it does not register or enable any write Action. The production execution allowlist remains empty.
 
 ### 1. Verified infrastructure baseline
 

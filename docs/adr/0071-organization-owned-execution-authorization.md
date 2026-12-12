@@ -1,4 +1,4 @@
-# ADR-0070: Organization-owned Execution Authorization
+# ADR-0071: Organization-owned Execution Authorization
 
 - Status: In Progress
 - Date: 2026-12-12

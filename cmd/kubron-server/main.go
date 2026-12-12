@@ -210,7 +210,10 @@ func main() {
 	sessions.Backend, sessions.ReplicaID = sessionBackend, replicaID
 	// Сессия открыта на другой реплике: вид строится заново (пользователь без пароля, кластер — при первом запросе).
 	sessions.Restore = func(rec websession.Record) (any, error) {
-		v := app.NewSessionView(core, rec.Source)
+		v, err := app.OpenSessionView(core, rec.Source)
+		if err != nil {
+			return nil, err
+		}
 		if err := app.ResumeView(v, rec.UserID, rec.LastActive); err != nil {
 			app.ReleaseView(v)
 			return nil, err
@@ -241,7 +244,14 @@ func main() {
 		startEvents = setupReplicaEvents(ctx, notifier, pgStore, core, sessions, replicaID, enforceAccess)
 	}
 	pf := setupPortForward(cfg, core, sessions, replicaID)
-	guard.NewView = func(src string) any { return app.NewSessionView(core, src) }
+	guard.NewView = func(src string) any {
+		v, err := app.OpenSessionView(core, src)
+		if err != nil {
+			slog.Error("session view was not created", "error", err)
+			return nil // нетипизированный nil: вход отклоняется, общий экземпляр не подставляется
+		}
+		return v
+	}
 	guard.Bind = func(v any, id string) { app.BindView(v.(*app.App), id) }
 	guard.ActiveCluster = func(v any) string { return app.ViewActiveCluster(v.(*app.App)) }
 	guard.RestoreCluster = func(v any, id string) error { return app.RestoreActiveCluster(v.(*app.App), id) }
