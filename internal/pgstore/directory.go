@@ -200,6 +200,9 @@ func (d directory) MoveCluster(clusterID, teamID string) error {
 		if isUnique(err) { // в целевой команде уже есть кластер с таким именем
 			return ErrConflict
 		}
+		if pgCode(err) == "23514" { // D0: владелец кластера неизменяем
+			return ErrConflict
+		}
 		if err != nil {
 			return err
 		}
