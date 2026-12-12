@@ -22,14 +22,16 @@ type Authorizer interface {
 	ResolveOwnerAndAuthorizePlan(ctx context.Context, actor ActorRef, requested OwnerScope, action string) (OwnerScope, error)
 }
 
-// TargetSelection is an untrusted reference to the immutable snapshot selected by the caller.
-// It carries no ownership, digest, group, or revision assertion.
+// TargetSelection contains only untrusted selectors supplied by the caller. PrincipalRef is
+// a lookup hint, never a trusted identity assertion; the facts resolver must resolve the principal,
+// binding, ownership, revisions, credential version and grants from trusted sources.
 type TargetSelection struct {
 	SnapshotRef string
+	PrincipalRef string
 }
 
 func (s TargetSelection) Validate() error {
-	if !validID(s.SnapshotRef) {
+	if !validID(s.SnapshotRef) || (s.PrincipalRef != "" && !validID(s.PrincipalRef)) {
 		return invalid("target_selection")
 	}
 	return nil
