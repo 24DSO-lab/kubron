@@ -149,7 +149,7 @@ func TestWebNoApplicablePolicyRemainsObserveAndDeny(t *testing.T) {
 
 type webFactsAuditStub struct{}
 
-func (webFactsAuditStub) AppendIntent(context.Context, audit.CriticalIntent) error { return nil }
+func (webFactsAuditStub) AppendIntent(context.Context, audit.CriticalIntent) error   { return nil }
 func (webFactsAuditStub) AppendOutcome(context.Context, audit.CriticalOutcome) error { return nil }
 func (webFactsAuditStub) GetOutcome(_ context.Context, _ string, eventID string) (audit.CriticalOutcome, error) {
 	return audit.CriticalOutcome{EventID: eventID, Result: audit.CriticalSucceeded}, nil
@@ -179,7 +179,9 @@ func (s webFactsPrincipalStoreStub) Put(context.Context, credential.Record, int6
 	return credential.Meta{}, credential.ErrInvalidKey
 }
 func (s webFactsPrincipalStoreStub) Delete(context.Context, credential.Key) error { return nil }
-func (s webFactsPrincipalStoreStub) DeleteIfVersion(context.Context, credential.Key, int64) error { return nil }
+func (s webFactsPrincipalStoreStub) DeleteIfVersion(context.Context, credential.Key, int64) error {
+	return nil
+}
 func (s webFactsPrincipalStoreStub) List(context.Context, string) ([]credential.Meta, error) {
 	return nil, nil
 }
@@ -237,7 +239,7 @@ func webFactsTechnicalIdentityFixture(t *testing.T, principal identity.Principal
 func TestWebTechnicalIdentityUsesIndependentTeamOwnerForOrganizationPlan(t *testing.T) {
 	principal := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-1", OrgID: "org-1", TeamID: "team-1"}
 	meta := credential.Meta{
-		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"},
+		Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"},
 		Kind: credential.KindStatic, Version: 7, UpdatedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC),
 		KeyID: "master-key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "audit-credential-1",
 	}
@@ -260,7 +262,7 @@ func TestWebTechnicalIdentityRejectsCredentialForDifferentPrincipal(t *testing.T
 	principal := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-1", OrgID: "org-1", TeamID: "team-1"}
 	other := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-2", OrgID: "org-1", TeamID: "team-1"}
 	meta := credential.Meta{
-		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: other, BindingID: "binding-1"},
+		Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: other, BindingID: "binding-1"},
 		Kind: credential.KindStatic, Version: 7, UpdatedAt: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC),
 		KeyID: "master-key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "audit-credential-1",
 	}
