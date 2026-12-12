@@ -47,7 +47,7 @@ func testResolver(snapshots SnapshotResolver, identities TrustedIdentityResolver
 				req.Target.ClusterID != "cluster-1" || req.Target.UID != "uid-1" {
 				return authorization.GrantDecision{}, authorization.ErrInvalid
 			}
-			return authorization.GrantDecision{Granted: true, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{1}}, nil
+			return authorization.GrantDecision{Granted: true, PrincipalRevision: 3, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{1}}, nil
 		}))
 }
 
@@ -194,7 +194,7 @@ func TestResolverAllowsOrganizationPlanWithTeamPrincipalOnItsOwnTeamCluster(t *t
 			if req.Target.ClusterID != "cluster-1" {
 				t.Fatalf("unexpected TeamPrincipal target: %+v", req.Target)
 			}
-			return authorization.GrantDecision{Granted: true, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{1}}, nil
+			return authorization.GrantDecision{Granted: true, PrincipalRevision: 3, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{1}}, nil
 		}),
 	)
 	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); err != nil {
@@ -305,9 +305,13 @@ func TestGrantDecisionMustMatchCommittedGrantAndDelegationRevisions(t *testing.T
 		want     bool
 	}{
 		{name: "exact revisions", decision: authorization.GrantDecision{
-			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			PrincipalRevision: 3, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
 			DelegationID: "delegation-1", DelegationRevision: 5,
 		}, want: true},
+		{name: "changed principal revision", decision: authorization.GrantDecision{
+			PrincipalRevision: 4, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}},
 		{name: "updated Organization Grant", decision: authorization.GrantDecision{
 			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{4},
 			DelegationID: "delegation-1", DelegationRevision: 5,
@@ -333,7 +337,7 @@ func TestGrantDecisionMustMatchCommittedGrantAndDelegationRevisions(t *testing.T
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := grantDecisionMatchesPlan(tc.decision, vector); got != tc.want {
+			if got := grantDecisionMatchesPlan(tc.decision, vector, 3); got != tc.want {
 				t.Fatalf("grantDecisionMatchesPlan() = %t, want %t", got, tc.want)
 			}
 		})
