@@ -395,9 +395,9 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			var clusterOwned bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS(
-				SELECT 1 FROM clusters c JOIN teams t ON t.id=c.team_id
-				WHERE c.id=$1 AND t.org_id=$2 AND ($3='' OR t.id=$3))`,
-				clusterID, owner.OrganizationID, owner.TeamID).Scan(&clusterOwned); err != nil {
+				SELECT 1 FROM clusters c
+				WHERE c.id=$1 AND c.org_id=$2)`,
+				clusterID, owner.OrganizationID).Scan(&clusterOwned); err != nil {
 				return fmt.Errorf("%w: verify credential cluster ownership %q: %v", plan.ErrUnavailable, clusterID, err)
 			}
 			if !clusterOwned {
