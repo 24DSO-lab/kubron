@@ -32,8 +32,9 @@ type Deps struct {
 	Grants      GrantReader
 	Delegations DelegationReader
 	Owners      OwnershipResolver
-	Principals  IdentityStateReader
-	Actions     ActionFactsResolver
+	Principals      IdentityStateReader
+	PrincipalOwners PrincipalOwnerReader
+	Actions         ActionFactsResolver
 	Outcomes    OutcomeReader
 	Clock       Clock
 }
@@ -55,6 +56,8 @@ func NewEvaluator(d Deps) (*GrantEvaluator, error) {
 		return nil, invalid("Deps.Owners")
 	case d.Principals == nil:
 		return nil, invalid("Deps.Principals")
+	case d.PrincipalOwners == nil:
+		return nil, invalid("Deps.PrincipalOwners")
 	case d.Actions == nil:
 		return nil, invalid("Deps.Actions")
 	case d.Outcomes == nil:
@@ -224,6 +227,17 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 			return GrantDecision{}, err
 		}
 		return *dec, nil
+	}
+	expectedPrincipalOwner, ownerErr := p.Owner()
+	if ownerErr != nil {
+		return deny(ReasonPrincipalUnknown), nil
+	}
+	actualPrincipalOwner, ownerErr := e.d.PrincipalOwners.GetPrincipalOwner(ctx, p)
+	if ownerErr != nil {
+		return GrantDecision{}, unavailable("principal owner resolver")
+	}
+	if actualPrincipalOwner.Validate() != nil || actualPrincipalOwner != expectedPrincipalOwner {
+		return deny(ReasonPrincipalUnknown), nil
 	}
 
 	// 2. Доверенное владение целью. Всё, что не доказывает «цель в моей Organization/Team», неотличимо от
