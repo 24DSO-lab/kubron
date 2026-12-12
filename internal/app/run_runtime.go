@@ -326,6 +326,6 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		})
 	})
 	return runRuntimeParts{
-		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, Audit: d.Recorder, Catalog: d.Catalog,
+		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, KubernetesRBAC: d.KubernetesRBAC, Audit: d.Recorder, Catalog: d.Catalog,
 	}, nil
 }
