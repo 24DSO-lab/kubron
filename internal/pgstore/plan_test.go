@@ -93,7 +93,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 	bindingID := "credential-" + id
 	principalTeamID := ""
 	if principalKind == identity.PrincipalTeam {
-		principalTeamID = owner.TeamID
+		principalTeamID = clusterOwner.TeamID
 	}
 	principal := identity.PrincipalRef{Kind: principalKind, ID: principalID, OrgID: owner.OrganizationID, TeamID: principalTeamID}
 	identityOwner, err := principal.Owner()
@@ -2181,6 +2181,16 @@ func TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster(t 
 		t.Fatalf("fixture changed Plan Owner: %+v", planOwner)
 	}
 	commitPGPlan(t, s, p, owner, requestDigest, "organization-cluster-plan-key")
+}
+
+func TestPostgresOrganizationPlanCanUseTeamPrincipalOnItsOwnTeamCluster(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: s.orgID, TeamID: s.teamID}
+	p, auditID := pgPlanFixtureWithOwners(t, s, "organization-plan-team-principal", owner, clusterOwner, identity.PrincipalTeam)
+	if err := s.Plans().Commit(context.Background(), p, 0, auditID); err != nil {
+		t.Fatalf("Organization-owned Plan with TeamPrincipal on its own Team cluster: %v", err)
+	}
 }
 
 func TestPostgresTeamPlanCanUseOrganizationOwnedClusterWithOrganizationGrant(t *testing.T) {
