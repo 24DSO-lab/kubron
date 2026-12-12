@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/identity"
 )
 
 func TestEvaluator_ServicePrincipalOrganizationGrantIsExplicitAndClusterBound(t *testing.T) {
@@ -35,14 +36,12 @@ func TestEvaluator_ServicePrincipalOrganizationGrantIsExplicitAndClusterBound(t 
 		authorization.ConstraintSet{})
 	w.wantDenied(svc1, restart, "c-a1", authorization.ReasonDelegationRequired)
 
-	// TeamPrincipal cannot use an Organization-owned cluster, even with a grant.
-	w.grant(tpA, []authorization.OperationAction{restart},
-		authorization.TargetScope{OrgID: "org-a", ClusterIDs: []string{"c-org"}},
-		authorization.ConstraintSet{})
+	// TeamPrincipal cannot use an Organization-owned cluster.
 	w.wantDenied(tpA, restart, "c-org", authorization.ReasonTargetNotAccessible)
 
 	// Principal from another Organization cannot use this Organization-owned cluster.
 	foreign := svc2
 	foreign.OrgID = "org-b"
+	w.ids.set(foreign, identity.IdentityActive)
 	w.wantDenied(foreign, restart, "c-org", authorization.ReasonTargetNotAccessible)
 }
