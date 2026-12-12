@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/credential/providers/aks"
 	"github.com/24DSO-lab/kubron/internal/credential/providers/eks"
@@ -27,6 +28,8 @@ type BrokerOptions struct {
 	// Store keeps the saved sign-ins; Challenges keeps the pending requests (memory is enough with one replica).
 	Store      credential.CredentialStore
 	Challenges credential.ChallengeStore
+	Identities  credential.IdentityResolver
+	Audit       audit.CriticalRecorder
 	// OpenURL opens the browser (desktop only).
 	OpenURL func(url string) error
 	DataDir string
@@ -77,5 +80,6 @@ func BuildBroker(o BrokerOptions) (*credential.Service, error) {
 	}
 	return credential.NewService(credential.Config{
 		Registry: reg, Store: o.Store, Challenges: o.Challenges, Envelope: env, Env: cenv, Logger: o.Logger,
+		Identities: o.Identities, Audit: o.Audit,
 	})
 }

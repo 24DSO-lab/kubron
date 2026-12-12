@@ -339,3 +339,30 @@ func (b targetBackend) GetSnapshot(ctx context.Context, v target.Viewer, id stri
 	}
 	return s.Clone(), nil
 }
+
+
+// ResolveSnapshot is the process-worker read path for a committed Plan. It discovers the
+// persisted owner, constrains it to this Store's tenant, then performs the ordinary Viewer-scoped
+// read with exactly that owner. It never grants a cross-tenant or wildcard viewer.
+func (s *Store) ResolveSnapshot(ctx context.Context, id string) (target.TargetSnapshot, error) {
+	if s == nil || s.pool == nil || ctx.Err() != nil || id == "" || s.orgID == "" {
+		return target.TargetSnapshot{}, target.ErrUnavailable
+	}
+	var kind, org, team string
+	err := s.pool.QueryRow(ctx, `SELECT owner_kind, owner_org_id, owner_team_id FROM target_snapshots WHERE id=$1`, id).
+		Scan(&kind, &org, &team)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return target.TargetSnapshot{}, target.ErrNotFound
+	}
+	if err != nil {
+		return target.TargetSnapshot{}, target.ErrUnavailable
+	}
+	if org != s.orgID {
+		return target.TargetSnapshot{}, target.ErrNotFound
+	}
+	owner := target.OwnerScope{Kind: target.OwnerKind(kind), OrgID: org, TeamID: team}
+	if owner.Validate() != nil {
+		return target.TargetSnapshot{}, target.ErrUnavailable
+	}
+	return (targetBackend{s: s}).GetSnapshot(ctx, target.Viewer{Scopes: []target.OwnerScope{owner}}, id)
+}
