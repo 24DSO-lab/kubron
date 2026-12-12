@@ -19,9 +19,12 @@ type identityRecordsStub struct {
 	principal              identity.Identity
 	binding                identity.CredentialBinding
 	resolveErr, bindingErr error
+	gotKind                identity.PrincipalKind
+	gotID                  string
 }
 
 func (s *identityRecordsStub) ResolveByID(_ context.Context, kind identity.PrincipalKind, id string) (identity.Identity, error) {
+	s.gotKind, s.gotID = kind, id
 	if s.principal.Ref.Kind != kind || s.principal.Ref.ID != id {
 		return identity.Identity{}, identity.ErrNotFound
 	}
@@ -71,9 +74,7 @@ func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsSt
 	}
 	selector := base64.RawURLEncoding.EncodeToString([]byte(string(principal.Kind) + "\x00" + principal.ID))
 	planBinding := plan.IdentityBinding{Kind: plan.IdentityBindingTechnical, PrincipalRef: selector, PrincipalRevision: 3, CredentialBindingRef: binding.ID, CredentialBindingRevision: 4, CredentialVersion: 5, ClusterID: "cluster-1"}
-	meta := credential.Meta{
-		Scope: credential.ScopePrincipal,
-		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"},
+	meta := credential.Meta{Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"},
 		Kind: credential.KindStatic, Version: 5, UpdatedAt: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
 		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "credential-audit-1",
 	}
@@ -89,8 +90,51 @@ func TestTrustedResolverChecksAllCurrentIdentityAndCredentialRevisions(t *testin
 	if err != nil {
 		t.Fatalf("ResolvePlanIdentity: %v", err)
 	}
-	if principal.ID != "service-1" || principal.Kind != identity.PrincipalService {
-		t.Fatalf("wrong principal: %+v", principal)
+	if principal.ID != "service-1" || principal.Kind != identity.PrincipalService || records.gotKind != identity.PrincipalService || records.gotID != "service-1" {
+		t.Fatalf("principal must be resolved by trusted kind+ID: %+v %+v", principal, records)
+	}
+}
+
+func TestTrustedResolverDoesNotInferServicePrincipalOwnerFromTeamPlan(t *testing.T) {
+	_, binding, records, credentials := trustedFixture()
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	resolver := NewTrustedResolver(records, credentials)
+	resolver.now = func() time.Time { return time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC) }
+	got, err := resolver.ResolvePlanIdentity(context.Background(), owner, binding)
+	if err != nil {
+		t.Fatalf("Organization-owned ServicePrincipal must resolve for same-Organization Team Plan: %v", err)
+	}
+	if got.Kind != identity.PrincipalService || records.gotKind != identity.PrincipalService ||
+		records.gotID != "service-1" || records.principal.Owner.Kind != identity.OwnerOrganization ||
+		records.principal.Owner.OrgID != owner.OrganizationID {
+		t.Fatalf("resolver inferred principal ownership from Plan Owner: %+v %+v", got, records)
+	}
+}
+
+func TestTrustedResolverAllowsTeamPrincipalOnItsOwnTeamForOrganizationPlan(t *testing.T) {
+	owner, binding, records, credentials := trustedFixture()
+	principal := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-1", OrgID: "org-1", TeamID: "team-2"}
+	current := records.principal
+	current.Ref = principal
+	current.Owner = identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: "org-1", TeamID: "team-2"}
+	records.principal = current
+	records.binding.Principal = principal
+	binding.PrincipalRef = base64.RawURLEncoding.EncodeToString([]byte("team\x00team-principal-1"))
+	credentials.metas[0].Key.Principal = principal
+	resolver := NewTrustedResolver(records, credentials)
+	resolver.now = func() time.Time { return time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC) }
+	got, err := resolver.ResolvePlanIdentity(context.Background(), owner, binding)
+	if err != nil {
+		t.Fatalf("TeamPrincipal must resolve from its own trusted Team owner for an Organization Plan: %v", err)
+	}
+	if got != principal || records.gotKind != identity.PrincipalTeam || records.gotID != principal.ID {
+		t.Fatalf("wrong TeamPrincipal resolved: %+v %+v", got, records)
+	}
+
+	// A Team-owned Plan cannot borrow a different Team's TeamPrincipal.
+	otherTeamPlan := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	if _, err := resolver.ResolvePlanIdentity(context.Background(), otherTeamPlan, binding); !errors.Is(err, ErrIdentityMismatch) {
+		t.Fatalf("cross-Team Plan borrowed TeamPrincipal: %v", err)
 	}
 }
 
@@ -120,6 +164,15 @@ func TestTrustedResolverFailsClosedForEveryMismatch(t *testing.T) {
 		"revoked principal": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
 			r.resolveErr = identity.ErrRevoked
 		},
+		"principal owner mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
+			r.principal.Owner = identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
+		},
+		"binding principal mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
+			r.binding.Principal = identity.PrincipalRef{Kind: identity.PrincipalService, ID: "other-service", OrgID: "org-1"}
+		},
+		"binding cluster mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
+			r.binding.ClusterID = "other-cluster"
+		},
 		"revoked binding": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, r *identityRecordsStub, _ *credentialListStub) {
 			r.bindingErr = identity.ErrRevoked
 		},
@@ -128,6 +181,21 @@ func TestTrustedResolverFailsClosedForEveryMismatch(t *testing.T) {
 		},
 		"credential storage unavailable": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
 			c.err = errors.New("store unavailable")
+		},
+		"credential principal mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].Key.Principal = identity.PrincipalRef{Kind: identity.PrincipalService, ID: "other-service", OrgID: "org-1"}
+		},
+		"credential legacy scope": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].Scope = credential.ScopeTeam
+		},
+		"credential envelope mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].EncFormat = credential.EncLegacyV1
+		},
+		"credential key id missing": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].KeyID = ""
+		},
+		"credential updated timestamp missing": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
+			c.metas[0].UpdatedAt = time.Time{}
 		},
 	}
 	for name, mutate := range cases {

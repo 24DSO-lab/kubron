@@ -30,7 +30,7 @@ type IdentityRecords interface {
 }
 
 type PrincipalCredentialLister interface {
-	ListPrincipalForCluster(context.Context, identity.PrincipalRef, string, string) ([]credential.Meta, error)
+	ListPrincipal(context.Context, identity.PrincipalRef) ([]credential.Meta, error)
 }
 
 // TrustedResolver composes the existing identity domain and credential broker metadata API.
@@ -59,7 +59,7 @@ func validTechnicalCredentialKind(kind credential.Kind) bool {
 // current technical binding and credential version. It is the only supported way for Desktop
 // Plan facts to derive execution identity fields.
 func (r *TrustedResolver) ResolvePlanIdentityBinding(ctx context.Context, owner plan.OwnerScope, selector, clusterID string) (plan.IdentityBinding, identity.PrincipalRef, error) {
-	if r == nil || r.identities == nil || r.credentials == nil {
+	if r == nil || nilDependency(r.identities) || nilDependency(r.credentials) {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityResolverUnavailable
 	}
 	if err := owner.Validate(); err != nil || !identity.ValidID(clusterID) {
@@ -115,7 +115,7 @@ func (r *TrustedResolver) ResolvePlanIdentityBinding(ctx context.Context, owner 
 		currentBinding.State != identity.BindingActive {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
-	metas, err := r.credentials.ListPrincipalForCluster(ctx, principal, clusterID, currentBinding.ID)
+	metas, err := r.credentials.ListPrincipal(ctx, principal)
 	if err != nil {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve credential metadata: %w", err)
 	}
@@ -163,8 +163,11 @@ func (r *TrustedResolver) ResolvePlanIdentityBinding(ctx context.Context, owner 
 }
 
 func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
-	if r == nil || r.identities == nil || r.credentials == nil {
+	if r == nil || nilDependency(r.identities) || nilDependency(r.credentials) {
 		return identity.PrincipalRef{}, ErrIdentityResolverUnavailable
+	}
+	if err := owner.Validate(); err != nil {
+		return identity.PrincipalRef{}, err
 	}
 	if err := binding.Validate(); err != nil || binding.Kind == plan.IdentityBindingLocalUser || binding.CredentialVersion == 0 {
 		return identity.PrincipalRef{}, ErrIdentityMismatch
@@ -172,6 +175,9 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 	resolved, principal, err := r.ResolvePlanIdentityBinding(ctx, owner, binding.PrincipalRef, binding.ClusterID)
 	if err != nil {
 		return identity.PrincipalRef{}, err
+	}
+	if resolved.CredentialVersion != binding.CredentialVersion {
+		return identity.PrincipalRef{}, ErrCredentialVersionMismatch
 	}
 	expected := binding
 	if expected.Kind == "" {

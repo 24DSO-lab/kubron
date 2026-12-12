@@ -176,6 +176,10 @@ func RPCHandler(d *Dispatcher, g *Guard) http.Handler {
 			switch {
 			case g.NewView != nil && (method == "Login" || method == "SetupAdmin"):
 				fresh = g.NewView(g.clientIP(r))
+				if fresh == nil { // вид не создан: вход не должен выполниться на общем экземпляре
+					writeError(w, http.StatusServiceUnavailable, "unavailable", "session unavailable")
+					return
+				}
 				target = fresh
 			case authed:
 				target = sess.View

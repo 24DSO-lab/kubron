@@ -295,17 +295,39 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 29 {
-		t.Fatalf("expected migration 0029 to be registered after 0028, got %d migrations", len(migrations))
+	if len(migrations) != 31 {
+		t.Fatalf("expected migrations 0001..0031, got %d migrations", len(migrations))
 	}
-	last := migrations[len(migrations)-1]
-	if last.Version != 29 || last.Name != "run_step" || last.Up == "" || last.Down == "" {
-		t.Fatalf("unexpected Run/Step migration: %+v", last)
+	var runName, runUp, runDown string
+	var organizationClusterName, organizationClusterUp, organizationClusterDown string
+	var authorizationRevisionName, authorizationRevisionUp, authorizationRevisionDown string
+	for _, migration := range migrations {
+		switch migration.Version {
+		case 29:
+			runName, runUp, runDown = migration.Name, migration.Up, migration.Down
+		case 30:
+			organizationClusterName, organizationClusterUp, organizationClusterDown =
+				migration.Name, migration.Up, migration.Down
+		case 31:
+			authorizationRevisionName, authorizationRevisionUp, authorizationRevisionDown =
+				migration.Name, migration.Up, migration.Down
+		}
+	}
+	if runName != "run_step" || runUp == "" || runDown == "" {
+		t.Fatalf("unexpected Run/Step migration: name=%q up=%t down=%t", runName, runUp != "", runDown != "")
 	}
 	for _, required := range []string{"durable_runs", "durable_steps", "durable_attempts", "durable_attempt_reservations", "durable_run_commands", "clock_timestamp()"} {
-		if !strings.Contains(last.Up, required) {
-			t.Errorf("migration is missing required contract element %q", required)
+		if !strings.Contains(runUp, required) {
+			t.Errorf("migration 0029 is missing required contract element %q", required)
 		}
+	}
+	if authorizationRevisionName != "authorization_principal_revision" || authorizationRevisionUp == "" || authorizationRevisionDown == "" {
+		t.Fatalf("unexpected authorization principal revision migration: name=%q up=%t down=%t",
+			authorizationRevisionName, authorizationRevisionUp != "", authorizationRevisionDown != "")
+	}
+	if organizationClusterName != "organization_owned_clusters" || organizationClusterUp == "" || organizationClusterDown == "" {
+		t.Fatalf("unexpected Organization-owned Cluster migration: name=%q up=%t down=%t",
+			organizationClusterName, organizationClusterUp != "", organizationClusterDown != "")
 	}
 }
 
@@ -442,12 +464,17 @@ func TestPostgresCancelAndClaimShareRunSerializationBoundary(t *testing.T) {
 	go func() { defer wg.Done(); _, claimErr = r2.ClaimStep(context.Background(), claim) }()
 	go func() { defer wg.Done(); _, cancelErr = r1.RequestCancel(context.Background(), cancel) }()
 	wg.Wait()
-	if errors.Is(cancelErr, runDomain.ErrVersionConflict) && claimErr == nil {
+	if (errors.Is(cancelErr, runDomain.ErrVersionConflict) || errors.Is(cancelErr, runDomain.ErrInvalidTransition)) && claimErr == nil {
+		// ClaimStep may win the Run row lock and advance UpdatedAt after this test
+		// constructed the cancellation command. Retry with a fresh version and
+		// timestamp so the test exercises the serialized cancellation outcome,
+		// rather than submitting a stale command timestamp.
 		currentRun, getErr := r1.GetRun(context.Background(), owner, runID)
 		if getErr != nil {
 			t.Fatal(getErr)
 		}
 		cancel.ExpectedVersion = currentRun.Version()
+		cancel.RequestedAt = time.Now().UTC()
 		cancel.CommandID = "cancel-run-after-start"
 		cancel.CommandDigest, err = runDomain.CancelRunCommandDigest(cancel)
 		if err != nil {

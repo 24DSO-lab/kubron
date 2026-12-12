@@ -124,7 +124,7 @@ type ResolutionReport struct {
 	Coverage      []ClusterCoverage
 	Issues        []Issue
 	Targets       []ResolvedTarget
-	Owners        []OwnerObservation // только совместимые кластеры: чужие owner'ы в report не попадают
+	Owners        []OwnerObservation // точный owner каждого кластера; cross-tenant observations не попадают
 }
 
 // Clone — глубокая копия report'а (срезы не разделяют память с исходным).
@@ -237,8 +237,8 @@ func (s TargetSnapshot) Validate() error {
 		}
 		covered[cov.ClusterID] = struct{}{}
 		o := c.Owners[i]
-		if o.ClusterID != cov.ClusterID || o.Owner != s.Owner {
-			return invalid("Snapshot.Owners") // наблюдаемый owner обязан совпадать с owner группы
+		if o.ClusterID != cov.ClusterID || o.Owner.Validate() != nil || o.Owner.OrgID != s.Owner.OrgID {
+			return invalid("Snapshot.Owners") // owner кластера независим, но обязан быть в tenant группы
 		}
 	}
 	if len(c.Targets) > DefaultLimits().MaxTargets {

@@ -58,8 +58,9 @@ type AdminAuthorizer interface {
 	AuthorizeIdentityAdmin(ctx context.Context, actor ActorRef, action AdminAction, owner OwnerScope) error
 }
 
-// ClusterOwnerResolver возвращает владельца кластера из доверенного серверного каталога (не из запроса клиента).
-// Владелец кластера — команда (OwnerTeam). Неизвестный кластер — ErrNotFound; недоступность — ErrUnavailable.
+// ClusterOwnerResolver возвращает независимого владельца кластера из доверенного серверного каталога.
+// OwnerOrganization означает Organization-owned cluster, OwnerTeam — Team-owned cluster; пустой TeamID
+// никогда не означает wildcard. Неизвестный кластер — ErrNotFound; недоступность — ErrUnavailable.
 //
 // Интерфейс добавлен Lane A: Contract Freeze §4 требует «trusted server-side cluster ownership resolution» для
 // привязок, но не задаёт его сигнатуру. Адаптер к каталогу кластеров — зона integration owner.
@@ -487,13 +488,13 @@ func (s *Service) checkClusterOwnership(ctx context.Context, p PrincipalRef, clu
 		}
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
-	if owner.Validate() != nil || owner.Kind != OwnerTeam {
+	if owner.Validate() != nil {
 		return fmt.Errorf("%w: %s", ErrUnavailable, "cluster owner is not resolvable")
 	}
 	if owner.OrgID != p.OrgID {
 		return ErrNotFound // чужая организация неотличима от отсутствующего кластера
 	}
-	if p.Kind == PrincipalTeam && owner.TeamID != p.TeamID {
+	if p.Kind == PrincipalTeam && (owner.Kind != OwnerTeam || owner.TeamID != p.TeamID) {
 		return invalid("binding cluster owner")
 	}
 	return nil
@@ -538,6 +539,35 @@ func (s *Service) Resolve(ctx context.Context, ref PrincipalRef) (Identity, erro
 	cur, err := s.backend.Get(ctx, ref)
 	if err != nil {
 		return Identity{}, normalize(err)
+	}
+	return s.resolveCurrent(ctx, cur)
+}
+
+// principalByIDBackend is a read-only lookup that does not scope discovery by Plan Owner.
+type principalByIDBackend interface {
+	GetByID(context.Context, PrincipalKind, string) (Identity, error)
+}
+
+// ResolveByID resolves the trusted principal record by immutable kind+ID, then validates its actual owner,
+// lifecycle state and Critical Audit. Plan Owner is deliberately not a lookup filter.
+func (s *Service) ResolveByID(ctx context.Context, kind PrincipalKind, id string) (Identity, error) {
+	backend, ok := s.backend.(principalByIDBackend)
+	if !ok {
+		return Identity{}, fmt.Errorf("%w: %s", ErrUnavailable, "owner-independent principal lookup")
+	}
+	cur, err := backend.GetByID(ctx, kind, id)
+	if err != nil {
+		return Identity{}, normalize(err)
+	}
+	if cur.Ref.Kind != kind || cur.Ref.ID != id || cur.Validate() != nil {
+		return Identity{}, fmt.Errorf("%w: %s", ErrUnavailable, "principal lookup invariant")
+	}
+	return s.resolveCurrent(ctx, cur)
+}
+
+func (s *Service) resolveCurrent(ctx context.Context, cur Identity) (Identity, error) {
+	if cur.Validate() != nil {
+		return Identity{}, fmt.Errorf("%w: %s", ErrUnavailable, "identity record invariant")
 	}
 	switch cur.State {
 	case IdentityActive:

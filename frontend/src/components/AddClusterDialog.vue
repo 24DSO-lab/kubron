@@ -29,7 +29,14 @@
 
         <section v-if="capabilities.teams" class="cl-section">
           <h3 class="cl-section-title">{{ $t('cluster.dialog.sectionTeam') }}</h3>
-          <div class="cl-field">
+          <div v-if="can(Perm.UsersManage)" class="cl-field" data-testid="organization-owner">
+            <label class="cl-check">
+              <input v-model="organizationOwned" type="checkbox" data-testid="organization-owned-checkbox" />
+              {{ $t('cluster.dialog.organizationOwned') }}
+            </label>
+            <p v-if="organizationOwned" class="cl-hint">{{ $t('cluster.dialog.organizationOwnedHint') }}</p>
+          </div>
+          <div v-if="!organizationOwned" class="cl-field">
             <label :for="`${uid}-team`" class="cl-label">{{ $t('cluster.dialog.team') }}</label>
             <select :id="`${uid}-team`" v-model="teamId" class="cl-input">
               <option v-for="tm in adminTeams" :key="tm.id" :value="tm.id">{{ tm.name }}</option>
@@ -112,7 +119,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AddClusterPayload, ClusterSettings, KubeconfigSource } from '../types'
 import { NO_KUBECONFIG_SOURCE, pickContextName, useKubeconfigProbe } from '../composables/useKubeconfigProbe'
@@ -153,17 +160,23 @@ const { capabilities } = useCapabilities()
 // Сервисный режим: кластер принадлежит команде; выбирать можно только команды, где пользователь администратор
 const { adminTeams, loadTeams } = useTeams()
 const teamId = ref('')
+const organizationOwned = ref(false)
 onMounted(async () => {
   if (!capabilities.value.teams) return
   await loadTeams()
   if (!teamId.value && adminTeams.value.length) teamId.value = adminTeams.value[0].id
 })
 // «In-cluster» — кластер, в котором работает сам сервер: доступ с правами его ServiceAccount, поэтому только админу организации
-const canInCluster = computed(() => capabilities.value.inCluster && can(Perm.UsersManage))
+const canInCluster = computed(() => !organizationOwned.value && capabilities.value.inCluster && can(Perm.UsersManage))
 const method = ref<'file' | 'text' | 'in-cluster'>(capabilities.value.fileDialog ? 'file' : 'text')
 const filePath = ref('')
 const text = ref('')
 const sharedAccount = ref(false)
+watch(organizationOwned, (value) => {
+  if (!value) return
+  if (method.value === 'in-cluster') method.value = 'text'
+  sharedAccount.value = false
+})
 
 const saving = ref(false)
 const error = ref('')
@@ -183,7 +196,7 @@ const source = computed<KubeconfigSource>(() =>
 const namespaceValid = computed(() => isValidNamespace(namespace.value))
 // Общую учётную запись можно выбрать, когда кластер идёт в команду и входит через провайдера
 const shareable = computed(() => {
-  if (method.value !== 'text' || !capabilities.value.teams || !teamId.value) return false
+  if (organizationOwned.value || method.value !== 'text' || !capabilities.value.teams || !teamId.value) return false
   const ctx = probe.info.value?.contexts.find(c => c.name === contextName.value)
   return canShareAccount(ctx?.auth, true)
 })
@@ -193,12 +206,13 @@ const kubeconfigReady = computed(() =>
 )
 
 const canSubmit = computed(() =>
-  !saving.value && (!capabilities.value.teams || !!teamId.value) && name.value.trim().length > 0 && namespaceValid.value &&
+  !saving.value && (!capabilities.value.teams || !!teamId.value || organizationOwned.value) &&
+  (!organizationOwned.value || method.value !== 'in-cluster') && name.value.trim().length > 0 && namespaceValid.value &&
   (method.value === 'in-cluster' || kubeconfigReady.value),
 )
 
 const dirty = computed(() =>
-  !!name.value || !!namespace.value || !!environment.value || hasSource.value,
+  !!name.value || !!namespace.value || !!environment.value || organizationOwned.value || hasSource.value,
 )
 
 const subtitle = computed(
@@ -268,8 +282,9 @@ async function handleSubmit() {
     contextName: contextName.value,
     argoUrl: '',
     sharedAccount: shareable.value && sharedAccount.value,
+    organizationOwned: organizationOwned.value,
   }
-  const teamOwner = capabilities.value.teams ? teamId.value : undefined
+  const teamOwner = capabilities.value.teams && !organizationOwned.value ? teamId.value : undefined
   let payload: AddClusterPayload
   if (method.value === 'in-cluster') payload = { kind: 'in-cluster', settings, teamId: teamId.value }
   else if (method.value === 'file') payload = { kind: 'file', path: filePath.value, settings }

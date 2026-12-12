@@ -39,6 +39,30 @@ func pgTechnicalIdentity(t *testing.T, s *Store, kind identity.PrincipalKind, id
 	return out, actor
 }
 
+func TestPostgresServicePrincipalBindingToOrganizationOwnedCluster(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-org-cluster-binding")
+	const clusterID = "organization-owned-binding-cluster"
+	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,org_id,team_id,display_name,mode)
+		VALUES ($1,$2,NULL,'Organization-owned binding cluster','in-cluster')`, clusterID, s.orgID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	binding := identity.CredentialBinding{
+		ID: "organization-owned-binding", Principal: principal.Ref, ClusterID: clusterID,
+		State: identity.BindingPending, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
+		LastMutationID: "organization-binding-create", LastAuditEventID: "audit-organization-binding-create",
+	}
+	created, err := s.IdentityBackend().PutBinding(ctx, binding, 0, binding.LastMutationID, binding.LastAuditEventID)
+	if err != nil {
+		t.Fatalf("ServicePrincipal binding to Organization-owned Cluster: %v", err)
+	}
+	if created.Principal != principal.Ref || created.ClusterID != clusterID || created.Revision != 1 {
+		t.Fatalf("wrong Organization-owned credential binding: %+v", created)
+	}
+}
+
 func TestPostgresIdentityBackendMutationsAdvanceOrganizationFence(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
@@ -121,7 +145,7 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 	backend := s.AuthorizationBackend()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	newGrant := authorization.Grant{
-		ID: "grant-fence-test", Principal: principal.Ref,
+		ID: "grant-fence-test", Principal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
 		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
@@ -182,7 +206,7 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 	fence = assertFenceAdvanced(t, s, fence, "grant revoke")
 
 	delegation := authorization.Delegation{
-		ID: "delegation-fence-test", OrgID: s.orgID, OwnerTeamID: s.teamID, ServicePrincipal: principal.Ref,
+		ID: "delegation-fence-test", OrgID: s.orgID, OwnerTeamID: s.teamID, ServicePrincipal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
 		State:   authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
@@ -238,7 +262,7 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 		t.Fatal(err)
 	}
 	if _, err := s.AuthorizationBackend().CreateGrant(ctx, authorization.Grant{
-		ID: "phase3-fence-serialization-grant", Principal: principal.Ref,
+		ID: "phase3-fence-serialization-grant", Principal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, ClusterIDs: []string{clusterID}},
 		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
@@ -248,10 +272,10 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 	}
 	if _, err := s.AuthorizationBackend().CreateDelegation(ctx, authorization.Delegation{
 		ID: "phase3-fence-serialization-delegation", OrgID: s.orgID, OwnerTeamID: s.teamID,
-		ServicePrincipal: principal.Ref,
-		Actions:          []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
-		Targets:          authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
-		State:            authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		ServicePrincipal: principal.Ref, PrincipalRevision: principal.Revision,
+		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
+		State:   authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "phase3-delegation-create", LastAuditEventID: "phase3-delegation-audit",
 	}); err != nil {
 		t.Fatal(err)
@@ -359,7 +383,7 @@ func TestPostgresPhase3RevisionSourcesRejectIndexedDocumentDivergence(t *testing
 		t.Fatal(err)
 	}
 	if _, err := s.AuthorizationBackend().CreateGrant(ctx, authorization.Grant{
-		ID: "phase3-document-consistency-grant", Principal: principal.Ref,
+		ID: "phase3-document-consistency-grant", Principal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, ClusterIDs: []string{clusterID}},
 		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
@@ -369,10 +393,10 @@ func TestPostgresPhase3RevisionSourcesRejectIndexedDocumentDivergence(t *testing
 	}
 	if _, err := s.AuthorizationBackend().CreateDelegation(ctx, authorization.Delegation{
 		ID: "phase3-document-consistency-delegation", OrgID: s.orgID, OwnerTeamID: s.teamID,
-		ServicePrincipal: principal.Ref,
-		Actions:          []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
-		Targets:          authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
-		State:            authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		ServicePrincipal: principal.Ref, PrincipalRevision: principal.Revision,
+		Actions: []authorization.OperationAction{{OperationID: "operation.deploy", ActionID: "action.apply"}},
+		Targets: authorization.TargetScope{OrgID: s.orgID, TeamIDs: []string{s.teamID}},
+		State:   authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "phase3-consistency-delegation-create", LastAuditEventID: "phase3-consistency-delegation-audit",
 	}); err != nil {
 		t.Fatal(err)

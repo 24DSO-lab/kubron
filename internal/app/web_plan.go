@@ -52,8 +52,15 @@ func (r webIdentityClusterOwner) ResolveClusterOwner(ctx context.Context, cluste
 		return identity.OwnerScope{}, identity.ErrUnavailable
 	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, clusterID)
-	if err != nil || owner.OrgID == "" || owner.TeamID == "" {
+	if err != nil {
 		return identity.OwnerScope{}, identity.ErrNotFound
+	}
+	scope, err := owner.Scope()
+	if err != nil {
+		return identity.OwnerScope{}, identity.ErrUnavailable
+	}
+	if scope.Kind == target.OwnerOrganization {
+		return identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: owner.OrgID}, nil
 	}
 	return identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: owner.OrgID, TeamID: owner.TeamID}, nil
 }
@@ -75,7 +82,20 @@ func (r webAuthorizationOwners) ResolveTargetFacts(ctx context.Context, ref auth
 	if err != nil || meta == nil || meta.ID != ref.ClusterID {
 		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
-	return authorization.TargetFacts{OrgID: owner.OrgID, TeamID: owner.TeamID, Environment: meta.Environment}, nil
+	scope, err := owner.Scope()
+	if err != nil {
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	var ownerKind identity.OwnerKind
+	switch scope.Kind {
+	case target.OwnerOrganization:
+		ownerKind = identity.OwnerOrganization
+	case target.OwnerTeam:
+		ownerKind = identity.OwnerTeam
+	default:
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
+	}
+	return authorization.TargetFacts{OrgID: owner.OrgID, OwnerKind: ownerKind, TeamID: owner.TeamID, Environment: meta.Environment}, nil
 }
 
 type webIdentityStateReader struct{ identities *identity.Service }
@@ -89,6 +109,28 @@ func (r webIdentityStateReader) GetPrincipalState(ctx context.Context, principal
 		return "", authorization.ErrNotFound
 	}
 	return resolved.State, nil
+}
+
+func (r webIdentityStateReader) GetPrincipalRevision(ctx context.Context, principal identity.PrincipalRef) (uint64, error) {
+	if r.identities == nil {
+		return 0, authorization.ErrUnavailable
+	}
+	resolved, err := r.identities.Resolve(ctx, principal)
+	if err != nil || resolved.Revision == 0 {
+		return 0, authorization.ErrUnavailable
+	}
+	return resolved.Revision, nil
+}
+
+func (r webIdentityStateReader) GetPrincipalOwner(ctx context.Context, principal identity.PrincipalRef) (identity.OwnerScope, error) {
+	if r.identities == nil {
+		return identity.OwnerScope{}, authorization.ErrUnavailable
+	}
+	resolved, err := r.identities.Resolve(ctx, principal)
+	if err != nil {
+		return identity.OwnerScope{}, authorization.ErrNotFound
+	}
+	return resolved.Owner, nil
 }
 
 type webActionFactsResolver struct{ catalog *actioncatalog.Catalog }
@@ -209,8 +251,9 @@ func (a *App) initWebPlan() {
 	authzBackend := pg.AuthorizationBackend()
 	grants, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: authzBackend, Delegations: authzBackend, Owners: webAuthorizationOwners{app: a, owners: owners},
-		Principals: webIdentityStateReader{identities: identityService},
-		Actions:    webActionFactsResolver{catalog: a.planCatalog}, Outcomes: outcomes, Clock: authorization.ClockFunc(time.Now),
+		Principals:      webIdentityStateReader{identities: identityService},
+		PrincipalOwners: webIdentityStateReader{identities: identityService},
+		Actions:         webActionFactsResolver{catalog: a.planCatalog}, Outcomes: outcomes, Clock: authorization.ClockFunc(time.Now),
 	})
 	if err != nil {
 		fail(err)

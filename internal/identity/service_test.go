@@ -292,7 +292,7 @@ func newEnv(t *testing.T) *env {
 		"admin-a": {teamAScope}, "admin-b": {teamBScope}, "org-admin": {orgAScope},
 	}}
 	e.clusters = &fakeClusters{owners: map[string]identity.OwnerScope{
-		"cl-a": teamAScope, "cl-b": teamBScope,
+		"cl-a": teamAScope, "cl-b": teamBScope, "cl-org": orgAScope,
 		"cl-other-org": {Kind: identity.OwnerTeam, OrgID: "org-x", TeamID: "team-x"},
 	}}
 	e.svc, err = identity.NewService(e.be, e.rec, e.authz, e.clusters,
@@ -968,7 +968,7 @@ func TestService_Binding_ClusterOwnershipIsResolvedByTheServer(t *testing.T) {
 	e.clusters.err = nil
 	e.clusters.owners["cl-weird"] = identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: "org-a"}
 	_, err = e.assign(adminA, team.Ref, "cl-weird")
-	is(t, "unusable owner from catalog", err, identity.ErrUnavailable)
+	is(t, "Team principal cannot bind to Organization-owned cluster", err, identity.ErrInvalid)
 	if n, _ := e.rec.count(); n != 2 {
 		t.Fatalf("rejected assignments must not reach the audit journal or Backend, intents=%d", n)
 	}

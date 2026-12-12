@@ -196,8 +196,11 @@ func (d directory) MoveCluster(clusterID, teamID string) error {
 		if !exists {
 			return auth.ErrTeamNotFound
 		}
-		tag, err := tx.Exec(ctx, `UPDATE clusters SET team_id = $2, updated_at = now() WHERE id = $1`, clusterID, teamID)
+		tag, err := tx.Exec(ctx, `UPDATE clusters SET team_id = $2, updated_at = now() WHERE id = $1 AND org_id = $3`, clusterID, teamID, d.s.orgID)
 		if isUnique(err) { // в целевой команде уже есть кластер с таким именем
+			return ErrConflict
+		}
+		if pgCode(err) == "23514" { // D0: владелец кластера неизменяем
 			return ErrConflict
 		}
 		if err != nil {

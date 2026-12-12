@@ -163,6 +163,7 @@ func principalSelectorMatches(principal identity.PrincipalRef, selector string) 
 	}
 	raw := string(principal.Kind) + "\x00" + principal.ID
 	return base64.RawURLEncoding.EncodeToString([]byte(raw)) == selector
+
 }
 
 // grantDecisionMatchesPlan prevents an active but changed/replaced grant from silently

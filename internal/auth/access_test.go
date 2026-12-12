@@ -91,6 +91,23 @@ func TestOrgAdminHasNoClusterDataWithoutMembership(t *testing.T) {
 	}
 }
 
+func TestOrganizationOwnedClusterUsesOrganizationAdminAccess(t *testing.T) {
+	admin, bob, _, access := accessFixture(t)
+	access.clusters["c-org"] = ""
+	if err := admin.AuthorizeCluster(PermRead, "c-org"); err != nil {
+		t.Fatalf("Organization Admin should access Organization-owned cluster: %v", err)
+	}
+	if !admin.CanSeeCluster("c-org") {
+		t.Fatal("Organization Admin should see Organization-owned cluster")
+	}
+	if err := bob.AuthorizeCluster(PermRead, "c-org"); !errors.Is(err, ErrClusterNotFound) {
+		t.Fatalf("Team member without Organization authority accessed Organization-owned cluster: %v", err)
+	}
+	if bob.CanSeeCluster("c-org") {
+		t.Fatal("non-admin Team member should not see Organization-owned cluster")
+	}
+}
+
 func TestOrgPermissionsNeedOrgAdmin(t *testing.T) {
 	_, bob, eve, _ := accessFixture(t)
 	for name, v := range map[string]*Service{"bob": bob, "eve": eve} {

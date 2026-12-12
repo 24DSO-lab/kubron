@@ -26,9 +26,35 @@ import (
 )
 
 func testEncodePrincipalRef(principal identity.PrincipalRef) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{
+	return base64.RawStdEncoding.EncodeToString([]byte(strings.Join([]string{
 		string(principal.Kind), principal.ID,
 	}, "\x00")))
+}
+
+func decodePlanPrincipalRef(selector string, s *Store) (identity.PrincipalRef, error) {
+	raw, err := base64.RawStdEncoding.DecodeString(selector)
+	if err != nil {
+		return identity.PrincipalRef{}, err
+	}
+	parts := strings.Split(string(raw), "\x00")
+	if len(parts) != 2 || parts[1] == "" {
+		return identity.PrincipalRef{}, fmt.Errorf("invalid principal selector")
+	}
+	kind := identity.PrincipalKind(parts[0])
+	if kind != identity.PrincipalTeam && kind != identity.PrincipalService {
+		return identity.PrincipalRef{}, fmt.Errorf("unsupported principal kind")
+	}
+	if s == nil || s.IdentityBackend() == nil {
+		return identity.PrincipalRef{}, fmt.Errorf("identity backend unavailable")
+	}
+	current, err := s.IdentityBackend().GetByID(context.Background(), kind, parts[1])
+	if err != nil {
+		return identity.PrincipalRef{}, err
+	}
+	if current.Validate() != nil || current.Ref.Kind != kind || current.Ref.ID != parts[1] {
+		return identity.PrincipalRef{}, fmt.Errorf("trusted principal lookup mismatch")
+	}
+	return current.Ref, nil
 }
 
 func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.OwnerScope, string) {
@@ -37,24 +63,52 @@ func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.
 }
 
 func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner plan.OwnerScope) (plan.Plan, plan.OwnerScope, string) {
-	t.Helper()
-	ctx := context.Background()
 	clusterTeam := owner.TeamID
-	if clusterTeam == "" {
+	clusterKind := target.OwnerOrganization
+	if clusterTeam == "" && owner.OrganizationID == s.orgID {
 		clusterTeam = s.teamID
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,team_id,display_name,mode)
-		VALUES ('cluster-1',$1,'Plan fixture cluster','in-cluster') ON CONFLICT (id) DO NOTHING`, clusterTeam); err != nil {
+	if clusterTeam != "" {
+		var teamExists bool
+		if err := s.pool.QueryRow(context.Background(), `SELECT EXISTS(
+			SELECT 1 FROM teams WHERE id=$1 AND org_id=$2)`, clusterTeam, owner.OrganizationID).Scan(&teamExists); err != nil {
+			t.Fatal(err)
+		}
+		if !teamExists {
+			clusterTeam = "" // missing Plan Team is tested independently; fixture target remains Organization-owned
+		} else {
+			clusterKind = target.OwnerTeam
+		}
+	}
+	clusterOwner := target.OwnerScope{Kind: clusterKind, OrgID: owner.OrganizationID, TeamID: clusterTeam}
+	principalKind := identity.PrincipalService
+	if owner.Kind == plan.OwnerTeam && clusterKind == target.OwnerTeam && clusterTeam == owner.TeamID {
+		principalKind = identity.PrincipalTeam
+	}
+	return pgPlanFixtureWithOwners(t, s, id, auditID, owner, clusterOwner, principalKind)
+}
+
+func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner plan.OwnerScope,
+	clusterOwner target.OwnerScope, principalKind identity.PrincipalKind) (plan.Plan, plan.OwnerScope, string) {
+	t.Helper()
+	ctx := context.Background()
+	if clusterOwner.Validate() != nil || clusterOwner.OrgID != owner.OrganizationID {
+		t.Fatal("fixture cluster owner must be valid and in the Plan tenant")
+	}
+	clusterTeam := clusterOwner.TeamID
+	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,org_id,team_id,display_name,mode)
+		VALUES ('cluster-1',$1,NULLIF($2,''),'Plan fixture cluster','in-cluster') ON CONFLICT (id) DO NOTHING`,
+		owner.OrganizationID, clusterTeam); err != nil {
 		t.Fatal(err)
 	}
 
 	principalID := "principal-" + id
 	bindingID := "credential-" + id
-	principalKind := identity.PrincipalService
-	if owner.Kind == plan.OwnerTeam {
-		principalKind = identity.PrincipalTeam
+	principalTeamID := ""
+	if principalKind == identity.PrincipalTeam {
+		principalTeamID = clusterOwner.TeamID
 	}
-	principal := identity.PrincipalRef{Kind: principalKind, ID: principalID, OrgID: owner.OrganizationID, TeamID: owner.TeamID}
+	principal := identity.PrincipalRef{Kind: principalKind, ID: principalID, OrgID: owner.OrganizationID, TeamID: principalTeamID}
 	identityOwner, err := principal.Owner()
 	if err != nil {
 		t.Fatal(err)
@@ -63,12 +117,12 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "initiator"}
 	identityAuditID := "audit-identity-" + id
 	bindingAuditID := "audit-binding-" + id
-	appendDomainOutcome := func(eventID, mutationID, action, resourceType, resourceID, clusterID string) {
+	appendDomainOutcome := func(eventID, mutationID, action, resourceType, resourceID, clusterID, auditTeamID string) {
 		digest := plan.Digest([]byte(eventID))
 		if err := s.CriticalRecorder().AppendIntent(ctx, audit.CriticalIntent{
 			EventID: eventID, MutationID: mutationID, RequestDigest: digest,
 			ActorKind: string(actor.Kind), ActorID: actor.ID, OrgID: owner.OrganizationID,
-			TeamID: owner.TeamID, ClusterID: clusterID, Action: action,
+			TeamID: auditTeamID, ClusterID: clusterID, Action: action,
 			ResourceType: resourceType, ResourceID: resourceID, OccurredAt: now,
 		}); err != nil {
 			t.Fatal(err)
@@ -79,8 +133,8 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 			t.Fatal(err)
 		}
 	}
-	appendDomainOutcome(identityAuditID, "identity-mutation-"+id, "identity.create", "identity", principalID, "")
-	appendDomainOutcome(bindingAuditID, "binding-mutation-"+id, "identity.assign-credential", "binding", bindingID, "cluster-1")
+	appendDomainOutcome(identityAuditID, "identity-mutation-"+id, "identity.create", "identity", principalID, "", principal.TeamID)
+	appendDomainOutcome(bindingAuditID, "binding-mutation-"+id, "identity.assign-credential", "binding", bindingID, "cluster-1", principal.TeamID)
 	ident := identity.Identity{
 		Ref: principal, Owner: identityOwner, DisplayName: "Plan fixture identity", State: identity.IdentityActive,
 		Revision: 1, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
@@ -121,7 +175,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	}
 
 	credentialAuditID := "audit-credential-" + id
-	appendDomainOutcome(credentialAuditID, "credential-mutation-"+id, "credential.put", "credential", bindingID, "cluster-1")
+	appendDomainOutcome(credentialAuditID, "credential-mutation-"+id, "credential.put", "credential", bindingID, "cluster-1", principal.TeamID)
 	credentialKey := credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: bindingID}
 	credentialMeta, err := s.Credentials().Put(ctx, credential.Record{
 		Meta:   credential.Meta{Key: credentialKey, Kind: credential.KindStatic, LastAuditEventID: credentialAuditID},
@@ -133,12 +187,20 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 
 	grantID := "grant-" + id
 	grantAuditID := "audit-grant-" + id
-	appendDomainOutcome(grantAuditID, "grant-mutation-"+id, "authorization.grant.create", "authorization-grant", grantID, "cluster-1")
+	appendDomainOutcome(grantAuditID, "grant-mutation-"+id, "authorization.grant.create", "authorization-grant", grantID, "cluster-1", principal.TeamID)
 	grant := authorization.Grant{
-		ID: grantID, Principal: principal,
+		ID: grantID, Principal: principal, PrincipalRevision: 1,
 		Actions: []authorization.OperationAction{{OperationID: "op.test", ActionID: "action.test"}},
-		Targets: authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{clusterTeam}},
-		State:   authorization.GrantActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
+		Targets: func() authorization.TargetScope {
+			scope := authorization.TargetScope{OrgID: owner.OrganizationID}
+			if clusterTeam == "" {
+				scope.ClusterIDs = []string{"cluster-1"}
+			} else {
+				scope.TeamIDs = []string{clusterTeam}
+			}
+			return scope
+		}(),
+		State: authorization.GrantActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 		CreatedBy: actor, LastMutationID: "grant-mutation-" + id, LastAuditEventID: grantAuditID,
 	}
 	if err := grant.Validate(); err != nil {
@@ -149,18 +211,18 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 		t.Fatal(err)
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_grants
-		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,document)
-		VALUES ($1,$2,$3,$4,$5,$6,1,$7::jsonb)`,
+		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,principal_revision,document)
+		VALUES ($1,$2,$3,$4,$5,$6,1,1,$7::jsonb)`,
 		grant.ID, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID, string(grant.State), string(grantDoc)); err != nil {
 		t.Fatal(err)
 	}
 	delegationID := ""
-	if principal.Kind == identity.PrincipalService {
+	if principal.Kind == identity.PrincipalService && clusterOwner.Kind == target.OwnerTeam {
 		delegationID = "delegation-" + id
 		delegationAuditID := "audit-delegation-" + id
-		appendDomainOutcome(delegationAuditID, "delegation-mutation-"+id, "authorization.delegation.create", "authorization-delegation", delegationID, "cluster-1")
+		appendDomainOutcome(delegationAuditID, "delegation-mutation-"+id, "authorization.delegation.create", "authorization-delegation", delegationID, "cluster-1", clusterTeam)
 		delegation := authorization.Delegation{
-			ID: delegationID, OrgID: owner.OrganizationID, OwnerTeamID: clusterTeam, ServicePrincipal: principal,
+			ID: delegationID, OrgID: owner.OrganizationID, OwnerTeamID: clusterTeam, ServicePrincipal: principal, PrincipalRevision: 1,
 			Actions: []authorization.OperationAction{{OperationID: "op.test", ActionID: "action.test"}},
 			Targets: authorization.TargetScope{OrgID: owner.OrganizationID, TeamIDs: []string{clusterTeam}},
 			State:   authorization.DelegationActive, Revision: 1, ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
@@ -174,8 +236,8 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 			t.Fatal(err)
 		}
 		if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_delegations
-			(delegation_id,org_id,owner_team_id,service_principal_id,state,revision,document)
-			VALUES ($1,$2,$3,$4,$5,1,$6::jsonb)`,
+			(delegation_id,org_id,owner_team_id,service_principal_id,state,revision,principal_revision,document)
+			VALUES ($1,$2,$3,$4,$5,1,1,$6::jsonb)`,
 			delegation.ID, delegation.OrgID, delegation.OwnerTeamID, principal.ID, string(delegation.State), string(delegationDoc)); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +262,7 @@ func pgPlanFixtureForOwner(t *testing.T, s *Store, id, auditID string, owner pla
 	snapshot := target.TargetSnapshot{
 		ID: "snapshot-" + id, GroupID: groupID, GroupRevision: 1, Owner: targetOwner,
 		RequestedBy: target.Actor{Kind: target.ActorUser, ID: "initiator"}, ResolvedAt: now,
-		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: targetOwner}},
+		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: clusterOwner}},
 		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: 1}},
 		Targets: []target.ResolvedTarget{{
 			Identity: target.TargetIdentity{ClusterID: "cluster-1", Group: "apps", Version: "v1", Kind: "Deployment",
@@ -338,6 +400,80 @@ func approvalFixture(p plan.Plan, owner plan.OwnerScope, id, auditID string, dec
 func appendApprovalIntent(t *testing.T, s *Store, event plan.ApprovalEvent, digest string) {
 	t.Helper()
 	appendPlanIntent(t, s, event.AuditEventID, event.ID, digest, "plan-approval-append", "plan-approval", event.ID, event.Approver.ID, event.OccurredAt)
+}
+
+func TestPostgresPlanCommitIgnoresLegacyStaleGrantRevision(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	p, owner, requestDigest := pgPlanFixture(t, s, "plan-stale-legacy-grant", "audit-plan-stale-legacy-grant")
+	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants, err := s.AuthorizationBackend().ListGrants(ctx, principal)
+	if err != nil || len(grants) != 1 {
+		t.Fatalf("read fixture Grant: count=%d err=%v", len(grants), err)
+	}
+	stale := grants[0]
+	stale.ID = "legacy-stale-grant"
+	stale.PrincipalRevision = 0
+	stale.LastMutationID = "legacy-stale-grant-mutation"
+	stale.LastAuditEventID = "legacy-stale-grant-audit"
+	if err := stale.Validate(); err != nil {
+		t.Fatalf("legacy stale Grant must remain inspectable: %v", err)
+	}
+	raw, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_grants
+		(grant_id,principal_kind,principal_id,org_id,team_id,state,revision,principal_revision,document)
+		VALUES ($1,$2,$3,$4,$5,$6,1,0,$7::jsonb)`,
+		stale.ID, string(principal.Kind), principal.ID, principal.OrgID, principal.TeamID,
+		string(stale.State), string(raw)); err != nil {
+		t.Fatalf("insert legacy stale Grant: %v", err)
+	}
+	refreshPGPlanFence(t, s, &p) // the inserted legacy record advances the Organization fence
+	commitPGPlan(t, s, p, owner, requestDigest, "commit-stale-legacy-grant")
+}
+
+func TestPostgresPlanCommitIgnoresLegacyStaleDelegationRevision(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: s.orgID, TeamID: s.teamID}
+	p, owner, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "plan-stale-legacy-delegation", "audit-plan-stale-legacy-delegation",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegations, err := s.AuthorizationBackend().ListDelegations(ctx, principal, s.teamID)
+	if err != nil || len(delegations) != 1 {
+		t.Fatalf("read fixture Delegation: count=%d err=%v", len(delegations), err)
+	}
+	stale := delegations[0]
+	stale.ID = "legacy-stale-delegation"
+	stale.PrincipalRevision = 0
+	stale.LastMutationID = "legacy-stale-delegation-mutation"
+	stale.LastAuditEventID = "legacy-stale-delegation-audit"
+	if err := stale.Validate(); err != nil {
+		t.Fatalf("legacy stale Delegation must remain inspectable: %v", err)
+	}
+	raw, err := json.Marshal(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO authorization_delegations
+		(delegation_id,org_id,owner_team_id,service_principal_kind,service_principal_id,state,revision,principal_revision,document)
+		VALUES ($1,$2,$3,'service',$4,$5,1,0,$6::jsonb)`,
+		stale.ID, stale.OrgID, stale.OwnerTeamID, principal.ID, string(stale.State), string(raw)); err != nil {
+		t.Fatalf("insert legacy stale Delegation: %v", err)
+	}
+	refreshPGPlanFence(t, s, &p) // the inserted legacy record advances the Organization fence
+	commitPGPlan(t, s, p, owner, requestDigest, "commit-stale-legacy-delegation")
 }
 
 func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
@@ -1430,7 +1566,7 @@ func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTar
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-org-delegation-scope", "audit-plan-org-delegation-scope")
-	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, owner)
+	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2000,4 +2136,156 @@ func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
 			t.Fatalf("resolved Team Plan does not preserve its exact owner and digest: got=%+v wantOwner=%+v", got, owner)
 		}
 	})
+}
+
+func TestPostgresPlanCommitRejectsOrganizationGrantChangedAfterDraft(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
+	p, _, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "organization-grant-stale-commit", "audit-organization-grant-stale-commit",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	var grantID string
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "grant" || revision.Domain == "authorization-grant" {
+			grantID = revision.Ref
+			break
+		}
+	}
+	if grantID == "" {
+		t.Fatal("Organization Grant revision missing from Plan draft")
+	}
+	backend := s.AuthorizationBackend()
+	current, err := backend.GetGrant(context.Background(), grantID)
+	if err != nil {
+		t.Fatalf("read Organization Grant: %v", err)
+	}
+	current.Revision = 0
+	current.ExpiresAt = current.ExpiresAt.Add(time.Hour)
+	current.LastMutationID = "update-organization-grant-before-commit"
+	current.LastAuditEventID = "audit-update-organization-grant-before-commit"
+	if _, err := backend.UpdateGrant(context.Background(), current, 1); err != nil {
+		t.Fatalf("update Organization Grant after draft: %v", err)
+	}
+	if _, err := commitPGPlanExpectError(t, s, p, owner, requestDigest, "organization-grant-stale-commit-key"); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("Plan committed after its Organization Grant changed: %v", err)
+	}
+}
+
+func TestPostgresPlanCommitRejectsTeamDelegationChangedAfterDraft(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixture(t, s, "team-delegation-stale-commit", "audit-team-delegation-stale-commit")
+	var delegationID string
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "delegation" || revision.Domain == "authorization-delegation" {
+			delegationID = revision.Ref
+			break
+		}
+	}
+	if delegationID == "" {
+		t.Fatal("Team delegation revision missing from Plan draft")
+	}
+	backend := s.AuthorizationBackend()
+	current, err := backend.GetDelegation(context.Background(), delegationID)
+	if err != nil {
+		t.Fatalf("read Team delegation: %v", err)
+	}
+	current.Revision = 0
+	current.State = authorization.DelegationSuspended
+	current.LastMutationID = "suspend-team-delegation-before-commit"
+	current.LastAuditEventID = "audit-suspend-team-delegation-before-commit"
+	if _, err := backend.UpdateDelegation(context.Background(), current, 1); err != nil {
+		t.Fatalf("suspend Team delegation after draft: %v", err)
+	}
+	if _, err := commitPGPlanExpectError(t, s, p, owner, requestDigest, "team-delegation-stale-commit-key"); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("Plan committed after its Team delegation changed: %v", err)
+	}
+}
+
+func TestPostgresPlanExecutionRejectsRevokedOrganizationGrant(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
+	p, _, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "organization-grant-revoked", "audit-organization-grant-revoked",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "organization-grant-revoked-commit")
+	var grantID string
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "grant" || revision.Domain == "authorization-grant" {
+			grantID = revision.Ref
+			break
+		}
+	}
+	if grantID == "" {
+		t.Fatal("Organization Grant revision missing from committed Plan")
+	}
+	if _, err := s.AuthorizationBackend().RevokeGrant(context.Background(), grantID, 1,
+		"revoke-organization-grant", "audit-revoke-organization-grant"); err != nil {
+		t.Fatalf("revoke Organization Grant: %v", err)
+	}
+	if err := repo.ValidateForExecution(context.Background(), owner, p); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("execution accepted Plan after Organization Grant revoke: %v", err)
+	}
+}
+
+func TestPostgresPlanExecutionRejectsRevokedTeamDelegation(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	p, owner, requestDigest := pgPlanFixture(t, s, "team-delegation-revoked", "audit-team-delegation-revoked")
+	repo := commitPGPlan(t, s, p, owner, requestDigest, "team-delegation-revoked-commit")
+	var delegationID string
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "delegation" || revision.Domain == "authorization-delegation" {
+			delegationID = revision.Ref
+			break
+		}
+	}
+	if delegationID == "" {
+		t.Fatal("Team delegation revision missing from committed Plan")
+	}
+	if _, err := s.AuthorizationBackend().RevokeDelegation(context.Background(), delegationID, 1,
+		"revoke-team-delegation", "audit-revoke-team-delegation"); err != nil {
+		t.Fatalf("revoke Team delegation: %v", err)
+	}
+	if err := repo.ValidateForExecution(context.Background(), owner, p); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("execution accepted Plan after Team delegation revoke: %v", err)
+	}
+}
+
+func TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
+	p, planOwner, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "organization-cluster-plan", "audit-organization-cluster-plan",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	if planOwner != owner {
+		t.Fatalf("fixture changed Plan Owner: %+v", planOwner)
+	}
+	commitPGPlan(t, s, p, owner, requestDigest, "organization-cluster-plan-key")
+}
+
+func TestPostgresOrganizationPlanCanUseTeamPrincipalOnItsOwnTeamCluster(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: s.orgID, TeamID: s.teamID}
+	p, planOwner, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "organization-plan-team-principal", "audit-organization-plan-team-principal",
+		owner, clusterOwner, identity.PrincipalTeam,
+	)
+	commitPGPlan(t, s, p, planOwner, requestDigest, "organization-plan-team-principal-key")
+}
+
+func TestPostgresTeamPlanCanUseOrganizationOwnedClusterWithOrganizationGrant(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
+	p, _, requestDigest := pgPlanFixtureWithOwners(
+		t, s, "team-plan-organization-cluster", "audit-team-plan-organization-cluster",
+		owner, clusterOwner, identity.PrincipalService,
+	)
+	commitPGPlan(t, s, p, owner, requestDigest, "team-plan-organization-cluster-key")
 }

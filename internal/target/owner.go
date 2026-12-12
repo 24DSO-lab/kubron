@@ -162,15 +162,14 @@ func (c ClusterOwner) Scope() (OwnerScope, error) {
 	return s, nil
 }
 
-// OwnerCompatible сообщает, что кластер можно включать в группу этого владельца: owner scope кластера обязан
-// ТОЧНО совпадать с owner scope группы (Organization-группа — Organization-кластеры своей Organization;
-// Team-группа — кластеры своей Team). Organization ownership не даёт доступа к Team-owned target'у, а чужая
-// Organization несовместима всегда. Cross-Team включение требует отдельной delegation (ADR-0037/0041) и
-// проверяется будущими Plan/side-effect слоями; в Phase 2 оно fail closed.
+// OwnerCompatible разрешает включать в Target Group только кластеры той же Organization.
+// Owner scope группы и owner scope каждого кластера независимы: совпадение не требуется, а совместимость
+// не предоставляет доступ. Plan/side-effect слой обязан отдельно проверить principal Grant и любую требуемую Team delegation
+// (ADR-0037/0041); cross-tenant targets остаются запрещены.
 func OwnerCompatible(group OwnerScope, cluster ClusterOwner) bool {
 	cs, err := cluster.Scope()
 	if err != nil || group.Validate() != nil {
 		return false
 	}
-	return cs == group
+	return cs.OrgID == group.OrgID
 }

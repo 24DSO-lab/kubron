@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -24,22 +25,22 @@ func (f snapshotResolverFunc) ResolveSnapshot(ctx context.Context, ref string) (
 	return f(ctx, ref)
 }
 
-type planIdentityResolverFunc func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error)
-
-func (f planIdentityResolverFunc) ResolvePlanIdentity(ctx context.Context, o plan.OwnerScope, b plan.IdentityBinding) (identity.PrincipalRef, error) {
-	return f(ctx, o, b)
-}
-
 type clusterOwnerResolverFunc func(context.Context, string) (target.ClusterOwner, error)
 
-func (f clusterOwnerResolverFunc) ResolveClusterOwner(ctx context.Context, clusterID string) (target.ClusterOwner, error) {
-	return f(ctx, clusterID)
+func (f clusterOwnerResolverFunc) ResolveClusterOwner(ctx context.Context, id string) (target.ClusterOwner, error) {
+	return f(ctx, id)
 }
 
 type grantEvaluatorFunc func(context.Context, authorization.GrantRequest) (authorization.GrantDecision, error)
 
 func (f grantEvaluatorFunc) EvaluateKubronGrant(ctx context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {
 	return f(ctx, req)
+}
+
+type planIdentityResolverFunc func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error)
+
+func (f planIdentityResolverFunc) ResolvePlanIdentity(ctx context.Context, o plan.OwnerScope, b plan.IdentityBinding) (identity.PrincipalRef, error) {
+	return f(ctx, o, b)
 }
 
 func resolverGrantEvaluator() authorization.Evaluator {
@@ -109,6 +110,22 @@ func rebindSnapshotForTest(t *testing.T, p *plan.Plan, s target.TargetSnapshot, 
 	}
 }
 
+func TestPrincipalSelectorEncodingSupportsUnderscoreIDs(t *testing.T) {
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service_with_underscore", OrgID: "org-1"}
+	selector := base64.RawURLEncoding.EncodeToString([]byte("service\x00service_with_underscore"))
+	binding := plan.IdentityBinding{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: selector, PrincipalRevision: 1,
+		CredentialBindingRef: "binding-1", CredentialBindingRevision: 1,
+		CredentialVersion: 1, ClusterID: "cluster-1",
+	}
+	if err := binding.Validate(); err != nil {
+		t.Fatalf("Plan rejected a valid immutable principal selector: %v", err)
+	}
+	if !principalSelectorMatches(principal, selector) {
+		t.Fatal("encoded principal selector did not match the exact kind+ID")
+	}
+}
+
 func TestResolverBindsExactCommittedPlanAndSnapshot(t *testing.T) {
 	committed, snapshot, call := resolverFixture(t)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
@@ -132,6 +149,84 @@ func TestResolverBindsExactCommittedPlanAndSnapshot(t *testing.T) {
 	}
 }
 
+func TestResolverAllowsTeamPlanToUseOrganizationOwnedClusterWithExplicitGrant(t *testing.T) {
+	committed, snapshot, call := resolverFixture(t)
+	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	snapshot.Owner = target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
+	// Target Group is Team-owned, while the immutable per-cluster observation is Organization-owned.
+	committed.Owner = teamOwner
+	call.Owner = teamOwner
+	rebindSnapshotForTest(t, &committed, snapshot, &call)
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
+	resolver := NewResolver(
+		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
+		planIdentityResolverFunc(func(_ context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
+			if owner != teamOwner || binding != call.Identity {
+				t.Fatalf("unexpected Plan identity lookup: owner=%+v binding=%+v", owner, binding)
+			}
+			return principal, nil
+		}),
+		resolverClusterOwner(),
+		resolverGrantEvaluator(),
+	)
+	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); err != nil {
+		t.Fatalf("Team Plan with Organization-owned Cluster and explicit Organization Grant was denied: %v", err)
+	}
+}
+
+func TestResolverAllowsOrganizationPlanWithTeamPrincipalOnItsOwnTeamCluster(t *testing.T) {
+	committed, snapshot, call := resolverFixture(t)
+	principal := identity.PrincipalRef{Kind: identity.PrincipalTeam, ID: "team-principal-1", OrgID: "org-1", TeamID: "team-1"}
+	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
+	snapshot.Owners[0].Owner = clusterOwner
+	call.Identity.PrincipalRef = base64.RawURLEncoding.EncodeToString([]byte("team\x00team-principal-1"))
+	committed.Payload.Identities[0].PrincipalRef = call.Identity.PrincipalRef
+	rebindSnapshotForTest(t, &committed, snapshot, &call)
+	resolver := NewResolver(
+		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
+		planIdentityResolverFunc(func(_ context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
+			if owner != committed.Owner || binding != call.Identity {
+				t.Fatalf("unexpected Plan identity lookup: owner=%+v binding=%+v", owner, binding)
+			}
+			return principal, nil
+		}),
+		clusterOwnerResolverFunc(func(context.Context, string) (target.ClusterOwner, error) {
+			return target.ClusterOwner{OrgID: "org-1", TeamID: "team-1"}, nil
+		}),
+		grantEvaluatorFunc(func(_ context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {
+			if req.Target.ClusterID != "cluster-1" {
+				t.Fatalf("unexpected TeamPrincipal target: %+v", req.Target)
+			}
+			return authorization.GrantDecision{Granted: true, PrincipalRevision: 3, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{7}}, nil
+		}),
+	)
+	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); err != nil {
+		t.Fatalf("Organization Plan with TeamPrincipal on its own Team cluster was denied: %v", err)
+	}
+}
+
+func TestResolverRechecksCurrentClusterOwnerInsteadOfTrustingPlanOwner(t *testing.T) {
+	committed, snapshot, call := resolverFixture(t)
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
+	resolver := NewResolver(
+		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
+		planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) {
+			return principal, nil
+		}),
+		clusterOwnerResolverFunc(func(context.Context, string) (target.ClusterOwner, error) {
+			// Same tenant, but the trusted catalog now reports a Team owner rather than
+			// the Organization owner recorded in the immutable TargetSnapshot.
+			return target.ClusterOwner{OrgID: "org-1", TeamID: "team-1"}, nil
+		}),
+		grantEvaluatorFunc(func(context.Context, authorization.GrantRequest) (authorization.GrantDecision, error) {
+			t.Fatal("grant evaluator must not run after current Cluster Owner mismatch")
+			return authorization.GrantDecision{}, nil
+		}),
+	)
+	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), committed, call); !errors.Is(err, ErrInvalidTargetSnapshot) {
+		t.Fatalf("changed Cluster Owner must fail closed even when Plan Owner is unchanged: %v", err)
+	}
+}
 func TestResolverRejectsUntrustedOrIncompleteTarget(t *testing.T) {
 	basePlan, baseSnapshot, baseCall := resolverFixture(t)
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
@@ -202,7 +297,7 @@ func TestResolverRejectsUntrustedOrIncompleteTarget(t *testing.T) {
 	}
 }
 
-func TestResolverRequiresSnapshotAndIdentityResolvers(t *testing.T) {
+func TestResolverRequiresSnapshotAndIdentityResolversD3(t *testing.T) {
 	p, _, c := resolverFixture(t)
 	if _, _, _, err := NewResolver(nil, nil, nil, nil).ResolvePlanCall(context.Background(), p, c); err == nil {
 		t.Fatal("missing resolver accepted")
@@ -210,5 +305,75 @@ func TestResolverRequiresSnapshotAndIdentityResolvers(t *testing.T) {
 	resolver := NewResolver(snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return target.TargetSnapshot{}, nil }), nil, resolverClusterOwner(), resolverGrantEvaluator())
 	if _, _, _, err := resolver.ResolvePlanCall(context.Background(), p, c); err == nil {
 		t.Fatal("missing identity resolver accepted")
+	}
+}
+
+func TestGrantDecisionMustMatchCommittedGrantAndDelegationRevisions(t *testing.T) {
+	vector := plan.RevisionVector{Items: []plan.Revision{
+		{Domain: "grant", Ref: "grant-1", Value: 3},
+		{Domain: "delegation", Ref: "delegation-1", Value: 5},
+	}}
+	cases := []struct {
+		name     string
+		decision authorization.GrantDecision
+		want     bool
+	}{
+		{name: "exact revisions", decision: authorization.GrantDecision{
+			PrincipalRevision: 3, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}, want: true},
+		{name: "changed principal revision", decision: authorization.GrantDecision{
+			PrincipalRevision: 4, GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}},
+		{name: "updated Organization Grant", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{4},
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}},
+		{name: "new applicable Grant", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1", "grant-2"}, GrantRevisions: []uint64{3, 1},
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}},
+		{name: "revoked Grant", decision: authorization.GrantDecision{
+			DelegationID: "delegation-1", DelegationRevision: 5,
+		}},
+		{name: "revoked Team delegation", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+		}},
+		{name: "updated Team delegation", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			DelegationID: "delegation-1", DelegationRevision: 6,
+		}},
+		{name: "new applicable Team delegation", decision: authorization.GrantDecision{
+			GrantIDs: []string{"grant-1"}, GrantRevisions: []uint64{3},
+			DelegationID: "delegation-2", DelegationRevision: 1,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := grantDecisionMatchesPlan(tc.decision, vector, 3); got != tc.want {
+				t.Fatalf("grantDecisionMatchesPlan() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolverRequiresSnapshotAndIdentityResolvers(t *testing.T) {
+	p, _, c := resolverFixture(t)
+	if _, _, _, err := NewResolver(nil, nil, nil, nil).ResolvePlanCall(context.Background(), p, c); err == nil {
+		t.Fatal("missing snapshot resolver accepted")
+	}
+	snapshots := snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return target.TargetSnapshot{}, nil })
+	identities := planIdentityResolverFunc(func(context.Context, plan.OwnerScope, plan.IdentityBinding) (identity.PrincipalRef, error) {
+		return identity.PrincipalRef{}, nil
+	})
+	if _, _, _, err := NewResolver(snapshots, identities, nil, nil).ResolvePlanCall(context.Background(), p, c); !errors.Is(err, ErrNoClusterOwnerResolver) {
+		t.Fatalf("missing cluster owner resolver accepted: %v", err)
+	}
+	owners := clusterOwnerResolverFunc(func(context.Context, string) (target.ClusterOwner, error) {
+		return target.ClusterOwner{OrgID: "org-1"}, nil
+	})
+	if _, _, _, err := NewResolver(snapshots, identities, owners, nil).ResolvePlanCall(context.Background(), p, c); !errors.Is(err, ErrNoGrantEvaluator) {
+		t.Fatalf("missing grant evaluator accepted: %v", err)
 	}
 }

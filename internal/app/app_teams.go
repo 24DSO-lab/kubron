@@ -125,6 +125,9 @@ func (a *App) AddClusterToTeam(teamID, kubeconfigText string, settings k8s.Clust
 		"sharedAccount", strconv.FormatBool(settings.SharedAccount)); err != nil {
 		return nil, err
 	}
+	if settings.OrganizationOwned {
+		return nil, auth.ErrForbidden
+	}
 	if a.dir == nil {
 		return nil, errNoTeams
 	}
@@ -136,6 +139,9 @@ func (a *App) AddClusterToTeam(teamID, kubeconfigText string, settings k8s.Clust
 func (a *App) AddInClusterToTeam(teamID string, settings k8s.ClusterSettings) (*k8s.ClusterMeta, error) {
 	if err := a.authzTeam(auth.PermClusterManage, teamID, "team", teamID, "displayName", settings.DisplayName, "mode", k8s.ModeInCluster); err != nil {
 		return nil, err
+	}
+	if settings.OrganizationOwned {
+		return nil, auth.ErrForbidden
 	}
 	if a.dir == nil {
 		return nil, errNoTeams

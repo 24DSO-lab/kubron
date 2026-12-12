@@ -235,7 +235,7 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 	return pub, rep, nil
 }
 
-// observeOwner получает доверенный owner кластера и проверяет совместимость с owner'ом группы. Неизвестный,
+// observeOwner получает доверенный owner кластера и проверяет tenant compatibility с owner'ом группы. Неизвестный,
 // чужой и несовместимый кластер дают ОДИН И ТОТ ЖЕ код cluster_not_visible: наличие и владелец чужого кластера
 // не раскрываются.
 func (s *Service) observeOwner(ctx, parent context.Context, groupOwner OwnerScope, cs *clusterState) error {
@@ -256,7 +256,7 @@ func (s *Service) observeOwner(ctx, parent context.Context, groupOwner OwnerScop
 		cs.fail(ReasonOwnershipUnresolved) // неполный scope — отказ, не wildcard
 		return nil
 	}
-	if scope != groupOwner {
+	if !OwnerCompatible(groupOwner, co) {
 		cs.fail(ReasonClusterNotVisible)
 		return nil
 	}

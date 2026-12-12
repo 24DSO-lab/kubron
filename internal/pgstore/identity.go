@@ -217,6 +217,27 @@ func (b *IdentityBackend) Get(ctx context.Context, ref identity.PrincipalRef) (i
 	return loadIdentity(ctx, b.s.pool, ref, false)
 }
 
+// GetByID resolves the immutable principal key independently of Plan Owner.
+func (b *IdentityBackend) GetByID(ctx context.Context, kind identity.PrincipalKind, id string) (identity.Identity, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || ctx.Err() != nil ||
+		(kind != identity.PrincipalTeam && kind != identity.PrincipalService) || !identity.ValidID(id) {
+		return identity.Identity{}, identity.ErrInvalid
+	}
+	var raw []byte
+	if err := b.s.pool.QueryRow(ctx, `SELECT document FROM technical_identities WHERE principal_kind=$1 AND principal_id=$2`,
+		string(kind), id).Scan(&raw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return identity.Identity{}, identity.ErrNotFound
+		}
+		return identity.Identity{}, identity.ErrUnavailable
+	}
+	var out identity.Identity
+	if !strictJSON(raw, &out) || out.Validate() != nil || out.Ref.Kind != kind || out.Ref.ID != id {
+		return identity.Identity{}, identity.ErrUnavailable
+	}
+	return out, nil
+}
+
 func (b *IdentityBackend) List(ctx context.Context, owner identity.OwnerScope) ([]identity.Identity, error) {
 	if b == nil || b.s == nil || b.s.pool == nil || owner.Validate() != nil || ctx.Err() != nil {
 		return nil, identity.ErrInvalid
@@ -397,7 +418,8 @@ func (b *IdentityBackend) PutBinding(ctx context.Context, in identity.Credential
 		return identity.CredentialBinding{}, err
 	}
 	var clusterOrg, clusterTeam string
-	if err := tx.QueryRow(ctx, `SELECT t.org_id,t.id FROM clusters c JOIN teams t ON t.id=c.team_id WHERE c.id=$1`,
+	if err := tx.QueryRow(ctx, `SELECT c.org_id,COALESCE(c.team_id,'') FROM clusters c
+		WHERE c.id=$1 AND (c.team_id IS NULL OR EXISTS (SELECT 1 FROM teams t WHERE t.id=c.team_id AND t.org_id=c.org_id))`,
 		in.ClusterID).Scan(&clusterOrg, &clusterTeam); err != nil {
 		_ = tx.Rollback(context.Background())
 		if errors.Is(err, pgx.ErrNoRows) {

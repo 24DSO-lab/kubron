@@ -71,7 +71,7 @@ func (p *ClientProvider) ClientForPlanIdentity(ctx context.Context, execIdentity
 	if err != nil {
 		return nil, fmt.Errorf("plan identity: verify current execution identity: %w", err)
 	}
-	if !principal.IsTechnical() || principal.ID != execIdentity.PrincipalRef {
+	if !principalSelectorMatches(principal, execIdentity.PrincipalRef) {
 		return nil, ErrPlanIdentityMismatch
 	}
 

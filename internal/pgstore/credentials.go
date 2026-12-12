@@ -216,7 +216,7 @@ type LegacyMigration struct {
 // (by Put or Rekey) is never overwritten.
 func (s *Store) MigrateLegacyOIDC(ctx context.Context) (LegacyMigration, error) {
 	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM clusters WHERE mode='oidc-password' AND secret_enc IS NOT NULL`).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM clusters WHERE mode='oidc-password' AND secret_enc IS NOT NULL AND team_id IS NOT NULL`).Scan(&total); err != nil {
 		return LegacyMigration{}, err
 	}
 	rows, err := s.pool.Query(ctx, `
