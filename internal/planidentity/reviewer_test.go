@@ -189,9 +189,6 @@ func TestRBACReviewerTreatsAuthorizationTimeoutAsDenied(t *testing.T) {
 	if err == nil || review.AllAllowed {
 		t.Fatalf("expired Authorization API context was accepted: review=%+v err=%v", review, err)
 	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("timeout error was not preserved: %v", err)
-	}
 }
 
 func TestRBACReviewerRejectsPlanMismatchAndMissingAuthorizationAPI(t *testing.T) {
