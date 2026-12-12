@@ -13,9 +13,9 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
-	identitydomain "github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
+	identitydomain "github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -47,16 +47,16 @@ type DesktopAutonomy interface {
 // DesktopTrustedPlanFactsDeps are the trusted server-side sources for the File/Desktop single-user path.
 // Team/Service principals are deliberately unsupported here and must use the technical grant/delegation path.
 type DesktopTrustedPlanFactsDeps struct {
-	Coordinator *revisioncoord.Coordinator
-	Targets     DesktopTargetSnapshots
-	Owners      target.OwnershipResolver
+	Coordinator         *revisioncoord.Coordinator
+	Targets             DesktopTargetSnapshots
+	Owners              target.OwnershipResolver
 	Credentials         DesktopCredentials
 	TechnicalIdentities DesktopTechnicalIdentityResolver
 	TechnicalGrants     authorization.Evaluator
 	Autonomy             DesktopAutonomy
-	CurrentUser func() (*auth.UserInfo, error)
-	Catalog     CatalogAdapter
-	Clock       func() time.Time
+	CurrentUser         func() (*auth.UserInfo, error)
+	Catalog             CatalogAdapter
+	Clock               func() time.Time
 }
 
 // DesktopTrustedPlanFactsResolver resolves one exact local-user diagnostic target under the shared Phase 3 fence.
