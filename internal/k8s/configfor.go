@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -84,12 +85,20 @@ func poolKey(clusterID string, sub credential.Subject) string {
 // userPoolKey cannot clash with a cluster id: ids never contain a NUL byte.
 func userPoolKey(clusterID, owner string) string { return clusterID + "\x00u\x00" + owner }
 
-// principalPoolKey is the pool key of a technical connection: cluster, principal kind, principal id (with its organization
-// and team, which the id alone does not imply) and binding. The tag "p" separates it from a legacy user key
-// ("u") and from the bare cluster id of the legacy team account; the identifiers are validated and contain no NUL
-// byte, so two different technical subjects cannot produce the same key. No secret is part of it.
-func principalPoolKey(clusterID string, p identity.PrincipalRef, bindingID string) string {
-	return clusterID + "\x00p\x00" + string(p.Kind) + "\x00" + p.ID + "\x00" + p.OrgID + "\x00" + p.TeamID + "\x00" + bindingID
+// principalPoolKeyPrefix identifies a technical subject and binding. The version is appended by principalPoolKey,
+// keeping every credential revision in a separate pool entry. The tag "p" separates it from legacy user/team keys.
+func principalPoolKeyPrefix(clusterID string, p identity.PrincipalRef, bindingID string) string {
+	return clusterID + "\x00p\x00" + string(p.Kind) + "\x00" + p.ID + "\x00" + p.OrgID + "\x00" + p.TeamID + "\x00" + bindingID + "\x00v\x00"
+}
+
+// principalPoolKey additionally pins a technical connection to one immutable credential version.
+// The zero version is reserved for the non-Plan-bound legacy technical path.
+func principalPoolKey(clusterID string, p identity.PrincipalRef, bindingID string, versions ...uint64) string {
+	var version uint64
+	if len(versions) > 0 {
+		version = versions[0]
+	}
+	return fmt.Sprintf("%s%d", principalPoolKeyPrefix(clusterID, p, bindingID), version)
 }
 
 // InCluster reports that the server itself runs in this cluster: it connects under its own ServiceAccount and
@@ -190,7 +199,7 @@ func PlanForPrincipal(b credential.Broker, principal identity.PrincipalRef, bind
 	if d.Kind == credential.KindStatic {
 		return ConnPlan{}, principalPlanError("the cluster has a static sign-in")
 	}
-	return ConnPlan{ClusterID: clusterID, Subject: sub, Desc: d, Key: principalPoolKey(clusterID, principal, bindingID),
+	return ConnPlan{ClusterID: clusterID, Subject: sub, Desc: d, Key: principalPoolKey(clusterID, principal, bindingID, 0),
 		src: src, principal: &principalPlan{broker: b}}, nil
 }
 
@@ -215,6 +224,7 @@ func PlanForPrincipalVersion(ctx context.Context, b credential.Broker, principal
 		return ConnPlan{}, fmt.Errorf("%w: the Plan-bound credential is unavailable", ErrPrincipalPlan)
 	}
 	p.credentialVersion = version
+	p.Key = principalPoolKey(clusterID, principal, bindingID, version)
 	return p, nil
 }
 
@@ -370,6 +380,6 @@ func inClusterRestConfig() (*rest.Config, error) {
 // DropPrincipalConnection closes the pooled connection (informers) of one technical subject. It is called when a binding
 // is revoked or a credential is replaced; it never touches the connection of another principal, binding or user.
 func (m *Manager) DropPrincipalConnection(clusterID string, principal identity.PrincipalRef, bindingID string) {
-	key := principalPoolKey(clusterID, principal, bindingID)
-	m.pool.removeIf(func(c *ClusterConnection) bool { return c.key == key })
+	prefix := principalPoolKeyPrefix(clusterID, principal, bindingID)
+	m.pool.removeIf(func(c *ClusterConnection) bool { return strings.HasPrefix(c.key, prefix) })
 }

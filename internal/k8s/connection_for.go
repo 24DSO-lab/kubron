@@ -42,9 +42,9 @@ func (m *Manager) ConnectionForPlan(p ConnPlan) (*ClusterConnection, error) {
 	if p.Key == "" {
 		return nil, errors.New("k8s: empty pool key in plan")
 	}
-	if p.principal == nil || !p.Subject.IsPrincipal() || p.Subject.Validate() != nil ||
-		p.Subject.ClusterID != p.ClusterID || p.Key != principalPoolKey(p.ClusterID, p.Subject.Principal, p.Subject.BindingID) {
-		return nil, errors.New("k8s: ConnectionForPlan requires an exact technical principal plan")
+	if p.principal == nil || !p.Subject.IsPrincipal() || p.Subject.Validate() != nil || p.credentialVersion == 0 ||
+		p.Subject.ClusterID != p.ClusterID || p.Key != principalPoolKey(p.ClusterID, p.Subject.Principal, p.Subject.BindingID, p.credentialVersion) {
+		return nil, errors.New("k8s: ConnectionForPlan requires an exact version-pinned technical principal plan")
 	}
 	build := m.build
 	if build == nil {

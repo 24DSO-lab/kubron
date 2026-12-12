@@ -23,8 +23,8 @@ func TestConnectionForPlanUsesExactPlanAndIsolatesTechnicalPoolKeys(t *testing.T
 	secondPrincipal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "two", OrgID: "org"}
 	firstSubject := credential.Subject{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: firstPrincipal, BindingID: "binding-one"}
 	secondSubject := credential.Subject{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: secondPrincipal, BindingID: "binding-two"}
-	first := ConnPlan{ClusterID: "cluster-1", Subject: firstSubject, Key: principalPoolKey("cluster-1", firstPrincipal, "binding-one"), principal: &principalPlan{}}
-	second := ConnPlan{ClusterID: "cluster-1", Subject: secondSubject, Key: principalPoolKey("cluster-1", secondPrincipal, "binding-two"), principal: &principalPlan{}}
+	first := ConnPlan{ClusterID: "cluster-1", Subject: firstSubject, Key: principalPoolKey("cluster-1", firstPrincipal, "binding-one", 12), principal: &principalPlan{}, credentialVersion: 12}
+	second := ConnPlan{ClusterID: "cluster-1", Subject: secondSubject, Key: principalPoolKey("cluster-1", secondPrincipal, "binding-two", 13), principal: &principalPlan{}, credentialVersion: 13}
 	c1, err := m.ConnectionForPlan(first)
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestConnectionForPlanRejectsMissingKeyAndProviderErrors(t *testing.T) {
 	m.build = func(ConnPlan) (*ClusterConnection, error) { return nil, want }
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "svc", OrgID: "org"}
 	subject := credential.Subject{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding"}
-	p := ConnPlan{ClusterID: "cluster-1", Subject: subject, Key: principalPoolKey("cluster-1", principal, "binding"), principal: &principalPlan{}}
+	p := ConnPlan{ClusterID: "cluster-1", Subject: subject, Key: principalPoolKey("cluster-1", principal, "binding", 1), principal: &principalPlan{}, credentialVersion: 1}
 	if _, err := m.ConnectionForPlan(p); !errors.Is(err, want) {
 		t.Fatalf("provider error was not propagated: %v", err)
 	}

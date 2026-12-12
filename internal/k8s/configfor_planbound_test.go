@@ -39,7 +39,7 @@ func TestPlanForPrincipalVersionPinsCredentialAndPoolIdentity(t *testing.T) {
 		t.Fatalf("PlanForPrincipalVersion: %v", err)
 	}
 	want := credential.Subject{ClusterID: cluster, Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"}
-	if p.Subject != want || p.Key != principalPoolKey(cluster, principal, "binding-1") || p.principal == nil || p.credentialVersion != 17 {
+	if p.Subject != want || p.Key != principalPoolKey(cluster, principal, "binding-1", 17) || p.principal == nil || p.credentialVersion != 17 {
 		t.Fatalf("wrong technical plan: %+v", p)
 	}
 	if broker.calls.Load() != 1 {
