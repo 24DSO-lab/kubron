@@ -39,6 +39,30 @@ func pgTechnicalIdentity(t *testing.T, s *Store, kind identity.PrincipalKind, id
 	return out, actor
 }
 
+func TestPostgresServicePrincipalBindingToOrganizationOwnedCluster(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-org-cluster-binding")
+	const clusterID = "organization-owned-binding-cluster"
+	if _, err := s.pool.Exec(ctx, `INSERT INTO clusters (id,org_id,team_id,display_name,mode)
+		VALUES ($1,$2,NULL,'Organization-owned binding cluster','in-cluster')`, clusterID, s.orgID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	binding := identity.CredentialBinding{
+		ID: "organization-owned-binding", Principal: principal.Ref, ClusterID: clusterID,
+		State: identity.BindingPending, CreatedBy: actor, CreatedAt: now, UpdatedAt: now,
+		LastMutationID: "organization-binding-create", LastAuditEventID: "audit-organization-binding-create",
+	}
+	created, err := s.IdentityBackend().PutBinding(ctx, binding, 0, binding.LastMutationID, binding.LastAuditEventID)
+	if err != nil {
+		t.Fatalf("ServicePrincipal binding to Organization-owned Cluster: %v", err)
+	}
+	if created.Principal != principal.Ref || created.ClusterID != clusterID || created.Revision != 1 {
+		t.Fatalf("wrong Organization-owned credential binding: %+v", created)
+	}
+}
+
 func TestPostgresIdentityBackendMutationsAdvanceOrganizationFence(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
