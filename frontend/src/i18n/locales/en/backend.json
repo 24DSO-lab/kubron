@@ -1425,5 +1425,6 @@
   "plan identity: list principals: {p0}": "plan identity: list principals: {p0}",
   "plan identity: resolve principal: {p0}": "plan identity: resolve principal: {p0}",
   "plan identity: resolve credential binding: {p0}": "plan identity: resolve credential binding: {p0}",
-  "plan identity: resolve credential metadata: {p0}": "plan identity: resolve credential metadata: {p0}"
+  "plan identity: resolve credential metadata: {p0}": "plan identity: resolve credential metadata: {p0}",
+  "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "The Plan-bound Kubernetes connection requires an exact version-pinned technical principal plan."
 }
