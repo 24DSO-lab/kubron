@@ -90,7 +90,7 @@ func TestTrustedResolverChecksAllCurrentIdentityAndCredentialRevisions(t *testin
 		t.Fatalf("ResolvePlanIdentity: %v", err)
 	}
 	if principal.ID != "service-1" || principal.Kind != identity.PrincipalService {
-		t.Fatalf("wrong principal/owner: %+v %+v", principal, records.gotOwner)
+		t.Fatalf("wrong principal: %+v", principal)
 	}
 }
 
