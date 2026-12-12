@@ -26,9 +26,35 @@ import (
 )
 
 func testEncodePrincipalRef(principal identity.PrincipalRef) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{
+	return base64.RawStdEncoding.EncodeToString([]byte(strings.Join([]string{
 		string(principal.Kind), principal.ID,
 	}, "\x00")))
+}
+
+func decodePlanPrincipalRef(selector string, s *Store) (identity.PrincipalRef, error) {
+	raw, err := base64.RawStdEncoding.DecodeString(selector)
+	if err != nil {
+		return identity.PrincipalRef{}, err
+	}
+	parts := strings.Split(string(raw), "\x00")
+	if len(parts) != 2 || parts[1] == "" {
+		return identity.PrincipalRef{}, fmt.Errorf("invalid principal selector")
+	}
+	kind := identity.PrincipalKind(parts[0])
+	if kind != identity.PrincipalTeam && kind != identity.PrincipalService {
+		return identity.PrincipalRef{}, fmt.Errorf("unsupported principal kind")
+	}
+	if s == nil || s.IdentityBackend() == nil {
+		return identity.PrincipalRef{}, fmt.Errorf("identity backend unavailable")
+	}
+	current, err := s.IdentityBackend().GetByID(context.Background(), kind, parts[1])
+	if err != nil {
+		return identity.PrincipalRef{}, err
+	}
+	if current.Validate() != nil || current.Ref.Kind != kind || current.Ref.ID != parts[1] {
+		return identity.PrincipalRef{}, fmt.Errorf("trusted principal lookup mismatch")
+	}
+	return current.Ref, nil
 }
 
 func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.OwnerScope, string) {
@@ -1453,7 +1479,7 @@ func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTar
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-org-delegation-scope", "audit-plan-org-delegation-scope")
-	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, owner)
+	principal, err := decodePlanPrincipalRef(p.Payload.Identities[0].PrincipalRef, s)
 	if err != nil {
 		t.Fatal(err)
 	}
