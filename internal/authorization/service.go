@@ -189,7 +189,7 @@ func (s *Service) CreateGrant(ctx context.Context, req CreateGrantRequest) (Gran
 		return Grant{}, invalid("Principal")
 	}
 	g := Grant{
-		ID: derivedID("grt-", string(p.Kind), p.ID, p.OrgID, p.TeamID, req.MutationID), Principal: p,
+		ID: derivedID("grt-", string(p.Kind), p.ID, p.OrgID, p.TeamID, req.MutationID), Principal: p, PrincipalRevision: 1,
 		Actions: req.Actions, Targets: req.Targets, Constraints: req.Constraints, State: GrantActive,
 		ExpiresAt: req.ExpiresAt, CreatedBy: req.Actor, LastMutationID: req.MutationID, LastAuditEventID: pendingEventID,
 	}.Canonical()
@@ -203,7 +203,9 @@ func (s *Service) CreateGrant(ctx context.Context, req CreateGrantRequest) (Gran
 	cur, err := s.grants.GetGrant(ctx, g.ID)
 	switch {
 	case err == nil:
-		if cur.Revision == 1 && cur.LastMutationID == req.MutationID && cur.CreatedBy == req.Actor && sameGrantContent(cur, g) {
+		replay := g
+		replay.PrincipalRevision = cur.PrincipalRevision
+		if cur.Revision == 1 && cur.LastMutationID == req.MutationID && cur.CreatedBy == req.Actor && sameGrantContent(cur, replay) {
 			return s.replayed(ctx, p.OrgID, cur.LastAuditEventID, cur.Revision, cur)
 		}
 		return Grant{}, conflict("grant exists")
@@ -212,6 +214,14 @@ func (s *Service) CreateGrant(ctx context.Context, req CreateGrantRequest) (Gran
 	}
 
 	if err := s.principalUsable(ctx, p); err != nil {
+		return Grant{}, err
+	}
+	principalRevision, err := s.principalRevision(ctx, p)
+	if err != nil {
+		return Grant{}, err
+	}
+	g.PrincipalRevision = principalRevision
+	if err := g.validate(false); err != nil {
 		return Grant{}, err
 	}
 	if err := s.checkFuture(g.ExpiresAt); err != nil {
@@ -226,7 +236,7 @@ func (s *Service) CreateGrant(ctx context.Context, req CreateGrantRequest) (Gran
 		actor: req.Actor, action: "grant.create", resourceType: "grant", resourceID: g.ID,
 		principal: p, orgID: p.OrgID, teamID: p.TeamID, mutationID: req.MutationID, expectedRev: 0,
 		digest: requestDigest(append([]string{"grant.create", g.ID, string(p.Kind), p.ID, p.OrgID, p.TeamID,
-			string(req.Actor.Kind), req.Actor.ID, req.MutationID}, contentParts(g.Actions, g.Targets, g.Constraints, g.ExpiresAt)...)...),
+			string(req.Actor.Kind), req.Actor.ID, req.MutationID, fmt.Sprint(g.PrincipalRevision)}, contentParts(g.Actions, g.Targets, g.Constraints, g.ExpiresAt)...)...),
 	}, func(eventID string) (uint64, string, error) {
 		in := g
 		in.LastAuditEventID = eventID
@@ -260,6 +270,13 @@ func (s *Service) UpdateGrant(ctx context.Context, req UpdateGrantRequest) (Gran
 	}
 	if err := s.authorizeGrant(ctx, req.Actor, cur.Principal, AdminGrantUpdate); err != nil {
 		return Grant{}, err
+	}
+	currentPrincipalRevision, err := s.principalRevision(ctx, cur.Principal)
+	if err != nil {
+		return Grant{}, err
+	}
+	if currentPrincipalRevision != cur.PrincipalRevision {
+		return Grant{}, conflict("principal revision changed; create a new grant")
 	}
 	next := cur
 	next.Actions, next.Targets, next.Constraints, next.ExpiresAt = req.Actions, req.Targets, req.Constraints, req.ExpiresAt
@@ -366,7 +383,7 @@ func (s *Service) CreateDelegation(ctx context.Context, req CreateDelegationRequ
 	sp := req.ServicePrincipal
 	d := Delegation{
 		ID: derivedID("dlg-", req.OrgID, req.OwnerTeamID, sp.ID, req.MutationID), OrgID: req.OrgID,
-		OwnerTeamID: req.OwnerTeamID, ServicePrincipal: sp, Actions: req.Actions, Targets: req.Targets,
+		OwnerTeamID: req.OwnerTeamID, ServicePrincipal: sp, PrincipalRevision: 1, Actions: req.Actions, Targets: req.Targets,
 		Constraints: req.Constraints, State: DelegationActive, ExpiresAt: req.ExpiresAt, CreatedBy: req.Actor,
 		LastMutationID: req.MutationID, LastAuditEventID: pendingEventID,
 	}.Canonical()
@@ -380,7 +397,9 @@ func (s *Service) CreateDelegation(ctx context.Context, req CreateDelegationRequ
 	cur, err := s.delegs.GetDelegation(ctx, d.ID)
 	switch {
 	case err == nil:
-		if cur.Revision == 1 && cur.LastMutationID == req.MutationID && cur.CreatedBy == req.Actor && sameDelegationContent(cur, d) {
+		replay := d
+		replay.PrincipalRevision = cur.PrincipalRevision
+		if cur.Revision == 1 && cur.LastMutationID == req.MutationID && cur.CreatedBy == req.Actor && sameDelegationContent(cur, replay) {
 			return s.replayedDelegation(ctx, cur)
 		}
 		return Delegation{}, conflict("delegation exists")
@@ -389,6 +408,14 @@ func (s *Service) CreateDelegation(ctx context.Context, req CreateDelegationRequ
 	}
 
 	if err := s.principalUsable(ctx, sp); err != nil {
+		return Delegation{}, err
+	}
+	principalRevision, err := s.principalRevision(ctx, sp)
+	if err != nil {
+		return Delegation{}, err
+	}
+	d.PrincipalRevision = principalRevision
+	if err := d.validate(false); err != nil {
 		return Delegation{}, err
 	}
 	if err := s.checkFuture(d.ExpiresAt); err != nil {
@@ -403,7 +430,7 @@ func (s *Service) CreateDelegation(ctx context.Context, req CreateDelegationRequ
 		actor: req.Actor, action: "delegation.create", resourceType: "delegation", resourceID: d.ID,
 		principal: sp, orgID: d.OrgID, teamID: d.OwnerTeamID, mutationID: req.MutationID, expectedRev: 0,
 		digest: requestDigest(append([]string{"delegation.create", d.ID, d.OrgID, d.OwnerTeamID, string(sp.Kind), sp.ID,
-			string(req.Actor.Kind), req.Actor.ID, req.MutationID}, contentParts(d.Actions, d.Targets, d.Constraints, d.ExpiresAt)...)...),
+			string(req.Actor.Kind), req.Actor.ID, req.MutationID, fmt.Sprint(d.PrincipalRevision)}, contentParts(d.Actions, d.Targets, d.Constraints, d.ExpiresAt)...)...),
 	}, func(eventID string) (uint64, string, error) {
 		in := d
 		in.LastAuditEventID = eventID
@@ -437,6 +464,13 @@ func (s *Service) UpdateDelegation(ctx context.Context, req UpdateDelegationRequ
 	}
 	if err := s.authorizeDelegation(ctx, req.Actor, cur.OwnerTeamID, AdminDelegationUpdate); err != nil {
 		return Delegation{}, err
+	}
+	currentPrincipalRevision, err := s.principalRevision(ctx, cur.ServicePrincipal)
+	if err != nil {
+		return Delegation{}, err
+	}
+	if currentPrincipalRevision != cur.PrincipalRevision {
+		return Delegation{}, conflict("principal revision changed; create a new delegation")
 	}
 	next := cur
 	next.Actions, next.Targets, next.Constraints, next.ExpiresAt = req.Actions, req.Targets, req.Constraints, req.ExpiresAt
@@ -502,6 +536,15 @@ func (s *Service) transitionDelegation(ctx context.Context, req DelegationTransi
 	}
 	if err := validDelegationTransition(cur.State, to); err != nil {
 		return Delegation{}, err
+	}
+	if to == DelegationActive {
+		currentPrincipalRevision, err := s.principalRevision(ctx, cur.ServicePrincipal)
+		if err != nil {
+			return Delegation{}, err
+		}
+		if currentPrincipalRevision != cur.PrincipalRevision {
+			return Delegation{}, conflict("principal revision changed; create a new delegation")
+		}
 	}
 	if cur.State == to {
 		return Delegation{}, invalid("Delegation.State transition")
@@ -662,6 +705,20 @@ func (s *Service) authorizeDelegation(ctx context.Context, actor identity.ActorR
 
 // principalUsable: principal существует и не отозван (приостановленному grant выдать можно: он останется
 // непригодным до возобновления).
+func (s *Service) principalRevision(ctx context.Context, p identity.PrincipalRef) (uint64, error) {
+	revision, err := s.principals.GetPrincipalRevision(ctx, p)
+	switch {
+	case errors.Is(err, ErrNotFound), errors.Is(err, identity.ErrNotFound):
+		return 0, ErrNotFound
+	case err != nil:
+		return 0, unavailable("identity revision")
+	case revision == 0:
+		return 0, unavailable("identity revision")
+	default:
+		return revision, nil
+	}
+}
+
 func (s *Service) principalUsable(ctx context.Context, p identity.PrincipalRef) error {
 	st, err := s.principals.GetPrincipalState(ctx, p)
 	switch {
