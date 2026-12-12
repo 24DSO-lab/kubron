@@ -292,7 +292,7 @@ func newEnv(t *testing.T) *env {
 		"admin-a": {teamAScope}, "admin-b": {teamBScope}, "org-admin": {orgAScope},
 	}}
 	e.clusters = &fakeClusters{owners: map[string]identity.OwnerScope{
-		"cl-a": teamAScope, "cl-b": teamBScope,
+		"cl-a": teamAScope, "cl-b": teamBScope, "cl-org": orgAScope,
 		"cl-other-org": {Kind: identity.OwnerTeam, OrgID: "org-x", TeamID: "team-x"},
 	}}
 	e.svc, err = identity.NewService(e.be, e.rec, e.authz, e.clusters,
