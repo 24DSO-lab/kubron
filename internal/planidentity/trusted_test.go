@@ -62,7 +62,7 @@ func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsSt
 		Scope: credential.ScopePrincipal,
 		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: "binding-1"},
 		Kind: credential.KindStatic, Version: 5, UpdatedAt: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC),
-		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1,
+		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: "credential-audit-1",
 	}
 	records := &identityRecordsStub{principal: current, binding: binding}
 	return owner, planBinding, records, credentialListStub{metas: []credential.Meta{meta}}
