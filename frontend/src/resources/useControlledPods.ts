@@ -5,6 +5,9 @@ import { ref, computed, watch } from 'vue'
 import { useK8s } from '../composables/useK8s'
 import { itemName, itemNs } from './utils'
 import { callApp } from '../platform/api'
+import type { ItemLike } from './types'
+import type { k8s as K8sModels } from '../../wailsjs/go/models'
+import type { PodMetricsInfo } from '../types'
 
 const k8s = useK8s()
 
@@ -12,9 +15,9 @@ const k8s = useK8s()
 const ownerName = (controlledBy: string) => controlledBy.split(/[\s/:]+/).filter(Boolean).pop() ?? ''
 
 /** Принадлежит ли pod ресурсу: по владельцу, иначе по label selector ("k=v,k2=v2") */
-function belongs(pod: any, name: string, selector?: string): boolean {
+function belongs(pod: K8sModels.PodInfo, name: string, selector?: string): boolean {
   if (pod.controlledBy) {
-    const owner = ownerName(String(pod.controlledBy))
+    const owner = ownerName(pod.controlledBy)
     // Deployment владеет ReplicaSet-ом "<name>-<hash>"; hash без дефисов, поэтому "my-app-db-xyz" не подходит под "my-app"
     if (owner === name || (owner.startsWith(name + '-') && !owner.slice(name.length + 1).includes('-'))) return true
   }
@@ -32,8 +35,11 @@ function belongs(pod: any, name: string, selector?: string): boolean {
  * Поды, которыми управляет ресурс (Deployment, DaemonSet, ReplicaSet).
  * getResource() может вернуть null: тогда ничего не грузится.
  */
-export function useControlledPods(getResource: () => any) {
-  const pods = ref<any[]>([])
+/** Ресурс, чьи поды ищем: Deployment, DaemonSet, ReplicaSet (selector — строка "k=v,k2=v2") */
+type PodsOwner = ItemLike & { selector?: string }
+
+export function useControlledPods(getResource: () => PodsOwner | null | undefined) {
+  const pods = ref<K8sModels.PodInfo[]>([])
   const loading = ref(false)
 
   async function load() {
@@ -43,7 +49,7 @@ export function useControlledPods(getResource: () => any) {
     const name = itemName(r)
     loading.value = true
     try {
-      const all = ((await callApp('GetPods', [ns])) as any[]) ?? []
+      const all = (await callApp('GetPods', [ns])) ?? []
       pods.value = all.filter(p => p.namespace === ns && belongs(p, name, r.selector))
     } catch {
       pods.value = []
@@ -56,8 +62,8 @@ export function useControlledPods(getResource: () => any) {
 
   /** Метрики по имени пода (заполняет k8s.loadPodMetrics) */
   const metrics = computed(() => {
-    const map: Record<string, any> = {}
-    for (const m of k8s.podMetrics.value as any[]) map[m.name] = m
+    const map: Record<string, PodMetricsInfo> = {}
+    for (const m of k8s.podMetrics.value) map[m.name] = m
     return map
   })
 

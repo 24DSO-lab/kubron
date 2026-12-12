@@ -46,10 +46,10 @@
 
 <script lang="ts" setup>
 import { ref } from 'vue'
-import type { DeploymentInfo } from '../../types'
+import type { ScaleTarget } from '../../resources/types'
 
 const props = defineProps<{
-  deployment: (DeploymentInfo & { _kind?: string; desired?: number }) | null
+  deployment: ScaleTarget | null
 }>()
 
 const emit = defineEmits<{

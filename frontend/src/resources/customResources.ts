@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ref, shallowRef } from 'vue'
-import { defineResource, type ColumnDef, type ResourceDefinition } from './types'
+import { defineResource, type ColumnDef, type Item, type ResourceDefinition } from './types'
 import { callApp } from './wails'
 import { badgeClass, statusColor } from './status'
 import { flatNameCol, flatNsCol, ageCol, controlledByProp, managedByProp } from './definitions/common'
@@ -38,18 +38,20 @@ export function buildCustomResourceDef(crd: CRDInfo): ResourceDefinition<CustomR
   const namespaced = crd.scope === 'Namespaced'
   const cell = (name: string) => (r: CustomResourceInfo) => r.cells?.[name] ?? ''
 
-  const columns: ColumnDef[] = [
+  const nsColumn: ColumnDef<Item<CustomResourceInfo>> = {
+    ...flatNsCol,
+    link: r => (r.namespace ? { id: 'namespace', ns: '', name: r.namespace } : null),
+  }
+  const columns: ColumnDef<Item<CustomResourceInfo>>[] = [
     flatNameCol,
-    ...(namespaced
-      ? [{ ...flatNsCol, link: (r: any) => (r.namespace ? { id: 'namespace', ns: '', name: r.namespace } : null) }]
-      : []),
+    ...(namespaced ? [nsColumn] : []),
     ...crd.columns
       .filter(c => c.priority === 0)
-      .map((c, i): ColumnDef => ({
+      .map((c, i): ColumnDef<Item<CustomResourceInfo>> => ({
         key: `c${i}`,
         label: c.name,
-        formatter: (r: any) => cell(c.name)(r) || '—',
-        colorFn: STATUS_LIKE.test(c.name) ? (r: any) => statusColor(cell(c.name)(r)) : undefined,
+        formatter: r => cell(c.name)(r) || '—',
+        colorFn: STATUS_LIKE.test(c.name) ? r => statusColor(cell(c.name)(r)) : undefined,
       })),
     ageCol,
   ]

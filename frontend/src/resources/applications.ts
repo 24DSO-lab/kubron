@@ -7,6 +7,12 @@ import { t } from '../i18n'
 /** Workload приложения, как его отдаёт Go (k8s.ApplicationWorkload) */
 export interface AppWorkload { kind: string; name: string; replicas?: number; ready?: number }
 
+/** Поля приложения (k8s.ApplicationInfo), которые читают хелперы ниже */
+interface AppLike { namespace?: string; selector?: Record<string, string> | null; workloads?: AppWorkload[] | null }
+
+/** Поля пода, по которым поды относят к приложению */
+interface PodLike { namespace?: string; labels?: Record<string, string> | null }
+
 /** Kind workload-а -> PodOwnerKind (для PromQL kube_pod_owner) */
 const OWNER_KINDS: Record<string, PodOwnerKind> = {
   Deployment: 'deployment',
@@ -18,8 +24,8 @@ const OWNER_KINDS: Record<string, PodOwnerKind> = {
  * Поды приложения: те, чьи labels содержат все labels из selector приложения
  * (app.kubernetes.io/instance и app.kubernetes.io/name), в том же namespace.
  */
-export function applicationPods(pods: any[], app: any): any[] {
-  const selector = Object.entries((app?.selector ?? {}) as Record<string, string>)
+export function applicationPods<P extends PodLike>(pods: P[], app?: AppLike | null): P[] {
+  const selector = Object.entries(app?.selector ?? {})
   if (!selector.length) return []
   const ns = app?.namespace ?? ''
   return pods.filter(
@@ -28,10 +34,10 @@ export function applicationPods(pods: any[], app: any): any[] {
 }
 
 /** Владельцы подов приложения для метрик: пары kube_pod_owner (owner_kind + regex имени) */
-export function applicationOwners(app: any): { kind: string; regex: string }[] {
+export function applicationOwners(app?: AppLike | null): { kind: string; regex: string }[] {
   const seen = new Set<string>()
   const owners: { kind: string; regex: string }[] = []
-  for (const w of (app?.workloads ?? []) as AppWorkload[]) {
+  for (const w of app?.workloads ?? []) {
     const kind = OWNER_KINDS[w.kind]
     if (!kind) continue
     const o = podOwner(kind, w.name)
@@ -44,10 +50,10 @@ export function applicationOwners(app: any): { kind: string; regex: string }[] {
 }
 
 /** "ready/desired" по всем workload-ам приложения */
-export function applicationReplicas(app: any): { ready: number; desired: number } {
+export function applicationReplicas(app?: AppLike | null): { ready: number; desired: number } {
   let ready = 0
   let desired = 0
-  for (const w of (app?.workloads ?? []) as AppWorkload[]) {
+  for (const w of app?.workloads ?? []) {
     ready += w.ready ?? 0
     desired += w.replicas ?? 0
   }

@@ -11,5 +11,5 @@ export const podsByClassTab = (field: 'priorityClassName' | 'runtimeClassName') 
     props: { resource: { type: Object, default: () => ({}) } },
     emits: ['open'],
     setup: (props, { emit }) => () =>
-      h(PodsByClassTab, { resource: props.resource, field, onOpen: (p: any) => emit('open', p) }),
+      h(PodsByClassTab, { resource: props.resource, field, onOpen: (p: unknown) => emit('open', p) }),
   })

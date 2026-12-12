@@ -10,7 +10,7 @@ import { callApp } from './wails'
 import { askConfirm } from './confirm'
 import { runBatch } from './bulk'
 import { manifestTemplate } from './templates'
-import type { ActionContext } from './types'
+import type { ActionContext, ScaleTarget } from './types'
 import { can } from '../composables/useAuth'
 import { Perm, type Permission } from '../types/auth'
 import { t } from '../i18n'
@@ -19,7 +19,7 @@ import { errorText } from '../composables/errorText'
 const notifications = useNotifications()
 
 /** Какая панель деталей открыта: одна на всё приложение */
-export const opened = shallowRef<{ id: string; ns: string; name: string; item?: any } | null>(null)
+export const opened = shallowRef<{ id: string; ns: string; name: string; item?: object } | null>(null)
 
 /** Ресурс, ожидающий подтверждения удаления */
 export const pendingDelete = ref<{ id: string; kind: string; ns: string; name: string } | null>(null)
@@ -41,7 +41,7 @@ export const bulkDeleted = shallowRef<{ id: string; items: { ns: string; name: s
 const MAX_FAILURES_SHOWN = 3
 
 /** Deployment, для которого открыт диалог масштабирования */
-export const scaleTarget = shallowRef<any | null>(null)
+export const scaleTarget = shallowRef<ScaleTarget | null>(null)
 
 /** Под, для которого открыт диалог отладочного (ephemeral) контейнера */
 export const debugTarget = shallowRef<{ namespace: string; pod: string; containers: string[]; target?: string } | null>(null)

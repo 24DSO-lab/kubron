@@ -28,8 +28,9 @@ const strings = (v: unknown): string[] =>
 /** Разбор сохранённого значения; повреждённое или чужое значение даёт пустые настройки */
 export function parsePrefs(raw: unknown): ColumnPrefs {
   if (!raw || typeof raw !== 'object') return emptyPrefs()
-  const r = raw as Record<string, any>
-  const s = r.sort
+  // Граница с внешними данными (localStorage): поля проверяются ниже, поэтому до проверки они unknown
+  const r = raw as { order?: unknown; hidden?: unknown; sort?: unknown }
+  const s = r.sort as { key?: unknown; dir?: unknown } | null | undefined
   return {
     order: strings(r.order),
     hidden: strings(r.hidden),
