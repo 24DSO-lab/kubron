@@ -181,7 +181,7 @@ type GrantRequest struct {
 type GrantDecision struct {
 	Granted            bool
 	ReasonCode         string
-	PrincipalRevision  uint64 // exact technical identity revision evaluated
+	PrincipalRevision  uint64   // exact technical identity revision evaluated
 	GrantIDs           []string // отсортированы; GrantRevisions[i] — revision GrantIDs[i]
 	GrantRevisions     []uint64
 	DelegationID       string // для ServicePrincipal; при нескольких подходящих — наименьший ID
