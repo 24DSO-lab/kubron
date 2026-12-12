@@ -112,7 +112,7 @@ func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog
 	if err != nil {
 		return nil, err
 	}
-	resolver := planidentity.NewResolver(webWorkerSnapshots{pg: pg}, trusted, webIdentityClusterOwner{owners: owners}, grants)
+	resolver := planidentity.NewResolver(webWorkerSnapshots{pg: pg}, trusted, owners, grants)
 	clients := planidentity.NewClientProvider(k8s.NewManager(), broker, trusted)
 	reviewer := planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients)
 	return buildRunRuntime(runRuntimeParts{
