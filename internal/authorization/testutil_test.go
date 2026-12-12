@@ -298,6 +298,7 @@ func newWorld(t *testing.T) *world {
 				"c-b1": {OrgID: "org-a", TeamID: "team-b", Environment: "prod"},
 				"c-x1": {OrgID: "org-b", TeamID: "team-x", Environment: "prod"},
 				"c-org": {OrgID: "org-a", Environment: "prod"},
+				"c-org2": {OrgID: "org-a", Environment: "staging"},
 			},
 			actions: map[authorization.OperationAction]authorization.ActionFacts{
 				restart: {}, scale: {}, del: {Destructive: true},
