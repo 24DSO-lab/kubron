@@ -12,12 +12,11 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/credential"
-	"github.com/24DSO-lab/kubron/internal/engine"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
-	"github.com/24DSO-lab/kubron/internal/secrets"
 )
 
 func webRuntimeBroker(t *testing.T, pgStore *pgstore.Store, identities *identity.Service) *credential.Service {
@@ -30,13 +29,8 @@ func webRuntimeBroker(t *testing.T, pgStore *pgstore.Store, identities *identity
 	if err != nil {
 		t.Fatal(err)
 	}
-	envelope, err := secrets.NewEnvelope(keys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	registry := credential.NewRegistry(false)
-	// BuildBroker is the production constructor; its provider registry is the same one used by
-	// the Web server. The broker receives the exact process-owned identity service and audit.
+	// BuildBroker is the production constructor; the broker receives the exact process-owned
+	// identity service and critical audit used by the Web Worker.
 	broker, err := BuildBroker(BrokerOptions{
 		Keyring: keys, Store: pgStore.Credentials(), Challenges: pgStore.Challenges(),
 		Identities: identities, Audit: pgStore.CriticalRecorder(),
@@ -44,8 +38,6 @@ func webRuntimeBroker(t *testing.T, pgStore *pgstore.Store, identities *identity
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = envelope
-	_ = registry
 	return broker
 }
 
@@ -125,13 +117,13 @@ func TestWebCredentialProvisioningAndRotationRemainUnavailableWithoutProvisionin
 
 	// Web intentionally injects the read/execution identity resolver and critical audit only.
 	// It does not inject ProvisioningAuthorizer, so the existing credential use cases must
-	// reject initial setup, activation recovery and rotation/revocation at provisioningStore.
+	// reject setup, activation recovery and revocation at provisioningStore.
 	subject := credential.Subject{}
 	by := credential.ProvisioningContext{}
 	if err := broker.ActivateProvisionedBinding(context.Background(), subject, by); !errors.Is(err, credential.ErrNotConfigured) {
 		t.Fatalf("technical credential activation without provisioning authorization = %v, want ErrNotConfigured", err)
 	}
 	if err := broker.RevokePrincipal(context.Background(), subject, by); !errors.Is(err, credential.ErrNotConfigured) {
-		t.Fatalf("technical credential revoke/rotation boundary without provisioning authorization = %v, want ErrNotConfigured", err)
+		t.Fatalf("technical credential revocation without provisioning authorization = %v, want ErrNotConfigured", err)
 	}
 }
