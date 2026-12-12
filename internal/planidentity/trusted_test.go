@@ -120,7 +120,7 @@ func TestTrustedResolverFailsClosedForEveryMismatch(t *testing.T) {
 			c.err = errors.New("store unavailable")
 		},
 		"credential principal mismatch": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
-			c.metas[0].Principal = identity.PrincipalRef{Kind: identity.PrincipalService, ID: "other-service", OrgID: "org-1"}
+			c.metas[0].Key.Principal = identity.PrincipalRef{Kind: identity.PrincipalService, ID: "other-service", OrgID: "org-1"}
 		},
 		"credential legacy scope": func(_ *plan.OwnerScope, _ *plan.IdentityBinding, _ *identityRecordsStub, c *credentialListStub) {
 			c.metas[0].Scope = credential.ScopeTeam
