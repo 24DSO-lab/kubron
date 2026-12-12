@@ -30,13 +30,13 @@ BEGIN
 END;
 $cluster_owner$;
 
-CREATE TRIGGER clusters_set_owner
-    BEFORE INSERT OR UPDATE OF org_id, team_id ON clusters
-    FOR EACH ROW EXECUTE FUNCTION kubron_clusters_set_owner();
-
 -- Backfill Organization ownership from the existing Team owner before making org_id mandatory.
 UPDATE clusters c SET org_id = t.org_id
 FROM teams t WHERE t.id = c.team_id;
+
+CREATE TRIGGER clusters_set_owner
+    BEFORE INSERT OR UPDATE OF org_id, team_id ON clusters
+    FOR EACH ROW EXECUTE FUNCTION kubron_clusters_set_owner();
 
 DO $check$
 BEGIN
