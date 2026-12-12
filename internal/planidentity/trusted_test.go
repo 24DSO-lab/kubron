@@ -20,13 +20,19 @@ type identityRecordsStub struct {
 	binding                identity.CredentialBinding
 	resolveErr, bindingErr error
 	gotOwner               identity.OwnerScope
+	gotKind                identity.PrincipalKind
+	gotID                  string
 }
 
 func (s *identityRecordsStub) List(_ context.Context, o identity.OwnerScope) ([]identity.Identity, error) {
 	s.gotOwner = o
 	return s.listed, nil
 }
-func (s *identityRecordsStub) Resolve(context.Context, identity.PrincipalRef) (identity.Identity, error) {
+func (s *identityRecordsStub) ResolveByID(_ context.Context, kind identity.PrincipalKind, id string) (identity.Identity, error) {
+	s.gotKind, s.gotID = kind, id
+	if s.principal.Ref.Kind != kind || s.principal.Ref.ID != id {
+		return identity.Identity{}, identity.ErrNotFound
+	}
 	return s.principal, s.resolveErr
 }
 func (s *identityRecordsStub) ResolveBinding(context.Context, identity.PrincipalRef, string) (identity.CredentialBinding, error) {
@@ -62,8 +68,8 @@ func TestTrustedResolverChecksAllCurrentIdentityAndCredentialRevisions(t *testin
 	if err != nil {
 		t.Fatalf("ResolvePlanIdentity: %v", err)
 	}
-	if principal.ID != binding.PrincipalRef || records.gotOwner.OrgID != owner.OrganizationID {
-		t.Fatalf("wrong principal/owner: %+v %+v", principal, records.gotOwner)
+	if principal.ID != "service-1" || records.gotKind != identity.PrincipalService || records.gotID != "service-1" {
+		t.Fatalf("principal must be resolved by trusted kind+ID, not Plan Owner: %+v %+v", principal, records)
 	}
 }
 
