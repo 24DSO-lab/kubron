@@ -78,6 +78,7 @@ type DelegationReader interface {
 // TeamID пуст только для конкретного Organization-owned Cluster; это не wildcard и не отсутствие owner.
 type TargetFacts struct {
 	OrgID       string
+	OwnerKind   identity.OwnerKind
 	TeamID      string
 	Environment string
 }
