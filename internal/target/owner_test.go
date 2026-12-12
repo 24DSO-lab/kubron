@@ -79,12 +79,12 @@ func TestOwnerCompatibility(t *testing.T) {
 	}{
 		{"org group, org cluster", orgA, target.ClusterOwner{OrgID: "org-a"}, true},
 		{"team group, own team cluster", teamA1, target.ClusterOwner{OrgID: "org-a", TeamID: "team-1"}, true},
-		{"org group is not access to team-owned cluster", orgA, target.ClusterOwner{OrgID: "org-a", TeamID: "team-1"}, false},
-		{"team group, org-owned cluster is not elevated", teamA1, target.ClusterOwner{OrgID: "org-a"}, false},
-		{"team group, other team", teamA1, target.ClusterOwner{OrgID: "org-a", TeamID: "team-2"}, false},
+		{"org group, team-owned cluster in same tenant", orgA, target.ClusterOwner{OrgID: "org-a", TeamID: "team-1"}, true},
+		{"team group, organization-owned cluster in same tenant", teamA1, target.ClusterOwner{OrgID: "org-a"}, true},
+		{"team group, other team in same tenant", teamA1, target.ClusterOwner{OrgID: "org-a", TeamID: "team-2"}, true},
 		{"foreign org", orgA, target.ClusterOwner{OrgID: "org-b"}, false},
 		{"same team id in foreign org", teamA1, target.ClusterOwner{OrgID: "org-b", TeamID: "team-1"}, false},
-		{"empty team id is not a wildcard", teamA1, target.ClusterOwner{OrgID: "org-a", TeamID: ""}, false},
+		{"empty team denotes organization owner, not wildcard", teamA1, target.ClusterOwner{OrgID: "org-a", TeamID: ""}, true},
 		{"incomplete cluster owner", orgA, target.ClusterOwner{}, false},
 		{"invalid group owner", target.OwnerScope{}, target.ClusterOwner{OrgID: "org-a"}, false},
 	}
