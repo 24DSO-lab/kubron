@@ -1429,5 +1429,16 @@
   "k8sConnectionForPlanRequiresExactVersionPinnedTechnicalPrincipalPlan": "k8s: ConnectionForPlan requires an exact version-pinned technical principal plan",
   "app: session view requires a core instance": "app: session view requires a core instance",
   "app: the core instance has no cluster manager": "app: the core instance has no cluster manager",
-  "app: the core is stopped, session view was not created": "app: the core is stopped, session view was not created"
+  "app: the core is stopped, session view was not created": "app: the core is stopped, session view was not created",
+  "backend": {
+    "organizationOwnedClusterCannotHaveTeamOwner": "Organization-owned cluster cannot have a Team owner",
+    "clusterSavedButTrustedOwnerCouldNotBeReloaded": "cluster was saved but its trusted owner could not be reloaded",
+    "invalidClusterOwner": "invalid cluster owner",
+    "clusterTeamOwnerRequired": "cluster Team owner is required",
+    "resolveTrustedPrincipalOwner": "{p0}: resolve trusted Principal Owner: {p1}",
+    "planIdentityNoClusterOwnerResolver": "plan identity: no cluster owner resolver",
+    "planIdentityNoGrantEvaluator": "plan identity: no grant evaluator",
+    "planIdentityResolveCurrentClusterOwner": "plan identity: resolve current cluster owner: {p0}",
+    "planIdentityResolvePrincipalIndependently": "plan identity: resolve principal independently: {p0}"
+  }
 }
