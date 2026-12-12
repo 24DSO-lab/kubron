@@ -407,7 +407,7 @@ func encodeTechnicalPrincipal(ref identity.PrincipalRef) (string, error) {
 		return "", ErrUnavailable
 	}
 	raw := strings.Join([]string{string(ref.Kind), ref.ID}, "\x00")
-	return base64.RawURLEncoding.EncodeToString([]byte(raw)), nil
+	return base64.RawStdEncoding.EncodeToString([]byte(raw)), nil
 }
 
 func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Context, owner OwnerScope,
