@@ -45,6 +45,16 @@ func NewTrustedResolver(ids IdentityRecords, credentials PrincipalCredentialList
 	return &TrustedResolver{identities: ids, credentials: credentials, now: time.Now}
 }
 
+func validTechnicalCredentialKind(kind credential.Kind) bool {
+	switch kind {
+	case credential.KindStatic, credential.KindOIDC, credential.KindEKS, credential.KindGKE,
+		credential.KindAKS, credential.KindExec:
+		return true
+	default:
+		return false
+	}
+}
+
 func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.OwnerScope, binding plan.IdentityBinding) (identity.PrincipalRef, error) {
 	if r == nil || nilDependency(r.identities) || nilDependency(r.credentials) {
 		return identity.PrincipalRef{}, ErrIdentityResolverUnavailable
@@ -116,15 +126,26 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 	var meta *credential.Meta
 	for i := range metas {
 		m := &metas[i]
-		if m.ClusterID == binding.ClusterID && m.BindingID == binding.CredentialBindingRef {
-			if meta != nil {
-				return identity.PrincipalRef{}, ErrIdentityMismatch
-			}
-			meta = m
+		if m.ClusterID != binding.ClusterID || m.BindingID != binding.CredentialBindingRef {
+			continue
 		}
+		if meta != nil {
+			return identity.PrincipalRef{}, ErrIdentityMismatch
+		}
+		meta = m
 	}
-	if meta == nil || meta.Version <= 0 {
+	if meta == nil {
 		return identity.PrincipalRef{}, credential.ErrNotFound
+	}
+	// ListPrincipal is a trusted storage seam, but its result is still checked as an
+	// exact credential-binding record. A foreign principal, mixed legacy key, stale
+	// envelope or malformed metadata must never be treated as the Plan's credential.
+	if meta.ValidateAny() != nil || meta.Scope != credential.ScopePrincipal ||
+		meta.Principal != principal || meta.ClusterID != binding.ClusterID ||
+		meta.BindingID != binding.CredentialBindingRef || meta.Version <= 0 ||
+		!identity.ValidID(meta.KeyID) || meta.EncFormat != credential.EncEnvelopeV1 ||
+		!validTechnicalCredentialKind(meta.Kind) {
+		return identity.PrincipalRef{}, ErrIdentityMismatch
 	}
 	if uint64(meta.Version) != binding.CredentialVersion {
 		return identity.PrincipalRef{}, ErrCredentialVersionMismatch
@@ -133,7 +154,11 @@ func (r *TrustedResolver) ResolvePlanIdentity(ctx context.Context, owner plan.Ow
 	if r.now != nil {
 		now = r.now
 	}
-	if meta.ExpiresAt != nil && !meta.ExpiresAt.After(now()) {
+	currentTime := now()
+	if currentTime.IsZero() || meta.UpdatedAt.IsZero() {
+		return identity.PrincipalRef{}, ErrIdentityMismatch
+	}
+	if meta.ExpiresAt != nil && !meta.ExpiresAt.After(currentTime) {
 		return identity.PrincipalRef{}, ErrCredentialExpired
 	}
 	return principal, nil
