@@ -10,11 +10,44 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
+
+func TestValidWebGrantDecisionRequiresExactPrincipalAndGrantRevisions(t *testing.T) {
+	valid := authorization.GrantDecision{
+		Granted: true, PrincipalRevision: 7,
+		GrantIDs: []string{"grant-a", "grant-b"}, GrantRevisions: []uint64{2, 4},
+		DelegationID: "delegation-a", DelegationRevision: 3,
+	}
+	if !validWebGrantDecision(valid, 7) {
+		t.Fatal("valid exact grant decision rejected")
+	}
+	cases := map[string]func(*authorization.GrantDecision){
+		"principal revision mismatch": func(d *authorization.GrantDecision) { d.PrincipalRevision = 8 },
+		"missing grant": func(d *authorization.GrantDecision) { d.GrantIDs = nil; d.GrantRevisions = nil },
+		"missing grant revision": func(d *authorization.GrantDecision) { d.GrantRevisions = []uint64{2} },
+		"zero grant revision": func(d *authorization.GrantDecision) { d.GrantRevisions[0] = 0 },
+		"duplicate grant": func(d *authorization.GrantDecision) { d.GrantIDs[1] = d.GrantIDs[0] },
+		"delegation without revision": func(d *authorization.GrantDecision) { d.DelegationRevision = 0 },
+		"revision without delegation": func(d *authorization.GrantDecision) { d.DelegationID = ""; d.DelegationRevision = 3 },
+		"not granted": func(d *authorization.GrantDecision) { d.Granted = false },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := valid
+			got.GrantIDs = append([]string(nil), valid.GrantIDs...)
+			got.GrantRevisions = append([]uint64(nil), valid.GrantRevisions...)
+			mutate(&got)
+			if validWebGrantDecision(got, 7) {
+				t.Fatalf("invalid decision accepted: %+v", got)
+			}
+		})
+	}
+}
 
 func webFactsTestProvenance() autonomy.Provenance {
 	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
