@@ -16,7 +16,8 @@ var ErrClusterNotFound = errors.New("cluster not found")
 // Реализация (PostgreSQL) должна отвечать быстро: вызывается на каждый вызов API, поэтому кэширует снимок.
 // Пока Access не задан (десктоп, личный режим), действует прежняя глобальная роль пользователя.
 type Access interface {
-	// ClusterTeam возвращает команду-владельца кластера; ok=false — кластера нет.
+	// ClusterTeam возвращает Team владельца кластера; пустая строка означает Organization-owned cluster.
+	// ok=false — кластера нет.
 	ClusterTeam(clusterID string) (teamID string, ok bool)
 	// TeamRole возвращает роль пользователя в команде; ok=false — он не её член.
 	TeamRole(userID, teamID string) (Role, bool)
@@ -60,6 +61,12 @@ func (s *Service) accessLocked(u *UserRecord, p Permission, clusterID string) (R
 	if clusterID != "" {
 		team, ok := a.ClusterTeam(clusterID)
 		if !ok {
+			return u.Role, ErrClusterNotFound
+		}
+		if team == "" {
+			if a.IsOrgAdmin(u.ID) && (ClusterScoped(p) || p == PermClusterManage) {
+				return u.Role, nil
+			}
 			return u.Role, ErrClusterNotFound
 		}
 		role, ok := a.TeamRole(u.ID, team)
@@ -116,6 +123,9 @@ func (s *Service) CanSeeCluster(clusterID string) bool {
 	team, ok := s.access.ClusterTeam(clusterID)
 	if !ok {
 		return false
+	}
+	if team == "" {
+		return s.access.IsOrgAdmin(u.ID)
 	}
 	_, ok = s.access.TeamRole(u.ID, team)
 	return ok
