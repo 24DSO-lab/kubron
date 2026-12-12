@@ -313,12 +313,12 @@ func newWorld(t *testing.T) *world {
 		t: t, backend: b, rec: newRecorder(), clk: &clock{t: t0},
 		cat: &catalog{
 			clusters: map[string]authorization.TargetFacts{
-				"c-a1": {OrgID: "org-a", TeamID: "team-a", Environment: "prod"},
+				"c-a1": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a", Environment: "prod"},
 				"c-a2": {OrgID: "org-a", TeamID: "team-a", Environment: "staging"},
-				"c-b1": {OrgID: "org-a", TeamID: "team-b", Environment: "prod"},
-				"c-x1": {OrgID: "org-b", TeamID: "team-x", Environment: "prod"},
-				"c-org": {OrgID: "org-a", Environment: "prod"},
-				"c-org2": {OrgID: "org-a", Environment: "staging"},
+				"c-b1": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b", Environment: "prod"},
+				"c-x1": {OrgID: "org-b", OwnerKind: identity.OwnerTeam, TeamID: "team-x", Environment: "prod"},
+				"c-org": {OrgID: "org-a", OwnerKind: identity.OwnerOrganization, Environment: "prod"},
+				"c-org2": {OrgID: "org-a", OwnerKind: identity.OwnerOrganization, Environment: "staging"},
 			},
 			actions: map[authorization.OperationAction]authorization.ActionFacts{
 				restart: {}, scale: {}, del: {Destructive: true},
