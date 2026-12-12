@@ -509,6 +509,7 @@ func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *test
 		Revisions: plan.RevisionVector{
 			FenceDomain: "local", FenceRevision: 7,
 			Items: []plan.Revision{
+				{Domain: "local-user", Ref: "user-1", Value: 1},
 				{Domain: "local-user-rbac", Ref: "rbac-digest", Value: 1},
 				{Domain: "grant", Ref: "grant-1", Value: 9},
 				{Domain: "delegation", Ref: "delegation-1", Value: 10},
@@ -536,6 +537,7 @@ func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *test
 		}
 	}
 	p.Payload.Revisions.Items = []plan.Revision{
+		{Domain: "local-user", Ref: "user-1", Value: 1},
 		{Domain: "local-user-rbac", Ref: "rbac-digest", Value: 1},
 		{Domain: "delegation", Ref: "delegation-1", Value: 10},
 	}
