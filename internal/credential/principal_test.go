@@ -55,6 +55,12 @@ type flakyRec struct {
 	failOutcome atomic.Bool
 }
 
+type missingOutcomeRec struct{ audit.CriticalRecorder }
+
+func (r missingOutcomeRec) GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error) {
+	return audit.CriticalOutcome{}, audit.ErrCriticalNotFound
+}
+
 func (f *flakyRec) AppendIntent(ctx context.Context, in audit.CriticalIntent) error {
 	if f.failIntent.Load() {
 		return errors.New("journal down")
@@ -1574,5 +1580,24 @@ func TestLegacyStoreRevokeCannotSelectTechnicalCredential(t *testing.T) {
 	}
 	if n, err := tr.store.Revoke(bg, credential.RevokeFilter{ClusterID: "c1", Scope: credential.ScopePrincipal}); n != 0 || !errors.Is(err, credential.ErrInvalidKey) {
 		t.Fatalf("partial technical revoke = %d, %v; want ErrInvalidKey", n, err)
+	}
+}
+
+
+func TestListPrincipalForClusterRequiresConfirmedCredentialAudit(t *testing.T) {
+	tr := newTechRig(t)
+	sub, _ := tr.principal(identity.PrincipalService, "service-a")
+	tr.provision(sub, "bob", "bob-pw")
+
+	got, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+	if err != nil || len(got) != 1 || got[0].BindingID != sub.BindingID {
+		t.Fatalf("ListPrincipalForCluster = %+v, %v", got, err)
+	}
+
+	if err := tr.svc.ConfigurePrincipalIdentity(tr.ids, missingOutcomeRec{CriticalRecorder: tr.rec}); err != nil {
+		t.Fatalf("ConfigurePrincipalIdentity: %v", err)
+	}
+	if _, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID); !errors.Is(err, credential.ErrCredentialUnconfirmed) {
+		t.Fatalf("unconfirmed credential audit: %v", err)
 	}
 }
