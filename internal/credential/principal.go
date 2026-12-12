@@ -426,7 +426,27 @@ func (s *Service) ListPrincipal(ctx context.Context, principal identity.Principa
 	if err != nil {
 		return nil, err
 	}
-	return ps.ListPrincipal(ctx, principal)
+	metas, err := ps.ListPrincipal(ctx, principal)
+	if err != nil {
+		return nil, err
+	}
+	for _, meta := range metas {
+		if meta.ValidateAny() != nil || meta.Scope != ScopePrincipal || meta.Key.Principal != principal ||
+			meta.BindingID == "" || meta.ClusterID == "" || meta.Version <= 0 {
+			return nil, ErrBindingUnusable
+		}
+		outcome, err := s.crit.GetOutcome(ctx, principal.OrgID, meta.LastAuditEventID)
+		if err != nil {
+			if errors.Is(err, audit.ErrCriticalNotFound) {
+				return nil, ErrCredentialUnconfirmed
+			}
+			return nil, ErrAuditUnavailable
+		}
+		if outcome.Result != audit.CriticalSucceeded {
+			return nil, ErrCredentialUnconfirmed
+		}
+	}
+	return metas, nil
 }
 
 // ---------------------------------------------------------------------------------------------------------------
