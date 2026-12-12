@@ -177,6 +177,7 @@ func TestResolverAllowsOrganizationPlanWithTeamPrincipalOnItsOwnTeamCluster(t *t
 	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
 	snapshot.Owners[0].Owner = clusterOwner
 	call.Identity.PrincipalRef = base64.RawStdEncoding.EncodeToString([]byte("team\x00team-principal-1"))
+	committed.Payload.Identities[0].PrincipalRef = call.Identity.PrincipalRef
 	rebindSnapshotForTest(t, &committed, snapshot, &call)
 	resolver := NewResolver(
 		snapshotResolverFunc(func(context.Context, string) (target.TargetSnapshot, error) { return snapshot, nil }),
