@@ -40,6 +40,19 @@ func (s credentialListStub) ListPrincipal(context.Context, identity.PrincipalRef
 	return s.metas, s.err
 }
 
+func (s credentialListStub) ListPrincipalForCluster(_ context.Context, principal identity.PrincipalRef, clusterID string) ([]credential.Meta, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	var out []credential.Meta
+	for _, meta := range s.metas {
+		if meta.ClusterID == clusterID && meta.Key.Principal == principal {
+			out = append(out, meta)
+		}
+	}
+	return out, nil
+}
+
 func trustedFixture() (plan.OwnerScope, plan.IdentityBinding, *identityRecordsStub, credentialListStub) {
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"}
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
