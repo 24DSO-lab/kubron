@@ -105,12 +105,16 @@ func (r *Resolver) ResolvePlanCall(ctx context.Context, committed plan.Plan, cal
 	if !snapshotOwnerMatchesPlan(snapshot.Owner, committed.Owner) {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidTargetSnapshot
 	}
+	expectedClusterOwner, err := snapshotClusterOwner(snapshot, call.Identity.ClusterID)
+	if err != nil {
+		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidTargetSnapshot
+	}
 	currentClusterOwner, err := r.clusterOwner.ResolveClusterOwner(ctx, call.Identity.ClusterID)
 	if err != nil {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, fmt.Errorf("plan identity: resolve current cluster owner: %w", err)
 	}
 	currentOwnerScope, err := currentClusterOwner.Scope()
-	if err != nil || currentOwnerScope != snapshot.Owner {
+	if err != nil || currentOwnerScope != expectedClusterOwner {
 		return ExecutionIdentity{}, target.TargetSnapshot{}, target.ResolvedTarget{}, ErrInvalidTargetSnapshot
 	}
 
@@ -197,6 +201,22 @@ func grantDecisionMatchesPlan(decision authorization.GrantDecision, vector plan.
 }
 
 func sameTargetBinding(a, b plan.TargetBinding) bool { return a == b }
+
+func snapshotClusterOwner(snapshot target.TargetSnapshot, clusterID string) (target.OwnerScope, error) {
+	var found target.OwnerScope
+	matches := 0
+	for _, observation := range snapshot.Owners {
+		if observation.ClusterID != clusterID {
+			continue
+		}
+		matches++
+		found = observation.Owner
+	}
+	if matches != 1 || found.Validate() != nil {
+		return target.OwnerScope{}, ErrInvalidTargetSnapshot
+	}
+	return found, nil
+}
 
 func snapshotOwnerMatchesPlan(owner target.OwnerScope, planOwner plan.OwnerScope) bool {
 	if owner.OrgID != planOwner.OrganizationID {
