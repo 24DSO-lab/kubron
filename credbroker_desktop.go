@@ -69,7 +69,7 @@ func setupDesktopBroker(ctx context.Context, a *app.App, platform *wailsplatform
 	} else {
 		app.SetPlanCatalog(a, builtinCatalog)
 		validator := plan.SharedFenceRevisionValidator{
-			Coordinator: graph.Coord, CurrentUser: a.CurrentUser, RequireLocalUser: false,
+			Coordinator: graph.Coord, CurrentUser: a.CurrentUser, RequireLocalUser: true,
 			CatalogVersion: builtinCatalog.Version,
 		}
 		if err := graph.OpenPlans(validator, time.Now); err != nil {
