@@ -495,12 +495,11 @@ func TestDesktopRevalidatorDeniesMissingCommittedTargetSnapshot(t *testing.T) {
 	mustDeny(t, "missing immutable target snapshot", f.full())
 }
 
-
 func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *testing.T) {
 	p := plan.Plan{Payload: plan.Payload{
 		CatalogVersion: "catalog-1",
-		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}},
-		Target: plan.TargetBinding{TargetGroupID: "group-1", TargetGroupRevision: 2},
+		Provenance:     plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "user-1"}},
+		Target:         plan.TargetBinding{TargetGroupID: "group-1", TargetGroupRevision: 2},
 		Identities: []plan.IdentityBinding{{
 			Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzZXJ2aWNlLTE",
 			PrincipalRevision: 3, CredentialBindingRef: "binding-1", CredentialBindingRevision: 4,
@@ -525,7 +524,7 @@ func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *test
 	}
 	for key, want := range map[string]uint64{
 		"local-user/user-1":                           1,
-		"local-user-rbac/rbac-digest":                  1,
+		"local-user-rbac/rbac-digest":                 1,
 		"technical-principal/c2VydmljZQBzZXJ2aWNlLTE": 3,
 		"technical-binding/binding-1":                 4,
 		"technical-credential/cluster-1":              5,

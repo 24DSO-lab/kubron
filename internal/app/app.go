@@ -8,8 +8,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/actioncatalog"
-	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -59,10 +57,8 @@ type App struct {
 	// the shared Phase 3 graph, built-in catalog, local session and trusted facts resolver are ready.
 	planService         *plan.Service
 	planErr             error
-	planCatalog         *actioncatalog.Catalog
 	planTrustedIdentity *planidentity.TrustedResolver
 	planGrantEvaluator  authorization.Evaluator
-	criticalAudit       audit.CriticalRecorder
 	webPlan             bool
 	sessionView         bool
 	planCtx             context.Context

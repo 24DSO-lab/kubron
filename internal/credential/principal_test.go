@@ -1583,7 +1583,6 @@ func TestLegacyStoreRevokeCannotSelectTechnicalCredential(t *testing.T) {
 	}
 }
 
-
 func TestListPrincipalForClusterRequiresConfirmedCredentialAudit(t *testing.T) {
 	tr := newTechRig(t)
 	sub, _ := tr.principal(identity.PrincipalService, "service-a")

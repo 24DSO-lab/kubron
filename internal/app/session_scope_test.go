@@ -26,6 +26,7 @@ var appFieldOwners = map[string]fieldOwner{
 	"processDeps": ownerProcess,
 
 	"fileProcessLock": ownerRoot, "fileOwnershipErr": ownerRoot, "runRuntime": ownerRoot,
+	"planTrustedIdentity": ownerRoot, "planGrantEvaluator": ownerRoot,
 
 	"k8sMgr": ownerView, "pfMgr": ownerView, "auth": ownerView, "conn": ownerView, "desktopSSO": ownerView,
 	"sessionID": ownerView, "base": ownerView, "cancel": ownerView,

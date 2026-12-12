@@ -467,6 +467,7 @@ func (s *Service) ListPrincipalForCluster(ctx context.Context, principal identit
 	}
 	return selected, nil
 }
+
 // ---------------------------------------------------------------------------------------------------------------
 // critical audit helpers (Contract Freeze 7.2)
 
