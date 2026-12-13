@@ -251,7 +251,11 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			http.NotFound(w, r)
 		}
 	}))
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+	// client-go sends built-in types as protobuf by default; this fake API decodes JSON only.
+	client, err := kubernetes.NewForConfig(&rest.Config{
+		Host:          server.URL,
+		ContentConfig: rest.ContentConfig{ContentType: "application/json"},
+	})
 	if err != nil {
 		server.Close()
 		t.Fatal(err)
@@ -476,19 +480,28 @@ users:
 		t.Fatalf("publish Target Snapshot: %v", err)
 	}
 
-	policy, err := a.autonomy.CreatePolicy(ctx, autonomy.Actor{Kind: autonomy.ActorUser, ID: user.ID},
-		autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID},
-		autonomy.PolicyInput{
-			Scope: autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID,
-				ClusterID: d3ClusterID, Namespace: "production", ObjectUID: "deployment-uid-d3",
-				ActionID: "kubernetes.deployment.scale", ActionVersion: 1, TargetGroupID: group.ID},
-			Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100,
-				RequireVerification: true, RequireRecovery: true, RequireAudit: true},
-		})
-	if err != nil {
+	autonomyActor := autonomy.Actor{Kind: autonomy.ActorUser, ID: user.ID}
+	autonomyOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	scaleScope := autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID,
+		ClusterID: d3ClusterID, Namespace: "production", ObjectUID: "deployment-uid-d3",
+		ActionID: "kubernetes.deployment.scale", ActionVersion: 1, TargetGroupID: group.ID}
+	assisted := autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100,
+		RequireVerification: true, RequireRecovery: true, RequireAudit: true}
+	// The autonomy evaluator needs a Policy, a Profile and an active Binding of that Profile
+	// to the Action scope; without the pair it stays at observe (policy_missing/profile_binding).
+	if _, err := a.autonomy.CreatePolicy(ctx, autonomyActor, autonomyOwner,
+		autonomy.PolicyInput{Scope: scaleScope, Constraints: assisted}); err != nil {
 		t.Fatalf("create Assisted autonomy policy: %v", err)
 	}
-	_ = policy
+	profile, err := a.autonomy.CreateProfile(ctx, autonomyActor, autonomyOwner,
+		autonomy.ProfileInput{Constraints: assisted})
+	if err != nil {
+		t.Fatalf("create Assisted autonomy profile: %v", err)
+	}
+	if _, err := a.autonomy.CreateBinding(ctx, autonomyActor, autonomyOwner,
+		autonomy.BindingInput{ProfileID: profile.ID, Scope: scaleScope}); err != nil {
+		t.Fatalf("bind Assisted autonomy profile to the Scale Action scope: %v", err)
+	}
 
 	operation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
 		plan.OperationRef{ID: "kubernetes.deployment.scale", Version: 1},
