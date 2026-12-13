@@ -45,12 +45,12 @@ import (
 )
 
 const (
-	d3ClusterID	= "d3-cluster"
-	d3SnapshotID	= "d3-snapshot"
-	d3CredentialEvent	= "evt-d3-credential"
-	d3AdminPassword	= "phase5-d3-admin-password"
-	d3ReviewerTempPassword	= "phase5-d3-reviewer-temp"
-	d3ReviewerPassword	= "phase5-d3-reviewer-password"
+	d3ClusterID            = "d3-cluster"
+	d3SnapshotID           = "d3-snapshot"
+	d3CredentialEvent      = "evt-d3-credential"
+	d3AdminPassword        = "phase5-d3-admin-password"
+	d3ReviewerTempPassword = "phase5-d3-reviewer-temp"
+	d3ReviewerPassword     = "phase5-d3-reviewer-password"
 )
 
 type d3Broker struct {
