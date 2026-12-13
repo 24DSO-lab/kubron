@@ -507,7 +507,13 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 	})
 	f.app.stopRunRuntime()
 
-	if got := adapter.preflights.Load(); got != 1 {\n\t\tt.Fatalf("ActionPreflight calls = %d, want exactly one", got)\n\t}\n\tif got := adapter.orderViolations.Load(); got != 0 {\n\t\tt.Fatalf("adapter ordering violations = %d", got)\n\t}\n\tif got := adapter.dispatches.Load(); got != 1 {
+	if got := adapter.preflights.Load(); got != 1 {
+		t.Fatalf("ActionPreflight calls = %d, want exactly one", got)
+	}
+	if got := adapter.orderViolations.Load(); got != 0 {
+		t.Fatalf("adapter ordering violations = %d", got)
+	}
+	if got := adapter.dispatches.Load(); got != 1 {
 		t.Fatalf("typed Scale Adapter Dispatch calls = %d, want exactly one", got)
 	}
 	if got := state.updates.Load(); got != 1 {
@@ -538,7 +544,10 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 			t.Fatalf("Kubernetes Client Provider used a different identity or credential version: %+v", p)
 		}
 	}
-	if f.committed.Payload.Provenance.Initiator.ID != f.user.ID || f.committed.Payload.Identities[0].PrincipalRef == f.user.ID {\n\t\tt.Fatal("Plan did not preserve a local initiator distinct from the technical Execution Identity")\n\t}\n\tif rrRunState(t, f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Runs, f.committed.Owner, f.runID) != run.RunSucceeded {
+	if f.committed.Payload.Provenance.Initiator.ID != f.user.ID || f.committed.Payload.Identities[0].PrincipalRef == f.user.ID {
+		t.Fatal("Plan did not preserve a local initiator distinct from the technical Execution Identity")
+	}
+	if rrRunState(t, f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Runs, f.committed.Owner, f.runID) != run.RunSucceeded {
 		t.Fatal("Run did not reach succeeded after independent result verification")
 	}
 }
