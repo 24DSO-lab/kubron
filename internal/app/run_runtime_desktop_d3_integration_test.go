@@ -408,6 +408,11 @@ func newD3Fixture(t *testing.T) *d3Fixture {
 	if _, err := a.AppendPlanApproval(PlanApprovalInput{
 		PlanID: committed.ID, Decision: plan.DecisionApprove, IdempotencyKey: "d3-plan-approval",
 	}); err != nil { t.Fatalf("append distinct human Plan approval: %v", err) }
+	// The Plan is approved by a distinct administrator; restore the initiating session
+	// before starting the process-owned Desktop runtime.
+	if _, err := a.auth.Login(ctx, "admin", d3AdminPassword); err != nil {
+		t.Fatalf("restore initiating Desktop session: %v", err)
+	}
 
 	runID := rrCreateRunIn(t, graph.Runs, committed)
 	f := &d3Fixture{t: t, app: a, user: user, actor: actor, identities: ids, broker: broker,
