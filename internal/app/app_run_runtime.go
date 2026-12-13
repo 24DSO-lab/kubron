@@ -26,6 +26,7 @@ type desktopRunRuntimeTestOptions struct {
 	registry *production.Registry
 	manager  planidentity.PlanConnectionManager
 	tuning   RunRuntimeTuning
+	wrapReviewer func(engineReviewer) engineReviewer
 }
 
 func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
@@ -54,6 +55,9 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	} else {
 		reviewer, reviewerErr = a.newDesktopPlanBoundReviewer(graph)
 	}
+	if reviewerErr == nil && len(testOptions) == 1 && testOptions[0].wrapReviewer != nil {
+		reviewer = testOptions[0].wrapReviewer(reviewer)
+	}
 	if reviewerErr != nil {
 		// Non-Scale workers may start without the D1 path. The Security Gate rejects
 		// Scale whenever the reviewer is nil, so missing identity/grant/credential
@@ -66,13 +70,12 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
 		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
 	}
-	var rt *RunRuntime
-	var err error
-	if len(testOptions) == 1 && testOptions[0].registry != nil {
-		rt, err = newDesktopRunRuntime(deps, testOptions[0].registry, testOptions[0].tuning)
-	} else {
-		rt, err = NewDesktopRunRuntime(deps, RunRuntimeTuning{})
+	tuning := RunRuntimeTuning{}
+	if len(testOptions) == 1 {
+		tuning = testOptions[0].tuning
+		deps.testRegistry = testOptions[0].registry
 	}
+	rt, err := NewDesktopRunRuntime(deps, tuning)
 	if err != nil {
 		slog.Error("run engine: Desktop workers are not started", "error", err)
 		return
