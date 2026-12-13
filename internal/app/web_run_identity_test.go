@@ -218,8 +218,6 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 		t.Fatalf("read Web Plan initiator: %v", err)
 	}
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
-	planActor := plan.ActorRef{Kind: string(identity.ActorUser), ID: user.ID}
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()}
 	targetActor := target.Actor{Kind: target.ActorUser, ID: user.ID}
 
 	if err := initiator.store.Clusters().Save(&k8s.ClusterMeta{ID: d3ClusterID, Environment: "test"}, nil); err != nil {
