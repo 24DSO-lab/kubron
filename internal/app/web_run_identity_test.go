@@ -8,9 +8,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"testing"
 	"time"
-	"strings"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -18,15 +18,15 @@ import (
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
-	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/k8s/scale"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
-	"github.com/24DSO-lab/kubron/internal/k8s/scale"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -292,7 +292,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 		Owners: []target.OwnerObservation{{ClusterID: d3ClusterID, Owner: target.OrganizationOwner(pg.OrgID())}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
 			ClusterID: d3ClusterID, Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments",
-			Namespace: "production", Name: "api", UID: "deployment-uid-web-d3",
+			Namespace: "production", Name: "api", UID: "deployment-uid-d3",
 		}, ResourceVersion: "41"}},
 	}
 	if err := snapshot.Validate(); err != nil {
@@ -305,7 +305,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	autonomyActor := autonomy.Actor{Kind: autonomy.ActorUser, ID: user.ID}
 	autonomyOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: pg.OrgID()}
 	scope := autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: pg.OrgID(), ClusterID: d3ClusterID,
-		Namespace: "production", ObjectUID: "deployment-uid-web-d3",
+		Namespace: "production", ObjectUID: "deployment-uid-d3",
 		ActionID: "kubernetes.deployment.scale", ActionVersion: 1, TargetGroupID: group.ID}
 	assisted := autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100,
 		RequireVerification: true, RequireRecovery: true, RequireAudit: true}
