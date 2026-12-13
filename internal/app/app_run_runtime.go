@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/store"
-	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
+	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
 
 // desktopRunStopTimeout bounds how long process shutdown waits for in-flight Run Engine items;
@@ -23,9 +23,9 @@ const desktopRunStopTimeout = 5 * time.Second
 // runtime is stopped only by shutdown. A failure leaves nothing running and is logged; the
 // rest of the application is unaffected because nothing else depends on the runtime.
 type desktopRunRuntimeTestOptions struct {
-	registry *production.Registry
-	manager  planidentity.PlanConnectionManager
-	tuning   RunRuntimeTuning
+	registry     *production.Registry
+	manager      planidentity.PlanConnectionManager
+	tuning       RunRuntimeTuning
 	wrapReviewer func(engineReviewer) engineReviewer
 }
 
