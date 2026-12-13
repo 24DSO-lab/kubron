@@ -130,3 +130,35 @@ func TestWebCredentialProvisioningAndRotationRemainUnavailableWithoutProvisionin
 		t.Fatalf("technical credential revocation without provisioning authorization = %v, want ErrNotConfigured", err)
 	}
 }
+
+
+// TestNewWebPlanBoundRunRuntimeUsesOnlyTheTestRegistrySeam exercises the complete Web
+// Plan-bound dependency composition with an isolated registry. Production constructors above
+// continue to use production.Production(); the seam is package-private and test-only.
+func TestNewWebPlanBoundRunRuntimeUsesOnlyTheTestRegistrySeam(t *testing.T) {
+	pgStore := rrPostgres(t)
+	catalog := rrCatalog(t)
+	identities, err := NewWebExecutionIdentityService(pgStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broker := webRuntimeBroker(t, pgStore, identities)
+	defer broker.Close()
+
+	adapter := &rrAdapter{}
+	registry, err := production.NewRegistry(production.Entry{Action: rrAction, Adapter: adapter})
+	if err != nil {
+		t.Fatalf("create isolated test registry: %v", err)
+	}
+	runtime, err := newWebPlanBoundRunRuntime(pgStore, catalog, broker, identities, registry, RunRuntimeTuning{})
+	if err != nil {
+		t.Fatalf("compose Web Plan-bound runtime with test-only registry: %v", err)
+	}
+	if runtime.registry != registry || runtime.AllowedActions() != 1 || !runtime.registry.Allowed(rrAction) {
+		t.Fatalf("Web runtime did not retain the isolated test registry: runtime=%p registry=%p allowed=%d",
+			runtime.registry, registry, runtime.AllowedActions())
+	}
+	if production.Production().Len() != 0 {
+		t.Fatal("test composition must not mutate the empty production registry")
+	}
+}
