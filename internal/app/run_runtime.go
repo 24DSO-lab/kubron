@@ -147,7 +147,7 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	eng, err := engine.New(engine.Dependencies{
 		Repository: engineRepository, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
 		Preflight: registry.Preflight(),
-		Audit: criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
+		Audit:     criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
 	})
 	if err != nil {
 		return nil, err
@@ -257,7 +257,7 @@ type DesktopRunRuntimeDeps struct {
 	Profiles AutonomyProfileLister
 	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
 	Bindings AutonomyBindingLister
-	Recorder       audit.CriticalRecorder
+	Recorder audit.CriticalRecorder
 	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
 	// It is optional only for non-Scale configurations; Scale is denied without it.
 	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
@@ -300,22 +300,22 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		return runRuntimeParts{}, err
 	}
 	fenceValidator := plan.SharedFenceRevisionValidator{
-		Coordinator: g.Coord,
-		CurrentUser: d.CurrentUser,
+		Coordinator:      g.Coord,
+		CurrentUser:      d.CurrentUser,
 		RequireLocalUser: true,
-		CatalogVersion: func() (string, error) { return catalogVersion, nil },
+		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
 		// Execution-time: each domain is proven individually by the revalidator below.
 		SkipFenceRevision: true,
 	}
 	// Per-fact revalidator for full 7-domain + catalog + autonomy validation against phase3file graph.
 	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
-		Graph: g,
-		UserStore: d.UserStore,
+		Graph:          g,
+		UserStore:      d.UserStore,
 		CatalogVersion: catalogVersion,
 		FenceValidator: fenceValidator,
-		Autonomy: d.Autonomy,
-		Profiles: d.Profiles,
-		Bindings: d.Bindings,
+		Autonomy:       d.Autonomy,
+		Profiles:       d.Profiles,
+		Bindings:       d.Bindings,
 	})
 	inner, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {
