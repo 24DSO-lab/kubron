@@ -498,7 +498,7 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 			setupRecorder: func() audit.CriticalRecorder {
 				rec := &mockCriticalRecorder{}
 				rec.outcomes = map[string]audit.CriticalOutcome{
-					auditEventID: {EventID: auditEventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: baseTime.Add(time.Second)},
+					auditEventID: {EventID: auditEventID, Result: audit.CriticalSucceeded, ResourceRevision: 999, CompletedAt: baseTime.Add(time.Second)},
 				}
 				return rec
 			},
