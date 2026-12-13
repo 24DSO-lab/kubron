@@ -267,7 +267,7 @@ type d3DenyGrantEvaluator struct {
 }
 
 func (d3DenyGrantEvaluator) EvaluateKubronGrant(context.Context, authorization.GrantRequest) (authorization.GrantDecision, error) {
-	return authorization.GrantDecision{}, authorization.ErrRevoked
+	return authorization.GrantDecision{ReasonCode: authorization.ReasonDelegationRevoked}, nil
 }
 
 type d3AuditOverride struct {
