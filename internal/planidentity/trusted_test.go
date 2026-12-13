@@ -447,7 +447,7 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 			setupMeta: func() credential.Meta {
 				m := baseMeta
 				m.BindingID = "other-binding"
-				m.Key.BindingID = "other-binding"
+				m.BindingID = "other-binding"
 				return m
 			},
 			wantErr:    ErrIdentityMismatch,
