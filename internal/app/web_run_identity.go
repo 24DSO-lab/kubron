@@ -92,8 +92,8 @@ func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog
 func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actioncatalog.Catalog,
 	broker *credential.Service, identities *identity.Service, registry *production.Registry,
 	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder, tuning RunRuntimeTuning) (*RunRuntime, error) {
-	if pg == nil || manager == nil || recorder == nil {
-		return nil, errors.New("run engine runtime: PostgreSQL, Plan connection manager and Critical Audit recorder are required")
+	if pg == nil || catalog == nil || broker == nil || identities == nil || registry == nil || manager == nil || recorder == nil {
+		return nil, errors.New("run engine runtime: PostgreSQL, catalog, credential broker, identity service, registry, Plan connection manager and Critical Audit recorder are required")
 	}
 	if err := bindPostgresPlanCatalog(pg, catalog); err != nil {
 		return nil, err
