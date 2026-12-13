@@ -734,10 +734,13 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			f.app.planGrantEvaluator = d3DenyGrantEvaluator{Evaluator: f.app.planGrantEvaluator}
 		}},
 		{name: "target Group revision changed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			content	:= f.group.GroupContent
+			content := f.group.GroupContent
 			content.Name = "desktop-d3-target-changed"
-			current	:= f.currentActor()\n\t\t\tif _, err := f.app.target.UpdateGroup(context.Background(), target.Actor{Kind: target.ActorUser, ID: current.ID},
-				f.group.ID, f.group.Revision, content); err != nil { f.t.Fatal(err) }
+			current := f.currentActor()
+			if _, err := f.app.target.UpdateGroup(context.Background(), target.Actor{Kind: target.ActorUser, ID: current.ID},
+				f.group.ID, f.group.Revision, content); err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "RBAC deny", mutate: func(_ *d3Fixture, state *d3KubeAPI, _ *d3RecordingAudit) {
 			state.rbacAllowed.Store(false)
