@@ -663,7 +663,7 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			_, err := f.identities.Suspend(context.Background(), identity.TransitionRequest{
 				Actor: f.currentActor(), Ref: f.principal.Ref, ExpectedRevision: f.principal.Revision, MutationID: "d3-principal-suspend",
 			})
-			if	err != nil {
+			if err != nil {
 				f.t.Fatal(err)
 			}
 		}},
@@ -672,14 +672,14 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 				Actor: f.currentActor(), Principal: f.principal.Ref, ClusterID: d3ClusterID,
 				ExpectedRevision: f.binding.Revision, MutationID: "d3-binding-revoke",
 			})
-			if	err != nil {
+			if err != nil {
 				f.t.Fatal(err)
 			}
 		}},
 		{name: "principal revision changed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			_, err := f.identities.UpdateDisplayName(context.Background(), f.currentActor(), f.principal.Ref,
 				f.principal.Revision, "desktop-d3-service-renamed", "d3-principal-rename")
-			if	err != nil {
+			if err != nil {
 				f.t.Fatal(err)
 			}
 		}},
@@ -687,30 +687,30 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			f.broker.versionErr = credential.ErrVersionConflict
 		}},
 		{name: "credential Audit failed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalFailed, ResourceRevision: 1},
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential Audit unknown", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalUnknown, ResourceRevision: 1},
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential Audit revision mismatch", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalSucceeded, ResourceRevision: 2},
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential Audit missing", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: audit.ErrCriticalNotFound,
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential Audit storage unavailable", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: errors.New("audit storage unavailable"),
 			}); err != nil { f.t.Fatal(err) }
 		}},
@@ -718,7 +718,7 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			_, err := f.grantService.RevokeGrant(context.Background(), authorization.RevokeGrantRequest{
 				Actor: f.actor, ID: f.grant.ID, ExpectedRevision: f.grant.Revision, MutationID: "d3-grant-revoke",
 			})
-			if	err != nil {
+			if err != nil {
 				f.t.Fatal(err)
 			}
 		}},
