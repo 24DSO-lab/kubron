@@ -1600,3 +1600,239 @@ func TestListPrincipalForClusterRequiresConfirmedCredentialAudit(t *testing.T) {
 		t.Fatalf("unconfirmed credential audit: %v", err)
 	}
 }
+
+// stubOutcomeRec wraps a CriticalRecorder and returns a configured outcome for GetOutcome.
+type stubOutcomeRec struct {
+	audit.CriticalRecorder
+	outcome audit.CriticalOutcome
+	err     error
+}
+
+func (s *stubOutcomeRec) GetOutcome(ctx context.Context, orgID, eventID string) (audit.CriticalOutcome, error) {
+	if s.err != nil {
+		return audit.CriticalOutcome{}, s.err
+	}
+	return s.outcome, nil
+}
+func TestListPrincipalForClusterAuditScenarios(t *testing.T) {
+	bg := context.Background()
+
+	t.Run("CriticalSucceeded with matching ResourceRevision allows", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		got, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+		if err != nil {
+			t.Fatalf("ListPrincipalForCluster error: %v", err)
+		}
+		if len(got) != 1 || got[0].BindingID != sub.BindingID {
+			t.Fatalf("expected 1 matching credential, got %+v", got)
+		}
+	})
+
+	t.Run("CriticalSucceeded with lower ResourceRevision denies", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		metas, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+		if err != nil || len(metas) != 1 {
+			t.Fatalf("setup ListPrincipalForCluster = %+v, %v", metas, err)
+		}
+		meta := metas[0]
+
+		stub := &stubOutcomeRec{CriticalRecorder: tr.rec}
+		realOutcome, err := tr.rec.GetOutcome(bg, sub.Principal.OrgID, meta.LastAuditEventID)
+		if err != nil {
+			t.Fatalf("get real outcome: %v", err)
+		}
+		stub.outcome = realOutcome
+		if stub.outcome.ResourceRevision > 0 {
+			stub.outcome.ResourceRevision--
+		}
+
+		if err := tr.svc.ConfigurePrincipalIdentity(tr.ids, stub); err != nil {
+			t.Fatalf("ConfigurePrincipalIdentity: %v", err)
+		}
+		if _, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID); !errors.Is(err, credential.ErrCredentialUnconfirmed) {
+			t.Fatalf("expected ErrCredentialUnconfirmed for lower ResourceRevision, got %v", err)
+		}
+	})
+
+	t.Run("CriticalSucceeded with higher ResourceRevision denies", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		metas, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+		if err != nil || len(metas) != 1 {
+			t.Fatalf("setup ListPrincipalForCluster = %+v, %v", metas, err)
+		}
+		meta := metas[0]
+
+		stub := &stubOutcomeRec{CriticalRecorder: tr.rec}
+		realOutcome, err := tr.rec.GetOutcome(bg, sub.Principal.OrgID, meta.LastAuditEventID)
+		if err != nil {
+			t.Fatalf("get real outcome: %v", err)
+		}
+		stub.outcome = realOutcome
+		stub.outcome.ResourceRevision++
+
+		if err := tr.svc.ConfigurePrincipalIdentity(tr.ids, stub); err != nil {
+			t.Fatalf("ConfigurePrincipalIdentity: %v", err)
+		}
+		if _, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID); !errors.Is(err, credential.ErrCredentialUnconfirmed) {
+			t.Fatalf("expected ErrCredentialUnconfirmed for higher ResourceRevision, got %v", err)
+		}
+	})
+	t.Run("CriticalSucceeded with zero ResourceRevision denies", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		metas, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+		if err != nil || len(metas) != 1 {
+			t.Fatalf("setup ListPrincipalForCluster = %+v, %v", metas, err)
+		}
+		meta := metas[0]
+
+		stub := &stubOutcomeRec{CriticalRecorder: tr.rec}
+		stub.outcome = audit.CriticalOutcome{
+			EventID:          meta.LastAuditEventID,
+			Result:           audit.CriticalSucceeded,
+			ResourceRevision: 0,
+			CompletedAt:      tr.clk.Now(),
+		}
+
+		if err := tr.svc.ConfigurePrincipalIdentity(tr.ids, stub); err != nil {
+			t.Fatalf("ConfigurePrincipalIdentity: %v", err)
+		}
+		if _, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID); !errors.Is(err, credential.ErrCredentialUnconfirmed) {
+			t.Fatalf("expected ErrCredentialUnconfirmed for zero ResourceRevision, got %v", err)
+		}
+	})
+
+	t.Run("CriticalFailed denies", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		metas, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+		if err != nil || len(metas) != 1 {
+			t.Fatalf("setup ListPrincipalForCluster = %+v, %v", metas, err)
+		}
+		meta := metas[0]
+
+		stub := &stubOutcomeRec{CriticalRecorder: tr.rec}
+		stub.outcome = audit.CriticalOutcome{
+			EventID:          meta.LastAuditEventID,
+			Result:           audit.CriticalFailed,
+			ResourceRevision: uint64(meta.Version),
+			ReasonCode:       "cas_conflict",
+			CompletedAt:      tr.clk.Now(),
+		}
+
+		if err := tr.svc.ConfigurePrincipalIdentity(tr.ids, stub); err != nil {
+			t.Fatalf("ConfigurePrincipalIdentity: %v", err)
+		}
+		if _, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID); !errors.Is(err, credential.ErrCredentialUnconfirmed) {
+			t.Fatalf("expected ErrCredentialUnconfirmed for CriticalFailed, got %v", err)
+		}
+	})
+
+	t.Run("CriticalOutcomeUnknown denies", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		metas, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+		if err != nil || len(metas) != 1 {
+			t.Fatalf("setup ListPrincipalForCluster = %+v, %v", metas, err)
+		}
+		meta := metas[0]
+
+		stub := &stubOutcomeRec{CriticalRecorder: tr.rec}
+		stub.outcome = audit.CriticalOutcome{
+			EventID:          meta.LastAuditEventID,
+			Result:           audit.CriticalUnknown,
+			ResourceRevision: uint64(meta.Version),
+			ReasonCode:       "cas_conflict",
+			CompletedAt:      tr.clk.Now(),
+		}
+
+		if err := tr.svc.ConfigurePrincipalIdentity(tr.ids, stub); err != nil {
+			t.Fatalf("ConfigurePrincipalIdentity: %v", err)
+		}
+		if _, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID); !errors.Is(err, credential.ErrCredentialUnconfirmed) {
+			t.Fatalf("expected ErrCredentialUnconfirmed for CriticalUnknown, got %v", err)
+		}
+	})
+	t.Run("Outcome absent (ErrCriticalNotFound) denies", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		if err := tr.svc.ConfigurePrincipalIdentity(tr.ids, missingOutcomeRec{CriticalRecorder: tr.rec}); err != nil {
+			t.Fatalf("ConfigurePrincipalIdentity: %v", err)
+		}
+		if _, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID); !errors.Is(err, credential.ErrCredentialUnconfirmed) {
+			t.Fatalf("expected ErrCredentialUnconfirmed for missing outcome, got %v", err)
+		}
+	})
+
+	t.Run("Audit storage error (GetOutcome) denies", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		metas, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+		if err != nil || len(metas) != 1 {
+			t.Fatalf("setup ListPrincipalForCluster = %+v, %v", metas, err)
+		}
+		_ = metas[0]
+
+		stub := &stubOutcomeRec{
+			CriticalRecorder: tr.rec,
+			err:              errors.New("journal down"),
+		}
+
+		if err := tr.svc.ConfigurePrincipalIdentity(tr.ids, stub); err != nil {
+			t.Fatalf("ConfigurePrincipalIdentity: %v", err)
+		}
+		if _, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID); !errors.Is(err, credential.ErrAuditUnavailable) {
+			t.Fatalf("expected ErrAuditUnavailable for audit storage error, got %v", err)
+		}
+	})
+
+	t.Run("Wrong Cluster/Binding/Principal context returns no matches", func(t *testing.T) {
+		tr := newTechRig(t)
+		sub, _ := tr.principal(identity.PrincipalService, "service-a")
+		tr.provision(sub, "bob", "bob-pw")
+
+		got, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, "wrong-cluster", sub.BindingID)
+		if err != nil {
+			t.Fatalf("ListPrincipalForCluster wrong cluster error: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected no matches for wrong cluster, got %+v", got)
+		}
+
+		got, err = tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, "wrong-binding")
+		if err != nil {
+			t.Fatalf("ListPrincipalForCluster wrong binding error: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected no matches for wrong binding, got %+v", got)
+		}
+
+		otherPrincipal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "other-service", OrgID: "o1"}
+		got, err = tr.svc.ListPrincipalForCluster(bg, otherPrincipal, sub.ClusterID, sub.BindingID)
+		if err != nil {
+			t.Fatalf("ListPrincipalForCluster wrong principal error: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("expected no matches for wrong principal, got %+v", got)
+		}
+	})
+}

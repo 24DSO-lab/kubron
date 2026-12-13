@@ -463,6 +463,12 @@ func (s *Service) ListPrincipalForCluster(ctx context.Context, principal identit
 		if outcome.Result != audit.CriticalSucceeded {
 			return nil, ErrCredentialUnconfirmed
 		}
+		// The audit outcome must confirm exactly this credential version. A rotation that
+		// advanced the stored record without a new confirmed outcome is rejected: never
+		// substitute the missing version from the current record.
+		if outcome.ResourceRevision != uint64(meta.Version) {
+			return nil, ErrCredentialUnconfirmed
+		}
 		selected = append(selected, meta)
 	}
 	return selected, nil
