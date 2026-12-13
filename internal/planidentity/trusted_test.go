@@ -366,7 +366,7 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 				}}
 			},
 			setupMeta: func() credential.Meta { return baseMeta },
-			wantErr: credential.ErrCredentialUnconfirmed, checkErrIs: true,
+			wantErr:   credential.ErrCredentialUnconfirmed, checkErrIs: true,
 		},
 		{
 			name: "audit ResourceRevision above credential version",
@@ -376,7 +376,7 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 				}}
 			},
 			setupMeta: func() credential.Meta { return baseMeta },
-			wantErr: credential.ErrCredentialUnconfirmed, checkErrIs: true,
+			wantErr:   credential.ErrCredentialUnconfirmed, checkErrIs: true,
 		},
 		{
 			name: "zero audit ResourceRevision",
@@ -386,7 +386,7 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 				}}
 			},
 			setupMeta: func() credential.Meta { return baseMeta },
-			wantErr: credential.ErrCredentialUnconfirmed, checkErrIs: true,
+			wantErr:   credential.ErrCredentialUnconfirmed, checkErrIs: true,
 		},
 		{
 			name: "audit outcome EventID mismatch",
@@ -396,7 +396,7 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 				}}
 			},
 			setupMeta: func() credential.Meta { return baseMeta },
-			wantErr: credential.ErrCredentialUnconfirmed, checkErrIs: true,
+			wantErr:   credential.ErrCredentialUnconfirmed, checkErrIs: true,
 		},
 		{
 			name: "absent audit (ErrCriticalNotFound) - ErrCredentialUnconfirmed",
