@@ -28,13 +28,18 @@ The initially identified direct Scale path has been closed in this Lane F PR wit
 
 This intentionally disables the legacy interactive scaling feature rather than silently routing it through an incomplete execution path. The Phase 5 typed adapter remains test-only; the production allowlist is still empty. A future production enablement must be separately reviewed and must use the shared Engine contract.
 
-## Web/Desktop integration gap
+## Web/Desktop integration parity
 
-- Desktop has the positive composition test `TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce` and the negative test `TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch` in `internal/app/run_runtime_desktop_d3_integration_test.go`.
-- Web has empty-allowlist and fail-closed coverage (`TestNewWebPlanBoundRunRuntimeComposesProductionDependenciesAndKeepsScaleDisabled`, `TestProductionAllowlistBlocksKnownActionBeforeDispatchInWebRuntime`) and generic Run runtime tests.
-- No equivalent positive Web test was found that exercises `newWebPlanBoundRunRuntime` with the test-only registry seam and dispatches through the Plan-bound Web identity/credential/RBAC composition.
+- Desktop positive and negative integration coverage remains in `internal/app/run_runtime_desktop_d3_integration_test.go`.
+- Web now has a positive PostgreSQL-backed end-to-end composition test: `TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce` in `internal/app/web_run_identity_test.go`.
+- The Web test creates and commits the Plan through a real authenticated Web session, adds approval from a distinct human Web session, creates the Run through the Web session API, and waits for the PostgreSQL-backed Web Worker to finish it.
+- It composes the production Web identity, credential, resolver, RBAC reviewer, Security Gate and Worker path. Only the typed Adapter registry, Kubernetes API server and Plan connection manager are isolated test seams; no production registry injection was added.
+- Assertions verify the human initiator is distinct from the technical execution principal; the committed Plan's identity tuple (ClusterID, PrincipalRef/revision, CredentialBindingRef/revision and CredentialVersion) is used by both the Plan-bound RBAC Reviewer and typed Adapter; all five SelfSubjectAccessReview permissions are allowed; Reviewer revalidation occurs at both boundaries; Critical Audit intent is confirmed before dispatch; ActionPreflight and typed Adapter each run exactly once; exactly one Kubernetes Scale update occurs; and the Run reaches `RunSucceeded`.
+- The test also asserts that the production execution allowlist remains empty.
 
-**Required test-only follow-up:** add a Web integration test using the real Web composition and isolated PostgreSQL test store, injecting only the test registry seam. Assert that the RBAC reviewer and typed adapter receive the exact same ClusterID, PrincipalRef/revision, CredentialBindingRef/revision and CredentialVersion; then cover Approval/provenance and revoke/owner-mismatch fail-closed cases. Do not expose a production registry injection option.
+**Remaining Web-specific negative coverage:** this positive test does not itself exercise revoked-credential, owner-mismatch or RBAC-denied dispatch cases. Those boundaries remain covered by the existing resolver/reviewer/Security Gate contract tests and Desktop negative integration test; a dedicated Web negative integration matrix can be added before any production action enablement. Production registry injection remains forbidden.
+
+**CI status for the Web test:** the first CI run caught and fixed a compile-time PrincipalRef/string comparison in the test. The corrected commit is `f71ec64e7cd66ad38a5bbed108318200c7fbc497`; its CI rerun is pending at the time of this report update.
 
 ## Production allowlist and test seam review
 
