@@ -408,6 +408,12 @@ func newD3Fixture(t *testing.T) *d3Fixture {
 	return f
 }
 
+func (f *d3Fixture) currentActor() identity.ActorRef {
+	user, err := f.app.auth.Current()
+	if err != nil { f.t.Fatal(err) }
+	return identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
+}
+
 func (f *d3Fixture) start(t *testing.T, state *d3KubeAPI, manager *d3PlanManager, registry *production.Registry, auditRecorder *d3RecordingAudit) *d3RecordingReviewer {
 	t.Helper()
 	reviewer := &d3RecordingReviewer{}
@@ -485,7 +491,7 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 	}{
 		{name: "principal inactive", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			_, err := f.identities.Suspend(context.Background(), identity.TransitionRequest{
-				Actor: f.actor, Ref: f.principal.Ref, ExpectedRevision: f.principal.Revision, MutationID: "d3-principal-suspend",
+				Actor: f.currentActor(), Ref: f.principal.Ref, ExpectedRevision: f.principal.Revision, MutationID: "d3-principal-suspend",
 			})
 			if err != nil { f.t.Fatal(err) }
 		}},
@@ -531,7 +537,7 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 		{name: "target Group revision changed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			content := f.group.GroupContent
 			content.Name = "desktop-d3-target-changed"
-			if _, err := f.app.target.UpdateGroup(context.Background(), target.Actor{Kind: target.ActorUser, ID: f.user.ID},
+			current := f.currentActor()\n\t\t\tif _, err := f.app.target.UpdateGroup(context.Background(), target.Actor{Kind: target.ActorUser, ID: current.ID},
 				f.group.ID, f.group.Revision, content); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "RBAC deny", mutate: func(_ *d3Fixture, state *d3KubeAPI, _ *d3RecordingAudit) {
