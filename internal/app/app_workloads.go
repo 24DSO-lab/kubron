@@ -54,7 +54,7 @@ func (a *App) ScaleDeployment(namespace, name string, replicas int32) error {
 	if err := a.authz(auth.PermOperate, "namespace", namespace, "name", name, "replicas", replicas); err != nil {
 		return err
 	}
-	return a.k8sMgr.ScaleDeployment(namespace, name, replicas)
+	return k8s.ErrDirectScaleDisabled
 }
 
 func (a *App) RestartDeployment(namespace, name string) error {
@@ -89,7 +89,7 @@ func (a *App) ScaleStatefulSet(namespace, name string, replicas int32) error {
 	if err := a.authz(auth.PermOperate, "namespace", namespace, "name", name, "replicas", replicas); err != nil {
 		return err
 	}
-	return a.k8sMgr.ScaleStatefulSet(namespace, name, replicas)
+	return k8s.ErrDirectScaleDisabled
 }
 
 func (a *App) GetReplicaSets(namespaces []string) ([]k8s.ReplicaSetInfo, error) {
@@ -103,7 +103,7 @@ func (a *App) ScaleReplicaSet(namespace, name string, replicas int32) error {
 	if err := a.authz(auth.PermOperate, "namespace", namespace, "name", name, "replicas", replicas); err != nil {
 		return err
 	}
-	return a.k8sMgr.ScaleReplicaSet(namespace, name, replicas)
+	return k8s.ErrDirectScaleDisabled
 }
 
 func (a *App) GetDaemonSets(namespaces []string) ([]k8s.DaemonSetInfo, error) {
