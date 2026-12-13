@@ -290,8 +290,24 @@ func newD3Fixture(t *testing.T) *d3Fixture {
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
 	targetActor := target.Actor{Kind: target.ActorUser, ID: user.ID}
 
-	if err := a.store.Clusters().Save(&k8s.ClusterMeta{ID: d3ClusterID, Environment: "test"}, nil); err != nil {
-		t.Fatalf("save Desktop target cluster: %v", err)
+	kubeconfig := []byte(`apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://127.0.0.1:6443
+  name: d3-cluster
+contexts:
+- context:
+    cluster: d3-cluster
+    user: d3-user
+  name: d3-context
+current-context: d3-context
+users:
+- name: d3-user
+  user:
+    token: test-only`)
+	if err := a.store.Clusters().Save(&k8s.ClusterMeta{ID: d3ClusterID, Environment: "test"}, kubeconfig); err != nil {
+		t.Fatalf("save Desktop target cluster and kubeconfig: %v", err)
 	}
 	baseBroker, err := BuildBroker(BrokerOptions{
 		Desktop: true, Keyring: keyring, Store: graph.Credentials,
