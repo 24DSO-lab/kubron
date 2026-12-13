@@ -131,7 +131,6 @@ func TestWebCredentialProvisioningAndRotationRemainUnavailableWithoutProvisionin
 	}
 }
 
-
 // TestNewWebPlanBoundRunRuntimeUsesOnlyTheTestRegistrySeam exercises the complete Web
 // Plan-bound dependency composition with an isolated registry. Production constructors above
 // continue to use production.Production(); the seam is package-private and test-only.
