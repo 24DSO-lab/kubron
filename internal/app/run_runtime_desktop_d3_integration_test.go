@@ -199,6 +199,7 @@ type d3KubeAPI struct {
 	resourceVersion     atomic.Int64
 	updates             atomic.Int32
 	rbacAllowed         atomic.Bool
+	rbacChecks          atomic.Int32
 	rbacError           atomic.Bool
 	rbacIncomplete      atomic.Bool
 	auditConfirmed      func() bool
@@ -215,6 +216,7 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.Contains(r.URL.Path, "selfsubjectaccessreviews"):
+			state.rbacChecks.Add(1)
 			if state.rbacError.Load() {
 				http.Error(w, "RBAC review unavailable", http.StatusServiceUnavailable)
 				return
