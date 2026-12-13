@@ -142,9 +142,11 @@ func (m *d3PlanManager) snapshot() []k8s.ConnPlan {
 }
 
 type d3RecordingReviewer struct {
-	inner	engineReviewer
-	mu	sync.Mutex
-	reviews	[]engine.PlanBoundKubernetesRBACReview
+	inner engineReviewer
+	auditConfirmed func() bool
+	mu sync.Mutex
+	reviews []engine.PlanBoundKubernetesRBACReview
+	reviewAfterAudit []bool
 }
 
 func (r *d3RecordingReviewer) ReviewPlanBoundKubernetesRBAC(ctx context.Context, req engine.PlanBoundKubernetesRBACRequest) (engine.PlanBoundKubernetesRBACReview, error) {
@@ -167,8 +169,8 @@ func (r *d3RecordingReviewer) snapshot() []engine.PlanBoundKubernetesRBACReview 
 
 type d3RecordingAudit struct {
 	audit.CriticalRecorder
-	confirmed	atomic.Bool
-	failIntent	atomic.Bool
+	actionConfirmed atomic.Bool
+	failIntent atomic.Bool
 }
 
 func (r *d3RecordingAudit) AppendIntent(ctx context.Context, in audit.CriticalIntent) error {
