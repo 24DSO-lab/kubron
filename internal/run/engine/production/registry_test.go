@@ -164,7 +164,7 @@ func TestNewRegistryIsNotUsedByProductionCode(t *testing.T) {
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == importName && (sel.Sel.Name == "NewRegistry" || sel.Sel.Name == "Entry") {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == importName && (sel.Sel.Name == "NewRegistry" || sel.Sel.Name == "Entry" || sel.Sel.Name == "ScaleRegistry") {
 					t.Errorf("%s uses production.%s: production code may only use production.Production()", path, sel.Sel.Name)
 				}
 			}
