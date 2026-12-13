@@ -429,6 +429,51 @@ func (s *Service) ListPrincipal(ctx context.Context, principal identity.Principa
 	return ps.ListPrincipal(ctx, principal)
 }
 
+// ListPrincipalForCluster returns only the exact cluster's technical credential metadata and
+// requires its assignment audit outcome to be durably confirmed. Unrelated cluster records do
+// not affect resolution for this Plan target.
+func (s *Service) ListPrincipalForCluster(ctx context.Context, principal identity.PrincipalRef, clusterID, bindingID string) ([]Meta, error) {
+	if !principal.IsTechnical() || principal.Validate() != nil || !identity.ValidID(clusterID) || !identity.ValidID(bindingID) {
+		return nil, ErrInvalidKey
+	}
+	ps, err := s.principalStore()
+	if err != nil {
+		return nil, err
+	}
+	metas, err := ps.ListPrincipal(ctx, principal)
+	if err != nil {
+		return nil, err
+	}
+	var selected []Meta
+	for _, meta := range metas {
+		if meta.ClusterID != clusterID || meta.BindingID != bindingID {
+			continue
+		}
+		if meta.ValidateAny() != nil || meta.Scope != ScopePrincipal || meta.Key.Principal != principal ||
+			meta.BindingID == "" || meta.Version <= 0 {
+			return nil, ErrBindingUnusable
+		}
+		outcome, err := s.crit.GetOutcome(ctx, principal.OrgID, meta.LastAuditEventID)
+		if err != nil {
+			if errors.Is(err, audit.ErrCriticalNotFound) {
+				return nil, ErrCredentialUnconfirmed
+			}
+			return nil, ErrAuditUnavailable
+		}
+		if outcome.EventID != meta.LastAuditEventID || outcome.Result != audit.CriticalSucceeded {
+			return nil, ErrCredentialUnconfirmed
+		}
+		// The audit outcome must confirm exactly this credential version. A rotation that
+		// advanced the stored record without a new confirmed outcome is rejected: never
+		// substitute the missing version from the current record.
+		if outcome.ResourceRevision != uint64(meta.Version) {
+			return nil, ErrCredentialUnconfirmed
+		}
+		selected = append(selected, meta)
+	}
+	return selected, nil
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // critical audit helpers (Contract Freeze 7.2)
 

@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/signin"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -53,12 +55,14 @@ type App struct {
 
 	// planService is the Desktop/File immutable planning service. It remains unavailable unless
 	// the shared Phase 3 graph, built-in catalog, local session and trusted facts resolver are ready.
-	planService *plan.Service
-	planErr     error
-	webPlan     bool
-	sessionView bool
-	planCtx     context.Context
-	planCancel  context.CancelFunc
+	planService         *plan.Service
+	planErr             error
+	planTrustedIdentity *planidentity.TrustedResolver
+	planGrantEvaluator  authorization.Evaluator
+	webPlan             bool
+	sessionView         bool
+	planCtx             context.Context
+	planCancel          context.CancelFunc
 }
 
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:

@@ -95,6 +95,7 @@ func bindPostgresPlanCatalog(pg *pgstore.Store, catalog *actioncatalog.Catalog) 
 func (a *App) initPlan() {
 	fail := func(err error) {
 		a.planService, a.planErr = nil, err
+		a.planTrustedIdentity, a.planGrantEvaluator = nil, nil
 		slog.Error("trusted Plan service is unavailable", "error", err)
 	}
 	if a == nil || a.store == nil || a.planCatalog == nil {
@@ -114,6 +115,7 @@ func (a *App) initPlan() {
 			return
 		}
 		a.criticalAudit = recorder
+		a.planTrustedIdentity, a.planGrantEvaluator = nil, nil
 		a.planService, a.planErr = nil, plan.ErrUnavailable
 		return
 	}
@@ -137,15 +139,25 @@ func (a *App) initPlan() {
 		fail(err)
 		return
 	}
+	a.criticalAudit = recorder
+	a.planTrustedIdentity, a.planGrantEvaluator, err = a.newDesktopPlanIdentityServices(graph, recorder)
+	if err != nil {
+		// Local-user diagnostic Plans remain available; technical Scale Plans fail closed
+		// because their trusted identity and grant/delegation dependencies are absent.
+		a.planTrustedIdentity, a.planGrantEvaluator = nil, nil
+		slog.Warn("technical Plan identity is unavailable", "error", err)
+	}
 	facts, err := plan.NewDesktopTrustedPlanFactsResolver(plan.DesktopTrustedPlanFactsDeps{
-		Coordinator: graph.Coord,
-		Targets:     a.target,
-		Owners:      store.NewTargetOwnership(a.store),
-		Credentials: graph.Credentials,
-		Autonomy:    graph.Autonomy,
-		CurrentUser: a.auth.Current,
-		Catalog:     plan.CatalogAdapter{Catalog: a.planCatalog},
-		Clock:       time.Now,
+		Coordinator:         graph.Coord,
+		Targets:             a.target,
+		Owners:              store.NewTargetOwnership(a.store),
+		Credentials:         graph.Credentials,
+		TechnicalIdentities: a.planTrustedIdentity,
+		TechnicalGrants:     a.planGrantEvaluator,
+		Autonomy:            graph.Autonomy,
+		CurrentUser:         a.auth.Current,
+		Catalog:             plan.CatalogAdapter{Catalog: a.planCatalog},
+		Clock:               time.Now,
 	})
 	if err != nil {
 		fail(err)

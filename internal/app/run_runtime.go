@@ -240,6 +240,8 @@ func newWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, registr
 
 // DesktopRunRuntimeDeps are the already-open Desktop components the runtime is built on.
 type DesktopRunRuntimeDeps struct {
+	// testRegistry is an unexported integration-test seam. Production composition always uses Production().
+	testRegistry *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
 	// application process and is released by the application only after Stop has returned.
 	Graph *phase3file.Store
@@ -256,7 +258,10 @@ type DesktopRunRuntimeDeps struct {
 	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
 	Bindings AutonomyBindingLister
 	Recorder audit.CriticalRecorder
-	Catalog  *actioncatalog.Catalog
+	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
+	// It is optional only for non-Scale configurations; Scale is denied without it.
+	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
+	Catalog        *actioncatalog.Catalog
 }
 
 // NewDesktopRunRuntime builds the Desktop runtime on the process-owned File graph. The worker
@@ -264,7 +269,11 @@ type DesktopRunRuntimeDeps struct {
 // process ends; at the next launch the first sweep recovers whatever was interrupted. The
 // execution allowlist is the production one, which is empty in Phase 4.
 func NewDesktopRunRuntime(d DesktopRunRuntimeDeps, tuning RunRuntimeTuning) (*RunRuntime, error) {
-	return newDesktopRunRuntime(d, production.Production(), tuning)
+	registry := production.Production()
+	if d.testRegistry != nil {
+		registry = d.testRegistry
+	}
+	return newDesktopRunRuntime(d, registry, tuning)
 }
 
 func newDesktopRunRuntime(d DesktopRunRuntimeDeps, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
@@ -283,8 +292,9 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		d.Autonomy == nil || d.Profiles == nil || d.Bindings == nil || d.Recorder == nil || d.Catalog == nil {
 		return runRuntimeParts{}, errors.New("run engine runtime: the Desktop File graph, local sign-in, UserStore, Autonomy, Profiles, Bindings and Action Catalog are required")
 	}
-	// The Desktop revision source is the shared File fence plus the local user and catalog
-	// digest. It does not widen anything: any stale or unavailable fact denies execution.
+	// The Desktop revision source is the shared File fence plus catalog and initiator
+	// RBAC facts. Technical Plans additionally carry D1 identity, credential, grant and
+	// delegation revisions, which are re-resolved by the Plan-bound reviewer.
 	catalogVersion, err := d.Catalog.Version()
 	if err != nil {
 		return runRuntimeParts{}, err
@@ -321,6 +331,6 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		})
 	})
 	return runRuntimeParts{
-		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, Audit: d.Recorder, Catalog: d.Catalog,
+		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, KubernetesRBAC: d.KubernetesRBAC, Audit: d.Recorder, Catalog: d.Catalog,
 	}, nil
 }

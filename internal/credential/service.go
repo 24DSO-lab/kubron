@@ -86,6 +86,17 @@ type Service struct {
 	pflight flightGroup
 }
 
+// ConfigurePrincipalIdentity injects the trusted identity resolver and critical audit reader after
+// the Desktop Phase 3 graph has been opened. It must be called during application startup, before
+// technical-principal operations are exposed. Ordinary user-scoped broker operations are unaffected.
+func (s *Service) ConfigurePrincipalIdentity(ids IdentityResolver, rec audit.CriticalRecorder) error {
+	if s == nil || ids == nil || rec == nil {
+		return ErrNotConfigured
+	}
+	s.ids, s.crit = ids, rec
+	return nil
+}
+
 // NewService validates the configuration and returns a Service.
 func NewService(cfg Config) (*Service, error) {
 	if cfg.Registry == nil || cfg.Store == nil || cfg.Challenges == nil || cfg.Envelope == nil {
