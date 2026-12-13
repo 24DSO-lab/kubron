@@ -607,9 +607,27 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 	defer server.Close()
 	reviewer := f.start(t, state, manager, registry, recorder)
 
-	rrEventually(t, "the D3 Desktop Run to complete through the typed Kubernetes Scale Adapter", func() bool {
-		return rrRunState(t, f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Runs, f.committed.Owner, f.runID) == run.RunSucceeded
-	})
+	runs := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Runs
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		current, err := runs.GetRun(context.Background(), f.committed.Owner, run.RunID(f.runID))
+		if err != nil {
+			t.Fatalf("read D3 Desktop Run while waiting for completion: %v", err)
+		}
+		if current.State() == run.RunSucceeded {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for D3 Desktop Run: state=%s run=%+v adapter_preflights=%d adapter_dispatches=%d kube_updates=%d reviewer_calls=%d client_identities=%+v",
+				current.State(), current, adapter.preflights.Load(), adapter.dispatches.Load(),
+				state.updates.Load(), len(reviewer.snapshot()), adapter.clients.snapshot())
+		}
+	}
 	f.app.stopRunRuntime()
 
 	if got := adapter.preflights.Load(); got != 1 {
