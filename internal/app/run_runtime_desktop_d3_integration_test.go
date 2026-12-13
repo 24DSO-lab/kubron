@@ -629,10 +629,26 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 					current.State(), current, stepErr, adapter.preflights.Load(), adapter.dispatches.Load(),
 					state.updates.Load(), len(reviewer.snapshot()), adapter.clients.snapshot())
 			}
-			t.Fatalf("timed out waiting for D3 Desktop Run: state=%s run=%+v step_state=%s step_result_code=%s step_unknown_reason=%s adapter_preflights=%d adapter_dispatches=%d kube_updates=%d reviewer_calls=%d client_identities=%+v",
-				current.State(), current, step.State(), step.ResultCode(), step.UnknownReasonCode(),
-				adapter.preflights.Load(), adapter.dispatches.Load(), state.updates.Load(),
-				len(reviewer.snapshot()), adapter.clients.snapshot())
+			graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+			parts, partsErr := desktopRunParts(DesktopRunRuntimeDeps{
+				Graph: graph, CurrentUser: f.app.auth.Current, UserStore: f.app.auth,
+				Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
+				Recorder: recorder, Catalog: f.app.planCatalog, KubernetesRBAC: reviewer,
+			})
+			var factsErr error
+			if partsErr == nil {
+				factsErr = parts.Facts.ValidateExecutionFacts(context.Background(), f.committed.Owner, f.committed)
+			}
+			events, approvalsErr := graph.Plans.ListApprovals(context.Background(), f.committed.Owner, f.committed.ID)
+			var approvalSummary plan.ApprovalSummary
+			var approvalErr error
+			if approvalsErr == nil {
+				approvalSummary, approvalErr = plan.EffectiveApproval(f.committed, events, time.Now())
+			}
+			t.Fatalf("timed out waiting for D3 Desktop Run: state=%s run=%+v step_state=%s step_result_code=%s step_unknown_reason=%s facts_compose_error=%v facts_revalidation_error=%v approvals_read_error=%v approval_error=%v approval_summary=%+v adapter_preflights=%d adapter_dispatches=%d kube_updates=%d reviewer_calls=%d client_identities=%+v",
+				current.State(), current, step.State(), step.ResultCode(), step.UnknownReasonCode(), partsErr, factsErr,
+				approvalsErr, approvalErr, approvalSummary, adapter.preflights.Load(), adapter.dispatches.Load(),
+				state.updates.Load(), len(reviewer.snapshot()), adapter.clients.snapshot())
 		}
 	}
 	f.app.stopRunRuntime()
