@@ -405,8 +405,12 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	if err != nil {
 		t.Fatalf("create isolated Web Scale Adapter registry: %v", err)
 	}
+	reviewer := &d3RecordingReviewer{auditConfirmed: recorder.actionConfirmed.Load}
 	runtime, err := newWebPlanBoundRunRuntimeWithDependencies(pg, catalog, broker, identities,
-		registry, manager, recorder, RunRuntimeTuning{PollInterval: 20 * time.Millisecond})
+		registry, manager, recorder, func(inner engineReviewer) engineReviewer {
+			reviewer.inner = inner
+			return reviewer
+		}, RunRuntimeTuning{PollInterval: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("compose Web Plan-bound Run runtime: %v", err)
 	}
@@ -461,6 +465,21 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	}
 	if got := kubeState.rbacChecks.Load(); got < 5 {
 		t.Fatalf("Web Plan-bound RBAC reviewer performed %d checks, want at least five", got)
+	}
+	reviews := reviewer.snapshot()
+	if len(reviews) < 2 {
+		t.Fatalf("Web Security Gate did not revalidate Plan-bound RBAC at both boundaries: %d review(s)", len(reviews))
+	}
+	for _, review := range reviews {
+		if !review.AllAllowed || len(review.Checks) != 5 {
+			t.Fatalf("Web Plan-bound Reviewer did not approve the complete five-permission set: %+v", review)
+		}
+		if review.ClusterID != d3ClusterID || review.PrincipalRef != principal.Ref ||
+			review.PrincipalRevision != identityBinding.PrincipalRevision ||
+			review.CredentialBindingRef != binding.ID || review.CredentialBindingRevision != binding.Revision ||
+			review.CredentialVersion != identityBinding.CredentialVersion {
+			t.Fatalf("Web Reviewer used identity outside the committed Plan: %+v", review)
+		}
 	}
 	identitiesUsed := recordingProvider.snapshot()
 	if len(identitiesUsed) == 0 {
