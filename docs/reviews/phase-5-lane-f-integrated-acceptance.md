@@ -31,15 +31,11 @@ This intentionally disables the legacy interactive scaling feature rather than s
 ## Web/Desktop integration parity
 
 - Desktop positive and negative integration coverage remains in `internal/app/run_runtime_desktop_d3_integration_test.go`.
-- Web now has a positive PostgreSQL-backed end-to-end composition test: `TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce` in `internal/app/web_run_identity_test.go`.
-- The Web test creates and commits the Plan through a real authenticated Web session, adds approval from a distinct human Web session, creates the Run through the Web session API, and waits for the PostgreSQL-backed Web Worker to finish it.
-- It composes the production Web identity, credential, resolver, RBAC reviewer, Security Gate and Worker path. Only the typed Adapter registry, Kubernetes API server and Plan connection manager are isolated test seams; no production registry injection was added.
-- Assertions verify the human initiator is distinct from the technical execution principal; the committed Plan's identity tuple (ClusterID, PrincipalRef/revision, CredentialBindingRef/revision and CredentialVersion) is used by both the Plan-bound RBAC Reviewer and typed Adapter; all five SelfSubjectAccessReview permissions are allowed; Reviewer revalidation occurs at both boundaries; Critical Audit intent is confirmed before dispatch; ActionPreflight and typed Adapter each run exactly once; exactly one Kubernetes Scale update occurs; and the Run reaches `RunSucceeded`.
-- The test also asserts that the production execution allowlist remains empty.
+- Web has no positive end-to-end dispatch test yet. `TestWebRunRuntimeD3ScalePlanFailsClosedUntilWebParity` in `internal/app/web_run_identity_test.go` pins the current boundary instead: with a real authenticated Web session, a PostgreSQL-backed Target Snapshot, an active technical identity with its credential, an action-specific Grant and an Assisted autonomy Policy/Profile/Binding, drafting a Plan for the mutating `kubernetes.deployment.scale@1` Action is refused with `plan.ErrForbidden`, and the production execution allowlist stays empty.
+- Root cause: `WebTrustedPlanFactsResolver` accepts only planning-only and read-only Actions and expects `kind`/`namespace`/`name` in the Action inputs, whereas the Desktop resolver has an explicit Scale carve-out that binds the target exclusively through the committed snapshot. The PostgreSQL Plan commit validation (`internal/pgstore/plan.go`) also expects those input fields. Mirroring only the resolver carve-out lets the draft be created but `CommitPlan` is still refused, so Web parity needs reviewed production changes across the Web resolver and commit validation, and possibly further stages of the Run chain.
+- Closing that gap is separate, security-reviewed work. It is deliberately not part of this PR, because it changes a security boundary while the production allowlist is empty and Scale remains disabled.
 
-**Remaining Web-specific negative coverage:** this positive test does not itself exercise revoked-credential, owner-mismatch or RBAC-denied dispatch cases. Those boundaries remain covered by the existing resolver/reviewer/Security Gate contract tests and Desktop negative integration test; a dedicated Web negative integration matrix can be added before any production action enablement. Production registry injection remains forbidden.
-
-**CI status for the Web test:** the first CI run caught and fixed a compile-time PrincipalRef/string comparison in the test. The corrected commit is `f71ec64e7cd66ad38a5bbed108318200c7fbc497`; its CI rerun is pending at the time of this report update.
+**Remaining Web coverage:** the positive Web path (committed PostgreSQL Plan, distinct human approval, queued Run, Plan-bound RBAC review at both boundaries, Critical Audit confirmation, typed Adapter dispatched exactly once) and the Web negative matrix (revoked credential, owner mismatch, RBAC denied) remain unproven and must be added together with Web Scale parity and before any production action enablement. Desktop already has both in `run_runtime_desktop_d3_integration_test.go`. Production registry injection remains forbidden.
 
 ## Production allowlist and test seam review
 
@@ -83,13 +79,13 @@ At report creation these runs were still in progress. The Credential integration
 |---:|---|---|---|
 | 1 | Git scope and integration | Accepted | Base SHA recorded; all seven PRs merged; only the Lane F prompt followed #382 before this branch. |
 | 2 | Production allowlist and no bypass | Accepted | Production registry remains empty; legacy app/manager Scale methods fail closed, Web RPC denies them, and frontend no longer invokes direct Scale RPC. |
-| 3 | Shared Web/Desktop execution chain | **Blocked** | Desktop positive dispatch exists; Web now has Plan-bound dependency composition coverage, but not a positive dispatch through persisted Plan and Web identity. |
+| 3 | Shared Web/Desktop execution chain | **Blocked** | Desktop positive dispatch exists; Web has Plan-bound dependency composition coverage and a fail-closed pin on Scale Plans, but no positive dispatch through persisted Plan and Web identity. |
 | 4 | Independent ownership, grants and delegation | **Blocked** | Domain resolver tests exist, but the complete cross-runtime execution matrix is not proven end-to-end in Web. |
 | 5 | Approval and Assisted provenance | **Blocked** | Shared contracts/tests exist; no positive Plan-bound Web runtime test proves the complete trusted provenance/Approval chain. |
 | 6 | Plan-bound credentials and Kubernetes RBAC | **Blocked** | Exact SSAR contract is tested; same-tuple Web execution evidence is incomplete. Legacy interactive bypass is closed. |
 | 7 | Typed Scale contract | Accepted | Typed adapter and unit tests cover target identity, UID/RV, HPA, bounded replicas/delta, preflight and fresh read. This does not authorize production execution. |
 | 8 | Audit and Phase 4 invariants | **Blocked** | Legacy audit bypass is closed; full Web dispatch/audit integration evidence and candidate CI are still required. |
-| 9 | Required integration/negative tests | **Blocked** | Legacy bypass regression tests and Web composition test were added; full positive Web dispatch parity is still missing. |
+| 9 | Required integration/negative tests | **Blocked** | Legacy bypass regression tests, a Web composition test and a Web fail-closed Scale Plan test were added; full positive Web dispatch parity is still missing. |
 | 10 | CI/evidence on candidate SHA | Accepted | All required workflows completed successfully on exact candidate SHA `151a3d0a328e8a142bbec75001a95d5a4b863242`; see final CI evidence below. |
 | 11 | ADR status and temporary prompts | **Blocked** | ADR-0052 still says D0 In Progress; ADR-0071 is In Progress. Do not update either or delete prompts until blockers/evidence are resolved. |
 | 12 | Defect handling | Accepted | Findings and remediation are documented. Legacy scaling was deliberately disabled fail-closed; no Phase 4 state machine or allowlist behavior was changed. |

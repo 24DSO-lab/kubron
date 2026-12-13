@@ -8,24 +8,18 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
-	"github.com/24DSO-lab/kubron/internal/k8s/scale"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
-	"github.com/24DSO-lab/kubron/internal/planidentity"
-	"github.com/24DSO-lab/kubron/internal/run"
-	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -175,12 +169,14 @@ func TestNewWebPlanBoundRunRuntimeUsesOnlyTheTestRegistrySeam(t *testing.T) {
 	}
 }
 
-// TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce proves that the Web
-// Worker reloads a committed PostgreSQL Plan, re-resolves its technical identity and credential,
-// performs the Plan-bound Kubernetes RBAC review, confirms Critical Audit intent, and dispatches
-// the typed Scale Adapter exactly once. The test registry and connection manager are private
-// test seams; production constructors and the production allowlist remain unchanged.
-func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testing.T) {
+// TestWebRunRuntimeD3ScalePlanFailsClosedUntilWebParity pins the current Web boundary. The
+// Web trusted-facts resolver does not yet carry the Desktop Scale carve-out, so a PostgreSQL
+// Plan for the mutating Scale Action cannot be drafted even when a Grant, an Assisted autonomy
+// Policy/Profile/Binding, a technical identity and a Target Snapshot all exist. The Plan is
+// refused with plan.ErrForbidden and the production allowlist stays empty. The positive Web
+// dispatch proof (Plan, approval, Run, typed Adapter dispatched once) is outstanding Web
+// parity work; Desktop already has it.
+func TestWebRunRuntimeD3ScalePlanFailsClosedUntilWebParity(t *testing.T) {
 	ctx := context.Background()
 	pg := rrPostgres(t)
 	catalog, err := actioncatalog.NewBuiltinCatalog()
@@ -345,171 +341,10 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	selector := base64.RawURLEncoding.EncodeToString([]byte(string(principal.Ref.Kind) + "\x00" + principal.Ref.ID))
 	draft, err := initiator.CreatePlanDraft(plan.Payload{Operation: operation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID},
 		Identities: []plan.IdentityBinding{{Kind: plan.IdentityBindingTechnical, PrincipalRef: selector}}})
-	if err != nil {
-		t.Fatalf("create Web PostgreSQL Plan Draft: %v", err)
-	}
-	committed, err := initiator.CommitPlanDraft(draft.ID, draft.Revision, "web-d3-plan-commit")
-	if err != nil {
-		t.Fatalf("commit Web PostgreSQL Plan: %v", err)
-	}
-
-	if _, err := root.auth.CreateUser("web-d3-reviewer", d3ReviewerTempPassword, auth.RoleAdmin); err != nil {
-		t.Fatalf("create distinct Web Plan approver: %v", err)
-	}
-	approver := NewSessionView(root, "web-d3-reviewer")
-	if _, err := approver.Login("web-d3-reviewer", d3ReviewerTempPassword); err != nil {
-		t.Fatalf("login Web Plan approver: %v", err)
-	}
-	if err := approver.auth.ChangePassword(ctx, d3ReviewerTempPassword, d3ReviewerPassword); err != nil {
-		t.Fatalf("complete Web approver first-login password change: %v", err)
-	}
-	t.Cleanup(func() { ReleaseView(approver) })
-	if _, err := approver.AppendPlanApproval(PlanApprovalInput{
-		PlanID: committed.ID, Decision: plan.DecisionApprove, IdempotencyKey: "web-d3-plan-approval",
-	}); err != nil {
-		t.Fatalf("append distinct Web human Plan approval: %v", err)
-	}
-
-	created, err := initiator.CreateRun(ctx, committed.ID, run.Digest(committed.Digest),
-		run.IdempotencyKey("web-d3-run-create"), "web-d3-run-create")
-	if err != nil {
-		t.Fatalf("create Web Run from persisted Plan: %v", err)
-	}
-	if created.Run().State() != run.RunQueued || len(created.Steps()) != 1 {
-		t.Fatalf("Web Run was not durably queued with one Step: state=%s steps=%d",
-			created.Run().State(), len(created.Steps()))
-	}
-
-	brokerService := webRuntimeBroker(t, pg, identities)
-	defer brokerService.Close()
-	broker := &d3Broker{Service: brokerService}
-	recorder := &d3RecordingAudit{CriticalRecorder: pg.CriticalRecorder()}
-	server, client, kubeState := newD3KubeAPI(t, recorder.actionConfirmed.Load)
-	defer server.Close()
-	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client}}
-	trusted := planidentity.NewTrustedResolver(identities, broker)
-	provider := planidentity.NewClientProvider(manager, broker, trusted)
-	recordingProvider := &d3RecordingClientProvider{inner: provider}
-	adapter := &d3CountingScaleAdapter{
-		auditConfirmed: recorder.actionConfirmed.Load, clients: recordingProvider,
-		ScaleAdapter: scale.NewScaleAdapter(recordingProvider, webWorkerSnapshots{pg: pg}),
-	}
-	registry, err := production.NewRegistry(production.Entry{
-		Action:  plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
-		Adapter: adapter,
-	})
-	if err != nil {
-		t.Fatalf("create isolated Web Scale Adapter registry: %v", err)
-	}
-	reviewRecorder := &d3RecordingReviewer{auditConfirmed: recorder.actionConfirmed.Load}
-	runtime, err := newWebPlanBoundRunRuntimeWithDependencies(pg, catalog, broker, identities,
-		registry, manager, recorder, func(inner engineReviewer) engineReviewer {
-			reviewRecorder.inner = inner
-			return reviewRecorder
-		}, RunRuntimeTuning{PollInterval: 20 * time.Millisecond})
-	if err != nil {
-		t.Fatalf("compose Web Plan-bound Run runtime: %v", err)
+	if !errors.Is(err, plan.ErrForbidden) {
+		t.Fatalf("Web Scale Plan Draft = %+v, %v; want plan.ErrForbidden until Web Scale parity exists", draft, err)
 	}
 	if production.Production().Len() != 0 {
-		t.Fatal("Web integration test mutated the empty production execution allowlist")
-	}
-	if err := runtime.Start(ctx); err != nil {
-		t.Fatalf("start Web Plan-bound Run runtime: %v", err)
-	}
-	runs, err := pg.RunRepository()
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.NewTimer(20 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		current, err := runs.GetRun(ctx, committed.Owner, run.RunID(string(created.Run().ID())))
-		if err != nil {
-			t.Fatalf("read Web Run: %v", err)
-		}
-		if current.State() == run.RunSucceeded {
-			break
-		}
-		select {
-		case <-ticker.C:
-		case <-deadline.C:
-			_ = runtime.Stop(context.Background())
-			t.Fatalf("timed out waiting for Web Run: state=%s adapter_preflights=%d dispatches=%d kube_updates=%d RBAC_checks=%d manager_plans=%+v",
-				current.State(), adapter.preflights.Load(), adapter.dispatches.Load(),
-				kubeState.updates.Load(), kubeState.rbacChecks.Load(), manager.snapshot())
-		}
-	}
-	if err := runtime.Stop(context.Background()); err != nil {
-		t.Fatalf("stop Web Run runtime: %v", err)
-	}
-	if got := adapter.preflights.Load(); got != 1 {
-		t.Fatalf("Web ActionPreflight calls = %d, want one", got)
-	}
-	if production.Production().Len() != 0 {
-		t.Fatalf("Web integration dispatch mutated the production allowlist: %d action(s)", production.Production().Len())
-	}
-	if got := adapter.dispatches.Load(); got != 1 {
-		t.Fatalf("Web typed Scale Adapter dispatches = %d, want one", got)
-	}
-	if got := adapter.orderViolations.Load(); got != 0 {
-		t.Fatalf("Web adapter ordering violations = %d", got)
-	}
-	if got := kubeState.updates.Load(); got != 1 {
-		t.Fatalf("Web Kubernetes Scale updates = %d, want one", got)
-	}
-	if got := kubeState.unconfirmedDispatch.Load(); got != 0 {
-		t.Fatalf("Web adapter dispatched before Critical Audit confirmation %d time(s)", got)
-	}
-	if got := kubeState.rbacChecks.Load(); got < 5 {
-		t.Fatalf("Web Plan-bound RBAC reviewer performed %d checks, want at least five", got)
-	}
-	identityBinding := committed.Payload.Identities[0]
-	reviews := reviewRecorder.snapshot()
-	if len(reviews) < 2 {
-		t.Fatalf("Web Security Gate did not revalidate Plan-bound RBAC at both boundaries: %d review(s)", len(reviews))
-	}
-	for _, review := range reviews {
-		if !review.AllAllowed || len(review.Checks) != 5 {
-			t.Fatalf("Web Plan-bound Reviewer did not approve the complete five-permission set: %+v", review)
-		}
-		if review.ClusterID != d3ClusterID || review.PrincipalRef != principal.Ref.ID ||
-			review.PrincipalRevision != identityBinding.PrincipalRevision ||
-			review.CredentialBindingRef != binding.ID || review.CredentialBindingRevision != binding.Revision ||
-			review.CredentialVersion != identityBinding.CredentialVersion {
-			t.Fatalf("Web Reviewer used identity outside the committed Plan: %+v", review)
-		}
-	}
-	identitiesUsed := recordingProvider.snapshot()
-	if len(identitiesUsed) == 0 {
-		t.Fatal("Web typed Adapter did not request a Plan-bound Kubernetes client")
-	}
-	planConnections := manager.snapshot()
-	if len(planConnections) == 0 {
-		t.Fatal("Web RBAC Reviewer and Adapter never requested a Plan-bound Kubernetes connection")
-	}
-	for _, connection := range planConnections {
-		if connection.ClusterID != d3ClusterID || connection.Subject.Scope != credential.ScopePrincipal ||
-			connection.Subject.Principal != principal.Ref || connection.Subject.BindingID != binding.ID ||
-			!strings.HasSuffix(connection.Key, "\x00v\x001") {
-			t.Fatalf("Web runtime used connection outside the committed Plan identity: %+v", connection)
-		}
-	}
-	for _, used := range identitiesUsed {
-		if used.ClusterID != d3ClusterID || used.PrincipalRef != principal.Ref.ID ||
-			used.PrincipalRevision != identityBinding.PrincipalRevision ||
-			used.CredentialBindingRef != binding.ID || used.CredentialBindingRevision != binding.Revision ||
-			used.CredentialVersion != identityBinding.CredentialVersion {
-			t.Fatalf("Web typed Adapter used identity outside committed Plan: %+v", used)
-		}
-	}
-	if committed.Payload.Provenance.Initiator.ID != user.ID ||
-		committed.Payload.Identities[0].PrincipalRef == user.ID {
-		t.Fatal("Web Plan did not preserve the human initiator separately from technical execution identity")
-	}
-	if current, err := runs.GetRun(ctx, committed.Owner, run.RunID(string(created.Run().ID()))); err != nil ||
-		current.State() != run.RunSucceeded {
-		t.Fatalf("Web Run final state = %v, %v; want succeeded", current.State(), err)
+		t.Fatalf("Web fail-closed Plan check mutated the production allowlist: %d action(s)", production.Production().Len())
 	}
 }
