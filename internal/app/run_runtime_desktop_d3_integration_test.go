@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,6 +40,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
@@ -236,9 +236,6 @@ func (r d3AuditOverride) GetOutcome(ctx context.Context, orgID, eventID string) 
 type d3Fixture struct {
 	t *testing.T
 	app *App
-	graph interface {
-		// The concrete graph is retained by the process-owned App store.
-	}
 	user *auth.UserInfo
 	actor identity.ActorRef
 	identities *identity.Service
@@ -572,4 +569,3 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 
 var _ planidentity.PlanConnectionManager = (*d3PlanManager)(nil)
 var _ scale.PlanBoundK8sClientGetter = (*planidentity.ClientProvider)(nil)
-var _ appsv1.ScaleInterface = (appsv1.ScaleInterface)(nil)
