@@ -748,7 +748,7 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newD3Fixture(t)
 			recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
-			server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.confirmed.Load)
+			server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
 			defer server.Close()
 			tc.mutate(f, state, recorder)
 			f.start(t, state, manager, registry, recorder)
