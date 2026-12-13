@@ -496,7 +496,10 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 	})
 	f.app.stopRunRuntime()
 
-	if got := adapter.dispatches.Load(); got != 1 {\n\t\tt.Fatalf("typed Scale Adapter Dispatch calls = %d, want exactly one", got)\n\t}\n\tif got := state.updates.Load(); got != 1 {
+	if got := adapter.dispatches.Load(); got != 1 {
+		t.Fatalf("typed Scale Adapter Dispatch calls = %d, want exactly one", got)
+	}
+	if got := state.updates.Load(); got != 1 {
 		t.Fatalf("typed Scale Adapter UpdateScale calls = %d, want exactly one", got)
 	}
 	if got := state.unconfirmedDispatch.Load(); got != 0 {
