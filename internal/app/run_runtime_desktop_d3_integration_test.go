@@ -81,9 +81,29 @@ func (d3GrantAdmin) AuthorizeDelegationAdmin(context.Context, identity.ActorRef,
 	return nil
 }
 
+type d3RecordingClientProvider struct {
+	inner *planidentity.ClientProvider
+	mu sync.Mutex
+	identities []scale.PlanBoundIdentity
+}
+
+func (p *d3RecordingClientProvider) ClientForPlanIdentity(ctx context.Context, id scale.PlanBoundIdentity) (scale.K8sClientInterface, error) {
+	p.mu.Lock()
+	p.identities = append(p.identities, id)
+	p.mu.Unlock()
+	return p.inner.ClientForPlanIdentity(ctx, id)
+}
+
+func (p *d3RecordingClientProvider) snapshot() []scale.PlanBoundIdentity {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]scale.PlanBoundIdentity(nil), p.identities...)
+}
+
 type d3CountingScaleAdapter struct {
 	*scale.ScaleAdapter
 	auditConfirmed func() bool
+	clients *d3RecordingClientProvider
 	preflights atomic.Int32
 	dispatches atomic.Int32
 	orderViolations atomic.Int32
@@ -485,8 +505,10 @@ func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*h
 	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client}}
 	provider, err := f.app.newDesktopPlanBoundClientProvider(f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph(), manager)
 	if err != nil { t.Fatalf("compose production Plan-bound Client Provider: %v", err) }
-	adapter := &d3CountingScaleAdapter{auditConfirmed: confirmed, ScaleAdapter: scale.NewScaleAdapter(provider,
-		desktopPlanSnapshotResolver{graph: f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()})}
+recordingProvider := &d3RecordingClientProvider{inner: provider}
+	adapter := &d3CountingScaleAdapter{auditConfirmed: confirmed, clients: recordingProvider,
+		ScaleAdapter: scale.NewScaleAdapter(recordingProvider,
+			desktopPlanSnapshotResolver{graph: f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()})}
 	registry, err := production.NewRegistry(production.Entry{
 		Action: plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
 		Adapter: adapter,
@@ -523,7 +545,7 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 		t.Fatalf("typed Adapter dispatched before Critical Audit intent confirmation %d time(s)", got)
 	}
 	reviews := reviewer.snapshot()
-	if len(reviews) == 0 { t.Fatal("production SecurityGate never invoked the Plan-bound RBAC Reviewer") }
+	if len(reviews) < 2 { t.Fatalf("final SecurityGate revalidation did not invoke the Plan-bound Reviewer twice: %d", len(reviews)) }
 	for _, review := range reviews {
 		if !review.AllAllowed || len(review.Checks) != 5 {
 			t.Fatalf("Reviewer did not approve the complete five-permission set: %+v", review)
@@ -534,6 +556,22 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 			review.CredentialVersion != f.committed.Payload.Identities[0].CredentialVersion {
 			t.Fatalf("Reviewer used identity outside the committed Plan: %+v", review)
 		}
+	}
+	clientIdentities := adapter.clients.snapshot()
+	if len(clientIdentities) == 0 { t.Fatal("typed Adapter never requested a Plan-bound Client") }
+	for _, clientIdentity := range clientIdentities {
+		matched := false
+		for _, review := range reviews {
+			if clientIdentity.ClusterID == review.ClusterID && clientIdentity.PrincipalRef == review.PrincipalRef &&
+				clientIdentity.PrincipalRevision == review.PrincipalRevision &&
+				clientIdentity.CredentialBindingRef == review.CredentialBindingRef &&
+				clientIdentity.CredentialBindingRevision == review.CredentialBindingRevision &&
+				clientIdentity.CredentialVersion == review.CredentialVersion {
+				matched = true
+				break
+			}
+		}
+		if !matched { t.Fatalf("Kubernetes Client Provider identity differs from every Reviewer identity: %+v", clientIdentity) }
 	}
 	plans := manager.snapshot()
 	if len(plans) == 0 { t.Fatal("Plan-bound Client Provider never requested a Kubernetes connection") }
@@ -599,6 +637,11 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 		{name: "credential Audit missing", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: audit.ErrCriticalNotFound,
+			}); err != nil { f.t.Fatal(err) }
+		}},
+		{name: "credential Audit storage unavailable", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
+			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: errors.New("audit storage unavailable"),
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "Grant revoked", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
