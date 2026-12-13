@@ -82,9 +82,9 @@ func (d3GrantAdmin) AuthorizeDelegationAdmin(context.Context, identity.ActorRef,
 }
 
 type d3RecordingClientProvider struct {
-	inner *planidentity.ClientProvider
-	mu sync.Mutex
-	identities []scale.PlanBoundIdentity
+	inner		*planidentity.ClientProvider
+	mu		sync.Mutex
+	identities	[]scale.PlanBoundIdentity
 }
 
 func (p *d3RecordingClientProvider) ClientForPlanIdentity(ctx context.Context, id scale.PlanBoundIdentity) (scale.K8sClientInterface, error) {
@@ -102,11 +102,11 @@ func (p *d3RecordingClientProvider) snapshot() []scale.PlanBoundIdentity {
 
 type d3CountingScaleAdapter struct {
 	*scale.ScaleAdapter
-	auditConfirmed func() bool
-	clients *d3RecordingClientProvider
-	preflights atomic.Int32
-	dispatches atomic.Int32
-	orderViolations atomic.Int32
+	auditConfirmed	func() bool
+	clients		*d3RecordingClientProvider
+	preflights	atomic.Int32
+	dispatches	atomic.Int32
+	orderViolations	atomic.Int32
 }
 
 func (a *d3CountingScaleAdapter) PreflightDeploymentScale(ctx context.Context, call engine.ActionCall) (engine.DeploymentScalePreflight, error) {
@@ -123,9 +123,9 @@ func (a *d3CountingScaleAdapter) Dispatch(ctx context.Context, call engine.Actio
 }
 
 type d3PlanManager struct {
-	mu sync.Mutex
-	conn *k8s.ClusterConnection
-	plans []k8s.ConnPlan
+	mu	sync.Mutex
+	conn	*k8s.ClusterConnection
+	plans	[]k8s.ConnPlan
 }
 
 func (m *d3PlanManager) ConnectionForPlan(p k8s.ConnPlan) (*k8s.ClusterConnection, error) {
@@ -142,9 +142,9 @@ func (m *d3PlanManager) snapshot() []k8s.ConnPlan {
 }
 
 type d3RecordingReviewer struct {
-	inner engineReviewer
-	mu sync.Mutex
-	reviews []engine.PlanBoundKubernetesRBACReview
+	inner	engineReviewer
+	mu	sync.Mutex
+	reviews	[]engine.PlanBoundKubernetesRBACReview
 }
 
 func (r *d3RecordingReviewer) ReviewPlanBoundKubernetesRBAC(ctx context.Context, req engine.PlanBoundKubernetesRBACRequest) (engine.PlanBoundKubernetesRBACReview, error) {
@@ -165,8 +165,8 @@ func (r *d3RecordingReviewer) snapshot() []engine.PlanBoundKubernetesRBACReview 
 
 type d3RecordingAudit struct {
 	audit.CriticalRecorder
-	confirmed atomic.Bool
-	failIntent atomic.Bool
+	confirmed	atomic.Bool
+	failIntent	atomic.Bool
 }
 
 func (r *d3RecordingAudit) AppendIntent(ctx context.Context, in audit.CriticalIntent) error {
@@ -189,14 +189,14 @@ func (r *d3RecordingAudit) AppendIntent(ctx context.Context, in audit.CriticalIn
 }
 
 type d3KubeAPI struct {
-	replicas atomic.Int32
-	resourceVersion atomic.Int64
-	updates atomic.Int32
-	rbacAllowed atomic.Bool
-	rbacError atomic.Bool
-	rbacIncomplete atomic.Bool
-	auditConfirmed func() bool
-	unconfirmedDispatch atomic.Int32
+	replicas		atomic.Int32
+	resourceVersion		atomic.Int64
+	updates			atomic.Int32
+	rbacAllowed		atomic.Bool
+	rbacError		atomic.Bool
+	rbacIncomplete		atomic.Bool
+	auditConfirmed		func() bool
+	unconfirmedDispatch	atomic.Int32
 }
 
 func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kubernetes.Clientset, *d3KubeAPI) {
@@ -215,7 +215,11 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			}
 			_ = json.NewEncoder(w).Encode(authorizationv1.SelfSubjectAccessReview{
 				TypeMeta: metav1.TypeMeta{APIVersion: "authorization.k8s.io/v1", Kind: "SelfSubjectAccessReview"},
-				Status: authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: func() string { if state.rbacIncomplete.Load() { return "incomplete review" }; return "" }()},
+				EvaluationError := ""
+			if state.rbacIncomplete.Load() {
+				EvaluationError = "incomplete review"
+			}
+			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: EvaluationError},
 			})
 		case strings.Contains(r.URL.Path, "/horizontalpodautoscalers"):
 			_ = json.NewEncoder(w).Encode(autoscalingv1.HorizontalPodAutoscalerList{
@@ -268,9 +272,9 @@ func (d3DenyGrantEvaluator) EvaluateKubronGrant(context.Context, authorization.G
 
 type d3AuditOverride struct {
 	audit.CriticalRecorder
-	eventID string
-	outcome audit.CriticalOutcome
-	err error
+	eventID	string
+	outcome	audit.CriticalOutcome
+	err	error
 }
 
 func (r d3AuditOverride) GetOutcome(ctx context.Context, orgID, eventID string) (audit.CriticalOutcome, error) {
@@ -284,31 +288,37 @@ func (r d3AuditOverride) GetOutcome(ctx context.Context, orgID, eventID string) 
 }
 
 type d3Fixture struct {
-	t *testing.T
-	app *App
-	user *auth.UserInfo
-	actor identity.ActorRef
-	identities *identity.Service
-	broker *d3Broker
-	grantService *authorization.Service
-	grant authorization.Grant
-	principal identity.Identity
-	binding identity.CredentialBinding
-	group target.Group
-	snapshot target.TargetSnapshot
-	committed plan.Plan
-	runID string
+	t		*testing.T
+	app		*App
+	user		*auth.UserInfo
+	actor		identity.ActorRef
+	identities	*identity.Service
+	broker		*d3Broker
+	grantService	*authorization.Service
+	grant		authorization.Grant
+	principal	identity.Identity
+	binding		identity.CredentialBinding
+	group		target.Group
+	snapshot	target.TargetSnapshot
+	committed	plan.Plan
+	runID		string
 }
 
 func d3SealerAndKeyring(t *testing.T) (*credential.Sealer, *secretbox.Keyring) {
 	t.Helper()
 	key, err := secrets.GenerateKey()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	key.ID = "desktop-d3-runtime-key"
 	keyring, err := secretbox.NewKeyring(key)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	envelope, err := secrets.NewEnvelope(keyring)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	return credential.NewSealer(envelope), keyring
 }
 
@@ -320,12 +330,16 @@ func newD3Fixture(t *testing.T) *d3Fixture {
 	t.Cleanup(func() { k8s.SetKubronDir("") })
 	sealer, keyring := d3SealerAndKeyring(t)
 	catalog, err := actioncatalog.NewBuiltinCatalog()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	opened := openProductionPlanApp(t, root, sealer, catalog, "", d3AdminPassword)
 	a := opened.app
 	graph := opened.graph
 	user, err := a.auth.Current()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
 	planActor := plan.ActorRef{Kind: "user", ID: user.ID}
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
@@ -354,7 +368,9 @@ users:
 		Desktop: true, Keyring: keyring, Store: graph.Credentials,
 		Challenges: credential.NewMemoryChallengeStore(), Audit: a.criticalAudit, DataDir: root,
 	})
-	if err != nil { t.Fatalf("build production credential broker: %v", err) }
+	if err != nil {
+		t.Fatalf("build production credential broker: %v", err)
+	}
 	broker := &d3Broker{Service: baseBroker}
 	a.broker = broker
 	a.initPlan()
@@ -365,16 +381,22 @@ users:
 	owners := store.NewTargetOwnership(a.store)
 	ids, err := identity.NewService(graph.Identity, a.criticalAudit,
 		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: owners})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	principal, err := ids.Create(ctx, identity.CreateRequest{
 		Actor: actor, Kind: identity.PrincipalService, OrgID: target.LocalOrgID,
 		DisplayName: "desktop-d3-service", MutationID: "d3-principal-create",
 	})
-	if err != nil { t.Fatalf("create technical principal: %v", err) }
+	if err != nil {
+		t.Fatalf("create technical principal: %v", err)
+	}
 	binding, err := ids.AssignBinding(ctx, identity.AssignBindingRequest{
 		Actor: actor, Principal: principal.Ref, ClusterID: d3ClusterID, MutationID: "d3-binding-assign",
 	})
-	if err != nil { t.Fatalf("assign technical credential binding: %v", err) }
+	if err != nil {
+		t.Fatalf("assign technical credential binding: %v", err)
+	}
 	if err := a.criticalAudit.AppendIntent(ctx, audit.CriticalIntent{
 		EventID: d3CredentialEvent, MutationID: "d3-credential-seed",
 		RequestDigest: plan.Digest([]byte("d3-credential-seed")), ActorKind: string(identity.ActorUser), ActorID: user.ID,
@@ -394,20 +416,26 @@ users:
 		Actor: actor, Principal: principal.Ref, ClusterID: d3ClusterID,
 		ExpectedRevision: binding.Revision, MutationID: "d3-binding-activate",
 	})
-	if err != nil { t.Fatalf("activate technical binding: %v", err) }
+	if err != nil {
+		t.Fatalf("activate technical binding: %v", err)
+	}
 
 	grantBackend := graph.Authorization
 	grantService, err := authorization.NewService(grantBackend, grantBackend, a.criticalAudit,
 		d3GrantAdmin{}, desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: owners, coord: graph.Coord},
 		desktopIdentityStateReader{identities: ids})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	grant, err := grantService.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: actor, Principal: principal.Ref,
 		Actions: []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
 		Targets: authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
 		ExpiresAt: time.Now().UTC().Add(time.Hour), MutationID: "d3-grant-create",
 	})
-	if err != nil { t.Fatalf("create action-specific technical Grant: %v", err) }
+	if err != nil {
+		t.Fatalf("create action-specific technical Grant: %v", err)
+	}
 
 	group, err := a.target.CreateGroup(ctx, targetActor, target.CreateGroupInput{
 		Owner: target.OrganizationOwner(target.LocalOrgID),
@@ -416,7 +444,9 @@ users:
 			Namespace: "production", Name: "api",
 		}}}},
 	})
-	if err != nil { t.Fatalf("create production Target Group: %v", err) }
+	if err != nil {
+		t.Fatalf("create production Target Group: %v", err)
+	}
 	snapshot := target.TargetSnapshot{
 		ID: d3SnapshotID, GroupID: group.ID, GroupRevision: group.Revision,
 		Owner: target.OrganizationOwner(target.LocalOrgID), RequestedBy: targetActor, ResolvedAt: time.Now().UTC(),
@@ -427,8 +457,12 @@ users:
 			Namespace: "production", Name: "api", UID: "deployment-uid-d3",
 		}, ResourceVersion: "41"}},
 	}
-	if err := snapshot.Validate(); err != nil { t.Fatalf("validate Target Snapshot: %v", err) }
-	if _, err := graph.Target.PublishSnapshot(ctx, snapshot); err != nil { t.Fatalf("publish Target Snapshot: %v", err) }
+	if err := snapshot.Validate(); err != nil {
+		t.Fatalf("validate Target Snapshot: %v", err)
+	}
+	if _, err := graph.Target.PublishSnapshot(ctx, snapshot); err != nil {
+		t.Fatalf("publish Target Snapshot: %v", err)
+	}
 
 	policy, err := a.autonomy.CreatePolicy(ctx, autonomy.Actor{Kind: autonomy.ActorUser, ID: user.ID},
 		autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID},
@@ -439,26 +473,36 @@ users:
 			Constraints: autonomy.Constraints{ModeCeiling: autonomy.Assisted, MaxRisk: 100,
 				RequireVerification: true, RequireRecovery: true, RequireAudit: true},
 		})
-	if err != nil { t.Fatalf("create Assisted autonomy policy: %v", err) }
+	if err != nil {
+		t.Fatalf("create Assisted autonomy policy: %v", err)
+	}
 	_ = policy
 
 	operation, _, err := (plan.CatalogAdapter{Catalog: catalog}).NormalizeOperation(ctx,
 		plan.OperationRef{ID: "kubernetes.deployment.scale", Version: 1},
 		[]plan.ActionInput{{Action: plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1},
 			CanonicalInputs: []byte(`{"expectedReplicas":2,"replicas":3}`)}})
-	if err != nil { t.Fatalf("normalize scale Operation: %v", err) }
+	if err != nil {
+		t.Fatalf("normalize scale Operation: %v", err)
+	}
 	selector := base64.RawURLEncoding.EncodeToString([]byte(string(principal.Ref.Kind) + "\x00" + principal.Ref.ID))
 	draft, err := a.planService.CreateDraft(ctx, planActor, owner, "d3-plan-draft",
 		plan.Payload{Operation: operation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID},
 			Identities: []plan.IdentityBinding{{Kind: plan.IdentityBindingTechnical, PrincipalRef: selector}}})
-	if err != nil { t.Fatalf("create committed-Plan draft through production Plan service: %v", err) }
+	if err != nil {
+		t.Fatalf("create committed-Plan draft through production Plan service: %v", err)
+	}
 	committed, err := a.planService.CommitDraft(ctx, planActor, owner, draft.ID, draft.Revision, "d3-plan-commit")
-	if err != nil { t.Fatalf("commit Plan through production Plan service: %v", err) }
+	if err != nil {
+		t.Fatalf("commit Plan through production Plan service: %v", err)
+	}
 
 	if _, err := a.auth.CreateUser("d3-reviewer", d3ReviewerTempPassword, auth.RoleAdmin); err != nil {
 		t.Fatalf("create distinct Plan approver: %v", err)
 	}
-	if _, err := a.auth.Login(ctx, "d3-reviewer", d3ReviewerTempPassword); err != nil { t.Fatalf("login Plan approver: %v", err) }
+	if _, err := a.auth.Login(ctx, "d3-reviewer", d3ReviewerTempPassword); err != nil {
+		t.Fatalf("login Plan approver: %v", err)
+	}
 	if err := a.auth.ChangePassword(ctx, d3ReviewerTempPassword, d3ReviewerPassword); err != nil {
 		t.Fatalf("complete approver first-login password change: %v", err)
 	}
@@ -481,7 +525,9 @@ users:
 
 func (f *d3Fixture) currentActor() identity.ActorRef {
 	user, err := f.app.auth.Current()
-	if err != nil { f.t.Fatal(err) }
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	return identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
 }
 
@@ -504,7 +550,9 @@ func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*h
 	server, client, state := newD3KubeAPI(t, confirmed)
 	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client}}
 	provider, err := f.app.newDesktopPlanBoundClientProvider(f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph(), manager)
-	if err != nil { t.Fatalf("compose production Plan-bound Client Provider: %v", err) }
+	if err != nil {
+		t.Fatalf("compose production Plan-bound Client Provider: %v", err)
+	}
 recordingProvider := &d3RecordingClientProvider{inner: provider}
 	adapter := &d3CountingScaleAdapter{auditConfirmed: confirmed, clients: recordingProvider,
 		ScaleAdapter: scale.NewScaleAdapter(recordingProvider,
@@ -513,7 +561,9 @@ recordingProvider := &d3RecordingClientProvider{inner: provider}
 		Action: plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
 		Adapter: adapter,
 	})
-	if err != nil { t.Fatalf("compose typed Scale Adapter test registry: %v", err) }
+	if err != nil {
+		t.Fatalf("compose typed Scale Adapter test registry: %v", err)
+	}
 	return server, state, manager, registry, adapter
 }
 
@@ -545,7 +595,9 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 		t.Fatalf("typed Adapter dispatched before Critical Audit intent confirmation %d time(s)", got)
 	}
 	reviews := reviewer.snapshot()
-	if len(reviews) < 2 { t.Fatalf("final SecurityGate revalidation did not invoke the Plan-bound Reviewer twice: %d", len(reviews)) }
+	if len(reviews) < 2 {
+		t.Fatalf("final SecurityGate revalidation did not invoke the Plan-bound Reviewer twice: %d", len(reviews))
+	}
 	for _, review := range reviews {
 		if !review.AllAllowed || len(review.Checks) != 5 {
 			t.Fatalf("Reviewer did not approve the complete five-permission set: %+v", review)
@@ -558,7 +610,9 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 		}
 	}
 	clientIdentities := adapter.clients.snapshot()
-	if len(clientIdentities) == 0 { t.Fatal("typed Adapter never requested a Plan-bound Client") }
+	if len(clientIdentities) == 0 {
+		t.Fatal("typed Adapter never requested a Plan-bound Client")
+	}
 	for _, clientIdentity := range clientIdentities {
 		matched := false
 		for _, review := range reviews {
@@ -571,10 +625,14 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 				break
 			}
 		}
-		if !matched { t.Fatalf("Kubernetes Client Provider identity differs from every Reviewer identity: %+v", clientIdentity) }
+		if !matched {
+			t.Fatalf("Kubernetes Client Provider identity differs from every Reviewer identity: %+v", clientIdentity)
+		}
 	}
 	plans := manager.snapshot()
-	if len(plans) == 0 { t.Fatal("Plan-bound Client Provider never requested a Kubernetes connection") }
+	if len(plans) == 0 {
+		t.Fatal("Plan-bound Client Provider never requested a Kubernetes connection")
+	}
 	for _, p := range plans {
 		if p.ClusterID != d3ClusterID || p.Subject.Scope != credential.ScopePrincipal ||
 			p.Subject.Principal != f.principal.Ref || p.Subject.BindingID != f.binding.ID ||
@@ -592,55 +650,61 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 
 func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 	cases := []struct {
-		name string
-		mutate func(*d3Fixture, *d3KubeAPI, *d3RecordingAudit)
+		name	string
+		mutate	func(*d3Fixture, *d3KubeAPI, *d3RecordingAudit)
 	}{
 		{name: "principal inactive", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			_, err := f.identities.Suspend(context.Background(), identity.TransitionRequest{
 				Actor: f.currentActor(), Ref: f.principal.Ref, ExpectedRevision: f.principal.Revision, MutationID: "d3-principal-suspend",
 			})
-			if err != nil { f.t.Fatal(err) }
+			if	err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "binding revoked", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			_, err := f.identities.RevokeBinding(context.Background(), identity.BindingTransitionRequest{
 				Actor: f.currentActor(), Principal: f.principal.Ref, ClusterID: d3ClusterID,
 				ExpectedRevision: f.binding.Revision, MutationID: "d3-binding-revoke",
 			})
-			if err != nil { f.t.Fatal(err) }
+			if	err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "principal revision changed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			_, err := f.identities.UpdateDisplayName(context.Background(), f.currentActor(), f.principal.Ref,
 				f.principal.Revision, "desktop-d3-service-renamed", "d3-principal-rename")
-			if err != nil { f.t.Fatal(err) }
+			if	err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "credential version mismatch", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			f.broker.versionErr = credential.ErrVersionConflict
 		}},
 		{name: "credential Audit failed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalFailed, ResourceRevision: 1},
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential Audit unknown", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalUnknown, ResourceRevision: 1},
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential Audit revision mismatch", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalSucceeded, ResourceRevision: 2},
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential Audit missing", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: audit.ErrCriticalNotFound,
 			}); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential Audit storage unavailable", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
+			if	err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: errors.New("audit storage unavailable"),
 			}); err != nil { f.t.Fatal(err) }
 		}},
@@ -648,15 +712,17 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			_, err := f.grantService.RevokeGrant(context.Background(), authorization.RevokeGrantRequest{
 				Actor: f.actor, ID: f.grant.ID, ExpectedRevision: f.grant.Revision, MutationID: "d3-grant-revoke",
 			})
-			if err != nil { f.t.Fatal(err) }
+			if	err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "Grant/Delegation evaluator denies", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			f.app.planGrantEvaluator = d3DenyGrantEvaluator{Evaluator: f.app.planGrantEvaluator}
 		}},
 		{name: "target Group revision changed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
-			content := f.group.GroupContent
+			content	:= f.group.GroupContent
 			content.Name = "desktop-d3-target-changed"
-			current := f.currentActor()\n\t\t\tif _, err := f.app.target.UpdateGroup(context.Background(), target.Actor{Kind: target.ActorUser, ID: current.ID},
+			current	:= f.currentActor()\n\t\t\tif _, err := f.app.target.UpdateGroup(context.Background(), target.Actor{Kind: target.ActorUser, ID: current.ID},
 				f.group.ID, f.group.Revision, content); err != nil { f.t.Fatal(err) }
 		}},
 		{name: "RBAC deny", mutate: func(_ *d3Fixture, state *d3KubeAPI, _ *d3RecordingAudit) {
