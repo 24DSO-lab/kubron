@@ -213,13 +213,13 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 				http.Error(w, "RBAC review unavailable", http.StatusServiceUnavailable)
 				return
 			}
+			evaluationError := ""
+			if state.rbacIncomplete.Load() {
+				evaluationError = "incomplete review"
+			}
 			_ = json.NewEncoder(w).Encode(authorizationv1.SelfSubjectAccessReview{
 				TypeMeta: metav1.TypeMeta{APIVersion: "authorization.k8s.io/v1", Kind: "SelfSubjectAccessReview"},
-				EvaluationError := ""
-			if state.rbacIncomplete.Load() {
-				EvaluationError = "incomplete review"
-			}
-			Status: authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: EvaluationError},
+				Status: authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: evaluationError},
 			})
 		case strings.Contains(r.URL.Path, "/horizontalpodautoscalers"):
 			_ = json.NewEncoder(w).Encode(autoscalingv1.HorizontalPodAutoscalerList{
