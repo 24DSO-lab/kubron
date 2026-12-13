@@ -225,15 +225,24 @@ func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder a
 // newDesktopPlanBoundReviewer wires the shared D1 resolver and Kubernetes RBAC reviewer.
 // Missing identity, grant, delegation or credential dependencies keep the runtime unavailable.
 func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store) (engineReviewer, error) {
+	if a == nil || a.k8sMgr == nil {
+		return nil, plan.ErrUnavailable
+	}
+	return a.newDesktopPlanBoundReviewerWithManager(graph, a.k8sMgr)
+}
+
+// newDesktopPlanBoundReviewerWithManager keeps the production reviewer composition intact while
+// allowing integration tests to replace only the external Kubernetes connection boundary.
+func (a *App) newDesktopPlanBoundReviewerWithManager(graph *phase3file.Store, manager planidentity.PlanConnectionManager) (engineReviewer, error) {
 	if a == nil || a.store == nil || a.broker == nil || graph == nil || graph.Target == nil ||
-		graph.Plans == nil || a.k8sMgr == nil || a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
+		graph.Plans == nil || manager == nil || a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
 		return nil, plan.ErrUnavailable
 	}
 	resolver := planidentity.NewResolver(
 		desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
 		store.NewTargetOwnership(a.store), a.planGrantEvaluator,
 	)
-	clients := planidentity.NewClientProvider(a.k8sMgr, a.broker, a.planTrustedIdentity)
+	clients := planidentity.NewClientProvider(manager, a.broker, a.planTrustedIdentity)
 	return planidentity.NewRBACReviewer(committedPlans{plans: graph.Plans}, resolver, clients), nil
 }
 
