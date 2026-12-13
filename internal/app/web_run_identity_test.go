@@ -360,15 +360,15 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	if _, err := root.auth.CreateUser("web-d3-reviewer", d3ReviewerTempPassword, auth.RoleAdmin); err != nil {
 		t.Fatalf("create distinct Web Plan approver: %v", err)
 	}
-	reviewer := NewSessionView(root, "web-d3-reviewer")
-	if _, err := reviewer.Login("web-d3-reviewer", d3ReviewerTempPassword); err != nil {
+	approver := NewSessionView(root, "web-d3-reviewer")
+	if _, err := approver.Login("web-d3-reviewer", d3ReviewerTempPassword); err != nil {
 		t.Fatalf("login Web Plan approver: %v", err)
 	}
-	if err := reviewer.auth.ChangePassword(ctx, d3ReviewerTempPassword, d3ReviewerPassword); err != nil {
+	if err := approver.auth.ChangePassword(ctx, d3ReviewerTempPassword, d3ReviewerPassword); err != nil {
 		t.Fatalf("complete Web approver first-login password change: %v", err)
 	}
-	t.Cleanup(func() { ReleaseView(reviewer) })
-	if _, err := reviewer.AppendPlanApproval(PlanApprovalInput{
+	t.Cleanup(func() { ReleaseView(approver) })
+	if _, err := approver.AppendPlanApproval(PlanApprovalInput{
 		PlanID: committed.ID, Decision: plan.DecisionApprove, IdempotencyKey: "web-d3-plan-approval",
 	}); err != nil {
 		t.Fatalf("append distinct Web human Plan approval: %v", err)
@@ -405,11 +405,11 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	if err != nil {
 		t.Fatalf("create isolated Web Scale Adapter registry: %v", err)
 	}
-	reviewer := &d3RecordingReviewer{auditConfirmed: recorder.actionConfirmed.Load}
+	reviewRecorder := &d3RecordingReviewer{auditConfirmed: recorder.actionConfirmed.Load}
 	runtime, err := newWebPlanBoundRunRuntimeWithDependencies(pg, catalog, broker, identities,
 		registry, manager, recorder, func(inner engineReviewer) engineReviewer {
-			reviewer.inner = inner
-			return reviewer
+			reviewRecorder.inner = inner
+			return reviewRecorder
 		}, RunRuntimeTuning{PollInterval: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("compose Web Plan-bound Run runtime: %v", err)
@@ -466,7 +466,8 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	if got := kubeState.rbacChecks.Load(); got < 5 {
 		t.Fatalf("Web Plan-bound RBAC reviewer performed %d checks, want at least five", got)
 	}
-	reviews := reviewer.snapshot()
+	identityBinding := committed.Payload.Identities[0]
+	reviews := reviewRecorder.snapshot()
 	if len(reviews) < 2 {
 		t.Fatalf("Web Security Gate did not revalidate Plan-bound RBAC at both boundaries: %d review(s)", len(reviews))
 	}
@@ -489,7 +490,6 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	if len(planConnections) == 0 {
 		t.Fatal("Web RBAC Reviewer and Adapter never requested a Plan-bound Kubernetes connection")
 	}
-	identityBinding := committed.Payload.Identities[0]
 	for _, connection := range planConnections {
 		if connection.ClusterID != d3ClusterID || connection.Subject.Scope != credential.ScopePrincipal ||
 			connection.Subject.Principal != principal.Ref || connection.Subject.BindingID != binding.ID ||
