@@ -333,17 +333,17 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 	selector := base64.RawURLEncoding.EncodeToString([]byte(string(principal.Kind) + "\x00" + principal.ID))
 
 	baseMeta := credential.Meta{
-		Key: credential.Key{ClusterID: clusterID, Scope: credential.ScopePrincipal, Principal: principal, BindingID: bindingID},
+		Key:  credential.Key{ClusterID: clusterID, Scope: credential.ScopePrincipal, Principal: principal, BindingID: bindingID},
 		Kind: credential.KindStatic, Version: 5, UpdatedAt: baseTime,
 		KeyID: "key-1", EncFormat: credential.EncEnvelopeV1, LastAuditEventID: auditEventID,
 	}
 
 	testCases := []struct {
-		name           string
-		setupRecorder  func() audit.CriticalRecorder
-		setupMeta      func() credential.Meta
-		wantErr        error
-		checkErrIs     bool
+		name          string
+		setupRecorder func() audit.CriticalRecorder
+		setupMeta     func() credential.Meta
+		wantErr       error
+		checkErrIs    bool
 	}{
 		{
 			name: "confirmed audit (CriticalSucceeded) - success",
@@ -446,7 +446,6 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 			},
 			setupMeta: func() credential.Meta {
 				m := baseMeta
-				m.BindingID = "other-binding"
 				m.BindingID = "other-binding"
 				return m
 			},
