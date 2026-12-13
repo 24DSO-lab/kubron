@@ -90,7 +90,7 @@ func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog
 // Audit recorder through newWebPlanBoundRunRuntime; tests can route both Reviewer and Adapter
 // clients through one deterministic Kubernetes API and observe the same audit boundary.
 func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actioncatalog.Catalog,
-	broker *credential.Service, identities *identity.Service, registry *production.Registry,
+	broker credential.Broker, identities *identity.Service, registry *production.Registry,
 	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder,
 	wrapReviewer func(engineReviewer) engineReviewer, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if pg == nil || catalog == nil || broker == nil || identities == nil || registry == nil || manager == nil || recorder == nil {
