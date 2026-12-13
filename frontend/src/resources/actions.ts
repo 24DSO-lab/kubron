@@ -200,21 +200,14 @@ export const resourceActions: ActionContext & {
     return globalTabbedPanel.openTerminalTab('pod', pod, ns, pod, container, 'attach')
   },
 
-  requestScale(item, kind) {
+  requestScale(_item, _kind) {
     if (!allowed(Perm.Operate)) return
-    scaleTarget.value = kind ? { ...item, _kind: kind } : item
+    notifications.notifyError(t('actions.scaleRequiresPlan'))
   },
 
-  async confirmScale(replicas) {
-    const target = scaleTarget.value
+  async confirmScale(_replicas) {
     scaleTarget.value = null
-    if (!target) return
-    const kind = target._kind || target.kind || 'Deployment'
-    const method = kind === 'StatefulSet' ? 'ScaleStatefulSet' : kind === 'ReplicaSet' ? 'ScaleReplicaSet' : 'ScaleDeployment'
-    await resourceActions.perform(
-      () => callApp(method, target.namespace, target.name, replicas),
-      t('actions.scaled', { kind, name: target.name, n: replicas }),
-    )
+    notifications.notifyError(t('actions.scaleRequiresPlan'))
   },
 
   cancelScale() {
