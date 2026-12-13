@@ -240,6 +240,8 @@ func newWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, registr
 
 // DesktopRunRuntimeDeps are the already-open Desktop components the runtime is built on.
 type DesktopRunRuntimeDeps struct {
+	// testRegistry is an unexported integration-test seam. Production composition always uses Production().
+	testRegistry *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
 	// application process and is released by the application only after Stop has returned.
 	Graph *phase3file.Store
@@ -267,7 +269,11 @@ type DesktopRunRuntimeDeps struct {
 // process ends; at the next launch the first sweep recovers whatever was interrupted. The
 // execution allowlist is the production one, which is empty in Phase 4.
 func NewDesktopRunRuntime(d DesktopRunRuntimeDeps, tuning RunRuntimeTuning) (*RunRuntime, error) {
-	return newDesktopRunRuntime(d, production.Production(), tuning)
+	registry := production.Production()
+	if d.testRegistry != nil {
+		registry = d.testRegistry
+	}
+	return newDesktopRunRuntime(d, registry, tuning)
 }
 
 func newDesktopRunRuntime(d DesktopRunRuntimeDeps, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
