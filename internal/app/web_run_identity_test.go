@@ -497,7 +497,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 		}
 	}
 	for _, used := range identitiesUsed {
-		if used.ClusterID != d3ClusterID || used.PrincipalRef != principal.Ref ||
+		if used.ClusterID != d3ClusterID || used.PrincipalRef != principal.Ref.ID ||
 			used.PrincipalRevision != identityBinding.PrincipalRevision ||
 			used.CredentialBindingRef != binding.ID || used.CredentialBindingRevision != binding.Revision ||
 			used.CredentialVersion != identityBinding.CredentialVersion {
