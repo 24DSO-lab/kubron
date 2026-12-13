@@ -471,7 +471,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 		if !review.AllAllowed || len(review.Checks) != 5 {
 			t.Fatalf("Web Plan-bound Reviewer did not approve the complete five-permission set: %+v", review)
 		}
-		if review.ClusterID != d3ClusterID || review.PrincipalRef != principal.Ref ||
+		if review.ClusterID != d3ClusterID || review.PrincipalRef != principal.Ref.ID ||
 			review.PrincipalRevision != identityBinding.PrincipalRevision ||
 			review.CredentialBindingRef != binding.ID || review.CredentialBindingRevision != binding.Revision ||
 			review.CredentialVersion != identityBinding.CredentialVersion {
