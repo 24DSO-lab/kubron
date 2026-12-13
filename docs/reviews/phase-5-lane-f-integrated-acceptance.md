@@ -105,3 +105,17 @@ The fail-closed remediation above and its regression tests were committed to the
 The Web test proves the complete Plan-bound dependency composition can be assembled with an isolated test registry; it is not yet a full positive Web Run dispatch test using a persisted Plan, credential, target snapshot and Kubernetes API. Criterion 3/5/6/9 therefore remains blocked until that end-to-end parity test is added and passes. Criterion 10 remains pending until CI finishes on the latest PR HEAD.
 
 Signed-off-by: Vadim <vmilyash@mts.ru>
+
+
+## CI failure remediation — 2026-12-13
+
+The first Lane F CI candidate exposed:
+- unused `fmt` import after the fail-closed Scale implementation;
+- missing Chinese `actions.scaleRequiresPlan` translation;
+- missing English/Russian `backend.directKubernetesScalingIsDisabled` templates required by the backend error translator.
+
+All three findings were corrected in this PR. The Go import was removed and all three locale JSON files were updated. Firefox E2E, govulncheck and restore-check failures on that candidate shared the Go compile error; frontend test suite itself passed (103 files / 1,113 tests), while the i18n consistency step failed on the missing locale entries.
+
+The fixes are committed, but only checks rerun against the final candidate SHA count as validation. Previous failed/cancelled runs are not counted as acceptance evidence.
+
+Signed-off-by: Vadim <vmilyash@mts.ru>
