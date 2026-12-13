@@ -447,6 +447,9 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	if got := adapter.preflights.Load(); got != 1 {
 		t.Fatalf("Web ActionPreflight calls = %d, want one", got)
 	}
+	if production.Production().Len() != 0 {
+		t.Fatalf("Web integration dispatch mutated the production allowlist: %d action(s)", production.Production().Len())
+	}
 	if got := adapter.dispatches.Load(); got != 1 {
 		t.Fatalf("Web typed Scale Adapter dispatches = %d, want one", got)
 	}
