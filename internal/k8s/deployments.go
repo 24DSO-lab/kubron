@@ -5,11 +5,14 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+var ErrDirectScaleDisabled = errors.New("direct Kubernetes scaling is disabled; use an approved Run Engine plan")
 
 type DeploymentInfo struct {
 	Name            string               `json:"name"`
@@ -180,25 +183,5 @@ func listDeployments(ctx context.Context, conn *ClusterConnection, namespace str
 }
 
 func (m *Manager) ScaleDeployment(namespace, name string, replicas int32) error {
-	conn, err := m.GetActiveConnection()
-	if err != nil {
-		return err
-	}
-
-	ctx, cancel := context.WithTimeout(m.baseCtx(), 10*time.Second)
-	defer cancel()
-
-	scale, err := conn.Client.AppsV1().Deployments(namespace).GetScale(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to get scale: %w", err)
-	}
-
-	scale.Spec.Replicas = replicas
-
-	_, err = conn.Client.AppsV1().Deployments(namespace).UpdateScale(ctx, name, scale, metav1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to scale: %w", err)
-	}
-
-	return nil
+	return ErrDirectScaleDisabled
 }
