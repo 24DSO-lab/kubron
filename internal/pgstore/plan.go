@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -30,6 +31,7 @@ type PlanRepository struct {
 	catalogVersion      string
 	actionFactsResolver func(operationID, actionID string) (bool, error)
 	actionValidator     PlanActionValidator
+	actionPermissions   PlanActionPermissions
 }
 
 // ValidateForExecution re-validates, read-only and in one consistent snapshot, every durable
@@ -51,7 +53,69 @@ func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.Ow
 	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return err
 	}
+	if err := validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions); err != nil {
+		return err
+	}
 	return validatePlanTargetSnapshot(ctx, tx, owner, p)
+}
+
+// validatePlanInitiatorAccess re-checks, at execution time and from durable state only, that the
+// local user who initiated the Plan still holds every Kubron permission the Catalog requires for
+// each Action on the Plan's cluster. It mirrors the access rules of the interactive session
+// (auth.Service.accessLocked) without a session: a disabled user, a removed Team member, a role
+// downgrade, or a non-admin on an Organization-owned cluster all fail closed.
+func validatePlanInitiatorAccess(ctx context.Context, tx pgx.Tx, p plan.Plan, perms PlanActionPermissions) error {
+	if perms == nil {
+		return plan.ErrUnavailable
+	}
+	var required []auth.Permission
+	for _, action := range p.Payload.Operation.Actions {
+		names, err := perms(p.Payload.Operation.Operation.ID, p.Payload.Operation.Operation.Version,
+			action.Action.ID, action.Action.Version)
+		if err != nil {
+			return plan.ErrUnavailable
+		}
+		for _, name := range names {
+			permission := auth.Permission(name)
+			if !auth.KnownPermission(permission) || !auth.ClusterScoped(permission) {
+				return plan.ErrForbidden
+			}
+			required = append(required, permission)
+		}
+	}
+	if len(required) == 0 {
+		return nil // nothing the Catalog requires of a local user, so nothing to revalidate
+	}
+	initiator := p.Payload.Provenance.Initiator
+	if initiator.Kind != "user" || initiator.ID == "" {
+		return plan.ErrForbidden
+	}
+	var disabled bool
+	var orgRole string
+	if err := tx.QueryRow(ctx, `SELECT disabled, org_role FROM users WHERE id = $1`, initiator.ID).Scan(&disabled, &orgRole); err != nil || disabled {
+		return plan.ErrForbidden
+	}
+	for _, binding := range p.Payload.Identities {
+		var team *string
+		if err := tx.QueryRow(ctx, `SELECT team_id FROM clusters WHERE id = $1 AND org_id = $2`,
+			binding.ClusterID, p.Owner.OrganizationID).Scan(&team); err != nil {
+			return plan.ErrUnavailable
+		}
+		for _, permission := range required {
+			if team == nil || *team == "" {
+				if orgRole != "org-admin" {
+					return plan.ErrForbidden
+				}
+				continue
+			}
+			var role string
+			if err := tx.QueryRow(ctx, `SELECT role FROM memberships WHERE user_id = $1 AND team_id = $2`,
+				initiator.ID, *team).Scan(&role); err != nil || !auth.Role(role).Has(permission) {
+				return plan.ErrForbidden
+			}
+		}
+	}
+	return nil
 }
 
 // SetCatalogVersion binds this repository view to the server-owned immutable Action Catalog.
@@ -70,7 +134,7 @@ func (s *Store) PlanRepository() (*PlanRepository, error) {
 		return nil, ErrNotInitialized
 	}
 	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion, actionFactsResolver: s.planActionFactsResolver,
-		actionValidator: s.planActionValidator}, nil
+		actionValidator: s.planActionValidator, actionPermissions: s.planActionPermissions}, nil
 }
 
 func ownerArgs(o plan.OwnerScope) (string, string, string) {

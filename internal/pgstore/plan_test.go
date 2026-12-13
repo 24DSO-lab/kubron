@@ -344,6 +344,11 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 	if err := s.SetPlanActionValidator(legacyDiagnosticPlanActionValidator); err != nil {
 		t.Fatal(err)
 	}
+	// Synthetic fixture Actions require no Kubron permission; initiator access is covered by the
+	// Catalog-backed Web integration tests.
+	if err := s.SetPlanActionPermissions(func(string, uint64, string, uint64) ([]string, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
 	p := plan.Plan{ID: id, Owner: owner, Digest: digest, Payload: payload, CommittedAt: now, AuditEventID: auditID}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)

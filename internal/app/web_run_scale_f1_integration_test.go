@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -40,15 +41,14 @@ const (
 
 // f1Options select the one fault a scenario injects before the Plan is created.
 type f1Options struct {
-	initiatorRole   auth.Role // Team role of the local initiator; Admin when empty
-	noGrant         bool
-	service         bool // ServicePrincipal (Organization-owned) instead of a TeamPrincipal
-	noDelegation    bool
-	snapshotUID     string // UID recorded in the Target Snapshot; defaults to the live object UID
-	noPolicy        bool
-	inactivePrinc   bool
-	bindingRevoked  bool
-	foreignClusterT bool // cluster owned by another Team than the Plan owner
+	initiatorRole  auth.Role // Team role of the local initiator; Admin when empty
+	noGrant        bool
+	service        bool // ServicePrincipal (Organization-owned) instead of a TeamPrincipal
+	noDelegation   bool
+	snapshotUID    string // UID recorded in the Target Snapshot; defaults to the live object UID
+	noPolicy       bool
+	inactivePrinc  bool
+	bindingRevoked bool
 }
 
 type f1Env struct {
@@ -67,6 +67,7 @@ type f1Env struct {
 	owner      plan.OwnerScope
 	identities *identity.Service
 	grants     *authorization.Service
+	delegSvc   *authorization.Service
 	grant      authorization.Grant
 	delegation authorization.Delegation
 	principal  identity.Identity
@@ -160,13 +161,6 @@ func newF1Env(t *testing.T, o f1Options) *f1Env {
 	targetActor := target.Actor{Kind: target.ActorUser, ID: user.ID}
 
 	clusterTeam := team.ID
-	if o.foreignClusterT {
-		other, err := root.CreateTeam("f1-other-team")
-		if err != nil {
-			t.Fatal(err)
-		}
-		clusterTeam = other.ID
-	}
 	if err := root.store.Clusters().Save(&k8s.ClusterMeta{
 		ID: f1ClusterID, TeamID: clusterTeam, DisplayName: "f1", Mode: k8s.ModeKubeconfig, Environment: "test",
 	}, webPlanIntegrationKubeconfig("https://127.0.0.1:6443", f1ClusterID)); err != nil {
@@ -295,7 +289,7 @@ func newF1Env(t *testing.T, o f1Options) *f1Env {
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.grants = teamGrants
+		e.delegSvc = teamGrants
 		if e.delegation, err = teamGrants.CreateDelegation(ctx, authorization.CreateDelegationRequest{
 			Actor: e.actor, OrgID: pg.OrgID(), OwnerTeamID: team.ID, ServicePrincipal: e.principal.Ref,
 			Actions: scaleAction, Targets: scope, ExpiresAt: now.Add(time.Hour), MutationID: "f1-delegation-create",
@@ -395,7 +389,7 @@ func (e *f1Env) revokeGrant() {
 
 func (e *f1Env) revokeDelegation() {
 	e.t.Helper()
-	if _, err := e.grants.RevokeDelegation(e.ctx, authorization.DelegationTransitionRequest{
+	if _, err := e.delegSvc.RevokeDelegation(e.ctx, authorization.DelegationTransitionRequest{
 		Actor: e.actor, ID: e.delegation.ID, ExpectedRevision: e.delegation.Revision, MutationID: "f1-delegation-revoke",
 	}); err != nil {
 		e.t.Fatalf("revoke Delegation: %v", err)
@@ -417,12 +411,29 @@ func (e *f1Env) createPlan(inputs string) (plan.Plan, error) {
 	return e.initiator.CommitPlanDraft(draft.ID, draft.Revision, "f1-plan-commit")
 }
 
-func (e *f1Env) approve(p plan.Plan, key string) {
+func (e *f1Env) approve(p plan.Plan, key string) plan.ApprovalEvent {
+	e.t.Helper()
+	return e.approveUntil(p, key, time.Time{})
+}
+
+func (e *f1Env) approveUntil(p plan.Plan, key string, expires time.Time) plan.ApprovalEvent {
+	e.t.Helper()
+	ev, err := e.reviewer.AppendPlanApproval(PlanApprovalInput{
+		PlanID: p.ID, Decision: plan.DecisionApprove, Scope: []string{}, ExpiresAt: expires, IdempotencyKey: key,
+	})
+	if err != nil {
+		e.t.Fatalf("append distinct Plan approval: %v", err)
+	}
+	return ev
+}
+
+func (e *f1Env) revokeApproval(p plan.Plan, approved plan.ApprovalEvent) {
 	e.t.Helper()
 	if _, err := e.reviewer.AppendPlanApproval(PlanApprovalInput{
-		PlanID: p.ID, Decision: plan.DecisionApprove, Scope: []string{}, IdempotencyKey: key,
+		PlanID: p.ID, Decision: plan.DecisionRevoke, Scope: []string{}, RevokesEventID: approved.ID,
+		IdempotencyKey: "f1-approval-revoke",
 	}); err != nil {
-		e.t.Fatalf("append distinct Plan approval: %v", err)
+		e.t.Fatalf("revoke Plan approval: %v", err)
 	}
 }
 
@@ -665,4 +676,264 @@ func (r *f1ErrLogReviewer) ReviewPlanBoundKubernetesRBAC(ctx context.Context, re
 		r.t.Logf("Plan-bound RBAC Reviewer refused: %v", err)
 	}
 	return review, err
+}
+
+// ---- negative scenarios ----
+
+const f1ValidInputs = `{"expectedReplicas":2,"replicas":3}`
+
+type f1RuntimeCase struct {
+	name      string
+	opts      f1Options
+	approvals func(*f1Env, plan.Plan) plan.ApprovalEvent // nil: a normal distinct approval
+	mutate    func(*f1Env, plan.Plan, plan.ApprovalEvent)
+	broker    func(*d3Broker)
+	configure func(*d3KubeAPI)
+	audit     func(*d3RecordingAudit)
+}
+
+func (c f1RuntimeCase) runBlocked(t *testing.T) {
+	e := newF1Env(t, c.opts)
+	committed, err := e.createPlan(f1ValidInputs)
+	if err != nil {
+		t.Fatalf("scenario %q must reach a committed Plan before the fault: %v", c.name, err)
+	}
+	var approved plan.ApprovalEvent
+	if c.approvals != nil {
+		approved = c.approvals(e, committed)
+	} else {
+		approved = e.approve(committed, "f1-approval")
+	}
+	runID, err := e.createRun(committed, "f1-run")
+	if err != nil {
+		// Refusing Run creation is an equally safe outcome: nothing can dispatch.
+		return
+	}
+	if c.mutate != nil {
+		c.mutate(e, committed, approved)
+	}
+	rt := e.startRuntime(c.broker, c.configure)
+	if c.audit != nil {
+		c.audit(rt.audit)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if s := e.runState(runID); s == run.RunBlocked || s == run.RunFailed || s == run.RunUnknown || s == run.RunSucceeded {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if st := e.runState(runID); st != run.RunBlocked && st != run.RunFailed && st != run.RunUnknown {
+		t.Fatalf("scenario %q: Run state=%s, updates=%d, dispatches=%d", c.name, st, rt.state.updates.Load(), rt.adapter.dispatches.Load())
+	}
+	_ = rt.runtime.Stop(context.Background())
+	if got := rt.adapter.dispatches.Load(); got != 0 {
+		t.Fatalf("scenario %q reached typed Adapter Dispatch %d time(s)", c.name, got)
+	}
+	if got := rt.state.updates.Load(); got != 0 {
+		t.Fatalf("scenario %q mutated Kubernetes %d time(s)", c.name, got)
+	}
+	if rt.state.unconfirmedDispatch.Load() != 0 {
+		t.Fatalf("scenario %q dispatched before Audit confirmation", c.name)
+	}
+}
+
+func TestWebF1RuntimeBoundariesNeverMutateKubernetes(t *testing.T) {
+	cases := []f1RuntimeCase{
+		{name: "principal inactive", mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) { e.suspendPrincipal() }},
+		{name: "principal revision changed", mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) { e.renamePrincipal() }},
+		{name: "credential binding revoked", mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) { e.revokeBinding() }},
+		{name: "credential version mismatch", broker: func(b *d3Broker) { b.versionErr = credential.ErrVersionConflict }},
+		{name: "grant revoked", mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) { e.revokeGrant() }},
+		{name: "local initiator loses operate", mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) {
+			if err := e.root.SetTeamMember(e.teamID, e.initiatorU.ID, string(auth.RoleUser)); err != nil {
+				e.t.Fatal(err)
+			}
+		}},
+		{name: "target group revision changed", mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) {
+			content := e.group.GroupContent
+			content.Name = "f1-target-changed"
+			if _, err := e.initiator.target.UpdateGroup(e.ctx, target.Actor{Kind: target.ActorUser, ID: e.initiatorU.ID},
+				e.group.ID, e.group.Revision, content); err != nil {
+				e.t.Fatal(err)
+			}
+		}},
+		{name: "approval revoked", mutate: func(e *f1Env, p plan.Plan, a plan.ApprovalEvent) { e.revokeApproval(p, a) }},
+		{name: "approval expired", approvals: func(e *f1Env, p plan.Plan) plan.ApprovalEvent {
+			return e.approveUntil(p, "f1-approval-short", time.Now().Add(1500*time.Millisecond))
+		}, mutate: func(*f1Env, plan.Plan, plan.ApprovalEvent) { time.Sleep(2 * time.Second) }},
+		{name: "RBAC denied", configure: func(s *d3KubeAPI) { s.rbacAllowed.Store(false) }},
+		{name: "RBAC timeout or unavailable", configure: func(s *d3KubeAPI) { s.rbacError.Store(true) }},
+		{name: "RBAC incomplete", configure: func(s *d3KubeAPI) { s.rbacIncomplete.Store(true) }},
+		{name: "critical audit intent not confirmed", audit: func(a *d3RecordingAudit) { a.failIntent.Store(true) }},
+		{name: "ActionPreflight failed: live replicas differ", configure: func(s *d3KubeAPI) { s.replicas.Store(5) }},
+		{name: "target UID mismatch", opts: f1Options{snapshotUID: "some-other-uid"}},
+		{name: "no applicable Assisted policy", opts: f1Options{noPolicy: true}},
+		{name: "ServicePrincipal Team Delegation revoked", opts: f1Options{service: true},
+			mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) { e.revokeDelegation() }},
+		{name: "ServicePrincipal Grant revoked", opts: f1Options{service: true},
+			mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) { e.revokeGrant() }},
+		{name: "ServicePrincipal inactive", opts: f1Options{service: true},
+			mutate: func(e *f1Env, _ plan.Plan, _ plan.ApprovalEvent) { e.suspendPrincipal() }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, c.runBlocked)
+	}
+}
+
+// A dispatch whose result cannot be verified must neither be retried nor reported as success.
+func TestWebF1UnverifiedResultIsNotRetriedNorSuccessful(t *testing.T) {
+	e := newF1Env(t, f1Options{})
+	committed, err := e.createPlan(f1ValidInputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.approve(committed, "f1-approval")
+	runID, err := e.createRun(committed, "f1-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := e.startRuntime(nil, func(s *d3KubeAPI) { s.ignoreUpdate.Store(true) })
+	rrEventually(t, "the Run to stop after an unverified result", func() bool {
+		s := e.runState(runID)
+		return s == run.RunFailed || s == run.RunUnknown || s == run.RunBlocked
+	})
+	time.Sleep(500 * time.Millisecond) // a retry would show up as a second update
+	_ = rt.runtime.Stop(context.Background())
+	if got := rt.state.updates.Load(); got != 1 {
+		t.Fatalf("UpdateScale calls = %d, want exactly one (no automatic retry)", got)
+	}
+	if e.runState(runID) == run.RunSucceeded {
+		t.Fatal("Run succeeded although independent verification did not confirm the result")
+	}
+}
+
+type f1PlanRejectCase struct {
+	name   string
+	opts   f1Options
+	inputs string
+	// mutate may change the environment after setup but before the Plan is created.
+	mutate func(*f1Env)
+	// payload overrides parts of the Draft payload.
+	payload func(*f1Env, *plan.Payload)
+}
+
+func TestWebF1InvalidPlansAreRejectedBeforeAnyRun(t *testing.T) {
+	cases := []f1PlanRejectCase{
+		{name: "local initiator lacks operate", mutate: func(e *f1Env) {
+			if err := e.root.SetTeamMember(e.teamID, e.initiatorU.ID, string(auth.RoleUser)); err != nil {
+				e.t.Fatal(err)
+			}
+		}},
+		{name: "no technical Grant", opts: f1Options{noGrant: true}},
+		{name: "ServicePrincipal without Team Delegation", opts: f1Options{service: true, noDelegation: true}},
+		{name: "principal inactive", opts: f1Options{inactivePrinc: true}},
+		{name: "credential binding revoked", opts: f1Options{bindingRevoked: true}},
+		{name: "Plan author belongs to another Team", mutate: func(e *f1Env) { e.switchToForeignTeamAdmin("f1-foreign-admin") }},
+		{name: "cross-field delta exceeds limit", inputs: `{"expectedReplicas":1,"replicas":9}`},
+		{name: "inputs carry a client target name", inputs: `{"expectedReplicas":2,"replicas":3,"name":"other"}`},
+		{name: "inputs missing replicas", inputs: `{"expectedReplicas":2}`},
+		{name: "principal selector names another principal", payload: func(_ *f1Env, p *plan.Payload) {
+			p.Identities = []plan.IdentityBinding{{Kind: plan.IdentityBindingTechnical,
+				PrincipalRef: base64.RawURLEncoding.EncodeToString([]byte("team\x00another-principal"))}}
+		}},
+		{name: "local user selector instead of technical", payload: func(e *f1Env, p *plan.Payload) {
+			p.Identities = []plan.IdentityBinding{{Kind: plan.IdentityBindingLocalUser, LocalUserID: e.initiatorU.ID}}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newF1Env(t, c.opts)
+			inputs := c.inputs
+			if inputs == "" {
+				inputs = f1ValidInputs
+			}
+			payload := plan.Payload{Target: plan.TargetBinding{SnapshotRef: e.snapshot.ID},
+				Identities: []plan.IdentityBinding{{Kind: plan.IdentityBindingTechnical, PrincipalRef: e.selector()}}}
+			if strings.Contains(c.name, "inputs") || strings.Contains(c.name, "delta") {
+				// Inputs that the strict Catalog contract rejects never reach a Plan; bypass the
+				// adapter's own normalization failure by building the payload by hand.
+				payload.Operation = plan.OperationPayload{
+					Operation: plan.OperationRef{ID: "kubernetes.deployment.scale", Version: 1},
+					Actions: []plan.ActionInput{{Action: plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1},
+						CanonicalInputs: []byte(inputs)}},
+				}
+			} else {
+				payload.Operation = f1Operation(e.t, e.catalog, inputs)
+			}
+			if c.payload != nil {
+				c.payload(e, &payload)
+			}
+			if c.mutate != nil {
+				c.mutate(e)
+			}
+			draft, err := e.initiator.CreatePlanDraft(payload)
+			if err == nil {
+				if _, err = e.initiator.CommitPlanDraft(draft.ID, draft.Revision, "f1-reject-commit"); err == nil {
+					t.Fatal("an invalid Scale Plan was committed")
+				}
+			}
+			if !errors.Is(err, plan.ErrForbidden) && !errors.Is(err, plan.ErrInvalid) &&
+				!errors.Is(err, plan.ErrUnavailable) && !errors.Is(err, plan.ErrConflict) {
+				t.Fatalf("unexpected rejection class: %v", err)
+			}
+		})
+	}
+}
+
+// switchToForeignTeamAdmin replaces the initiator session by an administrator of another Team.
+// Cluster ownership is immutable in the database, so the realistic mismatch is a Plan author who
+// does not belong to the cluster's Team.
+func (e *f1Env) switchToForeignTeamAdmin(name string) {
+	e.t.Helper()
+	other, err := e.root.CreateTeam(name)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.initiator = f1Login(e.t, e.root, name, name, auth.RoleAdmin, other.ID)
+}
+
+// The client-supplied Snapshot digest is never trusted: the service replaces it with the digest of
+// the trusted Snapshot, so a forged value cannot reach the committed Plan.
+func TestWebF1ClientSnapshotDigestIsReplacedByTrustedDigest(t *testing.T) {
+	e := newF1Env(t, f1Options{})
+	forged := plan.Digest([]byte("forged-snapshot"))
+	draft, err := e.initiator.CreatePlanDraft(plan.Payload{
+		Operation:  f1Operation(t, e.catalog, f1ValidInputs),
+		Target:     plan.TargetBinding{SnapshotRef: e.snapshot.ID, SnapshotDigest: forged},
+		Identities: []plan.IdentityBinding{{Kind: plan.IdentityBindingTechnical, PrincipalRef: e.selector()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft.Payload.Target.SnapshotDigest == forged || draft.Payload.Target.SnapshotDigest == "" {
+		t.Fatalf("committed Target digest %q was taken from the client", draft.Payload.Target.SnapshotDigest)
+	}
+}
+
+// A ServicePrincipal on a Team-owned cluster runs through the same path, with the Team Delegation.
+func TestWebF1ServicePrincipalWithTeamDelegationRuns(t *testing.T) {
+	e := newF1Env(t, f1Options{service: true})
+	committed, err := e.createPlan(f1ValidInputs)
+	if err != nil {
+		t.Fatalf("create Scale Plan for ServicePrincipal: %v", err)
+	}
+	e.approve(committed, "f1-approval")
+	runID, err := e.createRun(committed, "f1-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := e.startRuntime(nil, nil)
+	if got := e.waitTerminal(runID); got != run.RunSucceeded {
+		t.Fatalf("Run ended %s", got)
+	}
+	_ = rt.runtime.Stop(context.Background())
+	if rt.state.updates.Load() != 1 || rt.adapter.dispatches.Load() != 1 {
+		t.Fatalf("updates=%d dispatches=%d, want 1/1", rt.state.updates.Load(), rt.adapter.dispatches.Load())
+	}
+	for _, r := range rt.reviewer.snapshot() {
+		if r.PrincipalRef != committed.Payload.Identities[0].PrincipalRef {
+			t.Fatalf("Reviewer principal %q differs from the Plan principal", r.PrincipalRef)
+		}
+	}
 }

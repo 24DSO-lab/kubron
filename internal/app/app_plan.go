@@ -93,6 +93,16 @@ func bindPostgresPlanCatalog(pg *pgstore.Store, catalog *actioncatalog.Catalog) 
 	}); err != nil {
 		return err
 	}
+	if err := pg.SetPlanActionPermissions(func(operationID string, operationVersion uint64, actionID string, actionVersion uint64) ([]string, error) {
+		facts, err := catalog.ActionFacts(
+			actioncatalog.Ref{ID: operationID, Version: operationVersion}, actioncatalog.Ref{ID: actionID, Version: actionVersion})
+		if err != nil || facts.Historical {
+			return nil, plan.ErrUnavailable
+		}
+		return append([]string(nil), facts.RequiredLocalPermissions...), nil
+	}); err != nil {
+		return err
+	}
 	return pg.SetPlanActionValidator(func(payload plan.OperationPayload, in plan.ActionInput,
 		resolved target.ResolvedTarget, approvals plan.ApprovalRequirements) error {
 		return plan.ValidateCommitAction(catalog, payload, in, resolved, approvals)

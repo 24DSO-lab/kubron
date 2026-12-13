@@ -38,6 +38,7 @@ type Store struct {
 	planCatalogVersion      string // server-owned immutable Action Catalog digest
 	planActionFactsResolver func(operationID, actionID string) (bool, error)
 	planActionValidator     PlanActionValidator
+	planActionPermissions   PlanActionPermissions
 
 	accessMu          sync.Mutex
 	accessSnap        *accessSnap
@@ -85,6 +86,20 @@ func (s *Store) SetPlanActionValidator(v PlanActionValidator) error {
 		return ErrNotInitialized
 	}
 	s.planActionValidator = v
+	return nil
+}
+
+// PlanActionPermissions returns the Kubron permissions the Catalog requires of the local initiator
+// for one exact Operation/Action. It introduces no permission: it only reads Catalog facts.
+type PlanActionPermissions func(operationID string, operationVersion uint64, actionID string, actionVersion uint64) ([]string, error)
+
+// SetPlanActionPermissions binds the Catalog permission source used to revalidate the local
+// initiator at execution time. Execution validation fails closed while it is unbound.
+func (s *Store) SetPlanActionPermissions(f PlanActionPermissions) error {
+	if s == nil || s.pool == nil || f == nil {
+		return ErrNotInitialized
+	}
+	s.planActionPermissions = f
 	return nil
 }
 
