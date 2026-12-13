@@ -79,7 +79,7 @@ func NewWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog
 func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
 	identities *identity.Service, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if pg == nil {
-		return nil, errors.New("run engine runtime: PostgreSQL store is required")
+		return nil, errors.New("run engine runtime: a required production dependency is missing")
 	}
 	return newWebPlanBoundRunRuntimeWithDependencies(pg, catalog, broker, identities, registry,
 		k8s.NewManager(), pg.CriticalRecorder(), nil, tuning)
@@ -94,7 +94,7 @@ func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actio
 	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder,
 	wrapReviewer func(engineReviewer) engineReviewer, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if pg == nil || catalog == nil || broker == nil || identities == nil || registry == nil || manager == nil || recorder == nil {
-		return nil, errors.New("run engine runtime: PostgreSQL, catalog, credential broker, identity service, registry, Plan connection manager and Critical Audit recorder are required")
+		return nil, errors.New("run engine runtime: a required production dependency is missing")
 	}
 	if err := bindPostgresPlanCatalog(pg, catalog); err != nil {
 		return nil, err
