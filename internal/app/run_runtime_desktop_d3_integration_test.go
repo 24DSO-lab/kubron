@@ -153,6 +153,7 @@ type d3KubeAPI struct {
 	updates atomic.Int32
 	rbacAllowed atomic.Bool
 	rbacError atomic.Bool
+	rbacIncomplete atomic.Bool
 	auditConfirmed func() bool
 	unconfirmedDispatch atomic.Int32
 }
@@ -173,7 +174,7 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			}
 			_ = json.NewEncoder(w).Encode(authorizationv1.SelfSubjectAccessReview{
 				TypeMeta: metav1.TypeMeta{APIVersion: "authorization.k8s.io/v1", Kind: "SelfSubjectAccessReview"},
-				Status: authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load()},
+				Status: authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: func() string { if state.rbacIncomplete.Load() { return "incomplete review" }; return "" }()},
 			})
 		case strings.Contains(r.URL.Path, "/horizontalpodautoscalers"):
 			_ = json.NewEncoder(w).Encode(autoscalingv1.HorizontalPodAutoscalerList{
@@ -214,6 +215,14 @@ func d3Scale(state *d3KubeAPI) *autoscalingv1.Scale {
 			ResourceVersion: fmt.Sprint(state.resourceVersion.Load())},
 		Spec: autoscalingv1.ScaleSpec{Replicas: state.replicas.Load()},
 	}
+}
+
+type d3DenyGrantEvaluator struct {
+	authorization.Evaluator
+}
+
+func (d3DenyGrantEvaluator) EvaluateKubronGrant(context.Context, authorization.GrantRequest) (authorization.GrantDecision, error) {
+	return authorization.GrantDecision{}, authorization.ErrRevoked
 }
 
 type d3AuditOverride struct {
@@ -534,6 +543,9 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			})
 			if err != nil { f.t.Fatal(err) }
 		}},
+		{name: "Delegation revoked or no longer valid", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
+			f.app.planGrantEvaluator = d3DenyGrantEvaluator{Evaluator: f.app.planGrantEvaluator}
+		}},
 		{name: "target Group revision changed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			content := f.group.GroupContent
 			content.Name = "desktop-d3-target-changed"
@@ -545,6 +557,9 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 		}},
 		{name: "RBAC error", mutate: func(_ *d3Fixture, state *d3KubeAPI, _ *d3RecordingAudit) {
 			state.rbacError.Store(true)
+		}},
+		{name: "RBAC incomplete", mutate: func(_ *d3Fixture, state *d3KubeAPI, _ *d3RecordingAudit) {
+			state.rbacIncomplete.Store(true)
 		}},
 		{name: "Critical Audit intent not confirmed", mutate: func(_ *d3Fixture, _ *d3KubeAPI, recorder *d3RecordingAudit) {
 			recorder.failIntent.Store(true)
