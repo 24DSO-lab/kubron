@@ -85,6 +85,7 @@ func TestAppRPCWithoutLogin(t *testing.T) {
 
 // TestLegacyScaleRPCMethodsAreDenied proves Web cannot reach the interactive-connection
 // scaling methods. These methods remain bound for Desktop compatibility, but fail closed.
+// Keep the methods explicitly denied even if the RPC allowlist is refactored later.
 func TestLegacyScaleRPCMethodsAreDenied(t *testing.T) {
 	dispatcher, err := NewAppDispatcher(app.NewApp(nil))
 	if err != nil {
