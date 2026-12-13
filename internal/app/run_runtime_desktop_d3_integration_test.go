@@ -703,7 +703,7 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalSucceeded, ResourceRevision: 2},
 			}); err != nil { f.t.Fatal(err) }
-		}}
+		}},
 		{name: "credential Audit EventID mismatch", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
@@ -711,7 +711,7 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			}); err != nil {
 				f.t.Fatal(err)
 			}
-		}},,
+		}},
 		{name: "credential Audit missing", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: audit.ErrCriticalNotFound,
