@@ -225,12 +225,12 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			}
 			_ = json.NewEncoder(w).Encode(authorizationv1.SelfSubjectAccessReview{
 				TypeMeta: metav1.TypeMeta{APIVersion: "authorization.k8s.io/v1", Kind: "SelfSubjectAccessReview"},
-				Status: authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: evaluationError},
+				Status:   authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: evaluationError},
 			})
 		case strings.Contains(r.URL.Path, "/horizontalpodautoscalers"):
 			_ = json.NewEncoder(w).Encode(autoscalingv1.HorizontalPodAutoscalerList{
 				TypeMeta: metav1.TypeMeta{APIVersion: "autoscaling/v1", Kind: "HorizontalPodAutoscalerList"},
-				Items: []autoscalingv1.HorizontalPodAutoscaler{},
+				Items:    []autoscalingv1.HorizontalPodAutoscaler{},
 			})
 		case strings.HasSuffix(r.URL.Path, "/deployments/api/scale") && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(d3Scale(state))
@@ -419,7 +419,7 @@ users:
 	}
 	key := credential.Key{ClusterID: d3ClusterID, Scope: credential.ScopePrincipal, Principal: principal.Ref, BindingID: binding.ID}
 	if _, err := graph.Credentials.Put(ctx, credential.Record{
-		Meta: credential.Meta{Key: key, Kind: credential.KindOIDC, LastAuditEventID: d3CredentialEvent},
+		Meta:   credential.Meta{Key: key, Kind: credential.KindOIDC, LastAuditEventID: d3CredentialEvent},
 		Secret: []byte("d3-opaque-principal-credential"),
 	}, 0); err != nil {
 		t.Fatalf("persist technical credential: %v", err)
@@ -441,8 +441,8 @@ users:
 	}
 	grant, err := grantService.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: actor, Principal: principal.Ref,
-		Actions: []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
-		Targets: authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		Actions:   []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
+		Targets:   authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
 		ExpiresAt: time.Now().UTC().Add(time.Hour), MutationID: "d3-grant-create",
 	})
 	if err != nil {
@@ -463,7 +463,7 @@ users:
 		ID: d3SnapshotID, GroupID: group.ID, GroupRevision: group.Revision,
 		Owner: target.OrganizationOwner(target.LocalOrgID), RequestedBy: targetActor, ResolvedAt: time.Now().UTC(),
 		Coverage: []target.ClusterCoverage{{ClusterID: d3ClusterID, Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners: []target.OwnerObservation{{ClusterID: d3ClusterID, Owner: target.OrganizationOwner(target.LocalOrgID)}},
+		Owners:   []target.OwnerObservation{{ClusterID: d3ClusterID, Owner: target.OrganizationOwner(target.LocalOrgID)}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
 			ClusterID: d3ClusterID, Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments",
 			Namespace: "production", Name: "api", UID: "deployment-uid-d3",
@@ -529,12 +529,31 @@ users:
 		t.Fatalf("restore initiating Desktop session: %v", err)
 	}
 
-	runID := rrCreateRunIn(t, graph.Runs, committed)
+	runID := d3CreateRunIn(t, graph, committed)
 	f := &d3Fixture{t: t, app: a, user: user, actor: actor, identities: ids, broker: broker,
 		grantService: grantService, grant: grant, principal: principal, binding: binding,
 		group: group, snapshot: snapshot, committed: committed, runID: runID}
 	t.Cleanup(func() { a.shutdown(context.Background()) })
 	return f
+}
+
+func d3CreateRunIn(t *testing.T, graph *phase3file.Store, p plan.Plan) string {
+	t.Helper()
+	svc, err := run.NewCreateRunService(run.CreateRunServiceDeps{
+		Plans: graph.Plans, Authorizer: rrAllowCreate{}, Actions: rrAllowCreate{},
+		Runs: graph.Runs, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatalf("compose Run creation service with production Plan repository: %v", err)
+	}
+	created, err := svc.CreateRun(context.Background(), run.CreateRunCommand{
+		Owner: p.Owner, PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Provenance: p.Payload.Provenance,
+		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "d3-run-create",
+	})
+	if err != nil {
+		t.Fatalf("create Run using the committed Plan and persisted human Approval: %v", err)
+	}
+	return string(created.Run().ID())
 }
 
 func (f *d3Fixture) currentActor() identity.ActorRef {
