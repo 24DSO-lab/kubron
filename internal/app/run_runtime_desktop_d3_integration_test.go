@@ -83,10 +83,21 @@ func (d3GrantAdmin) AuthorizeDelegationAdmin(context.Context, identity.ActorRef,
 
 type d3CountingScaleAdapter struct {
 	*scale.ScaleAdapter
+	auditConfirmed func() bool
+	preflights atomic.Int32
 	dispatches atomic.Int32
+	orderViolations atomic.Int32
+}
+
+func (a *d3CountingScaleAdapter) PreflightDeploymentScale(ctx context.Context, call engine.ActionCall) (engine.DeploymentScalePreflight, error) {
+	a.preflights.Add(1)
+	return a.ScaleAdapter.PreflightDeploymentScale(ctx, call)
 }
 
 func (a *d3CountingScaleAdapter) Dispatch(ctx context.Context, call engine.ActionCall) (engine.InvocationResult, error) {
+	if a.preflights.Load() == 0 || a.auditConfirmed == nil || !a.auditConfirmed() {
+		a.orderViolations.Add(1)
+	}
 	a.dispatches.Add(1)
 	return a.ScaleAdapter.Dispatch(ctx, call)
 }
@@ -474,7 +485,7 @@ func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*h
 	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client}}
 	provider, err := f.app.newDesktopPlanBoundClientProvider(f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph(), manager)
 	if err != nil { t.Fatalf("compose production Plan-bound Client Provider: %v", err) }
-	adapter := &d3CountingScaleAdapter{ScaleAdapter: scale.NewScaleAdapter(provider,
+	adapter := &d3CountingScaleAdapter{auditConfirmed: confirmed, ScaleAdapter: scale.NewScaleAdapter(provider,
 		desktopPlanSnapshotResolver{graph: f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()})}
 	registry, err := production.NewRegistry(production.Entry{
 		Action: plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
@@ -496,7 +507,7 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 	})
 	f.app.stopRunRuntime()
 
-	if got := adapter.dispatches.Load(); got != 1 {
+	if got := adapter.preflights.Load(); got != 1 {\n\t\tt.Fatalf("ActionPreflight calls = %d, want exactly one", got)\n\t}\n\tif got := adapter.orderViolations.Load(); got != 0 {\n\t\tt.Fatalf("adapter ordering violations = %d", got)\n\t}\n\tif got := adapter.dispatches.Load(); got != 1 {
 		t.Fatalf("typed Scale Adapter Dispatch calls = %d, want exactly one", got)
 	}
 	if got := state.updates.Load(); got != 1 {
@@ -527,7 +538,7 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 			t.Fatalf("Kubernetes Client Provider used a different identity or credential version: %+v", p)
 		}
 	}
-	if rrRunState(t, f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Runs, f.committed.Owner, f.runID) != run.RunSucceeded {
+	if f.committed.Payload.Provenance.Initiator.ID != f.user.ID || f.committed.Payload.Identities[0].PrincipalRef == f.user.ID {\n\t\tt.Fatal("Plan did not preserve a local initiator distinct from the technical Execution Identity")\n\t}\n\tif rrRunState(t, f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Runs, f.committed.Owner, f.runID) != run.RunSucceeded {
 		t.Fatal("Run did not reach succeeded after independent result verification")
 	}
 }
@@ -587,7 +598,7 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			})
 			if err != nil { f.t.Fatal(err) }
 		}},
-		{name: "Delegation revoked or no longer valid", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
+		{name: "Grant/Delegation evaluator denies", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			f.app.planGrantEvaluator = d3DenyGrantEvaluator{Evaluator: f.app.planGrantEvaluator}
 		}},
 		{name: "target Group revision changed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
