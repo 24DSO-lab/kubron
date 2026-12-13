@@ -262,7 +262,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	credentialKey := credential.Key{ClusterID: d3ClusterID, Scope: credential.ScopePrincipal,
 		Principal: principal.Ref, BindingID: binding.ID}
 	if _, err := pg.Credentials().Put(ctx, credential.Record{
-		Meta: credential.Meta{Key: credentialKey, Kind: credential.KindStatic, LastAuditEventID: credentialEvent},
+		Meta: credential.Meta{Key: credentialKey, Kind: credential.KindOIDC, LastAuditEventID: credentialEvent},
 		Secret: []byte("web-d3-static-credential"),
 	}, 0); err != nil {
 		t.Fatalf("persist Web technical credential: %v", err)
@@ -384,8 +384,9 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 			created.Run().State(), len(created.Steps()))
 	}
 
-	broker := webRuntimeBroker(t, pg, identities)
-	defer broker.Close()
+	brokerService := webRuntimeBroker(t, pg, identities)
+	defer brokerService.Close()
+	broker := &d3Broker{Service: brokerService}
 	recorder := &d3RecordingAudit{CriticalRecorder: pg.CriticalRecorder()}
 	server, client, kubeState := newD3KubeAPI(t, recorder.actionConfirmed.Load)
 	defer server.Close()
