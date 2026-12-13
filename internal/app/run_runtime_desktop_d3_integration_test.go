@@ -548,7 +548,7 @@ func d3CreateRunIn(t *testing.T, graph *phase3file.Store, p plan.Plan) string {
 	}
 	created, err := svc.CreateRun(context.Background(), run.CreateRunCommand{
 		Owner: p.Owner, PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Provenance: p.Payload.Provenance,
-		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "d3-run-create",
+		RequestedBy: p.Payload.Provenance.Initiator, IdempotencyKey: "d3-run-create",
 	})
 	if err != nil {
 		t.Fatalf("create Run using the committed Plan and persisted human Approval: %v", err)
