@@ -623,9 +623,16 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 		select {
 		case <-ticker.C:
 		case <-deadline.C:
-			t.Fatalf("timed out waiting for D3 Desktop Run: state=%s run=%+v adapter_preflights=%d adapter_dispatches=%d kube_updates=%d reviewer_calls=%d client_identities=%+v",
-				current.State(), current, adapter.preflights.Load(), adapter.dispatches.Load(),
-				state.updates.Load(), len(reviewer.snapshot()), adapter.clients.snapshot())
+			step, stepErr := runs.GetStep(context.Background(), f.committed.Owner, current.StepIDs()[0])
+			if stepErr != nil {
+				t.Fatalf("timed out waiting for D3 Desktop Run: state=%s run=%+v step_read_error=%v adapter_preflights=%d adapter_dispatches=%d kube_updates=%d reviewer_calls=%d client_identities=%+v",
+					current.State(), current, stepErr, adapter.preflights.Load(), adapter.dispatches.Load(),
+					state.updates.Load(), len(reviewer.snapshot()), adapter.clients.snapshot())
+			}
+			t.Fatalf("timed out waiting for D3 Desktop Run: state=%s run=%+v step_state=%s step_result_code=%s step_unknown_reason=%s adapter_preflights=%d adapter_dispatches=%d kube_updates=%d reviewer_calls=%d client_identities=%+v",
+				current.State(), current, step.State(), step.ResultCode(), step.UnknownReasonCode(),
+				adapter.preflights.Load(), adapter.dispatches.Load(), state.updates.Load(),
+				len(reviewer.snapshot()), adapter.clients.snapshot())
 		}
 	}
 	f.app.stopRunRuntime()
