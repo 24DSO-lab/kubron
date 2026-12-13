@@ -175,7 +175,6 @@ func TestNewWebPlanBoundRunRuntimeUsesOnlyTheTestRegistrySeam(t *testing.T) {
 	}
 }
 
-
 // TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce proves that the Web
 // Worker reloads a committed PostgreSQL Plan, re-resolves its technical identity and credential,
 // performs the Plan-bound Kubernetes RBAC review, confirms Critical Audit intent, and dispatches
@@ -260,7 +259,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	credentialKey := credential.Key{ClusterID: d3ClusterID, Scope: credential.ScopePrincipal,
 		Principal: principal.Ref, BindingID: binding.ID}
 	if _, err := pg.Credentials().Put(ctx, credential.Record{
-		Meta: credential.Meta{Key: credentialKey, Kind: credential.KindOIDC, LastAuditEventID: credentialEvent},
+		Meta:   credential.Meta{Key: credentialKey, Kind: credential.KindOIDC, LastAuditEventID: credentialEvent},
 		Secret: []byte("web-d3-static-credential"),
 	}, 0); err != nil {
 		t.Fatalf("persist Web technical credential: %v", err)
@@ -287,7 +286,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 		ID: "web-d3-snapshot", GroupID: group.ID, GroupRevision: group.Revision,
 		Owner: target.OrganizationOwner(pg.OrgID()), RequestedBy: targetActor, ResolvedAt: time.Now().UTC(),
 		Coverage: []target.ClusterCoverage{{ClusterID: d3ClusterID, Outcome: target.OutcomeComplete, Targets: 1}},
-		Owners: []target.OwnerObservation{{ClusterID: d3ClusterID, Owner: target.OrganizationOwner(pg.OrgID())}},
+		Owners:   []target.OwnerObservation{{ClusterID: d3ClusterID, Owner: target.OrganizationOwner(pg.OrgID())}},
 		Targets: []target.ResolvedTarget{{Identity: target.TargetIdentity{
 			ClusterID: d3ClusterID, Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments",
 			Namespace: "production", Name: "api", UID: "deployment-uid-d3",
@@ -329,8 +328,8 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	}
 	if _, err := grantService.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: actor, Principal: principal.Ref,
-		Actions: []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
-		Targets: authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{d3ClusterID}},
+		Actions:   []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
+		Targets:   authorization.TargetScope{OrgID: pg.OrgID(), ClusterIDs: []string{d3ClusterID}},
 		ExpiresAt: time.Now().UTC().Add(time.Hour), MutationID: "web-d3-grant-create",
 	}); err != nil {
 		t.Fatalf("create Web action-specific technical Grant: %v", err)
@@ -396,7 +395,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 		ScaleAdapter: scale.NewScaleAdapter(recordingProvider, webWorkerSnapshots{pg: pg}),
 	}
 	registry, err := production.NewRegistry(production.Entry{
-		Action: plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
+		Action:  plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
 		Adapter: adapter,
 	})
 	if err != nil {
