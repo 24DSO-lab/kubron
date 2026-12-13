@@ -409,15 +409,21 @@ users:
 		PrincipalKind: string(principal.Ref.Kind), PrincipalID: principal.Ref.ID, OrgID: target.LocalOrgID,
 		ClusterID: d3ClusterID, Action: "credential.provision", ResourceType: "principal-credential",
 		ResourceID: binding.ID, OccurredAt: time.Now().UTC(),
-	}); err != nil { t.Fatalf("append credential Critical Audit intent: %v", err) }
+	}); err != nil {
+		t.Fatalf("append credential Critical Audit intent: %v", err)
+	}
 	if err := a.criticalAudit.AppendOutcome(ctx, audit.CriticalOutcome{
 		EventID: d3CredentialEvent, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: time.Now().UTC(),
-	}); err != nil { t.Fatalf("append credential Critical Audit outcome: %v", err) }
+	}); err != nil {
+		t.Fatalf("append credential Critical Audit outcome: %v", err)
+	}
 	key := credential.Key{ClusterID: d3ClusterID, Scope: credential.ScopePrincipal, Principal: principal.Ref, BindingID: binding.ID}
 	if _, err := graph.Credentials.Put(ctx, credential.Record{
 		Meta: credential.Meta{Key: key, Kind: credential.KindOIDC, LastAuditEventID: d3CredentialEvent},
 		Secret: []byte("d3-opaque-principal-credential"),
-	}, 0); err != nil { t.Fatalf("persist technical credential: %v", err) }
+	}, 0); err != nil {
+		t.Fatalf("persist technical credential: %v", err)
+	}
 	binding, err = ids.ActivateBinding(ctx, identity.BindingTransitionRequest{
 		Actor: actor, Principal: principal.Ref, ClusterID: d3ClusterID,
 		ExpectedRevision: binding.Revision, MutationID: "d3-binding-activate",
@@ -514,7 +520,9 @@ users:
 	}
 	if _, err := a.AppendPlanApproval(PlanApprovalInput{
 		PlanID: committed.ID, Decision: plan.DecisionApprove, IdempotencyKey: "d3-plan-approval",
-	}); err != nil { t.Fatalf("append distinct human Plan approval: %v", err) }
+	}); err != nil {
+		t.Fatalf("append distinct human Plan approval: %v", err)
+	}
 	// The Plan is approved by a distinct administrator; restore the initiating session
 	// before starting the process-owned Desktop runtime.
 	if _, err := a.auth.Login(ctx, "admin", d3AdminPassword); err != nil {
@@ -690,19 +698,25 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalFailed, ResourceRevision: 1},
-			}); err != nil { f.t.Fatal(err) }
+			}); err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "credential Audit unknown", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalUnknown, ResourceRevision: 1},
-			}); err != nil { f.t.Fatal(err) }
+			}); err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "credential Audit revision mismatch", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent,
 				outcome: audit.CriticalOutcome{EventID: d3CredentialEvent, Result: audit.CriticalSucceeded, ResourceRevision: 2},
-			}); err != nil { f.t.Fatal(err) }
+			}); err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "credential Audit EventID mismatch", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
@@ -715,12 +729,16 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 		{name: "credential Audit missing", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: audit.ErrCriticalNotFound,
-			}); err != nil { f.t.Fatal(err) }
+			}); err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "credential Audit storage unavailable", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			if err := f.broker.ConfigurePrincipalIdentity(f.identities, d3AuditOverride{
 				CriticalRecorder: f.app.criticalAudit, eventID: d3CredentialEvent, err: errors.New("audit storage unavailable"),
-			}); err != nil { f.t.Fatal(err) }
+			}); err != nil {
+				f.t.Fatal(err)
+			}
 		}},
 		{name: "Grant revoked", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			_, err := f.grantService.RevokeGrant(context.Background(), authorization.RevokeGrantRequest{
