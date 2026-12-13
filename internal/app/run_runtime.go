@@ -77,7 +77,7 @@ type runRuntimeParts struct {
 	WrapAudit      func(audit.CriticalRecorder) audit.CriticalRecorder
 	WrapInspector  func(worker.Inspector) worker.Inspector
 	// Release runs after the worker has stopped (for example, releasing a process lock).
-	Release        func() error
+	Release func() error
 }
 
 // RunRuntime is the Run Engine runtime of one process: one Engine, one worker supervisor and a
@@ -146,8 +146,8 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	}
 	eng, err := engine.New(engine.Dependencies{
 		Repository: engineRepository, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
-		Preflight:  registry.Preflight(),
-		Audit:      criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
+		Preflight: registry.Preflight(),
+		Audit: criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
 	})
 	if err != nil {
 		return nil, err
@@ -161,10 +161,10 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		return nil, err
 	}
 	sup, err := worker.New(worker.Config{
-		Executor:      eng, Inspector: inspector, Source: parts.Runs,
-		WorkerID:      workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
+		Executor: eng, Inspector: inspector, Source: parts.Runs,
+		WorkerID: workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
 		RecoveryLease: tuning.RecoveryLease,
-		OnError:       func(ref run.WorkRef, err error) {
+		OnError: func(ref run.WorkRef, err error) {
 			slog.Warn("run engine worker", "mode", parts.Mode, "run", string(ref.RunID), "error", err)
 		},
 	})
@@ -241,22 +241,22 @@ func newWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, registr
 // DesktopRunRuntimeDeps are the already-open Desktop components the runtime is built on.
 type DesktopRunRuntimeDeps struct {
 	// testRegistry is an unexported integration-test seam. Production composition always uses Production().
-	testRegistry   *production.Registry
+	testRegistry *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
 	// application process and is released by the application only after Stop has returned.
-	Graph          *phase3file.Store
+	Graph *phase3file.Store
 	// CurrentUser is the local sign-in state used only to recheck the Plan's local-user binding.
-	CurrentUser    func() (*auth.UserInfo, error)
+	CurrentUser func() (*auth.UserInfo, error)
 	// UserStore provides session-independent access to local-user info for background fact revalidation.
-	UserStore      interface {
+	UserStore interface {
 		GetLocalUserForBackgroundCheck(userID string) (*auth.LocalUserInfo, error)
 	}
 	// Autonomy is the PolicyLister+PolicyRepository for autonomy policy revalidation.
-	Autonomy       AutonomyPolicyLister
+	Autonomy AutonomyPolicyLister
 	// Profiles is the ProfileLister+ProfileRepository for autonomy profile revalidation.
-	Profiles       AutonomyProfileLister
+	Profiles AutonomyProfileLister
 	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
-	Bindings       AutonomyBindingLister
+	Bindings AutonomyBindingLister
 	Recorder       audit.CriticalRecorder
 	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
 	// It is optional only for non-Scale configurations; Scale is denied without it.
@@ -300,22 +300,22 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		return runRuntimeParts{}, err
 	}
 	fenceValidator := plan.SharedFenceRevisionValidator{
-		Coordinator:       g.Coord,
-		CurrentUser:       d.CurrentUser,
-		RequireLocalUser:  true,
-		CatalogVersion:    func() (string, error) { return catalogVersion, nil },
+		Coordinator: g.Coord,
+		CurrentUser: d.CurrentUser,
+		RequireLocalUser: true,
+		CatalogVersion: func() (string, error) { return catalogVersion, nil },
 		// Execution-time: each domain is proven individually by the revalidator below.
 		SkipFenceRevision: true,
 	}
 	// Per-fact revalidator for full 7-domain + catalog + autonomy validation against phase3file graph.
 	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
-		Graph:          g,
-		UserStore:      d.UserStore,
+		Graph: g,
+		UserStore: d.UserStore,
 		CatalogVersion: catalogVersion,
 		FenceValidator: fenceValidator,
-		Autonomy:       d.Autonomy,
-		Profiles:       d.Profiles,
-		Bindings:       d.Bindings,
+		Autonomy: d.Autonomy,
+		Profiles: d.Profiles,
+		Bindings: d.Bindings,
 	})
 	inner, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {
