@@ -31,6 +31,7 @@ type IdentityRecords interface {
 
 type PrincipalCredentialLister interface {
 	ListPrincipal(context.Context, identity.PrincipalRef) ([]credential.Meta, error)
+	ListPrincipalForCluster(context.Context, identity.PrincipalRef, string, string) ([]credential.Meta, error)
 }
 
 // TrustedResolver composes the existing identity domain and credential broker metadata API.
@@ -115,21 +116,14 @@ func (r *TrustedResolver) ResolvePlanIdentityBinding(ctx context.Context, owner 
 		currentBinding.State != identity.BindingActive {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
-	metas, err := r.credentials.ListPrincipal(ctx, principal)
+	metas, err := r.credentials.ListPrincipalForCluster(ctx, principal, clusterID, currentBinding.ID)
 	if err != nil {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, fmt.Errorf("plan identity: resolve credential metadata: %w", err)
 	}
-	var meta *credential.Meta
-	for i := range metas {
-		m := &metas[i]
-		if m.ClusterID != clusterID || m.BindingID != currentBinding.ID {
-			continue
-		}
-		if meta != nil {
-			return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
-		}
-		meta = m
+	if len(metas) != 1 {
+		return plan.IdentityBinding{}, identity.PrincipalRef{}, ErrIdentityMismatch
 	}
+	meta := &metas[0]
 	if meta == nil {
 		return plan.IdentityBinding{}, identity.PrincipalRef{}, credential.ErrNotFound
 	}
