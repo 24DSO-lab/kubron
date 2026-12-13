@@ -81,12 +81,21 @@ func bindPostgresPlanCatalog(pg *pgstore.Store, catalog *actioncatalog.Catalog) 
 	if err != nil || pg.SetPlanCatalogVersion(version) != nil {
 		return plan.ErrUnavailable
 	}
-	return pg.SetPlanActionFactsResolver(func(operationID, actionID string) (bool, error) {
+	if err := pg.SetPlanActionFactsResolver(func(operationID, actionID string) (bool, error) {
 		facts, err := catalog.ActionFactsForIDs(operationID, actionID)
 		if err != nil || facts.Historical {
 			return false, plan.ErrUnavailable
 		}
-		return facts.Execution == actioncatalog.ExecutionMutating, nil
+		// "destructive" in the Grant contract means a destructive Action, not merely a mutating one:
+		// the Catalog's Risk.Destructive flag decides. Phase 5 eligibility of a mutating Action is
+		// enforced separately by the Action validator below, never inferred from this flag.
+		return facts.Risk.Destructive, nil
+	}); err != nil {
+		return err
+	}
+	return pg.SetPlanActionValidator(func(payload plan.OperationPayload, in plan.ActionInput,
+		resolved target.ResolvedTarget, approvals plan.ApprovalRequirements) error {
+		return plan.ValidateCommitAction(catalog, payload, in, resolved, approvals)
 	})
 }
 

@@ -29,6 +29,7 @@ type PlanRepository struct {
 	s                   *Store
 	catalogVersion      string
 	actionFactsResolver func(operationID, actionID string) (bool, error)
+	actionValidator     PlanActionValidator
 }
 
 // ValidateForExecution re-validates, read-only and in one consistent snapshot, every durable
@@ -47,7 +48,7 @@ func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.Ow
 		return plan.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver); err != nil {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return err
 	}
 	return validatePlanTargetSnapshot(ctx, tx, owner, p)
@@ -68,7 +69,8 @@ func (s *Store) PlanRepository() (*PlanRepository, error) {
 	if s == nil || s.pool == nil || s.ready() != nil {
 		return nil, ErrNotInitialized
 	}
-	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion, actionFactsResolver: s.planActionFactsResolver}, nil
+	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion, actionFactsResolver: s.planActionFactsResolver,
+		actionValidator: s.planActionValidator}, nil
 }
 
 func ownerArgs(o plan.OwnerScope) (string, string, string) {
@@ -199,7 +201,7 @@ func readPlanAutonomyHead(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope,
 	return revision, lifecycle, ownerKind, ownerTeamID, nil
 }
 
-func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, catalogVersion string, actionFactsResolver func(string, string) (bool, error)) error {
+func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, catalogVersion string, actionFactsResolver func(string, string) (bool, error), actionValidator PlanActionValidator) error {
 	targetID := p.Payload.Target.TargetGroupID
 	targetRevision := p.Payload.Target.TargetGroupRevision
 	if targetID == "" || targetRevision == 0 {
@@ -553,7 +555,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	if len(seen) != len(expected) {
 		return fmt.Errorf("%w: revision vector incomplete: seen=%d expected=%d", plan.ErrUnavailable, len(seen), len(expected))
 	}
-	if err := validatePlanAuthorizationCoverage(ctx, tx, owner, p, principalBindings, validGrants, validDelegations, actionFactsResolver); err != nil {
+	if err := validatePlanAuthorizationCoverage(ctx, tx, owner, p, principalBindings, validGrants, validDelegations, actionFactsResolver, actionValidator); err != nil {
 		return err
 	}
 	if err := validatePlanAutonomyCompleteness(ctx, tx, owner, p); err != nil {
@@ -802,8 +804,8 @@ func snapshotClusterOwner(snapshot target.TargetSnapshot, clusterID string) (tar
 
 func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan,
 	principals map[string]identity.PrincipalRef, grants []authorization.Grant,
-	delegations []authorization.Delegation, actionFactsResolver func(string, string) (bool, error)) error {
-	if actionFactsResolver == nil || len(principals) != 1 || len(p.Payload.Operation.Actions) == 0 {
+	delegations []authorization.Delegation, actionFactsResolver func(string, string) (bool, error), actionValidator PlanActionValidator) error {
+	if actionFactsResolver == nil || actionValidator == nil || len(principals) != 1 || len(p.Payload.Operation.Actions) == 0 {
 		return fmt.Errorf("%w: authorization coverage inputs resolver=%t principals=%d actions=%d", plan.ErrUnavailable, actionFactsResolver != nil, len(principals), len(p.Payload.Operation.Actions))
 	}
 	var principal identity.PrincipalRef
@@ -965,10 +967,11 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		if destructive {
 			return plan.ErrForbidden
 		}
-		input := map[string]any{}
-		if err := json.Unmarshal(actionInput.CanonicalInputs, &input); err != nil ||
-			input["kind"] != t.Kind || input["namespace"] != t.Namespace || input["name"] != t.Name {
-			return plan.ErrConflict
+		// Target Identity is the committed Snapshot's resolved target (UID-bound), never the Action
+		// Inputs. The validator re-checks Phase 5 eligibility, strict Catalog inputs (incl. cross-field
+		// rules and digest), target constraints and the Approval floor; it never calls an Adapter.
+		if err := actionValidator(p.Payload.Operation, actionInput, resolved, p.Payload.Approvals); err != nil {
+			return err
 		}
 		if principal.Kind == identity.PrincipalService && teamID != "" {
 			var matching []authorization.Delegation
@@ -1214,7 +1217,7 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	if fence != req.ExpectedRevisions.FenceRevision {
 		return plan.CommitReceipt{}, plan.ErrConflict
 	}
-	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver); err != nil {
+	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return plan.CommitReceipt{}, err
 	}
 	if err = validatePlanTargetSnapshot(ctx, tx, req.Owner, req.Plan); err != nil {

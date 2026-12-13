@@ -341,6 +341,9 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetPlanActionValidator(legacyDiagnosticPlanActionValidator); err != nil {
+		t.Fatal(err)
+	}
 	p := plan.Plan{ID: id, Owner: owner, Digest: digest, Payload: payload, CommittedAt: now, AuditEventID: auditID}
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
@@ -1116,7 +1119,7 @@ func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T
 	}
 	if err := validatePlanRevisionVector(ctx, diagnosticTx, teamOwner, p, p.Payload.CatalogVersion, func(string, string) (bool, error) {
 		return false, nil
-	}); err != nil {
+	}, legacyDiagnosticPlanActionValidator); err != nil {
 		t.Fatalf("Team revision vector validation: %v", err)
 	}
 	_ = diagnosticTx.Rollback(ctx)
@@ -1637,7 +1640,7 @@ func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTar
 		t.Fatal(err)
 	}
 	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion,
-		func(string, string) (bool, error) { return false, nil }); !errors.Is(err, plan.ErrConflict) {
+		func(string, string) (bool, error) { return false, nil }, legacyDiagnosticPlanActionValidator); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("Plan accepted unrelated Team delegation provenance: got %v, want conflict", err)
 	}
 }
@@ -1875,7 +1878,7 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver); !errors.Is(err, plan.ErrConflict) {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("stale Team Policy revision after successful commit = %v, want conflict", err)
 	}
 }
@@ -2050,7 +2053,7 @@ func TestPostgresTeamPlanRevisionVectorRejectsAutonomyFactOwnedByAnotherTeam(t *
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver); !errors.Is(err, plan.ErrConflict) {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("foreign Team autonomy fact was accepted for Team Plan: %v", err)
 	}
 }
@@ -2071,7 +2074,7 @@ func TestPostgresTeamPlanRevisionVectorRejectsAmbiguousAutonomyFactOwner(t *test
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver); !errors.Is(err, plan.ErrConflict) {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("ambiguous Organization/Team autonomy ID was accepted: %v", err)
 	}
 }
@@ -2288,4 +2291,18 @@ func TestPostgresTeamPlanCanUseOrganizationOwnedClusterWithOrganizationGrant(t *
 		owner, clusterOwner, identity.PrincipalService,
 	)
 	commitPGPlan(t, s, p, owner, requestDigest, "team-plan-organization-cluster-key")
+}
+
+// legacyDiagnosticPlanActionValidator keeps the pre-Phase-5 semantics for the synthetic diagnostic
+// Plans used by the revision-vector tests: the Action Inputs name the same object as the Snapshot.
+// Phase 5 mutating Actions are covered by the Catalog-backed validator tests, not by this helper.
+func legacyDiagnosticPlanActionValidator(_ plan.OperationPayload, in plan.ActionInput,
+	resolved target.ResolvedTarget, _ plan.ApprovalRequirements) error {
+	input := map[string]any{}
+	if err := json.Unmarshal(in.CanonicalInputs, &input); err != nil ||
+		input["kind"] != resolved.Identity.Kind || input["namespace"] != resolved.Identity.Namespace ||
+		input["name"] != resolved.Identity.Name {
+		return plan.ErrConflict
+	}
+	return nil
 }
