@@ -460,7 +460,7 @@ func (s *Service) ListPrincipalForCluster(ctx context.Context, principal identit
 			}
 			return nil, ErrAuditUnavailable
 		}
-		if outcome.Result != audit.CriticalSucceeded {
+		if outcome.EventID != meta.LastAuditEventID || outcome.Result != audit.CriticalSucceeded {
 			return nil, ErrCredentialUnconfirmed
 		}
 		// The audit outcome must confirm exactly this credential version. A rotation that
