@@ -126,7 +126,7 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 	if snapshotClusterOwner.Validate() != nil || snapshotClusterOwner != clusterOwnerScope {
 		return TrustedPlanFacts{}, ErrConflict
 	}
-	identityBinding, principal, identityRevisions, err := r.resolveTechnicalIdentity(ctx, owner, clusterOwnerScope, tid.ClusterID, now)
+	identityBinding, principal, identityRevisions, err := r.resolveTechnicalIdentity(ctx, owner, clusterOwnerScope, tid.ClusterID, selection.PrincipalRef, now)
 	if err != nil {
 		return TrustedPlanFacts{}, err
 	}
@@ -454,7 +454,7 @@ func encodeTechnicalPrincipal(ref identity.PrincipalRef) (string, error) {
 }
 
 func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Context, owner OwnerScope,
-	clusterOwner target.OwnerScope, clusterID string, now time.Time) (IdentityBinding, identity.PrincipalRef, []Revision, error) {
+	clusterOwner target.OwnerScope, clusterID, selector string, now time.Time) (IdentityBinding, identity.PrincipalRef, []Revision, error) {
 	owners := []identity.OwnerScope{}
 	if clusterOwner.Kind == target.OwnerTeam &&
 		(owner.Kind == OwnerOrganization || owner.TeamID == clusterOwner.TeamID) {
@@ -535,6 +535,13 @@ func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Conte
 				active.Principal != resolved.Ref || active.ClusterID != clusterID ||
 				active.Revision != clusterBindings[0].Revision || active.State != identity.BindingActive {
 				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+			}
+			// The client-supplied selector only narrows the trusted candidate set (parity with
+			// Desktop); it never names an identity the trusted stores did not already surface.
+			if selector != "" {
+				if encoded, encErr := encodeTechnicalPrincipal(resolved.Ref); encErr != nil || encoded != selector {
+					continue
+				}
 			}
 			candidates = append(candidates, candidate{identity: resolved, binding: active})
 		}

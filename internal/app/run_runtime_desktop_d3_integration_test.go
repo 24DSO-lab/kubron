@@ -202,6 +202,7 @@ type d3KubeAPI struct {
 	rbacChecks          atomic.Int32
 	rbacError           atomic.Bool
 	rbacIncomplete      atomic.Bool
+	ignoreUpdate        atomic.Bool
 	auditConfirmed      func() bool
 	unconfirmedDispatch atomic.Int32
 }
@@ -245,7 +246,9 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 				http.Error(w, "invalid Scale", http.StatusBadRequest)
 				return
 			}
-			state.replicas.Store(requested.Spec.Replicas)
+			if !state.ignoreUpdate.Load() {
+				state.replicas.Store(requested.Spec.Replicas)
+			}
 			state.resourceVersion.Add(1)
 			state.updates.Add(1)
 			_ = json.NewEncoder(w).Encode(d3Scale(state))

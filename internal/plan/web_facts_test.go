@@ -280,7 +280,7 @@ func TestWebTechnicalIdentityUsesIndependentTeamOwnerForOrganizationPlan(t *test
 		context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"},
 		target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"},
-		"cluster-1", time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
+		"cluster-1", "", time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
 	)
 	if err != nil {
 		t.Fatalf("TeamPrincipal on its own Team target in Organization Plan: %v", err)
@@ -303,7 +303,7 @@ func TestWebTechnicalIdentityRejectsCredentialForDifferentPrincipal(t *testing.T
 		context.Background(),
 		OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"},
 		target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"},
-		"cluster-1", time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
+		"cluster-1", "", time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC),
 	)
 	if err != ErrForbidden {
 		t.Fatalf("foreign credential principal must fail closed, got %v", err)
