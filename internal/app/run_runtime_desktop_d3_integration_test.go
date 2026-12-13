@@ -506,9 +506,14 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 		}},
 		{name: "binding revoked", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
 			_, err := f.identities.RevokeBinding(context.Background(), identity.BindingTransitionRequest{
-				Actor: f.actor, Principal: f.principal.Ref, ClusterID: d3ClusterID,
+				Actor: f.currentActor(), Principal: f.principal.Ref, ClusterID: d3ClusterID,
 				ExpectedRevision: f.binding.Revision, MutationID: "d3-binding-revoke",
 			})
+			if err != nil { f.t.Fatal(err) }
+		}},
+		{name: "principal revision changed", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
+			_, err := f.identities.UpdateDisplayName(context.Background(), f.currentActor(), f.principal.Ref,
+				f.principal.Revision, "desktop-d3-service-renamed", "d3-principal-rename")
 			if err != nil { f.t.Fatal(err) }
 		}},
 		{name: "credential version mismatch", mutate: func(f *d3Fixture, _ *d3KubeAPI, _ *d3RecordingAudit) {
