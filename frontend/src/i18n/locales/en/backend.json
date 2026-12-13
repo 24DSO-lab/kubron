@@ -1,4 +1,6 @@
 {
+  "directKubernetesScalingIsDisabled": "direct Kubernetes scaling is disabled; use an approved Run Engine plan",
+
   "pathToKubeconfig": "path to kubeconfig",
   "kubeconfigContextDefaultsToTheCurrent": "kubeconfig context (defaults to the current one)",
   "idpUsername": "IdP username",
