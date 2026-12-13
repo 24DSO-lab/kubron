@@ -52,7 +52,7 @@ Lane F added a narrow architecture-test improvement in `internal/run/engine/prod
 - Shared Engine failure boundaries: `internal/run/engine/engine_test.go`, `phase5_contracts_test.go`, `securitygate/gate_test.go`, `internal/run/adr_compliance_test.go`.
 - Web and Desktop runtime composition: `internal/app/run_runtime_test.go`, `web_run_identity_test.go`, `run_runtime_desktop_d3_integration_test.go`.
 
-These unit/contract tests are useful evidence, but they do not close the missing Web positive composition test or the legacy Scale bypass.
+These unit/contract tests are useful evidence. The legacy direct Scale bypass is now closed by fail-closed production methods and regression tests; full positive Web Run dispatch parity remains unproven.
 
 ### CI evidence and limitations
 
@@ -78,22 +78,22 @@ At report creation these runs were still in progress. The Credential integration
 |---:|---|---|---|
 | 1 | Git scope and integration | Accepted | Base SHA recorded; all seven PRs merged; only the Lane F prompt followed #382 before this branch. |
 | 2 | Production allowlist and no bypass | Accepted | Production registry remains empty; legacy app/manager Scale methods fail closed, Web RPC denies them, and frontend no longer invokes direct Scale RPC. |
-| 3 | Shared Web/Desktop execution chain | **Blocked** | Desktop positive composition test exists; equivalent Plan-bound Web positive test is missing. |
+| 3 | Shared Web/Desktop execution chain | **Blocked** | Desktop positive dispatch exists; Web now has Plan-bound dependency composition coverage, but not a positive dispatch through persisted Plan and Web identity. |
 | 4 | Independent ownership, grants and delegation | **Blocked** | Domain resolver tests exist, but the complete cross-runtime execution matrix is not proven end-to-end in Web. |
 | 5 | Approval and Assisted provenance | **Blocked** | Shared contracts/tests exist; no positive Plan-bound Web runtime test proves the complete trusted provenance/Approval chain. |
-| 6 | Plan-bound credentials and Kubernetes RBAC | **Blocked** | Exact SSAR contract is tested; same-tuple Web execution evidence is incomplete and legacy active-credential Scale path bypasses it. |
+| 6 | Plan-bound credentials and Kubernetes RBAC | **Blocked** | Exact SSAR contract is tested; same-tuple Web execution evidence is incomplete. Legacy interactive bypass is closed. |
 | 7 | Typed Scale contract | Accepted | Typed adapter and unit tests cover target identity, UID/RV, HPA, bounded replicas/delta, preflight and fresh read. This does not authorize production execution. |
-| 8 | Audit and Phase 4 invariants | **Blocked** | Shared Engine tests and prior green CI exist, but legacy Scale mutation bypasses the Engine audit boundary. |
-| 9 | Required integration/negative tests | **Blocked** | Desktop integration and shared negative tests exist; Web positive composition parity and legacy bypass regression tests are missing. |
-| 10 | CI/evidence on candidate SHA | **Blocked** | Prior D3 tree is green; current refactor code jobs were skipped; Lane F PR checks were pending and Credential integration did not trigger. |
+| 8 | Audit and Phase 4 invariants | **Blocked** | Legacy audit bypass is closed; full Web dispatch/audit integration evidence and candidate CI are still required. |
+| 9 | Required integration/negative tests | **Blocked** | Legacy bypass regression tests and Web composition test were added; full positive Web dispatch parity is still missing. |
+| 10 | CI/evidence on candidate SHA | **Blocked** | CI, Firefox/CSP, Credential integration and CodeQL must complete successfully on the latest PR HEAD. |
 | 11 | ADR status and temporary prompts | **Blocked** | ADR-0052 still says D0 In Progress; ADR-0071 is In Progress. Do not update either or delete prompts until blockers/evidence are resolved. |
-| 12 | Defect handling | Accepted | Findings are documented with concrete files, impact and separate corrective scope; no production behavior was changed. |
-| 13 | Prohibited scope | **Blocked** | No allowlist enablement or Phase 4 changes were made, but existing interactive Scale paths violate the no-bypass requirement. |
+| 12 | Defect handling | Accepted | Findings and remediation are documented. Legacy scaling was deliberately disabled fail-closed; no Phase 4 state machine or allowlist behavior was changed. |
+| 13 | Prohibited scope | Accepted | Production allowlist remains empty; Phase 4 persistence/state machine/leases/fencing/recovery are unchanged. Legacy Scale is narrowed to fail-closed behavior. |
 | 14 | Final verdict/report | Accepted | This report records the evidence and blockers; no merge or allowlist decision is made. |
 
 ## Final verdict
 
-**Scale is NOT ready for a separate production allowlist decision.** The most immediate blocker is the already reachable legacy Scale API using the active Kubernetes connection. Before any allowlist decision, a separate production PR must close that path and prove both Web and Desktop use only the shared Engine contract. The Web positive Plan-bound integration test and exact candidate CI evidence must also be completed.
+**Scale is NOT ready for production allowlist enablement.** The legacy active-connection bypass is now closed in this same PR. Remaining blockers are a full positive Web Plan-bound dispatch test (including exact Reviewer/Client identity tuple, Approval/provenance and audit ordering) and successful CI evidence on the final candidate SHA. The production allowlist must remain empty until those conditions are met.
 
 `production.Production().Len() == 0` remains required and must remain true. No Scale Action has been added to the production allowlist. No PR was merged. ADR-0052/0071 were not changed and temporary Phase 5 prompts were not deleted because acceptance has not been reached.
 
