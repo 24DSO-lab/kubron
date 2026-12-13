@@ -289,18 +289,19 @@ func (s credentialListStubWithRecorder) ListPrincipalForCluster(ctx context.Cont
 	for _, meta := range s.metas {
 		if meta.ClusterID == clusterID && meta.BindingID == bindingID && meta.Key.Principal == principal {
 			// Simulate the audit check that ListPrincipalForCluster does.
-			if s.recorder != nil && meta.LastAuditEventID != "" {
-				outcome, err := s.recorder.GetOutcome(ctx, principal.OrgID, meta.LastAuditEventID)
-				if err != nil {
-					if errors.Is(err, audit.ErrCriticalNotFound) {
-						return nil, credential.ErrCredentialUnconfirmed
-					}
-					return nil, credential.ErrAuditUnavailable
-				}
-				if outcome.Result != audit.CriticalSucceeded {
+			if s.recorder == nil || meta.LastAuditEventID == "" {
+				return nil, credential.ErrCredentialUnconfirmed
+			}
+			outcome, err := s.recorder.GetOutcome(ctx, principal.OrgID, meta.LastAuditEventID)
+			if err != nil {
+				if errors.Is(err, audit.ErrCriticalNotFound) {
 					return nil, credential.ErrCredentialUnconfirmed
 				}
-			} else if meta.LastAuditEventID == "" {
+				return nil, credential.ErrAuditUnavailable
+			}
+			if outcome.EventID != meta.LastAuditEventID ||
+				outcome.Result != audit.CriticalSucceeded ||
+				outcome.ResourceRevision != uint64(meta.Version) {
 				return nil, credential.ErrCredentialUnconfirmed
 			}
 			out = append(out, meta)
@@ -350,12 +351,52 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 			setupRecorder: func() audit.CriticalRecorder {
 				rec := &mockCriticalRecorder{}
 				rec.outcomes = map[string]audit.CriticalOutcome{
-					auditEventID: {EventID: auditEventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: baseTime.Add(time.Second)},
+					auditEventID: {EventID: auditEventID, Result: audit.CriticalSucceeded, ResourceRevision: 5, CompletedAt: baseTime.Add(time.Second)},
 				}
 				return rec
 			},
 			setupMeta: func() credential.Meta { return baseMeta },
 			wantErr:   nil,
+		},
+		{
+			name: "audit ResourceRevision below credential version",
+			setupRecorder: func() audit.CriticalRecorder {
+				return &mockCriticalRecorder{outcomes: map[string]audit.CriticalOutcome{
+					auditEventID: {EventID: auditEventID, Result: audit.CriticalSucceeded, ResourceRevision: 4, CompletedAt: baseTime.Add(time.Second)},
+				}}
+			},
+			setupMeta: func() credential.Meta { return baseMeta },
+			wantErr: credential.ErrCredentialUnconfirmed, checkErrIs: true,
+		},
+		{
+			name: "audit ResourceRevision above credential version",
+			setupRecorder: func() audit.CriticalRecorder {
+				return &mockCriticalRecorder{outcomes: map[string]audit.CriticalOutcome{
+					auditEventID: {EventID: auditEventID, Result: audit.CriticalSucceeded, ResourceRevision: 6, CompletedAt: baseTime.Add(time.Second)},
+				}}
+			},
+			setupMeta: func() credential.Meta { return baseMeta },
+			wantErr: credential.ErrCredentialUnconfirmed, checkErrIs: true,
+		},
+		{
+			name: "zero audit ResourceRevision",
+			setupRecorder: func() audit.CriticalRecorder {
+				return &mockCriticalRecorder{outcomes: map[string]audit.CriticalOutcome{
+					auditEventID: {EventID: auditEventID, Result: audit.CriticalSucceeded, ResourceRevision: 0, CompletedAt: baseTime.Add(time.Second)},
+				}}
+			},
+			setupMeta: func() credential.Meta { return baseMeta },
+			wantErr: credential.ErrCredentialUnconfirmed, checkErrIs: true,
+		},
+		{
+			name: "audit outcome EventID mismatch",
+			setupRecorder: func() audit.CriticalRecorder {
+				return &mockCriticalRecorder{outcomes: map[string]audit.CriticalOutcome{
+					auditEventID: {EventID: "different-event", Result: audit.CriticalSucceeded, ResourceRevision: 5, CompletedAt: baseTime.Add(time.Second)},
+				}}
+			},
+			setupMeta: func() credential.Meta { return baseMeta },
+			wantErr: credential.ErrCredentialUnconfirmed, checkErrIs: true,
 		},
 		{
 			name: "absent audit (ErrCriticalNotFound) - ErrCredentialUnconfirmed",
@@ -487,7 +528,10 @@ func TestTrustedResolverAuditScenarios(t *testing.T) {
 				Kind: plan.IdentityBindingTechnical, PrincipalRef: selector, PrincipalRevision: 3,
 				CredentialBindingRef: bindingID, CredentialBindingRevision: 4, CredentialVersion: bindingVersion, ClusterID: clusterID,
 			}
-			_, err := resolver.ResolvePlanIdentity(context.Background(), owner, binding)
+			got, err := resolver.ResolvePlanIdentity(context.Background(), owner, binding)
+			if tc.wantErr != nil && got != (identity.PrincipalRef{}) {
+				t.Fatalf("failed credential audit returned an Execution Identity: %+v", got)
+			}
 			if tc.wantErr == nil {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
