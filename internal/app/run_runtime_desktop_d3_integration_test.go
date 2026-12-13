@@ -81,6 +81,16 @@ func (d3GrantAdmin) AuthorizeDelegationAdmin(context.Context, identity.ActorRef,
 	return nil
 }
 
+type d3CountingScaleAdapter struct {
+	*scale.ScaleAdapter
+	dispatches atomic.Int32
+}
+
+func (a *d3CountingScaleAdapter) Dispatch(ctx context.Context, call engine.ActionCall) (engine.InvocationResult, error) {
+	a.dispatches.Add(1)
+	return a.ScaleAdapter.Dispatch(ctx, call)
+}
+
 type d3PlanManager struct {
 	mu sync.Mutex
 	conn *k8s.ClusterConnection
@@ -458,21 +468,26 @@ func (f *d3Fixture) start(t *testing.T, state *d3KubeAPI, manager *d3PlanManager
 	return reviewer
 }
 
-func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*httptest.Server, *d3KubeAPI, *d3PlanManager, *production.Registry) {
+func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*httptest.Server, *d3KubeAPI, *d3PlanManager, *production.Registry, *d3CountingScaleAdapter) {
 	t.Helper()
 	server, client, state := newD3KubeAPI(t, confirmed)
 	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client}}
 	provider, err := f.app.newDesktopPlanBoundClientProvider(f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph(), manager)
 	if err != nil { t.Fatalf("compose production Plan-bound Client Provider: %v", err) }
-	registry, err := production.ScaleRegistry(provider, desktopPlanSnapshotResolver{graph: f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()})
+	adapter := &d3CountingScaleAdapter{ScaleAdapter: scale.NewScaleAdapter(provider,
+		desktopPlanSnapshotResolver{graph: f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()})}
+	registry, err := production.NewRegistry(production.Entry{
+		Action: plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
+		Adapter: adapter,
+	})
 	if err != nil { t.Fatalf("compose typed Scale Adapter test registry: %v", err) }
-	return server, state, manager, registry
+	return server, state, manager, registry, adapter
 }
 
 func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testing.T) {
 	f := newD3Fixture(t)
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
-	server, state, manager, registry := d3ManagerAndRegistry(t, f, recorder.confirmed.Load)
+	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.confirmed.Load)
 	defer server.Close()
 	reviewer := f.start(t, state, manager, registry, recorder)
 
@@ -481,7 +496,7 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 	})
 	f.app.stopRunRuntime()
 
-	if got := state.updates.Load(); got != 1 {
+	if got := adapter.dispatches.Load(); got != 1 {\n\t\tt.Fatalf("typed Scale Adapter Dispatch calls = %d, want exactly one", got)\n\t}\n\tif got := state.updates.Load(); got != 1 {
 		t.Fatalf("typed Scale Adapter UpdateScale calls = %d, want exactly one", got)
 	}
 	if got := state.unconfirmedDispatch.Load(); got != 0 {
@@ -604,6 +619,9 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 				return s == run.RunBlocked || s == run.RunFailed || s == run.RunUnknown
 			})
 			f.app.stopRunRuntime()
+			if got := adapter.dispatches.Load(); got != 0 {
+				t.Fatalf("negative scenario %q invoked typed Adapter Dispatch %d time(s)", tc.name, got)
+			}
 			if got := state.updates.Load(); got != 0 {
 				t.Fatalf("negative scenario %q dispatched typed Adapter %d time(s)", tc.name, got)
 			}
