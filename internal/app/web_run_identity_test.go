@@ -10,6 +10,7 @@ import (
 	"errors"
 	"testing"
 	"time"
+	"strings"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -17,7 +18,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
-	"github.com/24DSO-lab/kubron/internal/engine"
+	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
