@@ -85,7 +85,7 @@ At report creation these runs were still in progress. The Credential integration
 | 7 | Typed Scale contract | Accepted | Typed adapter and unit tests cover target identity, UID/RV, HPA, bounded replicas/delta, preflight and fresh read. This does not authorize production execution. |
 | 8 | Audit and Phase 4 invariants | **Blocked** | Legacy audit bypass is closed; full Web dispatch/audit integration evidence and candidate CI are still required. |
 | 9 | Required integration/negative tests | **Blocked** | Legacy bypass regression tests and Web composition test were added; full positive Web dispatch parity is still missing. |
-| 10 | CI/evidence on candidate SHA | **Blocked** | CI, Firefox/CSP, Credential integration and CodeQL must complete successfully on the latest PR HEAD. |
+| 10 | CI/evidence on candidate SHA | Accepted | All required workflows completed successfully on exact candidate SHA `151a3d0a328e8a142bbec75001a95d5a4b863242`; see final CI evidence below. |
 | 11 | ADR status and temporary prompts | **Blocked** | ADR-0052 still says D0 In Progress; ADR-0071 is In Progress. Do not update either or delete prompts until blockers/evidence are resolved. |
 | 12 | Defect handling | Accepted | Findings and remediation are documented. Legacy scaling was deliberately disabled fail-closed; no Phase 4 state machine or allowlist behavior was changed. |
 | 13 | Prohibited scope | Accepted | Production allowlist remains empty; Phase 4 persistence/state machine/leases/fencing/recovery are unchanged. Legacy Scale is narrowed to fail-closed behavior. |
@@ -93,7 +93,7 @@ At report creation these runs were still in progress. The Credential integration
 
 ## Final verdict
 
-**Scale is NOT ready for production allowlist enablement.** The legacy active-connection bypass is now closed in this same PR. Remaining blockers are a full positive Web Plan-bound dispatch test (including exact Reviewer/Client identity tuple, Approval/provenance and audit ordering) and successful CI evidence on the final candidate SHA. The production allowlist must remain empty until those conditions are met.
+**Scale is NOT ready for production allowlist enablement.** The legacy active-connection bypass is now closed in this same PR. The remaining blocker is a full positive Web Plan-bound dispatch test (including exact Reviewer/Client identity tuple, Approval/provenance and audit ordering). CI evidence on the final candidate SHA is now complete and successful. The production allowlist must remain empty until those conditions are met.
 
 `production.Production().Len() == 0` remains required and must remain true. No Scale Action has been added to the production allowlist. No PR was merged. ADR-0052/0071 were not changed and temporary Phase 5 prompts were not deleted because acceptance has not been reached.
 
@@ -117,5 +117,19 @@ The first Lane F CI candidate exposed:
 All three findings were corrected in this PR. The Go import was removed and all three locale JSON files were updated. Firefox E2E, govulncheck and restore-check failures on that candidate shared the Go compile error; frontend test suite itself passed (103 files / 1,113 tests), while the i18n consistency step failed on the missing locale entries.
 
 The fixes are committed, but only checks rerun against the final candidate SHA count as validation. Previous failed/cancelled runs are not counted as acceptance evidence.
+
+Signed-off-by: Vadim <vmilyash@mts.ru>
+
+
+## Final candidate CI evidence — 2026-12-13
+
+The latest PR HEAD at this review is `151a3d0a328e8a142bbec75001a95d5a4b863242`. All four required workflows completed successfully on this exact SHA:
+
+- [CI run 49098757245](https://github.com/24DSO-lab/kubron/actions/runs/49098757245) — all 18 jobs passed, including DCO, Go race/build/vet/tests, PostgreSQL 16 migrations, frontend tests/type-check/build, govulncheck, dependency scans, Windows, golangci-lint, restore check, Web Playwright+kind, Web PostgreSQL/team E2E, HA two-replica E2E and verified-tree recording.
+- [Firefox/CSP run 49098757297](https://github.com/24DSO-lab/kubron/actions/runs/49098757297) — both jobs passed, including Chromium+Firefox kind E2E.
+- [Credential integration run 49098757316](https://github.com/24DSO-lab/kubron/actions/runs/49098757316) — both Keycloak and Keycloak+kind OIDC/RBAC jobs passed.
+- [CodeQL run 49098757302](https://github.com/24DSO-lab/kubron/actions/runs/49098757302) — Go, JavaScript/TypeScript and Actions analyses passed.
+
+This closes criterion 10 only. Green CI does not replace the missing positive Web Plan-bound dispatch integration test and does not change the overall **BLOCKED** verdict or authorize production Scale execution.
 
 Signed-off-by: Vadim <vmilyash@mts.ru>
