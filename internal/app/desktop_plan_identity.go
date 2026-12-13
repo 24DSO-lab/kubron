@@ -233,16 +233,26 @@ func (a *App) newDesktopPlanBoundReviewer(graph *phase3file.Store) (engineReview
 
 // newDesktopPlanBoundReviewerWithManager keeps the production reviewer composition intact while
 // allowing integration tests to replace only the external Kubernetes connection boundary.
-func (a *App) newDesktopPlanBoundReviewerWithManager(graph *phase3file.Store, manager planidentity.PlanConnectionManager) (engineReviewer, error) {
-	if a == nil || a.store == nil || a.broker == nil || graph == nil || graph.Target == nil ||
-		graph.Plans == nil || manager == nil || a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
+func (a *App) newDesktopPlanBoundClientProvider(graph *phase3file.Store, manager planidentity.PlanConnectionManager) (*planidentity.ClientProvider, error) {
+	if a == nil || a.broker == nil || graph == nil || manager == nil || a.planTrustedIdentity == nil {
 		return nil, plan.ErrUnavailable
+	}
+	return planidentity.NewClientProvider(manager, a.broker, a.planTrustedIdentity), nil
+}
+
+func (a *App) newDesktopPlanBoundReviewerWithManager(graph *phase3file.Store, manager planidentity.PlanConnectionManager) (engineReviewer, error) {
+	if a == nil || a.store == nil || graph == nil || graph.Target == nil || graph.Plans == nil ||
+		a.planGrantEvaluator == nil {
+		return nil, plan.ErrUnavailable
+	}
+	clients, err := a.newDesktopPlanBoundClientProvider(graph, manager)
+	if err != nil {
+		return nil, err
 	}
 	resolver := planidentity.NewResolver(
 		desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
 		store.NewTargetOwnership(a.store), a.planGrantEvaluator,
 	)
-	clients := planidentity.NewClientProvider(manager, a.broker, a.planTrustedIdentity)
 	return planidentity.NewRBACReviewer(committedPlans{plans: graph.Plans}, resolver, clients), nil
 }
 
