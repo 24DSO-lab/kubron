@@ -269,9 +269,9 @@ var allowedMethods = []string{
 
 // deniedMethods — методы, которые в веб-режиме недоступны намеренно.
 var deniedMethods = map[string]string{
-	"ScaleDeployment":  "direct Kubernetes scaling bypasses the Phase 5 Run Engine and is disabled",
-	"ScaleReplicaSet":  "direct Kubernetes scaling bypasses the Phase 5 Run Engine and is disabled",
-	"ScaleStatefulSet": "direct Kubernetes scaling bypasses the Phase 5 Run Engine and is disabled",
+	"ScaleDeployment":        "direct Kubernetes scaling bypasses the Phase 5 Run Engine and is disabled",
+	"ScaleReplicaSet":        "direct Kubernetes scaling bypasses the Phase 5 Run Engine and is disabled",
+	"ScaleStatefulSet":       "direct Kubernetes scaling bypasses the Phase 5 Run Engine and is disabled",
 	"CancelSSOLogin":         "native desktop OIDC login is available only in the desktop application",
 	"GetDesktopSSOSettings":  "native desktop OIDC settings are available only in the desktop application",
 	"LoginSSO":               "native desktop OIDC login is available only in the desktop application",
