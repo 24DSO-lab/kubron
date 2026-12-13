@@ -82,7 +82,7 @@ func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog
 		return nil, errors.New("run engine runtime: PostgreSQL store is required")
 	}
 	return newWebPlanBoundRunRuntimeWithDependencies(pg, catalog, broker, identities, registry,
-		k8s.NewManager(), pg.CriticalRecorder(), tuning)
+		k8s.NewManager(), pg.CriticalRecorder(), nil, tuning)
 }
 
 // newWebPlanBoundRunRuntimeWithDependencies is the package-private composition seam for
@@ -91,7 +91,8 @@ func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog
 // clients through one deterministic Kubernetes API and observe the same audit boundary.
 func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actioncatalog.Catalog,
 	broker *credential.Service, identities *identity.Service, registry *production.Registry,
-	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder,
+	wrapReviewer func(engineReviewer) engineReviewer, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if pg == nil || catalog == nil || broker == nil || identities == nil || registry == nil || manager == nil || recorder == nil {
 		return nil, errors.New("run engine runtime: PostgreSQL, catalog, credential broker, identity service, registry, Plan connection manager and Critical Audit recorder are required")
 	}
@@ -132,7 +133,10 @@ func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actio
 	}
 	resolver := planidentity.NewResolver(webWorkerSnapshots{pg: pg}, trusted, owners, grants)
 	clients := planidentity.NewClientProvider(manager, broker, trusted)
-	reviewer := planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients)
+	reviewer := engineReviewer(planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients))
+	if wrapReviewer != nil {
+		reviewer = wrapReviewer(reviewer)
+	}
 	return buildRunRuntime(runRuntimeParts{
 		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: recorder,
 		Catalog: catalog, KubernetesRBAC: reviewer,
