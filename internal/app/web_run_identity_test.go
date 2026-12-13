@@ -219,7 +219,7 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
 	targetActor := target.Actor{Kind: target.ActorUser, ID: user.ID}
 
-	if err := initiator.store.Clusters().Save(&k8s.ClusterMeta{ID: d3ClusterID, Environment: "test"}, nil); err != nil {
+	if err := initiator.store.Clusters().Save(&k8s.ClusterMeta{ID: d3ClusterID, Environment: "test", Mode: k8s.ModeInCluster}, nil); err != nil {
 		t.Fatalf("persist Web test cluster: %v", err)
 	}
 	owners := store.NewTargetOwnership(initiator.store)
