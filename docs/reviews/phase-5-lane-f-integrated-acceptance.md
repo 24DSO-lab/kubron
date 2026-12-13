@@ -16,21 +16,17 @@
   - #384 — `f04bd22f4b54306ad9bb8702c8f098433449ac12`
   - #382 — `74342c4e16f4060408d4fc428ce08b2655230122`
 
-## Critical blocker: legacy Scale mutation bypasses the Run Engine
+## Remediated blocker: legacy Scale API now fails closed
 
-The integrated candidate still exposes direct Scale mutation methods outside the Phase 5 Engine:
+The initially identified direct Scale path has been closed in this Lane F PR without enabling production execution:
 
-1. `internal/app/app_workloads.go` — `App.ScaleDeployment`, `App.ScaleReplicaSet` and `App.ScaleStatefulSet` check only `auth.PermOperate`, then call `a.k8sMgr.Scale...`.
-2. `internal/k8s/deployments.go` — `Manager.ScaleDeployment` obtains `GetActiveConnection()`, performs `GetScale`, changes replicas and calls `UpdateScale`.
-3. `internal/k8s/replicasets.go` and `internal/k8s/workloads.go` contain the same direct active-connection pattern for ReplicaSets and StatefulSets.
-4. `internal/server/methods.go` includes `ScaleDeployment`, `ScaleReplicaSet` and `ScaleStatefulSet` in the Web-exposed method allowlist; they are not in `deniedMethods`.
-5. `frontend/src/resources/actions.ts` selects one of these methods and calls it directly from the scale UI.
+1. `App.ScaleDeployment`, `App.ScaleReplicaSet` and `App.ScaleStatefulSet` retain their bindings for compatibility, but after normal local authorization they return `k8s.ErrDirectScaleDisabled`; they no longer call the Kubernetes manager.
+2. `Manager.ScaleDeployment`, `Manager.ScaleReplicaSet` and `Manager.ScaleStatefulSet` now return the same sentinel immediately. They no longer resolve `GetActiveConnection()`, call `GetScale` or call `UpdateScale`.
+3. Web RPC removes all three methods from `allowedMethods` and explicitly classifies them in `deniedMethods`.
+4. The frontend scale entry point fails closed with a localized explanation that scaling is unavailable until an approved Run Engine plan is supported.
+5. Regression tests cover the three manager methods without an active connection and assert all three Web RPC methods are denied.
 
-This is not merely a theoretical alternative: it is an application-reachable mutation path using the active/interactive Kubernetes connection. It bypasses committed Plan digest, Approval, Assisted provenance, Plan-bound identity/credential resolution, the shared SecurityGate, plan-bound RBAC review, ActionPreflight and the Engine's Critical Audit dispatch boundary. Local `PermOperate` authorization is not equivalent to the Phase 5 security contract.
-
-**Affected acceptance criteria:** §2, §3, §5, §6, §8 and §13 of the Lane F prompt. The fact that `production.Production().Len() == 0` does not neutralize this separate path.
-
-**Required corrective scope (separate production PR; not implemented here):** owners of the existing workload scaling UI/API must either route all Deployment scaling through the Plan/Approval/Run Engine flow, or explicitly disable/retire the direct scaling methods in both Desktop and Web. ReplicaSet and StatefulSet legacy mutation methods must be considered separately and must not become hidden write paths. Add regression tests proving the exposed app/server methods cannot issue direct `UpdateScale` calls or use the active connection for the Phase 5 Scale action. Coordinate with Lane B (typed adapter), Lane C (Engine/SecurityGate), and the Web/Desktop runtime owners (D2/D3). This requires an explicit production behavior decision and is intentionally outside Lane F's allowed test/docs-only scope.
+This intentionally disables the legacy interactive scaling feature rather than silently routing it through an incomplete execution path. The Phase 5 typed adapter remains test-only; the production allowlist is still empty. A future production enablement must be separately reviewed and must use the shared Engine contract.
 
 ## Web/Desktop integration gap
 
@@ -44,7 +40,7 @@ This is not merely a theoretical alternative: it is an application-reachable mut
 
 Code inspection confirms that the current Web constructors call `production.Production()`; Desktop `NewDesktopRunRuntime` defaults to `production.Production()`; and `App.startRunRuntime` only passes its unexported test options when invoked from same-package tests. `Production()` returns an empty registry, and existing tests assert that it excludes `kubernetes.deployment.scale@1`.
 
-Lane F added one narrow architecture-test improvement in `internal/run/engine/production/registry_test.go`: the AST guard now rejects production call sites for `production.ScaleRegistry` as well as `NewRegistry` and `Entry`. This is a test-only change; it does not change the registry or any runtime behavior. The exported `ScaleRegistry` constructor remains a future enablement API, so its call-site guard must remain in place.
+Lane F added a narrow architecture-test improvement in `internal/run/engine/production/registry_test.go`: the AST guard now rejects production call sites for `production.ScaleRegistry` as well as `NewRegistry` and `Entry`. This is a test-only change; it does not change the registry or any runtime behavior. The exported `ScaleRegistry` constructor remains a future enablement API, so its call-site guard must remain in place.
 
 ## Existing evidence inventory
 
@@ -81,7 +77,7 @@ At report creation these runs were still in progress. The Credential integration
 | # | Criterion | Status | Evidence / reason |
 |---:|---|---|---|
 | 1 | Git scope and integration | Accepted | Base SHA recorded; all seven PRs merged; only the Lane F prompt followed #382 before this branch. |
-| 2 | Production allowlist and no bypass | **Blocked** | Registry constructors are empty in Web/Desktop, but legacy app/server Scale methods call active-connection `UpdateScale` outside the Engine. |
+| 2 | Production allowlist and no bypass | Accepted | Production registry remains empty; legacy app/manager Scale methods fail closed, Web RPC denies them, and frontend no longer invokes direct Scale RPC. |
 | 3 | Shared Web/Desktop execution chain | **Blocked** | Desktop positive composition test exists; equivalent Plan-bound Web positive test is missing. |
 | 4 | Independent ownership, grants and delegation | **Blocked** | Domain resolver tests exist, but the complete cross-runtime execution matrix is not proven end-to-end in Web. |
 | 5 | Approval and Assisted provenance | **Blocked** | Shared contracts/tests exist; no positive Plan-bound Web runtime test proves the complete trusted provenance/Approval chain. |
@@ -100,3 +96,12 @@ At report creation these runs were still in progress. The Credential integration
 **Scale is NOT ready for a separate production allowlist decision.** The most immediate blocker is the already reachable legacy Scale API using the active Kubernetes connection. Before any allowlist decision, a separate production PR must close that path and prove both Web and Desktop use only the shared Engine contract. The Web positive Plan-bound integration test and exact candidate CI evidence must also be completed.
 
 `production.Production().Len() == 0` remains required and must remain true. No Scale Action has been added to the production allowlist. No PR was merged. ADR-0052/0071 were not changed and temporary Phase 5 prompts were not deleted because acceptance has not been reached.
+
+
+## Remediation update — same PR #385
+
+The fail-closed remediation above and its regression tests were committed to the existing `lane-f-integrated-acceptance` branch. No second PR or branch was created. Additional Web composition coverage now exercises `newWebPlanBoundRunRuntime` with its package-private test registry seam while production constructors remain bound to `production.Production()`.
+
+The Web test proves the complete Plan-bound dependency composition can be assembled with an isolated test registry; it is not yet a full positive Web Run dispatch test using a persisted Plan, credential, target snapshot and Kubernetes API. Criterion 3/5/6/9 therefore remains blocked until that end-to-end parity test is added and passes. Criterion 10 remains pending until CI finishes on the latest PR HEAD.
+
+Signed-off-by: Vadim <vmilyash@mts.ru>
