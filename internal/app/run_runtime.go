@@ -28,10 +28,10 @@ import (
 // RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
 // configuration: nothing here can widen what the runtime is allowed to execute.
 type RunRuntimeTuning struct {
-	PollInterval	time.Duration // zero selects the worker default
-	LeaseDuration	time.Duration // zero selects 30s
-	RecoveryLease	time.Duration // zero selects 30s
-	Concurrency	int           // zero selects the worker default
+	PollInterval  time.Duration // zero selects the worker default
+	LeaseDuration time.Duration // zero selects 30s
+	RecoveryLease time.Duration // zero selects 30s
+	Concurrency   int           // zero selects the worker default
 }
 
 // runRuntimeStore is everything the runtime needs from one persistence backend.
@@ -64,32 +64,32 @@ func (c committedPlans) GetCommittedPlan(ctx context.Context, owner plan.OwnerSc
 
 // runRuntimeParts are the already-built, backend-specific production components.
 type runRuntimeParts struct {
-	Mode		string // "web" or "desktop", used in the worker identity
-	Runs		runRuntimeStore
-	Plans		runRuntimePlans
-	Facts		securitygate.Facts
-	Audit		audit.CriticalRecorder
-	Catalog		*actioncatalog.Catalog
-	KubernetesRBAC	engine.PlanBoundKubernetesRBACReviewer
+	Mode           string // "web" or "desktop", used in the worker identity
+	Runs           runRuntimeStore
+	Plans          runRuntimePlans
+	Facts          securitygate.Facts
+	Audit          audit.CriticalRecorder
+	Catalog        *actioncatalog.Catalog
+	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
 	// WrapRepository and WrapAudit are optional composition seams used by integration tests
 	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
-	WrapRepository	func(engine.Repository) engine.Repository
-	WrapAudit	func(audit.CriticalRecorder) audit.CriticalRecorder
-	WrapInspector	func(worker.Inspector) worker.Inspector
+	WrapRepository func(engine.Repository) engine.Repository
+	WrapAudit      func(audit.CriticalRecorder) audit.CriticalRecorder
+	WrapInspector  func(worker.Inspector) worker.Inspector
 	// Release runs after the worker has stopped (for example, releasing a process lock).
-	Release		func() error
+	Release        func() error
 }
 
 // RunRuntime is the Run Engine runtime of one process: one Engine, one worker supervisor and a
 // fail-closed execution allowlist. It is independent of HTTP requests and browser sessions.
 type RunRuntime struct {
-	mode		string
-	workerID	string
-	registry	*production.Registry
-	sup		*worker.Supervisor
-	release		func() error
-	released	sync.Once
-	relErr		error
+	mode     string
+	workerID string
+	registry *production.Registry
+	sup      *worker.Supervisor
+	release  func() error
+	released sync.Once
+	relErr   error
 }
 
 // releaseOnce runs the release hook exactly once, however Start and Stop interleave, and
@@ -146,8 +146,8 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	}
 	eng, err := engine.New(engine.Dependencies{
 		Repository: engineRepository, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
-		Preflight: registry.Preflight(),
-		Audit:     criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
+		Preflight:  registry.Preflight(),
+		Audit:      criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
 	})
 	if err != nil {
 		return nil, err
@@ -161,10 +161,10 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 		return nil, err
 	}
 	sup, err := worker.New(worker.Config{
-		Executor: eng, Inspector: inspector, Source: parts.Runs,
-		WorkerID: workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
+		Executor:      eng, Inspector: inspector, Source: parts.Runs,
+		WorkerID:      workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
 		RecoveryLease: tuning.RecoveryLease,
-		OnError: func(ref run.WorkRef, err error) {
+		OnError:       func(ref run.WorkRef, err error) {
 			slog.Warn("run engine worker", "mode", parts.Mode, "run", string(ref.RunID), "error", err)
 		},
 	})
@@ -241,27 +241,27 @@ func newWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, registr
 // DesktopRunRuntimeDeps are the already-open Desktop components the runtime is built on.
 type DesktopRunRuntimeDeps struct {
 	// testRegistry is an unexported integration-test seam. Production composition always uses Production().
-	testRegistry	*production.Registry
+	testRegistry   *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
 	// application process and is released by the application only after Stop has returned.
-	Graph		*phase3file.Store
+	Graph          *phase3file.Store
 	// CurrentUser is the local sign-in state used only to recheck the Plan's local-user binding.
-	CurrentUser	func() (*auth.UserInfo, error)
+	CurrentUser    func() (*auth.UserInfo, error)
 	// UserStore provides session-independent access to local-user info for background fact revalidation.
-	UserStore	interface {
+	UserStore      interface {
 		GetLocalUserForBackgroundCheck(userID string) (*auth.LocalUserInfo, error)
 	}
 	// Autonomy is the PolicyLister+PolicyRepository for autonomy policy revalidation.
-	Autonomy	AutonomyPolicyLister
+	Autonomy       AutonomyPolicyLister
 	// Profiles is the ProfileLister+ProfileRepository for autonomy profile revalidation.
-	Profiles	AutonomyProfileLister
+	Profiles       AutonomyProfileLister
 	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
-	Bindings	AutonomyBindingLister
-	Recorder	audit.CriticalRecorder
+	Bindings       AutonomyBindingLister
+	Recorder       audit.CriticalRecorder
 	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
 	// It is optional only for non-Scale configurations; Scale is denied without it.
-	KubernetesRBAC	engine.PlanBoundKubernetesRBACReviewer
-	Catalog		*actioncatalog.Catalog
+	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
+	Catalog        *actioncatalog.Catalog
 }
 
 // NewDesktopRunRuntime builds the Desktop runtime on the process-owned File graph. The worker
@@ -300,10 +300,10 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		return runRuntimeParts{}, err
 	}
 	fenceValidator := plan.SharedFenceRevisionValidator{
-		Coordinator:      g.Coord,
-		CurrentUser:      d.CurrentUser,
-		RequireLocalUser: true,
-		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
+		Coordinator:       g.Coord,
+		CurrentUser:       d.CurrentUser,
+		RequireLocalUser:  true,
+		CatalogVersion:    func() (string, error) { return catalogVersion, nil },
 		// Execution-time: each domain is proven individually by the revalidator below.
 		SkipFenceRevision: true,
 	}
