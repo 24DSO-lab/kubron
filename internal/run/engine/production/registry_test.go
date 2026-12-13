@@ -126,8 +126,9 @@ func TestRegistryHasNoMutators(t *testing.T) {
 }
 
 // TestNewRegistryIsNotUsedByProductionCode proves that no non-test file in the module can
-// build a non-empty registry, i.e. a test adapter cannot be reached from production composition
-// or configuration. Only package production itself and _test.go files may call NewRegistry.
+// build a non-empty registry, i.e. a test adapter or Scale enablement constructor cannot be
+// reached from production composition or configuration. Only package production itself and
+// _test.go files may call NewRegistry, use Entry, or call ScaleRegistry.
 func TestNewRegistryIsNotUsedByProductionCode(t *testing.T) {
 	root := moduleRoot(t)
 	fset := token.NewFileSet()
