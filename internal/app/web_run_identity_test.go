@@ -346,13 +346,12 @@ func TestWebRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testi
 		t.Fatalf("normalize Web Scale operation: %v", err)
 	}
 	selector := base64.RawURLEncoding.EncodeToString([]byte(string(principal.Ref.Kind) + "\x00" + principal.Ref.ID))
-	draft, err := initiator.planService.CreateDraft(ctx, planActor, owner, "web-d3-plan-draft",
-		plan.Payload{Operation: operation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID},
-			Identities: []plan.IdentityBinding{{Kind: plan.IdentityBindingTechnical, PrincipalRef: selector}}})
+	draft, err := initiator.CreatePlanDraft(plan.Payload{Operation: operation, Target: plan.TargetBinding{SnapshotRef: snapshot.ID},
+		Identities: []plan.IdentityBinding{{Kind: plan.IdentityBindingTechnical, PrincipalRef: selector}}})
 	if err != nil {
 		t.Fatalf("create Web PostgreSQL Plan Draft: %v", err)
 	}
-	committed, err := initiator.planService.CommitDraft(ctx, planActor, owner, draft.ID, draft.Revision, "web-d3-plan-commit")
+	committed, err := initiator.CommitPlanDraft(draft.ID, draft.Revision, "web-d3-plan-commit")
 	if err != nil {
 		t.Fatalf("commit Web PostgreSQL Plan: %v", err)
 	}
