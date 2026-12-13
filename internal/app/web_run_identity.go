@@ -115,7 +115,7 @@ func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actio
 	owners := store.NewTargetOwnership(st)
 	trusted := planidentity.NewTrustedResolver(identities, broker)
 	authzBackend := pg.AuthorizationBackend()
-	outcomes, ok := pg.CriticalRecorder().(authorization.OutcomeReader)
+	outcomes, ok := recorder.(authorization.OutcomeReader)
 	if !ok || authzBackend == nil {
 		return nil, errors.New("run engine runtime: trusted authorization or critical audit reader unavailable")
 	}
@@ -134,7 +134,7 @@ func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actio
 	clients := planidentity.NewClientProvider(manager, broker, trusted)
 	reviewer := planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients)
 	return buildRunRuntime(runRuntimeParts{
-		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: pg.CriticalRecorder(),
-		Catalog: catalog, KubernetesRBAC: reviewer, Audit: recorder,
+		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: recorder,
+		Catalog: catalog, KubernetesRBAC: reviewer,
 	}, registry, tuning)
 }
