@@ -645,9 +645,11 @@ func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *t
 			if approvalsErr == nil {
 				approvalSummary, approvalErr = plan.EffectiveApproval(f.committed, events, time.Now())
 			}
-			t.Fatalf("timed out waiting for D3 Desktop Run: state=%s run=%+v step_state=%s step_result_code=%s step_unknown_reason=%s facts_compose_error=%v facts_revalidation_error=%v approvals_read_error=%v approval_error=%v approval_summary=%+v adapter_preflights=%d adapter_dispatches=%d kube_updates=%d reviewer_calls=%d client_identities=%+v",
+			registryAllowed := registry != nil && registry.Allowed(plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1})
+			t.Fatalf("timed out waiting for D3 Desktop Run: state=%s run=%+v step_state=%s step_result_code=%s step_unknown_reason=%s facts_compose_error=%v facts_revalidation_error=%v approvals_read_error=%v approval_error=%v approval_summary=%+v policy=%+v plan_approvals=%+v registry_allowed=%t adapter_preflights=%d adapter_dispatches=%d kube_updates=%d reviewer_calls=%d client_identities=%+v",
 				current.State(), current, step.State(), step.ResultCode(), step.UnknownReasonCode(), partsErr, factsErr,
-				approvalsErr, approvalErr, approvalSummary, adapter.preflights.Load(), adapter.dispatches.Load(),
+				approvalsErr, approvalErr, approvalSummary, f.committed.Payload.Policy, f.committed.Payload.Approvals,
+				registryAllowed, adapter.preflights.Load(), adapter.dispatches.Load(),
 				state.updates.Load(), len(reviewer.snapshot()), adapter.clients.snapshot())
 		}
 	}
