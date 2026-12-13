@@ -61,6 +61,16 @@ func (r missingOutcomeRec) GetOutcome(context.Context, string, string) (audit.Cr
 	return audit.CriticalOutcome{}, audit.ErrCriticalNotFound
 }
 
+type mismatchedEventIDRec struct{ audit.CriticalRecorder }
+
+func (r mismatchedEventIDRec) GetOutcome(ctx context.Context, orgID, eventID string) (audit.CriticalOutcome, error) {
+	out, err := r.CriticalRecorder.GetOutcome(ctx, orgID, eventID)
+	if err == nil {
+		out.EventID = "different-event"
+	}
+	return out, err
+}
+
 func (f *flakyRec) AppendIntent(ctx context.Context, in audit.CriticalIntent) error {
 	if f.failIntent.Load() {
 		return errors.New("journal down")
@@ -1835,4 +1845,21 @@ func TestListPrincipalForClusterAuditScenarios(t *testing.T) {
 			t.Fatalf("expected no matches for wrong principal, got %+v", got)
 		}
 	})
+}
+
+func TestListPrincipalForClusterRejectsMismatchedAuditEventID(t *testing.T) {
+	tr := newTechRig(t)
+	sub, _ := tr.principal(identity.PrincipalService, "svc-event-id")
+	tr.provision(sub, "alice", pwCanary)
+
+	// Keep the real durable journal and credential store, but corrupt only the returned
+	// outcome identity at the audit-reader boundary.
+	tr.rec.CriticalRecorder = mismatchedEventIDRec{CriticalRecorder: tr.rec.CriticalRecorder}
+	got, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+	if !errors.Is(err, credential.ErrCredentialUnconfirmed) {
+		t.Fatalf("mismatched audit EventID must fail closed, got %v (metadata=%+v)", err, got)
+	}
+	if len(got) != 0 {
+		t.Fatalf("mismatched audit EventID returned credential metadata: %+v", got)
+	}
 }
