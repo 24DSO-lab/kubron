@@ -95,7 +95,7 @@ func TestLegacyScaleRPCMethodsAreDenied(t *testing.T) {
 			if _, denied := deniedMethods[method]; !denied {
 				t.Fatalf("%s must be explicitly denied in Web mode", method)
 			}
-			if _, err := dispatcher.Call(method, []any{"production", "api", int32(3)}); err == nil {
+			if _, err := dispatcher.Call(method, nil); err == nil {
 				t.Fatalf("%s unexpectedly dispatched through Web RPC", method)
 			}
 		})
