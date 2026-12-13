@@ -150,8 +150,10 @@ type d3RecordingReviewer struct {
 func (r *d3RecordingReviewer) ReviewPlanBoundKubernetesRBAC(ctx context.Context, req engine.PlanBoundKubernetesRBACRequest) (engine.PlanBoundKubernetesRBACReview, error) {
 	review, err := r.inner.ReviewPlanBoundKubernetesRBAC(ctx, req)
 	if err == nil {
+		afterAudit := r.auditConfirmed != nil && r.auditConfirmed()
 		r.mu.Lock()
 		r.reviews = append(r.reviews, review)
+		r.reviewAfterAudit = append(r.reviewAfterAudit, afterAudit)
 		r.mu.Unlock()
 	}
 	return review, err
@@ -184,7 +186,9 @@ func (r *d3RecordingAudit) AppendIntent(ctx context.Context, in audit.CriticalIn
 	if err != nil || stored.EventID != in.EventID {
 		return audit.ErrOutcomeUnknown
 	}
-	r.confirmed.Store(true)
+	if in.Action == engine.KubernetesDeploymentScaleActionID && in.ResourceType == "plan-step" {
+		r.actionConfirmed.Store(true)
+	}
 	return nil
 }
 
@@ -533,7 +537,7 @@ func (f *d3Fixture) currentActor() identity.ActorRef {
 
 func (f *d3Fixture) start(t *testing.T, state *d3KubeAPI, manager *d3PlanManager, registry *production.Registry, auditRecorder *d3RecordingAudit) *d3RecordingReviewer {
 	t.Helper()
-	reviewer := &d3RecordingReviewer{}
+	reviewer := &d3RecordingReviewer{auditConfirmed: auditRecorder.actionConfirmed.Load}
 	f.app.criticalAudit = auditRecorder
 	f.app.startRunRuntime(desktopRunRuntimeTestOptions{
 		registry: registry, manager: manager, tuning: RunRuntimeTuning{PollInterval: 20 * time.Millisecond},
@@ -570,7 +574,7 @@ recordingProvider := &d3RecordingClientProvider{inner: provider}
 func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testing.T) {
 	f := newD3Fixture(t)
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
-	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.confirmed.Load)
+	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
 	defer server.Close()
 	reviewer := f.start(t, state, manager, registry, recorder)
 
