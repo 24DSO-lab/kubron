@@ -1,4 +1,5 @@
 {
+  "directKubernetesScalingIsDisabled": "直接 Kubernetes 缩放已禁用；请使用已批准的 Run Engine 计划",
   "pathToKubeconfig": "kubeconfig 路径",
   "kubeconfigContextDefaultsToTheCurrent": "kubeconfig 上下文（默认为当前）",
   "idpUsername": "IdP 用户名",
