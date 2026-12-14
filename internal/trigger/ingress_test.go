@@ -206,6 +206,13 @@ func TestIngressRejectsDisabledSourceAndDigestConflict(t *testing.T) {
 	changed.Signature=base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv,signingBytes(changed)))
 	raw,_=json.Marshal(env)
 	if _,err:=ingress.Accept(context.Background(),raw); err!=nil { t.Fatal(err) }
+	registry.source.State=SourceRevoked
+	ingress.Registry=registry
+	if _,err:=ingress.Accept(context.Background(),raw); !errors.Is(err,ErrSourceDisabled) {
+		t.Fatalf("revoked source replayed an existing receipt: %v",err)
+	}
+	registry.source.State=SourceEnabled
+	ingress.Registry=registry
 	raw,_=json.Marshal(changed)
 	if _,err:=ingress.Accept(context.Background(),raw); !errors.Is(err,ErrConflict) {
 		t.Fatalf("same key with different digest: got %v",err)
