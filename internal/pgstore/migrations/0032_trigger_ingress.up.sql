@@ -14,6 +14,7 @@ CREATE TABLE trigger_sources (
     principal_id text NOT NULL CHECK (principal_id <> ''),
     state text NOT NULL CHECK (state IN ('enabled','disabled','revoked')),
     revision bigint NOT NULL CHECK (revision > 0),
+    rate_limit_per_minute integer NOT NULL CHECK (rate_limit_per_minute BETWEEN 1 AND 10000),
     mutation_id text NOT NULL CHECK (mutation_id <> ''),
     last_audit_event_id text NOT NULL REFERENCES critical_intents(event_id) ON DELETE RESTRICT,
     document jsonb NOT NULL,
@@ -30,7 +31,8 @@ CREATE TABLE trigger_sources (
     CHECK (document->>'state' IS NOT DISTINCT FROM state),
     CHECK (document->>'revision' IS NOT DISTINCT FROM revision::text),
     CHECK (document->>'mutationId' IS NOT DISTINCT FROM mutation_id),
-    CHECK (document->>'lastAuditEventId' IS NOT DISTINCT FROM last_audit_event_id)
+    CHECK (document->>'lastAuditEventId' IS NOT DISTINCT FROM last_audit_event_id),
+    CHECK (document->>'rateLimitPerMinute' IS NOT DISTINCT FROM rate_limit_per_minute::text)
 );
 
 CREATE INDEX trigger_sources_org_state_idx
