@@ -306,6 +306,7 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(env.Signature)
 	if err != nil || len(sig) != ed25519.SignatureSize ||
+		base64.RawURLEncoding.EncodeToString(sig) != env.Signature ||
 		!ed25519.Verify(ed25519.PublicKey(source.PublicKey), signingBytes(env), sig) {
 		return Authenticated{}, ErrUnauthenticated
 	}
