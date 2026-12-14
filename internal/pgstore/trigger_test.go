@@ -39,7 +39,6 @@ func pgTriggerSource(t *testing.T, s *Store, id string, rate int) (trigger.Sourc
 		MaxEventAge:   time.Hour, RateLimitPerMinute: rate, State: trigger.SourceEnabled,
 		Revision: 1, CreatedAt: now, UpdatedAt: now,
 		MutationID: "mutation-create-" + id, LastAuditEventID: "audit-create-" + id,
-		MutationID: "mutation-create-" + id, LastAuditEventID: "audit-create-" + id,
 	}
 	return source, actor
 }
