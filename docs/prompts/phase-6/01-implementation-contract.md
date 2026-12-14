@@ -528,9 +528,9 @@ A, B and C may proceed in parallel only after §3 shared contracts and ownership
 | pgstore.Store and migration registry are shared integration surfaces. | Parallel edits can create pool duplication or migration-order conflicts. | One Lane E integrator owns Store lifecycle and migration registration; lanes add isolated files. |
 | Existing global organization fence is appropriate for security configuration but not high-volume usage counters. | Advancing it for every inbox/budget/Run event would cause avoidable contention and invalidate unrelated Plans. | Advance the fence for mutable security facts; use domain row locks/idempotency for inbox and usage ledger counters. |
 
-## 8. Required architect decisions
+## 8. Required approvals and phase preconditions
 
-The following are real contract decisions and must be approved before A/B/C begin:
+The following items must be resolved before A/B/C begin. Items 1–8 are architectural decisions requiring approval; item 9 is an immutable Phase 6 scope invariant to enforce, not a decision to reopen:
 
 1. Approve the source-authentication mechanism(s) and how a transport identity maps to exactly one registry entry.
 2. Approve the distinction and concrete representation of source principal, trigger processor principal and Execution Identity.
