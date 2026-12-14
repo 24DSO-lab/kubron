@@ -4,10 +4,10 @@
 package trigger
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/binary"
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 )
 
 // ReceiptID is deterministic for the exact tenant-scoped inbox key.

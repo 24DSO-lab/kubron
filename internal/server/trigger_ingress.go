@@ -70,7 +70,7 @@ func (h *TriggerIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(struct {
-		ReceiptID string `json:"receiptId"`
-		State trigger.ReceiptState `json:"state"`
+		ReceiptID string               `json:"receiptId"`
+		State     trigger.ReceiptState `json:"state"`
 	}{ReceiptID: result.Receipt.ID, State: result.Receipt.State})
 }

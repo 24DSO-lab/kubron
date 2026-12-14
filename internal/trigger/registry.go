@@ -19,7 +19,9 @@ import (
 // MutationDigest binds the complete source configuration to its Critical Audit intent.
 func MutationDigest(source Source) (string, error) {
 	raw, err := json.Marshal(source)
-	if err != nil { return "", ErrInvalid }
+	if err != nil {
+		return "", ErrInvalid
+	}
 	sum := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
@@ -35,8 +37,8 @@ type SourceMutationRepository interface {
 type RegistryManager struct {
 	Authorizer SourceMutationAuthorizer
 	Repository SourceMutationRepository
-	Audit audit.CriticalRecorder
-	Now func() time.Time
+	Audit      audit.CriticalRecorder
+	Now        func() time.Time
 }
 
 // Put is the only supported source lifecycle mutation path. Authorization, intent,
@@ -56,9 +58,13 @@ func (m *RegistryManager) Put(ctx context.Context, source Source, expectedRevisi
 		return Source{}, ErrUnauthenticated
 	}
 	digest, err := MutationDigest(source)
-	if err != nil { return Source{}, err }
+	if err != nil {
+		return Source{}, err
+	}
 	now := time.Now().UTC()
-	if m.Now != nil { now = m.Now().UTC() }
+	if m.Now != nil {
+		now = m.Now().UTC()
+	}
 	intent := audit.CriticalIntent{
 		EventID: auditEventID, MutationID: mutationID, RequestDigest: digest,
 		ActorKind: string(actor.Kind), ActorID: actor.ID,
@@ -66,22 +72,26 @@ func (m *RegistryManager) Put(ctx context.Context, source Source, expectedRevisi
 		ResourceType: "trigger_source", ResourceID: source.ID,
 		ExpectedRevision: expectedRevision, OccurredAt: now,
 	}
-	if err := intent.Validate(); err != nil { return Source{}, ErrInvalid }
+	if err := intent.Validate(); err != nil {
+		return Source{}, ErrInvalid
+	}
 	if err := m.Audit.AppendIntent(ctx, intent); err != nil {
 		return Source{}, fmt.Errorf("%w: critical audit intent", ErrUnavailable)
 	}
 	stored, writeErr := m.Repository.PutSource(ctx, source, expectedRevision, actor, mutationID, auditEventID)
 	if writeErr != nil {
 		result, reason := audit.CriticalFailed, "source_mutation_failed"
-		if errors.Is(writeErr, ErrUnavailable) { result, reason = audit.CriticalUnknown, "source_mutation_unknown" }
-		outcome := audit.CriticalOutcome{EventID:auditEventID, Result:result, ReasonCode:reason, CompletedAt:now}
+		if errors.Is(writeErr, ErrUnavailable) {
+			result, reason = audit.CriticalUnknown, "source_mutation_unknown"
+		}
+		outcome := audit.CriticalOutcome{EventID: auditEventID, Result: result, ReasonCode: reason, CompletedAt: now}
 		if err := m.Audit.AppendOutcome(context.WithoutCancel(ctx), outcome); err != nil {
 			return Source{}, fmt.Errorf("%w: critical audit outcome", ErrUnavailable)
 		}
 		return Source{}, writeErr
 	}
-	outcome := audit.CriticalOutcome{EventID:auditEventID, Result:audit.CriticalSucceeded,
-		ResourceRevision:stored.Revision, CompletedAt:time.Now().UTC()}
+	outcome := audit.CriticalOutcome{EventID: auditEventID, Result: audit.CriticalSucceeded,
+		ResourceRevision: stored.Revision, CompletedAt: time.Now().UTC()}
 	if err := m.Audit.AppendOutcome(context.WithoutCancel(ctx), outcome); err != nil {
 		return Source{}, fmt.Errorf("%w: critical audit outcome", ErrUnavailable)
 	}

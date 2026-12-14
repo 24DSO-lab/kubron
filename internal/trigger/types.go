@@ -21,60 +21,60 @@ import (
 )
 
 var (
-	ErrInvalid       = errors.New("trigger: invalid event")
+	ErrInvalid         = errors.New("trigger: invalid event")
 	ErrUnauthenticated = errors.New("trigger: unauthenticated source")
-	ErrSourceDisabled = errors.New("trigger: source disabled")
-	ErrRateLimited = errors.New("trigger: source rate limit exceeded")
-	ErrStale         = errors.New("trigger: stale event")
-	ErrConflict      = errors.New("trigger: idempotency digest conflict")
-	ErrUnavailable   = errors.New("trigger: durable store unavailable")
-	ErrNotFound      = errors.New("trigger: not found")
+	ErrSourceDisabled  = errors.New("trigger: source disabled")
+	ErrRateLimited     = errors.New("trigger: source rate limit exceeded")
+	ErrStale           = errors.New("trigger: stale event")
+	ErrConflict        = errors.New("trigger: idempotency digest conflict")
+	ErrUnavailable     = errors.New("trigger: durable store unavailable")
+	ErrNotFound        = errors.New("trigger: not found")
 )
 
 const (
-	ProtocolVersion = "kubron-trigger-v1"
-	MaxEnvelopeBytes = 64 << 10
+	ProtocolVersion     = "kubron-trigger-v1"
+	MaxEnvelopeBytes    = 64 << 10
 	MaxActionCandidates = 16
-	MaxEventAge = 24 * time.Hour
-	MaxFutureSkew = 2 * time.Minute
+	MaxEventAge         = 24 * time.Hour
+	MaxFutureSkew       = 2 * time.Minute
 )
 
 type SourceState string
 
 const (
-	SourceEnabled SourceState = "enabled"
+	SourceEnabled  SourceState = "enabled"
 	SourceDisabled SourceState = "disabled"
-	SourceRevoked SourceState = "revoked"
+	SourceRevoked  SourceState = "revoked"
 )
 
 type EventVersion struct {
-	Type string `json:"type"`
+	Type    string `json:"type"`
 	Version string `json:"version"`
 }
 
 type ActionCandidate struct {
 	CatalogID string `json:"catalogId"`
-	Version uint64 `json:"version"`
+	Version   uint64 `json:"version"`
 }
 
 type Source struct {
-	ID string `json:"id"`
-	OrganizationID string `json:"organizationId"`
-	SourceType string `json:"sourceType"`
-	Principal identity.PrincipalRef `json:"principal"`
-	KeyID string `json:"keyId"`
-	PublicKey []byte `json:"publicKey"`
-	AllowedEvents []EventVersion `json:"allowedEvents"`
+	ID             string                `json:"id"`
+	OrganizationID string                `json:"organizationId"`
+	SourceType     string                `json:"sourceType"`
+	Principal      identity.PrincipalRef `json:"principal"`
+	KeyID          string                `json:"keyId"`
+	PublicKey      []byte                `json:"publicKey"`
+	AllowedEvents  []EventVersion        `json:"allowedEvents"`
 	// Mappings are server-owned. No event field can add or alter candidates.
-	Mappings map[string][]ActionCandidate `json:"mappings"`
-	MaxEventAge time.Duration `json:"maxEventAge"`
-	RateLimitPerMinute int `json:"rateLimitPerMinute"`
-	State SourceState `json:"state"`
-	Revision uint64 `json:"revision"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
-	MutationID string `json:"mutationId"`
-	LastAuditEventID string `json:"lastAuditEventId"`
+	Mappings           map[string][]ActionCandidate `json:"mappings"`
+	MaxEventAge        time.Duration                `json:"maxEventAge"`
+	RateLimitPerMinute int                          `json:"rateLimitPerMinute"`
+	State              SourceState                  `json:"state"`
+	Revision           uint64                       `json:"revision"`
+	CreatedAt          time.Time                    `json:"createdAt"`
+	UpdatedAt          time.Time                    `json:"updatedAt"`
+	MutationID         string                       `json:"mutationId"`
+	LastAuditEventID   string                       `json:"lastAuditEventId"`
 }
 
 func (s Source) Validate() error {
@@ -155,33 +155,33 @@ type TargetReference struct {
 }
 
 type Envelope struct {
-	ProtocolVersion string `json:"protocolVersion"`
-	KeyID string `json:"keyId"`
-	SourceID string `json:"sourceId"`
-	OrganizationID string `json:"organizationId"`
-	TriggerID string `json:"triggerId"`
-	EventType string `json:"eventType"`
-	EventVersion string `json:"eventVersion"`
-	ObservedAt time.Time `json:"observedAt"`
+	ProtocolVersion string          `json:"protocolVersion"`
+	KeyID           string          `json:"keyId"`
+	SourceID        string          `json:"sourceId"`
+	OrganizationID  string          `json:"organizationId"`
+	TriggerID       string          `json:"triggerId"`
+	EventType       string          `json:"eventType"`
+	EventVersion    string          `json:"eventVersion"`
+	ObservedAt      time.Time       `json:"observedAt"`
 	TargetReference TargetReference `json:"targetReference"`
-	CorrelationID string `json:"correlationId"`
-	PayloadDigest string `json:"payloadDigest"`
-	Signature string `json:"signature"`
+	CorrelationID   string          `json:"correlationId"`
+	PayloadDigest   string          `json:"payloadDigest"`
+	Signature       string          `json:"signature"`
 }
 
 type Trigger struct {
-	SourceID string
-	SourceType string
-	OrganizationID string
-	TriggerID string
-	EventType string
-	EventVersion string
-	ObservedAt time.Time
+	SourceID        string
+	SourceType      string
+	OrganizationID  string
+	TriggerID       string
+	EventType       string
+	EventVersion    string
+	ObservedAt      time.Time
 	TargetReference TargetReference
-	CorrelationID string
-	PayloadDigest string
-	SourceRevision uint64
-	KeyID string
+	CorrelationID   string
+	PayloadDigest   string
+	SourceRevision  uint64
+	KeyID           string
 	AuthenticatedAt time.Time
 }
 
@@ -202,29 +202,29 @@ func (t Trigger) Validate() error {
 type ReceiptState string
 
 const (
-	ReceiptAccepted ReceiptState = "accepted"
+	ReceiptAccepted   ReceiptState = "accepted"
 	ReceiptProcessing ReceiptState = "processing"
-	ReceiptCompleted ReceiptState = "completed"
-	ReceiptRejected ReceiptState = "rejected"
+	ReceiptCompleted  ReceiptState = "completed"
+	ReceiptRejected   ReceiptState = "rejected"
 )
 
 type Receipt struct {
-	ID string
+	ID             string
 	OrganizationID string
-	SourceID string
-	TriggerID string
-	PayloadDigest string
-	State ReceiptState
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	LeaseOwner string
-	LeaseUntil time.Time
-	FencingEpoch uint64
-	ReasonCode string
-	PlanID string
-	PlanDigest string
-	RunID string
-	Replay bool `json:"-"`
+	SourceID       string
+	TriggerID      string
+	PayloadDigest  string
+	State          ReceiptState
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	LeaseOwner     string
+	LeaseUntil     time.Time
+	FencingEpoch   uint64
+	ReasonCode     string
+	PlanID         string
+	PlanDigest     string
+	RunID          string
+	Replay         bool `json:"-"`
 }
 
 type Registry interface {
@@ -244,14 +244,14 @@ type Inbox interface {
 
 type Ingress struct {
 	Registry Registry
-	Inbox Inbox
-	Now func() time.Time
+	Inbox    Inbox
+	Now      func() time.Time
 }
 
 type Authenticated struct {
 	Trigger Trigger
 	Receipt Receipt
-	Replay bool
+	Replay  bool
 }
 
 func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error) {
@@ -324,7 +324,7 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 	existing, readErr := i.Inbox.Lookup(ctx, t)
 	if readErr == nil {
 		existing.Replay = true
-		return Authenticated{Trigger:t, Receipt:existing, Replay:true}, nil
+		return Authenticated{Trigger: t, Receipt: existing, Replay: true}, nil
 	}
 	if errors.Is(readErr, ErrConflict) {
 		return Authenticated{}, ErrConflict
@@ -341,8 +341,12 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 	}
 	receipt, err := i.Inbox.Accept(ctx, t)
 	if err != nil {
-		if errors.Is(err, ErrSourceDisabled) { return Authenticated{}, ErrSourceDisabled }
-		if errors.Is(err, ErrUnauthenticated) { return Authenticated{}, ErrUnauthenticated }
+		if errors.Is(err, ErrSourceDisabled) {
+			return Authenticated{}, ErrSourceDisabled
+		}
+		if errors.Is(err, ErrUnauthenticated) {
+			return Authenticated{}, ErrUnauthenticated
+		}
 		// A lost acknowledgement is resolved by reading the same tenant-scoped key.
 		got, readErr := i.Inbox.Get(ctx, t.OrganizationID, t.SourceID, t.TriggerID)
 		if readErr == nil && got.PayloadDigest == t.PayloadDigest {
@@ -356,9 +360,10 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 	return Authenticated{Trigger: t, Receipt: receipt, Replay: receipt.Replay}, nil
 }
 
-
 func validDigest(value string) bool {
-	if len(value) != 71 || !strings.HasPrefix(value, "sha256:") { return false }
+	if len(value) != 71 || !strings.HasPrefix(value, "sha256:") {
+		return false
+	}
 	decoded, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
 	return err == nil && len(decoded) == 32
 }
@@ -366,13 +371,14 @@ func validDigest(value string) bool {
 // ValidDigest reports whether value is a canonical SHA-256 digest.
 func ValidDigest(value string) bool { return validDigest(value) }
 
-
 func validReference(value string) bool {
 	if value == "" || len(value) > 256 || strings.TrimSpace(value) != value || !utf8.ValidString(value) {
 		return false
 	}
 	for _, r := range value {
-		if unicode.IsControl(r) { return false }
+		if unicode.IsControl(r) {
+			return false
+		}
 	}
 	return true
 }

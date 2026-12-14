@@ -202,7 +202,7 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 		return trigger.Receipt{}, trigger.ErrInvalid
 	}
 	receipt := trigger.Receipt{
-		ID: trigger.ReceiptID(event.OrganizationID, event.SourceID, event.TriggerID),
+		ID:             trigger.ReceiptID(event.OrganizationID, event.SourceID, event.TriggerID),
 		OrganizationID: event.OrganizationID, SourceID: event.SourceID, TriggerID: event.TriggerID,
 		PayloadDigest: event.PayloadDigest, State: trigger.ReceiptAccepted,
 		CreatedAt: event.AuthenticatedAt.UTC(), UpdatedAt: event.AuthenticatedAt.UTC(),
@@ -227,7 +227,7 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	if err := tx.QueryRow(ctx, `
 		SELECT state,key_id,revision,principal_id,rate_limit_per_minute,document->>'lastAuditEventId',document->>'sourceType' FROM trigger_sources
 		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, event.OrganizationID, event.SourceID).Scan(&currentState,&currentKey,&currentRevision,&principalID,&sourceRateLimit,&sourceAuditID,&sourceType); err != nil {
+	`, event.OrganizationID, event.SourceID).Scan(&currentState, &currentKey, &currentRevision, &principalID, &sourceRateLimit, &sourceAuditID, &sourceType); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	var principalState, principalAuditID string
@@ -235,7 +235,7 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 		SELECT state,document->>'LastAuditEventID' FROM technical_identities
 		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
 		FOR SHARE
-	`, principalID, event.OrganizationID).Scan(&principalState,&principalAuditID); err != nil {
+	`, principalID, event.OrganizationID).Scan(&principalState, &principalAuditID); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	var principalOutcome string
@@ -353,14 +353,16 @@ func (b *TriggerBackend) Lookup(ctx context.Context, event trigger.Trigger) (tri
 		return trigger.Receipt{}, trigger.ErrInvalid
 	}
 	tx, err := b.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil { return trigger.Receipt{}, trigger.ErrUnavailable }
+	if err != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var state, keyID, principalID, sourceAuditID, sourceType string
 	var revision int64
 	if err := tx.QueryRow(ctx, `
 		SELECT state,key_id,principal_id,document->>'lastAuditEventId',revision,document->>'sourceType'
 		FROM trigger_sources WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, event.OrganizationID, event.SourceID).Scan(&state,&keyID,&principalID,&sourceAuditID,&revision,&sourceType); err != nil {
+	`, event.OrganizationID, event.SourceID).Scan(&state, &keyID, &principalID, &sourceAuditID, &revision, &sourceType); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	if state != string(trigger.SourceEnabled) || keyID != event.KeyID || sourceType != event.SourceType ||
@@ -372,11 +374,11 @@ func (b *TriggerBackend) Lookup(ctx context.Context, event trigger.Trigger) (tri
 		SELECT state,document->>'LastAuditEventID' FROM technical_identities
 		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
 		FOR SHARE
-	`, principalID,event.OrganizationID).Scan(&principalState,&principalAuditID); err != nil ||
+	`, principalID, event.OrganizationID).Scan(&principalState, &principalAuditID); err != nil ||
 		principalState != string(identity.IdentityActive) {
 		return trigger.Receipt{}, trigger.ErrSourceDisabled
 	}
-	for _, auditID := range []string{sourceAuditID,principalAuditID} {
+	for _, auditID := range []string{sourceAuditID, principalAuditID} {
 		var result string
 		if !identity.ValidID(auditID) ||
 			tx.QueryRow(ctx, `SELECT result FROM critical_outcomes WHERE event_id=$1`, auditID).Scan(&result) != nil ||
@@ -387,12 +389,18 @@ func (b *TriggerBackend) Lookup(ctx context.Context, event trigger.Trigger) (tri
 	receipt, err := scanTriggerReceipt(tx.QueryRow(ctx, `
 		SELECT document FROM trigger_inbox
 		WHERE organization_id=$1 AND source_id=$2 AND trigger_id=$3 FOR SHARE
-	`, event.OrganizationID,event.SourceID,event.TriggerID))
-	if err != nil { return trigger.Receipt{}, err }
-	if receipt.PayloadDigest != event.PayloadDigest { return trigger.Receipt{}, trigger.ErrConflict }
+	`, event.OrganizationID, event.SourceID, event.TriggerID))
+	if err != nil {
+		return trigger.Receipt{}, err
+	}
+	if receipt.PayloadDigest != event.PayloadDigest {
+		return trigger.Receipt{}, trigger.ErrConflict
+	}
 	receipt.Replay = true
-	if err := tx.Commit(ctx); err != nil { return trigger.Receipt{}, trigger.ErrUnavailable }
-	return receipt,nil
+	if err := tx.Commit(ctx); err != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	return receipt, nil
 }
 
 func scanTriggerReceipt(row interface{ Scan(...any) error }) (trigger.Receipt, error) {
@@ -414,7 +422,6 @@ func scanTriggerReceipt(row interface{ Scan(...any) error }) (trigger.Receipt, e
 	return stored.Receipt, nil
 }
 
-
 // Claim atomically leases an accepted receipt or reclaims an expired processing
 // lease. Every reclaim advances the fencing epoch.
 func (b *TriggerBackend) Claim(ctx context.Context, orgID, sourceID, triggerID, worker string, lease time.Duration) (trigger.Receipt, error) {
@@ -424,10 +431,14 @@ func (b *TriggerBackend) Claim(ctx context.Context, orgID, sourceID, triggerID, 
 		return trigger.Receipt{}, trigger.ErrInvalid
 	}
 	tx, err := b.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil { return trigger.Receipt{}, trigger.ErrUnavailable }
+	if err != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	event, receipt, err := loadTriggerInbox(ctx, tx, orgID, sourceID, triggerID, true)
-	if err != nil { return trigger.Receipt{}, err }
+	if err != nil {
+		return trigger.Receipt{}, err
+	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnavailable
@@ -482,10 +493,14 @@ func (b *TriggerBackend) finish(ctx context.Context, orgID, sourceID, triggerID,
 		return trigger.Receipt{}, trigger.ErrInvalid
 	}
 	tx, err := b.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil { return trigger.Receipt{}, trigger.ErrUnavailable }
+	if err != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	event, receipt, err := loadTriggerInbox(ctx, tx, orgID, sourceID, triggerID, true)
-	if err != nil { return trigger.Receipt{}, err }
+	if err != nil {
+		return trigger.Receipt{}, err
+	}
 	if receipt.State == state {
 		if state == trigger.ReceiptCompleted && receipt.PlanID == planID &&
 			receipt.PlanDigest == planDigest && receipt.RunID == runID {
@@ -524,10 +539,14 @@ func (b *TriggerBackend) finish(ctx context.Context, orgID, sourceID, triggerID,
 
 func loadTriggerInbox(ctx context.Context, tx pgx.Tx, orgID, sourceID, triggerID string, lock bool) (trigger.Trigger, trigger.Receipt, error) {
 	query := `SELECT document FROM trigger_inbox WHERE organization_id=$1 AND source_id=$2 AND trigger_id=$3`
-	if lock { query += " FOR UPDATE" }
+	if lock {
+		query += " FOR UPDATE"
+	}
 	var raw []byte
 	if err := tx.QueryRow(ctx, query, orgID, sourceID, triggerID).Scan(&raw); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) { return trigger.Trigger{}, trigger.Receipt{}, trigger.ErrNotFound }
+		if errors.Is(err, pgx.ErrNoRows) {
+			return trigger.Trigger{}, trigger.Receipt{}, trigger.ErrNotFound
+		}
 		return trigger.Trigger{}, trigger.Receipt{}, trigger.ErrUnavailable
 	}
 	var stored struct {
@@ -547,13 +566,15 @@ func writeTriggerReceipt(ctx context.Context, tx pgx.Tx, event trigger.Trigger, 
 		Trigger trigger.Trigger `json:"trigger"`
 		Receipt trigger.Receipt `json:"receipt"`
 	}{Trigger: event, Receipt: receipt})
-	if err != nil { return trigger.ErrUnavailable }
+	if err != nil {
+		return trigger.ErrUnavailable
+	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE trigger_inbox SET state=$4, document=$5::jsonb, updated_at=$6
 		WHERE organization_id=$1 AND source_id=$2 AND trigger_id=$3
 	`, receipt.OrganizationID, receipt.SourceID, receipt.TriggerID, string(receipt.State), doc, receipt.UpdatedAt)
-	if err != nil || tag.RowsAffected() != 1 { return trigger.ErrUnavailable }
+	if err != nil || tag.RowsAffected() != 1 {
+		return trigger.ErrUnavailable
+	}
 	return nil
 }
-
-

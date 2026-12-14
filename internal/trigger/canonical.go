@@ -86,7 +86,9 @@ func decodeEnvelope(raw []byte) (Envelope, error) {
 // scanJSON recursively rejects duplicate object keys before typed decoding. encoding/json's
 // DisallowUnknownFields alone does not reject duplicate keys.
 func scanJSONDepth(dec *json.Decoder, depth int) (any, error) {
-	if depth > 16 { return nil, ErrInvalid }
+	if depth > 16 {
+		return nil, ErrInvalid
+	}
 	tok, err := dec.Token()
 	if err != nil {
 		return nil, err
@@ -136,14 +138,15 @@ func scanJSONDepth(dec *json.Decoder, depth int) (any, error) {
 	}
 }
 
-
 func validateEnvelopeFieldNames(raw []byte) error {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil { return ErrInvalid }
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return ErrInvalid
+	}
 	allowed := map[string]bool{
-		"protocolVersion":true, "keyId":true, "sourceId":true, "organizationId":true,
-		"triggerId":true, "eventType":true, "eventVersion":true, "observedAt":true,
-		"targetReference":true, "correlationId":true, "payloadDigest":true, "signature":true,
+		"protocolVersion": true, "keyId": true, "sourceId": true, "organizationId": true,
+		"triggerId": true, "eventType": true, "eventVersion": true, "observedAt": true,
+		"targetReference": true, "correlationId": true, "payloadDigest": true, "signature": true,
 	}
 	for key := range fields {
 		if !allowed[key] {
@@ -152,9 +155,13 @@ func validateEnvelopeFieldNames(raw []byte) error {
 	}
 	var target map[string]json.RawMessage
 	if rawTarget, ok := fields["targetReference"]; ok {
-		if err := json.Unmarshal(rawTarget, &target); err != nil { return ErrInvalid }
+		if err := json.Unmarshal(rawTarget, &target); err != nil {
+			return ErrInvalid
+		}
 		for key := range target {
-			if key != "reference" { return ErrInvalid }
+			if key != "reference" {
+				return ErrInvalid
+			}
 		}
 	}
 	return nil
