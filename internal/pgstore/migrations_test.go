@@ -17,7 +17,7 @@ func TestEmbeddedMigrationsAreValid(t *testing.T) {
 		t.Fatal("no migrations")
 	}
 	for i, m := range ms {
-		if m.Version != uint(i+1) {
+		if m.Version != i+1 {
 			t.Errorf("migration sequence is not contiguous at index %d: got version %d", i, m.Version)
 		}
 		if strings.TrimSpace(m.Up) == "" || strings.TrimSpace(m.Down) == "" {
