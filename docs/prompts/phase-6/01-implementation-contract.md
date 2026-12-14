@@ -535,12 +535,12 @@ The following are real contract decisions and must be approved before A/B/C begi
 1. Approve the source-authentication mechanism(s) and how a transport identity maps to exactly one registry entry.
 2. Approve the distinction and concrete representation of source principal, trigger processor principal and Execution Identity.
 3. Approve the Autonomous provenance schema version and its inclusion in Plan digest/canonicalization.
-4. Approve the exact budget dimensions, window semantics, unique-target counting and blast-radius unit for each Action.
+4. Approve the budget dimensions and window semantics, the unique-target accounting key, and the normative ImpactContract format and principles (required fields, measurable impact model, boundedness and fail-closed behavior). The architect approves the contract shape and rules—not a universal blast-radius unit for all Actions and not each Action's concrete ImpactContract. Each exact Action version's impact units, observations, limits and indirect effects are reviewed separately by its Action owner and security reviewer before that Action is admitted to the production allowlist.
 5. Approve timezone database pinning/version recording and the DST fold/gap rules above.
 6. Approve the transactional design for Run concurrency reservation, Attempt budget reservation and Kill Switch final dispatch serialization.
 7. Confirm File/Desktop is intentionally unsupported for Autonomous execution in v1.
-8. Approve the proposed A–G file ownership and dependency order.
-9. Confirm no production Action is to be enabled as part of this phase.
+8. Approve the proposed A–G file ownership and dependency order as the explicit architectural delivery gate G-01 in §16.1.
+9. Apply the phase invariant in §16.2: no production Action may be enabled as part of Phase 6. This is a fixed scope constraint, not a decision to be re-approved per Action; each Action's separate allowlist admission remains outside this phase and requires its own review.
 
 No lane should silently choose a different answer. If the architect rejects a proposal, revise this contract and the relevant Proposed ADR before implementation.
 
@@ -551,7 +551,8 @@ This architecture freeze is ready for approval when:
 - The architect accepts the semantic contracts in §3.
 - The architect resolves the decisions in §8.
 - ADR-0072 and ADR-0073 are updated to Accepted (or explicitly superseded) without weakening ADR-0042–0047, ADR-0052, ADR-0056–0057, ADR-0062, ADR-0068 or ADR-0071.
-- The A–G ownership table is accepted.
+- The A–G ownership table and dependency order are accepted under gate G-01 (§16.1).
+- The Phase 6 production-allowlist prohibition in §16.2 is preserved as a non-negotiable scope invariant.
 - The resulting contracts are suitable for independent lane contract tests.
 
 This PR does not mark Phase 6 implemented, does not alter production behavior, does not add migrations and does not change the production Action allowlist.
@@ -1081,6 +1082,19 @@ The acceptance suite must explicitly prove these serializable outcomes (not just
 
 The contract deliberately separates normative invariants from implementation choices that need an explicit owner decision. No lane may silently resolve these by convenience.
 
+### 16.1 Delivery ownership approval gate
+
+| ID | Gate | Required approval | Owner / evidence |
+|---|---|---|---|
+| G-01 | A–G file ownership and dependency order | Architectural approval | Architect accepts the ownership/dependency table in §9, including one integration owner for every cross-lane file and migration. Lane owners confirm feasibility; the Lane E integrator coordinates migration sequencing. |
+
+G-01 is an explicit freeze-exit gate, not an additional D-series architecture decision. It must be accepted before A–G implementation begins. The operational assignment of individual tasks within an already approved lane remains with that lane owner.
+
+### 16.2 Immutable Phase 6 scope invariant
+
+Phase 6 does not enable, add, or expand the production Action allowlist. The production allowlist remains empty throughout this phase. This is a fixed scope constraint, not an approval item and not a per-Action decision in this register. Any future production admission of an Action requires a separate, exact-version review of its ImpactContract, security evidence and allowlist authorization outside the Phase 6 freeze.
+
+
 | ID | Decision | Proposed default | Decision class | Owner / gate |
 |---|---|---|---|---|
 | D-01 | Trigger transport authentication | Select mTLS or signed envelope after Lane A threat-model audit; if signed, use a strict versioned canonical profile and duplicate-key rejection. | Architectural approval | Architect before Lane A implementation. |
@@ -1088,7 +1102,7 @@ The contract deliberately separates normative invariants from implementation cho
 | D-03 | Autonomous provenance digest version | Add a new canonicalization/payload version; preserve existing version-1 Plan bytes and readers. | Architectural approval | Architect + Lane D before schema changes. |
 | D-04 | Deployment-wide Global Kill Switch authority | One deployment-scoped record in the same PostgreSQL database/pool; mutation role explicitly restricted; global check participates in dispatch transaction. | Architectural approval | Architect + Lane C/D/E. |
 | D-05 | Budget window/reset semantics | Fixed-duration windows use UTC buckets; calendar windows use explicit IANA zone and immutable revision; no retroactive reinterpretation. | Architectural approval | Architect + Lane B. |
-| D-06 | Unique target and blast-radius meaning | Unique-target accounting uses the full owner/budget-revision/window/UID-bound target key. Blast Radius is defined by each exact Action version's immutable, bounded ImpactContract with measurable impact units; one Plan target does not imply one affected runtime object. | Architectural approval + per-Action admission | Architect approves the accounting/ImpactContract invariant; Action owner and security reviewer validate each Action contract before allowlist admission. |
+| D-06 | Unique target and ImpactContract principles | Unique-target accounting uses the full owner/budget-revision/window/UID-bound target key. The architect approves the versioned ImpactContract schema, required evidence, measurable-impact principles, boundedness and fail-closed semantics; one Plan target does not imply one affected runtime object. Concrete impact units, observations, limits and indirect effects are Action-version-specific and are reviewed separately before allowlist admission. | Architectural approval of common contract | Architect approves the common accounting and ImpactContract rules; the Action owner and security reviewer validate each exact Action version's concrete ImpactContract at its separate allowlist-admission review. |
 | D-07 | Unknown budget settlement | Hold reservation after boundary; release only with durable action-specific proof of no dispatch. | Architectural approval | Architect + Lane B/D. |
 | D-08 | File budget support | Contract/reference adapter for File semantics; no File Autonomous execution authority in v1. | Architectural approval | Architect + Lane B. |
 | D-09 | Timezone database provenance | Record zone and runtime tzdata identity where available; fail closed if evaluation cannot be deterministic. | Lane decision — ratify | Lane B proposes the concrete runtime representation; architect ratifies its compatibility with the frozen deterministic-time contract. |
@@ -1098,9 +1112,9 @@ The contract deliberately separates normative invariants from implementation cho
 | D-13 | Budget reservation transaction integration | Run creation + concurrent reservation atomic; dispatch boundary + attempt consume/hold + Kill Switch + Step CAS atomic. | Architectural approval | Architect + Lane B/D/E. |
 | D-14 | Migration allocation | One integrator assigns contiguous versions starting after 0031; no parallel numbering. | Integration decision | Lane E integrator assigns contiguous versions after reviewing the complete migration set; lane owners coordinate dependencies. This is not an architect approval gate. |
 
-### 16.1 Approval status
+### 16.3 Approval status
 
-Until the architect resolves the decisions explicitly marked as architectural approval gates and accepts ADR-0072/0073:
+Until the architect resolves the decisions explicitly marked as architectural approval gates, accepts G-01, and accepts ADR-0072/0073:
 
 - this document remains Proposed;
 - no implementation lane is authorized to create production behavior;
@@ -1127,10 +1141,10 @@ Approval of the contract is not approval to enable autonomous Kubernetes side ef
 - [ ] Kill Switch first-creation and dispatch races are serialized by the same transaction-scoped advisory scope mutex, including absent rows.
 - [ ] Every mutable security fact participates in the final revision-head lock/compare protocol; Time Window is evaluated from database clock_timestamp() in the dispatch-marker statement.
 - [ ] Unique-target accounting uses OwnerScope + BudgetID/Revision + WindowStartUTC + exact TargetIdentity.
-- [ ] Every future production Action has a bounded, reviewed, measurable Action-specific ImpactContract.
+- [ ] The common ImpactContract format and principles are architect-approved; each future production Action has a separately reviewed, bounded, measurable Action-specific ImpactContract before any later allowlist admission.
 - [ ] File guarantees are not misrepresented as Web HA guarantees.
 - [ ] Web Runtime owns Autonomous execution; Desktop has no local worker/daemon.
-- [ ] Production Action allowlist remains empty by default.
+- [ ] Production Action allowlist remains empty throughout Phase 6 as an immutable scope invariant (not a per-Action approval decision).
 - [ ] Architectural-approval decisions resolved and ADR-0072/0073 accepted or explicitly revised before A–G implementation begins; Lane and integration decisions are recorded by their designated owners and ratified where the register requires it.
 
 ---
