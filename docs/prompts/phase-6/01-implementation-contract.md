@@ -311,7 +311,7 @@ ADR-0072/0073 explicitly exclude Desktop-local Autonomous triggers and workers i
 - Desktop does not locally execute server-owned Autonomous Runs and cannot claim to be authoritative for server budget/rollout/Kill Switch state.
 - Desktop configuration/observation goes through authenticated server APIs and normal tenant authorization.
 - Existing File-backed Policy/Identity/Authorization/Plan contracts remain intact. Any future File implementation must inject the exact existing phase3file coordinator into all participating domain repositories and use durable atomic replacement/journal semantics; no repository may construct an independent coordinator.
-- Lane B must still provide a File implementation and File/PostgreSQL contract tests for the budget repository's documented storage semantics. File guarantees are single-process only and must use the existing shared phase3file revision coordinator and atomic file persistence. This File backend is not an Autonomous execution authority in v1 and must not be wired to a Desktop worker.
+- Lane B must still provide a File implementation and File/PostgreSQL contract tests for the budget repository's documented storage semantics. File guarantees are single-process only and must use the existing shared phase3file revision coordinator and atomic file persistence. The ledger must serialize reservation/settlement through that existing coordinator and durable atomic replacement; it must not advance the global Plan revision fence for every usage counter update. This File backend is not an Autonomous execution authority in v1 and must not be wired to a Desktop worker.
 - Lane C should provide File contract coverage for versioned control-state persistence where the existing autonomy File repository composition supports it; it must not make File authoritative for server-owned Autonomous dispatch.
 - Trigger Inbox remains PostgreSQL/Web-only in v1 because Desktop-local triggers are excluded.
 
@@ -341,7 +341,7 @@ Depends on: frozen envelope, source authentication binding, inbox receipt, sourc
 Owns:
 - Additive budget/time-window schema and evaluator changes in internal/autonomy/**.
 - New runtime enforcement package internal/run/guardrails/** (pure evaluators and storage ports only; no worker/dispatcher).
-- File budget repository integrated with the existing File domain graph and its single shared revisioncoord.Coordinator; preserve single-process-only guarantees.
+- File budget repository integrated with the existing File domain graph and its single shared revisioncoord.Coordinator; preserve single-process-only guarantees. Lane B owns the phase3file composition handoff for this addition.
 - New PostgreSQL budget repository/migration files in internal/pgstore/budget.go and tests, reusing the existing Store pool.
 - Shared File/PostgreSQL contract tests plus property and DST tests.
 
@@ -449,6 +449,7 @@ A, B and C may proceed in parallel only after §3 shared contracts and ownership
 | internal/run/engine/securitygate/** | Lane D |
 | internal/autonomy shared Policy/constraint types | Lane B (Lane C contributes through reviewed handoff; B integrates shared type changes) |
 | internal/pgstore/store.go, migrations.go | Lane E integration owner; A/B/C add isolated repository/migration files and submit migration registration as a single ordered handoff |
+| internal/store/phase3file/store.go | Lane B integrates the File budget repository using the existing shared coordinator; other lanes submit changes through B |
 | cmd/kubron-server/main.go, internal/app/run_runtime.go | Lane E |
 | Dedicated trigger HTTP handler | Lane A; router registration by Lane E |
 | Frontend shared navigation/i18n locale indexes | Lane F integration owner |
