@@ -87,6 +87,10 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	if err!=nil || !duplicate.Replay || duplicate.ID!=first.ID {
 		t.Fatalf("identical duplicate: %+v %v",duplicate,err)
 	}
+	lookup,err:=backend.Lookup(ctx,event)
+	if err!=nil || !lookup.Replay || lookup.ID!=first.ID {
+		t.Fatalf("authenticated receipt lookup: %+v %v",lookup,err)
+	}
 	conflict:=event
 	conflict.TargetReference.Reference="different-target"
 	conflict.PayloadDigest="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
