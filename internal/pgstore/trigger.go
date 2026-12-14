@@ -347,7 +347,7 @@ func (b *TriggerBackend) Complete(ctx context.Context, orgID, sourceID, triggerI
 	if b == nil || b.s == nil || b.s.pool == nil || orgID != b.s.orgID ||
 		!identity.ValidID(orgID) || !identity.ValidID(sourceID) || !identity.ValidID(triggerID) ||
 		!identity.ValidID(worker) || epoch == 0 || !identity.ValidID(planID) ||
-		len(planDigest) != 71 || planDigest[:7] != "sha256:" || !identity.ValidID(runID) {
+		!trigger.ValidDigest(planDigest) || !identity.ValidID(runID) {
 		return trigger.Receipt{}, trigger.ErrInvalid
 	}
 	return b.finish(ctx, orgID, sourceID, triggerID, worker, epoch, trigger.ReceiptCompleted, "", planID, planDigest, runID)
