@@ -72,13 +72,6 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	if err!=nil || loaded.ID!=source.ID || loaded.Principal!=source.Principal {
 		t.Fatalf("GetSourceByKeyID: %+v %v",loaded,err)
 	}
-	for i:=0;i<100;i++ {
-		if err:=backend.Allow(ctx,source); err!=nil { t.Fatalf("source quota request %d: %v",i+1,err) }
-	}
-	if err:=backend.Allow(ctx,source); !errors.Is(err,trigger.ErrRateLimited) {
-		t.Fatalf("source quota overflow = %v, want rate limited",err)
-	}
-
 	const digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	event:=pgTriggerEvent(source,"trigger-event-pg",digest)
 	first,err:=backend.Accept(ctx,event)
@@ -221,4 +214,40 @@ func TestPostgresTriggerSourceMutationDigestIsStable(t *testing.T) {
 	c,err:=trigger.MutationDigest(source)
 	if err!=nil || c==a { t.Fatal("mapping change was not bound into audit digest") }
 	if !strings.HasPrefix(a,"sha256:") { t.Fatalf("unexpected digest format: %s",a) }
+}
+
+
+func TestPostgresTriggerQuotaCountsOnlyNewInboxKeys(t *testing.T) {
+	s:=newTestStore(t,keyString("k1"))
+	source,actor:=pgTriggerSource(t,s,"trigger-source-quota",1)
+	source=pgPutTriggerSource(t,s,source,0,actor)
+	backend:=s.TriggerBackend()
+	ctx:=context.Background()
+	const digest="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	event:=pgTriggerEvent(source,"trigger-event-quota",digest)
+	first,err:=backend.Accept(ctx,event)
+	if err!=nil { t.Fatal(err) }
+
+	const duplicates=8
+	var wg sync.WaitGroup
+	errs:=make(chan error,duplicates)
+	ids:=make(chan string,duplicates)
+	for i:=0;i<duplicates;i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got,err:=backend.Accept(ctx,event)
+			if err!=nil { errs<-err; return }
+			ids<-got.ID
+		}()
+	}
+	wg.Wait()
+	close(errs); close(ids)
+	for err:=range errs { t.Errorf("duplicate delivery consumed quota: %v",err) }
+	for id:=range ids { if id!=first.ID { t.Fatalf("duplicate receipt changed: %s",id) } }
+
+	newEvent:=pgTriggerEvent(source,"trigger-event-quota-2",digest)
+	if _,err:=backend.Accept(ctx,newEvent); !errors.Is(err,trigger.ErrRateLimited) {
+		t.Fatalf("new event exceeded quota: %v",err)
+	}
 }
