@@ -295,12 +295,13 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 31 {
-		t.Fatalf("expected migrations 0001..0031, got %d migrations", len(migrations))
+	if len(migrations) != 32 {
+		t.Fatalf("expected migrations 0001..0032, got %d migrations", len(migrations))
 	}
 	var runName, runUp, runDown string
 	var organizationClusterName, organizationClusterUp, organizationClusterDown string
 	var authorizationRevisionName, authorizationRevisionUp, authorizationRevisionDown string
+	var triggerIngressName, triggerIngressUp, triggerIngressDown string
 	for _, migration := range migrations {
 		switch migration.Version {
 		case 29:
@@ -311,6 +312,8 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 		case 31:
 			authorizationRevisionName, authorizationRevisionUp, authorizationRevisionDown =
 				migration.Name, migration.Up, migration.Down
+		case 32:
+			triggerIngressName, triggerIngressUp, triggerIngressDown = migration.Name, migration.Up, migration.Down
 		}
 	}
 	if runName != "run_step" || runUp == "" || runDown == "" {
@@ -324,6 +327,12 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if authorizationRevisionName != "authorization_principal_revision" || authorizationRevisionUp == "" || authorizationRevisionDown == "" {
 		t.Fatalf("unexpected authorization principal revision migration: name=%q up=%t down=%t",
 			authorizationRevisionName, authorizationRevisionUp != "", authorizationRevisionDown != "")
+	}
+	if triggerIngressName != "trigger_ingress" || triggerIngressUp == "" || triggerIngressDown == "" {
+		t.Fatalf("unexpected Trusted Trigger Ingress migration: name=%q up=%t down=%t", triggerIngressName, triggerIngressUp != "", triggerIngressDown != "")
+	}
+	for _, required := range []string{"trigger_sources", "trigger_inbox", "trigger_source_rate_limits", "kubron_trigger_inbox_transition"} {
+		if !strings.Contains(triggerIngressUp, required) { t.Errorf("migration 0032 is missing required contract element %q", required) }
 	}
 	if organizationClusterName != "organization_owned_clusters" || organizationClusterUp == "" || organizationClusterDown == "" {
 		t.Fatalf("unexpected Organization-owned Cluster migration: name=%q up=%t down=%t",
