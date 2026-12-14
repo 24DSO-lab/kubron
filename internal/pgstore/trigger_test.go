@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
@@ -23,9 +24,32 @@ func (pgTriggerAuthorizer) AuthorizeTriggerSourceMutation(context.Context, ident
 	return nil
 }
 
+// pgRecordIdentityCreateOutcome записывает durable intent и succeeded outcome для create-события
+// service-principal. Источник триггеров включается только если аудит создания его принципала
+// завершился успешно, а pgTechnicalIdentity создаёт только строку идентичности.
+func pgRecordIdentityCreateOutcome(t *testing.T, s *Store, principal identity.Identity, actor identity.ActorRef) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	digest := "sha256:" + strings.Repeat("b", 64)
+	if err := s.CriticalRecorder().AppendIntent(ctx, audit.CriticalIntent{
+		EventID: principal.LastAuditEventID, MutationID: principal.LastMutationID, RequestDigest: digest,
+		ActorKind: string(actor.Kind), ActorID: actor.ID, OrgID: principal.Ref.OrgID,
+		Action: "identity.create", ResourceType: "identity", ResourceID: principal.Ref.ID, OccurredAt: now,
+	}); err != nil {
+		t.Fatalf("AppendIntent(identity create): %v", err)
+	}
+	if err := s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{
+		EventID: principal.LastAuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: principal.Revision, CompletedAt: now,
+	}); err != nil {
+		t.Fatalf("AppendOutcome(identity create): %v", err)
+	}
+}
+
 func pgTriggerSource(t *testing.T, s *Store, id string, rate int) (trigger.Source, identity.ActorRef) {
 	t.Helper()
 	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-"+id)
+	pgRecordIdentityCreateOutcome(t, s, principal, actor)
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
