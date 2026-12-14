@@ -238,6 +238,7 @@ type Inbox interface {
 	// It returns the existing receipt for an identical digest and ErrConflict otherwise.
 	Accept(context.Context, Trigger) (Receipt, error)
 	Get(context.Context, string, string, string) (Receipt, error)
+	Lookup(context.Context, Trigger) (Receipt, error)
 	Claim(context.Context, string, string, string, string, time.Duration) (Receipt, error)
 	Complete(context.Context, string, string, string, string, uint64, string, string, string) (Receipt, error)
 	Reject(context.Context, string, string, string, string, uint64, string) (Receipt, error)
@@ -322,13 +323,16 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 	}
 	// A signed retry of an already-reserved event returns its durable receipt even
 	// after the freshness window. A different digest for the same key is always conflict.
-	existing, readErr := i.Inbox.Get(ctx, t.OrganizationID, t.SourceID, t.TriggerID)
+	existing, readErr := i.Inbox.Lookup(ctx, t)
 	if readErr == nil {
-		if existing.PayloadDigest != t.PayloadDigest {
-			return Authenticated{}, ErrConflict
-		}
 		existing.Replay = true
 		return Authenticated{Trigger:t, Receipt:existing, Replay:true}, nil
+	}
+	if errors.Is(readErr, ErrConflict) {
+		return Authenticated{}, ErrConflict
+	}
+	if errors.Is(readErr, ErrSourceDisabled) || errors.Is(readErr, ErrUnauthenticated) {
+		return Authenticated{}, readErr
 	}
 	if !errors.Is(readErr, ErrNotFound) {
 		return Authenticated{}, ErrUnavailable
