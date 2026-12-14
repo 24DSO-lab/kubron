@@ -455,13 +455,13 @@ A, B and C may proceed in parallel only after §3 shared contracts and ownership
 | internal/run/engine/engine.go, types.go, domainrepo/** | Lane D |
 | internal/run/engine/securitygate/** | Lane D |
 | internal/autonomy shared Policy/constraint types | Lane B (Lane C contributes through reviewed handoff; B integrates shared type changes) |
-| internal/pgstore/store.go, migrations.go | Lane E integration owner; A/B/C add isolated repository/migration files and submit migration registration as a single ordered handoff |
+| internal/pgstore/store.go | Lane E is the sole owner of Store lifecycle/composition; no lane opens another pool. |
 | internal/store/phase3file/store.go | Lane B integrates the File budget repository using the existing shared coordinator; other lanes submit changes through B |
 | cmd/kubron-server/main.go, internal/app/run_runtime.go | Lane E |
 | Dedicated trigger HTTP handler | Lane A; router registration by Lane E |
 | Frontend shared navigation/i18n locale indexes | Lane F integration owner |
 
-A/B/C may create their own isolated migration SQL files, but only Lane E owns migration ordering/registration and resolves collisions. The pgstore.Store struct and pool lifecycle are never independently modified by multiple lanes.
+`pgstore.Migrations()` embeds `migrations/*.sql` and `migrate.Load` sorts and requires a contiguous sequence starting at 0001, with matching up/down files for every version. There is no separate per-migration registration list. Therefore one migration integrator (designated before implementation; Lane E may coordinate but does not own every SQL change) assigns the next contiguous versions and reviews the complete ordered set. Parallel lanes must not independently choose migration numbers or create gaps/duplicate versions. Every migration is immutable after merge and requires both up/down files. The pgstore.Store struct and pool lifecycle are never independently modified by multiple lanes.
 
 ## 6. Required contract tests before implementation lanes start
 
@@ -556,3 +556,532 @@ This architecture freeze is ready for approval when:
 - The resulting contracts are suitable for independent lane contract tests.
 
 This PR does not mark Phase 6 implemented, does not alter production behavior, does not add migrations and does not change the production Action allowlist.
+
+
+## 10. Executable shared contracts (normative)
+
+This section turns the semantic rules above into implementable boundaries. Names below are proposed contract names, not claims that these types already exist. Lanes may choose idiomatic Go names, but may not change the invariants or split one atomic operation across unrelated repositories.
+
+### 10.1 Trust boundary and command flow
+
+The only accepted ingress path is:
+
+~~~text
+Transport authentication
+  -> strict envelope parsing and authentication
+  -> Source Registry resolution
+  -> durable Inbox.Accept (idempotent)
+  -> Inbox.Claim (lease + fencing epoch)
+  -> source/mapping revision revalidation
+  -> trusted target resolution
+  -> fresh Draft Plan resolution
+  -> immutable Plan Commit
+  -> CreateAutonomousRun (receipt-gated, atomic)
+  -> existing Run Worker / Engine
+  -> SecurityGate
+  -> Critical Audit intent
+  -> atomic DispatchGuard + MarkDispatchBoundary
+  -> Runner.Invoke
+  -> independent Verify
+  -> audit outcome + budget settlement/reconciliation
+  -> Inbox terminal receipt
+~~~
+
+The HTTP handler ends after durable acceptance (or an idempotent receipt response). It must not synchronously own Plan creation, Run execution, or worker lifetime. A timeout after acceptance is resolved by retrying the same tenant-scoped key and reading the same receipt.
+
+### 10.2 Minimal port shapes
+
+The following illustrates the required separation. Do not expose implementation repositories directly to HTTP handlers.
+
+~~~go
+type SourceAuthenticator interface {
+    Authenticate(ctx context.Context, request IngressRequest) (AuthenticatedSource, error)
+}
+
+type TriggerInbox interface {
+    Accept(ctx context.Context, cmd AcceptTrigger) (TriggerReceipt, error)
+    Claim(ctx context.Context, cmd ClaimTrigger) (TriggerClaim, error)
+    Complete(ctx context.Context, cmd CompleteTrigger) (TriggerReceipt, error)
+    Reject(ctx context.Context, cmd RejectTrigger) (TriggerReceipt, error)
+    Resolve(ctx context.Context, owner OwnerScope, key TriggerKey) (TriggerReceipt, error)
+}
+
+type AutonomousProcessor interface {
+    Process(ctx context.Context, claim TriggerClaim) (ProcessReceipt, error)
+}
+
+type AutonomousRunCreator interface {
+    CreateAutonomousRun(ctx context.Context, cmd CreateAutonomousRunCommand) (CreateAutonomousRunReceipt, error)
+}
+
+type DispatchGuard interface {
+    // Runs inside the transaction that commits the existing fenced Step dispatch marker.
+    // A preflight-only check is insufficient.
+    AuthorizeAndCommit(ctx context.Context, cmd DispatchGuardCommand) (DispatchGuardReceipt, error)
+}
+~~~
+
+The actual Run Engine must continue to depend on narrow ports. It must not import pgstore, trigger HTTP packages, or concrete budget/Kill Switch repositories. PostgreSQL composes those ports behind the existing domainrepo.Repository / pgstore.Store transaction boundary. File implementations may satisfy domain contracts for tests/configuration but cannot be selected by the Web Autonomous worker.
+
+### 10.3 Stable idempotency keys
+
+Use domain-separated, deterministic keys. Never concatenate unescaped user strings with a delimiter.
+
+- Inbox: (OrganizationID, SourceID, TriggerID); uniqueness is enforced by PostgreSQL.
+- Plan processing: (InboxReceiptID, MappingRevision, PlanResolutionGeneration); retry of the same accepted event and same mapping generation resolves the same committed Plan or same in-progress receipt.
+- Autonomous Run: (InboxReceiptID, PlanID, PlanDigest); uniqueness is enforced in the same transaction as Run, Step manifest, and concurrency reservations.
+- Budget reservation: (BudgetID, OwnerScope, RunID, StepID, AttemptID, Metric); unique per semantic reservation, not per worker.
+- Dispatch: existing (RunID, StepID, AttemptID, fencing token) remains authoritative; guard evaluation must not generate a new AttemptID on retry of an ambiguous transaction.
+- Settlement: (ReservationID, SettlementKind); append-only/idempotent.
+
+A caller must read back using the exact same key after timeout or ambiguous commit. It must never mint a replacement TriggerID, Run ID, AttemptID, or reservation key to escape an unknown result.
+
+### 10.4 Source and trigger provenance snapshot
+
+The durable receipt must preserve enough facts to explain and revalidate the event without trusting the current mutable registry as historical evidence:
+
+- tenant-scoped TriggerKey and canonical PayloadDigest;
+- SourceID, SourceType, SourceRevision and exact OrganizationID;
+- authenticated Source PrincipalRef and its owner/revision at authentication time;
+- authentication method and immutable credential/key identifier (mTLS certificate fingerprint or signing KeyID);
+- authenticated-at UTC instant, received-at UTC instant and normalized ObservedAt UTC instant;
+- EventType/EventVersion and canonicalization/authentication profile version;
+- correlation identifier and safe target reference/digest;
+- processing lease/fencing epoch and append-only receipt transitions;
+- safe rejection code and Critical Audit reference where applicable.
+
+Do not persist raw credentials, private keys, bearer tokens, kubeconfig, or unredacted event bodies. If an event field is required for processing, persist only an allowlisted typed projection with a strict size bound and a documented retention class.
+
+Historical authentication evidence is immutable. Current trust is not: before Plan Commit and again at each dispatch, verify that the source has not been disabled/revoked where the ADR/policy requires continued trust, and that source-to-principal binding and mapping revisions are current. Revocation must not erase the old receipt or rewrite the identity that authenticated it.
+
+### 10.5 Inbox state machine and fencing
+
+The inbox state machine is:
+
+~~~text
+accepted -> processing(epoch N, lease)
+processing -> completed
+processing -> rejected
+processing(epoch N, expired) -> processing(epoch N+1, new lease)
+~~~
+
+Rules:
+
+1. accepted is created only after authentication and durable uniqueness reservation.
+2. A claim increments a monotonic fencing epoch and records worker/lease expiry in UTC.
+3. Only the current epoch may append processing progress or a terminal receipt.
+4. An expired worker may continue computing, but every write using its old epoch is rejected.
+5. completed and rejected are terminal and immutable; diagnostics may be appended separately.
+6. A crash between Plan Commit and Run creation resumes by resolving the same Plan idempotency key and then the same Run key.
+7. A crash after Run creation but before inbox completion resolves the existing Run and completes the same receipt; it does not create another Run.
+8. A digest conflict never changes the original receipt, lease, Plan, or Run.
+9. An accepted event whose source is revoked before Plan Commit is not promoted into a new Run. A Run already committed remains attributable to its original source and is subject to current SecurityGate policy; revocation behavior must be explicit in the decision register.
+
+### 10.6 Autonomous Run creation contract
+
+CreateRunService.CreateRun remains unchanged and continues to reject all trigger kinds other than its existing manual/user/api set.
+
+The autonomous path is a separate internal application service with all of these properties:
+
+- not registered as a public RPC/HTTP method;
+- not callable with a client-supplied ActorRef or a caller-selected trigger kind;
+- accepts a verified Inbox receipt reference, committed Plan ID+digest, trusted owner scope, server-generated idempotency key, and typed processor attribution;
+- reads receipt and Plan from trusted repositories; it does not trust copies supplied in the command;
+- proves receipt state is eligible, tenant/source/mapping revisions are current, Plan provenance matches the receipt, and Plan is committed and unexpired;
+- proves Action Catalog versions, exact target snapshot, policy decision, approval state and identity bindings remain structurally valid;
+- atomically writes Run, complete ordered Step manifest, idempotency receipt, and required concurrent-Run reservation;
+- returns the original Run on replay of the same key and rejects key/digest mismatch;
+- does not synthesize user approval, interactive user identity, Grant, Delegation or Execution Identity.
+
+Identity attribution rule: do not put a technical processor principal into Run.RequestedBy merely by setting ActorRef{Kind: "system"}. RequestedBy is an existing Plan/Run attribution field and may be interpreted by existing authorization/audit code as an actor. Preserve it for its current semantics. Add a separately typed, versioned Autonomous attribution field for SourcePrincipalRef, ProcessorPrincipalRef, and TriggerReceiptRef (or an equivalent immutable reference set); Execution Identity remains the per-Action identity already bound by the Plan. The processor principal is not an execution credential and receives no implicit authority from this attribution.
+
+If the current Run aggregate or persistence codecs cannot add this attribution compatibly, treat that as a schema/versioned contract change. Do not silently overload existing fields or reinterpret historical Runs.
+
+### 10.7 Budget metric semantics
+
+Every budget is an immutable, versioned rule with BudgetID, OwnerScope, Metric, Limit, WindowKind, WindowSpec, optional IANA TimeZone, Revision, lifecycle, and audit provenance.
+
+Metric meanings for v1:
+
+| Metric | Counted event | Reservation/settlement rule |
+|---|---|---|
+| Runs per window | Successful durable Autonomous Run creation | Reserve atomically with Run creation; count remains consumed after Run terminal state. |
+| Concurrent Runs | Run enters queued/active lifecycle | Reserve atomically with Run creation; release only after a durable terminal state that proves no further Step can dispatch. |
+| Action attempts per window | Successful commit of the final dispatch boundary for one Attempt | Consume at boundary; a retry with a new Attempt consumes another unit. Do not decrement after boundary, including Unknown. |
+| Unique targets per window | Distinct exact target identity first admitted in the window | Count distinct (ClusterID, Group, Resource, Namespace, Name, UID); name-only identity is forbidden. |
+| Blast radius | Maximum distinct target identities admitted by one Run/Plan scope | Phase 6 v1 permits one exact target per Plan, so the value is at most one; any future multi-target interpretation requires a new ADR/contract version. |
+| Minimum interval/frequency | Accepted Run creation for a configured source/owner/action key | Enforce by durable last-admitted instant and reservation in the same transaction as Run creation. |
+
+A limit may be applied at deployment, Organization, Cluster, Action, or narrower owner scope only where the domain model defines that scope. Effective availability is the minimum remaining allowance across every applicable parent/child rule. A child rule can only reduce the parent allowance.
+
+For a fixed-duration window, define the bucket by UTC epoch arithmetic and an explicit duration. For a calendar window, define the calendar and reset boundary in the configured IANA zone; persist computed UTC interval start/end and timezone identifier. Never reset by comparing formatted local strings. A timezone or calendar rule change creates a new budget revision and does not rewrite historical ledger rows.
+
+The six metrics are not interchangeable. A concurrency reservation is releasable, while an attempt counter is monotonic after the dispatch boundary. Unique-target counting is idempotent by exact target identity. Blast radius is evaluated before Run creation and again against the committed target manifest; it is not a counter refunded on failure.
+
+### 10.8 Reservation lifecycle and crash matrix
+
+The minimum reservation states are:
+
+~~~text
+reserved -> consumed
+reserved -> released              (only before dispatch boundary)
+reserved -> held_unknown          (boundary committed; external outcome unresolved)
+held_unknown -> consumed          (reconciliation proves dispatched/attempted)
+held_unknown -> released          (only action-specific evidence proves not dispatched)
+~~~
+
+The ledger is append-only for state transitions. A mutable projection may be maintained transactionally, but immutable reservation ID and transition history remain the source for audit/reconciliation.
+
+| Failure point | Required outcome |
+|---|---|
+| Before Run creation transaction | No Run and no concurrency reservation. |
+| Run creation transaction commits, response lost | Read back by same inbox/Plan key; return same Run and reservation. |
+| Before dispatch guard transaction | Reservation remains reserved; a proven pre-dispatch block may release it idempotently. |
+| Guard transaction commits, response lost | Read Step + reservation by same Attempt; do not invoke Runner until durable state proves whether boundary committed. |
+| Boundary committed, worker crashes before Invoke | Treat as potentially dispatched/Unknown; hold reservation until action-specific reconciliation. |
+| Runner returns definitive not-dispatched | Release only if Runner contract proves no external request was sent and transition is durable/idempotent. Attempt-count policy may still consume at boundary as specified above. |
+| Runner outcome ambiguous | Keep reservation held; no blind retry and no automatic refund. |
+| Verification succeeds/fails definitively | Settle reservation according to metric; concurrency may release only when Run is durably terminal and no Step can dispatch. |
+
+### 10.9 Time-window semantics
+
+- Store event, receipt, Plan, Run, Attempt and audit timestamps as UTC instants; do not store naive local timestamps.
+- A window definition contains an IANA zone such as Europe/Amsterdam, local weekdays, local start/end and an explicit cross-midnight policy. The existing StartMinute < EndMinute type is insufficient for cross-midnight windows; the new version must define this rather than infer it.
+- Validate the zone against the runtime timezone database at configuration write and evaluation. Record the timezone database version/build identifier used for a decision where the platform exposes it; if it cannot be identified, record the runtime build and fail closed only when deterministic evaluation cannot be established.
+- DST gap: nonexistent local instants never extend an allowed interval.
+- DST fold: an instant is allowed only if its interpretation is allowed under both valid offsets; this is conservative and matches ADR-0073.
+- Evaluate at trigger acceptance, Plan Commit, Run creation, and immediately before every dispatch boundary. A positive earlier result is not a reusable capability.
+- Use an injected clock in domain services/tests. Reject zero, out-of-range, or materially future timestamps according to source-specific maximum age/skew contract.
+- Time-window evaluation returns a typed result including evaluated UTC instant, zone, window revision, timezone database identity, and stable reason code; it does not return a long-lived authorization token.
+
+### 10.10 Kill Switch scope and dispatch serialization
+
+Scope definitions:
+
+- deployment: one explicitly identified Kubron server deployment/control plane; this is the ADR Global scope.
+- organization: exact OrganizationID.
+- cluster: exact OrganizationID + ClusterID.
+- action: exact Action ID + Version, optionally intersected with Organization scope if the ADR owner model requires it.
+
+An active switch at any applicable scope denies dispatch. Missing/unknown scope, stale revision, unavailable storage, or ambiguous state denies dispatch.
+
+The existing pgstore.Store is organization-bound (orgID/teamID), so a deployment-wide switch must not be modeled as a row silently scoped to whichever Organization Store instance happens to perform the check. It requires a deployment-scoped record in the same PostgreSQL database/pool and a trusted deployment identifier, with explicit authorization for who may mutate it. The Global switch is not a cross-tenant read permission for ordinary Organization users.
+
+Dispatch linearization contract:
+
+1. Keep the existing order: final SecurityGate revalidation -> BeginStepIntent -> durable Critical Audit intent -> final SecurityGate revalidation -> dispatch guard.
+2. The dispatch guard executes inside the same database transaction that commits the existing fenced Step dispatch marker.
+3. In that transaction, validate current worker lease/fencing token, Step expected version, Run cancellation state, exact Action/target binding, active budget reservations, time-window decision freshness, and all applicable Kill Switch rows.
+4. Lock authoritative switch rows in deterministic scope order (deployment, Organization, Cluster, Action), then budget/reservation rows in deterministic key order, then perform the existing Step CAS. All writers that mutate a switch or reservation must use compatible transaction/lock ordering.
+5. If any gate fails, roll back the transaction: no dispatch marker and no Runner invocation.
+6. The successful transaction commit is the linearization point. If Kill Switch activation commits first, dispatch is denied. If dispatch boundary commits first, that Attempt has crossed the boundary and may be invoked even if the switch is activated immediately afterward.
+7. After boundary commit, the existing ValidateFence remains required immediately before Runner invocation. A lost fence after boundary is Unknown/reconciliation, not a clean pre-dispatch denial.
+8. A switch activation does not cancel an already-dispatched request or rewrite its Step outcome. It blocks subsequent Steps/Attempts at their own boundaries.
+
+This contract intentionally does not promise atomicity with the external Kubernetes API. No database transaction can atomically commit with an arbitrary remote API request. The system guarantees a durable decision boundary and conservative Unknown handling, not distributed exactly-once side effects.
+
+### 10.11 PostgreSQL transaction boundaries
+
+The following operations require one transaction per operation, using the existing pgstore.Store.pool and tenant/deployment scope checks:
+
+| Operation | Must be atomic together |
+|---|---|
+| Source mutation | Source row update + monotonic source revision + organization security fence advance + Critical Audit intent/outcome protocol. |
+| Inbox accept | Unique TriggerKey insert + digest conflict detection + immutable authentication snapshot + initial receipt. |
+| Inbox claim | Lease claim + fencing epoch increment + expected-state CAS. |
+| Plan/Run recovery | Resolve existing Plan/Run by stable idempotency key; never create a second aggregate after ambiguous commit. |
+| Autonomous Run create | Receipt eligibility + committed Plan/digest check + Run + ordered Step manifest + Run idempotency record + concurrent-Run reservations. |
+| Budget reserve/settle | Reservation state + relevant counters/unique-target set + idempotency record. |
+| Kill Switch mutation | Scope row CAS + monotonic revision + audit intent/outcome reference. |
+| Dispatch boundary | Lease/fence + cancellation + budget reservation consume/hold + current Kill Switch decision + existing Step dispatch marker. |
+
+Do not put the entire event-processing lifecycle in one long transaction. Kubernetes reads, policy evaluation, network authentication and Critical Audit calls may happen outside a transaction; their results are bound by immutable revisions/digests and revalidated at the next transaction boundary. Keep database transactions short and never hold row locks across network calls.
+
+All SQL writes must be tenant-scoped in predicates, not merely checked in Go before the query. Use database constraints for uniqueness and ownership relationships where practical. Unknown commit results are resolved by stable-key readback on a fresh context/connection. If readback cannot establish the durable outcome, return unavailable and stop.
+
+### 10.12 File and PostgreSQL guarantees
+
+| Capability | PostgreSQL/Web | File/Desktop |
+|---|---|---|
+| Trigger Inbox authority | Yes, durable multi-replica | No in v1 |
+| Autonomous Run creation/execution | Yes | No in v1 |
+| Budget repository contract | Yes, authoritative | Contract/reference adapter only; single-process |
+| Kill Switch authority | Yes, including deployment scope | No |
+| Rollout authority | Yes | No |
+| Configuration/observation UI | Server APIs | Client only; authorized server APIs |
+| Revision/fencing | DB transaction, row locks, constraints, organization/deployment fences | Existing phase3file process lock + one shared revisioncoord + atomic replacement |
+| Multi-process / HA guarantee | Yes, within PostgreSQL transaction model | No; never claim it |
+
+File contract tests must not be used as evidence of Web HA safety. PostgreSQL concurrency tests must use independent connections (and, where feasible, independent Store instances) against the supported PostgreSQL version. Both adapters must pass common semantic tests only for guarantees they actually claim.
+
+### 10.13 Migration sequencing and ownership
+
+The current repository has migrations through 0031_authorization_principal_revision. pgstore.Migrations() embeds migrations/*.sql and migrate.Load requires versions to be contiguous from 0001, with one matching .up.sql and .down.sql pair per version. There is no explicit registration table in Go.
+
+Consequences:
+
+1. The next available migration is 0032; versions 0032 onward are not independently allocatable by parallel lanes.
+2. A single migration integrator maintains the ordered version ledger and assigns numbers after reviewing all lane schema proposals.
+3. Each lane may author isolated SQL proposals, but only one integrator merges/renames them into the final contiguous sequence.
+4. Every migration must have an up and down file, a stable lowercase filename, tenant/deployment ownership constraints, indexes for idempotency/lease expiry, and explicit rollback analysis.
+5. Applied migrations are immutable; corrections require a new migration.
+6. Avoid one giant cross-lane migration if separate additive migrations preserve dependency order. Conversely, do not split a constraint from the table/index it protects merely to parallelize work.
+7. Migration tests must prove fresh install, upgrade from current schema, checksum stability, down migration where supported, and rolling-version compatibility.
+
+A proposed topic allocation (not a promise of exact version numbers) is:
+- Trigger registry/inbox tables — Lane A.
+- Budget definitions/ledger/reservations — Lane B.
+- Kill Switch/rollout control state — Lane C.
+- Run attribution/idempotency and dispatch integration — Lane D.
+- Composition only — Lane E; it does not invent schema owned by A-D.
+
+The integrator assigns exact versions only after the table dependency graph is known. No lane may leave a version gap or add a down migration that destroys durable audit/recovery evidence without an explicit retention/rollback decision.
+
+## 11. Authentication and canonical envelope contract
+
+ADR-0072 deliberately leaves the concrete transport mechanism to implementation design after auditing existing infrastructure. Therefore this freeze does not mandate Ed25519 over mTLS (or vice versa). Lane A must compare the existing server authentication/proxy boundary, mTLS feasibility, and signed-envelope support, then record the selected mechanism and threat model before implementation.
+
+Whichever mechanism is selected must provide:
+
+- authenticated peer/source identity independent of event body;
+- integrity over every security-relevant envelope field;
+- replay resistance using TriggerID, authenticated timestamp, maximum age and durable inbox uniqueness;
+- key/certificate rotation and revocation semantics;
+- explicit algorithm and protocol version; no algorithm negotiation from untrusted payload;
+- bounded request size, strict content type and rate limiting per source;
+- no fallback to unauthenticated ingestion when verification infrastructure is unavailable.
+
+### 11.1 Signed-envelope profile (only if selected)
+
+If Lane A selects Ed25519 or another asymmetric signed envelope:
+
+1. Define a versioned canonical byte representation; do not sign arbitrary json.Marshal output whose behavior is an accidental protocol.
+2. Reject duplicate JSON object keys before typed decoding. Go encoding/json Decoder.DisallowUnknownFields does not by itself reject duplicate keys.
+3. Reject unknown fields, trailing JSON values, invalid UTF-8, non-canonical numbers, NaN/Infinity, and unsupported schema versions.
+4. Normalize timestamps to UTC RFC3339Nano and define whether fractional precision is preserved or normalized; do not accept multiple byte representations for one signed semantic value.
+5. Exclude the signature field from signed bytes by protocol definition; bind alg, kid, protocol version, source identity and all event fields using domain separation.
+6. If RFC 8785/JCS is selected, test its exact number/string/Unicode behavior and use a maintained implementation; otherwise define a smaller closed schema with deterministic field ordering and scalar formats.
+7. KeyID must resolve to one active key bound to one SourceID and OrganizationID. A valid signature from a key belonging to another source is rejected.
+8. Rotation allows a bounded overlap of active keys. Revocation immediately blocks new authentication. A receipt accepted before revocation retains its historical KeyID/fingerprint and authenticated-at evidence; current source state is rechecked before Plan Commit and dispatch.
+9. Never log signatures, private keys, authorization headers or full signed payloads.
+
+For mTLS, persist the peer certificate fingerprint and authenticated trust-chain/profile version; validate SAN/identity binding, expiry, revocation policy and trusted proxy boundaries. Do not treat a forwarded certificate header as authentic unless the proxy chain is explicitly trusted and cryptographically protected.
+
+### 11.2 Source authentication decision record
+
+Before Lane A implementation, add a short decision record to the contract/ADR with:
+- selected transport mechanism and why alternatives were rejected;
+- identity binding from transport credential to SourceID/OrganizationID/ServicePrincipal;
+- canonicalization/profile version (if signed);
+- key/certificate rotation, revocation and overlap;
+- clock skew and maximum event age;
+- request size/rate limits;
+- failure behavior when key material, revocation data or time source is unavailable.
+
+This is a blocking implementation decision, not a reason to block the rest of the architecture freeze.
+
+## 12. Error contract and failure classification
+
+Domain services return typed errors; transport adapters map them to stable machine codes. Never branch on English error text. Do not leak whether another tenant's Source, Run, Plan or target exists.
+
+| Code (proposed stable identifier) | Meaning | Retry policy |
+|---|---|---|
+| trigger_unauthenticated | No valid transport identity/signature | No retry without credential/config correction |
+| trigger_source_unknown | Authenticated identity maps to no active source | No automatic retry |
+| trigger_source_revoked | Source disabled/revoked at current trust check | No automatic retry |
+| trigger_invalid_envelope | Strict schema/canonicalization failure | No retry without corrected event |
+| trigger_replay_conflict | Same TriggerKey with different digest | Security incident; never retry with altered body under same key |
+| trigger_stale | Event exceeds maximum age or clock-skew policy | No retry |
+| trigger_inbox_unavailable | Durable accept/claim/receipt cannot be proven | Retry same key only |
+| trigger_target_unresolved | Target owner/object identity unavailable or ambiguous | Retry only after source state changes; no name fallback |
+| trigger_mapping_unavailable | No exact server-side mapping for source/event version | Operator correction; no default Action |
+| autonomy_policy_observe | No explicit effective Autonomous decision | No dispatch; may be observed |
+| autonomy_approval_required | Required approval missing/invalid | Wait for existing approval workflow |
+| autonomy_budget_exhausted | Applicable durable budget would be exceeded | Retry only in a later valid window or after authorized revision |
+| autonomy_budget_unavailable | Reservation/settlement state cannot be proven | Fail closed; same reservation key readback |
+| autonomy_time_window_closed | Current instant outside allowed window | Retry only when a later evaluation is allowed |
+| autonomy_kill_switch_active | Applicable deny-only switch is active | No retry until authorized disable and fresh revalidation |
+| autonomy_control_unavailable | Control state/revision unavailable or ambiguous | Fail closed |
+| autonomy_dispatch_conflict | Step/lease/fence/guard CAS did not commit | Re-read durable Step/Attempt; never blind invoke |
+| autonomy_unknown_outcome | Dispatch may have reached external API | Reconciliation only; no blind retry |
+| autonomy_identity_mismatch | Source/processor/execution identity facts do not match | Security denial |
+| autonomy_rollout_blocked | Current rollout stage/target/action does not admit execution | No retry absent a new authorized revision |
+
+Error identifiers must be registered in the existing backend error catalog and translated by frontend locale files if surfaced to users. Internal logs may carry safe correlation IDs and reason codes, never raw event payloads, credentials or cross-tenant existence details.
+
+## 13. Audit, observability and retention
+
+### 13.1 Critical Audit events
+
+Use the existing Critical Audit protocol and event identity. Proposed semantic event classes (final names follow existing audit naming convention):
+
+- trigger source created/updated/enabled/disabled/revoked;
+- trigger authenticated/accepted/replay/conflict/rejected;
+- trigger processing claimed/reclaimed/completed;
+- mapping changed;
+- Autonomous Plan committed / Run created / Run creation replayed;
+- budget reserved/consumed/released/held_unknown/reconciled;
+- Time Window evaluated (safe decision reference only);
+- Kill Switch enabled/disabled and rollout stage changed;
+- dispatch guard allowed/denied;
+- Step verification and reconciliation outcome.
+
+Critical intent is required before side effects. Audit failure before dispatch means zero Runner invocations. Audit outcome failure after dispatch is an Unknown/audit-reconciliation condition; it must not rewrite a proven external result.
+
+### 13.2 Metrics and logs
+
+Metrics should be low-cardinality and never label by TriggerID, RunID, target name, namespace, principal ID, or arbitrary source-provided values. Suggested counters/gauges/histograms:
+
+- accepted/rejected triggers by bounded SourceType/EventType and reason code;
+- inbox age, lease expiry/reclaim count and processing duration;
+- Plan/Run creation outcome;
+- budget reservation/settlement outcomes and current usage by bounded metric/scope kind;
+- time-window denials by reason class;
+- Kill Switch denials by scope kind;
+- dispatch guard outcomes;
+- Unknown/reconciliation backlog and age;
+- Web worker lease/fencing failures.
+
+Structured logs include correlation ID, opaque internal IDs only where access-controlled, tenant-safe reason codes and trace IDs. Redaction applies before log formatting. Do not log event body, signature, authorization header, target labels/annotations, secrets or kubeconfig.
+
+### 13.3 Retention
+
+Define separate retention classes for inbox receipts, canonical payload digests, budget ledger, Kill Switch transition history, audit records and operational metrics. Retention must preserve deduplication for at least the maximum accepted replay horizon plus recovery window. Deleting a receipt while the source can still replay the same TriggerID would reopen duplicate processing; therefore receipt expiry and source maximum age must be coordinated. Critical Audit retention follows ADR-0038/0050 and must not be shortened by inbox cleanup.
+
+## 14. Rollout, disable and operational safety
+
+- Stage 0 is the only default: Observe-only, no Autonomous side effects. It must remain possible to run all contract tests without enabling a production Action.
+- Canary admission is an explicit set of exact target identities and exact Action ID/version pairs, not a percentage or name selector.
+- Controlled expansion is a new Policy/Profile/rollout revision with an explicit review record. It does not mutate an immutable Plan already committed.
+- Kill Switch enable is a deny-only emergency action with a short, well-defined authorization path and durable audit. Disable requires equally explicit authorization and cannot silently restore a stale rollout revision.
+- Define stop criteria before Canary: any Unknown outcome, repeated verification failure, budget ledger/control-store unavailability, audit failure, unexpected target UID change, or tenant/identity mismatch stops further admission and should activate the applicable switch according to the operational runbook.
+- Recovery after process restart always begins with durable receipt/Run/Step readback and current SecurityGate evaluation. No local in-memory queue is authoritative.
+- Operator runbooks must cover source revocation, key rotation, deployment-wide Kill Switch, organization/cluster/action switch, stuck Unknown, budget held_unknown, reconciliation, and safe re-enable.
+
+## 15. Contract-to-source traceability and acceptance matrix
+
+The following matrix ties the design to current source behavior and required proof. A row is not considered implemented merely because a type or table exists.
+
+| Contract | Current source anchor | Required proof |
+|---|---|---|
+| Manual-only Run creation | internal/run/service.go, CreateRunService.CreateRun | Existing tests continue to reject autonomous/scheduled/unknown trigger kinds. |
+| Atomic Run + Step manifest + idempotency | internal/run/commands.go, RunRepository, internal/pgstore/run.go | Concurrent same-key create returns one Run and one ordered manifest. |
+| Plan provenance and digest | internal/plan/types.go, Payload.Provenance | Legacy canonical digest fixtures remain byte-for-byte compatible; new provenance has explicit schema version. |
+| Policy restrictive composition | internal/autonomy/evaluator.go, ADR-0062/0068 | Per-Action union/intersection and unknown facts fail closed. |
+| Revision fence | internal/pgstore/migrations/0020_*, 0022_*, internal/revisioncoord | Security mutations advance correct fence; usage counters do not create unrelated Plan conflicts. |
+| PostgreSQL composition | internal/pgstore/store.go | All new repos use existing Store/pool; no second pool. |
+| File composition | internal/store/phase3file/store.go | One process lock and one injected coordinator; no second coordinator. |
+| Engine dispatch | internal/run/engine/engine.go, domainrepo.Repository.MarkDispatchBoundary | Kill Switch/budget and Step CAS have one transaction/linearization point. |
+| Critical Audit | internal/audit, internal/pgstore/critical.go | Audit intent durable before Runner; ambiguous audit blocks dispatch. |
+| Unknown/recovery | internal/run/engine/recovery.go, ADR-0047 | No blind redispatch; reservations remain held until reconciliation. |
+| Web HA | internal/jobs, Web runtime composition | Multi-replica inbox claim and budget reservation tests use independent DB connections. |
+| Desktop boundary | internal/store/phase3file, Desktop app composition | No Desktop worker/daemon; authorized server-backed configuration/observation only. |
+
+### 15.1 Required concurrency proofs
+
+The acceptance suite must explicitly prove these serializable outcomes (not just run a race detector):
+
+1. Two replicas accept the same TriggerKey/digest: exactly one durable receipt; both callers resolve the same receipt.
+2. Two replicas accept same TriggerKey/different digest: original digest wins; conflict is audited; no second Plan/Run.
+3. Two workers claim one inbox row: one current fencing epoch; stale worker writes fail.
+4. Two Run creators race on one receipt: one Run, one Step manifest, one concurrency reservation.
+5. Two Runs race for the final budget unit: at most one reservation commits.
+6. Kill Switch activation and dispatch boundary race: whichever transaction commits first defines the outcome; no dispatch if switch commits first.
+7. Cancellation and dispatch boundary race: preserve existing Run Engine ordering; do not weaken current cancellation semantics.
+8. Lease takeover after dispatch boundary: old worker cannot invoke if fence validation fails; outcome remains conservative Unknown.
+9. Budget settlement and retry race: one idempotent settlement per reservation/Attempt.
+10. Deployment-wide switch and Organization-scoped dispatch on different Store instances: both observe the same deployment switch authority.
+
+### 15.2 Platform/test matrix
+
+- PostgreSQL: supported version from CONTRIBUTING; real independent connections; migration upgrade from schema 0031; rollback and checksum tests.
+- File: single-process contract only, shared coordinator and atomic replacement; no claim of HA.
+- Go: unit, integration, go test -race ./internal/... for concurrency-sensitive packages; fuzz strict envelope parsing and canonical digest.
+- Frontend: localization completeness, lint, unit/e2e for any Lane F UI; no hardcoded text.
+- CI: report exact job names/SHA; skipped required tests are not passing evidence.
+- Windows/Git Bash: shell scripts and developer instructions must remain compatible with project contributor environment; do not assume GNU-only tools where the project supports Windows.
+
+## 16. Open decisions and approval register
+
+The contract deliberately separates normative invariants from implementation choices that need an explicit owner decision. No lane may silently resolve these by convenience.
+
+| ID | Decision | Proposed default | Owner / gate |
+|---|---|---|---|
+| D-01 | Trigger transport authentication | Select mTLS or signed envelope after Lane A threat-model audit; if signed, use a strict versioned canonical profile and duplicate-key rejection. | Architect before Lane A implementation. |
+| D-02 | Source vs processor vs execution identity | Three independent typed references; do not overload Run.RequestedBy; source/processor attribution is immutable provenance, execution identity is per Action. | Architect + Lane D. |
+| D-03 | Autonomous provenance digest version | Add a new canonicalization/payload version; preserve existing version-1 Plan bytes and readers. | Architect + Lane D before schema changes. |
+| D-04 | Deployment-wide Global Kill Switch authority | One deployment-scoped record in the same PostgreSQL database/pool; mutation role explicitly restricted; global check participates in dispatch transaction. | Architect + Lane C/D/E. |
+| D-05 | Budget window/reset semantics | Fixed-duration windows use UTC buckets; calendar windows use explicit IANA zone and immutable revision; no retroactive reinterpretation. | Architect + Lane B. |
+| D-06 | Unique target and blast-radius meaning | Exact UID-bound target identity; v1 one target per Plan means blast radius is at most one. | Architect + Lane B/D. |
+| D-07 | Unknown budget settlement | Hold reservation after boundary; release only with durable action-specific proof of no dispatch. | Architect + Lane B/D. |
+| D-08 | File budget support | Contract/reference adapter for File semantics; no File Autonomous execution authority in v1. | Architect + Lane B. |
+| D-09 | Timezone database provenance | Record zone and runtime tzdata identity where available; fail closed if evaluation cannot be deterministic. | Lane B proposes, architect accepts. |
+| D-10 | Source revocation after receipt | Preserve authenticated historical receipt; block promotion before Plan Commit when source revoked; after Run creation apply current source-trust/security policy at each dispatch. | Architect + Lane A/D. |
+| D-11 | Processor principal representation | Separate field/union, not ActorRef{Kind:"system"} in RequestedBy; no implied permissions. | Architect + Lane D. |
+| D-12 | Global switch audit visibility | Deployment operators may inspect global state; Organization users see only a safe effective-denied result unless separately authorized. | Architect + Lane C/F. |
+| D-13 | Budget reservation transaction integration | Run creation + concurrent reservation atomic; dispatch boundary + attempt consume/hold + Kill Switch + Step CAS atomic. | Architect + Lane B/D/E. |
+| D-14 | Migration allocation | One integrator assigns contiguous versions starting after 0031; no parallel numbering. | Lane E integrator + all lane owners. |
+
+### 16.1 Approval status
+
+Until the architect resolves the blocking decisions and accepts ADR-0072/0073:
+
+- this document remains Proposed;
+- no implementation lane is authorized to create production behavior;
+- no SQL migration is authorized;
+- no public RPC/API is authorized;
+- no production Action allowlist entry is authorized;
+- Phase 5 semantics remain unchanged.
+
+Approval of the contract is not approval to enable autonomous Kubernetes side effects. Per-Action production allowlist review remains a separate decision.
+
+## 17. Final freeze checklist
+
+- [ ] CONTRIBUTING.md and current refactor source audited.
+- [ ] ADR-0042–0047, 0052, 0056–0057, 0062, 0068, 0071–0073 reconciled.
+- [ ] Lane prompts A–G checked for consistency with this contract.
+- [ ] Every cross-lane file and migration has one integration owner.
+- [ ] Manual CreateRun remains manual-only.
+- [ ] Existing Run Engine, SecurityGate, Critical Audit, leases, fencing, verification and recovery reused.
+- [ ] Source, processor and execution identities are separate.
+- [ ] Trigger authentication/canonicalization profile explicitly decided before Lane A coding.
+- [ ] Budget metric and reservation semantics explicit and testable.
+- [ ] Timezone/DST rules deterministic.
+- [ ] Deployment Global Kill Switch scope implementable with current Store/pool model.
+- [ ] Kill Switch, Budget and Step dispatch marker share one PostgreSQL linearization transaction.
+- [ ] File guarantees are not misrepresented as Web HA guarantees.
+- [ ] Web Runtime owns Autonomous execution; Desktop has no local worker/daemon.
+- [ ] Production Action allowlist remains empty by default.
+- [ ] ADR-0072/0073 accepted or explicitly revised before A–G implementation begins.
+
+---
+
+## Appendix A. Current-source audit notes
+
+The following facts were verified on refactor at the time of this revision:
+
+1. internal/run/service.go validates CreateRunCommand, authorizes the requester, resolves a committed Plan, and explicitly permits only trigger kinds user, manual, and api. Autonomous is rejected by the default branch.
+2. internal/run/commands.go validates the complete Run + ordered Step manifest, exact Plan digest/provenance, idempotency key, request digest and target/identity bindings.
+3. internal/run/engine/engine.go performs SecurityGate revalidation, precondition observation, a second pre-dispatch revalidation, BeginStepIntent, durable Critical Audit intent, another final revalidation, MarkDispatchBoundary, ValidateFence, then Runner.Invoke. Ambiguous invocation becomes Unknown.
+4. internal/run/engine/domainrepo/repository.go implements MarkDispatchBoundary through the existing Step repository transition. The new guard must be composed into the same underlying PostgreSQL transaction; a check in the Engine immediately before this call leaves a race.
+5. internal/pgstore/store.go owns one pgxpool.Pool and carries orgID/teamID scope. New repositories must reuse this Store; deployment-global control state needs an explicit deployment scope, not accidental Organization scope.
+6. internal/autonomy/types.go defines TimeWindow{StartMinute, EndMinute, Days} without IANA timezone and Budget{MaxExecutions, Period, MaxConcurrent}; Phase 6 requires a versioned additive contract.
+7. internal/plan/types.go defines current Plan Provenance{Initiator, TriggerKind, TriggerRef, CreatedAt} inside the immutable payload. Autonomous source/processor facts require versioned additive provenance and canonical digest compatibility.
+8. internal/revisioncoord/coordinator.go is process-local serialization for one File store and documents exactly one coordinator per File graph. It is not a PostgreSQL HA coordinator.
+9. internal/store/phase3file/store.go constructs and injects one coordinator into File-backed target, autonomy, identity, authorization, credentials and Run repositories. Any future File adapter must use this same instance.
+10. internal/pgstore/migrations.go embeds migrations/*.sql; internal/migrate/migrate.go requires contiguous migration versions and both up/down files. Migration numbering cannot be independently assigned by parallel lanes.
+
+The audit is tied to the referenced refactor revision. If refactor advances before implementation, re-run the source audit and update this appendix rather than assuming these details remain unchanged.
+
+## Appendix B. Non-goals and explicit prohibitions
+
+- No second Run Engine, queue framework, worker supervisor, PostgreSQL pool, or revision coordinator.
+- No direct Trigger-to-Action/Kubernetes path.
+- No implicit identity, permission, approval, credential, or target scope from the source event.
+- No public autonomous Run creation endpoint.
+- No exactly-once delivery or exactly-once external side-effect claim.
+- No automatic retry, compensation, rollback, or fallback to Assisted.
+- No Desktop-local autonomous execution or daemon.
+- No percentage/random canary.
+- No production Action enablement by phase completion.
+- No weakening of Phase 5, tenant ownership, Grant/Delegation, RBAC, Critical Audit, lease/fencing, verification, or Unknown recovery.
