@@ -405,3 +405,17 @@ func TestInboxExpiredLeaseAdvancesFencingEpoch(t *testing.T) {
 		t.Fatalf("expired worker completed receipt: %v",err)
 	}
 }
+
+
+func TestIngressReturnsExistingReceiptForStaleSignedRetry(t *testing.T) {
+	now:=time.Date(2026,12,14,10,0,0,0,time.UTC)
+	ingress,_,env,_:=fixture(t,now)
+	raw,_:=json.Marshal(env)
+	first,err:=ingress.Accept(context.Background(),raw)
+	if err!=nil { t.Fatal(err) }
+	ingress.Now=func()time.Time{return now.Add(2*time.Hour)}
+	retry,err:=ingress.Accept(context.Background(),raw)
+	if err!=nil || !retry.Replay || retry.Receipt.ID!=first.Receipt.ID {
+		t.Fatalf("stale signed retry did not return durable receipt: %+v %v",retry,err)
+	}
+}
