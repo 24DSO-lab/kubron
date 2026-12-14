@@ -26,4 +26,4 @@ Server-side Action candidates are selected only from the registered SourceType +
 - The caller that mutates a source must authorize a human administrator, append the matching Critical Audit intent, invoke the revision-fenced repository mutation, then append the outcome. The PostgreSQL method verifies the exact audit intent before changing source trust.
 - Lane E must register the handler only on the Web server and wire the same PostgreSQL Store's TriggerBackend as Registry and Inbox. A missing registry/inbox dependency must keep the endpoint unavailable.
 - The migration number shown in this branch is provisional pending the single migration integrator's D-14 allocation.
-- Lane D/E must supply trusted owner/catalog and fresh Kubernetes target resolvers; Lane A deliberately does not create Kubernetes clients or dispatch Actions.
+- Lane D/E must supply trusted owner/catalog and fresh Kubernetes target resolvers; Lane A deliberately does not create Kubernetes clients or dispatch Actions. Events are signals, not desired-state documents: an older in-window event may only trigger a fresh target read and must never restore historical state.
