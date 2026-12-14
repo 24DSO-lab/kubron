@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/24DSO-lab/kubron/internal/identity"
 )
@@ -77,8 +79,7 @@ type Source struct {
 
 func (s Source) Validate() error {
 	if !identity.ValidID(s.ID) || !identity.ValidID(s.OrganizationID) ||
-		!identity.ValidID(s.KeyID) || strings.TrimSpace(s.SourceType) == "" ||
-		len(s.SourceType) > 64 || s.Principal.Kind != identity.PrincipalService ||
+		!identity.ValidID(s.KeyID) || !validToken(s.SourceType, 64) || s.Principal.Kind != identity.PrincipalService ||
 		s.Principal.OrgID != s.OrganizationID || s.Principal.TeamID != "" ||
 		s.Principal.Validate() != nil || len(s.PublicKey) != ed25519.PublicKeySize ||
 		s.MaxEventAge <= 0 || s.MaxEventAge > MaxEventAge || s.RateLimitPerMinute < 1 || s.RateLimitPerMinute > 10000 || s.Revision == 0 || s.Revision > 1<<63-1 || !identity.ValidID(s.MutationID) || !identity.ValidID(s.LastAuditEventID) || s.CreatedAt.IsZero() || s.UpdatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) {
@@ -190,8 +191,7 @@ func (t Trigger) Validate() error {
 		!validToken(t.EventType, 96) || !validToken(t.EventVersion, 32) ||
 		!validToken(t.SourceType, 64) || !identity.ValidID(t.KeyID) ||
 		t.ObservedAt.IsZero() || t.ObservedAt.Location() != time.UTC ||
-		len(t.TargetReference.Reference) == 0 || len(t.TargetReference.Reference) > 256 ||
-		strings.TrimSpace(t.TargetReference.Reference) != t.TargetReference.Reference ||
+		!validReference(t.TargetReference.Reference) ||
 		!validDigest(t.PayloadDigest) ||
 		t.SourceRevision == 0 || t.AuthenticatedAt.IsZero() {
 		return ErrInvalid
@@ -359,3 +359,14 @@ func validDigest(value string) bool {
 
 // ValidDigest reports whether value is a canonical SHA-256 digest.
 func ValidDigest(value string) bool { return validDigest(value) }
+
+
+func validReference(value string) bool {
+	if value == "" || len(value) > 256 || strings.TrimSpace(value) != value || !utf8.ValidString(value) {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) { return false }
+	}
+	return true
+}
