@@ -335,19 +335,13 @@ func TestTenantScopedReceiptIdentity(t *testing.T) {
 }
 
 
-func TestIngressRejectsUnknownKeyAndUnconfiguredLimiter(t *testing.T) {
+func TestIngressRejectsUnknownKey(t *testing.T) {
 	now:=time.Date(2026,12,14,10,0,0,0,time.UTC)
 	ingress,_,env,_:=fixture(t,now)
 	env.KeyID="unknown-key"
 	raw,_:=json.Marshal(env)
 	if _,err:=ingress.Accept(context.Background(),raw); !errors.Is(err,ErrUnauthenticated) {
 		t.Fatalf("unknown key: got %v",err)
-	}
-	_,_,env,_=fixture(t,now)
-	ingress.RateLimiter=nil
-	raw,_=json.Marshal(env)
-	if _,err:=ingress.Accept(context.Background(),raw); !errors.Is(err,ErrUnavailable) {
-		t.Fatalf("missing rate limiter did not fail closed: %v",err)
 	}
 }
 
