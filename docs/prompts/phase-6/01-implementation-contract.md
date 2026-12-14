@@ -853,14 +853,15 @@ The following operations require one transaction per operation, using the existi
 
 | Operation | Must be atomic together |
 |---|---|
-| Source mutation | Source row update + monotonic source revision + organization security fence advance + Critical Audit intent/outcome protocol. |
+| Security fact mutation | Underlying fact update + domain CAS + corresponding permanent security revision-head row FOR UPDATE + exactly one head increment + existing organization fence update where applicable + Critical Audit intent/outcome protocol. All affected heads are locked in canonical order in the same transaction. |
+| Source/mapping mutation | Source row or Source → ServicePrincipal mapping update + source/mapping revision + corresponding security revision-head increments + organization fence update where applicable + Critical Audit intent/outcome protocol. |
 | Inbox accept | Unique TriggerKey insert + digest conflict detection + immutable authentication snapshot + initial receipt. |
 | Inbox claim | Lease claim + fencing epoch increment + expected-state CAS. |
 | Plan/Run recovery | Resolve existing Plan/Run by stable idempotency key; never create a second aggregate after ambiguous commit. |
 | Autonomous Run create | Receipt eligibility + committed Plan/digest check + Run + ordered Step manifest + Run idempotency record + concurrent-Run reservations. |
 | Budget reserve/settle | Reservation state + relevant counters/unique-target set + idempotency record. |
-| Kill Switch mutation | Scope row CAS + monotonic revision + audit intent/outcome reference. |
-| Dispatch boundary | Lease/fence + cancellation + budget reservation consume/hold + current Kill Switch decision + existing Step dispatch marker. |
+| Kill Switch mutation | Transaction-scoped advisory scope mutex acquired before any row lookup (including first insert) + scope row CAS/upsert + monotonic revision + audit intent/outcome reference. |
+| Dispatch boundary | Kill Switch advisory mutexes for all applicable scopes (including absent rows) + security revision-head FOR SHARE locks and full Plan revision-vector comparison + current fact/owner checks + budget reservation consume/hold + database clock_timestamp() Time Window evaluation in the final marker statement + lease/fence + cancellation + existing Step dispatch marker, all in one transaction. |
 
 Do not put the entire event-processing lifecycle in one long transaction. Kubernetes reads, policy evaluation, network authentication and Critical Audit calls may happen outside a transaction; their results are bound by immutable revisions/digests and revalidated at the next transaction boundary. Keep database transactions short and never hold row locks across network calls.
 
@@ -894,6 +895,8 @@ Consequences:
 5. Applied migrations are immutable; corrections require a new migration.
 6. Avoid one giant cross-lane migration if separate additive migrations preserve dependency order. Conversely, do not split a constraint from the table/index it protects merely to parallelize work.
 7. Migration tests must prove fresh install, upgrade from current schema, checksum stability, down migration where supported, and rolling-version compatibility.
+
+The durable security revision-head schema and the canonical advisory-lock key helper are shared infrastructure. The migration integrator assigns the schema migration after reviewing its dependencies; Lane E owns pgstore transaction composition, while each domain lane owns advancing the heads for mutations in its domain. No lane may add a private revision counter or bypass the shared lock protocol.
 
 A proposed topic allocation (not a promise of exact version numbers) is:
 - Trigger registry/inbox tables — Lane A.
@@ -1085,7 +1088,7 @@ The contract deliberately separates normative invariants from implementation cho
 | D-03 | Autonomous provenance digest version | Add a new canonicalization/payload version; preserve existing version-1 Plan bytes and readers. | Architect + Lane D before schema changes. |
 | D-04 | Deployment-wide Global Kill Switch authority | One deployment-scoped record in the same PostgreSQL database/pool; mutation role explicitly restricted; global check participates in dispatch transaction. | Architect + Lane C/D/E. |
 | D-05 | Budget window/reset semantics | Fixed-duration windows use UTC buckets; calendar windows use explicit IANA zone and immutable revision; no retroactive reinterpretation. | Architect + Lane B. |
-| D-06 | Unique target and blast-radius meaning | Exact UID-bound target identity; v1 one target per Plan means blast radius is at most one. | Architect + Lane B/D. |
+| D-06 | Unique target and blast-radius meaning | Unique-target accounting uses the full owner/budget-revision/window/UID-bound target key. Blast Radius is defined by each exact Action version's immutable ImpactContract; one Plan target does not imply one affected runtime object. | Architect + Lane B/D; Action owner before allowlist admission. |
 | D-07 | Unknown budget settlement | Hold reservation after boundary; release only with durable action-specific proof of no dispatch. | Architect + Lane B/D. |
 | D-08 | File budget support | Contract/reference adapter for File semantics; no File Autonomous execution authority in v1. | Architect + Lane B. |
 | D-09 | Timezone database provenance | Record zone and runtime tzdata identity where available; fail closed if evaluation cannot be deterministic. | Lane B proposes, architect accepts. |
