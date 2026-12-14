@@ -123,8 +123,13 @@ func TestPostgresTriggerKeyLookupIsTenantScoped(t *testing.T) {
 	if got, err := backendA.GetSourceByKeyID(ctx, "key-unknown-trigger-source"); !errors.Is(err, trigger.ErrNotFound) {
 		t.Fatalf("unknown KeyID returned %+v, %v; want not found", got, err)
 	}
-}
 
+	// A database/pool failure must not be collapsed into ErrNotFound.
+	s.pool.Close()
+	if got, err := backendA.GetSourceByKeyID(ctx, source.KeyID); !errors.Is(err, trigger.ErrUnavailable) {
+		t.Fatalf("closed PostgreSQL pool returned %+v, %v; want unavailable", got, err)
+	}
+}
 
 func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
