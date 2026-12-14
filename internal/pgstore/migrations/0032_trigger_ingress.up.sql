@@ -69,7 +69,8 @@ CREATE FUNCTION kubron_trigger_source_lifecycle() RETURNS trigger LANGUAGE plpgs
 BEGIN
     IF NEW.organization_id <> OLD.organization_id OR NEW.source_id <> OLD.source_id OR
        NEW.source_id IS DISTINCT FROM OLD.source_id OR
-       NEW.document->>'sourceType' IS DISTINCT FROM OLD.document->>'sourceType' THEN
+       NEW.document->>'sourceType' IS DISTINCT FROM OLD.document->>'sourceType' OR
+       NEW.document->>'createdAt' IS DISTINCT FROM OLD.document->>'createdAt' THEN
         RAISE EXCEPTION 'trigger source identity is immutable' USING ERRCODE='23514';
     END IF;
     IF OLD.state = 'revoked' THEN
