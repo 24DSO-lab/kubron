@@ -332,7 +332,9 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 		t.Fatalf("unexpected Trusted Trigger Ingress migration: name=%q up=%t down=%t", triggerIngressName, triggerIngressUp != "", triggerIngressDown != "")
 	}
 	for _, required := range []string{"trigger_sources", "trigger_inbox", "trigger_source_rate_limits", "kubron_trigger_inbox_transition"} {
-		if !strings.Contains(triggerIngressUp, required) { t.Errorf("migration 0032 is missing required contract element %q", required) }
+		if !strings.Contains(triggerIngressUp, required) {
+			t.Errorf("migration 0032 is missing required contract element %q", required)
+		}
 	}
 	if organizationClusterName != "organization_owned_clusters" || organizationClusterUp == "" || organizationClusterDown == "" {
 		t.Fatalf("unexpected Organization-owned Cluster migration: name=%q up=%t down=%t",
