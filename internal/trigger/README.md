@@ -17,7 +17,7 @@ The current Web server's browser/session authentication and trusted-proxy settin
 
 PostgreSQL is the authority for source records and the tenant-scoped inbox. The backend reuses the existing `pgstore.Store` pool. The unique inbox key is (OrganizationID, SourceID, TriggerID); a digest conflict never overwrites the original receipt. The raw request body and signature are not persisted.
 
-The dedicated HTTP handler is intentionally not registered here. Router registration and Web runtime composition belong to Lane E. Per-source fixed-minute rate limits are enforced by the PostgreSQL TriggerBackend using database time and a durable row; Lane E must wire that same backend as both Registry/Inbox and SourceRateLimiter. The handler itself only accepts a bounded JSON POST and persists a receipt; it does not resolve a target, create a Plan/Run, or dispatch Kubernetes work.
+The dedicated HTTP handler is intentionally not registered here. Router registration and Web runtime composition belong to Lane E. Per-source fixed-minute quotas are enforced atomically with inbox reservation by the PostgreSQL TriggerBackend using database time and a durable row; Lane E must wire that backend as Registry and Inbox. The handler itself only accepts a bounded JSON POST and persists a receipt; it does not resolve a target, create a Plan/Run, or dispatch Kubernetes work.
 
 ## Remaining integration requirements
 
