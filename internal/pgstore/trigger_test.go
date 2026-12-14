@@ -100,11 +100,6 @@ func TestPostgresTriggerKeyLookupIsTenantScoped(t *testing.T) {
 		"trigger-tenant-b").Scan(&organizationB); err != nil {
 		t.Fatalf("create second organization: %v", err)
 	}
-	if _, err := s.pool.Exec(ctx, `
-		INSERT INTO organization_revision_fences (organization_id, revision) VALUES ($1, 1)
-	`, organizationB); err != nil {
-		t.Fatalf("create second organization revision fence: %v", err)
-	}
 
 	// Both backends share the real PostgreSQL pool but carry independent tenant scopes.
 	otherStore := &Store{pool: s.pool, keys: s.keys, orgID: organizationB}

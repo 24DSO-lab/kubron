@@ -57,6 +57,16 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	if err := s.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The proposal is deliberately not part of Migrations()/migrate.Load.
+	// PostgreSQL integration tests opt into its SQL explicitly so Lane A can
+	// exercise the proposed schema without activating it for production.
+	proposal, err := migrationProposalsFS.ReadFile("migration-proposals/0032_trigger_ingress.up.sql")
+	if err != nil {
+		t.Fatalf("read Trigger Ingress migration proposal: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, string(proposal)); err != nil {
+		t.Fatalf("apply Trigger Ingress migration proposal for tests: %v", err)
+	}
 	// Target and Autonomy contract suites use stable synthetic tenant IDs rather
 	// than the Store's generated organization. Give those fixtures real fence rows
 	// so their writes exercise the same fail-closed database triggers as production.
