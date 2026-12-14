@@ -4,6 +4,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -68,5 +69,8 @@ func (h *TriggerIngressHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-	_, _ = io.WriteString(w, `{"receiptId":"`+result.Receipt.ID+`","state":"accepted"}`)
+	_ = json.NewEncoder(w).Encode(struct {
+		ReceiptID string `json:"receiptId"`
+		State trigger.ReceiptState `json:"state"`
+	}{ReceiptID: result.Receipt.ID, State: result.Receipt.State})
 }
