@@ -21,6 +21,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run"
 	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
+	budgetfile "github.com/24DSO-lab/kubron/internal/run/guardrails/filestore"
 	"github.com/24DSO-lab/kubron/internal/store/autonomyrepo"
 	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 	"github.com/24DSO-lab/kubron/internal/store/filetarget"
@@ -39,6 +40,7 @@ type Store struct {
 	Credentials   *filestore.Store
 	Plans         *planfile.Store
 	Runs          *runfile.Store
+	Budgets       *budgetfile.Store
 	processLock   *fileprocesslock.Lock
 	closeMu       sync.Mutex
 }
@@ -101,9 +103,14 @@ func openRepositories(root string, sealer *credential.Sealer, processLock *filep
 	if err != nil {
 		return nil, err
 	}
+	budgets, err := budgetfile.Open(filepath.Join(root, "budgets"), coord, budgetfile.Options{})
+	if err != nil {
+		_ = runs.Close()
+		return nil, err
+	}
 	cleanup = false
 	return &Store{
-		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Runs: runs,
+		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Runs: runs, Budgets: budgets,
 		processLock: func() *fileprocesslock.Lock {
 			if ownLock {
 				return processLock

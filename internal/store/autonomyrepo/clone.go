@@ -23,6 +23,14 @@ func cloneConstraints(c autonomy.Constraints) autonomy.Constraints {
 	c.DeniedActions = cloneSlice(c.DeniedActions)
 	c.RequiredApprovals = cloneSlice(c.RequiredApprovals)
 	c.Budgets = cloneSlice(c.Budgets)
+	c.BudgetRules = cloneSlice(c.BudgetRules)
+	if c.TimeWindowRules != nil {
+		c.TimeWindowRules = make([]autonomy.TimeWindowRule, len(c.TimeWindowRules))
+		for i, w := range c.TimeWindowRules {
+			c.TimeWindowRules[i] = w
+			c.TimeWindowRules[i].Days = cloneSlice[time.Weekday](w.Days)
+		}
+	}
 	if c.AllowedTimeWindows != nil {
 		ws := make([]autonomy.TimeWindow, len(c.AllowedTimeWindows))
 		for i, w := range c.AllowedTimeWindows {

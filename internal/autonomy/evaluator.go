@@ -59,7 +59,9 @@ type EffectiveConstraints struct {
 	MaxRisk             uint8
 	RequiredApprovals   []string
 	Budgets             []Budget
+	BudgetRules         []BudgetRule
 	AllowedTimeWindows  []TimeWindow
+	TimeWindowSets      [][]TimeWindowRule
 	RequireVerification bool
 	RequireRecovery     bool
 	RequireAudit        bool
@@ -242,7 +244,7 @@ func Evaluate(in Input) Decision {
 			}
 		}
 	}
-	if len(effective.Budgets) > 0 {
+	if len(effective.Budgets) > 0 || len(effective.BudgetRules) > 0 {
 		if !in.BudgetFactsKnown {
 			addReason("budget_exceeded")
 			addUnknown("budget_facts")
@@ -250,7 +252,7 @@ func Evaluate(in Input) Decision {
 			addReason("budget_exceeded")
 		}
 	}
-	if !withinWindows(in.At, effective.AllowedTimeWindows) {
+	if !withinWindows(in.At, effective.AllowedTimeWindows) || !withinTimeWindowSets(in.At, effective.TimeWindowSets) {
 		addReason("time_window_closed")
 	}
 	if in.Mutating && (d.Mode == Observe || d.Mode == "") {
@@ -292,6 +294,15 @@ func intersect(all []Constraints) (EffectiveConstraints, bool) {
 		e.DeniedActions = append(e.DeniedActions, c.DeniedActions...)
 		e.RequiredApprovals = append(e.RequiredApprovals, c.RequiredApprovals...)
 		e.Budgets = append(e.Budgets, c.Budgets...)
+		e.BudgetRules = append(e.BudgetRules, c.BudgetRules...)
+		if len(c.TimeWindowRules) > 0 {
+			set := make([]TimeWindowRule, len(c.TimeWindowRules))
+			for i, rule := range c.TimeWindowRules {
+				set[i] = rule
+				set[i].Days = append([]time.Weekday(nil), rule.Days...)
+			}
+			e.TimeWindowSets = append(e.TimeWindowSets, set)
+		}
 		e.RequireVerification = e.RequireVerification || c.RequireVerification
 		e.RequireRecovery = e.RequireRecovery || c.RequireRecovery
 		e.RequireAudit = e.RequireAudit || c.RequireAudit
@@ -611,7 +622,41 @@ func finalize(d Decision) Decision {
 		}
 		return a.MaxConcurrent < b.MaxConcurrent
 	})
+	sort.Slice(d.Effective.BudgetRules, func(i, j int) bool {
+		a, b := d.Effective.BudgetRules[i], d.Effective.BudgetRules[j]
+		if a.ID != b.ID {
+			return a.ID < b.ID
+		}
+		if a.Revision != b.Revision {
+			return a.Revision < b.Revision
+		}
+		return a.Dimension < b.Dimension
+	})
 	d.Effective.AllowedTimeWindows = canonicalizeWindows(d.Effective.AllowedTimeWindows)
+	for i := range d.Effective.TimeWindowSets {
+		for j := range d.Effective.TimeWindowSets[i] {
+			sort.Slice(d.Effective.TimeWindowSets[i][j].Days, func(a, b int) bool {
+				return d.Effective.TimeWindowSets[i][j].Days[a] < d.Effective.TimeWindowSets[i][j].Days[b]
+			})
+		}
+		sort.Slice(d.Effective.TimeWindowSets[i], func(a, b int) bool {
+			x, y := d.Effective.TimeWindowSets[i][a], d.Effective.TimeWindowSets[i][b]
+			if x.ID != y.ID {
+				return x.ID < y.ID
+			}
+			return x.Revision < y.Revision
+		})
+	}
+	sort.Slice(d.Effective.TimeWindowSets, func(i, j int) bool {
+		a, b := d.Effective.TimeWindowSets[i], d.Effective.TimeWindowSets[j]
+		if len(a) == 0 || len(b) == 0 {
+			return len(a) < len(b)
+		}
+		if a[0].ID != b[0].ID {
+			return a[0].ID < b[0].ID
+		}
+		return a[0].Revision < b[0].Revision
+	})
 	d.RevisionVector.Policies = canonicalizeRevisions(d.RevisionVector.Policies)
 	d.RevisionVector.Profiles = canonicalizeRevisions(d.RevisionVector.Profiles)
 	d.RevisionVector.Bindings = canonicalizeRevisions(d.RevisionVector.Bindings)
