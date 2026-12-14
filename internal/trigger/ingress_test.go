@@ -372,3 +372,25 @@ func TestStrictEnvelopeParserRejectsExcessiveNestingAndInvalidUTF8(t *testing.T)
 	invalid:=[]byte{0xff,'{','}'}
 	if _,err:=decodeEnvelope(invalid); !errors.Is(err,ErrInvalid) { t.Fatalf("invalid UTF-8: %v",err) }
 }
+
+
+func TestInboxExpiredLeaseAdvancesFencingEpoch(t *testing.T) {
+	now:=time.Date(2026,12,14,10,0,0,0,time.UTC)
+	ingress,_,env,inbox:=fixture(t,now)
+	raw,_:=json.Marshal(env)
+	if _,err:=ingress.Accept(context.Background(),raw); err!=nil { t.Fatal(err) }
+	first,err:=inbox.Claim(context.Background(),env.OrganizationID,env.SourceID,env.TriggerID,"worker-a",time.Minute)
+	if err!=nil { t.Fatal(err) }
+	key:=env.OrganizationID+"/"+env.SourceID+"/"+env.TriggerID
+	inbox.mu.Lock()
+	receipt:=inbox.rows[key]
+	receipt.LeaseUntil=time.Now().UTC().Add(-time.Second)
+	inbox.rows[key]=receipt
+	inbox.mu.Unlock()
+	second,err:=inbox.Claim(context.Background(),env.OrganizationID,env.SourceID,env.TriggerID,"worker-b",time.Minute)
+	if err!=nil { t.Fatal(err) }
+	if second.FencingEpoch!=first.FencingEpoch+1 { t.Fatalf("fencing epoch did not advance: %d -> %d",first.FencingEpoch,second.FencingEpoch) }
+	if _,err:=inbox.Complete(context.Background(),env.OrganizationID,env.SourceID,env.TriggerID,"worker-a",first.FencingEpoch,"plan-1","sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","run-1"); !errors.Is(err,ErrConflict) {
+		t.Fatalf("expired worker completed receipt: %v",err)
+	}
+}
