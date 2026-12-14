@@ -33,7 +33,7 @@ func pgTriggerSource(t *testing.T, s *Store, id string, rate int) (trigger.Sourc
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	source := trigger.Source{
 		ID: id, OrganizationID: s.orgID, SourceType: "monitor",
-		Principal: principal.Ref, KeyID: "key-" + id, PublicKey: pub,
+		Principal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: principal.Ref.ID, OrgID: s.orgID}, KeyID: "key-" + id, PublicKey: pub,
 		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
 		Mappings:      map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
 		MaxEventAge:   time.Hour, RateLimitPerMinute: rate, State: trigger.SourceEnabled,
