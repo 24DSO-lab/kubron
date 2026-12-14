@@ -130,10 +130,10 @@ func TestIngressRejectsTamperingAndStaleEvents(t *testing.T) {
 	if _,err:=ingress.Accept(context.Background(),raw); !errors.Is(err,ErrInvalid) {
 		t.Fatalf("tampered message: got %v",err)
 	}
-	_,_,stale,_:=fixture(t,now)
+	_,stalePriv,stale,_:=fixture(t,now)
 	stale.ObservedAt=now.Add(-2*time.Hour)
 	stale.PayloadDigest=canonicalDigest(stale)
-	// The signer cannot be reused for a changed envelope; stale is rejected before signature verification.
+	stale.Signature=base64.RawURLEncoding.EncodeToString(ed25519.Sign(stalePriv,signingBytes(stale)))
 	raw,_=json.Marshal(stale)
 	if _,err:=ingress.Accept(context.Background(),raw); !errors.Is(err,ErrStale) {
 		t.Fatalf("stale message: got %v",err)
