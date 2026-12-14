@@ -90,3 +90,5 @@
 | [0069](0069-origin-scheme-and-trusted-proxy.md) | Origin check compares scheme and authority behind an explicit proxy trust boundary |
 | [0070](0070-explicit-session-view-ownership.md) | Explicit ownership of dependencies in web session views |
 | [0071](0071-organization-owned-execution-authorization.md) | Organization-owned execution authorization через explicit Organization Grants и Team delegation |
+| [0072](0072-trusted-autonomous-triggers.md) | Доверенные события и provenance Autonomous Runs |
+| [0073](0073-autonomous-execution-guardrails.md) | Бюджеты, временные окна, Kill Switch и staged rollout для Autonomous Execution |

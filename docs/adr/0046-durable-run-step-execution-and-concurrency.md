@@ -349,3 +349,15 @@ The existing Phase 4 ordering remains normative: durable Step/Attempt intent and
 ### 5. Phase 4 preservation
 
 The Phase 4 contracts remain frozen: durable Run/Step transitions, repository CAS/idempotency, PostgreSQL DB-time arbitration, File single-process ownership, lease/fencing, dispatch marker semantics, unknown classification, cancellation race serialization, recovery ownership, Critical Audit idempotency and audit-outcome finalization. Phase 5 may add narrowly scoped mutating Action eligibility and adapters, but must not weaken or bypass these contracts. A change to one of these foundations requires a separately justified architecture review; it is not implied by Phase 5.
+
+
+## Phase 6 Autonomous Run integration (proposed 2026-12-14)
+
+1. Phase 6 reuses the existing Run/Step state machines, repositories, leases, fencing, worker supervision, Critical Audit ordering, SecurityGate, verification and reconciliation. No parallel Autonomous execution engine is introduced.
+2. A Phase 6 Run can be created only from a successfully committed immutable Plan produced by the trusted trigger path in ADR-0072. The Run snapshots exact Plan ID/digest and trigger provenance. A trigger cannot create a Run directly from an event payload.
+3. Phase 4/5 manual CreateRun authorization remains unchanged. Autonomous Run creation is a separate explicitly typed server-side command whose caller is the authenticated trigger-processing service; it is not exposed as a client bypass and cannot impersonate an interactive user.
+4. Trigger source identity, Run creation service identity and per-cluster Execution Identity are distinct facts. The source principal's grants do not automatically become execution grants. Existing ServicePrincipal grants/delegations, ownership, credential binding and Kubernetes RBAC are independently revalidated.
+5. Autonomous Run creation remains tenant-scoped and idempotent. The logical launch key is derived from the durable accepted trigger receipt and exact committed Plan digest; repeated processing returns the original Run. Different digest under the same trigger identity is a conflict.
+6. Before every potential side effect, SecurityGate re-evaluates the current Policy/Profile/Binding revisions, authorization, delegation, target UID/preconditions, credential binding, required Approval, budgets, time window, Kill Switch, production Action allowlist, lease and fencing token.
+7. Budget reservation and Kill Switch semantics are defined by ADR-0073. Unknown external outcome remains Unknown under ADR-0047; budget is not automatically refunded and no blind retry is permitted.
+8. First-version Autonomous Runs are server-owned Web Runtime work. Desktop-local execution is excluded; the existing Desktop process-owned lifecycle and no-daemon rule are unchanged.
