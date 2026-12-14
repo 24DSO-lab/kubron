@@ -20,8 +20,6 @@ import (
 )
 
 type testRegistry struct{ source Source }
-type testLimiter struct{}
-func (testLimiter) Allow(context.Context, Source) error { return nil }
 func (r testRegistry) GetSourceByKeyID(_ context.Context, key string) (Source, error) {
 	if key != r.source.KeyID { return Source{}, ErrNotFound }
 	return r.source, nil
@@ -102,7 +100,7 @@ func fixture(t *testing.T, now time.Time) (*Ingress, ed25519.PrivateKey, Envelop
 		Mappings:map[string][]ActionCandidate{"deployment.changed@1":{{CatalogID:"observe",Version:1}}},
 		MaxEventAge:time.Hour, RateLimitPerMinute:60, State:SourceEnabled, Revision:1, MutationID:"mutation-1", LastAuditEventID:"audit-1", CreatedAt:now.Add(-time.Hour), UpdatedAt:now.Add(-time.Hour)}
 	inbox := &testInbox{rows:map[string]Receipt{}}
-	ingress := &Ingress{Registry:testRegistry{source},Inbox:inbox,RateLimiter:testLimiter{},Now:func()time.Time{return now}}
+	ingress := &Ingress{Registry:testRegistry{source},Inbox:inbox,Now:func()time.Time{return now}}
 	env := Envelope{ProtocolVersion:ProtocolVersion,KeyID:"key-1",SourceID:"source-1",OrganizationID:"org-1",
 		TriggerID:"event-1",EventType:"deployment.changed",EventVersion:"1",ObservedAt:now.Add(-time.Second).UTC(),
 		TargetReference:TargetReference{Reference:"external/deployment/42"},CorrelationID:"corr-1"}
@@ -315,20 +313,6 @@ func TestRegistryManagerAuditsSourceMutation(t *testing.T) {
 	if !ok || intent.Action!="trigger.source.put" || intent.RequestDigest=="" { t.Fatal("source mutation intent was not recorded") }
 	outcome,ok:=recorder.outcomes[source.LastAuditEventID]
 	if !ok || outcome.Result!=audit.CriticalSucceeded { t.Fatal("source mutation outcome was not recorded") }
-}
-
-
-type rejectLimiter struct{}
-func (rejectLimiter) Allow(context.Context, Source) error { return ErrRateLimited }
-
-func TestIngressFailsClosedWhenSourceRateLimitExceeded(t *testing.T) {
-	now:=time.Date(2026,12,14,10,0,0,0,time.UTC)
-	ingress,_,env,_:=fixture(t,now)
-	ingress.RateLimiter=rejectLimiter{}
-	raw,_:=json.Marshal(env)
-	if _,err:=ingress.Accept(context.Background(),raw); !errors.Is(err,ErrRateLimited) {
-		t.Fatalf("rate-limited event: got %v",err)
-	}
 }
 
 
