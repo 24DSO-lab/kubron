@@ -286,7 +286,7 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 			request_count=CASE
 				WHEN trigger_source_rate_limits.window_start < EXCLUDED.window_start
 				THEN 1
-				ELSE LEAST(trigger_source_rate_limits.request_count+1,$3+1) END
+				ELSE LEAST(trigger_source_rate_limits.request_count+1,$3::integer+1) END
 		RETURNING request_count
 	`, event.OrganizationID, event.SourceID, sourceRateLimit).Scan(&requestCount); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnavailable
