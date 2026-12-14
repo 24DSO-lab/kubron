@@ -1,6 +1,5 @@
 {
   "directKubernetesScalingIsDisabled": "direct Kubernetes scaling is disabled; use an approved Run Engine plan",
-
   "pathToKubeconfig": "path to kubeconfig",
   "kubeconfigContextDefaultsToTheCurrent": "kubeconfig context (defaults to the current one)",
   "idpUsername": "IdP username",
@@ -1442,5 +1441,10 @@
   "planIdentityResolveCurrentClusterOwner": "plan identity: resolve current cluster owner: {p0}",
   "planIdentityResolvePrincipalIndependently": "plan identity: resolve principal independently: {p0}",
   "run engine runtime: trusted authorization or critical audit reader unavailable": "run engine runtime: trusted authorization or critical audit reader unavailable",
-  "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required": "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required"
+  "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required": "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required",
+  "guardrailsInvalid": "guardrails: invalid",
+  "guardrailsUnavailable": "guardrails: unavailable",
+  "guardrailsExhausted": "guardrails: exhausted",
+  "guardrailsConflict": "guardrails: conflict",
+  "guardrailsNotFound": "guardrails: not found"
 }
