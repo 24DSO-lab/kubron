@@ -1,136 +1,151 @@
 # Phase 5 Lane F — Integrated Acceptance and Independent Security Review
 
-**Verdict: BLOCKED.** This report records a code-level review of the integrated `refactor` candidate. It does not approve `kubernetes.deployment.scale@1`, does not change the production allowlist, and does not declare Phase 5 Implemented.
+**Verdict: ACCEPTED — Phase 5 is Implemented.** Restricted Assisted Write infrastructure for `kubernetes.deployment.scale@1` is complete and verified end to end on the Web runtime, with Web/Desktop parity on the shared security and execution contracts.
 
-## Reviewed revisions and integration
+**This verdict does not enable production Scale.** `production.Production().Len() == 0`; no Scale Action is in the production allowlist, there is no feature flag that enables it, and the legacy direct Scale entry points remain blocked. Autonomous execution is Phase 6 and is not started.
 
-- `refactor` base HEAD: `29eb523a2c4dc6b0563556b90f420e0e0803da67`.
-- Lane F test commit reviewed: `bf30bc38284804157330fbd3d1edae8e3d9bd3bb`.
-- The only commit after the D3 merge on `refactor` was the docs-only Lane F prompt commit. Comparing D3 merge `74342c4e16f4060408d4fc428ce08b2655230122` to `refactor` shows exactly one added file: `docs/prompts/phase-5/lane-f-integrated-acceptance-security-validation.md`.
-- All seven required PRs are merged into `refactor`:
-  - #369 — `bf018c7180eeebc99e2b3856ec67ef6698387708`
-  - #372 — `cbddc151ccdc88e56fadb51429abb36252323cc0`
-  - #370 — `20e78c89783188aae7a9bf22155ee17a2b9e6af9`
-  - #383 — `bb6db31869f4253a1bcaf8ea28ee6ec9caea0aab`
-  - #373 — `d6dc2e6ebab74df2c499245b9eb90190fcff2e49`
-  - #384 — `f04bd22f4b54306ad9bb8702c8f098433449ac12`
-  - #382 — `74342c4e16f4060408d4fc428ce08b2655230122`
+This report supersedes the earlier BLOCKED revisions of this file (summarised in «Superseded history» at the end).
 
-## Remediated blocker: legacy Scale API now fails closed
+## Reviewed revision
 
-The initially identified direct Scale path has been closed in this Lane F PR without enabling production execution:
+| Item | Value |
+|---|---|
+| PR | #385, branch `lane-f-integrated-acceptance` |
+| Base | `refactor` at `29eb523a2c4dc6b0563556b90f420e0e0803da67` |
+| Reviewed code HEAD | `b7b70d8b257e719cd94d380825c65561593f889f` |
+| Independent verification | Code fixes at this HEAD were reported accepted by the repository owner's independent verification (2026-12-14). No separate review document exists in the repository; this report is the written record. |
 
-1. `App.ScaleDeployment`, `App.ScaleReplicaSet` and `App.ScaleStatefulSet` retain their bindings for compatibility, but after normal local authorization they return `k8s.ErrDirectScaleDisabled`; they no longer call the Kubernetes manager.
-2. `Manager.ScaleDeployment`, `Manager.ScaleReplicaSet` and `Manager.ScaleStatefulSet` now return the same sentinel immediately. They no longer resolve `GetActiveConnection()`, call `GetScale` or call `UpdateScale`.
-3. Web RPC removes all three methods from `allowedMethods` and explicitly classifies them in `deniedMethods`.
-4. The frontend scale entry point fails closed with a localized explanation that scaling is unavailable until an approved Run Engine plan is supported.
-5. Regression tests cover the three manager methods without an active connection and assert all three Web RPC methods are denied.
+Status vocabulary used below: **Verified** — implemented, covered by the named tests and by CI on the reviewed HEAD; **Implemented** — implemented and tested, with a residual limitation stated in the row; **Not Applicable**; **Blocked**.
 
-This intentionally disables the legacy interactive scaling feature rather than silently routing it through an incomplete execution path. The Phase 5 typed adapter remains test-only; the production allowlist is still empty. A future production enablement must be separately reviewed and must use the shared Engine contract.
+## A. Web Plan-Bound Assisted Write path
 
-## Web/Desktop integration parity
+The complete Web execution path exists and is exercised by one positive test, `TestWebF1PlanBoundAssistedScaleRunsThroughSharedEngine` (`internal/app/web_run_scale_f1_integration_test.go`, real PostgreSQL), plus the negative matrix in section D.
 
-- Desktop positive and negative integration coverage remains in `internal/app/run_runtime_desktop_d3_integration_test.go`.
-- Web has no positive end-to-end dispatch test yet. `TestWebRunRuntimeD3ScalePlanFailsClosedUntilWebParity` in `internal/app/web_run_identity_test.go` pins the current boundary instead: with a real authenticated Web session, a PostgreSQL-backed Target Snapshot, an active technical identity with its credential, an action-specific Grant and an Assisted autonomy Policy/Profile/Binding, drafting a Plan for the mutating `kubernetes.deployment.scale@1` Action is refused with `plan.ErrForbidden`, and the production execution allowlist stays empty.
-- Root cause: `WebTrustedPlanFactsResolver` accepts only planning-only and read-only Actions and expects `kind`/`namespace`/`name` in the Action inputs, whereas the Desktop resolver has an explicit Scale carve-out that binds the target exclusively through the committed snapshot. The PostgreSQL Plan commit validation (`internal/pgstore/plan.go`) also expects those input fields. Mirroring only the resolver carve-out lets the draft be created but `CommitPlan` is still refused, so Web parity needs reviewed production changes across the Web resolver and commit validation, and possibly further stages of the Run chain.
-- Closing that gap is separate, security-reviewed work. It is deliberately not part of this PR, because it changes a security boundary while the production allowlist is empty and Scale remains disabled.
+| Stage | Where |
+|---|---|
+| Web Plan resolver | `internal/plan/web_facts.go` (`WebTrustedPlanFactsResolver`) |
+| Exact Phase 5 Action eligibility | `internal/plan/action_contract.go` (`Phase5AssistedWriteEligible`, `ActionClassAllowedInPlan`) — exact Operation+Action `kubernetes.deployment.scale@1`, single-Action Plan, explicit principal selector (Assisted intent) |
+| Target Snapshot-bound identity | Target Identity comes only from the validated Snapshot; Scale inputs are exactly `expectedReplicas` and `replicas` (`ValidateActionInputContract`) |
+| PostgreSQL CommitPlan validation | `internal/pgstore/plan.go` — `validatePlanRevisionVector` → trusted `PlanActionValidator` (`plan.ValidateCommitAction`) |
+| PostgreSQL ValidateForExecution | same validator and revision vector, plus `validatePlanInitiatorAccess` |
+| Local `operate` | Catalog `RequiredLocalPermissions == ["operate"]`; checked at Plan time and re-checked at execution from durable state |
+| Technical Grant and Delegation | `authorization` evaluator; revisions bound in the Plan and re-validated |
+| Assisted Policy | `desktopEvaluateAutonomy` (shared by both runtimes); gate `assistedMutationPolicyAllows` |
+| Approval | exact Plan/digest binding, quorum, separation of duties, append-only revocation |
+| Trusted Assisted provenance | explicit authenticated user request for one committed Plan |
+| Durable Run, Web Worker, shared SecurityGate | shared Engine; Phase 4 state machine, leases and fencing unchanged |
+| Plan-bound Execution Identity | `internal/planidentity`; same Principal, CredentialBinding and CredentialVersion for the Reviewer and the Adapter |
+| Kubernetes RBAC Reviewer | five SelfSubjectAccessReview permissions (ADR-0043); any deny, timeout, unavailable or incomplete result blocks dispatch |
+| ActionPreflight, typed Scale Adapter | `internal/k8s/scale` |
+| Independent post-mutation verification | fresh read; mutation response alone is never success |
+| Critical Audit outcome | intent durably confirmed before dispatch; ambiguous outcome stays Unknown |
 
-**Remaining Web coverage:** the positive Web path (committed PostgreSQL Plan, distinct human approval, queued Run, Plan-bound RBAC review at both boundaries, Critical Audit confirmation, typed Adapter dispatched exactly once) and the Web negative matrix (revoked credential, owner mismatch, RBAC denied) remain unproven and must be added together with Web Scale parity and before any production action enablement. Desktop already has both in `run_runtime_desktop_d3_integration_test.go`. Production registry injection remains forbidden.
+## B. Web/Desktop parity
 
-## Production allowlist and test seam review
+Web and Desktop have **different runtime composition roots**. They share the security and execution contracts below; this report does not claim identical composition.
 
-Code inspection confirms that the current Web constructors call `production.Production()`; Desktop `NewDesktopRunRuntime` defaults to `production.Production()`; and `App.startRunRuntime` only passes its unexported test options when invoked from same-package tests. `Production()` returns an empty registry, and existing tests assert that it excludes `kubernetes.deployment.scale@1`.
+| Shared contract | Evidence |
+|---|---|
+| Exact Action eligibility, canonical inputs, Target Snapshot | Both resolvers call `ActionClassAllowedInPlan`, `Phase5AssistedWriteEligible` and `ValidateActionInputContract`. `TestWebAndDesktopAgreeOnScaleEligibility` runs 18 identical fixtures through both and requires the same accept/reject decision (exact Scale; wrong Action ID, Action version and Operation version; other mutating Action with Scale-identical facts; missing ResourceVersion; wrong UID; wrong API group; wrong Kind/Resource; target keys in inputs; invalid replicas; no Assisted selector). |
+| Assisted Policy | `TestWebAndDesktopAgreeOnAssistedPolicyDecision` (no policy = Observe, Assisted, Observe ceiling, policy/profile/binding revision carried into the revision vector) and `TestWebAndDesktopReportAutonomousPolicyIdentically`. |
+| Owner/tenant, Grants and Delegations | Same `authorization` evaluator and `target` ownership resolution; Web cases in the F1 matrix, Desktop in `TestDesktopTrustedPlanFactsResolverRequiresExactUserCredential` and `run_runtime_desktop_d3_integration_test.go`. |
+| Approval, SecurityGate, ActionPreflight, Audit, verification | One Engine, SecurityGate and registry for both runtimes (Phase 4 contract tests, `securitygate` tests, Scale adapter tests). |
+| Plan-bound identity, CredentialBinding and CredentialVersion, Kubernetes RBAC | `internal/planidentity` and `ValidatePlanBoundKubernetesRBACReview` are used by both; runtime-specific identity sources are validated independently. |
 
-Lane F added a narrow architecture-test improvement in `internal/run/engine/production/registry_test.go`: the AST guard now rejects production call sites for `production.ScaleRegistry` as well as `NewRegistry` and `Entry`. This is a test-only change; it does not change the registry or any runtime behavior. The exported `ScaleRegistry` constructor remains a future enablement API, so its call-site guard must remain in place.
+Parity defects found and fixed in this PR: Desktop used an inline Scale check (Action ID/version only, no exact Operation, no shared input contract), and Web accepted a mutating Scale without the explicit Assisted selector. Both now use the shared contract.
 
-## Existing evidence inventory
+Limitation: the parity tests compare resolver decisions on identical fixtures; execution-time outcomes are shared by construction (one Engine/Gate) and are exercised end to end on Web (F1) and Desktop (D3) separately, not by one combined fixture.
 
-### Tests found in the integrated source
+## C. Authorization model
 
-- Exact five SelfSubjectAccessReview permissions and fail-closed outcomes: `internal/run/engine/phase5_contracts_test.go`; `internal/planidentity/reviewer_test.go` (`TestRBACReviewerUsesAllFiveExactSSARAttributes`, denied/incomplete/timeout cases).
-- Independent Plan/Principal/Cluster/Binding ownership and grant/delegation revisions: `internal/planidentity/resolver_test.go`, `trusted_test.go`, `reviewer_test.go`.
-- Scale UID, ResourceVersion, HPA and fresh-read behavior: `internal/k8s/scale/scale_adapter_test.go`.
-- Shared Engine failure boundaries: `internal/run/engine/engine_test.go`, `phase5_contracts_test.go`, `securitygate/gate_test.go`, `internal/run/adr_compliance_test.go`.
-- Web and Desktop runtime composition: `internal/app/run_runtime_test.go`, `web_run_identity_test.go`, `run_runtime_desktop_d3_integration_test.go`.
+The five layers are independent; none substitutes for another.
 
-These unit/contract tests are useful evidence. The legacy direct Scale bypass is now closed by fail-closed production methods and regression tests; full positive Web Run dispatch parity remains unproven.
+1. **Kubron local user** — the existing `operate` permission only.
+2. **Technical Principal** — exact Grant for Operation + Action, active Principal at the current PrincipalRevision, correct target scope.
+3. **Team ServicePrincipal** — Grant plus Team Delegation.
+4. **Organization ServicePrincipal** — explicit, scoped Organization Grant (ADR-0071).
+5. **Kubernetes** — five RBAC checks through the Plan-bound Execution Identity.
 
-### CI evidence and limitations
+No new global Kubron permissions were added; `internal/auth` is unchanged. `write` and `clusters.manage` are neither required for nor sufficient for Scale. Pinned by `TestScaleRequiresExactlyExistingOperatePermission` (Scale requires exactly `operate`; operator holds `operate` without `write`/`clusters.manage`; `scale`, `cluster.scale`, `cluster.write` do not exist) and `TestWebScalePlanAllowedByExistingOperateOnly`, `TestWebScalePlanDeniedWithoutOperate`, `TestWebScalePlanDoesNotRequireWriteOrClusterManage`.
 
-The D3 PR head `8b7dcc1de211de3031cae3477f29f888f23acd85` and its merge commit `74342c4e16f4060408d4fc428ce08b2655230122` have the same Git tree `ef6404e6fa3b3e057b2426c6e2e0d7b6e5b5525b`. On that exact code tree:
+Organization Grant coverage is at the evaluator and PostgreSQL layers: `TestEvaluator_ServicePrincipalOrganizationGrantIsExplicitAndClusterBound`, `TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster`, `TestPostgresPlanCommitRejectsOrganizationGrantChangedAfterDraft`, `TestPostgresPlanExecutionRejectsRevokedOrganizationGrant`. The F1 end-to-end ServicePrincipal scenario runs on a Team-owned cluster (Grant + Team Delegation); an Organization-owned cluster is not run through the Worker end to end.
 
-- CI run [49081032728](https://github.com/24DSO-lab/kubron/actions/runs/49081032728) — all listed jobs passed, including Go build/vet/tests, race, Windows, PostgreSQL 16 migrations/integration, frontend, Web E2E, HA E2E and verified-tree recording.
-- Firefox/CSP run [49081032723](https://github.com/24DSO-lab/kubron/actions/runs/49081032723) — passed.
-- Credential integration run [49081032734](https://github.com/24DSO-lab/kubron/actions/runs/49081032734) — both Keycloak and Keycloak+kind jobs passed.
-- CodeQL run [49081032786](https://github.com/24DSO-lab/kubron/actions/runs/49081032786) — JavaScript/TypeScript, Actions and Go analyses passed.
+## D. Negative scenarios
 
-The current `refactor` HEAD `29eb523a2c4dc6b0563556b90f420e0e0803da67` is a later docs-only tree. Its CI run [49096193913](https://github.com/24DSO-lab/kubron/actions/runs/49096193913) passed the workflow but skipped Go, race, Windows, PostgreSQL, frontend, Web E2E and other code jobs because the diff was documentation-only. Firefox run [49096193880](https://github.com/24DSO-lab/kubron/actions/runs/49096193880) also skipped the E2E job. These are not evidence that those checks ran on that exact SHA.
+`TestWebF1RuntimeBoundariesNeverMutateKubernetes` drives each case through the real Web runtime after a Plan has been committed and approved, and asserts for every case: **typed Adapter dispatches == 0**, **Kubernetes update calls == 0**, and **no dispatch before Audit confirmation**. `TestWebF1InvalidPlansAreRejectedBeforeAnyRun` rejects the Plan before any Run exists, so no dispatch is possible.
 
-Lane F PR #385 runs on candidate commit `bf30bc38284804157330fbd3d1edae8e3d9bd3bb`:
-- [CI run 49097053244](https://github.com/24DSO-lab/kubron/actions/runs/49097053244)
-- [Firefox/CSP run 49097053279](https://github.com/24DSO-lab/kubron/actions/runs/49097053279)
-- [CodeQL run 49097053201](https://github.com/24DSO-lab/kubron/actions/runs/49097053201)
+| Scenario | Test | Zero Adapter dispatch / Kubernetes mutation |
+|---|---|---|
+| Grant missing | F1 invalid Plans: `no technical Grant` | no Run created |
+| Grant revoked | F1 boundaries: `grant revoked`, `ServicePrincipal Grant revoked` | asserted |
+| Delegation missing | F1 invalid Plans: `ServicePrincipal without Team Delegation` | no Run created |
+| Delegation revoked | F1 boundaries: `ServicePrincipal Team Delegation revoked` | asserted |
+| `operate` missing | F1 invalid Plans: `local initiator lacks operate`; F1 boundaries: `local initiator loses operate`; `TestWebScalePlanDeniedWithoutOperate` | asserted / no Run |
+| Principal inactive or stale | F1 boundaries: `principal inactive`, `principal revision changed`, `ServicePrincipal inactive`; F1 invalid Plans: `principal inactive` | asserted / no Run |
+| CredentialBinding revoked | F1 boundaries and invalid Plans: `credential binding revoked` | asserted / no Run |
+| CredentialVersion mismatch | F1 boundaries: `credential version mismatch` | asserted |
+| RBAC denied / unavailable / incomplete | F1 boundaries: `RBAC denied`, `RBAC timeout or unavailable`, `RBAC incomplete`; `TestPlanBoundRBACReviewFailsClosed`; `TestPlanBoundRBACReviewRequiresEachOfFivePermissions` (each of the five denied or missing) | asserted |
+| No Assisted Policy | F1 boundaries: `no applicable Assisted policy` | asserted |
+| Autonomous instead of Assisted | `TestAssistedMutationPolicyRequiresExplicitPerActionDecision` (SecurityGate, unit level); parity test reports Autonomous identically in both runtimes | **gate unit test only; no F1 end-to-end case** |
+| Policy/Binding revision changed | `TestPostgresPlanCommitValidatesCurrentAutonomyPolicyRevision`, `TestPostgresPlanCommitValidatesCurrentAutonomyProfileAndBindingRevisions`, `TestPostgresPlanValidateForExecutionIsReadOnlyAndDetectsStaleFacts` (policy revision at execution) | **persistence-level; no F1 end-to-end case; execution-time check of profile/binding revision has no dedicated test** |
+| Approval missing | `TestCreateRunRequiresSatisfiedApproval` | Run is not created |
+| Approval revoked / expired | F1 boundaries: `approval revoked`, `approval expired` | asserted |
+| Target Snapshot / UID mismatch | F1 boundaries: `target UID mismatch`; `TestWebF1ClientSnapshotDigestIsReplacedByTrustedDigest`; Preflight and adapter UID/digest tests | asserted |
+| Critical Audit intent unconfirmed | F1 boundaries: `critical audit intent not confirmed`; `TestEngineAuditIntentFailureBlocksDispatch`; `TestEngineNoDispatchWithoutDurableStepIntent` | asserted (`unconfirmedDispatch == 0`) |
+| Live state drift | F1 boundaries: `ActionPreflight failed: live replicas differ`; `TestDispatchRejects*AfterPreflight` | asserted |
+| Unverified result | `TestWebF1UnverifiedResultIsNotRetriedNorSuccessful` | not retried, not Success |
 
-At report creation these runs were still in progress. The Credential integration workflow did not trigger for this PR because its path filter excludes `internal/run/engine/production/**`; the previous successful run above is on the D3 tree, not the Lane F candidate SHA. Do not treat pending or skipped jobs as successful evidence.
+## E. Production allowlist (unchanged constraint, re-verified)
 
-## 14-criterion acceptance matrix
+- `production.Production().Len() == 0`: `TestWebRunRuntimeUsesTheEmptyProductionAllowlistAndFailsClosedWithoutDependencies`, `TestProductionAllowlistStaysEmpty`, `TestProductionAllowlistRemainsEmptyAndExcludesScale`, `TestProductionRegistryIsEmptyAndFailsClosed`.
+- Scale absent from the production allowlist: `TestNewWebPlanBoundRunRuntimeComposesProductionDependenciesAndKeepsScaleDisabled`, `TestProductionAllowlistBlocksKnownActionBeforeDispatchInWebRuntime`, `TestWebRunCreationPersistsKnownActionWithEmptyProductionAllowlist`.
+- Test-only registry unreachable from production: `TestScaleRegistryIsReferencedOnlyByTests`, `TestNewRegistryIsNotUsedByProductionCode` and the AST guard in `allowlist_guard_test.go` reject production references to `production.ScaleRegistry`, `NewRegistry` and `Entry`; `TestRegistryHasNoMutators`. No production code calls `ScaleRegistry(`.
+- No feature flag: a repository search for Scale enablement flags/environment switches in Go, workflow, YAML and JSON sources found none.
+- Legacy direct Scale blocked: `internal/k8s/scale_legacy_test.go` (`ErrDirectScaleDisabled` for Deployment, ReplicaSet, StatefulSet), `TestLegacyScaleRPCMethodsAreDenied`, `TestEveryAppMethodIsClassified`; the frontend entry point fails closed.
 
-| # | Criterion | Status | Evidence / reason |
-|---:|---|---|---|
-| 1 | Git scope and integration | Accepted | Base SHA recorded; all seven PRs merged; only the Lane F prompt followed #382 before this branch. |
-| 2 | Production allowlist and no bypass | Accepted | Production registry remains empty; legacy app/manager Scale methods fail closed, Web RPC denies them, and frontend no longer invokes direct Scale RPC. |
-| 3 | Shared Web/Desktop execution chain | **Blocked** | Desktop positive dispatch exists; Web has Plan-bound dependency composition coverage and a fail-closed pin on Scale Plans, but no positive dispatch through persisted Plan and Web identity. |
-| 4 | Independent ownership, grants and delegation | **Blocked** | Domain resolver tests exist, but the complete cross-runtime execution matrix is not proven end-to-end in Web. |
-| 5 | Approval and Assisted provenance | **Blocked** | Shared contracts/tests exist; no positive Plan-bound Web runtime test proves the complete trusted provenance/Approval chain. |
-| 6 | Plan-bound credentials and Kubernetes RBAC | **Blocked** | Exact SSAR contract is tested; same-tuple Web execution evidence is incomplete. Legacy interactive bypass is closed. |
-| 7 | Typed Scale contract | Accepted | Typed adapter and unit tests cover target identity, UID/RV, HPA, bounded replicas/delta, preflight and fresh read. This does not authorize production execution. |
-| 8 | Audit and Phase 4 invariants | **Blocked** | Legacy audit bypass is closed; full Web dispatch/audit integration evidence and candidate CI are still required. |
-| 9 | Required integration/negative tests | **Blocked** | Legacy bypass regression tests, a Web composition test and a Web fail-closed Scale Plan test were added; full positive Web dispatch parity is still missing. |
-| 10 | CI/evidence on candidate SHA | Accepted | All required workflows completed successfully on exact candidate SHA `151a3d0a328e8a142bbec75001a95d5a4b863242`; see final CI evidence below. |
-| 11 | ADR status and temporary prompts | **Blocked** | ADR-0052 still says D0 In Progress; ADR-0071 is In Progress. Do not update either or delete prompts until blockers/evidence are resolved. |
-| 12 | Defect handling | Accepted | Findings and remediation are documented. Legacy scaling was deliberately disabled fail-closed; no Phase 4 state machine or allowlist behavior was changed. |
-| 13 | Prohibited scope | Accepted | Production allowlist remains empty; Phase 4 persistence/state machine/leases/fencing/recovery are unchanged. Legacy Scale is narrowed to fail-closed behavior. |
-| 14 | Final verdict/report | Accepted | This report records the evidence and blockers; no merge or allowlist decision is made. |
+## F. CI evidence for HEAD `b7b70d8b257e719cd94d380825c65561593f889f`
 
-## Final verdict
+All four workflows completed with conclusion `success` on this exact SHA (confirmed through the GitHub API, event `pull_request`):
 
-**Scale is NOT ready for production allowlist enablement.** The legacy active-connection bypass is now closed in this same PR. The remaining blocker is a full positive Web Plan-bound dispatch test (including exact Reviewer/Client identity tuple, Approval/provenance and audit ordering). CI evidence on the final candidate SHA is now complete and successful. The production allowlist must remain empty until those conditions are met.
+| Workflow | Run |
+|---|---|
+| CI | [49233769487](https://github.com/24DSO-lab/kubron/actions/runs/49233769487) |
+| E2E (Firefox, CSP) | [49233769525](https://github.com/24DSO-lab/kubron/actions/runs/49233769525) |
+| Credential integration (Keycloak) | [49233769460](https://github.com/24DSO-lab/kubron/actions/runs/49233769460) |
+| CodeQL | [49233769726](https://github.com/24DSO-lab/kubron/actions/runs/49233769726) |
 
-`production.Production().Len() == 0` remains required and must remain true. No Scale Action has been added to the production allowlist. No PR was merged. ADR-0052/0071 were not changed and temporary Phase 5 prompts were not deleted because acceptance has not been reached.
+Supplementary (not a substitute for CI): the new and changed packages (`plan`, `pgstore`, `run/...`, `auth`, and the `internal/app` F1/production tests) were also run locally against PostgreSQL 16 with no skips.
 
+The documentation-only commit that records this report changes no code. CI for the final PR HEAD is recorded in the PR description; results of the code SHA above are not carried over to a code change.
 
-## Remediation update — same PR #385
+## G. ADR-0052 Phase 5 acceptance matrix
 
-The fail-closed remediation above and its regression tests were committed to the existing `lane-f-integrated-acceptance` branch. No second PR or branch was created. Additional Web composition coverage now exercises `newWebPlanBoundRunRuntime` with its package-private test registry seam while production constructors remain bound to `production.Production()`.
+| # | Criterion | Implementation | Tests | CI | Status |
+|---:|---|---|---|---|---|
+| 1 | Action contract/schema | `internal/actioncatalog`; `plan/action_contract.go` | `TestPhase5EligibilityIsExactAllowlistNotExecutionClass`, `TestScaleInputsDoNotCarryTargetIdentity`, `TestCommitActionRejectsInvalidScaleFacts`, `TestNormalizeOperationEnforcesCrossFieldDelta`, `TestCommitActionRejectsEveryNonExactMutatingAction`; catalog tests | CI 49233769487 | Verified |
+| 2 | Authorization and tenant isolation | Web resolver, `pgstore` `validatePlanInitiatorAccess`, evaluator | section D rows; `TestScaleRequiresExactlyExistingOperatePermission`; `TestWebScale*`; `TestPostgresPlanApprovalIdempotencyAndTenantIsolation`; F1 `Plan author belongs to another Team` | CI 49233769487 | Verified |
+| 3 | Approval binding/revocation | Plan Approval events, SecurityGate | `TestCreateRunRequiresSatisfiedApproval`, `TestGateRequiresApprovalBoundToTheExactPlan`, `TestApprovalRejectsWrongPlanDigest`, `TestApprovalQuorumAndSeparationOfDuties`; F1 `approval revoked`, `approval expired` | CI 49233769487 | Verified |
+| 4 | Exact target, UID, preconditions | Target Snapshot, ActionPreflight, adapter | `TestPreflightBlocks*`, `TestDispatchRejectsUIDChangedAfterPreflight`, `TestDispatchRejectsResourceVersionChangedAfterPreflight`, `TestDispatchRejectsDeleteRecreateRace`; F1 `target UID mismatch`; parity cases for wrong API group and Kind/Resource | CI 49233769487 | Verified |
+| 5 | Audit-before-dispatch | Engine ordering, Critical Audit | `TestEngineAuditIntentFailureBlocksDispatch`, `TestEngineNoDispatchWithoutDurableStepIntent`, `TestEngineRevalidatesAllowlistAfterAuditIntentBeforeDispatch`; F1 `critical audit intent not confirmed`; Phase 4 ambiguous read-back tests | CI 49233769487 | Verified |
+| 6 | Mutation failure injection | Scale adapter, Engine | `TestScaleAdapterDispatchNotFound`, `TestScaleAdapterConnectionError`, `TestScaleAdapterDispatchPreconditionsNotDispatched`, `TestEngineAmbiguousDispatchBecomesUnknown`; F1 credential revoked / version mismatch before dispatch | CI 49233769487 | Implemented — no Scale-specific tests for timeout or connection reset distinct from `ConnectionError`, for a lost response after the request was sent, or for credential revocation *during* dispatch; those rely on the shared Engine Unknown model |
+| 7 | Independent postcondition verification | Scale adapter fresh read | `TestScaleAdapterVerifyFreshSuccess`, `TestScaleAdapterVerifyFreshUIDMismatch`, `TestScaleAdapterVerifyFreshReplicasMismatch`, `TestScaleAdapterReconcileFreshSuccess`, `TestWebF1UnverifiedResultIsNotRetriedNorSuccessful` | CI 49233769487 | Verified |
+| 8 | Unknown outcome and recovery | Phase 4 Engine, lease/fencing | `TestEngineAmbiguousDispatchBecomesUnknown`, `TestStaleWorkerCannotContinueAfterDispatchBoundary`, `TestRunWorkerRecoveryTransactionRollback`, `TestPendingRecoveryRequiresExpiredLeaseAndRetryDueTime` | CI 49233769487 | Verified for the shared Phase 4 contract; no Scale-specific crash/restart test |
+| 9 | Retry safety | Engine retry classification | `TestRetryClassificationRequiresProof`, `TestUnknownStepCanRetryOnlyAfterExplicitEvidenceAndAudit`, `TestWebF1UnverifiedResultIsNotRetriedNorSuccessful` | CI 49233769487 | Implemented — no Scale-specific proof-of-non-application tests for same/different UID |
+| 10 | Compensation isolation | No compensating Action exists; exact-version allowlist | `TestRegisteredActionIsRoutedOnlyByExactVersion`, `TestProductionAllowlistRemainsEmptyAndExcludesScale` | CI 49233769487 | Not Applicable — Phase 5 defines no compensating Action; the catalog and Run types carry compensation metadata only |
+| 11 | Web/Desktop parity | shared contracts, section B | `TestWebAndDesktopAgreeOnScaleEligibility`, `TestWebAndDesktopAgreeOnAssistedPolicyDecision`, `TestWebAndDesktopReportAutonomousPolicyIdentically`; Desktop D3 integration | CI 49233769487 | Verified (composition roots differ by design) |
+| 12 | Production allowlist enforcement | empty `Production()` registry | section E | CI 49233769487 | Verified |
+| 13 | Independent security review | — | independent verification of `b7b70d8` reported accepted by the repository owner | — | Verified (no separate review artifact) |
+| 14 | Full CI | all required workflows | section F | 49233769487, 49233769525, 49233769460, 49233769726 | Verified |
 
-The Web test proves the complete Plan-bound dependency composition can be assembled with an isolated test registry; it is not yet a full positive Web Run dispatch test using a persisted Plan, credential, target snapshot and Kubernetes API. Criterion 3/5/6/9 therefore remains blocked until that end-to-end parity test is added and passes. Criterion 10 remains pending until CI finishes on the latest PR HEAD.
+## H. Residual limitations (non-blocking, recorded for Phase 6 planning)
 
-Signed-off-by: Vadim <vmilyash@mts.ru>
+- Criteria 6, 8, 9: Scale-specific transport-level failure injection, crash/restart and retry-proof tests are not separate; they rely on the shared Phase 4 Engine contract.
+- Autonomous and policy/profile/binding revision changes are proven at the SecurityGate and PostgreSQL layers, not as F1 end-to-end cases.
+- Organization-owned cluster execution through the Worker is not an F1 end-to-end case (covered at evaluator and PostgreSQL layers).
+- Parity is proven on identical resolver fixtures; execution outcomes are exercised separately for Web and Desktop.
 
+## Superseded history
 
-## CI failure remediation — 2026-12-13
-
-The first Lane F CI candidate exposed:
-- unused `fmt` import after the fail-closed Scale implementation;
-- missing Chinese `actions.scaleRequiresPlan` translation;
-- missing English/Russian `backend.directKubernetesScalingIsDisabled` templates required by the backend error translator.
-
-All three findings were corrected in this PR. The Go import was removed and all three locale JSON files were updated. Firefox E2E, govulncheck and restore-check failures on that candidate shared the Go compile error; frontend test suite itself passed (103 files / 1,113 tests), while the i18n consistency step failed on the missing locale entries.
-
-The fixes are committed, but only checks rerun against the final candidate SHA count as validation. Previous failed/cancelled runs are not counted as acceptance evidence.
-
-Signed-off-by: Vadim <vmilyash@mts.ru>
-
-
-## Final candidate CI evidence — 2026-12-13
-
-The latest PR HEAD at this review is `151a3d0a328e8a142bbec75001a95d5a4b863242`. All four required workflows completed successfully on this exact SHA:
-
-- [CI run 49098757245](https://github.com/24DSO-lab/kubron/actions/runs/49098757245) — all 18 jobs passed, including DCO, Go race/build/vet/tests, PostgreSQL 16 migrations, frontend tests/type-check/build, govulncheck, dependency scans, Windows, golangci-lint, restore check, Web Playwright+kind, Web PostgreSQL/team E2E, HA two-replica E2E and verified-tree recording.
-- [Firefox/CSP run 49098757297](https://github.com/24DSO-lab/kubron/actions/runs/49098757297) — both jobs passed, including Chromium+Firefox kind E2E.
-- [Credential integration run 49098757316](https://github.com/24DSO-lab/kubron/actions/runs/49098757316) — both Keycloak and Keycloak+kind OIDC/RBAC jobs passed.
-- [CodeQL run 49098757302](https://github.com/24DSO-lab/kubron/actions/runs/49098757302) — Go, JavaScript/TypeScript and Actions analyses passed.
-
-This closes criterion 10 only. Green CI does not replace the missing positive Web Plan-bound dispatch integration test and does not change the overall **BLOCKED** verdict or authorize production Scale execution.
+Earlier revisions of this report (BLOCKED) recorded: the legacy direct Scale bypass (`App.Scale*`, `Manager.Scale*`, Web RPC) and its fail-closed remediation, which remains in force; the then-missing Web Plan resolver and `CommitPlan` support for Scale (closed by the Web integration in this PR); intermediate CI results on earlier candidate SHAs (`bf30bc3`, `151a3d0`), which are not evidence for the HEAD above; and the CI/i18n remediation of the first candidate (unused import, missing locale strings), which is fixed.
 
 Signed-off-by: Vadim <vmilyash@mts.ru>

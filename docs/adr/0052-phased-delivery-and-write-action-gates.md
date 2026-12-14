@@ -1,6 +1,6 @@
 # ADR-0052: Поэтапная реализация и gates для Kubernetes write actions
 
-- Статус: принято; Phase 4 — **Implemented** в `refactor` (PR #368 merged); Phase 5 — **Architecture Frozen / Lane D0 In Progress**; D1 infrastructure integrated in `refactor`; независимый Security Review Phase 4 — **Accepted**.
+- Статус: принято; Phase 4 — **Implemented** в `refactor` (PR #368 merged); Phase 5 — **Implemented** (Restricted Assisted Write infrastructure; production Scale **not** enabled; см. «Phase 5 closure»); независимый Security Review Phase 4 — **Accepted**.
 - Дата: 2026-11-28
 - Связано: ADR-0035…0051, ADR-0071
 
@@ -187,7 +187,7 @@ This ADR records the verified evidence and current Phase 4 status. PR #368 is me
 
 ## Phase 5 architecture freeze and exit gates (2026-12-10)
 
-**Phase 5 status: Architecture Frozen. Lane D0 (ADR-0071) is In Progress and is a prerequisite for Lane D3.** D1 infrastructure is integrated in `refactor`; D3 must rebase/revalidate against the accepted D0 ownership and authorization contract before continuing. This section remains the phase contract and acceptance gate; it does not register or enable any write Action. The production execution allowlist remains empty.
+**Phase 5 status: Implemented (2026-12-14); the architecture freeze below remains the phase contract.** Lane D0 (ADR-0071) is Implemented. The freeze does not register or enable any write Action; the production execution allowlist remains empty. See «Phase 5 closure» at the end of this section for evidence.
 
 ### 1. Verified infrastructure baseline
 
@@ -262,3 +262,15 @@ Dependencies: A freezes the Action contract before B/C begin. B implements only 
 ### 7. Phase 5 implementation boundary
 
 The Phase 5 implementation may add only ADR-approved typed Action definitions/adapters, their authorization and verification integration, tests and the minimal shared Engine eligibility required to run them. It must not change the Phase 4 durable state machine, persistence schema, lease/fencing protocol, Critical Audit semantics or recovery ownership unless a concrete defect is demonstrated and separately reviewed. This architecture freeze itself changes no production code, Action definition or allowlist.
+
+### 8. Phase 5 closure (2026-12-14)
+
+Status: **Phase 5 — Implemented.** The independent verification of the final code HEAD was reported accepted by the repository owner. The full matrix, test names and residual limitations are in `docs/reviews/phase-5-lane-f-integrated-acceptance.md`; nothing in the exit criteria or the frozen scope above was changed to reach this status.
+
+- Reviewed code HEAD of PR #385: `b7b70d8b257e719cd94d380825c65561593f889f`, base `refactor` at `29eb523a2c4dc6b0563556b90f420e0e0803da67`.
+- CI on that exact SHA: CI [49233769487](https://github.com/24DSO-lab/kubron/actions/runs/49233769487), E2E Firefox/CSP [49233769525](https://github.com/24DSO-lab/kubron/actions/runs/49233769525), Credential integration [49233769460](https://github.com/24DSO-lab/kubron/actions/runs/49233769460), CodeQL [49233769726](https://github.com/24DSO-lab/kubron/actions/runs/49233769726) — all `success`.
+- Exit criteria: 1–5, 7, 11–14 Verified; 6 and 9 Implemented with the residual limitations recorded in the report; 8 Verified for the shared Phase 4 contract; 10 Not Applicable (no compensating Action exists in Phase 5).
+- Web Plan-bound Assisted Write is proven end to end by `TestWebF1PlanBoundAssistedScaleRunsThroughSharedEngine` and the negative matrix in `internal/app/web_run_scale_f1_integration_test.go`; Web and Desktop share the Action, input, Snapshot, Policy, Approval, identity, RBAC, SecurityGate and verification contracts but keep separate runtime composition.
+- Authorization model unchanged: local `operate`, technical Grant, Team Delegation or Organization Grant, and five Kubernetes RBAC checks are independent layers. No new Kubron permission was introduced; `write` and `clusters.manage` do not authorize Scale.
+- **Production allowlist: empty (`production.Production().Len() == 0`).** Phase 5 completes the infrastructure; per section 2 it approves zero production write Actions, and enabling `kubernetes.deployment.scale@1` in production remains a separate, explicitly reviewed decision. Legacy direct Scale entry points stay blocked.
+- Autonomous execution, policy-triggered execution and the other non-goals of section 4 are Phase 6 or later and are not started.
