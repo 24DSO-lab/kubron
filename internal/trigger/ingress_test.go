@@ -54,6 +54,12 @@ func (i *testInbox) Get(_ context.Context, org, source, id string) (Receipt,erro
 	if !ok { return Receipt{},ErrNotFound }
 	return got,nil
 }
+func (i *testInbox) Lookup(ctx context.Context, event Trigger) (Receipt,error) {
+	got,err:=i.Get(ctx,event.OrganizationID,event.SourceID,event.TriggerID)
+	if err!=nil { return Receipt{},err }
+	if got.PayloadDigest!=event.PayloadDigest { return Receipt{},ErrConflict }
+	return got,nil
+}
 
 
 func (i *testInbox) Claim(_ context.Context, org, source, id, worker string, lease time.Duration) (Receipt,error) {
