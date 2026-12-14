@@ -17,11 +17,13 @@ The current Web server's browser/session authentication and trusted-proxy settin
 
 PostgreSQL is the authority for source records and the tenant-scoped inbox. The backend reuses the existing `pgstore.Store` pool. The unique inbox key is (OrganizationID, SourceID, TriggerID); a digest conflict never overwrites the original receipt. The raw request body and signature are not persisted. The inbox exposes fenced processing leases and immutable terminal receipts; source revocation does not erase historical receipts, so Lane E must revalidate current source state before any Plan commit.
 
-The dedicated HTTP handler is intentionally not registered here. Router registration and Web runtime composition belong to Lane E. Per-source fixed-minute quotas are enforced atomically with inbox reservation by the PostgreSQL TriggerBackend using database time and a durable row; Lane E must wire that backend as Registry and Inbox. The handler itself only accepts a bounded JSON POST and persists a receipt; it does not resolve a target, create a Plan/Run, or dispatch Kubernetes work.
+The dedicated HTTP handler is intentionally not registered here. Router registration and Web runtime composition belong to Lane E. Per-source fixed-minute quotas are enforced atomically with inbox reservation by the PostgreSQL TriggerBackend using database time and a durable row; Lane E must wire that backend as Registry and Inbox. A missing registry or inbox dependency keeps the endpoint unavailable. The handler itself only accepts a bounded JSON POST and persists a receipt; it does not resolve a target, create a Plan/Run, or dispatch Kubernetes work.
+
+Server-side Action candidates are selected only from the registered SourceType + EventType + EventVersion mapping. The mapping does not bypass the Action Catalog or Policy gates.
 
 ## Remaining integration requirements
 
 - The caller that mutates a source must authorize a human administrator, append the matching Critical Audit intent, invoke the revision-fenced repository mutation, then append the outcome. The PostgreSQL method verifies the exact audit intent before changing source trust.
-- Lane E must register the handler only on the Web server, provide a distributed per-source rate limiter, and wire the same PostgreSQL Store's TriggerBackend. A missing limiter or registry/inbox dependency must keep the endpoint unavailable.
+- Lane E must register the handler only on the Web server and wire the same PostgreSQL Store's TriggerBackend as Registry and Inbox. A missing registry/inbox dependency must keep the endpoint unavailable.
 - The migration number shown in this branch is provisional pending the single migration integrator's D-14 allocation.
 - Lane D/E must supply trusted owner/catalog and fresh Kubernetes target resolvers; Lane A deliberately does not create Kubernetes clients or dispatch Actions.
