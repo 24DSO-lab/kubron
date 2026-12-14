@@ -81,7 +81,7 @@ func (s Source) Validate() error {
 		len(s.SourceType) > 64 || s.Principal.Kind != identity.PrincipalService ||
 		s.Principal.OrgID != s.OrganizationID || s.Principal.TeamID != "" ||
 		s.Principal.Validate() != nil || len(s.PublicKey) != ed25519.PublicKeySize ||
-		s.MaxEventAge <= 0 || s.MaxEventAge > MaxEventAge || s.RateLimitPerMinute < 1 || s.RateLimitPerMinute > 10000 || s.Revision == 0 || !identity.ValidID(s.MutationID) || !identity.ValidID(s.LastAuditEventID) || s.CreatedAt.IsZero() || s.UpdatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) {
+		s.MaxEventAge <= 0 || s.MaxEventAge > MaxEventAge || s.RateLimitPerMinute < 1 || s.RateLimitPerMinute > 10000 || s.Revision == 0 || s.Revision > 1<<63-1 || !identity.ValidID(s.MutationID) || !identity.ValidID(s.LastAuditEventID) || s.CreatedAt.IsZero() || s.UpdatedAt.IsZero() || s.UpdatedAt.Before(s.CreatedAt) {
 		return ErrInvalid
 	}
 	switch s.State {
