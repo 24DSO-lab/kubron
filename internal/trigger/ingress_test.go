@@ -159,7 +159,7 @@ func fixture(t *testing.T, now time.Time) (*Ingress, ed25519.PrivateKey, Envelop
 
 func TestIngressAcceptAndIdempotentDuplicate(t *testing.T) {
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	ingress, stalePriv, env, _ := fixture(t, now)
+	ingress, _, env, _ := fixture(t, now)
 	raw, _ := json.Marshal(env)
 	first, err := ingress.Accept(context.Background(), raw)
 	if err != nil {
@@ -176,7 +176,7 @@ func TestIngressAcceptAndIdempotentDuplicate(t *testing.T) {
 
 func TestIngressRejectsTamperingAndStaleEvents(t *testing.T) {
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	ingress, _, env, _ := fixture(t, now)
+	ingress, stalePriv, env, _ := fixture(t, now)
 	env.TargetReference.Reference = "other-target"
 	raw, _ := json.Marshal(env)
 	if _, err := ingress.Accept(context.Background(), raw); !errors.Is(err, ErrInvalid) {
