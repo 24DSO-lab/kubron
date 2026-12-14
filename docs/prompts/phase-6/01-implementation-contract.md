@@ -1081,27 +1081,26 @@ The acceptance suite must explicitly prove these serializable outcomes (not just
 
 The contract deliberately separates normative invariants from implementation choices that need an explicit owner decision. No lane may silently resolve these by convenience.
 
-| ID | Decision | Proposed default | Owner / gate |
-|---|---|---|---|
-| D-01 | Trigger transport authentication | Select mTLS or signed envelope after Lane A threat-model audit; if signed, use a strict versioned canonical profile and duplicate-key rejection. | Architect before Lane A implementation. |
-| D-02 | Source vs processor vs execution identity | Three independent typed references; do not overload Run.RequestedBy; source/processor attribution is immutable provenance, execution identity is per Action. | Architect + Lane D. |
-| D-03 | Autonomous provenance digest version | Add a new canonicalization/payload version; preserve existing version-1 Plan bytes and readers. | Architect + Lane D before schema changes. |
-| D-04 | Deployment-wide Global Kill Switch authority | One deployment-scoped record in the same PostgreSQL database/pool; mutation role explicitly restricted; global check participates in dispatch transaction. | Architect + Lane C/D/E. |
-| D-05 | Budget window/reset semantics | Fixed-duration windows use UTC buckets; calendar windows use explicit IANA zone and immutable revision; no retroactive reinterpretation. | Architect + Lane B. |
-| D-06 | Unique target and blast-radius meaning | Unique-target accounting uses the full owner/budget-revision/window/UID-bound target key. Blast Radius is defined by each exact Action version's immutable ImpactContract; one Plan target does not imply one affected runtime object. | Architect + Lane B/D; Action owner before allowlist admission. |
-| D-07 | Unknown budget settlement | Hold reservation after boundary; release only with durable action-specific proof of no dispatch. | Architect + Lane B/D. |
-| D-08 | File budget support | Contract/reference adapter for File semantics; no File Autonomous execution authority in v1. | Architect + Lane B. |
-| D-09 | Timezone database provenance | Record zone and runtime tzdata identity where available; fail closed if evaluation cannot be deterministic. | Lane B proposes, architect accepts. |
-| D-10 | Source revocation after receipt | Preserve authenticated historical receipt; block promotion before Plan Commit when source revoked; after Run creation apply current source-trust/security policy at each dispatch. | Architect + Lane A/D. |
-| D-11 | Processor principal representation | Separate field/union, not ActorRef{Kind:"system"} in RequestedBy; no implied permissions. | Architect + Lane D. |
-| D-12 | Global switch audit visibility | Deployment operators may inspect global state; Organization users see only a safe effective-denied result unless separately authorized. | Architect + Lane C/F. |
-| D-13 | Budget reservation transaction integration | Run creation + concurrent reservation atomic; dispatch boundary + attempt consume/hold + Kill Switch + Step CAS atomic. | Architect + Lane B/D/E. |
-| D-14 | Migration allocation | One integrator assigns contiguous versions starting after 0031; no parallel numbering. | Lane E integrator + all lane owners. |
-| D-15 | Action-specific Blast Radius | Every Action version must declare a bounded immutable ImpactContract and measurable impact units before production allowlist admission; one Plan target does not imply one affected runtime object. | Architect + Action owner + security reviewer before each Action allowlist admission. |
+| ID | Decision | Proposed default | Decision class | Owner / gate |
+|---|---|---|---|---|
+| D-01 | Trigger transport authentication | Select mTLS or signed envelope after Lane A threat-model audit; if signed, use a strict versioned canonical profile and duplicate-key rejection. | Architectural approval | Architect before Lane A implementation. |
+| D-02 | Source vs processor vs execution identity | Three independent typed references; do not overload Run.RequestedBy; source/processor attribution is immutable provenance, execution identity is per Action. | Architectural approval | Architect + Lane D. |
+| D-03 | Autonomous provenance digest version | Add a new canonicalization/payload version; preserve existing version-1 Plan bytes and readers. | Architectural approval | Architect + Lane D before schema changes. |
+| D-04 | Deployment-wide Global Kill Switch authority | One deployment-scoped record in the same PostgreSQL database/pool; mutation role explicitly restricted; global check participates in dispatch transaction. | Architectural approval | Architect + Lane C/D/E. |
+| D-05 | Budget window/reset semantics | Fixed-duration windows use UTC buckets; calendar windows use explicit IANA zone and immutable revision; no retroactive reinterpretation. | Architectural approval | Architect + Lane B. |
+| D-06 | Unique target and blast-radius meaning | Unique-target accounting uses the full owner/budget-revision/window/UID-bound target key. Blast Radius is defined by each exact Action version's immutable, bounded ImpactContract with measurable impact units; one Plan target does not imply one affected runtime object. | Architectural approval + per-Action admission | Architect approves the accounting/ImpactContract invariant; Action owner and security reviewer validate each Action contract before allowlist admission. |
+| D-07 | Unknown budget settlement | Hold reservation after boundary; release only with durable action-specific proof of no dispatch. | Architectural approval | Architect + Lane B/D. |
+| D-08 | File budget support | Contract/reference adapter for File semantics; no File Autonomous execution authority in v1. | Architectural approval | Architect + Lane B. |
+| D-09 | Timezone database provenance | Record zone and runtime tzdata identity where available; fail closed if evaluation cannot be deterministic. | Lane decision — ratify | Lane B proposes the concrete runtime representation; architect ratifies its compatibility with the frozen deterministic-time contract. |
+| D-10 | Source revocation after receipt | Preserve authenticated historical receipt; block promotion before Plan Commit when source revoked; after Run creation apply current source-trust/security policy at each dispatch. | Architectural approval | Architect + Lane A/D. |
+| D-11 | Processor principal representation | Separate field/union, not ActorRef{Kind:"system"} in RequestedBy; no implied permissions. | Architectural approval | Architect + Lane D. |
+| D-12 | Global switch audit visibility | Deployment operators may inspect global state; Organization users see only a safe effective-denied result unless separately authorized. | Architectural approval | Architect + Lane C/F. |
+| D-13 | Budget reservation transaction integration | Run creation + concurrent reservation atomic; dispatch boundary + attempt consume/hold + Kill Switch + Step CAS atomic. | Architectural approval | Architect + Lane B/D/E. |
+| D-14 | Migration allocation | One integrator assigns contiguous versions starting after 0031; no parallel numbering. | Integration decision | Lane E integrator assigns contiguous versions after reviewing the complete migration set; lane owners coordinate dependencies. This is not an architect approval gate. |
 
 ### 16.1 Approval status
 
-Until the architect resolves the blocking decisions and accepts ADR-0072/0073:
+Until the architect resolves the decisions explicitly marked as architectural approval gates and accepts ADR-0072/0073:
 
 - this document remains Proposed;
 - no implementation lane is authorized to create production behavior;
@@ -1132,7 +1131,7 @@ Approval of the contract is not approval to enable autonomous Kubernetes side ef
 - [ ] File guarantees are not misrepresented as Web HA guarantees.
 - [ ] Web Runtime owns Autonomous execution; Desktop has no local worker/daemon.
 - [ ] Production Action allowlist remains empty by default.
-- [ ] ADR-0072/0073 accepted or explicitly revised before A–G implementation begins.
+- [ ] Architectural-approval decisions resolved and ADR-0072/0073 accepted or explicitly revised before A–G implementation begins; Lane and integration decisions are recorded by their designated owners and ratified where the register requires it.
 
 ---
 
