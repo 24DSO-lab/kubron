@@ -289,10 +289,6 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 		return Authenticated{}, ErrSourceDisabled
 	}
 	observed := env.ObservedAt.UTC()
-	if env.ObservedAt.IsZero() || now.Sub(observed) > source.MaxEventAge ||
-		observed.After(now.Add(MaxFutureSkew)) {
-		return Authenticated{}, ErrStale
-	}
 	allowed := false
 	for _, event := range source.AllowedEvents {
 		if event.Type == env.EventType && event.Version == env.EventVersion {
@@ -323,6 +319,23 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 	}
 	if err := t.Validate(); err != nil {
 		return Authenticated{}, err
+	}
+	// A signed retry of an already-reserved event returns its durable receipt even
+	// after the freshness window. A different digest for the same key is always conflict.
+	existing, readErr := i.Inbox.Get(ctx, t.OrganizationID, t.SourceID, t.TriggerID)
+	if readErr == nil {
+		if existing.PayloadDigest != t.PayloadDigest {
+			return Authenticated{}, ErrConflict
+		}
+		existing.Replay = true
+		return Authenticated{Trigger:t, Receipt:existing, Replay:true}, nil
+	}
+	if !errors.Is(readErr, ErrNotFound) {
+		return Authenticated{}, ErrUnavailable
+	}
+	if env.ObservedAt.IsZero() || now.Sub(observed) > source.MaxEventAge ||
+		observed.After(now.Add(MaxFutureSkew)) {
+		return Authenticated{}, ErrStale
 	}
 	if i.RateLimiter == nil {
 		return Authenticated{}, ErrUnavailable
