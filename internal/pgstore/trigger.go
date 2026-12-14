@@ -25,7 +25,6 @@ type TriggerBackend struct{ s *Store }
 
 var _ trigger.Registry = (*TriggerBackend)(nil)
 var _ trigger.Inbox = (*TriggerBackend)(nil)
-var _ trigger.SourceRateLimiter = (*TriggerBackend)(nil)
 
 func (s *Store) TriggerBackend() *TriggerBackend {
 	if s == nil || s.pool == nil {
@@ -224,10 +223,11 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	// authenticated against an old registry snapshot cannot win after the mutation.
 	var currentState, currentKey, principalID string
 	var currentRevision int64
+	var sourceRateLimit int
 	if err := tx.QueryRow(ctx, `
-		SELECT state,key_id,revision,principal_id FROM trigger_sources
+		SELECT state,key_id,revision,principal_id,rate_limit_per_minute FROM trigger_sources
 		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, event.OrganizationID, event.SourceID).Scan(&currentState,&currentKey,&currentRevision,&principalID); err != nil {
+	`, event.OrganizationID, event.SourceID).Scan(&currentState,&currentKey,&currentRevision,&principalID,&sourceRateLimit); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	var principalState, principalAuditID string
@@ -247,6 +247,55 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	if currentState != string(trigger.SourceEnabled) || principalState != string(identity.IdentityActive) ||
 		currentKey != event.KeyID || currentRevision <= 0 || uint64(currentRevision) != event.SourceRevision {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
+	}
+	// Serialize the exact inbox key before checking for an existing receipt. This
+	// prevents concurrent identical deliveries from consuming multiple quota units.
+	if _, err := tx.Exec(ctx, `
+		SELECT pg_advisory_xact_lock(hashtextextended($1 || chr(31) || $2 || chr(31) || $3, 0))
+	`, event.OrganizationID, event.SourceID, event.TriggerID); err != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	existing, existingErr := scanTriggerReceipt(tx.QueryRow(ctx, `
+		SELECT document FROM trigger_inbox WHERE organization_id=$1 AND source_id=$2 AND trigger_id=$3 FOR SHARE
+	`, event.OrganizationID, event.SourceID, event.TriggerID))
+	if existingErr == nil {
+		if existing.PayloadDigest != event.PayloadDigest {
+			return trigger.Receipt{}, trigger.ErrConflict
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return trigger.Receipt{}, trigger.ErrUnavailable
+		}
+		existing.Replay = true
+		return existing, nil
+	}
+	if !errors.Is(existingErr, trigger.ErrNotFound) {
+		return trigger.Receipt{}, existingErr
+	}
+	var requestCount int
+	if err := tx.QueryRow(ctx, `
+		WITH current_window AS (
+			SELECT date_trunc('minute',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS start_at
+		)
+		INSERT INTO trigger_source_rate_limits (organization_id,source_id,window_start,request_count)
+		SELECT $1,$2,current_window.start_at,1 FROM current_window
+		ON CONFLICT (organization_id,source_id) DO UPDATE SET
+			window_start=CASE
+				WHEN trigger_source_rate_limits.window_start < EXCLUDED.window_start
+				THEN EXCLUDED.window_start
+				ELSE trigger_source_rate_limits.window_start END,
+			request_count=CASE
+				WHEN trigger_source_rate_limits.window_start < EXCLUDED.window_start
+				THEN 1
+				ELSE LEAST(trigger_source_rate_limits.request_count+1,$3+1) END
+		RETURNING request_count
+	`, event.OrganizationID, event.SourceID, sourceRateLimit).Scan(&requestCount); err != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	if requestCount > sourceRateLimit {
+		if err := tx.Commit(ctx); err != nil {
+			return trigger.Receipt{}, trigger.ErrUnavailable
+		}
+		return trigger.Receipt{}, trigger.ErrRateLimited
 	}
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO trigger_inbox
@@ -502,61 +551,3 @@ func writeTriggerReceipt(ctx context.Context, tx pgx.Tx, event trigger.Trigger, 
 }
 
 
-// Allow applies a database-backed fixed-minute quota per registered source.
-// The database clock and row lock are authoritative across Web replicas.
-func (b *TriggerBackend) Allow(ctx context.Context, source trigger.Source) error {
-	if b == nil || b.s == nil || b.s.pool == nil || source.Validate() != nil ||
-		source.OrganizationID != b.s.orgID {
-		return trigger.ErrUnavailable
-	}
-	tx, err := b.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil { return trigger.ErrUnavailable }
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	var state, keyID, principalID string
-	var revision int64
-	if err := tx.QueryRow(ctx, `
-		SELECT state,key_id,revision,principal_id FROM trigger_sources
-		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, source.OrganizationID, source.ID).Scan(&state,&keyID,&revision,&principalID); err != nil ||
-		state != string(trigger.SourceEnabled) || keyID != source.KeyID ||
-		revision <= 0 || uint64(revision) != source.Revision {
-		return trigger.ErrUnauthenticated
-	}
-	var principalState, principalAuditID string
-	if err := tx.QueryRow(ctx, `
-		SELECT state,document->>'LastAuditEventID' FROM technical_identities
-		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
-		FOR SHARE
-	`, principalID, source.OrganizationID).Scan(&principalState,&principalAuditID); err != nil ||
-		principalState != string(identity.IdentityActive) {
-		return trigger.ErrUnauthenticated
-	}
-	var principalOutcome string
-	if !identity.ValidID(principalAuditID) ||
-		tx.QueryRow(ctx, `SELECT result FROM critical_outcomes WHERE event_id=$1`, principalAuditID).Scan(&principalOutcome) != nil ||
-		principalOutcome != string(audit.CriticalSucceeded) {
-		return trigger.ErrSourceDisabled
-	}
-	var count int
-	err = tx.QueryRow(ctx, `
-		WITH current_window AS (
-			SELECT date_trunc('minute',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS start_at
-		)
-		INSERT INTO trigger_source_rate_limits (organization_id,source_id,window_start,request_count)
-		SELECT $1,$2,current_window.start_at,1 FROM current_window
-		ON CONFLICT (organization_id,source_id) DO UPDATE SET
-			window_start=CASE
-				WHEN trigger_source_rate_limits.window_start < EXCLUDED.window_start
-				THEN EXCLUDED.window_start
-				ELSE trigger_source_rate_limits.window_start END,
-			request_count=CASE
-				WHEN trigger_source_rate_limits.window_start < EXCLUDED.window_start
-				THEN 1
-				ELSE LEAST(trigger_source_rate_limits.request_count+1,$3+1) END
-		RETURNING request_count
-	`, source.OrganizationID, source.ID, source.RateLimitPerMinute).Scan(&count)
-	if err != nil { return trigger.ErrUnavailable }
-	if err := tx.Commit(ctx); err != nil { return trigger.ErrUnavailable }
-	if count > source.RateLimitPerMinute { return trigger.ErrRateLimited }
-	return nil
-}
