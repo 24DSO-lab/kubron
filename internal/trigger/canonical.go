@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -147,7 +146,7 @@ func validateEnvelopeFieldNames(raw []byte) error {
 		"targetReference":true, "correlationId":true, "payloadDigest":true, "signature":true,
 	}
 	for key := range fields {
-		if !allowed[key] || strings.ToLower(key) != strings.ToLower(key) {
+		if !allowed[key] {
 			return ErrInvalid
 		}
 	}
