@@ -95,7 +95,7 @@ The normalized event is a closed typed value:
 
 The envelope contains no Action ID, arbitrary Action input, target selector list, credentials, token, grant, delegation, approval, execution identity, shell text, script or Kubernetes request. The raw payload is not persisted; only the canonical digest and explicitly permitted non-sensitive fields are retained.
 
-TargetReference is an opaque lookup hint only. The server resolves Organization, Cluster and exact object identity through existing trusted catalogs. For an object the identity is ClusterID + API Group + API Version + Kind + API Resource + Namespace + Name + UID; ResourceVersion is a separate action-specific precondition. One trigger produces at most one exact target and one Autonomous Plan in this phase.
+TargetReference is an opaque lookup hint only. The server resolves Organization and Cluster ownership through existing trusted catalogs, then performs a fresh Kubernetes read to resolve the exact object identity. For an object the identity is ClusterID + API Group + API Version + Kind + API Resource + Namespace + Name + UID; ResourceVersion is a separate action-specific precondition. No fallback by name is allowed. One trigger produces at most one exact target and one Autonomous Plan in this phase.
 
 ### 3.2 Source principal, processor principal and Execution Identity
 
@@ -273,6 +273,22 @@ The existing Engine remains the only dispatcher. The Phase 6 final flow is:
 
 If the final transactional boundary cannot be made atomic with the Kill Switch and budget reservation, the Action is not dispatchable in Phase 6. No “check immediately before” approximation may be presented as race-free.
 
+
+### 3.11 Shared command, result, tenant and error semantics
+
+All lane-facing commands and receipts must be typed, versioned where persisted, and tenant-scoped. The common shape is:
+
+- Command: authenticated caller context (never client-supplied actor authority), exact OwnerScope, stable CommandID/IdempotencyKey, canonical RequestDigest, expected domain revisions/fencing values and a typed payload.
+- Receipt: stable resource ID(s), resulting revision/state, canonical request digest, durable receipt reference and an explicit Replayed flag.
+- Idempotency: same owner + key + digest returns the original receipt; same owner + key + different digest is a conflict. Never silently reinterpret or overwrite.
+- Ownership: OwnerScope is resolved at the application boundary and checked again by the repository. Tenant identifiers in an event or RPC payload are hints only until resolved against the authenticated source and trusted owner catalog.
+- Revisions: every mutable security fact has a domain-owned monotonic revision. The organization fence protects Plan Commit consistency; run/step leases and fencing protect worker ownership; ledger reservation revisions protect budget settlement. Do not substitute timestamps for revisions.
+- Atomicity: each interface documents its linearization point and its ambiguity/readback rule. Multi-stage workflows use deterministic idempotency keys and durable receipts rather than pretending to have a distributed transaction.
+- Errors: callers branch only on typed sentinel/domain codes (invalid, forbidden, not found, conflict/stale revision, unavailable, integrity/recovery required, unknown outcome). Error strings and raw SQL/transport details are not control flow and must not leak secrets.
+- Recovery: every ambiguous write is read back by its original stable key. If the outcome cannot be proven, return unavailable/unknown and block side effects. Do not generate a new key to escape an ambiguous result.
+
+These semantics apply to Source Registry, Trigger Inbox, Plan creation, Autonomous Run creation, Budget reservations, Kill Switch mutations and Rollout transitions.
+
 ## 4. Storage consistency boundaries
 
 ### 4.1 Web / PostgreSQL (the only Autonomous execution backend in v1)
@@ -295,9 +311,11 @@ ADR-0072/0073 explicitly exclude Desktop-local Autonomous triggers and workers i
 - Desktop does not locally execute server-owned Autonomous Runs and cannot claim to be authoritative for server budget/rollout/Kill Switch state.
 - Desktop configuration/observation goes through authenticated server APIs and normal tenant authorization.
 - Existing File-backed Policy/Identity/Authorization/Plan contracts remain intact. Any future File implementation must inject the exact existing phase3file coordinator into all participating domain repositories and use durable atomic replacement/journal semantics; no repository may construct an independent coordinator.
-- File tests may use contract fakes for unsupported Web-only Autonomous persistence, but must not be used to claim Desktop parity for Autonomous execution.
+- Lane B must still provide a File implementation and File/PostgreSQL contract tests for the budget repository's documented storage semantics. File guarantees are single-process only and must use the existing shared phase3file revision coordinator and atomic file persistence. This File backend is not an Autonomous execution authority in v1 and must not be wired to a Desktop worker.
+- Lane C should provide File contract coverage for versioned control-state persistence where the existing autonomy File repository composition supports it; it must not make File authoritative for server-owned Autonomous dispatch.
+- Trigger Inbox remains PostgreSQL/Web-only in v1 because Desktop-local triggers are excluded.
 
-This is the only interpretation consistent with the first-version Web-only runtime boundary. If the architect expects File-backed Autonomous execution in Phase 6, ADR-0072/0073 and ADR-0052 must be amended before implementation; it must not be inferred by a lane.
+This is the only interpretation consistent with the first-version Web-only execution boundary and Lane B's explicit File/PostgreSQL contract-test requirement. If the architect expects File-backed Autonomous execution in Phase 6, ADR-0072/0073 and ADR-0052 must be amended before implementation; it must not be inferred by a lane.
 
 ## 5. Lane ownership and integration order
 
@@ -323,8 +341,9 @@ Depends on: frozen envelope, source authentication binding, inbox receipt, sourc
 Owns:
 - Additive budget/time-window schema and evaluator changes in internal/autonomy/**.
 - New runtime enforcement package internal/run/guardrails/** (pure evaluators and storage ports only; no worker/dispatcher).
-- New PostgreSQL budget repository/migration files in internal/pgstore/budget.go and tests.
-- Budget/time-window contract, property and DST tests.
+- File budget repository integrated with the existing File domain graph and its single shared revisioncoord.Coordinator; preserve single-process-only guarantees.
+- New PostgreSQL budget repository/migration files in internal/pgstore/budget.go and tests, reusing the existing Store pool.
+- Shared File/PostgreSQL contract tests plus property and DST tests.
 
 Must not:
 - Create another policy evaluator or Run Engine.
@@ -337,6 +356,7 @@ Depends on: exact policy composition semantics, budget dimensions and windows ap
 
 Owns:
 - New Kill Switch and rollout domain types/services/repository ports in internal/autonomy/** (separate files; shared type changes coordinated with Lane B).
+- File control-state repository/contract coverage only where supported by the existing autonomy File graph; it must use the shared revision coordinator.
 - New PostgreSQL repositories/migration files internal/pgstore/autonomy_controls.go and tests.
 - State-transition, owner-scope, monotonic-revision and audit contract tests.
 
@@ -383,7 +403,7 @@ Depends on: A–D frozen interfaces. Use the existing pgstore Store, jobs.Locker
 ### Lane F — Desktop configuration and observation parity
 
 Owns:
-- Dedicated Desktop app RPC/view integration files for server-backed configuration and read-only Run observation.
+- Dedicated Desktop app RPC/view integration files for server-backed management of Policy/Profile, Trigger Source, Budget, Time Window, Kill Switch and Rollout configuration, plus read-only Run/Step observation.
 - New Vue components under frontend/src/components/autonomy/** (if required by the accepted UX).
 - Related frontend types and i18n locale keys for all supported languages.
 - Desktop authorization and UI tests.
@@ -485,7 +505,7 @@ A/B/C may create their own isolated migration SQL files, but only Lane E owns mi
 - Web multi-replica duplicate inbox processing and Run creation.
 - Restart/reconnect recovers from durable receipts and current security facts.
 - Desktop has no local autonomous worker and cannot mutate server-owned state outside authorized APIs.
-- Production allowlist remains empty throughout the phase until a separate exact Action review.
+- Production allowlist remains empty throughout the phase until a separate exact Action review. In particular, kubernetes.deployment.scale@1 is not enabled automatically by Phase 6 acceptance.
 
 ## 7. Conflict and risk register
 
