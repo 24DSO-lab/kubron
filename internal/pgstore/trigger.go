@@ -122,7 +122,7 @@ func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, e
 	`, auditEventID, source.OrganizationID, actor.ID, source.ID, mutationID, expectedRevision, requestDigest).Scan(&intentCount); err != nil || intentCount != 1 {
 		return trigger.Source{}, trigger.ErrInvalid
 	}
-	var current uint64
+	var current int64
 	err = tx.QueryRow(ctx, `
 		SELECT revision FROM trigger_sources WHERE organization_id=$1 AND source_id=$2 FOR UPDATE
 	`, source.OrganizationID, source.ID).Scan(&current)
@@ -130,7 +130,7 @@ func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, e
 		if err == nil || !errors.Is(err, pgx.ErrNoRows) || source.Revision != 1 {
 			return trigger.Source{}, trigger.ErrConflict
 		}
-	} else if err != nil || current != expectedRevision || source.Revision != expectedRevision+1 {
+	} else if err != nil || current <= 0 || uint64(current) != expectedRevision || source.Revision != expectedRevision+1 {
 		return trigger.Source{}, trigger.ErrConflict
 	}
 	if expectedRevision == 0 {
@@ -219,7 +219,7 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	// Serialize receipt reservation with source disable/revoke/key rotation. A request
 	// authenticated against an old registry snapshot cannot win after the mutation.
 	var currentState, currentKey, principalState, principalAuditID string
-	var currentRevision uint64
+	var currentRevision int64
 	if err := tx.QueryRow(ctx, `
 		SELECT s.state, s.key_id, s.revision, i.state, i.document->>'LastAuditEventID'
 		FROM trigger_sources s
@@ -237,7 +237,7 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 		return trigger.Receipt{}, trigger.ErrSourceDisabled
 	}
 	if currentState != string(trigger.SourceEnabled) || principalState != string(identity.IdentityActive) ||
-		currentKey != event.KeyID || currentRevision != event.SourceRevision {
+		currentKey != event.KeyID || currentRevision <= 0 || uint64(currentRevision) != event.SourceRevision {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	tag, err := tx.Exec(ctx, `
@@ -454,7 +454,7 @@ func (b *TriggerBackend) Allow(ctx context.Context, source trigger.Source) error
 	if err != nil { return trigger.ErrUnavailable }
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var state, keyID, principalState, principalAuditID string
-	var revision uint64
+	var revision int64
 	if err := tx.QueryRow(ctx, `
 		SELECT s.state,s.key_id,s.revision,i.state,i.document->>'LastAuditEventID'
 		FROM trigger_sources s
@@ -464,7 +464,7 @@ func (b *TriggerBackend) Allow(ctx context.Context, source trigger.Source) error
 		FOR SHARE OF s, i
 	`, source.OrganizationID, source.ID).Scan(&state,&keyID,&revision,&principalState,&principalAuditID); err != nil ||
 		state != string(trigger.SourceEnabled) || principalState != string(identity.IdentityActive) ||
-		keyID != source.KeyID || revision != source.Revision {
+		keyID != source.KeyID || revision <= 0 || uint64(revision) != source.Revision {
 		return trigger.ErrUnauthenticated
 	}
 	var principalOutcome string
