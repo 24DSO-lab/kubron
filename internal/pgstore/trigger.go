@@ -221,13 +221,13 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	// Serialize receipt reservation with source disable/revoke/key rotation. A request
 	// authenticated against an old registry snapshot cannot win after the mutation.
-	var currentState, currentKey, principalID, sourceAuditID string
+	var currentState, currentKey, principalID, sourceAuditID, sourceType string
 	var currentRevision int64
 	var sourceRateLimit int
 	if err := tx.QueryRow(ctx, `
-		SELECT state,key_id,revision,principal_id,rate_limit_per_minute,document->>'lastAuditEventId' FROM trigger_sources
+		SELECT state,key_id,revision,principal_id,rate_limit_per_minute,document->>'lastAuditEventId',document->>'sourceType' FROM trigger_sources
 		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, event.OrganizationID, event.SourceID).Scan(&currentState,&currentKey,&currentRevision,&principalID,&sourceRateLimit,&sourceAuditID); err != nil {
+	`, event.OrganizationID, event.SourceID).Scan(&currentState,&currentKey,&currentRevision,&principalID,&sourceRateLimit,&sourceAuditID,&sourceType); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	var principalState, principalAuditID string
@@ -251,7 +251,7 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 		return trigger.Receipt{}, trigger.ErrSourceDisabled
 	}
 	if currentState != string(trigger.SourceEnabled) || principalState != string(identity.IdentityActive) ||
-		currentKey != event.KeyID || currentRevision <= 0 || uint64(currentRevision) != event.SourceRevision {
+		currentKey != event.KeyID || sourceType != event.SourceType || currentRevision <= 0 || uint64(currentRevision) != event.SourceRevision {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	// Serialize the exact inbox key before checking for an existing receipt. This
@@ -355,15 +355,15 @@ func (b *TriggerBackend) Lookup(ctx context.Context, event trigger.Trigger) (tri
 	tx, err := b.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil { return trigger.Receipt{}, trigger.ErrUnavailable }
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	var state, keyID, principalID, sourceAuditID string
+	var state, keyID, principalID, sourceAuditID, sourceType string
 	var revision int64
 	if err := tx.QueryRow(ctx, `
-		SELECT state,key_id,principal_id,document->>'lastAuditEventId',revision
+		SELECT state,key_id,principal_id,document->>'lastAuditEventId',revision,document->>'sourceType'
 		FROM trigger_sources WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, event.OrganizationID, event.SourceID).Scan(&state,&keyID,&principalID,&sourceAuditID,&revision); err != nil {
+	`, event.OrganizationID, event.SourceID).Scan(&state,&keyID,&principalID,&sourceAuditID,&revision,&sourceType); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
-	if state != string(trigger.SourceEnabled) || keyID != event.KeyID ||
+	if state != string(trigger.SourceEnabled) || keyID != event.KeyID || sourceType != event.SourceType ||
 		revision <= 0 || uint64(revision) != event.SourceRevision {
 		return trigger.Receipt{}, trigger.ErrSourceDisabled
 	}
