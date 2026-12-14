@@ -488,17 +488,18 @@ func (b *TriggerBackend) Allow(ctx context.Context, source trigger.Source) error
 	}
 	var count int
 	err = tx.QueryRow(ctx, `
+		WITH current_window AS (
+			SELECT date_trunc('minute',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS start_at
+		)
 		INSERT INTO trigger_source_rate_limits (organization_id,source_id,window_start,request_count)
-		VALUES ($1,$2,date_trunc('minute',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',1)
+		SELECT $1,$2,current_window.start_at,1 FROM current_window
 		ON CONFLICT (organization_id,source_id) DO UPDATE SET
 			window_start=CASE
-				WHEN trigger_source_rate_limits.window_start <
-					date_trunc('minute',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-				THEN date_trunc('minute',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+				WHEN trigger_source_rate_limits.window_start < EXCLUDED.window_start
+				THEN EXCLUDED.window_start
 				ELSE trigger_source_rate_limits.window_start END,
 			request_count=CASE
-				WHEN trigger_source_rate_limits.window_start <
-					date_trunc('minute',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+				WHEN trigger_source_rate_limits.window_start < EXCLUDED.window_start
 				THEN 1
 				ELSE LEAST(trigger_source_rate_limits.request_count+1,$3+1) END
 		RETURNING request_count
