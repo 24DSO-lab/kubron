@@ -262,17 +262,16 @@ The existing Engine remains the only dispatcher. The Phase 6 final flow is:
 1. Worker claims the Step using the existing lease/fencing protocol.
 2. Load and validate committed Plan, Run and exact Action contract.
 3. Resolve fresh target/preconditions and all existing security facts.
-4. Evaluate Autonomous Policy decision, source revocation, mapping revision, budget policy, time window, rollout and Kill Switch.
+4. Evaluate Autonomous Policy decision, source trust/revocation, source-to-ServicePrincipal mapping, mapping revision, budget policy, time window, rollout and Action allowlist.
 5. Atomically reserve the required budget dimensions for the deterministic Attempt ID.
 6. Persist the existing Step intent and append Critical Audit intent.
-7. Revalidate all facts after audit intent, including source active state, policy/authorization revisions, target UID/preconditions, time window, rollout, Kill Switch and allowlist.
-8. Cross the durable dispatch boundary in a transaction that also enforces budget reservation state, active Kill Switch state/revision, lease/fencing and cancellation ordering.
-9. Dispatch through the existing typed Runner only after the boundary is committed.
+7. Revalidate all facts after audit intent. This is a preflight only; it is not the final authorization decision.
+8. The final PostgreSQL dispatch transaction acquires the authoritative Kill Switch scope locks, locks every required security revision head, compares the complete Plan-bound revision vector with current revisions, verifies exact current facts and samples trusted database time for the Time Window decision in the same SQL statement that commits the existing fenced Step dispatch marker.
+9. Dispatch through the existing typed Runner only after the transaction commits and the existing ValidateFence succeeds.
 10. Verify independently; persist outcome and Critical Audit outcome through existing protocols.
 11. On timeout/crash/ambiguous external result, mark Unknown and reconcile; never blindly redispatch or automatically refund budget.
 
-If the final transactional boundary cannot be made atomic with the Kill Switch and budget reservation, the Action is not dispatchable in Phase 6. No “check immediately before” approximation may be presented as race-free.
-
+The final transaction is not allowed to trust a positive SecurityGate result, a cached revision, or a time-window proof produced before the transaction. It must either prove every required fact at the boundary or deny dispatch. If any fact domain cannot participate in the revision-head protocol described in §10.10, the corresponding Action is not dispatchable in Phase 6 until that gap is closed. No “check immediately before” approximation may be presented as race-free.
 
 ### 3.11 Shared command, result, tenant and error semantics
 
@@ -708,15 +707,26 @@ Metric meanings for v1:
 | Runs per window | Successful durable Autonomous Run creation | Reserve atomically with Run creation; count remains consumed after Run terminal state. |
 | Concurrent Runs | Run enters queued/active lifecycle | Reserve atomically with Run creation; release only after a durable terminal state that proves no further Step can dispatch. |
 | Action attempts per window | Successful commit of the final dispatch boundary for one Attempt | Consume at boundary; a retry with a new Attempt consumes another unit. Do not decrement after boundary, including Unknown. |
-| Unique targets per window | Distinct exact target identity first admitted in the window | Count distinct (ClusterID, Group, Resource, Namespace, Name, UID); name-only identity is forbidden. |
-| Blast radius | Maximum distinct target identities admitted by one Run/Plan scope | Phase 6 v1 permits one exact target per Plan, so the value is at most one; any future multi-target interpretation requires a new ADR/contract version. |
+| Unique targets per window | Distinct exact target identity first admitted in the window | Count distinct (ClusterID, API Group, API Resource, Namespace, Name, UID); name-only identity is forbidden. The durable uniqueness key is (OwnerScope, BudgetID, BudgetRevision, WindowStartUTC, TargetIdentity). |
+| Blast radius | Action-defined maximum impact admitted by one Run/Plan | Measured using the exact Action version's immutable ImpactContract; it is not inferred from the number of Plan target references. See the Action-specific admission rule below. |
 | Minimum interval/frequency | Accepted Run creation for a configured source/owner/action key | Enforce by durable last-admitted instant and reservation in the same transaction as Run creation. |
 
 A limit may be applied at deployment, Organization, Cluster, Action, or narrower owner scope only where the domain model defines that scope. Effective availability is the minimum remaining allowance across every applicable parent/child rule. A child rule can only reduce the parent allowance.
 
 For a fixed-duration window, define the bucket by UTC epoch arithmetic and an explicit duration. For a calendar window, define the calendar and reset boundary in the configured IANA zone; persist computed UTC interval start/end and timezone identifier. Never reset by comparing formatted local strings. A timezone or calendar rule change creates a new budget revision and does not rewrite historical ledger rows.
 
-The six metrics are not interchangeable. A concurrency reservation is releasable, while an attempt counter is monotonic after the dispatch boundary. Unique-target counting is idempotent by exact target identity. Blast radius is evaluated before Run creation and again against the committed target manifest; it is not a counter refunded on failure.
+**Unique-target accounting.** TargetIdentity is the canonical tuple (ClusterID, API Group, API Resource, Namespace, Name, UID), with empty Namespace represented explicitly for cluster-scoped resources. The uniqueness key includes OwnerScope, BudgetID and BudgetRevision, and the persisted UTC start of the evaluated budget window. Repeated Attempts, Runs or triggers against the same target in the same budget revision/window resolve the same target admission and do not increment the unique-target count again. A new BudgetRevision or WindowStartUTC creates a new accounting partition. The insert/first-admission decision and counter update are one PostgreSQL transaction protected by a unique constraint on the complete key.
+
+**Action-specific Blast Radius admission.** One exact Kubernetes target in a Plan bounds the object selector; it does not prove that the Action's effects are limited to one runtime object. Each Action version proposed for the production allowlist must publish an immutable, machine-readable ImpactContract that defines:
+- the impact unit(s) it can affect (for example Kubernetes objects, replicas/Pods, namespaces, clusters, traffic percentage, or another domain-specific unit);
+- the trusted pre-execution observation used to estimate the maximum affected quantity;
+- a hard maximum and the policy/budget dimension against which it is checked;
+- whether indirect/controller-created effects are included and how they are bounded;
+- post-action verification evidence and the behavior when impact cannot be measured or bounded.
+
+The Plan binds the exact Action ID/version, ImpactContract revision/digest, target UID and impact estimate. Admission checks the estimate against the Action-specific hard maximum and every applicable budget before Run creation; the final dispatch transaction confirms the bound contract/revision and any required freshness token. If the Action has no bounded, testable ImpactContract, or the estimate is unknown/stale/exceeds the limit, Autonomous dispatch is denied. For example, scaling a Deployment has one direct target object but may change the number of Pods; its blast radius must include the bounded replica/Pod impact, not be recorded as “one object”.
+
+The six metrics are not interchangeable. A concurrency reservation is releasable, while an attempt counter is monotonic after the dispatch boundary. Unique-target counting is idempotent by the full accounting key. Blast radius is evaluated before Run creation and revalidated against the immutable Action impact contract at dispatch; it is not a counter refunded on failure. The empty production Action allowlist means these Action-specific impact contracts are a mandatory prerequisite for any future allowlist admission, not a blocker to this architecture freeze.
 
 ### 10.8 Reservation lifecycle and crash matrix
 
@@ -754,29 +764,86 @@ The ledger is append-only for state transitions. A mutable projection may be mai
 - Use an injected clock in domain services/tests. Reject zero, out-of-range, or materially future timestamps according to source-specific maximum age/skew contract.
 - Time-window evaluation returns a typed result including evaluated UTC instant, zone, window revision, timezone database identity, and stable reason code; it does not return a long-lived authorization token.
 
-### 10.10 Kill Switch scope and dispatch serialization
+### 10.10 Kill Switch scope, security revision serialization and dispatch linearization
 
 Scope definitions:
 
 - deployment: one explicitly identified Kubron server deployment/control plane; this is the ADR Global scope.
 - organization: exact OrganizationID.
 - cluster: exact OrganizationID + ClusterID.
-- action: exact Action ID + Version, optionally intersected with Organization scope if the ADR owner model requires it.
+- action: exact Action ID + Version, intersected with Organization scope where the Action is tenant-owned.
 
 An active switch at any applicable scope denies dispatch. Missing/unknown scope, stale revision, unavailable storage, or ambiguous state denies dispatch.
 
 The existing pgstore.Store is organization-bound (orgID/teamID), so a deployment-wide switch must not be modeled as a row silently scoped to whichever Organization Store instance happens to perform the check. It requires a deployment-scoped record in the same PostgreSQL database/pool and a trusted deployment identifier, with explicit authorization for who may mutate it. The Global switch is not a cross-tenant read permission for ordinary Organization users.
 
-Dispatch linearization contract:
+#### 10.10.1 Locking a Kill Switch scope before its row exists
 
-1. Keep the existing order: final SecurityGate revalidation -> BeginStepIntent -> durable Critical Audit intent -> final SecurityGate revalidation -> dispatch guard.
-2. The dispatch guard executes inside the same database transaction that commits the existing fenced Step dispatch marker.
-3. In that transaction, validate current worker lease/fencing token, Step expected version, Run cancellation state, exact Action/target binding, active budget reservations, time-window decision freshness, and all applicable Kill Switch rows.
-4. Lock authoritative switch rows in deterministic scope order (deployment, Organization, Cluster, Action), then budget/reservation rows in deterministic key order, then perform the existing Step CAS. All writers that mutate a switch or reservation must use compatible transaction/lock ordering.
-5. If any gate fails, roll back the transaction: no dispatch marker and no Runner invocation.
-6. The successful transaction commit is the linearization point. If Kill Switch activation commits first, dispatch is denied. If dispatch boundary commits first, that Attempt has crossed the boundary and may be invoked even if the switch is activated immediately afterward.
-7. After boundary commit, the existing ValidateFence remains required immediately before Runner invocation. A lost fence after boundary is Unknown/reconciliation, not a clean pre-dispatch denial.
-8. A switch activation does not cancel an already-dispatched request or rewrite its Step outcome. It blocks subsequent Steps/Attempts at their own boundaries.
+SELECT FOR UPDATE (or FOR SHARE) cannot serialize a row that does not exist. Therefore row locks alone are not a valid first-creation race control.
+
+Use a transaction-scoped PostgreSQL advisory lock as the scope mutex:
+
+- Define one canonical, versioned encoding for each scope key: deployment ID; OrganizationID; OrganizationID + ClusterID; and the exact Action ID + Version plus its owner scope.
+- Derive a stable signed 64-bit advisory-lock key from a domain-separated hash of that canonical encoding. Hash collisions may cause unnecessary serialization but must never permit bypass; the canonical scope key is still checked against the row after the lock is acquired.
+- Every Kill Switch writer, including first-time creation, enable, disable and deletion/tombstone operations, must acquire pg_advisory_xact_lock for that exact scope key before reading or mutating the switch row. It then performs the revision CAS/upsert and audit linkage in the same transaction.
+- Every dispatch guard acquires the same advisory locks for every applicable scope, including scopes for which no Kill Switch row currently exists. Acquire locks in deterministic order: deployment, Organization, Cluster, Action (then canonical scope key as a tie-breaker). Only after all locks are held may it read the switch rows; existing rows are additionally locked and their revisions/state checked.
+- No code path may read “missing means inactive” outside this lock protocol and then use that result to authorize dispatch. A missing row after acquiring the mutex means inactive at that serialized point. A writer that wins the mutex first commits its active row before dispatch can inspect; a dispatch that wins first linearizes before the first activation.
+- Advisory locks are transaction-scoped and held through commit/rollback. Do not use session-level advisory locks. All adapters must use the same helper and key derivation; direct SQL writes bypassing it are forbidden.
+
+This gives a total order even when the row is absent: if activation obtains the scope mutex first, dispatch waits and then observes the active switch; if dispatch obtains it first, the dispatch boundary is ordered before that activation. A permanent scope-head row per deployment/Organization/Cluster/Action may be used instead, but only if it is provisioned before the scope can be referenced and every writer/dispatcher locks the same head row. The advisory-lock protocol above is the normative default.
+
+#### 10.10.2 Final security facts and revision-head protocol
+
+The Organization revision fence used by Plan Commit is necessary but is not, by itself, sufficient evidence that every Phase 6 security fact is current at dispatch. The final guard must bind to a complete, explicit revision vector and serialize against every mutation that can change one of its facts.
+
+The committed Autonomous Plan carries expected revisions and immutable references/digests for at least:
+
+- deployment identity/configuration and deployment-wide Action allowlist revision;
+- Organization security revision and owner/tenant binding;
+- Source registry record revision, enabled/revoked state and Source → ServicePrincipal binding revision;
+- exact source/event-version → Action candidate Mapping revision;
+- exact Action Catalog ID/version and its immutable definition digest, plus mutable production allowlist admission revision;
+- Policy, Profile and every applicable Binding revision and lifecycle;
+- target owner/Target Group/Cluster ownership revisions, exact target UID and action-specific precondition/impact snapshot;
+- ServicePrincipal and Execution Identity/credential-binding revisions and lifecycle;
+- authorization Grant/Delegation revisions and the effective authorization/ownership revision heads used by the Plan;
+- rollout profile/stage/canary-set revision;
+- budget rule/revision and reservation IDs;
+- Time Window rule/revision and IANA zone identifier.
+
+Introduce durable security_revision_heads (or an equivalent existing revision-source table with the same guarantees). A head is a permanent, monotonic row keyed by (DeploymentID, OwnerScope, Domain, EntityKey). Heads for the deployment, Organization and all referenced security entities must exist before those entities can be used by a committed Plan. Missing required head is an integrity/unavailable denial, never revision zero or “unchanged”.
+
+**Writer protocol:** every mutation of a security fact listed above must, in the same PostgreSQL transaction as the underlying row change, lock the corresponding head FOR UPDATE, apply the domain CAS, increment the head exactly once, and commit both together. This includes Source revoke/disable and principal remapping; Mapping edits; Policy/Profile/Binding changes; identity and credential-binding changes; Grant/Delegation and owner/target ownership changes; rollout/canary changes; and production Action allowlist changes. Immutable Action Catalog versions retain their digest; any change in executable admission still increments the mutable allowlist head. A mutation path that changes one of these facts without advancing its head violates the contract.
+
+**Dispatch protocol:** after acquiring Kill Switch scope mutexes, the final guard locks all required revision-head rows FOR SHARE in one deterministic order (Deployment, Organization, Cluster, then Domain and EntityKey lexicographically). It compares every current revision with the exact Plan-bound expected revision vector and verifies the referenced current rows are active and tenant/owner-consistent. The share locks remain held until the Step dispatch-marker transaction commits. Because every writer must take FOR UPDATE on the same head before changing its fact, a concurrent mutation is ordered either before the dispatch (dispatch sees the new revision and denies stale Plan) or after the dispatch boundary commits. There is no gap between the last check and MarkDispatchBoundary.
+
+Do not rely only on a single Organization-wide counter. Domain/entity heads make the checked facts explicit and prevent an unrelated counter update from being mistaken for validation of a source, credential, policy or allowlist. The Organization revision fence remains an aggregate Plan-commit consistency mechanism; it is not a substitute for the dispatch revision vector. All head locks and the existing Step CAS must use the same PostgreSQL transaction and existing pgstore.Store.pool.
+
+#### 10.10.3 Time Window at the linearization point
+
+A preflight Time Window result or a timestamp sampled before waiting for locks is not sufficient. The final dispatch transaction must evaluate the rule using trusted database time after all required scope mutexes, security revision heads and budget rows have been locked, as part of the same SQL statement that attempts the fenced Step dispatch-marker update.
+
+- The SQL statement obtains one clock_timestamp() value (not now()/transaction_timestamp(), which are fixed at transaction start) and uses that exact UTC instant for every applicable window evaluation in the statement.
+- The authoritative evaluator uses the PostgreSQL timezone database on the same database primary that commits the Step marker. The database deployment must pin and expose its tzdata package/build identity; the decision records the Time Window revision, IANA zone, UTC instant and tzdata identity. If the DB tzdata identity is unavailable or inconsistent across failover candidates, dispatch fails closed until the deployment is made consistent.
+- The evaluator applies the ADR-0073 DST rules to that instant: nonexistent local times cannot admit an instant; a repeated local interval is allowed only when the policy is satisfied under both valid offsets. The UTC instant is unambiguous; conversion and fold handling are deterministic under the pinned database tzdata.
+- The successful dispatch-marker transaction's logical linearization instant is the clock_timestamp() sampled by that final guard statement. The marker becomes durable/visible only if the transaction commits; if it rolls back, no dispatch boundary exists. This defines the authorization instant precisely without claiming that an external Kubernetes request is atomic with PostgreSQL.
+- The statement must fail to update the Step if any applicable window is closed, any rule revision differs from the Plan-bound revision, or time/tzdata evaluation is unavailable. A cached positive result is never reusable.
+
+#### 10.10.4 Ordered dispatch transaction
+
+The final transaction executes in this order:
+
+1. Acquire Kill Switch advisory scope mutexes in deployment → Organization → Cluster → Action order, including absent rows.
+2. Lock required security revision heads FOR SHARE in canonical deterministic order and compare the complete Plan-bound revision vector.
+3. Lock and validate budget reservations/rule revisions in deterministic key order; validate all required reservations are active and settle/consume the attempt reservation in this transaction.
+4. Lock/validate the existing Run lease/fencing and cancellation state, exact Step expected version and Attempt identity.
+5. In the final Step-marker SQL statement, sample clock_timestamp(), evaluate every Time Window using the pinned PostgreSQL tzdata and perform the existing fenced Step CAS.
+6. Commit. The successful transaction commit makes the dispatch boundary durable; its logical authorization instant is the timestamp sampled in step 5.
+7. Only after commit, call the existing ValidateFence and then the typed Runner. If the fence is lost after the committed boundary, treat the result as Unknown/reconciliation; do not turn it into a clean pre-dispatch denial.
+
+All transactions that mutate Kill Switch, security revision heads, budget reservations or the Step marker must follow a documented compatible lock order. A writer that needs multiple lock classes must acquire them in the same order above; it must not acquire a Step/budget lock and then attempt to acquire a Kill Switch or security-head lock. Deadlocks/serialization failures are retried only by re-reading and revalidating the same stable IDs and idempotency keys, never by creating a new Attempt.
+
+If any gate fails, roll back the transaction: no dispatch marker and no Runner invocation. A Kill Switch activation or security mutation that commits first denies dispatch; a dispatch boundary that commits first is ordered before the later mutation. A switch activation does not cancel an already-dispatched request or rewrite its Step outcome; it blocks subsequent Steps/Attempts at their own boundaries.
 
 This contract intentionally does not promise atomicity with the external Kubernetes API. No database transaction can atomically commit with an arbitrary remote API request. The system guarantees a durable decision boundary and conservative Unknown handling, not distributed exactly-once side effects.
 
@@ -986,11 +1053,17 @@ The acceptance suite must explicitly prove these serializable outcomes (not just
 3. Two workers claim one inbox row: one current fencing epoch; stale worker writes fail.
 4. Two Run creators race on one receipt: one Run, one Step manifest, one concurrency reservation.
 5. Two Runs race for the final budget unit: at most one reservation commits.
-6. Kill Switch activation and dispatch boundary race: whichever transaction commits first defines the outcome; no dispatch if switch commits first.
-7. Cancellation and dispatch boundary race: preserve existing Run Engine ordering; do not weaken current cancellation semantics.
-8. Lease takeover after dispatch boundary: old worker cannot invoke if fence validation fails; outcome remains conservative Unknown.
-9. Budget settlement and retry race: one idempotent settlement per reservation/Attempt.
-10. Deployment-wide switch and Organization-scoped dispatch on different Store instances: both observe the same deployment switch authority.
+6. Kill Switch activation and dispatch boundary race for an existing row: whichever obtains the shared scope mutex first determines the order.
+7. First-time Kill Switch activation races with dispatch while no switch row exists: the same advisory scope mutex serializes both; if activation wins, dispatch observes active; if dispatch wins, its boundary is ordered before activation. Test every scope kind, including deployment-wide scope through different Organization Store instances.
+8. Security fact mutation races with dispatch for each revision-head domain: Source revoke, Source → ServicePrincipal remap, Mapping update, Policy/Profile/Binding update, Grant/Delegation change, ownership/Target Group change, credential/Execution Identity change, rollout/canary update, and Action allowlist update. If mutation commits first, stale Plan dispatch is denied; if dispatch obtains the head locks first, mutation waits until boundary commit.
+9. A security mutation that changes a fact but fails to advance its required head is caught by a constraint/integration invariant or architecture test; no writer path may silently bypass the revision protocol.
+10. Time Window closes while dispatch waits for a scope/head/budget lock: final SQL samples database clock_timestamp() only after locks and denies if the window is closed at that instant. Include a boundary test on both sides of start/end and DST gap/fold under the pinned PostgreSQL tzdata.
+11. Cancellation and dispatch boundary race: preserve existing Run Engine ordering; do not weaken current cancellation semantics.
+12. Lease takeover after dispatch boundary: old worker cannot invoke if fence validation fails; outcome remains conservative Unknown.
+13. Budget settlement and retry race: one idempotent settlement per reservation/Attempt.
+14. Unique-target admission races across independent connections: the full (OwnerScope, BudgetID, BudgetRevision, WindowStartUTC, TargetIdentity) unique key admits one target count only.
+15. An Action whose ImpactContract is missing, changed, unbounded or exceeds its configured limit is denied even when its Plan contains only one target reference.
+16. Deployment-wide switch and Organization-scoped dispatch on different Store instances: both observe the same deployment switch authority and serialize against the same advisory lock key.
 
 ### 15.2 Platform/test matrix
 
@@ -1021,6 +1094,7 @@ The contract deliberately separates normative invariants from implementation cho
 | D-12 | Global switch audit visibility | Deployment operators may inspect global state; Organization users see only a safe effective-denied result unless separately authorized. | Architect + Lane C/F. |
 | D-13 | Budget reservation transaction integration | Run creation + concurrent reservation atomic; dispatch boundary + attempt consume/hold + Kill Switch + Step CAS atomic. | Architect + Lane B/D/E. |
 | D-14 | Migration allocation | One integrator assigns contiguous versions starting after 0031; no parallel numbering. | Lane E integrator + all lane owners. |
+| D-15 | Action-specific Blast Radius | Every Action version must declare a bounded immutable ImpactContract and measurable impact units before production allowlist admission; one Plan target does not imply one affected runtime object. | Architect + Action owner + security reviewer before each Action allowlist admission. |
 
 ### 16.1 Approval status
 
@@ -1048,7 +1122,10 @@ Approval of the contract is not approval to enable autonomous Kubernetes side ef
 - [ ] Budget metric and reservation semantics explicit and testable.
 - [ ] Timezone/DST rules deterministic.
 - [ ] Deployment Global Kill Switch scope implementable with current Store/pool model.
-- [ ] Kill Switch, Budget and Step dispatch marker share one PostgreSQL linearization transaction.
+- [ ] Kill Switch first-creation and dispatch races are serialized by the same transaction-scoped advisory scope mutex, including absent rows.
+- [ ] Every mutable security fact participates in the final revision-head lock/compare protocol; Time Window is evaluated from database clock_timestamp() in the dispatch-marker statement.
+- [ ] Unique-target accounting uses OwnerScope + BudgetID/Revision + WindowStartUTC + exact TargetIdentity.
+- [ ] Every future production Action has a bounded, reviewed, measurable Action-specific ImpactContract.
 - [ ] File guarantees are not misrepresented as Web HA guarantees.
 - [ ] Web Runtime owns Autonomous execution; Desktop has no local worker/daemon.
 - [ ] Production Action allowlist remains empty by default.
