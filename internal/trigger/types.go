@@ -272,8 +272,14 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 		return Authenticated{}, ErrInvalid
 	}
 	source, err := i.Registry.GetSourceByKeyID(ctx, env.KeyID)
-	if err != nil {
+	if errors.Is(err, ErrNotFound) {
 		return Authenticated{}, ErrUnauthenticated
+	}
+	if errors.Is(err, ErrSourceDisabled) {
+		return Authenticated{}, ErrSourceDisabled
+	}
+	if err != nil {
+		return Authenticated{}, ErrUnavailable
 	}
 	if err := source.Validate(); err != nil || source.KeyID != env.KeyID ||
 		source.ID != env.SourceID || source.OrganizationID != env.OrganizationID {
