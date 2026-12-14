@@ -67,6 +67,9 @@ CREATE INDEX trigger_inbox_pending_idx
 
 CREATE FUNCTION kubron_trigger_source_lifecycle() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'trigger sources must be revoked, not deleted' USING ERRCODE='23514';
+    END IF;
     IF NEW.organization_id <> OLD.organization_id OR NEW.source_id <> OLD.source_id OR
        NEW.source_id IS DISTINCT FROM OLD.source_id OR
        NEW.document->>'sourceType' IS DISTINCT FROM OLD.document->>'sourceType' OR
@@ -84,7 +87,7 @@ END;
 $$;
 
 CREATE TRIGGER trigger_source_lifecycle
-    BEFORE UPDATE ON trigger_sources
+    BEFORE UPDATE OR DELETE ON trigger_sources
     FOR EACH ROW EXECUTE FUNCTION kubron_trigger_source_lifecycle();
 
 CREATE FUNCTION kubron_trigger_inbox_transition() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -93,6 +96,9 @@ DECLARE
     new_epoch bigint;
     old_lease timestamptz;
 BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'trigger inbox receipts are durable and cannot be deleted' USING ERRCODE='23514';
+    END IF;
     IF NEW.organization_id <> OLD.organization_id OR NEW.source_id <> OLD.source_id OR
        NEW.trigger_id <> OLD.trigger_id OR NEW.payload_digest <> OLD.payload_digest OR
        NEW.receipt_id <> OLD.receipt_id OR NEW.document->'trigger' IS DISTINCT FROM OLD.document->'trigger' THEN
@@ -129,7 +135,7 @@ END;
 $$;
 
 CREATE TRIGGER trigger_inbox_transition
-    BEFORE UPDATE ON trigger_inbox
+    BEFORE UPDATE OR DELETE ON trigger_inbox
     FOR EACH ROW EXECUTE FUNCTION kubron_trigger_inbox_transition();
 
 
