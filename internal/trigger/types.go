@@ -329,10 +329,14 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 	}
 	if err := i.RateLimiter.Allow(ctx, source); err != nil {
 		if errors.Is(err, ErrRateLimited) { return Authenticated{}, ErrRateLimited }
+		if errors.Is(err, ErrSourceDisabled) { return Authenticated{}, ErrSourceDisabled }
+		if errors.Is(err, ErrUnauthenticated) { return Authenticated{}, ErrUnauthenticated }
 		return Authenticated{}, ErrUnavailable
 	}
 	receipt, err := i.Inbox.Accept(ctx, t)
 	if err != nil {
+		if errors.Is(err, ErrSourceDisabled) { return Authenticated{}, ErrSourceDisabled }
+		if errors.Is(err, ErrUnauthenticated) { return Authenticated{}, ErrUnauthenticated }
 		// A lost acknowledgement is resolved by reading the same tenant-scoped key.
 		got, readErr := i.Inbox.Get(ctx, t.OrganizationID, t.SourceID, t.TriggerID)
 		if readErr == nil && got.PayloadDigest == t.PayloadDigest {
