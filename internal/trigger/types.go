@@ -346,3 +346,6 @@ func validDigest(value string) bool {
 	decoded, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
 	return err == nil && len(decoded) == 32
 }
+
+// ValidDigest reports whether value is a canonical SHA-256 digest.
+func ValidDigest(value string) bool { return validDigest(value) }
