@@ -39,8 +39,9 @@ func (b *TriggerBackend) GetSourceByKeyID(ctx context.Context, keyID string) (tr
 	}
 	var raw []byte
 	err := b.s.pool.QueryRow(ctx, `
-		SELECT document FROM trigger_sources WHERE key_id=$1
-	`, keyID).Scan(&raw)
+		SELECT document FROM trigger_sources
+		WHERE organization_id=$1 AND key_id=$2
+	`, b.s.orgID, keyID).Scan(&raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return trigger.Source{}, trigger.ErrNotFound
 	}

@@ -90,6 +90,42 @@ func pgTriggerEvent(source trigger.Source, triggerID, digest string) trigger.Tri
 	}
 }
 
+func TestPostgresTriggerKeyLookupIsTenantScoped(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+
+	var organizationB string
+	if err := s.pool.QueryRow(ctx,
+		`INSERT INTO organizations (name) VALUES ($1) RETURNING id`,
+		"trigger-tenant-b").Scan(&organizationB); err != nil {
+		t.Fatalf("create second organization: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO organization_revision_fences (organization_id, revision) VALUES ($1, 1)
+	`, organizationB); err != nil {
+		t.Fatalf("create second organization revision fence: %v", err)
+	}
+
+	// Both backends share the real PostgreSQL pool but carry independent tenant scopes.
+	otherStore := &Store{pool: s.pool, keys: s.keys, orgID: organizationB}
+	source, actor := pgTriggerSource(t, otherStore, "trigger-source-tenant-b", 10)
+	source = pgPutTriggerSource(t, otherStore, source, 0, actor)
+
+	backendA := s.TriggerBackend()
+	backendB := otherStore.TriggerBackend()
+	if got, err := backendA.GetSourceByKeyID(ctx, source.KeyID); !errors.Is(err, trigger.ErrNotFound) {
+		t.Fatalf("tenant A lookup of tenant B KeyID returned %+v, %v; want not found", got, err)
+	}
+	if got, err := backendB.GetSourceByKeyID(ctx, source.KeyID); err != nil || got.ID != source.ID ||
+		got.OrganizationID != organizationB || got.KeyID != source.KeyID {
+		t.Fatalf("tenant B could not read its own source: %+v, %v", got, err)
+	}
+	if got, err := backendA.GetSourceByKeyID(ctx, "key-unknown-trigger-source"); !errors.Is(err, trigger.ErrNotFound) {
+		t.Fatalf("unknown KeyID returned %+v, %v; want not found", got, err)
+	}
+}
+
+
 func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()

@@ -14,6 +14,9 @@ import (
 	"github.com/24DSO-lab/kubron/internal/migrate"
 )
 
+//go:embed migration-proposals/*.sql
+var migrationProposalsFS embed.FS
+
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
