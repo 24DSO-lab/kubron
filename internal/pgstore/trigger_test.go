@@ -142,6 +142,9 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 		t.Fatalf("active lease was stolen: %v", err)
 	}
 	time.Sleep(1100 * time.Millisecond)
+	if _, err := backend.Complete(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-a", 1, "plan-expired", "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "run-expired"); !errors.Is(err, trigger.ErrConflict) {
+		t.Fatalf("expired worker completed without a new claimant: %v", err)
+	}
 	reclaimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-b", time.Minute)
 	if err != nil || reclaimed.FencingEpoch != 2 {
 		t.Fatalf("expired lease reclaim: %+v %v", reclaimed, err)
