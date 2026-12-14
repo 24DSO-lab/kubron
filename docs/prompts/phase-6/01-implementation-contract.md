@@ -287,7 +287,14 @@ All lane-facing commands and receipts must be typed, versioned where persisted, 
 - Errors: callers branch only on typed sentinel/domain codes (invalid, forbidden, not found, conflict/stale revision, unavailable, integrity/recovery required, unknown outcome). Error strings and raw SQL/transport details are not control flow and must not leak secrets.
 - Recovery: every ambiguous write is read back by its original stable key. If the outcome cannot be proven, return unavailable/unknown and block side effects. Do not generate a new key to escape an ambiguous result.
 
-These semantics apply to Source Registry, Trigger Inbox, Plan creation, Autonomous Run creation, Budget reservations, Kill Switch mutations and Rollout transitions.
+For the cross-lane dispatch boundary, the shared request/result shape must additionally carry:
+
+- Autonomous Run creation request: trusted TriggerReceipt reference, exact OwnerScope, committed Plan ID+digest, processor principal, stable idempotency key and the set of concurrency budget reservations to acquire. The PostgreSQL repository must commit Run + ordered Steps + idempotency receipt + concurrency reservation together.
+- Final dispatch request: existing Run/Step/Attempt IDs, lease owner/fencing/revision and expected Step version, plus an AutonomousGuardProof containing exact budget reservation IDs, observed Kill Switch scope revisions, and the time-window/rollout decision references.
+- The guard proof is not a bearer capability. The PostgreSQL dispatch-boundary transaction must re-read and lock authoritative ledger/switch rows, verify the reservation is active and belongs to this exact Plan/Run/Step/Attempt/Action/Target, verify no matching switch is active and revisions are current, then commit the existing fenced Step dispatch marker. It must return a typed receipt or a typed blocked/stale/unavailable error.
+- The repository transaction is the linearization point. If it cannot prove all conditions atomically, it must not commit the dispatch marker and the Runner must not be called.
+
+These semantics apply to Source Registry, Trigger Inbox, Plan creation, Autonomous Run creation, Budget reservations, Kill Switch mutations, Rollout transitions and the final dispatch boundary.
 
 ## 4. Storage consistency boundaries
 
