@@ -134,14 +134,14 @@ func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, e
 	}
 	if expectedRevision == 0 {
 		_, err = tx.Exec(ctx, `
-			INSERT INTO trigger_sources (organization_id, source_id, key_id, principal_id, state, revision, mutation_id, last_audit_event_id, document, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
-		`, source.OrganizationID, source.ID, source.KeyID, source.Principal.ID, string(source.State), source.Revision, mutationID, auditEventID, raw, time.Now().UTC())
+			INSERT INTO trigger_sources (organization_id, source_id, key_id, principal_id, state, revision, rate_limit_per_minute, mutation_id, last_audit_event_id, document, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11)
+		`, source.OrganizationID, source.ID, source.KeyID, source.Principal.ID, string(source.State), source.Revision, source.RateLimitPerMinute, mutationID, auditEventID, raw, time.Now().UTC())
 	} else {
 		_, err = tx.Exec(ctx, `
-			UPDATE trigger_sources SET key_id=$3, principal_id=$4, state=$5, revision=$6, mutation_id=$7, last_audit_event_id=$8, document=$9::jsonb, updated_at=$10
+			UPDATE trigger_sources SET key_id=$3, principal_id=$4, state=$5, revision=$6, rate_limit_per_minute=$7, mutation_id=$8, last_audit_event_id=$9, document=$10::jsonb, updated_at=$11
 			WHERE organization_id=$1 AND source_id=$2
-		`, source.OrganizationID, source.ID, source.KeyID, source.Principal.ID, string(source.State), source.Revision, mutationID, auditEventID, raw, time.Now().UTC())
+		`, source.OrganizationID, source.ID, source.KeyID, source.Principal.ID, string(source.State), source.Revision, source.RateLimitPerMinute, mutationID, auditEventID, raw, time.Now().UTC())
 	}
 	if err != nil {
 		switch pgCode(err) {
