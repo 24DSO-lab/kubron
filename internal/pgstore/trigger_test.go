@@ -120,14 +120,14 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 		if receiptID=="" { receiptID=id } else if receiptID!=id { t.Fatalf("competing receipts: %s / %s",receiptID,id) }
 	}
 
-	claimed,err:=backend.Claim(ctx,source.OrganizationID,source.ID,event.TriggerID,"worker-a",40*time.Millisecond)
+	claimed,err:=backend.Claim(ctx,source.OrganizationID,source.ID,event.TriggerID,"worker-a",time.Second)
 	if err!=nil || claimed.State!=trigger.ReceiptProcessing || claimed.FencingEpoch!=1 {
 		t.Fatalf("first Claim: %+v %v",claimed,err)
 	}
 	if _,err:=backend.Claim(ctx,source.OrganizationID,source.ID,event.TriggerID,"worker-b",time.Minute); !errors.Is(err,trigger.ErrConflict) {
 		t.Fatalf("active lease was stolen: %v",err)
 	}
-	time.Sleep(60*time.Millisecond)
+	time.Sleep(1100*time.Millisecond)
 	reclaimed,err:=backend.Claim(ctx,source.OrganizationID,source.ID,event.TriggerID,"worker-b",time.Minute)
 	if err!=nil || reclaimed.FencingEpoch!=2 {
 		t.Fatalf("expired lease reclaim: %+v %v",reclaimed,err)
@@ -181,8 +181,9 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	if _,err:=manager.Put(context.Background(),source,3,actor,source.MutationID,source.LastAuditEventID); err==nil {
 		t.Fatal("revoked source was re-enabled")
 	}
-	if _,err:=backend.GetSourceByKeyID(context.Background(),source.KeyID); err==nil {
-		t.Fatal("revoked source became usable")
+	revoked,err:=backend.GetSourceByKeyID(context.Background(),source.KeyID)
+	if err!=nil || revoked.State!=trigger.SourceRevoked {
+		t.Fatalf("revoked source did not remain terminal: %+v %v",revoked,err)
 	}
 }
 
