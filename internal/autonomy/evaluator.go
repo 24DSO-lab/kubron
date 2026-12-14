@@ -59,9 +59,9 @@ type EffectiveConstraints struct {
 	MaxRisk             uint8
 	RequiredApprovals   []string
 	Budgets             []Budget
-	BudgetRules         []BudgetRule
+	BudgetRules         []BudgetRule `json:",omitempty"`
 	AllowedTimeWindows  []TimeWindow
-	TimeWindowSets      [][]TimeWindowRule
+	TimeWindowSets      [][]TimeWindowRule `json:",omitempty"`
 	RequireVerification bool
 	RequireRecovery     bool
 	RequireAudit        bool
