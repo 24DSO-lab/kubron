@@ -221,13 +221,13 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	// Serialize receipt reservation with source disable/revoke/key rotation. A request
 	// authenticated against an old registry snapshot cannot win after the mutation.
-	var currentState, currentKey, principalID string
+	var currentState, currentKey, principalID, sourceAuditID string
 	var currentRevision int64
 	var sourceRateLimit int
 	if err := tx.QueryRow(ctx, `
-		SELECT state,key_id,revision,principal_id,rate_limit_per_minute FROM trigger_sources
+		SELECT state,key_id,revision,principal_id,rate_limit_per_minute,document->>'lastAuditEventId' FROM trigger_sources
 		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, event.OrganizationID, event.SourceID).Scan(&currentState,&currentKey,&currentRevision,&principalID,&sourceRateLimit); err != nil {
+	`, event.OrganizationID, event.SourceID).Scan(&currentState,&currentKey,&currentRevision,&principalID,&sourceRateLimit,&sourceAuditID); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	var principalState, principalAuditID string
@@ -242,6 +242,12 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	if !identity.ValidID(principalAuditID) ||
 		tx.QueryRow(ctx, `SELECT result FROM critical_outcomes WHERE event_id=$1`, principalAuditID).Scan(&principalOutcome) != nil ||
 		principalOutcome != string(audit.CriticalSucceeded) {
+		return trigger.Receipt{}, trigger.ErrSourceDisabled
+	}
+	var sourceOutcome string
+	if !identity.ValidID(sourceAuditID) ||
+		tx.QueryRow(ctx, `SELECT result FROM critical_outcomes WHERE event_id=$1`, sourceAuditID).Scan(&sourceOutcome) != nil ||
+		sourceOutcome != string(audit.CriticalSucceeded) {
 		return trigger.Receipt{}, trigger.ErrSourceDisabled
 	}
 	if currentState != string(trigger.SourceEnabled) || principalState != string(identity.IdentityActive) ||
