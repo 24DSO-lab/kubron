@@ -151,34 +151,51 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	source=pgPutTriggerSource(t,s,source,0,actor)
 	backend:=s.TriggerBackend()
 
-	source.State=trigger.SourceDisabled
+	oldKeyID:=source.KeyID
+	newPublicKey,_,err:=ed25519.GenerateKey(rand.Reader)
+	if err!=nil { t.Fatal(err) }
+	source.KeyID="key-rotated-"+source.ID
+	source.PublicKey=newPublicKey
 	source.Revision=2
+	source.MutationID="mutation-rotate"
+	source.LastAuditEventID="audit-rotate"
+	source.UpdatedAt=source.UpdatedAt.Add(time.Second)
+	source=pgPutTriggerSource(t,s,source,1,actor)
+	if _,err:=backend.GetSourceByKeyID(context.Background(),oldKeyID); !errors.Is(err,trigger.ErrNotFound) {
+		t.Fatalf("old signing key remained active after rotation: %v",err)
+	}
+	if _,err:=backend.GetSourceByKeyID(context.Background(),source.KeyID); err!=nil {
+		t.Fatalf("rotated signing key was not registered: %v",err)
+	}
+
+	source.State=trigger.SourceDisabled
+	source.Revision=3
 	source.MutationID="mutation-disable"
 	source.LastAuditEventID="audit-disable"
 	source.UpdatedAt=source.UpdatedAt.Add(time.Second)
-	source=pgPutTriggerSource(t,s,source,1,actor)
+	source=pgPutTriggerSource(t,s,source,2,actor)
 	loaded,err:=backend.GetSourceByKeyID(context.Background(),source.KeyID)
 	if err!=nil || loaded.State!=trigger.SourceDisabled {
 		t.Fatalf("disabled source lookup: %+v %v",loaded,err)
 	}
 
 	source.State=trigger.SourceRevoked
-	source.Revision=3
+	source.Revision=4
 	source.MutationID="mutation-revoke"
 	source.LastAuditEventID="audit-revoke"
 	source.UpdatedAt=source.UpdatedAt.Add(time.Second)
-	source=pgPutTriggerSource(t,s,source,2,actor)
+	source=pgPutTriggerSource(t,s,source,3,actor)
 	if _,err:=backend.GetSourceByKeyID(context.Background(),source.KeyID); err!=nil {
 		t.Fatalf("revoked source remains readable for fail-closed rejection: %v",err)
 	}
 
 	source.State=trigger.SourceEnabled
-	source.Revision=4
+	source.Revision=5
 	source.MutationID="mutation-unrevoke"
 	source.LastAuditEventID="audit-unrevoke"
 	source.UpdatedAt=source.UpdatedAt.Add(time.Second)
 	manager:=trigger.RegistryManager{Authorizer:pgTriggerAuthorizer{},Repository:backend,Audit:s.CriticalRecorder()}
-	if _,err:=manager.Put(context.Background(),source,3,actor,source.MutationID,source.LastAuditEventID); err==nil {
+	if _,err:=manager.Put(context.Background(),source,4,actor,source.MutationID,source.LastAuditEventID); err==nil {
 		t.Fatal("revoked source was re-enabled")
 	}
 	revoked,err:=backend.GetSourceByKeyID(context.Background(),source.KeyID)
