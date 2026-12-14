@@ -227,8 +227,6 @@ type Receipt struct {
 	Replay bool `json:"-"`
 }
 
-type SourceRateLimiter interface { Allow(context.Context, Source) error }
-
 type Registry interface {
 	GetSourceByKeyID(context.Context, string) (Source, error)
 }
@@ -247,7 +245,6 @@ type Inbox interface {
 type Ingress struct {
 	Registry Registry
 	Inbox Inbox
-	RateLimiter SourceRateLimiter
 	Now func() time.Time
 }
 
@@ -340,15 +337,6 @@ func (i *Ingress) Accept(ctx context.Context, raw []byte) (Authenticated, error)
 	if env.ObservedAt.IsZero() || now.Sub(observed) > source.MaxEventAge ||
 		observed.After(now.Add(MaxFutureSkew)) {
 		return Authenticated{}, ErrStale
-	}
-	if i.RateLimiter == nil {
-		return Authenticated{}, ErrUnavailable
-	}
-	if err := i.RateLimiter.Allow(ctx, source); err != nil {
-		if errors.Is(err, ErrRateLimited) { return Authenticated{}, ErrRateLimited }
-		if errors.Is(err, ErrSourceDisabled) { return Authenticated{}, ErrSourceDisabled }
-		if errors.Is(err, ErrUnauthenticated) { return Authenticated{}, ErrUnauthenticated }
-		return Authenticated{}, ErrUnavailable
 	}
 	receipt, err := i.Inbox.Accept(ctx, t)
 	if err != nil {
