@@ -148,6 +148,10 @@ func TestIngressRejectsDuplicateAndUnknownJSONFields(t *testing.T) {
 	if _,err:=ingress.Accept(context.Background(),unknown); !errors.Is(err,ErrInvalid) {
 		t.Fatalf("unknown field: got %v",err)
 	}
+	alias:=append(raw[:len(raw)-1],[]byte(`,"ProtocolVersion":"kubron-trigger-v1"}`)...)
+	if _,err:=ingress.Accept(context.Background(),alias); !errors.Is(err,ErrInvalid) {
+		t.Fatalf("case-insensitive field alias: got %v",err)
+	}
 }
 
 func TestIngressRejectsSourceSpoofingAndBadSignature(t *testing.T) {
