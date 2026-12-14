@@ -199,10 +199,13 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			if err != nil {
 				return ErrUnavailable
 			}
-			scaleExecution := technical && action == (ActionRef{ID: desktopScaleActionID, Version: 1}) &&
-				actionFacts.Execution == actioncatalog.ExecutionMutating
-			if actionFacts.Execution != actioncatalog.ExecutionPlanning &&
-				actionFacts.Execution != actioncatalog.ExecutionReadOnly && !scaleExecution {
+			// Same shared Phase 5 contract as the Web resolver and CommitPlan: a mutating Action is
+			// representable only as the exact Scale Operation/Action pair, as the sole Action of the
+			// Plan and only with an explicit technical (Assisted) selector.
+			scaleExecution := technical && len(operation.Actions) == 1 &&
+				Phase5AssistedWriteEligible(operation.Operation, action, actionFacts)
+			if !ActionClassAllowedInPlan(operation.Operation, action, actionFacts) ||
+				(actionFacts.Execution == actioncatalog.ExecutionMutating && !scaleExecution) {
 				return ErrUnavailable
 			}
 			if len(actionFacts.RequiredCapabilities) != 0 {
@@ -229,8 +232,8 @@ func (r *DesktopTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, 
 			}
 			// Diagnostic Actions carry their target in canonical inputs. Scale binds its
 			// target exclusively through the committed snapshot, never through UI input fields.
-			if !scaleExecution && (input["kind"] != identity.Kind || input["namespace"] != identity.Namespace || input["name"] != identity.Name) {
-				return ErrForbidden
+			if err := ValidateActionInputContract(r.d.Catalog.Catalog, operation.Operation, actionInput, identity); err != nil {
+				return err
 			}
 			if disableLogsValue, exists := input["disableLogs"]; exists {
 				disableLogs, ok := disableLogsValue.(bool)

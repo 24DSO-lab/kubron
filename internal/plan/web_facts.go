@@ -177,6 +177,9 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		// Plan grants no execution right: Grants, Approval, SecurityGate and RBAC remain independent.
 		if err != nil || !ActionClassAllowedInPlan(operation.Operation, action, actionFacts) ||
 			(actionFacts.Execution == actioncatalog.ExecutionMutating && len(operation.Actions) != 1) ||
+			// Assisted intent: a mutating Action needs the explicit technical principal selector,
+			// exactly as Desktop requires; the resolver never infers it.
+			(actionFacts.Execution == actioncatalog.ExecutionMutating && selection.PrincipalRef == "") ||
 			len(actionFacts.RequiredCapabilities) != 0 ||
 			actionFacts.Targets == nil || actionFacts.Targets.Scope != actioncatalog.ResourceScopeObject ||
 			!actionFacts.Targets.RequireUID || actionFacts.Budget == nil ||

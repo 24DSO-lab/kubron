@@ -167,3 +167,60 @@ func TestNormalizeOperationEnforcesCrossFieldDelta(t *testing.T) {
 		t.Fatalf("delta at the bound must pass: %v", err)
 	}
 }
+
+// A mutating Action that is non-destructive and carries Scale-identical trusted facts is still
+// refused unless its exact Operation/Action version is allowlisted: destructive=false is not eligibility.
+func TestCommitActionRejectsEveryNonExactMutatingAction(t *testing.T) {
+	cat := parityCatalog(t)
+	scaleRaw := `{"expectedReplicas":2,"replicas":4}`
+	exactPayload, exactIn := scalePayload(t, cat, scaleRaw)
+	if err := ValidateCommitAction(cat, exactPayload, exactIn, scaleResolved(), approvals()); err != nil {
+		t.Fatalf("exact Scale must pass eligibility: %v", err)
+	}
+	restart := OperationRef{ID: "kubernetes.deployment.restart", Version: 1}
+	restartAction := ActionRef{ID: "kubernetes.deployment.restart", Version: 1}
+	facts, err := CatalogAdapter{Catalog: cat}.ActionFacts(restart, restartAction)
+	if err != nil || facts.Execution != actioncatalog.ExecutionMutating || facts.Risk.Destructive {
+		t.Fatalf("fixture must be a non-destructive mutating Action: %+v err=%v", facts, err)
+	}
+	cases := map[string]func() (OperationPayload, ActionInput){
+		"other mutating Action": func() (OperationPayload, ActionInput) {
+			op, _, err := CatalogAdapter{Catalog: cat}.NormalizeOperation(context.Background(), restart,
+				[]ActionInput{{Action: restartAction, CanonicalInputs: json.RawMessage(scaleRaw)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return op, op.Actions[0]
+		},
+		"Scale action id, wrong action version": func() (OperationPayload, ActionInput) {
+			p := exactPayload
+			p.Actions = append([]ActionInput(nil), exactPayload.Actions...)
+			p.Actions[0].Action.Version = 2
+			return p, p.Actions[0]
+		},
+		"Scale action, wrong operation version": func() (OperationPayload, ActionInput) {
+			p := exactPayload
+			p.Operation.Version = 2
+			return p, exactIn
+		},
+		"Scale action under a different operation": func() (OperationPayload, ActionInput) {
+			p := exactPayload
+			p.Operation = restart
+			return p, exactIn
+		},
+		"unknown Action": func() (OperationPayload, ActionInput) {
+			p := exactPayload
+			p.Actions = append([]ActionInput(nil), exactPayload.Actions...)
+			p.Actions[0].Action = ActionRef{ID: "kubernetes.node.drain", Version: 1}
+			return p, p.Actions[0]
+		},
+	}
+	for name, build := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, in := build()
+			if err := ValidateCommitAction(cat, p, in, scaleResolved(), approvals()); err == nil {
+				t.Fatal("non-exact mutating Action was admitted")
+			}
+		})
+	}
+}
