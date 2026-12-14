@@ -95,6 +95,17 @@ func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, e
 	if err := tx.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1 FOR UPDATE`, source.OrganizationID).Scan(&revision); err != nil {
 		return trigger.Source{}, trigger.ErrUnavailable
 	}
+	var current int64
+	err = tx.QueryRow(ctx, `
+		SELECT revision FROM trigger_sources WHERE organization_id=$1 AND source_id=$2 FOR UPDATE
+	`, source.OrganizationID, source.ID).Scan(&current)
+	if expectedRevision == 0 {
+		if err == nil || !errors.Is(err, pgx.ErrNoRows) || source.Revision != 1 {
+			return trigger.Source{}, trigger.ErrConflict
+		}
+	} else if err != nil || current <= 0 || uint64(current) != expectedRevision || source.Revision != expectedRevision+1 {
+		return trigger.Source{}, trigger.ErrConflict
+	}
 	var principalState, principalAuditID string
 	if err := tx.QueryRow(ctx, `
 		SELECT state, document->>'LastAuditEventID' FROM technical_identities
@@ -121,17 +132,6 @@ func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, e
 		  AND mutation_id=$5 AND expected_revision=$6::numeric AND request_digest=$7
 	`, auditEventID, source.OrganizationID, actor.ID, source.ID, mutationID, expectedRevision, requestDigest).Scan(&intentCount); err != nil || intentCount != 1 {
 		return trigger.Source{}, trigger.ErrInvalid
-	}
-	var current int64
-	err = tx.QueryRow(ctx, `
-		SELECT revision FROM trigger_sources WHERE organization_id=$1 AND source_id=$2 FOR UPDATE
-	`, source.OrganizationID, source.ID).Scan(&current)
-	if expectedRevision == 0 {
-		if err == nil || !errors.Is(err, pgx.ErrNoRows) || source.Revision != 1 {
-			return trigger.Source{}, trigger.ErrConflict
-		}
-	} else if err != nil || current <= 0 || uint64(current) != expectedRevision || source.Revision != expectedRevision+1 {
-		return trigger.Source{}, trigger.ErrConflict
 	}
 	if expectedRevision == 0 {
 		_, err = tx.Exec(ctx, `
