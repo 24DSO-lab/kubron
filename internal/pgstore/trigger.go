@@ -222,16 +222,20 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	// Serialize receipt reservation with source disable/revoke/key rotation. A request
 	// authenticated against an old registry snapshot cannot win after the mutation.
-	var currentState, currentKey, principalState, principalAuditID string
+	var currentState, currentKey, principalID string
 	var currentRevision int64
 	if err := tx.QueryRow(ctx, `
-		SELECT s.state, s.key_id, s.revision, i.state, i.document->>'LastAuditEventID'
-		FROM trigger_sources s
-		JOIN technical_identities i ON i.principal_kind='service'
-			AND i.principal_id=s.principal_id AND i.org_id=s.organization_id
-		WHERE s.organization_id=$1 AND s.source_id=$2
-		FOR SHARE OF s, i
-	`, event.OrganizationID, event.SourceID).Scan(&currentState, &currentKey, &currentRevision, &principalState, &principalAuditID); err != nil {
+		SELECT state,key_id,revision,principal_id FROM trigger_sources
+		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
+	`, event.OrganizationID, event.SourceID).Scan(&currentState,&currentKey,&currentRevision,&principalID); err != nil {
+		return trigger.Receipt{}, trigger.ErrUnauthenticated
+	}
+	var principalState, principalAuditID string
+	if err := tx.QueryRow(ctx, `
+		SELECT state,document->>'LastAuditEventID' FROM technical_identities
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
+		FOR SHARE
+	`, principalID, event.OrganizationID).Scan(&principalState,&principalAuditID); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	var principalOutcome string
@@ -457,18 +461,23 @@ func (b *TriggerBackend) Allow(ctx context.Context, source trigger.Source) error
 	tx, err := b.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil { return trigger.ErrUnavailable }
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	var state, keyID, principalState, principalAuditID string
+	var state, keyID, principalID string
 	var revision int64
 	if err := tx.QueryRow(ctx, `
-		SELECT s.state,s.key_id,s.revision,i.state,i.document->>'LastAuditEventID'
-		FROM trigger_sources s
-		JOIN technical_identities i ON i.principal_kind='service'
-			AND i.principal_id=s.principal_id AND i.org_id=s.organization_id
-		WHERE s.organization_id=$1 AND s.source_id=$2
-		FOR SHARE OF s, i
-	`, source.OrganizationID, source.ID).Scan(&state,&keyID,&revision,&principalState,&principalAuditID); err != nil ||
-		state != string(trigger.SourceEnabled) || principalState != string(identity.IdentityActive) ||
-		keyID != source.KeyID || revision <= 0 || uint64(revision) != source.Revision {
+		SELECT state,key_id,revision,principal_id FROM trigger_sources
+		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
+	`, source.OrganizationID, source.ID).Scan(&state,&keyID,&revision,&principalID); err != nil ||
+		state != string(trigger.SourceEnabled) || keyID != source.KeyID ||
+		revision <= 0 || uint64(revision) != source.Revision {
+		return trigger.ErrUnauthenticated
+	}
+	var principalState, principalAuditID string
+	if err := tx.QueryRow(ctx, `
+		SELECT state,document->>'LastAuditEventID' FROM technical_identities
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
+		FOR SHARE
+	`, principalID, source.OrganizationID).Scan(&principalState,&principalAuditID); err != nil ||
+		principalState != string(identity.IdentityActive) {
 		return trigger.ErrUnauthenticated
 	}
 	var principalOutcome string
