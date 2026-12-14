@@ -1,4 +1,6 @@
 {
+  "directKubernetesScalingIsDisabled": "прямое масштабирование Kubernetes отключено; используйте утверждённый план Run Engine",
+
   "pathToKubeconfig": "путь к kubeconfig",
   "kubeconfigContextDefaultsToTheCurrent": "контекст kubeconfig (по умолчанию текущий)",
   "idpUsername": "имя пользователя IdP",

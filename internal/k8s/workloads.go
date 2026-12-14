@@ -794,25 +794,5 @@ func computeNextExecution(schedule string, timeZone *string) string {
 }
 
 func (m *Manager) ScaleStatefulSet(namespace, name string, replicas int32) error {
-	conn, err := m.GetActiveConnection()
-	if err != nil {
-		return err
-	}
-
-	ctx, cancel := context.WithTimeout(m.baseCtx(), 10*time.Second)
-	defer cancel()
-
-	scale, err := conn.Client.AppsV1().StatefulSets(namespace).GetScale(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to get scale: %w", err)
-	}
-
-	scale.Spec.Replicas = replicas
-
-	_, err = conn.Client.AppsV1().StatefulSets(namespace).UpdateScale(ctx, name, scale, metav1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to scale: %w", err)
-	}
-
-	return nil
+	return ErrDirectScaleDisabled
 }

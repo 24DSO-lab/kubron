@@ -199,8 +199,10 @@ type d3KubeAPI struct {
 	resourceVersion     atomic.Int64
 	updates             atomic.Int32
 	rbacAllowed         atomic.Bool
+	rbacChecks          atomic.Int32
 	rbacError           atomic.Bool
 	rbacIncomplete      atomic.Bool
+	ignoreUpdate        atomic.Bool
 	auditConfirmed      func() bool
 	unconfirmedDispatch atomic.Int32
 }
@@ -215,6 +217,7 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case strings.Contains(r.URL.Path, "selfsubjectaccessreviews"):
+			state.rbacChecks.Add(1)
 			if state.rbacError.Load() {
 				http.Error(w, "RBAC review unavailable", http.StatusServiceUnavailable)
 				return
@@ -243,7 +246,9 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 				http.Error(w, "invalid Scale", http.StatusBadRequest)
 				return
 			}
-			state.replicas.Store(requested.Spec.Replicas)
+			if !state.ignoreUpdate.Load() {
+				state.replicas.Store(requested.Spec.Replicas)
+			}
 			state.resourceVersion.Add(1)
 			state.updates.Add(1)
 			_ = json.NewEncoder(w).Encode(d3Scale(state))

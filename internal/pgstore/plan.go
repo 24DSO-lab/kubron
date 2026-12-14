@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -29,6 +30,8 @@ type PlanRepository struct {
 	s                   *Store
 	catalogVersion      string
 	actionFactsResolver func(operationID, actionID string) (bool, error)
+	actionValidator     PlanActionValidator
+	actionPermissions   PlanActionPermissions
 }
 
 // ValidateForExecution re-validates, read-only and in one consistent snapshot, every durable
@@ -47,10 +50,72 @@ func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.Ow
 		return plan.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver); err != nil {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
+		return err
+	}
+	if err := validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions); err != nil {
 		return err
 	}
 	return validatePlanTargetSnapshot(ctx, tx, owner, p)
+}
+
+// validatePlanInitiatorAccess re-checks, at execution time and from durable state only, that the
+// local user who initiated the Plan still holds every Kubron permission the Catalog requires for
+// each Action on the Plan's cluster. It mirrors the access rules of the interactive session
+// (auth.Service.accessLocked) without a session: a disabled user, a removed Team member, a role
+// downgrade, or a non-admin on an Organization-owned cluster all fail closed.
+func validatePlanInitiatorAccess(ctx context.Context, tx pgx.Tx, p plan.Plan, perms PlanActionPermissions) error {
+	if perms == nil {
+		return plan.ErrUnavailable
+	}
+	var required []auth.Permission
+	for _, action := range p.Payload.Operation.Actions {
+		names, err := perms(p.Payload.Operation.Operation.ID, p.Payload.Operation.Operation.Version,
+			action.Action.ID, action.Action.Version)
+		if err != nil {
+			return plan.ErrUnavailable
+		}
+		for _, name := range names {
+			permission := auth.Permission(name)
+			if !auth.KnownPermission(permission) || !auth.ClusterScoped(permission) {
+				return plan.ErrForbidden
+			}
+			required = append(required, permission)
+		}
+	}
+	if len(required) == 0 {
+		return nil // nothing the Catalog requires of a local user, so nothing to revalidate
+	}
+	initiator := p.Payload.Provenance.Initiator
+	if initiator.Kind != "user" || initiator.ID == "" {
+		return plan.ErrForbidden
+	}
+	var disabled bool
+	var orgRole string
+	if err := tx.QueryRow(ctx, `SELECT disabled, org_role FROM users WHERE id = $1`, initiator.ID).Scan(&disabled, &orgRole); err != nil || disabled {
+		return plan.ErrForbidden
+	}
+	for _, binding := range p.Payload.Identities {
+		var team *string
+		if err := tx.QueryRow(ctx, `SELECT team_id FROM clusters WHERE id = $1 AND org_id = $2`,
+			binding.ClusterID, p.Owner.OrganizationID).Scan(&team); err != nil {
+			return plan.ErrUnavailable
+		}
+		for _, permission := range required {
+			if team == nil || *team == "" {
+				if orgRole != "org-admin" {
+					return plan.ErrForbidden
+				}
+				continue
+			}
+			var role string
+			if err := tx.QueryRow(ctx, `SELECT role FROM memberships WHERE user_id = $1 AND team_id = $2`,
+				initiator.ID, *team).Scan(&role); err != nil || !auth.Role(role).Has(permission) {
+				return plan.ErrForbidden
+			}
+		}
+	}
+	return nil
 }
 
 // SetCatalogVersion binds this repository view to the server-owned immutable Action Catalog.
@@ -68,7 +133,8 @@ func (s *Store) PlanRepository() (*PlanRepository, error) {
 	if s == nil || s.pool == nil || s.ready() != nil {
 		return nil, ErrNotInitialized
 	}
-	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion, actionFactsResolver: s.planActionFactsResolver}, nil
+	return &PlanRepository{s: s, catalogVersion: s.planCatalogVersion, actionFactsResolver: s.planActionFactsResolver,
+		actionValidator: s.planActionValidator, actionPermissions: s.planActionPermissions}, nil
 }
 
 func ownerArgs(o plan.OwnerScope) (string, string, string) {
@@ -199,7 +265,7 @@ func readPlanAutonomyHead(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope,
 	return revision, lifecycle, ownerKind, ownerTeamID, nil
 }
 
-func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, catalogVersion string, actionFactsResolver func(string, string) (bool, error)) error {
+func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, catalogVersion string, actionFactsResolver func(string, string) (bool, error), actionValidator PlanActionValidator) error {
 	targetID := p.Payload.Target.TargetGroupID
 	targetRevision := p.Payload.Target.TargetGroupRevision
 	if targetID == "" || targetRevision == 0 {
@@ -553,7 +619,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	if len(seen) != len(expected) {
 		return fmt.Errorf("%w: revision vector incomplete: seen=%d expected=%d", plan.ErrUnavailable, len(seen), len(expected))
 	}
-	if err := validatePlanAuthorizationCoverage(ctx, tx, owner, p, principalBindings, validGrants, validDelegations, actionFactsResolver); err != nil {
+	if err := validatePlanAuthorizationCoverage(ctx, tx, owner, p, principalBindings, validGrants, validDelegations, actionFactsResolver, actionValidator); err != nil {
 		return err
 	}
 	if err := validatePlanAutonomyCompleteness(ctx, tx, owner, p); err != nil {
@@ -802,8 +868,8 @@ func snapshotClusterOwner(snapshot target.TargetSnapshot, clusterID string) (tar
 
 func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan,
 	principals map[string]identity.PrincipalRef, grants []authorization.Grant,
-	delegations []authorization.Delegation, actionFactsResolver func(string, string) (bool, error)) error {
-	if actionFactsResolver == nil || len(principals) != 1 || len(p.Payload.Operation.Actions) == 0 {
+	delegations []authorization.Delegation, actionFactsResolver func(string, string) (bool, error), actionValidator PlanActionValidator) error {
+	if actionFactsResolver == nil || actionValidator == nil || len(principals) != 1 || len(p.Payload.Operation.Actions) == 0 {
 		return fmt.Errorf("%w: authorization coverage inputs resolver=%t principals=%d actions=%d", plan.ErrUnavailable, actionFactsResolver != nil, len(principals), len(p.Payload.Operation.Actions))
 	}
 	var principal identity.PrincipalRef
@@ -965,10 +1031,11 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		if destructive {
 			return plan.ErrForbidden
 		}
-		input := map[string]any{}
-		if err := json.Unmarshal(actionInput.CanonicalInputs, &input); err != nil ||
-			input["kind"] != t.Kind || input["namespace"] != t.Namespace || input["name"] != t.Name {
-			return plan.ErrConflict
+		// Target Identity is the committed Snapshot's resolved target (UID-bound), never the Action
+		// Inputs. The validator re-checks Phase 5 eligibility, strict Catalog inputs (incl. cross-field
+		// rules and digest), target constraints and the Approval floor; it never calls an Adapter.
+		if err := actionValidator(p.Payload.Operation, actionInput, resolved, p.Payload.Approvals); err != nil {
+			return err
 		}
 		if principal.Kind == identity.PrincipalService && teamID != "" {
 			var matching []authorization.Delegation
@@ -1214,7 +1281,7 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	if fence != req.ExpectedRevisions.FenceRevision {
 		return plan.CommitReceipt{}, plan.ErrConflict
 	}
-	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver); err != nil {
+	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return plan.CommitReceipt{}, err
 	}
 	if err = validatePlanTargetSnapshot(ctx, tx, req.Owner, req.Plan); err != nil {

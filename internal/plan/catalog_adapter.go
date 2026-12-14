@@ -75,6 +75,11 @@ func (a CatalogAdapter) NormalizeOperation(ctx context.Context, operation Operat
 		if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 			return OperationPayload{}, "", ErrInvalid
 		}
+		// ValidateInput enforces the Action's cross-field rules (e.g. the Scale delta bound) at
+		// Plan creation; schema normalization alone does not evaluate them.
+		if _, err := a.Catalog.ValidateInput(ar, raw); err != nil {
+			return OperationPayload{}, "", err
+		}
 		values, digest, err := actioncatalog.NormalizeAndDigest(def.InputSchema, raw)
 		if err != nil {
 			return OperationPayload{}, "", err

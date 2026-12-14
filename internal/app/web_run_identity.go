@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -75,8 +76,31 @@ func NewWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog
 	return newWebPlanBoundRunRuntime(pg, catalog, broker, identities, production.Production(), tuning)
 }
 
+type webPlanBoundCredentialBroker interface {
+	credential.Broker
+	planidentity.PrincipalCredentialLister
+}
+
 func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
 	identities *identity.Service, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	if pg == nil {
+		return nil, errors.New("run engine runtime: a required production dependency is missing")
+	}
+	return newWebPlanBoundRunRuntimeWithDependencies(pg, catalog, broker, identities, registry,
+		k8s.NewManager(), pg.CriticalRecorder(), nil, tuning)
+}
+
+// newWebPlanBoundRunRuntimeWithDependencies is the package-private composition seam for
+// integration tests. Production always supplies k8s.NewManager and the PostgreSQL Critical
+// Audit recorder through newWebPlanBoundRunRuntime; tests can route both Reviewer and Adapter
+// clients through one deterministic Kubernetes API and observe the same audit boundary.
+func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actioncatalog.Catalog,
+	broker webPlanBoundCredentialBroker, identities *identity.Service, registry *production.Registry,
+	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder,
+	wrapReviewer func(engineReviewer) engineReviewer, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	if pg == nil || catalog == nil || broker == nil || identities == nil || registry == nil || manager == nil || recorder == nil {
+		return nil, errors.New("run engine runtime: a required production dependency is missing")
+	}
 	if err := bindPostgresPlanCatalog(pg, catalog); err != nil {
 		return nil, err
 	}
@@ -113,10 +137,13 @@ func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog
 		return nil, err
 	}
 	resolver := planidentity.NewResolver(webWorkerSnapshots{pg: pg}, trusted, owners, grants)
-	clients := planidentity.NewClientProvider(k8s.NewManager(), broker, trusted)
-	reviewer := planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients)
+	clients := planidentity.NewClientProvider(manager, broker, trusted)
+	reviewer := engineReviewer(planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients))
+	if wrapReviewer != nil {
+		reviewer = wrapReviewer(reviewer)
+	}
 	return buildRunRuntime(runRuntimeParts{
-		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: pg.CriticalRecorder(),
+		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: recorder,
 		Catalog: catalog, KubernetesRBAC: reviewer,
 	}, registry, tuning)
 }

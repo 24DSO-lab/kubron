@@ -126,7 +126,7 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 	if snapshotClusterOwner.Validate() != nil || snapshotClusterOwner != clusterOwnerScope {
 		return TrustedPlanFacts{}, ErrConflict
 	}
-	identityBinding, principal, identityRevisions, err := r.resolveTechnicalIdentity(ctx, owner, clusterOwnerScope, tid.ClusterID, now)
+	identityBinding, principal, identityRevisions, err := r.resolveTechnicalIdentity(ctx, owner, clusterOwnerScope, tid.ClusterID, selection.PrincipalRef, now)
 	if err != nil {
 		return TrustedPlanFacts{}, err
 	}
@@ -172,10 +172,18 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 		}
 		seenActions[action] = true
 		actionFacts, err := r.d.Catalog.ActionFacts(operation.Operation, action)
-		if err != nil || (actionFacts.Execution != actioncatalog.ExecutionPlanning &&
-			actionFacts.Execution != actioncatalog.ExecutionReadOnly) || len(actionFacts.RequiredCapabilities) != 0 ||
+		// A mutating Action is representable only as a Phase 5 Restricted Assisted Action (exact
+		// Operation/Action version allowlist) and only as the sole Action of its Plan. Presence in a
+		// Plan grants no execution right: Grants, Approval, SecurityGate and RBAC remain independent.
+		if err != nil || !ActionClassAllowedInPlan(operation.Operation, action, actionFacts) ||
+			(actionFacts.Execution == actioncatalog.ExecutionMutating && len(operation.Actions) != 1) ||
+			// Assisted intent: a mutating Action needs the explicit technical principal selector,
+			// exactly as Desktop requires; the resolver never infers it.
+			(actionFacts.Execution == actioncatalog.ExecutionMutating && selection.PrincipalRef == "") ||
+			len(actionFacts.RequiredCapabilities) != 0 ||
 			actionFacts.Targets == nil || actionFacts.Targets.Scope != actioncatalog.ResourceScopeObject ||
 			!actionFacts.Targets.RequireUID || actionFacts.Budget == nil ||
+			(actionFacts.Targets.RequireResourceVersion && resolved.ResourceVersion == "") ||
 			!desktopActionTargetAllowed(*actionFacts.Targets, tid) {
 			return TrustedPlanFacts{}, ErrForbidden
 		}
@@ -185,10 +193,14 @@ func (r *WebTrustedPlanFactsResolver) ResolvePlanFacts(ctx context.Context, owne
 				return TrustedPlanFacts{}, ErrForbidden
 			}
 		}
+		// Inputs are validated against the exact Catalog schema; Target Identity is taken only from
+		// the trusted Snapshot and is never read from (or required in) the Action Inputs.
+		if err := ValidateActionInputContract(r.d.Catalog.Catalog, operation.Operation, actionInput, tid); err != nil {
+			return TrustedPlanFacts{}, err
+		}
 		input := map[string]any{}
-		if err := json.Unmarshal(actionInput.CanonicalInputs, &input); err != nil || input == nil ||
-			input["kind"] != tid.Kind || input["namespace"] != tid.Namespace || input["name"] != tid.Name {
-			return TrustedPlanFacts{}, ErrForbidden
+		if err := json.Unmarshal(actionInput.CanonicalInputs, &input); err != nil || input == nil {
+			return TrustedPlanFacts{}, ErrInvalid
 		}
 		if disableLogsValue, exists := input["disableLogs"]; exists {
 			disableLogs, ok := disableLogsValue.(bool)
@@ -445,7 +457,7 @@ func encodeTechnicalPrincipal(ref identity.PrincipalRef) (string, error) {
 }
 
 func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Context, owner OwnerScope,
-	clusterOwner target.OwnerScope, clusterID string, now time.Time) (IdentityBinding, identity.PrincipalRef, []Revision, error) {
+	clusterOwner target.OwnerScope, clusterID, selector string, now time.Time) (IdentityBinding, identity.PrincipalRef, []Revision, error) {
 	owners := []identity.OwnerScope{}
 	if clusterOwner.Kind == target.OwnerTeam &&
 		(owner.Kind == OwnerOrganization || owner.TeamID == clusterOwner.TeamID) {
@@ -526,6 +538,13 @@ func (r *WebTrustedPlanFactsResolver) resolveTechnicalIdentity(ctx context.Conte
 				active.Principal != resolved.Ref || active.ClusterID != clusterID ||
 				active.Revision != clusterBindings[0].Revision || active.State != identity.BindingActive {
 				return IdentityBinding{}, identity.PrincipalRef{}, nil, ErrUnavailable
+			}
+			// The client-supplied selector only narrows the trusted candidate set (parity with
+			// Desktop); it never names an identity the trusted stores did not already surface.
+			if selector != "" {
+				if encoded, encErr := encodeTechnicalPrincipal(resolved.Ref); encErr != nil || encoded != selector {
+					continue
+				}
 			}
 			candidates = append(candidates, candidate{identity: resolved, binding: active})
 		}

@@ -1,6 +1,6 @@
 # ADR-0071: Organization-owned Execution Authorization
 
-- Status: In Progress
+- Status: Implemented
 - Date: 2026-12-12
 - Связано: ADR-0035, ADR-0036, ADR-0037, ADR-0041, ADR-0043, ADR-0045, ADR-0052, ADR-0053, ADR-0055, ADR-0063, ADR-0064
 
@@ -31,3 +31,7 @@ Phase 5 требует единого authorization contract для Organization
 - Target ownership adapters и identity binding validation должны явно различать Organization owner и Team owner.
 - Web и Desktop должны формировать и revalidate одинаковые security facts. До завершения D0 D1/D3 не могут включать Scale.
 - Необходимы matrix, owner-separation, revoke/stale revision, audit failure и compatibility tests. Статус станет Implemented только после зелёного CI и независимой security review.
+
+## Статус реализации (2026-12-14)
+
+Условие перехода в Implemented выполнено: CI зелёный на проверенном HEAD `b7b70d8b257e719cd94d380825c65561593f889f` (CI 49233769487, Firefox/CSP 49233769525, Credential integration 49233769460, CodeQL 49233769726), независимая проверка принята владельцем репозитория. Подтверждающие тесты: `TestEvaluator_ServicePrincipalOrganizationGrantIsExplicitAndClusterBound`, `TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster`, `TestPostgresPlanCommitRejectsOrganizationGrantChangedAfterDraft`, `TestPostgresPlanExecutionRejectsRevokedOrganizationGrant`, `TestPostgresTeamPlanCanUseOrganizationOwnedClusterWithOrganizationGrant`, `TestWebTechnicalIdentityUsesIndependentTeamOwnerForOrganizationPlan`, а также Team Delegation в F1 (`ServicePrincipal Team Delegation revoked`). Ограничение: исполнение на Organization-owned кластере через Worker не входит в сквозной F1-сценарий; оно покрыто на уровне evaluator и PostgreSQL. См. `docs/reviews/phase-5-lane-f-integrated-acceptance.md`.

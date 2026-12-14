@@ -17,7 +17,9 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/incident"
 	"github.com/24DSO-lab/kubron/internal/migrate"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 // DefaultName — имя организации и команды, создаваемых при первом запуске (задача 3.1d переносит в них данные десктопа).
@@ -35,6 +37,8 @@ type Store struct {
 	teamID                  string
 	planCatalogVersion      string // server-owned immutable Action Catalog digest
 	planActionFactsResolver func(operationID, actionID string) (bool, error)
+	planActionValidator     PlanActionValidator
+	planActionPermissions   PlanActionPermissions
 
 	accessMu          sync.Mutex
 	accessSnap        *accessSnap
@@ -66,6 +70,36 @@ func (s *Store) SetPlanActionFactsResolver(resolve func(operationID, actionID st
 		return ErrNotInitialized
 	}
 	s.planActionFactsResolver = resolve
+	return nil
+}
+
+// PlanActionValidator independently re-validates one Plan Action against the trusted Action
+// Catalog during CommitPlan: Phase 5 eligibility, strict Action Inputs, Target Snapshot facts and
+// Approval requirements. Target Identity is supplied by the committed Snapshot, never by inputs.
+type PlanActionValidator func(payload plan.OperationPayload, in plan.ActionInput,
+	resolved target.ResolvedTarget, approvals plan.ApprovalRequirements) error
+
+// SetPlanActionValidator binds the trusted Action contract validator used by CommitPlan.
+// CommitPlan fails closed while no validator is bound.
+func (s *Store) SetPlanActionValidator(v PlanActionValidator) error {
+	if s == nil || s.pool == nil || v == nil {
+		return ErrNotInitialized
+	}
+	s.planActionValidator = v
+	return nil
+}
+
+// PlanActionPermissions returns the Kubron permissions the Catalog requires of the local initiator
+// for one exact Operation/Action. It introduces no permission: it only reads Catalog facts.
+type PlanActionPermissions func(operationID string, operationVersion uint64, actionID string, actionVersion uint64) ([]string, error)
+
+// SetPlanActionPermissions binds the Catalog permission source used to revalidate the local
+// initiator at execution time. Execution validation fails closed while it is unbound.
+func (s *Store) SetPlanActionPermissions(f PlanActionPermissions) error {
+	if s == nil || s.pool == nil || f == nil {
+		return ErrNotInitialized
+	}
+	s.planActionPermissions = f
 	return nil
 }
 

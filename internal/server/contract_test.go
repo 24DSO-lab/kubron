@@ -81,3 +81,23 @@ func TestAppRPCWithoutLogin(t *testing.T) {
 		t.Fatalf("GetCapabilities is public: %v %v", caps, err)
 	}
 }
+
+// TestLegacyScaleRPCMethodsAreDenied proves Web cannot reach the interactive-connection
+// scaling methods. These methods remain bound for Desktop compatibility, but fail closed.
+// Keep the methods explicitly denied even if the RPC allowlist is refactored later.
+func TestLegacyScaleRPCMethodsAreDenied(t *testing.T) {
+	dispatcher, err := NewAppDispatcher(app.NewApp(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"ScaleDeployment", "ScaleReplicaSet", "ScaleStatefulSet"} {
+		t.Run(method, func(t *testing.T) {
+			if _, denied := deniedMethods[method]; !denied {
+				t.Fatalf("%s must be explicitly denied in Web mode", method)
+			}
+			if _, err := dispatcher.Call(method, nil); err == nil {
+				t.Fatalf("%s unexpectedly dispatched through Web RPC", method)
+			}
+		})
+	}
+}
