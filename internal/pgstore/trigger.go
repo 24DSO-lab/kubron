@@ -145,10 +145,14 @@ func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, e
 		`, source.OrganizationID, source.ID, source.KeyID, source.Principal.ID, string(source.State), source.Revision, mutationID, auditEventID, raw, time.Now().UTC())
 	}
 	if err != nil {
-		if pgCode(err) == "23505" {
+		switch pgCode(err) {
+		case "23505", "23514":
 			return trigger.Source{}, trigger.ErrConflict
+		case "23503":
+			return trigger.Source{}, trigger.ErrInvalid
+		default:
+			return trigger.Source{}, trigger.ErrUnavailable
 		}
-		return trigger.Source{}, trigger.ErrUnavailable
 	}
 	if err := tx.Commit(ctx); err != nil {
 		// Commit acknowledgement may be lost. Read the same source key and accept only
