@@ -193,9 +193,9 @@ type Constraints struct {
 	DeniedActions       []ActionRef
 	MaxRisk             uint8
 	RequiredApprovals   []string
-	Budgets             []Budget // legacy v1 limits; retained for stored Policy/Profile compatibility
-	BudgetRules         []BudgetRule `json:",omitempty"`
-	AllowedTimeWindows  []TimeWindow // legacy local-time windows; retained for stored Policy/Profile compatibility
+	Budgets             []Budget         // legacy v1 limits; retained for stored Policy/Profile compatibility
+	BudgetRules         []BudgetRule     `json:",omitempty"`
+	AllowedTimeWindows  []TimeWindow     // legacy local-time windows; retained for stored Policy/Profile compatibility
 	TimeWindowRules     []TimeWindowRule `json:",omitempty"`
 	RequireVerification bool
 	RequireRecovery     bool
