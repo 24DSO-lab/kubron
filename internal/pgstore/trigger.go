@@ -515,6 +515,13 @@ func (b *TriggerBackend) finish(ctx context.Context, orgID, sourceID, triggerID,
 		receipt.FencingEpoch != epoch {
 		return trigger.Receipt{}, trigger.ErrConflict
 	}
+	var dbNow time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&dbNow); err != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	if !receipt.LeaseUntil.After(dbNow) {
+		return trigger.Receipt{}, trigger.ErrConflict
+	}
 	receipt.State = state
 	receipt.ReasonCode = reason
 	receipt.PlanID = planID
