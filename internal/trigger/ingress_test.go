@@ -159,7 +159,7 @@ func fixture(t *testing.T, now time.Time) (*Ingress, ed25519.PrivateKey, Envelop
 
 func TestIngressAcceptAndIdempotentDuplicate(t *testing.T) {
 	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	ingress, _, env, _ := fixture(t, now)
+	ingress, stalePriv, env, _ := fixture(t, now)
 	raw, _ := json.Marshal(env)
 	first, err := ingress.Accept(context.Background(), raw)
 	if err != nil {
@@ -182,7 +182,7 @@ func TestIngressRejectsTamperingAndStaleEvents(t *testing.T) {
 	if _, err := ingress.Accept(context.Background(), raw); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("tampered message: got %v", err)
 	}
-	_, stalePriv, stale, _ := fixture(t, now)
+	stale := env
 	stale.ObservedAt = now.Add(-2 * time.Hour)
 	stale.PayloadDigest = canonicalDigest(stale)
 	stale.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(stalePriv, signingBytes(stale)))
