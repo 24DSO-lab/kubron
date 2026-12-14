@@ -1,6 +1,7 @@
 # ADR-0072: Доверенные события и происхождение Autonomous Runs
 
-- Статус: Proposed
+- Статус: Accepted
+- Принятие: 2026-12-14; архитектор утвердил семантический контракт Phase 6 в рамках PR #388. Конкретные transport/storage/package choices остаются за соответствующими implementation lanes и не могут ослаблять гарантии ADR.
 - Дата: 2026-12-14
 - Область: Phase 6 — Policy-based Autonomy
 - Связано: ADR-0035, ADR-0037, ADR-0042, ADR-0044, ADR-0045, ADR-0046, ADR-0047, ADR-0052, ADR-0056, ADR-0057, ADR-0062, ADR-0068, ADR-0071
