@@ -312,17 +312,17 @@ These semantics apply to Source Registry, Trigger Inbox, Plan creation, Autonomo
 
 ### 4.2 File / Desktop
 
-ADR-0072/0073 explicitly exclude Desktop-local Autonomous triggers and workers in v1. Therefore:
+ADR-0072/0073 exclude Desktop-local Autonomous triggers and workers in v1. The File store is therefore not an authority for accepting triggers, creating Autonomous Runs, enforcing server budgets, evaluating Kill Switch state, or dispatching Actions.
 
-- Do not add a File-backed Autonomous inbox, budget authority, Kill Switch authority or Autonomous worker in this phase.
-- Desktop does not locally execute server-owned Autonomous Runs and cannot claim to be authoritative for server budget/rollout/Kill Switch state.
-- Desktop configuration/observation goes through authenticated server APIs and normal tenant authorization.
-- Existing File-backed Policy/Identity/Authorization/Plan contracts remain intact. Any future File implementation must inject the exact existing phase3file coordinator into all participating domain repositories and use durable atomic replacement/journal semantics; no repository may construct an independent coordinator.
-- Lane B must still provide a File implementation and File/PostgreSQL contract tests for the budget repository's documented storage semantics. File guarantees are single-process only and must use the existing shared phase3file revision coordinator and atomic file persistence. The ledger must serialize reservation/settlement through that existing coordinator and durable atomic replacement; it must not advance the global Plan revision fence for every usage counter update. This File backend is not an Autonomous execution authority in v1 and must not be wired to a Desktop worker.
-- Lane C should provide File contract coverage for versioned control-state persistence where the existing autonomy File repository composition supports it; it must not make File authoritative for server-owned Autonomous dispatch.
-- Trigger Inbox remains PostgreSQL/Web-only in v1 because Desktop-local triggers are excluded.
+- Desktop configuration and observation go through authenticated server APIs and normal tenant authorization.
+- Existing File-backed Policy/Identity/Authorization/Plan contracts remain intact. Any additive File repository must use the exact existing phase3file coordinator and process lock; no repository may construct an independent coordinator.
+- Prompt 3 explicitly requires File/PostgreSQL budget contract tests. Satisfy this with a File contract/reference adapter only if it can be safely composed into the existing File graph. It provides single-process persistence semantics and is not wired to a Desktop worker or treated as Web HA authority.
+- The File budget adapter must serialize its own durable reservation/settlement through the existing shared coordinator and atomic replacement. Usage-counter changes must not advance the global Plan security revision fence for every counter update.
+- If the current File composition cannot host the adapter safely, provide a contract-compatible test adapter and document the limitation; do not introduce a second coordinator or claim unsupported File guarantees.
+- Lane C may provide File contract coverage for configuration/control-state persistence only where supported by the existing autonomy File graph. File never becomes authoritative for server-side Kill Switch or rollout decisions.
+- Trigger Inbox, Autonomous Run creation/execution, authoritative budget accounting, Kill Switch and rollout decisions remain PostgreSQL/Web-only in v1.
 
-This is the only interpretation consistent with the first-version Web-only execution boundary and Lane B's explicit File/PostgreSQL contract-test requirement. If the architect expects File-backed Autonomous execution in Phase 6, ADR-0072/0073 and ADR-0052 must be amended before implementation; it must not be inferred by a lane.
+File contract tests prove only the documented single-process behavior. They do not prove cross-process locking or Web HA. If the architect expects File-backed Autonomous execution in Phase 6, ADR-0072/0073 and ADR-0052 must be amended before implementation; it must not be inferred by a lane.
 
 ## 5. Lane ownership and integration order
 
