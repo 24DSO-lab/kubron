@@ -71,3 +71,14 @@ The following requirements refine the existing immutable Plan/Approval contract 
 7. Approval expiry and append-only revocation are evaluated at Run creation and again before every potential side effect, including the final revalidation after Critical Audit intent. Revocation or expiry before dispatch blocks dispatch. A previously approved Plan cannot be made executable by a new ambient session or a different credential.
 8. Kubernetes credentials, kubeconfig, tokens, secret values and plaintext provider credentials never enter Plan, Run, Step, Evidence or Audit. Only opaque binding references and versions may be persisted. Credentials are resolved inside the trusted backend execution context and are never exposed to Web/Desktop clients or Action inputs/results.
 9. Autonomy Policy/Profile fields already present in the Plan/revision model remain provenance and security facts. They do not authorize autonomous execution in Phase 5; an effective decision other than explicit Assisted execution is denied.
+
+
+## Phase 6 Autonomous Plan creation (proposed 2026-12-14)
+
+1. Phase 5 rule remains unchanged: every Phase 5 Assisted Run requires an explicit authenticated user request. This section adds a separate Phase 6 launch path; it does not weaken or reinterpret Phase 5.
+2. A Phase 6 Autonomous Plan may be drafted only from an authenticated, registered server-side trigger accepted under ADR-0072. Trigger provenance is immutable input, not authorization or approval.
+3. Backend creates a fresh Draft Plan from trusted current facts. Event payload cannot supply executable Action inputs, credentials, Execution Identity, grants, delegation, approval or expanded target scope.
+4. The committed Plan pins the trigger source/event identity and digest, exact target snapshot, Action ID/version, execution identity and credential binding versions, full authorization/policy revision vector, per-Action autonomy decision, risk, budgets, time constraints and approval requirements.
+5. A new trigger cannot mutate, rebind or reuse a committed Plan with different facts. Plan Commit and digest semantics remain unchanged. A new material decision requires a new Plan and new digest.
+6. A trigger does not create an Approval. If the effective Policy or Action contract requires approval, the Autonomous Run remains blocked until the existing exact-Plan Approval requirements are satisfied.
+7. Trigger ingestion, Plan creation and Run creation use tenant-scoped durable idempotency. An ambiguous response is resolved using the same key; it must never be retried with a replacement key to create a second logical launch.

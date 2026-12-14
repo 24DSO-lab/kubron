@@ -1,8 +1,8 @@
 # ADR-0052: Поэтапная реализация и gates для Kubernetes write actions
 
-- Статус: принято; Phase 4 — **Implemented** в `refactor` (PR #368 merged); Phase 5 — **Implemented** (Restricted Assisted Write infrastructure; production Scale **not** enabled; см. «Phase 5 closure»); независимый Security Review Phase 4 — **Accepted**.
+- Статус: принято; Phase 4 — **Implemented**; Phase 5 — **Implemented** (Restricted Assisted Write infrastructure; production Scale **not** enabled); Phase 6 — **Architecture Proposed** (см. ADR-0072/0073); независимый Security Review Phase 4 — **Accepted**.
 - Дата: 2026-11-28
-- Связано: ADR-0035…0051, ADR-0071
+- Связано: ADR-0035…0051, ADR-0071…0073
 
 ## Контекст
 
@@ -274,3 +274,79 @@ Status: **Phase 5 — Implemented.** The independent verification of the final c
 - Authorization model unchanged: local `operate`, technical Grant, Team Delegation or Organization Grant, and five Kubernetes RBAC checks are independent layers. No new Kubron permission was introduced; `write` and `clusters.manage` do not authorize Scale.
 - **Production allowlist: empty (`production.Production().Len() == 0`).** Phase 5 completes the infrastructure; per section 2 it approves zero production write Actions, and enabling `kubernetes.deployment.scale@1` in production remains a separate, explicitly reviewed decision. Legacy direct Scale entry points stay blocked.
 - Autonomous execution, policy-triggered execution and the other non-goals of section 4 are Phase 6 or later and are not started.
+
+
+## Phase 6 — Policy-based Autonomy architecture (proposed 2026-12-14)
+
+### Scope and intent
+
+Phase 6 adds bounded autonomous execution on the existing Policy, immutable Plan and Durable Run foundations. It does not rebuild those foundations and does not make Autonomous a global mode. Observe remains the default. Production Action allowlist remains empty until each exact Action ID/version passes its own risk, authorization, precondition, audit, verification and recovery gate.
+
+### Trigger model
+
+1. First-version Autonomous Runs are initiated only by authenticated, registered trusted server-side events under ADR-0072.
+2. Schedules, periodic tasks, Desktop-local triggers, AI recommendations and direct event-to-Kubernetes dispatch are out of scope.
+3. Trigger is provenance and a reason to evaluate, never a permission/capability. The backend resolves tenant and exact target, selects eligible Action candidates from server-side mapping, creates a fresh Draft Plan, evaluates all constraints, commits an immutable Plan and creates a durable Run.
+4. Trigger payload cannot choose arbitrary Action, credentials, Execution Identity, Grant/Delegation, Approval, tenant or expanded target scope.
+5. Source identity, trigger processor identity and Execution Identity are distinct. Existing ServicePrincipal grants/delegations, target ownership and Kubernetes RBAC remain independently required.
+6. First-version Autonomous execution is server-owned Web Runtime. Desktop may manage supported configuration and observe Runs but does not execute Autonomous Runs against Desktop-local clusters. No Desktop daemon is introduced.
+
+### Enforcement
+
+1. Every Action/Target requires explicit effective Autonomous policy decision and complete provenance. Missing Policy, ambiguity, stale/unavailable revisions, unknown facts or incomplete discovery result in Observe/deny.
+2. All existing Plan digest, approval binding, authorization, identity, credential, target UID, precondition, lease/fencing, Critical Audit, verification and recovery guarantees remain mandatory.
+3. Durable budgets, IANA timezone windows, deny-only Kill Switch and staged rollout are defined by ADR-0073. They are additional restrictions and cannot grant permission.
+4. Budget reservation must be atomic and durable in Web HA. Unknown outcomes do not release reservations until reconciliation.
+5. Kill Switch is checked at the final pre-dispatch security boundary. Its storage or revision uncertainty blocks dispatch. It cannot undo an already dispatched external request.
+6. Autonomous mode does not cancel mandatory per-Action Approval. No automatic retry, compensation or rollback is added.
+
+### Rollout
+
+- Stage 0 — Observe-only, no Autonomous side effects.
+- Stage 1 — Canary on explicitly enumerated exact Targets and reviewed low-risk Action versions, with strict budgets and active Kill Switch.
+- Stage 2 — Controlled expansion through explicit Policy/Profile revisions and reviewed target scope.
+- Percentage/random target rollout is not part of the first version.
+
+### Explicit exclusions
+
+Phase 6 does not include schedules, periodic execution, Desktop-local triggers, cross-cluster orchestration, parent/sub-runs, Goal decomposition, arbitrary shell/kubectl/scripts, dynamic Action plugins, general-purpose automation, automatic rollback or unrestricted Autonomous mode. These remain outside scope or belong to Phase 7 and later decisions.
+
+### Entry criteria
+
+Before implementation begins:
+
+1. ADR-0072 and ADR-0073 are accepted after architecture review.
+2. Existing Policy/Plan/Run contracts are reconciled with Phase 6; no unresolved conflict remains with ADR-0042/0044/0045/0046/0047/0056/0057/0062/0068/0071.
+3. Trigger source trust, ServicePrincipal mapping, tenant-scoped deduplication and exact Target resolution contracts are testable.
+4. Budget atomicity, unknown-outcome accounting, timezone/DST semantics, Kill Switch authority and dispatch race semantics are specified.
+5. Shared interfaces and persistence consistency boundaries are frozen before parallel implementation lanes.
+6. No production Action is enabled merely by accepting the architecture ADRs.
+
+### Exit criteria
+
+Phase 6 is complete only when all applicable evidence is present:
+
+1. Contract/property tests for trigger authentication, source revocation, tenant isolation, payload digest conflict, replay, stale and out-of-order events, deduplication races and ambiguous storage outcomes.
+2. Tests proving event payload cannot select arbitrary Action, credential, identity, tenant or expanded target scope.
+3. End-to-end tests proving trigger → fresh Plan → immutable Commit → durable Run; no direct dispatch path exists.
+4. Tests proving per-Action Autonomous evaluation, restrictive policy inheritance, revision revalidation, missing-policy Observe and required-Approval enforcement.
+5. Durable budget tests across concurrent Web workers, restart, duplicate processing, retry, Unknown and reconciliation; no double reservation or premature refund.
+6. Deterministic time-window tests including timezone validation and DST gap/fold.
+7. Kill Switch tests for every scope, stale/unavailable storage, revision races and the defined dispatch linearization boundary.
+8. Action-specific allowlist, risk, precondition, Critical Audit-before-dispatch, independent verification, failure injection and Unknown recovery evidence for every enabled Action.
+9. Web HA restart/reconnect and Desktop/Web configuration/observation authorization tests; no Desktop daemon and no Desktop-local Autonomous execution in this phase.
+10. Security review, tenant isolation review, complete CI and explicit evidence that kill/disable controls work.
+11. Staged rollout evidence: Observe-only first, explicit Canary target list, measurable stop criteria and controlled expansion.
+12. ADR status is changed to Implemented only after review, verified integration and CI. Phase completion does not automatically enable any additional Action.
+
+### Implementation lanes (to be finalized after Architecture Freeze)
+
+- Lane A — Trusted trigger ingress, source registry, durable inbox and deduplication.
+- Lane B — Budget ledger and deterministic time-window enforcement.
+- Lane C — Kill Switch and staged rollout controls.
+- Lane D — Plan/Run/SecurityGate integration and shared enforcement contracts.
+- Lane E — Web Runtime integration and HA behavior.
+- Lane F — Desktop configuration/observation parity; no local Autonomous worker.
+- Lane G — Integrated acceptance, failure injection and security review.
+
+A/B/C may proceed in parallel only after shared semantic and persistence contracts are accepted. D depends on A/B/C. E/F depend on D's frozen interfaces. G integrates all lanes. Exact package/file ownership must be recorded before parallel implementation.
