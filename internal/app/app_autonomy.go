@@ -5,7 +5,9 @@ package app
 
 import (
 	"log/slog"
+	"time"
 
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -19,7 +21,10 @@ import (
 //   - actor строится только из серверной сессии вида (autonomyActor), а не из аргументов клиента; Access дополнительно
 //     сверяет его с той же сессией, поэтому actor чужой сессии или корня полномочий не получает;
 //   - Kubernetes-мутаций, Plan/Approval/Run, leases и планировщика здесь нет: Phase 2 остаётся read-only относительно
-//     кластера, а публичных RPC/UI-методов для Autonomy ADR-0058 не предусматривает, поэтому их нет и здесь.
+//     кластера. Управление Kill Switch и окнами rollout (ADR-0073 Lane C) — authz-охраняемые методы KillSwitch,
+//     EnableRollout, DisableRollout: они делегируют во вложенный Kill Switch вида, а актер и момент берутся
+//     сервером из сессии, а не из аргументов клиента. Реплицированное хранилище не подключается на этом шаге
+//     (состояние в памяти, см. App.killSwitch).
 //
 // Сервис принадлежит виду так же, как Target Service: корневой экземпляр (десктоп и общий процесс сервера) и каждый
 // вид веб-сессии собирают свой сервис; это лёгкие обёртки над общими хранилищами.
@@ -63,4 +68,48 @@ func (a *App) autonomyActor() (autonomy.Actor, error) {
 		return autonomy.Actor{}, autonomy.ErrForbidden
 	}
 	return autonomy.Actor{Kind: autonomy.ActorUser, ID: id}, nil
+}
+
+// KillSwitch включает (active == true) или выключает «красную кнопку» для scope (ADR-0073 §4 §2–3).
+// Требуется право clusters.manage: переключатель действует на все цели, а не на одну сессию.
+// Актор и момент берутся из сессии вида и серверных часов — клиент не может подменить их.
+// Возвращает новую ревизию состояния scope.
+func (a *App) KillSwitch(scope autonomy.KillSwitchScope, active bool, reason string) (uint64, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return 0, err
+	}
+	actor, err := a.autonomyActor()
+	if err != nil {
+		return 0, err
+	}
+	return a.killSwitch.SetKillSwitch(a.baseContext(), scope, active, actor, time.Now(), reason)
+}
+
+// EnableRollout открывает временное окно отработки для scope (ADR-0073 §4 §4–5).
+// expiresAt ограничивает окно по времени, maxInitiations — числом запусков (0 — без лимита count;
+// хотя бы один из двух должен быть задан). Окно действует только пока переключатель включён.
+// Возвращает новую ревизию состояния scope.
+func (a *App) EnableRollout(scope autonomy.KillSwitchScope, expiresAt time.Time, maxInitiations uint64, reason string) (uint64, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return 0, err
+	}
+	actor, err := a.autonomyActor()
+	if err != nil {
+		return 0, err
+	}
+	return a.killSwitch.EnableRollout(a.baseContext(), scope, actor, time.Now(), expiresAt, maxInitiations, reason)
+}
+
+// DisableRollout закрывает окно отработки для scope (ADR-0073 §4 §5).
+// Ошибка ErrRolloutNotActive, если для scope нет открытого окна.
+// Возвращает новую ревизию состояния scope.
+func (a *App) DisableRollout(scope autonomy.KillSwitchScope, reason string) (uint64, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return 0, err
+	}
+	actor, err := a.autonomyActor()
+	if err != nil {
+		return 0, err
+	}
+	return a.killSwitch.DisableRollout(a.baseContext(), scope, actor, time.Now(), reason)
 }

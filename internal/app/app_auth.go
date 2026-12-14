@@ -15,6 +15,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/signin"
@@ -120,6 +121,7 @@ func OpenSessionView(root *App, source string) (*App, error) {
 		k8sMgr:     root.k8sMgr.ForSession(),
 		conn:       signin.NewState(), // входы принадлежат сессии
 		desktopSSO: &desktopSSOState{settings: defaultDesktopSSOSettings()},
+		killSwitch: autonomy.NewKillSwitch(), // у вида своё состояние Kill Switch, корень не наследуется
 	}
 	v.k8sMgr.SetNotifier(nil) // события пойдут владельцу после BindView; до входа адресата нет
 	v.pfMgr = k8s.NewSessionPortForwardManager(v.k8sMgr)

@@ -31,6 +31,7 @@ var appFieldOwners = map[string]fieldOwner{
 	"k8sMgr": ownerView, "pfMgr": ownerView, "auth": ownerView, "conn": ownerView, "desktopSSO": ownerView,
 	"sessionID": ownerView, "base": ownerView, "cancel": ownerView,
 	"target": ownerView, "targetErr": ownerView, "autonomy": ownerView, "autonomyErr": ownerView,
+	"killSwitch":  ownerView,
 	"planService": ownerView, "planErr": ownerView, "webPlan": ownerView, "sessionView": ownerView,
 	"planCtx": ownerView, "planCancel": ownerView,
 }

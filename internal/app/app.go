@@ -52,6 +52,9 @@ type App struct {
 	// собран. Принадлежит виду по той же причине, что и target. См. initAutonomy.
 	autonomy    *autonomy.Service
 	autonomyErr error
+	// killSwitch — «красная кнопка» и окна rollout вида (ADR-0073 Lane C). Состояние в памяти;
+	// реплицированное хранилище добавляется отдельно с enforcement-лейном Security Gate.
+	killSwitch *autonomy.KillSwitch
 
 	// planService is the Desktop/File immutable planning service. It remains unavailable unless
 	// the shared Phase 3 graph, built-in catalog, local session and trusted facts resolver are ready.
@@ -90,6 +93,7 @@ func NewApp(p Platform) *App {
 		rev:        &revocations{},
 		bugReport:  newBugReportService(),
 		desktopSSO: &desktopSSOState{settings: defaultDesktopSSOSettings()},
+		killSwitch: autonomy.NewKillSwitch(),
 	}
 	a.pfMgr.SetObserver(a.portForwardObserver())
 	a.configureTerminals()

@@ -10,7 +10,9 @@ import (
 	"go/token"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -176,5 +178,138 @@ func TestAutonomyWiringHasNoKubernetesWriteOrExecutionPath(t *testing.T) {
 				t.Errorf("app_autonomy.go imports %q: Phase 2 wiring must not reach it", path)
 			}
 		}
+	}
+}
+
+func localKillScope() autonomy.KillSwitchScope {
+	return autonomy.KillSwitchScope{Kind: autonomy.KillScopeOrganization, OrganizationID: target.LocalOrgID}
+}
+
+func appLoggedInAsAdmin(t *testing.T) *App {
+	t.Helper()
+	a := startedDesktop(t)
+	if _, err := a.auth.Setup("admin", testPass); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Login("admin", testPass); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestAppKillSwitchRequiresSessionAndAuthz(t *testing.T) {
+	a := startedDesktop(t) // без входа: authz отказывает до любой работы с переключателем
+	calls := map[string]func() (uint64, error){
+		"KillSwitch": func() (uint64, error) { return a.KillSwitch(localKillScope(), true, "reason") },
+		"EnableRollout": func() (uint64, error) {
+			return a.EnableRollout(localKillScope(), time.Now().Add(time.Hour), 0, "reason")
+		},
+		"DisableRollout": func() (uint64, error) { return a.DisableRollout(localKillScope(), "reason") },
+	}
+	for name, call := range calls {
+		rev, err := call()
+		if rev != 0 || err == nil || !errors.Is(err, auth.ErrNotAuthenticated) {
+			t.Errorf("%s без сессии = %d, %v; want revision 0 and auth.ErrNotAuthenticated", name, rev, err)
+		}
+	}
+}
+
+func TestAppKillSwitchLifecycle(t *testing.T) {
+	a := appLoggedInAsAdmin(t)
+	scope := localKillScope()
+
+	st, rev, err := a.killSwitch.State(scope)
+	if err != nil || rev != 0 || st.Active || st.Rollout.Enabled {
+		t.Fatalf("default state = %+v, rev %d, err %v; want off and closed", st, rev, err)
+	}
+
+	revOn, err := a.KillSwitch(scope, true, "incident response")
+	if err != nil || revOn != 1 {
+		t.Fatalf("KillSwitch on = %d, %v; want revision 1", revOn, err)
+	}
+	st, rev, err = a.killSwitch.State(scope)
+	if err != nil || rev != 1 || !st.Active || st.Actor.ID == "" || st.Reason != "incident response" {
+		t.Fatalf("state after on = %+v, rev %d, err %v", st, rev, err)
+	}
+
+	if revOff, err := a.KillSwitch(scope, false, "resolved"); err != nil || revOff != 2 {
+		t.Fatalf("KillSwitch off = %d, %v; want revision 2", revOff, err)
+	}
+
+	expires := time.Now().Add(24 * time.Hour)
+	revRollout, err := a.EnableRollout(scope, expires, 10, "forced execution window")
+	if err != nil || revRollout != 3 {
+		t.Fatalf("EnableRollout = %d, %v; want revision 3", revRollout, err)
+	}
+	st, _, err = a.killSwitch.State(scope)
+	if err != nil || !st.Rollout.Enabled || st.Rollout.MaxInitiations != 10 {
+		t.Fatalf("rollout state = %+v, err %v", st, err)
+	}
+	if _, err := a.DisableRollout(scope, "window closed"); err != nil {
+		t.Fatalf("DisableRollout = %v", err)
+	}
+	if _, err := a.DisableRollout(scope, "again"); !errors.Is(err, autonomy.ErrRolloutNotActive) {
+		t.Fatalf("DisableRollout twice = %v; want ErrRolloutNotActive", err)
+	}
+}
+
+func TestAppRolloutRejectsUnboundedAndExpiredWindows(t *testing.T) {
+	a := appLoggedInAsAdmin(t)
+	scope := localKillScope()
+
+	if _, err := a.EnableRollout(scope, time.Time{}, 0, "unbounded"); err == nil {
+		t.Fatal("unbounded rollout window must be rejected")
+	}
+	if _, err := a.EnableRollout(scope, time.Now().Add(-time.Hour), 5, "past"); err == nil || err.Error() != "rollout expires_at must be in the future" {
+		t.Fatalf("past expires_at = %v; want domain message", err)
+	}
+	// Ограничение только по числу запусков — допустимо.
+	if rev, err := a.EnableRollout(scope, time.Time{}, 3, "count-limited"); err != nil || rev == 0 {
+		t.Fatalf("count-limited rollout = %d, %v; want success", rev, err)
+	}
+}
+
+func TestAppKillSwitchRejectsInvalidScope(t *testing.T) {
+	a := appLoggedInAsAdmin(t)
+	for name, scope := range map[string]autonomy.KillSwitchScope{
+		"zero scope":              {},
+		"unknown kind":            {Kind: autonomy.KillScopeKind("nope")},
+		"organization without id": {Kind: autonomy.KillScopeOrganization},
+	} {
+		if _, err := a.KillSwitch(scope, true, "reason"); err == nil {
+			t.Errorf("%s: KillSwitch accepted invalid scope", name)
+		}
+		if _, err := a.EnableRollout(scope, time.Now().Add(time.Hour), 1, "reason"); err == nil {
+			t.Errorf("%s: EnableRollout accepted invalid scope", name)
+		}
+		if _, err := a.DisableRollout(scope, "reason"); err == nil {
+			t.Errorf("%s: DisableRollout accepted invalid scope", name)
+		}
+	}
+}
+
+func TestAppKillSwitchViewsOwnIndependentState(t *testing.T) {
+	root := appLoggedInAsAdmin(t)
+	v1 := openSessionViewT(t, root, "198.51.100.1")
+	v2 := openSessionViewT(t, root, "198.51.100.2")
+	scope := localKillScope()
+	for _, v := range []*App{v1, v2} {
+		if _, err := v.Login("admin", testPass); err != nil {
+			t.Fatalf("view login = %v", err)
+		}
+	}
+
+	if rev, err := v1.KillSwitch(scope, true, "view-only block"); err != nil || rev != 1 {
+		t.Fatalf("v1 KillSwitch on = %d, %v; want revision 1", rev, err)
+	}
+	st, rev, err := v1.killSwitch.State(scope)
+	if err != nil || rev != 1 || !st.Active {
+		t.Fatalf("v1 state = %+v, rev %d, err %v", st, rev, err)
+	}
+	if st, _, err := v2.killSwitch.State(scope); err != nil || st.Active {
+		t.Fatalf("v2 state must stay off: %+v, %v", st, err)
+	}
+	if st, _, err := root.killSwitch.State(scope); err != nil || st.Active {
+		t.Fatalf("root state must stay off: %+v, %v", st, err)
 	}
 }
