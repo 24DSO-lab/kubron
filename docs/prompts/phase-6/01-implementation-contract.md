@@ -1112,18 +1112,27 @@ Phase 6 does not enable, add, or expand the production Action allowlist. The pro
 | D-13 | Budget reservation transaction integration | Run creation + concurrent reservation atomic; dispatch boundary + attempt consume/hold + Kill Switch + Step CAS atomic. | Architectural approval | Architect + Lane B/D/E. |
 | D-14 | Migration allocation | One integrator assigns contiguous versions starting after 0031; no parallel numbering. | Integration decision | Lane E integrator assigns contiguous versions after reviewing the complete migration set; lane owners coordinate dependencies. This is not an architect approval gate. |
 
+## 16.4 Recorded architectural approval
+
+On 2026-12-14 the architect approved D-01–D-13 as written in this register, including the common ImpactContract schema/principles in D-06; ratified D-09 within the deterministic-time compatibility boundary; and accepted G-01 and the A–G ownership/dependency table in §9. ADR-0072 and ADR-0073 were moved to Accepted.
+
+D-14 is deliberately not included in this architectural approval: the Lane E integrator assigns contiguous migration versions after reviewing the complete migration set. Lane-owned implementation details remain subject to the constraints and ratification requirements already stated above.
+
+This approval does not enable any production Action. The Phase 6 production Action allowlist remains empty.
+
 ### 16.3 Approval status
 
-Until the architect resolves the decisions explicitly marked as architectural approval gates, accepts G-01, and accepts ADR-0072/0073:
+**Architectural approval recorded: 2026-12-14.** The architect approved the Phase 6 semantic contract and the architectural formulations D-01–D-13, ratified D-09 within its stated compatibility boundary, and accepted delivery gate G-01 (the A–G ownership/dependency table in §9). ADR-0072 and ADR-0073 are Accepted.
 
-- this document remains Proposed;
-- no implementation lane is authorized to create production behavior;
-- no SQL migration is authorized;
-- no public RPC/API is authorized;
-- no production Action allowlist entry is authorized;
-- Phase 5 semantics remain unchanged.
+D-14 remains an integration decision owned by the Lane E integrator: contiguous migration versions are assigned after reviewing the complete migration set. This does not block architectural freeze approval.
 
-Approval of the contract is not approval to enable autonomous Kubernetes side effects. Per-Action production allowlist review remains a separate decision.
+Accordingly, this document is **Accepted as the Phase 6 implementation contract**. Approval authorizes implementation lanes to proceed within the frozen contracts and ownership/dependency order; it does not authorize production Autonomous side effects or production Action admission.
+
+The following restrictions remain in force:
+
+- no production Action is enabled or added to the allowlist during Phase 6;
+- no implementation may weaken Phase 5 semantics or the existing authorization, audit, fencing, verification, and recovery guarantees;
+- production Action admission, if considered after Phase 6, requires a separate exact-version ImpactContract, security-evidence, and allowlist review.
 
 ## 17. Final freeze checklist
 
@@ -1145,7 +1154,7 @@ Approval of the contract is not approval to enable autonomous Kubernetes side ef
 - [ ] File guarantees are not misrepresented as Web HA guarantees.
 - [ ] Web Runtime owns Autonomous execution; Desktop has no local worker/daemon.
 - [ ] Production Action allowlist remains empty throughout Phase 6 as an immutable scope invariant (not a per-Action approval decision).
-- [ ] Architectural-approval decisions resolved and ADR-0072/0073 accepted or explicitly revised before A–G implementation begins; Lane and integration decisions are recorded by their designated owners and ratified where the register requires it.
+- [x] Architect approved D-01–D-13 in their stated architectural formulations; D-09 ratified within its compatibility boundary; G-01 accepted; ADR-0072/0073 Accepted (2026-12-14). D-14 remains assigned to the Lane E integrator. Lane/integration decisions must still be recorded by their designated owners where required.
 
 ---
 
