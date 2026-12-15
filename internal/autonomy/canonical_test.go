@@ -308,7 +308,8 @@ func TestCanonicalEncodingIsBoundarySafe(t *testing.T) {
 	if canonicalBudgetRule(a) == canonicalBudgetRule(b) {
 		t.Fatal("field boundary shift collided")
 	}
-	if canonicalBudgetRule(canonBudget("x", 1, nil)) != canonicalBudgetRule(canonBudget("x", 1, nil)) {
+	first, second := canonBudget("x", 1, nil), canonBudget("x", 1, nil)
+	if canonicalBudgetRule(first) != canonicalBudgetRule(second) {
 		t.Fatal("equal rules encode differently")
 	}
 }
