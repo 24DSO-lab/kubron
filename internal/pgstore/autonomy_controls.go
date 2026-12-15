@@ -1,0 +1,771 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package pgstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"sort"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
+)
+
+// Authoritative Kill Switch и rollout на PostgreSQL (ADR-0073 §4–5, контракт Phase 6 §10.10).
+//
+// Консистентность. Состояние живёт только в БД, общей для всех пользователей, веб-сессий и реплик; процессного
+// кэша нет. Каждая запись и каждая проверка dispatch сначала берёт transaction-scoped advisory-блокировку точного
+// канонического ключа scope — в том числе для scope, у которого строки ещё нет (SELECT FOR UPDATE по отсутствующей
+// строке порядок не задаёт). Порядок захвата: deployment → Organization → Cluster → Action → rollout. Строка и её
+// запись в неудаляемой истории пишутся в одной транзакции (head + history), ревизия растёт ровно на единицу.
+//
+// Линеаризация dispatch. GuardDispatchTx вызывается ВНУТРИ транзакции dispatch boundary (владелец — Lane D) до
+// остальных классов блокировок и до fenced CAS Step marker; блокировки держатся до commit/rollback этой транзакции.
+// Активация, получившая блокировку раньше, видна dispatch и запрещает его; dispatch, получивший её раньше, находится
+// в порядке ДО активации и уже пересёк границу. Запрос, ушедший во внешний Kubernetes API, не отзывается.
+//
+// Ошибка, таймаут (в том числе lock_timeout), неподтверждённый commit и повреждённая строка — ErrUnavailable без
+// текста драйвера. Схема — предложение для Lane E: internal/pgstore/proposals (в активную последовательность
+// миграций не входит).
+
+// controlLockTimeout — предел ожидания блокировки scope; переменная только ради теста таймаута.
+var controlLockTimeout = "10s"
+
+// AutonomyControls — PostgreSQL-реализации хранилищ control-состояния.
+type AutonomyControls struct {
+	KillSwitches *KillSwitchRepository
+	Rollouts     *RolloutRepository
+	Reader       *ControlsObserver
+}
+
+// AutonomyControls возвращает репозитории Kill Switch и rollout поверх единственного пула Store.
+func (s *Store) AutonomyControls() *AutonomyControls {
+	return &AutonomyControls{
+		KillSwitches: &KillSwitchRepository{s: s},
+		Rollouts:     &RolloutRepository{s: s},
+		Reader:       &ControlsObserver{s: s},
+	}
+}
+
+// KillSwitchRepository реализует autonomy.KillSwitchStore.
+type KillSwitchRepository struct{ s *Store }
+
+// RolloutRepository реализует autonomy.RolloutStore.
+type RolloutRepository struct{ s *Store }
+
+// ControlsObserver реализует autonomy.ControlsReader.
+type ControlsObserver struct{ s *Store }
+
+var (
+	_ autonomy.KillSwitchStore = (*KillSwitchRepository)(nil)
+	_ autonomy.RolloutStore    = (*RolloutRepository)(nil)
+	_ autonomy.ControlsReader  = (*ControlsObserver)(nil)
+)
+
+// lockTarget — одна advisory-блокировка: порядок захвата (rank, key) и 64-битный ключ.
+type lockTarget struct {
+	rank int
+	key  string
+}
+
+// controlLockID выводит знаковый 64-битный ключ из domain-separated хэша канонического ключа. Коллизия приведёт
+// лишь к лишней сериализации; обход невозможен: строка сверяется с каноническим ключом после захвата.
+func controlLockID(key string) int64 {
+	sum := sha256.Sum256([]byte("kubron/autonomy-control/v1\x00" + key))
+	return int64(binary.BigEndian.Uint64(sum[:8]))
+}
+
+// beginControlTx настраивает транзакцию: ожидание блокировки ограничено, чтобы зависший конкурент приводил к
+// запрету, а не к бесконечному ожиданию.
+func setControlTimeouts(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, controlLockTimeout)
+	return err
+}
+
+// lockControlScopes берёт advisory-блокировки в детерминированном порядке; одинаковые ключи — один раз.
+func lockControlScopes(ctx context.Context, tx pgx.Tx, targets []lockTarget) error {
+	sort.SliceStable(targets, func(i, j int) bool {
+		if targets[i].rank != targets[j].rank {
+			return targets[i].rank < targets[j].rank
+		}
+		return targets[i].key < targets[j].key
+	})
+	seen := map[int64]bool{}
+	for _, t := range targets {
+		id := controlLockID(t.key)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, id); err != nil {
+			return autonomy.ErrUnavailable
+		}
+	}
+	return nil
+}
+
+// controlErr сводит любую не доменную ошибку к ErrUnavailable.
+func controlErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, autonomy.ErrConflict), errors.Is(err, autonomy.ErrNotFound), errors.Is(err, autonomy.ErrInvalid),
+		errors.Is(err, autonomy.ErrKillSwitchActive), errors.Is(err, autonomy.ErrKillSwitchStale),
+		errors.Is(err, autonomy.ErrControlsUnproven), errors.Is(err, autonomy.ErrRolloutDenied):
+		return err
+	default:
+		return autonomy.ErrUnavailable
+	}
+}
+
+func controlsInTx(ctx context.Context, s *Store, fn func(tx pgx.Tx) error) error {
+	if s == nil || s.pool == nil {
+		return autonomy.ErrUnavailable
+	}
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+	err := autonomyInTx(ctx, s, func(tx pgx.Tx) error {
+		if err := setControlTimeouts(ctx, tx); err != nil {
+			return autonomy.ErrUnavailable
+		}
+		return controlErr(fn(tx))
+	})
+	return controlErr(err)
+}
+
+// ---- Kill Switch --------------------------------------------------------------------------------------------
+
+const killSelect = `SELECT scope_kind, deployment_id, organization_id, cluster_id, action_id, action_version, active, revision,
+	actor_kind, actor_id, reason_code, audit_event_id, updated_at FROM autonomy_kill_switches WHERE scope_key = $1`
+
+const (
+	killSelectShare  = killSelect + ` FOR SHARE`
+	killSelectUpdate = killSelect + ` FOR UPDATE`
+)
+
+type rowQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func scanKill(row pgx.Row, want autonomy.KillSwitchScope) (autonomy.KillSwitchRecord, error) {
+	var (
+		kind, dep, org, cluster, action, actorKind, actorID, reason, event string
+		version, rev                                                       int64
+		active                                                             bool
+		at                                                                 time.Time
+	)
+	if err := row.Scan(&kind, &dep, &org, &cluster, &action, &version, &active, &rev, &actorKind, &actorID, &reason, &event, &at); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return autonomy.KillSwitchRecord{}, autonomy.ErrNotFound
+		}
+		return autonomy.KillSwitchRecord{}, autonomy.ErrUnavailable
+	}
+	rec := autonomy.KillSwitchRecord{
+		Scope: autonomy.KillSwitchScope{Kind: autonomy.KillScopeKind(kind), DeploymentID: dep, OrganizationID: org,
+			ClusterID: cluster, ActionID: action, ActionVersion: uint64(version)},
+		Active: active, Revision: uint64(rev), Actor: autonomy.Actor{Kind: actorKind, ID: actorID},
+		At: at.UTC(), ReasonCode: reason, AuditEventID: event,
+	}
+	// Строка обязана описывать ровно запрошенный scope: расхождение — повреждение, а не «нет записи».
+	if version < 0 || rev < 0 || rec.Validate() != nil || rec.Scope != want {
+		return autonomy.KillSwitchRecord{}, autonomy.ErrUnavailable
+	}
+	return rec, nil
+}
+
+func initialKill(scope autonomy.KillSwitchScope) autonomy.KillSwitchRecord {
+	return autonomy.KillSwitchRecord{Scope: scope}
+}
+
+// readKillLocked читает состояние scope; вызывать только после захвата advisory-блокировки scope.
+func readKillLocked(ctx context.Context, q rowQuerier, scope autonomy.KillSwitchScope, forUpdate bool) (autonomy.KillSwitchRecord, error) {
+	query := killSelectShare
+	if forUpdate {
+		query = killSelectUpdate
+	}
+	rec, err := scanKill(q.QueryRow(ctx, query, scope.Key()), scope)
+	if errors.Is(err, autonomy.ErrNotFound) {
+		return initialKill(scope), nil // под блокировкой scope «нет строки» означает «ни разу не менялся»
+	}
+	return rec, err
+}
+
+// Apply реализует autonomy.KillSwitchStore.
+func (r *KillSwitchRepository) Apply(ctx context.Context, cmd autonomy.KillSwitchCommand) (autonomy.KillSwitchRecord, error) {
+	if err := cmd.Validate(); err != nil {
+		return autonomy.KillSwitchRecord{}, err
+	}
+	var out autonomy.KillSwitchRecord
+	err := controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		if err := lockControlScopes(ctx, tx, []lockTarget{{cmd.Scope.LockRank(), cmd.Scope.Key()}}); err != nil {
+			return err
+		}
+		// Идемпотентность по EventID: повтор той же команды возвращает зафиксированную запись.
+		var prevKey string
+		var prevRev int64
+		switch err := tx.QueryRow(ctx, `SELECT scope_key, revision FROM autonomy_kill_switch_history WHERE audit_event_id = $1`, cmd.EventID).Scan(&prevKey, &prevRev); {
+		case err == nil:
+			rec, err := historyKill(ctx, tx, cmd.Scope, uint64(prevRev))
+			if err != nil {
+				return err
+			}
+			if prevKey != cmd.Scope.Key() || rec.Active != cmd.Active || rec.Actor != cmd.Actor || rec.ReasonCode != cmd.ReasonCode {
+				return autonomy.ErrConflict
+			}
+			out = rec
+			return nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return autonomy.ErrUnavailable
+		}
+		cur, err := readKillLocked(ctx, tx, cmd.Scope, true)
+		if err != nil {
+			return err
+		}
+		if cur.Revision != cmd.ExpectedRevision || cur.Active == cmd.Active {
+			return autonomy.ErrConflict // устаревшая ревизия либо переход в то же состояние
+		}
+		var now time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			return autonomy.ErrUnavailable
+		}
+		next := cur.Revision + 1
+		sc := cmd.Scope
+		if cur.Revision == 0 {
+			_, err = tx.Exec(ctx, `
+				INSERT INTO autonomy_kill_switches (scope_key, scope_kind, deployment_id, organization_id, cluster_id, action_id,
+					action_version, active, revision, actor_kind, actor_id, reason_code, audit_event_id, updated_at)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+				sc.Key(), string(sc.Kind), sc.DeploymentID, sc.OrganizationID, sc.ClusterID, sc.ActionID, int64(sc.ActionVersion),
+				cmd.Active, int64(next), cmd.Actor.Kind, cmd.Actor.ID, cmd.ReasonCode, cmd.EventID, now)
+		} else {
+			_, err = tx.Exec(ctx, `
+				UPDATE autonomy_kill_switches SET active = $2, revision = $3, actor_kind = $4, actor_id = $5,
+					reason_code = $6, audit_event_id = $7, updated_at = $8
+				WHERE scope_key = $1 AND revision = $9`,
+				sc.Key(), cmd.Active, int64(next), cmd.Actor.Kind, cmd.Actor.ID, cmd.ReasonCode, cmd.EventID, now, int64(cur.Revision))
+		}
+		if err != nil {
+			return autonomy.ErrUnavailable
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO autonomy_kill_switch_history (scope_key, revision, active, actor_kind, actor_id, reason_code, audit_event_id, recorded_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			sc.Key(), int64(next), cmd.Active, cmd.Actor.Kind, cmd.Actor.ID, cmd.ReasonCode, cmd.EventID, now); err != nil {
+			return autonomy.ErrUnavailable
+		}
+		out = autonomy.KillSwitchRecord{Scope: sc, Active: cmd.Active, Revision: next, Actor: cmd.Actor,
+			At: now.UTC(), ReasonCode: cmd.ReasonCode, AuditEventID: cmd.EventID}
+		return nil
+	})
+	if err != nil {
+		return autonomy.KillSwitchRecord{}, err
+	}
+	return out, nil
+}
+
+func historyKill(ctx context.Context, q rowQuerier, scope autonomy.KillSwitchScope, rev uint64) (autonomy.KillSwitchRecord, error) {
+	var (
+		active                         bool
+		actorKind, actorID, reason, ev string
+		at                             time.Time
+	)
+	err := q.QueryRow(ctx, `
+		SELECT active, actor_kind, actor_id, reason_code, audit_event_id, recorded_at
+		FROM autonomy_kill_switch_history WHERE scope_key = $1 AND revision = $2`, scope.Key(), int64(rev)).
+		Scan(&active, &actorKind, &actorID, &reason, &ev, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return autonomy.KillSwitchRecord{}, autonomy.ErrNotFound
+	}
+	if err != nil {
+		return autonomy.KillSwitchRecord{}, autonomy.ErrUnavailable
+	}
+	rec := autonomy.KillSwitchRecord{Scope: scope, Active: active, Revision: rev, Actor: autonomy.Actor{Kind: actorKind, ID: actorID},
+		At: at.UTC(), ReasonCode: reason, AuditEventID: ev}
+	if rec.Validate() != nil {
+		return autonomy.KillSwitchRecord{}, autonomy.ErrUnavailable
+	}
+	return rec, nil
+}
+
+// Read реализует autonomy.KillSwitchStore: чтение под блокировкой scope (порядок относительно писателей определён).
+func (r *KillSwitchRepository) Read(ctx context.Context, scope autonomy.KillSwitchScope) (autonomy.KillSwitchRecord, error) {
+	if err := scope.Validate(); err != nil {
+		return autonomy.KillSwitchRecord{}, err
+	}
+	var out autonomy.KillSwitchRecord
+	err := controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		if err := lockControlScopes(ctx, tx, []lockTarget{{scope.LockRank(), scope.Key()}}); err != nil {
+			return err
+		}
+		rec, err := readKillLocked(ctx, tx, scope, false)
+		out = rec
+		return err
+	})
+	if err != nil {
+		return autonomy.KillSwitchRecord{}, err
+	}
+	return out, nil
+}
+
+// ByEvent реализует autonomy.KillSwitchStore.
+func (r *KillSwitchRepository) ByEvent(ctx context.Context, scope autonomy.KillSwitchScope, eventID string) (autonomy.KillSwitchRecord, error) {
+	if err := scope.Validate(); err != nil {
+		return autonomy.KillSwitchRecord{}, err
+	}
+	var out autonomy.KillSwitchRecord
+	err := controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		var rev int64
+		err := tx.QueryRow(ctx, `SELECT revision FROM autonomy_kill_switch_history WHERE scope_key = $1 AND audit_event_id = $2`,
+			scope.Key(), eventID).Scan(&rev)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return autonomy.ErrNotFound
+		}
+		if err != nil {
+			return autonomy.ErrUnavailable
+		}
+		out, err = historyKill(ctx, tx, scope, uint64(rev))
+		return err
+	})
+	if err != nil {
+		return autonomy.KillSwitchRecord{}, err
+	}
+	return out, nil
+}
+
+// History реализует autonomy.KillSwitchStore.
+func (r *KillSwitchRepository) History(ctx context.Context, scope autonomy.KillSwitchScope, after uint64, limit int) ([]autonomy.KillSwitchRecord, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if limit < 1 || limit > 500 {
+		return nil, autonomy.ErrInvalid
+	}
+	var out []autonomy.KillSwitchRecord
+	err := controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT revision FROM autonomy_kill_switch_history
+			WHERE scope_key = $1 AND revision > $2 ORDER BY revision LIMIT $3`, scope.Key(), int64(after), limit)
+		if err != nil {
+			return autonomy.ErrUnavailable
+		}
+		var revs []int64
+		for rows.Next() {
+			var v int64
+			if rows.Scan(&v) != nil {
+				rows.Close()
+				return autonomy.ErrUnavailable
+			}
+			revs = append(revs, v)
+		}
+		rows.Close()
+		if rows.Err() != nil {
+			return autonomy.ErrUnavailable
+		}
+		for _, v := range revs {
+			rec, err := historyKill(ctx, tx, scope, uint64(v))
+			if err != nil {
+				return err
+			}
+			out = append(out, rec)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ---- Rollout ------------------------------------------------------------------------------------------------
+
+type rolloutDoc struct {
+	Stage           string      `json:"stage"`
+	Actions         []actionDoc `json:"actions"`
+	Targets         []targetDoc `json:"targets"`
+	ProfileID       string      `json:"profile_id"`
+	ProfileRevision uint64      `json:"profile_revision"`
+	MaxFailedSteps  uint32      `json:"max_failed_steps"`
+	MaxUnknown      uint32      `json:"max_unknown_outcomes"`
+	WindowSeconds   uint32      `json:"window_seconds"`
+}
+
+type actionDoc struct {
+	ID      string `json:"id"`
+	Version uint64 `json:"version"`
+}
+
+type targetDoc struct {
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	UID       string `json:"uid"`
+}
+
+func encodeRollout(c autonomy.RolloutConfig) rolloutDoc {
+	d := rolloutDoc{Stage: string(c.Stage), Actions: []actionDoc{}, Targets: []targetDoc{}, ProfileID: c.Basis.ProfileID,
+		ProfileRevision: c.Basis.ProfileRevision, MaxFailedSteps: c.Stop.MaxFailedSteps, MaxUnknown: c.Stop.MaxUnknownOutcomes,
+		WindowSeconds: c.Stop.WindowSeconds}
+	for _, a := range c.Actions {
+		d.Actions = append(d.Actions, actionDoc{ID: a.ID, Version: a.Version})
+	}
+	for _, t := range c.Targets {
+		d.Targets = append(d.Targets, targetDoc{Kind: t.Kind, Namespace: t.Namespace, Name: t.Name, UID: t.UID})
+	}
+	return d
+}
+
+func decodeRollout(raw []byte, scope autonomy.RolloutScope) (autonomy.RolloutConfig, bool) {
+	var d rolloutDoc
+	if !atomicfile.DecodeStrict(raw, &d) {
+		return autonomy.RolloutConfig{}, false
+	}
+	c := autonomy.RolloutConfig{Scope: scope, Stage: autonomy.RolloutStage(d.Stage),
+		Basis: autonomy.Basis{ProfileID: d.ProfileID, ProfileRevision: d.ProfileRevision},
+		Stop:  autonomy.StopCriteria{MaxFailedSteps: d.MaxFailedSteps, MaxUnknownOutcomes: d.MaxUnknown, WindowSeconds: d.WindowSeconds}}
+	if len(d.Actions) > 0 {
+		c.Actions = make([]autonomy.ActionRef, 0, len(d.Actions))
+	}
+	if len(d.Targets) > 0 {
+		c.Targets = make([]autonomy.TargetRef, 0, len(d.Targets))
+	}
+	for _, a := range d.Actions {
+		c.Actions = append(c.Actions, autonomy.ActionRef{ID: a.ID, Version: a.Version})
+	}
+	for _, t := range d.Targets {
+		c.Targets = append(c.Targets, autonomy.TargetRef{Kind: t.Kind, Namespace: t.Namespace, Name: t.Name, UID: t.UID})
+	}
+	return c, true
+}
+
+func marshalRollout(c autonomy.RolloutConfig) ([]byte, error) {
+	b, err := json.Marshal(encodeRollout(c))
+	if err != nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	return b, nil
+}
+
+func initialRollout(scope autonomy.RolloutScope) autonomy.RolloutRecord {
+	return autonomy.RolloutRecord{Config: autonomy.RolloutConfig{Scope: scope}}
+}
+
+const rolloutSelect = `SELECT deployment_id, organization_id, cluster_id, stage, config, revision, actor_kind, actor_id, reason_code,
+	audit_event_id, updated_at FROM autonomy_rollouts WHERE scope_key = $1`
+
+const (
+	rolloutSelectShare  = rolloutSelect + ` FOR SHARE`
+	rolloutSelectUpdate = rolloutSelect + ` FOR UPDATE`
+)
+
+func readRolloutLocked(ctx context.Context, q rowQuerier, scope autonomy.RolloutScope, forUpdate bool) (autonomy.RolloutRecord, error) {
+	query := rolloutSelectShare
+	if forUpdate {
+		query = rolloutSelectUpdate
+	}
+	var (
+		dep, org, cluster, stage, actorKind, actorID, reason, ev string
+		raw                                                      []byte
+		rev                                                      int64
+		at                                                       time.Time
+	)
+	err := q.QueryRow(ctx, query, scope.Key()).
+		Scan(&dep, &org, &cluster, &stage, &raw, &rev, &actorKind, &actorID, &reason, &ev, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return initialRollout(scope), nil
+	}
+	if err != nil {
+		return autonomy.RolloutRecord{}, autonomy.ErrUnavailable
+	}
+	cfg, ok := decodeRollout(raw, scope)
+	rec := autonomy.RolloutRecord{Config: cfg, Revision: uint64(rev), Actor: autonomy.Actor{Kind: actorKind, ID: actorID},
+		At: at.UTC(), ReasonCode: reason, AuditEventID: ev}
+	if !ok || rev < 0 || dep != scope.DeploymentID || org != scope.OrganizationID || cluster != scope.ClusterID ||
+		string(cfg.Stage) != stage || rec.Validate() != nil {
+		return autonomy.RolloutRecord{}, autonomy.ErrUnavailable
+	}
+	return rec, nil
+}
+
+func historyRollout(ctx context.Context, q rowQuerier, scope autonomy.RolloutScope, rev uint64) (autonomy.RolloutRecord, error) {
+	var (
+		stage, actorKind, actorID, reason, ev string
+		raw                                   []byte
+		at                                    time.Time
+	)
+	err := q.QueryRow(ctx, `
+		SELECT stage, config, actor_kind, actor_id, reason_code, audit_event_id, recorded_at
+		FROM autonomy_rollout_history WHERE scope_key = $1 AND revision = $2`, scope.Key(), int64(rev)).
+		Scan(&stage, &raw, &actorKind, &actorID, &reason, &ev, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return autonomy.RolloutRecord{}, autonomy.ErrNotFound
+	}
+	if err != nil {
+		return autonomy.RolloutRecord{}, autonomy.ErrUnavailable
+	}
+	cfg, ok := decodeRollout(raw, scope)
+	rec := autonomy.RolloutRecord{Config: cfg, Revision: rev, Actor: autonomy.Actor{Kind: actorKind, ID: actorID},
+		At: at.UTC(), ReasonCode: reason, AuditEventID: ev}
+	if !ok || string(cfg.Stage) != stage || rec.Validate() != nil {
+		return autonomy.RolloutRecord{}, autonomy.ErrUnavailable
+	}
+	return rec, nil
+}
+
+// Apply реализует autonomy.RolloutStore.
+func (r *RolloutRepository) Apply(ctx context.Context, cmd autonomy.RolloutCommand) (autonomy.RolloutRecord, error) {
+	if err := cmd.Validate(); err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	cmd.Config = cmd.Config.Canonical()
+	doc, err := marshalRollout(cmd.Config)
+	if err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	scope := cmd.Config.Scope
+	var out autonomy.RolloutRecord
+	err = controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		if err := lockControlScopes(ctx, tx, []lockTarget{{4, scope.Key()}}); err != nil {
+			return err
+		}
+		var prevRev int64
+		switch err := tx.QueryRow(ctx, `SELECT revision FROM autonomy_rollout_history WHERE scope_key = $1 AND audit_event_id = $2`,
+			scope.Key(), cmd.EventID).Scan(&prevRev); {
+		case err == nil:
+			rec, err := historyRollout(ctx, tx, scope, uint64(prevRev))
+			if err != nil {
+				return err
+			}
+			if !sameRolloutConfig(rec.Config, cmd.Config) || rec.Actor != cmd.Actor || rec.ReasonCode != cmd.ReasonCode {
+				return autonomy.ErrConflict
+			}
+			out = rec
+			return nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return autonomy.ErrUnavailable
+		}
+		var taken int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM autonomy_rollout_history WHERE audit_event_id = $1`, cmd.EventID).Scan(&taken); err != nil || taken != 0 {
+			if err != nil {
+				return autonomy.ErrUnavailable
+			}
+			return autonomy.ErrConflict
+		}
+		cur, err := readRolloutLocked(ctx, tx, scope, true)
+		if err != nil {
+			return err
+		}
+		if cur.Revision != cmd.ExpectedRevision || (cur.Revision > 0 && sameRolloutConfig(cur.Config, cmd.Config)) {
+			return autonomy.ErrConflict
+		}
+		var now time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			return autonomy.ErrUnavailable
+		}
+		next := cur.Revision + 1
+		if cur.Revision == 0 {
+			_, err = tx.Exec(ctx, `
+				INSERT INTO autonomy_rollouts (scope_key, deployment_id, organization_id, cluster_id, stage, config, revision,
+					actor_kind, actor_id, reason_code, audit_event_id, updated_at)
+				VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12)`,
+				scope.Key(), scope.DeploymentID, scope.OrganizationID, scope.ClusterID, string(cmd.Config.Stage), string(doc),
+				int64(next), cmd.Actor.Kind, cmd.Actor.ID, cmd.ReasonCode, cmd.EventID, now)
+		} else {
+			_, err = tx.Exec(ctx, `
+				UPDATE autonomy_rollouts SET stage = $2, config = $3::jsonb, revision = $4, actor_kind = $5, actor_id = $6,
+					reason_code = $7, audit_event_id = $8, updated_at = $9
+				WHERE scope_key = $1 AND revision = $10`,
+				scope.Key(), string(cmd.Config.Stage), string(doc), int64(next), cmd.Actor.Kind, cmd.Actor.ID, cmd.ReasonCode,
+				cmd.EventID, now, int64(cur.Revision))
+		}
+		if err != nil {
+			return autonomy.ErrUnavailable
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO autonomy_rollout_history (scope_key, revision, stage, config, actor_kind, actor_id, reason_code, audit_event_id, recorded_at)
+			VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9)`,
+			scope.Key(), int64(next), string(cmd.Config.Stage), string(doc), cmd.Actor.Kind, cmd.Actor.ID, cmd.ReasonCode, cmd.EventID, now); err != nil {
+			return autonomy.ErrUnavailable
+		}
+		out = autonomy.RolloutRecord{Config: cmd.Config, Revision: next, Actor: cmd.Actor, At: now.UTC(), ReasonCode: cmd.ReasonCode, AuditEventID: cmd.EventID}
+		return nil
+	})
+	if err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	return out, nil
+}
+
+func sameRolloutConfig(a, b autonomy.RolloutConfig) bool {
+	x, err1 := json.Marshal(encodeRollout(a.Canonical()))
+	y, err2 := json.Marshal(encodeRollout(b.Canonical()))
+	return err1 == nil && err2 == nil && a.Scope == b.Scope && string(x) == string(y)
+}
+
+// Read реализует autonomy.RolloutStore.
+func (r *RolloutRepository) Read(ctx context.Context, scope autonomy.RolloutScope) (autonomy.RolloutRecord, error) {
+	if err := scope.Validate(); err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	var out autonomy.RolloutRecord
+	err := controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		if err := lockControlScopes(ctx, tx, []lockTarget{{4, scope.Key()}}); err != nil {
+			return err
+		}
+		rec, err := readRolloutLocked(ctx, tx, scope, false)
+		out = rec
+		return err
+	})
+	if err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	return out, nil
+}
+
+// ByEvent реализует autonomy.RolloutStore.
+func (r *RolloutRepository) ByEvent(ctx context.Context, scope autonomy.RolloutScope, eventID string) (autonomy.RolloutRecord, error) {
+	if err := scope.Validate(); err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	var out autonomy.RolloutRecord
+	err := controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		var rev int64
+		err := tx.QueryRow(ctx, `SELECT revision FROM autonomy_rollout_history WHERE scope_key = $1 AND audit_event_id = $2`,
+			scope.Key(), eventID).Scan(&rev)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return autonomy.ErrNotFound
+		}
+		if err != nil {
+			return autonomy.ErrUnavailable
+		}
+		out, err = historyRollout(ctx, tx, scope, uint64(rev))
+		return err
+	})
+	if err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	return out, nil
+}
+
+// History реализует autonomy.RolloutStore.
+func (r *RolloutRepository) History(ctx context.Context, scope autonomy.RolloutScope, after uint64, limit int) ([]autonomy.RolloutRecord, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if limit < 1 || limit > 500 {
+		return nil, autonomy.ErrInvalid
+	}
+	var out []autonomy.RolloutRecord
+	err := controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT revision FROM autonomy_rollout_history WHERE scope_key = $1 AND revision > $2 ORDER BY revision LIMIT $3`,
+			scope.Key(), int64(after), limit)
+		if err != nil {
+			return autonomy.ErrUnavailable
+		}
+		var revs []int64
+		for rows.Next() {
+			var v int64
+			if rows.Scan(&v) != nil {
+				rows.Close()
+				return autonomy.ErrUnavailable
+			}
+			revs = append(revs, v)
+		}
+		rows.Close()
+		if rows.Err() != nil {
+			return autonomy.ErrUnavailable
+		}
+		for _, v := range revs {
+			rec, err := historyRollout(ctx, tx, scope, uint64(v))
+			if err != nil {
+				return err
+			}
+			out = append(out, rec)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ---- Чтение для dispatch ------------------------------------------------------------------------------------
+
+// observeControlsTx берёт блокировки всех scope (Kill Switch и rollout) в каноническом порядке и читает снимок.
+// Вызывать внутри транзакции; блокировки держатся до её завершения.
+func observeControlsTx(ctx context.Context, tx pgx.Tx, scopes []autonomy.KillSwitchScope, rollout autonomy.RolloutScope) (autonomy.ControlsSnapshot, error) {
+	targets := make([]lockTarget, 0, len(scopes)+1)
+	for _, sc := range scopes {
+		if sc.Validate() != nil {
+			return autonomy.ControlsSnapshot{}, autonomy.ErrControlsUnproven
+		}
+		targets = append(targets, lockTarget{sc.LockRank(), sc.Key()})
+	}
+	if rollout.Validate() != nil {
+		return autonomy.ControlsSnapshot{}, autonomy.ErrControlsUnproven
+	}
+	targets = append(targets, lockTarget{4, rollout.Key()})
+	if err := lockControlScopes(ctx, tx, targets); err != nil {
+		return autonomy.ControlsSnapshot{}, err
+	}
+	snap := autonomy.ControlsSnapshot{Switches: make([]autonomy.KillSwitchRecord, 0, len(scopes))}
+	for _, sc := range scopes {
+		rec, err := readKillLocked(ctx, tx, sc, false)
+		if err != nil {
+			return autonomy.ControlsSnapshot{}, err
+		}
+		snap.Switches = append(snap.Switches, rec)
+	}
+	ro, err := readRolloutLocked(ctx, tx, rollout, false)
+	if err != nil {
+		return autonomy.ControlsSnapshot{}, err
+	}
+	snap.Rollout = ro
+	return snap, nil
+}
+
+// Observe реализует autonomy.ControlsReader (preflight в собственной короткой транзакции). Это НЕ линеаризация
+// dispatch: после commit блокировки отпускаются. Граница dispatch обязана вызвать GuardDispatchTx в своей транзакции.
+func (o *ControlsObserver) Observe(ctx context.Context, scopes []autonomy.KillSwitchScope, rollout autonomy.RolloutScope) (autonomy.ControlsSnapshot, error) {
+	var out autonomy.ControlsSnapshot
+	err := controlsInTx(ctx, o.s, func(tx pgx.Tx) error {
+		snap, err := observeControlsTx(ctx, tx, scopes, rollout)
+		out = snap
+		return err
+	})
+	if err != nil {
+		return autonomy.ControlsSnapshot{}, err
+	}
+	return out, nil
+}
+
+// GuardDispatchTx — контракт Lane C для транзакции dispatch boundary (владелец dispatch — Lane D).
+//
+// Вызывается ВНУТРИ транзакции, которая затем в этой же транзакции выполняет fenced CAS Step marker и commit:
+//
+//  1. Первым классом блокировок: GuardDispatchTx берёт advisory-блокировки всех применимых Kill Switch scope
+//     (deployment → Organization → Cluster → Action, включая scope без строки) и rollout, читает их и решает.
+//  2. Любая ошибка — запрет: транзакция обязана откатиться, Step marker не коммитится, Runner не вызывается.
+//  3. expected — ревизии, наблюдавшиеся ранее (preflight/SecurityGate). nil допустим только если вызывающий не
+//     опирается на прежнее решение; иначе любое расхождение — autonomy.ErrKillSwitchStale.
+//  4. Возвращаемый proof нужно записать в dispatch marker/audit. Он не bearer-capability.
+//
+// Facts обязаны быть собраны из committed Plan и серверной записи Run/Step, а не из trigger payload.
+func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, expected *autonomy.ControlsProof) (autonomy.ControlsProof, error) {
+	scopes, err := f.KillScopes()
+	if err != nil {
+		return autonomy.ControlsProof{}, err
+	}
+	snap, err := observeControlsTx(ctx, tx, scopes, autonomy.RolloutScope{
+		DeploymentID: f.DeploymentID, OrganizationID: f.Organization, ClusterID: f.Cluster})
+	if err != nil {
+		return autonomy.ControlsProof{}, controlErr(err)
+	}
+	return autonomy.EvaluateDispatchControls(f, snap, expected)
+}
