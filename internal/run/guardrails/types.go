@@ -386,7 +386,8 @@ func ResolveBudgetWindow(rule autonomy.BudgetRule, at time.Time) (WindowIdentity
 		local := at.In(loc)
 		y, m, d := local.Date()
 		anchor := time.Date(y, m, d, 12, 0, 0, 0, time.UTC)
-		startDate, endDate := anchor, anchor
+		startDate := anchor
+		var endDate time.Time // assigned by every supported unit below; the default branch returns
 		switch w.CalendarUnit {
 		case autonomy.BudgetCalendarDay:
 			endDate = anchor.AddDate(0, 0, 1)

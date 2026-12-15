@@ -52,3 +52,35 @@ func validProvenance() autonomy.Provenance {
 	now := time.Now().UTC()
 	return autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user", UpdatedByID: "user-1", CreatedAt: now, UpdatedAt: now}
 }
+
+func TestResolveBudgetWindowCalendarBoundariesAcrossDST(t *testing.T) {
+	// 2026-10-25 01:30 UTC is 02:30 CET, i.e. after Europe/Amsterdam fell back (01:00 UTC).
+	at := time.Date(2026, 10, 25, 1, 30, 0, 0, time.UTC)
+	base := autonomy.BudgetRule{SchemaVersion: 1, ID: "calendar", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"}, Dimension: autonomy.BudgetRunsPerWindow, Limit: 4, Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: validProvenance()}
+	for _, tc := range []struct {
+		name       string
+		unit       autonomy.BudgetCalendarUnit
+		start, end time.Time
+	}{
+		{"day", autonomy.BudgetCalendarDay, time.Date(2026, 10, 24, 22, 0, 0, 0, time.UTC), time.Date(2026, 10, 25, 23, 0, 0, 0, time.UTC)},
+		{"week_monday_start", autonomy.BudgetCalendarWeek, time.Date(2026, 10, 18, 22, 0, 0, 0, time.UTC), time.Date(2026, 10, 25, 23, 0, 0, 0, time.UTC)},
+		{"month", autonomy.BudgetCalendarMonth, time.Date(2026, 9, 30, 22, 0, 0, 0, time.UTC), time.Date(2026, 10, 31, 23, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := base
+			rule.Window = autonomy.BudgetWindow{Kind: autonomy.BudgetWindowCalendar, CalendarUnit: tc.unit, TimeZone: "Europe/Amsterdam"}
+			got, err := ResolveBudgetWindow(rule, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.StartUTC.Equal(tc.start) || !got.EndUTC.Equal(tc.end) {
+				t.Fatalf("window = [%s, %s), want [%s, %s)", got.StartUTC, got.EndUTC, tc.start, tc.end)
+			}
+		})
+	}
+	rule := base
+	rule.Window = autonomy.BudgetWindow{Kind: autonomy.BudgetWindowCalendar, CalendarUnit: "year", TimeZone: "Europe/Amsterdam"}
+	if _, err := ResolveBudgetWindow(rule, at); err == nil {
+		t.Fatal("unsupported calendar unit must be rejected")
+	}
+}
