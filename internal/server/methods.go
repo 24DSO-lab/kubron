@@ -290,9 +290,6 @@ var deniedMethods = map[string]string{
 	"WriteTerminal":          "terminal input goes over WebSocket /api/terminal/{id}",
 	"ResizeTerminal":         "terminal size is sent as a control frame over WebSocket /api/terminal/{id}",
 	"SetUpdateCheckEnabled":  "the server update check is set by the operator through KUBRON_UPDATE_CHECK, not by users of the page",
-	"KillSwitch":             "the Kill Switch state is in memory and owned by one session view, so a web call would not stop other sessions; exposure waits for the replicated storage of the enforcement lane (ADR-0073)",
-	"EnableRollout":          "the Kill Switch state is in memory and owned by one session view, so a web call would not stop other sessions; exposure waits for the replicated storage of the enforcement lane (ADR-0073)",
-	"DisableRollout":         "the Kill Switch state is in memory and owned by one session view, so a web call would not stop other sessions; exposure waits for the replicated storage of the enforcement lane (ADR-0073)",
 }
 
 // NewAppDispatcher строит диспетчер для app.App с allowlist по умолчанию.

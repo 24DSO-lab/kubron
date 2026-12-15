@@ -6,6 +6,7 @@ package server
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/app"
@@ -99,5 +100,38 @@ func TestLegacyScaleRPCMethodsAreDenied(t *testing.T) {
 				t.Fatalf("%s unexpectedly dispatched through Web RPC", method)
 			}
 		})
+	}
+}
+
+// Прямого пути к Kill Switch/rollout через App или серверный RPC нет: ни в allowlist, ни в denylist, ни как метод App.
+func TestNoRPCOrAppPathToAutonomyControls(t *testing.T) {
+	typ := reflect.TypeOf(&app.App{})
+	bad := func(name string) bool {
+		n := strings.ToLower(name)
+		return strings.Contains(n, "killswitch") || strings.Contains(n, "rollout")
+	}
+	for i := 0; i < typ.NumMethod(); i++ {
+		if bad(typ.Method(i).Name) {
+			t.Errorf("App method %s must not exist", typ.Method(i).Name)
+		}
+	}
+	for _, n := range allowedMethods {
+		if bad(n) {
+			t.Errorf("allowlist contains %s", n)
+		}
+	}
+	for n := range deniedMethods {
+		if bad(n) {
+			t.Errorf("denied list contains the stale entry %s", n)
+		}
+	}
+	d, err := NewAppDispatcher(app.NewApp(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"KillSwitch", "SetKillSwitch", "EnableRollout", "DisableRollout", "SetRollout"} {
+		if _, err := d.Call(m, nil); err == nil {
+			t.Errorf("dispatcher executed %s", m)
+		}
 	}
 }
