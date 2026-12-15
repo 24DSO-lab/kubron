@@ -45,6 +45,9 @@ func (t TargetIdentity) validate() error {
 	return nil
 }
 
+// Validate проверяет полноту и формат Kubernetes TargetIdentity.
+func (t TargetIdentity) Validate() error { return t.validate() }
+
 func compareIdentity(a, b TargetIdentity) int {
 	for _, p := range [][2]string{
 		{a.ClusterID, b.ClusterID}, {a.Group, b.Group}, {a.Version, b.Version}, {a.Kind, b.Kind},

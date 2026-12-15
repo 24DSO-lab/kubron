@@ -6,10 +6,15 @@ package app
 import (
 	"context"
 	"errors"
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/k8s"
@@ -176,5 +181,119 @@ func TestAutonomyWiringHasNoKubernetesWriteOrExecutionPath(t *testing.T) {
 				t.Errorf("app_autonomy.go imports %q: Phase 2 wiring must not reach it", path)
 			}
 		}
+	}
+}
+
+// Wails превращает каждый struct из сигнатур биндингов в «известный» тип: если там встретился time.Time,
+// все поля time.Time во всех моделях получают тип time.Time вместо any, и vue-tsc падает на существующих
+// приведениях типов. Время в публичных методах App передаётся числом или строкой.
+func TestBoundAppMethodsDoNotExposeTimeTime(t *testing.T) {
+	timeType := reflect.TypeOf(time.Time{})
+	var contains func(reflect.Type, int) bool
+	contains = func(typ reflect.Type, depth int) bool {
+		if typ == timeType {
+			return true
+		}
+		if depth > 4 {
+			return false
+		}
+		switch typ.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
+			return contains(typ.Elem(), depth+1)
+		case reflect.Map:
+			return contains(typ.Key(), depth+1) || contains(typ.Elem(), depth+1)
+		}
+		return false
+	}
+	typ := reflect.TypeOf(&App{})
+	for i := 0; i < typ.NumMethod(); i++ {
+		m := typ.Method(i)
+		for j := 1; j < m.Type.NumIn(); j++ { // 0 — получатель
+			if contains(m.Type.In(j), 0) {
+				t.Errorf("%s: parameter %d exposes time.Time in the Wails binding", m.Name, j)
+			}
+		}
+		for j := 0; j < m.Type.NumOut(); j++ {
+			if contains(m.Type.Out(j), 0) {
+				t.Errorf("%s: result %d exposes time.Time in the Wails binding", m.Name, j)
+			}
+		}
+	}
+}
+
+// ---- Kill Switch и rollout не принадлежат App/Desktop (ADR-0073 §7) ---------------------------------------------
+
+func controlsNameForbidden(name string) bool {
+	n := strings.ToLower(name)
+	return strings.Contains(n, "killswitch") || strings.Contains(n, "rollout") || strings.Contains(n, "dispatchguard") ||
+		strings.Contains(n, "autonomycontrols")
+}
+
+// Desktop и вид веб-сессии не владеют authoritative состоянием и не решают его локально: ни метода, ни поля App,
+// ни зависимости типа из пакета autonomy, относящейся к control-состоянию.
+func TestDesktopAndSessionViewsAreNotAuthorityForAutonomyControls(t *testing.T) {
+	typ := reflect.TypeOf(&App{})
+	for i := 0; i < typ.NumMethod(); i++ {
+		if controlsNameForbidden(typ.Method(i).Name) {
+			t.Errorf("App exposes the control method %s: Kill Switch/rollout enforcement belongs to the Web Runtime", typ.Method(i).Name)
+		}
+	}
+	st := typ.Elem()
+	for i := 0; i < st.NumField(); i++ {
+		f := st.Field(i)
+		ts := f.Type.String()
+		if controlsNameForbidden(f.Name) || controlsNameForbidden(ts) {
+			t.Errorf("App has a control-state field %s (%s): per-view or per-process authority is forbidden", f.Name, ts)
+		}
+	}
+}
+
+// Статическая проверка: control-хранилища и сервис управления доступны только пакетам autonomy и pgstore.
+// Desktop File store, App, cmd и остальные пакеты на них не ссылаются, пока защищённый серверный API
+// (Lane E/F) не подключён отдельным рецензируемым изменением (тогда этот список обновляется сознательно).
+func TestNoLocalAuthorityOrBypassForAutonomyControls(t *testing.T) {
+	root := filepath.Join("..", "..")
+	forbidden := map[string]bool{
+		"KillSwitchStore": true, "RolloutStore": true, "ControlsService": true, "NewControlsService": true, "ControlsReader": true,
+		"AutonomyControls": true, "KillSwitchRepository": true, "RolloutRepository": true, "GuardDispatchTx": true,
+		"NewDispatchGuard": true, "DispatchGuard": true, "KillSwitchCommand": true, "RolloutCommand": true,
+	}
+	allowed := []string{"internal/autonomy/", "internal/pgstore/"}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			switch d.Name() {
+			case "vendor", "node_modules", ".git", "frontend", "wailsjs", "docs", "docs-site":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		for _, a := range allowed {
+			if strings.HasPrefix(rel, a) {
+				return nil
+			}
+		}
+		f, perr := parser.ParseFile(fset, path, nil, 0)
+		if perr != nil {
+			return nil
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && forbidden[id.Name] {
+				t.Errorf("%s references %s: control-state enforcement/management must stay in internal/autonomy + internal/pgstore", rel, id.Name)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
