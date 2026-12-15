@@ -329,7 +329,7 @@ func TestBoundAppMethodsDoNotExposeTimeTime(t *testing.T) {
 			return false
 		}
 		switch typ.Kind() {
-		case reflect.Ptr, reflect.Slice, reflect.Array, reflect.Chan:
+		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Chan:
 			return contains(typ.Elem(), depth+1)
 		case reflect.Map:
 			return contains(typ.Key(), depth+1) || contains(typ.Elem(), depth+1)
