@@ -1442,9 +1442,24 @@
   "planIdentityResolvePrincipalIndependently": "plan identity: resolve principal independently: {p0}",
   "run engine runtime: trusted authorization or critical audit reader unavailable": "run engine runtime: trusted authorization or critical audit reader unavailable",
   "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required": "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required",
+
   "guardrailsInvalid": "guardrails: invalid",
   "guardrailsUnavailable": "guardrails: unavailable",
   "guardrailsExhausted": "guardrails: exhausted",
   "guardrailsConflict": "guardrails: conflict",
   "guardrailsNotFound": "guardrails: not found"
+
+  "{p0}: malformed receipt": "{p0}: malformed receipt",
+  "{p0}: duplicate field": "{p0}: duplicate field",
+  "{p0}: critical audit outcome": "{p0}: critical audit outcome",
+  "trigger: invalid event": "trigger: invalid event",
+  "trigger: unauthenticated source": "trigger: unauthenticated source",
+  "trigger: source disabled": "trigger: source disabled",
+  "trigger: source rate limit exceeded": "trigger: source rate limit exceeded",
+  "trigger: stale event": "trigger: stale event",
+  "trigger: idempotency digest conflict": "trigger: idempotency digest conflict",
+  "trigger: durable store unavailable": "trigger: durable store unavailable",
+  "trigger: not found": "trigger: not found",
+  "{p0}: ambiguous reservation": "{p0}: ambiguous reservation"
+
 }

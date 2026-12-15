@@ -16,9 +16,38 @@ func TestEmbeddedMigrationsAreValid(t *testing.T) {
 	if len(ms) == 0 {
 		t.Fatal("no migrations")
 	}
-	for _, m := range ms {
+	for i, m := range ms {
+		if m.Version != i+1 {
+			t.Errorf("migration sequence is not contiguous at index %d: got version %d", i, m.Version)
+		}
 		if strings.TrimSpace(m.Up) == "" || strings.TrimSpace(m.Down) == "" {
 			t.Errorf("%04d_%s: empty up or down", m.Version, m.Name)
 		}
+	}
+}
+
+func TestTriggerIngressMigrationIsProposedButNotExecutable(t *testing.T) {
+	up, err := migrationProposalsFS.ReadFile("migration-proposals/0032_trigger_ingress.up.sql")
+	if err != nil {
+		t.Fatalf("read proposed up migration: %v", err)
+	}
+	down, err := migrationProposalsFS.ReadFile("migration-proposals/0032_trigger_ingress.down.sql")
+	if err != nil {
+		t.Fatalf("read proposed down migration: %v", err)
+	}
+	if strings.TrimSpace(string(up)) == "" || strings.TrimSpace(string(down)) == "" {
+		t.Fatal("proposed Trigger Ingress migration must retain both up and down SQL")
+	}
+	active, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range active {
+		if migration.Version == 32 || migration.Name == "trigger_ingress" {
+			t.Fatalf("proposed Trigger Ingress migration was loaded as active: %+v", migration)
+		}
+	}
+	if len(active) != 31 || active[len(active)-1].Version != 31 {
+		t.Fatalf("expected active migrations 0001..0031, got %d", len(active))
 	}
 }
