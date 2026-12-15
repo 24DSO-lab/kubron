@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
@@ -43,11 +44,28 @@ func (r *BudgetRepositories) Reserve(ctx context.Context, cmd guardrails.Reserva
 
 // ReserveInTransaction participates in a caller-owned transaction. Lane D uses it
 // in the same transaction that creates the durable Run and Step manifest; it never
-// commits, rolls back, or opens another connection.
+// commits or rolls back the caller's transaction and never opens another connection.
+//
+// Every call runs inside its own SAVEPOINT. If any statement fails, returns an
+// error or does not change exactly the expected row, the savepoint is rolled back,
+// so a caller that ignores the error and still commits cannot persist a partially
+// applied reservation (reservation rows, transitions, or counters).
 func (r *BudgetRepositories) ReserveInTransaction(ctx context.Context, tx pgx.Tx, cmd guardrails.ReservationCommand) (guardrails.ReservationReceipt, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || tx == nil || cmd.Validate() != nil || cmd.KeyBase.Owner.OrganizationID != r.s.orgID {
 		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
 	}
+	var out guardrails.ReservationReceipt
+	if err := inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		out, err = r.reserve(ctx, sp, cmd)
+		return err
+	}); err != nil {
+		return guardrails.ReservationReceipt{}, err
+	}
+	return out, nil
+}
+
+func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardrails.ReservationCommand) (guardrails.ReservationReceipt, error) {
 	runOwner := cmd.KeyBase.Owner
 	runScopeKey := budgetOwnerKey(runOwner.Kind, runOwner.OrganizationID, runOwner.TeamID)
 	targetDigest, err := cmd.Target.Digest()
@@ -118,8 +136,8 @@ func (r *BudgetRepositories) ReserveInTransaction(ctx context.Context, tx pgx.Tx
 		if e != nil {
 			return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
 		}
-		if _, e = tx.Exec(ctx, `INSERT INTO autonomy_budget_transitions(reservation_id,from_state,to_state,occurred_at,evidence_ref,reason_code) VALUES($1,'',$2,$3,$4,'budget_reserved')`, id, string(state), cmd.At.UTC(), cmd.AuditRef); e != nil {
-			return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
+		if e = exactlyOneInsert(tx.Exec(ctx, `INSERT INTO autonomy_budget_transitions(reservation_id,from_state,to_state,occurred_at,evidence_ref,reason_code) VALUES($1,'',$2,$3,$4,'budget_reserved')`, id, string(state), cmd.At.UTC(), cmd.AuditRef)); e != nil {
+			return guardrails.ReservationReceipt{}, e
 		}
 		if e = reserveBudgetCharge(ctx, tx, c, key, id, ownerKey, window, cmd.At.UTC()); e != nil {
 			return guardrails.ReservationReceipt{}, e
@@ -138,10 +156,26 @@ func (r *BudgetRepositories) ReserveInTransaction(ctx context.Context, tx pgx.Tx
 
 // SettleInTransaction applies append-only reservation transitions in a caller-owned
 // transaction. Dispatch-boundary callers must acquire all scope/security locks first.
+//
+// Like ReserveInTransaction it runs inside its own SAVEPOINT: a failed or
+// unexpectedly-shaped counter, state or transition write undoes every earlier write
+// of the same call, so reservation state and usage counters never diverge.
 func (r *BudgetRepositories) SettleInTransaction(ctx context.Context, tx pgx.Tx, cmd guardrails.SettlementCommand) (guardrails.ReservationReceipt, error) {
 	if r == nil || r.s == nil || tx == nil || cmd.Validate() != nil {
 		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
 	}
+	var out guardrails.ReservationReceipt
+	if err := inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		out, err = r.settle(ctx, sp, cmd)
+		return err
+	}); err != nil {
+		return guardrails.ReservationReceipt{}, err
+	}
+	return out, nil
+}
+
+func (r *BudgetRepositories) settle(ctx context.Context, tx pgx.Tx, cmd guardrails.SettlementCommand) (guardrails.ReservationReceipt, error) {
 	keys := append([]guardrails.ReservationKey(nil), cmd.Keys...)
 	sort.Slice(keys, func(i, j int) bool { return keys[i].Canonical() < keys[j].Canonical() })
 	out := guardrails.ReservationReceipt{}
@@ -170,12 +204,11 @@ func (r *BudgetRepositories) SettleInTransaction(ctx context.Context, tx pgx.Tx,
 		if e := settleBudgetUsage(ctx, tx, row, next, cmd); e != nil {
 			return guardrails.ReservationReceipt{}, e
 		}
-		ct, e := tx.Exec(ctx, `UPDATE autonomy_budget_reservations SET state=$2,charged=$3,updated_at=$4 WHERE reservation_key=$1 AND state=$5`, row.Key.Digest(), string(next), nextCharged(row, cmd), cmd.At.UTC(), string(row.State))
-		if e != nil || ct.RowsAffected() != 1 {
-			return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
+		if e := exactlyOneUpdate(tx.Exec(ctx, `UPDATE autonomy_budget_reservations SET state=$2,charged=$3,updated_at=$4 WHERE reservation_key=$1 AND state=$5`, row.Key.Digest(), string(next), nextCharged(row, cmd), cmd.At.UTC(), string(row.State))); e != nil {
+			return guardrails.ReservationReceipt{}, e
 		}
-		if _, e = tx.Exec(ctx, `INSERT INTO autonomy_budget_transitions(reservation_id,from_state,to_state,occurred_at,evidence_ref,reason_code) VALUES($1,$2,$3,$4,$5,$6)`, row.ID, string(row.State), string(next), cmd.At.UTC(), cmd.EvidenceRef, string(cmd.Kind)); e != nil {
-			return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
+		if e := exactlyOneInsert(tx.Exec(ctx, `INSERT INTO autonomy_budget_transitions(reservation_id,from_state,to_state,occurred_at,evidence_ref,reason_code) VALUES($1,$2,$3,$4,$5,$6)`, row.ID, string(row.State), string(next), cmd.At.UTC(), cmd.EvidenceRef, string(cmd.Kind))); e != nil {
+			return guardrails.ReservationReceipt{}, e
 		}
 		row.State = next
 		row.Charged = nextCharged(row, cmd)
@@ -247,6 +280,13 @@ func (r *BudgetRepositories) Settle(ctx context.Context, cmd guardrails.Settleme
 	return out, nil
 }
 
+// usageRowPredicate addresses exactly one autonomy_budget_usage row (its primary key).
+const usageRowPredicate = `owner_scope_key=$1 AND budget_id=$2 AND budget_revision=$3 AND dimension=$4 AND window_start=$5 AND window_end=$6`
+
+// reserveBudgetCharge applies one charge to the durable ledger. Every counter write
+// is a conditional UPDATE that must change exactly one row: the capacity predicate
+// travels inside the statement itself, and a zero- or multi-row result is a storage
+// anomaly that fails the whole transaction instead of being treated as success.
 func reserveBudgetCharge(ctx context.Context, tx pgx.Tx, c guardrails.BudgetCharge, key guardrails.ReservationKey, reservationID, ownerKey string, w guardrails.WindowIdentity, at time.Time) error {
 	dimension := key.Dimension
 	if dimension == autonomy.BudgetBlastRadius {
@@ -260,54 +300,60 @@ func reserveBudgetCharge(ctx context.Context, tx pgx.Tx, c guardrails.BudgetChar
 		if err != nil {
 			return guardrails.ErrUnavailable
 		}
-		if ct.RowsAffected() != 1 {
+		switch ct.RowsAffected() {
+		case 1:
+			return nil
+		case 0: // the conditional upsert was refused: the minimum interval has not elapsed
 			return guardrails.ErrExhausted
+		default:
+			return guardrails.ErrUnavailable
 		}
-		return nil
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO autonomy_budget_usage(owner_scope_key,budget_id,budget_revision,dimension,window_start,window_end,limit_value,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC, int64(c.Rule.Limit), at); err != nil {
+	// Creating the window row is idempotent: 0 (already there) or 1 (created) are both fine.
+	ct, err := tx.Exec(ctx, `INSERT INTO autonomy_budget_usage(owner_scope_key,budget_id,budget_revision,dimension,window_start,window_end,limit_value,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC, int64(c.Rule.Limit), at)
+	if err != nil || !ct.Insert() || ct.RowsAffected() > 1 {
 		return guardrails.ErrUnavailable
 	}
 	var limit, used, reserved int64
-	err := tx.QueryRow(ctx, `SELECT limit_value,used_amount,reserved_amount FROM autonomy_budget_usage WHERE owner_scope_key=$1 AND budget_id=$2 AND budget_revision=$3 AND dimension=$4 AND window_start=$5 AND window_end=$6 FOR UPDATE`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC).Scan(&limit, &used, &reserved)
+	err = tx.QueryRow(ctx, `SELECT limit_value,used_amount,reserved_amount FROM autonomy_budget_usage WHERE `+usageRowPredicate+` FOR UPDATE`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC).Scan(&limit, &used, &reserved)
 	if err != nil {
-		return guardrails.ErrUnavailable
+		return guardrails.ErrUnavailable // includes a usage row that is missing after the insert
 	}
 	if uint64(limit) != c.Rule.Limit {
 		return guardrails.ErrConflict
 	}
 	if dimension == autonomy.BudgetUniqueTargets {
 		ct, e := tx.Exec(ctx, `INSERT INTO autonomy_budget_targets(owner_scope_key,budget_id,budget_revision,window_start,target_digest,first_reservation_id,admitted_at) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), w.StartUTC, c.TargetDigest, reservationID, at)
-		if e != nil {
+		if e != nil || !ct.Insert() {
 			return guardrails.ErrUnavailable
 		}
-		if ct.RowsAffected() == 0 {
+		switch ct.RowsAffected() {
+		case 0: // this exact target is already admitted in the window: nothing to count
 			return nil
+		case 1:
+		default:
+			return guardrails.ErrUnavailable
 		}
 		if uint64(used)+1 > c.Rule.Limit {
 			return guardrails.ErrExhausted
 		}
-		_, e = tx.Exec(ctx, `UPDATE autonomy_budget_usage SET used_amount=used_amount+1,updated_at=$7 WHERE owner_scope_key=$1 AND budget_id=$2 AND budget_revision=$3 AND dimension=$4 AND window_start=$5 AND window_end=$6`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC, at)
-		if e != nil {
-			return guardrails.ErrUnavailable
-		}
-		return nil
+		return exactlyOneUpdate(tx.Exec(ctx, `UPDATE autonomy_budget_usage SET used_amount=used_amount+1,updated_at=$7 WHERE `+usageRowPredicate+` AND limit_value=$8 AND used_amount+1 <= limit_value`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC, at, int64(c.Rule.Limit)))
 	}
 	amount := int64(c.Amount)
 	if used+reserved+amount > limit {
 		return guardrails.ErrExhausted
 	}
+	column := "used_amount"
 	if dimension == autonomy.BudgetActionAttempts || dimension == autonomy.BudgetConcurrentRuns {
-		_, err = tx.Exec(ctx, `UPDATE autonomy_budget_usage SET reserved_amount=reserved_amount+$7,updated_at=$8 WHERE owner_scope_key=$1 AND budget_id=$2 AND budget_revision=$3 AND dimension=$4 AND window_start=$5 AND window_end=$6`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC, amount, at)
-	} else {
-		_, err = tx.Exec(ctx, `UPDATE autonomy_budget_usage SET used_amount=used_amount+$7,updated_at=$8 WHERE owner_scope_key=$1 AND budget_id=$2 AND budget_revision=$3 AND dimension=$4 AND window_start=$5 AND window_end=$6`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC, amount, at)
+		column = "reserved_amount"
 	}
-	if err != nil {
-		return guardrails.ErrUnavailable
-	}
-	return nil
+	return exactlyOneUpdate(tx.Exec(ctx, `UPDATE autonomy_budget_usage SET `+column+`=`+column+`+$7,updated_at=$8 WHERE `+usageRowPredicate+` AND limit_value=$9 AND used_amount+reserved_amount+$7 <= limit_value`, ownerKey, c.Rule.ID, int64(c.Rule.Revision), string(dimension), w.StartUTC, w.EndUTC, amount, at, int64(c.Rule.Limit)))
 }
 
+// settleBudgetUsage moves counters for one reservation transition. Each counter
+// write is guarded by a predicate that protects against underflow and must change
+// exactly one row; a missing usage row, a counter that no longer covers the amount,
+// or an unexpected row count fails the transition instead of silently skipping it.
 func settleBudgetUsage(ctx context.Context, tx pgx.Tx, row guardrails.Reservation, next guardrails.ReservationState, cmd guardrails.SettlementCommand) error {
 	d := row.Key.Dimension
 	if d != autonomy.BudgetActionAttempts && d != autonomy.BudgetConcurrentRuns {
@@ -320,31 +366,59 @@ func settleBudgetUsage(ctx context.Context, tx pgx.Tx, row guardrails.Reservatio
 	if d == autonomy.BudgetActionAttempts && row.State == guardrails.ReservationHeldUnknown {
 		return nil
 	} // the boundary already consumed the attempt
+	release := func() error {
+		return exactlyOneUpdate(tx.Exec(ctx, `UPDATE autonomy_budget_usage SET reserved_amount=reserved_amount-$7,updated_at=$8 WHERE `+usageRowPredicate+` AND reserved_amount >= $7`, ownerKey, row.Key.BudgetID, int64(row.Key.BudgetRevision), string(d), row.Window.StartUTC, row.Window.EndUTC, int64(row.Amount), cmd.At.UTC()))
+	}
 	if d == autonomy.BudgetConcurrentRuns && next == guardrails.ReservationReleased {
-		_, err := tx.Exec(ctx, `UPDATE autonomy_budget_usage SET reserved_amount=reserved_amount-$7,updated_at=$8 WHERE owner_scope_key=$1 AND budget_id=$2 AND budget_revision=$3 AND dimension=$4 AND window_start=$5 AND window_end=$6 AND reserved_amount >= $7`, ownerKey, row.Key.BudgetID, int64(row.Key.BudgetRevision), string(d), row.Window.StartUTC, row.Window.EndUTC, int64(row.Amount), cmd.At.UTC())
-		if err != nil {
-			return guardrails.ErrUnavailable
-		}
-		return nil
+		return release()
 	}
 	if row.State != guardrails.ReservationReserved {
 		return nil
 	}
 	if d == autonomy.BudgetActionAttempts {
-		if next == guardrails.ReservationConsumed || next == guardrails.ReservationHeldUnknown {
-			_, err := tx.Exec(ctx, `UPDATE autonomy_budget_usage SET reserved_amount=reserved_amount-$7,used_amount=used_amount+$7,updated_at=$8 WHERE owner_scope_key=$1 AND budget_id=$2 AND budget_revision=$3 AND dimension=$4 AND window_start=$5 AND window_end=$6 AND reserved_amount >= $7`, ownerKey, row.Key.BudgetID, int64(row.Key.BudgetRevision), string(d), row.Window.StartUTC, row.Window.EndUTC, int64(row.Amount), cmd.At.UTC())
-			if err != nil {
-				return guardrails.ErrUnavailable
-			}
-			return nil
+		switch next {
+		case guardrails.ReservationConsumed, guardrails.ReservationHeldUnknown:
+			return exactlyOneUpdate(tx.Exec(ctx, `UPDATE autonomy_budget_usage SET reserved_amount=reserved_amount-$7,used_amount=used_amount+$7,updated_at=$8 WHERE `+usageRowPredicate+` AND reserved_amount >= $7`, ownerKey, row.Key.BudgetID, int64(row.Key.BudgetRevision), string(d), row.Window.StartUTC, row.Window.EndUTC, int64(row.Amount), cmd.At.UTC()))
+		case guardrails.ReservationReleased:
+			return release()
 		}
-		if next == guardrails.ReservationReleased {
-			_, err := tx.Exec(ctx, `UPDATE autonomy_budget_usage SET reserved_amount=reserved_amount-$7,updated_at=$8 WHERE owner_scope_key=$1 AND budget_id=$2 AND budget_revision=$3 AND dimension=$4 AND window_start=$5 AND window_end=$6 AND reserved_amount >= $7`, ownerKey, row.Key.BudgetID, int64(row.Key.BudgetRevision), string(d), row.Window.StartUTC, row.Window.EndUTC, int64(row.Amount), cmd.At.UTC())
-			if err != nil {
-				return guardrails.ErrUnavailable
-			}
-			return nil
+	}
+	return nil
+}
+
+// inSavepoint runs fn in a pseudo-nested transaction (SAVEPOINT). A failure rolls
+// back only this call's writes and leaves the caller's transaction usable; the
+// caller still owns commit and rollback of everything else.
+func inSavepoint(ctx context.Context, tx pgx.Tx, fn func(pgx.Tx) error) error {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return guardrails.ErrUnavailable
+	}
+	if err := fn(sp); err != nil {
+		if rbErr := sp.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			return guardrails.ErrUnavailable // the savepoint could not be undone: state is unknown
 		}
+		return err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return guardrails.ErrUnavailable
+	}
+	return nil
+}
+
+// exactlyOneUpdate and exactlyOneInsert turn an Exec result into success only when
+// the statement ran without error, was the expected command, and changed exactly one
+// row. Anything else (zero rows, several rows, another command tag) is treated as an
+// unknown storage state and fails closed.
+func exactlyOneUpdate(ct pgconn.CommandTag, err error) error {
+	if err != nil || !ct.Update() || ct.RowsAffected() != 1 {
+		return guardrails.ErrUnavailable
+	}
+	return nil
+}
+func exactlyOneInsert(ct pgconn.CommandTag, err error) error {
+	if err != nil || !ct.Insert() || ct.RowsAffected() != 1 {
+		return guardrails.ErrUnavailable
 	}
 	return nil
 }
