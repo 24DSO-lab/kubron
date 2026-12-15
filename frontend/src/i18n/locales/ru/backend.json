@@ -1447,7 +1447,7 @@
   "guardrailsUnavailable": "guardrails: хранилище недоступно",
   "guardrailsExhausted": "guardrails: бюджет исчерпан",
   "guardrailsConflict": "guardrails: конфликт резервирования",
-  "guardrailsNotFound": "guardrails: резервирование не найдено"
+  "guardrailsNotFound": "guardrails: резервирование не найдено",
 
   "{p0}: malformed receipt": "{p0}: некорректная квитанция",
   "{p0}: duplicate field": "{p0}: повторяющееся поле",
