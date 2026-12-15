@@ -1,282 +1,279 @@
-# Phase 6 — Prompt 5: Lane D — Autonomous Plan/Run/SecurityGate Integration
+# Phase 6 — Lane D: Atomic Autonomous Plan/Run/SecurityGate Integration
 
-## Цель и границы
+## Цель и роль
 
-Интегрировать замороженные контракты Lane A (Trusted Trigger), Lane B (Budget/Time), Lane C (Kill Switch/Rollout) в существующие Plan/Run/SecurityGate и Run Engine.
+Lane D интегрирует принятые контракты A/B/C в существующий Plan → Run → Step → SecurityGate → Critical Audit → dispatch → verification/reconciliation path.
 
-Это центральная интеграционная задача Phase 6. Lane D владеет только областями, закреплёнными за ним в Implementation Contract §5:
+Это центральная implementation lane Phase 6. Lane D не создаёт новый execution engine, policy evaluator, Run state machine, revision coordinator, budget ledger или audit journal.
 
-- `internal/plan/**`: versioned Autonomous provenance, trusted Plan facts и совместимость digest;
+**Обязательное условие старта:** Lane D начинает dispatch implementation только после merge Lane D0 в `refactor`. В preflight указать exact merge/head SHA D0 и exact API signatures A/B/C. Старые копии интерфейсов из отдельных PR не являются основанием для реализации.
+
+Основа: Accepted ADR-0072/0073, `01-implementation-contract.md` §§3, 5, 9–16 и Lane D0 contract.
+
+## Владение
+
+Lane D владеет только:
+- `internal/plan/**`: versioned Autonomous provenance, trusted Plan facts и legacy digest compatibility;
 - `internal/run/**`: отдельный Autonomous Run creation service/command при сохранении manual-only CreateRun;
-- `internal/run/engine/securitygate/**`: Phase 6 security facts;
-- `internal/run/engine/engine.go`, `types.go`, `domainrepo/**`: budget handoff и атомарная dispatch boundary;
-- общие engine contract/integration tests.
+- `internal/run/engine/securitygate/**`: Phase 6 trusted facts и SecurityGate;
+- `internal/run/engine/engine.go`, `types.go`, `domainrepo/**`: atomic dispatch boundary и интеграция Budget/Controls;
+- соответствующие PostgreSQL Run/Plan repository paths и тесты в согласованных ownership boundaries.
 
-Lane D НЕ реализует source registry/inbox (A), Budget persistence/time evaluator (B), Kill Switch/Rollout persistence/services (C), Web composition/workers/API composition (E) или Desktop UI (F). Не редактировать чужие lane-owned файлы без согласования integration owner. Использовать фактические интерфейсы A/B/C на актуальном `refactor`; не создавать параллельные типы или реализации.
+Lane D не реализует source registry/inbox (A), Budget persistence/time evaluator (B), Kill Switch/Rollout persistence (C), Web composition/API/workers/migration integration (E) или Desktop UI (F). Если API D0 недостаточно, остановить конкретный integration point и оформить typed interface request владельцу; не копировать реализацию и не обходить проверку.
 
-Основа: ADR-0042, 0044, 0045, 0046, 0047, 0056, 0057, 0062, 0068, 0071, 0072, 0073 и принятый `01-implementation-contract.md`.
-
-## Зависимости и preflight перед началом
+## 0. Preflight
 
 До кода:
-
-1. Проверить, что PR/изменения Lane A, B и C интегрированы в актуальный `refactor`, а их порты и модели заморожены.
-2. Прочитать актуальные A/B/C handoff, особенно:
-   - Trigger receipt, source revocation и mapping revisions;
-   - BudgetRepository, ReservationCommand/Receipt/Settlement, `HeldUnknown`, exact TargetIdentity и TargetGroupEvidence;
-   - `GuardDispatchTx`, `DispatchFacts`, `ControlsProof`, `DispatchAuditTrust`, Global audit Organization binding и rollout contract.
-3. Повторно сверить `01-implementation-contract.md` §3, §5, §9–§15. При расхождении implementation contract/ADR имеет приоритет; не разрешать архитектурные противоречия догадкой.
-4. Зафиксировать в PR краткую таблицу фактических интерфейсов/владельцев и commit SHAs A/B/C.
-
-Если dependency ещё не merged/frozen — не начинать dispatch integration на старых копиях интерфейсов. Подготовить независимые Plan/provenance изменения, если они не зависят от этих портов, и явно обозначить блокирующую зависимость.
+1. Проверить, что D0 merged и A/B/C ports frozen.
+2. Зафиксировать таблицу: concern → exact interface/signature → owning package → transaction ownership → merge SHA → tests.
+3. Проверить, что все migrations остаются proposals до Lane E integration.
+4. Повторно проверить что Production Action allowlist пуст и `kubernetes.deployment.scale@1` не включён.
+5. Если D0 handoff, implementation или tests расходятся, исправить зависимость через D0 owner; не принимать предположения.
 
 ## Основной flow
 
-Trusted Source Event → Authentication → Durable Deduplication/Receipt → Trusted Target Resolution → Fresh Draft Plan → Policy Evaluation → Immutable Plan Commit → Durable Autonomous Run → Existing Run/Step Engine → SecurityGate → Critical Audit Intent → Final Security Revalidation → Atomic Dispatch Boundary → External Action → Independent Verification → Critical Audit Outcome → Budget Settlement/Reconciliation.
+Trusted Source Event → Authentication → Durable Deduplication/Receipt → Immutable Source/Mapping Snapshot → Trusted Target Resolution → Fresh Draft Plan → Policy Evaluation → Immutable Plan Commit → Durable Autonomous Run → Existing Run/Step Engine → SecurityGate → Critical Audit Intent → Final Security Revalidation → Atomic PostgreSQL Dispatch Boundary → External Action → Independent Verification → Critical Audit Outcome → Dimension-specific Budget Settlement/Reconciliation.
 
-Прямого Trigger → Action/Kubernetes dispatch быть не должно. Trigger является только поводом заново оценить актуальные trusted facts, но не разрешением.
+Trigger — только повод повторно оценить актуальные trusted facts. Он не является permission, capability, approval, credential, Action input или Execution Identity.
 
-## 1. Autonomous Plan provenance и compatibility
+## 1. Autonomous Plan provenance
 
-Реализовать versioned Autonomous provenance строго по Implementation Contract §3.5:
-
-- source ID/type и registry revision;
-- trigger ID, event type/version, observed time, correlation ID, payload digest;
-- отдельные source principal и processor principal references;
-- tenant owner;
-- exact target snapshot/digest;
-- exact Action ID/version и normalized input digests;
-- Execution Identity и credential binding reference/version;
-- Policy/Profile/Binding revisions и per-Action autonomy decisions;
-- authorization revision vector;
-- budget references/revisions/effective limits;
-- time-window rule reference/revision, IANA timezone и pinned tzdata provenance;
-- rollout revision и exact Canary target identity, если применимо;
+Реализовать versioned Autonomous provenance, сохраняемую под Plan digest:
+- Source ID/type, Organization, SourceRevision и mapping digest/revision;
+- Trigger ID, event type/version, ObservedAt, CorrelationID, PayloadDigest;
+- source principal и processor principal как отдельные typed references;
+- receipt ID, receipt digest/state и fencing provenance;
+- exact tenant owner и trusted deployment/cluster binding;
+- exact TargetIdentity (8 полей) и target snapshot/digest;
+- exact Action ID/version и normalized input digest;
+- per-Action Execution Identity и credential binding reference/version;
+- Policy/Profile/Binding revisions и explicit per-Action Autonomous decision;
+- полный authorization/security revision vector;
+- Budget policy references/revisions/effective limits;
+- Time Window rule reference/revision, IANA timezone и embedded tzdata provenance;
+- Rollout revision/stage и exact Canary target identity, если применимо;
 - required approvals и существующий Plan expiry.
 
-Не перегружать `Initiator`, `RequestedBy` или интерактивного пользователя ролью source/processor/execution identity. Эти три identity независимы и типизированы.
+Не перегружать Initiator, RequestedBy или legacy Provenance поля несовместимой семантикой. Source Principal, Trigger Processor Principal и Execution Identity независимы.
 
-Сохранить byte-for-byte совместимость legacy Plan digest/canonicalization. Для Autonomous provenance использовать явную версию схемы/каноникализации. Не переписывать исторические Plan payloads и не переинтерпретировать старые digest. Неполная/неизвестная Autonomous provenance — deny.
+Сохранить byte-for-byte legacy Plan digest/canonicalization. Для Autonomous provenance — явная schema/canonicalization version. Не мигрировать и не переинтерпретировать исторические Plans. Неизвестная/частичная provenance, digest mismatch или missing revision — deny.
 
-Plan строится только через существующий trusted facts resolver и обычный Draft → Commit flow. Commit обязан проверить полный revision vector, ownership, target snapshot и текущие Policy/authorization facts через существующий fence. Не вводить отдельный AutonomousPlan aggregate или второй revision coordinator.
-
-Один trigger в Phase 6 создаёт не более одного Plan на один exact target. Multi-target/cross-cluster orchestration не добавлять.
+Plan строится только через существующий trusted facts resolver и обычный Draft → Commit flow. Commit сохраняет существующие approval binding, target ownership, revision vector, expiry и idempotency guarantees. Один trigger создаёт не более одного Plan на один exact target. Multi-target/cross-cluster orchestration не добавлять.
 
 ## 2. Отдельное Autonomous Run creation
 
-Создать отдельную типизированную server-side application command/service, принимающую только:
-
-- валидный durable Trigger receipt из Lane A;
-- точный committed immutable Autonomous Plan ID + digest;
-- доверенные source/mapping revisions и tenant ownership;
-- processor principal из server composition;
-- детерминированный tenant-scoped idempotency key.
+Добавить отдельную typed server-side application command/service, принимающую:
+- durable Trigger receipt из A;
+- D0 immutable processing snapshot с SourceRevision/mapping digest/principal/fencing;
+- committed Autonomous Plan ID + exact digest;
+- trusted processor principal из server composition;
+- tenant-scoped deterministic idempotency key.
 
 Требования:
-
-1. Не открывать общий RPC/API, где клиент может передать `TriggerKind=autonomous`.
-2. Не менять существующий Phase 4/5 manual CreateRun authorization. Manual CreateRun остаётся manual-only и продолжает отклонять Autonomous trigger kind.
-3. Использовать тот же Run domain factory и тот же RunRepository transaction: Run + полный ordered Step manifest + manifest digest + idempotency receipt.
-4. Проверять Plan committed, digest exact, tenant exact, expiry и актуальные approvals.
-5. Повтор с тем же receipt/Plan digest возвращает существующий Run. Тот же ключ с другим digest — security conflict.
-6. Потеря ответа/ambiguous commit разрешается readback по тому же ключу; не генерировать новый ключ и не создавать второй Run.
-7. Не impersonate interactive user. Source principal — provenance, processor principal — инициатор обработки, Execution Identity — отдельная identity для выполнения конкретного Action.
+1. Существующий manual CreateRun остаётся manual-only и продолжает отклонять Autonomous trigger kind.
+2. Не создавать общий RPC/API, где клиент может передать `TriggerKind=autonomous`.
+3. Повторно проверить receipt, Source/mapping revision, Plan digest, tenant, expiry, approvals и Action Catalog.
+4. Использовать тот же Run domain factory и RunRepository transaction: Run + полный ordered Step manifest + manifest digest + idempotency receipt.
+5. Тот же ключ и тот же digest возвращает существующий Run; тот же ключ с другим digest — security conflict.
+6. Ambiguous Run creation разрешается readback по тому же ключу; новый ключ не генерировать.
+7. Source principal — provenance, processor principal — processing actor, Execution Identity — отдельная execution identity. Никакого impersonation interactive user.
 
 ## 3. SecurityGate и trusted facts
 
-Расширить существующий SecurityGate аддитивно. Не создавать второй policy/security engine.
-
-Перед каждым side effect подтвердить, как минимум:
-
-- tenant ownership и server-resolved deployment;
-- committed immutable Plan ID + digest и Run/Step binding;
-- exact Action ID + version из built-in Action Catalog;
-- explicit Autonomous decision и restrictive Policy/Profile/Binding revisions;
-- Grant/Delegation и их текущую валидность;
-- Source registry status/revision и processor principal authorization;
+Аддитивно расширить существующий SecurityGate. Перед каждым side effect подтвердить:
+- committed immutable Plan ID+digest и Run/Step/Attempt binding;
+- tenant ownership, deployment/cluster ownership и server-resolved target;
+- exact built-in Action ID/version и production allowlist membership;
+- explicit Autonomous Policy/Profile/Binding decision и актуальные revisions;
+- Grant/Delegation и membership/team authorization;
+- Source state/revision, mapping digest, receipt fencing и processor principal authorization;
 - per-Action Execution Identity, credential binding и Kubernetes RBAC;
 - обязательные Approval и approval binding;
-- exact TargetIdentity из Plan и свежий UID-bound target/preconditions;
-- Budget rules/revisions и durable reservation;
-- Time Window по детерминированным UTC/timezone правилам;
-- Rollout revision, stage и exact Canary/expansion target;
-- production Action allowlist;
-- lease/fencing и cancellation state;
-- durable Critical Audit intent;
+- exact eight-field TargetIdentity, UID и свежие action-specific preconditions;
+- Budget rules/revisions и reservation для точного Attempt;
+- Time Window rules/revision и deterministic timezone semantics;
+- Rollout revision/stage/target и StopCriteria status;
+- lease/fencing, cancellation и durable Critical Audit intent;
 - актуальные revisions всех security-relevant facts.
 
-Отсутствие Policy означает Observe/deny. Autonomous не отменяет mandatory Approval. Trigger payload не выбирает Action, Action input вне закрытого mapping, tenant, credentials, grant, approval, Execution Identity или расширенный target scope. Не использовать fallback на Assisted.
+Отсутствие Policy означает Observe/deny. Autonomous не отменяет mandatory Approval. Не использовать Assisted fallback. Не брать security facts из trigger payload или mutable UI state. Любые unknown, stale, unavailable, ambiguous, partial или mismatched facts — deny.
 
-Все unknown, stale, unavailable, ambiguous, partially populated или mismatched facts означают deny. Нельзя использовать ранее сохранённое положительное решение как capability.
+External Kubernetes RBAC/credential provider не входит в PostgreSQL fence. Использовать D0 freshness contract: fresh authoritative check непосредственно перед dispatch, bounded age, exact principal/cluster/action binding. Если provider недоступен или freshness не доказана — deny. Не утверждать, что PostgreSQL transaction атомарна с Kubernetes RBAC.
 
-## 4. Budget и Time Window — точная интеграция Lane B
+## 4. Единственная atomic PostgreSQL dispatch boundary
 
-Использовать существующие Lane B типы и репозитории. Не создавать вторую модель TargetIdentity, budget counters или evaluator.
+### 4.1 Port boundary
 
-- Reservation должна быть привязана к Organization/OwnerScope, Plan ID+digest, Run, Step, Attempt, Budget ID/revision/dimension, exact Action ID/version и full eight-component TargetIdentity digest.
-- Target identity: ClusterID + APIGroup + APIVersion + Kind + APIResource + Namespace + Name + UID. Не сокращать tuple и не использовать name fallback.
-- Для ScopeTargetGroup передавать в ReservationCommand только доверенные `PlanTargetGroup` и `TargetGroupEvidence`, полученные от trusted Plan evaluator. Evidence должна быть связана с Organization, group/revision, exact target, Plan ID/digest. Никогда не строить её из trigger payload, RPC input или пользовательского selector.
-- Проверить все применимые restrictive budget rules; reservation должна быть durable и завершиться до внешнего side effect.
-- Run creation/concurrency reservation и dispatch attempt reservation должны соответствовать D-13 и реальным transaction boundaries из Implementation Contract. Если одна атомарная транзакция невозможна из-за существующей архитектуры, не имитировать её: документировать transaction split, deterministic idempotency и recovery protocol, получить решение integration owner до реализации.
-- В dispatch transaction выполнить нужный consume/hold transition согласованно с Step marker и Kill Switch guard; точный порядок определяется Lane B/C handoff и D-13.
-- Неизвестный результат dispatch переводит reservation в `HeldUnknown`; не освобождать её до durable action-specific proof of no dispatch.
-- Settlement идемпотентен для конкретной reservation/attempt. Не допускать повторного consume/release при replay или recovery.
-- Time Window проверять при trigger processing, Plan Commit/Run creation и непосредственно на финальной dispatch boundary. Финальная проверка использует доверенное время БД после получения необходимых блокировок; неизвестная timezone/tzdata или ошибка времени — deny.
+Добавить специализированный порт в Run repository/domain boundary, например:
 
-## 5. Kill Switch/Rollout: обязательная атомарная dispatch boundary
+```go
+type AtomicDispatchBoundaryRepository interface {
+    CommitDispatchBoundary(context.Context, DispatchBoundaryCommand) (DispatchBoundaryResult, error)
+}
+```
 
-Это главный интеграционный контракт Lane C → Lane D.
+Имена можно адаптировать к существующим conventions, но контракт обязателен:
+- Engine/domain не получает `pgx.Tx`;
+- PostgreSQL repository владеет ровно одной транзакцией;
+- command содержит stable idempotency/receipt key и trusted identifiers, но не stale Step/Attempt snapshots как authoritative input;
+- result различает newly committed boundary и replay/readback;
+- only a newly committed boundary result may authorize the current Engine invocation.
 
-### 5.1 Preflight не является разрешением
+### 4.2 Authoritative reads under locks
 
-SecurityGate может использовать Lane C `DispatchGuard.Check` как preflight и сохранить `ControlsProof` с наблюдавшимися revisions. Но ControlsProof — не bearer capability. Он не разрешает dispatch и не заменяет проверку под транзакционными блокировками.
+Текущий pre-read Step/Attempt в domainrepo не может быть источником transition values для atomic path. Внутри одной transaction после нужных locks перечитать authoritative Run, Step и Attempt и заново проверить:
+- Run/Step ownership и binding;
+- current Step state/version;
+- Attempt identity/state;
+- lease owner, lease expiry и fencing token;
+- cancellation state;
+- Plan ID/digest, Action ID/version и exact target binding.
 
-### 5.2 Финальная транзакционная проверка
+Переход строить на этих locked records. Нельзя передавать в transaction заранее собранный Step transition, основанный на устаревшем pre-read. Сохранить существующий доменный Step transition/CAS semantics через общий tx-local helper; существующий `TransitionStep` должен делегировать этому helper внутри своей обычной транзакции.
 
-В PostgreSQL реализации Step dispatch boundary (существующий `MarkDispatchBoundary` / соответствующий domainrepo путь) Lane D обязан вызвать:
+### 4.3 Required transaction order
 
-`pgstore.GuardDispatchTx(ctx, tx, facts, expected, trust)`
+В одной PostgreSQL transaction, использующей тот же `pgstore.Store`/pool и consistency domain:
 
-внутри ТОЙ ЖЕ транзакции и на ТОЙ ЖЕ consistency domain, где фиксируется fenced Step dispatch marker.
+1. Начать tx и настроить bounded lock/statement timeouts.
+2. Вызвать Lane C `GuardDispatchTx(ctx, tx, facts, expectedControlsProof, dispatchAuditTrust)` первым lock class. Он захватывает все применимые control advisory locks в порядке Deployment/Global → Organization → Cluster → Action → Rollout, включая отсутствующие строки.
+3. Захватить Organization revision fence `FOR SHARE`.
+4. Выполнить tx-bound `ValidateForExecutionTx` / эквивалентную повторную проверку Plan revision vector, ownership и committed digest. Не вызывать метод, который открывает отдельный REPEATABLE READ transaction.
+5. Заблокировать и проверить Budget reservation/counter rows; выполнить transaction-aware consume/hold через Lane B API.
+6. Заблокировать Run → Step → Attempt/dispatch receipt в существующем порядке; перечитать их и проверить lease/fencing/cancellation/CAS.
+7. Взять `SELECT clock_timestamp()` после всех decision-relevant locks.
+8. Проверить Time Window и StopCriteria на этом DB instant. Любая stale/unavailable/incomplete result — rollback/deny.
+9. Сохранить dimension-specific Budget transition, fenced Step CAS, durable dispatch receipt и evidence в этой же transaction.
+10. Commit.
 
-Требования:
+Все перечисленные операции должны использовать один tx. Ни один participant не открывает nested transaction. При ошибке любой стадии — rollback, Runner не вызывается.
 
-1. Взять transaction-scoped advisory locks всех применимых scopes в установленном Lane C порядке, включая отсутствующие строки.
-2. Передать полные `DispatchFacts`, построенные только из committed Plan и серверных Run/Step records. DeploymentID и доверенная audit Organization берутся из server composition, не из запроса/trigger.
-3. Передать `expected ControlsProof` из SecurityGate preflight, если он предусмотрен контрактом; mismatch/stale revision — deny.
-4. Передать `DispatchAuditTrust` из доверенной server configuration. Для Global и server-owned Action без Organization должна быть задана ожидаемая `DeploymentAuditOrganizationID`; для tenant-owned scopes проверяется Organization scope. Не выводить trust из actor/request/trigger.
-5. `GuardDispatchTx` должен проверить Global, Organization, Cluster и exact Action ID+version Kill Switch scopes, полноту snapshot, Rollout и подтверждённый Critical Audit outcome для каждого применимого disable transition.
-6. Отсутствующий intent/outcome, pending/unknown/failed outcome, неверные Action/EventID/digest/revision/Organization, неполный snapshot, ошибка чтения/lock timeout/ambiguous commit — deny.
-7. В той же транзакции выполнить существующий fenced CAS Step marker. Не создавать вторую dispatch state machine и не менять semantics существующего lease/fencing/cancellation.
-8. Commit транзакции является единой линейной точкой dispatch boundary. Только после успешного commit разрешается вызвать внешний Runner/Action.
-9. При любой ошибке guard/fence/CAS откатить транзакцию; Step не должен стать dispatched; Runner не вызывается.
-10. В dispatch marker и связанный Critical Audit context сохранить проверенные revisions/ControlsProof и точную привязку к Plan/Run/Step/Attempt.
-11. Внешний Kubernetes/API вызов не выполняется внутри открытой DB-транзакции. Если ответ после commit потерян или результат вызова неоднозначен — Unknown + reconciliation, без blind retry.
-12. Нельзя заменить эту интеграцию вызовом `EvaluateDispatchControls`, `DispatchGuard.Check`, `VerifyAtBoundary` вне транзакции или обычным SELECT перед MarkDispatchBoundary.
+### 4.4 Revision fence coverage
 
-Не менять Lane C repository internals и миграции: использовать его публичный transaction guard contract. Если фактическая сигнатура на актуальном refactor отличается от handoff, согласовать интерфейс с Lane C owner, не обходить проверку.
+Organization `FOR SHARE` fence полезен только если каждый relevant writer берёт тот же fence `FOR UPDATE` до mutation. Lane D должен проверить фактическое покрытие всех источников Plan revision vector:
+- membership/team/authorization, grants/delegations;
+- cluster ownership/catalog/target and TargetGroup;
+- Policy/Profile/Binding;
+- technical identity, credential binding/credential;
+- Action Catalog and other security-relevant records.
 
-### 5.3 Rollout и stop criteria
+Для каждого источника указать writer path, lock/fence и tx-local validation. Если writer не защищён Organization fence, использовать явный row/version lock в той же transaction либо fail closed. Нельзя объявлять полный fence на основании одного aggregate revision counter.
 
-Rollout только restrict-only. Нет конфигурации — Observe-only/deny. Canary и Controlled Expansion используют точные TargetIdentity и Action ID/version; никаких процентов, случайного выбора или name selector. Уже committed Plan не переписывается при расширении: новый scope требует новой Policy/Profile/rollout revision и нового Plan.
+### 4.5 Budget semantics
 
-Lane C хранит/валидирует `StopCriteria`, но не считает Failed/Unknown outcomes. Lane D обязан реализовать enforcement на durable Run/Step outcomes:
+Использовать только D0 Lane B interfaces:
+- Attempt reservation key включает Organization/OwnerScope, Plan ID+digest, Run, Step, Attempt, Budget ID/revision/dimension, exact Action ID/version и digest полного TargetIdentity.
+- Action attempt counter становится Consumed в transaction dispatch boundary. После committed boundary он не превращается в HeldUnknown.
+- Concurrent Run capacity и другие удерживаемые dimensions освобождаются только после подтверждённого terminal settlement.
+- Unknown external outcome сохраняет attempt consumption и переводит только подходящие held dimensions в HeldUnknown.
+- Consume/settlement idempotent per reservation/Attempt. Replay не удваивает consume/release.
+- Неизвестный storage/commit outcome не даёт разрешения на dispatch; readback только по тому же key.
 
-- определить и документировать единицу подсчёта (Step или Attempt) и дедупликацию;
-- использовать durable PostgreSQL Run/Step facts, а не память worker;
-- привязать счётчики к Deployment + Organization + Cluster + конкретной rollout revision;
-- соблюдать `WindowSeconds`, границы окна и порядок конкурентных outcome;
-- при достижении `MaxFailedSteps` или `MaxUnknownOutcomes` блокировать admission следующих dispatch через тот же authoritative control/dispatch boundary;
-- при недоступном/неполном/неоднозначном источнике outcomes fail closed;
-- не пытаться отменить уже отправленный внешний запрос и не выполнять автоматическую компенсацию.
+### 4.6 StopCriteria
 
-Не придумывать автоматическую активацию Kill Switch без отдельного утверждённого operational contract. В Lane D/G зафиксировать, какое durable состояние означает остановленный rollout и как оно проверяется на следующей boundary. Не добавлять отдельный event store, если существующие durable Run/Step records достаточны.
+Использовать D0 semantics:
+- unit = terminal Step, not Attempt;
+- Step учитывается один раз независимо от количества Attempts;
+- Failed/Unknown terminal outcomes сохраняются durable;
+- outcome writer захватывает Lane C lock-only rollout advisory lock ДО Run/Step/Attempt locks;
+- dispatch guard держит тот же rollout lock при проверке counters и admission;
+- outcome writer не вызывает полный GuardDispatchTx, поэтому active Kill Switch не блокирует запись результата;
+- window = `(now - WindowSeconds, now]` по PostgreSQL UTC timestamp после lock acquisition;
+- threshold reached или неполные/unavailable outcome facts запрещают следующую boundary.
 
-## 6. Identity separation
+Не выполнять автоматический rollback и не пытаться отменить уже отправленный внешний запрос.
 
-Три независимых identity:
+### 4.7 Dispatch evidence
 
-1. Source Principal — существующий ServicePrincipal, аутентифицированный Lane A.
-2. Trigger Processor Principal — server-owned technical principal, которому явно разрешено processing/Plan/Run creation.
-3. Execution Identity — отдельная identity/credential binding для конкретного Action/cluster.
+Сохранить в существующем Attempt/Step/receipt model (или согласованном durable extension):
+- command/receipt key и exact Attempt ID;
+- Plan ID+digest, Run ID, Step ID;
+- Action ID/version и full TargetIdentity/digest;
+- verified source/mapping revisions and receipt fencing;
+- ControlsProof and exact control revisions;
+- security revision vector/digest and organization fence revision;
+- Budget reservation IDs/dimension transitions;
+- DB boundary timestamp and timezone/tzdata rule version;
+- lease owner/fencing token and Step CAS version;
+- Critical Audit intent reference.
 
-Никакого наследования прав между ними. Не копировать Source Principal или processor в Execution Identity. Execution Identity должна иметь действующие Grant/Delegation, credential binding и Kubernetes RBAC. При отзыве/смене любого binding текущая SecurityGate revalidation запрещает dispatch.
+Evidence immutable после commit; не включать secrets/raw trigger payload.
 
-## 7. Verification, Unknown и recovery
+## 5. Replay, crash recovery and ambiguous outcomes
 
-Переиспользовать существующие Run Engine, Step state machine, independent verification, Critical Audit и reconciliation.
+Это отдельный security contract.
 
-- Critical Audit Intent должен быть durable до внешнего side effect.
-- После intent выполнить финальную security revalidation и атомарную dispatch boundary.
-- Внешний outcome подтверждается независимой verification, а не только HTTP response.
-- Ambiguous DB commit, lost response, timeout или неопределённый внешний outcome не превращать в success/failure по догадке.
-- Не делать blind retry и не запускать новый Run/Attempt для обхода Unknown.
-- Budget остаётся HeldUnknown до доказанного результата.
-- Recovery начинает с durable readback по стабильным ключам и текущей SecurityGate; старый worker с потерянным fencing не может продолжить.
-- Повторная обработка receipt не создаёт второй Plan/Run/dispatch.
+1. Только результат **fresh successful commit**, возвращённый текущим вызовом repository, может разрешить Runner.Invoke.
+2. Existing command receipt/replayed boundary возвращает replay result и никогда не вызывает Runner повторно.
+3. Потерянный ответ после DB commit разрешается чтением по тому же command key на authoritative primary. Readback не является новым dispatch authorization.
+4. Если невозможно однозначно установить, что boundary transaction не commit-илась, не повторять внешний вызов. Сохранить/перевести execution в Unknown и использовать существующую reconciliation.
+5. Crash после commit boundary, но до Runner.Invoke, также не является разрешением на blind re-invoke. Recovery должен определить outcome по существующим durable marker/evidence и безопасно оставить Unknown, если факт отсутствия side effect не доказан.
+6. Timeout/connection loss во время внешнего вызова — Unknown. Не генерировать новый Attempt/command key и не повторять Runner автоматически.
+7. Reconciliation может разрешить повтор только при существующем action-specific proof, что внешний side effect точно не был отправлен/не произошёл, и через существующий ADR-0047 путь.
 
-## 8. Запрещено
+Не обещать exactly-once внешнее выполнение. Гарантия — at-least-once trigger delivery + durable idempotency + fail-closed dispatch recovery.
 
-- Менять Phase 5 manual CreateRun authorization или Run/Step semantics без отдельного архитектурного решения.
-- Создавать второй Run Engine, Policy evaluator, Budget ledger, TargetIdentity или Kill Switch store.
-- Обходить `GuardDispatchTx` или выносить его из transaction boundary.
-- Доверять trigger/client payload как источнику security facts.
-- Использовать File/Desktop store как authority для Autonomous execution, Budget, Kill Switch или Rollout.
-- Включать production Actions или изменять allowlist. Production allowlist остаётся пустым; `kubernetes.deployment.scale@1` не включать.
-- Реализовывать Web worker supervision, Web API composition или Desktop UI — это E/F.
-- Делать автоматический rollback/compensation или fallback на Assisted.
-- Назначать PostgreSQL migration versions: Lane E integrator делает это после обзора полного migration set.
+## 6. Critical Audit and external side effect
 
-## 9. Тесты и доказательства
+Сохранить существующий ADR-0038 protocol:
+- Critical Audit intent должен быть durable и однозначно подтверждён до dispatch boundary;
+- Audit trust/Organization binding для Global/server-owned controls поступает из server composition;
+- audit outcome/settlement записываются после внешнего результата;
+- active Kill Switch не препятствует фиксации outcome/reconciliation;
+- неизвестный audit outcome не трактуется как success;
+- Kubernetes/API вызов выполняется только после DB commit и вне открытой транзакции.
 
-Обязательные unit, contract и PostgreSQL integration tests:
+## 7. Тесты — обязательные
 
-**Plan/Run**
-- legacy Plan digest fixtures byte-for-byte unchanged;
-- Autonomous provenance versioning/canonicalization;
-- same receipt + same Plan digest → same Run;
-- same key + different digest → conflict;
-- tenant/source/processor/execution identity substitution;
-- manual CreateRun по-прежнему отвергает Autonomous;
-- concurrent Run creation → один Run и один ordered Step manifest.
+### Transaction and lock behavior
+- GuardDispatchTx, Organization fence, Budget consume, Run/Step/Attempt CAS и dispatch receipt — один tx/один commit.
+- Ошибка на каждом шаге вызывает rollback всех изменений и Runner не вызывается.
+- Независимые PostgreSQL connections: Kill Switch activation vs dispatch; Rollout outcome vs next dispatch; policy/revision writer vs dispatch; budget last-unit race.
+- Lock timeout и deadlock regression tests.
+- Все authoritative Step/Attempt values перечитываются под locks.
 
-**SecurityGate**
-- отсутствующая Policy, Approval, Grant/Delegation, revoked Source/credential;
-- stale Policy/Profile/Binding/authorization/ownership/target revisions;
-- exact Action ID/version и production allowlist deny;
-- target UID change и полный eight-field TargetIdentity mismatch;
-- TargetGroupEvidence valid, missing, stale, wrong group/revision/target/Plan/digest;
-- unknown/unavailable fact всегда deny.
+### Replay and recovery
+- fresh commit вызывает Runner один раз;
+- duplicate/replay receipt не вызывает Runner;
+- lost commit response/readback не вызывает Runner;
+- crash after boundary before invoke не вызывает blind retry;
+- ambiguous external outcome остаётся Unknown;
+- recovery не создаёт новый Attempt/command key и не вызывает duplicate side effect без proof.
 
-**Budget/Time**
-- все budget dimensions и restrictive owner scopes;
-- concurrent reservation последней единицы;
-- exact reservation idempotency/settlement;
-- HeldUnknown не освобождается без proof;
-- Time Window на границе dispatch с database clock после lock;
-- timezone/tzdata/DST gap/fold и unavailable clock;
-- budget/Time failure не вызывает Runner.
+### Security
+- stale/missing source/mapping revision;
+- revoked/disabled Source после Accept;
+- stale Policy/Profile/Binding/authorization/credential/ownership/TargetGroup;
+- wrong Plan digest/Action version/Target UID;
+- missing Approval/Grant/Delegation/RBAC;
+- active Kill Switch, stale ControlsProof, wrong DispatchAuditTrust;
+- Observe-only, rollout denial, StopCriteria threshold;
+- Budget exhaustion, duplicate consume, dimension-specific HeldUnknown;
+- closed Time Window while waiting for locks;
+- stale lease/fencing and cancellation race.
 
-**Kill Switch/Rollout dispatch**
-- active Global/Organization/Cluster/Action scope блокирует dispatch;
-- scope отсутствует/дублируется/неполон — deny;
-- activation vs dispatch race, включая first-time row и разные Store instances;
-- stale ControlsProof / changed revision — deny;
-- Global/server Action Critical Audit проверяется по trusted DeploymentAuditOrganizationID;
-- missing/pending/unknown/failed/wrong-org/wrong-action/wrong-revision outcome — deny;
-- audit read failure/lock timeout/ambiguous transaction — rollback, Runner не вызывается;
-- fenced Step marker и GuardDispatchTx находятся в одной транзакции;
-- Kill Switch activation после boundary упорядочивается после неё; внешний запрос не отменяется;
-- rollout observe-only, exact Canary target, controlled expansion revision и stop criteria;
-- достигнутый Failed/Unknown threshold блокирует следующую dispatch boundary;
-- недоступность durable outcomes блокирует дальнейший dispatch.
+### Compatibility
+- legacy Plan digests remain byte-for-byte valid;
+- manual Phase 5 CreateRun behavior unchanged;
+- existing Run/Step lifecycle, verification, reconciliation and Critical Audit tests pass;
+- production Action allowlist remains empty.
 
-**Recovery**
-- crash/lost response до и после boundary;
-- lease takeover/stale fencing;
-- ambiguous DB commit и ambiguous external result;
-- no blind redispatch;
-- reservation settlement после recovery.
+## 8. Deliverables and ownership
 
-Тестировать настоящие PostgreSQL транзакции/независимые соединения там, где требуется доказать lock ordering и atomicity. Mock-only tests не доказывают dispatch linearization.
+Deliver:
+1. code and tests in Lane D ownership only;
+2. exact public interface changes and compatibility notes;
+3. transaction/lock sequence diagram and evidence map;
+4. revision-fence coverage matrix for every Plan revision source;
+5. replay/ambiguous commit state machine;
+6. CI evidence for exact candidate SHA.
 
-## 10. CI и качество
+Do not edit A/B/C internals to bypass ownership. Any required API change returns to D0 owner. Do not edit Lane E/F code or assign migration numbers.
 
-Выполнить релевантные package tests, PostgreSQL integration, concurrency/race tests, `go test ./...`, `go vet ./...`, CodeQL, CI, E2E Firefox/CSP и Credential integration. Указывать точный HEAD SHA и реальные результаты. Пропущенный/не завершившийся job не считать успешным.
+## 9. Sign-off
 
-## 11. Commit sign-off
-
-Сохранять авторство и подписи всех разработчиков. Для каждого нового коммита, автором которого является Vadim, добавлять после пустой строки точный trailer:
+Сохранять авторство. Для каждого нового коммита Vadim добавляет после пустой строки:
 
 `Signed-off-by: Vadim <vmilyash@mts.ru>`
 
-Для коммитов других реальных авторов сохранять их собственные sign-off; не переписывать чужую историю и не подменять авторство.
-
-## 12. Условия завершения
-
-- PR в `refactor`, отдельный от A/B/C.
-- Не менять чужие lane-owned файлы без согласования.
-- Не переводить PR в Ready и не выполнять merge до независимого архитектурного/security review.
-- Итоговый отчёт: HEAD SHA; фактические SHAs A/B/C; реализованные интерфейсы; transaction/linearization diagram; доказательство, что GuardDispatchTx + fenced Step marker находятся в одной транзакции; trusted source для DispatchAuditTrust; StopCriteria semantics/tests; budget settlement/recovery; тесты/CI; sign-off; ограничения и оставшиеся обязательства E/F/G.
-
-Критерий готовности: Autonomous Run может быть создан только из валидного trusted receipt и committed immutable Plan; каждый side effect проходит все текущие gates; PostgreSQL GuardDispatchTx и fenced Step marker образуют одну атомарную dispatch boundary; unknown остаётся fail-closed; production Action allowlist остаётся пустым.
+Для коммитов других разработчиков сохранять их собственные sign-off; не переписывать чужую историю.
