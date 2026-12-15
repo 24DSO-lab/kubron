@@ -116,3 +116,38 @@ PR в `refactor` с Web composition, protected APIs, HA/recovery tests и опи
 Для других авторов сохранять их собственные sign-off; не переписывать авторство.
 
 Итоговый отчёт: HEAD SHA; frozen API D; используемые Store/Pool/Locker; trust config path; migration allocation и rationale; тесты/CI; recovery доказательства; sign-off; оставшиеся ограничения.
+
+
+## D0 / atomic dispatch integration gate
+
+Lane E does not start production Web composition for Autonomous execution until Lane D0 and Lane D contracts are merged and frozen.
+
+Before composing services, record exact SHAs and verify:
+- A processing snapshot exposes durable SourceRevision + mapping digest/revision, receipt fencing and source principal;
+- B exposes caller-transaction Budget operations with dimension-specific Consumed/HeldUnknown semantics;
+- C exposes `GuardDispatchTx` and lock-only rollout outcome lock API;
+- D uses one repository-owned PostgreSQL transaction for controls guard, revision validation, Budget transition, Run/Step/Attempt CAS and dispatch receipt;
+- D's replay result cannot invoke Runner and ambiguous commit follows Unknown/reconciliation;
+- StopCriteria outcome writers serialize with dispatch on the same rollout lock without calling full GuardDispatchTx.
+
+E must inject the same `pgstore.Store`/pool into Trigger, Budget, Controls, Plan, Run, Critical Audit and revision-fence repositories. Do not construct a second pool, independent coordinator or alternate transaction boundary. Do not let HTTP handler or inbox worker own the dispatch transaction.
+
+### Migration integration
+
+D0/A/B/C SQL remains proposal-only. E is the sole migration integrator:
+1. inventory all proposal files from A/B/C/D and existing active migrations;
+2. inspect dependencies, schema collisions, indexes, constraints and up/down behavior;
+3. assign one contiguous final sequence after the actual current active migration;
+4. move only reviewed proposals into active migrations;
+5. add upgrade-from-current, fresh-install, rollback/forward and multi-replica tests;
+6. publish the final migration map and exact source PR/SHAs.
+
+Do not infer a final version from provisional filenames and do not activate a proposal merely because its lane is merged. No migration may be independently renumbered by A/B/C/D.
+
+### Runtime recovery and ownership
+
+Inbox processing remains durable and lease/fencing-based across Web replicas. Run execution is server-owned and independent of request lifetime/Desktop lifecycle. A replayed dispatch receipt is observational only; it is not permission to call Runner. Unknown/ambiguous outcomes remain under existing reconciliation and must be visible to protected APIs as Unknown.
+
+E may compose the trusted `DispatchAuditTrust` / `DeploymentAuditOrganizationID` from deployment configuration only. No request, tenant, Desktop UI or trigger field may set or override it.
+
+E must not enable Production Actions. The production allowlist remains empty.
