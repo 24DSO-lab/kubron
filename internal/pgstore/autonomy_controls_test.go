@@ -163,19 +163,22 @@ func TestDispatchBoundaryRequiresConfirmedDisableAudit(t *testing.T) {
 			f := ctlFacts()
 			setCanary(t, s, f, 0)
 			scope := ctlScopes(t)[1]
+			// A disable transition must follow an active revision; a first inactive
+			// record is not a valid Kill Switch transition.
+			setSwitch(t, s, scope, true, 0)
 			eventID := ctlEvent()
 			if tc.withIntent {
 				if err := s.CriticalRecorder().AppendIntent(context.Background(), audit.CriticalIntent{
-					EventID: eventID, MutationID: eventID, RequestDigest: testAuditDigest(scope.Key(), "false", "0", "test"), ActorKind: ctlActor.Kind,
+					EventID: eventID, MutationID: eventID, RequestDigest: testAuditDigest(scope.Key(), "false", "1", "test"), ActorKind: ctlActor.Kind,
 					ActorID: ctlActor.ID, OrgID: scope.OrganizationID, Action: tc.action,
-					ResourceType: "autonomy_kill_switch", ResourceID: "ks-" + testScopeDigest(scope.Key())[:32], ExpectedRevision: 0,
+					ResourceType: "autonomy_kill_switch", ResourceID: "ks-" + testScopeDigest(scope.Key())[:32], ExpectedRevision: 1,
 					OccurredAt: time.Now().UTC(),
 				}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			rec, err := s.AutonomyControls().KillSwitches.Apply(context.Background(), autonomy.KillSwitchCommand{
-				Scope: scope, Active: false, ExpectedRevision: 0, Actor: ctlActor, ReasonCode: "test", EventID: eventID,
+				Scope: scope, Active: false, ExpectedRevision: 1, Actor: ctlActor, ReasonCode: "test", EventID: eventID,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -880,6 +883,7 @@ func TestRolloutIsDenyByDefaultVersionedAndRestrictOnly(t *testing.T) {
 	// Rollout одной Organization/Cluster не распространяется на другие.
 	g := f
 	g.Cluster = "cl-2"
+	g.Target.ClusterID = "cl-2"
 	if _, err := guardTx(ctx, s, g, nil); !errors.Is(err, autonomy.ErrRolloutDenied) {
 		t.Fatal(err)
 	}
