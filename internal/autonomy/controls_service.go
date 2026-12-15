@@ -163,6 +163,75 @@ func (s *ControlsService) SetRollout(ctx context.Context, actor Actor, cfg Rollo
 	}, func(r RolloutRecord) uint64 { return r.Revision })
 }
 
+// ReconcileKillSwitchDisable восстанавливает только outcome уже применённого disable-перехода.
+// Метод не меняет Kill Switch: он читает текущую запись и доказывает её связь с исходным Critical Audit intent,
+// после чего идемпотентно дописывает CriticalSucceeded. Вызывать его можно только из доверенного recovery path.
+func (s *ControlsService) ReconcileKillSwitchDisable(ctx context.Context, scope KillSwitchScope) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if scope.DeploymentID != s.d.DeploymentID {
+		return ErrForbidden
+	}
+	rec, err := s.d.KillSwitches.Read(ctx, scope)
+	if err != nil {
+		return ErrUnavailable
+	}
+	if rec.Revision == 0 || rec.Active || rec.Validate() != nil {
+		return ErrConflict
+	}
+	byEvent, err := s.d.KillSwitches.ByEvent(ctx, scope, rec.AuditEventID)
+	if err != nil || byEvent.Scope != rec.Scope || byEvent.Active != rec.Active || byEvent.Revision != rec.Revision ||
+		byEvent.Actor != rec.Actor || !byEvent.At.Equal(rec.At) || byEvent.ReasonCode != rec.ReasonCode ||
+		byEvent.AuditEventID != rec.AuditEventID {
+		return ErrUnavailable
+	}
+	intentReader, ok := s.d.Audit.(audit.CriticalIntentReader)
+	if !ok {
+		return ErrUnavailable
+	}
+	auditOrg := scope.OrganizationID
+	if auditOrg == "" {
+		auditOrg = s.d.DeploymentAuditOrganizationID
+	}
+	if auditOrg == "" {
+		return ErrForbidden
+	}
+	intent, err := intentReader.GetIntent(ctx, auditOrg, rec.AuditEventID)
+	if err != nil {
+		return ErrUnavailable
+	}
+	wantResourceID := "ks-" + digest(scope.Key())[:32]
+	wantDigest := digest(scope.Key(), "false", strconv.FormatUint(rec.Revision-1, 10), rec.ReasonCode)
+	if intent.EventID != rec.AuditEventID || intent.MutationID != rec.AuditEventID || intent.RequestDigest != wantDigest ||
+		intent.ActorKind != rec.Actor.Kind || intent.ActorID != rec.Actor.ID || intent.OrgID != auditOrg ||
+		intent.ClusterID != scope.ClusterID || intent.Action != "autonomy.killswitch.disable" ||
+		intent.ResourceType != auditResourceKillSwitch || intent.ResourceID != wantResourceID ||
+		intent.ExpectedRevision != rec.Revision-1 {
+		return audit.ErrOutcomeUnknown
+	}
+	if outcome, getErr := s.d.Audit.GetOutcome(ctx, auditOrg, rec.AuditEventID); getErr == nil {
+		if outcome.EventID == rec.AuditEventID && outcome.Result == audit.CriticalSucceeded && outcome.ResourceRevision == rec.Revision {
+			return nil
+		}
+		return audit.ErrOutcomeUnknown
+	} else if !errors.Is(getErr, audit.ErrCriticalNotFound) {
+		return audit.ErrOutcomeUnknown
+	}
+	out := audit.CriticalOutcome{EventID: rec.AuditEventID, Result: audit.CriticalSucceeded,
+		ResourceRevision: rec.Revision, CompletedAt: s.d.Clock().UTC()}
+	if err := s.d.Audit.AppendOutcome(context.WithoutCancel(ctx), out); err == nil {
+		return nil
+	}
+	// AppendOutcome идемпотентен: потерянный ответ не исключает commit. Подтверждаем по EventID;
+	// сама ошибка записи никогда не считается доказательством успеха.
+	confirm, confirmErr := s.d.Audit.GetOutcome(context.WithoutCancel(ctx), auditOrg, rec.AuditEventID)
+	if confirmErr == nil && confirm.EventID == rec.AuditEventID && confirm.Result == audit.CriticalSucceeded && confirm.ResourceRevision == rec.Revision {
+		return nil
+	}
+	return audit.ErrOutcomeUnknown
+}
+
 // authorize сводит ответ Access к ErrForbidden / ErrUnavailable: чужие ошибки наружу не передаются.
 func (s *ControlsService) authorize(err error) error {
 	switch {

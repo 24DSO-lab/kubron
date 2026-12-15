@@ -236,7 +236,7 @@ func (f DispatchFacts) Validate() error {
 		!validID(f.ProfileID) || f.ProfileRevision == 0 {
 		return fmt.Errorf("%w: DispatchFacts", ErrControlsUnproven)
 	}
-	if err := f.Target.Validate(); err != nil {
+	if err := f.Target.Validate(); err != nil || f.Target.ClusterID != f.Cluster {
 		return fmt.Errorf("%w: DispatchFacts.Target", ErrControlsUnproven)
 	}
 	return nil

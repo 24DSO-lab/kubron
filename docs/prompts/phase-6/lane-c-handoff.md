@@ -47,11 +47,12 @@
 Lane C **не менял** `domainrepo`, `engine`, SecurityGate и Step dispatch. Интеграция остаётся за Lane D:
 
 1. В PostgreSQL-реализации перехода Step в `dispatched` (`MarkDispatchBoundary`) вызвать `pgstore.GuardDispatchTx` в той же транзакции, **до** остальных классов блокировок и до fenced CAS.
-2. Собрать `DispatchFacts` из committed Plan и серверной записи Run/Step (DeploymentID из конфигурации сервера; Organization, Cluster, Action ID/Version, владелец Action, Target UID, Profile ID/revision). Не брать значения из trigger payload.
+2. Собрать `DispatchFacts` из committed Plan и серверной записи Run/Step (DeploymentID из конфигурации сервера; Organization, Cluster, Action ID/Version, владелец Action, полная Target identity: ClusterID, APIGroup, APIVersion, Kind, APIResource, Namespace, Name, UID; Profile ID/revision). Target.ClusterID обязан совпадать с DispatchFacts.Cluster. Не брать значения из trigger payload.
 3. Передать `expected` из SecurityGate preflight; записать возвращённый `ControlsProof` в dispatch marker/Critical Audit.
 4. Любую ошибку трактовать как deny: rollback, Step не `dispatched`, Runner не вызывается.
 5. Выставить собственный `lock_timeout` не больше бюджета dispatch (`GuardDispatchTx` не меняет настройки чужой транзакции).
 6. File/Desktop store не получает реализацию control-хранилища: оно не authoritative.
+7. До вызова `GuardDispatchTx` Lane D обязан гарантировать, что в той же PostgreSQL consistency domain доступны `critical_intents` и `critical_outcomes`. Для каждого изменённого неактивного Kill Switch boundary проверяет, что последний переход имеет action `autonomy.killswitch.disable`, ожидаемую предыдущую ревизию и `CriticalSucceeded` с совпадающей новой ревизией. Отсутствующий intent/outcome, `failed`, `unknown`, несовпадающие action/revision или ошибка чтения — deny. Эта проверка выполняется внутри транзакции dispatch boundary; отдельный preflight не заменяет её.
 
 Тест-обвязка `dispatchBoundary` в `autonomy_controls_test.go` показывает ожидаемую форму интеграции на реальной БД (guard → fenced CAS → commit → Runner). Это контрактный тест, не замена тестов Lane D.
 
@@ -71,9 +72,23 @@ Lane E после ревью набора предложений назнача�
 * Защищённый серверный API. Web/RPC не открыт: `TestNoRPCOrAppPathToAutonomyControls` и `TestNoLocalAuthorityOrBypassForAutonomyControls` намеренно запрещают ссылки на control-хранилища вне `internal/autonomy` и `internal/pgstore`; Lane E обновляет список осознанно.
 * Подключение `Store.AutonomyControls()` и `DispatchGuard` в композиции Web Runtime; Desktop только наблюдает/управляет через этот API и не становится authority.
 
+## StopCriteria и граница enforcement (Lane D/G)
+
+`StopCriteria` в Lane C — только обязательная часть версионированной конфигурации (`MaxFailedSteps`, `MaxUnknownOutcomes`, `WindowSeconds`). Lane C сохраняет и валидирует положительные значения, но **не считает события и не останавливает rollout**. Нельзя считать наличие порогов доказательством работающего auto-stop.
+
+До включения canary/controlled expansion с эксплуатационными гарантиями Lane D/G должен зафиксировать и покрыть тестами:
+
+1. Источник истины для Step outcomes и временной отметки события (durable PostgreSQL; не память worker).
+2. Точную область подсчёта: deployment + Organization + Cluster и привязка к конкретной rollout revision.
+3. Семантику `failed` и `unknown`, а также единицу подсчёта (Step или Attempt) и дедупликацию повторных чтений.
+4. Границы окна `WindowSeconds`, порядок обработки одновременных событий и момент срабатывания порога.
+5. Поведение при недоступности/неполноте источника событий: fail closed, без продолжения dispatch на последнем известном счётчике.
+6. Атомарный deny на следующей dispatch boundary: срабатывание блокирует дальнейший dispatch, не отменяет уже отправленный внешний запрос и не выполняет компенсацию.
+
+ADR-0073 §5 требует измеримых stop criteria, но не определяет перечисленные детали подсчёта. Lane C не закрепляет их предположениями; это контракт Lane D/G до production rollout.
+
 ## Известные ограничения
 
-* **Disable при неизвестном outcome аудита.** Если мутация применена, а `AppendOutcome` не удался, возвращается `audit.ErrOutcomeUnknown`, но состояние уже действует. Для включения это безопасно; для выключения граница dispatch не проверяет статус outcome. Требуется решение рецензента: учитывать ли outcome выключения на границе dispatch.
-* Подсчёт и срабатывание `StopCriteria` (failed steps, unknown outcomes) — задача enforcement (Lane B/D/G); здесь они часть версионированной конфигурации.
+* Disable, для которого `AppendOutcome` не подтверждён, оставляет Kill Switch выключенным в durable state, но `GuardDispatchTx` отказывает в dispatch. Доверенный recovery path может вызвать `ControlsService.ReconcileKillSwitchDisable`: метод проверяет текущую запись, точный исходный intent (EventID, действие, scope, digest и ревизию) и идемпотентно дописывает/подтверждает `CriticalSucceeded`; он не повторяет саму мутацию. Без подтверждения dispatch остаётся запрещённым.
 * Critical Audit привязан к Organization: для deployment-wide scope запись идёт под `DeploymentAuditOrganizationID`.
 * Время отмены Kubernetes-запроса, прошедшего boundary, не гарантируется (по ADR-0073).

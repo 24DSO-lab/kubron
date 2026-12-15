@@ -19,7 +19,10 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"time"
+
+	targetidentity "github.com/24DSO-lab/kubron/internal/target"
 )
 
 // ErrRolloutDenied — стадия rollout не допускает данный dispatch (ограничение, не отказ в правах).
@@ -42,17 +45,26 @@ const (
 	maxRolloutTargets = 500
 )
 
-// TargetRef — точная неизменяемая identity цели (UID обязателен: имя без UID цель не определяет).
+// TargetRef — полная неизменяемая identity Kubernetes-цели. ResourceVersion сюда не входит:
+// это наблюдаемая версия, а не идентичность. Пустая APIGroup допустима только для core API.
 type TargetRef struct {
-	Kind      string
-	Namespace string // пусто для cluster-scoped объектов
-	Name      string
-	UID       string
+	ClusterID   string
+	APIGroup    string
+	APIVersion  string
+	Kind        string
+	APIResource string
+	Namespace   string // пусто для cluster-scoped объектов
+	Name        string
+	UID         string
 }
 
-// Validate проверяет identity цели.
+// Validate проверяет полноту identity цели.
 func (t TargetRef) Validate() error {
-	if !validID(t.Kind) || !validID(t.Name) || !validID(t.UID) || (t.Namespace != "" && !validID(t.Namespace)) {
+	identity := targetidentity.TargetIdentity{
+		ClusterID: t.ClusterID, Group: t.APIGroup, Version: t.APIVersion, Kind: t.Kind,
+		Resource: t.APIResource, Namespace: t.Namespace, Name: t.Name, UID: t.UID,
+	}
+	if t.APIResource == "" || identity.Validate() != nil {
 		return invalid("TargetRef")
 	}
 	return nil
@@ -161,16 +173,16 @@ func actionLess(a, b ActionRef) bool {
 }
 
 func targetLess(a, b TargetRef) bool {
-	if a.UID != b.UID {
-		return a.UID < b.UID
+	for _, pair := range [][2]string{
+		{a.ClusterID, b.ClusterID}, {a.APIGroup, b.APIGroup}, {a.APIVersion, b.APIVersion},
+		{a.Kind, b.Kind}, {a.APIResource, b.APIResource}, {a.Namespace, b.Namespace},
+		{a.Name, b.Name}, {a.UID, b.UID},
+	} {
+		if cmp := strings.Compare(pair[0], pair[1]); cmp != 0 {
+			return cmp < 0
+		}
 	}
-	if a.Kind != b.Kind {
-		return a.Kind < b.Kind
-	}
-	if a.Namespace != b.Namespace {
-		return a.Namespace < b.Namespace
-	}
-	return a.Name < b.Name
+	return false
 }
 
 // admits сообщает, не запрещает ли конфигурация dispatch. nil — «rollout не запрещает», это НЕ разрешение.

@@ -7,13 +7,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
 )
@@ -401,10 +404,14 @@ type actionDoc struct {
 }
 
 type targetDoc struct {
-	Kind      string `json:"kind"`
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	UID       string `json:"uid"`
+	ClusterID   string `json:"cluster_id"`
+	APIGroup    string `json:"api_group"`
+	APIVersion  string `json:"api_version"`
+	Kind        string `json:"kind"`
+	APIResource string `json:"api_resource"`
+	Namespace   string `json:"namespace"`
+	Name        string `json:"name"`
+	UID         string `json:"uid"`
 }
 
 func encodeRollout(c autonomy.RolloutConfig) rolloutDoc {
@@ -415,7 +422,7 @@ func encodeRollout(c autonomy.RolloutConfig) rolloutDoc {
 		d.Actions = append(d.Actions, actionDoc{ID: a.ID, Version: a.Version})
 	}
 	for _, t := range c.Targets {
-		d.Targets = append(d.Targets, targetDoc{Kind: t.Kind, Namespace: t.Namespace, Name: t.Name, UID: t.UID})
+		d.Targets = append(d.Targets, targetDoc{ClusterID: t.ClusterID, APIGroup: t.APIGroup, APIVersion: t.APIVersion, Kind: t.Kind, APIResource: t.APIResource, Namespace: t.Namespace, Name: t.Name, UID: t.UID})
 	}
 	return d
 }
@@ -438,7 +445,7 @@ func decodeRollout(raw []byte, scope autonomy.RolloutScope) (autonomy.RolloutCon
 		c.Actions = append(c.Actions, autonomy.ActionRef{ID: a.ID, Version: a.Version})
 	}
 	for _, t := range d.Targets {
-		c.Targets = append(c.Targets, autonomy.TargetRef{Kind: t.Kind, Namespace: t.Namespace, Name: t.Name, UID: t.UID})
+		c.Targets = append(c.Targets, autonomy.TargetRef{ClusterID: t.ClusterID, APIGroup: t.APIGroup, APIVersion: t.APIVersion, Kind: t.Kind, APIResource: t.APIResource, Namespace: t.Namespace, Name: t.Name, UID: t.UID})
 	}
 	return c, true
 }
@@ -767,5 +774,64 @@ func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, e
 	if err != nil {
 		return autonomy.ControlsProof{}, controlErr(err)
 	}
+	// Неактивный switch не считается подтверждённым, пока outcome Critical Audit не durable.
+	// Проверка использует ту же транзакцию и блокировки scope, поэтому неподтверждённый disable
+	// не может открыть границу dispatch.
+	for _, rec := range snap.Switches {
+		if rec.Revision == 0 || rec.Active {
+			continue
+		}
+		if err := verifyKillSwitchDisableAuditTx(ctx, tx, rec); err != nil {
+			return autonomy.ControlsProof{}, err
+		}
+	}
 	return autonomy.EvaluateDispatchControls(f, snap, expected)
+}
+
+// digestAuditParts повторяет length-prefixed digest из autonomy для проверки привязки Critical Audit.
+func digestAuditParts(parts ...string) string {
+	h := sha256.New()
+	for _, part := range parts {
+		_, _ = h.Write([]byte(strconv.Itoa(len(part)) + ":" + part))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func digestScopeKey(key string) string { return digestAuditParts(key) }
+
+// verifyKillSwitchDisableAuditTx проверяет, что последний переход в inactive подтверждён Critical Audit.
+// Отсутствующее, failed, unknown или противоречивое свидетельство запрещает dispatch; ошибка БД — deny.
+func verifyKillSwitchDisableAuditTx(ctx context.Context, tx pgx.Tx, rec autonomy.KillSwitchRecord) error {
+	var mutationID, requestDigest, actorKind, actorID string
+	var action, resourceType, resourceID, orgID, clusterID, result string
+	var expectedRevision, resourceRevision string
+	err := tx.QueryRow(ctx, `
+		SELECT i.mutation_id, i.request_digest, i.actor_kind, i.actor_id, i.action, i.resource_type,
+		       i.resource_id, i.org_id, i.cluster_id, i.expected_revision::text,
+		       COALESCE(o.result, ''), COALESCE(o.resource_revision::text, '')
+		FROM critical_intents i
+		LEFT JOIN critical_outcomes o ON o.event_id = i.event_id
+		WHERE i.event_id = $1`, rec.AuditEventID).Scan(
+		&mutationID, &requestDigest, &actorKind, &actorID, &action, &resourceType, &resourceID,
+		&orgID, &clusterID, &expectedRevision, &result, &resourceRevision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return autonomy.ErrControlsUnproven
+	}
+	if err != nil {
+		return autonomy.ErrUnavailable
+	}
+	wantOrg := rec.Scope.OrganizationID
+	if wantOrg != "" && orgID != wantOrg {
+		return autonomy.ErrControlsUnproven
+	}
+	wantRevision := strconv.FormatUint(rec.Revision-1, 10)
+	wantResourceID := "ks-" + digestScopeKey(rec.Scope.Key())[:32]
+	wantDigest := digestAuditParts(rec.Scope.Key(), "false", wantRevision, rec.ReasonCode)
+	if mutationID != rec.AuditEventID || requestDigest != wantDigest || actorKind != rec.Actor.Kind || actorID != rec.Actor.ID ||
+		action != "autonomy.killswitch.disable" || resourceType != "autonomy_kill_switch" || resourceID != wantResourceID ||
+		clusterID != rec.Scope.ClusterID || expectedRevision != wantRevision ||
+		result != string(audit.CriticalSucceeded) || resourceRevision != strconv.FormatUint(rec.Revision, 10) {
+		return autonomy.ErrControlsUnproven
+	}
+	return nil
 }

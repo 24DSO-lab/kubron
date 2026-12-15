@@ -5,10 +5,13 @@ package pgstore
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,7 +33,7 @@ const ctlDep = "dep-1"
 
 var (
 	ctlActor  = autonomy.Actor{Kind: autonomy.ActorUser, ID: "alice"}
-	ctlTarget = autonomy.TargetRef{Kind: "Deployment", Namespace: "prod", Name: "web", UID: "uid-1"}
+	ctlTarget = autonomy.TargetRef{ClusterID: "cl-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "prod", Name: "web", UID: "uid-1"}
 )
 
 func ctlFacts() autonomy.DispatchFacts {
@@ -70,12 +73,44 @@ var ctlSeq atomic.Uint64
 
 func ctlEvent() string { return fmt.Sprintf("evt-%d-%d", time.Now().UnixNano(), ctlSeq.Add(1)) }
 
+func testAuditDigest(parts ...string) string {
+	h := sha256.New()
+	for _, part := range parts {
+		_, _ = h.Write([]byte(strconv.Itoa(len(part)) + ":" + part))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func testScopeDigest(key string) string { return testAuditDigest(key) }
+
 func setSwitch(t *testing.T, s *Store, scope autonomy.KillSwitchScope, active bool, expected uint64) autonomy.KillSwitchRecord {
 	t.Helper()
+	eventID := ctlEvent()
+	if !active {
+		orgID := scope.OrganizationID
+		if orgID == "" {
+			orgID = "org-ops"
+		}
+		if err := s.CriticalRecorder().AppendIntent(context.Background(), audit.CriticalIntent{
+			EventID: eventID, MutationID: eventID, RequestDigest: testAuditDigest(scope.Key(), "false", strconv.FormatUint(expected, 10), "test"), ActorKind: ctlActor.Kind,
+			ActorID: ctlActor.ID, OrgID: orgID, ClusterID: scope.ClusterID, Action: "autonomy.killswitch.disable",
+			ResourceType: "autonomy_kill_switch", ResourceID: "ks-" + testScopeDigest(scope.Key())[:32], ExpectedRevision: expected,
+			OccurredAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rec, err := s.AutonomyControls().KillSwitches.Apply(context.Background(), autonomy.KillSwitchCommand{Scope: scope, Active: active,
-		ExpectedRevision: expected, Actor: ctlActor, ReasonCode: "test", EventID: ctlEvent()})
+		ExpectedRevision: expected, Actor: ctlActor, ReasonCode: "test", EventID: eventID})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !active {
+		if err := s.CriticalRecorder().AppendOutcome(context.Background(), audit.CriticalOutcome{
+			EventID: eventID, Result: audit.CriticalSucceeded, ResourceRevision: rec.Revision, CompletedAt: time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return rec
 }
@@ -108,6 +143,57 @@ func guardTx(ctx context.Context, s *Store, f autonomy.DispatchFacts, expected *
 		return autonomy.ControlsProof{}, err
 	}
 	return p, tx.Commit(ctx)
+}
+
+func TestDispatchBoundaryRequiresConfirmedDisableAudit(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		withIntent bool
+		result     audit.CriticalResult
+		action     string
+	}{
+		{name: "missing intent"},
+		{name: "pending outcome", withIntent: true, action: "autonomy.killswitch.disable"},
+		{name: "unknown outcome", withIntent: true, result: audit.CriticalUnknown, action: "autonomy.killswitch.disable"},
+		{name: "failed outcome", withIntent: true, result: audit.CriticalFailed, action: "autonomy.killswitch.disable"},
+		{name: "wrong action", withIntent: true, result: audit.CriticalSucceeded, action: "autonomy.killswitch.enable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newControlsStore(t)
+			f := ctlFacts()
+			setCanary(t, s, f, 0)
+			scope := ctlScopes(t)[1]
+			eventID := ctlEvent()
+			if tc.withIntent {
+				if err := s.CriticalRecorder().AppendIntent(context.Background(), audit.CriticalIntent{
+					EventID: eventID, MutationID: eventID, RequestDigest: testAuditDigest(scope.Key(), "false", "0", "test"), ActorKind: ctlActor.Kind,
+					ActorID: ctlActor.ID, OrgID: scope.OrganizationID, Action: tc.action,
+					ResourceType: "autonomy_kill_switch", ResourceID: "ks-" + testScopeDigest(scope.Key())[:32], ExpectedRevision: 0,
+					OccurredAt: time.Now().UTC(),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec, err := s.AutonomyControls().KillSwitches.Apply(context.Background(), autonomy.KillSwitchCommand{
+				Scope: scope, Active: false, ExpectedRevision: 0, Actor: ctlActor, ReasonCode: "test", EventID: eventID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.result != "" {
+				if err := s.CriticalRecorder().AppendOutcome(context.Background(), audit.CriticalOutcome{
+					EventID: eventID, Result: tc.result, ResourceRevision: rec.Revision,
+					ReasonCode:  map[audit.CriticalResult]string{audit.CriticalFailed: "test_failed", audit.CriticalUnknown: "test_unknown"}[tc.result],
+					CompletedAt: time.Now().UTC(),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := guardTx(context.Background(), s, f, nil); !errors.Is(err, autonomy.ErrControlsUnproven) {
+				t.Fatalf("unconfirmed disable must fail closed, got %v", err)
+			}
+		})
+	}
 }
 
 // ---- 1–2. Общее состояние -----------------------------------------------------------------------------------

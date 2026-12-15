@@ -19,7 +19,7 @@ import (
 const testDep = "dep-1"
 
 func testTarget() TargetRef {
-	return TargetRef{Kind: "Deployment", Namespace: "prod", Name: "web", UID: "uid-1"}
+	return TargetRef{ClusterID: "cl-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "prod", Name: "web", UID: "uid-1"}
 }
 
 func testFacts() DispatchFacts {
@@ -114,7 +114,7 @@ func TestEveryScopeCombinationAndRolloutState(t *testing.T) {
 		"no-config-default": {Config: RolloutConfig{Scope: RolloutScope{DeploymentID: f.DeploymentID, OrganizationID: f.Organization, ClusterID: f.Cluster}}},
 		"canary-other-target": func() RolloutRecord {
 			r := canaryFor(f)
-			r.Config.Targets = []TargetRef{{Kind: "Deployment", Namespace: "prod", Name: "api", UID: "uid-2"}}
+			r.Config.Targets = []TargetRef{{ClusterID: "cl-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-2"}}
 			return r
 		}(),
 	}
@@ -284,6 +284,35 @@ func TestRolloutStagesAreRestrictOnly(t *testing.T) {
 	}
 }
 
+func TestTargetRefRequiresFullKubernetesIdentity(t *testing.T) {
+	valid := testTarget()
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	mutations := map[string]func(*TargetRef){
+		"cluster":      func(t *TargetRef) { t.ClusterID = "" },
+		"api-version":  func(t *TargetRef) { t.APIVersion = "" },
+		"api-resource": func(t *TargetRef) { t.APIResource = "" },
+		"kind":         func(t *TargetRef) { t.Kind = "" },
+		"name":         func(t *TargetRef) { t.Name = "" },
+		"uid":          func(t *TargetRef) { t.UID = "" },
+	}
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			got := valid
+			mutate(&got)
+			if err := got.Validate(); err == nil {
+				t.Fatal("incomplete target identity was accepted")
+			}
+		})
+	}
+	f := testFacts()
+	f.Target.ClusterID = "another-cluster"
+	if err := f.Validate(); !errors.Is(err, ErrControlsUnproven) {
+		t.Fatalf("target from another cluster must be rejected, got %v", err)
+	}
+}
+
 func TestRolloutConfigValidationAndNoPercentRollout(t *testing.T) {
 	f := testFacts()
 	good := canaryFor(f).Config
@@ -291,12 +320,14 @@ func TestRolloutConfigValidationAndNoPercentRollout(t *testing.T) {
 		t.Fatal(err)
 	}
 	mut := map[string]func(*RolloutConfig){
-		"no-targets":    func(c *RolloutConfig) { c.Targets = nil },
-		"no-actions":    func(c *RolloutConfig) { c.Actions = nil },
-		"no-stop":       func(c *RolloutConfig) { c.Stop = StopCriteria{} },
-		"target-no-uid": func(c *RolloutConfig) { c.Targets = []TargetRef{{Kind: "Deployment", Name: "web"}} },
+		"no-targets": func(c *RolloutConfig) { c.Targets = nil },
+		"no-actions": func(c *RolloutConfig) { c.Actions = nil },
+		"no-stop":    func(c *RolloutConfig) { c.Stop = StopCriteria{} },
+		"target-no-uid": func(c *RolloutConfig) {
+			c.Targets = []TargetRef{{ClusterID: "cl-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Name: "web"}}
+		},
 		"unsorted": func(c *RolloutConfig) {
-			c.Targets = []TargetRef{{Kind: "D", Name: "b", UID: "u2"}, {Kind: "D", Name: "a", UID: "u1"}}
+			c.Targets = []TargetRef{{ClusterID: "cl-1", APIVersion: "v1", Kind: "D", APIResource: "ds", Name: "b", UID: "u2"}, {ClusterID: "cl-1", APIVersion: "v1", Kind: "D", APIResource: "ds", Name: "a", UID: "u1"}}
 		},
 		"duplicate":       func(c *RolloutConfig) { c.Actions = []ActionRef{{ID: "a", Version: 1}, {ID: "a", Version: 1}} },
 		"unknown-stage":   func(c *RolloutConfig) { c.Stage = "percent" },
@@ -321,7 +352,7 @@ func TestRolloutConfigValidationAndNoPercentRollout(t *testing.T) {
 	}
 	// Canonical сортирует, и результат валиден.
 	c := good
-	c.Targets = []TargetRef{{Kind: "D", Name: "b", UID: "u2"}, {Kind: "D", Name: "a", UID: "u1"}}
+	c.Targets = []TargetRef{{ClusterID: "cl-1", APIVersion: "v1", Kind: "D", APIResource: "ds", Name: "b", UID: "u2"}, {ClusterID: "cl-1", APIVersion: "v1", Kind: "D", APIResource: "ds", Name: "a", UID: "u1"}}
 	if err := c.Canonical().Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -435,8 +466,25 @@ func (a *fakeAudit) AppendOutcome(_ context.Context, out audit.CriticalOutcome) 
 	a.outcomes = append(a.outcomes, out)
 	return nil
 }
-func (a *fakeAudit) GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error) {
+func (a *fakeAudit) GetOutcome(_ context.Context, _ string, eventID string) (audit.CriticalOutcome, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, out := range a.outcomes {
+		if out.EventID == eventID {
+			return out, nil
+		}
+	}
 	return audit.CriticalOutcome{}, audit.ErrCriticalNotFound
+}
+func (a *fakeAudit) GetIntent(_ context.Context, _ string, eventID string) (audit.CriticalIntent, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, in := range a.intents {
+		if in.EventID == eventID {
+			return in, nil
+		}
+	}
+	return audit.CriticalIntent{}, audit.ErrCriticalNotFound
 }
 func (a *fakeAudit) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
 	return nil, nil
@@ -546,6 +594,40 @@ var (
 	opUser   = Actor{Kind: ActorUser, ID: "alice"}
 	orgScope = KillSwitchScope{Kind: KillScopeOrganization, DeploymentID: testDep, OrganizationID: "org-1"}
 )
+
+func TestDisableOutcomeUnknownCanBeReconciledWithoutRepeatingMutation(t *testing.T) {
+	s, st, au, _ := newTestService(t)
+	if _, err := s.SetKillSwitch(context.Background(), opUser, orgScope, true, 0, "incident"); err != nil {
+		t.Fatal(err)
+	}
+	au.failOutcome = true
+	if _, err := s.SetKillSwitch(context.Background(), opUser, orgScope, false, 1, "resolved"); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("disable with lost audit outcome = %v", err)
+	}
+	rec, err := st.Read(context.Background(), orgScope)
+	if err != nil || rec.Active || rec.Revision != 2 {
+		t.Fatalf("disable state was not durably applied: %+v %v", rec, err)
+	}
+	if err := s.ReconcileKillSwitchDisable(context.Background(), orgScope); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("reconciliation must not claim success while audit remains unavailable: %v", err)
+	}
+	au.mu.Lock()
+	au.failOutcome = false
+	au.mu.Unlock()
+	if err := s.ReconcileKillSwitchDisable(context.Background(), orgScope); err != nil {
+		t.Fatalf("reconcile confirmed disable: %v", err)
+	}
+	out, err := au.GetOutcome(context.Background(), orgScope.OrganizationID, rec.AuditEventID)
+	if err != nil || out.Result != audit.CriticalSucceeded || out.ResourceRevision != rec.Revision {
+		t.Fatalf("reconciled outcome: %+v %v", out, err)
+	}
+	if err := s.ReconcileKillSwitchDisable(context.Background(), orgScope); err != nil {
+		t.Fatalf("repeated reconciliation must be idempotent: %v", err)
+	}
+	if st.applied != 2 {
+		t.Fatalf("reconciliation repeated the Kill Switch mutation: applied=%d", st.applied)
+	}
+}
 
 func TestServiceHappyPathAndAuditProtocol(t *testing.T) {
 	s, st, au, _ := newTestService(t)
