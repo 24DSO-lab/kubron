@@ -35,7 +35,7 @@
 
 ## Линеаризация dispatch и race semantics
 
-Единая линейная точка — транзакция dispatch boundary в PostgreSQL. Она вызывает `pgstore.GuardDispatchTx(ctx, tx, facts, expected)` **первым классом блокировок**, затем в той же транзакции выполняет fenced CAS Step marker и commit.
+Единая линейная точка — транзакция dispatch boundary в PostgreSQL. Она вызывает `pgstore.GuardDispatchTx(ctx, tx, facts, expected, trust)` **первым классом блокировок**, затем в той же транзакции выполняет fenced CAS Step marker и commit.
 
 * Активация, получившая блокировку scope раньше dispatch: dispatch видит её и запрещён.
 * Dispatch, получивший блокировки раньше: он упорядочен ДО активации; активация ждёт его commit. Запрос, уже ушедший во внешний Kubernetes API, не отзывается.
@@ -53,6 +53,8 @@ Lane C **не менял** `domainrepo`, `engine`, SecurityGate и Step dispatch
 5. Выставить собственный `lock_timeout` не больше бюджета dispatch (`GuardDispatchTx` не меняет настройки чужой транзакции).
 6. File/Desktop store не получает реализацию control-хранилища: оно не authoritative.
 7. До вызова `GuardDispatchTx` Lane D обязан гарантировать, что в той же PostgreSQL consistency domain доступны `critical_intents` и `critical_outcomes`. Для каждого изменённого неактивного Kill Switch boundary проверяет, что последний переход имеет action `autonomy.killswitch.disable`, ожидаемую предыдущую ревизию и `CriticalSucceeded` с совпадающей новой ревизией. Отсутствующий intent/outcome, `failed`, `unknown`, несовпадающие action/revision или ошибка чтения — deny. Эта проверка выполняется внутри транзакции dispatch boundary; отдельный preflight не заменяет её.
+
+   Organization Critical Audit проверяется строго. Для Organization, Cluster и tenant-owned Action scope ожидается Organization самого scope. Для Global и серверного Action (без Organization) ожидается доверенная `DeploymentAuditOrganizationID` — та же серверная конфигурация, под которой `ControlsService` пишет такие мутации. Lane D передаёт её в `GuardDispatchTx` как `pgstore.DispatchAuditTrust{DeploymentOrganizationID: ...}` из конфигурации deployment; значение нельзя брать из facts, trigger payload, запроса клиента или Organization оператора. Пустое значение не означает «любая Organization»: подтвердить disable Global/серверного Action нельзя, dispatch запрещён. Fallback на Organization оператора отсутствует. У `critical_outcomes` собственной Organization нет: она определяется неизменяемым intent по `event_id`, поэтому outcome чужой Organization недостижим через intent доверенной.
 
 Тест-обвязка `dispatchBoundary` в `autonomy_controls_test.go` показывает ожидаемую форму интеграции на реальной БД (guard → fenced CAS → commit → Runner). Это контрактный тест, не замена тестов Lane D.
 

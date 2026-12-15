@@ -764,7 +764,12 @@ func (o *ControlsObserver) Observe(ctx context.Context, scopes []autonomy.KillSw
 //  4. Возвращаемый proof нужно записать в dispatch marker/audit. Он не bearer-capability.
 //
 // Facts обязаны быть собраны из committed Plan и серверной записи Run/Step, а не из trigger payload.
-func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, expected *autonomy.ControlsProof) (autonomy.ControlsProof, error) {
+//
+// trust — серверная привязка Critical Audit (см. DispatchAuditTrust). Она берётся из конфигурации deployment, той же,
+// что ControlsDeps.DeploymentAuditOrganizationID, и никогда не выводится из facts, trigger payload, запроса клиента
+// или Organization оператора.
+func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, expected *autonomy.ControlsProof,
+	trust DispatchAuditTrust) (autonomy.ControlsProof, error) {
 	scopes, err := f.KillScopes()
 	if err != nil {
 		return autonomy.ControlsProof{}, err
@@ -781,11 +786,35 @@ func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, e
 		if rec.Revision == 0 || rec.Active {
 			continue
 		}
-		if err := verifyKillSwitchDisableAuditTx(ctx, tx, rec); err != nil {
+		if err := verifyKillSwitchDisableAuditTx(ctx, tx, rec, trust); err != nil {
 			return autonomy.ControlsProof{}, err
 		}
 	}
 	return autonomy.EvaluateDispatchControls(f, snap, expected)
+}
+
+// DispatchAuditTrust — доверенная серверная конфигурация привязки Critical Audit для dispatch boundary.
+//
+// DeploymentOrganizationID — Organization, под которой ControlsService пишет в Critical Audit мутации Kill Switch
+// без собственной Organization: Global и серверный Action (ControlsDeps.DeploymentAuditOrganizationID). Значение
+// задаёт композиция сервера. Пустое значение не означает «любая Organization»: подтвердить disable таких scope
+// нельзя, и dispatch запрещён (fail closed).
+type DispatchAuditTrust struct {
+	DeploymentOrganizationID string
+}
+
+// auditOrganizationFor возвращает единственную Organization, в которой должен лежать Critical Audit disable-перехода.
+// Для scope с Organization (Organization, Cluster, tenant-owned Action) это Organization самого scope; для Global и
+// серверного Action — доверенная DeploymentOrganizationID. Fallback на Organization оператора и подстановка из
+// intent исключены: ожидаемое значение определяется только scope и серверной конфигурацией.
+func (t DispatchAuditTrust) auditOrganizationFor(scope autonomy.KillSwitchScope) (string, error) {
+	if scope.OrganizationID != "" {
+		return scope.OrganizationID, nil
+	}
+	if t.DeploymentOrganizationID == "" {
+		return "", autonomy.ErrControlsUnproven
+	}
+	return t.DeploymentOrganizationID, nil
 }
 
 // digestAuditParts повторяет length-prefixed digest из autonomy для проверки привязки Critical Audit.
@@ -801,11 +830,20 @@ func digestScopeKey(key string) string { return digestAuditParts(key) }
 
 // verifyKillSwitchDisableAuditTx проверяет, что последний переход в inactive подтверждён Critical Audit.
 // Отсутствующее, failed, unknown или противоречивое свидетельство запрещает dispatch; ошибка БД — deny.
-func verifyKillSwitchDisableAuditTx(ctx context.Context, tx pgx.Tx, rec autonomy.KillSwitchRecord) error {
+//
+// Organization intent обязана совпасть с ожидаемой для scope (DispatchAuditTrust.auditOrganizationFor): у Global и
+// серверного Action это доверенная Organization deployment. У critical_outcomes собственной Organization нет: она
+// определяется неизменяемым intent по event_id (FK, immutable-триггеры), поэтому outcome из другой Organization
+// недостижим через intent ожидаемой Organization и считается неподтверждённым.
+func verifyKillSwitchDisableAuditTx(ctx context.Context, tx pgx.Tx, rec autonomy.KillSwitchRecord, trust DispatchAuditTrust) error {
+	wantOrg, err := trust.auditOrganizationFor(rec.Scope)
+	if err != nil {
+		return err
+	}
 	var mutationID, requestDigest, actorKind, actorID string
 	var action, resourceType, resourceID, orgID, clusterID, result string
 	var expectedRevision, resourceRevision string
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT i.mutation_id, i.request_digest, i.actor_kind, i.actor_id, i.action, i.resource_type,
 		       i.resource_id, i.org_id, i.cluster_id, i.expected_revision::text,
 		       COALESCE(o.result, ''), COALESCE(o.resource_revision::text, '')
@@ -820,8 +858,7 @@ func verifyKillSwitchDisableAuditTx(ctx context.Context, tx pgx.Tx, rec autonomy
 	if err != nil {
 		return autonomy.ErrUnavailable
 	}
-	wantOrg := rec.Scope.OrganizationID
-	if wantOrg != "" && orgID != wantOrg {
+	if orgID != wantOrg {
 		return autonomy.ErrControlsUnproven
 	}
 	wantRevision := strconv.FormatUint(rec.Revision-1, 10)

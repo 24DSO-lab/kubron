@@ -29,7 +29,13 @@ var controlsProposalUp string
 //go:embed proposals/lane_c_autonomy_controls.proposal.down.sql
 var controlsProposalDown string
 
-const ctlDep = "dep-1"
+const (
+	ctlDep = "dep-1"
+	// ctlAuditOrg — доверенная Organization Critical Audit deployment (серверная конфигурация).
+	ctlAuditOrg = "org-ops"
+)
+
+var ctlAuditTrust = DispatchAuditTrust{DeploymentOrganizationID: ctlAuditOrg}
 
 var (
 	ctlActor  = autonomy.Actor{Kind: autonomy.ActorUser, ID: "alice"}
@@ -138,7 +144,7 @@ func guardTx(ctx context.Context, s *Store, f autonomy.DispatchFacts, expected *
 		return autonomy.ControlsProof{}, autonomy.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	p, err := GuardDispatchTx(ctx, tx, f, expected)
+	p, err := GuardDispatchTx(ctx, tx, f, expected, ctlAuditTrust)
 	if err != nil {
 		return autonomy.ControlsProof{}, err
 	}
@@ -484,7 +490,7 @@ func dispatchBoundary(ctx context.Context, s *Store, f autonomy.DispatchFacts, e
 		return markerOutcome{err: autonomy.ErrUnavailable}
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	proof, err := GuardDispatchTx(ctx, tx, f, expected)
+	proof, err := GuardDispatchTx(ctx, tx, f, expected, ctlAuditTrust)
 	if err != nil {
 		return markerOutcome{err: err}
 	}
@@ -908,7 +914,7 @@ func TestServiceWithCriticalAuditOnPostgres(t *testing.T) {
 	if err != nil || in.Action != "autonomy.killswitch.enable" || in.ActorID != "alice" {
 		t.Fatalf("critical intent: %+v %v", in, err)
 	}
-	// Глобальный scope пишется под Organization оператора.
+	// Global scope пишется под доверенной Organization Critical Audit deployment, а не под Organization оператора.
 	gl, err := svc.SetKillSwitch(ctx, ctlActor, autonomy.KillSwitchScope{Kind: autonomy.KillScopeGlobal, DeploymentID: ctlDep}, true, 0, "incident")
 	if err != nil {
 		t.Fatal(err)
