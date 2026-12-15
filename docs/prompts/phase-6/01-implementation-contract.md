@@ -1,6 +1,6 @@
 # Phase 6 — Architecture Contract Freeze: Implementation Handoff
 
-- Status: Proposed for architect approval
+- Status: Accepted — semantic contracts approved 2026-12-14; D0 transaction-boundary corrections are mandatory integration amendments
 - Base branch: refactor
 - Working branch: phase6/contract-freeze
 - Scope: architecture and shared contracts only; no production implementation
@@ -20,7 +20,7 @@ The first release is server-owned Web Runtime only:
 - Desktop may manage supported configuration and observe authorized server-owned Runs. Desktop-local triggers and Desktop-local autonomous workers are out of scope.
 - The production Action allowlist remains empty. Accepting ADR-0072/0073 or completing infrastructure work does not enable any Action.
 
-No production code, SQL migration, RPC contract, or allowlist entry is authorized by this freeze. ADR-0072 and ADR-0073 remain Proposed until the architect accepts the contracts below.
+This contract authorizes implementation lanes to implement the accepted semantic contracts below, subject to ownership, migration and security gates. ADR-0072 and ADR-0073 are Accepted. This freeze does not authorize enabling any Production Action or moving migration proposals into the active migration sequence without Lane E integration.
 
 ## 2. Existing architecture: verified reuse points
 
@@ -1187,3 +1187,22 @@ The audit is tied to the referenced refactor revision. If refactor advances befo
 - No percentage/random canary.
 - No production Action enablement by phase completion.
 - No weakening of Phase 5, tenant ownership, Grant/Delegation, RBAC, Critical Audit, lease/fencing, verification, or Unknown recovery.
+
+
+## 16. D0 — обязательное выравнивание A/B/C перед Lane D
+
+Lane D0 является обязательным integration gate после первоначальных Lane A/B/C и до начала Lane D implementation. D0 не меняет семантические решения ADR-0072/0073; он устраняет несоответствия между существующими реализациями и необходимой atomic dispatch boundary.
+
+Нормативные дополнения:
+
+1. **Source/mapping provenance.** В текущей модели Action mappings входят в `trigger.Source`, а `MutationDigest` покрывает полный Source. SourceRevision поэтому покрывает изменения mapping. Не вводить отдельный MappingRevision, пока mapping не станет независимо изменяемой сущностью. Durable receipt/processing context обязан сохранять SourceRevision, mapping digest, principal reference и receipt fencing epoch. До Plan creation процессор перечитывает актуальный Source и запрещает обработку при изменении/отзыве/disable или несовпадении revision/digest.
+2. **Budget dimensions.** Action attempt counter становится Consumed ровно в транзакции dispatch boundary и не переводится обратно в HeldUnknown после committed boundary. HeldUnknown применяется только к тем reservation dimensions (например, concurrent Run capacity), для которых неизвестный внешний результат требует удержания. Каждая dimension имеет отдельные idempotent settlement semantics.
+3. **StopCriteria.** Единица подсчёта — terminal Step, не Attempt; один Step учитывается один раз. Outcome writers и dispatch admission сериализуются на одном rollout advisory lock. Lane C предоставляет lock-only transaction API для outcome writers; они не вызывают полный GuardDispatchTx и продолжают записывать Failed/Unknown даже при активном Kill Switch.
+4. **Dispatch transaction prerequisites.** GuardDispatchTx — первый lock class; далее Organization revision fence FOR SHARE, Budget rows, Run, Step, Attempt/receipt. Step и Attempt читаются заново под locks; stale pre-read не является authoritative. DB clock_timestamp считывается после locks, затем выполняются финальные Time Window и StopCriteria проверки.
+5. **One transaction.** GuardDispatchTx, security revision validation, Budget consume/hold, lease/fencing/cancellation checks, Step CAS и durable dispatch receipt/evidence выполняются в одной PostgreSQL transaction. Ни один participant не открывает nested transaction. Runner вызывается только после подтверждённого commit и вне DB transaction.
+6. **Replay/ambiguous commit.** Replay существующего dispatch receipt не даёт права на повторный Runner.Invoke. Ambiguous DB commit разрешается readback по тому же command key; readback не превращается в разрешение на повторный внешний вызов. При невозможности доказать, что side effect не был отправлен, состояние остаётся Unknown и проходит существующую reconciliation.
+7. **Revision coverage.** Organization fence защищает только тех security writers, которые действительно используют его FOR UPDATE. D0 обязан перечислить и доказать покрытие каждого revision source в Plan vector; неохваченный source требует отдельной transaction-local lock/version check либо fail-closed.
+8. **External facts.** Kubernetes RBAC/credential provider не становятся атомарными с PostgreSQL. Их freshness/age contract должен быть явным; недоступность или неподтверждённая свежесть означает deny.
+9. **Production safety.** Production Action allowlist остаётся пустой. D0 не включает production execution, не меняет manual Phase 5 CreateRun и не переносит SQL proposals в active migrations.
+
+D0 acceptance обязателен: Lane D implementation не начинается до merge D0, фиксации точных A/B/C interface signatures и независимого review transaction/lock ordering.
