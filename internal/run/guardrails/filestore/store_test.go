@@ -134,7 +134,7 @@ func command(t *testing.T, runID string, dimension autonomy.BudgetDimension, lim
 		window.Duration = time.Hour
 	}
 	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "budget-" + string(dimension), Owner: owner, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"}, Dimension: dimension, Limit: limit, Window: window, Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance(now)}
-	target := guardrails.TargetIdentity{ClusterID: "cluster-1", APIResource: "deployments", Namespace: "default", Name: "app", UID: "uid-1"}
+	target := guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "uid-1"}
 	charge := guardrails.BudgetCharge{Rule: rule, Amount: 1}
 	if dimension == autonomy.BudgetUniqueTargets {
 		charge.TargetDigest, _ = target.Digest()
@@ -232,7 +232,7 @@ func TestParentAndTeamBudgetsComposeWithoutChildExpansion(t *testing.T) {
 			}
 			charges = append(charges, guardrails.BudgetCharge{Rule: rule, Amount: 1, Window: w})
 		}
-		return guardrails.ReservationCommand{KeyBase: base, PlanDigest: base.PlanDigest, Action: autonomy.ActionRef{ID: "action.test", Version: 1}, Target: guardrails.TargetIdentity{ClusterID: "cluster-1", APIResource: "deployments", Namespace: "default", Name: "app", UID: "uid-1"}, PolicyRevision: 1, At: at, Charges: charges, AuditRef: "audit-parent-child"}
+		return guardrails.ReservationCommand{KeyBase: base, PlanDigest: base.PlanDigest, Action: autonomy.ActionRef{ID: "action.test", Version: 1}, Target: guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "uid-1"}, PolicyRevision: 1, At: at, Charges: charges, AuditRef: "audit-parent-child"}
 	}
 	if _, err := store.Reserve(context.Background(), makeCommand("run-parent-1")); err != nil {
 		t.Fatal(err)
@@ -357,5 +357,55 @@ func TestAmbiguousCommitPoisonsFileLedgerAndFailsClosed(t *testing.T) {
 	}
 	if _, err = store.Reserve(context.Background(), cmd); !errors.Is(err, guardrails.ErrUnavailable) {
 		t.Fatalf("poisoned ledger accepted a later reservation: %v", err)
+	}
+}
+
+// Two objects that differ only in API Version or Kind are different targets, even
+// when ClusterID, Group, Resource, Namespace, Name and UID are identical.
+func TestUniqueTargetsDistinguishAPIVersionAndKind(t *testing.T) {
+	store, err := Open(t.TempDir(), revisioncoord.New(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	reserve := func(runID string, mutate func(*guardrails.TargetIdentity)) error {
+		cmd := command(t, runID, autonomy.BudgetUniqueTargets, 3, autonomy.BudgetWindowFixed, at)
+		mutate(&cmd.Target)
+		cmd.Charges = append([]guardrails.BudgetCharge(nil), cmd.Charges...)
+		cmd.Charges[0].TargetDigest, _ = cmd.Target.Digest()
+		_, err := store.Reserve(context.Background(), cmd)
+		return err
+	}
+	same := func(*guardrails.TargetIdentity) {}
+	version := func(i *guardrails.TargetIdentity) { i.APIVersion = "v1beta1" }
+	kind := func(i *guardrails.TargetIdentity) { i.Kind = "ReplicaSet" }
+	uid := func(i *guardrails.TargetIdentity) { i.UID = "uid-2" }
+	for _, step := range []struct {
+		run    string
+		mutate func(*guardrails.TargetIdentity)
+		want   error
+	}{
+		{"run-1", same, nil},
+		{"run-2", version, nil}, // second distinct target
+		{"run-3", kind, nil},    // third distinct target: the limit is now full
+		{"run-4", uid, guardrails.ErrExhausted},
+		{"run-5", same, nil},    // the exact first identity is not counted again
+		{"run-6", version, nil}, // nor is the exact second one
+	} {
+		if err := reserve(step.run, step.mutate); !errors.Is(err, step.want) && !(err == nil && step.want == nil) {
+			t.Fatalf("%s: got %v, want %v", step.run, err, step.want)
+		}
+	}
+}
+
+func TestReserveRejectsTargetWithoutUID(t *testing.T) {
+	store, err := Open(t.TempDir(), revisioncoord.New(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := command(t, "run-no-uid", autonomy.BudgetUniqueTargets, 1, autonomy.BudgetWindowFixed, time.Now().UTC())
+	cmd.Target.UID = ""
+	if _, err := store.Reserve(context.Background(), cmd); !errors.Is(err, guardrails.ErrInvalid) {
+		t.Fatalf("target without UID was accepted: %v", err)
 	}
 }

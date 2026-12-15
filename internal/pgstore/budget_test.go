@@ -120,7 +120,7 @@ func pgBudgetAttemptCommand(t *testing.T, owner runDomain.OwnerScope, runID runD
 	return guardrails.ReservationCommand{
 		KeyBase:    guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: budgetOwner, PlanID: "plan-pg-fixture", PlanDigest: planDigest, RunID: string(runID), StepID: string(stepID), AttemptID: attemptID},
 		PlanDigest: planDigest, Action: autonomy.ActionRef{ID: "action.test", Version: 1},
-		Target:         guardrails.TargetIdentity{ClusterID: "cluster-id", APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
+		Target:         guardrails.TargetIdentity{ClusterID: "cluster-id", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
 		PolicyRevision: 1, At: at, Charges: []guardrails.BudgetCharge{{Rule: rule, Amount: 1, Window: window}}, AuditRef: "audit-budget-test",
 	}
 }

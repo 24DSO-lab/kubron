@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 )
@@ -71,31 +73,100 @@ func (k ReservationKey) Digest() string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// TargetIdentity is the exact, trusted identity of one Kubernetes object
+// (ADR-0073, implementation contract "Trusted triggers"): ClusterID + API Group +
+// API Version + Kind + API Resource + Namespace + Name + UID.
+//
+// APIGroup is empty only for the core group and Namespace is empty only for
+// cluster-scoped resources; both are therefore the only components that may be
+// empty. Every other component, including UID, is mandatory. There is no fallback
+// by name or by namespace/name: two identities are the same target only when all
+// eight components are byte-for-byte equal.
 type TargetIdentity struct {
 	ClusterID   string
-	APIGroup    string
+	APIGroup    string // "" is the core group
+	APIVersion  string
+	Kind        string
 	APIResource string
-	Namespace   string
+	Namespace   string // "" is a cluster-scoped resource
 	Name        string
 	UID         string
 }
 
+const (
+	maxTargetComponentLen = 253 // Kubernetes DNS-subdomain upper bound (names, groups, resources)
+	maxTargetUIDLen       = 128
+
+	// targetDigestDomain versions the canonical encoding. A digest produced for an
+	// older, narrower identity can therefore never equal a current digest, so a
+	// stale persisted digest is counted as a different target (more restrictive)
+	// and is never mistaken for a match.
+	targetDigestDomain = "kubron.guardrails.target-identity.v2"
+)
+
+// Validate rejects an identity with a missing mandatory component or with a
+// component that could make the canonical form ambiguous or unsafe to persist.
 func (t TargetIdentity) Validate() error {
-	if t.ClusterID == "" || t.APIResource == "" || t.Name == "" || t.UID == "" {
-		return ErrInvalid
+	required := []struct {
+		value string
+		max   int
+	}{
+		{t.ClusterID, maxTargetComponentLen},
+		{t.APIVersion, maxTargetComponentLen},
+		{t.Kind, maxTargetComponentLen},
+		{t.APIResource, maxTargetComponentLen},
+		{t.Name, maxTargetComponentLen},
+		{t.UID, maxTargetUIDLen},
+	}
+	for _, c := range required {
+		if c.value == "" || !validTargetComponent(c.value, c.max) {
+			return ErrInvalid
+		}
+	}
+	for _, c := range []string{t.APIGroup, t.Namespace} {
+		if c != "" && !validTargetComponent(c, maxTargetComponentLen) {
+			return ErrInvalid
+		}
 	}
 	return nil
 }
+
+// Digest returns the canonical sha256 digest of the complete identity. Every
+// component is encoded as a label plus a length-prefixed value, so no choice of
+// component contents can shift a boundary between two fields.
 func (t TargetIdentity) Digest() (string, error) {
 	if t.Validate() != nil {
 		return "", ErrInvalid
 	}
-	parts := []string{t.ClusterID, t.APIGroup, t.APIResource, t.Namespace, t.Name, t.UID}
-	for i := range parts {
-		parts[i] = fmt.Sprintf("%d:%s", len(parts[i]), parts[i])
+	fields := []struct{ label, value string }{
+		{"cluster", t.ClusterID},
+		{"group", t.APIGroup},
+		{"version", t.APIVersion},
+		{"kind", t.Kind},
+		{"resource", t.APIResource},
+		{"namespace", t.Namespace},
+		{"name", t.Name},
+		{"uid", t.UID},
 	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
+	var b strings.Builder
+	b.WriteString(targetDigestDomain)
+	for _, f := range fields {
+		fmt.Fprintf(&b, "|%s=%d:%s", f.label, len(f.value), f.value)
+	}
+	sum := sha256.Sum256([]byte(b.String()))
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+func validTargetComponent(v string, max int) bool {
+	if len(v) > max || v != strings.TrimSpace(v) || !utf8.ValidString(v) {
+		return false
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 type ImpactEvidence struct {
