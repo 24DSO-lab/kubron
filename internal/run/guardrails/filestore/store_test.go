@@ -409,3 +409,41 @@ func TestReserveRejectsTargetWithoutUID(t *testing.T) {
 		t.Fatalf("target without UID was accepted: %v", err)
 	}
 }
+
+func groupScopedCommand(t *testing.T, runID string) guardrails.ReservationCommand {
+	t.Helper()
+	cmd := command(t, runID, autonomy.BudgetRunsPerWindow, 2, autonomy.BudgetWindowFixed, time.Now().UTC())
+	cmd.Charges = append([]guardrails.BudgetCharge(nil), cmd.Charges...)
+	cmd.Charges[0].Rule.Scope = autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: cmd.KeyBase.OrganizationID, TargetGroupID: "group-1"}
+	e, err := guardrails.NewTargetGroupEvidence(cmd.KeyBase.OrganizationID, "group-1", 4, cmd.Target, cmd.KeyBase.PlanID, cmd.PlanDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.PlanTargetGroup = guardrails.TargetGroupPin{ID: "group-1", Revision: 4}
+	cmd.TargetGroupEvidence = &e
+	return cmd
+}
+
+func TestTargetGroupBudgetRequiresTrustedEvidence(t *testing.T) {
+	store, err := Open(t.TempDir(), revisioncoord.New(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Reserve(context.Background(), groupScopedCommand(t, "run-ok")); err != nil {
+		t.Fatalf("valid evidence: %v", err)
+	}
+	denied := groupScopedCommand(t, "run-denied")
+	denied.TargetGroupEvidence = nil
+	if _, err := store.Reserve(context.Background(), denied); !errors.Is(err, guardrails.ErrInvalid) {
+		t.Fatalf("missing evidence: got %v, want ErrInvalid", err)
+	}
+	stale := groupScopedCommand(t, "run-stale")
+	stale.PlanTargetGroup.Revision = 5
+	if _, err := store.Reserve(context.Background(), stale); !errors.Is(err, guardrails.ErrInvalid) {
+		t.Fatalf("stale revision: got %v, want ErrInvalid", err)
+	}
+	// Denied attempts consumed nothing: the second slot is still free.
+	if _, err := store.Reserve(context.Background(), groupScopedCommand(t, "run-second")); err != nil {
+		t.Fatalf("budget was charged by a denied command: %v", err)
+	}
+}

@@ -79,3 +79,49 @@ func TestPostgresReserveRejectsTargetWithoutUID(t *testing.T) {
 		t.Fatalf("target without UID was accepted: %v", err)
 	}
 }
+
+func TestPostgresTargetGroupBudgetRequiresTrustedEvidence(t *testing.T) {
+	e := newBudgetEnv(t)
+	group := func(mutate func(*guardrails.ReservationCommand)) guardrails.ReservationCommand {
+		cmd := e.attempts(t, "group-attempts", 3, "attempt-1")
+		cmd.Charges[0].Rule.Scope = autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: cmd.KeyBase.OrganizationID, TargetGroupID: "group-1"}
+		ev, err := guardrails.NewTargetGroupEvidence(cmd.KeyBase.OrganizationID, "group-1", 4, cmd.Target, cmd.KeyBase.PlanID, cmd.PlanDigest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.PlanTargetGroup = guardrails.TargetGroupPin{ID: "group-1", Revision: 4}
+		cmd.TargetGroupEvidence = &ev
+		if mutate != nil {
+			mutate(&cmd)
+		}
+		return cmd
+	}
+	before := e.ledgerState(t)
+	for name, mutate := range map[string]func(*guardrails.ReservationCommand){
+		"missing evidence": func(c *guardrails.ReservationCommand) { c.TargetGroupEvidence = nil },
+		"stale revision":   func(c *guardrails.ReservationCommand) { c.PlanTargetGroup.Revision = 5 },
+		"other plan": func(c *guardrails.ReservationCommand) {
+			ev, _ := guardrails.NewTargetGroupEvidence(c.KeyBase.OrganizationID, "group-1", 4, c.Target, "other-plan", c.PlanDigest)
+			c.TargetGroupEvidence = &ev
+		},
+		"other target": func(c *guardrails.ReservationCommand) {
+			other := c.Target
+			other.UID = "another-uid"
+			ev, _ := guardrails.NewTargetGroupEvidence(c.KeyBase.OrganizationID, "group-1", 4, other, c.KeyBase.PlanID, c.PlanDigest)
+			c.TargetGroupEvidence = &ev
+		},
+	} {
+		if _, err := e.repo.Reserve(context.Background(), group(mutate)); !errors.Is(err, guardrails.ErrInvalid) {
+			t.Fatalf("%s: got %v, want ErrInvalid", name, err)
+		}
+		if got := e.ledgerState(t); got != before {
+			t.Fatalf("%s: denied command left state behind:\n%s", name, got)
+		}
+	}
+	if _, err := e.repo.Reserve(context.Background(), group(nil)); err != nil {
+		t.Fatalf("valid evidence: %v", err)
+	}
+	if used, reserved := e.counters(t, "group-attempts"); used != 0 || reserved != 1 {
+		t.Fatalf("counters used=%d reserved=%d, want 0/1", used, reserved)
+	}
+}

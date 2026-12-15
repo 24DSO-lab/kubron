@@ -277,6 +277,13 @@ type ReservationCommand struct {
 	At             time.Time
 	Charges        []BudgetCharge
 	AuditRef       string
+
+	// PlanTargetGroup and TargetGroupEvidence are supplied by the trusted dispatch
+	// boundary from the Plan. They are required only for TargetGroup-scoped charges;
+	// evidence that is present must always verify. Never populate them from a trigger
+	// payload, a request or an API caller.
+	PlanTargetGroup     TargetGroupPin
+	TargetGroupEvidence *TargetGroupEvidence
 }
 
 func (c ReservationCommand) Validate() error {
@@ -285,7 +292,7 @@ func (c ReservationCommand) Validate() error {
 		c.At.IsZero() || c.PolicyRevision == 0 || c.Action.Validate() != nil || len(c.Charges) == 0 || c.AuditRef == "" {
 		return ErrInvalid
 	}
-	if c.Target.Validate() != nil {
+	if c.Target.Validate() != nil || (c.TargetGroupEvidence != nil && c.TargetGroupEvidence.Verify() != nil) {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}
@@ -304,7 +311,11 @@ func (c ReservationCommand) Validate() error {
 		if charge.Rule.Scope.TeamID != "" && (c.KeyBase.Owner.Kind != autonomy.OwnerTeam || charge.Rule.Scope.TeamID != c.KeyBase.Owner.TeamID) {
 			return ErrInvalid
 		}
-		if !scopeMatches(charge.Rule.Scope, c.Target, c.Action) {
+		if charge.Rule.Scope.Kind == autonomy.ScopeTargetGroup {
+			if !c.authorizesGroupScope(charge.Rule.Scope) {
+				return ErrInvalid
+			}
+		} else if !scopeMatches(charge.Rule.Scope, c.Target, c.Action) {
 			return ErrInvalid
 		}
 		if charge.Rule.Dimension == autonomy.BudgetUniqueTargets {
@@ -521,7 +532,7 @@ func scopeMatches(scope autonomy.ScopeRef, target TargetIdentity, action autonom
 	case autonomy.ScopeAction:
 		return scope.ClusterID == target.ClusterID && scope.ObjectUID == target.UID && scope.ActionID == action.ID && scope.ActionVersion == action.Version
 	case autonomy.ScopeTargetGroup:
-		return false // TargetGroup membership must be resolved by the trusted Plan evaluator.
+		return false // never authorized here: membership arrives only as verified TargetGroupEvidence (see authorizesGroupScope)
 	default:
 		return false
 	}
