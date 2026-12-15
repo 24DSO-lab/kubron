@@ -86,3 +86,45 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+func TestVersionedBudgetRulesComposeRestrictively(t *testing.T) {
+	in := baseInput()
+	now := in.At.Add(-time.Hour)
+	prov, _ := NewProvenance("user", "actor", now)
+	owner := in.Policies[0].Owner
+	parent := BudgetRule{SchemaVersion: 1, ID: "org-runs", Owner: owner, Scope: ScopeRef{Kind: ScopeOrganization, OrganizationID: owner.OrganizationID}, Dimension: BudgetRunsPerWindow, Limit: 5, Window: BudgetWindow{Kind: BudgetWindowFixed, Duration: time.Hour}, Revision: 1, PolicyRef: "policy", PolicyRevision: 1, Lifecycle: Active, Provenance: prov}
+	child := parent
+	child.ID, child.Limit, child.Revision = "team-runs", 2, 2
+	child.PolicyRef, child.PolicyRevision = "", 0
+	child.ProfileRef, child.ProfileRevision = "profile", 1
+	child.Owner = OwnerScope{Kind: OwnerTeam, OrganizationID: owner.OrganizationID, TeamID: "team"}
+	child.Scope = ScopeRef{Kind: ScopeOrganization, OrganizationID: owner.OrganizationID, TeamID: "team"}
+	in.Policies[0].Constraints.BudgetRules = []BudgetRule{parent}
+	in.Profiles[0].Constraints.BudgetRules = []BudgetRule{child}
+	d := Evaluate(in)
+	if len(d.Effective.BudgetRules) != 2 || d.Effective.BudgetRules[0].ID == d.Effective.BudgetRules[1].ID {
+		t.Fatalf("parent and child rules were not both retained: %+v", d.Effective.BudgetRules)
+	}
+	in.BudgetFactsKnown = false
+	d = Evaluate(in)
+	if d.Allowed || !containsString(d.ReasonCodes, "budget_exceeded") {
+		t.Fatalf("missing budget facts did not fail closed: %+v", d)
+	}
+}
+
+func TestVersionedTimeWindowSetsUseANDAcrossPolicyAndProfile(t *testing.T) {
+	in := baseInput()
+	parent := TimeWindowRule{SchemaVersion: 1, ID: "org-hours", Revision: 1, TimeZone: "Europe/Amsterdam", StartMinute: 9 * 60, EndMinute: 17 * 60, CrossMidnight: NoCrossMidnight}
+	child := TimeWindowRule{SchemaVersion: 1, ID: "team-hours", Revision: 2, TimeZone: "Europe/Amsterdam", StartMinute: 10 * 60, EndMinute: 16 * 60, CrossMidnight: NoCrossMidnight}
+	in.Policies[0].Constraints.TimeWindowRules = []TimeWindowRule{parent}
+	in.Profiles[0].Constraints.TimeWindowRules = []TimeWindowRule{child}
+	d := Evaluate(in)
+	if !d.Allowed || len(d.Effective.TimeWindowSets) != 2 {
+		t.Fatalf("overlapping windows rejected: %+v", d)
+	}
+	in.At = time.Date(2026, 11, 28, 8, 30, 0, 0, time.UTC) // 09:30 in Amsterdam; outside the child window.
+	d = Evaluate(in)
+	if d.Allowed || !containsString(d.ReasonCodes, "time_window_closed") {
+		t.Fatalf("child window did not restrict parent: %+v", d)
+	}
+}

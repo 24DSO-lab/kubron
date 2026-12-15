@@ -193,8 +193,10 @@ type Constraints struct {
 	DeniedActions       []ActionRef
 	MaxRisk             uint8
 	RequiredApprovals   []string
-	Budgets             []Budget
-	AllowedTimeWindows  []TimeWindow
+	Budgets             []Budget         // legacy v1 limits; retained for stored Policy/Profile compatibility
+	BudgetRules         []BudgetRule     `json:",omitempty"`
+	AllowedTimeWindows  []TimeWindow     // legacy local-time windows; retained for stored Policy/Profile compatibility
+	TimeWindowRules     []TimeWindowRule `json:",omitempty"`
 	RequireVerification bool
 	RequireRecovery     bool
 	RequireAudit        bool
@@ -228,6 +230,28 @@ func (c Constraints) Validate() error {
 		if err := b.Validate(); err != nil {
 			return err
 		}
+	}
+	seenBudgetRules := map[string]bool{}
+	for _, b := range c.BudgetRules {
+		if err := b.Validate(); err != nil {
+			return err
+		}
+		key := b.ID + "/" + fmt.Sprint(b.Revision)
+		if seenBudgetRules[key] {
+			return invalid("Constraints.BudgetRules")
+		}
+		seenBudgetRules[key] = true
+	}
+	seenTimeRules := map[string]bool{}
+	for _, w := range c.TimeWindowRules {
+		if err := w.Validate(); err != nil {
+			return err
+		}
+		key := w.ID + "/" + fmt.Sprint(w.Revision)
+		if seenTimeRules[key] {
+			return invalid("Constraints.TimeWindowRules")
+		}
+		seenTimeRules[key] = true
 	}
 	for _, w := range c.AllowedTimeWindows {
 		if err := w.Validate(); err != nil {
@@ -303,6 +327,11 @@ func (p Policy) Validate() error {
 	if err := p.Constraints.Validate(); err != nil {
 		return err
 	}
+	for _, rule := range p.Constraints.BudgetRules {
+		if rule.PolicyRef != p.ID || rule.PolicyRevision != p.Revision {
+			return invalid("Policy.BudgetRuleProvenance")
+		}
+	}
 	if err := p.Provenance.Validate(); err != nil {
 		return err
 	}
@@ -320,6 +349,11 @@ func (p Profile) Validate() error {
 	}
 	if err := p.Constraints.Validate(); err != nil {
 		return err
+	}
+	for _, rule := range p.Constraints.BudgetRules {
+		if rule.ProfileRef != p.ID || rule.ProfileRevision != p.Revision {
+			return invalid("Profile.BudgetRuleProvenance")
+		}
 	}
 	if err := p.Provenance.Validate(); err != nil {
 		return err

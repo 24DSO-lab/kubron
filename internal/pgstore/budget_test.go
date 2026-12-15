@@ -1,0 +1,126 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package pgstore
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+)
+
+func applyBudgetProposal(t *testing.T, s *Store) {
+	t.Helper()
+	raw, err := os.ReadFile("migrations/proposals/budget_ledger.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	for _, statement := range strings.Split(string(raw), ";") {
+		statement = strings.TrimSpace(statement)
+		if statement == "" {
+			continue
+		}
+		if _, err := tx.Exec(context.Background(), statement); err != nil {
+			t.Fatalf("apply budget schema proposal: %v\n%s", err, statement)
+		}
+	}
+	if err := tx.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPostgresBudgetAttemptReservationsAreAtomicAndUnknownIsNotRefunded(t *testing.T) {
+	s := newTestStore(t, keyString("budget-test"))
+	applyBudgetProposal(t, s)
+	owner, runID, stepID := insertRunFixture(t, s)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	cmd := pgBudgetAttemptCommand(t, owner, runID, stepID, "attempt-a", now)
+	repo := s.BudgetRepositories()
+
+	// Distinct Attempts race through independent pool connections. Exactly one can
+	// reserve the single remaining unit in the same durable window.
+	commands := []guardrails.ReservationCommand{cmd, cmd}
+	commands[1].KeyBase.AttemptID = "attempt-b"
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	success, exhausted := 0, 0
+	var accepted guardrails.ReservationReceipt
+	for i := range commands {
+		wg.Add(1)
+		go func(command guardrails.ReservationCommand) {
+			defer wg.Done()
+			receipt, err := repo.Reserve(context.Background(), command)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				success++
+				accepted = receipt
+			} else if errors.Is(err, guardrails.ErrExhausted) {
+				exhausted++
+			} else {
+				t.Errorf("reserve: %v", err)
+			}
+		}(commands[i])
+	}
+	wg.Wait()
+	if success != 1 || exhausted != 1 || len(accepted.Reservations) != 1 {
+		t.Fatalf("success=%d exhausted=%d receipt=%+v", success, exhausted, accepted)
+	}
+
+	// The exact same command replays the original reservation, not a second charge.
+	acceptedKey := accepted.Reservations[0].Key
+	replayed, err := repo.Get(context.Background(), []guardrails.ReservationKey{acceptedKey})
+	if err != nil || len(replayed.Reservations) != 1 {
+		t.Fatalf("read reservation: %+v %v", replayed, err)
+	}
+	acceptedCommand := cmd
+	if accepted.Reservations[0].Key.AttemptID == "attempt-b" {
+		acceptedCommand = commands[1]
+	}
+	replay, err := repo.Reserve(context.Background(), acceptedCommand)
+	if err != nil || !replay.Replayed {
+		t.Fatalf("idempotent replay: %+v %v", replay, err)
+	}
+
+	if _, err = repo.Settle(context.Background(), guardrails.SettlementCommand{Keys: []guardrails.ReservationKey{acceptedKey}, Kind: guardrails.SettlementUnknown, At: now.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.Settle(context.Background(), guardrails.SettlementCommand{Keys: []guardrails.ReservationKey{acceptedKey}, Kind: guardrails.SettlementReconciledNotDispatched, At: now.Add(2 * time.Second), EvidenceRef: "action-specific-not-dispatched", ProvesNotDispatched: true}); err != nil {
+		t.Fatal(err)
+	}
+	denied := cmd
+	denied.KeyBase.AttemptID = "attempt-c"
+	if _, err = repo.Reserve(context.Background(), denied); !errors.Is(err, guardrails.ErrExhausted) {
+		t.Fatalf("attempt after dispatch boundary was refunded: %v", err)
+	}
+}
+
+func pgBudgetAttemptCommand(t *testing.T, owner runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID, attemptID string, at time.Time) guardrails.ReservationCommand {
+	t.Helper()
+	budgetOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
+	planDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "action-attempts", Owner: budgetOwner, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID}, Dimension: autonomy.BudgetActionAttempts, Limit: 1, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user", UpdatedByID: "user-1", CreatedAt: at, UpdatedAt: at}}
+	window, err := guardrails.ResolveBudgetWindow(rule, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return guardrails.ReservationCommand{
+		KeyBase:    guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: budgetOwner, PlanID: "plan-pg-fixture", PlanDigest: planDigest, RunID: string(runID), StepID: string(stepID), AttemptID: attemptID},
+		PlanDigest: planDigest, Action: autonomy.ActionRef{ID: "action.test", Version: 1},
+		Target:         guardrails.TargetIdentity{ClusterID: "cluster-id", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
+		PolicyRevision: 1, At: at, Charges: []guardrails.BudgetCharge{{Rule: rule, Amount: 1, Window: window}}, AuditRef: "audit-budget-test",
+	}
+}
