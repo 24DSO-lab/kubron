@@ -1,44 +1,118 @@
-# Phase 6 — Prompt 6: Lane E — Web Runtime Integration
+# Phase 6 — Prompt 6: Lane E — Web Runtime Composition & HA
 
-## Цель
+## Цель и зависимости
 
-Подключить Phase 6 к серверному Web Runtime и обеспечить безопасную работу в условиях нескольких экземпляров сервера и рестартов. Основа: ADR-0072, ADR-0073, ADR-0046, ADR-0047.
+Подключить Phase 6 к server-side Web Runtime после того, как Lane D заморозила application/service и dispatch API. Обеспечить безопасную работу нескольких экземпляров сервера, workers и рестартов.
+
+Основа: ADR-0072/0073, ADR-0046/0047 и принятый `01-implementation-contract.md` §4–§5, §9–§15.
+
+Lane E owns Web composition, server startup, Web API/authorization composition, inbox processor scheduling/supervision and HA/recovery integration. Не реализовывать повторно Plan/Run Engine (D), source registry/inbox semantics (A), Budget/Kill Switch repositories (B/C) или Desktop UI (F).
+
+## Preflight
+
+До реализации:
+
+1. Проверить, что A–D интегрированы в актуальный `refactor`, а Lane D зафиксировала frozen service/API contracts.
+2. Сверить актуальные constructors/ports для Trigger inbox, Autonomous Plan/Run service, BudgetRepository, ControlsService/DispatchGuard и RunRuntime.
+3. Проверить существующую композицию `pgstore.Store`, `internal/jobs`, leader-lock pattern и RunRuntime. Все PostgreSQL repositories получают тот же Store/pool; не открывать второй pool.
+4. Согласовать с Lane D единый источник deployment configuration, `DeploymentID` и `DeploymentAuditOrganizationID`. Эти значения — server-owned configuration, не API/request/trigger inputs.
+5. Проверить, что Global и server-owned Action Kill Switch mutations используют доверенный `DeploymentAuditOrganizationID`, а dispatch boundary получает соответствующий `DispatchAuditTrust`. Отсутствующая/невалидная конфигурация должна блокировать соответствующие операции, а не выбирать Organization оператора.
+6. Проверить migration proposals всех A–D. Lane E integrator единолично назначает непрерывные migration versions после полного обзора; не использовать номера, выбранные lane параллельно.
 
 ## Реализовать
 
-1. Server-side Trigger processing lifecycle.
-2. Durable inbox consumption.
-3. Безопасное получение и обработку Trigger receipts.
-4. Вызов Autonomous Plan/Run application service из Lane D.
-5. Worker supervision.
-6. Web HA coordination через существующие durable repositories, leases и fencing.
-7. Recovery после падения worker, рестарта сервера, потери соединения с PostgreSQL, неоднозначного результата транзакции и потери ответа после принятого Trigger.
-8. Наблюдаемость: безопасные audit references, trigger/run correlation, метрики, причины отказа; отсутствие секретов и сырых payloads в логах.
+### 1. Server composition
 
-## Требования
+- Подключить A–D сервисы через существующий composition root.
+- Подключить source registry/inbox, Autonomous Plan/Run application service, Budget repository, ControlsService/DispatchGuard и существующий RunRuntime.
+- Передавать единый server-owned deployment identity и доверенную audit Organization из конфигурации.
+- Для PostgreSQL использовать один существующий `pgstore.Store`/pgxpool.Pool и транзакционные repositories.
+- Не создавать второй worker supervisor для исполнения Run; использовать существующий RunRuntime и утверждённый `internal/jobs` leader-lock pattern для inbox processing.
+- Не превращать HTTP request lifecycle в lifetime owner Run.
 
-- Web Runtime является владельцем Autonomous Runs.
-- HTTP request lifecycle не управляет временем жизни Run.
-- Один Trigger не порождает несколько Runs при обработке несколькими workers.
-- Worker не доверяет ранее сохранённому положительному security decision: перед side effect выполняется актуальная проверка SecurityGate.
-- После рестарта используется существующая lease/fencing/reconciliation модель.
-- Unknown не превращается в успех или обычный failure.
-- Не создавать отдельную очередь или execution framework, если существующая инфраструктура обеспечивает требуемый контракт.
+### 2. Trusted trigger inbox processing
+
+- Организовать durable inbox claiming/processing с leases и fencing.
+- Worker обрабатывает только проверенный receipt из Lane A; повторно проверяет source status/revision и актуальные факты согласно D.
+- Durable idempotency: один receipt не создаёт более одного Plan/Run; повтор после lost response разрешается чтением того же receipt/key.
+- Обрабатывать revoked/disabled Source, digest conflict, stale event, lease takeover и worker crash.
+- Не читать/логировать raw payload или секреты; логировать только безопасные IDs/digests/reason codes и audit references.
+- Не делать прямой dispatch из inbox worker: только вызов frozen Lane D application service.
+
+### 3. Protected server APIs and control composition
+
+- Подключить защищённые server APIs для разрешённых операций конфигурации/наблюдения, используя существующую tenant authorization model.
+- Подключить ControlsAccess к ControlsService; deployment-wide Global scope и server-owned Action требуют отдельной доверенной authorization policy и server-side `DeploymentAuditOrganizationID`.
+- Подключить Critical Audit recorder/reconciliation path для unknown Kill Switch disable. Пока outcome не подтверждён, dispatch должен оставаться запрещённым.
+- Подключить `DispatchGuard` для SecurityGate preflight и передать транзакционный Lane C guard/DispatchAuditTrust в composition path, используемый Lane D dispatch boundary. Preflight не заменяет `GuardDispatchTx`.
+- Не раскрывать repository/store напрямую через RPC и не давать клиенту задавать DeploymentID, audit Organization, scope владельца или trust context.
+- Global Kill Switch visibility ограничена deployment operators; Organization users получают только безопасное effective-denied состояние, если нет отдельного разрешения.
+- Все mutation operations имеют Critical Audit intent/outcome и tenant/deployment authorization; unknown audit result — fail closed.
+
+### 4. Web HA, supervision и recovery
+
+- Web Runtime владеет Autonomous Runs независимо от браузера/Desktop.
+- Использовать существующие durable leases/fencing и job leader lock. Несколько replicas не должны одновременно владеть одной inbox claim/processing epoch.
+- При рестарте, потере PostgreSQL, потерянном HTTP response или ambiguous commit делать durable readback по исходным стабильным ключам.
+- Не трактовать Unknown как success или обычный failure.
+- Stale worker не может обновить receipt/Run/Step после потери fencing.
+- После recovery вызывать текущий Lane D SecurityGate; не доверять сохранённому положительному решению.
+- Не создавать вторую очередь/framework, если текущие repositories/jobs удовлетворяют контракту.
+- Не повторять внешний Action blind retry; это ответственность Run Engine/reconciliation.
+
+### 5. Observability
+
+- Structured logs без секретов, raw payload, tokens и чувствительных Action inputs.
+- Correlation: Trigger receipt → Plan → Run → Step → Attempt → Audit reference.
+- Метрики: accepted/rejected/duplicate/conflict receipts, processing age, lease takeover, worker failures, Run handoff, Unknown/reconciliation backlog, budget held_unknown, controls denied/unavailable.
+- Безопасные reason codes; не раскрывать cross-tenant source/target details.
+- Наблюдаемость не должна становиться источником авторизации или enforcement.
 
 ## Desktop boundary
 
-Web Runtime не зависит от открытого Desktop, локального kubeconfig или Desktop process. Server-owned Run продолжает работу при закрытом Desktop и потере UI-соединения.
+- Web Runtime не зависит от открытого Desktop, локального kubeconfig или интерактивной Desktop identity.
+- Server-owned Run продолжает работу при закрытом Desktop, потере UI и рестарте Web worker.
+- Никаких Desktop-local triggers, worker или daemon.
+- File store не является authority для Trigger Inbox, Autonomous Run, server Budget, Kill Switch или Rollout.
 
 ## Тесты
 
-Несколько Web workers, конкурентная доставка, restart, lost response, ambiguous commit, lease takeover, stale fencing, duplicate processing, revoked Source, Kill Switch during execution, Budget settlement после recovery и отсутствие прямого dispatch.
+PostgreSQL integration tests с независимыми соединениями и несколькими app/worker instances:
 
-## Ограничения и результат
+- concurrent inbox claim/duplicate delivery — одна processing epoch и один receipt;
+- same key/same digest replay и same key/different digest conflict;
+- multiple Web replicas и leader-lock takeover;
+- worker crash/restart в каждом durable processing stage;
+- lost HTTP response/ambiguous commit/readback;
+- revoked Source до Plan Commit и перед dispatch;
+- stale fencing не позволяет старому worker обновить состояние;
+- composition использует один pgstore Store/pool;
+- Global/Organization/Cluster/Action Kill Switch и trusted DeploymentAuditOrganizationID;
+- unknown Global disable outcome остаётся deny до reconciliation;
+- DispatchAuditTrust приходит только из server configuration;
+- Budget HeldUnknown и settlement после recovery;
+- Kill Switch activation во время multi-Step Run блокирует следующие boundaries;
+- Desktop закрыт/отключён, server-owned Run продолжает работу;
+- отсутствует прямой Trigger → Runner/Action path.
 
-Не реализовывать Desktop-local Autonomous execution. Не вводить daemon. Не менять Phase 5.
+## Запрещено
 
-Результат — production Web Runtime integration с HA/recovery tests и PR в `refactor`.
+- Второй PostgreSQL pool, Run worker supervisor, очередь или execution framework.
+- Desktop daemon/worker/local Autonomous execution.
+- In-memory authoritative state или browser-session ownership.
+- Bypass Lane D SecurityGate/GuardDispatchTx.
+- Изменение Phase 5 manual CreateRun semantics.
+- Production Action allowlist changes; allowlist остаётся пустой.
+- Самостоятельное изменение A–D domain contracts без владельца и integration owner.
 
-Каждый commit message обязательно заканчивать:
+## Результат и sign-off
+
+PR в `refactor` с Web composition, protected APIs, HA/recovery tests и описанием deployment configuration. До Ready for review — независимая проверка API/security boundaries.
+
+Для каждого нового коммита Vadim добавляет после пустой строки:
 
 `Signed-off-by: Vadim <vmilyash@mts.ru>`
+
+Для других авторов сохранять их собственные sign-off; не переписывать авторство.
+
+Итоговый отчёт: HEAD SHA; frozen API D; используемые Store/Pool/Locker; trust config path; migration allocation и rationale; тесты/CI; recovery доказательства; sign-off; оставшиеся ограничения.
