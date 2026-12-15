@@ -177,3 +177,53 @@ Race detector alone is not proof of database linearizability.
 Для коммитов других реальных авторов сохранять их собственные sign-off; не переписывать чужую историю.
 
 Lane G не может сама объявить Phase 6 принятой без независимого security review и выполнения всех обязательных exit criteria ADR-0052.
+
+
+## D0 and atomic-boundary acceptance addendum
+
+Lane G не начинает integrated acceptance, пока D0 не merged в `refactor` и не представлен dependency handoff с точными A/B/C API signatures и SHA.
+
+### 1. Source/mapping provenance
+- SourceRevision и mapping digest/revision, на которых событие было принято, durable-bound к receipt.
+- Изменение/revoke/disable Source или mapping после Accept запрещает processing старого receipt; новый mapping не применяется к старому событию.
+- MappingRevision отдельно существует только если mapping является independently mutable entity; иначе SourceRevision покрывает mapping, так как mapping входит в Source mutation digest.
+- Reclaim/restart не теряет source/mapping provenance или receipt fencing.
+
+### 2. Budget dimension semantics
+- Action attempt counter становится Consumed в той же transaction, что и committed dispatch boundary.
+- Consumed Attempt не переводится в HeldUnknown после boundary.
+- HeldUnknown сохраняется только для dimensions, чья capacity должна оставаться зарезервированной до reconciliation (например, concurrent Run capacity).
+- Повторная команда/Attempt не удваивает consume, release или settlement; другой Attempt учитывается отдельно.
+
+### 3. StopCriteria linearizability
+- Единица подсчёта — terminal Step, каждый Step максимум один раз, независимо от количества Attempts.
+- Outcome writers и dispatch admission используют один canonical rollout advisory lock.
+- Outcome writers захватывают lock до Run/Step/Attempt locks и используют lock-only API; полный GuardDispatchTx при записи outcome не вызывается.
+- Активный Kill Switch не блокирует сохранение Failed/Unknown/reconciliation outcome.
+- PostgreSQL tests на независимых connections доказывают, что threshold, достигнутый outcome writer, блокирует следующую dispatch boundary; concurrent ordering deterministic.
+- Window `(now - WindowSeconds, now]` использует DB UTC timestamp после lock acquisition.
+
+### 4. Atomic dispatch transaction proof
+На реальном PostgreSQL доказать, что в одном tx находятся:
+1. Lane C GuardDispatchTx и все advisory scope locks;
+2. Organization revision fence FOR SHARE;
+3. tx-bound committed Plan/revision validation;
+4. Budget reservation consume/hold;
+5. authoritative locked Run/Step/Attempt reads;
+6. lease/fencing/cancellation checks;
+7. DB clock + final Time Window/StopCriteria evaluation;
+8. fenced Step CAS + durable dispatch receipt/evidence.
+
+Все writers, защищающие security revision vector, должны использовать тот же Organization fence FOR UPDATE либо иметь отдельную доказанную tx-local lock/version check. Coverage matrix обязательна; aggregate revision counter сам по себе доказательством не является.
+
+### 5. Replay and crash safety
+- Только fresh successful commit может разрешить Runner.Invoke в текущем Engine call.
+- Replay существующего dispatch receipt никогда не вызывает Runner.
+- Ambiguous DB commit/readback не превращается в разрешение на повторный Runner.
+- Crash после commit boundary, но до вызова Runner, не вызывает blind retry; при невозможности доказать отсутствие side effect используется Unknown/reconciliation.
+- Ambiguous external outcome не запускается повторно без action-specific proof по ADR-0047.
+
+### 6. Lock order and failure tests
+Проверить единый порядок: control advisory scopes → Organization fence → Budget rows → Run → Step → Attempt/receipt → DB clock/final evaluation. Добавить независимые connection tests для Kill Switch vs dispatch, rollout outcome vs dispatch, policy/security mutation vs dispatch, last-unit Budget race, cancellation and lease takeover. Любая ошибка/timeout/unknown revision должна приводить к rollback и запрету Runner.
+
+D0 acceptance и D/G transaction proofs являются отдельными обязательными gates. Наличие unit tests для отдельных репозиториев не заменяет доказательство атомарности общей транзакции.
