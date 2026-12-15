@@ -22,7 +22,7 @@ The File adapter is a single-process reference/contract adapter only. It is not 
 
 `guardrails.ReservationKey` is derived from Organization ID, Budget OwnerScope, Plan ID+digest, Run ID, Step ID, Attempt ID, Budget ID+revision, and dimension. A retry/replay with the same key returns the existing reservation; a new Attempt has a new key.
 
-`guardrails.ReservationCommand` carries the exact Action ID/version, exact target identity `(ClusterID, APIGroup, APIResource, Namespace, Name, UID)`, policy revision, decision instant, and every applicable budget charge.
+`guardrails.ReservationCommand` carries the exact Action ID/version, exact target identity `(ClusterID, APIGroup, APIVersion, Kind, APIResource, Namespace, Name, UID)`, policy revision, decision instant, and every applicable budget charge.
 
 Accounting behavior:
 
