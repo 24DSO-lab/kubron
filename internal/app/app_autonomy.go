@@ -86,16 +86,24 @@ func (a *App) KillSwitch(scope autonomy.KillSwitchScope, active bool, reason str
 }
 
 // EnableRollout открывает временное окно отработки для scope (ADR-0073 §4 §4–5).
-// expiresAt ограничивает окно по времени, maxInitiations — числом запусков (0 — без лимита count;
-// хотя бы один из двух должен быть задан). Окно действует только пока переключатель включён.
-// Возвращает новую ревизию состояния scope.
-func (a *App) EnableRollout(scope autonomy.KillSwitchScope, expiresAt time.Time, maxInitiations uint64, reason string) (uint64, error) {
+// expiresAtUnixMs ограничивает окно по времени (unix-миллисекунды, 0 — без ограничения по времени),
+// maxInitiations — числом запусков (0 — без лимита count); хотя бы один из двух должен быть задан.
+// Окно действует только пока переключатель включён. Возвращает новую ревизию состояния scope.
+//
+// Время передаётся числом, а не time.Time: тип из сигнатуры биндинга Wails попадает в KnownStructs
+// генератора моделей, и все поля time.Time во всех моделях из any превращаются в класс time.Time —
+// это ломает существующие приведения типов во фронтенде (vue-tsc). См. TestBoundAppMethodsDoNotExposeTimeTime.
+func (a *App) EnableRollout(scope autonomy.KillSwitchScope, expiresAtUnixMs int64, maxInitiations uint64, reason string) (uint64, error) {
 	if err := a.authz(auth.PermClusterManage); err != nil {
 		return 0, err
 	}
 	actor, err := a.autonomyActor()
 	if err != nil {
 		return 0, err
+	}
+	var expiresAt time.Time
+	if expiresAtUnixMs != 0 {
+		expiresAt = time.UnixMilli(expiresAtUnixMs)
 	}
 	return a.killSwitch.EnableRollout(a.baseContext(), scope, actor, time.Now(), expiresAt, maxInitiations, reason)
 }

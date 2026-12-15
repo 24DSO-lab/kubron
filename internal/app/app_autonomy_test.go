@@ -8,6 +8,7 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -202,7 +203,7 @@ func TestAppKillSwitchRequiresSessionAndAuthz(t *testing.T) {
 	calls := map[string]func() (uint64, error){
 		"KillSwitch": func() (uint64, error) { return a.KillSwitch(localKillScope(), true, "reason") },
 		"EnableRollout": func() (uint64, error) {
-			return a.EnableRollout(localKillScope(), time.Now().Add(time.Hour), 0, "reason")
+			return a.EnableRollout(localKillScope(), time.Now().Add(time.Hour).UnixMilli(), 0, "reason")
 		},
 		"DisableRollout": func() (uint64, error) { return a.DisableRollout(localKillScope(), "reason") },
 	}
@@ -237,7 +238,7 @@ func TestAppKillSwitchLifecycle(t *testing.T) {
 	}
 
 	expires := time.Now().Add(24 * time.Hour)
-	revRollout, err := a.EnableRollout(scope, expires, 10, "forced execution window")
+	revRollout, err := a.EnableRollout(scope, expires.UnixMilli(), 10, "forced execution window")
 	if err != nil || revRollout != 3 {
 		t.Fatalf("EnableRollout = %d, %v; want revision 3", revRollout, err)
 	}
@@ -257,14 +258,14 @@ func TestAppRolloutRejectsUnboundedAndExpiredWindows(t *testing.T) {
 	a := appLoggedInAsAdmin(t)
 	scope := localKillScope()
 
-	if _, err := a.EnableRollout(scope, time.Time{}, 0, "unbounded"); err == nil {
+	if _, err := a.EnableRollout(scope, 0, 0, "unbounded"); err == nil {
 		t.Fatal("unbounded rollout window must be rejected")
 	}
-	if _, err := a.EnableRollout(scope, time.Now().Add(-time.Hour), 5, "past"); err == nil || err.Error() != "rollout expires_at must be in the future" {
+	if _, err := a.EnableRollout(scope, time.Now().Add(-time.Hour).UnixMilli(), 5, "past"); err == nil || err.Error() != "rollout expires_at must be in the future" {
 		t.Fatalf("past expires_at = %v; want domain message", err)
 	}
 	// Ограничение только по числу запусков — допустимо.
-	if rev, err := a.EnableRollout(scope, time.Time{}, 3, "count-limited"); err != nil || rev == 0 {
+	if rev, err := a.EnableRollout(scope, 0, 3, "count-limited"); err != nil || rev == 0 {
 		t.Fatalf("count-limited rollout = %d, %v; want success", rev, err)
 	}
 }
@@ -279,7 +280,7 @@ func TestAppKillSwitchRejectsInvalidScope(t *testing.T) {
 		if _, err := a.KillSwitch(scope, true, "reason"); err == nil {
 			t.Errorf("%s: KillSwitch accepted invalid scope", name)
 		}
-		if _, err := a.EnableRollout(scope, time.Now().Add(time.Hour), 1, "reason"); err == nil {
+		if _, err := a.EnableRollout(scope, time.Now().Add(time.Hour).UnixMilli(), 1, "reason"); err == nil {
 			t.Errorf("%s: EnableRollout accepted invalid scope", name)
 		}
 		if _, err := a.DisableRollout(scope, "reason"); err == nil {
@@ -311,5 +312,42 @@ func TestAppKillSwitchViewsOwnIndependentState(t *testing.T) {
 	}
 	if st, _, err := root.killSwitch.State(scope); err != nil || st.Active {
 		t.Fatalf("root state must stay off: %+v, %v", st, err)
+	}
+}
+
+// Wails превращает каждый struct из сигнатур биндингов в «известный» тип: если там встретился time.Time,
+// все поля time.Time во всех моделях получают тип time.Time вместо any, и vue-tsc падает на существующих
+// приведениях типов. Время в публичных методах App передаётся числом или строкой.
+func TestBoundAppMethodsDoNotExposeTimeTime(t *testing.T) {
+	timeType := reflect.TypeOf(time.Time{})
+	var contains func(reflect.Type, int) bool
+	contains = func(typ reflect.Type, depth int) bool {
+		if typ == timeType {
+			return true
+		}
+		if depth > 4 {
+			return false
+		}
+		switch typ.Kind() {
+		case reflect.Ptr, reflect.Slice, reflect.Array, reflect.Chan:
+			return contains(typ.Elem(), depth+1)
+		case reflect.Map:
+			return contains(typ.Key(), depth+1) || contains(typ.Elem(), depth+1)
+		}
+		return false
+	}
+	typ := reflect.TypeOf(&App{})
+	for i := 0; i < typ.NumMethod(); i++ {
+		m := typ.Method(i)
+		for j := 1; j < m.Type.NumIn(); j++ { // 0 — получатель
+			if contains(m.Type.In(j), 0) {
+				t.Errorf("%s: parameter %d exposes time.Time in the Wails binding", m.Name, j)
+			}
+		}
+		for j := 0; j < m.Type.NumOut(); j++ {
+			if contains(m.Type.Out(j), 0) {
+				t.Errorf("%s: result %d exposes time.Time in the Wails binding", m.Name, j)
+			}
+		}
 	}
 }
