@@ -61,12 +61,30 @@
 
 Создать production-quality Trigger Ingress с durable semantics, тестами и PR в `refactor`. Не включать production Actions автоматически.
 
-Каждый commit message обязательно заканчивать:
+Для каждого нового коммита, созданного Vadim, после пустой строки добавлять отдельный trailer:
 
 `Signed-off-by: Vadim <vmilyash@mts.ru>`
+
+Для коммитов других разработчиков сохранять их собственные sign-off; не переписывать авторство.
 
 ## Tenant isolation and migration hand-off
 
 - `GetSourceByKeyID` is tenant-scoped in SQL: the lookup always filters by both `organization_id` from the current `Store` and the supplied `key_id`. A KeyID belonging to another organization is indistinguishable from an unknown KeyID (`ErrNotFound`); database failures remain unavailable errors.
 - The PostgreSQL Trigger Ingress schema is retained as a **proposed migration**, not an executable migration. Its current filename `0032_trigger_ingress` is provisional and is not registered by `pgstore.Migrations()` / `migrate.Load`.
 - The up/down SQL is kept under `internal/pgstore/migration-proposals/`. Lane E's migration integrator must review the complete migration set and D-14, then assign the final version and move the proposal into the executable migration directory as part of integration. Lane A does not assign a replacement version or apply this schema.
+
+
+## D0 correction — immutable source/mapping processing snapshot
+
+Перед передачей trigger в Plan processor обеспечить следующие дополнительные гарантии:
+
+1. `Source.Mappings` остаётся частью versioned `Source`; текущий `MutationDigest` покрывает полный Source, включая mappings. Каждая mutation Source или mapping обязана увеличивать Source.Revision. Не вводить отдельный MappingRevision, пока mapping не станет независимо хранимой сущностью.
+2. Durable receipt/processing context обязан сохранять SourceRevision, на которой событие прошло authentication, canonical mapping digest, source principal reference и receipt fencing epoch. Нельзя восстанавливать эти значения из нового event payload.
+3. Перед Plan creation перечитать authoritative Source и проверить Enabled state, Organization/Source/principal binding, точный SourceRevision и mapping digest, а также подтверждённый Critical Audit outcome source mutation.
+4. Если Source или mapping изменились, источник disabled/revoked либо audit outcome неизвестен после Accept, старый receipt не может применить новое mapping. Завершить processing как rejected/denied с безопасным reason code; не создавать Plan/Run.
+5. Если mapping в будущем станет самостоятельной сущностью с независимым lifecycle/CAS, только тогда ввести отдельный monotonic MappingRevision и включить её в receipt/provenance.
+6. Processor-facing API должен возвращать immutable typed snapshot (Trigger + Receipt + source/mapping revision evidence + principal + fencing epoch), а не mutable Source/map.
+
+Обязательные regression tests: source mutation после Accept; mapping change после Accept; disable/revoke после Accept; restart/reclaim с тем же receipt; concurrent Claim/fencing takeover; same key/different digest; tenant isolation; ambiguous receipt write/readback.
+
+D0 владеет необходимыми corrective changes в `internal/trigger/**` и `internal/pgstore/trigger.go`. Не менять Run Engine, Budget или Kill Switch реализации в Lane A.
