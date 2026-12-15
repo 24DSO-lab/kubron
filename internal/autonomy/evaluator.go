@@ -623,14 +623,7 @@ func finalize(d Decision) Decision {
 		return a.MaxConcurrent < b.MaxConcurrent
 	})
 	sort.Slice(d.Effective.BudgetRules, func(i, j int) bool {
-		a, b := d.Effective.BudgetRules[i], d.Effective.BudgetRules[j]
-		if a.ID != b.ID {
-			return a.ID < b.ID
-		}
-		if a.Revision != b.Revision {
-			return a.Revision < b.Revision
-		}
-		return a.Dimension < b.Dimension
+		return lessBudgetRule(d.Effective.BudgetRules[i], d.Effective.BudgetRules[j])
 	})
 	d.Effective.AllowedTimeWindows = canonicalizeWindows(d.Effective.AllowedTimeWindows)
 	for i := range d.Effective.TimeWindowSets {
@@ -640,22 +633,11 @@ func finalize(d Decision) Decision {
 			})
 		}
 		sort.Slice(d.Effective.TimeWindowSets[i], func(a, b int) bool {
-			x, y := d.Effective.TimeWindowSets[i][a], d.Effective.TimeWindowSets[i][b]
-			if x.ID != y.ID {
-				return x.ID < y.ID
-			}
-			return x.Revision < y.Revision
+			return lessTimeWindowRule(d.Effective.TimeWindowSets[i][a], d.Effective.TimeWindowSets[i][b])
 		})
 	}
 	sort.Slice(d.Effective.TimeWindowSets, func(i, j int) bool {
-		a, b := d.Effective.TimeWindowSets[i], d.Effective.TimeWindowSets[j]
-		if len(a) == 0 || len(b) == 0 {
-			return len(a) < len(b)
-		}
-		if a[0].ID != b[0].ID {
-			return a[0].ID < b[0].ID
-		}
-		return a[0].Revision < b[0].Revision
+		return lessTimeWindowSet(d.Effective.TimeWindowSets[i], d.Effective.TimeWindowSets[j])
 	})
 	d.RevisionVector.Policies = canonicalizeRevisions(d.RevisionVector.Policies)
 	d.RevisionVector.Profiles = canonicalizeRevisions(d.RevisionVector.Profiles)
