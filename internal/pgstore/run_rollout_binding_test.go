@@ -195,7 +195,7 @@ func TestPostgresRolloutBindingCorruptionFailsClosedAndPhase5RemainsCompatible(t
 	tr, err := runDomain.NewStepTransition(runDomain.StepBlocked, "policy_blocked", time.Now().UTC()); if err != nil { t.Fatal(err) }
 	cmd := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: 1, CommandID: "phase5-generic-transition", Transition: tr}
 	cmd.CommandDigest, err = runDomain.TransitionStepCommandDigest(cmd); if err != nil { t.Fatal(err) }
-	if _, err := repo.TransitionStep(context.Background(), cmd); err != nil && !errors.Is(err, runDomain.ErrInvalidTransition) {
+	if _, err := repo.TransitionStep(context.Background(), cmd); err != nil {
 		t.Fatalf("ordinary Phase 5 Run should retain generic transition behavior, got %v", err)
 	}
 }
