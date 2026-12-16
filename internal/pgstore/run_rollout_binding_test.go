@@ -196,7 +196,7 @@ func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testi
 		t.Fatal(err)
 	}
 	cmd := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 2,
-		LeaseRevision: 3, CommandID: "generic-rollout-reconcile", WorkerID: "reconcile-worker", FencingToken: 3,
+		LeaseRevision: 2, CommandID: "generic-rollout-reconcile", WorkerID: "reconcile-worker", FencingToken: 2,
 		EvidenceRef: "unknown-evidence", AuditEventID: "audit-unknown", Outcome: runDomain.StepUnknown,
 		ReasonCode: "dispatch_unknown", ReconciledAt: now}
 	cmd.CommandDigest, err = runDomain.ReconcileCommandDigest(cmd)
