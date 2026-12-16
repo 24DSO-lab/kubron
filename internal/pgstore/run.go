@@ -75,6 +75,37 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 	if len(ids) == 0 || len(ids) != len(steps) {
 		return runDomain.ErrPlanMismatch
 	}
+	hasRolloutBinding := false
+	for _, step := range steps {
+		if _, ok := step.RolloutBinding(); ok { hasRolloutBinding = true; break }
+	}
+	if !hasRolloutBinding {
+		type legacyItem struct {
+			ID string
+			Ordinal uint32
+			ActionID string
+			ActionVersion uint64
+			InputDigest runDomain.Digest
+			TargetRef string
+			TargetDigest runDomain.Digest
+			ClusterID string
+			IdentityRef string
+			IdentityDigest runDomain.Digest
+		}
+		items := make([]legacyItem, len(steps))
+		for i, step := range steps {
+			if step.ID() != ids[i] || step.RunID() != run.ID() || !step.Owner().Equal(run.Owner()) || step.Ordinal() != uint32(i) {
+				return runDomain.ErrPlanMismatch
+			}
+			items[i] = legacyItem{string(step.ID()), step.Ordinal(), step.ActionID(), step.ActionVersion(), step.InputDigest(),
+				step.TargetBindingRef(), step.TargetBindingDigest(), step.ClusterID(), step.IdentityBindingRef(), step.IdentityBindingDigest()}
+		}
+		body, err := json.Marshal(items)
+		if err != nil { return runDomain.ErrUnavailable }
+		sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\\x00"), body...))
+		if run.ManifestDigest() != runDomain.Digest("sha256:"+hex.EncodeToString(sum[:])) { return runDomain.ErrPlanMismatch }
+		return nil
+	}
 	type item struct {
 		ID             string
 		Ordinal        uint32
