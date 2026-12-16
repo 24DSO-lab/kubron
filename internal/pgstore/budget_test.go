@@ -144,7 +144,7 @@ func ensureBudgetAttemptFixture(t *testing.T, s *Store, runID runDomain.RunID, s
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(attempt_number),0)+1 FROM durable_attempts WHERE step_id=$1`, string(stepID)).Scan(&next); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,$3,$3::bigint,clock_timestamp(),'{}'::jsonb)`, attemptID, string(stepID), next); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,$3::integer,$3::bigint,clock_timestamp(),'{}'::jsonb)`, attemptID, string(stepID), next); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,status,attempt_id)
