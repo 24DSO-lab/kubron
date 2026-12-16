@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
