@@ -14,6 +14,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/target"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/jackc/pgx/v5"
 )
@@ -121,7 +122,7 @@ func checkStepScope(v runDomain.Step, owner runDomain.OwnerScope, id runDomain.S
 	return nil
 }
 
-func validateDurableRolloutBinding(run runDomain.Run, step runDomain.Step) (*autonomy.RolloutBinding, error) {
+func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain.Run, step runDomain.Step) (*autonomy.RolloutBinding, error) {
 	scope, revision, runBound := run.RolloutBinding()
 	binding, stepBound := step.RolloutBinding()
 	if !runBound && !stepBound {
@@ -138,6 +139,48 @@ func validateDurableRolloutBinding(run runDomain.Run, step runDomain.Step) (*aut
 		binding.IdentityBindingDigest != string(step.IdentityBindingDigest()) {
 		return nil, runDomain.ErrUnavailable
 	}
+	var planRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT document FROM committed_plans WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4`,
+		run.Owner().OrganizationID, string(run.Owner().Kind), run.Owner().TeamID, run.PlanID()).Scan(&planRaw); err != nil {
+		return nil, runDomain.ErrUnavailable
+	}
+	committed, err := decodePlan(planRaw)
+	if err != nil || !committed.Owner.Equal(plan.OwnerScope{Kind: plan.OwnerKind(run.Owner().Kind), OrganizationID: run.Owner().OrganizationID, TeamID: run.Owner().TeamID}) ||
+		committed.ID != run.PlanID() || committed.Digest != string(run.PlanDigest()) ||
+		step.Ordinal() >= uint32(len(committed.Payload.Operation.Actions)) {
+		return nil, runDomain.ErrUnavailable
+	}
+	action := committed.Payload.Operation.Actions[step.Ordinal()]
+	if action.Action.ID != binding.Action.ID || action.Action.Version != binding.Action.Version ||
+		runDomain.Digest(action.InputDigest) != step.InputDigest() ||
+		committed.Payload.Target.SnapshotRef != binding.TargetBindingRef ||
+		committed.Payload.Target.SnapshotDigest != binding.TargetBindingDigest {
+		return nil, runDomain.ErrUnavailable
+	}
+	var snapshotRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, committed.Payload.Target.SnapshotRef).Scan(&snapshotRaw); err != nil {
+		return nil, runDomain.ErrUnavailable
+	}
+	var snapshot target.TargetSnapshot
+	if !strictJSON(snapshotRaw, &snapshot) || snapshot.Validate() != nil || snapshot.ID != committed.Payload.Target.SnapshotRef {
+		return nil, runDomain.ErrUnavailable
+	}
+	canonical, err := json.Marshal(snapshot.Canonical())
+	if err != nil || plan.Digest(canonical) != committed.Payload.Target.SnapshotDigest ||
+		!snapshot.OwnerMatches(run.Owner()) {
+		return nil, runDomain.ErrUnavailable
+	}
+	matches := 0
+	for _, resolved := range snapshot.Targets {
+		identity := resolved.Identity
+		if identity.ClusterID == binding.Target.ClusterID && identity.Group == binding.Target.APIGroup &&
+			identity.Version == binding.Target.APIVersion && identity.Kind == binding.Target.Kind &&
+			identity.Resource == binding.Target.APIResource && identity.Namespace == binding.Target.Namespace &&
+			identity.Name == binding.Target.Name && identity.UID == binding.Target.UID {
+			matches++
+		}
+	}
+	if matches != 1 { return nil, runDomain.ErrUnavailable }
 	return &binding, nil
 }
 
@@ -160,7 +203,7 @@ func (r *RunRepository) resolveDurableRolloutBinding(ctx context.Context, tx pgx
 	if checkRunScope(run, owner, runID) != nil || checkStepScope(step, owner, stepID, runID) != nil {
 		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
 	}
-	binding, err := validateDurableRolloutBinding(run, step)
+	binding, err := validateDurableRolloutBinding(ctx, tx, run, step)
 	return run, step, binding, err
 }
 
@@ -1142,7 +1185,7 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 	if e = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
-	lockedBinding, bindingErr := validateDurableRolloutBinding(parentRun, step)
+	lockedBinding, bindingErr := validateDurableRolloutBinding(ctx, tx, parentRun, step)
 	if bindingErr != nil || (binding == nil) != (lockedBinding == nil) || (binding != nil && *binding != *lockedBinding) {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
 	}
