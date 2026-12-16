@@ -498,17 +498,21 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	if err != nil || plan.Digest(canonical) != committed.Payload.Target.SnapshotDigest {
 		return guardrails.ErrInvalid
 	}
-	matches := 0
+	matches, selectedMatches := 0, 0
 	for _, resolved := range snapshot.Targets {
 		identity := resolved.Identity
-		if identity.ClusterID == requested.ClusterID && identity.Group == requested.APIGroup &&
-			identity.Version == requested.APIVersion && identity.Kind == requested.Kind &&
-			identity.Resource == requested.APIResource && identity.Namespace == requested.Namespace &&
-			identity.Name == requested.Name && identity.UID == requested.UID {
-			matches++
+		if identity.ClusterID == step.ClusterID() && actionTargetFieldsMatch(action, identity.ClusterID, identity.Group, identity.Version,
+			identity.Kind, identity.Resource, identity.Namespace, identity.Name, identity.UID) {
+			selectedMatches++
+			if identity.ClusterID == requested.ClusterID && identity.Group == requested.APIGroup &&
+				identity.Version == requested.APIVersion && identity.Kind == requested.Kind &&
+				identity.Resource == requested.APIResource && identity.Namespace == requested.Namespace &&
+				identity.Name == requested.Name && identity.UID == requested.UID {
+				matches++
+			}
 		}
 	}
-	if matches != 1 { return guardrails.ErrInvalid }
+	if matches != 1 || selectedMatches != 1 { return guardrails.ErrInvalid }
 	targetDigest, err := requested.Digest()
 	if err != nil || targetDigest != key.TargetDigest { return guardrails.ErrInvalid }
 
