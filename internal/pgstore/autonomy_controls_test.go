@@ -1129,9 +1129,8 @@ func TestRunStepOutcomeWriterUsesRolloutLockAndStopCriteria(t *testing.T) {
 	s := newControlsStore(t)
 	ctx := context.Background()
 	owner, runID, stepID := insertRunFixture(t, s)
-	f := ctlFacts()
-	f.Organization, f.Cluster, f.Target.ClusterID = owner.OrganizationID, "cluster-id", "cluster-id"
-	rollout := setCanary(t, s, f, 0)
+	rollout := setCanary(t, s, rolloutFactsForFixture(s), 0)
+	binding := bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
 	repo, err := s.RunRepository()
 	if err != nil {
 		t.Fatal(err)
@@ -1172,11 +1171,6 @@ func TestRunStepOutcomeWriterUsesRolloutLockAndStopCriteria(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := autonomy.RolloutBinding{Scope: rollout.Config.Scope, Revision: rollout.Revision, PlanDigest: "sha256:" + strings.Repeat("a", 64),
-		StepID: string(stepID), Action: autonomy.ActionRef{ID: "action.test", Version: 1},
-		Target:           autonomy.TargetRef{ClusterID: "cluster-id", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
-		TargetBindingRef: "target-ref", TargetBindingDigest: "sha256:" + strings.Repeat("a", 64),
-		IdentityBindingRef: "identity-ref", IdentityBindingDigest: "sha256:" + strings.Repeat("a", 64)}
 	rollbackTx, err := s.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
