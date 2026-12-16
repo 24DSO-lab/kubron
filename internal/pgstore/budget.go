@@ -140,7 +140,6 @@ func (r *BudgetRepositories) ReserveInTransaction(ctx context.Context, tx pgx.Tx
 
 func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardrails.ReservationCommand) (guardrails.ReservationReceipt, error) {
 	runOwner := cmd.KeyBase.Owner
-	runScopeKey := budgetOwnerKey(runOwner.Kind, runOwner.OrganizationID, runOwner.TeamID)
 	targetDigest, err := cmd.Target.Digest()
 	if err != nil {
 		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
@@ -152,7 +151,7 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 	if ownerErr != nil {
 		return guardrails.ReservationReceipt{}, ownerErr
 	}
-	runScopeKey = budgetOwnerKey(runOwner.Kind, runOwner.OrganizationID, runOwner.TeamID)
+	runScopeKey := budgetOwnerKey(runOwner.Kind, runOwner.OrganizationID, runOwner.TeamID)
 	if cmd.KeyBase.RunOwner != (autonomy.OwnerScope{}) && cmd.KeyBase.RunOwner != runOwner {
 		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
 	}
