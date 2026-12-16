@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
@@ -151,6 +152,8 @@ type Run struct {
 	owner                          OwnerScope
 	planID                         string
 	planDigest                     Digest
+	rolloutScope                   *autonomy.RolloutScope
+	rolloutRevision                uint64
 	planSchemaVersion              uint32
 	initiator                      plan.ActorRef
 	trigger                        plan.Provenance
@@ -179,6 +182,16 @@ func (r Run) ID() RunID                              { return r.id }
 func (r Run) Owner() OwnerScope                      { return r.owner }
 func (r Run) PlanID() string                         { return r.planID }
 func (r Run) PlanDigest() Digest                     { return r.planDigest }
+func (r Run) RolloutBinding() (autonomy.RolloutScope, uint64, bool) {
+	if r.rolloutScope == nil { return autonomy.RolloutScope{}, 0, false }
+	return *r.rolloutScope, r.rolloutRevision, true
+}
+func (r Run) WithRolloutBinding(scope autonomy.RolloutScope, revision uint64) (Run, error) {
+	if scope.Validate() != nil || revision == 0 || scope.OrganizationID != r.owner.OrganizationID || !validDigest(r.planDigest) || r.rolloutScope != nil || r.rolloutRevision != 0 { return Run{}, ErrInvalid }
+	r.rolloutScope = &scope
+	r.rolloutRevision = revision
+	return r, nil
+}
 func (r Run) PlanSchemaVersion() uint32              { return r.planSchemaVersion }
 func (r Run) Initiator() plan.ActorRef               { return r.initiator }
 func (r Run) Trigger() plan.Provenance               { return r.trigger }
@@ -214,6 +227,7 @@ type Step struct {
 	targetBindingRef      string
 	targetBindingDigest   Digest
 	clusterID             string
+	rolloutBinding        *autonomy.RolloutBinding
 	identityBindingRef    string
 	identityBindingDigest Digest
 	state                 StepState
@@ -247,6 +261,15 @@ func (s Step) InputRef() string              { return s.inputRef }
 func (s Step) TargetBindingRef() string      { return s.targetBindingRef }
 func (s Step) TargetBindingDigest() Digest   { return s.targetBindingDigest }
 func (s Step) ClusterID() string             { return s.clusterID }
+func (s Step) RolloutBinding() (autonomy.RolloutBinding, bool) {
+	if s.rolloutBinding == nil { return autonomy.RolloutBinding{}, false }
+	return *s.rolloutBinding, true
+}
+func (s Step) WithRolloutBinding(binding autonomy.RolloutBinding) (Step, error) {
+	if binding.Validate() != nil || s.rolloutBinding != nil || binding.StepID != string(s.id) || binding.Action.ID != s.actionID || binding.Action.Version != s.actionVersion || binding.Target.ClusterID != s.clusterID || binding.TargetBindingRef != s.targetBindingRef || binding.TargetBindingDigest != string(s.targetBindingDigest) || binding.IdentityBindingRef != s.identityBindingRef || binding.IdentityBindingDigest != string(s.identityBindingDigest) { return Step{}, ErrInvalid }
+	s.rolloutBinding = &binding
+	return s, nil
+}
 func (s Step) IdentityBindingRef() string    { return s.identityBindingRef }
 func (s Step) IdentityBindingDigest() Digest { return s.identityBindingDigest }
 func (s Step) State() StepState              { return s.state }
