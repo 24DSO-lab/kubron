@@ -154,6 +154,17 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 				return guardrails.ReservationReceipt{}, err
 			}
 		}
+		// The durable idempotency key excludes Action and target so reusing the
+		// same logical Attempt with changed request facts is rejected, not treated
+		// as a second independent reservation.
+		var priorKey string
+		idempotencyErr := tx.QueryRow(ctx, `SELECT reservation_key FROM autonomy_budget_reservations WHERE idempotency_key=$1 FOR UPDATE`, keys[i].IdempotencyDigest()).Scan(&priorKey)
+		if idempotencyErr == nil && priorKey != keys[i].Digest() {
+			return guardrails.ReservationReceipt{}, guardrails.ErrConflict
+		}
+		if idempotencyErr != nil && !errors.Is(idempotencyErr, pgx.ErrNoRows) {
+			return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
+		}
 		var row guardrails.Reservation
 		found, e := loadBudgetReservation(ctx, tx, keys[i], true, &row)
 		if e != nil && !errors.Is(e, guardrails.ErrNotFound) {
@@ -198,7 +209,7 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 			return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
 		}
 		var insertedID string
-		e = tx.QueryRow(ctx, `INSERT INTO autonomy_budget_reservations(reservation_id,reservation_key,organization_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,run_owner_kind,run_owner_org_id,run_owner_team_id,run_owner_scope_key,plan_id,plan_digest,run_id,step_id,attempt_id,budget_id,budget_revision,dimension,action_id,action_version,target_digest,policy_revision,amount,window_start,window_end,window_timezone,window_tzdata_id,state,charged,rule_snapshot,audit_ref,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31::jsonb,$32,$33,$33) ON CONFLICT (reservation_key) DO NOTHING RETURNING reservation_id`, id, key.Digest(), cmd.KeyBase.OrganizationID, string(c.Rule.Owner.Kind), c.Rule.Owner.OrganizationID, c.Rule.Owner.TeamID, ownerKey, string(runOwner.Kind), runOwner.OrganizationID, runOwner.TeamID, runScopeKey, cmd.KeyBase.PlanID, cmd.PlanDigest, cmd.KeyBase.RunID, cmd.KeyBase.StepID, cmd.KeyBase.AttemptID, c.Rule.ID, int64(c.Rule.Revision), string(c.Rule.Dimension), cmd.Action.ID, int64(cmd.Action.Version), targetDigest, int64(cmd.PolicyRevision), int64(c.Amount), window.StartUTC, window.EndUTC, window.TimeZone, window.TzdataID, string(state), charged, string(ruleJSON), cmd.AuditRef, cmd.At.UTC()).Scan(&insertedID)
+		e = tx.QueryRow(ctx, `INSERT INTO autonomy_budget_reservations(reservation_id,reservation_key,idempotency_key,organization_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,run_owner_kind,run_owner_org_id,run_owner_team_id,run_owner_scope_key,plan_id,plan_digest,run_id,step_id,attempt_id,budget_id,budget_revision,dimension,action_id,action_version,target_digest,policy_revision,amount,window_start,window_end,window_timezone,window_tzdata_id,state,charged,rule_snapshot,audit_ref,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32::jsonb,$33,$34,$34) ON CONFLICT (reservation_key) DO NOTHING RETURNING reservation_id`, id, key.Digest(), key.IdempotencyDigest(), cmd.KeyBase.OrganizationID, string(c.Rule.Owner.Kind), c.Rule.Owner.OrganizationID, c.Rule.Owner.TeamID, ownerKey, string(runOwner.Kind), runOwner.OrganizationID, runOwner.TeamID, runScopeKey, cmd.KeyBase.PlanID, cmd.PlanDigest, cmd.KeyBase.RunID, cmd.KeyBase.StepID, cmd.KeyBase.AttemptID, c.Rule.ID, int64(c.Rule.Revision), string(c.Rule.Dimension), cmd.Action.ID, int64(cmd.Action.Version), targetDigest, int64(cmd.PolicyRevision), int64(c.Amount), window.StartUTC, window.EndUTC, window.TimeZone, window.TzdataID, string(state), charged, string(ruleJSON), cmd.AuditRef, cmd.At.UTC()).Scan(&insertedID)
 		if errors.Is(e, pgx.ErrNoRows) {
 			conflicts++
 			var prior guardrails.Reservation
