@@ -51,10 +51,11 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 		}},
 		{"cluster-credentials", func(ctx context.Context, tx pgx.Tx, s *Store, _ plan.Plan, _ string) error {
 			_, err := tx.Exec(ctx, `INSERT INTO cluster_credentials(cluster_id,owner_kind,owner_id,kind,secret_enc,secret_key_id,enc_format)
-				VALUES('cluster-1','team',$1,'static',$2,'key-fence','envelope-v1')`, s.teamID, []byte{1,2,3}); return err
+				VALUES('cluster-1','team',$1,'static',$2,'key-fence','envelope-v1')
+				ON CONFLICT DO UPDATE SET secret_enc=EXCLUDED.secret_enc,secret_key_id=EXCLUDED.secret_key_id,enc_format=EXCLUDED.enc_format`, s.teamID, []byte{1,2,3}); return err
 		}},
 		{"argo-tokens", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
-			_, err := tx.Exec(ctx, `INSERT INTO argo_tokens(cluster_id,token_enc,key_id) VALUES('cluster-1',$1,'key-fence')`, []byte{1,2,3}); return err
+			_, err := tx.Exec(ctx, `INSERT INTO argo_tokens(cluster_id,token_enc,key_id) VALUES('cluster-1',$1,'key-fence') ON CONFLICT(cluster_id) DO UPDATE SET token_enc=EXCLUDED.token_enc,key_id=EXCLUDED.key_id`, []byte{1,2,3}); return err
 		}},
 		{"technical-identities", func(ctx context.Context, tx pgx.Tx, _ *Store, p plan.Plan, _ string) error {
 			var id string
