@@ -607,7 +607,7 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	attemptID := runDomain.AttemptID("attempt-dispatch-fixture")
 	attemptSnap := runDomain.AttemptSnapshot{ID: attemptID, StepID: stepID, Number: 1, ActionID: stepSnap.ActionID,
 		ActionVersion: stepSnap.ActionVersion, InputDigest: stepSnap.InputDigest, WorkerID: "old-worker", FencingToken: 1,
-		IntentAt: startedAt, DispatchCommittedAt: startedAt.Add(time.Second)}
+		IntentAt: startedAt, DispatchCommittedAt: startedAt.Add(time.Millisecond)}
 	attemptRaw, err := json.Marshal(attemptSnap)
 	if err != nil { t.Fatal(err) }
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,1,1,$3,$4)`,
