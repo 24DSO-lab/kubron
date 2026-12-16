@@ -189,6 +189,7 @@ func ensureBudgetAttemptFixture(t *testing.T, s *Store, runID runDomain.RunID, s
 		runSnapshot.State = runDomain.RunRunning
 		runSnapshot.Version++
 	}
+	if runSnapshot.StartedAt.IsZero() { runSnapshot.StartedAt = intentAt }
 	runSnapshot.UpdatedAt = intentAt
 	runRaw, err = json.Marshal(runSnapshot)
 	if err != nil {
