@@ -113,7 +113,7 @@ func TestPostgresBudgetReservationRejectsTamperedDurableStepAndAttemptSnapshots(
 		{"attempt-action-version", "durable_attempts", "action_version", "2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newTestStore(t, keyString("budget-tampered-"+tc.name))
+			s := newTestStore(t, keyString("budget-tampered"))
 			applyBudgetProposal(t, s)
 			owner, runID, stepID := insertRunFixture(t, s)
 			now := time.Now().UTC().Truncate(time.Microsecond)
