@@ -39,7 +39,7 @@ func newBudgetEnv(t *testing.T) *budgetEnv {
 	owner, runID, stepID := insertRunFixture(t, s)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	return &budgetEnv{s: s, repo: s.BudgetRepositories(), owner: owner, run: runID, step: stepID, now: now,
-		attemp: pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-1", now)}
+		attemp: pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-env-base", now)}
 }
 
 // attempts returns an Action-attempt command over the named budget with the given limit.
