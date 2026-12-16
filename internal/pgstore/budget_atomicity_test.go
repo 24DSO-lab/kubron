@@ -484,6 +484,10 @@ func TestPostgresSettlementTransitionsAreIdempotentAndNeverRefundAfterBoundary(t
 func TestPostgresConcurrentReservationsNeverOvershootTheLimit(t *testing.T) {
 	e := newBudgetEnv(t)
 	const limit, racers = 5, 24
+	commands := make([]guardrails.ReservationCommand, racers)
+	for i := range commands {
+		commands[i] = e.attempts(t, "action-attempts", limit, fmt.Sprintf("attempt-%02d", i))
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	success, exhausted := 0, 0
@@ -491,7 +495,7 @@ func TestPostgresConcurrentReservationsNeverOvershootTheLimit(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := e.repo.Reserve(context.Background(), e.attempts(t, "action-attempts", limit, fmt.Sprintf("attempt-%02d", i)))
+			_, err := e.repo.Reserve(context.Background(), commands[i])
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
