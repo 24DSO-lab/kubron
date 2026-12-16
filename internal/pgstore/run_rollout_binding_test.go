@@ -203,10 +203,19 @@ func TestPostgresRolloutBoundRunCannotCrossDispatchBoundaryWithoutGuard(t *testi
 	if err != nil { t.Fatal(err) }
 	claimed, err := repo.ClaimStep(context.Background(), claim)
 	if err != nil { t.Fatal(err) }
-	intentAt := time.Now().UTC()
-	attempt, err := runDomain.NewAttempt(claimed.Step(), "attempt-rollout-dispatch", claimed.Lease().Owner(), claimed.Lease().FencingToken(), intentAt)
+	preconditionTransition, err := runDomain.NewStepTransition(runDomain.StepPreconditionCheck, "", time.Now().UTC())
 	if err != nil { t.Fatal(err) }
-	intent := runDomain.RecordStepIntentCommand{Owner: owner, StepID: stepID, ExpectedVersion: claimed.Step().Version(),
+	preconditionCmd := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: claimed.Step().Version(),
+		CommandID: "rollout-precondition", WorkerID: claimed.Lease().Owner(), FencingToken: claimed.Lease().FencingToken(),
+		LeaseRevision: claimed.Lease().Revision(), Transition: preconditionTransition}
+	preconditionCmd.CommandDigest, err = runDomain.TransitionStepCommandDigest(preconditionCmd)
+	if err != nil { t.Fatal(err) }
+	preconditionReceipt, err := repo.TransitionStep(context.Background(), preconditionCmd)
+	if err != nil { t.Fatal(err) }
+	intentAt := time.Now().UTC()
+	attempt, err := runDomain.NewAttempt(preconditionReceipt.Step(), "attempt-rollout-dispatch", claimed.Lease().Owner(), claimed.Lease().FencingToken(), intentAt)
+	if err != nil { t.Fatal(err) }
+	intent := runDomain.RecordStepIntentCommand{Owner: owner, StepID: stepID, ExpectedVersion: preconditionReceipt.Step().Version(),
 		CommandID: "rollout-record-intent", WorkerID: claimed.Lease().Owner(), FencingToken: claimed.Lease().FencingToken(),
 		LeaseRevision: claimed.Lease().Revision(), Attempt: attempt, AuditEventID: "audit-rollout-intent", RecordedAt: intentAt.Add(time.Second)}
 	intent.CommandDigest, err = runDomain.RecordStepIntentCommandDigest(intent)
