@@ -6,6 +6,7 @@ package run
 import (
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
@@ -17,6 +18,8 @@ type RunSnapshot struct {
 	Owner                          OwnerScope      `json:"owner"`
 	PlanID                         string          `json:"plan_id"`
 	PlanDigest                     Digest          `json:"plan_digest"`
+	RolloutScope                   *autonomy.RolloutScope `json:"rollout_scope,omitempty"`
+	RolloutRevision                uint64          `json:"rollout_revision,omitempty"`
 	PlanSchemaVersion              uint32          `json:"plan_schema_version"`
 	Initiator                      plan.ActorRef   `json:"initiator"`
 	Trigger                        plan.Provenance `json:"trigger"`
@@ -64,6 +67,7 @@ type StepSnapshot struct {
 	TargetBindingRef      string        `json:"target_binding_ref"`
 	TargetBindingDigest   Digest        `json:"target_binding_digest"`
 	ClusterID             string        `json:"cluster_id"`
+	RolloutBinding        *autonomy.RolloutBinding `json:"rollout_binding,omitempty"`
 	IdentityBindingRef    string        `json:"identity_binding_ref"`
 	IdentityBindingDigest Digest        `json:"identity_binding_digest"`
 	State                 StepState     `json:"state"`
@@ -104,7 +108,7 @@ type AttemptSnapshot struct {
 
 func (r Run) Snapshot() RunSnapshot {
 	return RunSnapshot{
-		ID: r.id, Owner: r.owner, PlanID: r.planID, PlanDigest: r.planDigest, PlanSchemaVersion: r.planSchemaVersion,
+		ID: r.id, Owner: r.owner, PlanID: r.planID, PlanDigest: r.planDigest, RolloutScope: r.rolloutScope, RolloutRevision: r.rolloutRevision, PlanSchemaVersion: r.planSchemaVersion,
 		Initiator: r.initiator, Trigger: r.trigger, RequestedBy: r.requestedBy, CorrelationRef: r.correlationRef,
 		IdempotencyKey: r.idempotencyKey, RequestDigest: r.requestDigest,
 		RequestCanonicalizationVersion: r.requestCanonicalizationVersion, RequestDigestAlgorithm: r.requestDigestAlgorithm,
@@ -118,6 +122,8 @@ func (r Run) Snapshot() RunSnapshot {
 
 func RestoreRun(s RunSnapshot) (Run, error) {
 	if !validOpaqueID(string(s.ID)) || s.Owner.Validate() != nil || !validOpaqueID(s.PlanID) ||
+		(s.RolloutScope == nil && s.RolloutRevision != 0) ||
+		(s.RolloutScope != nil && (s.RolloutScope.Validate() != nil || s.RolloutRevision == 0 || s.RolloutScope.OrganizationID != s.Owner.OrganizationID)) ||
 		!validDigest(s.PlanDigest) || s.PlanSchemaVersion == 0 || !validKey(s.IdempotencyKey) ||
 		s.Initiator.Validate() != nil || s.RequestedBy.Validate() != nil || s.Trigger.Validate() != nil ||
 		s.Trigger.Initiator != s.Initiator || (s.CorrelationRef != "" && !validOpaqueID(s.CorrelationRef)) ||
@@ -152,7 +158,7 @@ func RestoreRun(s RunSnapshot) (Run, error) {
 		return Run{}, ErrInvalid
 	}
 	return Run{
-		id: s.ID, owner: s.Owner, planID: s.PlanID, planDigest: s.PlanDigest, planSchemaVersion: s.PlanSchemaVersion,
+		id: s.ID, owner: s.Owner, planID: s.PlanID, planDigest: s.PlanDigest, rolloutScope: s.RolloutScope, rolloutRevision: s.RolloutRevision, planSchemaVersion: s.PlanSchemaVersion,
 		initiator: s.Initiator, trigger: s.Trigger, requestedBy: s.RequestedBy, correlationRef: s.CorrelationRef,
 		idempotencyKey: s.IdempotencyKey, requestDigest: s.RequestDigest,
 		requestCanonicalizationVersion: s.RequestCanonicalizationVersion, requestDigestAlgorithm: s.RequestDigestAlgorithm,
@@ -167,7 +173,7 @@ func (s Step) Snapshot() StepSnapshot {
 	return StepSnapshot{
 		ID: s.id, Owner: s.owner, RunID: s.runID, Ordinal: s.ordinal, ActionID: s.actionID, ActionVersion: s.actionVersion,
 		InputDigest: s.inputDigest, InputRef: s.inputRef, TargetBindingRef: s.targetBindingRef,
-		TargetBindingDigest: s.targetBindingDigest, ClusterID: s.clusterID, IdentityBindingRef: s.identityBindingRef,
+		TargetBindingDigest: s.targetBindingDigest, ClusterID: s.clusterID, RolloutBinding: s.rolloutBinding, IdentityBindingRef: s.identityBindingRef,
 		IdentityBindingDigest: s.identityBindingDigest, State: s.state, Version: s.version, Attempt: s.attempt,
 		CreatedAt: s.createdAt, UpdatedAt: s.updatedAt, StartedAt: s.startedAt, FinishedAt: s.finishedAt,
 		NextAttemptAt: s.nextAttemptAt, Lease: LeaseSnapshot{Owner: s.lease.owner, ExpiresAt: s.lease.expiresAt,
@@ -187,6 +193,7 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 		(s.TargetBindingRef == "" && s.TargetBindingDigest != "") ||
 		(s.TargetBindingRef != "" && (!validOpaqueID(s.TargetBindingRef) || !validDigest(s.TargetBindingDigest))) ||
 		!validOpaqueID(s.ClusterID) ||
+		(s.RolloutBinding != nil && (s.RolloutBinding.Validate() != nil || s.RolloutBinding.StepID != string(s.ID) || s.RolloutBinding.Action.ID != s.ActionID || s.RolloutBinding.Action.Version != s.ActionVersion || s.RolloutBinding.Target.ClusterID != s.ClusterID || s.RolloutBinding.TargetBindingRef != s.TargetBindingRef || s.RolloutBinding.TargetBindingDigest != string(s.TargetBindingDigest) || s.RolloutBinding.IdentityBindingRef != s.IdentityBindingRef || s.RolloutBinding.IdentityBindingDigest != string(s.IdentityBindingDigest))) ||
 		(s.IdentityBindingRef == "" && s.IdentityBindingDigest != "") ||
 		(s.IdentityBindingRef != "" && (!validOpaqueID(s.IdentityBindingRef) || !validDigest(s.IdentityBindingDigest))) ||
 		(s.VerificationRef != "" && !validOpaqueID(s.VerificationRef)) ||
@@ -264,7 +271,7 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 	return Step{
 		id: s.ID, owner: s.Owner, runID: s.RunID, ordinal: s.Ordinal, actionID: s.ActionID, actionVersion: s.ActionVersion,
 		inputDigest: s.InputDigest, inputRef: s.InputRef, targetBindingRef: s.TargetBindingRef,
-		targetBindingDigest: s.TargetBindingDigest, clusterID: s.ClusterID, identityBindingRef: s.IdentityBindingRef,
+		targetBindingDigest: s.TargetBindingDigest, clusterID: s.ClusterID, rolloutBinding: s.RolloutBinding, identityBindingRef: s.IdentityBindingRef,
 		identityBindingDigest: s.IdentityBindingDigest, state: s.State, version: s.Version, attempt: s.Attempt,
 		createdAt: utc(s.CreatedAt), updatedAt: utc(s.UpdatedAt), startedAt: utc(s.StartedAt), finishedAt: utc(s.FinishedAt),
 		nextAttemptAt: utc(s.NextAttemptAt), lease: lease, intentAuditEventID: s.IntentAuditEventID,
