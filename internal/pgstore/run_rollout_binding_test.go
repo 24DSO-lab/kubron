@@ -165,9 +165,13 @@ func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testi
 		t.Fatal(err)
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,1,1,$3,$4)`,
-		string(attemptID), string(stepID), attemptSnap.IntentAt, string(attemptRaw)); err != nil { t.Fatal(err) }
+		string(attemptID), string(stepID), attemptSnap.IntentAt, string(attemptRaw)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,attempt_id,status) VALUES($1,1,'original-worker',1,1,$2,'recorded')`,
-		string(stepID), string(attemptID)); err != nil { t.Fatal(err) }
+		string(stepID), string(attemptID)); err != nil {
+		t.Fatal(err)
+	}
 	var runRaw []byte
 	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil {
 		t.Fatal(err)
