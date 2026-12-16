@@ -29,7 +29,7 @@ func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.Owner
 	ctx := context.Background()
 	planID, runName, stepName := "plan-"+fixtureID, "run-"+fixtureID, "step-"+fixtureID
 	committed, owner, requestDigest := pgPlanFixture(t, s, planID, "audit-plan-"+fixtureID)
-	commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key")
+	commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key-"+fixtureID)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	runID, stepID := runDomain.RunID(runName), runDomain.StepID(stepName)
 	actor := committed.Payload.Provenance.Initiator
@@ -68,7 +68,7 @@ func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.Owner
 	runSnap := runDomain.RunSnapshot{
 		ID: runID, Owner: owner, PlanID: committed.ID, PlanDigest: runDomain.Digest(committed.Digest),
 		PlanSchemaVersion: committed.Payload.CanonicalizationVersion, Initiator: actor, Trigger: provenance, RequestedBy: actor,
-		IdempotencyKey: "fixture-key", RequestDigest: runDomain.Digest(requestDigest),
+		IdempotencyKey: runDomain.IdempotencyKey("fixture-key-"+fixtureID), RequestDigest: runDomain.Digest(requestDigest),
 		RequestCanonicalizationVersion: runDomain.CanonicalizationVersion, RequestDigestAlgorithm: runDomain.DigestAlgorithm,
 		State: runDomain.RunQueued, Version: 1, CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
 		StepIDs: []runDomain.StepID{stepID}, ManifestDigest: runDomain.Digest("sha256:" + hex.EncodeToString(manifestSum[:])),
