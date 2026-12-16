@@ -461,6 +461,7 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		step.InputDigest() != runDomain.Digest(action.InputDigest) {
 		return guardrails.ErrInvalid
 	}
+	if validateCommittedStepIdentity(committed, action, step) != nil { return guardrails.ErrInvalid }
 	if step.TargetBindingRef() != committed.Payload.Target.SnapshotRef ||
 		string(step.TargetBindingDigest()) != committed.Payload.Target.SnapshotDigest ||
 		step.ClusterID() != requested.ClusterID {
