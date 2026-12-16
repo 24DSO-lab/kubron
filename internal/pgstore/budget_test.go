@@ -148,7 +148,7 @@ func ensureBudgetAttemptFixture(t *testing.T, s *Store, runID runDomain.RunID, s
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,status,attempt_id)
-		VALUES($1,$2,'budget-fixture-worker',$2::bigint,$2::bigint,'recorded',$3)`, string(stepID), next, attemptID); err != nil {
+		VALUES($1,$2::integer,'budget-fixture-worker',$2::bigint,$2::bigint,'recorded',$3)`, string(stepID), next, attemptID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
