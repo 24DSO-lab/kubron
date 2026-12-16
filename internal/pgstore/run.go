@@ -153,6 +153,43 @@ func checkStepScope(v runDomain.Step, owner runDomain.OwnerScope, id runDomain.S
 	return nil
 }
 
+func validateCommittedStepIdentity(p plan.Plan, action plan.ActionInput, step runDomain.Step) error {
+	var input map[string]any
+	if len(action.CanonicalInputs) > 0 {
+		if err := json.Unmarshal(action.CanonicalInputs, &input); err != nil { return runDomain.ErrUnavailable }
+	}
+	clusterID, _ := input["cluster_id"].(string)
+	if clusterID == "" { clusterID, _ = input["clusterId"].(string) }
+	if clusterID == "" {
+		if targetInput, ok := input["target"].(map[string]any); ok {
+			clusterID, _ = targetInput["cluster_id"].(string)
+			if clusterID == "" { clusterID, _ = targetInput["clusterId"].(string) }
+		}
+	}
+	var identity plan.IdentityBinding
+	found := false
+	if len(p.Payload.Identities) == 1 {
+		identity = p.Payload.Identities[0]
+		if clusterID != "" && identity.ClusterID != clusterID { return runDomain.ErrUnavailable }
+		found = true
+	} else if clusterID != "" {
+		for _, candidate := range p.Payload.Identities {
+			if candidate.ClusterID == clusterID { identity, found = candidate, true; break }
+		}
+	}
+	if !found { return runDomain.ErrUnavailable }
+	identityRef := identity.CredentialBindingRef
+	if identity.Kind == plan.IdentityBindingLocalUser { identityRef = identity.LocalUserID }
+	raw, err := json.Marshal(identity)
+	if err != nil { return runDomain.ErrUnavailable }
+	sum := sha256.Sum256(raw)
+	identityDigest := runDomain.Digest("sha256:" + hex.EncodeToString(sum[:]))
+	if step.IdentityBindingRef() != identityRef || step.IdentityBindingDigest() != identityDigest {
+		return runDomain.ErrUnavailable
+	}
+	return nil
+}
+
 func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain.Run, step runDomain.Step) (*autonomy.RolloutBinding, error) {
 	scope, revision, runBound := run.RolloutBinding()
 	binding, stepBound := step.RolloutBinding()
@@ -188,6 +225,7 @@ func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain
 		committed.Payload.Target.SnapshotDigest != binding.TargetBindingDigest {
 		return nil, runDomain.ErrUnavailable
 	}
+	if validateCommittedStepIdentity(committed, action, step) != nil { return nil, runDomain.ErrUnavailable }
 	var snapshotRaw []byte
 	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, committed.Payload.Target.SnapshotRef).Scan(&snapshotRaw); err != nil {
 		return nil, runDomain.ErrUnavailable
