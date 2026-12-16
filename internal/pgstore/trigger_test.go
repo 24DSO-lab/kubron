@@ -200,7 +200,7 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 		}
 	}
 
-	claimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-a", time.Second)
+	claimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-a", 10*time.Second)
 	if err != nil || claimed.State != trigger.ReceiptProcessing || claimed.FencingEpoch != 1 {
 		t.Fatalf("first Claim: %+v %v", claimed, err)
 	}
@@ -241,7 +241,7 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	if _, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-b", time.Minute); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("active lease was stolen: %v", err)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(time.Until(claimed.LeaseUntil.Add(100 * time.Millisecond)))
 	if _, err := backend.Complete(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-a", 1, "plan-expired", "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "run-expired"); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("expired worker completed without a new claimant: %v", err)
 	}
