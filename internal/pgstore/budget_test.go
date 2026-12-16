@@ -173,3 +173,63 @@ func pgBudgetAttemptCommand(t *testing.T, s *Store, owner runDomain.OwnerScope, 
 		PolicyRevision: 1, At: at, Charges: []guardrails.BudgetCharge{{Rule: rule, Amount: 1, Window: window}}, AuditRef: "audit-budget-test",
 	}
 }
+
+
+// TestPostgresConsumeAttemptReportsFreshAndReplay verifies the settlement receipt is
+// surfaced to the dispatch boundary: only Fresh may cross Runner.Invoke; Replay is
+// acknowledgement-only and cannot authorize a second invocation.
+func TestPostgresConsumeAttemptReportsFreshAndReplay(t *testing.T) {
+	s := newTestStore(t, keyString("budget-consume-replay"))
+	applyBudgetProposal(t, s)
+	owner, runID, stepID := insertRunFixture(t, s)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-consume-replay", now)
+	repo := s.BudgetRepositories()
+	reserved, err := repo.Reserve(context.Background(), cmd)
+	if err != nil || len(reserved.Reservations) != 1 {
+		t.Fatalf("reserve Action attempt: %+v %v", reserved, err)
+	}
+	key := reserved.Reservations[0].Key
+
+	firstTx, err := s.pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.ConsumeAttemptInTransaction(context.Background(), firstTx, []guardrails.ReservationKey{key}, now.Add(time.Second), "dispatch-evidence")
+	if err != nil {
+		_ = firstTx.Rollback(context.Background())
+		t.Fatal(err)
+	}
+	if first != AttemptConsumptionFresh {
+		_ = firstTx.Rollback(context.Background())
+		t.Fatalf("first consume outcome = %v, want Fresh", first)
+	}
+	if err := firstTx.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	secondTx, err := s.pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := repo.ConsumeAttemptInTransaction(context.Background(), secondTx, []guardrails.ReservationKey{key}, now.Add(2*time.Second), "dispatch-evidence")
+	if err != nil {
+		_ = secondTx.Rollback(context.Background())
+		t.Fatal(err)
+	}
+	if second != AttemptConsumptionReplay {
+		_ = secondTx.Rollback(context.Background())
+		t.Fatalf("second consume outcome = %v, want Replay", second)
+	}
+	if err := secondTx.Commit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	var transitions int
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_transitions WHERE reservation_id=$1 AND to_state='consumed'`, reserved.Reservations[0].ID).Scan(&transitions); err != nil {
+		t.Fatal(err)
+	}
+	if transitions != 1 {
+		t.Fatalf("consumed transitions = %d, want exactly one", transitions)
+	}
+}
