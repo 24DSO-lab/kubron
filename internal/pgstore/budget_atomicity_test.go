@@ -407,6 +407,11 @@ func TestPostgresIdempotentReserveDoesNotChargeTwice(t *testing.T) {
 	if _, err := e.repo.Reserve(context.Background(), conflict); !errors.Is(err, guardrails.ErrConflict) {
 		t.Fatalf("same key, different action: got %v, want ErrConflict", err)
 	}
+	conflict = cmd
+	conflict.Target.UID = "different-target-uid"
+	if _, err := e.repo.Reserve(context.Background(), conflict); !errors.Is(err, guardrails.ErrConflict) {
+		t.Fatalf("same key, different target: got %v, want ErrConflict", err)
+	}
 	if got := e.ledgerState(t); got != after {
 		t.Fatal("conflicting replay changed the ledger")
 	}
