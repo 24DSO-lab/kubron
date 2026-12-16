@@ -167,7 +167,7 @@ func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain
 	}
 	canonical, err := json.Marshal(snapshot.Canonical())
 	if err != nil || plan.Digest(canonical) != committed.Payload.Target.SnapshotDigest ||
-		!snapshot.OwnerMatches(run.Owner()) {
+		snapshot.Owner.OrgID != run.Owner().OrganizationID || string(snapshot.Owner.Kind) != string(run.Owner().Kind) || snapshot.Owner.TeamID != run.Owner().TeamID {
 		return nil, runDomain.ErrUnavailable
 	}
 	matches := 0
