@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
@@ -207,10 +208,11 @@ func stepManifestDigest(steps []Step) (Digest, error) {
 		ClusterID      string
 		IdentityRef    string
 		IdentityDigest Digest
+		RolloutBinding *autonomy.RolloutBinding
 	}
 	items := make([]item, len(steps))
 	for i, s := range steps {
-		items[i] = item{string(s.id), s.ordinal, s.actionID, s.actionVersion, s.inputDigest, s.targetBindingRef, s.targetBindingDigest, s.clusterID, s.identityBindingRef, s.identityBindingDigest}
+		items[i] = item{string(s.id), s.ordinal, s.actionID, s.actionVersion, s.inputDigest, s.targetBindingRef, s.targetBindingDigest, s.clusterID, s.identityBindingRef, s.identityBindingDigest, func() *autonomy.RolloutBinding { b, ok := s.RolloutBinding(); if !ok { return nil }; return &b }()}
 	}
 	body, err := json.Marshal(items)
 	if err != nil {
