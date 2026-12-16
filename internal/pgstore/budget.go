@@ -409,6 +409,10 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		key.OrganizationID != key.RunOwner.OrganizationID || key.PlanDigest == "" {
 		return guardrails.ErrInvalid
 	}
+	var existingReservation bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM autonomy_budget_reservations WHERE reservation_key=$1)`, key.Digest()).Scan(&existingReservation); err != nil {
+		return guardrails.ErrUnavailable
+	}
 	kind, team := string(key.RunOwner.Kind), key.RunOwner.TeamID
 	var planRaw []byte
 	err := tx.QueryRow(ctx, `SELECT document FROM committed_plans
@@ -523,13 +527,20 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	if json.Unmarshal(attemptRaw, &attemptSnapshot) != nil { return guardrails.ErrInvalid }
 	attempt, err := runDomain.RestoreAttempt(attemptSnapshot)
 	if err != nil || attempt.ID() != runDomain.AttemptID(key.AttemptID) ||
-		attempt.StepID() != step.ID() || int64(attempt.Number()) != attemptNumber || attempt.Number() != step.Attempt() ||
-		attempt.ActionID() != action.Action.ID ||
-		attempt.ActionVersion() != action.Action.Version || attempt.InputDigest() != step.InputDigest() ||
-		int64(attempt.FencingToken()) != attemptFence || attemptNumber != reservedNumber ||
-		attemptFence != reservedFence || attemptFence != int64(step.Lease().FencingToken()) || reservationStatus != "recorded" || reservedWorker != string(attempt.WorkerID()) ||
-		!attempt.IntentAt().Equal(attemptIntentAt) || !attempt.DispatchCommittedAt().IsZero() || attempt.OutcomeRef() != "" ||
-		attempt.VerificationRef() != "" || attempt.ResultCode() != "" {
+		attempt.StepID() != step.ID() || int64(attempt.Number()) != attemptNumber ||
+		attempt.ActionID() != action.Action.ID || attempt.ActionVersion() != action.Action.Version ||
+		attempt.InputDigest() != step.InputDigest() || int64(attempt.FencingToken()) != attemptFence ||
+		attemptNumber != reservedNumber || attemptFence != reservedFence || reservationStatus != "recorded" ||
+		reservedWorker != string(attempt.WorkerID()) || !attempt.IntentAt().Equal(attemptIntentAt) {
+		return guardrails.ErrInvalid
+	}
+	if existingReservation {
+		if attempt.Number() > step.Attempt() { return guardrails.ErrInvalid }
+	} else if attempt.Number() != step.Attempt() || string(stepSnapshot.LastAttemptID) != key.AttemptID ||
+		step.State() != runDomain.StepPreconditionCheck || step.Lease().Owner() != attempt.WorkerID() ||
+		step.Lease().FencingToken() != attempt.FencingToken() || int64(step.Lease().Revision()) != reservedLeaseRevision ||
+		attemptFence != int64(step.Lease().FencingToken()) || !attempt.DispatchCommittedAt().IsZero() ||
+		attempt.OutcomeRef() != "" || attempt.VerificationRef() != "" || attempt.ResultCode() != "" {
 		return guardrails.ErrInvalid
 	}
 	return nil
