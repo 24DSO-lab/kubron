@@ -99,7 +99,7 @@ func (k ReservationKey) IdempotencyDigest() string {
 		k.PlanID, k.PlanDigest, k.RunID, k.StepID, k.AttemptID,
 		k.BudgetID, fmt.Sprint(k.BudgetRevision), string(k.Dimension),
 	}
-	sum := sha256.Sum256([]byte(strings.Join(fields, "\\x00")))
+	sum := sha256.Sum256([]byte(strings.Join(fields, "\x00")))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
