@@ -85,13 +85,17 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 		ClusterID      string
 		IdentityRef    string
 		IdentityDigest runDomain.Digest
+		RolloutBinding *autonomy.RolloutBinding
 	}
 	items := make([]item, len(steps))
 	for i, step := range steps {
 		if step.ID() != ids[i] || step.RunID() != run.ID() || !step.Owner().Equal(run.Owner()) || step.Ordinal() != uint32(i) {
 			return runDomain.ErrPlanMismatch
 		}
-		items[i] = item{string(step.ID()), step.Ordinal(), step.ActionID(), step.ActionVersion(), step.InputDigest(), step.TargetBindingRef(), step.TargetBindingDigest(), step.ClusterID(), step.IdentityBindingRef(), step.IdentityBindingDigest()}
+		rolloutBinding, _ := step.RolloutBinding()
+		var rolloutBindingPtr *autonomy.RolloutBinding
+		if rolloutBinding.StepID != "" { rolloutBindingPtr = &rolloutBinding }
+		items[i] = item{string(step.ID()), step.Ordinal(), step.ActionID(), step.ActionVersion(), step.InputDigest(), step.TargetBindingRef(), step.TargetBindingDigest(), step.ClusterID(), step.IdentityBindingRef(), step.IdentityBindingDigest(), rolloutBindingPtr}
 	}
 	body, err := json.Marshal(items)
 	if err != nil {
