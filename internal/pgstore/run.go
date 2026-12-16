@@ -1324,7 +1324,7 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 		return runDomain.TransitionStepReceipt{}, resolveErr
 	}
 	if binding != nil && (durableBinding == nil || *binding != *durableBinding) {
-		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrIdempotencyConflict
 	}
 	binding = durableBinding
 	commandDigest := c.CommandDigest
