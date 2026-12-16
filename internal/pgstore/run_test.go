@@ -61,7 +61,7 @@ func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID,
 		RolloutBinding: nil,
 	}})
 	if err != nil { t.Fatal(err) }
-	manifestSum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\\x00"), manifestBody...))
+	manifestSum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), manifestBody...))
 	runSnap := runDomain.RunSnapshot{
 		ID: runID, Owner: owner, PlanID: committed.ID, PlanDigest: runDomain.Digest(committed.Digest),
 		PlanSchemaVersion: committed.Payload.CanonicalizationVersion, Initiator: actor, Trigger: provenance, RequestedBy: actor,
