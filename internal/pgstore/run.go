@@ -227,11 +227,16 @@ func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain
 	}
 	if validateCommittedStepIdentity(committed, action, step) != nil { return nil, runDomain.ErrUnavailable }
 	var snapshotRaw []byte
-	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, committed.Payload.Target.SnapshotRef).Scan(&snapshotRaw); err != nil {
+	var snapshotGroupID, snapshotOwnerKind, snapshotOwnerOrg, snapshotOwnerTeam string
+	var snapshotGroupRevision int64
+	if err := tx.QueryRow(ctx, `SELECT group_id,group_revision,owner_kind,owner_org_id,owner_team_id,doc FROM target_snapshots WHERE id=$1`, committed.Payload.Target.SnapshotRef).Scan(&snapshotGroupID, &snapshotGroupRevision, &snapshotOwnerKind, &snapshotOwnerOrg, &snapshotOwnerTeam, &snapshotRaw); err != nil {
 		return nil, runDomain.ErrUnavailable
 	}
 	var snapshot target.TargetSnapshot
-	if !strictJSON(snapshotRaw, &snapshot) || snapshot.Validate() != nil || snapshot.ID != committed.Payload.Target.SnapshotRef {
+	if !strictJSON(snapshotRaw, &snapshot) || snapshot.Validate() != nil || snapshot.ID != committed.Payload.Target.SnapshotRef ||
+		snapshot.GroupID != snapshotGroupID || int64(snapshot.GroupRevision) != snapshotGroupRevision ||
+		snapshot.GroupID != committed.Payload.Target.TargetGroupID || snapshot.GroupRevision != committed.Payload.Target.TargetGroupRevision ||
+		!ownerMatches(snapshot.Owner, snapshotOwnerKind, snapshotOwnerOrg, snapshotOwnerTeam) {
 		return nil, runDomain.ErrUnavailable
 	}
 	canonical, err := json.Marshal(snapshot.Canonical())
