@@ -144,7 +144,16 @@ func ensureBudgetAttemptFixture(t *testing.T, s *Store, runID runDomain.RunID, s
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(attempt_number),0)+1 FROM durable_attempts WHERE step_id=$1`, string(stepID)).Scan(&next); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,$3::integer,$3::bigint,clock_timestamp(),'{}'::jsonb)`, attemptID, string(stepID), next); err != nil {
+	var stepRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1 FOR UPDATE`, string(stepID)).Scan(&stepRaw); err != nil { t.Fatal(err) }
+	var step runDomain.StepSnapshot
+	if json.Unmarshal(stepRaw, &step) != nil { t.Fatal("decode durable Step fixture") }
+	attempt := runDomain.AttemptSnapshot{ID: runDomain.AttemptID(attemptID), StepID: stepID, Number: uint32(next),
+		ActionID: step.ActionID, ActionVersion: step.ActionVersion, InputDigest: step.InputDigest,
+		WorkerID: "budget-fixture-worker", FencingToken: uint64(next), IntentAt: time.Now().UTC().Truncate(time.Microsecond)}
+	attemptRaw, err := json.Marshal(attempt)
+	if err != nil { t.Fatal(err) }
+	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,$3::integer,$3::bigint,$4,$5::jsonb)`, attemptID, string(stepID), next, attempt.IntentAt, string(attemptRaw)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,status,attempt_id)
@@ -160,7 +169,11 @@ func pgBudgetAttemptCommand(t *testing.T, s *Store, owner runDomain.OwnerScope, 
 	t.Helper()
 	ensureBudgetAttemptFixture(t, s, runID, stepID, attemptID)
 	budgetOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
-	planDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	var runRaw []byte
+	if err := s.pool.QueryRow(context.Background(), `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil { t.Fatal(err) }
+	var runSnapshot runDomain.RunSnapshot
+	if json.Unmarshal(runRaw, &runSnapshot) != nil { t.Fatal("decode durable Run fixture") }
+	planDigest := string(runSnapshot.PlanDigest)
 	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "action-attempts", Owner: budgetOwner, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID}, Dimension: autonomy.BudgetActionAttempts, Limit: 1, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user", UpdatedByID: "user-1", CreatedAt: at, UpdatedAt: at}}
 	window, err := guardrails.ResolveBudgetWindow(rule, at)
 	if err != nil {
@@ -169,7 +182,7 @@ func pgBudgetAttemptCommand(t *testing.T, s *Store, owner runDomain.OwnerScope, 
 	return guardrails.ReservationCommand{
 		KeyBase:    guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: budgetOwner, PlanID: "plan-pg-fixture", PlanDigest: planDigest, RunID: string(runID), StepID: string(stepID), AttemptID: attemptID},
 		PlanDigest: planDigest, Action: autonomy.ActionRef{ID: "action.test", Version: 1},
-		Target:         guardrails.TargetIdentity{ClusterID: "cluster-id", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
+		Target:         guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-plan-pg-fixture"},
 		PolicyRevision: 1, At: at, Charges: []guardrails.BudgetCharge{{Rule: rule, Amount: 1, Window: window}}, AuditRef: "audit-budget-test",
 	}
 }
