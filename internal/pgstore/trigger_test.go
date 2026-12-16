@@ -558,7 +558,6 @@ func TestPostgresTriggerClaimRejectsPrincipalMutationAfterAccept(t *testing.T) {
 	}
 }
 
-
 // TestPostgresTriggerCriticalOutcomeCannotCrossTenantIntent proves a succeeded
 // outcome belonging to another Organization's Critical Intent cannot validate the
 // service principal referenced by this tenant's Source.
