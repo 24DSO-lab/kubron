@@ -503,14 +503,14 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 
 	// The durable Attempt and its recorded lease reservation must agree on every
 	// identity-bearing field before the first budget reservation is inserted.
-	var attemptNumber, attemptFence, reservedNumber, reservedFence int64
+	var attemptNumber, attemptFence, reservedNumber, reservedFence, reservedLeaseRevision int64
 	var attemptIntentAt time.Time
 	var reservationStatus, reservedWorker string
-	err = tx.QueryRow(ctx, `SELECT a.snapshot,a.attempt_number,a.fencing_token,ar.attempt_number,ar.fencing_token,ar.status,ar.worker_id,a.intent_at
+	err = tx.QueryRow(ctx, `SELECT a.snapshot,a.attempt_number,a.fencing_token,ar.attempt_number,ar.fencing_token,ar.lease_revision,ar.status,ar.worker_id,a.intent_at
 		FROM durable_attempts a
 		JOIN durable_attempt_reservations ar ON ar.step_id=a.step_id AND ar.attempt_id=a.attempt_id
 		WHERE a.attempt_id=$1 AND a.step_id=$2`, key.AttemptID, key.StepID).
-		Scan(&attemptRaw, &attemptNumber, &attemptFence, &reservedNumber, &reservedFence, &reservationStatus, &reservedWorker, &attemptIntentAt)
+		Scan(&attemptRaw, &attemptNumber, &attemptFence, &reservedNumber, &reservedFence, &reservedLeaseRevision, &reservationStatus, &reservedWorker, &attemptIntentAt)
 	if err != nil { return guardrails.ErrInvalid }
 	var attemptSnapshot runDomain.AttemptSnapshot
 	if json.Unmarshal(attemptRaw, &attemptSnapshot) != nil { return guardrails.ErrInvalid }
@@ -520,7 +520,7 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		attempt.ActionID() != action.Action.ID ||
 		attempt.ActionVersion() != action.Action.Version || attempt.InputDigest() != step.InputDigest() ||
 		int64(attempt.FencingToken()) != attemptFence || attemptNumber != reservedNumber ||
-		attemptFence != reservedFence || reservationStatus != "recorded" || reservedWorker != string(attempt.WorkerID()) ||
+		attemptFence != reservedFence || attemptFence != int64(step.Lease().FencingToken()) || reservationStatus != "recorded" || reservedWorker != string(attempt.WorkerID()) ||
 		!attempt.IntentAt().Equal(attemptIntentAt) || !attempt.DispatchCommittedAt().IsZero() || attempt.OutcomeRef() != "" ||
 		attempt.VerificationRef() != "" || attempt.ResultCode() != "" {
 		return guardrails.ErrInvalid
