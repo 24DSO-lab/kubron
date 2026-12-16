@@ -161,7 +161,9 @@ func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testi
 		ActionVersion: snap.ActionVersion, InputDigest: snap.InputDigest, WorkerID: "original-worker",
 		FencingToken: 1, IntentAt: snap.StartedAt, DispatchCommittedAt: snap.StartedAt.Add(time.Second)}
 	attemptRaw, err := json.Marshal(attemptSnap)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,1,1,$3,$4)`,
 		string(attemptID), string(stepID), attemptSnap.IntentAt, string(attemptRaw)); err != nil { t.Fatal(err) }
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,attempt_id,status) VALUES($1,1,'original-worker',1,1,$2,'recorded')`,
