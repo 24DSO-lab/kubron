@@ -445,7 +445,13 @@ func budgetNextState(row guardrails.Reservation, cmd guardrails.SettlementComman
 			return guardrails.ReservationReleased, true
 		}
 	case guardrails.SettlementUnknown:
-		if row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetActionAttempts || row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetConcurrentRuns {
+		// A committed dispatch consumes an Action attempt even when the external
+		// outcome is unknown. HeldUnknown is reserved for dimensions whose
+		// capacity must remain held until reconciliation (for example Run slots).
+		if row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetActionAttempts {
+			return guardrails.ReservationConsumed, true
+		}
+		if row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetConcurrentRuns {
 			return guardrails.ReservationHeldUnknown, true
 		}
 	case guardrails.SettlementReconciledDispatched:

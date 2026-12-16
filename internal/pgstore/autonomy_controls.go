@@ -752,6 +752,20 @@ func (o *ControlsObserver) Observe(ctx context.Context, scopes []autonomy.KillSw
 	return out, nil
 }
 
+// LockRolloutOutcomeTx сериализует durable terminal outcome с dispatch admission
+// для одного rollout scope. Вызывающий владеет tx; метод не читает/evaluates Kill
+// Switch, не открывает транзакцию и не запрещает запись outcome при активном switch.
+// Вызывать до любых Run/Step/Attempt row locks, соблюдая общий advisory lock order.
+func LockRolloutOutcomeTx(ctx context.Context, tx pgx.Tx, scope autonomy.RolloutScope) error {
+	if tx == nil || scope.Validate() != nil {
+		return autonomy.ErrInvalid
+	}
+	if err := lockControlScopes(ctx, tx, []lockTarget{{rank: 4, key: scope.Key()}}); err != nil {
+		return controlErr(err)
+	}
+	return nil
+}
+
 // GuardDispatchTx — контракт Lane C для транзакции dispatch boundary (владелец dispatch — Lane D).
 //
 // Вызывается ВНУТРИ транзакции, которая затем в этой же транзакции выполняет fenced CAS Step marker и commit:
