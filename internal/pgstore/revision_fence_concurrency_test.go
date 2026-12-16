@@ -78,15 +78,15 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 			return err
 		}},
 		{"identity-bindings", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
-			_, err := tx.Exec(ctx, `UPDATE identity_credential_bindings SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE binding_id LIKE 'credential-%'`)
+			_, err := tx.Exec(ctx, `UPDATE identity_credential_bindings SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE binding_id=(SELECT binding_id FROM identity_credential_bindings ORDER BY binding_id LIMIT 1)`)
 			return err
 		}},
 		{"authorization-grants", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
-			_, err := tx.Exec(ctx, `UPDATE authorization_grants SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE grant_id LIKE 'grant-%'`)
+			_, err := tx.Exec(ctx, `UPDATE authorization_grants SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE grant_id=(SELECT grant_id FROM authorization_grants ORDER BY grant_id LIMIT 1)`)
 			return err
 		}},
 		{"authorization-delegations", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
-			_, err := tx.Exec(ctx, `UPDATE authorization_delegations SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE delegation_id LIKE 'delegation-%'`)
+			_, err := tx.Exec(ctx, `UPDATE authorization_delegations SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE delegation_id=(SELECT delegation_id FROM authorization_delegations ORDER BY delegation_id LIMIT 1)`)
 			return err
 		}},
 		{"principal-credentials", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
