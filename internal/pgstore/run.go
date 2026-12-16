@@ -1598,7 +1598,7 @@ func (r *RunRepository) reconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c
 	if e = checkStepScope(step, c.Owner, c.StepID, c.RunID); e != nil {
 		return runDomain.ReconcileReceipt{}, e
 	}
-	lockedBinding, bindingErr := validateDurableRolloutBinding(run, step)
+	lockedBinding, bindingErr := validateDurableRolloutBinding(ctx, tx, run, step)
 	if bindingErr != nil || (binding == nil) != (lockedBinding == nil) || (binding != nil && *binding != *lockedBinding) {
 		return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
 	}
