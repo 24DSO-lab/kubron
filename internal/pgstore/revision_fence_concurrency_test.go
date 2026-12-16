@@ -113,3 +113,16 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 		})
 	}
 }
+
+func TestOrganizationRevisionFenceMissingRowFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t, keyString("fence-missing-row"))
+	p, owner, requestDigest := pgPlanFixture(t, s, "fence-missing", "audit-fence-missing")
+	appendPlanIntentForTeam(t, s, owner.TeamID, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
+	if _, err := s.pool.Exec(ctx, `DELETE FROM organization_revision_fences WHERE organization_id=$1`, owner.OrganizationID); err != nil { t.Fatal(err) }
+	repo, err := s.PlanRepository()
+	if err != nil { t.Fatal(err) }
+	_, err = repo.CommitPlan(ctx, plan.CommitRequest{Owner: owner, IdempotencyKey: "commit-fence-missing",
+		RequestDigest: requestDigest, ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID})
+	if err == nil { t.Fatal("Plan commit accepted a missing Organization revision fence") }
+}
