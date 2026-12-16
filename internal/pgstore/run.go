@@ -14,8 +14,8 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
-	"github.com/24DSO-lab/kubron/internal/target"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -77,19 +77,22 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 	}
 	hasRolloutBinding := false
 	for _, step := range steps {
-		if _, ok := step.RolloutBinding(); ok { hasRolloutBinding = true; break }
+		if _, ok := step.RolloutBinding(); ok {
+			hasRolloutBinding = true
+			break
+		}
 	}
 	if !hasRolloutBinding {
 		type legacyItem struct {
-			ID string
-			Ordinal uint32
-			ActionID string
-			ActionVersion uint64
-			InputDigest runDomain.Digest
-			TargetRef string
-			TargetDigest runDomain.Digest
-			ClusterID string
-			IdentityRef string
+			ID             string
+			Ordinal        uint32
+			ActionID       string
+			ActionVersion  uint64
+			InputDigest    runDomain.Digest
+			TargetRef      string
+			TargetDigest   runDomain.Digest
+			ClusterID      string
+			IdentityRef    string
 			IdentityDigest runDomain.Digest
 		}
 		items := make([]legacyItem, len(steps))
@@ -101,9 +104,13 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 				step.TargetBindingRef(), step.TargetBindingDigest(), step.ClusterID(), step.IdentityBindingRef(), step.IdentityBindingDigest()}
 		}
 		body, err := json.Marshal(items)
-		if err != nil { return runDomain.ErrUnavailable }
+		if err != nil {
+			return runDomain.ErrUnavailable
+		}
 		sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), body...))
-		if run.ManifestDigest() != runDomain.Digest("sha256:"+hex.EncodeToString(sum[:])) { return runDomain.ErrPlanMismatch }
+		if run.ManifestDigest() != runDomain.Digest("sha256:"+hex.EncodeToString(sum[:])) {
+			return runDomain.ErrPlanMismatch
+		}
 		return nil
 	}
 	type item struct {
@@ -126,7 +133,9 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 		}
 		rolloutBinding, _ := step.RolloutBinding()
 		var rolloutBindingPtr *autonomy.RolloutBinding
-		if rolloutBinding.StepID != "" { rolloutBindingPtr = &rolloutBinding }
+		if rolloutBinding.StepID != "" {
+			rolloutBindingPtr = &rolloutBinding
+		}
 		items[i] = item{string(step.ID()), step.Ordinal(), step.ActionID(), step.ActionVersion(), step.InputDigest(), step.TargetBindingRef(), step.TargetBindingDigest(), step.ClusterID(), step.IdentityBindingRef(), step.IdentityBindingDigest(), rolloutBindingPtr}
 	}
 	body, err := json.Marshal(items)
@@ -155,25 +164,38 @@ func checkStepScope(v runDomain.Step, owner runDomain.OwnerScope, id runDomain.S
 
 func actionTargetFieldsMatch(action plan.ActionInput, clusterID, apiGroup, apiVersion, kind, resource, namespace, name, uid string) bool {
 	var inputs map[string]any
-	if len(action.CanonicalInputs) == 0 || json.Unmarshal(action.CanonicalInputs, &inputs) != nil { return false }
+	if len(action.CanonicalInputs) == 0 || json.Unmarshal(action.CanonicalInputs, &inputs) != nil {
+		return false
+	}
 	fields := inputs
 	if nested, ok := inputs["target"].(map[string]any); ok {
 		merged := make(map[string]any, len(inputs)+len(nested))
-		for k, v := range inputs { merged[k] = v }
-		for k, v := range nested { merged[k] = v }
+		for k, v := range inputs {
+			merged[k] = v
+		}
+		for k, v := range nested {
+			merged[k] = v
+		}
 		fields = merged
 	}
 	read := func(keys ...string) (string, bool) {
 		for _, key := range keys {
 			if value, exists := fields[key]; exists {
 				text, ok := value.(string)
-				if !ok { return "", false }
-				if text != "" { return text, true }
+				if !ok {
+					return "", false
+				}
+				if text != "" {
+					return text, true
+				}
 			}
 		}
 		return "", true
 	}
-	checks := []struct { expected string; keys []string }{
+	checks := []struct {
+		expected string
+		keys     []string
+	}{
 		{clusterID, []string{"cluster_id", "clusterId"}},
 		{apiGroup, []string{"api_group", "apiGroup", "group"}},
 		{apiVersion, []string{"api_version", "apiVersion", "version"}},
@@ -185,7 +207,9 @@ func actionTargetFieldsMatch(action plan.ActionInput, clusterID, apiGroup, apiVe
 	}
 	for _, check := range checks {
 		actual, valid := read(check.keys...)
-		if !valid || (actual != "" && actual != check.expected) { return false }
+		if !valid || (actual != "" && actual != check.expected) {
+			return false
+		}
 	}
 	return true
 }
@@ -193,32 +217,49 @@ func actionTargetFieldsMatch(action plan.ActionInput, clusterID, apiGroup, apiVe
 func validateCommittedStepIdentity(p plan.Plan, action plan.ActionInput, step runDomain.Step) error {
 	var input map[string]any
 	if len(action.CanonicalInputs) > 0 {
-		if err := json.Unmarshal(action.CanonicalInputs, &input); err != nil { return runDomain.ErrUnavailable }
+		if err := json.Unmarshal(action.CanonicalInputs, &input); err != nil {
+			return runDomain.ErrUnavailable
+		}
 	}
 	clusterID, _ := input["cluster_id"].(string)
-	if clusterID == "" { clusterID, _ = input["clusterId"].(string) }
+	if clusterID == "" {
+		clusterID, _ = input["clusterId"].(string)
+	}
 	if clusterID == "" {
 		if targetInput, ok := input["target"].(map[string]any); ok {
 			clusterID, _ = targetInput["cluster_id"].(string)
-			if clusterID == "" { clusterID, _ = targetInput["clusterId"].(string) }
+			if clusterID == "" {
+				clusterID, _ = targetInput["clusterId"].(string)
+			}
 		}
 	}
 	var identity plan.IdentityBinding
 	found := false
 	if len(p.Payload.Identities) == 1 {
 		identity = p.Payload.Identities[0]
-		if clusterID != "" && identity.ClusterID != clusterID { return runDomain.ErrUnavailable }
+		if clusterID != "" && identity.ClusterID != clusterID {
+			return runDomain.ErrUnavailable
+		}
 		found = true
 	} else if clusterID != "" {
 		for _, candidate := range p.Payload.Identities {
-			if candidate.ClusterID == clusterID { identity, found = candidate, true; break }
+			if candidate.ClusterID == clusterID {
+				identity, found = candidate, true
+				break
+			}
 		}
 	}
-	if !found { return runDomain.ErrUnavailable }
+	if !found {
+		return runDomain.ErrUnavailable
+	}
 	identityRef := identity.CredentialBindingRef
-	if identity.Kind == plan.IdentityBindingLocalUser { identityRef = identity.LocalUserID }
+	if identity.Kind == plan.IdentityBindingLocalUser {
+		identityRef = identity.LocalUserID
+	}
 	raw, err := json.Marshal(identity)
-	if err != nil { return runDomain.ErrUnavailable }
+	if err != nil {
+		return runDomain.ErrUnavailable
+	}
 	sum := sha256.Sum256(raw)
 	identityDigest := runDomain.Digest("sha256:" + hex.EncodeToString(sum[:]))
 	if step.IdentityBindingRef() != identityRef || step.IdentityBindingDigest() != identityDigest {
@@ -266,7 +307,9 @@ func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain
 		binding.Target.Kind, binding.Target.APIResource, binding.Target.Namespace, binding.Target.Name, binding.Target.UID) {
 		return nil, runDomain.ErrUnavailable
 	}
-	if validateCommittedStepIdentity(committed, action, step) != nil { return nil, runDomain.ErrUnavailable }
+	if validateCommittedStepIdentity(committed, action, step) != nil {
+		return nil, runDomain.ErrUnavailable
+	}
 	var snapshotRaw []byte
 	var snapshotGroupID, snapshotOwnerKind, snapshotOwnerOrg, snapshotOwnerTeam string
 	var snapshotGroupRevision int64
@@ -299,7 +342,9 @@ func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain
 			}
 		}
 	}
-	if matches != 1 || selectedMatches != 1 { return nil, runDomain.ErrUnavailable }
+	if matches != 1 || selectedMatches != 1 {
+		return nil, runDomain.ErrUnavailable
+	}
 	return &binding, nil
 }
 
@@ -316,9 +361,13 @@ func (r *RunRepository) resolveDurableRolloutBinding(ctx context.Context, tx pgx
 		return runDomain.Run{}, runDomain.Step{}, nil, mapRunDBError(err)
 	}
 	run, err := decodeRun(runRaw)
-	if err != nil { return runDomain.Run{}, runDomain.Step{}, nil, err }
+	if err != nil {
+		return runDomain.Run{}, runDomain.Step{}, nil, err
+	}
 	step, err := decodeStep(stepRaw)
-	if err != nil { return runDomain.Run{}, runDomain.Step{}, nil, err }
+	if err != nil {
+		return runDomain.Run{}, runDomain.Step{}, nil, err
+	}
 	if checkRunScope(run, owner, runID) != nil || checkStepScope(step, owner, stepID, runID) != nil {
 		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
 	}
@@ -326,13 +375,21 @@ func (r *RunRepository) resolveDurableRolloutBinding(ctx context.Context, tx pgx
 	// ordinary Phase 5. Removing both Run and Step rollout fields without updating
 	// the original manifest digest is therefore corruption, not an ordinary Run.
 	rows, err := tx.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`, k, string(runID))
-	if err != nil { return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable }
+	if err != nil {
+		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+	}
 	var manifestSteps []runDomain.Step
 	for rows.Next() {
 		var raw []byte
-		if rows.Scan(&raw) != nil { rows.Close(); return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable }
+		if rows.Scan(&raw) != nil {
+			rows.Close()
+			return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+		}
 		decoded, decodeErr := decodeStep(raw)
-		if decodeErr != nil { rows.Close(); return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable }
+		if decodeErr != nil {
+			rows.Close()
+			return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+		}
 		manifestSteps = append(manifestSteps, decoded)
 	}
 	rows.Close()
@@ -1263,15 +1320,21 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
 	}
 	_, _, durableBinding, resolveErr := r.resolveDurableRolloutBinding(ctx, tx, c.Owner, runDomain.RunID(initialRunID), c.StepID)
-	if resolveErr != nil { return runDomain.TransitionStepReceipt{}, resolveErr }
+	if resolveErr != nil {
+		return runDomain.TransitionStepReceipt{}, resolveErr
+	}
 	if binding != nil && (durableBinding == nil || *binding != *durableBinding) {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
 	}
 	binding = durableBinding
 	commandDigest := c.CommandDigest
 	if binding != nil {
-		if binding.Scope.OrganizationID != c.Owner.OrganizationID { return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid }
-		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil { return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable }
+		if binding.Scope.OrganizationID != c.Owner.OrganizationID {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+		}
+		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
+		}
 		commandDigest = runDomain.Digest(rolloutBoundCommandDigest(string(commandDigest), *binding))
 	}
 	var replay stepCommandReceipt
@@ -1549,15 +1612,21 @@ func (r *RunRepository) reconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c
 	}
 	var e error
 	_, _, durableBinding, resolveErr := r.resolveDurableRolloutBinding(ctx, tx, c.Owner, c.RunID, c.StepID)
-	if resolveErr != nil { return runDomain.ReconcileReceipt{}, resolveErr }
+	if resolveErr != nil {
+		return runDomain.ReconcileReceipt{}, resolveErr
+	}
 	if binding != nil && (durableBinding == nil || *binding != *durableBinding) {
 		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
 	}
 	binding = durableBinding
 	commandDigest := c.CommandDigest
 	if binding != nil {
-		if binding.Scope.OrganizationID != c.Owner.OrganizationID { return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid }
-		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil { return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable }
+		if binding.Scope.OrganizationID != c.Owner.OrganizationID {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
+		}
+		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
+		}
 		commandDigest = runDomain.Digest(rolloutBoundCommandDigest(string(commandDigest), *binding))
 	}
 	var replay stepCommandReceipt

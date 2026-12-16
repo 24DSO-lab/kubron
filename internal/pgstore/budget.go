@@ -17,11 +17,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
-	"github.com/24DSO-lab/kubron/internal/target"
-	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 // BudgetRepositories is the PostgreSQL/Web authoritative budget ledger. It reuses
@@ -149,7 +149,9 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 	sort.Slice(charges, func(i, j int) bool { return budgetChargeKey(charges[i]) < budgetChargeKey(charges[j]) })
 	out := guardrails.ReservationReceipt{}
 	runOwner, ownerErr := durableBudgetRunOwner(ctx, tx, cmd.KeyBase.OrganizationID, cmd.KeyBase.RunID)
-	if ownerErr != nil { return guardrails.ReservationReceipt{}, ownerErr }
+	if ownerErr != nil {
+		return guardrails.ReservationReceipt{}, ownerErr
+	}
 	if cmd.KeyBase.RunOwner != (autonomy.OwnerScope{}) && cmd.KeyBase.RunOwner != runOwner {
 		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
 	}
@@ -418,7 +420,9 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	err := tx.QueryRow(ctx, `SELECT document FROM committed_plans
 		WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4`,
 		key.RunOwner.OrganizationID, kind, team, key.PlanID).Scan(&planRaw)
-	if err != nil { return guardrails.ErrInvalid }
+	if err != nil {
+		return guardrails.ErrInvalid
+	}
 	committed, err := decodePlan(planRaw)
 	if err != nil || !committed.Owner.Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) ||
 		committed.Owner.OrganizationID != key.OrganizationID || committed.ID != key.PlanID || committed.Digest != key.PlanDigest {
@@ -431,7 +435,9 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		return guardrails.ErrInvalid
 	}
 	var runSnapshot runDomain.RunSnapshot
-	if json.Unmarshal(runRaw, &runSnapshot) != nil { return guardrails.ErrInvalid }
+	if json.Unmarshal(runRaw, &runSnapshot) != nil {
+		return guardrails.ErrInvalid
+	}
 	run, err := runDomain.RestoreRun(runSnapshot)
 	if err != nil || !run.Owner().Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) || run.ID() != runDomain.RunID(key.RunID) ||
 		run.PlanID() != key.PlanID || string(run.PlanDigest()) != key.PlanDigest ||
@@ -439,21 +445,35 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		return guardrails.ErrInvalid
 	}
 	rows, err := tx.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`, scopeKey, key.RunID)
-	if err != nil { return guardrails.ErrInvalid }
+	if err != nil {
+		return guardrails.ErrInvalid
+	}
 	var allSteps []runDomain.Step
 	for rows.Next() {
 		var raw []byte
-		if rows.Scan(&raw) != nil { rows.Close(); return guardrails.ErrInvalid }
+		if rows.Scan(&raw) != nil {
+			rows.Close()
+			return guardrails.ErrInvalid
+		}
 		decoded, decodeErr := decodeStep(raw)
-		if decodeErr != nil { rows.Close(); return guardrails.ErrInvalid }
+		if decodeErr != nil {
+			rows.Close()
+			return guardrails.ErrInvalid
+		}
 		allSteps = append(allSteps, decoded)
 	}
 	rows.Close()
-	if rows.Err() != nil || validateRunManifest(run, allSteps) != nil { return guardrails.ErrInvalid }
+	if rows.Err() != nil || validateRunManifest(run, allSteps) != nil {
+		return guardrails.ErrInvalid
+	}
 	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3`,
-		scopeKey, key.RunID, key.StepID).Scan(&stepRaw); err != nil { return guardrails.ErrInvalid }
+		scopeKey, key.RunID, key.StepID).Scan(&stepRaw); err != nil {
+		return guardrails.ErrInvalid
+	}
 	var stepSnapshot runDomain.StepSnapshot
-	if json.Unmarshal(stepRaw, &stepSnapshot) != nil { return guardrails.ErrInvalid }
+	if json.Unmarshal(stepRaw, &stepSnapshot) != nil {
+		return guardrails.ErrInvalid
+	}
 	step, err := runDomain.RestoreStep(stepSnapshot)
 	if err != nil || !step.Owner().Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) || step.RunID() != run.ID() ||
 		step.ID() != runDomain.StepID(key.StepID) || step.Ordinal() >= uint32(len(committed.Payload.Operation.Actions)) {
@@ -469,7 +489,9 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		requested.Kind, requested.APIResource, requested.Namespace, requested.Name, requested.UID) {
 		return guardrails.ErrInvalid
 	}
-	if validateCommittedStepIdentity(committed, action, step) != nil { return guardrails.ErrInvalid }
+	if validateCommittedStepIdentity(committed, action, step) != nil {
+		return guardrails.ErrInvalid
+	}
 	if step.TargetBindingRef() != committed.Payload.Target.SnapshotRef ||
 		string(step.TargetBindingDigest()) != committed.Payload.Target.SnapshotDigest ||
 		step.ClusterID() != requested.ClusterID {
@@ -512,9 +534,13 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 			}
 		}
 	}
-	if matches != 1 || selectedMatches != 1 { return guardrails.ErrInvalid }
+	if matches != 1 || selectedMatches != 1 {
+		return guardrails.ErrInvalid
+	}
 	targetDigest, err := requested.Digest()
-	if err != nil || targetDigest != key.TargetDigest { return guardrails.ErrInvalid }
+	if err != nil || targetDigest != key.TargetDigest {
+		return guardrails.ErrInvalid
+	}
 
 	// The durable Attempt and its recorded lease reservation must agree on every
 	// identity-bearing field before the first budget reservation is inserted.
@@ -526,9 +552,13 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		JOIN durable_attempt_reservations ar ON ar.step_id=a.step_id AND ar.attempt_id=a.attempt_id
 		WHERE a.attempt_id=$1 AND a.step_id=$2`, key.AttemptID, key.StepID).
 		Scan(&attemptRaw, &attemptNumber, &attemptFence, &reservedNumber, &reservedFence, &reservedLeaseRevision, &reservationStatus, &reservedWorker, &attemptIntentAt)
-	if err != nil { return guardrails.ErrInvalid }
+	if err != nil {
+		return guardrails.ErrInvalid
+	}
 	var attemptSnapshot runDomain.AttemptSnapshot
-	if json.Unmarshal(attemptRaw, &attemptSnapshot) != nil { return guardrails.ErrInvalid }
+	if json.Unmarshal(attemptRaw, &attemptSnapshot) != nil {
+		return guardrails.ErrInvalid
+	}
 	attempt, err := runDomain.RestoreAttempt(attemptSnapshot)
 	if err != nil || attempt.ID() != runDomain.AttemptID(key.AttemptID) ||
 		attempt.StepID() != step.ID() || int64(attempt.Number()) != attemptNumber ||
@@ -539,7 +569,9 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		return guardrails.ErrInvalid
 	}
 	if existingReservation {
-		if attempt.Number() > step.Attempt() { return guardrails.ErrInvalid }
+		if attempt.Number() > step.Attempt() {
+			return guardrails.ErrInvalid
+		}
 	} else if attempt.Number() != step.Attempt() || string(stepSnapshot.LastAttemptID) != key.AttemptID ||
 		step.State() != runDomain.StepPreconditionCheck || step.Lease().Owner() != attempt.WorkerID() ||
 		step.Lease().FencingToken() != attempt.FencingToken() || int64(step.Lease().Revision()) != reservedLeaseRevision ||
@@ -551,7 +583,11 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 }
 
 func containsRunStep(ids []runDomain.StepID, wanted runDomain.StepID) bool {
-	for _, id := range ids { if id == wanted { return true } }
+	for _, id := range ids {
+		if id == wanted {
+			return true
+		}
+	}
 	return false
 }
 
@@ -803,13 +839,17 @@ func loadBudgetReservation(ctx context.Context, q interface {
 	return true, nil
 }
 func durableBudgetRunOwner(ctx context.Context, tx pgx.Tx, organizationID, runID string) (autonomy.OwnerScope, error) {
-	if tx == nil || organizationID == "" || runID == "" { return autonomy.OwnerScope{}, guardrails.ErrInvalid }
+	if tx == nil || organizationID == "" || runID == "" {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
 	var raw []byte
 	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, runID).Scan(&raw); err != nil {
 		return autonomy.OwnerScope{}, guardrails.ErrInvalid
 	}
 	var snapshot runDomain.RunSnapshot
-	if json.Unmarshal(raw, &snapshot) != nil { return autonomy.OwnerScope{}, guardrails.ErrInvalid }
+	if json.Unmarshal(raw, &snapshot) != nil {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
 	run, err := runDomain.RestoreRun(snapshot)
 	if err != nil || run.ID() != runDomain.RunID(runID) || run.Owner().OrganizationID != organizationID {
 		return autonomy.OwnerScope{}, guardrails.ErrInvalid

@@ -91,7 +91,9 @@ func TestPostgresBudgetAttemptReservationsAreAtomicAndUnknownIsNotRefunded(t *te
 		t.Fatalf("read reservation: %+v %v", replayed, err)
 	}
 	acceptedCommand := commands[0]
-	if accepted.Reservations[0].Key.AttemptID == "attempt-b" { acceptedCommand = commands[1] }
+	if accepted.Reservations[0].Key.AttemptID == "attempt-b" {
+		acceptedCommand = commands[1]
+	}
 	replay, err := repo.Reserve(context.Background(), acceptedCommand)
 	if err != nil || !replay.Replayed {
 		t.Fatalf("idempotent replay: %+v %v", replay, err)
@@ -144,47 +146,65 @@ func ensureBudgetAttemptFixture(t *testing.T, s *Store, runID runDomain.RunID, s
 		t.Fatal(err)
 	}
 	var stepRaw []byte
-	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1 FOR UPDATE`, string(stepID)).Scan(&stepRaw); err != nil { t.Fatal(err) }
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1 FOR UPDATE`, string(stepID)).Scan(&stepRaw); err != nil {
+		t.Fatal(err)
+	}
 	var step runDomain.StepSnapshot
-	if json.Unmarshal(stepRaw, &step) != nil { t.Fatal("decode durable Step fixture") }
+	if json.Unmarshal(stepRaw, &step) != nil {
+		t.Fatal("decode durable Step fixture")
+	}
 	intentAt := time.Now().UTC().Truncate(time.Microsecond)
 	step.Attempt = uint32(next)
 	step.State = runDomain.StepPreconditionCheck
 	step.Version++
 	step.StartedAt = intentAt
 	step.UpdatedAt = intentAt
-	step.Lease = runDomain.LeaseSnapshot{Owner: "budget-fixture-worker", ExpiresAt: intentAt.Add(5*time.Minute),
+	step.Lease = runDomain.LeaseSnapshot{Owner: "budget-fixture-worker", ExpiresAt: intentAt.Add(5 * time.Minute),
 		FencingToken: uint64(next), Revision: uint64(next), Purpose: runDomain.LeaseExecution}
 	step.LastFencingToken = uint64(next)
 	step.LastLeaseRevision = uint64(next)
 	step.LastAttemptID = runDomain.AttemptID(attemptID)
-	step.IntentAuditEventID = "audit-intent-"+attemptID
+	step.IntentAuditEventID = "audit-intent-" + attemptID
 	step.OutcomeAuditEventID = ""
 	step.DispatchCommitted = false
 	step.VerificationRef = ""
 	step.ResultCode = ""
 	stepRaw, err = json.Marshal(step)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tx.Exec(ctx, `UPDATE durable_steps SET state=$2,version=$3,attempt=$4,updated_at=$5,snapshot=$6::jsonb WHERE step_id=$1`,
-		string(stepID), string(step.State), step.Version, next, intentAt, string(stepRaw)); err != nil { t.Fatal(err) }
+		string(stepID), string(step.State), step.Version, next, intentAt, string(stepRaw)); err != nil {
+		t.Fatal(err)
+	}
 	var runRaw []byte
-	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1 FOR UPDATE`, string(runID)).Scan(&runRaw); err != nil { t.Fatal(err) }
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1 FOR UPDATE`, string(runID)).Scan(&runRaw); err != nil {
+		t.Fatal(err)
+	}
 	var runSnapshot runDomain.RunSnapshot
-	if json.Unmarshal(runRaw, &runSnapshot) != nil { t.Fatal("decode Run snapshot for Attempt fixture") }
+	if json.Unmarshal(runRaw, &runSnapshot) != nil {
+		t.Fatal("decode Run snapshot for Attempt fixture")
+	}
 	if runSnapshot.State == runDomain.RunQueued {
 		runSnapshot.State = runDomain.RunRunning
 		runSnapshot.Version++
 	}
 	runSnapshot.UpdatedAt = intentAt
 	runRaw, err = json.Marshal(runSnapshot)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tx.Exec(ctx, `UPDATE durable_runs SET state=$2,version=$3,updated_at=$4,snapshot=$5::jsonb WHERE run_id=$1`,
-		string(runID), string(runSnapshot.State), runSnapshot.Version, intentAt, string(runRaw)); err != nil { t.Fatal(err) }
+		string(runID), string(runSnapshot.State), runSnapshot.Version, intentAt, string(runRaw)); err != nil {
+		t.Fatal(err)
+	}
 	attempt := runDomain.AttemptSnapshot{ID: runDomain.AttemptID(attemptID), StepID: stepID, Number: uint32(next),
 		ActionID: step.ActionID, ActionVersion: step.ActionVersion, InputDigest: step.InputDigest,
 		WorkerID: "budget-fixture-worker", FencingToken: uint64(next), IntentAt: intentAt}
 	attemptRaw, err := json.Marshal(attempt)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,$3::integer,$3::bigint,$4,$5::jsonb)`, attemptID, string(stepID), next, attempt.IntentAt, string(attemptRaw)); err != nil {
 		t.Fatal(err)
 	}
@@ -202,9 +222,13 @@ func pgBudgetAttemptCommand(t *testing.T, s *Store, owner runDomain.OwnerScope, 
 	ensureBudgetAttemptFixture(t, s, runID, stepID, attemptID)
 	budgetOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
 	var runRaw []byte
-	if err := s.pool.QueryRow(context.Background(), `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil { t.Fatal(err) }
+	if err := s.pool.QueryRow(context.Background(), `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil {
+		t.Fatal(err)
+	}
 	var runSnapshot runDomain.RunSnapshot
-	if json.Unmarshal(runRaw, &runSnapshot) != nil { t.Fatal("decode durable Run fixture") }
+	if json.Unmarshal(runRaw, &runSnapshot) != nil {
+		t.Fatal("decode durable Run fixture")
+	}
 	planDigest := string(runSnapshot.PlanDigest)
 	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "action-attempts", Owner: budgetOwner, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID}, Dimension: autonomy.BudgetActionAttempts, Limit: 1, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user", UpdatedByID: "user-1", CreatedAt: at, UpdatedAt: at}}
 	window, err := guardrails.ResolveBudgetWindow(rule, at)

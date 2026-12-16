@@ -178,16 +178,20 @@ type Run struct {
 	lastErrorCode                  string
 }
 
-func (r Run) ID() RunID                              { return r.id }
-func (r Run) Owner() OwnerScope                      { return r.owner }
-func (r Run) PlanID() string                         { return r.planID }
-func (r Run) PlanDigest() Digest                     { return r.planDigest }
+func (r Run) ID() RunID          { return r.id }
+func (r Run) Owner() OwnerScope  { return r.owner }
+func (r Run) PlanID() string     { return r.planID }
+func (r Run) PlanDigest() Digest { return r.planDigest }
 func (r Run) RolloutBinding() (autonomy.RolloutScope, uint64, bool) {
-	if r.rolloutScope == nil { return autonomy.RolloutScope{}, 0, false }
+	if r.rolloutScope == nil {
+		return autonomy.RolloutScope{}, 0, false
+	}
 	return *r.rolloutScope, r.rolloutRevision, true
 }
 func (r Run) WithRolloutBinding(scope autonomy.RolloutScope, revision uint64) (Run, error) {
-	if scope.Validate() != nil || revision == 0 || scope.OrganizationID != r.owner.OrganizationID || !validDigest(r.planDigest) || r.rolloutScope != nil || r.rolloutRevision != 0 { return Run{}, ErrInvalid }
+	if scope.Validate() != nil || revision == 0 || scope.OrganizationID != r.owner.OrganizationID || !validDigest(r.planDigest) || r.rolloutScope != nil || r.rolloutRevision != 0 {
+		return Run{}, ErrInvalid
+	}
 	r.rolloutScope = &scope
 	r.rolloutRevision = revision
 	return r, nil
@@ -250,23 +254,27 @@ type Step struct {
 	lastLeaseRevision     uint64
 }
 
-func (s Step) ID() StepID                    { return s.id }
-func (s Step) Owner() OwnerScope             { return s.owner }
-func (s Step) RunID() RunID                  { return s.runID }
-func (s Step) Ordinal() uint32               { return s.ordinal }
-func (s Step) ActionID() string              { return s.actionID }
-func (s Step) ActionVersion() uint64         { return s.actionVersion }
-func (s Step) InputDigest() Digest           { return s.inputDigest }
-func (s Step) InputRef() string              { return s.inputRef }
-func (s Step) TargetBindingRef() string      { return s.targetBindingRef }
-func (s Step) TargetBindingDigest() Digest   { return s.targetBindingDigest }
-func (s Step) ClusterID() string             { return s.clusterID }
+func (s Step) ID() StepID                  { return s.id }
+func (s Step) Owner() OwnerScope           { return s.owner }
+func (s Step) RunID() RunID                { return s.runID }
+func (s Step) Ordinal() uint32             { return s.ordinal }
+func (s Step) ActionID() string            { return s.actionID }
+func (s Step) ActionVersion() uint64       { return s.actionVersion }
+func (s Step) InputDigest() Digest         { return s.inputDigest }
+func (s Step) InputRef() string            { return s.inputRef }
+func (s Step) TargetBindingRef() string    { return s.targetBindingRef }
+func (s Step) TargetBindingDigest() Digest { return s.targetBindingDigest }
+func (s Step) ClusterID() string           { return s.clusterID }
 func (s Step) RolloutBinding() (autonomy.RolloutBinding, bool) {
-	if s.rolloutBinding == nil { return autonomy.RolloutBinding{}, false }
+	if s.rolloutBinding == nil {
+		return autonomy.RolloutBinding{}, false
+	}
 	return *s.rolloutBinding, true
 }
 func (s Step) WithRolloutBinding(binding autonomy.RolloutBinding) (Step, error) {
-	if binding.Validate() != nil || s.rolloutBinding != nil || binding.StepID != string(s.id) || binding.Action.ID != s.actionID || binding.Action.Version != s.actionVersion || binding.Target.ClusterID != s.clusterID || binding.TargetBindingRef != s.targetBindingRef || binding.TargetBindingDigest != string(s.targetBindingDigest) || binding.IdentityBindingRef != s.identityBindingRef || binding.IdentityBindingDigest != string(s.identityBindingDigest) { return Step{}, ErrInvalid }
+	if binding.Validate() != nil || s.rolloutBinding != nil || binding.StepID != string(s.id) || binding.Action.ID != s.actionID || binding.Action.Version != s.actionVersion || binding.Target.ClusterID != s.clusterID || binding.TargetBindingRef != s.targetBindingRef || binding.TargetBindingDigest != string(s.targetBindingDigest) || binding.IdentityBindingRef != s.identityBindingRef || binding.IdentityBindingDigest != string(s.identityBindingDigest) {
+		return Step{}, ErrInvalid
+	}
 	s.rolloutBinding = &binding
 	return s, nil
 }

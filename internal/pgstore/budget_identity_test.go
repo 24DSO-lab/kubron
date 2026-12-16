@@ -20,7 +20,7 @@ func TestPostgresBudgetReservationRequiresAuthoritativeActionAndTargetIdentity(t
 	repo := s.BudgetRepositories()
 
 	mutations := []struct {
-		name string
+		name   string
 		mutate func(*guardrails.ReservationCommand)
 	}{
 		{"action-id", func(c *guardrails.ReservationCommand) { c.Action.ID = "action.other" }},
@@ -48,7 +48,9 @@ func TestPostgresBudgetReservationRequiresAuthoritativeActionAndTargetIdentity(t
 	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, string(runID)).Scan(&reservations); err != nil {
 		t.Fatal(err)
 	}
-	if reservations != 0 { t.Fatalf("invalid identity attempts created %d reservations", reservations) }
+	if reservations != 0 {
+		t.Fatalf("invalid identity attempts created %d reservations", reservations)
+	}
 	if _, err := repo.Reserve(context.Background(), cmd); err != nil {
 		t.Fatalf("untampered authoritative identity rejected: %v", err)
 	}
@@ -62,15 +64,22 @@ func TestPostgresBudgetReservationRejectsPlanRunStepAttemptAndTenantMismatch(t *
 	cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-authoritative-links", now)
 	repo := s.BudgetRepositories()
 	cases := []struct {
-		name string
+		name   string
 		mutate func(*guardrails.ReservationCommand)
 	}{
 		{"plan-id", func(c *guardrails.ReservationCommand) { c.KeyBase.PlanID = "plan-other" }},
-		{"plan-digest", func(c *guardrails.ReservationCommand) { c.PlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"; c.KeyBase.PlanDigest = c.PlanDigest }},
+		{"plan-digest", func(c *guardrails.ReservationCommand) {
+			c.PlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+			c.KeyBase.PlanDigest = c.PlanDigest
+		}},
 		{"run-id", func(c *guardrails.ReservationCommand) { c.KeyBase.RunID = "run-other" }},
 		{"step-id", func(c *guardrails.ReservationCommand) { c.KeyBase.StepID = "step-other" }},
 		{"attempt-id", func(c *guardrails.ReservationCommand) { c.KeyBase.AttemptID = "attempt-other" }},
-		{"tenant", func(c *guardrails.ReservationCommand) { c.KeyBase.OrganizationID = "other-org"; c.KeyBase.Owner.OrganizationID = "other-org"; c.KeyBase.RunOwner.OrganizationID = "other-org" }},
+		{"tenant", func(c *guardrails.ReservationCommand) {
+			c.KeyBase.OrganizationID = "other-org"
+			c.KeyBase.Owner.OrganizationID = "other-org"
+			c.KeyBase.RunOwner.OrganizationID = "other-org"
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,16 +92,20 @@ func TestPostgresBudgetReservationRejectsPlanRunStepAttemptAndTenantMismatch(t *
 		})
 	}
 	var reservations int
-	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, string(runID)).Scan(&reservations); err != nil { t.Fatal(err) }
-	if reservations != 0 { t.Fatalf("mismatched durable links created %d reservations", reservations) }
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, string(runID)).Scan(&reservations); err != nil {
+		t.Fatal(err)
+	}
+	if reservations != 0 {
+		t.Fatalf("mismatched durable links created %d reservations", reservations)
+	}
 }
 
 func TestPostgresBudgetReservationRejectsTamperedDurableStepAndAttemptSnapshots(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		table string
+		name   string
+		table  string
 		column string
-		value string
+		value  string
 	}{
 		{"step-action-id", "durable_steps", "action_id", "action.other"},
 		{"step-action-version", "durable_steps", "action_version", "2"},
@@ -107,18 +120,25 @@ func TestPostgresBudgetReservationRejectsTamperedDurableStepAndAttemptSnapshots(
 			cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-tampered-"+tc.name, now)
 			if tc.table == "durable_steps" {
 				_, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,ARRAY[$2],to_jsonb($3::text),false) WHERE step_id=$1`, string(stepID), tc.column, tc.value)
-				if err != nil { t.Fatal(err) }
+				if err != nil {
+					t.Fatal(err)
+				}
 			} else {
 				_, err := s.pool.Exec(context.Background(), `UPDATE durable_attempts SET snapshot=jsonb_set(snapshot,ARRAY[$2],to_jsonb($3::text),false) WHERE attempt_id=$1`, cmd.KeyBase.AttemptID, tc.column, tc.value)
-				if err != nil { t.Fatal(err) }
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			if _, err := s.BudgetRepositories().Reserve(context.Background(), cmd); err == nil {
 				t.Fatalf("tampered %s snapshot was accepted", tc.name)
 			}
 			var count int
-			if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, string(runID)).Scan(&count); err != nil { t.Fatal(err) }
-			if count != 0 { t.Fatalf("tampered snapshot created %d reservations", count) }
+			if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, string(runID)).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatalf("tampered snapshot created %d reservations", count)
+			}
 		})
 	}
 }
-

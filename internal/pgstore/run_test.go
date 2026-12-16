@@ -37,7 +37,9 @@ func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.Owner
 	action := committed.Payload.Operation.Actions[0]
 	identity := committed.Payload.Identities[0]
 	identityRaw, err := json.Marshal(identity)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	identitySum := sha256.Sum256(identityRaw)
 	identityDigest := runDomain.Digest("sha256:" + hex.EncodeToString(identitySum[:]))
 	stepSnap := runDomain.StepSnapshot{
@@ -48,40 +50,50 @@ func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.Owner
 		State: runDomain.StepPending, Version: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	manifestBody, err := json.Marshal([]struct {
-		ID string
-		Ordinal uint32
-		ActionID string
-		ActionVersion uint64
-		InputDigest runDomain.Digest
-		TargetRef string
-		TargetDigest runDomain.Digest
-		ClusterID string
-		IdentityRef string
+		ID             string
+		Ordinal        uint32
+		ActionID       string
+		ActionVersion  uint64
+		InputDigest    runDomain.Digest
+		TargetRef      string
+		TargetDigest   runDomain.Digest
+		ClusterID      string
+		IdentityRef    string
 		IdentityDigest runDomain.Digest
 	}{{
 		ID: string(stepSnap.ID), Ordinal: stepSnap.Ordinal, ActionID: stepSnap.ActionID, ActionVersion: stepSnap.ActionVersion,
 		InputDigest: stepSnap.InputDigest, TargetRef: stepSnap.TargetBindingRef, TargetDigest: stepSnap.TargetBindingDigest,
 		ClusterID: stepSnap.ClusterID, IdentityRef: stepSnap.IdentityBindingRef, IdentityDigest: stepSnap.IdentityBindingDigest,
 	}})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	manifestSum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), manifestBody...))
 	runSnap := runDomain.RunSnapshot{
 		ID: runID, Owner: owner, PlanID: committed.ID, PlanDigest: runDomain.Digest(committed.Digest),
 		PlanSchemaVersion: committed.Payload.CanonicalizationVersion, Initiator: actor, Trigger: provenance, RequestedBy: actor,
-		IdempotencyKey: runDomain.IdempotencyKey("fixture-key-"+fixtureID), RequestDigest: runDomain.Digest(requestDigest),
+		IdempotencyKey: runDomain.IdempotencyKey("fixture-key-" + fixtureID), RequestDigest: runDomain.Digest(requestDigest),
 		RequestCanonicalizationVersion: runDomain.CanonicalizationVersion, RequestDigestAlgorithm: runDomain.DigestAlgorithm,
 		State: runDomain.RunQueued, Version: 1, CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
 		StepIDs: []runDomain.StepID{stepID}, ManifestDigest: runDomain.Digest("sha256:" + hex.EncodeToString(manifestSum[:])),
 	}
 	runRaw, err := json.Marshal(runSnap)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	stepRaw, err := json.Marshal(stepSnap)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	kind, org, team, key := runOwnerArgs(owner)
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		string(runID), kind, org, team, key, runSnap.PlanID, string(runSnap.IdempotencyKey), string(runSnap.RequestDigest), string(runSnap.State), runSnap.Version, now, now, runRaw); err != nil { t.Fatal(err) }
+		string(runID), kind, org, team, key, runSnap.PlanID, string(runSnap.IdempotencyKey), string(runSnap.RequestDigest), string(runSnap.State), runSnap.Version, now, now, runRaw); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_steps(step_id,run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,ordinal,state,version,attempt,updated_at,snapshot) VALUES($1,$2,$3,$4,NULLIF($5,''),$6,0,$7,1,0,$8,$9)`,
-		string(stepID), string(runID), kind, org, team, key, string(stepSnap.State), now, stepRaw); err != nil { t.Fatal(err) }
+		string(stepID), string(runID), kind, org, team, key, string(stepSnap.State), now, stepRaw); err != nil {
+		t.Fatal(err)
+	}
 	return owner, runID, stepID
 }
 
