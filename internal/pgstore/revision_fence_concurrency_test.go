@@ -126,3 +126,36 @@ func TestOrganizationRevisionFenceMissingRowFailsClosed(t *testing.T) {
 		RequestDigest: requestDigest, ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID})
 	if err == nil { t.Fatal("Plan commit accepted a missing Organization revision fence") }
 }
+
+func TestOrganizationDeleteSerializesWithPlanCommit(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t, keyString("fence-org-delete"))
+	p, owner, requestDigest := pgPlanFixture(t, s, "fence-org-delete-plan", "audit-fence-org-delete-plan")
+	appendPlanIntentForTeam(t, s, owner.TeamID, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil { t.Fatal(err) }
+	if _, err := tx.Exec(ctx, `DELETE FROM organizations WHERE id=$1`, owner.OrganizationID); err != nil { _ = tx.Rollback(ctx); t.Fatal(err) }
+	repo, err := s.PlanRepository()
+	if err != nil { _ = tx.Rollback(ctx); t.Fatal(err) }
+	result := make(chan error, 1)
+	go func() {
+		_, commitErr := repo.CommitPlan(ctx, plan.CommitRequest{Owner: owner, IdempotencyKey: "commit-org-delete",
+			RequestDigest: requestDigest, ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID})
+		result <- commitErr
+	}()
+	select {
+	case early := <-result:
+		_ = tx.Rollback(ctx)
+		t.Fatalf("Plan commit did not wait for Organization delete fence (returned early: %v)", early)
+	case <-time.After(75 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil { t.Fatal(err) }
+	select {
+	case commitErr := <-result:
+		if !errors.Is(commitErr, plan.ErrNotFound) && !errors.Is(commitErr, plan.ErrUnavailable) {
+			t.Fatalf("Plan commit after Organization deletion must fail closed, got %v", commitErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Plan commit did not resume after Organization delete")
+	}
+}
