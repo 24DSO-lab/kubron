@@ -557,3 +557,43 @@ func TestPostgresTriggerClaimRejectsPrincipalMutationAfterAccept(t *testing.T) {
 		t.Fatalf("Claim accepted an event after its principal provenance changed: %v", err)
 	}
 }
+
+
+// TestPostgresTriggerCriticalOutcomeCannotCrossTenantIntent proves a succeeded
+// outcome belonging to another Organization's Critical Intent cannot validate the
+// service principal referenced by this tenant's Source.
+func TestPostgresTriggerCriticalOutcomeCannotCrossTenantIntent(t *testing.T) {
+	s := newTestStore(t, keyString("trigger-critical-tenant"))
+	ctx := context.Background()
+	source, _ := pgTriggerSource(t, s, "trigger-source-critical-tenant", 10)
+	var organizationB string
+	if err := s.pool.QueryRow(ctx, `INSERT INTO organizations (name) VALUES ($1) RETURNING id`, "trigger-critical-tenant-b").Scan(&organizationB); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	foreignEventID := "audit-foreign-tenant-only"
+	foreignRecorder := (&Store{pool: s.pool, keys: s.keys, orgID: organizationB}).CriticalRecorder()
+	if err := foreignRecorder.AppendIntent(ctx, audit.CriticalIntent{
+		EventID: foreignEventID, MutationID: "mutation-foreign-tenant", RequestDigest: "sha256:" + strings.Repeat("a", 64),
+		ActorKind: "user", ActorID: "operator", OrgID: organizationB,
+		Action: "identity.create", ResourceType: "identity", ResourceID: "foreign-service", OccurredAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := foreignRecorder.AppendOutcome(ctx, audit.CriticalOutcome{
+		EventID: foreignEventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Model a corrupted/stale principal document that points at the foreign event.
+	// The tenant-scoped join must still reject it.
+	if _, err := s.pool.Exec(ctx, `UPDATE technical_identities
+		SET document=jsonb_set(document,'{LastAuditEventID}',to_jsonb($1::text),true)
+		WHERE principal_kind='service' AND principal_id=$2 AND org_id=$3 AND team_id=''`,
+		foreignEventID, source.Principal.ID, s.orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TriggerBackend().GetPrincipalProvenance(ctx, source.Principal); !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("foreign-tenant succeeded outcome validated local principal: %v", err)
+	}
+}
