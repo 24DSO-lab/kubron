@@ -166,6 +166,7 @@ func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testi
 	}
 	runSnap.State = runDomain.RunRunning
 	runSnap.Version = 2
+	runSnap.StartedAt = snap.StartedAt
 	runSnap.UpdatedAt = snap.UpdatedAt
 	runRaw, err = json.Marshal(runSnap)
 	if err != nil {
