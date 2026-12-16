@@ -21,12 +21,17 @@ import (
 )
 
 func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
+	return insertRunFixtureNamed(t, s, "pg-fixture")
+}
+
+func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
 	t.Helper()
 	ctx := context.Background()
-	committed, owner, requestDigest := pgPlanFixture(t, s, "plan-pg-fixture", "audit-plan-pg-fixture")
+	planID, runName, stepName := "plan-"+fixtureID, "run-"+fixtureID, "step-"+fixtureID
+	committed, owner, requestDigest := pgPlanFixture(t, s, planID, "audit-plan-"+fixtureID)
 	commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key")
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	runID, stepID := runDomain.RunID("run-pg-fixture"), runDomain.StepID("step-pg-fixture")
+	runID, stepID := runDomain.RunID(runName), runDomain.StepID(stepName)
 	actor := committed.Payload.Provenance.Initiator
 	provenance := committed.Payload.Provenance
 	action := committed.Payload.Operation.Actions[0]
