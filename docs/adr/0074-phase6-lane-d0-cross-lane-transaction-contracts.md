@@ -68,6 +68,23 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 - Синтетические budget fixtures заменены на committed Plan + immutable TargetSnapshot + durable Run/Step/Attempt.
 
 ### Organization Revision Fence inventory
+### Go writer mapping to the common fence
+
+| Plan/security fact | Go writer | Fence mechanism |
+|---|---|---|
+| Target groups | internal/pgstore/target.go | FOR UPDATE Organization fence before group mutation; snapshot publication uses FOR SHARE and snapshots are immutable. |
+| Autonomy policy/profile/binding heads | internal/pgstore/autonomy.go | FOR UPDATE Organization fence before head CAS/write; immutable revision rows follow the head. |
+| Cluster ownership | internal/pgstore/clusters.go | FOR UPDATE Organization fence before cluster create/update/delete. |
+| Users | internal/pgstore/users.go | FOR UPDATE Organization fence before user/security-role writes. |
+| Teams, memberships, group mappings | internal/pgstore/directory.go | FOR UPDATE Organization fence before team and membership/mapping mutations. |
+| Helm repositories | internal/pgstore/helm.go | FOR UPDATE through lockTeamOrganizationFence before repository writes. |
+| Cluster credentials and Argo tokens | internal/pgstore/credentials.go | FOR UPDATE Organization fence before credential/token writes; raw SQL is independently fenced by BEFORE triggers. |
+| Technical identities and identity credential bindings | internal/pgstore/identity.go | FOR UPDATE Organization fence in the same transaction before writes. |
+| Authorization grants and delegations | internal/pgstore/authorization.go | FOR UPDATE Organization fence in the same transaction before writes. |
+| Principal credentials | internal/pgstore/principal_credentials.go | Go writes rely on the table's BEFORE trigger, which resolves cluster/team/org and advances the fence in the same transaction; direct SQL uses the same trigger. |
+| Credential re-key/reconciliation | internal/pgstore/maintenance.go | FOR UPDATE Organization fence before re-encryption/re-key updates; underlying table triggers remain a second line of defense. |
+| Trigger Source | internal/pgstore/trigger.go | PutSource takes FOR UPDATE; processing-context validation takes FOR SHARE. Proposal 0032 adds the raw-SQL trigger. |
+
 
 - Revision vector непосредственно содержит target-group, action-catalog, autonomy-policy/profile/binding, identity, credential-binding, credential, grant и delegation. Остальные Plan evaluation facts (Organization/Team/User/Membership/Group mapping/Cluster ownership) защищены общей Organization fence, которую Plan commit блокирует FOR UPDATE.
 - BEFORE-trigger writers: memberships, group_mappings, helm_repositories, cluster_credentials, argo_tokens, principal_credentials. AFTER-trigger writers: target_groups, autonomy_heads, clusters, users, teams, technical_identities, identity_credential_bindings, authorization_grants, authorization_delegations; Organization insert/delete имеет отдельный lifecycle trigger.
