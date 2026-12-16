@@ -96,6 +96,13 @@ func (r CreateRunRequest) Validate() error {
 		if identityErr != nil {
 			return ErrPlanMismatch
 		}
+		runScope, runRevision, runBound := r.Run.RolloutBinding()
+		stepBinding, stepBound := step.RolloutBinding()
+		if runBound != stepBound || (runBound && (runScope.Validate() != nil || runRevision == 0 ||
+			stepBinding.Validate() != nil || stepBinding.Scope != runScope || stepBinding.Revision != runRevision ||
+			stepBinding.PlanDigest != string(r.Run.PlanDigest()) || stepBinding.StepID != string(step.ID()))) {
+			return ErrPlanMismatch
+		}
 		identityRef := identity.CredentialBindingRef
 		if identity.Kind == plan.IdentityBindingLocalUser {
 			identityRef = identity.LocalUserID
