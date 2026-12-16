@@ -45,9 +45,9 @@ func newBudgetEnv(t *testing.T) *budgetEnv {
 // attempts returns an Action-attempt command over the named budget with the given limit.
 func (e *budgetEnv) attempts(t *testing.T, budgetID string, limit uint64, attemptID string) guardrails.ReservationCommand {
 	t.Helper()
-	cmd := e.attemp
-	cmd.KeyBase.AttemptID = attemptID
-	ensureBudgetAttemptFixture(t, e.s, e.run, e.step, attemptID)
+	fixtureID := "budget-" + attemptID
+	owner, runID, stepID := insertRunFixtureNamed(t, e.s, fixtureID)
+	cmd := pgBudgetAttemptCommand(t, e.s, owner, runID, stepID, attemptID, e.now)
 	cmd.Charges = []guardrails.BudgetCharge{e.attemptCharge(t, budgetID, limit)}
 	return cmd
 }
