@@ -88,6 +88,23 @@ Application writers explicitly pre-lock the fence in:
 - `internal/pgstore/trigger.go`: Source mutation takes the Organization fence before Source/principal rows.
 
 Database trigger inventory and serialization coverage:
+Go repository/service writer mapping:
+
+| Fact | Go writer | Mechanism |
+|---|---|---|
+| target_groups | internal/pgstore/target.go | FOR UPDATE Organization fence before group writes; snapshot publication FOR SHARE. |
+| autonomy_heads | internal/pgstore/autonomy.go | FOR UPDATE Organization fence before head CAS/write. |
+| clusters | internal/pgstore/clusters.go | FOR UPDATE Organization fence before ownership mutations. |
+| users | internal/pgstore/users.go | FOR UPDATE Organization fence before user/security-role writes. |
+| teams, memberships, group_mappings | internal/pgstore/directory.go | FOR UPDATE Organization fence before writes. |
+| helm_repositories | internal/pgstore/helm.go | lockTeamOrganizationFence FOR UPDATE. |
+| cluster_credentials, argo_tokens | internal/pgstore/credentials.go | FOR UPDATE Organization fence before writes; DB triggers cover direct SQL. |
+| technical_identities, identity_credential_bindings | internal/pgstore/identity.go | FOR UPDATE Organization fence in the write transaction. |
+| authorization_grants, authorization_delegations | internal/pgstore/authorization.go | FOR UPDATE Organization fence in the write transaction. |
+| principal_credentials | internal/pgstore/principal_credentials.go | DB BEFORE trigger is the common fence boundary for Go and raw SQL writers. |
+| credential re-key/reconciliation | internal/pgstore/maintenance.go | FOR UPDATE Organization fence plus underlying table triggers. |
+| trigger_sources | internal/pgstore/trigger.go | PutSource FOR UPDATE; processing validation FOR SHARE; proposal 0032 protects raw SQL. |
+
 
 - BEFORE trigger writers: memberships, group_mappings and helm_repositories use kubron_fence_team_owned_row_change; cluster_credentials, argo_tokens and principal_credentials use kubron_fence_cluster_owned_row_change.
 - AFTER trigger writers: target_groups, autonomy_heads, clusters, technical_identities, identity_credential_bindings, authorization_grants and authorization_delegations use kubron_fence_row_change. Users and Teams have security/ownership triggers. Organizations use a dedicated AFTER INSERT / BEFORE DELETE lifecycle trigger.
