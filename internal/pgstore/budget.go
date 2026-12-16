@@ -311,20 +311,38 @@ func (r *BudgetRepositories) settle(ctx context.Context, tx pgx.Tx, cmd guardrai
 	return out, nil
 }
 
+// AttemptConsumptionOutcome describes the transaction-local result of consuming
+// Action-attempt reservations. Unknown is reserved for a caller whose transaction
+// commit acknowledgement is ambiguous; it must never be treated as Fresh.
+type AttemptConsumptionOutcome uint8
+
+const (
+	AttemptConsumptionFresh AttemptConsumptionOutcome = iota + 1
+	AttemptConsumptionReplay
+	AttemptConsumptionUnknown
+)
+
 // ConsumeAttemptInTransaction is the narrow Lane D dispatch-boundary handoff. The
-// caller samples trusted DB time after its Kill Switch/security/budget locks and passes
-// that instant; this method consumes only exact Action-attempt reservations.
-func (r *BudgetRepositories) ConsumeAttemptInTransaction(ctx context.Context, tx pgx.Tx, keys []guardrails.ReservationKey, at time.Time, evidenceRef string) error {
+// returned outcome describes the settlement inside tx, not its eventual commit.
+// The caller MUST commit before Runner.Invoke; a failed/ambiguous commit is Unknown,
+// never Fresh. Replay is acknowledgement only and MUST NOT dispatch again.
+func (r *BudgetRepositories) ConsumeAttemptInTransaction(ctx context.Context, tx pgx.Tx, keys []guardrails.ReservationKey, at time.Time, evidenceRef string) (AttemptConsumptionOutcome, error) {
 	if len(keys) == 0 || at.IsZero() || evidenceRef == "" {
-		return guardrails.ErrInvalid
+		return 0, guardrails.ErrInvalid
 	}
 	for _, key := range keys {
 		if key.Dimension != autonomy.BudgetActionAttempts {
-			return guardrails.ErrInvalid
+			return 0, guardrails.ErrInvalid
 		}
 	}
-	_, err := r.SettleInTransaction(ctx, tx, guardrails.SettlementCommand{Keys: keys, Kind: guardrails.SettlementDispatchCommitted, At: at, EvidenceRef: evidenceRef})
-	return err
+	receipt, err := r.SettleInTransaction(ctx, tx, guardrails.SettlementCommand{Keys: keys, Kind: guardrails.SettlementDispatchCommitted, At: at, EvidenceRef: evidenceRef})
+	if err != nil {
+		return 0, err
+	}
+	if receipt.Replayed {
+		return AttemptConsumptionReplay, nil
+	}
+	return AttemptConsumptionFresh, nil
 }
 
 func (r *BudgetRepositories) Get(ctx context.Context, keys []guardrails.ReservationKey) (guardrails.ReservationReceipt, error) {
