@@ -147,13 +147,42 @@ func ensureBudgetAttemptFixture(t *testing.T, s *Store, runID runDomain.RunID, s
 	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1 FOR UPDATE`, string(stepID)).Scan(&stepRaw); err != nil { t.Fatal(err) }
 	var step runDomain.StepSnapshot
 	if json.Unmarshal(stepRaw, &step) != nil { t.Fatal("decode durable Step fixture") }
+	intentAt := time.Now().UTC().Truncate(time.Microsecond)
 	step.Attempt = uint32(next)
+	step.State = runDomain.StepPreconditionCheck
+	step.Version++
+	step.StartedAt = intentAt
+	step.UpdatedAt = intentAt
+	step.Lease = runDomain.LeaseSnapshot{Owner: "budget-fixture-worker", ExpiresAt: intentAt.Add(5*time.Minute),
+		FencingToken: uint64(next), Revision: uint64(next), Purpose: runDomain.LeaseExecution}
+	step.LastFencingToken = uint64(next)
+	step.LastLeaseRevision = uint64(next)
+	step.LastAttemptID = runDomain.AttemptID(attemptID)
+	step.IntentAuditEventID = "audit-intent-"+attemptID
+	step.OutcomeAuditEventID = ""
+	step.DispatchCommitted = false
+	step.VerificationRef = ""
+	step.ResultCode = ""
 	stepRaw, err = json.Marshal(step)
 	if err != nil { t.Fatal(err) }
-	if _, err := tx.Exec(ctx, `UPDATE durable_steps SET attempt=$2,snapshot=$3::jsonb WHERE step_id=$1`, string(stepID), next, string(stepRaw)); err != nil { t.Fatal(err) }
+	if _, err := tx.Exec(ctx, `UPDATE durable_steps SET state=$2,version=$3,attempt=$4,updated_at=$5,snapshot=$6::jsonb WHERE step_id=$1`,
+		string(stepID), string(step.State), step.Version, next, intentAt, string(stepRaw)); err != nil { t.Fatal(err) }
+	var runRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1 FOR UPDATE`, string(runID)).Scan(&runRaw); err != nil { t.Fatal(err) }
+	var runSnapshot runDomain.RunSnapshot
+	if json.Unmarshal(runRaw, &runSnapshot) != nil { t.Fatal("decode Run snapshot for Attempt fixture") }
+	if runSnapshot.State == runDomain.RunQueued {
+		runSnapshot.State = runDomain.RunRunning
+		runSnapshot.Version++
+	}
+	runSnapshot.UpdatedAt = intentAt
+	runRaw, err = json.Marshal(runSnapshot)
+	if err != nil { t.Fatal(err) }
+	if _, err := tx.Exec(ctx, `UPDATE durable_runs SET state=$2,version=$3,updated_at=$4,snapshot=$5::jsonb WHERE run_id=$1`,
+		string(runID), string(runSnapshot.State), runSnapshot.Version, intentAt, string(runRaw)); err != nil { t.Fatal(err) }
 	attempt := runDomain.AttemptSnapshot{ID: runDomain.AttemptID(attemptID), StepID: stepID, Number: uint32(next),
 		ActionID: step.ActionID, ActionVersion: step.ActionVersion, InputDigest: step.InputDigest,
-		WorkerID: "budget-fixture-worker", FencingToken: uint64(next), IntentAt: time.Now().UTC().Truncate(time.Microsecond)}
+		WorkerID: "budget-fixture-worker", FencingToken: uint64(next), IntentAt: intentAt}
 	attemptRaw, err := json.Marshal(attempt)
 	if err != nil { t.Fatal(err) }
 	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,$3::integer,$3::bigint,$4,$5::jsonb)`, attemptID, string(stepID), next, attempt.IntentAt, string(attemptRaw)); err != nil {
