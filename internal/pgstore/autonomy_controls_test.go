@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1129,7 +1128,8 @@ func TestRunStepOutcomeWriterUsesRolloutLockAndStopCriteria(t *testing.T) {
 	s := newControlsStore(t)
 	ctx := context.Background()
 	owner, runID, stepID := insertRunFixture(t, s)
-	rollout := setCanary(t, s, rolloutFactsForFixture(s), 0)
+	f := rolloutFactsForFixture(s)
+	rollout := setCanary(t, s, f, 0)
 	binding := bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
 	repo, err := s.RunRepository()
 	if err != nil {
