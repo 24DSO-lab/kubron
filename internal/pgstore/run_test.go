@@ -698,8 +698,12 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 		receipt.Step().LeaseRevision() != 3 {
 		t.Fatalf("expired dispatched work was not taken over with a higher fence: %+v", receipt.Step())
 	}
-	if _, err := guardTx(ctx, s, facts, nil); !errors.Is(err, autonomy.ErrRolloutDenied) {
-		t.Fatalf("reconciled Unknown Step did not trip rollout stop: %v", err)
+	var stopped int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM autonomy_rollout_stop_state WHERE scope_key=$1 AND rollout_revision=$2 AND stopped=true AND reason_code='max_unknown_outcomes'`, binding.Scope.Key(), int64(binding.Revision)).Scan(&stopped); err != nil {
+		t.Fatal(err)
+	}
+	if stopped != 1 {
+		t.Fatalf("reconciled Unknown Step did not persist rollout stop latch: got %d rows", stopped)
 	}
 }
 
