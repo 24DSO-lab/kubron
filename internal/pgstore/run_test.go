@@ -575,61 +575,65 @@ func TestPostgresExpiredUndispatchedLeaseRecoversBeforeReclaim(t *testing.T) {
 func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	s := newControlsStore(t)
 	ctx := context.Background()
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	digest := runDomain.Digest("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-	runID, stepID, attemptID := runDomain.RunID("run-dispatch-fixture"), runDomain.StepID("step-dispatch-fixture"), runDomain.AttemptID("attempt-dispatch-fixture")
-	actor := plan.ActorRef{Kind: "user", ID: "initiator"}
-	provenance := plan.Provenance{Initiator: actor, TriggerKind: "manual", CreatedAt: now.Add(-3 * time.Minute)}
-	runSnap := runDomain.RunSnapshot{ID: runID, Owner: owner, PlanID: "plan-dispatch-fixture", PlanDigest: digest, PlanSchemaVersion: 1, Initiator: actor, Trigger: provenance, RequestedBy: actor, IdempotencyKey: "dispatch-fixture-key", RequestDigest: digest, RequestCanonicalizationVersion: 1, RequestDigestAlgorithm: "sha256", State: runDomain.RunRunning, Version: 2, CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-time.Minute), StartedAt: now.Add(-2 * time.Minute), ExpiresAt: now.Add(time.Hour), StepIDs: []runDomain.StepID{stepID}, ManifestDigest: digest}
-	stepSnap := runDomain.StepSnapshot{ID: stepID, Owner: owner, RunID: runID, Ordinal: 0, ActionID: "action.test", ActionVersion: 1, InputDigest: digest, TargetBindingRef: "target-ref", TargetBindingDigest: digest, ClusterID: "cluster-id", IdentityBindingRef: "identity-ref", IdentityBindingDigest: digest, State: runDomain.StepExecuting, Version: 3, Attempt: 1, CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-time.Minute), StartedAt: now.Add(-2 * time.Minute), Lease: runDomain.LeaseSnapshot{Owner: "old-worker", ExpiresAt: now.Add(-30 * time.Second), FencingToken: 1, Revision: 1, Purpose: runDomain.LeaseExecution}, IntentAuditEventID: "audit-intent-fixture", LastAttemptID: attemptID, DispatchCommitted: true, LastFencingToken: 1, LastLeaseRevision: 1}
-	attemptSnap := runDomain.AttemptSnapshot{ID: attemptID, StepID: stepID, Number: 1, ActionID: "action.test", ActionVersion: 1, InputDigest: digest, WorkerID: "old-worker", FencingToken: 1, IntentAt: now.Add(-2 * time.Minute), DispatchCommittedAt: now.Add(-time.Minute)}
-	runRaw, _ := json.Marshal(runSnap)
-	stepRaw, _ := json.Marshal(stepSnap)
-	attemptRaw, _ := json.Marshal(attemptSnap)
-	kind, org, team, key := runOwnerArgs(owner)
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13)`, string(runID), kind, org, team, key, runSnap.PlanID, string(runSnap.IdempotencyKey), string(digest), string(runSnap.State), runSnap.Version, runSnap.CreatedAt, runSnap.UpdatedAt, runRaw); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_steps(step_id,run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,ordinal,state,version,attempt,lease_owner,lease_expires_at,fencing_token,lease_revision,updated_at,snapshot) VALUES($1,$2,$3,$4,NULLIF($5,''),$6,0,$7,$8,1,$9,$10,1,1,$11,$12)`, string(stepID), string(runID), kind, org, team, key, string(stepSnap.State), stepSnap.Version, string(stepSnap.Lease.Owner), stepSnap.Lease.ExpiresAt, stepSnap.UpdatedAt, stepRaw); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,1,1,$3,$4)`, string(attemptID), string(stepID), attemptSnap.IntentAt, attemptRaw); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,attempt_id,status) VALUES($1,1,'old-worker',1,1,$2,'recorded')`, string(stepID), string(attemptID)); err != nil {
-		t.Fatal(err)
-	}
+	owner, runID, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
-	if err != nil {
-		t.Fatal(err)
-	}
-	facts := ctlFacts()
-	facts.Organization, facts.Cluster, facts.Target.ClusterID = owner.OrganizationID, "cluster-id", "cluster-id"
+	if err != nil { t.Fatal(err) }
+
+	var runRaw, stepRaw []byte
+	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil { t.Fatal(err) }
+	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1`, string(stepID)).Scan(&stepRaw); err != nil { t.Fatal(err) }
+	var runSnap runDomain.RunSnapshot
+	var stepSnap runDomain.StepSnapshot
+	if json.Unmarshal(runRaw, &runSnap) != nil || json.Unmarshal(stepRaw, &stepSnap) != nil { t.Fatal("decode committed Run/Step fixture") }
+
+	startedAt := runSnap.CreatedAt.Add(time.Millisecond)
+	firstReconciledAt := time.Now().UTC().Truncate(time.Microsecond)
+	runSnap.State, runSnap.Version, runSnap.StartedAt, runSnap.UpdatedAt = runDomain.RunRunning, 2, startedAt, firstReconciledAt
+	stepSnap.State, stepSnap.Version, stepSnap.Attempt = runDomain.StepExecuting, 3, 1
+	stepSnap.StartedAt, stepSnap.UpdatedAt = startedAt, firstReconciledAt
+	stepSnap.Lease = runDomain.LeaseSnapshot{Owner: "old-worker", ExpiresAt: firstReconciledAt.Add(-time.Second),
+		FencingToken: 1, Revision: 1, Purpose: runDomain.LeaseExecution}
+	stepSnap.IntentAuditEventID, stepSnap.LastAttemptID = "audit-intent-fixture", "attempt-dispatch-fixture"
+	stepSnap.DispatchCommitted, stepSnap.LastFencingToken, stepSnap.LastLeaseRevision = true, 1, 1
+	runRaw, err = json.Marshal(runSnap)
+	if err != nil { t.Fatal(err) }
+	stepRaw, err = json.Marshal(stepSnap)
+	if err != nil { t.Fatal(err) }
+	if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET state=$2,version=2,started_at=$3,updated_at=$4,snapshot=$5::jsonb WHERE run_id=$1`,
+		string(runID), string(runSnap.State), runSnap.StartedAt, runSnap.UpdatedAt, string(runRaw)); err != nil { t.Fatal(err) }
+	if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET state=$2,version=3,attempt=1,lease_owner=$3,lease_expires_at=$4,fencing_token=1,lease_revision=1,updated_at=$5,snapshot=$6::jsonb WHERE step_id=$1`,
+		string(stepID), string(stepSnap.State), string(stepSnap.Lease.Owner), stepSnap.Lease.ExpiresAt, stepSnap.UpdatedAt, string(stepRaw)); err != nil { t.Fatal(err) }
+
+	attemptID := runDomain.AttemptID("attempt-dispatch-fixture")
+	attemptSnap := runDomain.AttemptSnapshot{ID: attemptID, StepID: stepID, Number: 1, ActionID: stepSnap.ActionID,
+		ActionVersion: stepSnap.ActionVersion, InputDigest: stepSnap.InputDigest, WorkerID: "old-worker", FencingToken: 1,
+		IntentAt: startedAt, DispatchCommittedAt: startedAt.Add(time.Second)}
+	attemptRaw, err := json.Marshal(attemptSnap)
+	if err != nil { t.Fatal(err) }
+	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,1,1,$3,$4)`,
+		string(attemptID), string(stepID), attemptSnap.IntentAt, string(attemptRaw)); err != nil { t.Fatal(err) }
+	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,attempt_id,status) VALUES($1,1,'old-worker',1,1,$2,'recorded')`,
+		string(stepID), string(attemptID)); err != nil { t.Fatal(err) }
+
+	facts := rolloutFactsForFixture(s)
 	rollout := setCanary(t, s, facts, 0)
-	binding := autonomy.RolloutBinding{Scope: rollout.Config.Scope, Revision: rollout.Revision, PlanDigest: string(digest),
-		StepID: string(stepID), Action: autonomy.ActionRef{ID: "action.test", Version: 1},
-		Target:           autonomy.TargetRef{ClusterID: "cluster-id", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
-		TargetBindingRef: "target-ref", TargetBindingDigest: string(digest), IdentityBindingRef: "identity-ref", IdentityBindingDigest: string(digest)}
-	firstReconciledAt := time.Now().UTC()
+	binding := bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
 	firstLeaseUntil := firstReconciledAt.Add(200 * time.Millisecond)
-	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker", FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", LeaseUntil: firstLeaseUntil, ReconciledAt: firstReconciledAt}
+	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2,
+		ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker",
+		FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile",
+		Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch",
+		LeaseUntil: firstLeaseUntil, ReconciledAt: firstReconciledAt}
 	command.CommandDigest, err = runDomain.ReconcileCommandDigest(command)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	interrupted, err := repo.ReconcileInterruptedWithRollout(ctx, command, binding)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	if interrupted.Step().State() != runDomain.StepInterrupted || !interrupted.Step().DispatchCommitted() ||
 		interrupted.Step().Lease().Purpose() != runDomain.LeaseReconciliation ||
 		interrupted.Step().Lease().Owner() != "recovery-worker" || interrupted.Step().LastFencingToken() != 2 {
 		t.Fatalf("dispatched interruption was not preserved: %+v", interrupted.Step())
 	}
 
-	// Allow a small clock/scheduler margin so PostgreSQL's clock has certainly
-	// crossed the persisted lease deadline before the takeover command is issued.
 	expiry := time.Until(interrupted.Step().Lease().ExpiresAt()) + 100*time.Millisecond
 	if expiry > 0 {
 		timer := time.NewTimer(expiry)
@@ -648,21 +652,15 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 		AuditEventID: "audit-unknown", Outcome: runDomain.StepUnknown, ReasonCode: "external_outcome_unknown",
 		LeaseUntil: takeoverAt.Add(time.Minute), ReconciledAt: takeoverAt}
 	settle.CommandDigest, err = runDomain.ReconcileCommandDigest(settle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	reconcileTx, err := s.pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	if err != nil { t.Fatal(err) }
 	receipt, err := repo.ReconcileInterruptedWithRolloutTx(ctx, reconcileTx, settle, binding)
 	if err != nil {
 		_ = reconcileTx.Rollback(ctx)
 		t.Fatal(err)
 	}
-	if err := reconcileTx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	if err := reconcileTx.Commit(ctx); err != nil { t.Fatal(err) }
 	if receipt.Step().State() != runDomain.StepUnknown || !receipt.Step().DispatchCommitted() ||
 		!receipt.Step().Lease().Empty() || receipt.Step().LastFencingToken() != 3 ||
 		receipt.Step().LeaseRevision() != 3 {
