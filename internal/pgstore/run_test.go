@@ -577,14 +577,22 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	ctx := context.Background()
 	owner, runID, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var runRaw, stepRaw []byte
-	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil { t.Fatal(err) }
-	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1`, string(stepID)).Scan(&stepRaw); err != nil { t.Fatal(err) }
+	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1`, string(stepID)).Scan(&stepRaw); err != nil {
+		t.Fatal(err)
+	}
 	var runSnap runDomain.RunSnapshot
 	var stepSnap runDomain.StepSnapshot
-	if json.Unmarshal(runRaw, &runSnap) != nil || json.Unmarshal(stepRaw, &stepSnap) != nil { t.Fatal("decode committed Run/Step fixture") }
+	if json.Unmarshal(runRaw, &runSnap) != nil || json.Unmarshal(stepRaw, &stepSnap) != nil {
+		t.Fatal("decode committed Run/Step fixture")
+	}
 
 	startedAt := runSnap.CreatedAt.Add(time.Millisecond)
 	firstReconciledAt := time.Now().UTC().Truncate(time.Microsecond)
@@ -596,9 +604,13 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	stepSnap.IntentAuditEventID, stepSnap.LastAttemptID = "audit-intent-fixture", "attempt-dispatch-fixture"
 	stepSnap.DispatchCommitted, stepSnap.LastFencingToken, stepSnap.LastLeaseRevision = true, 1, 1
 	runRaw, err = json.Marshal(runSnap)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	stepRaw, err = json.Marshal(stepSnap)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET state=$2,version=2,updated_at=$3,snapshot=$4::jsonb WHERE run_id=$1`,
 		string(runID), string(runSnap.State), runSnap.UpdatedAt, string(runRaw)); err != nil { t.Fatal(err) }
 	if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET state=$2,version=3,attempt=1,lease_owner=$3,lease_expires_at=$4,fencing_token=1,lease_revision=1,updated_at=$5,snapshot=$6::jsonb WHERE step_id=$1`,
@@ -609,7 +621,9 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 		ActionVersion: stepSnap.ActionVersion, InputDigest: stepSnap.InputDigest, WorkerID: "old-worker", FencingToken: 1,
 		IntentAt: startedAt, DispatchCommittedAt: startedAt.Add(time.Millisecond)}
 	attemptRaw, err := json.Marshal(attemptSnap)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,1,1,$3,$4)`,
 		string(attemptID), string(stepID), attemptSnap.IntentAt, string(attemptRaw)); err != nil { t.Fatal(err) }
 	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,attempt_id,status) VALUES($1,1,'old-worker',1,1,$2,'recorded')`,
@@ -625,9 +639,13 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 		Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch",
 		LeaseUntil: firstLeaseUntil, ReconciledAt: firstReconciledAt}
 	command.CommandDigest, err = runDomain.ReconcileCommandDigest(command)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	interrupted, err := repo.ReconcileInterruptedWithRollout(ctx, command, binding)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	if interrupted.Step().State() != runDomain.StepInterrupted || !interrupted.Step().DispatchCommitted() ||
 		interrupted.Step().Lease().Purpose() != runDomain.LeaseReconciliation ||
 		interrupted.Step().Lease().Owner() != "recovery-worker" || interrupted.Step().LastFencingToken() != 2 {
@@ -652,15 +670,21 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 		AuditEventID: "audit-unknown", Outcome: runDomain.StepUnknown, ReasonCode: "external_outcome_unknown",
 		LeaseUntil: takeoverAt.Add(time.Minute), ReconciledAt: takeoverAt}
 	settle.CommandDigest, err = runDomain.ReconcileCommandDigest(settle)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	reconcileTx, err := s.pool.Begin(ctx)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	receipt, err := repo.ReconcileInterruptedWithRolloutTx(ctx, reconcileTx, settle, binding)
 	if err != nil {
 		_ = reconcileTx.Rollback(ctx)
 		t.Fatal(err)
 	}
-	if err := reconcileTx.Commit(ctx); err != nil { t.Fatal(err) }
+	if err := reconcileTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if receipt.Step().State() != runDomain.StepUnknown || !receipt.Step().DispatchCommitted() ||
 		!receipt.Step().Lease().Empty() || receipt.Step().LastFencingToken() != 3 ||
 		receipt.Step().LeaseRevision() != 3 {
