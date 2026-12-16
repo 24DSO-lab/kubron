@@ -599,8 +599,8 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	stepRaw, err = json.Marshal(stepSnap)
 	if err != nil { t.Fatal(err) }
-	if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET state=$2,version=2,started_at=$3,updated_at=$4,snapshot=$5::jsonb WHERE run_id=$1`,
-		string(runID), string(runSnap.State), runSnap.StartedAt, runSnap.UpdatedAt, string(runRaw)); err != nil { t.Fatal(err) }
+	if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET state=$2,version=2,updated_at=$3,snapshot=$4::jsonb WHERE run_id=$1`,
+		string(runID), string(runSnap.State), runSnap.UpdatedAt, string(runRaw)); err != nil { t.Fatal(err) }
 	if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET state=$2,version=3,attempt=1,lease_owner=$3,lease_expires_at=$4,fencing_token=1,lease_revision=1,updated_at=$5,snapshot=$6::jsonb WHERE step_id=$1`,
 		string(stepID), string(stepSnap.State), string(stepSnap.Lease.Owner), stepSnap.Lease.ExpiresAt, stepSnap.UpdatedAt, string(stepRaw)); err != nil { t.Fatal(err) }
 
