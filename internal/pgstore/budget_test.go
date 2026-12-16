@@ -5,6 +5,7 @@ package pgstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
