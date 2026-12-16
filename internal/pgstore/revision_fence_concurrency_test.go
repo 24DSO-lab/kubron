@@ -51,8 +51,8 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 			_, err := tx.Exec(ctx, `INSERT INTO group_mappings(provider,group_name,team_id,role) VALUES('oidc',$1,$2,'admin')`, "group-"+suffix, s.teamID)
 			return err
 		}},
-		{"helm-repositories", func(ctx context.Context, tx pgx.Tx, s *Store, _ plan.Plan, suffix string) error {
-			_, err := tx.Exec(ctx, `INSERT INTO helm_repositories(team_id,name,kind,url) VALUES($1,$2,'http','https://charts.example/')`, s.teamID, "repo-"+suffix)
+		{"helm-repositories", func(ctx context.Context, tx pgx.Tx, s *Store, _ plan.Plan, _ string) error {
+			_, err := tx.Exec(ctx, `UPDATE helm_repositories SET options=jsonb_set(options,'{fence_test}','true'::jsonb,true) WHERE team_id=$1 AND name=(SELECT name FROM helm_repositories WHERE team_id=$1 ORDER BY name LIMIT 1)`, s.teamID)
 			return err
 		}},
 		{"clusters", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
