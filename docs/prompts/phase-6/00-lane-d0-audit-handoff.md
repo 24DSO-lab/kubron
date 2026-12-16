@@ -29,7 +29,7 @@ Implemented:
 
 - PostgreSQL `ReservationKey` v2 binds tenant, budget owner and Run owner separately, Plan ID+digest, Run/Step/Attempt IDs, Budget ID+revision+dimension, Action ID+version and full target identity digest.
 - `loadBudgetReservation` verifies every stored identity column and the rule snapshot against the supplied key. A mismatched Action, target or Run owner cannot resolve the original reservation.
-- Action-attempt reservation requires an existing `durable_attempts` row joined to `durable_attempt_reservations` in `recorded` state, with exact Run/Step/Attempt, Run owner and Plan digest. The read is non-locking to preserve Budget → Run → Step → Attempt lock order.
+- Action-attempt reservation requires a committed Plan loaded by Organization/owner/Plan ID in the reservation transaction. It validates Plan owner and digest, Run owner/Plan membership, full Step manifest, Action ID/version/input digest, immutable TargetSnapshot owner/canonical digest and all eight TargetIdentity fields. The durable Attempt snapshot must match Step/Action/input and the recorded reservation row (Attempt ID/number, worker, fencing token, intent timestamp); already-dispatched or completed Attempts are rejected. The read is non-locking to preserve Budget → Run → Step → Attempt lock order. Budget fixtures now create a committed Plan and immutable TargetSnapshot rather than synthetic Plan IDs.
 - `ReserveInTransaction`, `SettleInTransaction` and `ConsumeAttemptInTransaction` remain caller-owned and savepoint-atomic; no nested transaction or commit is opened. `ConsumeAttemptInTransaction` now returns `AttemptConsumptionFresh` or `AttemptConsumptionReplay` from `SettlementReceipt.Replayed`; the caller must treat Replay as acknowledgement only, commit before invoking Runner, and classify an ambiguous outer commit as Unknown (never Fresh).
 - `SettlementReceipt.Replayed` is set only when all requested reservations were already in the requested state.
 - `SettlementUnknown`: Action-attempt reservation becomes `Consumed`; Concurrent Run capacity remains `HeldUnknown`. `SettlementReconciledNotDispatched` never refunds a committed Action attempt.
@@ -54,19 +54,22 @@ Implemented:
 - StopCriteria counts the latest outcome version per Step, not Attempts. A later resolved/reconciled version supersedes an earlier Unknown/Failed in the rolling count. A stop latch already tripped remains monotonic for that rollout revision.
 - The window uses PostgreSQL `clock_timestamp()` and half-open `(now-window, now]`. Outcome and stop rows are bound by composite FK to the exact rollout history revision.
 - `GuardDispatchTx` denies dispatch when the current rollout revision has a durable stop latch. Outcome/reconciliation writers do not call `GuardDispatchTx` and remain able to persist outcomes while Kill Switch is active.
-- `RunRepository.TransitionStepWithRollout` and `ReconcileInterruptedWithRollout` take the rollout advisory lock before command/Run/Step locks, verify a server-owned `RolloutBinding` against Plan digest and exact Step/action/target/identity bindings, then persist outcome version with Step CAS in one transaction.
-- Stop/outcome tables remain in `internal/pgstore/proposals/lane_c_autonomy_controls.proposal.up.sql`; no active migration number was allocated.
+- - Run and Step JSON snapshots now persist durable Rollout Binding. Run stores DeploymentID/OrganizationID/ClusterID/Revision and its existing PlanDigest; each Step stores the full RolloutBinding including Action ID/version, full eight-field TargetRef, TargetSnapshot ref/digest and identity binding ref/digest. No SQL schema change was needed.
+- Generic TransitionStep / ReconcileInterrupted and rollout-aware variants share one transaction-local resolver. It validates Run/Step snapshots, the immutable Step manifest, committed Plan, Action ordinal/version, immutable TargetSnapshot owner/digest and exact TargetRef. It reads durable binding before the rollout advisory lock and revalidates after Run/Step row locks; caller nil never means ordinary Run.
+- Missing, partial, corrupted or mismatched binding fails closed. Removing both Run and Step binding fields without changing the original manifest digest is detected by manifest verification. Existing Phase 5 snapshots retain the legacy manifest encoding when no rollout binding exists.
+- Generic and rollout-aware transitions write the Step outcome and StopCriteria in the same transaction. Generic ReconcileInterrupted discovers the durable binding and records terminal outcome/stop latch. A rollout-bound transition to executing is refused until a same-transaction GuardDispatchTx boundary can supply DispatchFacts, ControlsProof and DispatchAuditTrust; this prevents generic API dispatch bypass and does not start Lane D.
+- Stop/outcome tables remain in internal/pgstore/proposals/lane_c_autonomy_controls.proposal.up.sql; no active migration number was allocated.
 
 Tests added:
 
-- terminal Step threshold and dispatch denial;
-- duplicate Step replay counted once;
-- conflicting same-version replay rejected;
-- latest Step outcome version supersedes prior Unknown;
-- cross-connection dispatch/outcome advisory-lock serialization;
-- rollout-aware Step transition and interrupted-dispatch reconciliation integration paths.
+- generic TransitionStep auto-discovers durable binding and writes the rollout outcome;
+- generic ReconcileInterrupted records Unknown and trips StopCriteria stop latch;
+- missing Step binding, missing Run binding, missing both, revision mismatch and damaged TargetRef fail closed;
+- rollout-bound StepExecuting is refused without GuardDispatchTx and causes no Step mutation/outcome;
+- ordinary Phase 5 Run uses the legacy manifest and generic transition path;
+- existing terminal Step threshold, duplicate replay, latest outcome, and cross-connection rollout-lock tests remain.
 
-Lane D must construct `RolloutBinding` from the server-validated committed Plan and use `TransitionStepWithRolloutTx` / `ReconcileInterruptedWithRolloutTx` for every Step transition/reconciliation belonging to a rollout, in the same tx as guard, revision validation, budget and CAS. **Unresolved blocker:** generic `TransitionStep` / `ReconcileInterrupted` paths still accept a nil rollout binding. The repository does not yet persist/derive a trusted rollout binding from the committed Plan for those generic entry points. Until that binding can be derived transactionally, these APIs must not be used for rollout-bound Runs; Lane D integration remains fail-closed. The existence of rollout-aware variants alone does not close this bypass.
+Production call sites in internal/run/engine/domainrepo/repository.go and recovery.go continue to use generic repository interfaces. They now pass through the same durable resolver automatically. The dispatch transition remains refused for rollout-bound Runs until Lane D supplies the required guard proof in the same caller-owned tx; no Production Action allowlist or Kubernetes side effect was added.
 
 ## Shared organization revision fence — writer inventory
 
@@ -84,11 +87,16 @@ Application writers explicitly pre-lock the fence in:
 - `internal/pgstore/identity.go` and `authorization.go`: Identity, credential binding, Grant and Delegation mutations already take the fence before row locks.
 - `internal/pgstore/trigger.go`: Source mutation takes the Organization fence before Source/principal rows.
 
-Database BEFORE triggers remain the pre-write fence for cluster credentials, principal credentials, Argo tokens, memberships, group mappings and other trigger-owned writers. AFTER-trigger-backed writers listed above now also pre-lock in the application transaction; the trigger advances the revision once in that same transaction. Plan commit continues to lock the fence and revalidate the exact revision vector. This is an inventory of known writers, not proof that every Plan-vector writer is covered: D0 acceptance remains blocked until all write paths (including raw SQL, triggers, maintenance and future writers) are audited and PostgreSQL concurrency tests prove the common fence boundary.
+Database trigger inventory and serialization coverage:
 
-Plan-vector source domains checked: Policy/Profile/Binding (`autonomy_heads`), Organization/Team/User/Membership/Group mapping, Cluster and TargetGroup ownership/snapshot, technical Identity and credential bindings, Cluster/Principal credentials, Authorization Grants/Delegations, Trigger Source. Built-in Action catalog versions are code/catalog revisions rather than mutable Organization rows.
+- BEFORE trigger writers: memberships, group_mappings and helm_repositories use kubron_fence_team_owned_row_change; cluster_credentials, argo_tokens and principal_credentials use kubron_fence_cluster_owned_row_change.
+- AFTER trigger writers: target_groups, autonomy_heads, clusters, technical_identities, identity_credential_bindings, authorization_grants and authorization_delegations use kubron_fence_row_change. Users and Teams have security/ownership triggers. Organizations use a dedicated AFTER INSERT / BEFORE DELETE lifecycle trigger.
+- Trigger Source has trigger_sources_revision_fence in the existing non-active proposal migration-proposals/0032_trigger_ingress.up.sql; PutSource also takes the fence FOR UPDATE, while ValidateProcessingContextTx takes FOR SHARE and holds Source/principal/inbox locks through Plan commit. Trigger inbox receipt changes are not Plan-vector facts.
+- Cascades: Organization/Team/Cluster parent triggers advance the fence; child trigger functions skip only cascade DELETE paths where the parent owner is already invisible. Unknown owner on INSERT/UPDATE raises an error. Parent deletes and their cascades are part of the same PostgreSQL transaction.
+- Maintenance and reconciliation re-encryption update cluster_credentials, argo_tokens or principal_credentials and therefore execute the same DB triggers. TargetSnapshot publication takes the fence FOR SHARE; snapshots are immutable and UPDATE/DELETE are rejected. New snapshots do not change a Plan that references a fixed SnapshotRef+digest.
+- Critical Audit intent/outcome rows are append-only and immutable. Action catalog is code/catalog version. External Kubernetes RBAC/provider facts are outside PostgreSQL and require bounded-age preflight; they cannot be covered by the Organization fence.
 
-External Kubernetes RBAC/provider state is not protected by a PostgreSQL fence. Lane D must use a fresh bounded-age preflight bound to exact principal/cluster/action and fail closed when missing or stale. A Plan-time result alone is insufficient.
+PostgreSQL concurrency tests use separate connections and hold each trigger writer transaction open while CommitPlan attempts the same Organization fence. The commit must block; after the writer commits, Plan commit must observe the advanced fence and return conflict. The writer matrix covers target_groups, autonomy_heads, users, teams, memberships, group_mappings, helm_repositories, clusters, cluster_credentials, argo_tokens, technical_identities, identity_credential_bindings, authorization_grants, authorization_delegations and principal_credentials. A missing fence row is tested as fail-closed. Existing SQL trigger and cascade tests complement this concurrency matrix.
 
 ## Lock and transaction contract for Lane D
 
@@ -114,16 +122,24 @@ External Kubernetes RBAC/provider state is not protected by a PostgreSQL fence. 
 - `go vet -mod=vendor` passed for the same affected packages.
 - `go build -mod=vendor ./cmd/kubron-server` passed after temporarily supplying an empty `frontend/dist` embed directory; the generated binary was removed. Actual frontend assets were not built.
 - Full `go test ./internal/...` and race-enabled tests exceeded the available command time limit; they are not reported as passing.
-- The commits adding typed consume outcomes, source-retry ordering, and tenant-scoped Critical Audit lookups have not been tested locally. Per current implementation request, CI is the validation environment for these changes.
-- PostgreSQL integration/concurrency tests on the new revision are required in CI, including replay after Source mutation/disable, cross-tenant Critical Audit outcome isolation, fresh-vs-replay consume, no duplicate debit, and concurrent reservation/dispatch cases.
+- The current D0 implementation adds PostgreSQL tests for authoritative reservation identity, durable rollout binding and generic API enforcement, plus a writer-by-writer Organization fence concurrency matrix. Their execution result is pending the latest CI run.
+- PostgreSQL integration/concurrency tests on the current HEAD must pass, including Source mutation/disable and cross-tenant Critical Audit isolation, fresh-vs-replay consume, authoritative Plan/Step/Attempt/Target identity, generic rollout transition/reconciliation and StopCriteria, the complete SQL writer concurrency matrix, and missing-fence fail-closed.
 - Frontend tests/lint/i18n were not run because `frontend/node_modules` is not present in the supplied archive.
+
+## P1 state at this revision
+
+1. **Durable Rollout Binding / generic API bypass:** implementation and PostgreSQL tests added. Durable JSON snapshots, shared resolver, committed Plan/TargetSnapshot verification, generic outcome/StopCriteria recording, Phase 5 legacy manifest compatibility, and fail-closed dispatch refusal are in code. CI execution is pending.
+2. **Authoritative Budget identity:** implementation and PostgreSQL tests added. Reservation now validates committed Plan, Run/Step manifest, Action ID/version, TargetSnapshot and all eight TargetIdentity fields, Attempt snapshot and recorded reservation before insert. Tests cover each Action/Target component and mismatched Plan/Run/Step/Attempt/tenant/digest plus corrupted snapshots. CI execution is pending.
+3. **Organization Revision Fence inventory:** writer inventory and PostgreSQL independent-connection concurrency tests added for all identified trigger writers; missing fence fails closed. Trigger Source is separately fenced by Go and its existing proposal trigger; immutable TargetSnapshots and append-only Audit are documented as non-mutating sources. CI execution is pending.
+
+No P1 is declared closed until its PostgreSQL tests pass on the current HEAD and the full CI/race/CodeQL/DCO checks are green.
 
 ## Remaining gates before merge / Lane D
 
 1. Architect reviews ADR-0074 and the lock/transaction contracts.
 2. CI runs all PostgreSQL integration tests on independent connections, including source mutation/revoke/restart/fencing, last-unit budget contention, ambiguous commit/readback, rollout StopCriteria, lock-order and deadlock tests.
 3. Full Go tests, race tests, frontend build/tests, i18n/lint and repository CI pass.
-4. Before Lane D: complete the committed-Plan reservation identity check (Action ID+version and all eight TargetIdentity fields in the same transaction), prevent generic Run APIs from bypassing rollout StopCriteria, and prove the full Organization revision-fence writer inventory.
+4. Keep Lane D blocked until all three P1s below are closed by implementation/tests and current-head CI is green. Rollout-bound dispatch remains intentionally refused until Lane D provides the final GuardDispatchTx boundary.
 5. Lane D consumes the typed Trigger context, DB-clock budget API and rollout-aware Step APIs; no Plan/dispatch integration is claimed by D0.
 
 No production Autonomous dispatch or Action allowlist change was made.
