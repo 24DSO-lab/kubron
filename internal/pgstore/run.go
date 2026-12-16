@@ -1247,6 +1247,13 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
+	// A rollout-bound Run cannot cross the dispatch boundary through this repository
+	// API: this layer has no DispatchFacts/ControlsProof/AuditTrust with which to run
+	// GuardDispatchTx. Lane D must provide that same-tx guard boundary; D0 refuses
+	// dispatch rather than letting a direct generic or rollout-aware call skip it.
+	if binding != nil && tr.Target() == runDomain.StepExecuting {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalidTransition
+	}
 	// Recovery states must go through ReconcileInterrupted, which validates the
 	// reconciliation fence and durable evidence as one operation. The generic
 	// transition path must never be able to bypass that contract.
