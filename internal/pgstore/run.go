@@ -153,6 +153,43 @@ func checkStepScope(v runDomain.Step, owner runDomain.OwnerScope, id runDomain.S
 	return nil
 }
 
+func actionTargetFieldsMatch(action plan.ActionInput, clusterID, apiGroup, apiVersion, kind, resource, namespace, name, uid string) bool {
+	var inputs map[string]any
+	if len(action.CanonicalInputs) == 0 || json.Unmarshal(action.CanonicalInputs, &inputs) != nil { return false }
+	fields := inputs
+	if nested, ok := inputs["target"].(map[string]any); ok {
+		merged := make(map[string]any, len(inputs)+len(nested))
+		for k, v := range inputs { merged[k] = v }
+		for k, v := range nested { merged[k] = v }
+		fields = merged
+	}
+	read := func(keys ...string) (string, bool) {
+		for _, key := range keys {
+			if value, exists := fields[key]; exists {
+				text, ok := value.(string)
+				if !ok { return "", false }
+				if text != "" { return text, true }
+			}
+		}
+		return "", true
+	}
+	checks := []struct { expected string; keys []string }{
+		{clusterID, []string{"cluster_id", "clusterId"}},
+		{apiGroup, []string{"api_group", "apiGroup", "group"}},
+		{apiVersion, []string{"api_version", "apiVersion", "version"}},
+		{kind, []string{"kind"}},
+		{resource, []string{"api_resource", "apiResource", "resource"}},
+		{namespace, []string{"namespace"}},
+		{name, []string{"name"}},
+		{uid, []string{"uid"}},
+	}
+	for _, check := range checks {
+		actual, valid := read(check.keys...)
+		if !valid || (actual != "" && actual != check.expected) { return false }
+	}
+	return true
+}
+
 func validateCommittedStepIdentity(p plan.Plan, action plan.ActionInput, step runDomain.Step) error {
 	var input map[string]any
 	if len(action.CanonicalInputs) > 0 {
@@ -223,6 +260,10 @@ func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain
 		runDomain.Digest(action.InputDigest) != step.InputDigest() ||
 		committed.Payload.Target.SnapshotRef != binding.TargetBindingRef ||
 		committed.Payload.Target.SnapshotDigest != binding.TargetBindingDigest {
+		return nil, runDomain.ErrUnavailable
+	}
+	if !actionTargetFieldsMatch(action, binding.Target.ClusterID, binding.Target.APIGroup, binding.Target.APIVersion,
+		binding.Target.Kind, binding.Target.APIResource, binding.Target.Namespace, binding.Target.Name, binding.Target.UID) {
 		return nil, runDomain.ErrUnavailable
 	}
 	if validateCommittedStepIdentity(committed, action, step) != nil { return nil, runDomain.ErrUnavailable }
