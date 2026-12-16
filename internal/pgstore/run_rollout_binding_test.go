@@ -120,9 +120,19 @@ func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testi
 	stepRaw, err := json.Marshal(snap)
 	if err != nil { t.Fatal(err) }
 	if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET state=$2,version=2,attempt=1,updated_at=$3,snapshot=$4::jsonb WHERE step_id=$1`, string(stepID), string(snap.State), snap.UpdatedAt, string(stepRaw)); err != nil { t.Fatal(err) }
+	var runRaw []byte
+	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil { t.Fatal(err) }
+	var runSnap runDomain.RunSnapshot
+	if json.Unmarshal(runRaw, &runSnap) != nil { t.Fatal("decode Run snapshot") }
+	runSnap.State = runDomain.RunRunning
+	runSnap.Version = 2
+	runSnap.UpdatedAt = snap.UpdatedAt
+	runRaw, err = json.Marshal(runSnap)
+	if err != nil { t.Fatal(err) }
+	if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET state=$2,version=2,updated_at=$3,snapshot=$4::jsonb WHERE run_id=$1`, string(runID), string(runSnap.State), runSnap.UpdatedAt, string(runRaw)); err != nil { t.Fatal(err) }
 	repo, err := s.RunRepository()
 	if err != nil { t.Fatal(err) }
-	cmd := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 1, ExpectedStepVersion: 2,
+	cmd := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 2,
 		LeaseRevision: 2, CommandID: "generic-rollout-reconcile", WorkerID: "reconcile-worker", FencingToken: 2,
 		EvidenceRef: "unknown-evidence", AuditEventID: "audit-unknown", Outcome: runDomain.StepUnknown,
 		ReasonCode: "dispatch_unknown", ReconciledAt: now}
