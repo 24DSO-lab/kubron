@@ -148,10 +148,17 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 	charges := append([]guardrails.BudgetCharge(nil), cmd.Charges...)
 	sort.Slice(charges, func(i, j int) bool { return budgetChargeKey(charges[i]) < budgetChargeKey(charges[j]) })
 	out := guardrails.ReservationReceipt{}
+	runOwner, ownerErr := durableBudgetRunOwner(ctx, tx, cmd.KeyBase.OrganizationID, cmd.KeyBase.RunID)
+	if ownerErr != nil { return guardrails.ReservationReceipt{}, ownerErr }
+	if cmd.KeyBase.RunOwner != (autonomy.OwnerScope{}) && cmd.KeyBase.RunOwner != runOwner {
+		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
+	}
+	baseKey := cmd.KeyBase
+	baseKey.RunOwner = runOwner
 	keys := make([]guardrails.ReservationKey, len(charges))
 	existing := 0
 	for i, c := range charges {
-		keys[i] = reservationKey(cmd.KeyBase, c.Rule, cmd.Action, targetDigest)
+		keys[i] = reservationKey(baseKey, c.Rule, cmd.Action, targetDigest)
 		if c.Rule.Dimension == autonomy.BudgetActionAttempts {
 			if err := validateDurableAttemptIdentity(ctx, tx, keys[i], cmd.Target); err != nil {
 				return guardrails.ReservationReceipt{}, err
@@ -773,8 +780,22 @@ func loadBudgetReservation(ctx context.Context, q interface {
 	}
 	return true, nil
 }
+func durableBudgetRunOwner(ctx context.Context, tx pgx.Tx, organizationID, runID string) (autonomy.OwnerScope, error) {
+	if tx == nil || organizationID == "" || runID == "" { return autonomy.OwnerScope{}, guardrails.ErrInvalid }
+	var raw []byte
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, runID).Scan(&raw); err != nil {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
+	var snapshot runDomain.RunSnapshot
+	if json.Unmarshal(raw, &snapshot) != nil { return autonomy.OwnerScope{}, guardrails.ErrInvalid }
+	run, err := runDomain.RestoreRun(snapshot)
+	if err != nil || run.ID() != runDomain.RunID(runID) || run.Owner().OrganizationID != organizationID {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
+	return autonomy.OwnerScope{Kind: autonomy.OwnerKind(run.Owner().Kind), OrganizationID: run.Owner().OrganizationID, TeamID: run.Owner().TeamID}, nil
+}
+
 func reservationKey(base guardrails.ReservationKey, rule autonomy.BudgetRule, action autonomy.ActionRef, targetDigest string) guardrails.ReservationKey {
-	base.RunOwner = base.Owner
 	base.Owner = rule.Owner
 	base.Action = action
 	base.TargetDigest = targetDigest
