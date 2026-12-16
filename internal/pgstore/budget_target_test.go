@@ -6,6 +6,7 @@ package pgstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -82,8 +83,10 @@ func TestPostgresReserveRejectsTargetWithoutUID(t *testing.T) {
 
 func TestPostgresTargetGroupBudgetRequiresTrustedEvidence(t *testing.T) {
 	e := newBudgetEnv(t)
+	attemptSequence := 0
 	group := func(mutate func(*guardrails.ReservationCommand)) guardrails.ReservationCommand {
-		cmd := e.attempts(t, "group-attempts", 3, "attempt-1")
+		attemptSequence++
+		cmd := e.attempts(t, "group-attempts", 3, fmt.Sprintf("attempt-%d", attemptSequence))
 		cmd.Charges[0].Rule.Scope = autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: cmd.KeyBase.OrganizationID, TargetGroupID: "group-1"}
 		ev, err := guardrails.NewTargetGroupEvidence(cmd.KeyBase.OrganizationID, "group-1", 4, cmd.Target, cmd.KeyBase.PlanID, cmd.PlanDigest)
 		if err != nil {
