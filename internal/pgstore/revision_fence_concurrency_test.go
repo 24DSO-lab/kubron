@@ -98,7 +98,7 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 	for i, writer := range writers {
 		t.Run(writer.name, func(t *testing.T) {
 			ctx := context.Background()
-			s := newTestStore(t, keyString("fence-concurrency-"+writer.name))
+			s := newTestStore(t, keyString("fence"))
 			id := fmt.Sprintf("fence-writer-%02d", i)
 			p, owner, requestDigest := pgPlanFixture(t, s, id, "audit-"+id)
 			appendPlanIntentForTeam(t, s, owner.TeamID, p.AuditEventID, p.ID, requestDigest, "plan-commit", "plan", p.ID, "initiator", p.CommittedAt)
