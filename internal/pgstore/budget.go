@@ -17,6 +17,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 )
@@ -150,7 +153,7 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 	for i, c := range charges {
 		keys[i] = reservationKey(cmd.KeyBase, c.Rule, cmd.Action, targetDigest)
 		if c.Rule.Dimension == autonomy.BudgetActionAttempts {
-			if err := validateDurableAttemptIdentity(ctx, tx, keys[i]); err != nil {
+			if err := validateDurableAttemptIdentity(ctx, tx, keys[i], cmd.Target); err != nil {
 				return guardrails.ReservationReceipt{}, err
 			}
 		}
@@ -394,28 +397,118 @@ func (r *BudgetRepositories) Settle(ctx context.Context, cmd guardrails.Settleme
 // Attempt ID. The Attempt row is immutable and must already exist in the caller's
 // transaction; the read is deliberately non-locking so Budget -> Run -> Step ->
 // Attempt remains the global lock order.
-func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrails.ReservationKey) error {
-	if key.RunOwner.Validate() != nil {
+func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrails.ReservationKey, requested guardrails.TargetIdentity) error {
+	if tx == nil || key.RunOwner.Validate() != nil || requested.Validate() != nil ||
+		key.OrganizationID != key.RunOwner.OrganizationID || key.PlanDigest == "" {
 		return guardrails.ErrInvalid
 	}
-	var count int
-	err := tx.QueryRow(ctx, `SELECT count(*) FROM durable_attempts a
-		JOIN durable_attempt_reservations ar ON ar.step_id=a.step_id AND ar.attempt_id=a.attempt_id
-			AND ar.attempt_number=a.attempt_number AND ar.fencing_token=a.fencing_token AND ar.status='recorded'
-		JOIN durable_steps s ON s.step_id=a.step_id
-		JOIN durable_runs r ON r.owner_scope_key=s.owner_scope_key AND r.run_id=s.run_id
-		WHERE a.attempt_id=$1 AND a.step_id=$2 AND s.run_id=$3
-		AND s.owner_kind=$4 AND s.owner_org_id=$5 AND COALESCE(s.owner_team_id,'')=$6
-		AND r.owner_kind=$4 AND r.owner_org_id=$5 AND COALESCE(r.owner_team_id,'')=$6
-		AND r.plan_id=$7 AND r.snapshot->>'plan_digest'=$8`,
-		key.AttemptID, key.StepID, key.RunID, string(key.RunOwner.Kind), key.RunOwner.OrganizationID, key.RunOwner.TeamID, key.PlanID, key.PlanDigest).Scan(&count)
-	if err != nil {
-		return guardrails.ErrUnavailable
+	kind, team := string(key.RunOwner.Kind), key.RunOwner.TeamID
+	var planRaw []byte
+	err := tx.QueryRow(ctx, `SELECT document FROM committed_plans
+		WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4`,
+		key.RunOwner.OrganizationID, kind, team, key.PlanID).Scan(&planRaw)
+	if err != nil { return guardrails.ErrInvalid }
+	committed, err := decodePlan(planRaw)
+	if err != nil || !committed.Owner.Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) ||
+		committed.Owner.OrganizationID != key.OrganizationID || committed.ID != key.PlanID || committed.Digest != key.PlanDigest {
+		return guardrails.ErrInvalid
 	}
-	if count != 1 {
+
+	scopeKey := budgetOwnerKey(key.RunOwner.Kind, key.RunOwner.OrganizationID, key.RunOwner.TeamID)
+	var runRaw, stepRaw, attemptRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2`, scopeKey, key.RunID).Scan(&runRaw); err != nil {
+		return guardrails.ErrInvalid
+	}
+	var runSnapshot runDomain.RunSnapshot
+	if json.Unmarshal(runRaw, &runSnapshot) != nil { return guardrails.ErrInvalid }
+	run, err := runDomain.RestoreRun(runSnapshot)
+	if err != nil || !run.Owner().Equal(key.RunOwner) || run.ID() != runDomain.RunID(key.RunID) ||
+		run.PlanID() != key.PlanID || string(run.PlanDigest()) != key.PlanDigest ||
+		!containsRunStep(run.StepIDs(), runDomain.StepID(key.StepID)) {
+		return guardrails.ErrInvalid
+	}
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3`,
+		scopeKey, key.RunID, key.StepID).Scan(&stepRaw); err != nil { return guardrails.ErrInvalid }
+	var stepSnapshot runDomain.StepSnapshot
+	if json.Unmarshal(stepRaw, &stepSnapshot) != nil { return guardrails.ErrInvalid }
+	step, err := runDomain.RestoreStep(stepSnapshot)
+	if err != nil || !step.Owner().Equal(key.RunOwner) || step.RunID() != run.ID() ||
+		step.ID() != runDomain.StepID(key.StepID) || step.Ordinal() >= uint32(len(committed.Payload.Operation.Actions)) {
+		return guardrails.ErrInvalid
+	}
+	action := committed.Payload.Operation.Actions[step.Ordinal()]
+	if action.Action.ID != key.Action.ID || action.Action.Version != key.Action.Version ||
+		step.ActionID() != action.Action.ID || step.ActionVersion() != action.Action.Version ||
+		step.InputDigest() != runDomain.Digest(action.InputDigest) {
+		return guardrails.ErrInvalid
+	}
+	if step.TargetBindingRef() != committed.Payload.Target.SnapshotRef ||
+		string(step.TargetBindingDigest()) != committed.Payload.Target.SnapshotDigest ||
+		step.ClusterID() != requested.ClusterID {
+		return guardrails.ErrInvalid
+	}
+
+	// Resolve the exact immutable TargetSnapshot named by the committed Plan. A digest
+	// match is necessary but never substitutes for comparing all eight identity fields.
+	var snapshotRaw []byte
+	var snapshotID, ownerKind, ownerOrg, ownerTeam string
+	if err := tx.QueryRow(ctx, `SELECT id,owner_kind,owner_org_id,owner_team_id,doc FROM target_snapshots WHERE id=$1`,
+		committed.Payload.Target.SnapshotRef).Scan(&snapshotID, &ownerKind, &ownerOrg, &ownerTeam, &snapshotRaw); err != nil {
+		return guardrails.ErrInvalid
+	}
+	var snapshot target.TargetSnapshot
+	if !strictJSON(snapshotRaw, &snapshot) || snapshot.Validate() != nil ||
+		snapshot.ID != snapshotID || snapshot.ID != committed.Payload.Target.SnapshotRef ||
+		string(snapshot.Owner.Kind) != ownerKind || snapshot.Owner.OrgID != ownerOrg || snapshot.Owner.TeamID != ownerTeam ||
+		snapshot.Owner.OrgID != key.RunOwner.OrganizationID || string(snapshot.Owner.Kind) != string(key.RunOwner.Kind) ||
+		snapshot.Owner.TeamID != key.RunOwner.TeamID {
+		return guardrails.ErrInvalid
+	}
+	canonical, err := json.Marshal(snapshot.Canonical())
+	if err != nil || plan.Digest(canonical) != committed.Payload.Target.SnapshotDigest {
+		return guardrails.ErrInvalid
+	}
+	matches := 0
+	for _, resolved := range snapshot.Targets {
+		identity := resolved.Identity
+		if identity.ClusterID == requested.ClusterID && identity.Group == requested.APIGroup &&
+			identity.Version == requested.APIVersion && identity.Kind == requested.Kind &&
+			identity.Resource == requested.APIResource && identity.Namespace == requested.Namespace &&
+			identity.Name == requested.Name && identity.UID == requested.UID {
+			matches++
+		}
+	}
+	if matches != 1 { return guardrails.ErrInvalid }
+	targetDigest, err := requested.Digest()
+	if err != nil || targetDigest != key.TargetDigest { return guardrails.ErrInvalid }
+
+	// The durable Attempt and its recorded lease reservation must agree on every
+	// identity-bearing field before the first budget reservation is inserted.
+	var attemptNumber, attemptFence, reservedNumber, reservedFence int64
+	var reservationStatus, reservedWorker string
+	err = tx.QueryRow(ctx, `SELECT a.snapshot,a.attempt_number,a.fencing_token,ar.attempt_number,ar.fencing_token,ar.status,ar.worker_id
+		FROM durable_attempts a
+		JOIN durable_attempt_reservations ar ON ar.step_id=a.step_id AND ar.attempt_id=a.attempt_id
+		WHERE a.attempt_id=$1 AND a.step_id=$2`, key.AttemptID, key.StepID).
+		Scan(&attemptRaw, &attemptNumber, &attemptFence, &reservedNumber, &reservedFence, &reservationStatus, &reservedWorker)
+	if err != nil { return guardrails.ErrInvalid }
+	var attemptSnapshot runDomain.AttemptSnapshot
+	if json.Unmarshal(attemptRaw, &attemptSnapshot) != nil { return guardrails.ErrInvalid }
+	attempt, err := runDomain.RestoreAttempt(attemptSnapshot)
+	if err != nil || attempt.ID() != runDomain.AttemptID(key.AttemptID) ||
+		attempt.StepID() != step.ID() || int64(attempt.Number()) != attemptNumber ||
+		attempt.Number() != step.Attempt() || attempt.ActionID() != action.Action.ID ||
+		attempt.ActionVersion() != action.Action.Version || attempt.InputDigest() != step.InputDigest() ||
+		int64(attempt.FencingToken()) != attemptFence || attemptNumber != reservedNumber ||
+		attemptFence != reservedFence || reservationStatus != "recorded" || reservedWorker != string(attempt.WorkerID()) {
 		return guardrails.ErrInvalid
 	}
 	return nil
+}
+
+func containsRunStep(ids []runDomain.StepID, wanted runDomain.StepID) bool {
+	for _, id := range ids { if id == wanted { return true } }
+	return false
 }
 
 // usageRowPredicate addresses exactly one autonomy_budget_usage row (its primary key).
