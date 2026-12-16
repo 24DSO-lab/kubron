@@ -471,14 +471,16 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	// Resolve the exact immutable TargetSnapshot named by the committed Plan. A digest
 	// match is necessary but never substitutes for comparing all eight identity fields.
 	var snapshotRaw []byte
-	var snapshotID, ownerKind, ownerOrg, ownerTeam string
-	if err := tx.QueryRow(ctx, `SELECT id,owner_kind,owner_org_id,owner_team_id,doc FROM target_snapshots WHERE id=$1`,
-		committed.Payload.Target.SnapshotRef).Scan(&snapshotID, &ownerKind, &ownerOrg, &ownerTeam, &snapshotRaw); err != nil {
+	var snapshotID, groupID, ownerKind, ownerOrg, ownerTeam string
+	var groupRevision int64
+	if err := tx.QueryRow(ctx, `SELECT id,group_id,group_revision,owner_kind,owner_org_id,owner_team_id,doc FROM target_snapshots WHERE id=$1`,
+		committed.Payload.Target.SnapshotRef).Scan(&snapshotID, &groupID, &groupRevision, &ownerKind, &ownerOrg, &ownerTeam, &snapshotRaw); err != nil {
 		return guardrails.ErrInvalid
 	}
 	var snapshot target.TargetSnapshot
 	if !strictJSON(snapshotRaw, &snapshot) || snapshot.Validate() != nil ||
-		snapshot.ID != snapshotID || snapshot.ID != committed.Payload.Target.SnapshotRef ||
+		snapshot.ID != snapshotID || snapshot.ID != committed.Payload.Target.SnapshotRef || snapshot.GroupID != groupID || int64(snapshot.GroupRevision) != groupRevision ||
+		snapshot.GroupID != committed.Payload.Target.TargetGroupID || snapshot.GroupRevision != committed.Payload.Target.TargetGroupRevision ||
 		string(snapshot.Owner.Kind) != ownerKind || snapshot.Owner.OrgID != ownerOrg || snapshot.Owner.TeamID != ownerTeam ||
 		snapshot.Owner.OrgID != key.RunOwner.OrganizationID || string(snapshot.Owner.Kind) != string(key.RunOwner.Kind) ||
 		snapshot.Owner.TeamID != key.RunOwner.TeamID {
