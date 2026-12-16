@@ -150,6 +150,10 @@ func TestPostgresRolloutBindingCorruptionFailsClosedAndPhase5RemainsCompatible(t
 		{"missing-run-binding", func(t *testing.T, s *Store, _ runDomain.OwnerScope, runID runDomain.RunID, _ runDomain.StepID, _ autonomy.RolloutBinding) {
 			_, err := s.pool.Exec(context.Background(), `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID)); if err != nil { t.Fatal(err) }
 		}},
+		{"missing-both-bindings", func(t *testing.T, s *Store, _ runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID, _ autonomy.RolloutBinding) {
+			if _, err := s.pool.Exec(context.Background(), `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID)); err != nil { t.Fatal(err) }
+			if _, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID)); err != nil { t.Fatal(err) }
+		}},
 		{"revision-mismatch", func(t *testing.T, s *Store, _ runDomain.OwnerScope, _ runDomain.RunID, stepID runDomain.StepID, b autonomy.RolloutBinding) {
 			b.Revision++
 			encoded, _ := json.Marshal(b)
