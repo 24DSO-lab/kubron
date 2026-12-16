@@ -838,7 +838,7 @@ func RecordRolloutStepOutcomeTx(ctx context.Context, tx pgx.Tx, scope autonomy.R
 			SELECT DISTINCT ON(step_id) step_id,outcome,recorded_at FROM autonomy_rollout_step_outcomes
 			WHERE scope_key=$1 AND rollout_revision=$2 ORDER BY step_id,outcome_version DESC)
 		SELECT count(*) FILTER (WHERE outcome='failed'), count(*) FILTER (WHERE outcome='unknown')
-		FROM latest WHERE recorded_at > $3 - make_interval(secs => $4::double precision) AND recorded_at <= $3`,
+		FROM latest WHERE recorded_at > ($3::timestamptz - make_interval(secs => $4::double precision)) AND recorded_at <= $3::timestamptz`,
 		scope.Key(), int64(expectedRevision), now, float64(record.Config.Stop.WindowSeconds)).Scan(&failed, &unknown); err != nil {
 		return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
 	}
