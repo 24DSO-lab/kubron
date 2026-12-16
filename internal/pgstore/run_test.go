@@ -53,12 +53,10 @@ func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID,
 		ClusterID string
 		IdentityRef string
 		IdentityDigest runDomain.Digest
-		RolloutBinding *autonomy.RolloutBinding
 	}{{
 		ID: string(stepSnap.ID), Ordinal: stepSnap.Ordinal, ActionID: stepSnap.ActionID, ActionVersion: stepSnap.ActionVersion,
 		InputDigest: stepSnap.InputDigest, TargetRef: stepSnap.TargetBindingRef, TargetDigest: stepSnap.TargetBindingDigest,
 		ClusterID: stepSnap.ClusterID, IdentityRef: stepSnap.IdentityBindingRef, IdentityDigest: stepSnap.IdentityBindingDigest,
-		RolloutBinding: nil,
 	}})
 	if err != nil { t.Fatal(err) }
 	manifestSum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), manifestBody...))
