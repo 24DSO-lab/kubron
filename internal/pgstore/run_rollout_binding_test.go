@@ -189,3 +189,32 @@ func TestPostgresRolloutBindingCorruptionFailsClosedAndPhase5RemainsCompatible(t
 		t.Fatalf("ordinary Phase 5 Run should retain generic transition behavior, got %v", err)
 	}
 }
+
+func TestPostgresRolloutBoundRunCannotCrossDispatchBoundaryWithoutGuard(t *testing.T) {
+	s := newControlsStore(t)
+	owner, runID, stepID := insertRunFixture(t, s)
+	rollout := setCanary(t, s, rolloutFactsForFixture(s), 0)
+	binding := bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
+	repo, err := s.RunRepository()
+	if err != nil { t.Fatal(err) }
+	claim := runDomain.ClaimStepCommand{Owner: owner, RunID: runID, StepID: stepID, WorkerID: "rollout-worker",
+		ExpectedVersion: 1, CommandID: "rollout-claim", LeaseDuration: 30*time.Second, Purpose: runDomain.LeaseExecution}
+	claim.CommandDigest, err = runDomain.ClaimStepCommandDigest(claim)
+	if err != nil { t.Fatal(err) }
+	claimed, err := repo.ClaimStep(context.Background(), claim)
+	if err != nil { t.Fatal(err) }
+	tr, err := runDomain.NewStepTransition(runDomain.StepExecuting, "", time.Now().UTC())
+	if err != nil { t.Fatal(err) }
+	cmd := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: claimed.Step().Version(),
+		CommandID: "rollout-direct-dispatch", WorkerID: claimed.Lease().Owner(), FencingToken: claimed.Lease().FencingToken(),
+		LeaseRevision: claimed.Lease().Revision(), Transition: tr}
+	cmd.CommandDigest, err = runDomain.TransitionStepCommandDigest(cmd)
+	if err != nil { t.Fatal(err) }
+	if _, err := repo.TransitionStep(context.Background(), cmd); !errors.Is(err, runDomain.ErrInvalidTransition) {
+		t.Fatalf("rollout dispatch without GuardDispatchTx must fail closed, got %v", err)
+	}
+	var outcomes int
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_rollout_step_outcomes WHERE scope_key=$1 AND rollout_revision=$2 AND run_id=$3 AND step_id=$4`,
+		binding.Scope.Key(), int64(binding.Revision), string(runID), string(stepID)).Scan(&outcomes); err != nil { t.Fatal(err) }
+	if outcomes != 0 { t.Fatalf("unapproved dispatch wrote %d rollout outcomes", outcomes) }
+}
