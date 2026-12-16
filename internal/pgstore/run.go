@@ -285,17 +285,21 @@ func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain
 		snapshot.Owner.OrgID != run.Owner().OrganizationID || string(snapshot.Owner.Kind) != string(run.Owner().Kind) || snapshot.Owner.TeamID != run.Owner().TeamID {
 		return nil, runDomain.ErrUnavailable
 	}
-	matches := 0
+	matches, selectedMatches := 0, 0
 	for _, resolved := range snapshot.Targets {
 		identity := resolved.Identity
-		if identity.ClusterID == binding.Target.ClusterID && identity.Group == binding.Target.APIGroup &&
-			identity.Version == binding.Target.APIVersion && identity.Kind == binding.Target.Kind &&
-			identity.Resource == binding.Target.APIResource && identity.Namespace == binding.Target.Namespace &&
-			identity.Name == binding.Target.Name && identity.UID == binding.Target.UID {
-			matches++
+		if identity.ClusterID == step.ClusterID() && actionTargetFieldsMatch(action, identity.ClusterID, identity.Group, identity.Version,
+			identity.Kind, identity.Resource, identity.Namespace, identity.Name, identity.UID) {
+			selectedMatches++
+			if identity.ClusterID == binding.Target.ClusterID && identity.Group == binding.Target.APIGroup &&
+				identity.Version == binding.Target.APIVersion && identity.Kind == binding.Target.Kind &&
+				identity.Resource == binding.Target.APIResource && identity.Namespace == binding.Target.Namespace &&
+				identity.Name == binding.Target.Name && identity.UID == binding.Target.UID {
+				matches++
+			}
 		}
 	}
-	if matches != 1 { return nil, runDomain.ErrUnavailable }
+	if matches != 1 || selectedMatches != 1 { return nil, runDomain.ErrUnavailable }
 	return &binding, nil
 }
 
