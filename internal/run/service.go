@@ -221,7 +221,7 @@ func stepManifestDigest(steps []Step) (Digest, error) {
 		}
 		body, err := json.Marshal(items)
 		if err != nil { return "", ErrInvalid }
-		sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\\x00"), body...))
+		sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), body...))
 		return Digest("sha256:" + hex.EncodeToString(sum[:])), nil
 	}
 	type item struct {
