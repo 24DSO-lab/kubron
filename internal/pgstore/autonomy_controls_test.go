@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
 
 // Схема Lane C — предложение для Lane E вне активной последовательности миграций. Тесты применяют её к одноразовой БД.
@@ -959,5 +961,254 @@ func TestProposalDownRefusesToDropRecordedHistory(t *testing.T) {
 	}
 	if _, err := s2.pool.Exec(ctx, controlsProposalUp); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRolloutStopCriteriaCountsOneTerminalStepAndDeniesNextDispatch(t *testing.T) {
+	s := newControlsStore(t)
+	f := ctlFacts()
+	rollout := setCanary(t, s, f, 0)
+	ctx := context.Background()
+	planDigest := "sha256:" + fmt.Sprintf("%064x", 1)
+
+	record := func(store *Store, outcome autonomy.RolloutTerminalOutcome) autonomy.RolloutStopState {
+		t.Helper()
+		tx, err := store.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		if err := LockRolloutOutcomeTx(ctx, tx, rollout.Config.Scope); err != nil {
+			t.Fatalf("lock rollout outcome: %v", err)
+		}
+		state, err := RecordRolloutStepOutcomeTx(ctx, tx, rollout.Config.Scope, rollout.Revision, 1,
+			"run-stop-1", "step-stop-1", planDigest, outcome)
+		if err != nil {
+			t.Fatalf("record terminal Step: %v", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+
+	state := record(s, autonomy.RolloutStepFailed)
+	if !state.Stopped || state.FailedSteps != 1 || state.ReasonCode != "max_failed_steps" {
+		t.Fatalf("StopCriteria did not latch at one failed Step: %+v", state)
+	}
+	// Replaying the same Step on an independent pool must not increment the count.
+	other := openSecondStore(t)
+	replay := record(other, autonomy.RolloutStepFailed)
+	if !replay.Stopped || replay.FailedSteps != 1 {
+		t.Fatalf("duplicate Step changed stop count: %+v", replay)
+	}
+	if _, err := guardTx(ctx, s, f, nil); !errors.Is(err, autonomy.ErrRolloutDenied) {
+		t.Fatalf("dispatch after StopCriteria threshold: %v; want ErrRolloutDenied", err)
+	}
+}
+
+func TestRolloutOutcomeConflictingStepReplayFailsClosed(t *testing.T) {
+	s := newControlsStore(t)
+	f := ctlFacts()
+	rollout := setCanary(t, s, f, 0)
+	ctx := context.Background()
+	record := func(outcome autonomy.RolloutTerminalOutcome) error {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		if err := LockRolloutOutcomeTx(ctx, tx, rollout.Config.Scope); err != nil {
+			return err
+		}
+		_, err = RecordRolloutStepOutcomeTx(ctx, tx, rollout.Config.Scope, rollout.Revision, 1,
+			"run-stop-2", "step-stop-2", "sha256:"+fmt.Sprintf("%064x", 2), outcome)
+		if err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	if err := record(autonomy.RolloutStepFailed); err != nil {
+		t.Fatal(err)
+	}
+	if err := record(autonomy.RolloutStepUnknown); !errors.Is(err, autonomy.ErrConflict) {
+		t.Fatalf("conflicting terminal Step replay returned %v; want ErrConflict", err)
+	}
+}
+
+func TestRolloutOutcomeLockSerializesWithDispatchAcrossConnections(t *testing.T) {
+	s := newControlsStore(t)
+	other := openSecondStore(t)
+	f := ctlFacts()
+	rollout := setCanary(t, s, f, 0)
+	ctx := context.Background()
+	holder, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.WithoutCancel(ctx)) }()
+	if err := LockRolloutOutcomeTx(ctx, holder, rollout.Config.Scope); err != nil {
+		t.Fatal(err)
+	}
+
+	guardDone := make(chan error, 1)
+	go func() { _, err := guardTx(ctx, other, f, nil); guardDone <- err }()
+	select {
+	case err := <-guardDone:
+		t.Fatalf("dispatch did not wait for rollout outcome lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if _, err := RecordRolloutStepOutcomeTx(ctx, holder, rollout.Config.Scope, rollout.Revision, 1,
+		"run-lock-1", "step-lock-1", "sha256:"+fmt.Sprintf("%064x", 3), autonomy.RolloutStepUnknown); err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-guardDone:
+		if !errors.Is(err, autonomy.ErrRolloutDenied) {
+			t.Fatalf("dispatch after committed threshold returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("dispatch remained blocked after outcome transaction committed")
+	}
+}
+
+func TestRolloutStopCriteriaCountsLatestOutcomePerStepVersion(t *testing.T) {
+	s := newControlsStore(t)
+	f := ctlFacts()
+	config := canaryConfig(f)
+	config.Stop.MaxFailedSteps = 2
+	config.Stop.MaxUnknownOutcomes = 2
+	rollout, err := s.AutonomyControls().Rollouts.Apply(context.Background(), autonomy.RolloutCommand{Config: config,
+		ExpectedRevision: 0, Actor: ctlActor, ReasonCode: "canary", EventID: ctlEvent()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	write := func(stepID string, version uint64, outcome autonomy.RolloutTerminalOutcome) autonomy.RolloutStopState {
+		t.Helper()
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		if err := LockRolloutOutcomeTx(ctx, tx, rollout.Config.Scope); err != nil {
+			t.Fatal(err)
+		}
+		state, err := RecordRolloutStepOutcomeTx(ctx, tx, rollout.Config.Scope, rollout.Revision, version,
+			"run-latest", stepID, "sha256:"+fmt.Sprintf("%064x", 4), outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	if state := write("step-latest-a", 1, autonomy.RolloutStepUnknown); state.Stopped {
+		t.Fatalf("one unknown Step tripped threshold two: %+v", state)
+	}
+	state := write("step-latest-a", 2, autonomy.RolloutStepResolved)
+	if state.Stopped || state.UnknownOutcomes != 0 {
+		t.Fatalf("resolved Step still counted as unknown: %+v", state)
+	}
+	state = write("step-latest-b", 1, autonomy.RolloutStepUnknown)
+	if state.Stopped || state.UnknownOutcomes != 1 {
+		t.Fatalf("latest distinct Step count is wrong: %+v", state)
+	}
+	state = write("step-latest-c", 1, autonomy.RolloutStepUnknown)
+	if !state.Stopped || state.UnknownOutcomes != 2 {
+		t.Fatalf("threshold did not count distinct terminal Steps: %+v", state)
+	}
+}
+
+func TestRunStepOutcomeWriterUsesRolloutLockAndStopCriteria(t *testing.T) {
+	s := newControlsStore(t)
+	ctx := context.Background()
+	owner, runID, stepID := insertRunFixture(t, s)
+	f := ctlFacts()
+	f.Organization, f.Cluster, f.Target.ClusterID = owner.OrganizationID, "cluster-id", "cluster-id"
+	rollout := setCanary(t, s, f, 0)
+	repo, err := s.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := runDomain.ClaimStepCommand{Owner: owner, RunID: runID, StepID: stepID, WorkerID: "rollout-worker",
+		ExpectedVersion: 1, CommandID: "rollout-claim", LeaseDuration: time.Minute, Purpose: runDomain.LeaseExecution}
+	claim.CommandDigest, err = runDomain.ClaimStepCommandDigest(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := repo.ClaimStep(ctx, claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	precondition, err := runDomain.NewStepTransition(runDomain.StepPreconditionCheck, "precondition", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pre := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: claimed.Step().Version(),
+		CommandID: "rollout-precondition", WorkerID: "rollout-worker", FencingToken: claimed.Step().Lease().FencingToken(),
+		LeaseRevision: claimed.Step().Lease().Revision(), Transition: precondition}
+	pre.CommandDigest, err = runDomain.TransitionStepCommandDigest(pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := repo.TransitionStep(ctx, pre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := runDomain.NewStepTransition(runDomain.StepFailed, "provider_failed", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: prepared.Step().Version(),
+		CommandID: "rollout-failed", WorkerID: "rollout-worker", FencingToken: prepared.Step().Lease().FencingToken(),
+		LeaseRevision: prepared.Step().Lease().Revision(), Transition: failed}
+	cmd.CommandDigest, err = runDomain.TransitionStepCommandDigest(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := autonomy.RolloutBinding{Scope: rollout.Config.Scope, Revision: rollout.Revision, PlanDigest: "sha256:" + strings.Repeat("a", 64),
+		StepID: string(stepID), Action: autonomy.ActionRef{ID: "action.test", Version: 1},
+		Target:           autonomy.TargetRef{ClusterID: "cluster-id", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
+		TargetBindingRef: "target-ref", TargetBindingDigest: "sha256:" + strings.Repeat("a", 64),
+		IdentityBindingRef: "identity-ref", IdentityBindingDigest: "sha256:" + strings.Repeat("a", 64)}
+	rollbackTx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.TransitionStepWithRolloutTx(ctx, rollbackTx, cmd, binding); err != nil {
+		_ = rollbackTx.Rollback(ctx)
+		t.Fatalf("rollout-aware caller-tx transition: %v", err)
+	}
+	if err := rollbackTx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	commitTx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committedReceipt, err := repo.TransitionStepWithRolloutTx(ctx, commitTx, cmd, binding)
+	if err != nil {
+		_ = commitTx.Rollback(ctx)
+		t.Fatalf("rollout-aware terminal transition: %v", err)
+	}
+	if committedReceipt.Replayed() {
+		t.Fatal("rolled-back caller transaction left a durable command receipt")
+	}
+	if err := commitTx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wrongBinding := binding
+	wrongBinding.Revision++
+	if _, err := repo.TransitionStepWithRollout(ctx, cmd, wrongBinding); !errors.Is(err, runDomain.ErrIdempotencyConflict) {
+		t.Fatalf("command replay accepted a different rollout binding: %v", err)
+	}
+	if _, err := guardTx(ctx, s, f, nil); !errors.Is(err, autonomy.ErrRolloutDenied) {
+		t.Fatalf("next dispatch was not denied after Step failure: %v", err)
 	}
 }

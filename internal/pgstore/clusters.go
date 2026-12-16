@@ -177,45 +177,60 @@ func (c *Clusters) SaveWithSecret(cl *Cluster, kubeconfig, secret []byte) error 
 	defer cancel()
 	defer c.s.invalidateAccess()
 	if kubeconfig == nil {
-		// Обновление без смены kubeconfig: CHECK-ограничения проверяются до разрешения конфликта, поэтому
-		// вставка строки без kubeconfig в ON CONFLICT не прошла бы даже для существующего кластера.
-		tag, err := c.s.pool.Exec(ctx, `
-			UPDATE clusters SET display_name = $2, icon = $3, color = $4, environment = $5, default_namespace = $6,
-				context_name = $7, mode = $8, argo_url = $11, updated_at = now(),
-				secret_enc = COALESCE($9::bytea, secret_enc),
-				secret_key_id = CASE WHEN $9::bytea IS NULL THEN secret_key_id ELSE $10::text END
-			WHERE id = $1 AND org_id = $12 AND team_id IS NOT DISTINCT FROM NULLIF($13,'')`,
-			cl.ID, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
-			secEnc, secKeyID, cl.ArgoURL, c.s.orgID, team)
+		// The organization fence is acquired before the cluster row is changed. The
+		// database trigger remains a second line of defense and advances the revision.
+		var affected int64
+		err = pgx.BeginFunc(ctx, c.s.pool, func(tx pgx.Tx) error {
+			if err := lockOrganizationRevisionFence(ctx, tx, c.s.orgID, "FOR UPDATE"); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE clusters SET display_name=$2,icon=$3,color=$4,environment=$5,default_namespace=$6,
+				context_name=$7,mode=$8,argo_url=$11,updated_at=now(),secret_enc=COALESCE($9::bytea,secret_enc),
+				secret_key_id=CASE WHEN $9::bytea IS NULL THEN secret_key_id ELSE $10::text END
+				WHERE id=$1 AND org_id=$12 AND team_id IS NOT DISTINCT FROM NULLIF($13,'')`,
+				cl.ID, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
+				secEnc, secKeyID, cl.ArgoURL, c.s.orgID, team)
+			if err == nil {
+				affected = tag.RowsAffected()
+			}
+			return err
+		})
 		if err != nil {
 			return clusterErr(cl, err)
 		}
-		if tag.RowsAffected() > 0 {
+		if affected > 0 {
 			return nil
 		}
 		var exists bool
-		if err := c.s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM clusters WHERE id=$1 AND org_id=$2)`,
-			cl.ID, c.s.orgID).Scan(&exists); err != nil {
+		if err := c.s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM clusters WHERE id=$1 AND org_id=$2)`, cl.ID, c.s.orgID).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {
 			return ErrClusterNotFound
 		}
 	}
-	tag, err := c.s.pool.Exec(ctx, `
-		INSERT INTO clusters (id, org_id, team_id, display_name, icon, color, environment, default_namespace, context_name, mode,
-			kubeconfig_enc, key_id, secret_enc, secret_key_id, added_at, argo_url)
-		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-		ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name, icon = EXCLUDED.icon, color = EXCLUDED.color,
-			environment = EXCLUDED.environment, default_namespace = EXCLUDED.default_namespace,
-			context_name = EXCLUDED.context_name, mode = EXCLUDED.mode, argo_url = EXCLUDED.argo_url, updated_at = now(),
-			kubeconfig_enc = EXCLUDED.kubeconfig_enc, key_id = EXCLUDED.key_id,
-			secret_enc = COALESCE(EXCLUDED.secret_enc, clusters.secret_enc),
-			secret_key_id = CASE WHEN EXCLUDED.secret_enc IS NULL THEN clusters.secret_key_id ELSE EXCLUDED.secret_key_id END
-		WHERE clusters.org_id = EXCLUDED.org_id AND clusters.team_id IS NOT DISTINCT FROM EXCLUDED.team_id`,
-		cl.ID, c.s.orgID, team, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
-		enc, keyID, secEnc, secKeyID, added, cl.ArgoURL)
-	if err == nil && tag.RowsAffected() == 0 {
+	var affected int64
+	err = pgx.BeginFunc(ctx, c.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, c.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO clusters (id,org_id,team_id,display_name,icon,color,environment,default_namespace,context_name,mode,
+			kubeconfig_enc,key_id,secret_enc,secret_key_id,added_at,argo_url)
+			VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			ON CONFLICT (id) DO UPDATE SET display_name=EXCLUDED.display_name,icon=EXCLUDED.icon,color=EXCLUDED.color,
+				environment=EXCLUDED.environment,default_namespace=EXCLUDED.default_namespace,context_name=EXCLUDED.context_name,
+				mode=EXCLUDED.mode,argo_url=EXCLUDED.argo_url,updated_at=now(),kubeconfig_enc=EXCLUDED.kubeconfig_enc,key_id=EXCLUDED.key_id,
+				secret_enc=COALESCE(EXCLUDED.secret_enc,clusters.secret_enc),
+				secret_key_id=CASE WHEN EXCLUDED.secret_enc IS NULL THEN clusters.secret_key_id ELSE EXCLUDED.secret_key_id END
+			WHERE clusters.org_id=EXCLUDED.org_id AND clusters.team_id IS NOT DISTINCT FROM EXCLUDED.team_id`,
+			cl.ID, c.s.orgID, team, cl.DisplayName, cl.Icon, cl.Color, cl.Environment, cl.DefaultNamespace, cl.ContextName, mode,
+			enc, keyID, secEnc, secKeyID, added, cl.ArgoURL)
+		if err == nil {
+			affected = tag.RowsAffected()
+		}
+		return err
+	})
+	if err == nil && affected == 0 {
 		return ErrClusterNotFound
 	}
 	return clusterErr(cl, err)
@@ -238,6 +253,11 @@ func (c *Clusters) Delete(id string) error {
 	ctx, cancel := opCtx()
 	defer cancel()
 	defer c.s.invalidateAccess()
-	_, err := c.s.pool.Exec(ctx, `DELETE FROM clusters WHERE id = $1 AND org_id = $2`, id, c.s.orgID)
-	return err
+	return pgx.BeginFunc(ctx, c.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, c.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM clusters WHERE id=$1 AND org_id=$2`, id, c.s.orgID)
+		return err
+	})
 }

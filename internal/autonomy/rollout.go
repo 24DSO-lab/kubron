@@ -78,6 +78,54 @@ type StopCriteria struct {
 	WindowSeconds      uint32
 }
 
+// RolloutTerminalOutcome is the only Step outcome counted by StopCriteria.
+type RolloutTerminalOutcome string
+
+const (
+	RolloutStepFailed   RolloutTerminalOutcome = "failed"
+	RolloutStepUnknown  RolloutTerminalOutcome = "unknown"
+	RolloutStepResolved RolloutTerminalOutcome = "resolved" // success, blocked, or an intermediate retry/lease state
+)
+
+// RolloutStopState is the durable, revision-bound result of StopCriteria evaluation.
+// A stopped state is monotonic for one rollout revision.
+type RolloutStopState struct {
+	Scope           RolloutScope
+	RolloutRevision uint64
+	Stopped         bool
+	ReasonCode      string
+	FailedSteps     uint64
+	UnknownOutcomes uint64
+	At              time.Time
+}
+
+// RolloutBinding is server-owned provenance copied from the committed Plan. It is
+// carried into every Step outcome write so the outcome is serialized against the
+// exact rollout revision used for admission.
+type RolloutBinding struct {
+	Scope                 RolloutScope
+	Revision              uint64
+	PlanDigest            string
+	StepID                string
+	Action                ActionRef
+	Target                TargetRef
+	TargetBindingRef      string
+	TargetBindingDigest   string
+	IdentityBindingRef    string
+	IdentityBindingDigest string
+}
+
+func (b RolloutBinding) Validate() error {
+	if b.Scope.Validate() != nil || b.Revision == 0 || b.Revision > uint64(^uint64(0)>>1) || !validDigestString(b.PlanDigest) ||
+		!validID(b.StepID) || b.Action.Validate() != nil || b.Target.Validate() != nil ||
+		b.Target.ClusterID != b.Scope.ClusterID || !validID(b.TargetBindingRef) || !validDigestString(b.TargetBindingDigest) ||
+		((b.IdentityBindingRef == "") != (b.IdentityBindingDigest == "")) ||
+		(b.IdentityBindingRef != "" && (!validID(b.IdentityBindingRef) || !validDigestString(b.IdentityBindingDigest))) {
+		return invalid("RolloutBinding")
+	}
+	return nil
+}
+
 // RolloutScope — зона rollout: один кластер одной Organization в одном deployment.
 type RolloutScope struct {
 	DeploymentID   string

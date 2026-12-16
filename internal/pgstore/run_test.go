@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
@@ -558,7 +559,7 @@ func TestPostgresExpiredUndispatchedLeaseRecoversBeforeReclaim(t *testing.T) {
 }
 
 func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
-	s := newTestStore(t, keyString("run-dispatch-recovery"))
+	s := newControlsStore(t)
 	ctx := context.Background()
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -589,6 +590,13 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	facts := ctlFacts()
+	facts.Organization, facts.Cluster, facts.Target.ClusterID = owner.OrganizationID, "cluster-id", "cluster-id"
+	rollout := setCanary(t, s, facts, 0)
+	binding := autonomy.RolloutBinding{Scope: rollout.Config.Scope, Revision: rollout.Revision, PlanDigest: string(digest),
+		StepID: string(stepID), Action: autonomy.ActionRef{ID: "action.test", Version: 1},
+		Target:           autonomy.TargetRef{ClusterID: "cluster-id", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
+		TargetBindingRef: "target-ref", TargetBindingDigest: string(digest), IdentityBindingRef: "identity-ref", IdentityBindingDigest: string(digest)}
 	firstReconciledAt := time.Now().UTC()
 	firstLeaseUntil := firstReconciledAt.Add(200 * time.Millisecond)
 	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker", FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", LeaseUntil: firstLeaseUntil, ReconciledAt: firstReconciledAt}
@@ -596,7 +604,7 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	interrupted, err := repo.ReconcileInterrupted(ctx, command)
+	interrupted, err := repo.ReconcileInterruptedWithRollout(ctx, command, binding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,14 +637,25 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := repo.ReconcileInterrupted(ctx, settle)
+	reconcileTx, err := s.pool.Begin(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := repo.ReconcileInterruptedWithRolloutTx(ctx, reconcileTx, settle, binding)
+	if err != nil {
+		_ = reconcileTx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err := reconcileTx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if receipt.Step().State() != runDomain.StepUnknown || !receipt.Step().DispatchCommitted() ||
 		!receipt.Step().Lease().Empty() || receipt.Step().LastFencingToken() != 3 ||
 		receipt.Step().LeaseRevision() != 3 {
 		t.Fatalf("expired dispatched work was not taken over with a higher fence: %+v", receipt.Step())
+	}
+	if _, err := guardTx(ctx, s, facts, nil); !errors.Is(err, autonomy.ErrRolloutDenied) {
+		t.Fatalf("reconciled Unknown Step did not trip rollout stop: %v", err)
 	}
 }
 

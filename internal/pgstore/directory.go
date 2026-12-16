@@ -65,7 +65,12 @@ func (d directory) CreateTeam(name string) (*auth.Team, error) {
 	ctx, cancel := opCtx()
 	defer cancel()
 	t := &auth.Team{Name: name}
-	err = d.s.pool.QueryRow(ctx, `INSERT INTO teams (org_id, name) VALUES ($1, $2) RETURNING id`, d.s.orgID, name).Scan(&t.ID)
+	err = pgx.BeginFunc(ctx, d.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, d.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO teams (org_id,name) VALUES ($1,$2) RETURNING id`, d.s.orgID, name).Scan(&t.ID)
+	})
 	if isUnique(err) {
 		return nil, fmt.Errorf("%w: team %q", ErrConflict, name)
 	}
@@ -82,14 +87,22 @@ func (d directory) RenameTeam(id, name string) error {
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	tag, err := d.s.pool.Exec(ctx, `UPDATE teams SET name = $2 WHERE id = $1 AND org_id = $3`, id, name, d.s.orgID)
+	var affected int64
+	err = pgx.BeginFunc(ctx, d.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, d.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE teams SET name=$2 WHERE id=$1 AND org_id=$3`, id, name, d.s.orgID)
+		affected = tag.RowsAffected()
+		return err
+	})
 	if isUnique(err) {
 		return fmt.Errorf("%w: team %q", ErrConflict, name)
 	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if affected == 0 {
 		return auth.ErrTeamNotFound
 	}
 	return nil
@@ -104,6 +117,9 @@ func (d directory) DeleteTeam(id string) error {
 	defer d.s.invalidateAccess()
 	var found bool
 	err := pgx.BeginFunc(ctx, d.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, d.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
 		// Данные входа команды (после передачи кластера другой команде они могли остаться за прежним владельцем).
 		if err := dropOwnerCredentials(ctx, tx, "team", id); err != nil {
 			return err
@@ -162,15 +178,23 @@ func (d directory) SetMember(teamID, userID string, role auth.Role) error {
 	defer cancel()
 	defer d.s.invalidateAccess()
 	// Команда и пользователь — одной организации (внешние ключи этого не гарантируют).
-	tag, err := d.s.pool.Exec(ctx, `
-		INSERT INTO memberships (user_id, team_id, role)
-		SELECT u.id, t.id, $3 FROM users u, teams t
-		WHERE u.id = $1 AND t.id = $2 AND u.org_id = $4 AND t.org_id = $4
-		ON CONFLICT (user_id, team_id) DO UPDATE SET role = EXCLUDED.role`, userID, teamID, string(role), d.s.orgID)
+	var affected int64
+	err := pgx.BeginFunc(ctx, d.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, d.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO memberships (user_id,team_id,role)
+			SELECT u.id,t.id,$3 FROM users u,teams t
+			WHERE u.id=$1 AND t.id=$2 AND u.org_id=$4 AND t.org_id=$4
+			ON CONFLICT (user_id,team_id) DO UPDATE SET role=EXCLUDED.role`, userID, teamID, string(role), d.s.orgID)
+		affected = tag.RowsAffected()
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if affected == 0 {
 		return auth.ErrTeamNotFound
 	}
 	return nil
@@ -180,8 +204,13 @@ func (d directory) RemoveMember(teamID, userID string) error {
 	ctx, cancel := opCtx()
 	defer cancel()
 	defer d.s.invalidateAccess()
-	_, err := d.s.pool.Exec(ctx, `DELETE FROM memberships WHERE team_id = $1 AND user_id = $2`, teamID, userID)
-	return err
+	return pgx.BeginFunc(ctx, d.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, d.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM memberships WHERE team_id=$1 AND user_id=$2`, teamID, userID)
+		return err
+	})
 }
 
 func (d directory) MoveCluster(clusterID, teamID string) error {
@@ -189,6 +218,9 @@ func (d directory) MoveCluster(clusterID, teamID string) error {
 	defer cancel()
 	defer d.s.invalidateAccess()
 	err := pgx.BeginFunc(ctx, d.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, d.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM teams WHERE id = $1 AND org_id = $2)`, teamID, d.s.orgID).Scan(&exists); err != nil {
 			return err

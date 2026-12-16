@@ -209,3 +209,73 @@ func pgCode(err error) string {
 }
 
 func isUnique(err error) bool { return pgCode(err) == "23505" }
+
+// lockOrganizationRevisionFence serializes Plan-vector mutations with final Plan
+// revalidation. Call it before acquiring domain row locks; mode is one of the two
+// literal PostgreSQL lock clauses to keep query construction closed.
+func lockOrganizationRevisionFence(ctx context.Context, tx pgx.Tx, organizationID, mode string) error {
+	if tx == nil || organizationID == "" || (mode != "FOR SHARE" && mode != "FOR UPDATE") {
+		return ErrNotInitialized
+	}
+	var revision int64
+	if err := tx.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1 `+mode, organizationID).Scan(&revision); err != nil || revision <= 0 {
+		return ErrNotInitialized
+	}
+	return nil
+}
+
+// teamOrganizationID is a discovery read only. The caller must acquire the
+// organization fence and then revalidate the team row before mutating it.
+func teamOrganizationID(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, teamID string) (string, error) {
+	var organizationID string
+	if err := q.QueryRow(ctx, `SELECT org_id FROM teams WHERE id=$1`, teamID).Scan(&organizationID); err != nil {
+		return "", err
+	}
+	if organizationID == "" {
+		return "", ErrNotInitialized
+	}
+	return organizationID, nil
+}
+
+// lockTeamOrganizationFence resolves a team's tenant, acquires that tenant fence,
+// and revalidates the team owner so a concurrent ownership transfer cannot redirect
+// a mutation to a different tenant after the fence was selected.
+func lockTeamOrganizationFence(ctx context.Context, tx pgx.Tx, teamID, mode string) error {
+	organizationID, err := teamOrganizationID(ctx, tx, teamID)
+	if err != nil {
+		return err
+	}
+	if err := lockOrganizationRevisionFence(ctx, tx, organizationID, mode); err != nil {
+		return err
+	}
+	current, err := teamOrganizationID(ctx, tx, teamID)
+	if err != nil || current != organizationID {
+		return ErrConflict
+	}
+	return nil
+}
+
+type RevisionFenceMode string
+
+const (
+	RevisionFenceShare  RevisionFenceMode = "share"
+	RevisionFenceUpdate RevisionFenceMode = "update"
+)
+
+// LockOrganizationRevisionFenceTx exposes the shared Plan-vector fence to the
+// dispatch transaction. Lane D must call it with RevisionFenceShare after control
+// advisory locks and before reading any revisioned Plan fact.
+func LockOrganizationRevisionFenceTx(ctx context.Context, tx pgx.Tx, organizationID string, mode RevisionFenceMode) error {
+	clause := ""
+	switch mode {
+	case RevisionFenceShare:
+		clause = "FOR SHARE"
+	case RevisionFenceUpdate:
+		clause = "FOR UPDATE"
+	default:
+		return ErrNotInitialized
+	}
+	return lockOrganizationRevisionFence(ctx, tx, organizationID, clause)
+}

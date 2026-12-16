@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 )
 
@@ -40,6 +41,75 @@ func (r *BudgetRepositories) Reserve(ctx context.Context, cmd guardrails.Reserva
 		return guardrails.ReservationReceipt{}, mapBudgetError(err)
 	}
 	return out, nil
+}
+
+// ReserveInTransactionAtDatabaseTime ignores caller time and derives the budget
+// window from PostgreSQL clock_timestamp(). It re-reads the clock after budget row
+// locks are acquired; if a fixed/calendar window boundary was crossed, the savepoint
+// is rolled back and the caller must retry. Lane D must still perform its final
+// time-window check with ReadDatabaseTimeTx after Run/Step locks.
+func (r *BudgetRepositories) ReserveInTransactionAtDatabaseTime(ctx context.Context, tx pgx.Tx, cmd guardrails.ReservationCommand) (guardrails.ReservationReceipt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || tx == nil || cmd.KeyBase.Owner.OrganizationID != r.s.orgID {
+		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
+	}
+	cmd.At = now.UTC()
+	for i := range cmd.Charges {
+		window, err := guardrails.ResolveBudgetWindow(cmd.Charges[i].Rule, cmd.At)
+		if err != nil {
+			return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
+		}
+		cmd.Charges[i].Window = window
+	}
+	if cmd.Validate() != nil {
+		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
+	}
+	var out guardrails.ReservationReceipt
+	err := inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		out, err = r.reserve(ctx, sp, cmd)
+		if err != nil {
+			return err
+		}
+		var after time.Time
+		if err := sp.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&after); err != nil {
+			return guardrails.ErrUnavailable
+		}
+		if after.Before(cmd.At) {
+			return guardrails.ErrConflict
+		}
+		for _, charge := range cmd.Charges {
+			window, err := guardrails.ResolveBudgetWindow(charge.Rule, after.UTC())
+			if err != nil || window != charge.Window {
+				return guardrails.ErrConflict
+			}
+			if charge.Impact != nil && charge.Impact.Validate(charge.Rule, after.UTC()) != nil {
+				return guardrails.ErrInvalid
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return guardrails.ReservationReceipt{}, mapBudgetError(err)
+	}
+	return out, nil
+}
+
+// ReadDatabaseTimeTx returns PostgreSQL's UTC wall clock inside the caller-owned
+// transaction. Call it only after all decision-relevant advisory, revision-fence,
+// budget, Run, Step and Attempt locks have been acquired.
+func ReadDatabaseTimeTx(ctx context.Context, tx pgx.Tx) (time.Time, error) {
+	if tx == nil {
+		return time.Time{}, guardrails.ErrInvalid
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, guardrails.ErrUnavailable
+	}
+	return now.UTC(), nil
 }
 
 // ReserveInTransaction participates in a caller-owned transaction. Lane D uses it
@@ -78,7 +148,12 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 	keys := make([]guardrails.ReservationKey, len(charges))
 	existing := 0
 	for i, c := range charges {
-		keys[i] = reservationKey(cmd.KeyBase, c.Rule)
+		keys[i] = reservationKey(cmd.KeyBase, c.Rule, cmd.Action, targetDigest)
+		if c.Rule.Dimension == autonomy.BudgetActionAttempts {
+			if err := validateDurableAttemptIdentity(ctx, tx, keys[i]); err != nil {
+				return guardrails.ReservationReceipt{}, err
+			}
+		}
 		var row guardrails.Reservation
 		found, e := loadBudgetReservation(ctx, tx, keys[i], true, &row)
 		if e != nil && !errors.Is(e, guardrails.ErrNotFound) {
@@ -86,7 +161,8 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 		}
 		if found {
 			existing++
-			if row.Action != cmd.Action || row.PolicyRevision != cmd.PolicyRevision || row.Amount != c.Amount || row.TargetDigest != targetDigest || row.Rule != c.Rule || !row.Window.StartUTC.Equal(c.Window.StartUTC) || !row.Window.EndUTC.Equal(c.Window.EndUTC) {
+			if row.Action != cmd.Action || row.PolicyRevision != cmd.PolicyRevision || row.Amount != c.Amount || row.TargetDigest != targetDigest || row.Rule != c.Rule ||
+				!row.Window.StartUTC.Equal(c.Window.StartUTC) || !row.Window.EndUTC.Equal(c.Window.EndUTC) || row.Window.TimeZone != c.Window.TimeZone || row.Window.TzdataID != c.Window.TzdataID {
 				return guardrails.ReservationReceipt{}, guardrails.ErrConflict
 			}
 			out.Reservations = append(out.Reservations, row)
@@ -192,6 +268,7 @@ func (r *BudgetRepositories) settle(ctx context.Context, tx pgx.Tx, cmd guardrai
 			return guardrails.ReservationReceipt{}, guardrails.ErrNotFound
 		}
 	}
+	changedCount := 0
 	for _, row := range rows {
 		if cmd.At.Before(row.UpdatedAt) {
 			return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
@@ -201,6 +278,7 @@ func (r *BudgetRepositories) settle(ctx context.Context, tx pgx.Tx, cmd guardrai
 			out.Reservations = append(out.Reservations, row)
 			continue
 		}
+		changedCount++
 		if e := settleBudgetUsage(ctx, tx, row, next, cmd); e != nil {
 			return guardrails.ReservationReceipt{}, e
 		}
@@ -216,6 +294,9 @@ func (r *BudgetRepositories) settle(ctx context.Context, tx pgx.Tx, cmd guardrai
 		out.Reservations = append(out.Reservations, row)
 	}
 	guardrails.SortReservations(out.Reservations)
+	// Replayed is true only when every requested reservation was already in the
+	// requested terminal/intermediate state. A mixed command is a fresh transition.
+	out.Replayed = changedCount == 0
 	return out, nil
 }
 
@@ -278,6 +359,34 @@ func (r *BudgetRepositories) Settle(ctx context.Context, cmd guardrails.Settleme
 		return guardrails.ReservationReceipt{}, mapBudgetError(err)
 	}
 	return out, nil
+}
+
+// validateDurableAttemptIdentity prevents reservations against a future/guessed
+// Attempt ID. The Attempt row is immutable and must already exist in the caller's
+// transaction; the read is deliberately non-locking so Budget -> Run -> Step ->
+// Attempt remains the global lock order.
+func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrails.ReservationKey) error {
+	if key.RunOwner.Validate() != nil {
+		return guardrails.ErrInvalid
+	}
+	var count int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM durable_attempts a
+		JOIN durable_attempt_reservations ar ON ar.step_id=a.step_id AND ar.attempt_id=a.attempt_id
+			AND ar.attempt_number=a.attempt_number AND ar.fencing_token=a.fencing_token AND ar.status='recorded'
+		JOIN durable_steps s ON s.step_id=a.step_id
+		JOIN durable_runs r ON r.owner_scope_key=s.owner_scope_key AND r.run_id=s.run_id
+		WHERE a.attempt_id=$1 AND a.step_id=$2 AND s.run_id=$3
+		AND s.owner_kind=$4 AND s.owner_org_id=$5 AND COALESCE(s.owner_team_id,'')=$6
+		AND r.owner_kind=$4 AND r.owner_org_id=$5 AND COALESCE(r.owner_team_id,'')=$6
+		AND r.plan_id=$7 AND r.snapshot->>'plan_digest'=$8`,
+		key.AttemptID, key.StepID, key.RunID, string(key.RunOwner.Kind), key.RunOwner.OrganizationID, key.RunOwner.TeamID, key.PlanID, key.PlanDigest).Scan(&count)
+	if err != nil {
+		return guardrails.ErrUnavailable
+	}
+	if count != 1 {
+		return guardrails.ErrInvalid
+	}
+	return nil
 }
 
 // usageRowPredicate addresses exactly one autonomy_budget_usage row (its primary key).
@@ -445,9 +554,9 @@ func budgetNextState(row guardrails.Reservation, cmd guardrails.SettlementComman
 			return guardrails.ReservationReleased, true
 		}
 	case guardrails.SettlementUnknown:
-		// A committed dispatch consumes an Action attempt even when the external
-		// outcome is unknown. HeldUnknown is reserved for dimensions whose
-		// capacity must remain held until reconciliation (for example Run slots).
+		// The committed dispatch boundary consumes an Action attempt even if the
+		// external outcome is unknown. Only held capacity (for example a Run slot)
+		// remains HeldUnknown until terminal reconciliation.
 		if row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetActionAttempts {
 			return guardrails.ReservationConsumed, true
 		}
@@ -459,9 +568,9 @@ func budgetNextState(row guardrails.Reservation, cmd guardrails.SettlementComman
 			return guardrails.ReservationConsumed, true
 		}
 	case guardrails.SettlementReconciledNotDispatched:
-		if row.State == guardrails.ReservationHeldUnknown && row.Key.Dimension == autonomy.BudgetActionAttempts {
-			return guardrails.ReservationReleased, true
-		}
+		// Once the dispatch transaction committed, an Action attempt is charged
+		// regardless of a later provider reconciliation. Never refund it here.
+
 	case guardrails.SettlementRunTerminal:
 		if (row.State == guardrails.ReservationReserved || row.State == guardrails.ReservationHeldUnknown || row.State == guardrails.ReservationConsumed) && row.Key.Dimension == autonomy.BudgetConcurrentRuns {
 			return guardrails.ReservationReleased, true
@@ -473,12 +582,22 @@ func budgetNextState(row guardrails.Reservation, cmd guardrails.SettlementComman
 func loadBudgetReservation(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, key guardrails.ReservationKey, lock bool, out *guardrails.Reservation) (bool, error) {
-	query := `SELECT reservation_id,action_id,action_version,target_digest,policy_revision,amount,window_start,window_end,window_timezone,window_tzdata_id,state,charged,audit_ref,created_at,updated_at,rule_snapshot FROM autonomy_budget_reservations WHERE reservation_key=$1`
+	query := `SELECT reservation_id,organization_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,
+		run_owner_kind,run_owner_org_id,run_owner_team_id,run_owner_scope_key,plan_id,plan_digest,run_id,step_id,attempt_id,
+		budget_id,budget_revision,dimension,action_id,action_version,target_digest,policy_revision,amount,
+		window_start,window_end,window_timezone,window_tzdata_id,state,charged,audit_ref,created_at,updated_at,rule_snapshot
+		FROM autonomy_budget_reservations WHERE reservation_key=$1`
 	if lock {
 		query += " FOR UPDATE"
 	}
 	var ruleJSON []byte
-	err := q.QueryRow(ctx, query, key.Digest()).Scan(&out.ID, &out.Action.ID, &out.Action.Version, &out.TargetDigest, &out.PolicyRevision, &out.Amount, &out.Window.StartUTC, &out.Window.EndUTC, &out.Window.TimeZone, &out.Window.TzdataID, &out.State, &out.Charged, &out.AuditRef, &out.CreatedAt, &out.UpdatedAt, &ruleJSON)
+	var organizationID, ownerKind, ownerOrg, ownerTeam, ownerScope, runOwnerKind, runOwnerOrg, runOwnerTeam, runOwnerScope string
+	var planID, planDigest, runID, stepID, attemptID, budgetID, dimension, actionID string
+	var budgetRevision, actionVersion int64
+	err := q.QueryRow(ctx, query, key.Digest()).Scan(&out.ID, &organizationID, &ownerKind, &ownerOrg, &ownerTeam, &ownerScope,
+		&runOwnerKind, &runOwnerOrg, &runOwnerTeam, &runOwnerScope, &planID, &planDigest, &runID, &stepID, &attemptID,
+		&budgetID, &budgetRevision, &dimension, &actionID, &actionVersion, &out.TargetDigest, &out.PolicyRevision, &out.Amount,
+		&out.Window.StartUTC, &out.Window.EndUTC, &out.Window.TimeZone, &out.Window.TzdataID, &out.State, &out.Charged, &out.AuditRef, &out.CreatedAt, &out.UpdatedAt, &ruleJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, guardrails.ErrNotFound
 	}
@@ -486,17 +605,42 @@ func loadBudgetReservation(ctx context.Context, q interface {
 		return false, guardrails.ErrUnavailable
 	}
 	out.Key = key
-	if json.Unmarshal(ruleJSON, &out.Rule) != nil || out.Rule.Validate() != nil {
+	if actionVersion > 0 {
+		out.Action = autonomy.ActionRef{ID: actionID, Version: uint64(actionVersion)}
+	}
+	switch out.State {
+	case guardrails.ReservationReserved, guardrails.ReservationConsumed, guardrails.ReservationReleased, guardrails.ReservationHeldUnknown:
+	default:
+		return false, guardrails.ErrUnavailable
+	}
+	if organizationID != key.OrganizationID || ownerKind != string(key.Owner.Kind) || ownerOrg != key.Owner.OrganizationID || ownerTeam != key.Owner.TeamID || ownerScope != budgetOwnerKey(key.Owner.Kind, key.Owner.OrganizationID, key.Owner.TeamID) ||
+		runOwnerKind != string(key.RunOwner.Kind) || runOwnerOrg != key.RunOwner.OrganizationID || runOwnerTeam != key.RunOwner.TeamID || runOwnerScope != budgetOwnerKey(key.RunOwner.Kind, key.RunOwner.OrganizationID, key.RunOwner.TeamID) ||
+		planID != key.PlanID || planDigest != key.PlanDigest || runID != key.RunID || stepID != key.StepID || attemptID != key.AttemptID ||
+		budgetID != key.BudgetID || budgetRevision <= 0 || uint64(budgetRevision) != key.BudgetRevision || dimension != string(key.Dimension) ||
+		actionID != key.Action.ID || actionVersion <= 0 || uint64(actionVersion) != key.Action.Version || out.TargetDigest != key.TargetDigest {
+		return false, guardrails.ErrUnavailable
+	}
+	if json.Unmarshal(ruleJSON, &out.Rule) != nil || out.Rule.Validate() != nil || out.Rule.ID != key.BudgetID ||
+		out.Rule.Revision != key.BudgetRevision || out.Rule.Dimension != key.Dimension || out.Rule.Owner != key.Owner ||
+		out.Action != key.Action || out.Amount <= 0 || uint64(out.Amount) > out.Rule.Limit || out.PolicyRevision == 0 ||
+		!identity.ValidID(out.ID) || !identity.ValidID(out.AuditRef) || out.CreatedAt.IsZero() || out.UpdatedAt.Before(out.CreatedAt) {
 		return false, guardrails.ErrUnavailable
 	}
 	out.Window.StartUTC = out.Window.StartUTC.UTC()
 	out.Window.EndUTC = out.Window.EndUTC.UTC()
 	out.CreatedAt = out.CreatedAt.UTC()
 	out.UpdatedAt = out.UpdatedAt.UTC()
+	resolvedWindow, windowErr := guardrails.ResolveBudgetWindow(out.Rule, out.CreatedAt)
+	if windowErr != nil || resolvedWindow != out.Window {
+		return false, guardrails.ErrUnavailable
+	}
 	return true, nil
 }
-func reservationKey(base guardrails.ReservationKey, rule autonomy.BudgetRule) guardrails.ReservationKey {
+func reservationKey(base guardrails.ReservationKey, rule autonomy.BudgetRule, action autonomy.ActionRef, targetDigest string) guardrails.ReservationKey {
+	base.RunOwner = base.Owner
 	base.Owner = rule.Owner
+	base.Action = action
+	base.TargetDigest = targetDigest
 	base.BudgetID = rule.ID
 	base.BudgetRevision = rule.Revision
 	base.Dimension = rule.Dimension

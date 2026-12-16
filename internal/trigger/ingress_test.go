@@ -19,13 +19,27 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 )
 
-type testRegistry struct{ source Source }
+type testRegistry struct {
+	source           Source
+	principalAuditID string
+}
 
 func (r testRegistry) GetSourceByKeyID(_ context.Context, key string) (Source, error) {
 	if key != r.source.KeyID {
 		return Source{}, ErrNotFound
 	}
 	return r.source, nil
+}
+
+func (r testRegistry) GetPrincipalProvenance(_ context.Context, ref identity.PrincipalRef) (PrincipalProvenance, error) {
+	if ref != r.source.Principal {
+		return PrincipalProvenance{}, ErrSourceDisabled
+	}
+	auditID := r.principalAuditID
+	if auditID == "" {
+		auditID = "principal-audit"
+	}
+	return PrincipalProvenance{State: identity.IdentityActive, AuditEventID: auditID}, nil
 }
 
 type testInbox struct {
@@ -148,7 +162,7 @@ func fixture(t *testing.T, now time.Time) (*Ingress, ed25519.PrivateKey, Envelop
 		Mappings:    map[string][]ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
 		MaxEventAge: time.Hour, RateLimitPerMinute: 60, State: SourceEnabled, Revision: 1, MutationID: "mutation-1", LastAuditEventID: "audit-1", CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)}
 	inbox := &testInbox{rows: map[string]Receipt{}}
-	ingress := &Ingress{Registry: testRegistry{source}, Inbox: inbox, Now: func() time.Time { return now }}
+	ingress := &Ingress{Registry: testRegistry{source: source}, Inbox: inbox, Now: func() time.Time { return now }}
 	env := Envelope{ProtocolVersion: ProtocolVersion, KeyID: "key-1", SourceID: "source-1", OrganizationID: "org-1",
 		TriggerID: "event-1", EventType: "deployment.changed", EventVersion: "1", ObservedAt: now.Add(-time.Second).UTC(),
 		TargetReference: TargetReference{Reference: "external/deployment/42"}, CorrelationID: "corr-1"}
@@ -517,5 +531,47 @@ func TestIngressReturnsExistingReceiptForStaleSignedRetry(t *testing.T) {
 	retry, err := ingress.Accept(context.Background(), raw)
 	if err != nil || !retry.Replay || retry.Receipt.ID != first.Receipt.ID {
 		t.Fatalf("stale signed retry did not return durable receipt: %+v %v", retry, err)
+	}
+}
+
+func TestProcessingContextBindsImmutableSourceAndMappingSnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	ingress, _, _, inbox := fixture(t, now)
+	source := ingress.Registry.(testRegistry).source
+	mappingDigest, err := source.MappingDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := Receipt{ID: ReceiptID(source.OrganizationID, source.ID, "event-1"), OrganizationID: source.OrganizationID,
+		SourceID: source.ID, TriggerID: "event-1", PayloadDigest: "sha256:" + strings.Repeat("a", 64),
+		State: ReceiptProcessing, CreatedAt: now, UpdatedAt: now, LeaseOwner: "worker-1", LeaseUntil: now.Add(time.Minute), FencingEpoch: 2,
+		SourceType: source.SourceType, KeyID: source.KeyID, SourceRevision: source.Revision, MappingDigest: mappingDigest,
+		SourcePrincipal: source.Principal, SourceMutationID: source.MutationID, SourceAuditID: source.LastAuditEventID,
+		SourcePrincipalAuditID: "principal-audit", EventType: "deployment.changed", EventVersion: "1", ObservedAt: now.Add(-time.Second),
+		TargetReference: TargetReference{Reference: "external/deployment/42"}, CorrelationID: "corr-1"}
+	inbox.mu.Lock()
+	inbox.rows[receipt.OrganizationID+"/"+receipt.SourceID+"/"+receipt.TriggerID] = receipt
+	inbox.mu.Unlock()
+	ctx, err := ingress.ProcessingContext(context.Background(), receipt)
+	if err != nil {
+		t.Fatalf("valid context rejected: %v", err)
+	}
+	if ctx.MappingDigest() != mappingDigest || ctx.SourcePrincipal() != source.Principal || ctx.FencingEpoch() != 2 || ctx.Trigger().SourceRevision != source.Revision ||
+		len(ctx.MappingCandidates()) != 1 || ctx.MappingCandidates()[0].CatalogID != "observe" {
+		t.Fatal("processing context lost its immutable provenance")
+	}
+	if err := ingress.ValidateProcessingContext(context.Background(), ctx); err != nil {
+		t.Fatalf("fresh processing context failed revalidation: %v", err)
+	}
+
+	changed := source
+	changed.Mappings = map[string][]ActionCandidate{"deployment.changed@1": {{CatalogID: "different-action", Version: 1}}}
+	ingress.Registry = testRegistry{source: changed}
+	if err := ingress.ValidateProcessingContext(context.Background(), ctx); !errors.Is(err, ErrSourceDisabled) {
+		t.Fatalf("changed mapping was rebound to accepted event: %v", err)
+	}
+	ingress.Registry = testRegistry{source: source, principalAuditID: "principal-audit-new"}
+	if err := ingress.ValidateProcessingContext(context.Background(), ctx); !errors.Is(err, ErrSourceDisabled) {
+		t.Fatalf("changed principal provenance was rebound to accepted event: %v", err)
 	}
 }

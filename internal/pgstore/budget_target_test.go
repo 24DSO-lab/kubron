@@ -37,7 +37,7 @@ func TestPostgresUniqueTargetsDistinguishAPIVersionKindAndUID(t *testing.T) {
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	base := pgBudgetAttemptCommand(t, owner, runID, stepID, "attempt-x", now)
+	base := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-x", now)
 	repo := s.BudgetRepositories()
 	original := base.Target
 
@@ -73,7 +73,7 @@ func TestPostgresReserveRejectsTargetWithoutUID(t *testing.T) {
 	s := newTestStore(t, keyString("budget-uid-test"))
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
-	cmd := pgBudgetAttemptCommand(t, owner, runID, stepID, "attempt-x", time.Now().UTC().Truncate(time.Microsecond))
+	cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-x", time.Now().UTC().Truncate(time.Microsecond))
 	cmd.Target.UID = ""
 	if _, err := s.BudgetRepositories().Reserve(context.Background(), cmd); !errors.Is(err, guardrails.ErrInvalid) {
 		t.Fatalf("target without UID was accepted: %v", err)

@@ -8,8 +8,10 @@ package trigger
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -169,6 +171,21 @@ type Envelope struct {
 	Signature       string          `json:"signature"`
 }
 
+// MappingDigest returns a stable digest of the complete server-owned mapping set.
+// encoding/json sorts string map keys; the source revision remains the authoritative
+// mutation fence, while this digest makes the exact mapping snapshot explicit.
+func (s Source) MappingDigest() (string, error) {
+	if s.Validate() != nil {
+		return "", ErrInvalid
+	}
+	b, err := json.Marshal(s.Mappings)
+	if err != nil {
+		return "", ErrInvalid
+	}
+	h := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(h[:]), nil
+}
+
 type Trigger struct {
 	SourceID        string
 	SourceType      string
@@ -209,26 +226,51 @@ const (
 )
 
 type Receipt struct {
-	ID             string
-	OrganizationID string
-	SourceID       string
-	TriggerID      string
-	PayloadDigest  string
-	State          ReceiptState
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	LeaseOwner     string
-	LeaseUntil     time.Time
-	FencingEpoch   uint64
-	ReasonCode     string
-	PlanID         string
-	PlanDigest     string
-	RunID          string
-	Replay         bool `json:"-"`
+	// Immutable processing provenance captured atomically with inbox acceptance.
+	SourceType             string                `json:"sourceType"`
+	KeyID                  string                `json:"keyId"`
+	SourceRevision         uint64                `json:"sourceRevision"`
+	MappingDigest          string                `json:"mappingDigest"`
+	SourcePrincipal        identity.PrincipalRef `json:"sourcePrincipal"`
+	SourceMutationID       string                `json:"sourceMutationId"`
+	SourceAuditID          string                `json:"sourceAuditId"`
+	SourcePrincipalAuditID string                `json:"sourcePrincipalAuditId"`
+	EventType              string                `json:"eventType"`
+	EventVersion           string                `json:"eventVersion"`
+	ObservedAt             time.Time             `json:"observedAt"`
+	TargetReference        TargetReference       `json:"targetReference"`
+	CorrelationID          string                `json:"correlationId"`
+	ID                     string
+	OrganizationID         string
+	SourceID               string
+	TriggerID              string
+	PayloadDigest          string
+	State                  ReceiptState
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	LeaseOwner             string
+	LeaseUntil             time.Time
+	FencingEpoch           uint64
+	ReasonCode             string
+	PlanID                 string
+	PlanDigest             string
+	RunID                  string
+	Replay                 bool `json:"-"`
 }
 
 type Registry interface {
 	GetSourceByKeyID(context.Context, string) (Source, error)
+}
+
+type PrincipalProvenance struct {
+	State        identity.IdentityState
+	AuditEventID string
+}
+
+// PrincipalProvenanceRegistry provides the current authoritative identity revision
+// so an accepted event cannot silently continue after its service principal changes.
+type PrincipalProvenanceRegistry interface {
+	GetPrincipalProvenance(context.Context, identity.PrincipalRef) (PrincipalProvenance, error)
 }
 
 type Inbox interface {
@@ -246,6 +288,143 @@ type Ingress struct {
 	Registry Registry
 	Inbox    Inbox
 	Now      func() time.Time
+}
+
+// ProcessingContext is an immutable, minimal view of the accepted event and the
+// exact source/mapping provenance. It intentionally does not expose Source maps,
+// credentials, public keys, or mutable registry objects.
+type ProcessingContext struct {
+	trigger       Trigger
+	receipt       Receipt
+	principal     identity.PrincipalRef
+	mapping       []ActionCandidate
+	mappingDigest string
+	fencingEpoch  uint64
+}
+
+func (c ProcessingContext) Trigger() Trigger                       { return c.trigger }
+func (c ProcessingContext) Receipt() Receipt                       { return c.receipt }
+func (c ProcessingContext) SourcePrincipal() identity.PrincipalRef { return c.principal }
+func (c ProcessingContext) PrincipalAuditEventID() string          { return c.receipt.SourcePrincipalAuditID }
+func (c ProcessingContext) MappingDigest() string                  { return c.mappingDigest }
+func (c ProcessingContext) MappingCandidates() []ActionCandidate {
+	return append([]ActionCandidate(nil), c.mapping...)
+}
+func (c ProcessingContext) FencingEpoch() uint64 { return c.fencingEpoch }
+
+// ProcessingContext reloads the authoritative source after a durable claim. A
+// changed/revoked source is rejected; old events are never rebound to new mappings.
+func (i *Ingress) ProcessingContext(ctx context.Context, receipt Receipt) (ProcessingContext, error) {
+	if i == nil || i.Registry == nil || i.Inbox == nil || receipt.ValidateSnapshot() != nil ||
+		receipt.State != ReceiptProcessing || receipt.FencingEpoch == 0 ||
+		receipt.ID != ReceiptID(receipt.OrganizationID, receipt.SourceID, receipt.TriggerID) {
+		return ProcessingContext{}, ErrInvalid
+	}
+	stored, err := i.Inbox.Get(ctx, receipt.OrganizationID, receipt.SourceID, receipt.TriggerID)
+	if err != nil {
+		return ProcessingContext{}, err
+	}
+	if !sameProcessingReceipt(stored, receipt) {
+		return ProcessingContext{}, ErrConflict
+	}
+	source, err := i.Registry.GetSourceByKeyID(ctx, receipt.KeyID)
+	if err != nil {
+		return ProcessingContext{}, err
+	}
+	digest, err := source.MappingDigest()
+	if err != nil || source.State != SourceEnabled || source.OrganizationID != receipt.OrganizationID ||
+		source.ID != receipt.SourceID || source.SourceType != receipt.SourceType || source.KeyID != receipt.KeyID ||
+		source.Revision != receipt.SourceRevision || source.Principal != receipt.SourcePrincipal ||
+		source.MutationID != receipt.SourceMutationID || source.LastAuditEventID != receipt.SourceAuditID || digest != receipt.MappingDigest {
+		return ProcessingContext{}, ErrSourceDisabled
+	}
+	principalRegistry, ok := i.Registry.(PrincipalProvenanceRegistry)
+	if !ok {
+		return ProcessingContext{}, ErrUnavailable
+	}
+	principal, err := principalRegistry.GetPrincipalProvenance(ctx, receipt.SourcePrincipal)
+	if err != nil || principal.State != identity.IdentityActive || principal.AuditEventID != receipt.SourcePrincipalAuditID {
+		return ProcessingContext{}, ErrSourceDisabled
+	}
+	t := Trigger{SourceID: receipt.SourceID, SourceType: receipt.SourceType, OrganizationID: receipt.OrganizationID,
+		TriggerID: receipt.TriggerID, EventType: receipt.EventType, EventVersion: receipt.EventVersion,
+		ObservedAt: receipt.ObservedAt.UTC(), TargetReference: receipt.TargetReference, CorrelationID: receipt.CorrelationID,
+		PayloadDigest: receipt.PayloadDigest, SourceRevision: receipt.SourceRevision, KeyID: receipt.KeyID,
+		AuthenticatedAt: receipt.CreatedAt.UTC()}
+	if t.Validate() != nil {
+		return ProcessingContext{}, ErrUnavailable
+	}
+	mapping := append([]ActionCandidate(nil), source.Mappings[mappingKey(t.EventType, t.EventVersion)]...)
+	return ProcessingContext{trigger: t, receipt: receipt, principal: receipt.SourcePrincipal, mapping: mapping,
+		mappingDigest: digest, fencingEpoch: receipt.FencingEpoch}, nil
+}
+
+// ValidateProcessingContext must be called immediately before Plan creation. It
+// rechecks the live inbox fencing epoch and authoritative source revision/mapping;
+// a context cannot survive lease takeover or source mutation.
+func (i *Ingress) ValidateProcessingContext(ctx context.Context, c ProcessingContext) error {
+	if i == nil {
+		return ErrInvalid
+	}
+	fresh, err := i.ProcessingContext(ctx, c.receipt)
+	if err != nil {
+		return err
+	}
+	if fresh.fencingEpoch != c.fencingEpoch || fresh.mappingDigest != c.mappingDigest || fresh.trigger != c.trigger ||
+		!sameCandidates(fresh.mapping, c.mapping) || !sameProcessingReceipt(fresh.receipt, c.receipt) {
+		return ErrConflict
+	}
+	return nil
+}
+
+func sameCandidates(a, b []ActionCandidate) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameProcessingReceipt(a, b Receipt) bool { return a.SameProcessingSnapshot(b) }
+
+// SameAcceptedSnapshot compares the immutable event/source provenance fields while
+// intentionally ignoring mutable lease, state and fencing fields.
+func (r Receipt) SameAcceptedSnapshot(other Receipt) bool {
+	return r.ID == other.ID && r.OrganizationID == other.OrganizationID && r.SourceID == other.SourceID &&
+		r.TriggerID == other.TriggerID && r.PayloadDigest == other.PayloadDigest && r.SourceType == other.SourceType &&
+		r.KeyID == other.KeyID && r.SourceRevision == other.SourceRevision && r.MappingDigest == other.MappingDigest &&
+		r.SourcePrincipal == other.SourcePrincipal && r.SourceMutationID == other.SourceMutationID && r.SourceAuditID == other.SourceAuditID &&
+		r.SourcePrincipalAuditID == other.SourcePrincipalAuditID && r.EventType == other.EventType && r.EventVersion == other.EventVersion && r.ObservedAt.Equal(other.ObservedAt) &&
+		r.TargetReference == other.TargetReference && r.CorrelationID == other.CorrelationID
+}
+
+// SameProcessingSnapshot additionally compares mutable inbox lease/state fields. It
+// is used while the receipt row is locked in the Plan-creation transaction.
+func (r Receipt) SameProcessingSnapshot(other Receipt) bool {
+	return r.SameAcceptedSnapshot(other) && r.State == other.State && r.CreatedAt.Equal(other.CreatedAt) &&
+		r.UpdatedAt.Equal(other.UpdatedAt) && r.LeaseOwner == other.LeaseOwner && r.LeaseUntil.Equal(other.LeaseUntil) &&
+		r.FencingEpoch == other.FencingEpoch && r.ReasonCode == other.ReasonCode && r.PlanID == other.PlanID &&
+		r.PlanDigest == other.PlanDigest && r.RunID == other.RunID
+}
+
+func (r Receipt) ValidateSnapshot() error {
+	if !identity.ValidID(r.OrganizationID) || !identity.ValidID(r.SourceID) || !identity.ValidID(r.TriggerID) ||
+		!validDigest(r.PayloadDigest) || !validToken(r.SourceType, 64) || !identity.ValidID(r.KeyID) || r.SourceRevision == 0 ||
+		!validDigest(r.MappingDigest) || r.SourcePrincipal.Validate() != nil || r.SourcePrincipal.Kind != identity.PrincipalService ||
+		r.SourcePrincipal.OrgID != r.OrganizationID || !identity.ValidID(r.SourceMutationID) || !identity.ValidID(r.SourceAuditID) ||
+		!identity.ValidID(r.SourcePrincipalAuditID) ||
+		!validToken(r.EventType, 96) || !validToken(r.EventVersion, 32) || r.ObservedAt.IsZero() ||
+		!validReference(r.TargetReference.Reference) || !identity.ValidID(r.CorrelationID) {
+		return ErrInvalid
+	}
+	if r.State == ReceiptProcessing && (!identity.ValidID(r.LeaseOwner) || r.LeaseUntil.IsZero() || r.FencingEpoch == 0) {
+		return ErrInvalid
+	}
+	return nil
 }
 
 type Authenticated struct {

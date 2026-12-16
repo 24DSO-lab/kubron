@@ -114,6 +114,17 @@ const targetGroupCols = `id, owner_kind, owner_org_id, owner_team_id, state, rev
 
 type rowScanner interface{ Scan(dest ...any) error }
 
+func targetGroupOrganizationID(ctx context.Context, tx pgx.Tx, id string) (string, error) {
+	var organizationID string
+	if err := tx.QueryRow(ctx, `SELECT owner_org_id FROM target_groups WHERE id=$1`, id).Scan(&organizationID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", target.ErrNotFound
+		}
+		return "", target.ErrUnavailable
+	}
+	return organizationID, nil
+}
+
 func scanTargetGroup(r rowScanner) (target.Group, error) {
 	var (
 		id, kind, org, team, state string
@@ -144,17 +155,26 @@ func (b targetBackend) CreateGroup(ctx context.Context, in target.Group) (target
 	if err != nil {
 		return target.Group{}, target.ErrUnavailable
 	}
-	kind, org, team := ownerCols(stored.Owner)
-	tag, err := b.s.pool.Exec(ctx, `
-		INSERT INTO target_groups (id, owner_kind, owner_org_id, owner_team_id, state, revision, visible_to, doc)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-		ON CONFLICT (id) DO NOTHING`,
-		stored.ID, kind, org, team, string(stored.State), int64(stored.Revision), visibleKeys(stored), string(doc))
+	err = b.inTx(ctx, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, stored.Owner.OrgID, "FOR UPDATE"); err != nil {
+			return target.ErrUnavailable
+		}
+		kind, org, team := ownerCols(stored.Owner)
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO target_groups (id, owner_kind, owner_org_id, owner_team_id, state, revision, visible_to, doc)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+			ON CONFLICT (id) DO NOTHING`,
+			stored.ID, kind, org, team, string(stored.State), int64(stored.Revision), visibleKeys(stored), string(doc))
+		if err != nil {
+			return target.ErrUnavailable
+		}
+		if tag.RowsAffected() == 0 {
+			return target.ErrAlreadyExists
+		}
+		return nil
+	})
 	if err != nil {
-		return target.Group{}, target.ErrUnavailable
-	}
-	if tag.RowsAffected() == 0 {
-		return target.Group{}, target.ErrAlreadyExists
+		return target.Group{}, err
 	}
 	return stored.Clone(), nil
 }
@@ -194,9 +214,19 @@ func writeTargetGroup(ctx context.Context, tx pgx.Tx, expected uint64, next targ
 func (b targetBackend) UpdateGroup(ctx context.Context, req target.UpdateGroupRequest) (target.Group, error) {
 	var out target.Group
 	err := b.inTx(ctx, func(tx pgx.Tx) error {
+		orgID, err := targetGroupOrganizationID(ctx, tx, req.ID)
+		if err != nil {
+			return err
+		}
+		if err := lockOrganizationRevisionFence(ctx, tx, orgID, "FOR UPDATE"); err != nil {
+			return target.ErrUnavailable
+		}
 		cur, err := lockGroup(ctx, tx, req.ID, "FOR UPDATE")
 		if err != nil {
 			return err
+		}
+		if cur.Owner.OrgID != orgID {
+			return target.ErrStaleRevision
 		}
 		next, err := cur.ApplyUpdate(req)
 		if err != nil {
@@ -218,9 +248,19 @@ func (b targetBackend) UpdateGroup(ctx context.Context, req target.UpdateGroupRe
 func (b targetBackend) DeactivateGroup(ctx context.Context, req target.DeactivateGroupRequest) (target.Group, error) {
 	var out target.Group
 	err := b.inTx(ctx, func(tx pgx.Tx) error {
+		orgID, err := targetGroupOrganizationID(ctx, tx, req.ID)
+		if err != nil {
+			return err
+		}
+		if err := lockOrganizationRevisionFence(ctx, tx, orgID, "FOR UPDATE"); err != nil {
+			return target.ErrUnavailable
+		}
 		cur, err := lockGroup(ctx, tx, req.ID, "FOR UPDATE")
 		if err != nil {
 			return err
+		}
+		if cur.Owner.OrgID != orgID {
+			return target.ErrStaleRevision
 		}
 		next, err := cur.ApplyDeactivate(req)
 		if err != nil {
@@ -281,9 +321,19 @@ func (b targetBackend) PublishSnapshot(ctx context.Context, s target.TargetSnaps
 	canon := s.Clone()
 	var out target.TargetSnapshot
 	err := b.inTx(ctx, func(tx pgx.Tx) error {
+		orgID, err := targetGroupOrganizationID(ctx, tx, s.GroupID)
+		if err != nil {
+			return err
+		}
+		if err := lockOrganizationRevisionFence(ctx, tx, orgID, "FOR SHARE"); err != nil {
+			return target.ErrUnavailable
+		}
 		g, err := lockGroup(ctx, tx, s.GroupID, "FOR SHARE")
 		if err != nil {
 			return err
+		}
+		if g.Owner.OrgID != orgID {
+			return target.ErrStaleRevision
 		}
 		if err := g.CheckSnapshotPublishable(s); err != nil {
 			return err

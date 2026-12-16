@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
@@ -47,13 +49,14 @@ func TestPostgresBudgetAttemptReservationsAreAtomicAndUnknownIsNotRefunded(t *te
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	cmd := pgBudgetAttemptCommand(t, owner, runID, stepID, "attempt-a", now)
+	cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-a", now)
 	repo := s.BudgetRepositories()
 
 	// Distinct Attempts race through independent pool connections. Exactly one can
 	// reserve the single remaining unit in the same durable window.
 	commands := []guardrails.ReservationCommand{cmd, cmd}
 	commands[1].KeyBase.AttemptID = "attempt-b"
+	ensureBudgetAttemptFixture(t, s, runID, stepID, "attempt-b")
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	success, exhausted := 0, 0
@@ -103,13 +106,59 @@ func TestPostgresBudgetAttemptReservationsAreAtomicAndUnknownIsNotRefunded(t *te
 	}
 	denied := cmd
 	denied.KeyBase.AttemptID = "attempt-c"
+	ensureBudgetAttemptFixture(t, s, runID, stepID, "attempt-c")
 	if _, err = repo.Reserve(context.Background(), denied); !errors.Is(err, guardrails.ErrExhausted) {
 		t.Fatalf("attempt after dispatch boundary was refunded: %v", err)
 	}
 }
 
-func pgBudgetAttemptCommand(t *testing.T, owner runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID, attemptID string, at time.Time) guardrails.ReservationCommand {
+// ensureBudgetAttemptFixture models the already-durable Attempt identity required
+// before an Action-attempt budget reservation may be created.
+func ensureBudgetAttemptFixture(t *testing.T, s *Store, runID runDomain.RunID, stepID runDomain.StepID, attemptID string) {
 	t.Helper()
+	ctx := context.Background()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var storedRun string
+	if err := tx.QueryRow(ctx, `SELECT run_id FROM durable_steps WHERE step_id=$1 FOR UPDATE`, string(stepID)).Scan(&storedRun); err != nil || storedRun != string(runID) {
+		t.Fatalf("fixture Step/Run identity missing: run=%q err=%v", storedRun, err)
+	}
+	var oldStep string
+	err = tx.QueryRow(ctx, `SELECT step_id FROM durable_attempts WHERE attempt_id=$1`, attemptID).Scan(&oldStep)
+	if err == nil {
+		if oldStep != string(stepID) {
+			t.Fatalf("attempt ID %q already belongs to another Step", attemptID)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal(err)
+	}
+	var next int
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(max(attempt_number),0)+1 FROM durable_attempts WHERE step_id=$1`, string(stepID)).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,$3,$3,clock_timestamp(),'{}'::jsonb)`, attemptID, string(stepID), next); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,status,attempt_id)
+		VALUES($1,$2,'budget-fixture-worker',$2,$2,'recorded',$3)`, string(stepID), next, attemptID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pgBudgetAttemptCommand(t *testing.T, s *Store, owner runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID, attemptID string, at time.Time) guardrails.ReservationCommand {
+	t.Helper()
+	ensureBudgetAttemptFixture(t, s, runID, stepID, attemptID)
 	budgetOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
 	planDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "action-attempts", Owner: budgetOwner, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID}, Dimension: autonomy.BudgetActionAttempts, Limit: 1, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user", UpdatedByID: "user-1", CreatedAt: at, UpdatedAt: at}}

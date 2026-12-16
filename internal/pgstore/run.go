@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/jackc/pgx/v5"
@@ -978,21 +979,73 @@ func (r *RunRepository) UpdateOutcomeSummary(ctx context.Context, c runDomain.Up
 	return runDomain.NewTransitionRunReceipt(summary, c.CommandID, false)
 }
 func (r *RunRepository) TransitionStep(ctx context.Context, c runDomain.TransitionStepCommand) (runDomain.TransitionStepReceipt, error) {
+	return r.transitionStep(ctx, c, nil)
+}
+
+// TransitionStepTx applies a non-rollout Step transition in a caller-owned tx.
+func (r *RunRepository) TransitionStepTx(ctx context.Context, tx pgx.Tx, c runDomain.TransitionStepCommand) (runDomain.TransitionStepReceipt, error) {
+	return r.transitionStepTx(ctx, tx, c, nil)
+}
+
+// TransitionStepWithRollout is a convenience wrapper that owns and commits a tx.
+func (r *RunRepository) TransitionStepWithRollout(ctx context.Context, c runDomain.TransitionStepCommand, binding autonomy.RolloutBinding) (runDomain.TransitionStepReceipt, error) {
+	if binding.Validate() != nil {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+	}
+	return r.transitionStep(ctx, c, &binding)
+}
+
+// TransitionStepWithRolloutTx is the dispatch-boundary API. It acquires the rollout
+// lock before Run/Step locks, writes the outcome version and Step CAS in tx, and never
+// commits or rolls back the caller-owned transaction.
+func (r *RunRepository) TransitionStepWithRolloutTx(ctx context.Context, tx pgx.Tx, c runDomain.TransitionStepCommand, binding autonomy.RolloutBinding) (runDomain.TransitionStepReceipt, error) {
+	if binding.Validate() != nil {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+	}
+	return r.transitionStepTx(ctx, tx, c, &binding)
+}
+
+func (r *RunRepository) transitionStep(ctx context.Context, c runDomain.TransitionStepCommand, binding *autonomy.RolloutBinding) (runDomain.TransitionStepReceipt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+	}
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	receipt, err := r.transitionStepTx(ctx, tx, c, binding)
+	if err != nil {
+		return runDomain.TransitionStepReceipt{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return receipt, nil
+}
+
+func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDomain.TransitionStepCommand, binding *autonomy.RolloutBinding) (runDomain.TransitionStepReceipt, error) {
+	if r == nil || r.s == nil || tx == nil {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+	}
 	if e := c.Validate(); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
-	tx, e := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if e != nil {
-		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	var e error
+	commandDigest := c.CommandDigest
+	if binding != nil {
+		if binding.Scope.OrganizationID != c.Owner.OrganizationID {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+		}
+		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
+		}
+		commandDigest = runDomain.Digest(rolloutBoundCommandDigest(string(commandDigest), *binding))
 	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
 	var replay stepCommandReceipt
-	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "transition_step", c.CommandDigest, &replay); replayErr != nil {
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "transition_step", commandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionStepReceipt{}, replayErr
 	} else if ok {
-		_ = tx.Rollback(ctx)
 		v, restoreErr := runDomain.RestoreStep(replay.Step)
 		if restoreErr != nil {
 			return runDomain.TransitionStepReceipt{}, restoreErr
@@ -1018,6 +1071,9 @@ func (r *RunRepository) TransitionStep(ctx context.Context, c runDomain.Transiti
 	if e = checkRunScope(parentRun, c.Owner, runDomain.RunID(runID)); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
+	if binding != nil && (string(parentRun.PlanDigest()) != binding.PlanDigest || parentRun.Owner().OrganizationID != binding.Scope.OrganizationID) {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+	}
 	if c.Transition.Target() == runDomain.StepExecuting && parentRun.State() != runDomain.RunQueued && parentRun.State() != runDomain.RunRunning {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrRunNotDispatchable
 	}
@@ -1032,6 +1088,12 @@ func (r *RunRepository) TransitionStep(ctx context.Context, c runDomain.Transiti
 	}
 	if e = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
+	}
+	if binding != nil && (binding.StepID != string(step.ID()) || step.ClusterID() != binding.Scope.ClusterID ||
+		step.ActionID() != binding.Action.ID || step.ActionVersion() != binding.Action.Version ||
+		step.TargetBindingRef() != binding.TargetBindingRef || string(step.TargetBindingDigest()) != binding.TargetBindingDigest ||
+		step.IdentityBindingRef() != binding.IdentityBindingRef || string(step.IdentityBindingDigest()) != binding.IdentityBindingDigest) {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
 	}
 	tr, e := transitionStepFromJSON(c.Transition)
 	if e != nil {
@@ -1066,6 +1128,12 @@ func (r *RunRepository) TransitionStep(ctx context.Context, c runDomain.Transiti
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
+	if binding != nil {
+		outcome := rolloutOutcomeForStep(next.State())
+		if _, e = RecordRolloutStepOutcomeTx(ctx, tx, binding.Scope, binding.Revision, next.Version(), string(parentRun.ID()), string(next.ID()), binding.PlanDigest, outcome); e != nil {
+			return runDomain.TransitionStepReceipt{}, e
+		}
+	}
 	if e = saveStep(ctx, tx, c.Owner, next, c.ExpectedVersion); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
@@ -1079,11 +1147,8 @@ func (r *RunRepository) TransitionStep(ctx context.Context, c runDomain.Transiti
 			return runDomain.TransitionStepReceipt{}, runDomain.ErrOutcomeUnknown
 		}
 	}
-	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "transition_step", c.CommandDigest, stepCommandReceipt{Step: next.Snapshot()}); e != nil {
+	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "transition_step", commandDigest, stepCommandReceipt{Step: next.Snapshot()}); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
-	}
-	if e = tx.Commit(ctx); e != nil {
-		return runDomain.TransitionStepReceipt{}, runDomain.ErrOutcomeUnknown
 	}
 	return runDomain.NewTransitionStepReceipt(next, c.CommandID, false)
 }
@@ -1102,7 +1167,6 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "record_step_intent", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionStepReceipt{}, replayErr
 	} else if ok {
-		_ = tx.Rollback(ctx)
 		v, restoreErr := runDomain.RestoreStep(replay.Step)
 		if restoreErr != nil {
 			return runDomain.TransitionStepReceipt{}, restoreErr
@@ -1189,21 +1253,72 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 	return runDomain.NewTransitionStepReceipt(next, c.CommandID, false)
 }
 func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.ReconcileCommand) (runDomain.ReconcileReceipt, error) {
+	return r.reconcileInterrupted(ctx, c, nil)
+}
+
+// ReconcileInterruptedTx applies a non-rollout reconciliation in a caller-owned tx.
+func (r *RunRepository) ReconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c runDomain.ReconcileCommand) (runDomain.ReconcileReceipt, error) {
+	return r.reconcileInterruptedTx(ctx, tx, c, nil)
+}
+
+// ReconcileInterruptedWithRollout is a convenience wrapper that owns and commits a tx.
+func (r *RunRepository) ReconcileInterruptedWithRollout(ctx context.Context, c runDomain.ReconcileCommand, binding autonomy.RolloutBinding) (runDomain.ReconcileReceipt, error) {
+	if binding.Validate() != nil {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
+	}
+	return r.reconcileInterrupted(ctx, c, &binding)
+}
+
+// ReconcileInterruptedWithRolloutTx persists reconciliation outcome and rollout
+// StopCriteria in the caller's dispatch/reconciliation transaction without commit.
+func (r *RunRepository) ReconcileInterruptedWithRolloutTx(ctx context.Context, tx pgx.Tx, c runDomain.ReconcileCommand, binding autonomy.RolloutBinding) (runDomain.ReconcileReceipt, error) {
+	if binding.Validate() != nil {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
+	}
+	return r.reconcileInterruptedTx(ctx, tx, c, &binding)
+}
+
+func (r *RunRepository) reconcileInterrupted(ctx context.Context, c runDomain.ReconcileCommand, binding *autonomy.RolloutBinding) (runDomain.ReconcileReceipt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
+	}
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return runDomain.ReconcileReceipt{}, mapRunDBError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	receipt, err := r.reconcileInterruptedTx(ctx, tx, c, binding)
+	if err != nil {
+		return runDomain.ReconcileReceipt{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrOutcomeUnknown
+	}
+	return receipt, nil
+}
+
+func (r *RunRepository) reconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c runDomain.ReconcileCommand, binding *autonomy.RolloutBinding) (runDomain.ReconcileReceipt, error) {
+	if r == nil || r.s == nil || tx == nil {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
+	}
 	if e := c.Validate(); e != nil {
 		return runDomain.ReconcileReceipt{}, e
 	}
-	tx, e := r.s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if e != nil {
-		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
+	var e error
+	commandDigest := c.CommandDigest
+	if binding != nil {
+		if binding.Scope.OrganizationID != c.Owner.OrganizationID {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
+		}
+		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
+		}
+		commandDigest = runDomain.Digest(rolloutBoundCommandDigest(string(commandDigest), *binding))
 	}
-	defer func() {
-		_ = tx.Rollback(ctx)
-	}()
 	var replay stepCommandReceipt
-	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "reconcile_interrupted", c.CommandDigest, &replay); replayErr != nil {
+	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "reconcile_interrupted", commandDigest, &replay); replayErr != nil {
 		return runDomain.ReconcileReceipt{}, replayErr
 	} else if ok {
-		_ = tx.Rollback(ctx)
 		v, restoreErr := runDomain.RestoreStep(replay.Step)
 		if restoreErr != nil {
 			return runDomain.ReconcileReceipt{}, restoreErr
@@ -1223,6 +1338,9 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 	if e = checkRunScope(run, c.Owner, c.RunID); e != nil {
 		return runDomain.ReconcileReceipt{}, e
 	}
+	if binding != nil && (string(run.PlanDigest()) != binding.PlanDigest || run.Owner().OrganizationID != binding.Scope.OrganizationID) {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
+	}
 	var raw []byte
 	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3 FOR UPDATE`, k, string(c.RunID), string(c.StepID)).Scan(&raw)
 	if e != nil {
@@ -1234,6 +1352,12 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 	}
 	if e = checkStepScope(step, c.Owner, c.StepID, c.RunID); e != nil {
 		return runDomain.ReconcileReceipt{}, e
+	}
+	if binding != nil && (binding.StepID != string(step.ID()) || step.ClusterID() != binding.Scope.ClusterID ||
+		step.ActionID() != binding.Action.ID || step.ActionVersion() != binding.Action.Version ||
+		step.TargetBindingRef() != binding.TargetBindingRef || string(step.TargetBindingDigest()) != binding.TargetBindingDigest ||
+		step.IdentityBindingRef() != binding.IdentityBindingRef || string(step.IdentityBindingDigest()) != binding.IdentityBindingDigest) {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
 	}
 	if run.Version() != c.ExpectedRunVersion || step.Version() != c.ExpectedStepVersion {
 		return runDomain.ReconcileReceipt{}, runDomain.ErrVersionConflict
@@ -1366,6 +1490,12 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 	default:
 		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalidTransition
 	}
+	if binding != nil {
+		outcome := rolloutOutcomeForStep(next.State())
+		if _, e = RecordRolloutStepOutcomeTx(ctx, tx, binding.Scope, binding.Revision, next.Version(), string(run.ID()), string(next.ID()), binding.PlanDigest, outcome); e != nil {
+			return runDomain.ReconcileReceipt{}, e
+		}
+	}
 	if e = saveStep(ctx, tx, c.Owner, next, c.ExpectedStepVersion); e != nil {
 		return runDomain.ReconcileReceipt{}, e
 	}
@@ -1379,13 +1509,30 @@ func (r *RunRepository) ReconcileInterrupted(ctx context.Context, c runDomain.Re
 			return runDomain.ReconcileReceipt{}, runDomain.ErrOutcomeUnknown
 		}
 	}
-	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "reconcile_interrupted", c.CommandDigest, stepCommandReceipt{Step: next.Snapshot()}); e != nil {
+	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "reconcile_interrupted", commandDigest, stepCommandReceipt{Step: next.Snapshot()}); e != nil {
 		return runDomain.ReconcileReceipt{}, e
 	}
-	if e = tx.Commit(ctx); e != nil {
-		return runDomain.ReconcileReceipt{}, runDomain.ErrOutcomeUnknown
-	}
 	return runDomain.NewReconcileReceipt(next, c.CommandID, false)
+}
+
+func rolloutBoundCommandDigest(commandDigest string, binding autonomy.RolloutBinding) string {
+	body, _ := json.Marshal(binding)
+	payload := append([]byte("kubron.run.rollout-binding.v1\x00"+commandDigest+"\x00"), body...)
+	sum := sha256.Sum256(payload)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func rolloutOutcomeForStep(state runDomain.StepState) autonomy.RolloutTerminalOutcome {
+	switch state {
+	case runDomain.StepFailed:
+		return autonomy.RolloutStepFailed
+	case runDomain.StepUnknown:
+		return autonomy.RolloutStepUnknown
+	default:
+		// Success, Blocked, RetryWait, Interrupted and lease/recovery states replace
+		// any older Unknown/Failed classification but never increment StopCriteria.
+		return autonomy.RolloutStepResolved
+	}
 }
 
 // commandReplay checks a tenant-scoped command key before any version/fence checks.

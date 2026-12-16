@@ -80,12 +80,63 @@ CREATE TABLE autonomy_rollout_history (
     UNIQUE (audit_event_id)
 );
 
+-- Append-only outcome versions per Step and rollout revision. Attempts are not
+-- represented here: retries of a Step cannot inflate StopCriteria counters.
+CREATE TABLE autonomy_rollout_step_outcomes (
+    scope_key       text        NOT NULL,
+    rollout_revision bigint    NOT NULL CHECK (rollout_revision > 0),
+    run_id          text        NOT NULL CHECK (run_id <> ''),
+    step_id         text        NOT NULL CHECK (step_id <> ''),
+    outcome_version bigint      NOT NULL CHECK (outcome_version > 0),
+    plan_digest     text        NOT NULL CHECK (plan_digest ~ '^sha256:[0-9a-f]{64}$'),
+    outcome         text        NOT NULL CHECK (outcome IN ('failed', 'unknown', 'resolved')),
+    recorded_at     timestamptz NOT NULL,
+    PRIMARY KEY (scope_key, rollout_revision, step_id, outcome_version),
+    FOREIGN KEY (scope_key, rollout_revision) REFERENCES autonomy_rollout_history(scope_key, revision) ON DELETE RESTRICT
+);
+CREATE INDEX autonomy_rollout_step_outcomes_latest
+    ON autonomy_rollout_step_outcomes(scope_key, rollout_revision, step_id, outcome_version DESC);
+CREATE INDEX autonomy_rollout_step_outcomes_window
+    ON autonomy_rollout_step_outcomes(scope_key, rollout_revision, recorded_at);
+
+-- Monotonic stop latch, scoped to one immutable rollout revision.
+CREATE TABLE autonomy_rollout_stop_state (
+    scope_key        text        NOT NULL,
+    rollout_revision bigint      NOT NULL CHECK (rollout_revision > 0),
+    stopped          boolean     NOT NULL CHECK (stopped),
+    reason_code      text        NOT NULL CHECK (reason_code IN ('max_failed_steps', 'max_unknown_outcomes')),
+    failed_steps     bigint      NOT NULL CHECK (failed_steps >= 0),
+    unknown_outcomes bigint      NOT NULL CHECK (unknown_outcomes >= 0),
+    stopped_at       timestamptz NOT NULL,
+    PRIMARY KEY (scope_key, rollout_revision),
+    FOREIGN KEY (scope_key, rollout_revision) REFERENCES autonomy_rollout_history(scope_key, revision) ON DELETE RESTRICT
+);
+
+CREATE FUNCTION autonomy_rollout_stop_monotonic() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.stopped AND (NOT NEW.stopped OR NEW.reason_code <> OLD.reason_code OR
+       NEW.stopped_at <> OLD.stopped_at OR NEW.failed_steps < OLD.failed_steps OR
+       NEW.unknown_outcomes < OLD.unknown_outcomes) THEN
+        RAISE EXCEPTION 'autonomy rollout stop state is monotonic' USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER autonomy_rollout_stop_state_monotonic BEFORE UPDATE ON autonomy_rollout_stop_state
+    FOR EACH ROW EXECUTE FUNCTION autonomy_rollout_stop_monotonic();
 -- History is append-only.
 CREATE FUNCTION autonomy_controls_forbid() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'autonomy controls: % on % is forbidden (append-only state)', TG_OP, TG_TABLE_NAME
         USING ERRCODE = 'integrity_constraint_violation';
 END $$;
+CREATE TRIGGER autonomy_rollout_stop_state_no_delete BEFORE DELETE ON autonomy_rollout_stop_state
+    FOR EACH ROW EXECUTE FUNCTION autonomy_controls_forbid();
+CREATE TRIGGER autonomy_rollout_stop_state_no_truncate BEFORE TRUNCATE ON autonomy_rollout_stop_state
+    FOR EACH STATEMENT EXECUTE FUNCTION autonomy_controls_forbid();
+CREATE TRIGGER autonomy_rollout_step_outcomes_immutable BEFORE UPDATE OR DELETE ON autonomy_rollout_step_outcomes
+    FOR EACH ROW EXECUTE FUNCTION autonomy_controls_forbid();
+CREATE TRIGGER autonomy_rollout_step_outcomes_no_truncate BEFORE TRUNCATE ON autonomy_rollout_step_outcomes
+    FOR EACH STATEMENT EXECUTE FUNCTION autonomy_controls_forbid();
 
 CREATE TRIGGER autonomy_kill_switch_history_immutable BEFORE UPDATE OR DELETE ON autonomy_kill_switch_history
     FOR EACH ROW EXECUTE FUNCTION autonomy_controls_forbid();

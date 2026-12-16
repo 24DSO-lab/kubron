@@ -108,16 +108,22 @@ func (h *Helm) Create(team string, r HelmRepo) error {
 	ctx, cancel := opCtx()
 	defer cancel()
 	// created_by — только существующий пользователь: идентификатор вида (например, локальный) в users может не быть.
-	_, err = h.s.pool.Exec(ctx, `
-		INSERT INTO helm_repositories (team_id, name, kind, url, username, options, secret_enc, secret_key_id, created_by, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT id FROM users WHERE id = $9), $10)`,
-		team, r.Name, r.Kind, r.URL, r.Username, opts, enc, keyID, r.CreatedBy, r.CreatedAt)
+	err = pgx.BeginFunc(ctx, h.s.pool, func(tx pgx.Tx) error {
+		if err := lockTeamOrganizationFence(ctx, tx, team, "FOR UPDATE"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO helm_repositories (team_id,name,kind,url,username,options,secret_enc,secret_key_id,created_by,created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,(SELECT id FROM users WHERE id=$9),$10)`,
+			team, r.Name, r.Kind, r.URL, r.Username, opts, enc, keyID, r.CreatedBy, r.CreatedAt)
+		return err
+	})
 	switch {
 	case err == nil:
 		return nil
 	case isUnique(err):
 		return ErrHelmExists
-	case pgCode(err) == "23503": // команды нет
+	case pgCode(err) == "23503" || errors.Is(err, pgx.ErrNoRows): // команды нет
 		return ErrHelmNotFound
 	}
 	return err
@@ -127,13 +133,23 @@ func (h *Helm) Create(team string, r HelmRepo) error {
 func (h *Helm) SetCharts(team, name string, charts []string) error {
 	ctx, cancel := opCtx()
 	defer cancel()
-	tag, err := h.s.pool.Exec(ctx, `
-		UPDATE helm_repositories SET options = jsonb_set(options, '{charts}', $3::jsonb, true)
-		WHERE team_id = $1 AND name = $2 AND kind = 'oci'`, team, name, mustJSON(charts))
+	var affected int64
+	err := pgx.BeginFunc(ctx, h.s.pool, func(tx pgx.Tx) error {
+		if err := lockTeamOrganizationFence(ctx, tx, team, "FOR UPDATE"); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE helm_repositories SET options=jsonb_set(options,'{charts}',$3::jsonb,true)
+			WHERE team_id=$1 AND name=$2 AND kind='oci'`, team, name, mustJSON(charts))
+		affected = tag.RowsAffected()
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrHelmNotFound
+	}
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if affected == 0 {
 		return ErrHelmNotFound
 	}
 	return nil
@@ -153,9 +169,13 @@ func (h *Helm) Delete(team, name string) (*HelmRepo, error) {
 	defer cancel()
 	var r HelmRepo
 	var opts []byte
-	err := h.s.pool.QueryRow(ctx, `
-		DELETE FROM helm_repositories WHERE team_id = $1 AND name = $2
-		RETURNING name, kind, url, username, options`, team, name).Scan(&r.Name, &r.Kind, &r.URL, &r.Username, &opts)
+	err := pgx.BeginFunc(ctx, h.s.pool, func(tx pgx.Tx) error {
+		if err := lockTeamOrganizationFence(ctx, tx, team, "FOR UPDATE"); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `DELETE FROM helm_repositories WHERE team_id=$1 AND name=$2
+			RETURNING name,kind,url,username,options`, team, name).Scan(&r.Name, &r.Kind, &r.URL, &r.Username, &opts)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrHelmNotFound
 	}
@@ -230,17 +250,18 @@ func (h *Helm) ClearOperations(team string) error {
 // rekeyHelm перешифровывает пароли репозиториев текущим ключом (см. Store.Rekey).
 func (s *Store) rekeyHelm(ctx context.Context, cur string) (int, error) {
 	type row struct {
-		team, name, keyID string
-		ct                []byte
+		team, orgID, name, keyID string
+		ct                       []byte
 	}
-	rows, err := s.pool.Query(ctx, `SELECT team_id, name, secret_enc, secret_key_id FROM helm_repositories WHERE secret_enc IS NOT NULL AND secret_key_id <> $1`, cur)
+	rows, err := s.pool.Query(ctx, `SELECT h.team_id,t.org_id,h.name,h.secret_enc,h.secret_key_id
+		FROM helm_repositories h JOIN teams t ON t.id=h.team_id WHERE h.secret_enc IS NOT NULL AND h.secret_key_id <> $1`, cur)
 	if err != nil {
 		return 0, err
 	}
 	var todo []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.team, &r.name, &r.ct, &r.keyID); err != nil {
+		if err := rows.Scan(&r.team, &r.orgID, &r.name, &r.ct, &r.keyID); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -260,12 +281,21 @@ func (s *Store) rekeyHelm(ctx context.Context, cur string) (int, error) {
 		if err != nil {
 			return n, err
 		}
-		tag, err := s.pool.Exec(ctx, `UPDATE helm_repositories SET secret_enc=$3, secret_key_id=$4 WHERE team_id=$1 AND name=$2 AND secret_key_id=$5 AND secret_enc=$6`,
-			r.team, r.name, ct, keyID, r.keyID, r.ct)
+		var affected int64
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := lockTeamOrganizationFence(ctx, tx, r.team, "FOR UPDATE"); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE helm_repositories SET secret_enc=$3,secret_key_id=$4 WHERE team_id=$1 AND name=$2 AND secret_key_id=$5 AND secret_enc=$6`, r.team, r.name, ct, keyID, r.keyID, r.ct)
+			if err == nil {
+				affected = tag.RowsAffected()
+			}
+			return err
+		})
 		if err != nil {
 			return n, err
 		}
-		n += int(tag.RowsAffected())
+		n += int(affected)
 	}
 	return n, nil
 }

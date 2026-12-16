@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -38,7 +39,7 @@ func newBudgetEnv(t *testing.T) *budgetEnv {
 	owner, runID, stepID := insertRunFixture(t, s)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	return &budgetEnv{s: s, repo: s.BudgetRepositories(), owner: owner, run: runID, step: stepID, now: now,
-		attemp: pgBudgetAttemptCommand(t, owner, runID, stepID, "attempt-1", now)}
+		attemp: pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-1", now)}
 }
 
 // attempts returns an Action-attempt command over the named budget with the given limit.
@@ -46,6 +47,7 @@ func (e *budgetEnv) attempts(t *testing.T, budgetID string, limit uint64, attemp
 	t.Helper()
 	cmd := e.attemp
 	cmd.KeyBase.AttemptID = attemptID
+	ensureBudgetAttemptFixture(t, e.s, e.run, e.step, attemptID)
 	cmd.Charges = []guardrails.BudgetCharge{e.attemptCharge(t, budgetID, limit)}
 	return cmd
 }
@@ -432,8 +434,8 @@ func TestPostgresSettlementTransitionsAreIdempotentAndNeverRefundAfterBoundary(t
 		{"released stays released after unknown", false, []step{blocked, unknown}, guardrails.ReservationReleased, 0, 0},
 		{"commit twice", false, []step{commit, commit}, guardrails.ReservationConsumed, 1, 0},
 		{"no refund after commit", false, []step{commit, blocked}, guardrails.ReservationConsumed, 1, 0},
- 		{"unknown after committed boundary remains consumed", false, []step{unknown, recDisp}, guardrails.ReservationConsumed, 1, 0},
-		{"unknown attempt is never refunded by reconciliation", false, []step{unknown, recNot}, guardrails.ReservationConsumed, 1, 0},
+		{"unknown then dispatched", false, []step{unknown, recDisp}, guardrails.ReservationConsumed, 1, 0},
+		{"unknown then not dispatched never refunds committed attempt", false, []step{unknown, recNot}, guardrails.ReservationConsumed, 1, 0},
 		{"unknown twice", false, []step{unknown, unknown}, guardrails.ReservationConsumed, 1, 0},
 		{"consumed ignores later reconciliation", false, []step{unknown, recDisp, recNot}, guardrails.ReservationConsumed, 1, 0},
 		{"run terminal releases once", true, []step{terminal, terminal}, guardrails.ReservationReleased, 0, 0},
@@ -534,5 +536,189 @@ func TestPostgresConcurrentIdempotentReplayChargesOnce(t *testing.T) {
 	}
 	if e.count(t, "autonomy_budget_reservations") != 1 || e.count(t, "autonomy_budget_transitions") != 1 {
 		t.Fatal("idempotent replays created extra rows")
+	}
+}
+
+func TestCallerOwnedBudgetTransactionRollbackAndSettlementReplay(t *testing.T) {
+	e := newBudgetEnv(t)
+	ctx := context.Background()
+	cmd := e.attempts(t, "caller-tx-attempts", 3, "attempt-caller-tx")
+	tx, err := e.s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	reserved, err := e.repo.ReserveInTransaction(ctx, tx, cmd)
+	if err != nil {
+		t.Fatalf("ReserveInTransaction: %v", err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.repo.Get(ctx, keysOf(reserved)); !errors.Is(err, guardrails.ErrNotFound) {
+		t.Fatalf("reservation escaped caller rollback: %v", err)
+	}
+
+	committed, err := e.repo.Reserve(ctx, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settle := guardrails.SettlementCommand{Keys: keysOf(committed), Kind: guardrails.SettlementUnknown,
+		At: e.now.Add(time.Second), EvidenceRef: "committed-boundary-unknown"}
+	tx, err = e.s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := e.repo.SettleInTransaction(ctx, tx, settle)
+	if err != nil || first.Replayed {
+		t.Fatalf("first tx settlement: %+v %v", first, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := e.repo.Get(ctx, keysOf(committed))
+	if err != nil || stored.Reservations[0].State != guardrails.ReservationReserved {
+		t.Fatalf("settlement escaped caller rollback: %+v %v", stored, err)
+	}
+
+	replayed, err := e.repo.Settle(ctx, settle)
+	if err != nil || replayed.Replayed {
+		t.Fatalf("first committed settlement: %+v %v", replayed, err)
+	}
+	replay, err := e.repo.Settle(ctx, settle)
+	if err != nil || !replay.Replayed {
+		t.Fatalf("settlement replay was not typed: %+v %v", replay, err)
+	}
+}
+
+func TestActionAttemptReservationRequiresExistingDurableAttemptAndBindsFullKey(t *testing.T) {
+	e := newBudgetEnv(t)
+	ctx := context.Background()
+	cmd := e.attempts(t, "action-attempts", 3, "attempt-must-exist")
+	if _, err := e.s.pool.Exec(ctx, `DELETE FROM durable_attempts WHERE attempt_id=$1 AND step_id=$2`, cmd.KeyBase.AttemptID, cmd.KeyBase.StepID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.repo.Reserve(ctx, cmd); !errors.Is(err, guardrails.ErrInvalid) {
+		t.Fatalf("reservation accepted an Attempt that does not exist durably: %v", err)
+	}
+	ensureBudgetAttemptFixture(t, e.s, e.run, e.step, cmd.KeyBase.AttemptID)
+	reserved, err := e.repo.Reserve(ctx, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := reserved.Reservations[0].Key
+
+	for name, mutate := range map[string]func(*guardrails.ReservationKey){
+		"action": func(k *guardrails.ReservationKey) { k.Action.Version++ },
+		"target": func(k *guardrails.ReservationKey) { k.TargetDigest = "sha256:" + strings.Repeat("b", 64) },
+		"run owner": func(k *guardrails.ReservationKey) {
+			k.RunOwner.TeamID = "other-team"
+			k.RunOwner.Kind = autonomy.OwnerTeam
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tampered := key
+			mutate(&tampered)
+			if _, err := e.repo.Get(ctx, []guardrails.ReservationKey{tampered}); !errors.Is(err, guardrails.ErrNotFound) {
+				t.Fatalf("tampered %s key resolved original reservation: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestReserveInTransactionUsesPostgresClockAndRevalidatesWindow(t *testing.T) {
+	e := newBudgetEnv(t)
+	ctx := context.Background()
+	cmd := e.attempts(t, "database-clock", 3, "attempt-db-clock")
+	cmd.At = time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC) // deliberately untrusted/stale
+	cmd.Charges[0].Window = guardrails.WindowIdentity{}
+	tx, err := e.s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := ReadDatabaseTimeTx(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := e.repo.ReserveInTransactionAtDatabaseTime(ctx, tx, cmd)
+	if err != nil {
+		t.Fatalf("database-clock reservation: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkTx, err := e.s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := ReadDatabaseTimeTx(ctx, checkTx)
+	_ = checkTx.Rollback(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := receipt.Reservations[0].CreatedAt
+	if created.Before(before.Add(-time.Second)) || created.After(after.Add(time.Second)) {
+		t.Fatalf("reservation used caller-supplied time instead of PostgreSQL clock: created=%s before=%s after=%s", created, before, after)
+	}
+}
+
+type ambiguousCommitTx struct{ pgx.Tx }
+
+func (t ambiguousCommitTx) Commit(ctx context.Context) error {
+	if err := t.Tx.Commit(ctx); err != nil {
+		return err
+	}
+	return errors.New("simulated lost commit acknowledgement")
+}
+
+func TestBudgetAmbiguousCommitHasDeterministicReadback(t *testing.T) {
+	e := newBudgetEnv(t)
+	ctx := context.Background()
+	cmd := e.attempts(t, "ambiguous-commit", 2, "attempt-ambiguous-commit")
+	tx, err := e.s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved, err := e.repo.ReserveInTransaction(ctx, tx, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (ambiguousCommitTx{tx}).Commit(ctx); err == nil {
+		t.Fatal("expected simulated ambiguous commit error")
+	}
+	readback, err := e.repo.Get(ctx, keysOf(reserved))
+	if err != nil || len(readback.Reservations) != 1 || readback.Reservations[0].State != guardrails.ReservationReserved {
+		t.Fatalf("reservation readback after ambiguous commit: %+v %v", readback, err)
+	}
+	settleTx, err := e.s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = settleTx.Rollback(ctx) }()
+	settleCommand := guardrails.SettlementCommand{Keys: keysOf(reserved), Kind: guardrails.SettlementDispatchCommitted,
+		At: e.now.Add(time.Second), EvidenceRef: "ambiguous-boundary"}
+	settled, err := e.repo.SettleInTransaction(ctx, settleTx, settleCommand)
+	if err != nil {
+		_ = settleTx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err := (ambiguousCommitTx{settleTx}).Commit(ctx); err == nil {
+		t.Fatal("expected simulated settlement commit error")
+	}
+	readback, err = e.repo.Get(ctx, keysOf(reserved))
+	if err != nil || len(readback.Reservations) != 1 || readback.Reservations[0].State != guardrails.ReservationConsumed {
+		t.Fatalf("settlement readback after ambiguous commit: %+v %v", readback, err)
+	}
+	if settled.Replayed {
+		t.Fatal("fresh settlement reported as replay")
+	}
+	replayTx, err := e.s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = replayTx.Rollback(ctx) }()
+	replayed, err := e.repo.SettleInTransaction(ctx, replayTx, settleCommand)
+	if err != nil || !replayed.Replayed {
+		t.Fatalf("settlement replay was not typed as replay: %+v %v", replayed, err)
 	}
 }
