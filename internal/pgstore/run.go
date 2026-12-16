@@ -203,6 +203,23 @@ func (r *RunRepository) resolveDurableRolloutBinding(ctx context.Context, tx pgx
 	if checkRunScope(run, owner, runID) != nil || checkStepScope(step, owner, stepID, runID) != nil {
 		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
 	}
+	// Verify the immutable Step manifest before deciding that a nil binding means
+	// ordinary Phase 5. Removing both Run and Step rollout fields without updating
+	// the original manifest digest is therefore corruption, not an ordinary Run.
+	rows, err := tx.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`, k, string(runID))
+	if err != nil { return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable }
+	var manifestSteps []runDomain.Step
+	for rows.Next() {
+		var raw []byte
+		if rows.Scan(&raw) != nil { rows.Close(); return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable }
+		decoded, decodeErr := decodeStep(raw)
+		if decodeErr != nil { rows.Close(); return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable }
+		manifestSteps = append(manifestSteps, decoded)
+	}
+	rows.Close()
+	if rows.Err() != nil || validateRunManifest(run, manifestSteps) != nil {
+		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+	}
 	binding, err := validateDurableRolloutBinding(ctx, tx, run, step)
 	return run, step, binding, err
 }
