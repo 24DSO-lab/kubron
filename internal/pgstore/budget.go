@@ -161,11 +161,6 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 	existing := 0
 	for i, c := range charges {
 		keys[i] = reservationKey(baseKey, c.Rule, cmd.Action, targetDigest)
-		if c.Rule.Dimension == autonomy.BudgetActionAttempts {
-			if err := validateDurableAttemptIdentity(ctx, tx, keys[i], cmd.Target); err != nil {
-				return guardrails.ReservationReceipt{}, err
-			}
-		}
 		// The durable idempotency key excludes Action and target so reusing the
 		// same logical Attempt with changed request facts is rejected, not treated
 		// as a second independent reservation.
@@ -183,12 +178,21 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 			return guardrails.ReservationReceipt{}, e
 		}
 		if found {
-			existing++
 			if row.Action != cmd.Action || row.PolicyRevision != cmd.PolicyRevision || row.Amount != c.Amount || row.TargetDigest != targetDigest || row.Rule != c.Rule ||
 				!row.Window.StartUTC.Equal(c.Window.StartUTC) || !row.Window.EndUTC.Equal(c.Window.EndUTC) || row.Window.TimeZone != c.Window.TimeZone || row.Window.TzdataID != c.Window.TzdataID {
 				return guardrails.ReservationReceipt{}, guardrails.ErrConflict
 			}
+			if c.Rule.Dimension == autonomy.BudgetActionAttempts {
+				if err := validateDurableAttemptIdentity(ctx, tx, keys[i], cmd.Target); err != nil {
+					return guardrails.ReservationReceipt{}, err
+				}
+			}
+			existing++
 			out.Reservations = append(out.Reservations, row)
+		} else if c.Rule.Dimension == autonomy.BudgetActionAttempts {
+			if err := validateDurableAttemptIdentity(ctx, tx, keys[i], cmd.Target); err != nil {
+				return guardrails.ReservationReceipt{}, err
+			}
 		}
 	}
 	if existing > 0 {
