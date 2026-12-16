@@ -51,8 +51,11 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 			_, err := tx.Exec(ctx, `INSERT INTO group_mappings(provider,group_name,team_id,role) VALUES('oidc',$1,$2,'admin')`, "group-"+suffix, s.teamID)
 			return err
 		}},
-		{"helm-repositories", func(ctx context.Context, tx pgx.Tx, s *Store, _ plan.Plan, _ string) error {
-			_, err := tx.Exec(ctx, `UPDATE helm_repositories SET options=jsonb_set(options,'{fence_test}','true'::jsonb,true) WHERE team_id=$1 AND name=(SELECT name FROM helm_repositories WHERE team_id=$1 ORDER BY name LIMIT 1)`, s.teamID)
+		{"helm-repositories", func(ctx context.Context, tx pgx.Tx, s *Store, _ plan.Plan, suffix string) error {
+			if _, err := tx.Exec(ctx, `INSERT INTO helm_repositories(team_id,name,kind,url) VALUES($1,$2,'http','https://fence.example.test')`, s.teamID, "fence-"+suffix); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE helm_repositories SET options=jsonb_set(options,'{fence_test}','true'::jsonb,true) WHERE team_id=$1 AND name=$2`, s.teamID, "fence-"+suffix)
 			return err
 		}},
 		{"clusters", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
@@ -62,7 +65,7 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 		{"cluster-credentials", func(ctx context.Context, tx pgx.Tx, s *Store, _ plan.Plan, _ string) error {
 			_, err := tx.Exec(ctx, `INSERT INTO cluster_credentials(cluster_id,owner_kind,owner_id,kind,secret_enc,secret_key_id,enc_format)
 				VALUES('cluster-1','team',$1,'static',$2,'key-fence','envelope-v1')
-				ON CONFLICT DO UPDATE SET secret_enc=EXCLUDED.secret_enc,secret_key_id=EXCLUDED.secret_key_id,enc_format=EXCLUDED.enc_format`, s.teamID, []byte{1, 2, 3})
+				ON CONFLICT (cluster_id,owner_kind,owner_id) DO UPDATE SET secret_enc=EXCLUDED.secret_enc,secret_key_id=EXCLUDED.secret_key_id,enc_format=EXCLUDED.enc_format`, s.teamID, []byte{1, 2, 3})
 			return err
 		}},
 		{"argo-tokens", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
