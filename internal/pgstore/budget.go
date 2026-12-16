@@ -152,6 +152,7 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 	if ownerErr != nil {
 		return guardrails.ReservationReceipt{}, ownerErr
 	}
+	runScopeKey = budgetOwnerKey(runOwner.Kind, runOwner.OrganizationID, runOwner.TeamID)
 	if cmd.KeyBase.RunOwner != (autonomy.OwnerScope{}) && cmd.KeyBase.RunOwner != runOwner {
 		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
 	}
