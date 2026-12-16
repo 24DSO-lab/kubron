@@ -117,6 +117,49 @@ func checkStepScope(v runDomain.Step, owner runDomain.OwnerScope, id runDomain.S
 	return nil
 }
 
+func validateDurableRolloutBinding(run runDomain.Run, step runDomain.Step) (*autonomy.RolloutBinding, error) {
+	scope, revision, runBound := run.RolloutBinding()
+	binding, stepBound := step.RolloutBinding()
+	if !runBound && !stepBound {
+		return nil, nil
+	}
+	if !runBound || !stepBound || scope.Validate() != nil || revision == 0 ||
+		binding.Validate() != nil || binding.Scope != scope || binding.Revision != revision ||
+		binding.PlanDigest != string(run.PlanDigest()) || binding.StepID != string(step.ID()) ||
+		binding.Action.ID != step.ActionID() || binding.Action.Version != step.ActionVersion() ||
+		binding.Target.ClusterID != scope.ClusterID ||
+		binding.TargetBindingRef != step.TargetBindingRef() ||
+		binding.TargetBindingDigest != string(step.TargetBindingDigest()) ||
+		binding.IdentityBindingRef != step.IdentityBindingRef() ||
+		binding.IdentityBindingDigest != string(step.IdentityBindingDigest()) {
+		return nil, runDomain.ErrUnavailable
+	}
+	return &binding, nil
+}
+
+// resolveDurableRolloutBinding reads the immutable Run/Step provenance before taking
+// the rollout lock. The caller revalidates the locked snapshots before writing. A nil
+// caller argument is deliberately not interpreted as evidence that the Run is ordinary.
+func (r *RunRepository) resolveDurableRolloutBinding(ctx context.Context, tx pgx.Tx, owner runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID) (runDomain.Run, runDomain.Step, *autonomy.RolloutBinding, error) {
+	k := runOwnerKey(owner)
+	var runRaw, stepRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2`, k, string(runID)).Scan(&runRaw); err != nil {
+		return runDomain.Run{}, runDomain.Step{}, nil, mapRunDBError(err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3`, k, string(runID), string(stepID)).Scan(&stepRaw); err != nil {
+		return runDomain.Run{}, runDomain.Step{}, nil, mapRunDBError(err)
+	}
+	run, err := decodeRun(runRaw)
+	if err != nil { return runDomain.Run{}, runDomain.Step{}, nil, err }
+	step, err := decodeStep(stepRaw)
+	if err != nil { return runDomain.Run{}, runDomain.Step{}, nil, err }
+	if checkRunScope(run, owner, runID) != nil || checkStepScope(step, owner, stepID, runID) != nil {
+		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+	}
+	binding, err := validateDurableRolloutBinding(run, step)
+	return run, step, binding, err
+}
+
 func mapRunDBError(err error) error {
 	if err == nil {
 		return nil
@@ -1032,14 +1075,20 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 		return runDomain.TransitionStepReceipt{}, e
 	}
 	var e error
+	var initialRunID string
+	if e = tx.QueryRow(ctx, `SELECT run_id FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, runOwnerKey(c.Owner), string(c.StepID)).Scan(&initialRunID); e != nil {
+		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
+	}
+	_, _, durableBinding, resolveErr := r.resolveDurableRolloutBinding(ctx, tx, c.Owner, runDomain.RunID(initialRunID), c.StepID)
+	if resolveErr != nil { return runDomain.TransitionStepReceipt{}, resolveErr }
+	if binding != nil && (durableBinding == nil || *binding != *durableBinding) {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
+	}
+	binding = durableBinding
 	commandDigest := c.CommandDigest
 	if binding != nil {
-		if binding.Scope.OrganizationID != c.Owner.OrganizationID {
-			return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid
-		}
-		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil {
-			return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
-		}
+		if binding.Scope.OrganizationID != c.Owner.OrganizationID { return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalid }
+		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil { return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable }
 		commandDigest = runDomain.Digest(rolloutBoundCommandDigest(string(commandDigest), *binding))
 	}
 	var replay stepCommandReceipt
@@ -1088,6 +1137,10 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 	}
 	if e = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
+	}
+	lockedBinding, bindingErr := validateDurableRolloutBinding(parentRun, step)
+	if bindingErr != nil || (binding == nil) != (lockedBinding == nil) || (binding != nil && *binding != *lockedBinding) {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
 	}
 	if binding != nil && (binding.StepID != string(step.ID()) || step.ClusterID() != binding.Scope.ClusterID ||
 		step.ActionID() != binding.Action.ID || step.ActionVersion() != binding.Action.Version ||
@@ -1305,14 +1358,16 @@ func (r *RunRepository) reconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c
 		return runDomain.ReconcileReceipt{}, e
 	}
 	var e error
+	_, _, durableBinding, resolveErr := r.resolveDurableRolloutBinding(ctx, tx, c.Owner, c.RunID, c.StepID)
+	if resolveErr != nil { return runDomain.ReconcileReceipt{}, resolveErr }
+	if binding != nil && (durableBinding == nil || *binding != *durableBinding) {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
+	}
+	binding = durableBinding
 	commandDigest := c.CommandDigest
 	if binding != nil {
-		if binding.Scope.OrganizationID != c.Owner.OrganizationID {
-			return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
-		}
-		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil {
-			return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
-		}
+		if binding.Scope.OrganizationID != c.Owner.OrganizationID { return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid }
+		if err := LockRolloutOutcomeTx(ctx, tx, binding.Scope); err != nil { return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable }
 		commandDigest = runDomain.Digest(rolloutBoundCommandDigest(string(commandDigest), *binding))
 	}
 	var replay stepCommandReceipt
@@ -1352,6 +1407,10 @@ func (r *RunRepository) reconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c
 	}
 	if e = checkStepScope(step, c.Owner, c.StepID, c.RunID); e != nil {
 		return runDomain.ReconcileReceipt{}, e
+	}
+	lockedBinding, bindingErr := validateDurableRolloutBinding(run, step)
+	if bindingErr != nil || (binding == nil) != (lockedBinding == nil) || (binding != nil && *binding != *lockedBinding) {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
 	}
 	if binding != nil && (binding.StepID != string(step.ID()) || step.ClusterID() != binding.Scope.ClusterID ||
 		step.ActionID() != binding.Action.ID || step.ActionVersion() != binding.Action.Version ||
