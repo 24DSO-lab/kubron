@@ -1129,6 +1129,7 @@ func TestRunStepOutcomeWriterUsesRolloutLockAndStopCriteria(t *testing.T) {
 	ctx := context.Background()
 	owner, runID, stepID := insertRunFixture(t, s)
 	f := rolloutFactsForFixture(s)
+	f.ProfileID, f.ProfileRevision = "prof-1", 1
 	rollout := setCanary(t, s, f, 0)
 	binding := bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
 	repo, err := s.RunRepository()
