@@ -5,12 +5,10 @@ package pgstore
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
-	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
 
 func TestPostgresBudgetReservationRequiresAuthoritativeActionAndTargetIdentity(t *testing.T) {
@@ -124,6 +122,3 @@ func TestPostgresBudgetReservationRejectsTamperedDurableStepAndAttemptSnapshots(
 	}
 }
 
-// Compile-time assertion that the tests exercise the exact durable snapshot DTOs.
-var _ = json.Valid
-var _ = runDomain.RunSnapshot{}
