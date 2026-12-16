@@ -103,11 +103,11 @@ func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testi
 	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1`, string(stepID)).Scan(&raw); err != nil { t.Fatal(err) }
 	var snap runDomain.StepSnapshot
 	if json.Unmarshal(raw, &snap) != nil { t.Fatal("decode Step snapshot") }
-	now := time.Now().UTC().Truncate(time.Microsecond).Add(time.Second)
+	now := time.Now().UTC().Truncate(time.Microsecond).Add(2*time.Second)
 	snap.State = runDomain.StepInterrupted
 	snap.Version = 2
 	snap.Attempt = 1
-	snap.StartedAt = snap.CreatedAt.Add(time.Second)
+	snap.StartedAt = snap.CreatedAt.Add(time.Millisecond)
 	snap.UpdatedAt = now.Add(-time.Millisecond)
 	snap.Lease = runDomain.LeaseSnapshot{Owner: "reconcile-worker", ExpiresAt: now.Add(time.Minute), FencingToken: 2, Revision: 2, Purpose: runDomain.LeaseReconciliation}
 	snap.IntentAuditEventID = "audit-intent"
