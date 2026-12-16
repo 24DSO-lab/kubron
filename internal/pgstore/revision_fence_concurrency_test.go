@@ -33,7 +33,7 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 				"user-"+suffix, s.orgID, "user-"+suffix); return err
 		}},
 		{"teams", func(ctx context.Context, tx pgx.Tx, s *Store, _ plan.Plan, suffix string) error {
-			_, err := tx.Exec(ctx, `INSERT INTO teams(org_id,name) VALUES($1,$2)`, s.orgID, "team-"+suffix); return err
+			_, err := tx.Exec(ctx, `INSERT INTO teams(id,org_id,name) VALUES($1,$2,$3)`, "team-"+suffix, s.orgID, "team-"+suffix); return err
 		}},
 		{"memberships", func(ctx context.Context, tx pgx.Tx, s *Store, _ plan.Plan, suffix string) error {
 			if _, err := tx.Exec(ctx, `INSERT INTO users(id,org_id,username,password_hash,role,org_role) VALUES($1,$2,$3,'hash','user','member')`,
@@ -57,11 +57,9 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 			_, err := tx.Exec(ctx, `INSERT INTO argo_tokens(cluster_id,token_enc,key_id) VALUES('cluster-1',$1,'key-fence')`, []byte{1,2,3}); return err
 		}},
 		{"technical-identities", func(ctx context.Context, tx pgx.Tx, _ *Store, p plan.Plan, _ string) error {
-			ref := p.Payload.Identities[0].PrincipalRef
 			var id string
 			if err := tx.QueryRow(ctx, `SELECT principal_id FROM technical_identities WHERE principal_kind='service' AND principal_id LIKE 'principal-%' ORDER BY principal_id DESC LIMIT 1`).Scan(&id); err != nil { return err }
 			_, err := tx.Exec(ctx, `UPDATE technical_identities SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE principal_id=$1`, id)
-			_ = ref
 			return err
 		}},
 		{"identity-bindings", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
