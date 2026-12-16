@@ -268,7 +268,33 @@ func validateCommittedStepIdentity(p plan.Plan, action plan.ActionInput, step ru
 	return nil
 }
 
-func validateDurableRolloutBinding(ctx context.Context, tx pgx.Tx, run runDomain.Run, step runDomain.Step) (*autonomy.RolloutBinding, error) {
+// runReadQuerier is the read surface shared by pgx.Tx and the pool, so one validation
+// implementation serves transactional writers and public readers alike.
+type runReadQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// validateRunSnapshots is the single cross-snapshot consistency check for a Run and
+// its complete Step set. Every loader that hands a Run or Step to a caller must pass
+// through it: the Step manifest digest, then, per Step, the Rollout Binding against
+// the Run scope/revision, the committed Plan (digest, Action, input digest, Target
+// snapshot reference and digest) and the immutable TargetSnapshot. Ordinary Phase 5
+// Runs (no Run binding and no Step binding) pass after the manifest check only.
+// A partial or contradictory binding always yields an error, never an object.
+func validateRunSnapshots(ctx context.Context, q runReadQuerier, run runDomain.Run, steps []runDomain.Step) error {
+	if err := validateRunManifest(run, steps); err != nil {
+		return err
+	}
+	for _, step := range steps {
+		if _, err := validateDurableRolloutBinding(ctx, q, run, step); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateDurableRolloutBinding(ctx context.Context, tx runReadQuerier, run runDomain.Run, step runDomain.Step) (*autonomy.RolloutBinding, error) {
 	scope, revision, runBound := run.RolloutBinding()
 	binding, stepBound := step.RolloutBinding()
 	if !runBound && !stepBound {
@@ -416,45 +442,41 @@ func (r *RunRepository) GetRun(ctx context.Context, o runDomain.OwnerScope, id r
 	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil {
 		return runDomain.Run{}, runDomain.ErrInvalid
 	}
-	var raw []byte
-	k := runOwnerKey(o)
-	err := r.s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2`, k, string(id)).Scan(&raw)
-	if err != nil {
-		return runDomain.Run{}, mapRunDBError(err)
-	}
-	v, err := decodeRun(raw)
+	run, _, err := r.readValidatedRun(ctx, o, id)
 	if err != nil {
 		return runDomain.Run{}, err
 	}
-	if err = checkRunScope(v, o, id); err != nil {
-		return runDomain.Run{}, err
-	}
-	steps, err := r.loadRunSteps(ctx, nil, o, id)
-	if err != nil {
-		return runDomain.Run{}, err
-	}
-	if err = validateRunManifest(v, steps); err != nil {
-		return runDomain.Run{}, err
-	}
-	return v, nil
+	return run, nil
 }
+
+// GetStep never returns a Step on its own authority: the parent Run, the complete
+// Step manifest and any Rollout Binding are validated first.
 func (r *RunRepository) GetStep(ctx context.Context, o runDomain.OwnerScope, id runDomain.StepID) (runDomain.Step, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil {
 		return runDomain.Step{}, runDomain.ErrInvalid
 	}
-	var raw []byte
-	err := r.s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, runOwnerKey(o), string(id)).Scan(&raw)
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return runDomain.Step{}, mapRunDBError(err)
 	}
-	v, err := decodeStep(raw)
+	defer func() { _ = tx.Rollback(ctx) }()
+	var runID string
+	if err = tx.QueryRow(ctx, `SELECT run_id FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, runOwnerKey(o), string(id)).Scan(&runID); err != nil {
+		return runDomain.Step{}, mapRunDBError(err)
+	}
+	_, steps, err := loadValidatedRun(ctx, tx, o, runDomain.RunID(runID))
 	if err != nil {
 		return runDomain.Step{}, err
 	}
-	if err = checkStepScope(v, o, id, ""); err != nil {
-		return runDomain.Step{}, err
+	for _, v := range steps {
+		if v.ID() == id {
+			if err = checkStepScope(v, o, id, runDomain.RunID(runID)); err != nil {
+				return runDomain.Step{}, err
+			}
+			return v, nil
+		}
 	}
-	return v, nil
+	return runDomain.Step{}, runDomain.ErrUnavailable
 }
 
 // GetAttempt scopes the immutable attempt through its tenant-owned Step.
@@ -548,11 +570,7 @@ func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f 
 	// Release the Run query connection before loading Step manifests. This keeps
 	// ListRuns safe with pools configured to a single connection.
 	for _, v := range candidates {
-		steps, validationErr := r.loadRunSteps(ctx, nil, o, v.ID())
-		if validationErr != nil {
-			return nil, runDomain.PageCursor{}, validationErr
-		}
-		if validationErr = validateRunManifest(v, steps); validationErr != nil {
+		if _, _, validationErr := r.readValidatedRun(ctx, o, v.ID()); validationErr != nil {
 			return nil, runDomain.PageCursor{}, runDomain.ErrUnavailable
 		}
 	}
@@ -566,6 +584,10 @@ func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f 
 func (r *RunRepository) ListSteps(ctx context.Context, o runDomain.OwnerScope, runID runDomain.RunID, c runDomain.PageCursor, limit int) ([]runDomain.Step, runDomain.PageCursor, error) {
 	if o.Validate() != nil || limit < 1 || limit > 500 {
 		return nil, runDomain.PageCursor{}, runDomain.ErrInvalid
+	}
+	// A page of Steps is only served from a Run whose full Step set is consistent.
+	if _, _, err := r.readValidatedRun(ctx, o, runID); err != nil && !errors.Is(err, runDomain.ErrNotFound) {
+		return nil, runDomain.PageCursor{}, err
 	}
 	q := `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND ($3='' OR ordinal > COALESCE((SELECT ordinal FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3),-1)) ORDER BY ordinal LIMIT $4`
 	rows, err := r.s.pool.Query(ctx, q, runOwnerKey(o), string(runID), c.ID, limit+1)
@@ -619,24 +641,21 @@ func (r *RunRepository) ResolveCreateRunIdempotency(ctx context.Context, o runDo
 	if v.RequestDigest() != digest {
 		return runDomain.CreateRunReceipt{}, runDomain.ErrIdempotencyConflict
 	}
-	steps, err := r.loadRunSteps(ctx, nil, o, v.ID())
+	v, steps, err := r.readValidatedRun(ctx, o, v.ID())
 	if err != nil {
-		return runDomain.CreateRunReceipt{}, err
-	}
-	if err = validateRunManifest(v, steps); err != nil {
 		return runDomain.CreateRunReceipt{}, err
 	}
 	return runDomain.NewCreateRunReceipt(v, steps, true)
 }
 func (r *RunRepository) loadRunSteps(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
-	q := `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`
-	var rows pgx.Rows
-	var err error
 	if tx == nil {
-		rows, err = r.s.pool.Query(ctx, q, runOwnerKey(o), string(id))
-	} else {
-		rows, err = tx.Query(ctx, q, runOwnerKey(o), string(id))
+		return loadRunStepsFrom(ctx, r.s.pool, o, id)
 	}
+	return loadRunStepsFrom(ctx, tx, o, id)
+}
+
+func loadRunStepsFrom(ctx context.Context, q runReadQuerier, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
+	rows, err := q.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`, runOwnerKey(o), string(id))
 	if err != nil {
 		return nil, mapRunDBError(err)
 	}
@@ -661,6 +680,41 @@ func (r *RunRepository) loadRunSteps(ctx context.Context, tx pgx.Tx, o runDomain
 	}
 	return out, nil
 }
+
+// loadValidatedRun reads a Run and its Steps through q and validates them together.
+func loadValidatedRun(ctx context.Context, q runReadQuerier, o runDomain.OwnerScope, id runDomain.RunID) (runDomain.Run, []runDomain.Step, error) {
+	var raw []byte
+	if err := q.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2`, runOwnerKey(o), string(id)).Scan(&raw); err != nil {
+		return runDomain.Run{}, nil, mapRunDBError(err)
+	}
+	run, err := decodeRun(raw)
+	if err != nil {
+		return runDomain.Run{}, nil, err
+	}
+	if err = checkRunScope(run, o, id); err != nil {
+		return runDomain.Run{}, nil, err
+	}
+	steps, err := loadRunStepsFrom(ctx, q, o, id)
+	if err != nil {
+		return runDomain.Run{}, nil, err
+	}
+	if err = validateRunSnapshots(ctx, q, run, steps); err != nil {
+		return runDomain.Run{}, nil, err
+	}
+	return run, steps, nil
+}
+
+// readValidatedRun is the public read path: one REPEATABLE READ read-only snapshot so
+// the Run, Steps, committed Plan and TargetSnapshot are validated as a single state.
+func (r *RunRepository) readValidatedRun(ctx context.Context, o runDomain.OwnerScope, id runDomain.RunID) (runDomain.Run, []runDomain.Step, error) {
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return runDomain.Run{}, nil, mapRunDBError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	return loadValidatedRun(ctx, tx, o, id)
+}
+
 func (r *RunRepository) loadRunStepsForUpdate(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
 	rows, err := tx.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal FOR UPDATE`, runOwnerKey(o), string(id))
 	if err != nil {
@@ -806,6 +860,13 @@ func (r *RunRepository) ClaimStep(ctx context.Context, c runDomain.ClaimStepComm
 		return runDomain.ClaimStepReceipt{}, err
 	}
 	if err = checkStepScope(step, c.Owner, c.StepID, c.RunID); err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	claimSteps, err := loadRunStepsFrom(ctx, tx, c.Owner, c.RunID)
+	if err != nil {
+		return runDomain.ClaimStepReceipt{}, err
+	}
+	if err = validateRunSnapshots(ctx, tx, run, claimSteps); err != nil {
 		return runDomain.ClaimStepReceipt{}, err
 	}
 	var now time.Time

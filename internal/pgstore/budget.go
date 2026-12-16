@@ -496,6 +496,9 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	if validateCommittedStepIdentity(committed, action, step) != nil {
 		return guardrails.ErrInvalid
 	}
+	if _, bindingErr := validateDurableRolloutBinding(ctx, tx, run, step); bindingErr != nil {
+		return guardrails.ErrInvalid
+	}
 	if step.TargetBindingRef() != committed.Payload.Target.SnapshotRef ||
 		string(step.TargetBindingDigest()) != committed.Payload.Target.SnapshotDigest ||
 		step.ClusterID() != requested.ClusterID {
@@ -856,6 +859,10 @@ func durableBudgetRunOwner(ctx context.Context, tx pgx.Tx, organizationID, runID
 	}
 	run, err := runDomain.RestoreRun(snapshot)
 	if err != nil || run.ID() != runDomain.RunID(runID) || run.Owner().OrganizationID != organizationID {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
+	steps, loadErr := loadRunStepsFrom(ctx, tx, run.Owner(), run.ID())
+	if loadErr != nil || validateRunSnapshots(ctx, tx, run, steps) != nil {
 		return autonomy.OwnerScope{}, guardrails.ErrInvalid
 	}
 	return autonomy.OwnerScope{Kind: autonomy.OwnerKind(run.Owner().Kind), OrganizationID: run.Owner().OrganizationID, TeamID: run.Owner().TeamID}, nil
