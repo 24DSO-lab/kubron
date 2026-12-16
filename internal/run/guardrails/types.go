@@ -88,6 +88,21 @@ func (k ReservationKey) Digest() string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// IdempotencyDigest identifies the logical budget reservation independently of
+// mutable request facts (Action and target). Those facts remain part of Digest()
+// and are checked against the stored reservation when an idempotency key replays.
+func (k ReservationKey) IdempotencyDigest() string {
+	fields := []string{
+		"reservation-idempotency-v2",
+		k.OrganizationID, string(k.Owner.Kind), k.Owner.OrganizationID, k.Owner.TeamID,
+		string(k.RunOwner.Kind), k.RunOwner.OrganizationID, k.RunOwner.TeamID,
+		k.PlanID, k.PlanDigest, k.RunID, k.StepID, k.AttemptID,
+		k.BudgetID, fmt.Sprint(k.BudgetRevision), string(k.Dimension),
+	}
+	sum := sha256.Sum256([]byte(strings.Join(fields, "\\x00")))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
 // TargetIdentity is the exact, trusted identity of one Kubernetes object
 // (ADR-0073, implementation contract "Trusted triggers"): ClusterID + API Group +
 // API Version + Kind + API Resource + Namespace + Name + UID.
