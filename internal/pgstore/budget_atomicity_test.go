@@ -610,7 +610,7 @@ func TestActionAttemptReservationRequiresExistingDurableAttemptAndBindsFullKey(t
 	if _, err := e.repo.Reserve(ctx, cmd); !errors.Is(err, guardrails.ErrInvalid) {
 		t.Fatalf("reservation accepted an Attempt that does not exist durably: %v", err)
 	}
-	ensureBudgetAttemptFixture(t, e.s, e.run, e.step, cmd.KeyBase.AttemptID)
+	ensureBudgetAttemptFixture(t, e.s, runDomain.RunID(cmd.KeyBase.RunID), runDomain.StepID(cmd.KeyBase.StepID), cmd.KeyBase.AttemptID)
 	reserved, err := e.repo.Reserve(ctx, cmd)
 	if err != nil {
 		t.Fatal(err)
