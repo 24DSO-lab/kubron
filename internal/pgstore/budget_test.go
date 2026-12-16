@@ -174,7 +174,6 @@ func pgBudgetAttemptCommand(t *testing.T, s *Store, owner runDomain.OwnerScope, 
 	}
 }
 
-
 // TestPostgresConsumeAttemptReportsFreshAndReplay verifies the settlement receipt is
 // surfaced to the dispatch boundary: only Fresh may cross Runner.Invoke; Replay is
 // acknowledgement-only and cannot authorize a second invocation.
