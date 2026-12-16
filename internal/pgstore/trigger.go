@@ -209,7 +209,7 @@ func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, e
 	if source.State == trigger.SourceEnabled {
 		var principalOutcome string
 		if principalState != string(identity.IdentityActive) || !identity.ValidID(principalAuditID) ||
-			tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, event.OrganizationID, principalAuditID).Scan(&principalOutcome) != nil ||
+			tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, source.OrganizationID, principalAuditID).Scan(&principalOutcome) != nil ||
 			principalOutcome != string(audit.CriticalSucceeded) {
 			return trigger.Source{}, trigger.ErrInvalid
 		}
@@ -350,7 +350,7 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	}
 	var principalOutcome string
 	if !identity.ValidID(principalAuditID) ||
-		tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, source.OrganizationID, principalAuditID).Scan(&principalOutcome) != nil ||
+		tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, event.OrganizationID, principalAuditID).Scan(&principalOutcome) != nil ||
 		principalOutcome != string(audit.CriticalSucceeded) {
 		return trigger.Receipt{}, trigger.ErrSourceDisabled
 	}
