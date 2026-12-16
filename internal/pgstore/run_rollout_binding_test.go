@@ -135,12 +135,15 @@ func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testi
 	if json.Unmarshal(raw, &snap) != nil {
 		t.Fatal("decode Step snapshot")
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond).Add(2 * time.Second)
+	// The repository stamps the reconciliation transition with the database clock and rejects
+	// a transition that predates the Step's UpdatedAt (ErrInvalid), so every persisted
+	// timestamp must stay in the past. Only the active reconciliation lease expires in the future.
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	snap.State = runDomain.StepInterrupted
 	snap.Version = 2
 	snap.Attempt = 1
-	snap.StartedAt = snap.CreatedAt.Add(time.Millisecond)
-	snap.UpdatedAt = now.Add(-time.Millisecond)
+	snap.StartedAt = snap.CreatedAt
+	snap.UpdatedAt = snap.CreatedAt
 	snap.Lease = runDomain.LeaseSnapshot{Owner: "reconcile-worker", ExpiresAt: now.Add(time.Minute), FencingToken: 2, Revision: 2, Purpose: runDomain.LeaseReconciliation}
 	snap.IntentAuditEventID = "audit-intent"
 	snap.OutcomeAuditEventID = "audit-interrupt"
