@@ -102,7 +102,7 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 		}
 		body, err := json.Marshal(items)
 		if err != nil { return runDomain.ErrUnavailable }
-		sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\\x00"), body...))
+		sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), body...))
 		if run.ManifestDigest() != runDomain.Digest("sha256:"+hex.EncodeToString(sum[:])) { return runDomain.ErrPlanMismatch }
 		return nil
 	}
