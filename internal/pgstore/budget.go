@@ -509,7 +509,7 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	if json.Unmarshal(attemptRaw, &attemptSnapshot) != nil { return guardrails.ErrInvalid }
 	attempt, err := runDomain.RestoreAttempt(attemptSnapshot)
 	if err != nil || attempt.ID() != runDomain.AttemptID(key.AttemptID) ||
-		attempt.StepID() != step.ID() || int64(attempt.Number()) != attemptNumber ||
+		attempt.StepID() != step.ID() || int64(attempt.Number()) != attemptNumber || attempt.Number() != step.Attempt() ||
 		attempt.ActionID() != action.Action.ID ||
 		attempt.ActionVersion() != action.Action.Version || attempt.InputDigest() != step.InputDigest() ||
 		int64(attempt.FencingToken()) != attemptFence || attemptNumber != reservedNumber ||
