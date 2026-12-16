@@ -433,7 +433,7 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	var runSnapshot runDomain.RunSnapshot
 	if json.Unmarshal(runRaw, &runSnapshot) != nil { return guardrails.ErrInvalid }
 	run, err := runDomain.RestoreRun(runSnapshot)
-	if err != nil || !run.Owner().Equal(key.RunOwner) || run.ID() != runDomain.RunID(key.RunID) ||
+	if err != nil || !run.Owner().Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) || run.ID() != runDomain.RunID(key.RunID) ||
 		run.PlanID() != key.PlanID || string(run.PlanDigest()) != key.PlanDigest ||
 		!containsRunStep(run.StepIDs(), runDomain.StepID(key.StepID)) {
 		return guardrails.ErrInvalid
@@ -455,7 +455,7 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	var stepSnapshot runDomain.StepSnapshot
 	if json.Unmarshal(stepRaw, &stepSnapshot) != nil { return guardrails.ErrInvalid }
 	step, err := runDomain.RestoreStep(stepSnapshot)
-	if err != nil || !step.Owner().Equal(key.RunOwner) || step.RunID() != run.ID() ||
+	if err != nil || !step.Owner().Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) || step.RunID() != run.ID() ||
 		step.ID() != runDomain.StepID(key.StepID) || step.Ordinal() >= uint32(len(committed.Payload.Operation.Actions)) {
 		return guardrails.ErrInvalid
 	}
