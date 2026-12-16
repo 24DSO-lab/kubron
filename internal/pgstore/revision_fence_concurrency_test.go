@@ -90,16 +90,33 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 			repo, err := s.PlanRepository()
 			if err != nil { _ = tx.Rollback(ctx); t.Fatal(err) }
 			result := make(chan error, 1)
+			started := make(chan struct{})
 			go func() {
+				close(started)
 				_, commitErr := repo.CommitPlan(ctx, plan.CommitRequest{Owner: owner, IdempotencyKey: "commit-"+id,
 					RequestDigest: requestDigest, ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID})
 				result <- commitErr
 			}()
-			select {
-			case early := <-result:
+			<-started
+			waitDeadline := time.Now().Add(5 * time.Second)
+			waitingForFence := false
+			for time.Now().Before(waitDeadline) {
+				select {
+				case early := <-result:
+					_ = tx.Rollback(ctx)
+					t.Fatalf("Plan commit did not wait for %s writer fence (returned early: %v)", writer.name, early)
+				default:
+				}
+				var waiters int
+				if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%organization_revision_fences%' AND pid<>pg_backend_pid()`).Scan(&waiters); err == nil && waiters > 0 {
+					waitingForFence = true
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !waitingForFence {
 				_ = tx.Rollback(ctx)
-				t.Fatalf("Plan commit did not wait for %s writer fence (returned early: %v)", writer.name, early)
-			case <-time.After(75 * time.Millisecond):
+				t.Fatalf("Plan commit never entered a PostgreSQL lock wait for %s fence", writer.name)
 			}
 			if err := tx.Commit(ctx); err != nil { t.Fatal(err) }
 			select {
