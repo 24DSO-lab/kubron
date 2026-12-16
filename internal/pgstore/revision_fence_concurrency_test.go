@@ -71,7 +71,7 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 		}},
 		{"technical-identities", func(ctx context.Context, tx pgx.Tx, _ *Store, p plan.Plan, _ string) error {
 			var id string
-			if err := tx.QueryRow(ctx, `SELECT principal_id FROM technical_identities WHERE principal_id LIKE 'principal-%' ORDER BY principal_id DESC LIMIT 1`).Scan(&id); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT principal_id FROM technical_identities ORDER BY principal_id LIMIT 1`).Scan(&id); err != nil {
 				return err
 			}
 			_, err := tx.Exec(ctx, `UPDATE technical_identities SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE principal_id=$1`, id)
