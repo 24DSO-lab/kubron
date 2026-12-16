@@ -310,8 +310,9 @@ func TestPostgresTriggerClaimRejectsSourceOrMappingMutationAfterAccept(t *testin
 	if _, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-after-mutation", time.Minute); !errors.Is(err, trigger.ErrSourceDisabled) {
 		t.Fatalf("Claim accepted an event against changed mappings: %v", err)
 	}
-	if _, err := backend.Accept(ctx, event); !errors.Is(err, trigger.ErrUnauthenticated) {
-		t.Fatalf("duplicate dedup key was rebound after source mutation: %v", err)
+	replayed, err := backend.Accept(ctx, event)
+	if err != nil || !replayed.Replay || replayed.SourceRevision != 1 || replayed.ID != claimed.ID {
+		t.Fatalf("identical retry did not return the original receipt after mapping mutation: %+v %v", replayed, err)
 	}
 	stored, err := backend.Get(ctx, source.OrganizationID, source.ID, event.TriggerID)
 	if err != nil || stored.SourceRevision != 1 || stored.MappingDigest == "" {
@@ -356,6 +357,10 @@ func TestPostgresTriggerClaimRejectsDisableOrRevokeAfterAccept(t *testing.T) {
 			_ = staleTx.Rollback(ctx)
 			if _, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-after-disable", time.Minute); !errors.Is(err, trigger.ErrSourceDisabled) {
 				t.Fatalf("Claim accepted disabled/revoked source: %v", err)
+			}
+			replayed, err := backend.Accept(ctx, event)
+			if err != nil || !replayed.Replay || replayed.SourceRevision != 1 {
+				t.Fatalf("identical retry did not acknowledge the original receipt after %s: %+v %v", state, replayed, err)
 			}
 		})
 	}
