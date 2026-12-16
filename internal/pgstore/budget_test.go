@@ -48,16 +48,16 @@ func applyBudgetProposal(t *testing.T, s *Store) {
 func TestPostgresBudgetAttemptReservationsAreAtomicAndUnknownIsNotRefunded(t *testing.T) {
 	s := newTestStore(t, keyString("budget-test"))
 	applyBudgetProposal(t, s)
-	owner, runID, stepID := insertRunFixture(t, s)
+	ownerA, runA, stepA := insertRunFixtureNamed(t, s, "budget-a")
+	ownerB, runB, stepB := insertRunFixtureNamed(t, s, "budget-b")
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-a", now)
+	cmdA := pgBudgetAttemptCommand(t, s, ownerA, runA, stepA, "attempt-a", now)
+	cmdB := pgBudgetAttemptCommand(t, s, ownerB, runB, stepB, "attempt-b", now)
 	repo := s.BudgetRepositories()
 
-	// Distinct Attempts race through independent pool connections. Exactly one can
-	// reserve the single remaining unit in the same durable window.
-	commands := []guardrails.ReservationCommand{cmd, cmd}
-	commands[1].KeyBase.AttemptID = "attempt-b"
-	ensureBudgetAttemptFixture(t, s, runID, stepID, "attempt-b")
+	// Distinct current Attempts on distinct durable Steps race through independent
+	// pool connections. Exactly one can reserve the single remaining unit.
+	commands := []guardrails.ReservationCommand{cmdA, cmdB}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	success, exhausted := 0, 0
@@ -90,10 +90,8 @@ func TestPostgresBudgetAttemptReservationsAreAtomicAndUnknownIsNotRefunded(t *te
 	if err != nil || len(replayed.Reservations) != 1 {
 		t.Fatalf("read reservation: %+v %v", replayed, err)
 	}
-	acceptedCommand := cmd
-	if accepted.Reservations[0].Key.AttemptID == "attempt-b" {
-		acceptedCommand = commands[1]
-	}
+	acceptedCommand := commands[0]
+	if accepted.Reservations[0].Key.AttemptID == "attempt-b" { acceptedCommand = commands[1] }
 	replay, err := repo.Reserve(context.Background(), acceptedCommand)
 	if err != nil || !replay.Replayed {
 		t.Fatalf("idempotent replay: %+v %v", replay, err)
@@ -105,9 +103,9 @@ func TestPostgresBudgetAttemptReservationsAreAtomicAndUnknownIsNotRefunded(t *te
 	if _, err = repo.Settle(context.Background(), guardrails.SettlementCommand{Keys: []guardrails.ReservationKey{acceptedKey}, Kind: guardrails.SettlementReconciledNotDispatched, At: now.Add(2 * time.Second), EvidenceRef: "action-specific-not-dispatched", ProvesNotDispatched: true}); err != nil {
 		t.Fatal(err)
 	}
-	denied := cmd
+	denied := acceptedCommand
 	denied.KeyBase.AttemptID = "attempt-c"
-	ensureBudgetAttemptFixture(t, s, runID, stepID, "attempt-c")
+	ensureBudgetAttemptFixture(t, s, runDomain.RunID(denied.KeyBase.RunID), runDomain.StepID(denied.KeyBase.StepID), "attempt-c")
 	if _, err = repo.Reserve(context.Background(), denied); !errors.Is(err, guardrails.ErrExhausted) {
 		t.Fatalf("attempt after dispatch boundary was refunded: %v", err)
 	}
@@ -149,6 +147,10 @@ func ensureBudgetAttemptFixture(t *testing.T, s *Store, runID runDomain.RunID, s
 	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1 FOR UPDATE`, string(stepID)).Scan(&stepRaw); err != nil { t.Fatal(err) }
 	var step runDomain.StepSnapshot
 	if json.Unmarshal(stepRaw, &step) != nil { t.Fatal("decode durable Step fixture") }
+	step.Attempt = uint32(next)
+	stepRaw, err = json.Marshal(step)
+	if err != nil { t.Fatal(err) }
+	if _, err := tx.Exec(ctx, `UPDATE durable_steps SET attempt=$2,snapshot=$3::jsonb WHERE step_id=$1`, string(stepID), next, string(stepRaw)); err != nil { t.Fatal(err) }
 	attempt := runDomain.AttemptSnapshot{ID: runDomain.AttemptID(attemptID), StepID: stepID, Number: uint32(next),
 		ActionID: step.ActionID, ActionVersion: step.ActionVersion, InputDigest: step.InputDigest,
 		WorkerID: "budget-fixture-worker", FencingToken: uint64(next), IntentAt: time.Now().UTC().Truncate(time.Microsecond)}
@@ -181,9 +183,9 @@ func pgBudgetAttemptCommand(t *testing.T, s *Store, owner runDomain.OwnerScope, 
 		t.Fatal(err)
 	}
 	return guardrails.ReservationCommand{
-		KeyBase:    guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: budgetOwner, PlanID: "plan-pg-fixture", PlanDigest: planDigest, RunID: string(runID), StepID: string(stepID), AttemptID: attemptID},
+		KeyBase:    guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: budgetOwner, PlanID: runSnapshot.PlanID, PlanDigest: planDigest, RunID: string(runID), StepID: string(stepID), AttemptID: attemptID},
 		PlanDigest: planDigest, Action: autonomy.ActionRef{ID: "action.test", Version: 1},
-		Target:         guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-plan-pg-fixture"},
+		Target:         guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-" + runSnapshot.PlanID},
 		PolicyRevision: 1, At: at, Charges: []guardrails.BudgetCharge{{Rule: rule, Amount: 1, Window: window}}, AuditRef: "audit-budget-test",
 	}
 }
