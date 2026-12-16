@@ -234,7 +234,11 @@ func TestPostgresRolloutBoundRunCannotCrossDispatchBoundaryWithoutGuard(t *testi
 		t.Fatalf("rollout dispatch without GuardDispatchTx must fail closed, got %v", err)
 	}
 	var outcomes int
-	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_rollout_step_outcomes WHERE scope_key=$1 AND rollout_revision=$2 AND run_id=$3 AND step_id=$4`,
-		binding.Scope.Key(), int64(binding.Revision), string(runID), string(stepID)).Scan(&outcomes); err != nil { t.Fatal(err) }
-	if outcomes != 0 { t.Fatalf("unapproved dispatch wrote %d rollout outcomes", outcomes) }
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_rollout_step_outcomes WHERE scope_key=$1 AND rollout_revision=$2 AND run_id=$3 AND step_id=$4 AND outcome_version=$5`,
+		binding.Scope.Key(), int64(binding.Revision), string(runID), string(stepID), int64(intentReceipt.Step().Version()+1)).Scan(&outcomes); err != nil { t.Fatal(err) }
+	if outcomes != 0 { t.Fatalf("unapproved dispatch wrote %d rollout outcomes for its rejected Step version", outcomes) }
+	loaded, err := repo.GetStep(context.Background(), owner, stepID)
+	if err != nil || loaded.State() != runDomain.StepPreconditionCheck || loaded.Version() != intentReceipt.Step().Version() {
+		t.Fatalf("rejected dispatch mutated Step: state=%s version=%d err=%v", loaded.State(), loaded.Version(), err)
+	}
 }
