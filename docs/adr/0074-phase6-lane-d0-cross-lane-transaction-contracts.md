@@ -1,6 +1,6 @@
 # ADR-0074: Phase 6 Lane D0 — межслойные provenance, budget и rollout transaction contracts
 
-- Статус: In Progress
+- Статус: In Progress (D0 acceptance gated on current-head CI and PostgreSQL/race validation)
 - Дата: 2026-12-16
 - Область: Phase 6 — Lane D0 cross-lane corrections
 - Связано: ADR-0045, ADR-0046, ADR-0047, ADR-0050, ADR-0072, ADR-0073
@@ -47,6 +47,35 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 
 - Новые rollout outcome/stop-state таблицы остаются в Lane C proposal SQL. Номер активной миграции не назначается в D0; Lane E интегрирует все proposals после проверки ownership и lock order.
 - Никакой proposal SQL не копируется в активный migration chain до архитектурного согласования.
+
+## Реализация D0 и проверяемые инварианты
+
+### Durable Rollout Binding в Run/Step snapshots
+
+- Rollout binding хранится непосредственно в JSON snapshots; новая SQL-колонка или migration proposal для этого не требуется.
+- Run snapshot содержит один immutable scope (DeploymentID, OrganizationID, ClusterID) и Revision; его существующий PlanDigest фиксирует committed Plan.
+- Каждый rollout-bound Step snapshot содержит autonomy.RolloutBinding: точные scope/revision, Plan digest, Step ID, Action ID/version, полную TargetRef (ClusterID, APIGroup, APIVersion, Kind, APIResource, Namespace, Name, UID), TargetSnapshot ref/digest и identity binding ref/digest.
+- CreateRun validation и snapshot restoration отвергают частичный/невалидный binding. Repository проверяет в транзакции Run/Step manifest, committed Plan, Action ordinal/version, immutable TargetSnapshot digest и полное совпадение TargetRef.
+- Generic TransitionStep и ReconcileInterrupted не трактуют nil caller argument как обычный Run: они загружают durable snapshots, проверяют manifest и binding, берут rollout advisory lock до Run/Step locks, затем атомарно пишут outcome/StopCriteria и Step CAS. Rollout-aware методы используют тот же resolver и отвергают переданный binding, не совпадающий с durable binding.
+- Phase 5 snapshots без binding сохраняют прежнюю canonical manifest encoding; это обеспечивает совместимость существующих Run.
+- D0 не вводит Lane D dispatch orchestration. Пока вызывающий слой не передаёт DispatchFacts, ControlsProof и DispatchAuditTrust в тот же tx с GuardDispatchTx, rollout-bound Step переход в executing отвергается. Это fail-closed, а не разрешение на dispatch.
+
+### Authoritative Budget identity
+
+- До первой Action-attempt reservation в caller-owned tx загружается committed Plan по точному Organization/owner/Plan ID; сверяются tenant, Plan ID и digest.
+- Из durable Run/Step/Attempt snapshots сверяются owner, Plan, Step membership, immutable Step manifest, Action ID/version и input digest. Attempt должен быть привязан к тому же Step и иметь совпадающие Attempt ID/number/fencing token/worker/intent timestamp с recorded reservation; уже committed dispatch/outcome не допускается.
+- TargetSnapshot загружается по committed Plan SnapshotRef, валидируется, его canonical digest пересчитывается, owner сопоставляется с Plan, а все восемь полей TargetIdentity сравниваются с единственным точным target. Reservation key и digest остаются дополнительными индексами/проверками, но не источником истины.
+- Синтетические budget fixtures заменены на committed Plan + immutable TargetSnapshot + durable Run/Step/Attempt.
+
+### Organization Revision Fence inventory
+
+- Revision vector непосредственно содержит target-group, action-catalog, autonomy-policy/profile/binding, identity, credential-binding, credential, grant и delegation. Остальные Plan evaluation facts (Organization/Team/User/Membership/Group mapping/Cluster ownership) защищены общей Organization fence, которую Plan commit блокирует FOR UPDATE.
+- BEFORE-trigger writers: memberships, group_mappings, helm_repositories, cluster_credentials, argo_tokens, principal_credentials. AFTER-trigger writers: target_groups, autonomy_heads, clusters, users, teams, technical_identities, identity_credential_bindings, authorization_grants, authorization_delegations; Organization insert/delete имеет отдельный lifecycle trigger.
+- trigger_sources имеет revision-fence trigger в существующем proposal migration-proposals/0032_trigger_ingress.up.sql; source mutation дополнительно берёт fence update в Go, а финальная ValidateProcessingContextTx держит fence share и Source/principal/inbox locks до Plan commit.
+- Cascade deletes: Organization/Team/Cluster parent triggers advance fence; child triggers, которые уже не могут разрешить owner после удаления родителя, пропускают только эти cascade DELETE paths. INSERT/UPDATE с неизвестным owner fail closed.
+- Maintenance/reconciliation re-encryption меняет те же cluster/Argo/principal credential rows и наследует их DB triggers. TargetSnapshot publication берёт fence FOR SHARE; сами snapshots immutable, UPDATE/DELETE запрещены. Вставка нового snapshot не меняет уже committed Plan, который адресует immutable SnapshotRef+digest.
+- Critical Audit intent/outcome rows append-only и immutable; Action catalog — code/catalog version; внешнее Kubernetes RBAC/provider state не является PostgreSQL fact и требует bounded-age preflight перед dispatch.
+- PostgreSQL concurrency tests используют независимые pool connections: для каждого trigger writer Plan commit блокируется за fence, после writer commit видит новую revision и конфликтует; отсутствующая fence row приводит к fail-closed.
 
 ## Последствия
 
