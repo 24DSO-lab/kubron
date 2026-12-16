@@ -203,9 +203,20 @@ func TestPostgresRolloutBoundRunCannotCrossDispatchBoundaryWithoutGuard(t *testi
 	if err != nil { t.Fatal(err) }
 	claimed, err := repo.ClaimStep(context.Background(), claim)
 	if err != nil { t.Fatal(err) }
+	intentAt := time.Now().UTC()
+	attempt, err := runDomain.NewAttempt(claimed.Step(), "attempt-rollout-dispatch", claimed.Lease().Owner(), claimed.Lease().FencingToken(), intentAt)
+	if err != nil { t.Fatal(err) }
+	intent := runDomain.RecordStepIntentCommand{Owner: owner, StepID: stepID, ExpectedVersion: claimed.Step().Version(),
+		CommandID: "rollout-record-intent", WorkerID: claimed.Lease().Owner(), FencingToken: claimed.Lease().FencingToken(),
+		LeaseRevision: claimed.Lease().Revision(), Attempt: attempt, AuditEventID: "audit-rollout-intent", RecordedAt: intentAt.Add(time.Second)}
+	intent.CommandDigest, err = runDomain.RecordStepIntentCommandDigest(intent)
+	if err != nil { t.Fatal(err) }
+	intentReceipt, err := repo.RecordStepIntent(context.Background(), intent)
+	if err != nil { t.Fatal(err) }
 	tr, err := runDomain.NewStepTransition(runDomain.StepExecuting, "", time.Now().UTC())
 	if err != nil { t.Fatal(err) }
-	cmd := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: claimed.Step().Version(),
+	tr = tr.WithDispatchBoundary(attempt)
+	cmd := runDomain.TransitionStepCommand{Owner: owner, StepID: stepID, ExpectedVersion: intentReceipt.Step().Version(),
 		CommandID: "rollout-direct-dispatch", WorkerID: claimed.Lease().Owner(), FencingToken: claimed.Lease().FencingToken(),
 		LeaseRevision: claimed.Lease().Revision(), Transition: tr}
 	cmd.CommandDigest, err = runDomain.TransitionStepCommandDigest(cmd)
