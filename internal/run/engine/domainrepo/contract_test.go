@@ -796,7 +796,7 @@ func TestContractCancelDispatchRaceIsLinear(t *testing.T) {
 			go func(delay time.Duration) {
 				defer close(done)
 				time.Sleep(delay)
-				_, _ = e.repo.RequestCancel(context.Background(), engine.CancelRequest{Owner: b.owner, RunID: e.runID, ExpectedVersion: r.Version, CommandID: "cancel-race", ReasonCode: "user_requested"})
+				_, _ = e.repo.RequestCancel(context.Background(), engine.CancelRequest{Owner: b.owner, RunID: e.runID, ExpectedVersion: r.Version, CommandID: fmt.Sprintf("cancel-race-%d", i), ReasonCode: "user_requested"})
 			}(time.Duration(i) * 700 * time.Microsecond)
 			_, _ = e.eng.ExecuteNext(context.Background(), e.request("worker-1"))
 			<-done
