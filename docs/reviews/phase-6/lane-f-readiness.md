@@ -37,7 +37,7 @@
 10. Рекомендация по Q1 дана в разделе 5 как кандидат на утверждение, а не принятое архитектурное решение.
 11. **[ФАКТ из исходников Wails v2.17.1]** Bound IPC имеет origin validation на Windows/macOS/Linux; Kubron не добавляет remote origin в allowlist. Но проект не задаёт navigation policy/CSP, а изоляция при remote navigation/redirect и cookie/profile lifecycle не подтверждена интеграционным экспериментом. Option B остаётся unverified и не может быть безопасным default.
 12. **[ФАКТ]** Domain Unknown/Critical Audit состояния типизированы, но `autonomy_unknown_outcome` отсутствует в API error registry; server mapping сейчас сводит untagged Unknown к HTTP 500 `error`. Отдельного клиентского pending-reconciliation DTO нет.
-13. **[ФАКТ]** Активная схема исследованного `refactor` заканчивается на 0031. D0 PR #393 содержит отдельно разрешённую владельцем активную 0032 revision-fence migration, но PR не merged; статус в `refactor` не меняется до merge.
+13. **[ФАКТ]** Активная схема исследованного `refactor` заканчивается на 0031. D0 PR #393 содержит отдельно разрешённую владельцем активную 0032 revision-fence migration, но PR не merged; статус в `refactor` не меняется до merge. PR body ошибочно утверждает отсутствие новой/активной миграции, хотя changed-files содержит 0032.
 
 ## 1. Desktop architecture inventory
 
@@ -569,6 +569,7 @@ Shared files requiring owner coordination, not independent F edits:
 - §3.2–3.4: corrected ControlsAccess/DispatchAuditTrust facts, documented exact AST/reflect test scopes and Lane E conflict, and traced domain Unknown → API mapping → frontend RpcError/UI rendering.
 - §5 and §5.2.1: compared A/B/C; audited Wails v2.17.1 generated binding/IPC path and per-OS origin checks, made Option C external-system-browser only, gated Option B pending an integration security experiment; added Option A endpoint threat model.
 - §7–§11: preserved ownership, corrected D0 migration status, removed already-approved/non-architect questions from the decision list, and updated dependencies, risks, sequence and Lane F file boundaries. Push vs bounded polling is explicitly left to Lane E runtime composition with F UX input.
+- D0 migration consistency: recorded the owner-approved 0032 migration and the mismatch between PR #393 body scope text and its actual changed-files list; the PR description needs correction before merge.
 - Appendix: refreshed unverified items and recorded the test execution constraint.
 
 ### Corrected inaccuracies
