@@ -70,7 +70,7 @@
 ## Tenant isolation and migration hand-off
 
 - `GetSourceByKeyID` is tenant-scoped in SQL: the lookup always filters by both `organization_id` from the current `Store` and the supplied `key_id`. A KeyID belonging to another organization is indistinguishable from an unknown KeyID (`ErrNotFound`); database failures remain unavailable errors.
-- The PostgreSQL Trigger Ingress schema is retained as a **proposed migration**, not an executable migration. Its current filename `0032_trigger_ingress` is provisional and is not registered by `pgstore.Migrations()` / `migrate.Load`.
+- The PostgreSQL Trigger Ingress schema is retained as a **proposed migration**, not an executable migration. Its current filename `0033_trigger_ingress` is provisional and is not registered by `pgstore.Migrations()` / `migrate.Load`.
 - The up/down SQL is kept under `internal/pgstore/migration-proposals/`. Lane E's migration integrator must review the complete migration set and D-14, then assign the final version and move the proposal into the executable migration directory as part of integration. Lane A does not assign a replacement version or apply this schema.
 
 

@@ -885,11 +885,11 @@ File contract tests must not be used as evidence of Web HA safety. PostgreSQL co
 
 ### 10.13 Migration sequencing and ownership
 
-The current repository has migrations through 0031_authorization_principal_revision. pgstore.Migrations() embeds migrations/*.sql and migrate.Load requires versions to be contiguous from 0001, with one matching .up.sql and .down.sql pair per version. There is no explicit registration table in Go.
+The current repository has migrations through 0032_revision_fence_truncate (the D0 TRUNCATE fence, closing gap G-1; the Trigger Ingress proposal was renumbered to 0033). pgstore.Migrations() embeds migrations/*.sql and migrate.Load requires versions to be contiguous from 0001, with one matching .up.sql and .down.sql pair per version. There is no explicit registration table in Go.
 
 Consequences:
 
-1. The next available migration is 0032; versions 0032 onward are not independently allocatable by parallel lanes.
+1. The next available migration is 0033 (0032 is the active D0 TRUNCATE fence); versions 0033 onward are not independently allocatable by parallel lanes.
 2. A single migration integrator maintains the ordered version ledger and assigns numbers after reviewing all lane schema proposals.
 3. Each lane may author isolated SQL proposals, but only one integrator merges/renames them into the final contiguous sequence.
 4. Every migration must have an up and down file, a stable lowercase filename, tenant/deployment ownership constraints, indexes for idempotency/lease expiry, and explicit rollback analysis.
