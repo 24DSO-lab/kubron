@@ -344,7 +344,7 @@ This section compares architectures, not implementation commitments. Existing We
 
 ### 5.2 Option B — Desktop as a host for the server-hosted Web UI
 
-Here Desktop opens the server's own SPA as its primary remote content inside a controlled embedded WebView/window. The UI and its RPC remain server-hosted; Desktop is a shell/host, not a second API client.
+Here Desktop exposes the server-hosted SPA as an integrated first-class remote mode in the Desktop product: a dedicated remote workspace/surface, with Desktop-owned connection selection, navigation entry points and window lifecycle. The page itself is still served and executed by Kubron Server and uses the existing browser RPC/session stack; Desktop is a host, not a second API client. This option is defined by product integration/ownership of the remote UI surface, not merely by choosing an embedded browser engine.
 
 | Concern | Architecture |
 |---|---|
@@ -362,7 +362,7 @@ Here Desktop opens the server's own SPA as its primary remote content inside a c
 
 ### 5.3 Option C — Desktop opens the server Web UI in a browser
 
-Desktop launches a verified server URL in the system browser (or a generic browser window that is not integrated into the Wails UI). The server SPA remains entirely browser-owned.
+Here Desktop performs a browser handoff: it opens the verified server URL in either the system browser or a generic embedded browser surface. It does not expose a first-class remote workspace, coordinate the page's navigation/session, or integrate browser state with the Wails UI; the browser owns the page and its lifecycle. This differs from B by being a launch/open action rather than a Desktop-integrated remote UI mode, regardless of whether the browser is external or embedded.
 
 | Concern | Architecture |
 |---|---|
@@ -375,7 +375,7 @@ Desktop launches a verified server URL in the system browser (or a generic brows
 | Config/observation API | Existing server SPA/API in the browser. No new native API transport required; E still owns protected APIs. |
 | Phase 5 Desktop | Native Phase 5 remains in Wails; Lane F remote configuration/observation opens as a separate browser surface. User may experience two applications and separate sessions. |
 | Desktop lifecycle | Browser window and server Run survive Desktop process exit. Desktop cannot manage browser tabs/session lifecycle beyond opening URL. |
-| Architecture changes | Secure server URL registry/deep-link launch, allowlisted scheme/host, user-visible origin, optional return/deep-link navigation. No WebView cookie sharing or native API client. |
+| Architecture changes | Secure server URL registry/deep-link launch, allowlisted scheme/host, user-visible origin, optional return/deep-link navigation. If an embedded browser is used, it remains a generic browser surface with isolated browser-owned cookies; no Wails remote-workspace/session integration or native API client. |
 | Testing/support | Browser matrix, deep links, URL injection/open-redirect, session handoff, external browser availability and user support across two windows. Lowest Wails integration complexity; weakest unified Desktop UX. |
 
 ### 5.4 Comparative conclusion and recommendation (not an architecture decision)
