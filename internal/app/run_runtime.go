@@ -31,6 +31,7 @@ type RunRuntimeTuning struct {
 	PollInterval  time.Duration // zero selects the worker default
 	LeaseDuration time.Duration // zero selects 30s
 	RecoveryLease time.Duration // zero selects 30s
+	MaxBackoff    time.Duration // zero selects the worker default
 	Concurrency   int           // zero selects the worker default
 }
 
@@ -163,7 +164,7 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	sup, err := worker.New(worker.Config{
 		Executor: eng, Inspector: inspector, Source: parts.Runs,
 		WorkerID: workerID, Concurrency: tuning.Concurrency, PollInterval: tuning.PollInterval, LeaseDuration: lease,
-		RecoveryLease: tuning.RecoveryLease,
+		RecoveryLease: tuning.RecoveryLease, MaxBackoff: tuning.MaxBackoff,
 		OnError: func(ref run.WorkRef, err error) {
 			slog.Warn("run engine worker", "mode", parts.Mode, "run", string(ref.RunID), "error", err)
 		},

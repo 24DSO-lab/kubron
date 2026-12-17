@@ -252,6 +252,9 @@ func rrReplica(t *testing.T, pg *pgstore.Store, catalog *actioncatalog.Catalog, 
 	if tuning.RecoveryLease == 0 && tuning.LeaseDuration > 0 {
 		tuning.RecoveryLease = tuning.LeaseDuration
 	}
+	if tuning.MaxBackoff == 0 && tuning.LeaseDuration > 0 {
+		tuning.MaxBackoff = 5 * tuning.LeaseDuration
+	}
 	runs, err := pg.RunRepository()
 	if err != nil {
 		t.Fatal(err)
