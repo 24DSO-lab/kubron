@@ -1471,6 +1471,7 @@
   "trigger: idempotency digest conflict": "trigger: idempotency digest conflict",
   "trigger: durable store unavailable": "trigger: durable store unavailable",
   "trigger: not found": "trigger: not found",
-  "{p0}: ambiguous reservation": "{p0}: ambiguous reservation"
+  "{p0}: ambiguous reservation": "{p0}: ambiguous reservation",
+  "{p0}: run integrity check {p1}": "{p0}: run integrity check {p1}"
 
 }

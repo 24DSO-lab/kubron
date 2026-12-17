@@ -12,7 +12,8 @@
  *  - в переводе другой набор плейсхолдеров {name}, чем в en;
  *  - в коде t('a.b') / $t('a.b') / <i18n-t keypath> ссылается на ключ, которого нет в en;
  *  - t('Какой-то текст') — вместо ключа передан текст;
- *  - errors.New/fmt.Errorf в internal/ и pkg/ без записи в backend.json;
+ *  - errors.New/fmt.Errorf в internal/ и pkg/ без записи в backend.json
+ *    (кроме *_test.go и internal/testsupport/: тестовые помощники не попадают в UI);
  *  - кириллица в исходниках вне комментариев (UI-тексты живут только в locales/).
  *
  * Предупреждения (с --strict тоже ошибки):
@@ -213,11 +214,13 @@ function goTemplate(format) {
   // Сообщение целиком из чужого текста: переводить нечего
   const passthrough = new Set(['{p0}', '{p0}: {p1}', '{p0} {p1}: {p2}', '{p0}: HTTP {p1}', '{p0}: {p1}_{p2}'])
   const goRoots = ['internal', 'pkg'].map((d) => join(root, d))
+  // Тестовые помощники (internal/testsupport/**) собираются только в тестах и не отдают текст пользователю.
+  const isTestSupport = (f) => rel(f).split(/[\\/]/).slice(0, 2).join('/') === 'internal/testsupport'
   const missing = new Map()
   for (const dir of goRoots) {
     let files = []
     try {
-      files = walk(dir, (f) => f.endsWith('.go') && !f.endsWith('_test.go'))
+      files = walk(dir, (f) => f.endsWith('.go') && !f.endsWith('_test.go') && !isTestSupport(f))
     } catch {
       continue
     }
