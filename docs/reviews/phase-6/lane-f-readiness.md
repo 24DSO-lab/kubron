@@ -3,7 +3,7 @@
 - Статус: Draft для архитектурного ревью. Не является реализацией Lane F и не меняет контракты.
 - Рабочая ветка: `docs/phase6-lane-f-readiness`, создана от `refactor`.
 - База аудита: `refactor` HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` (`docs(phase6): strengthen Lane G D0 and dispatch acceptance`).
-- D0: contract/documentation уже присутствует в `refactor`; PR #393 (`phase6/lane-d0-cross-lane-corrections`, HEAD `41dd794dafa7ae4d4f8df6b37cdda9fc8777c771`) открыт как Draft и не merged. Следовательно D0 implementation ещё не интегрирована в `refactor`; Lane D также не считается начатой/интегрированной.
+- D0: contract/documentation присутствует в `refactor`; Draft PR #393 (`phase6/lane-d0-cross-lane-corrections`, HEAD `41dd794dafa7ae4d4f8df6b37cdda9fc8777c771`) не merged. PR содержит активную миграцию `0032_revision_fence_truncate.up.sql`/`.down.sql`; владелец проекта явно разрешил эту миграцию. В исследованном `refactor` HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` её ещё нет: активная последовательность остаётся 0001–0031. После D0 merge нужно повторно проверить фактический состав/номер миграций и миграционный loader; отсутствие 0032 в `refactor` не означает отзыв разрешения. D0 acceptance ещё не объявлен, Lane D не считается начатой/интегрированной.
 - PR #389 (Lane A), #390 (Lane C), #391 (Lane B) закрыты с merge. Это подтверждает интеграцию A/B/C, но не прохождение D0 acceptance gate.
 - Ограничения: изменяется только этот Markdown-файл; production-код, domain contracts, migrations и Lane-prompts не меняются. Тесты **не запускались**.
 
@@ -54,7 +54,7 @@
 - [ФАКТ] `frontend/src/App.vue`, `components/Sidebar.vue`, `components/ActiveView.vue`, `components/views/*` (Audit, Baseline, Readiness, Teams, Users, Incidents, Flux, Argo, Helm…). Тесты: `ActiveView.test.ts`, `ActiveView.lifecycle.test.ts`.
 - [ФАКТ] `frontend/src/components/autonomy/` **не существует**. Поиск `autonom|Autonom` по `frontend/src` находит только ключи в `i18n/locales/*/backend.json`.
 - [ФАКТ] Навигация и i18n-индексы — зона «Frontend shared navigation/i18n locale indexes → Lane F integration owner» (`01-implementation-contract.md` §5.2).
-- [ПРЕДПОЛОЖЕНИЕ] Точная схема регистрации нового раздела (Sidebar vs `resources/`) не прослежена; её нужно изучить при старте реализации.
+- **[ВЫВОД]** Implementation Contract §5.2 assigns shared navigation and i18n locale indexes to Lane F integration owner. The contract does not freeze whether a future view is registered directly in Sidebar or through `resources/`; this is a Lane F implementation detail, not an unresolved architect decision.
 
 
 ### 1.3 HTTP/API registration and transport (UI → backend → UI)
@@ -70,7 +70,8 @@
       │      → app.App.<Method>
       └─ Desktop → generated Wails binding → app.App.<Method> (same process)
 
-- **[ФАКТ]** main.go binds *app.App into Wails. The generated wailsjs/go/main/App functions invoke methods in the local Go process. This binding has no remote endpoint, TLS, token exchange, remote session or server identity verification.
+- **[ФАКТ]** `main.go::App` embeds `*app.App`; `wails.Run` passes `a` in `Bind`. Wails generates `frontend/wailsjs/go/main/App` bindings from this exported surface; `frontend/src/platform/api.ts::invoke` imports those bindings for Desktop. Это local IPC to the same Go process, not remote transport.
+- **[ФАКТ]** `go.mod` pins `github.com/wailsapp/wails/v2 v2.17.1`. `main.go` embeds `frontend/dist` through `AssetServer`; it does not set `BindingsAllowedOrigins`, a navigation allowlist/callback, or a Desktop CSP. `frontend/index.html` contains no CSP meta policy. The generated Wails bindings are part of the local app asset path, not a separately authenticated remote API.
 - **[ФАКТ]** internal/server/server.go::NewHandler registers POST /api/rpc/{method} → RPCHandler; GET /api/session → SessionHandler; configured SSO/cluster callbacks; GET /api/ws → WSHandler; GET /api/terminal/{id} → TerminalHandler; GET /healthz; GET /readyz via registerReadyz; API not-found and SPA fallback.
 - **[ФАКТ]** cmd/kubron-server/main.go composes NewHandler with RPC metrics observation, port-forward host routing, allowed-host protection, request ID and graceful shutdown. Port-forward hosts are intercepted by WithPortForwardHosts and sent to the separate port-forward handler; this is not a Lane F management API.
 - **[ФАКТ]** cmd/kubron-server/metrics.go exposes GET /metrics only on a separate listener when KUBRON_METRICS_LISTEN is configured; it is not registered on the main application listener. These wrappers do not add Lane F configuration/observation endpoints.
@@ -99,7 +100,7 @@
 
 - [ФАКТ] Desktop: константа `target.LocalOrgID`; `desktopRunAuthorizer` сравнивает owner с ней.
 - [ФАКТ] Web: `postgresStore().OrgID()`; team-scope через `auth.TeamsWith(perm)`.
-- [ФАКТ] `internal/tenant` существует (ADR-0012); детально не изучался. [ПРЕДПОЛОЖЕНИЕ] Для Lane F достаточно owner-контекста сессии.
+- **[ФАКТ]** `internal/tenant` exists (ADR-0012), but the current Web RPC organization context is taken from the server-side PostgreSQL/App view (`pg.OrgID()`); team permissions are resolved server-side with `auth.TeamsWith(perm)`. **[ВЫВОД]** For a remote connection, server-derived organization identity is authoritative; any team/owner selection is only a request selector and must be reauthorized against that authenticated server view. A client-supplied OrganizationID/OwnerScope never grants access.
 - [ВЫВОД] Desktop не имеет «tenant, который может измениться» в рамках одной сессии: смена tenant context = другой вход/другой Web-сервер, а не переключение (см. 5.6).
 
 ### 1.6 Существующие Plan/Run workflows
@@ -204,7 +205,7 @@ Statuses below describe current refactor code, not a proposed design. “Interna
 | API-7 | Budget and Time Window settings | autonomy.Constraints contains BudgetRules and TimeWindowRules; rules are versioned and reference Policy/Profile; not a separate settings endpoint; **существует только как внутренний доменный порт** | B | E | F | Yes | Yes | Yes | No unresolved question about basic ownership in current model |
 | API-8 | Kill Switch/Rollout read + mutation | ControlsService.SetKillSwitch/SetRollout, C stores/repositories and ControlsObserver exist; ControlsAccess is only an interface and no production implementation/composition was found; no protected API; **существует только как внутренний доменный порт** | C | E (ControlsAccess + API composition); D for dispatch boundary | F | Yes | Yes | Yes | Visibility/authz decision required; no Lane F bypass |
 | API-9 | Unified pending-reconciliation, verification/audit status in Run DTO | Domain has RunUnknown, StepUnknown and reconciliation methods, but no unified read field/projection; **отсутствует** | D (Run projection) + D/C for underlying semantics | E | F | Yes | Yes | Yes | DTO proposal can be prepared |
-| API-10 | Safe reason-code and unknown-outcome API mapping | Domain reason codes/errors exist; HTTP MapError and apierr.CodeOf exist generically, but no complete Lane F reason-code/read DTO mapping; **требует подтверждения** | A/B/C/D for domain semantics | E for API mapping | F for localization/display | Yes | Yes | Yes | Inventory can be prepared; do not invent new codes |
+| API-10 | Safe reason-code and unknown-outcome API mapping | Generic `apierr.CodeOf`/`MapError` exist, but `autonomy_unknown_outcome` is absent from `apierr.Codes`, frontend `ERROR_CODES` and MapError classification; untagged `audit.ErrOutcomeUnknown`/`run.ErrOutcomeUnknown` become generic 500 `error`. The Lane F-specific stable mapping is **отсутствует**; contract §12 already proposes `autonomy_unknown_outcome`. | C/D own domain semantics; A/B as applicable to their reason codes | E owns registration and HTTP/RPC mapping | F owns localized display | Yes | Yes | Yes | Inventory complete; E implements the accepted code mapping with D/C inputs; F consumes it |
 | API-11 | Desktop → remote server transport | No native remote client/auth/session/server identity path; **отсутствует** | Architect decision; E owns server side | E | F | Indirect: depends on frozen server APIs | Yes for required observation APIs | Yes | Options comparison and threat model can be prepared |
 | API-12 | Active migrations for trigger/budget/controls | Active migrations currently end at 0031; trigger migration-proposals/0032_trigger_ingress.*, budget migrations/proposals/budget_ledger.*, controls proposals/lane_c_autonomy_controls.proposal.*; Migrations() loads only migrations/. **отсутствует** as active schema integration | A/B/C own proposal content | N/A: one migration integrator must be designated before implementation; E may coordinate | F consumes APIs after integration; no migration ownership | D0 gate precedes D/E | Yes | Yes (coordination) | Inventory only; integrator assigns contiguous versions |
 | API-13 | Guard-test boundary for server composition vs App/Desktop | Existing tests impose reflect/AST constraints (section 3.3); Lane E composition contract requires ControlsService integration. **требует подтверждения** by architect due direct conflict | Architect (test contract) | E affected | F affected only if App binding chosen | Not a substitute for D0 | Yes | Yes | Conflict can be documented; no code workaround |
@@ -268,9 +269,11 @@ Statuses below describe current refactor code, not a proposed design. “Interna
 ### 3.4 Mutation outcomes
 
 - [ФАКТ] `ControlsService` / `trigger.RegistryManager` / `autonomy.Service`: intent → CAS → outcome; неоднозначный commit разрешается readback по EventID; не доказано → `audit.ErrOutcomeUnknown`, outcome `unknown`; Source с неизвестным outcome остаётся непригодным (`Put` doc).
-- [ФАКТ] Контракт §3.11 перечисляет типизированные коды: invalid, forbidden, not found, conflict/stale, unavailable, integrity/recovery required, **unknown outcome**.
-- [ВЫВОД] Отображение «success только после подтверждения сервера» и отдельное Unknown/pending reconciliation ложатся на **клиентский слой**: UI должен ветвиться по `ERROR_CODES` (`apiError.ts`). Сегодня `ERROR_CODES` не содержит кода «unknown outcome» [ПРЕДПОЛОЖЕНИЕ — не сверено полностью; проверить `apiError.ts` и `internal/apierr`]. Если нет — нужен запрос владельцу `apierr` (Q6).
-- [ВЫВОД] Повторное открытие Desktop = перечитывание с сервера: Desktop не хранит состояние мутации, так что «восстанавливает состояние с сервера» выполняется по построению, при условии что UI не кэширует его в storage.
+- **[ФАКТ: DOMAIN]** `internal/audit/critical.go` defines `CriticalResult` values `succeeded`, `failed`, `unknown` and `audit.ErrOutcomeUnknown`. `internal/autonomy/controls_service.go` documents readback by EventID; if outcome cannot be proven it returns `audit.ErrOutcomeUnknown` and records `CriticalUnknown`. `internal/run/types.go` defines `RunUnknown`, `StepUnknown`, `OutcomeSummary.HasUnknownOutcome()`; `internal/run/errors.go` defines `run.ErrOutcomeUnknown`.
+- **[ФАКТ: API]** Current `internal/apierr/apierr.go::Codes` contains exactly seven client-decision codes (unauthenticated, credential/auth challenges and Argo token); it has no `autonomy_unknown_outcome`. `internal/server/http.go::MapError` maps only the existing auth/stream/method/bad-args/rate-limit cases and `apierr.CodeOf`; an untagged `audit.ErrOutcomeUnknown` or `run.ErrOutcomeUnknown` falls through to HTTP 500, code `error`. The Phase 6 Implementation Contract §12 already proposes the stable semantic code `autonomy_unknown_outcome`; it is not implemented in the current API error registry.
+- **[ФАКТ: DESKTOP TRANSPORT]** `main.go::ErrorFormatter` uses `apierr.Envelope`; `internal/apierr.Envelope` assigns generic `error` when `CodeOf` is empty. `frontend/src/platform/apiError.ts::normalizeError` restores that code to `ApiError`. **[ФАКТ: WEB TRANSPORT]** `frontend/src/platform/rpc.web.ts::rpc` throws `RpcError` for non-2xx/error envelopes; generic server 500 arrives as code `error`. `frontend/src/composables/errorText.ts::errorText` renders/translates message text, not a dedicated Unknown state.
+- **[ВЫВОД]** A rejected RPC promise is not returned as success: `callApp` awaits the invocation and rethrows failures; Web RPC returns a result only for 2xx without an error. However, the current client cannot distinguish Unknown Critical Audit from generic internal error, unavailable/network or conflict using a dedicated stable code. No Lane F UI or unified Run/Step observation DTO exists to render `CriticalUnknown`/`RunUnknown` or pending reconciliation distinctly. `CriticalRecorder.ListPending` is a domain recovery read, not a Lane F API/DTO.
+- **Ownership/dependency:** C owns Controls/Critical Audit domain semantics; D owns Run/Step Unknown and the unified observation projection; E owns API error-code registration/MapError and protected server composition; F owns localized presentation. D0 gates D/E delivery. No new code is proposed here.
 
 ### 3.5 Execution isolation
 
@@ -342,41 +345,61 @@ This section compares architectures, not implementation commitments. Existing We
 | Architecture changes | New remote API auth/session capability; typed remote client; endpoint/server identity management; credential vault integration; token refresh/revocation; DTO versioning; tenant selection and context reset; API contract/build compatibility. |
 | Testing/support | TLS identity/certificate rotation, invalid server, token expiry/revocation, tenant switching, permission change, replay/idempotency, reconnect/lost response, server version mismatch, proxy/network failure, OS credential vault and diagnostics. More native support burden, but strongest native UX and clean transport boundary. |
 
+### 5.1.1 Option A — endpoint and credential threat model
+
+This is a requirements analysis for a future transport contract, not an implementation design.
+
+| Threat | Desktop client must block | Server must block | Joint contract / evidence |
+|---|---|---|---|
+| SSRF, loopback/private/link-local/metadata addresses | Treat server URL as untrusted input; reject loopback, link-local, multicast, unspecified and cloud metadata destinations by default. Private RFC1918/ULA endpoints may be legitimate in enterprise deployments, so require explicit user trust/allowlisting rather than blanket prohibition. Do not expose arbitrary URL fetch/proxy features. | Do not provide URL-fetch/proxy endpoints that let a client pivot to internal services; protect admin/metadata listeners and bind management surfaces deliberately. | Document allowed address classes, private-network exception UX and whether the client is permitted to reach a private Kubron deployment. |
+| DNS rebinding / resolution changes | Resolve and validate all A/AAAA answers at connect time; revalidate on reconnect; prevent a later DNS answer from silently redirecting an established trusted connection to loopback/link-local/metadata. Preserve TLS hostname validation when pinning/controlling the connected address. | Publish stable endpoint identity and rotate certificates through a defined trust process; do not rely on reverse DNS as identity. | Specify resolver/proxy behavior, address pinning/re-resolution policy and server identity independent of IP address. |
+| HTTPS downgrade | Require HTTPS for remote endpoints; never fall back to HTTP after TLS failure or redirect. Permit cleartext only for an explicitly scoped local development mode, never silently. | Serve the API only over TLS in production; do not redirect authenticated API traffic to HTTP. Configure trusted proxy scheme handling correctly. | Freeze minimum TLS policy and development exceptions; test downgrade attempts. |
+| Invalid certificate / hostname mismatch | Fail closed on untrusted chain, expiry, revoked cert where supported, or hostname mismatch. No “continue anyway” default and no silent certificate bypass. | Use certificates with correct SAN/hostname and managed rotation; publish the server identity/fingerprint through a trusted channel. | Define initial trust ceremony, certificate rotation, pin replacement and recovery when the identity changes. |
+| Redirect to another origin | Disable automatic redirects for authenticated requests, or allow only a narrowly specified same-origin redirect set. Revalidate scheme, host, port and server identity at every hop. | Avoid cross-origin redirects on API/auth endpoints; use canonical public origin and trusted proxy configuration. | Specify redirect policy and test 30x chains, alternate ports, scheme changes and host changes. |
+| Authorization credentials leaked on redirect | Never forward Authorization, refresh tokens, cookies or client certificates to a different origin; preferably do not follow cross-origin redirects at all. | Reject credentials whose audience/issuer/tenant do not match this server; do not accept credentials intended for another Kubron instance. | Token audience must bind to the trusted server identity; redirect handling and credential stripping are tested together. |
+| Endpoint changes after trust | Treat URL change, DNS identity change or server-ID/fingerprint change as a new trust decision. Do not silently reuse credentials after changing host/port/scheme. | Expose a stable server identity/version and enforce issuer/audience checks for credentials. | Bind connection record, credentials and tokens to one immutable server-connection identity; require explicit re-trust on identity change. |
+| Cross-server credential reuse | Keep credentials/tokens in separate vault entries per trusted server connection; do not key solely by username or display name. | Enforce issuer, audience, tenant and revocation per server; never accept a token minted by another instance merely because the subject matches. | Define canonical server identity key and credential-vault namespace. |
+| Connection removal / credential cleanup | Removing a saved server connection must remove its vault entries, refresh tokens, cached cookies, local session state and tenant selection; report cleanup failure rather than pretending it succeeded. | Revoke/expire server-side refresh/device grants where supported; invalidate active session/token families. | Specify removal semantics, offline cleanup queue and revocation retry without resurrecting a deleted connection. |
+| Logout, revocation and user switch | Logout clears local access/refresh tokens and cached remote state. User switch invalidates all prior in-memory tenant/view state before new requests. | Revoke or invalidate the server session/token family and re-check account disabled/role changes on protected requests. | Define revocation propagation, access-token lifetime, refresh rotation, logout acknowledgement and offline logout behavior. |
+| Tenant context on connection switch | Bind every remote view/cache/request to the selected server-connection ID; discard stale tenant-bound data when switching connection/user. Never copy LocalOrgID into a remote context. | Derive OrganizationID and principal from authenticated server state; authorize team/owner selectors on every operation. | Define whether a connection is pinned to one organization or may select among organizations; tenant switching must invalidate cached grants, DTOs and mutation receipts. |
+
+The client/server boundary above is intentional: URL/TLS/redirect/credential routing is primarily a client responsibility; authentication, tenant derivation, authorization and revocation are server responsibilities; stable server identity, token audience, redirect policy and lifecycle semantics require a shared contract. No implementation is authorized by this table.
+
 ### 5.2 Option B — Desktop as a host for the server-hosted Web UI
 
-Here Desktop exposes the server-hosted SPA as an integrated first-class remote mode in the Desktop product: a dedicated remote workspace/surface, with Desktop-owned connection selection, navigation entry points and window lifecycle. The page itself is still served and executed by Kubron Server and uses the existing browser RPC/session stack; Desktop is a host, not a second API client. This option is defined by product integration/ownership of the remote UI surface, not merely by choosing an embedded browser engine.
+Option B is a first-class remote workspace rendered inside the existing Wails WebView owned by the Desktop process. The SPA is downloaded from and executes with the Kubron Server origin, but the WebView/native host remains owned by Desktop; this is not the locally bundled SPA and not an external browser handoff. The embedded WebView owns the remote origin's cookie jar and page lifecycle. This is specifically the integrated, in-process WebView case; Option C is exclusively the system browser.
 
 | Concern | Architecture |
 |---|---|
-| Authentication | Existing browser-oriented OIDC/login flow inside the embedded WebView; server issues its normal HttpOnly cookie and CSRF token. Must verify Wails WebView cookie persistence and SSO callback compatibility on each OS. |
+| Authentication | Existing browser OIDC/login flow executes in the Wails WebView; the WebView cookie store owns the server's HttpOnly session cookie and page-held CSRF token. The project does not configure a dedicated remote WebView profile or cookie store; persistence/SSO behavior must be measured per OS. |
 | Authorization | Existing server-side Web session and per-method/domain authorization; no new local authorization authority. |
 | Tenant/organization | Server-side session and PostgreSQL organization context, exactly as Web. Desktop must not pass owner context or use local LocalOrgID for remote data. |
-| Session/expiry | Existing cookie TTL, idle logout, CSRF rotation and session invalidation. WebView storage/cookies survive or expire according to explicitly chosen persistence policy. |
-| Server identity | WebView loads only HTTPS origin with normal OS trust validation and exact hostname allowlist. No arbitrary navigation/redirect to another origin. |
+| Session/expiry | Server TTL/idle logout/CSRF semantics remain authoritative. The Wails WebView profile owns cookies/storage; closing the Desktop window destroys the view but does not itself revoke the server session. Exact persistence after restart is platform/profile-dependent and unverified. |
+| Server identity | TLS chain/hostname validation is provided by the platform WebView, but project code has no explicit navigation/redirect allowlist or server-identity pin. Wails binding-origin validation is not a navigation policy and does not prove that redirects remain on the approved server origin. |
 | Reconnect/state | Reuses rpc.web.ts CSRF retry, events.web.ts backoff/resubscription and RECONNECTED refetch signal. Run views still require explicit read API and refetch because no Run event contract exists. |
 | Config/observation API | Same server SPA and protected Web RPC/API used by browser. Lane E adds APIs; Desktop does not implement a second client protocol. |
-| Phase 5 Desktop | Existing native/local screens and workers remain a separate mode/window. Avoid sharing local App authority or mixing local and remote stores in one view. |
-| Desktop lifecycle | Embedded WebView lifecycle is tied to Desktop window, but server sessions and Runs outlive it. Window close must not signal cancellation of server Run. |
-| Architecture changes | Remote WebView mode, URL/origin policy, cookie/SSO verification, navigation/download/clipboard policy, session isolation, explicit remote/local mode UX and supported server build compatibility. |
-| Testing/support | WebView platform matrix (Windows/macOS/Linux), cookie/CSRF/SSO, external links, certificate failures, embedded browser engine version, keyboard/accessibility, reconnect, server SPA version compatibility. Lower API-client complexity, higher embedded browser integration/support burden. |
+| Phase 5 Desktop | The remote workspace and bundled local SPA would share one Wails WebView/native host if implemented as a view switch; the document does not establish a separate WebView process/profile. Local App bindings exist for the local origin. Normal bound-method IPC is origin-checked, but remote-page isolation from all Wails runtime channels is not proven. Do not expose local Phase 5 methods to remote origin or share local stores. |
+| Desktop lifecycle | Closing the Desktop destroys its integrated WebView; it does not automatically logout/revoke the server cookie or cancel server Runs. Server session expiry/revocation remains server-owned; cookie cleanup on close/restart is not configured in this project. |
+| Architecture changes | Remote WebView mode, strict top-level navigation and redirect policy, dedicated cookie/profile policy, server identity confirmation, external-link/download/clipboard policy, explicit local/remote mode UX and supported server build compatibility. A separate local/remote WebView profile or process boundary would need explicit design; current configuration does not provide one. |
+| Testing/support | **Security gate:** prove that a remote top-level page and its cross-origin/same-origin frames cannot invoke any bound App method or privileged Wails runtime channel. Test redirects, navigation away/back, popup/window.open, custom schemes, downloads and external links on Windows/WebView2, macOS/WKWebView and Linux/WebKitGTK. Also test cookie/CSRF/SSO, certificate errors, process/profile isolation, reconnect, accessibility and version compatibility. Until this experiment passes, Option B is unverified and must not be accepted as safe. |
 
 ### 5.3 Option C — Desktop opens the server Web UI in a browser
 
-Here Desktop performs a browser handoff: it opens the verified server URL in either the system browser or a generic embedded browser surface. It does not expose a first-class remote workspace, coordinate the page's navigation/session, or integrate browser state with the Wails UI; the browser owns the page and its lifecycle. This differs from B by being a launch/open action rather than a Desktop-integrated remote UI mode, regardless of whether the browser is external or embedded.
+Option C is strictly an external system-browser handoff. Desktop opens the verified HTTPS URL through the operating system's default browser and does not create or own a WebView for the remote page. The SPA executes in the system browser; that browser owns cookies, session storage, tabs, navigation, redirects and page lifecycle. No Wails JavaScript bridge or local App binding is exposed to that external browser page.
 
 | Concern | Architecture |
 |---|---|
-| Authentication | Existing system-browser OIDC/login and cookie session. No remote credential is stored in the Wails process. |
+| Authentication | Existing system-browser OIDC/login and cookie session. The system browser owns all cookies and credentials; the Wails process does not receive or store the browser session. |
 | Authorization | Existing server-side browser session and authorization. Desktop launcher has no authority over actions. |
 | Tenant/organization | Browser session and server database determine tenant; Desktop does not forward tenant identity. |
-| Session/expiry | Normal browser cookie TTL/idle timeout/revocation. Desktop does not control browser session state or reliably detect logout. |
-| Server identity | Open HTTPS URL only; system browser validates certificate/hostname. Desktop should display and confirm the exact origin before launch and must not silently accept redirects to another host. |
+| Session/expiry | Normal system-browser cookie TTL/idle timeout/revocation. Closing or restarting Desktop does not close the browser or revoke its session; Desktop cannot reliably observe logout. |
+| Server identity | System browser validates TLS certificate/hostname. Desktop must display the exact origin before handoff; after handoff the browser owns redirects/navigation and must reject TLS errors normally. Desktop cannot enforce later navigation from inside the browser. |
 | Reconnect/state | Fully reuses browser RPC/WebSocket behavior and server UI recovery. Desktop itself does not own reconnect. |
 | Config/observation API | Existing server SPA/API in the browser. No new native API transport required; E still owns protected APIs. |
-| Phase 5 Desktop | Native Phase 5 remains in Wails; Lane F remote configuration/observation opens as a separate browser surface. User may experience two applications and separate sessions. |
-| Desktop lifecycle | Browser window and server Run survive Desktop process exit. Desktop cannot manage browser tabs/session lifecycle beyond opening URL. |
-| Architecture changes | Secure server URL registry/deep-link launch, allowlisted scheme/host, user-visible origin, optional return/deep-link navigation. If an embedded browser is used, it remains a generic browser surface with isolated browser-owned cookies; no Wails remote-workspace/session integration or native API client. |
-| Testing/support | Browser matrix, deep links, URL injection/open-redirect, session handoff, external browser availability and user support across two windows. Lowest Wails integration complexity; weakest unified Desktop UX. |
+| Phase 5 Desktop | Native Phase 5 remains in its local Wails WebView and keeps its local bindings/stores. Remote UI runs in a separate OS browser process/profile with no Wails bridge; the two contexts are structurally separated but present two applications/sessions. |
+| Desktop lifecycle | Browser tabs and server Runs survive Desktop process exit. Desktop can only launch the browser; it cannot manage the browser tab/session lifecycle. |
+| Architecture changes | Secure server URL registry/deep-link launch, HTTPS-only scheme/host validation, user-visible origin confirmation and optional return/deep-link navigation. No embedded browser, no Wails remote-workspace/session integration and no native API client. |
+| Testing/support | System-browser matrix, deep links, URL injection/open-redirect, external browser availability, browser session/logout expectations and user support across two windows. Lowest Wails bridge risk and integration complexity; weakest unified Desktop UX. |
 
 ### 5.4 Comparative conclusion and recommendation (not an architecture decision)
 
@@ -385,10 +408,10 @@ Here Desktop performs a browser handoff: it opens the verified server URL in eit
 Reasons:
 1. It preserves the Wails Desktop as a native product surface while providing a clearly separate server-backed context.
 2. It creates an explicit security boundary between local Phase 5 File/Run behavior and remote server-owned Phase 6 state; no ambiguity about which authority is active.
-3. It avoids embedding a remote origin and browser session inside the native process and avoids the two-window UX of Option C.
+3. It avoids embedding a remote origin and browser session inside the native process. Option B has an unresolved platform-dependent Wails bridge boundary and is not acceptable without a successful isolation experiment; Option C is safer structurally but retains the two-window UX.
 4. It makes server identity, tenant context, token expiry, revocation and idempotent mutation recovery explicit and testable.
 
-Costs and constraints: this is the most substantial option because the current server supports browser cookie+CSRF sessions, not a native bearer/device transport. It requires server auth work and credential-vault/platform support before Lane F can call APIs. If the architect prioritizes reuse/shortest path over native UI, B or C may be preferable.
+Costs and constraints: this is the most substantial option because the current server supports browser cookie+CSRF sessions, not a native bearer/device transport. It requires server auth work and credential-vault/platform support before Lane F can call APIs. Option B must remain unselected until the per-platform Wails bridge experiment proves isolation; Option C remains a valid lower-integration alternative if the architect accepts the separate system-browser UX.
 
 This is a recommendation for review only. **No option is selected or accepted by this document.** The architect must choose the option and approve its auth/session/server-identity contract before implementation.
 
@@ -434,12 +457,12 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 
 ### Dependency interpretation
 
-- **D0:** required gate for D and downstream E/F API delivery. Contract documentation is in refactor; implementation PR #393 remains Draft/unmerged. Do not treat D0 as integrated.
+- **D0:** required gate for D and downstream E/F API delivery. Contract documentation is in refactor; PR #393 is Draft/unmerged and acceptance remains gated on current-head CI and PostgreSQL/race validation. PR #393 contains active migration `0032_revision_fence_truncate`; it is not present in the audited `refactor` HEAD. The project owner explicitly authorized it. Recheck the actual migration tree after merge; do not move it to proposals or interpret its absence from `refactor` as revocation.
 - **Lane D:** required for Run/Step/Attempt read, Autonomous provenance and Run-bound Policy/Budget/TimeWindow/reconciliation projections. It has not been declared complete/integrated in the audited refactor HEAD.
-- **Lane E:** required for all protected server API composition, ControlsAccess implementation, API authorization, deployment trust composition, and migration integration. It is not complete in this HEAD.
+- **Lane E:** required for protected server API composition, ControlsAccess implementation, API authorization, deployment trust composition and API error mapping. The single migration integrator assigns contiguous versions under Implementation Contract §10.13; E may coordinate, but migration ownership is not reassigned wholesale to E. E is not complete in this HEAD.
 - **Lane F:** depends on the selected Q1 architecture plus frozen D and E APIs. F can independently prepare UX flows, DTO consumption expectations, threat model and test matrix; it cannot implement missing server endpoints or migrations.
 - **A/B/C:** their merged domain code may be read and used through frozen ports; F must not take over their domain ownership.
-- **Migration integration:** A/B/C own their proposal semantics. The implementation contract requires one migration integrator to be designated before implementation; that integrator assigns final contiguous versions and reviews the ordered up/down set. E may coordinate the sequence but does not own every SQL migration. F does not edit proposals, active migrations or the loader.
+- **Migration integration:** A/B/C own their proposal semantics. The implementation contract §10.13 assigns one migration integrator to maintain contiguous numbering; Lane E may coordinate the sequence but is not the exclusive owner of every SQL migration. Project owner has explicitly permitted D0 PR #393 to add active migration `0032_revision_fence_truncate`; that migration exists only on the unmerged D0 branch, not in audited `refactor`. After D0 merge, re-inventory the active sequence and proposals (the D0 PR renumbers Trigger Ingress proposal to 0033). F does not edit proposals, active migrations or the loader.
 
 
 ## 8. Architectural risks and corrected facts
@@ -466,11 +489,9 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 Only unresolved architecture decisions are listed. Questions already answered by current code or accepted ownership/contract are intentionally excluded.
 
 1. **Select the Desktop → Server architecture (Q1):** Option A (native protected remote transport), B (server SPA hosted in embedded Desktop WebView), or C (launch server SPA in system browser). The choice must include the auth/session model, server identity verification, tenant context, token/cookie persistence and mutation/reconnect semantics. §5 recommends A but does not select it.
-2. **Define deployment-operator authorization:** identify the authoritative principal/role/permission source for Global Kill Switch and server-owned Action controls, and how that identity is provisioned/revoked. The accepted Lane F contract already defines the visibility principle; only the authorization implementation is undecided.
 3. **Resolve the Lane E composition guard conflict:** explicitly approve the narrow architectural boundary change to TestNoLocalAuthorityOrBypassForAutonomyControls required for E-owned server composition of ControlsService / DispatchGuard. The resolution must preserve the prohibition on Desktop/App-local control authority. No renaming or code relocation workaround is acceptable.
-4. **Decide whether Run/Autonomy observation needs dedicated push events in v1 or whether E-owned bounded polling + refetch on RECONNECTED is sufficient.** There is no current Run/Autonomy event contract; this affects API/runtime load and reconnect semantics.
 
-Not architect decisions: time.Time binding handling is answered by the existing project test; Budget/TimeWindow rules are represented in autonomy.Constraints; the implementation contract requires a single migration integrator to be designated before implementation (E may coordinate but does not own every SQL change); A/B/C domain ownership and D/E/F dependency order are already specified; Lane F does not own Plan approvals.
+Not architect decisions: deployment-wide Kill Switch scope and visibility are architect-approved in Implementation Contract D-04/D-12; ControlsAccess/deployment-operator identity integration belongs to C/E within that contract. Push vs bounded polling is an E runtime-composition decision (with F UX input), not an additional architect gate. Migration sequencing is owned by the single integrator under §10.13; F does not own migrations. A/B/C domain ownership and D/E/F dependency order are already specified; Lane F does not own Plan approvals.
 
 
 ## 10. Recommended sequence after D0/D/E gates
@@ -508,14 +529,15 @@ Shared files requiring owner coordination, not independent F edits:
 
 ## Приложение: что осталось непроверенным
 
-- Exact D0 acceptance outcome: PR #393 is Draft/unmerged at the time of this audit; its CI and acceptance gates have not been independently run or declared passed here.
+- Exact D0 acceptance outcome: PR #393 is Draft/unmerged at the time of this audit; its CI and acceptance gates have not been independently run or declared passed here. The PR contains owner-approved active migration 0032_revision_fence_truncate, not yet integrated in refactor.
 - Exact final D and E implementation SHAs/API signatures: Lane D/E are not integrated in the audited refactor HEAD.
 - Concrete production ControlsAccess implementation and deployment-operator identity/permission source.
 - Whether a future server composition can satisfy the accepted Lane E contract after architect resolves the AST guard conflict.
 - Whether Run/Autonomy event publishers will be added or bounded polling will be chosen for v1.
-- Platform-specific WebView cookie persistence/SSO behavior for Option B; no WebView experiment was performed.
-- Native credential-vault integration, OIDC token audience/refresh/revocation contract for Option A; no remote auth implementation exists.
+- Option B: Wails v2.17.1 origin checks are present on the bound-method message path, but the full native runtime bridge isolation for a remote top-level origin is not proven. Project code does not configure a navigation allowlist, extra allowed origins or Desktop CSP. Platform-specific cookie persistence/SSO, redirect/navigation behavior and local bridge exposure require an isolated experiment on Windows/WebView2, macOS/WKWebView and Linux/WebKitGTK. Until then B is unverified and must not be treated as safe/default.
+- Option A: no remote auth/credential-vault implementation exists. DNS rebinding/redirect/credential-leak controls and connection-removal/revocation lifecycle are requirements for a future transport contract, not implemented controls.
 - Full field-by-field security review of every proposed future read DTO; no DTO API is implemented.
+- Unknown outcome: domain states/sentinels exist, but no dedicated API error code or unified pending-reconciliation read DTO is exposed; Lane E mapping and D/C projection remain dependencies.
 - No tests were run: Go tests, frontend unit/e2e, PostgreSQL integration, race, vet, lint and i18n checks were not executed. This is intentional because the change is documentation-only.
 
 ## 12. Change report
@@ -526,8 +548,8 @@ Shared files requiring owner coordination, not independent F edits:
 - §1.7 and §1.9: verified WebSocket reconnect behavior and exact Phase 5 Desktop worker lifecycle.
 - §2: replaced allowlist-only absence claims with full route/handler/middleware/session/RPC/WebSocket/trigger/domain-port inventory; classified API-1…API-13 and assigned ownership/dependencies.
 - §3.2–3.3: corrected ControlsAccess/DispatchAuditTrust facts and documented exact AST/reflect test scopes plus Lane E conflict.
-- §5: compared transport options A/B/C across all requested architecture concerns and added a provisional recommendation without selecting an architecture.
-- §7–§11: preserved ownership, updated D0 status, risks, architect decisions, sequence and Lane F file boundaries.
+- §5: compared A/B/C; added Wails v2.17.1 source-level bridge/origin analysis, made Option C external-system-browser only, gated Option B as unverified pending platform experiments; added Option A endpoint threat model.
+- §7–§11: preserved ownership, corrected D0 migration status, removed already-approved/non-architect questions from the decision list, and updated dependencies, risks, sequence and Lane F file boundaries.
 - Appendix: refreshed unverified items and recorded the test execution constraint.
 
 ### Corrected inaccuracies
@@ -540,9 +562,10 @@ Shared files requiring owner coordination, not independent F edits:
 - events.web.ts already implements exponential reconnect, resubscription and RECONNECTED; Run/Autonomy push events remain absent.
 - Budget/TimeWindow rule models exist inside autonomy.Constraints; their protected APIs/read projections do not.
 - D0 documentation is present, but D0 implementation PR #393 remains Draft/unmerged; Lane D/E are not integrated.
-- Active migrations end at 0031; proposals are not loaded by Migrations().
+- Active migrations in the audited `refactor` HEAD end at 0031; D0 PR #393 contains the owner-approved active 0032 revision-fence migration but is unmerged. Trigger Ingress proposal is 0032 on refactor and renumbered 0033 in D0 PR; recheck after merge.
 
 ### Tests and verification
+- Additional source reviews: Wails v2.17.1 Windows/macOS/Linux binding message handlers and origin validator; `apiError.ts`, `internal/apierr`, server `MapError`, domain Unknown/Critical Audit states, frontend error rendering; D0 PR #393 file list and migration/contract diff.
 - Tests were **not run**, by explicit scope: documentation-only change.
 - Test source files were read to establish their exact AST/reflect scope. No test is reported as passing.
 - No production code, contracts, migrations or Lane prompts were changed.
