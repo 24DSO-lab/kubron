@@ -71,8 +71,9 @@
       └─ Desktop → generated Wails binding → app.App.<Method> (same process)
 
 - **[ФАКТ]** main.go binds *app.App into Wails. The generated wailsjs/go/main/App functions invoke methods in the local Go process. This binding has no remote endpoint, TLS, token exchange, remote session or server identity verification.
-- **[ФАКТ]** internal/server/server.go::NewHandler registers POST /api/rpc/{method} → RPCHandler; GET /api/session → SessionHandler; configured SSO/cluster callbacks; GET /api/ws → WSHandler; GET /api/terminal/{id} → TerminalHandler; GET /healthz; API not-found and SPA fallback.
-- **[ФАКТ]** cmd/kubron-server/main.go composes NewHandler with metrics, port-forward host routing, allowed-host protection, request ID and graceful shutdown. These wrappers do not add Lane F configuration/observation endpoints.
+- **[ФАКТ]** internal/server/server.go::NewHandler registers POST /api/rpc/{method} → RPCHandler; GET /api/session → SessionHandler; configured SSO/cluster callbacks; GET /api/ws → WSHandler; GET /api/terminal/{id} → TerminalHandler; GET /healthz; GET /readyz via registerReadyz; API not-found and SPA fallback.
+- **[ФАКТ]** cmd/kubron-server/main.go composes NewHandler with RPC metrics observation, port-forward host routing, allowed-host protection, request ID and graceful shutdown. Port-forward hosts are intercepted by WithPortForwardHosts and sent to the separate port-forward handler; this is not a Lane F management API.
+- **[ФАКТ]** cmd/kubron-server/metrics.go exposes GET /metrics only on a separate listener when KUBRON_METRICS_LISTEN is configured; it is not registered on the main application listener. These wrappers do not add Lane F configuration/observation endpoints.
 - **[ФАКТ]** RPCHandler authenticates browser sessions before dispatch: same-origin check, JSON content type, session lookup, CSRF for non-public methods, setup-token handling, anonymous rate limiting, body size/read-time limits. It then uses Dispatcher.CallOn with the Web allowlist.
 - **[ФАКТ]** methods.go is only the App RPC allowlist/denylist, not the complete HTTP route registry. TestEveryAppMethodIsClassified uses reflection over exported *app.App methods and checks each method is in one list; it does not inspect HTTP registrations.
 - **[ФАКТ]** The current allowlist exposes Plan draft/commit/read/approval and manual CreateRun operations. It does not expose Run list/detail, Step list/detail or Attempt read methods.
@@ -166,7 +167,9 @@ The absence of a method from internal/server/methods.go is not treated as proof 
 | Web SSO | /auth/sso/login, /auth/sso/callback, /auth/cluster/callback | Existing browser login callbacks; not native remote API auth |
 | WebSocket/events | GET /api/ws → WSHandler, Hub | Existing session-bound generic events; no Run/Autonomy event contract |
 | Terminal | GET /api/terminal/{id} → TerminalHandler | Existing unrelated stream API |
-| Health/metrics | GET /healthz; metrics wrapper in cmd/kubron-server/main.go | Operational endpoints, not user config/observation |
+| Health/readiness | GET /healthz and GET /readyz (registerReadyz in internal/server/readyz.go) | Operational endpoints; readiness is unauthenticated and deliberately does not expose raw DB errors |
+| Metrics | GET /metrics on a separate listener in cmd/kubron-server/metrics.go when KUBRON_METRICS_LISTEN is configured | Operational metrics, not on the main listener and not user config/observation |
+| Port-forward host routing | server.WithPortForwardHosts(handler, pf.Handler(), pf.IsPortForwardHost) in cmd/kubron-server/main.go | Host-based stream routing to the port-forward handler; unrelated to Lane F application APIs |
 | Trigger ingress | TriggerIngressHandler.ServeHTTP in internal/server/trigger_ingress.go | Handler exists, but not registered in NewHandler or cmd/kubron-server/main.go; event ingest only, not Lane F API |
 | SPA/static | spaHandler | Serves Web UI; no extra management API |
 | Desktop binding | main.go Bind: []interface{}{a} | In-process Wails RPC only; not a remote transport |
