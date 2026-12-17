@@ -35,6 +35,9 @@
 8. **[ТЕСТ-КОД] Guard tests задают конкретные reflect/AST границы.** Один запрещает определённые имена и поля App; другой сканирует production Go AST по всему репозиторию и запрещает controls identifiers вне internal/autonomy и internal/pgstore. Последний напрямую конфликтует с Lane E composition contract; переименование/перемещение не является допустимым обходом.
 9. **[ФАКТ] WebSocket reconnect реализован**: exponential backoff, повторная подписка и RECONNECTED notification. Но нет подтверждённого Run/Autonomy event contract; после reconnect клиент должен refetch read models.
 10. Рекомендация по Q1 дана в разделе 5 как кандидат на утверждение, а не принятое архитектурное решение.
+11. **[ФАКТ из исходников Wails v2.17.1]** Bound IPC имеет origin validation на Windows/macOS/Linux; Kubron не добавляет remote origin в allowlist. Но проект не задаёт navigation policy/CSP, а изоляция при remote navigation/redirect и cookie/profile lifecycle не подтверждена интеграционным экспериментом. Option B остаётся unverified и не может быть безопасным default.
+12. **[ФАКТ]** Domain Unknown/Critical Audit состояния типизированы, но `autonomy_unknown_outcome` отсутствует в API error registry; server mapping сейчас сводит untagged Unknown к HTTP 500 `error`. Отдельного клиентского pending-reconciliation DTO нет.
+13. **[ФАКТ]** Активная схема исследованного `refactor` заканчивается на 0031. D0 PR #393 содержит отдельно разрешённую владельцем активную 0032 revision-fence migration, но PR не merged; статус в `refactor` не меняется до merge.
 
 ## 1. Desktop architecture inventory
 
@@ -505,7 +508,7 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 
 Only unresolved architecture decisions are listed. Questions already answered by current code or accepted ownership/contract are intentionally excluded.
 
-1. **Select the Desktop → Server architecture (Q1):** Option A (native protected remote transport), B (server SPA hosted in embedded Desktop WebView), or C (launch server SPA in system browser). The choice must include the auth/session model, server identity verification, tenant context, token/cookie persistence and mutation/reconnect semantics. §5 recommends A but does not select it.
+1. **Select the Desktop → Server architecture (Q1):** Option A (native Desktop + dedicated protected remote transport), B (integrated remote workspace in Wails WebView), or C (open server SPA in the external system browser). The choice must include auth/session, server identity, tenant context, credential/cookie lifecycle and mutation/reconnect semantics. §5 recommends A but does not select it. Option B must not be approved without the per-platform isolation experiment in §5.2.1; source-level origin checks alone are not a completed security proof.
 2. **Resolve the Lane E composition guard conflict:** explicitly approve the narrow architectural boundary change to TestNoLocalAuthorityOrBypassForAutonomyControls required for E-owned server composition of ControlsService / DispatchGuard. The resolution must preserve the prohibition on Desktop/App-local control authority. No renaming or code relocation workaround is acceptable.
 
 Not architect decisions: deployment-wide Kill Switch scope and visibility are architect-approved in Implementation Contract D-04/D-12; ControlsAccess/deployment-operator identity integration belongs to C/E within that contract. Push vs bounded polling is an E runtime-composition decision (with F UX input), not an additional architect gate. Migration sequencing is owned by the single integrator under §10.13; F does not own migrations. A/B/C domain ownership and D/E/F dependency order are already specified; Lane F does not own Plan approvals.
@@ -563,9 +566,9 @@ Shared files requiring owner coordination, not independent F edits:
 - §1.3–1.4: expanded actual HTTP registration, handlers, session/authentication and remote-transport boundary.
 - §1.7 and §1.9: verified WebSocket reconnect behavior and exact Phase 5 Desktop worker lifecycle.
 - §2: replaced allowlist-only absence claims with full route/handler/middleware/session/RPC/WebSocket/trigger/domain-port inventory; classified API-1…API-13 and assigned ownership/dependencies.
-- §3.2–3.3: corrected ControlsAccess/DispatchAuditTrust facts and documented exact AST/reflect test scopes plus Lane E conflict.
-- §5: compared A/B/C; added Wails v2.17.1 source-level bridge/origin analysis, made Option C external-system-browser only, gated Option B as unverified pending platform experiments; added Option A endpoint threat model.
-- §7–§11: preserved ownership, corrected D0 migration status, removed already-approved/non-architect questions from the decision list, and updated dependencies, risks, sequence and Lane F file boundaries.
+- §3.2–3.4: corrected ControlsAccess/DispatchAuditTrust facts, documented exact AST/reflect test scopes and Lane E conflict, and traced domain Unknown → API mapping → frontend RpcError/UI rendering.
+- §5 and §5.2.1: compared A/B/C; audited Wails v2.17.1 generated binding/IPC path and per-OS origin checks, made Option C external-system-browser only, gated Option B pending an integration security experiment; added Option A endpoint threat model.
+- §7–§11: preserved ownership, corrected D0 migration status, removed already-approved/non-architect questions from the decision list, and updated dependencies, risks, sequence and Lane F file boundaries. Push vs bounded polling is explicitly left to Lane E runtime composition with F UX input.
 - Appendix: refreshed unverified items and recorded the test execution constraint.
 
 ### Corrected inaccuracies
