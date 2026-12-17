@@ -604,12 +604,6 @@ func resolveCreateRunReceipt(ctx context.Context, q runReadQuerier, o runDomain.
 	}
 	return runDomain.NewCreateRunReceipt(run, steps, true)
 }
-func (r *RunRepository) loadRunSteps(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
-	if tx == nil {
-		return loadRunStepsFrom(ctx, r.s.pool, o, id)
-	}
-	return loadRunStepsFrom(ctx, tx, o, id)
-}
 
 func loadRunStepsFrom(ctx context.Context, q runReadQuerier, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
 	rows, err := q.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`, runOwnerKey(o), string(id))
