@@ -3,7 +3,7 @@
 - Статус: Draft для архитектурного ревью. Не является реализацией Lane F и не меняет контракты.
 - Рабочая ветка: `docs/phase6-lane-f-readiness`, создана от `refactor`.
 - База аудита: `refactor` HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` (`docs(phase6): strengthen Lane G D0 and dispatch acceptance`).
-- D0: contract/documentation присутствует в `refactor`; Draft PR #393 (`phase6/lane-d0-cross-lane-corrections`, HEAD `41dd794dafa7ae4d4f8df6b37cdda9fc8777c771`) не merged. PR содержит активную миграцию `0032_revision_fence_truncate.up.sql`/`.down.sql`; владелец проекта явно разрешил эту миграцию. В исследованном `refactor` HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` её ещё нет: активная последовательность остаётся 0001–0031. После D0 merge нужно повторно проверить фактический состав/номер миграций и миграционный loader; отсутствие 0032 в `refactor` не означает отзыв разрешения. D0 acceptance ещё не объявлен, Lane D не считается начатой/интегрированной.
+- D0: contract/documentation присутствует в `refactor`; Draft PR #393 (`phase6/lane-d0-cross-lane-corrections`, HEAD `41dd794dafa7ae4d4f8df6b37cdda9fc8777c771`) не merged. PR changed-files содержит активную миграцию `0032_revision_fence_truncate.up.sql`/`.down.sql`; владелец проекта явно разрешил эту миграцию. При этом PR body §Scope утверждает, что новой/активной миграции нет — это описание PR противоречит фактическому diff и требует исправления владельцем PR до merge. В исследованном `refactor` HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` её ещё нет: активная последовательность остаётся 0001–0031. После D0 merge нужно повторно проверить фактический состав/номер миграций и миграционный loader; отсутствие 0032 в `refactor` не означает отзыв разрешения. D0 acceptance ещё не объявлен, Lane D не считается начатой/интегрированной.
 - PR #389 (Lane A), #390 (Lane C), #391 (Lane B) закрыты с merge. Это подтверждает интеграцию A/B/C, но не прохождение D0 acceptance gate.
 - Ограничения: изменяется только этот Markdown-файл; production-код, domain contracts, migrations и Lane-prompts не меняются. Тесты **не запускались**.
 
@@ -474,7 +474,7 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 
 ### Dependency interpretation
 
-- **D0:** required gate for D and downstream E/F API delivery. Contract documentation is in refactor; PR #393 is Draft/unmerged and acceptance remains gated on current-head CI and PostgreSQL/race validation. PR #393 contains active migration `0032_revision_fence_truncate`; it is not present in the audited `refactor` HEAD. The project owner explicitly authorized it. Recheck the actual migration tree after merge; do not move it to proposals or interpret its absence from `refactor` as revocation.
+- **D0:** required gate for D and downstream E/F API delivery. Contract documentation is in refactor; PR #393 is Draft/unmerged and acceptance remains gated on current-head CI and PostgreSQL/race validation. PR #393 changed-files contains active migration `0032_revision_fence_truncate`; it is not present in the audited `refactor` HEAD. The project owner explicitly authorized it. The PR body still says no active/new migration was required, which conflicts with the changed-files list and must be corrected by the PR owner before merge. Recheck the actual migration tree after merge; do not move it to proposals or interpret its absence from `refactor` as revocation.
 - **Lane D:** required for Run/Step/Attempt read, Autonomous provenance and Run-bound Policy/Budget/TimeWindow/reconciliation projections. It has not been declared complete/integrated in the audited refactor HEAD.
 - **Lane E:** required for protected server API composition, ControlsAccess implementation, API authorization, deployment trust composition and API error mapping. E chooses the bounded polling vs event-publisher implementation within its runtime-composition ownership, with F UX input; this is not an architect approval gate. The single migration integrator assigns contiguous versions under Implementation Contract §10.13; E may coordinate, but migration ownership is not reassigned wholesale to E. E is not complete in this HEAD.
 - **Lane F:** depends on the selected Q1 architecture plus frozen D and E APIs. F can independently prepare UX flows, DTO consumption expectations, threat model and test matrix; it cannot implement missing server endpoints or migrations.
@@ -501,7 +501,7 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 | R13 | No named tests were executed in this research. A test source assertion is not a passing test result. | This report's execution constraint |
 | R14 | Option B: Wails v2.17.1 checks origin on the bound IPC path, but project navigation policy, redirect behavior, WebView profile isolation and runtime-channel behavior have not been integration-tested. | main.go, wails.json, frontend/index.html; Wails v2.17.1 originvalidator and per-platform frontend sources |
 | R15 | Unknown domain/audit outcomes are typed internally but collapse to generic API error/500; no unified pending-reconciliation read DTO is exposed. | internal/audit/critical.go, internal/run/types.go, internal/apierr/apierr.go, internal/server/http.go, frontend/src/platform/apiError.ts |
-| R16 | D0 PR #393 contains the owner-approved active migration 0032_revision_fence_truncate; it is absent from audited refactor and must be rechecked after merge, not moved to proposals. | PR #393 changed files; refactor migrations tree |
+| R16 | D0 PR #393 contains the owner-approved active migration 0032_revision_fence_truncate; it is absent from audited refactor and must be rechecked after merge, not moved to proposals. PR body incorrectly says no active/new migration was required while changed-files contains the migration. | PR #393 body + changed files; refactor migrations tree |
 
 
 ## 9. Architect decisions required before Lane F implementation
@@ -549,7 +549,7 @@ Shared files requiring owner coordination, not independent F edits:
 
 ## Приложение: что осталось непроверенным
 
-- Exact D0 acceptance outcome: PR #393 is Draft/unmerged at the time of this audit; its CI and acceptance gates have not been independently run or declared passed here. The PR contains owner-approved active migration 0032_revision_fence_truncate, not yet integrated in refactor.
+- Exact D0 acceptance outcome: PR #393 is Draft/unmerged at the time of this audit; its CI and acceptance gates have not been independently run or declared passed here. The PR contains owner-approved active migration 0032_revision_fence_truncate, not yet integrated in refactor. PR body scope text says no new/active migration was required, inconsistent with the changed-files list; the PR owner must correct the description before merge.
 - Exact final D and E implementation SHAs/API signatures: Lane D/E are not integrated in the audited refactor HEAD.
 - Concrete production ControlsAccess implementation and deployment-operator identity/permission source.
 - Whether a future server composition can satisfy the accepted Lane E contract after architect resolves the AST guard conflict.
