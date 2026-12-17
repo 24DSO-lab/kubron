@@ -1,9 +1,11 @@
 # Phase 6 — Lane F Discovery & Readiness
 
 - Статус: Draft для архитектурного ревью. Не является реализацией Lane F и не меняет контракты.
-- База: `refactor`, HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` (`docs(phase6): strengthen Lane G D0 and dispatch acceptance`).
-- Клон был shallow (`--depth 1`): история и состояние PR #393 / Lane D0 не изучались.
-- Ограничения исследования: production-код, тесты, миграции и Lane-промпты не менялись; тесты **не запускались** (Go-тулчейн и frontend-зависимости не разворачивались) — всё описанное про тесты основано на чтении их исходного кода.
+- Рабочая ветка: `docs/phase6-lane-f-readiness`, создана от `refactor`.
+- База аудита: `refactor` HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` (`docs(phase6): strengthen Lane G D0 and dispatch acceptance`).
+- D0: contract/documentation уже присутствует в `refactor`; PR #393 (`phase6/lane-d0-cross-lane-corrections`, HEAD `41dd794dafa7ae4d4f8df6b37cdda9fc8777c771`) открыт как Draft и не merged. Следовательно D0 implementation ещё не интегрирована в `refactor`; Lane D также не считается начатой/интегрированной.
+- PR #389 (Lane A), #390 (Lane C), #391 (Lane B) закрыты с merge. Это подтверждает интеграцию A/B/C, но не прохождение D0 acceptance gate.
+- Ограничения: изменяется только этот Markdown-файл; production-код, domain contracts, migrations и Lane-prompts не меняются. Тесты **не запускались**.
 
 ## Обозначения достоверности
 
@@ -11,23 +13,28 @@
 
 | Метка | Значение |
 |---|---|
-| **[ФАКТ]** | подтверждённое существующее поведение: есть файл/символ/тест, прочитан в этом HEAD |
-| **[ВЫВОД]** | следствие из прочитанного кода, прямого теста/строки нет |
+| **[ФАКТ]** | факт непосредственно из реализации/типа/маршрута в указанном HEAD; упоминание теста означает только, что тестовый исходник существует |
+| **[ТЕСТ-КОД]** | утверждение, явно проверяемое исходником теста; не означает, что тест запускался или проходил |
+| **[ЗАПУСК]** | результат фактического запуска команды с указанием команды и окружения; в этом исследовании таких результатов нет |
+| **[ВЫВОД]** | следствие из прочитанного кода, не являющееся прямым контрактом |
 | **[ПРЕДПОЛОЖЕНИЕ]** | не проверено; требует подтверждения |
-| **[ОТСУТСТВУЕТ]** | функциональности нет в HEAD |
+| **[ОТСУТСТВУЕТ]** | функциональность не найдена после проверки registration, handlers, middleware, auth/session, dispatcher и domain ports; не выводится только из methods.go |
 
 ---
+
 
 ## 0. Краткие выводы (для архитектора)
 
-1. **[ФАКТ] У Desktop нет серверного транспорта.** Wails-Desktop биндит `*app.App` in-process (`main.go`) и работает с локальным File-хранилищем. В `internal/app` нет HTTP-клиента к `kubron-server`. Единственный «транспорт» — выбор в `frontend/src/platform/api.ts`: Wails-биндинги (Desktop) **или** `POST /api/rpc/{method}` на том же origin (Web, `rpc.web.ts`). Требование ADR-0072 §8.2 / ADR-0073 §7 «Desktop управляет и наблюдает **только через защищённые серверные API**» сегодня **не имеет канала доставки**. Это блокирующий вопрос Q1 (раздел 9).
-2. **[ФАКТ] Два существующих теста прямо блокируют типичную реализацию Lane F** в `internal/app` (раздел 3.3): `TestDesktopAndSessionViewsAreNotAuthorityForAutonomyControls` запрещает методы/поля `App` с именами, содержащими `killswitch`/`rollout`/`dispatchguard`/`autonomycontrols`; `TestNoLocalAuthorityOrBypassForAutonomyControls` запрещает любые ссылки на `ControlsService`, `KillSwitchStore` и т.п. вне `internal/autonomy` и `internal/pgstore`. Комментарии в тестах предписывают обновлять список «сознательно» отдельным рецензируемым изменением — это пересечение Lane E/F (Q3).
-3. **[ФАКТ] Read/config API для Lane F на уровне `App`/RPC отсутствует целиком**: ни Run/Step read, ни Policy/Profile/Binding, ни Trigger Source, Budget, Kill Switch, Rollout. Доменные порты существуют (раздел 2), но не привязаны к `App`, не входят в `allowedMethods` веб-RPC.
-4. **[ФАКТ] У Desktop уже есть собственный Phase 5 Run Engine runtime** (`App.runRuntime`, `internal/app/run_runtime.go`), исполняющий локальные Assisted Runs. Негативные тесты «нет worker/daemon» для Lane F должны быть сформулированы как «нет **Autonomous** worker/daemon», иначе они противоречат существующей, легитимной Phase 5 функциональности (R6).
-5. **[ФАКТ] Фронтенд не содержит ни одного экрана Plan/Run/Autonomy.** Плана UI для переиспользования «существующих Plan/Run screens» нет: они не существуют. Переиспользуются только общие компоненты и паттерны (раздел 4).
-6. Модель отображения Observe-only / Canary / Controlled Expansion в домене уже есть (`autonomy.RolloutStage`), как и стабильные состояния Run/Step (`run.RunState`, `run.StepState`), включая `unknown` и `blocked`. Отдельные состояния «pending reconciliation» и «stale/unavailable» — это **клиентские** состояния, у которых источник на сервере не определён (раздел 4.2).
-
----
+1. **[ФАКТ] Wails binding не является удалённым транспортом.** main.go binds *app.App in-process. Это локальная binding surface процесса Desktop, без TLS, remote server identity, remote session, tenant negotiation или network reconnect semantics.
+2. **[ФАКТ] У Web уже есть защищённый HTTP/RPC и WebSocket stack**, но он browser/session-oriented: POST /api/rpc/{method}, cookie session, CSRF, same-origin checks, GET /api/ws. Это не готовый native Desktop bearer/device transport.
+3. **[ФАКТ] Серверный HTTP surface шире internal/server/methods.go**: NewHandler registers RPC, session, SSO callbacks, WebSocket, terminal and health routes; cmd/kubron-server/main.go wraps it with metrics, host and request-ID handlers. Trigger ingress handler существует отдельно, но в текущем server router и cmd composition не зарегистрирован.
+4. **[ФАКТ] Existing Plan/Run APIs уже доступны через Web RPC:** CreatePlanDraft, GetPlanDraft, UpdatePlanDraft, CommitPlanDraft, GetPlan, approval methods и manual CreateRun. Они не образуют Run/Step observation API и не дают клиенту Autonomous provenance/configuration.
+5. **[ФАКТ] Run/Step/Attempt read ports существуют внутри домена/PG repository** (RunReader, StepReader, GetAttempt), но не экспонированы через App или защищённый HTTP endpoint. «Нет API» не означает «нет domain read operation».
+6. **[ФАКТ] Autonomy Policy/Profile/Binding service и C controls domain/repositories существуют.** При этом local App.initAutonomy собирает Policy/Profile/Binding autonomy.Service для текущего local store; это не server-side API composition. ControlsAccess — интерфейс, production implementation и production ControlsService composition в kubron-server не найдены.
+7. **[ФАКТ] Phase 5 Desktop Run Engine — легитимный process-owned worker.** Он стартует в Desktop startup и останавливается в shutdown. Запрет Lane F относится к новому Autonomous worker/daemon, а не к существующему Phase 5 local Assisted runtime.
+8. **[ТЕСТ-КОД] Guard tests задают конкретные reflect/AST границы.** Один запрещает определённые имена и поля App; другой сканирует production Go AST по всему репозиторию и запрещает controls identifiers вне internal/autonomy и internal/pgstore. Последний напрямую конфликтует с Lane E composition contract; переименование/перемещение не является допустимым обходом.
+9. **[ФАКТ] WebSocket reconnect реализован**: exponential backoff, повторная подписка и RECONNECTED notification. Но нет подтверждённого Run/Autonomy event contract; после reconnect клиент должен refetch read models.
+10. Рекомендация по Q1 дана в разделе 5 как кандидат на утверждение, а не принятое архитектурное решение.
 
 ## 1. Desktop architecture inventory
 
@@ -49,32 +56,43 @@
 - [ФАКТ] Навигация и i18n-индексы — зона «Frontend shared navigation/i18n locale indexes → Lane F integration owner» (`01-implementation-contract.md` §5.2).
 - [ПРЕДПОЛОЖЕНИЕ] Точная схема регистрации нового раздела (Sidebar vs `resources/`) не прослежена; её нужно изучить при старте реализации.
 
-### 1.3 RPC/API transport (UI → backend → UI)
 
-Трассировка (прочитана целиком):
+### 1.3 HTTP/API registration and transport (UI → backend → UI)
 
-```
-Vue компонент → callApp(fn, ...args)               frontend/src/platform/api.ts
-   ├─ VITE_TARGET=web  → rpc(fn,args) → POST /api/rpc/{method}  (rpc.web.ts; CSRF-заголовок, cookie-сессия, BUILD_HEADER)
-   │     → internal/server/http.go → Dispatcher (allowlist methods.go) → app.App.<Method>
-   └─ Desktop          → wailsjs/go/main/App.<fn>   → app.App.<Method>  (in-process)
-Ошибки: apierr.Envelope (Wails ErrorFormatter, main.go) / RpcError(code) (rpc.web.ts) → normalizeError → ERROR_CODES
-```
+Трассировка browser path:
 
-- [ФАКТ] Типы методов проверяются по `wailsjs/go/main/App.d.ts` (`AppMethod` в `api.ts`).
-- [ФАКТ] Веб-allowlist: `internal/server/methods.go` (`allowedMethods`, `deniedMethods`); `TestEveryAppMethodIsClassified` (`internal/server/contract_test.go`) требует классифицировать каждый экспортируемый метод `App`.
-- [ФАКТ] В `allowedMethods` из Phase 3–5 есть только `CreatePlanDraft`, `GetPlanDraft`, `UpdatePlanDraft`, `CommitPlanDraft`, `GetPlan`, `AppendPlanApproval`, `GetPlanApprovalState`, `CreateRun`. Методов чтения Run/Step нет.
-- [ФАКТ] Отдельный HTTP-вход Lane A: `internal/server/trigger_ingress.go` (`TriggerIngressHandler`) — только приём внешних событий (POST, подписанный envelope), **не** management API. Регистрация роутера — Lane E.
-- [ОТСУТСТВУЕТ] Desktop → remote `kubron-server` клиент (поиск `http.Client|http.NewRequest` в `internal/app` без `_test`: не найдено).
+    Vue → callApp(fn,args)                         frontend/src/platform/api.ts
+      ├─ VITE_TARGET=web → rpc.web.ts
+      │    POST /api/rpc/{method}
+      │      → server.NewHandler / RPCHandler
+      │      → Guard: Origin + session cookie + CSRF + limits
+      │      → Dispatcher allowlist (methods.go)
+      │      → app.App.<Method>
+      └─ Desktop → generated Wails binding → app.App.<Method> (same process)
 
-### 1.4 Модель авторизации
+- **[ФАКТ]** main.go binds *app.App into Wails. The generated wailsjs/go/main/App functions invoke methods in the local Go process. This binding has no remote endpoint, TLS, token exchange, remote session or server identity verification.
+- **[ФАКТ]** internal/server/server.go::NewHandler registers POST /api/rpc/{method} → RPCHandler; GET /api/session → SessionHandler; configured SSO/cluster callbacks; GET /api/ws → WSHandler; GET /api/terminal/{id} → TerminalHandler; GET /healthz; API not-found and SPA fallback.
+- **[ФАКТ]** cmd/kubron-server/main.go composes NewHandler with metrics, port-forward host routing, allowed-host protection, request ID and graceful shutdown. These wrappers do not add Lane F configuration/observation endpoints.
+- **[ФАКТ]** RPCHandler authenticates browser sessions before dispatch: same-origin check, JSON content type, session lookup, CSRF for non-public methods, setup-token handling, anonymous rate limiting, body size/read-time limits. It then uses Dispatcher.CallOn with the Web allowlist.
+- **[ФАКТ]** methods.go is only the App RPC allowlist/denylist, not the complete HTTP route registry. TestEveryAppMethodIsClassified uses reflection over exported *app.App methods and checks each method is in one list; it does not inspect HTTP registrations.
+- **[ФАКТ]** The current allowlist exposes Plan draft/commit/read/approval and manual CreateRun operations. It does not expose Run list/detail, Step list/detail or Attempt read methods.
+- **[ФАКТ]** TriggerIngressHandler in internal/server/trigger_ingress.go accepts the signed trigger ingress envelope, but NewHandler does not register it and cmd/kubron-server/main.go does not inject it. It is not currently an externally reachable route. It is ingress, not a Lane F management API.
+- **[ФАКТ]** internal/server/ws.go::WSHandler requires a valid browser session cookie and same-host Origin. Hub supports generic named events, but no current Run/Autonomy event contract is exposed to Lane F.
+- **[ОТСУТСТВУЕТ]** Native Desktop → remote Kubron Server transport/client and server identity verification.
+- **[ОТСУТСТВУЕТ]** Protected HTTP endpoints for Lane F Policy/Profile/Binding, Trigger Source management, Budget/Time Window settings, Kill Switch/Rollout management, and Run/Step/Attempt observation.
+- **[ФАКТ]** Web api.ts selects Wails binding or Web RPC based on target. It does not make the Wails branch remote.
 
-- [ФАКТ] `App.authz(perm)` — единственная точка проверки в Wails/RPC-методах; каждый экспортируемый метод обязан начинаться с неё (`internal/auth/policy_test.go::TestEveryAppMethodIsGuarded`, `TestMethodPermissionsMatchPolicy`). Исключение — `publicMethods` (`AuthStatus`, `Login`, `SetupAdmin`, `GetCapabilities`).
-- [ФАКТ] Desktop: один фиксированный локальный owner `target.LocalOrgID`, пользователь — `a.auth.Current()` (`internal/app/app_run.go::desktopRunAuthorizer`). Desktop SSO (`desktop_sso.go`) — native OIDC-вход **локального** пользователя к IdP, а не подключение к Kubron-серверу.
-- [ФАКТ] Web: owner берётся из PostgreSQL-организации `pg.OrgID()` и Plan-строки, не из аргументов RPC (`webRunAuthorizer`, `webRunOwnerScopeMatches`, `createRun`: «Web resolves the owner from the Plan row constrained to the current organization»). Чужой Plan неотличим от отсутствующего (`ErrPlanMismatch`).
-- [ФАКТ] Autonomy-мутации: `internal/app/app_autonomy.go::autonomyActor()` строит actor только из серверной сессии (`localUserID`), `Access` сверяет его с той же сессией (`TestAClientCannotSubstituteTheActorOrTheOwnerOfAnAutonomyMutation`).
-- [ФАКТ] Autonomy Service собирается при старте (`initAutonomy`), но **ни один экспортируемый метод `App` его не использует**: `autonomyService()` нигде не вызывается вне определения. [ОТСУТСТВУЕТ] RPC для Policy/Profile/Binding.
-- [ФАКТ] `ControlsAccess` (`internal/autonomy/controls_service.go`): `AuthorizeKillSwitch(ctx, actor, scope, active)`, `AuthorizeRollout(ctx, actor, scope)`; требования — `ErrForbidden` неотличимо для чужой/неизвестной зоны, `ErrUnavailable` fail-closed; deployment-wide — «отдельное явное решение (контракт D-04)». Реализации для production (кто такой deployment operator) в HEAD **нет** [ОТСУТСТВУЕТ] — её композирует Lane E.
+
+### 1.4 Authentication, authorization and trust boundaries
+
+- **[ФАКТ] Wails Desktop:** App.authz(perm) protects local App methods; desktopRunAuthorizer authorizes the local organization/user. Desktop SSO (desktop_sso.go) is OIDC sign-in for the local Desktop identity, not a remote Kubron Server connection.
+- **[ФАКТ] Web session:** internal/server/session.go issues 256-bit opaque session tokens, stores token hashes in the session backend, binds sessions to user ID and a per-session CSRF token, and sets cookie with HttpOnly, SameSite=Lax and Secure according to request scheme. HTTPS uses __Host-kubron_session; token selection is guarded against cookie tossing.
+- **[ФАКТ] Web RPC:** RPCHandler validates same Origin and JSON content type; every non-public method requires a live session and matching X-CSRF-Token. MapError maps unauthenticated/forbidden/unavailable errors to machine codes.
+- **[ФАКТ] Session lifetime:** Sessions.Open sets absolute expiry from configured SessionTTL. Lookup checks expiry and revalidates persisted sessions; cached validation is bounded by sessionCacheTTL = 2s. Guard.afterCall rotates tokens on relevant identity changes and updates activity. Idle logout is also enforced by the App auth idle watcher.
+- **[ФАКТ] Authorization:** App methods perform authz checks; Web Run creation derives owner from server-side Plan and PostgreSQL organization, not client owner input. Autonomy domain services additionally require actor/owner authorization ports.
+- **[ФАКТ] Tenant context:** Web organization context is derived from the server-side PostgreSQL/app view (pg.OrgID() / owner-scoped Plan lookup); Desktop Phase 5 uses target.LocalOrgID. No current Desktop remote-server organization selection/session binding exists.
+- **[ВЫВОД]** A remote Desktop design must not accept OrganizationID/OwnerScope/DeploymentID/actor/audit trust as authoritative client fields. The server must derive tenant and actor from its authenticated session/token and authorize every request.
+- **[ВЫВОД]** Server identity must be verified independently of user authentication. A valid user token/cookie sent to an impostor endpoint is not sufficient. Any remote client must validate TLS certificate chain and hostname, reject downgrade/invalid redirects, and present the verified server identity to the user before storing trust.
 
 ### 1.5 Tenant/organization context
 
@@ -90,13 +108,16 @@ Vue компонент → callApp(fn, ...args)               frontend/src/platf
 - [ФАКТ] Production allowlist пуст: `TestDesktopWorkerBlocksKnownActionWithEmptyProductionAllowlist`.
 - [ОТСУТСТВУЕТ] UI для всего перечисленного (раздел 1.2).
 
-### 1.7 Reconnect, refresh, восстановление UI state
 
-- [ФАКТ] Web: `rpc.web.ts` при `403 csrf` заново грузит CSRF и повторяет; ошибка сети → `RpcError('network')`; `events.web.ts` — WebSocket `/api/ws`, `closeEvents`/`connectEvents`/`flushSubscriptions`; `build.ts` — `contract_mismatch` → контролируемая перезагрузка (`RELOAD_GUARD_MS`, `sessionStorage`).
-- [ФАКТ] `callApp` при коде `unauthenticated` (кроме `PRE_LOGIN_METHODS`) вызывает `sessionLostHandler`; `useAuth.ts` → `onSessionLost`, причина выхода в `sessionStorage`.
-- [ФАКТ] Desktop: `a.auth.RunIdleWatcher(ctx, 10*time.Second)` (автовыход по бездействию, `app.go::startup`); события — Wails `EventsOn` (`platform/events.ts`).
-- [ПРЕДПОЛОЖЕНИЕ] `events.web.ts` не читался построчно: поведение при обрыве WebSocket (backoff, повторная подписка) **не подтверждено**.
-- [ВЫВОД] Модели «list + refetch при reconnect» для Autonomous Runs нет; её нужно строить поверх `callApp`, т.к. серверных push-событий Run нет (в `platform/events` нет каналов Run/Autonomy — [ОТСУТСТВУЕТ]).
+### 1.7 Reconnect, refresh and recovery
+
+- **[ФАКТ] Web RPC:** rpc.web.ts::rpc waits for event subscriptions, fetches CSRF when needed, retries exactly once after a 403 csrf by reloading CSRF, maps fetch failure to RpcError('network') and invokes controlled reload on contract_mismatch. It does not automatically retry arbitrary failed RPC mutations.
+- **[ФАКТ] WebSocket:** events.web.ts reconnects with exponential backoff capped at 30 seconds; close code 1012 uses short randomized reconnect delay. On reconnect it resends active subscriptions and dispatches RECONNECTED. flushSubscriptions waits up to 2 seconds. A reconnect notification explicitly means events may have been lost and state should be reread.
+- **[ФАКТ] Server WS:** Hub closes slow consumers when its 256-frame queue fills; WSHandler validates session and same-host Origin; session end closes associated sockets.
+- **[ФАКТ]** No Run/Autonomy-specific event publication/contract was found. Generic WebSocket capability is not evidence that Run updates are pushed. UI observation must refetch after RECONNECTED or use a server-approved polling strategy.
+- **[ФАКТ]** Web callApp handles unauthenticated by clearing web session and closing WS; useAuth.ts handles session loss. forbidden remains an authorization failure, not a logout.
+- **[ФАКТ] Desktop:** Wails events are process-local. EventsOn does not provide a remote-server reconnect mechanism.
+- **[ВЫВОД]** For a future remote Desktop transport, reads may be retried after reconnect; mutations require stable idempotency keys and readback using the same key. A timeout after sending a mutation is Unknown, not permission to issue a fresh mutation.
 
 ### 1.8 Локальное хранение конфигурации и чувствительных данных
 
@@ -105,21 +126,22 @@ Vue компонент → callApp(fn, ...args)               frontend/src/platf
 - [ФАКТ] `trigger.Source` содержит `PublicKey` (не секрет), `Mappings`, `AllowedEvents`, `MaxEventAge`, `RateLimitPerMinute`, `State`, `Revision` (`internal/trigger/types.go`). Секретов (приватный ключ) в структуре нет.
 - [ВЫВОД] Правило Lane F «не хранить source secrets/raw payload в UI state» выполняется структурно только если UI-DTO не содержит `PublicKey`-материал сверх необходимого и не содержит payload; это требует явного DTO (Q8).
 
-### 1.9 Фоновые процессы и lifecycle
 
-Все — привязаны к процессу/контексту Desktop, останавливаются при закрытии:
+### 1.9 Desktop lifecycle and Phase 5 workers
 
-| Процесс | Где | Остановка |
+| Process | Code owner | Lifecycle |
 |---|---|---|
-| Idle watcher | `app.go::startup` | ctx |
-| Run Engine workers (Phase 5, локальные Assisted) | `run_runtime.go`, `startRunRuntime` | `stopRunRuntime` в `shutdown` |
-| Bug report retry | `go a.runBugReportRetry(ctx)` | ctx |
-| Readiness retention | `main.go` `jobs.Run` | ctx |
-| Update check, incidents | `updatecheck_desktop.go`, `incidents_desktop.go` | не изучены [ПРЕДПОЛОЖЕНИЕ] |
-| Shutdown | `app.go::shutdown`: `CancelSSOLogin`, `pfMgr.StopAll`, `stopRunRuntime`, release File lock | — |
+| Idle watcher | internal/app/app.go::startup | started with App context; auth watcher stops with context |
+| Phase 5 Desktop Run Engine workers | internal/app/app_run_runtime.go::startRunRuntime; internal/app/run_runtime.go::NewDesktopRunRuntime | starts when plan catalog is available; process-owned; shutdown calls stopRunRuntime before closing graph/File lock |
+| Bug report retry | internal/app/app.go::startup | goroutine tied to App context |
+| Readiness retention | Desktop main.go | tied to Wails startup context |
+| Port forwards | app.go::shutdown | pfMgr.StopAll on shutdown |
+| File process ownership | app.go::shutdown | lock released after Run runtime stop and graph close |
 
-- [ФАКТ] `TestDesktopRunRuntimeIsProcessOwnedAndHoldsTheDataRootLockWhileRunning`, `TestDesktopAppStartupAndShutdownDriveTheRunEngineWorkers`.
-- [ВЫВОД] Daemon, переживающего закрытие окна, в Desktop нет; Lane F не должен его добавлять, и новый процесс Lane F, если бы он появился (polling Run-статусов), должен быть UI-bound (жить только пока открыт view), а не `App`-bound.
+- **[ТЕСТ-КОД]** run_runtime_desktop_test.go::TestDesktopRunRuntimeIsProcessOwnedAndHoldsTheDataRootLockWhileRunning and TestDesktopAppStartupAndShutdownDriveTheRunEngineWorkers specify process ownership and startup/shutdown behavior. These tests were read, not executed.
+- **[ФАКТ]** RunRuntime has separate Desktop and Web constructors (NewDesktopRunRuntime and NewWebRunRuntime); existence of the Web constructor alone does not prove Lane E Autonomous composition is integrated.
+- **[ВЫВОД]** Lane F must not stop, replace or reinterpret the Phase 5 Desktop runtime. Its prohibition on worker/daemon concerns Autonomous trigger processing and server-owned Run execution; the latter belongs to Web Runtime (Lane E).
+- **[ФАКТ]** Closing the Desktop process stops its Phase 5 local worker; it must not stop a separately server-owned Run. The latter is a Lane E/G acceptance condition, not proven by a Lane F code path in this HEAD.
 
 ### 1.10 Localization
 
@@ -130,42 +152,66 @@ Vue компонент → callApp(fn, ...args)               frontend/src/platf
 
 ---
 
-## 2. Desktop/Web API mapping
 
-Легенда владельца: **D** — Lane D (Plan/Run read/config API), **E** — Lane E (Web composition/protected APIs), **A/B/C** — доменные lanes, чьи сервисы существуют. **Lane F не проектирует API**; колонка «Потребность» — запрос владельцу.
+## 2. Complete HTTP/API inventory and operation status
 
-Общие факты по колонкам:
-- «Существующий Desktop entry point»: для **всех** строк — **отсутствует** (в `App` нет методов).
-- «Web/API endpoint»: для **всех** строк — **отсутствует** (в `allowedMethods` нет соответствующих методов; `trigger_ingress.go` — только ingest).
-- «Authorization»: существующий механизм указан в строке; production-`ControlsAccess` отсутствует.
+### 2.1 Registration and handler inventory
 
-### 2.1 Configuration
+The absence of a method from internal/server/methods.go is not treated as proof that an HTTP endpoint does not exist. The inventory was cross-checked against NewHandler, separately defined handlers, middleware/Guard, session implementation, RPC dispatcher, WebSocket hub, trigger ingress, App methods and domain ports.
 
-| Операция | Существующий доменный порт (не API) | Authorization (существует) | Владелец API | Недостающие данные/решения | UI states | Тесты |
-|---|---|---|---|---|---|---|
-| **Autonomous Policy/Profile/Binding** list/create/update/deactivate | `autonomy.Service` (`ListPolicies/Profiles/Bindings`, `Create/Update/Deactivate*` с `expected` revision CAS), собирается `initAutonomy`; `store.NewAutonomyService` | `autonomyActor()` из сессии + `autonomy.Access` (owner-scope); Critical Audit в сервисе (ADR-0056/0057/0058) | **E** (подключение защищённого API; сервис готов) | Формат RPC/DTO; owner-scope (Org vs Team) для Web; нужен ли отдельный permission | loading, empty, loaded, saving, saved, conflict (revision), forbidden, unavailable, unknown | authz на каждую mutation; tenant isolation; client не задаёт actor/owner (`TestAClientCannotSubstitute…` — образец) |
-| **Trigger Source configuration** | `trigger.RegistryManager.Put` (authorizer → Critical Audit intent → CAS repo → outcome); `pgstore.TriggerBackend`; `Source.State` | `SourceMutationAuthorizer.AuthorizeTriggerSourceMutation(actor, org, sourceID)`; actor только `identity.ActorUser` | **E** (composition) + **A** (shape) | Read/list API источников отсутствует как порт [ОТСУТСТВУЕТ]; как UI получает `PublicKey`/mappings без raw payload; кто создаёт `mutationID/auditEventID` (сейчас параметры `Put`) — **не клиент** | + «source disabled/revoked», «audit outcome unknown → source unusable» (комментарий `Put`) | authz; Unknown outcome ≠ success; нет секретов в DTO |
-| **Budget settings** | `autonomy.BudgetRule` (`budget.go`), `pgstore.BudgetRepositories`, `guardrails.BudgetRepository` (reservation/settlement) | Rules живут в Profile (`autonomy.Profile`) [ПРЕДПОЛОЖЕНИЕ — проверить, что `BudgetRule` — часть `Profile`] | **B** (shape) → **E** (API); в D0/D — заморозка | Где authoritative конфигурация Budget (в Profile revision или отдельная сущность) — не подтверждено; read-модель usage/limits | как Policy; плюс per-dimension | authz; validation `BudgetRule.Validate` |
-| **Time Window settings** | `autonomy.TimeWindow` + IANA tz (`timewindow.go`, `tzdata`) | как Policy/Profile | **B**/**E** | Контракт §2.2 п.9 фиксировал отсутствие tz в старом типе; актуальный тип в HEAD не сверен с UI-потребностью | как Policy | DST/tz — домен B, у F только отображение |
-| **Kill Switch state** (read + set) | `autonomy.ControlsService.SetKillSwitch`, `KillSwitchStore.Read/History`; `pgstore.AutonomyControls()` (+ `proposals/lane_c_autonomy_controls.proposal.*.sql`, миграция **не активна**) | `ControlsAccess.AuthorizeKillSwitch`; actor `ActorUser` из сессии; DeploymentID из конфигурации композиции | **E** (+ D для dispatch) | `ControlsAccess` для deployment operators — [ОТСУТСТВУЕТ]; что видит Org-пользователь (только «effective denied»?) — не определено; активная миграция — [ОТСУТСТВУЕТ] | active, inactive, effective-denied, unknown (`ErrOutcomeUnknown`), pending reconciliation, forbidden, unavailable | deployment-only visibility; Unknown disable ≠ success |
-| **Rollout state** (read + set) | `ControlsService.SetRollout`, `RolloutStore.Read/History`, `RolloutConfig` (`observe_only`/`canary`/`controlled_expansion`, `Actions`, `Targets`, `Basis`, `Stop`) | `ControlsAccess.AuthorizeRollout` | **E** | как Kill Switch; Canary exact Targets (TargetRef 8 полей) — как UI получает/выбирает targets без cross-tenant leak | три стадии + stop criteria + stale | authz; Canary targets только своего tenant |
+| Surface | Registration / implementation | Lane F relevance |
+|---|---|---|
+| Browser RPC | internal/server/server.go::NewHandler → POST /api/rpc/{method} → RPCHandler → Dispatcher.CallOn; methods.go allowlist | Existing App methods only; no Lane F management/read endpoints |
+| Session/CSRF | GET /api/session → SessionHandler; RPCHandler session/CSRF guard | Existing browser session support |
+| Web SSO | /auth/sso/login, /auth/sso/callback, /auth/cluster/callback | Existing browser login callbacks; not native remote API auth |
+| WebSocket/events | GET /api/ws → WSHandler, Hub | Existing session-bound generic events; no Run/Autonomy event contract |
+| Terminal | GET /api/terminal/{id} → TerminalHandler | Existing unrelated stream API |
+| Health/metrics | GET /healthz; metrics wrapper in cmd/kubron-server/main.go | Operational endpoints, not user config/observation |
+| Trigger ingress | TriggerIngressHandler.ServeHTTP in internal/server/trigger_ingress.go | Handler exists, but not registered in NewHandler or cmd/kubron-server/main.go; event ingest only, not Lane F API |
+| SPA/static | spaHandler | Serves Web UI; no extra management API |
+| Desktop binding | main.go Bind: []interface{}{a} | In-process Wails RPC only; not a remote transport |
 
-### 2.2 Observation
+### 2.2 Existing Plan/Run routes and domain-only reads
 
-| Операция | Существующий порт | Authorization | Владелец | Недостающее | UI states | Тесты |
-|---|---|---|---|---|---|---|
-| **Autonomous Run list** | `run.RunRepository.ListRuns(owner, RunFilter{States, PlanID, CreatedAfter/Before}, PageCursor, limit)`; pgstore `run.go:195` | owner из контекста; Web — `webRunOwnerScopeMatches` | **D** (API) → **E** | Фильтр по Autonomous provenance (`RunFilter` его не имеет) [ОТСУТСТВУЕТ]; Run read RPC [ОТСУТСТВУЕТ] | loading, empty, loaded, paged, stale, unavailable | tenant isolation list/search/error; cursor не раскрывает чужое |
-| **Run detail / Step details** | `GetRun`, `GetStep`, `GetAttempt`, `ListSteps` | owner-scope | **D** | Read DTO, исключающий Action inputs/credentials | + Step states (`pending…unknown`, `blocked`) | как выше; ErrNotFound == forbidden для чужого |
-| **Trigger provenance** | `plan.Provenance` сейчас: `Initiator, TriggerKind, TriggerRef, CreatedAt` (контракт §2.2 п.10); версионированная Autonomous provenance — Lane D, **не в HEAD** [ОТСУТСТВУЕТ] | tenant | **D** | Полная provenance (Source ID/type, SourceRevision, mapping digest, receipt, PayloadDigest) | показывать только digests/ID, не payload | не отдаёт raw payload |
-| **Policy decision / revision** | Plan Autonomous provenance (D) | tenant | **D** | Per-Action decision и revisions в read-DTO | blocked/denied с reason code | — |
-| **Budget reservation/settlement (+HeldUnknown)** | `guardrails.Reservation`, `ReservationState`, `SettlementKind`; `pgstore/budget.go` (HeldUnknown упоминается) | tenant | **D** (handoff) / **B** | Read-порт «reservation для Run/Step» для UI [ОТСУТСТВУЕТ]; точные имена состояний не сверены | held_unknown отдельно от failed | HeldUnknown/reconciliation после reconnect |
-| **Time Window result** | `guardrails.WindowEvaluation` (`types.go:411`) | tenant | **D** | Привязка результата к Run/Step в read-DTO | allowed/denied/unknown | — |
-| **Effective Kill Switch/Rollout status** | `ControlsReader.Observe` → `ControlsSnapshot`/`ControlsProof` (dispatch-time) | tenant + deployment | **E** | Безопасная «effective-denied» проекция для Org-пользователя без раскрытия scope — не определена [ОТСУТСТВУЕТ] | effective-denied, unknown, unavailable | cross-tenant leak, Global scope visibility |
-| **Reason codes** | `autonomy.ValidReasonCode`; domain sentinel-ошибки (`ErrKillSwitchActive`, `ErrRolloutDenied`, `ErrControlsUnproven`) | — | **D/E** | Закрытый реестр reason codes → i18n ключи | — | i18n completeness |
-| **Unknown/reconciliation state** | `run.RunUnknown`/`run.StepUnknown`, `audit.ErrOutcomeUnknown`, `ReconcileKillSwitchDisable` | tenant | **D/E** | Явный read-признак «pending reconciliation» (отличие от `unknown`) [ОТСУТСТВУЕТ] | unknown, pending reconciliation | restart/reconnect |
-| **Verification/audit status** | `audit.CriticalRecorder`, `CriticalIntentReader`; Step `verification_pending` | tenant (audit по org) | **D/E** | Read-порт audit-статуса для UI [ОТСУТСТВУЕТ] (существует только `ExportAuditLog`/`GetAuditLog` для обычного аудита) | pending, verified, failed, unknown | видимость в пределах разрешённой |
+| Operation | Exact code evidence | Status | Lane F conclusion |
+|---|---|---|---|
+| Plan draft create/read/update/commit | internal/app/app_plan.go::CreatePlanDraft/GetPlanDraft/UpdatePlanDraft/CommitPlanDraft; allowlisted in internal/server/methods.go | **существует и доступна** | Existing Web RPC, but not a substitute for Autonomous configuration/observation |
+| Plan read | internal/app/app_plan.go::GetPlan; allowlisted | **существует и доступна** | Existing plan view only |
+| Plan approval append/state | AppendPlanApproval, GetPlanApprovalState in app_plan.go; allowlisted | **существует и доступна** | Existing Phase 5 workflow; Lane F prompt does not assign new approval UI |
+| Manual Run creation | internal/app/app_run.go::CreateRun; allowlisted | **существует, но не предназначена для Lane F** | Domain explicitly accepts only user/manual/api trigger kinds; Autonomous trigger is refused by internal/run/service.go::CreateRun |
+| Run list/detail | internal/run/ports.go::RunReader; internal/pgstore/run.go::RunRepository.ListRuns/GetRun | **существует только как внутренний доменный порт** | No App method/RPC/HTTP DTO |
+| Step list/detail | internal/run/ports.go::StepReader; internal/pgstore/run.go::RunRepository.ListSteps/GetStep | **существует только как внутренний доменный порт** | No App method/RPC/HTTP DTO |
+| Attempt read | internal/run/ports.go::StepRepository.GetAttempt; internal/pgstore/run.go::RunRepository.GetAttempt | **существует только как внутренний доменный порт** | No App method/RPC/HTTP DTO |
+| Autonomous Plan provenance | internal/plan legacy Provenance fields do not provide the full A/D receipt/source/mapping/policy provenance specified by Phase 6; Lane D contract owns versioned provenance | **отсутствует** | No Lane F provenance read model |
+| Trigger ingress | internal/server/trigger_ingress.go::TriggerIngressHandler exists; no route registration | **существует, но не предназначена для Lane F** | Even after router registration it is inbound event acceptance, not UI configuration |
+| Run/Step WebSocket events | internal/server/hub.go generic event hub; no Run/Autonomy publisher/contract found | **отсутствует** | Reconnect event is only a signal to refetch |
 
----
+### 2.3 Configuration and observation operations API-1…API-13
+
+Statuses below describe current refactor code, not a proposed design. “Internal domain port” means callable by Go composition/services but not registered as a protected HTTP operation.
+
+| ID | Operation | Exact evidence and current status | Domain owner | Server composition owner | Desktop integration owner | D0 dependency | Lane D dependency | Lane E dependency | Independent preparation |
+|---|---|---|---|---|---|---|---|---|---|
+| API-1 | Run list/detail/Step/Attempt read | RunReader, StepReader, GetAttempt in internal/run/ports.go and PG implementation in internal/pgstore/run.go; **существует только как внутренний доменный порт** | D | E | F | Yes: D0 acceptance gate before D starts | Yes | Yes | DTO security design can be prepared, not endpoint |
+| API-2 | Autonomous Plan provenance and Policy decision/revisions | Legacy plan.Provenance exists; full Autonomous provenance/read projection not implemented; **отсутствует** | D | E | F | Yes | Yes | Yes | Contract review only |
+| API-3 | Budget reservation/settlement/usage read | pgstore.BudgetRepositories.Get/Reserve/Settle and ReserveInTransaction/SettleInTransaction exist; no protected API; **существует только как внутренний доменный порт** | B → D read projection | E | F | Yes | Yes | Yes | Read DTO requirements can be prepared |
+| API-4 | Time Window evaluation result per Run/Step | autonomy.TimeWindowRule/TimeWindowResult/EvaluateTimeWindow exist; no persisted Run/Step observation endpoint; **существует только как внутренний доменный порт** | B → D projection | E | F | Yes | Yes | Yes | State mapping can be prepared |
+| API-5 | Policy/Profile/Binding list/create/update/deactivate | autonomy.Service exposes methods in internal/autonomy/service.go; internal/app/app_autonomy.go::initAutonomy wires it to local store/session. No App RPC or server composition; **существует только как внутренний доменный порт** | B (shared autonomy types/service per ownership contract) | E | F | Yes | Yes | Yes | Domain contract exists; protected API does not |
+| API-6 | Trigger Source list/read/create/update/disable | trigger.RegistryManager.Put and pgstore.TriggerBackend.GetSourceByID/GetSourceByKeyID/PutSource exist; no list API or protected management route; **существует только как внутренний доменный порт** | A | E | F | Yes | Yes | Yes | Read projection/field allowlist can be prepared |
+| API-7 | Budget and Time Window settings | autonomy.Constraints contains BudgetRules and TimeWindowRules; rules are versioned and reference Policy/Profile; not a separate settings endpoint; **существует только как внутренний доменный порт** | B | E | F | Yes | Yes | Yes | No unresolved question about basic ownership in current model |
+| API-8 | Kill Switch/Rollout read + mutation | ControlsService.SetKillSwitch/SetRollout, C stores/repositories and ControlsObserver exist; ControlsAccess is only an interface and no production implementation/composition was found; no protected API; **существует только как внутренний доменный порт** | C | E (ControlsAccess + API composition); D for dispatch boundary | F | Yes | Yes | Yes | Visibility/authz decision required; no Lane F bypass |
+| API-9 | Unified pending-reconciliation, verification/audit status in Run DTO | Domain has RunUnknown, StepUnknown and reconciliation methods, but no unified read field/projection; **отсутствует** | D (Run projection) + D/C for underlying semantics | E | F | Yes | Yes | Yes | DTO proposal can be prepared |
+| API-10 | Safe reason-code and unknown-outcome API mapping | Domain reason codes/errors exist; HTTP MapError and apierr.CodeOf exist generically, but no complete Lane F reason-code/read DTO mapping; **требует подтверждения** | A/B/C/D for domain semantics | E for API mapping | F for localization/display | Yes | Yes | Yes | Inventory can be prepared; do not invent new codes |
+| API-11 | Desktop → remote server transport | No native remote client/auth/session/server identity path; **отсутствует** | Architect decision; E owns server side | E | F | Indirect: depends on frozen server APIs | Yes for required observation APIs | Yes | Options comparison and threat model can be prepared |
+| API-12 | Active migrations for trigger/budget/controls | Active migrations currently end at 0031; trigger migration-proposals/0032_trigger_ingress.*, budget migrations/proposals/budget_ledger.*, controls proposals/lane_c_autonomy_controls.proposal.*; Migrations() loads only migrations/. **отсутствует** as active schema integration | A/B/C own proposal content | E is sole migration integrator per contract | F consumes APIs after integration; no migration ownership | D0 required before D/E integration | Yes | Yes | Inventory only; E assigns final versions |
+| API-13 | Guard-test boundary for server composition vs App/Desktop | Existing tests impose reflect/AST constraints (section 3.3); Lane E composition contract requires ControlsService integration. **требует подтверждения** by architect due direct conflict | Architect (test contract) | E affected | F affected only if App binding chosen | Not a substitute for D0 | Yes | Yes | Conflict can be documented; no code workaround |
+
+### 2.4 Route and middleware conclusions
+
+1. **[ФАКТ]** The current public browser application API is the RPC allowlist plus the separately registered session/SSO/WS/terminal/health handlers above. There is no general REST router hidden behind methods.go.
+2. **[ФАКТ]** RPC authorization is two-layered: session/CSRF/origin guard in internal/server/http.go and method-level authorization in internal/app. The dispatcher does not replace method authorization.
+3. **[ФАКТ]** Trigger ingress handler has signed-envelope authentication at handler/domain boundary, but is not mounted. Do not claim a reachable trigger HTTP route.
+4. **[ВЫВОД]** New Lane F endpoints must be owned/composed by E and use tenant/deployment authorization; F consumes frozen API contracts. Absence of an App method alone is insufficient to classify a feature as absent.
 
 ## 3. Security boundary analysis
 
@@ -178,23 +224,43 @@ Vue компонент → callApp(fn, ...args)               frontend/src/platf
 | List/detail/search/error не раскрывают cross-tenant metadata | `ErrPlanMismatch` для чужого/отсутствующего Plan (`createRun`); `ControlsAccess` требует неразличимый `ErrForbidden` | [ФАКТ] для CreateRun; [ВЫВОД] для остального | Нужны тесты на `ListRuns` cursor, фильтры, ошибки |
 | Локальный cache не источник истины | UI-хранилище только настройки (1.8) | [ВЫВОД] | Правило нужно закрепить тестом на отсутствие persisted Run/Switch state во `frontend` storage |
 
-### 3.2 Deployment authorization
 
-- [ФАКТ] `ControlsService` проверяет `scope.DeploymentID == s.d.DeploymentID` (иначе `ErrForbidden`), берёт `DeploymentAuditOrganizationID` из `ControlsDeps` (конфигурация композиции), при пустом значении Global/server-Action мутации запрещены.
-- [ФАКТ] Клиентских полей DeploymentID/AuditOrg в `ControlsService` API нет, но **`KillSwitchScope.DeploymentID` — поле входного аргумента** `SetKillSwitch(…, scope, …)`. Значит API-слой, который будет собирать `scope` из RPC, обязан подставлять `DeploymentID` с сервера, а не принимать от клиента (иначе клиент всегда получит `ErrForbidden`, но сигнатура допускает передачу). [ВЫВОД]
-- [ОТСУТСТВУЕТ] Реализация `ControlsAccess` (кто «deployment operator», какое отдельное серверное permission). Новое permission в `auth` — решение архитектора (Q5); `auth.KnownPermission` и `permIdent`-таблицы проверяются тестами (`TestPermIdentTableCoversAllPermissions`).
-- [ОТСУТСТВУЕТ] `DispatchAuditTrust` как тип в HEAD не найден поиском среди прочитанных файлов; упоминается в Lane D/E prompts. [ПРЕДПОЛОЖЕНИЕ] появится в D0/D. Lane F его не касается — требование: ни один F-DTO не содержит такого поля.
+### 3.2 Deployment authorization and ControlsAccess status
 
-### 3.3 Существующие guard-тесты, которые Lane F затрагивает
+- **[ФАКТ]** internal/autonomy/controls_service.go defines the ControlsAccess interface (AuthorizeKillSwitch, AuthorizeRollout) and NewControlsService requires an implementation in ControlsDeps.Access.
+- **[ФАКТ]** internal/pgstore/autonomy_controls.go implements KillSwitchRepository, RolloutRepository, ControlsObserver, GuardDispatchTx and DispatchAuditTrust. DispatchAuditTrust is present; an earlier claim that it was absent was incorrect.
+- **[ФАКТ]** Repository/observer implementations are not an authorization implementation. A repository does not establish who a deployment operator is.
+- **[ФАКТ]** Production Go source in the audited refactor tree contains the ControlsAccess interface and calls through it, but no concrete production type implementing AuthorizeKillSwitch / AuthorizeRollout and no production NewControlsService composition in cmd/kubron-server or a server composition package.
+- **[ФАКТ]** internal/app/app_autonomy.go wires autonomy.Service (Policy/Profile/Binding) using the local store and autonomy.Access; it does not wire ControlsService and does not implement ControlsAccess.
+- **[ВЫВОД]** Production ControlsAccess is absent, while the domain contract and PostgreSQL control repositories exist. E owns server-side composition under the accepted ownership contract; the architect must resolve the conflicting guard test before that composition can be introduced.
+- **[ФАКТ]** KillSwitchScope.DeploymentID is a domain scope field. Server composition must overwrite/derive it from trusted deployment configuration; it must not accept it from RPC/UI.
+- **[ФАКТ]** Lane F contract already states that Global Kill Switch and server-owned Action controls are deployment-operator-only and Organization users may receive only safe effective-denied projection. The unresolved issue is the identity/permission model that implements “deployment operator”, not the visibility principle itself.
+- **[ФАКТ]** DispatchAuditTrust is server-owned transaction evidence in internal/pgstore/autonomy_controls.go; it is not a Desktop DTO or user input.
 
-| Тест | Что запрещает | Следствие |
+
+### 3.3 Exact boundaries of guard and contract tests
+
+| Test | Exact implementation and scope | What it proves from source (not execution) |
 |---|---|---|
-| `internal/app/app_autonomy_test.go::TestDesktopAndSessionViewsAreNotAuthorityForAutonomyControls` | любой метод/поле `*App` с подстрокой `killswitch`, `rollout`, `dispatchguard`, `autonomycontrols` (регистр не учитывается) | Метод `App.GetKillSwitchState`/`App.SetRolloutStage` и т.п. не соберётся. Нужны либо нейтральные имена, либо осознанное изменение теста архитектором (Q3) |
-| `…::TestNoLocalAuthorityOrBypassForAutonomyControls` | AST-ссылки на `KillSwitchStore`, `RolloutStore`, `ControlsService`, `NewControlsService`, `ControlsReader`, `AutonomyControls`, `KillSwitchRepository`, `RolloutRepository`, `GuardDispatchTx`, `NewDispatchGuard`, `DispatchGuard`, `KillSwitchCommand`, `RolloutCommand` вне `internal/autonomy/` и `internal/pgstore/` | Подключение `ControlsService` в `internal/app`/`cmd/kubron-server` (Lane E) тоже её ломает; список обновляет «отдельное рецензируемое изменение» |
-| `internal/auth/policy_test.go::TestEveryAppMethodIsGuarded`, `TestMethodPermissionsMatchPolicy`, `TestExactPermissionTableHasNoStaleEntries` | каждый экспортируемый метод `App` начинается с `authz`; таблица прав точна | Новые методы обязаны попасть в таблицы |
-| `internal/server/contract_test.go::TestEveryAppMethodIsClassified` | каждый метод — в `allowedMethods` или `deniedMethods` | Определяет, какие методы доступны Web |
-| `…::TestBoundAppMethodsDoNotExposeTimeTime` (`app_autonomy_test.go:190`; тело не читалось, назначение выведено из имени [ПРЕДПОЛОЖЕНИЕ]) | `time.Time` в сигнатурах привязанных методов | DTO должны использовать строки/числа (RFC3339) |
-| `TestAutonomyWiringHasNoKubernetesWriteOrExecutionPath` | отсутствие write/exec пути в autonomy wiring | сохраняется |
+| TestDesktopAndSessionViewsAreNotAuthorityForAutonomyControls (internal/app/app_autonomy_test.go) | Uses reflect.TypeOf(&App{}); scans exported methods returned by NumMethod and direct fields of App. Name/type-string substring matcher checks killswitch, rollout, dispatchguard, autonomycontrols case-insensitively. It does not inspect all package dependencies or recursively inspect method argument/result DTO graphs. | App must not expose control-named methods or direct control-named/state fields. Does not by itself prohibit a separate server composition package. |
+| TestNoLocalAuthorityOrBypassForAutonomyControls (internal/app/app_autonomy_test.go) | Walks repository root production .go files; skips vendor, node_modules, .git, frontend, wailsjs, docs, docs-site; skips _test.go; allows any file under internal/autonomy/ and internal/pgstore/; parses other files with go/parser and rejects AST identifiers from a fixed forbidden set. Parse errors are ignored for that file. | It forbids references to ControlsService, NewControlsService, ControlsReader, control repositories, GuardDispatchTx, DispatchGuard and related identifiers from cmd/kubron-server and internal/server as well as internal/app. |
+| TestEveryAppMethodIsGuarded (internal/auth/policy_test.go) | parseAppMethods globs only internal/app/*.go directly (not nested packages), skips test files, parses AST and selects exported receiver methods whose receiver type is exactly App (pointer or value). firstStmtPermission requires first statement to be an if; then scans that first if init/condition/body for calls named authz, authzCluster, authzTeam or authzAny. | Each non-public exported App method must contain a recognized authz call within that first if statement. This is a syntactic guard, not a full control-flow/security proof. |
+| TestEveryAppMethodIsClassified (internal/server/contract_test.go) | Uses reflection on exported *app.App methods; validates allowlist uniqueness, no allow/deny overlap, every method classified and no stale entries. It does not inspect HTTP handler registrations or separate domain ports. | Every exported App method must be explicitly allowed or denied for Web RPC. |
+| TestBoundAppMethodsDoNotExposeTimeTime (internal/app/app_autonomy_test.go) | Uses reflection on exported *App methods. Checks parameters (excluding receiver) and results. Recursive helper traverses pointer/slice/array/channel/map key+value to depth 4, but does not traverse struct fields or interface internals. | Direct/container time.Time in bound method signatures is rejected by project test. It is not a general prohibition on time.Time anywhere in the domain or nested DTO structs. |
+
+#### Wails binding and time.Time
+
+- **[ФАКТ]** Wails bindings are generated from the methods bound in main.go; TestBoundAppMethodsDoNotExposeTimeTime comment explains the concrete toolchain issue: a time.Time type in a bound signature affects generated TS type handling and causes existing vue-tsc casts to fail.
+- **[ТЕСТ-КОД]** The reflect test has the exact recursive boundary in the table above. It is inaccurate to state that Wails universally forbids time.Time in all structs or that this test recursively inspects arbitrary DTO fields.
+- **[ВЫВОД]** Keep time.Time out of exported bound method parameters/results as required by the project test; convert to RFC3339/epoch at the binding boundary. Internal domain structs may continue to use time.Time.
+
+#### Lane E/F composition conflict — architect decision, not a workaround
+
+- **[ФАКТ]** Accepted 01-implementation-contract.md §5.2 assigns cmd/kubron-server/main.go and dedicated server composition to E. Lane E prompt requires E to compose ControlsService, DispatchGuard and protected APIs.
+- **[ФАКТ]** TestNoLocalAuthorityOrBypassForAutonomyControls currently rejects those control identifiers in every production Go package outside internal/autonomy/ and internal/pgstore/, which includes the exact server composition locations owned by E.
+- **[ВЫВОД]** This is a direct conflict between the accepted Lane E composition contract and the current AST guard. It cannot be solved by renaming methods/types, hiding references behind wrappers, or moving code to a different package: the AST test scans repository production Go packages. Architect must explicitly approve a narrowly scoped revision of the test's architectural allow-boundary (and corresponding test rationale) before E composition. Until then E cannot safely implement its accepted ownership.
+- **[ФАКТ]** TestDesktopAndSessionViewsAreNotAuthorityForAutonomyControls and TestEveryAppMethodIsClassified remain compatible with server composition outside App. If controls methods are added to App, they would also conflict with the reflect name guard and require explicit architect review. Do not use App method renaming as a bypass.
+- **[ТЕСТ-КОД]** None of the five named tests was run in this research; these are source-level boundaries only.
 
 ### 3.4 Mutation outcomes
 
@@ -252,24 +318,76 @@ Vue компонент → callApp(fn, ...args)               frontend/src/platf
 
 ---
 
-## 5. Lifecycle и reconnect
 
-Оценка применима только если Lane F UI получает данные по серверному каналу (Q1). Для текущего in-process Desktop сценарии «Web Runtime продолжает» неприменимы по построению (серверной части нет).
+## 5. Lifecycle, reconnect and the three Desktop transport options
 
-| # | Сценарий | Существующий механизм | Класс | Что понадобится |
-|---|---|---|---|---|
-| 1 | Desktop закрыт, Web Runtime продолжает Run | Run принадлежит серверу и leases/fencing (Lane E prompt «Desktop boundary»); у Desktop нет Autonomous worker | [ФАКТ] в промптах; [ОТСУТСТВУЕТ] в коде (Lane E не готов) | Интеграционный тест Lane E/G; у F — тест отсутствия `Stop` Autonomous Run при `shutdown` |
-| 2 | Desktop перезапущен | `startup` заново собирает сервисы; UI storage без Run-данных | [ВЫВОД] | Загрузка всех экранов с сервера при монтировании |
-| 3 | Потеряна связь с сервером | Web: `RpcError('network')`, WebSocket `events.web.ts` | [ФАКТ] транспорт; [ПРЕДПОЛОЖЕНИЕ] поведение сокета | Состояние «unavailable/stale», кнопки мутаций disabled, ручной/автоматический refetch |
-| 4 | Сервер перезапущен | Web: `contract_mismatch` перезагрузка, `403 csrf` ретрай, сессии в БД (`docs/ha-sessions.md`) | [ФАКТ] | Refetch; Unknown не превращать в success |
-| 5 | Пользователь потерял роль/доступ | Каждый вызов повторно авторизуется (`authz`); `unauthenticated` → `sessionLostHandler` | [ФАКТ] | UI обрабатывает `forbidden` как «нет доступа» без раскрытия, очищает in-memory данные |
-| 6 | Tenant context изменился | Desktop — один `LocalOrgID`; Web — org сессии | [ВЫВОД] | При смене сессии сбрасывать in-memory state (образец: `onSessionLost`) |
-| 7 | Mutation → неизвестный результат | Сервер: readback по EventID; `ErrOutcomeUnknown` | [ФАКТ] сервер; [ОТСУТСТВУЕТ] клиентская обработка | Состояние «pending reconciliation», запрет повторной отправки с новым ключом (контракт §3.11), refetch по тому же ключу |
-| 8 | Локальный cache устарел | UI cache отсутствует (нет Run-данных) | [ВЫВОД] | Любой in-memory cache — только как view-cache с TTL, не authority |
+This section compares architectures, not implementation commitments. Existing Web cookie/session and Wails local binding are facts; remote Desktop behavior below is a design consequence, not implemented behavior.
 
-Daemon/worker/Desktop-local execution **не добавляются** — ни в одном сценарии они не нужны.
+### 5.1 Option A — Native Desktop with its own protected remote transport
 
----
+| Concern | Architecture |
+|---|---|
+| Authentication | Native OIDC Authorization Code + PKCE (or approved device authorization flow); exchange for Kubron API audience token. Short-lived access token; refresh credential in OS credential vault. Do not reuse local Desktop SSO as remote server authentication. Server must explicitly support this token/session mode; current Web cookie Guard does not provide it. |
+| Authorization | Server checks user, roles/permissions and resource scope on every request. Desktop hides unavailable actions for UX only; never authorizes locally. Separate deployment-operator capability for Global controls. |
+| Tenant/organization | Server resolves organization from authenticated principal/session and database membership. User chooses a server/organization connection only as a selector; the server validates membership and binds the resulting context. Client-supplied owner/OrganizationID/DeploymentID is never authoritative. |
+| Session/expiry | Remote connection has its own server session/token lifecycle independent of local Phase 5 session. On expiry: refresh once if allowed; otherwise clear remote credentials/state and require reauthentication. Revocation/role change is checked server-side; stale UI is cleared on session context change. |
+| Server identity | HTTPS only; verify certificate chain and hostname; reject invalid cert, downgrade and untrusted redirects. Persist endpoint + verified identity, optionally support enterprise pinning/managed trust. Never accept “trust any certificate”. |
+| Reconnect/state | Bounded exponential backoff with jitter. Reconnect restores auth and subscriptions; all observation views refetch. Read retries are safe; mutation retries require stable idempotency key and same-key readback. Timeout after mutation send is Unknown, not automatic new mutation. |
+| Config/observation API | Native typed client calls protected E-owned API (RPC or versioned REST). Requires server-side token auth and API contracts/DTOs from D/E. Current Web RPC cookie+CSRF path is not a drop-in native bearer API. |
+| Phase 5 Desktop | Keep existing local App, File graph and Phase 5 Assisted Run Engine separate. Local and remote contexts must be explicit and visually distinguishable; no remote call may silently fall back to local File/Run authority. |
+| Desktop lifecycle | Remote client is owned by a remote connection/session service. Closing the window/process closes sockets and in-memory view state, not server-owned Runs. No Autonomous worker in Desktop. |
+| Architecture changes | New remote API auth/session capability; typed remote client; endpoint/server identity management; credential vault integration; token refresh/revocation; DTO versioning; tenant selection and context reset; API contract/build compatibility. |
+| Testing/support | TLS identity/certificate rotation, invalid server, token expiry/revocation, tenant switching, permission change, replay/idempotency, reconnect/lost response, server version mismatch, proxy/network failure, OS credential vault and diagnostics. More native support burden, but strongest native UX and clean transport boundary. |
+
+### 5.2 Option B — Desktop as a host for the server-hosted Web UI
+
+Here Desktop opens the server's own SPA as its primary remote content inside a controlled embedded WebView/window. The UI and its RPC remain server-hosted; Desktop is a shell/host, not a second API client.
+
+| Concern | Architecture |
+|---|---|
+| Authentication | Existing browser-oriented OIDC/login flow inside the embedded WebView; server issues its normal HttpOnly cookie and CSRF token. Must verify Wails WebView cookie persistence and SSO callback compatibility on each OS. |
+| Authorization | Existing server-side Web session and per-method/domain authorization; no new local authorization authority. |
+| Tenant/organization | Server-side session and PostgreSQL organization context, exactly as Web. Desktop must not pass owner context or use local LocalOrgID for remote data. |
+| Session/expiry | Existing cookie TTL, idle logout, CSRF rotation and session invalidation. WebView storage/cookies survive or expire according to explicitly chosen persistence policy. |
+| Server identity | WebView loads only HTTPS origin with normal OS trust validation and exact hostname allowlist. No arbitrary navigation/redirect to another origin. |
+| Reconnect/state | Reuses rpc.web.ts CSRF retry, events.web.ts backoff/resubscription and RECONNECTED refetch signal. Run views still require explicit read API and refetch because no Run event contract exists. |
+| Config/observation API | Same server SPA and protected Web RPC/API used by browser. Lane E adds APIs; Desktop does not implement a second client protocol. |
+| Phase 5 Desktop | Existing native/local screens and workers remain a separate mode/window. Avoid sharing local App authority or mixing local and remote stores in one view. |
+| Desktop lifecycle | Embedded WebView lifecycle is tied to Desktop window, but server sessions and Runs outlive it. Window close must not signal cancellation of server Run. |
+| Architecture changes | Remote WebView mode, URL/origin policy, cookie/SSO verification, navigation/download/clipboard policy, session isolation, explicit remote/local mode UX and supported server build compatibility. |
+| Testing/support | WebView platform matrix (Windows/macOS/Linux), cookie/CSRF/SSO, external links, certificate failures, embedded browser engine version, keyboard/accessibility, reconnect, server SPA version compatibility. Lower API-client complexity, higher embedded browser integration/support burden. |
+
+### 5.3 Option C — Desktop opens the server Web UI in a browser
+
+Desktop launches a verified server URL in the system browser (or a generic browser window that is not integrated into the Wails UI). The server SPA remains entirely browser-owned.
+
+| Concern | Architecture |
+|---|---|
+| Authentication | Existing system-browser OIDC/login and cookie session. No remote credential is stored in the Wails process. |
+| Authorization | Existing server-side browser session and authorization. Desktop launcher has no authority over actions. |
+| Tenant/organization | Browser session and server database determine tenant; Desktop does not forward tenant identity. |
+| Session/expiry | Normal browser cookie TTL/idle timeout/revocation. Desktop does not control browser session state or reliably detect logout. |
+| Server identity | Open HTTPS URL only; system browser validates certificate/hostname. Desktop should display and confirm the exact origin before launch and must not silently accept redirects to another host. |
+| Reconnect/state | Fully reuses browser RPC/WebSocket behavior and server UI recovery. Desktop itself does not own reconnect. |
+| Config/observation API | Existing server SPA/API in the browser. No new native API transport required; E still owns protected APIs. |
+| Phase 5 Desktop | Native Phase 5 remains in Wails; Lane F remote configuration/observation opens as a separate browser surface. User may experience two applications and separate sessions. |
+| Desktop lifecycle | Browser window and server Run survive Desktop process exit. Desktop cannot manage browser tabs/session lifecycle beyond opening URL. |
+| Architecture changes | Secure server URL registry/deep-link launch, allowlisted scheme/host, user-visible origin, optional return/deep-link navigation. No WebView cookie sharing or native API client. |
+| Testing/support | Browser matrix, deep links, URL injection/open-redirect, session handoff, external browser availability and user support across two windows. Lowest Wails integration complexity; weakest unified Desktop UX. |
+
+### 5.4 Comparative conclusion and recommendation (not an architecture decision)
+
+**Recommended candidate: Option A — native Desktop with a dedicated protected remote transport**, subject to architect approval.
+
+Reasons:
+1. It preserves the Wails Desktop as a native product surface while providing a clearly separate server-backed context.
+2. It creates an explicit security boundary between local Phase 5 File/Run behavior and remote server-owned Phase 6 state; no ambiguity about which authority is active.
+3. It avoids embedding a remote origin and browser session inside the native process and avoids the two-window UX of Option C.
+4. It makes server identity, tenant context, token expiry, revocation and idempotent mutation recovery explicit and testable.
+
+Costs and constraints: this is the most substantial option because the current server supports browser cookie+CSRF sessions, not a native bearer/device transport. It requires server auth work and credential-vault/platform support before Lane F can call APIs. If the architect prioritizes reuse/shortest path over native UI, B or C may be preferable.
+
+This is a recommendation for review only. **No option is selected or accepted by this document.** The architect must choose the option and approve its auth/session/server-identity contract before implementation.
 
 ## 6. Test readiness matrix
 
@@ -296,104 +414,133 @@ Daemon/worker/Desktop-local execution **не добавляются** — ни �
 
 ---
 
-## 7. Недостающие API и владельцы
 
-Все — [ОТСУТСТВУЕТ]. Lane F их не создаёт.
+## 7. Ownership and dependency confirmation (API-1…API-13)
 
-| # | Потребность | Владелец |
+The table in §2.3 is the operation-by-operation inventory and dependency matrix. The following ownership rules are preserved from docs/prompts/phase-6/01-implementation-contract.md §§5 and 5.2; this research does **not** change approved ownership.
+
+| Lane | Existing accepted ownership relevant to Lane F | Not Lane F responsibility |
 |---|---|---|
-| API-1 | Read API Run list/detail/Step/Attempt (с проекцией без секретов, tenant-scoped, pagination, filter «Autonomous») | D (shape) → E (composition) |
-| API-2 | Read API Autonomous Plan provenance + Policy decision/revisions | D |
-| API-3 | Read API Budget reservation/settlement (+HeldUnknown) и usage/limits | D/B → E |
-| API-4 | Read результата Time Window по Run/Step | D/B |
-| API-5 | Config API Policy/Profile/Binding (Autonomy Service готов) | E |
-| API-6 | Config+read API Trigger Source (list/read отсутствует как порт) | A → E |
-| API-7 | Config+read API Budget и Time Window settings | B → E |
-| API-8 | Config+read Kill Switch/Rollout через `ControlsService` + production `ControlsAccess` + безопасная effective-denied проекция | C → E |
-| API-9 | Единый признак «pending reconciliation» и verification/audit status в read-DTO | D/E |
-| API-10 | Закрытый реестр reason codes и код ошибки «unknown outcome» в `apierr`/`ERROR_CODES` | D/E + владелец `apierr` |
-| API-11 | **Серверный канал для Desktop** (Q1) | Архитектор → E |
-| API-12 | Активная миграция для autonomy controls/trigger (сейчас только `proposals/` и `migration-proposals/`) | E (единственный migration integrator) |
-| API-13 | Обновление guard-тестов `app_autonomy_test.go` (раздел 3.3) | Архитектор/E (отдельное ревью) |
+| A | Trigger Source/receipt domain and dedicated ingress handler; router registration is E | Server router/API composition and Desktop UI |
+| B | Budget domain, BudgetRules and TimeWindow domain semantics; shared autonomy Policy/constraint types per §5.2 | Protected API and Desktop UI |
+| C | Kill Switch/Rollout domain types/services/repositories and state/audit contracts | Server composition, ControlsAccess implementation and Desktop UI |
+| D | Plan/Run read models, Autonomous provenance, Policy decision and Run/Step/Attempt projections; shared Run Engine integration | A/B/C persistence and E server composition |
+| E | Server composition, protected APIs/authorization integration, runtime lifecycle/HA, migration integration | Domain contracts owned by A–D and Desktop UI |
+| F | Desktop transport/client/UI integration against frozen D/E APIs; shared navigation/i18n integration | Server API creation, domain persistence, migrations, dispatch, controls authority |
+| Architect | Q1 transport selection; deployment-operator authorization model; explicit resolution of test/contract conflict | Routine implementation details already assigned to lanes |
 
----
+### Dependency interpretation
 
-## 8. Архитектурные риски
+- **D0:** required gate for D and downstream E/F API delivery. Contract documentation is in refactor; implementation PR #393 remains Draft/unmerged. Do not treat D0 as integrated.
+- **Lane D:** required for Run/Step/Attempt read, Autonomous provenance and Run-bound Policy/Budget/TimeWindow/reconciliation projections. It has not been declared complete/integrated in the audited refactor HEAD.
+- **Lane E:** required for all protected server API composition, ControlsAccess implementation, API authorization, deployment trust composition, and migration integration. It is not complete in this HEAD.
+- **Lane F:** depends on the selected Q1 architecture plus frozen D and E APIs. F can independently prepare UX flows, DTO consumption expectations, threat model and test matrix; it cannot implement missing server endpoints or migrations.
+- **A/B/C:** their merged domain code may be read and used through frozen ports; F must not take over their domain ownership.
+- **Migration integration:** A/B/C own proposal semantics; E's migration integrator assigns final contiguous versions after review. F does not edit proposals, active migrations or the loader.
 
-| ID | Риск | Класс |
+
+## 8. Architectural risks and corrected facts
+
+| ID | Risk / correction | Evidence / status |
 |---|---|---|
-| R1 | Отсутствие серверного канала Desktop → Lane F невыполним в формулировке промпта; любое «временное» решение (локальный File-адаптер Policy/Kill Switch) нарушает ADR-0073 §7 | [ФАКТ]/[ВЫВОД] |
-| R2 | Guard-тесты блокируют/зависят от Lane F/E (раздел 3.3); обход переименованием методов выхолащивает смысл теста | [ФАКТ] |
-| R3 | `KillSwitchScope.DeploymentID` — входное поле сервиса; API-слой может случайно принять его от клиента | [ВЫВОД] |
-| R4 | `ControlsAccess` для deployment operators не определён; неверная реализация раскроет Global state Org-пользователю | [ФАКТ] (отсутствует) |
-| R5 | Cross-tenant утечка через `RunFilter`/cursor/ошибки/`ErrNotFound` vs `ErrForbidden` | [ВЫВОД] |
-| R6 | Путаница Phase 5 Desktop-worker и «нет worker» тестов Lane F | [ФАКТ] |
-| R7 | UI может показать success до подтверждения (optimistic update) — нужен явный запрет и тест | [ВЫВОД] |
-| R8 | Unknown ≠ pending reconciliation: нет единого серверного признака, два разных UI-толкования | [ОТСУТСТВУЕТ] |
-| R9 | `time.Time` в привязанных методах запрещён тестом → DTO-конвертации; риск ошибок часовых поясов | [ФАКТ] |
-| R10 | Миграции autonomy controls/trigger не активны: Lane F нельзя проверять end-to-end до интеграции Lane E | [ФАКТ] |
-| R11 | D0/D не в `refactor`: контракты read/config API могут измениться (граф зависимостей, контракт §5.1) | [ФАКТ] из промптов |
-| R12 | Локализация: reason codes без ключей, `backend.json` для новых `errors.New` в трёх языках | [ВЫВОД] |
-| R13 | `events.web.ts` не проверен; рефреш «по событиям» может не работать после реконнекта | [ПРЕДПОЛОЖЕНИЕ] |
+| R1 | No native Desktop remote transport exists; local Wails binding is not remote secure transport. | main.go, frontend/src/platform/api.ts |
+| R2 | Server endpoint inventory cannot be inferred from methods.go alone; separate routes/handlers exist. Trigger ingress handler is currently unregistered. | internal/server/server.go, trigger_ingress.go, cmd/kubron-server/main.go |
+| R3 | Run/Step/Attempt reads exist as domain/PG ports but not protected API. | internal/run/ports.go, internal/pgstore/run.go |
+| R4 | ControlsAccess interface exists; production implementation and ControlsService composition do not. Control repositories/observer/DispatchAuditTrust do exist. | controls_service.go, pgstore/autonomy_controls.go |
+| R5 | AST guard test blocks the server composition identifiers Lane E is required to use. This is a real contract conflict, not a naming issue. | app_autonomy_test.go::TestNoLocalAuthorityOrBypassForAutonomyControls vs Lane E prompt §3 |
+| R6 | Phase 5 Desktop Run workers are process-owned and must remain intact; only Autonomous local workers are prohibited. | app.go, app_run_runtime.go, run_runtime.go |
+| R7 | WebSocket reconnect/resubscription exists, but Run/Autonomy event publication contract does not. Reconnect must trigger refetch, not optimistic state restoration. | events.web.ts, hub.go |
+| R8 | Wails time.Time claim was overstated: project reflect test checks only direct/container paths up to depth 4, not arbitrary nested struct fields. | TestBoundAppMethodsDoNotExposeTimeTime |
+| R9 | Policy/Profile/Binding service is locally wired to the App store; it is not a server API. | app_autonomy.go, autonomy/service.go |
+| R10 | Budget/TimeWindow are not unmodelled: Constraints contains versioned BudgetRules and TimeWindowRules; BudgetRule references Policy/Profile. No separate Lane F settings API exists. | autonomy/types.go, budget.go, timewindow.go |
+| R11 | D0 docs are in refactor, but D0 implementation PR #393 is Draft and not merged; Lane D/E integration is not complete. | PR #393 state, base refactor SHA |
+| R12 | Migration proposal files are not active migrations; Migrations() loads only migrations/. Active schema ends at 0031. | internal/pgstore/migrations.go and tree inventory |
+| R13 | No named tests were executed in this research. A test source assertion is not a passing test result. | This report's execution constraint |
 
----
 
-## 9. Вопросы к архитектору
+## 9. Architect decisions required before Lane F implementation
 
-| ID | Вопрос | Блокирует |
-|---|---|---|
-| Q1 | **Как Desktop получает серверные API?** Варианты (не выбираются здесь): (a) режим «подключиться к серверу» в Desktop с собственным transport/auth; (b) Lane F-UI поставляется только в Web SPA, Desktop parity откладывается; (c) Desktop встраивает/открывает Web UI сервера. До ответа ADR-0072/0073 «через защищённые серверные API» не реализуемо. | Всё Lane F |
-| Q2 | Что значит «Desktop/Web parity» при Q1(b)/(c): тест-приёмка Lane G проверяет Desktop-UI или только отсутствие локальной authority? | G, F |
-| Q3 | Кто и как обновляет guard-тесты `app_autonomy_test.go` (имена методов, список разрешённых пакетов)? Допускаются ли нейтральные имена (`ControlsView`)? | E, F |
-| Q4 | Где живёт DTO/RPC-слой Lane F: `internal/app` (методы `App`, ломающие guard-тесты) или отдельный пакет/handler (как `trigger_ingress.go`)? Это влияет на `TestEveryAppMethodIsGuarded`. | E, F |
-| Q5 | Какое серверное permission даёт «deployment operator» и есть ли отдельная роль в `internal/auth`? | C, E |
-| Q6 | Нужен ли в `apierr`/`ERROR_CODES` код `unknown_outcome` и как отличать «unknown» от «pending reconciliation»? | D, E, F |
-| Q7 | Что видит Org-пользователь: только «effective denied», или дополнительно scope собственного org? Какой reason-code набор безопасен? | C, E |
-| Q8 | Нужен ли в Trigger Source UI вывод `PublicKey`/Mappings, или только метаданные? Кто генерирует `mutationID/auditEventID`? | A, E |
-| Q9 | Где authoritative Budget-конфигурация (в Profile revision или отдельная сущность)? | B, D |
-| Q10 | Политика обновления данных: polling vs WebSocket (серверных событий Run нет) — допускается ли UI-bound polling? | E, F |
-| Q11 | Входит ли в Lane F UI для Approvals Autonomous Runs (Phase 5 `AppendPlanApproval`)? Сейчас в промпте нет. | F |
+Only unresolved architecture decisions are listed. Questions already answered by current code or accepted ownership/contract are intentionally excluded.
 
----
+1. **Select the Desktop → Server architecture (Q1):** Option A (native protected remote transport), B (server SPA hosted in embedded Desktop WebView), or C (launch server SPA in system browser). The choice must include the auth/session model, server identity verification, tenant context, token/cookie persistence and mutation/reconnect semantics. §5 recommends A but does not select it.
+2. **Define deployment-operator authorization:** identify the authoritative principal/role/permission source for Global Kill Switch and server-owned Action controls, and how that identity is provisioned/revoked. The accepted Lane F contract already defines the visibility principle; only the authorization implementation is undecided.
+3. **Resolve the Lane E composition guard conflict:** explicitly approve the narrow architectural boundary change to TestNoLocalAuthorityOrBypassForAutonomyControls required for E-owned server composition of ControlsService / DispatchGuard. The resolution must preserve the prohibition on Desktop/App-local control authority. No renaming or code relocation workaround is acceptable.
+4. **Decide whether Run/Autonomy observation needs dedicated push events in v1 or whether E-owned bounded polling + refetch on RECONNECTED is sufficient.** There is no current Run/Autonomy event contract; this affects API/runtime load and reconnect semantics.
 
-## 10. Рекомендуемая последовательность после D/E
+Not architect decisions: time.Time binding handling is answered by the existing project test; Budget/TimeWindow rules are represented in autonomy.Constraints; migration allocation belongs to E; A/B/C domain ownership and D/E/F dependency order are already specified in the implementation contract; Lane F does not own Plan approvals.
 
-0. **Решение по Q1–Q4** (до любого кода).
-1. Зафиксировать SHA D0/D/E и сверить сигнатуры (по образцу preflight в Lane E prompt), перечитать этот документ на предмет устаревания (R11).
-2. Прочитать read/config API D/E; закрыть API-1…API-10 запросами владельцам, не обходя.
-3. Каркас: DTO + типы frontend + i18n-ключи `en/ru/cn` + `ERROR_CODES` (без UI).
-4. **Read-only наблюдение** (Run list/detail/Step, состояния 4.2) — безопаснее конфигурации, проверяет tenant isolation и reconnect.
-5. Observation: provenance, Budget/HeldUnknown, Time Window, effective Kill Switch/Rollout, reason codes.
-6. Configuration mutations по возрастанию риска: Policy/Profile → Trigger Source → Budget/Time Window → Rollout → Kill Switch (deployment-only последним).
-7. Негативные/архитектурные тесты (AST-ловушки Desktop-local execution, DTO без секретов) — вместе с каждым шагом, не в конце.
-8. `npm run lint`, `npm test`, `npm run i18n:check`, `go vet`, `go test -race ./internal/...`, e2e; затем Lane G.
 
-## 11. Файлы, которые потребуется менять при реализации Lane F
+## 10. Recommended sequence after D0/D/E gates
 
-**[ПРЕДПОЛОЖЕНИЕ]** — окончательный список зависит от ответов Q1–Q4.
+0. Obtain architect decisions listed in §9. Do not start implementation before Q1 and guard-conflict resolution.
+1. Verify D0 PR #393 status and merge/acceptance; record exact A/B/C/D0 SHAs. Do not treat draft PR content as integrated refactor code.
+2. Wait for Lane D to freeze Run/Step/Attempt read DTOs, Autonomous provenance, Policy decision, Budget/TimeWindow result and reconciliation projection.
+3. Wait for Lane E to implement protected API composition, ControlsAccess, server identity/trust configuration and migration integration. Verify routes/authorization in code, not only in prompt.
+4. Re-run the API-1…API-13 inventory against the exact D/E integration SHA and update this document before F starts.
+5. Implement the selected transport adapter/client and server endpoint trust/session flow (only if Option A; B/C reuse Web session transport).
+6. Implement read-only Run/Step observation first; prove tenant isolation, no sensitive DTO fields, stale/unavailable/unknown distinctions and reconnect refetch.
+7. Add configuration views/mutations only after each D/E endpoint and authorization matrix is frozen; no local File fallback or authority.
+8. Preserve Phase 5 Desktop Run Engine behavior and test its lifecycle regression separately from the prohibition on Autonomous workers.
+9. Run the required Go/frontend/integration/e2e checks only in the implementation lane; this readiness update intentionally ran none.
 
-Новые (Lane F ownership, контракт §5):
-- `internal/app/app_autonomy_*.go` (или отдельный пакет/handler — Q4), тесты рядом;
-- `frontend/src/components/autonomy/**`, `frontend/src/components/views/Autonomy*View.vue`;
-- `frontend/src/types/autonomy.ts` (или аналог), composables в `frontend/src/composables/`;
-- `frontend/src/i18n/locales/{en,ru,cn}/autonomy.json`, дополнения `backend.json`;
-- `frontend/e2e/autonomy.spec.ts`.
 
-Существующие (shared-integration, через владельца):
-- `frontend/src/components/Sidebar.vue`, `ActiveView.vue`, i18n-индексы (Lane F integration owner);
-- `internal/server/methods.go` (allowlist; согласовать с E);
-- `internal/auth/*` (таблицы permissions, если появятся новые — C/E);
-- `internal/app/app_autonomy_test.go` (guard-тесты — Q3, архитектор);
-- `frontend/src/platform/apiError.ts` и `internal/apierr` (Q6);
-- `wailsjs` биндинги (генерируются).
+## 11. Files likely to change in Lane F (subject to Q1 and frozen APIs)
 
-**Не менять:** `internal/plan`, `internal/run/**`, `internal/pgstore/**` (кроме E-миграций), Web Runtime, `cmd/kubron-server/main.go`, Run Engine, production allowlist.
+**[ПРЕДПОЛОЖЕНИЕ]** Exact file list follows the selected transport and accepted ownership; this is not authorization to edit these files now.
 
----
+- Desktop-owned transport/client and remote connection lifecycle files (new; exact package depends on Q1).
+- Dedicated Desktop UI/views/types/composables for configuration and observation.
+- Desktop localization sections and shared navigation/i18n integration files, with Lane F integration owner as specified in 01-implementation-contract.md §5.2.
+- Desktop tests for remote session, server identity, tenant context, reconnect, unknown mutation outcome and Phase 5 lifecycle regression.
+
+Shared files requiring owner coordination, not independent F edits:
+- cmd/kubron-server/main.go, internal/server/**, protected API and ControlsAccess composition — E.
+- internal/run/**, internal/plan/**, read DTOs/provenance — D.
+- internal/autonomy/**, internal/pgstore/** domain/storage/migration proposals — A/B/C and E integrator per contract.
+- internal/auth/** permission model — architect + E/C as approved.
+- internal/app/app_autonomy_test.go guard-boundary update — architect-approved test-contract change only.
+
+**Do not change in Lane F:** domain contracts, Plan/Run Engine, PostgreSQL schema/migrations, trigger ingress/domain, Budget/Controls repositories, Web Runtime composition, existing Lane prompts or production Action allowlist.
+
 
 ## Приложение: что осталось непроверенным
 
-- Состояние PR #393 / Lane D0 и ветки A/B/C за пределами HEAD.
-- Построчное содержимое `events.web.ts`, `Sidebar.vue`, `useResourceList`, `internal/tenant`, `internal/apierr` (`ERROR_CODES`).
-- Точная форма `autonomy.Profile` / `BudgetRule` в роли конфигурации Budget.
-- Прогон каких-либо тестов (Go/Node не запускались).
+- Exact D0 acceptance outcome: PR #393 is Draft/unmerged at the time of this audit; its CI and acceptance gates have not been independently run or declared passed here.
+- Exact final D and E implementation SHAs/API signatures: Lane D/E are not integrated in the audited refactor HEAD.
+- Concrete production ControlsAccess implementation and deployment-operator identity/permission source.
+- Whether a future server composition can satisfy the accepted Lane E contract after architect resolves the AST guard conflict.
+- Whether Run/Autonomy event publishers will be added or bounded polling will be chosen for v1.
+- Platform-specific WebView cookie persistence/SSO behavior for Option B; no WebView experiment was performed.
+- Native credential-vault integration, OIDC token audience/refresh/revocation contract for Option A; no remote auth implementation exists.
+- Full field-by-field security review of every proposed future read DTO; no DTO API is implemented.
+- No tests were run: Go tests, frontend unit/e2e, PostgreSQL integration, race, vet, lint and i18n checks were not executed. This is intentional because the change is documentation-only.
+
+## 12. Change report
+
+### Updated sections
+- §0: corrected executive findings and separated source-code facts from test-source assertions.
+- §1.3–1.4: expanded actual HTTP registration, handlers, session/authentication and remote-transport boundary.
+- §1.7 and §1.9: verified WebSocket reconnect behavior and exact Phase 5 Desktop worker lifecycle.
+- §2: replaced allowlist-only absence claims with full route/handler/middleware/session/RPC/WebSocket/trigger/domain-port inventory; classified API-1…API-13 and assigned ownership/dependencies.
+- §3.2–3.3: corrected ControlsAccess/DispatchAuditTrust facts and documented exact AST/reflect test scopes plus Lane E conflict.
+- §5: compared transport options A/B/C across all requested architecture concerns and added a provisional recommendation without selecting an architecture.
+- §7–§11: preserved ownership, updated D0 status, risks, architect decisions, sequence and Lane F file boundaries.
+- Appendix: refreshed unverified items and recorded the test execution constraint.
+
+### Corrected inaccuracies
+- Wails in-process binding is not a protected remote transport.
+- methods.go is not the complete HTTP route inventory; trigger handler exists but is not registered.
+- Run/Step/Attempt domain read ports exist although no protected App/HTTP API exists.
+- Policy/Profile/Binding service exists and is locally wired, but is not a server API.
+- ControlsAccess is an interface without a concrete production implementation; control repositories, observer, GuardDispatchTx and DispatchAuditTrust do exist.
+- Wails time.Time restriction is a project-specific reflect test with bounded recursion, not a universal ban on nested domain DTO fields.
+- events.web.ts already implements exponential reconnect, resubscription and RECONNECTED; Run/Autonomy push events remain absent.
+- Budget/TimeWindow rule models exist inside autonomy.Constraints; their protected APIs/read projections do not.
+- D0 documentation is present, but D0 implementation PR #393 remains Draft/unmerged; Lane D/E are not integrated.
+- Active migrations end at 0031; proposals are not loaded by Migrations().
+
+### Tests and verification
+- Tests were **not run**, by explicit scope: documentation-only change.
+- Test source files were read to establish their exact AST/reflect scope. No test is reported as passing.
+- No production code, contracts, migrations or Lane prompts were changed.
+- No PR was created and no merge was performed.
