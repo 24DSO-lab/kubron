@@ -206,7 +206,7 @@ Statuses below describe current refactor code, not a proposed design. “Interna
 | API-9 | Unified pending-reconciliation, verification/audit status in Run DTO | Domain has RunUnknown, StepUnknown and reconciliation methods, but no unified read field/projection; **отсутствует** | D (Run projection) + D/C for underlying semantics | E | F | Yes | Yes | Yes | DTO proposal can be prepared |
 | API-10 | Safe reason-code and unknown-outcome API mapping | Domain reason codes/errors exist; HTTP MapError and apierr.CodeOf exist generically, but no complete Lane F reason-code/read DTO mapping; **требует подтверждения** | A/B/C/D for domain semantics | E for API mapping | F for localization/display | Yes | Yes | Yes | Inventory can be prepared; do not invent new codes |
 | API-11 | Desktop → remote server transport | No native remote client/auth/session/server identity path; **отсутствует** | Architect decision; E owns server side | E | F | Indirect: depends on frozen server APIs | Yes for required observation APIs | Yes | Options comparison and threat model can be prepared |
-| API-12 | Active migrations for trigger/budget/controls | Active migrations currently end at 0031; trigger migration-proposals/0032_trigger_ingress.*, budget migrations/proposals/budget_ledger.*, controls proposals/lane_c_autonomy_controls.proposal.*; Migrations() loads only migrations/. **отсутствует** as active schema integration | A/B/C own proposal content | E is sole migration integrator per contract | F consumes APIs after integration; no migration ownership | D0 required before D/E integration | Yes | Yes | Inventory only; E assigns final versions |
+| API-12 | Active migrations for trigger/budget/controls | Active migrations currently end at 0031; trigger migration-proposals/0032_trigger_ingress.*, budget migrations/proposals/budget_ledger.*, controls proposals/lane_c_autonomy_controls.proposal.*; Migrations() loads only migrations/. **отсутствует** as active schema integration | A/B/C own proposal content | N/A: one migration integrator must be designated before implementation; E may coordinate | F consumes APIs after integration; no migration ownership | D0 gate precedes D/E | Yes | Yes (coordination) | Inventory only; integrator assigns contiguous versions |
 | API-13 | Guard-test boundary for server composition vs App/Desktop | Existing tests impose reflect/AST constraints (section 3.3); Lane E composition contract requires ControlsService integration. **требует подтверждения** by architect due direct conflict | Architect (test contract) | E affected | F affected only if App binding chosen | Not a substitute for D0 | Yes | Yes | Conflict can be documented; no code workaround |
 
 ### 2.4 Route and middleware conclusions
@@ -428,7 +428,7 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 | B | Budget domain, BudgetRules and TimeWindow domain semantics; shared autonomy Policy/constraint types per §5.2 | Protected API and Desktop UI |
 | C | Kill Switch/Rollout domain types/services/repositories and state/audit contracts | Server composition, ControlsAccess implementation and Desktop UI |
 | D | Plan/Run read models, Autonomous provenance, Policy decision and Run/Step/Attempt projections; shared Run Engine integration | A/B/C persistence and E server composition |
-| E | Server composition, protected APIs/authorization integration, runtime lifecycle/HA, migration integration | Domain contracts owned by A–D and Desktop UI |
+| E | Server composition, protected APIs/authorization integration and runtime lifecycle/HA; may coordinate migration sequencing, but is not the exclusive owner of every SQL migration | Domain contracts owned by A–D and Desktop UI |
 | F | Desktop transport/client/UI integration against frozen D/E APIs; shared navigation/i18n integration | Server API creation, domain persistence, migrations, dispatch, controls authority |
 | Architect | Q1 transport selection; deployment-operator authorization model; explicit resolution of test/contract conflict | Routine implementation details already assigned to lanes |
 
@@ -439,7 +439,7 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 - **Lane E:** required for all protected server API composition, ControlsAccess implementation, API authorization, deployment trust composition, and migration integration. It is not complete in this HEAD.
 - **Lane F:** depends on the selected Q1 architecture plus frozen D and E APIs. F can independently prepare UX flows, DTO consumption expectations, threat model and test matrix; it cannot implement missing server endpoints or migrations.
 - **A/B/C:** their merged domain code may be read and used through frozen ports; F must not take over their domain ownership.
-- **Migration integration:** A/B/C own proposal semantics; E's migration integrator assigns final contiguous versions after review. F does not edit proposals, active migrations or the loader.
+- **Migration integration:** A/B/C own their proposal semantics. The implementation contract requires one migration integrator to be designated before implementation; that integrator assigns final contiguous versions and reviews the ordered up/down set. E may coordinate the sequence but does not own every SQL migration. F does not edit proposals, active migrations or the loader.
 
 
 ## 8. Architectural risks and corrected facts
@@ -470,7 +470,7 @@ Only unresolved architecture decisions are listed. Questions already answered by
 3. **Resolve the Lane E composition guard conflict:** explicitly approve the narrow architectural boundary change to TestNoLocalAuthorityOrBypassForAutonomyControls required for E-owned server composition of ControlsService / DispatchGuard. The resolution must preserve the prohibition on Desktop/App-local control authority. No renaming or code relocation workaround is acceptable.
 4. **Decide whether Run/Autonomy observation needs dedicated push events in v1 or whether E-owned bounded polling + refetch on RECONNECTED is sufficient.** There is no current Run/Autonomy event contract; this affects API/runtime load and reconnect semantics.
 
-Not architect decisions: time.Time binding handling is answered by the existing project test; Budget/TimeWindow rules are represented in autonomy.Constraints; migration allocation belongs to E; A/B/C domain ownership and D/E/F dependency order are already specified in the implementation contract; Lane F does not own Plan approvals.
+Not architect decisions: time.Time binding handling is answered by the existing project test; Budget/TimeWindow rules are represented in autonomy.Constraints; the implementation contract requires a single migration integrator to be designated before implementation (E may coordinate but does not own every SQL change); A/B/C domain ownership and D/E/F dependency order are already specified; Lane F does not own Plan approvals.
 
 
 ## 10. Recommended sequence after D0/D/E gates
@@ -478,7 +478,7 @@ Not architect decisions: time.Time binding handling is answered by the existing 
 0. Obtain architect decisions listed in §9. Do not start implementation before Q1 and guard-conflict resolution.
 1. Verify D0 PR #393 status and merge/acceptance; record exact A/B/C/D0 SHAs. Do not treat draft PR content as integrated refactor code.
 2. Wait for Lane D to freeze Run/Step/Attempt read DTOs, Autonomous provenance, Policy decision, Budget/TimeWindow result and reconciliation projection.
-3. Wait for Lane E to implement protected API composition, ControlsAccess, server identity/trust configuration and migration integration. Verify routes/authorization in code, not only in prompt.
+3. Wait for Lane E to implement protected API composition, ControlsAccess and server identity/trust configuration; separately confirm the migration integrator and coordinated migration set. Verify routes/authorization/schema integration in code, not only in prompts.
 4. Re-run the API-1…API-13 inventory against the exact D/E integration SHA and update this document before F starts.
 5. Implement the selected transport adapter/client and server endpoint trust/session flow (only if Option A; B/C reuse Web session transport).
 6. Implement read-only Run/Step observation first; prove tenant isolation, no sensitive DTO fields, stale/unavailable/unknown distinctions and reconnect refetch.
