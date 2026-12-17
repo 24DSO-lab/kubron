@@ -18,6 +18,13 @@ import (
 
 func bindRunFixtureToRollout(t *testing.T, s *Store, owner runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID, revision uint64) autonomy.RolloutBinding {
 	t.Helper()
+	return bindRunToRolloutWithUID(t, s, owner, runID, stepID, revision, "uid-plan-pg-fixture")
+}
+
+// bindRunToRolloutWithUID binds a persisted Run/Step to a rollout whose target UID is the
+// one recorded in the Plan fixture's TargetSnapshot.
+func bindRunToRolloutWithUID(t *testing.T, s *Store, owner runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID, revision uint64, uid string) autonomy.RolloutBinding {
+	t.Helper()
 	ctx := context.Background()
 	var runRaw, stepRaw []byte
 	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil {
@@ -36,7 +43,7 @@ func bindRunFixtureToRollout(t *testing.T, s *Store, owner runDomain.OwnerScope,
 		Scope: scope, Revision: revision, PlanDigest: string(runSnap.PlanDigest), StepID: string(stepID),
 		Action: autonomy.ActionRef{ID: stepSnap.ActionID, Version: stepSnap.ActionVersion},
 		Target: autonomy.TargetRef{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
-			APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-plan-pg-fixture"},
+			APIResource: "deployments", Namespace: "default", Name: "workload", UID: uid},
 		TargetBindingRef: stepSnap.TargetBindingRef, TargetBindingDigest: string(stepSnap.TargetBindingDigest),
 		IdentityBindingRef: stepSnap.IdentityBindingRef, IdentityBindingDigest: string(stepSnap.IdentityBindingDigest),
 	}

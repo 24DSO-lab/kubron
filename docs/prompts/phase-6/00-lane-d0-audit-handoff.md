@@ -134,22 +134,56 @@ PostgreSQL concurrency tests use independent connections against the real `Commi
 
 ## Validation performed
 
-- Earlier validation recorded for the pre-hardening PR revision: Go 1.27.5 and vendored dependencies.
-- `go test -vet=off -mod=vendor` passed for `./internal/pgstore ./internal/trigger ./internal/autonomy ./internal/run ./internal/run/guardrails ./internal/run/guardrails/filestore` (unit tests and package compilation; PostgreSQL-dependent tests skip without a database URL).
-- `go vet -mod=vendor` passed for the same affected packages.
-- `go build -mod=vendor ./cmd/kubron-server` passed after temporarily supplying an empty `frontend/dist` embed directory; the generated binary was removed. Actual frontend assets were not built.
-- Full `go test ./internal/...` and race-enabled tests exceeded the available command time limit; they are not reported as passing.
-- The current D0 implementation adds PostgreSQL tests for authoritative reservation identity, durable rollout binding and generic API enforcement, plus the Organization fence concurrency matrix and Run/Step read-validation tests. Local PostgreSQL 16 execution on the PR head: `./internal/pgstore`, `./internal/app`, `./internal/run/...` and `./internal/autonomy/...` pass; CI on the current head is still required.
-- PostgreSQL integration/concurrency tests on the current HEAD must pass, including Source mutation/disable and cross-tenant Critical Audit isolation, fresh-vs-replay consume, authoritative Plan/Step/Attempt/Target identity, generic rollout transition/reconciliation and StopCriteria, the complete SQL writer concurrency matrix, and missing-fence fail-closed.
-- Frontend tests/lint/i18n were not run because `frontend/node_modules` is not present in the supplied archive.
+Local, PostgreSQL 16.15, Go 1.27.5, vendored dependencies, `-p 1` (the suites recreate the schema), this working tree:
+
+- `go vet` clean for `./internal/pgstore ./internal/app ./internal/run/... ./internal/testsupport/...`.
+- `go test -count=1` passed for `./internal/pgstore ./internal/migrate ./internal/app ./internal/run/... ./internal/autonomy/... ./internal/trigger/... ./internal/plan/... ./internal/store/...`.
+- `go test -race` passed for the new Run/Step replay/read, rollout-provenance and Budget tests in `./internal/pgstore`.
+- Mutation check: disabling `verifyStepReplayTx` makes 39 subtests of `TestPostgresClaimStepReplayRevalidatesCurrentState` fail.
+- `go build ./...` fails only because `frontend/dist` (embedded assets) is absent; this is unrelated to the change.
+
+NOT run locally and therefore not claimed: the full `go test ./...` and `-race` over the whole repository, E2E HA two replicas, Web PostgreSQL/teams, Web Playwright/kind, CodeQL, Credential integration, DCO CI, frontend tests/lint/i18n. Nothing was pushed, so no CI run exists for this working tree.
+
+
+## D0 completion pass — Run/Step replay/read integrity
+
+Status: implemented and verified locally on PostgreSQL 16.15; **D0 is not declared closed** (see "Open items"). Details and the full per-API table are in ADR-0074, section "Run/Step read, replay и mutation paths".
+
+Correction of an earlier statement: this handoff previously said one `validateRunSnapshots` covered GetRun, GetStep, ListRuns, ListSteps, ResolveCreateRunIdempotency and ClaimStep. That was not accurate for command-receipt replay, `CreateRun` replay (manifest only, READ COMMITTED), `ListSteps`/`ListRuns` (validation and returned rows in different snapshots), `GetAttempt` and `RenewLease`.
+
+| Blocker | Root cause | Fix | Regression tests |
+| --- | --- | --- | --- |
+| P1 CreateRun replay | existing Run validated by manifest only, in the write tx (statement-level snapshots) | write tx rolled back on key conflict; existing Run resolved in one RR read-only snapshot with full validation and Plan ID/digest match; new Run validated before commit | `TestPostgresCreateRunReplayRevalidatesCompleteAuthority` (ordinary + rollout-bound, 13 plan-side and 7 binding tamperings, positive controls), `...Concurrent`, `...DoesNotCrossTenantsOrChangedRequests` |
+| P1 ClaimStep replay | stored receipt Step returned as truth | full validation under Run→Steps row locks, receipt compared with current Step, stale → `ErrVersionConflict`, current Step returned | `TestPostgresClaimStepReplayRevalidatesCurrentState` (tampers, forged receipts, moved-on Step, foreign Organization, 16-way concurrent replay, no extra reservation) |
+| P1 ListSteps | validation and Step query in separate snapshots | one RR read-only tx, page cut from the validated set | `TestPostgresReadersReturnOnlyRowsOfTheValidatedSnapshot` (concurrent binding flipping), `...ValidateEveryReturnedRow`, `...PagesFromOneValidatedSet` |
+| Audit: ListRuns | candidates and per-Run validation in separate snapshots; candidates returned | single RR tx, validated objects returned | same as above |
+| Audit: GetAttempt, RenewLease, RecordStepIntent, TransitionRun, RequestCancel, UpdateOutcomeSummary, TransitionStep/Reconcile replay | no parent validation / stored receipt returned unchecked | `verifyStepReplayTx`/`verifyRunReplayTx`, fresh-path validation | `TestPostgresCommandReplayPathsRevalidateRollout` |
+| Audit: authoritative "rollout-bound" marker | binding fields alone could be removed together with a recomputed manifest | committed Plan trigger kind outside `user\|manual\|api` requires a binding | `TestPostgresRolloutBindingRequiredByPlanProvenance` |
+| Budget | identity check validated manifest only | full `validateRunSnapshots` before first reservation | `TestPostgresBudgetReservationRejectsDamagedRolloutBinding` |
+
+Mutation/dispatch re-audit: generic TransitionStep/ReconcileInterrupted already took the durable rollout path (D0 earlier); this pass added replay verification and fresh validation. No code in this pass changes Kill Switch, Budget, Time Window or StopCriteria semantics, the Action allowlist or any dispatch authorization; replay never authorizes `Runner.Invoke`. Not re-proved in this pass beyond running the existing suites: StopCriteria counting by terminal Step, Failed/Unknown outcome under active Kill Switch, ambiguous-commit readback.
+
+Organization Revision Fence: row-fenced table inventory is now derived from the database and required to equal the TRUNCATE-fenced set (`TestOrganizationRevisionFenceTruncateCoversEveryRowFencedTable`); `trigger_sources` added to the TRUNCATE matrix; migration 0032 load/rollback test added. `CommitPlan` takes the fence `FOR UPDATE` (stricter than the share-side lock the task text assumed); documented, not changed.
+
+Test fixtures: PostgreSQL-backed tests in `internal/app` and `internal/run/engine/domainrepo` created Runs from in-memory Plans that were never committed and referenced a non-existent TargetSnapshot. That shape cannot occur in production (the Web runtime reads Plans from `committed_plans`), and full validation correctly refuses it. They now commit the Plan through `internal/testsupport/planseed` (test support only).
+
+Behavior change to review: `ListSteps` for a missing or foreign-tenant Run now returns `ErrNotFound`; it previously returned an empty page without error.
+
+## Open items (D0 must not be called complete while these stand)
+
+1. **G-2:** TRUNCATE of `committed_plans`, `plan_approval_events`, `target_snapshots`, `critical_intents`, `critical_outcomes` is accepted by the active schema. Proposal and test exist (`internal/pgstore/proposals/immutable_evidence_truncate.*`); the migration number must be allocated by the owner. `autonomy_revisions`, `durable_*` and `plan_idempotency` were not examined for the same class.
+2. **DCO:** see PR report; several commits authored by `Boss devops` carry `Signed-off-by: Vadim <vmilyash@mts.ru>`, which the project rule forbids. Not changed here (no history rewrite / authorship change).
+3. **CI not run:** E2E HA two replicas, Web PostgreSQL/teams, Web Playwright/kind, CodeQL, Credential integration and DCO CI run only on GitHub and were not executed; nothing was pushed.
+4. No dedicated regression tests for `ReconcileInterrupted` and `UpdateOutcomeSummary` replay tampering.
+5. Frontend tests/lint/i18n not run.
 
 ## P1 state at this revision
 
-1. **Durable Rollout Binding / generic API bypass:** implementation and PostgreSQL tests added. Read validation is now complete: one `validateRunSnapshots` is used by GetRun, GetStep, ListRuns, ListSteps, ResolveCreateRunIdempotency, ClaimStep and the budget readers; partial or contradictory bindings return an error (tests: Run/Step revision mismatch, DeploymentID mismatch, missing Run or Step binding, substituted PlanDigest, damaged TargetRef, ordinary Phase 5 Run unchanged). Local PostgreSQL run passes; CI execution on the current head is pending.
-2. **Authoritative Budget identity:** implementation and PostgreSQL tests added. Reservation now validates committed Plan, Run/Step manifest, Action ID/version, TargetSnapshot and all eight TargetIdentity fields, Attempt snapshot and recorded reservation before insert. Tests cover each Action/Target component and mismatched Plan/Run/Step/Attempt/tenant/digest plus corrupted snapshots. CI execution is pending.
-3. **Organization Revision Fence inventory:** INSERT/DELETE/cascade/maintenance/raw-SQL coverage with independent-connection tests (see above). The one real gap found, TRUNCATE bypassing the row-level fence (G-1), is closed by migration 0032 with a 15-table TRUNCATE matrix. Local PostgreSQL 16 run of `./internal/pgstore` and `./internal/migrate` passes; CI on the current head is pending.
+1. **Durable Rollout Binding / generic API bypass:** implemented; read, replay and fresh-mutation validation completed in this pass (see above).
+2. **Authoritative Budget identity:** implemented; now uses the same full validation.
+3. **Organization Revision Fence inventory:** INSERT/DELETE/cascade/maintenance/raw-SQL/TRUNCATE coverage with independent-connection tests; G-1 closed by migration 0032; G-2 open (above).
 
-All three P1 items are implemented and pass locally on PostgreSQL 16; no P1 is declared closed in the merge sense until its PostgreSQL tests pass on the current HEAD and the full CI/race/CodeQL/DCO checks are green.
+No P1 is declared closed in the merge sense until the PostgreSQL tests pass on the final HEAD and full CI is green.
 
 ## Remaining gates before merge / Lane D
 

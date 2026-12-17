@@ -242,7 +242,7 @@ func TestOrganizationRevisionFenceMaintenanceRekey(t *testing.T) {
 var fencedTruncateTables = []string{
 	"target_groups", "autonomy_heads", "clusters", "users", "teams", "memberships", "group_mappings",
 	"helm_repositories", "cluster_credentials", "argo_tokens", "principal_credentials", "technical_identities",
-	"identity_credential_bindings", "authorization_grants", "authorization_delegations",
+	"identity_credential_bindings", "authorization_grants", "authorization_delegations", "trigger_sources",
 }
 
 func TestOrganizationRevisionFenceTruncateInventory(t *testing.T) {
@@ -291,5 +291,71 @@ func TestOrganizationRevisionFenceTruncateOfFenceTableIsRejected(t *testing.T) {
 	var n int
 	if err := e.s.pool.QueryRow(context.Background(), `SELECT count(*) FROM organization_revision_fences`).Scan(&n); err != nil || n == 0 {
 		t.Fatalf("fence rows were destroyed: n=%d err=%v", n, err)
+	}
+}
+
+// The hard-coded list above is only the matrix input. The completeness proof derives the
+// set of fenced tables from the database itself: every table that carries a row-level
+// Organization-fence trigger (any kubron_fence_* function) must also carry the
+// statement-level TRUNCATE fence trigger, and no TRUNCATE trigger may exist on a table
+// that is not fenced by rows. Adding a new fenced table without a TRUNCATE trigger, or
+// dropping one, fails this test.
+func TestOrganizationRevisionFenceTruncateCoversEveryRowFencedTable(t *testing.T) {
+	e := newFenceEnv(t, "trunccomplete", nil)
+	ctx := context.Background()
+	collect := func(query string) map[string]bool {
+		rows, err := e.s.pool.Query(ctx, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = true
+		}
+		return out
+	}
+	rowFenced := collect(`SELECT DISTINCT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
+		WHERE NOT t.tgisinternal AND c.relnamespace=current_schema()::regnamespace AND p.proname LIKE 'kubron\_fence\_%'
+		AND p.proname NOT IN ('kubron_fence_truncate','kubron_fence_forbid_truncate') AND (t.tgtype & 1)=1`)
+	truncateFenced := collect(`SELECT DISTINCT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_proc p ON p.oid=t.tgfoid
+		WHERE NOT t.tgisinternal AND c.relnamespace=current_schema()::regnamespace AND p.proname='kubron_fence_truncate' AND (t.tgtype & 32)=32 AND (t.tgtype & 1)=0 AND (t.tgtype & 2)=2`)
+	if len(rowFenced) == 0 {
+		t.Fatal("no row-level fence triggers found; the inventory query proved nothing")
+	}
+	t.Logf("row-fenced tables: %d, TRUNCATE-fenced tables: %d", len(rowFenced), len(truncateFenced))
+	// organizations carries the lifecycle fence trigger and is protected by TRUNCATE
+	// cascading into the (TRUNCATE-forbidden) fence table; the fence table is itself exempt.
+	exempt := map[string]bool{"organizations": true, "organization_revision_fences": true}
+	for table := range rowFenced {
+		if !exempt[table] && !truncateFenced[table] {
+			t.Errorf("row-fenced table %q has no BEFORE TRUNCATE fence trigger", table)
+		}
+	}
+	for table := range truncateFenced {
+		if !rowFenced[table] {
+			t.Errorf("TRUNCATE fence trigger on %q which is not row-fenced", table)
+		}
+	}
+	for _, table := range fencedTruncateTables {
+		if !rowFenced[table] {
+			t.Errorf("matrix table %q is not row-fenced", table)
+		}
+	}
+	for table := range rowFenced {
+		if exempt[table] {
+			continue
+		}
+		found := false
+		for _, listed := range fencedTruncateTables {
+			found = found || listed == table
+		}
+		if !found {
+			t.Errorf("row-fenced table %q is missing from the TRUNCATE matrix input fencedTruncateTables", table)
+		}
 	}
 }

@@ -57,6 +57,10 @@ func decodePlanPrincipalRef(selector string, s *Store) (identity.PrincipalRef, e
 	return current.Ref, nil
 }
 
+// pgFixtureTriggerKind is the trigger kind recorded in fixture Plan provenance. Tests that need
+// a Plan that cannot originate from the manual Phase 5 flow temporarily change it.
+var pgFixtureTriggerKind = "manual"
+
 func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.OwnerScope, string) {
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
 	return pgPlanFixtureForOwner(t, s, id, auditID, owner)
@@ -303,7 +307,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 			Kind: plan.IdentityBindingTechnical, PrincipalRef: testEncodePrincipalRef(principal), PrincipalRevision: 1, CredentialBindingRef: bindingID,
 			CredentialBindingRevision: 1, CredentialVersion: uint64(credentialMeta.Version), ClusterID: "cluster-1",
 		}},
-		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
+		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: pgFixtureTriggerKind, CreatedAt: now},
 		Revisions: plan.RevisionVector{
 			FenceDomain: "organization", FenceRevision: fence,
 			Items: []plan.Revision{

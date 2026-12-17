@@ -142,3 +142,39 @@ func TestPostgresBudgetReservationRejectsTamperedDurableStepAndAttemptSnapshots(
 		})
 	}
 }
+
+// A rollout-bound Run whose durable Rollout Binding is damaged must never get its first
+// reservation: the identity check runs the full Run validation, not only the manifest.
+func TestPostgresBudgetReservationRejectsDamagedRolloutBinding(t *testing.T) {
+	for _, tc := range readConsistencyCorruptions {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			s := newControlsStore(t)
+			applyBudgetProposal(t, s)
+			owner, runID, stepID := insertRunFixture(t, s)
+			rollout := setCanary(t, s, rolloutFactsForFixture(s), 0)
+			binding := bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-bound-"+tc.name, now)
+			tc.corrupt(t, s, runID, stepID, binding)
+			if _, err := s.BudgetRepositories().Reserve(context.Background(), cmd); err == nil {
+				t.Fatalf("reservation accepted for a Run with damaged binding (%s)", tc.name)
+			}
+			var count int
+			if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, string(runID)).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("damaged binding created %d reservations (err %v)", count, err)
+			}
+		})
+	}
+	t.Run("intact-binding-control", func(t *testing.T) {
+		s := newControlsStore(t)
+		applyBudgetProposal(t, s)
+		owner, runID, stepID := insertRunFixture(t, s)
+		rollout := setCanary(t, s, rolloutFactsForFixture(s), 0)
+		bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
+		cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-bound-intact", time.Now().UTC().Truncate(time.Microsecond))
+		if _, err := s.BudgetRepositories().Reserve(context.Background(), cmd); err != nil {
+			t.Fatalf("intact rollout-bound Run rejected: %v", err)
+		}
+	})
+}

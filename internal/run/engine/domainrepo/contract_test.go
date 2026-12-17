@@ -30,6 +30,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine/domainrepo"
 	"github.com/24DSO-lab/kubron/internal/run/filestore"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
+	"github.com/24DSO-lab/kubron/internal/testsupport/planseed"
 )
 
 // ---- test-only doubles. None of these may be referenced from non-test code. ----
@@ -124,6 +125,10 @@ func (failingIntentAudit) AppendIntent(context.Context, audit.CriticalIntent) er
 func testPlan(t *testing.T, owner run.OwnerScope) plan.Plan {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
+	_, targetBinding, err := planseed.Target(owner, "cluster-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	payload := plan.Payload{
 		CanonicalizationVersion: plan.CanonicalizationVersion,
 		Operation: plan.OperationPayload{Operation: plan.OperationRef{ID: "operation-1", Version: 1}, Actions: []plan.ActionInput{{
@@ -131,7 +136,7 @@ func testPlan(t *testing.T, owner run.OwnerScope) plan.Plan {
 			CanonicalInputs: []byte(`{"cluster_id":"cluster-1","safe":true}`), InputDigest: plan.Digest([]byte("input")),
 		}}},
 		CatalogVersion: plan.Digest([]byte("catalog")),
-		Target:         plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
+		Target:         targetBinding,
 		Identities:     []plan.IdentityBinding{{PrincipalRef: "principal-1", PrincipalRevision: 1, CredentialBindingRef: "credential-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
 		Provenance:     plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "creator"}, TriggerKind: "manual", CreatedAt: now},
 		Revisions:      plan.RevisionVector{FenceDomain: "organization", FenceRevision: 1, Items: []plan.Revision{{Domain: "target", Ref: "snapshot-1", Value: 1}}},
@@ -153,6 +158,8 @@ func testPlan(t *testing.T, owner run.OwnerScope) plan.Plan {
 type backend struct {
 	name     string
 	owner    run.OwnerScope
+	dsn      string
+	store    *pgstore.Store
 	runs     run.RunRepository
 	steps    run.StepRepository
 	recovery run.RecoveryRepository
@@ -213,7 +220,7 @@ func postgresBackend(t *testing.T) backend {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return backend{name: "postgres", owner: run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.OrgID()}, runs: repo, steps: repo, recovery: repo, audit: s.CriticalRecorder()}
+	return backend{name: "postgres", dsn: url, store: s, owner: run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.OrgID()}, runs: repo, steps: repo, recovery: repo, audit: s.CriticalRecorder()}
 }
 
 // isolatedDatabase creates a private database on the same server and drops it when the test
@@ -265,6 +272,17 @@ type env struct {
 func newEnv(t *testing.T, b backend, rec audit.CriticalRecorder, heartbeat time.Duration) *env {
 	t.Helper()
 	p := testPlan(t, b.owner)
+	if b.store != nil {
+		// Runs are validated against their committed Plan and TargetSnapshot: commit the
+		// synthetic Plan into the PostgreSQL backend as production does.
+		snapshot, _, err := planseed.Target(b.owner, "cluster-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := planseed.Seed(context.Background(), b.dsn, b.store, p, snapshot); err != nil {
+			t.Fatal(err)
+		}
+	}
 	repo, err := domainrepo.New(domainrepo.Config{Runs: b.runs, Steps: b.steps, Recovery: b.recovery, Plans: testPlans{p}, Clock: func() time.Time { return time.Now().UTC() }})
 	if err != nil {
 		t.Fatal(err)

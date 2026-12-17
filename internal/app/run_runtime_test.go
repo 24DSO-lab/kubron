@@ -12,6 +12,7 @@ import (
 	neturl "net/url"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/worker"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/testsupport/planseed"
 )
 
 // ---- test-only doubles; none are reachable from production code ----
@@ -117,6 +119,10 @@ func rrPlan(t *testing.T, owner plan.OwnerScope) plan.Plan {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	snapshot, targetBinding, err := planseed.Target(owner, "cluster-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	payload := plan.Payload{
 		CanonicalizationVersion: plan.CanonicalizationVersion,
 		Operation: plan.OperationPayload{Operation: plan.OperationRef{ID: "incident.investigate", Version: 1}, Actions: []plan.ActionInput{{
@@ -124,7 +130,7 @@ func rrPlan(t *testing.T, owner plan.OwnerScope) plan.Plan {
 			CanonicalInputs: []byte(`{"cluster_id":"cluster-1","safe":true}`), InputDigest: plan.Digest([]byte("input")),
 		}}},
 		CatalogVersion: catalogVersion,
-		Target:         plan.TargetBinding{SnapshotRef: "snapshot-1", SnapshotDigest: plan.Digest([]byte("snapshot"))},
+		Target:         targetBinding,
 		Identities:     []plan.IdentityBinding{{PrincipalRef: "principal-1", PrincipalRevision: 1, CredentialBindingRef: "credential-1", CredentialBindingRevision: 1, ClusterID: "cluster-1"}},
 		Provenance:     plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "creator"}, TriggerKind: "manual", CreatedAt: now},
 		Revisions:      plan.RevisionVector{FenceDomain: "organization", FenceRevision: 1, Items: []plan.Revision{{Domain: "target", Ref: "snapshot-1", Value: 1}}},
@@ -139,7 +145,24 @@ func rrPlan(t *testing.T, owner plan.OwnerScope) plan.Plan {
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	// A Plan used to create PostgreSQL-backed Runs must be committed like in production:
+	// Run reads validate the Run against its committed Plan and TargetSnapshot.
+	if seed, ok := rrSeedTargets.Load(owner.OrganizationID); ok {
+		target := seed.(rrSeedTarget)
+		if err := planseed.Seed(context.Background(), target.dsn, target.pg, p, snapshot); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return p
+}
+
+// rrSeedTargets maps an Organization of a private test database to the means of committing
+// synthetic Plans into it.
+var rrSeedTargets sync.Map
+
+type rrSeedTarget struct {
+	dsn string
+	pg  *pgstore.Store
 }
 
 // isolatedDatabase creates a private database on the same server and drops it when the test
@@ -217,6 +240,8 @@ func rrPostgresDB(t *testing.T) (*pgstore.Store, string, *secretbox.Keyring) {
 	if err := pg.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
+	rrSeedTargets.Store(pg.OrgID(), rrSeedTarget{dsn: url, pg: pg})
+	t.Cleanup(func() { rrSeedTargets.Delete(pg.OrgID()) })
 	return pg, url, keys
 }
 

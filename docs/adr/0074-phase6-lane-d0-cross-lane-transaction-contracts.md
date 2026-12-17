@@ -59,7 +59,7 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 - CreateRun validation и snapshot restoration отвергают частичный/невалидный binding. Repository проверяет в транзакции Run/Step manifest, committed Plan, Action ordinal/version, immutable TargetSnapshot digest и полное совпадение TargetRef.
 - Generic TransitionStep и ReconcileInterrupted не трактуют nil caller argument как обычный Run: они загружают durable snapshots, проверяют manifest и binding, берут rollout advisory lock до Run/Step locks, затем атомарно пишут outcome/StopCriteria и Step CAS. Rollout-aware методы используют тот же resolver и отвергают переданный binding, не совпадающий с durable binding.
 - Phase 5 snapshots без binding сохраняют прежнюю canonical manifest encoding; это обеспечивает совместимость существующих Run.
-- Валидация при чтении: единая `validateRunSnapshots` (manifest digest + для каждого Step `validateDurableRolloutBinding`: Run scope/revision, Step binding, PlanDigest, committed Plan, Action, TargetRef и immutable TargetSnapshot) вызывается из всех путей загрузки: `GetRun`, `GetStep`, `ListRuns`, `ListSteps`, `ResolveCreateRunIdempotency`, `ClaimStep`, а также budget-читателей (`validateDurableAttemptIdentity` и `durableBudgetRunOwner`). Публичные чтения идут в одном REPEATABLE READ read-only snapshot. Частичный или противоречивый binding возвращает ошибку, а не объект; обычный Phase 5 Run (нет binding ни у Run, ни у Step) проходит после проверки manifest. Намеренно не валидируются `TransitionRun`, `CancelRun`, `RenewStepLease`, `UpdateOutcomeSummary`: они не отдают snapshot вызывающему, а оператор должен иметь возможность отменить повреждённый Run.
+- Валидация при чтении: единая `validateRunSnapshots` (`internal/pgstore/run_integrity.go`) проверяет manifest digest, committed Plan (owner, ID, digest, provenance, schema version), immutable TargetSnapshot, для **каждого** Step точное соответствие Action в Plan (Action ID/version, input digest, TargetSnapshot ref/digest, credential identity binding) и, если Run rollout-bound по авторитетному признаку, полный Rollout Binding на Run и на каждом Step, включая все восемь полей TargetIdentity. Authoritative признак rollout-bound: binding-поля на Run или любом Step **или** committed Plan с trigger kind вне `user|manual|api` (единственные kinds, из которых ручной CreateRunService создаёт Run). Nil/отсутствие binding от вызывающего кода признаком обычного Run не является. Обычный Phase 5 Run проходит те же проверки Plan/Snapshot и не обязан иметь binding.
 - D0 не вводит Lane D dispatch orchestration. Пока вызывающий слой не передаёт DispatchFacts, ControlsProof и DispatchAuditTrust в тот же tx с GuardDispatchTx, rollout-bound Step переход в executing отвергается. Это fail-closed, а не разрешение на dispatch.
 
 ### Authoritative Budget identity
@@ -69,7 +69,46 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 - TargetSnapshot загружается по committed Plan SnapshotRef, валидируется, его canonical digest пересчитывается, owner сопоставляется с Plan, а все восемь полей TargetIdentity сравниваются с единственным точным target. Reservation key и digest остаются дополнительными индексами/проверками, но не источником истины.
 - Синтетические budget fixtures заменены на committed Plan + immutable TargetSnapshot + durable Run/Step/Attempt.
 
+### Run/Step read, replay и mutation paths (завершение D0)
+
+Исходная формулировка этого ADR утверждала, что `validateRunSnapshots` вызывается из всех путей загрузки. Это было неверно: command-receipt replay возвращал сохранённый snapshot без проверки, `CreateRun`-replay проверял только manifest в read-committed tx, `ListSteps`/`ListRuns` валидировали и читали в разных snapshot, `GetAttempt` не проверял родительский Run. Исправлено:
+
+| Путь | Гарантия сейчас | Тест |
+| --- | --- | --- |
+| `GetRun`, `GetStep` | REPEATABLE READ read-only; Run+Steps+Plan+Snapshot+Binding валидируются и возвращаются из одного snapshot | `TestPostgresListStepsAndListRunsValidateEveryReturnedRow` |
+| `ListSteps` | один RR read-only tx; страница режется из проверенного набора Steps (не отдельным запросом); отсутствующий/чужой Run → `ErrNotFound` (раньше пустая страница) | `...ValidateEveryReturnedRow`, `...PagesFromOneValidatedSet`, `TestPostgresReadersReturnOnlyRowsOfTheValidatedSnapshot` |
+| `ListRuns` | кандидаты и их валидация в одном RR tx; возвращаются проверенные объекты, а не кандидаты предыдущего чтения | те же |
+| `ResolveCreateRunIdempotency` | lookup по ключу + валидация + Run/Steps receipt в одном RR tx | `TestPostgresCreateRunReplayRevalidatesCompleteAuthority` |
+| `CreateRun` replay | при конфликте ключа write-tx откатывается, existing Run разрешается через RR snapshot с полной валидацией и сверкой Plan ID/digest запроса; свежесозданный Run валидируется до commit | `...RevalidatesCompleteAuthority`, `...DoesNotCrossTenantsOrChangedRequests`, `...Concurrent` |
+| `GetAttempt` | RR tx: родительский Run валидируется, Step принадлежит Run, колонки Attempt сверяются со snapshot и счётчиком Step | `TestPostgresCommandReplayPathsRevalidateRollout/renew-lease-and-get-attempt` |
+| `ClaimStep` replay | stored Step не источник истины: под `FOR UPDATE` Run→Steps полная валидация, receipt сверяется с текущим Step; изменившийся Step → `ErrVersionConflict`; возвращается текущий durable Step; новая reservation/claim не создаётся | `TestPostgresClaimStepReplayRevalidatesCurrentState` |
+| `RenewLease` replay | как выше; возвращается текущая lease при том же worker/fencing token, иначе `ErrLeaseLost` | `...CommandReplayPathsRevalidateRollout` |
+| `TransitionStep`, `RecordStepIntent`, `ReconcileInterrupted` replay | полная валидация под row locks; для rollout-bound Step/Run — точное равенство version/state/attempt/lease, иначе `ErrVersionConflict`; для обычного — тот же Step и монотонная версия | `...CommandReplayPathsRevalidateRollout` (TransitionStep, RecordStepIntent). **`ReconcileInterrupted` replay использует тот же `verifyStepReplayTx`, но отдельного регрессионного теста на подмену нет** |
+| `TransitionRun`, `RequestCancel`, `UpdateOutcomeSummary` replay и fresh | полная валидация Run перед записью и при replay (раньше fresh/replay проверяли только manifest или ничего) | `...CommandReplayPathsRevalidateRollout/transition-run-and-cancel` (TransitionRun, RequestCancel). **`UpdateOutcomeSummary` покрыт общим хелпером без отдельного теста** |
+| `RecordStepIntent`, `RenewLease` fresh | добавлена полная валидация Run до записи | `TestPostgresRolloutBindingRequiredByPlanProvenance` |
+| Budget `validateDurableAttemptIdentity` | вместо только manifest — полная `validateRunSnapshots` до первой reservation | `TestPostgresBudgetReservationRejectsDamagedRolloutBinding` |
+| `ListWork` | возвращает только `(owner, run_id)` как подсказку планировщику, без данных Run/Step и без права на действие; любой Claim/Read идёт через проверенные пути выше | инвентарь, отдельного теста нет |
+
+Транзакционная гарантия: публичные read-пути — `REPEATABLE READ, READ ONLY`; mutation/replay внутри caller-owned или собственного READ COMMITTED tx фиксируют состояние row locks `Run → все Steps FOR UPDATE` (канонический порядок), Plan/TargetSnapshot immutable. Replay receipt не является ни доказательством текущей авторизации, ни разрешением на `Runner.Invoke`.
+
+Явные ограничения:
+
+- Для обычного (manual-trigger) Run восемь полей TargetIdentity не хранятся на Step; проверяются целостность и digest TargetSnapshot и привязка Step↔Plan, а не сопоставление идентичности. Полная восьмиполевая проверка выполняется для rollout-bound Steps.
+- Run, у которого binding удалён и manifest пересчитан, неотличим от обычного, если его committed Plan имеет manual trigger kind. Для Plan с иным trigger kind (все будущие autonomous Plans) отказ гарантируется (`TestPostgresRolloutBindingRequiredByPlanProvenance`).
+- Записи в `committed_plans`/`target_snapshots` защищены триггерами неизменяемости; привилегированный писатель, отключающий триггеры, обнаруживается только по несоответствию digest при чтении (fail-closed), но не предотвращается.
+- Синтетические Plan в тестах `internal/app` и `domainrepo` теперь коммитятся через test-only `internal/testsupport/planseed`; этот пакет не должен импортироваться продакшен-кодом.
+
+
 ### Organization Revision Fence inventory
+
+### Полнота Organization Revision Fence и TRUNCATE (завершение D0)
+
+- Домены Plan revision vector → fenced источники: target-group → `target_groups`; autonomy-policy/profile/binding → `autonomy_heads` (immutable `autonomy_revisions` следуют за head); identity → `technical_identities`; credential-binding → `identity_credential_bindings`; credential → `cluster_credentials`/`principal_credentials`; grant/delegation → `authorization_*`; Organization/Team/User/Membership/Group mapping/Cluster ownership → `organizations`, `teams`, `users`, `memberships`, `group_mappings`, `clusters`; `trigger_sources` (proposal 0033). `validatePlanRevisionVector` читает только эти таблицы и immutable `target_snapshots`/`autonomy_revisions`.
+- Полнота выводится из БД, а не из списка в тесте: `TestOrganizationRevisionFenceTruncateCoversEveryRowFencedTable` требует BEFORE TRUNCATE fence trigger на каждой таблице с row-level fence trigger и запрещает «лишние» TRUNCATE-триггеры. Матрица writer-first/plan-first/fence-missing для TRUNCATE расширена на `trigger_sources`.
+- `CommitPlan` берёт fence `FOR UPDATE` (строже share-side: сериализует и параллельные commit одной Organization), writers — `FOR UPDATE`; share-side `LockOrganizationRevisionFenceTx(..., RevisionFenceShare)` остаётся контрактом финальной execution boundary Lane D. Расхождение с формулировкой «Plan Commit берёт share-lock» зафиксировано; выбрано более строгое существующее поведение, контракт не менялся.
+- Migration 0032: загружается штатным `Migrations()`, down удаляет все триггеры и обе функции (нет частичной защиты); триггер `trigger_sources` принадлежит proposal 0033, поэтому down 0033 обязан выполняться до down 0032. Тест: `TestRevisionFenceTruncateMigration0032LoadsAndRollsBackCompletely`.
+- **Открытый пробел G-2 (не закрыт):** `committed_plans`, `plan_approval_events`, `target_snapshots`, `critical_intents`, `critical_outcomes` неизменяемы только row-level триггерами; TRUNCATE их обходит (подтверждено `TestImmutableEvidenceTruncateGapAndProposal`). Все read-пути Run при отсутствии Plan/Snapshot отказывают (fail-closed), но журнал аудита уничтожается. Закрывающий SQL лежит как proposal `internal/pgstore/proposals/immutable_evidence_truncate.proposal.{up,down}.sql` и проверен тестом; активная миграция не добавлена, так как нумерация принадлежит Lane E. Не проверялись `autonomy_revisions`, `durable_*`, `plan_idempotency` на тот же класс TRUNCATE.
+
 ### Go writer mapping to the common fence
 
 | Plan/security fact | Go writer | Fence mechanism |

@@ -15,7 +15,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
-	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -70,10 +69,14 @@ func decodeStep(b []byte) (runDomain.Step, error) {
 	}
 	return s, nil
 }
-func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
+
+// runManifestDigest recomputes the canonical Step manifest digest of steps in the Run's
+// order. It is shared by validation and by tests that must re-seal a deliberately
+// tampered manifest.
+func runManifestDigest(run runDomain.Run, steps []runDomain.Step) (runDomain.Digest, error) {
 	ids := run.StepIDs()
 	if len(ids) == 0 || len(ids) != len(steps) {
-		return runDomain.ErrPlanMismatch
+		return "", runDomain.ErrPlanMismatch
 	}
 	hasRolloutBinding := false
 	for _, step := range steps {
@@ -98,20 +101,17 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 		items := make([]legacyItem, len(steps))
 		for i, step := range steps {
 			if step.ID() != ids[i] || step.RunID() != run.ID() || !step.Owner().Equal(run.Owner()) || step.Ordinal() != uint32(i) {
-				return runDomain.ErrPlanMismatch
+				return "", runDomain.ErrPlanMismatch
 			}
 			items[i] = legacyItem{string(step.ID()), step.Ordinal(), step.ActionID(), step.ActionVersion(), step.InputDigest(),
 				step.TargetBindingRef(), step.TargetBindingDigest(), step.ClusterID(), step.IdentityBindingRef(), step.IdentityBindingDigest()}
 		}
 		body, err := json.Marshal(items)
 		if err != nil {
-			return runDomain.ErrUnavailable
+			return "", runDomain.ErrUnavailable
 		}
 		sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), body...))
-		if run.ManifestDigest() != runDomain.Digest("sha256:"+hex.EncodeToString(sum[:])) {
-			return runDomain.ErrPlanMismatch
-		}
-		return nil
+		return runDomain.Digest("sha256:" + hex.EncodeToString(sum[:])), nil
 	}
 	type item struct {
 		ID             string
@@ -129,7 +129,7 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 	items := make([]item, len(steps))
 	for i, step := range steps {
 		if step.ID() != ids[i] || step.RunID() != run.ID() || !step.Owner().Equal(run.Owner()) || step.Ordinal() != uint32(i) {
-			return runDomain.ErrPlanMismatch
+			return "", runDomain.ErrPlanMismatch
 		}
 		rolloutBinding, _ := step.RolloutBinding()
 		var rolloutBindingPtr *autonomy.RolloutBinding
@@ -140,10 +140,15 @@ func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
 	}
 	body, err := json.Marshal(items)
 	if err != nil {
-		return runDomain.ErrUnavailable
+		return "", runDomain.ErrUnavailable
 	}
 	sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), body...))
-	if run.ManifestDigest() != runDomain.Digest("sha256:"+hex.EncodeToString(sum[:])) {
+	return runDomain.Digest("sha256:" + hex.EncodeToString(sum[:])), nil
+}
+
+func validateRunManifest(run runDomain.Run, steps []runDomain.Step) error {
+	computed, err := runManifestDigest(run, steps)
+	if err != nil || run.ManifestDigest() != computed {
 		return runDomain.ErrPlanMismatch
 	}
 	return nil
@@ -268,112 +273,6 @@ func validateCommittedStepIdentity(p plan.Plan, action plan.ActionInput, step ru
 	return nil
 }
 
-// runReadQuerier is the read surface shared by pgx.Tx and the pool, so one validation
-// implementation serves transactional writers and public readers alike.
-type runReadQuerier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
-// validateRunSnapshots is the single cross-snapshot consistency check for a Run and
-// its complete Step set. Every loader that hands a Run or Step to a caller must pass
-// through it: the Step manifest digest, then, per Step, the Rollout Binding against
-// the Run scope/revision, the committed Plan (digest, Action, input digest, Target
-// snapshot reference and digest) and the immutable TargetSnapshot. Ordinary Phase 5
-// Runs (no Run binding and no Step binding) pass after the manifest check only.
-// A partial or contradictory binding always yields an error, never an object.
-func validateRunSnapshots(ctx context.Context, q runReadQuerier, run runDomain.Run, steps []runDomain.Step) error {
-	if err := validateRunManifest(run, steps); err != nil {
-		return err
-	}
-	for _, step := range steps {
-		if _, err := validateDurableRolloutBinding(ctx, q, run, step); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateDurableRolloutBinding(ctx context.Context, tx runReadQuerier, run runDomain.Run, step runDomain.Step) (*autonomy.RolloutBinding, error) {
-	scope, revision, runBound := run.RolloutBinding()
-	binding, stepBound := step.RolloutBinding()
-	if !runBound && !stepBound {
-		return nil, nil
-	}
-	if !runBound || !stepBound || scope.Validate() != nil || revision == 0 ||
-		binding.Validate() != nil || binding.Scope != scope || binding.Revision != revision ||
-		binding.PlanDigest != string(run.PlanDigest()) || binding.StepID != string(step.ID()) ||
-		binding.Action.ID != step.ActionID() || binding.Action.Version != step.ActionVersion() ||
-		binding.Target.ClusterID != scope.ClusterID ||
-		binding.TargetBindingRef != step.TargetBindingRef() ||
-		binding.TargetBindingDigest != string(step.TargetBindingDigest()) ||
-		binding.IdentityBindingRef != step.IdentityBindingRef() ||
-		binding.IdentityBindingDigest != string(step.IdentityBindingDigest()) {
-		return nil, runDomain.ErrUnavailable
-	}
-	var planRaw []byte
-	if err := tx.QueryRow(ctx, `SELECT document FROM committed_plans WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4`,
-		run.Owner().OrganizationID, string(run.Owner().Kind), run.Owner().TeamID, run.PlanID()).Scan(&planRaw); err != nil {
-		return nil, runDomain.ErrUnavailable
-	}
-	committed, err := decodePlan(planRaw)
-	if err != nil || !committed.Owner.Equal(plan.OwnerScope{Kind: plan.OwnerKind(run.Owner().Kind), OrganizationID: run.Owner().OrganizationID, TeamID: run.Owner().TeamID}) ||
-		committed.ID != run.PlanID() || committed.Digest != string(run.PlanDigest()) ||
-		step.Ordinal() >= uint32(len(committed.Payload.Operation.Actions)) {
-		return nil, runDomain.ErrUnavailable
-	}
-	action := committed.Payload.Operation.Actions[step.Ordinal()]
-	if action.Action.ID != binding.Action.ID || action.Action.Version != binding.Action.Version ||
-		runDomain.Digest(action.InputDigest) != step.InputDigest() ||
-		committed.Payload.Target.SnapshotRef != binding.TargetBindingRef ||
-		committed.Payload.Target.SnapshotDigest != binding.TargetBindingDigest {
-		return nil, runDomain.ErrUnavailable
-	}
-	if !actionTargetFieldsMatch(action, binding.Target.ClusterID, binding.Target.APIGroup, binding.Target.APIVersion,
-		binding.Target.Kind, binding.Target.APIResource, binding.Target.Namespace, binding.Target.Name, binding.Target.UID) {
-		return nil, runDomain.ErrUnavailable
-	}
-	if validateCommittedStepIdentity(committed, action, step) != nil {
-		return nil, runDomain.ErrUnavailable
-	}
-	var snapshotRaw []byte
-	var snapshotGroupID, snapshotOwnerKind, snapshotOwnerOrg, snapshotOwnerTeam string
-	var snapshotGroupRevision int64
-	if err := tx.QueryRow(ctx, `SELECT group_id,group_revision,owner_kind,owner_org_id,owner_team_id,doc FROM target_snapshots WHERE id=$1`, committed.Payload.Target.SnapshotRef).Scan(&snapshotGroupID, &snapshotGroupRevision, &snapshotOwnerKind, &snapshotOwnerOrg, &snapshotOwnerTeam, &snapshotRaw); err != nil {
-		return nil, runDomain.ErrUnavailable
-	}
-	var snapshot target.TargetSnapshot
-	if !strictJSON(snapshotRaw, &snapshot) || snapshot.Validate() != nil || snapshot.ID != committed.Payload.Target.SnapshotRef ||
-		snapshot.GroupID != snapshotGroupID || int64(snapshot.GroupRevision) != snapshotGroupRevision ||
-		snapshot.GroupID != committed.Payload.Target.TargetGroupID || snapshot.GroupRevision != committed.Payload.Target.TargetGroupRevision ||
-		!ownerMatches(snapshot.Owner, snapshotOwnerKind, snapshotOwnerOrg, snapshotOwnerTeam) {
-		return nil, runDomain.ErrUnavailable
-	}
-	canonical, err := json.Marshal(snapshot.Canonical())
-	if err != nil || plan.Digest(canonical) != committed.Payload.Target.SnapshotDigest ||
-		snapshot.Owner.OrgID != run.Owner().OrganizationID || string(snapshot.Owner.Kind) != string(run.Owner().Kind) || snapshot.Owner.TeamID != run.Owner().TeamID {
-		return nil, runDomain.ErrUnavailable
-	}
-	matches, selectedMatches := 0, 0
-	for _, resolved := range snapshot.Targets {
-		identity := resolved.Identity
-		if identity.ClusterID == step.ClusterID() && actionTargetFieldsMatch(action, identity.ClusterID, identity.Group, identity.Version,
-			identity.Kind, identity.Resource, identity.Namespace, identity.Name, identity.UID) {
-			selectedMatches++
-			if identity.ClusterID == binding.Target.ClusterID && identity.Group == binding.Target.APIGroup &&
-				identity.Version == binding.Target.APIVersion && identity.Kind == binding.Target.Kind &&
-				identity.Resource == binding.Target.APIResource && identity.Namespace == binding.Target.Namespace &&
-				identity.Name == binding.Target.Name && identity.UID == binding.Target.UID {
-				matches++
-			}
-		}
-	}
-	if matches != 1 || selectedMatches != 1 {
-		return nil, runDomain.ErrUnavailable
-	}
-	return &binding, nil
-}
-
 // resolveDurableRolloutBinding reads the immutable Run/Step provenance before taking
 // the rollout lock. The caller revalidates the locked snapshots before writing. A nil
 // caller argument is deliberately not interpreted as evidence that the Run is ordinary.
@@ -479,14 +378,42 @@ func (r *RunRepository) GetStep(ctx context.Context, o runDomain.OwnerScope, id 
 	return runDomain.Step{}, runDomain.ErrUnavailable
 }
 
-// GetAttempt scopes the immutable attempt through its tenant-owned Step.
+// GetAttempt never returns an Attempt on its own authority. In one REPEATABLE READ
+// read-only snapshot it validates the owning Run (committed Plan, TargetSnapshot,
+// Rollout Binding, full Step manifest), requires the Step to belong to that Run, and
+// cross-checks the Attempt row columns against its snapshot and the Step's attempt counter.
 func (r *RunRepository) GetAttempt(ctx context.Context, o runDomain.OwnerScope, stepID runDomain.StepID, attemptID runDomain.AttemptID) (runDomain.Attempt, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || stepID == "" || attemptID == "" {
 		return runDomain.Attempt{}, runDomain.ErrInvalid
 	}
-	var raw []byte
-	err := r.s.pool.QueryRow(ctx, `SELECT a.snapshot FROM durable_attempts a JOIN durable_steps s ON s.step_id=a.step_id WHERE s.owner_scope_key=$1 AND s.step_id=$2 AND a.attempt_id=$3`, runOwnerKey(o), string(stepID), string(attemptID)).Scan(&raw)
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
+		return runDomain.Attempt{}, mapRunDBError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var runID string
+	if err = tx.QueryRow(ctx, `SELECT run_id FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, runOwnerKey(o), string(stepID)).Scan(&runID); err != nil {
+		return runDomain.Attempt{}, mapRunDBError(err)
+	}
+	_, steps, err := loadValidatedRun(ctx, tx, o, runDomain.RunID(runID))
+	if err != nil {
+		return runDomain.Attempt{}, err
+	}
+	var step runDomain.Step
+	found := false
+	for _, candidate := range steps {
+		if candidate.ID() == stepID {
+			step, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		return runDomain.Attempt{}, runDomain.ErrUnavailable
+	}
+	var raw []byte
+	var number int64
+	var fencing int64
+	if err = tx.QueryRow(ctx, `SELECT attempt_number,fencing_token,snapshot FROM durable_attempts WHERE step_id=$1 AND attempt_id=$2`, string(stepID), string(attemptID)).Scan(&number, &fencing, &raw); err != nil {
 		return runDomain.Attempt{}, mapRunDBError(err)
 	}
 	var snapshot runDomain.AttemptSnapshot
@@ -496,7 +423,15 @@ func (r *RunRepository) GetAttempt(ctx context.Context, o runDomain.OwnerScope, 
 	if snapshot.StepID != stepID || snapshot.ID != attemptID {
 		return runDomain.Attempt{}, runDomain.ErrNotFound
 	}
-	return runDomain.RestoreAttempt(snapshot)
+	attempt, err := runDomain.RestoreAttempt(snapshot)
+	if err != nil {
+		return runDomain.Attempt{}, err
+	}
+	if number < 1 || uint64(number) != uint64(attempt.Number()) || fencing < 1 || uint64(fencing) != attempt.FencingToken() ||
+		attempt.Number() > step.Attempt() {
+		return runDomain.Attempt{}, runDomain.ErrUnavailable
+	}
+	return attempt, nil
 }
 func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f runDomain.RunFilter, c runDomain.PageCursor, limit int) ([]runDomain.Run, runDomain.PageCursor, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || limit < 1 || limit > 200 {
@@ -536,7 +471,15 @@ func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f 
 	}
 	q += fmt.Sprintf(` ORDER BY created_at DESC,run_id DESC LIMIT $%d`, n)
 	args = append(args, limit+1)
-	rows, err := r.s.pool.Query(ctx, q, args...)
+	// Candidate selection, per-Run validation and the returned objects all come from
+	// one REPEATABLE READ read-only snapshot. The Run objects handed back are the ones
+	// loadValidatedRun validated, never the candidate rows of an earlier read.
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, runDomain.PageCursor{}, mapRunDBError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	rows, err := tx.Query(ctx, q, args...)
 	if err != nil {
 		return nil, runDomain.PageCursor{}, mapRunDBError(err)
 	}
@@ -567,13 +510,16 @@ func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f 
 	if hasMore {
 		candidates = candidates[:limit]
 	}
-	// Release the Run query connection before loading Step manifests. This keeps
-	// ListRuns safe with pools configured to a single connection.
+	// The candidate cursor is closed before the per-Run reads on the same transaction.
+	validated := make([]runDomain.Run, 0, len(candidates))
 	for _, v := range candidates {
-		if _, _, validationErr := r.readValidatedRun(ctx, o, v.ID()); validationErr != nil {
+		run, _, validationErr := loadValidatedRun(ctx, tx, o, v.ID())
+		if validationErr != nil {
 			return nil, runDomain.PageCursor{}, runDomain.ErrUnavailable
 		}
+		validated = append(validated, run)
 	}
+	candidates = validated
 	var next runDomain.PageCursor
 	if hasMore && len(candidates) > 0 {
 		last := candidates[len(candidates)-1]
@@ -581,71 +527,82 @@ func (r *RunRepository) ListRuns(ctx context.Context, o runDomain.OwnerScope, f 
 	}
 	return candidates, next, nil
 }
+
+// ListSteps validates the Run (committed Plan, TargetSnapshot, Rollout Binding, full
+// Step manifest) and serves the page from the very Step rows that were validated, all
+// in one REPEATABLE READ read-only snapshot. A missing or foreign-tenant Run is
+// ErrNotFound; any inconsistency is an error, never a partial page.
 func (r *RunRepository) ListSteps(ctx context.Context, o runDomain.OwnerScope, runID runDomain.RunID, c runDomain.PageCursor, limit int) ([]runDomain.Step, runDomain.PageCursor, error) {
-	if o.Validate() != nil || limit < 1 || limit > 500 {
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil || limit < 1 || limit > 500 {
 		return nil, runDomain.PageCursor{}, runDomain.ErrInvalid
 	}
-	// A page of Steps is only served from a Run whose full Step set is consistent.
-	if _, _, err := r.readValidatedRun(ctx, o, runID); err != nil && !errors.Is(err, runDomain.ErrNotFound) {
-		return nil, runDomain.PageCursor{}, err
-	}
-	q := `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND ($3='' OR ordinal > COALESCE((SELECT ordinal FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3),-1)) ORDER BY ordinal LIMIT $4`
-	rows, err := r.s.pool.Query(ctx, q, runOwnerKey(o), string(runID), c.ID, limit+1)
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, runDomain.PageCursor{}, mapRunDBError(err)
 	}
-	defer rows.Close()
-	out := make([]runDomain.Step, 0, limit)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, steps, err := loadValidatedRun(ctx, tx, o, runID)
+	if err != nil {
+		return nil, runDomain.PageCursor{}, err
+	}
+	start := 0
+	if c.ID != "" {
+		// An unknown cursor restarts from the first Step, as the previous SQL cursor did.
+		for i, step := range steps {
+			if string(step.ID()) == c.ID {
+				start = i + 1
+				break
+			}
+		}
+	}
+	end := start + limit
+	if end > len(steps) {
+		end = len(steps)
+	}
+	out := append([]runDomain.Step(nil), steps[start:end]...)
 	var next runDomain.PageCursor
-	hasMore := false
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, next, mapRunDBError(err)
-		}
-		v, e := decodeStep(raw)
-		if e != nil {
-			return nil, next, e
-		}
-		if e = checkStepScope(v, o, v.ID(), runID); e != nil {
-			return nil, next, e
-		}
-		if len(out) == limit {
-			hasMore = true
-			break
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, next, mapRunDBError(err)
-	}
-	if hasMore && len(out) > 0 {
-		last := out[len(out)-1]
-		next = runDomain.PageCursor{ID: string(last.ID())}
+	if end < len(steps) && len(out) > 0 {
+		next = runDomain.PageCursor{ID: string(out[len(out)-1].ID())}
 	}
 	return out, next, nil
 }
+
+// ResolveCreateRunIdempotency returns the receipt of an existing Run for the owner's
+// idempotency key only after the complete Run is validated (Organization/Tenant, committed
+// Plan ID/digest/provenance, Run→Plan association, every Step and Action, TargetSnapshot,
+// TargetIdentity and Rollout Binding). The lookup, the validation and the Run/Steps
+// placed in the receipt are read in one REPEATABLE READ read-only snapshot.
 func (r *RunRepository) ResolveCreateRunIdempotency(ctx context.Context, o runDomain.OwnerScope, key runDomain.IdempotencyKey, digest runDomain.Digest) (runDomain.CreateRunReceipt, error) {
-	var raw []byte
-	err := r.s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND idempotency_key=$2`, runOwnerKey(o), string(key)).Scan(&raw)
+	if r == nil || r.s == nil || r.s.pool == nil || o.Validate() != nil {
+		return runDomain.CreateRunReceipt{}, runDomain.ErrInvalid
+	}
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return runDomain.CreateRunReceipt{}, mapRunDBError(err)
 	}
-	v, err := decodeRun(raw)
+	defer func() { _ = tx.Rollback(ctx) }()
+	return resolveCreateRunReceipt(ctx, tx, o, key, digest, "", "")
+}
+
+// resolveCreateRunReceipt performs the idempotency lookup and full validation through q,
+// which must be a single REPEATABLE READ snapshot. When planID is set the existing Run
+// must also be the Run of that Plan ID and digest.
+func resolveCreateRunReceipt(ctx context.Context, q runReadQuerier, o runDomain.OwnerScope, key runDomain.IdempotencyKey, digest runDomain.Digest, planID string, planDigest runDomain.Digest) (runDomain.CreateRunReceipt, error) {
+	var runID string
+	if err := q.QueryRow(ctx, `SELECT run_id FROM durable_runs WHERE owner_scope_key=$1 AND idempotency_key=$2`, runOwnerKey(o), string(key)).Scan(&runID); err != nil {
+		return runDomain.CreateRunReceipt{}, mapRunDBError(err)
+	}
+	run, steps, err := loadValidatedRun(ctx, q, o, runDomain.RunID(runID))
 	if err != nil {
 		return runDomain.CreateRunReceipt{}, err
 	}
-	if err = checkRunScope(v, o, v.ID()); err != nil {
-		return runDomain.CreateRunReceipt{}, err
-	}
-	if v.RequestDigest() != digest {
+	if run.IdempotencyKey() != key || run.RequestDigest() != digest {
 		return runDomain.CreateRunReceipt{}, runDomain.ErrIdempotencyConflict
 	}
-	v, steps, err := r.readValidatedRun(ctx, o, v.ID())
-	if err != nil {
-		return runDomain.CreateRunReceipt{}, err
+	if planID != "" && (run.PlanID() != planID || run.PlanDigest() != planDigest) {
+		return runDomain.CreateRunReceipt{}, runDomain.ErrIdempotencyConflict
 	}
-	return runDomain.NewCreateRunReceipt(v, steps, true)
+	return runDomain.NewCreateRunReceipt(run, steps, true)
 }
 func (r *RunRepository) loadRunSteps(ctx context.Context, tx pgx.Tx, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
 	if tx == nil {
@@ -762,29 +719,19 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 	var insertedID string
 	err = tx.QueryRow(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (owner_scope_key,idempotency_key) DO NOTHING RETURNING run_id`, string(req.Run.ID()), kind, org, team, key, req.Run.PlanID(), string(req.IdempotencyKey), string(req.RequestDigest), string(req.Run.State()), req.Run.Version(), req.Run.CreatedAt(), req.Run.UpdatedAt(), rb).Scan(&insertedID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var raw []byte
-		if lookupErr := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND idempotency_key=$2`, key, string(req.IdempotencyKey)).Scan(&raw); lookupErr != nil {
-			return runDomain.CreateRunReceipt{}, mapRunDBError(lookupErr)
-		}
-		existing, decodeErr := decodeRun(raw)
-		if decodeErr != nil {
-			return runDomain.CreateRunReceipt{}, decodeErr
-		}
-		if decodeErr = checkRunScope(existing, o, existing.ID()); decodeErr != nil {
-			return runDomain.CreateRunReceipt{}, decodeErr
-		}
-		if existing.RequestDigest() != req.RequestDigest {
-			return runDomain.CreateRunReceipt{}, runDomain.ErrIdempotencyConflict
-		}
-		steps, loadErr := r.loadRunSteps(ctx, tx, o, existing.ID())
-		if loadErr != nil {
-			return runDomain.CreateRunReceipt{}, loadErr
-		}
-		if loadErr = validateRunManifest(existing, steps); loadErr != nil {
-			return runDomain.CreateRunReceipt{}, loadErr
-		}
+		// A Run already exists for this owner/idempotency key. Nothing was inserted, so end
+		// the write transaction and resolve the existing Run in one REPEATABLE READ
+		// read-only snapshot that both validates the complete Run (Organization/Tenant,
+		// committed Plan, Steps, Actions, TargetSnapshot/TargetIdentity, Rollout Binding)
+		// and supplies the Run/Steps placed in the receipt. Replay never re-creates or
+		// mutates a Run or Step.
 		_ = tx.Rollback(ctx)
-		return runDomain.NewCreateRunReceipt(existing, steps, true)
+		readTx, beginErr := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if beginErr != nil {
+			return runDomain.CreateRunReceipt{}, mapRunDBError(beginErr)
+		}
+		defer func() { _ = readTx.Rollback(ctx) }()
+		return resolveCreateRunReceipt(ctx, readTx, o, req.IdempotencyKey, req.RequestDigest, req.Run.PlanID(), req.Run.PlanDigest())
 	}
 	if err != nil {
 		return runDomain.CreateRunReceipt{}, mapRunDBError(err)
@@ -799,6 +746,11 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 		if e != nil {
 			return runDomain.CreateRunReceipt{}, mapRunDBError(e)
 		}
+	}
+	// A new Run is persisted only if the rows just written are consistent with the
+	// committed Plan, TargetSnapshot and (if any) Rollout Binding in this same transaction.
+	if err := validateRunSnapshots(ctx, tx, req.Run, req.Steps); err != nil {
+		return runDomain.CreateRunReceipt{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		// Commit may have reached PostgreSQL even when the response was lost. Resolve only
@@ -830,12 +782,22 @@ func (r *RunRepository) ClaimStep(ctx context.Context, c runDomain.ClaimStepComm
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "claim_step", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.ClaimStepReceipt{}, replayErr
 	} else if ok {
-		_ = tx.Rollback(ctx)
-		step, restoreErr := runDomain.RestoreStep(replay.Step)
+		// The stored Step is only an acknowledgement. Revalidate the complete current Run
+		// and Step under Run/Step row locks and return the current durable Step, and only
+		// if it is still exactly the claimed state. Replay is not a new claim, lease or
+		// dispatch authorization.
+		stored, restoreErr := runDomain.RestoreStep(replay.Step)
 		if restoreErr != nil {
 			return runDomain.ClaimStepReceipt{}, restoreErr
 		}
-		return runDomain.NewClaimStepReceipt(step, c.CommandID, true)
+		if stored.ID() != c.StepID || stored.RunID() != c.RunID || stored.Lease().Owner() != c.WorkerID {
+			return runDomain.ClaimStepReceipt{}, runDomain.ErrUnavailable
+		}
+		current, verifyErr := r.verifyStepReplayTx(ctx, tx, c.Owner, stored, true)
+		if verifyErr != nil {
+			return runDomain.ClaimStepReceipt{}, verifyErr
+		}
+		return runDomain.NewClaimStepReceipt(current, c.CommandID, true)
 	}
 	k := runOwnerKey(c.Owner)
 	var runRaw []byte
@@ -940,12 +902,30 @@ func (r *RunRepository) RenewLease(ctx context.Context, c runDomain.RenewLeaseCo
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "renew_lease", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.RenewLeaseReceipt{}, replayErr
 	} else if ok {
-		_ = tx.Rollback(ctx)
-		lease, restoreErr := restoreLease(replay.Lease)
+		// The stored Lease is not authoritative: revalidate the Run/Step under row locks
+		// and return the current lease only if it is the same worker and fencing token.
+		stored, restoreErr := restoreLease(replay.Lease)
 		if restoreErr != nil {
 			return runDomain.RenewLeaseReceipt{}, restoreErr
 		}
-		return runDomain.NewRenewLeaseReceipt(lease, c.CommandID, true)
+		var replayRunID string
+		if err = tx.QueryRow(ctx, `SELECT run_id FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2`, runOwnerKey(c.Owner), string(c.StepID)).Scan(&replayRunID); err != nil {
+			return runDomain.RenewLeaseReceipt{}, mapRunDBError(err)
+		}
+		_, lockedSteps, lockErr := r.lockValidatedRun(ctx, tx, c.Owner, runDomain.RunID(replayRunID))
+		if lockErr != nil {
+			return runDomain.RenewLeaseReceipt{}, lockErr
+		}
+		for _, candidate := range lockedSteps {
+			if candidate.ID() == c.StepID {
+				cur := candidate.Lease()
+				if cur.Empty() || cur.Owner() != stored.Owner() || cur.FencingToken() != stored.FencingToken() || cur.Revision() < stored.Revision() {
+					return runDomain.RenewLeaseReceipt{}, runDomain.ErrLeaseLost
+				}
+				return runDomain.NewRenewLeaseReceipt(cur, c.CommandID, true)
+			}
+		}
+		return runDomain.RenewLeaseReceipt{}, runDomain.ErrUnavailable
 	}
 	k := runOwnerKey(c.Owner)
 	var runID string
@@ -975,6 +955,13 @@ func (r *RunRepository) RenewLease(ctx context.Context, c runDomain.RenewLeaseCo
 		return runDomain.RenewLeaseReceipt{}, err
 	}
 	if err = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	renewSteps, err := loadRunStepsFrom(ctx, tx, c.Owner, runDomain.RunID(runID))
+	if err != nil {
+		return runDomain.RenewLeaseReceipt{}, err
+	}
+	if err = validateRunSnapshots(ctx, tx, parentRun, renewSteps); err != nil {
 		return runDomain.RenewLeaseReceipt{}, err
 	}
 	var now time.Time
@@ -1155,10 +1142,16 @@ func (r *RunRepository) TransitionRun(ctx context.Context, c runDomain.Transitio
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "transition_run", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionRunReceipt{}, replayErr
 	} else if ok {
-		_ = tx.Rollback(ctx)
-		v, restoreErr := runDomain.RestoreRun(replay.Run)
+		stored, restoreErr := runDomain.RestoreRun(replay.Run)
 		if restoreErr != nil {
 			return runDomain.TransitionRunReceipt{}, restoreErr
+		}
+		if stored.ID() != c.RunID {
+			return runDomain.TransitionRunReceipt{}, runDomain.ErrUnavailable
+		}
+		v, verifyErr := r.verifyRunReplayTx(ctx, tx, c.Owner, stored)
+		if verifyErr != nil {
+			return runDomain.TransitionRunReceipt{}, verifyErr
 		}
 		return runDomain.NewTransitionRunReceipt(v, c.CommandID, true)
 	}
@@ -1172,6 +1165,13 @@ func (r *RunRepository) TransitionRun(ctx context.Context, c runDomain.Transitio
 		return runDomain.TransitionRunReceipt{}, e
 	}
 	if e = checkRunScope(v, c.Owner, c.RunID); e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	runSteps, e := loadRunStepsFrom(ctx, tx, c.Owner, c.RunID)
+	if e != nil {
+		return runDomain.TransitionRunReceipt{}, e
+	}
+	if e = validateRunSnapshots(ctx, tx, v, runSteps); e != nil {
 		return runDomain.TransitionRunReceipt{}, e
 	}
 	tr, e := transitionRunFromJSON(c.Transition)
@@ -1208,10 +1208,16 @@ func (r *RunRepository) RequestCancel(ctx context.Context, c runDomain.CancelRun
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "request_cancel", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.CancelRunReceipt{}, replayErr
 	} else if ok {
-		_ = tx.Rollback(ctx)
-		v, restoreErr := runDomain.RestoreRun(replay.Run)
+		stored, restoreErr := runDomain.RestoreRun(replay.Run)
 		if restoreErr != nil {
 			return runDomain.CancelRunReceipt{}, restoreErr
+		}
+		if stored.ID() != c.RunID {
+			return runDomain.CancelRunReceipt{}, runDomain.ErrUnavailable
+		}
+		v, verifyErr := r.verifyRunReplayTx(ctx, tx, c.Owner, stored)
+		if verifyErr != nil {
+			return runDomain.CancelRunReceipt{}, verifyErr
 		}
 		return runDomain.NewCancelRunReceipt(v, c.CommandID, true)
 	}
@@ -1225,6 +1231,13 @@ func (r *RunRepository) RequestCancel(ctx context.Context, c runDomain.CancelRun
 		return runDomain.CancelRunReceipt{}, e
 	}
 	if e = checkRunScope(v, c.Owner, c.RunID); e != nil {
+		return runDomain.CancelRunReceipt{}, e
+	}
+	runSteps, e := loadRunStepsFrom(ctx, tx, c.Owner, c.RunID)
+	if e != nil {
+		return runDomain.CancelRunReceipt{}, e
+	}
+	if e = validateRunSnapshots(ctx, tx, v, runSteps); e != nil {
 		return runDomain.CancelRunReceipt{}, e
 	}
 	next, e := v.RequestCancel(c.ExpectedVersion, c.ReasonCode, c.RequestedAt)
@@ -1257,10 +1270,16 @@ func (r *RunRepository) UpdateOutcomeSummary(ctx context.Context, c runDomain.Up
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "update_outcome_summary", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionRunReceipt{}, replayErr
 	} else if ok {
-		_ = tx.Rollback(ctx)
-		v, restoreErr := runDomain.RestoreRun(replay.Run)
+		stored, restoreErr := runDomain.RestoreRun(replay.Run)
 		if restoreErr != nil {
 			return runDomain.TransitionRunReceipt{}, restoreErr
+		}
+		if stored.ID() != c.RunID {
+			return runDomain.TransitionRunReceipt{}, runDomain.ErrUnavailable
+		}
+		v, verifyErr := r.verifyRunReplayTx(ctx, tx, c.Owner, stored)
+		if verifyErr != nil {
+			return runDomain.TransitionRunReceipt{}, verifyErr
 		}
 		return runDomain.NewTransitionRunReceipt(v, c.CommandID, true)
 	}
@@ -1282,7 +1301,7 @@ func (r *RunRepository) UpdateOutcomeSummary(ctx context.Context, c runDomain.Up
 	if e != nil {
 		return runDomain.TransitionRunReceipt{}, e
 	}
-	if e = validateRunManifest(v, steps); e != nil {
+	if e = validateRunSnapshots(ctx, tx, v, steps); e != nil {
 		return runDomain.TransitionRunReceipt{}, e
 	}
 	if len(steps) != len(c.StepOutcomes) {
@@ -1402,9 +1421,16 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "transition_step", commandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionStepReceipt{}, replayErr
 	} else if ok {
-		v, restoreErr := runDomain.RestoreStep(replay.Step)
+		stored, restoreErr := runDomain.RestoreStep(replay.Step)
 		if restoreErr != nil {
 			return runDomain.TransitionStepReceipt{}, restoreErr
+		}
+		if stored.ID() != c.StepID {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
+		}
+		v, verifyErr := r.verifyStepReplayTx(ctx, tx, c.Owner, stored, false)
+		if verifyErr != nil {
+			return runDomain.TransitionStepReceipt{}, verifyErr
 		}
 		return runDomain.NewTransitionStepReceipt(v, c.CommandID, true)
 	}
@@ -1534,9 +1560,16 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "record_step_intent", c.CommandDigest, &replay); replayErr != nil {
 		return runDomain.TransitionStepReceipt{}, replayErr
 	} else if ok {
-		v, restoreErr := runDomain.RestoreStep(replay.Step)
+		stored, restoreErr := runDomain.RestoreStep(replay.Step)
 		if restoreErr != nil {
 			return runDomain.TransitionStepReceipt{}, restoreErr
+		}
+		if stored.ID() != c.StepID {
+			return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
+		}
+		v, verifyErr := r.verifyStepReplayTx(ctx, tx, c.Owner, stored, false)
+		if verifyErr != nil {
+			return runDomain.TransitionStepReceipt{}, verifyErr
 		}
 		return runDomain.NewTransitionStepReceipt(v, c.CommandID, true)
 	}
@@ -1569,6 +1602,13 @@ func (r *RunRepository) RecordStepIntent(ctx context.Context, c runDomain.Record
 		return runDomain.TransitionStepReceipt{}, e
 	}
 	if e = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	intentSteps, e := loadRunStepsFrom(ctx, tx, c.Owner, runDomain.RunID(runID))
+	if e != nil {
+		return runDomain.TransitionStepReceipt{}, e
+	}
+	if e = validateRunSnapshots(ctx, tx, parentRun, intentSteps); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
 	var now time.Time
@@ -1694,9 +1734,16 @@ func (r *RunRepository) reconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c
 	if ok, replayErr := commandReplay(ctx, tx, c.Owner, c.CommandID, "reconcile_interrupted", commandDigest, &replay); replayErr != nil {
 		return runDomain.ReconcileReceipt{}, replayErr
 	} else if ok {
-		v, restoreErr := runDomain.RestoreStep(replay.Step)
+		stored, restoreErr := runDomain.RestoreStep(replay.Step)
 		if restoreErr != nil {
 			return runDomain.ReconcileReceipt{}, restoreErr
+		}
+		if stored.ID() != c.StepID || stored.RunID() != c.RunID {
+			return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
+		}
+		v, verifyErr := r.verifyStepReplayTx(ctx, tx, c.Owner, stored, false)
+		if verifyErr != nil {
+			return runDomain.ReconcileReceipt{}, verifyErr
 		}
 		return runDomain.NewReconcileReceipt(v, c.CommandID, true)
 	}

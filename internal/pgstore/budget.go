@@ -467,7 +467,9 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		allSteps = append(allSteps, decoded)
 	}
 	rows.Close()
-	if rows.Err() != nil || validateRunManifest(run, allSteps) != nil {
+	// Full Run validation (manifest, committed Plan, TargetSnapshot, every Step/Action and,
+	// for rollout-bound Runs, the complete Rollout Binding) before any reservation.
+	if rows.Err() != nil || validateRunSnapshots(ctx, tx, run, allSteps) != nil {
 		return guardrails.ErrInvalid
 	}
 	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3`,
