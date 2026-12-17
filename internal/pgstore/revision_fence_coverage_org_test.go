@@ -234,28 +234,62 @@ func TestOrganizationRevisionFenceMaintenanceRekey(t *testing.T) {
 	})
 }
 
-// KNOWN GAP G-1 (see ADR-0074 fence inventory): the fence is driven by row-level triggers
-// only. TRUNCATE fires no row triggers, so a direct TRUNCATE of a fenced table removes
-// fenced data without advancing any fence. Closing it needs a statement-level TRUNCATE
-// trigger, i.e. a schema migration, which is out of scope here. This test pins the current
-// behavior so the inventory stays executable; when the gap is closed, invert it.
-func TestOrganizationRevisionFenceTruncateIsKnownUnfencedGap(t *testing.T) {
-	e := newFenceEnv(t, "trunc", nil)
-	ctx := context.Background()
-	mustExecFence(t, e.s.pool, `INSERT INTO helm_repositories(team_id,name,kind,url) VALUES($1,'h-trunc','http','https://fence.example.test')`, e.s.teamID)
-	before := e.fence()
-	tx, err := e.conn().Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
+// Gap G-1 (closed by migration 0032): TRUNCATE fires no row-level trigger, so a TRUNCATE of
+// a fenced table used to remove Plan-vector facts without moving any fence. The
+// statement-level kubron_fence_truncate trigger now advances every Organization fence in the
+// same transaction, fails closed on a missing fence row, and TRUNCATE of the fence table
+// itself is rejected.
+var fencedTruncateTables = []string{
+	"target_groups", "autonomy_heads", "clusters", "users", "teams", "memberships", "group_mappings",
+	"helm_repositories", "cluster_credentials", "argo_tokens", "principal_credentials", "technical_identities",
+	"identity_credential_bindings", "authorization_grants", "authorization_delegations",
+}
+
+func TestOrganizationRevisionFenceTruncateInventory(t *testing.T) {
+	e := newFenceEnv(t, "truncinv", nil)
+	var missing []string
+	for _, table := range fencedTruncateTables {
+		var n int
+		if err := e.s.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_trigger WHERE tgrelid=$1::regclass AND NOT tgisinternal AND tgfoid='kubron_fence_truncate'::regproc AND (tgtype & 32)=32 AND (tgtype & 1)=0`, table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			missing = append(missing, table)
+		}
 	}
-	if _, err := tx.Exec(ctx, `TRUNCATE helm_repositories`); err != nil {
-		_ = tx.Rollback(ctx)
-		t.Fatalf("TRUNCATE is now rejected (%v): the gap appears closed; update the inventory and invert this test", err)
+	if len(missing) > 0 {
+		t.Fatalf("fenced tables without a statement-level TRUNCATE fence trigger: %v", missing)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
+}
+
+// Every fenced table, run as writer-first / plan-first / fence-missing like the row writers.
+func TestOrganizationRevisionFenceTruncateMatrix(t *testing.T) {
+	for i, table := range fencedTruncateTables {
+		table := table
+		runFenceScenario(t, 100+i, fenceScenario{
+			name: "truncate/" + table,
+			write: func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
+				_, err := tx.Exec(ctx, `TRUNCATE `+table+` CASCADE`)
+				return err
+			},
+		}, true)
 	}
-	if after := e.fence(); after != before {
-		t.Fatalf("TRUNCATE now advances the fence (%d -> %d): the gap appears closed; update the inventory and invert this test", before, after)
+}
+
+func TestOrganizationRevisionFenceTruncateOfFenceTableIsRejected(t *testing.T) {
+	e := newFenceEnv(t, "truncfence", nil)
+	for _, stmt := range []string{`TRUNCATE organization_revision_fences`, `TRUNCATE organizations CASCADE`} {
+		before := e.fence()
+		_, err := e.conn().Exec(context.Background(), stmt)
+		if stmt == `TRUNCATE organization_revision_fences` && pgCode(err) != "23514" {
+			t.Fatalf("%s = %v, want 23514", stmt, err)
+		}
+		if after := e.fence(); after < before {
+			t.Fatalf("%s reset the fence: %d -> %d", stmt, before, after)
+		}
+	}
+	var n int
+	if err := e.s.pool.QueryRow(context.Background(), `SELECT count(*) FROM organization_revision_fences`).Scan(&n); err != nil || n == 0 {
+		t.Fatalf("fence rows were destroyed: n=%d err=%v", n, err)
 	}
 }

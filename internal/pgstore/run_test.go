@@ -309,8 +309,8 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 31 {
-		t.Fatalf("expected active migrations 0001..0031, got %d migrations", len(migrations))
+	if len(migrations) != 32 {
+		t.Fatalf("expected active migrations 0001..0032, got %d migrations", len(migrations))
 	}
 	var runName, runUp, runDown string
 	var organizationClusterName, organizationClusterUp, organizationClusterDown string

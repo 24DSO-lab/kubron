@@ -202,7 +202,11 @@ func mustExecFence(t *testing.T, q fenceExecer, sql string, args ...any) {
 }
 
 // runFenceScenario executes the three independent-connection checks for one writer.
-func runFenceScenario(t *testing.T, i int, sc fenceScenario) {
+//
+// tableLockWait: the writer needs ACCESS EXCLUSIVE on a table that CommitPlan's validation
+// reads (ACCESS SHARE held until commit), so in plan-first it may queue behind CommitPlan at
+// the table lock instead of the fence row. It is still serialized behind the Plan commit.
+func runFenceScenario(t *testing.T, i int, sc fenceScenario, tableLockWait bool) {
 	sfx := fmt.Sprintf("s%02d", i)
 	t.Run(sc.name+"/writer-first", func(t *testing.T) {
 		e := newFenceEnv(t, sfx, sc.prepare)
@@ -285,7 +289,11 @@ func runFenceScenario(t *testing.T, i int, sc fenceScenario) {
 				t.Fatalf("writer passed CommitPlan's fence (returned: %v)", early)
 			default:
 			}
-			pid, ok := waiterOnFenceBehind(t, obs, planPID)
+			wait := waiterOnFenceBehind
+			if tableLockWait {
+				wait = waiterBehind
+			}
+			pid, ok := wait(t, obs, planPID)
 			return ok && pid == writerPID
 		})
 		select {
@@ -356,7 +364,7 @@ func runFenceScenario(t *testing.T, i int, sc fenceScenario) {
 
 func TestOrganizationRevisionFenceInsertDeleteCascadeMatrix(t *testing.T) {
 	for i, sc := range fenceCoverageScenarios() {
-		runFenceScenario(t, i, sc)
+		runFenceScenario(t, i, sc, false)
 	}
 }
 
