@@ -170,13 +170,12 @@ The processor is a Web-runtime supervisor around existing Lane A and Lane D serv
 
 1. Poll/claim a bounded number of `accepted` or lease-expired `processing` receipts through Lane A Inbox.
 2. Verify claim snapshot and fencing epoch; re-check Source enabled/current revision and processor-principal trust.
-3. Pass the immutable `ProcessingContext` to Lane D's Autonomous Plan application service. Lane D owns Autonomous Plan construction through the existing trusted facts resolver and the normal Draft → Commit flow, including exact target resolution and ownership verification. Lane E must not implement target selection/resolution or make an independent target-ownership decision; it only composes and injects the required trusted resolver dependencies. Never accept tenant, cluster, namespace, name, Action or identity as authorization from event JSON.
-4. Invoke the Lane D Autonomous Plan application service with that unchanged `ProcessingContext` and the deterministic Plan idempotency key; do not resolve or substitute a target in the processor.
-5. Persist/resolve Plan commit receipt by the same key. On unknown commit, read back; do not create a new Plan key.
-6. Call Lane D's dedicated Autonomous Run creation service with committed Plan ID+digest, processor principal, receipt and deterministic Run key.
-7. Persist/resolve Run receipt by the same key.
-8. Mark inbox terminal only through the Lane A fenced completion/rejection operation, linking Plan/Run IDs and safe reason code.
-9. If a stage outcome is unknown, leave the receipt recoverable/in-progress and reconcile by readback. Never mark completed on timeout, never turn Unknown into retryable external dispatch.
+3. Invoke Lane D's Autonomous Plan application service with the immutable `ProcessingContext` unchanged and the deterministic Plan idempotency key. Lane D owns Autonomous Plan construction through the existing trusted facts resolver and the normal Draft → Commit flow, including exact target resolution and ownership verification. Lane E only composes and injects the required trusted resolver dependencies; it must not implement target selection/resolution or make an independent target-ownership decision. Never accept tenant, cluster, namespace, name, Action or identity as authorization from event JSON.
+4. Persist/resolve Plan commit receipt by the same key. On unknown commit, read back; do not create a new Plan key.
+5. Call Lane D's dedicated Autonomous Run creation service with committed Plan ID+digest, processor principal, receipt and deterministic Run key.
+6. Persist/resolve Run receipt by the same key.
+7. Mark inbox terminal only through the Lane A fenced completion/rejection operation, linking Plan/Run IDs and safe reason code.
+8. If a stage outcome is unknown, leave the receipt recoverable/in-progress and reconcile by readback. Never mark completed on timeout, never turn Unknown into retryable external dispatch.
 
 The Plan, Run and inbox completion are separate idempotent transactions; do not pretend they form one distributed transaction. Each stage must be independently replay-safe and stable-keyed. No direct Runner invocation from the processor.
 
