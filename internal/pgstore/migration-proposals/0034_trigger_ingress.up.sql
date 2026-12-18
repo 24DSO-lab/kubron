@@ -186,8 +186,15 @@ CREATE TRIGGER trigger_inbox_insert_guard
     BEFORE INSERT ON trigger_inbox
     FOR EACH ROW EXECUTE FUNCTION kubron_trigger_inbox_insert_guard();
 
--- TRUNCATE does not fire row triggers; migration 0032 installed kubron_fence_truncate() for
--- the other fenced tables, and trigger_sources joins them here.
+-- TRUNCATE does not fire row triggers. Migration 0032 installed kubron_fence_truncate() for the
+-- other fenced tables and trigger_sources joins them here (this proposal owns the trigger).
 CREATE TRIGGER trigger_sources_revision_fence_truncate
     BEFORE TRUNCATE ON trigger_sources
     FOR EACH STATEMENT EXECUTE FUNCTION kubron_fence_truncate();
+
+-- The inbox is the durable receipt/dedup evidence of accepted events: erasing it would let a
+-- replayed event be accepted again. Migration 0033 owns kubron_forbid_truncate_evidence();
+-- this proposal owns the trigger.
+CREATE TRIGGER trigger_inbox_no_truncate
+    BEFORE TRUNCATE ON trigger_inbox
+    FOR EACH STATEMENT EXECUTE FUNCTION kubron_forbid_truncate_evidence();

@@ -309,8 +309,8 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 32 {
-		t.Fatalf("expected active migrations 0001..0032, got %d migrations", len(migrations))
+	if len(migrations) != 33 {
+		t.Fatalf("expected active migrations 0001..0033, got %d migrations", len(migrations))
 	}
 	var runName, runUp, runDown string
 	var organizationClusterName, organizationClusterUp, organizationClusterDown string
@@ -761,9 +761,11 @@ func TestPostgresListRunsRejectsBrokenStepManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(context.Background(), `DELETE FROM durable_steps WHERE step_id=$1`, string(stepID)); err != nil {
-		t.Fatal(err)
-	}
+	withUserTriggersDisabled(t, s, "durable_steps", func() {
+		if _, err := s.pool.Exec(context.Background(), `DELETE FROM durable_steps WHERE step_id=$1`, string(stepID)); err != nil {
+			t.Fatal(err)
+		}
+	})
 	if _, _, err := repo.ListRuns(context.Background(), owner, runDomain.RunFilter{}, runDomain.PageCursor{}, 20); !errors.Is(err, runDomain.ErrUnavailable) {
 		t.Fatalf("ListRuns must reject a Run with a broken Step manifest, got %v", err)
 	}

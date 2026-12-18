@@ -268,6 +268,14 @@ func TestOrganizationRevisionFenceTruncateMatrix(t *testing.T) {
 		table := table
 		runFenceScenario(t, 100+i, fenceScenario{
 			name: "truncate/" + table,
+			// This matrix proves the Revision Fence (G-1, migration 0032) in isolation. The
+			// CASCADE of some of these tables reaches immutable evidence, which migration 0033
+			// (G-2) rejects on its own; lift only that second protection for this store so the
+			// fence trigger is what is exercised. G-2 has its own tests
+			// (TestImmutableEvidenceTruncateIsRejectedOnEveryEvidenceTable).
+			prepare: func(t *testing.T, _ context.Context, s *Store, _ plan.Plan, _ string) {
+				liftEvidenceTruncateGuards(t, s)
+			},
 			write: func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
 				_, err := tx.Exec(ctx, `TRUNCATE `+table+` CASCADE`)
 				return err
@@ -356,6 +364,17 @@ func TestOrganizationRevisionFenceTruncateCoversEveryRowFencedTable(t *testing.T
 		}
 		if !found {
 			t.Errorf("row-fenced table %q is missing from the TRUNCATE matrix input fencedTruncateTables", table)
+		}
+	}
+}
+
+// liftEvidenceTruncateGuards disables the migration-0033 / Trigger Ingress TRUNCATE guards on
+// the given (disposable) test store.
+func liftEvidenceTruncateGuards(t *testing.T, s *Store) {
+	t.Helper()
+	for _, table := range append(append([]string{}, evidenceTruncateTables...), "trigger_inbox") {
+		if _, err := s.pool.Exec(context.Background(), `ALTER TABLE `+table+` DISABLE TRIGGER `+table+`_no_truncate`); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

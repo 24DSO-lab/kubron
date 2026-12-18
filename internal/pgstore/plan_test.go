@@ -308,7 +308,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 		CanonicalizationVersion: plan.CanonicalizationVersion,
 		Operation: plan.OperationPayload{
 			Operation: plan.OperationRef{ID: "op.test", Version: 1},
-			Actions: pgFixtureActions(),
+			Actions:   pgFixtureActions(),
 		},
 		CatalogVersion: plan.Digest([]byte("catalog")),
 		Target: plan.TargetBinding{

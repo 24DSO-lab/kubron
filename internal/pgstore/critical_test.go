@@ -16,13 +16,10 @@ import (
 
 func TestCriticalRecorderContract(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
-	ctx := context.Background()
 	criticaltest.Run(t, func(t *testing.T) audit.CriticalRecorder {
 		// The Plan persistence migration adds restrictive FKs from both Plan tables
 		// to the original Critical Audit intent. Truncate the complete dependent set.
-		if _, err := s.pool.Exec(ctx, `TRUNCATE trigger_source_rate_limits, trigger_inbox, trigger_sources, plan_approval_idempotency, plan_approval_events, plan_idempotency, committed_plans, critical_outcomes, critical_intents`); err != nil {
-			t.Fatal(err)
-		}
+		resetEvidenceTables(t, s, `trigger_source_rate_limits, trigger_inbox, trigger_sources, plan_approval_idempotency, plan_approval_events, plan_idempotency, committed_plans, critical_outcomes, critical_intents`)
 		return s.CriticalRecorder()
 	})
 }

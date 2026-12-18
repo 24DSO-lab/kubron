@@ -16,7 +16,9 @@ DROP TRIGGER IF EXISTS technical_identities_revision_fence_truncate ON technical
 DROP TRIGGER IF EXISTS identity_credential_bindings_revision_fence_truncate ON identity_credential_bindings;
 DROP TRIGGER IF EXISTS authorization_grants_revision_fence_truncate ON authorization_grants;
 DROP TRIGGER IF EXISTS authorization_delegations_revision_fence_truncate ON authorization_delegations;
-DROP TRIGGER IF EXISTS trigger_sources_revision_fence_truncate ON trigger_sources; -- installed by the Trigger Ingress proposal when applied
+-- Objects of later migrations that depend on kubron_fence_truncate() (the Trigger Ingress
+-- trigger_sources trigger) are NOT dropped here: they must be rolled back first, and the
+-- DROP FUNCTION below fails loudly if they were not.
 DROP TRIGGER IF EXISTS organization_revision_fences_no_truncate ON organization_revision_fences;
 DROP FUNCTION IF EXISTS kubron_fence_forbid_truncate();
 DROP FUNCTION IF EXISTS kubron_fence_truncate();

@@ -183,7 +183,9 @@ var planSideTampers = []struct {
 		})
 	}},
 	{"step-row-removed", func(t *testing.T, s *Store, _ runDomain.RunID, stepID runDomain.StepID, _ string) {
-		mustExecRead(t, s, `DELETE FROM durable_steps WHERE step_id=$1`, string(stepID))
+		withUserTriggersDisabled(t, s, "durable_steps", func() {
+			mustExecRead(t, s, `DELETE FROM durable_steps WHERE step_id=$1`, string(stepID))
+		})
 	}},
 }
 

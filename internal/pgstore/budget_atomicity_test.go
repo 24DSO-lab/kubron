@@ -604,9 +604,11 @@ func TestActionAttemptReservationRequiresExistingDurableAttemptAndBindsFullKey(t
 	e := newBudgetEnv(t)
 	ctx := context.Background()
 	cmd := e.attempts(t, "action-attempts", 3, "attempt-must-exist")
-	if _, err := e.s.pool.Exec(ctx, `DELETE FROM durable_attempts WHERE attempt_id=$1 AND step_id=$2`, cmd.KeyBase.AttemptID, cmd.KeyBase.StepID); err != nil {
-		t.Fatal(err)
-	}
+	withUserTriggersDisabled(t, e.s, "durable_attempts", func() {
+		if _, err := e.s.pool.Exec(ctx, `DELETE FROM durable_attempts WHERE attempt_id=$1 AND step_id=$2`, cmd.KeyBase.AttemptID, cmd.KeyBase.StepID); err != nil {
+			t.Fatal(err)
+		}
+	})
 	if _, err := e.repo.Reserve(ctx, cmd); !errors.Is(err, guardrails.ErrInvalid) {
 		t.Fatalf("reservation accepted an Attempt that does not exist durably: %v", err)
 	}
