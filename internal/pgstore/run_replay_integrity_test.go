@@ -536,7 +536,11 @@ func TestPostgresClaimStepReplayRevalidatesCurrentState(t *testing.T) {
 	}
 	forgeReceipt := func(name string, path []string, value string) tamperCase {
 		return tamperCase{"forged-receipt/" + name, func(t *testing.T, f replayFixture) {
-			mustExecRead(t, f.s, `UPDATE durable_run_commands SET receipt=jsonb_set(receipt,$1::text[],$2::jsonb) WHERE command_id='claim-replay'`, path, value)
+			// durable_run_commands is append-only evidence (migration 0033), so a forged
+			// receipt can only come from a privileged writer that bypasses the guards.
+			withUserTriggersDisabled(t, f.s, "durable_run_commands", func() {
+				mustExecRead(t, f.s, `UPDATE durable_run_commands SET receipt=jsonb_set(receipt,$1::text[],$2::jsonb) WHERE command_id='claim-replay'`, path, value)
+			})
 		}}
 	}
 	forgeries := []tamperCase{
