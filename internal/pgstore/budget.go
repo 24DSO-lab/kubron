@@ -17,7 +17,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 // BudgetRepositories is the PostgreSQL/Web authoritative budget ledger. It reuses
@@ -40,6 +44,75 @@ func (r *BudgetRepositories) Reserve(ctx context.Context, cmd guardrails.Reserva
 		return guardrails.ReservationReceipt{}, mapBudgetError(err)
 	}
 	return out, nil
+}
+
+// ReserveInTransactionAtDatabaseTime ignores caller time and derives the budget
+// window from PostgreSQL clock_timestamp(). It re-reads the clock after budget row
+// locks are acquired; if a fixed/calendar window boundary was crossed, the savepoint
+// is rolled back and the caller must retry. Lane D must still perform its final
+// time-window check with ReadDatabaseTimeTx after Run/Step locks.
+func (r *BudgetRepositories) ReserveInTransactionAtDatabaseTime(ctx context.Context, tx pgx.Tx, cmd guardrails.ReservationCommand) (guardrails.ReservationReceipt, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || tx == nil || cmd.KeyBase.Owner.OrganizationID != r.s.orgID {
+		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
+	}
+	cmd.At = now.UTC()
+	for i := range cmd.Charges {
+		window, err := guardrails.ResolveBudgetWindow(cmd.Charges[i].Rule, cmd.At)
+		if err != nil {
+			return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
+		}
+		cmd.Charges[i].Window = window
+	}
+	if cmd.Validate() != nil {
+		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
+	}
+	var out guardrails.ReservationReceipt
+	err := inSavepoint(ctx, tx, func(sp pgx.Tx) error {
+		var err error
+		out, err = r.reserve(ctx, sp, cmd)
+		if err != nil {
+			return err
+		}
+		var after time.Time
+		if err := sp.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&after); err != nil {
+			return guardrails.ErrUnavailable
+		}
+		if after.Before(cmd.At) {
+			return guardrails.ErrConflict
+		}
+		for _, charge := range cmd.Charges {
+			window, err := guardrails.ResolveBudgetWindow(charge.Rule, after.UTC())
+			if err != nil || window != charge.Window {
+				return guardrails.ErrConflict
+			}
+			if charge.Impact != nil && charge.Impact.Validate(charge.Rule, after.UTC()) != nil {
+				return guardrails.ErrInvalid
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return guardrails.ReservationReceipt{}, mapBudgetError(err)
+	}
+	return out, nil
+}
+
+// ReadDatabaseTimeTx returns PostgreSQL's UTC wall clock inside the caller-owned
+// transaction. Call it only after all decision-relevant advisory, revision-fence,
+// budget, Run, Step and Attempt locks have been acquired.
+func ReadDatabaseTimeTx(ctx context.Context, tx pgx.Tx) (time.Time, error) {
+	if tx == nil {
+		return time.Time{}, guardrails.ErrInvalid
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, guardrails.ErrUnavailable
+	}
+	return now.UTC(), nil
 }
 
 // ReserveInTransaction participates in a caller-owned transaction. Lane D uses it
@@ -67,7 +140,6 @@ func (r *BudgetRepositories) ReserveInTransaction(ctx context.Context, tx pgx.Tx
 
 func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardrails.ReservationCommand) (guardrails.ReservationReceipt, error) {
 	runOwner := cmd.KeyBase.Owner
-	runScopeKey := budgetOwnerKey(runOwner.Kind, runOwner.OrganizationID, runOwner.TeamID)
 	targetDigest, err := cmd.Target.Digest()
 	if err != nil {
 		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
@@ -75,21 +147,52 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 	charges := append([]guardrails.BudgetCharge(nil), cmd.Charges...)
 	sort.Slice(charges, func(i, j int) bool { return budgetChargeKey(charges[i]) < budgetChargeKey(charges[j]) })
 	out := guardrails.ReservationReceipt{}
+	runOwner, ownerErr := durableBudgetRunOwner(ctx, tx, cmd.KeyBase.OrganizationID, cmd.KeyBase.RunID)
+	if ownerErr != nil {
+		return guardrails.ReservationReceipt{}, ownerErr
+	}
+	runScopeKey := budgetOwnerKey(runOwner.Kind, runOwner.OrganizationID, runOwner.TeamID)
+	if cmd.KeyBase.RunOwner != (autonomy.OwnerScope{}) && cmd.KeyBase.RunOwner != runOwner {
+		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
+	}
+	baseKey := cmd.KeyBase
+	baseKey.RunOwner = runOwner
 	keys := make([]guardrails.ReservationKey, len(charges))
 	existing := 0
 	for i, c := range charges {
-		keys[i] = reservationKey(cmd.KeyBase, c.Rule)
+		keys[i] = reservationKey(baseKey, c.Rule, cmd.Action, targetDigest)
+		// The durable idempotency key excludes Action and target so reusing the
+		// same logical Attempt with changed request facts is rejected, not treated
+		// as a second independent reservation.
+		var priorKey string
+		idempotencyErr := tx.QueryRow(ctx, `SELECT reservation_key FROM autonomy_budget_reservations WHERE idempotency_key=$1 FOR UPDATE`, keys[i].IdempotencyDigest()).Scan(&priorKey)
+		if idempotencyErr == nil && priorKey != keys[i].Digest() {
+			return guardrails.ReservationReceipt{}, guardrails.ErrConflict
+		}
+		if idempotencyErr != nil && !errors.Is(idempotencyErr, pgx.ErrNoRows) {
+			return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
+		}
 		var row guardrails.Reservation
 		found, e := loadBudgetReservation(ctx, tx, keys[i], true, &row)
 		if e != nil && !errors.Is(e, guardrails.ErrNotFound) {
 			return guardrails.ReservationReceipt{}, e
 		}
 		if found {
-			existing++
-			if row.Action != cmd.Action || row.PolicyRevision != cmd.PolicyRevision || row.Amount != c.Amount || row.TargetDigest != targetDigest || row.Rule != c.Rule || !row.Window.StartUTC.Equal(c.Window.StartUTC) || !row.Window.EndUTC.Equal(c.Window.EndUTC) {
+			if row.Action != cmd.Action || row.PolicyRevision != cmd.PolicyRevision || row.Amount != c.Amount || row.TargetDigest != targetDigest || row.Rule != c.Rule ||
+				!row.Window.StartUTC.Equal(c.Window.StartUTC) || !row.Window.EndUTC.Equal(c.Window.EndUTC) || row.Window.TimeZone != c.Window.TimeZone || row.Window.TzdataID != c.Window.TzdataID {
 				return guardrails.ReservationReceipt{}, guardrails.ErrConflict
 			}
+			if c.Rule.Dimension == autonomy.BudgetActionAttempts {
+				if err := validateDurableAttemptIdentity(ctx, tx, keys[i], cmd.Target); err != nil {
+					return guardrails.ReservationReceipt{}, err
+				}
+			}
+			existing++
 			out.Reservations = append(out.Reservations, row)
+		} else if c.Rule.Dimension == autonomy.BudgetActionAttempts {
+			if err := validateDurableAttemptIdentity(ctx, tx, keys[i], cmd.Target); err != nil {
+				return guardrails.ReservationReceipt{}, err
+			}
 		}
 	}
 	if existing > 0 {
@@ -122,7 +225,7 @@ func (r *BudgetRepositories) reserve(ctx context.Context, tx pgx.Tx, cmd guardra
 			return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
 		}
 		var insertedID string
-		e = tx.QueryRow(ctx, `INSERT INTO autonomy_budget_reservations(reservation_id,reservation_key,organization_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,run_owner_kind,run_owner_org_id,run_owner_team_id,run_owner_scope_key,plan_id,plan_digest,run_id,step_id,attempt_id,budget_id,budget_revision,dimension,action_id,action_version,target_digest,policy_revision,amount,window_start,window_end,window_timezone,window_tzdata_id,state,charged,rule_snapshot,audit_ref,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31::jsonb,$32,$33,$33) ON CONFLICT (reservation_key) DO NOTHING RETURNING reservation_id`, id, key.Digest(), cmd.KeyBase.OrganizationID, string(c.Rule.Owner.Kind), c.Rule.Owner.OrganizationID, c.Rule.Owner.TeamID, ownerKey, string(runOwner.Kind), runOwner.OrganizationID, runOwner.TeamID, runScopeKey, cmd.KeyBase.PlanID, cmd.PlanDigest, cmd.KeyBase.RunID, cmd.KeyBase.StepID, cmd.KeyBase.AttemptID, c.Rule.ID, int64(c.Rule.Revision), string(c.Rule.Dimension), cmd.Action.ID, int64(cmd.Action.Version), targetDigest, int64(cmd.PolicyRevision), int64(c.Amount), window.StartUTC, window.EndUTC, window.TimeZone, window.TzdataID, string(state), charged, string(ruleJSON), cmd.AuditRef, cmd.At.UTC()).Scan(&insertedID)
+		e = tx.QueryRow(ctx, `INSERT INTO autonomy_budget_reservations(reservation_id,reservation_key,idempotency_key,organization_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,run_owner_kind,run_owner_org_id,run_owner_team_id,run_owner_scope_key,plan_id,plan_digest,run_id,step_id,attempt_id,budget_id,budget_revision,dimension,action_id,action_version,target_digest,policy_revision,amount,window_start,window_end,window_timezone,window_tzdata_id,state,charged,rule_snapshot,audit_ref,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32::jsonb,$33,$34,$34) ON CONFLICT DO NOTHING RETURNING reservation_id`, id, key.Digest(), key.IdempotencyDigest(), cmd.KeyBase.OrganizationID, string(c.Rule.Owner.Kind), c.Rule.Owner.OrganizationID, c.Rule.Owner.TeamID, ownerKey, string(runOwner.Kind), runOwner.OrganizationID, runOwner.TeamID, runScopeKey, cmd.KeyBase.PlanID, cmd.PlanDigest, cmd.KeyBase.RunID, cmd.KeyBase.StepID, cmd.KeyBase.AttemptID, c.Rule.ID, int64(c.Rule.Revision), string(c.Rule.Dimension), cmd.Action.ID, int64(cmd.Action.Version), targetDigest, int64(cmd.PolicyRevision), int64(c.Amount), window.StartUTC, window.EndUTC, window.TimeZone, window.TzdataID, string(state), charged, string(ruleJSON), cmd.AuditRef, cmd.At.UTC()).Scan(&insertedID)
 		if errors.Is(e, pgx.ErrNoRows) {
 			conflicts++
 			var prior guardrails.Reservation
@@ -192,6 +295,7 @@ func (r *BudgetRepositories) settle(ctx context.Context, tx pgx.Tx, cmd guardrai
 			return guardrails.ReservationReceipt{}, guardrails.ErrNotFound
 		}
 	}
+	changedCount := 0
 	for _, row := range rows {
 		if cmd.At.Before(row.UpdatedAt) {
 			return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
@@ -201,6 +305,7 @@ func (r *BudgetRepositories) settle(ctx context.Context, tx pgx.Tx, cmd guardrai
 			out.Reservations = append(out.Reservations, row)
 			continue
 		}
+		changedCount++
 		if e := settleBudgetUsage(ctx, tx, row, next, cmd); e != nil {
 			return guardrails.ReservationReceipt{}, e
 		}
@@ -216,23 +321,44 @@ func (r *BudgetRepositories) settle(ctx context.Context, tx pgx.Tx, cmd guardrai
 		out.Reservations = append(out.Reservations, row)
 	}
 	guardrails.SortReservations(out.Reservations)
+	// Replayed is true only when every requested reservation was already in the
+	// requested terminal/intermediate state. A mixed command is a fresh transition.
+	out.Replayed = changedCount == 0
 	return out, nil
 }
 
+// AttemptConsumptionOutcome describes the transaction-local result of consuming
+// Action-attempt reservations. Unknown is reserved for a caller whose transaction
+// commit acknowledgement is ambiguous; it must never be treated as Fresh.
+type AttemptConsumptionOutcome uint8
+
+const (
+	AttemptConsumptionFresh AttemptConsumptionOutcome = iota + 1
+	AttemptConsumptionReplay
+	AttemptConsumptionUnknown
+)
+
 // ConsumeAttemptInTransaction is the narrow Lane D dispatch-boundary handoff. The
-// caller samples trusted DB time after its Kill Switch/security/budget locks and passes
-// that instant; this method consumes only exact Action-attempt reservations.
-func (r *BudgetRepositories) ConsumeAttemptInTransaction(ctx context.Context, tx pgx.Tx, keys []guardrails.ReservationKey, at time.Time, evidenceRef string) error {
+// returned outcome describes the settlement inside tx, not its eventual commit.
+// The caller MUST commit before Runner.Invoke; a failed/ambiguous commit is Unknown,
+// never Fresh. Replay is acknowledgement only and MUST NOT dispatch again.
+func (r *BudgetRepositories) ConsumeAttemptInTransaction(ctx context.Context, tx pgx.Tx, keys []guardrails.ReservationKey, at time.Time, evidenceRef string) (AttemptConsumptionOutcome, error) {
 	if len(keys) == 0 || at.IsZero() || evidenceRef == "" {
-		return guardrails.ErrInvalid
+		return 0, guardrails.ErrInvalid
 	}
 	for _, key := range keys {
 		if key.Dimension != autonomy.BudgetActionAttempts {
-			return guardrails.ErrInvalid
+			return 0, guardrails.ErrInvalid
 		}
 	}
-	_, err := r.SettleInTransaction(ctx, tx, guardrails.SettlementCommand{Keys: keys, Kind: guardrails.SettlementDispatchCommitted, At: at, EvidenceRef: evidenceRef})
-	return err
+	receipt, err := r.SettleInTransaction(ctx, tx, guardrails.SettlementCommand{Keys: keys, Kind: guardrails.SettlementDispatchCommitted, At: at, EvidenceRef: evidenceRef})
+	if err != nil {
+		return 0, err
+	}
+	if receipt.Replayed {
+		return AttemptConsumptionReplay, nil
+	}
+	return AttemptConsumptionFresh, nil
 }
 
 func (r *BudgetRepositories) Get(ctx context.Context, keys []guardrails.ReservationKey) (guardrails.ReservationReceipt, error) {
@@ -278,6 +404,200 @@ func (r *BudgetRepositories) Settle(ctx context.Context, cmd guardrails.Settleme
 		return guardrails.ReservationReceipt{}, mapBudgetError(err)
 	}
 	return out, nil
+}
+
+// validateDurableAttemptIdentity prevents reservations against a future/guessed
+// Attempt ID. The Attempt row is immutable and must already exist in the caller's
+// transaction; the read is deliberately non-locking so Budget -> Run -> Step ->
+// Attempt remains the global lock order.
+func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrails.ReservationKey, requested guardrails.TargetIdentity) error {
+	if tx == nil || key.RunOwner.Validate() != nil || requested.Validate() != nil ||
+		key.OrganizationID != key.RunOwner.OrganizationID || key.PlanDigest == "" {
+		return guardrails.ErrInvalid
+	}
+	var existingReservation bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM autonomy_budget_reservations WHERE reservation_key=$1)`, key.Digest()).Scan(&existingReservation); err != nil {
+		return guardrails.ErrUnavailable
+	}
+	kind, team := string(key.RunOwner.Kind), key.RunOwner.TeamID
+	var planRaw []byte
+	err := tx.QueryRow(ctx, `SELECT document FROM committed_plans
+		WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4`,
+		key.RunOwner.OrganizationID, kind, team, key.PlanID).Scan(&planRaw)
+	if err != nil {
+		return guardrails.ErrInvalid
+	}
+	committed, err := decodePlan(planRaw)
+	if err != nil || !committed.Owner.Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) ||
+		committed.Owner.OrganizationID != key.OrganizationID || committed.ID != key.PlanID || committed.Digest != key.PlanDigest {
+		return guardrails.ErrInvalid
+	}
+
+	scopeKey := budgetOwnerKey(key.RunOwner.Kind, key.RunOwner.OrganizationID, key.RunOwner.TeamID)
+	var runRaw, stepRaw, attemptRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2`, scopeKey, key.RunID).Scan(&runRaw); err != nil {
+		return guardrails.ErrInvalid
+	}
+	var runSnapshot runDomain.RunSnapshot
+	if json.Unmarshal(runRaw, &runSnapshot) != nil {
+		return guardrails.ErrInvalid
+	}
+	run, err := runDomain.RestoreRun(runSnapshot)
+	if err != nil || !run.Owner().Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) || run.ID() != runDomain.RunID(key.RunID) ||
+		run.PlanID() != key.PlanID || string(run.PlanDigest()) != key.PlanDigest ||
+		!containsRunStep(run.StepIDs(), runDomain.StepID(key.StepID)) {
+		return guardrails.ErrInvalid
+	}
+	rows, err := tx.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`, scopeKey, key.RunID)
+	if err != nil {
+		return guardrails.ErrInvalid
+	}
+	var allSteps []runDomain.Step
+	for rows.Next() {
+		var raw []byte
+		if rows.Scan(&raw) != nil {
+			rows.Close()
+			return guardrails.ErrInvalid
+		}
+		decoded, decodeErr := decodeStep(raw)
+		if decodeErr != nil {
+			rows.Close()
+			return guardrails.ErrInvalid
+		}
+		allSteps = append(allSteps, decoded)
+	}
+	rows.Close()
+	// Full Run validation (manifest, committed Plan, TargetSnapshot, every Step/Action and,
+	// for rollout-bound Runs, the complete Rollout Binding) before any reservation.
+	if rows.Err() != nil || validateRunSnapshots(ctx, tx, run, allSteps) != nil {
+		return guardrails.ErrInvalid
+	}
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3`,
+		scopeKey, key.RunID, key.StepID).Scan(&stepRaw); err != nil {
+		return guardrails.ErrInvalid
+	}
+	var stepSnapshot runDomain.StepSnapshot
+	if json.Unmarshal(stepRaw, &stepSnapshot) != nil {
+		return guardrails.ErrInvalid
+	}
+	step, err := runDomain.RestoreStep(stepSnapshot)
+	if err != nil || !step.Owner().Equal(plan.OwnerScope{Kind: plan.OwnerKind(key.RunOwner.Kind), OrganizationID: key.RunOwner.OrganizationID, TeamID: key.RunOwner.TeamID}) || step.RunID() != run.ID() ||
+		step.ID() != runDomain.StepID(key.StepID) || step.Ordinal() >= uint32(len(committed.Payload.Operation.Actions)) {
+		return guardrails.ErrInvalid
+	}
+	action := committed.Payload.Operation.Actions[step.Ordinal()]
+	if action.Action.ID != key.Action.ID || action.Action.Version != key.Action.Version ||
+		step.ActionID() != action.Action.ID || step.ActionVersion() != action.Action.Version ||
+		step.InputDigest() != runDomain.Digest(action.InputDigest) {
+		return guardrails.ErrInvalid
+	}
+	if !actionTargetFieldsMatch(action, requested.ClusterID, requested.APIGroup, requested.APIVersion,
+		requested.Kind, requested.APIResource, requested.Namespace, requested.Name, requested.UID) {
+		return guardrails.ErrInvalid
+	}
+	if validateCommittedStepIdentity(committed, action, step) != nil {
+		return guardrails.ErrInvalid
+	}
+	if _, bindingErr := validateDurableRolloutBinding(ctx, tx, run, allSteps, step.ID()); bindingErr != nil {
+		return guardrails.ErrInvalid
+	}
+	if step.TargetBindingRef() != committed.Payload.Target.SnapshotRef ||
+		string(step.TargetBindingDigest()) != committed.Payload.Target.SnapshotDigest ||
+		step.ClusterID() != requested.ClusterID {
+		return guardrails.ErrInvalid
+	}
+
+	// Resolve the exact immutable TargetSnapshot named by the committed Plan. A digest
+	// match is necessary but never substitutes for comparing all eight identity fields.
+	var snapshotRaw []byte
+	var snapshotID, groupID, ownerKind, ownerOrg, ownerTeam string
+	var groupRevision int64
+	if err := tx.QueryRow(ctx, `SELECT id,group_id,group_revision,owner_kind,owner_org_id,owner_team_id,doc FROM target_snapshots WHERE id=$1`,
+		committed.Payload.Target.SnapshotRef).Scan(&snapshotID, &groupID, &groupRevision, &ownerKind, &ownerOrg, &ownerTeam, &snapshotRaw); err != nil {
+		return guardrails.ErrInvalid
+	}
+	var snapshot target.TargetSnapshot
+	if !strictJSON(snapshotRaw, &snapshot) || snapshot.Validate() != nil ||
+		snapshot.ID != snapshotID || snapshot.ID != committed.Payload.Target.SnapshotRef || snapshot.GroupID != groupID || int64(snapshot.GroupRevision) != groupRevision ||
+		snapshot.GroupID != committed.Payload.Target.TargetGroupID || snapshot.GroupRevision != committed.Payload.Target.TargetGroupRevision ||
+		string(snapshot.Owner.Kind) != ownerKind || snapshot.Owner.OrgID != ownerOrg || snapshot.Owner.TeamID != ownerTeam ||
+		snapshot.Owner.OrgID != key.RunOwner.OrganizationID || string(snapshot.Owner.Kind) != string(key.RunOwner.Kind) ||
+		snapshot.Owner.TeamID != key.RunOwner.TeamID {
+		return guardrails.ErrInvalid
+	}
+	canonical, err := json.Marshal(snapshot.Canonical())
+	if err != nil || plan.Digest(canonical) != committed.Payload.Target.SnapshotDigest {
+		return guardrails.ErrInvalid
+	}
+	matches, selectedMatches := 0, 0
+	for _, resolved := range snapshot.Targets {
+		identity := resolved.Identity
+		if identity.ClusterID == step.ClusterID() && actionTargetFieldsMatch(action, identity.ClusterID, identity.Group, identity.Version,
+			identity.Kind, identity.Resource, identity.Namespace, identity.Name, identity.UID) {
+			selectedMatches++
+			if identity.ClusterID == requested.ClusterID && identity.Group == requested.APIGroup &&
+				identity.Version == requested.APIVersion && identity.Kind == requested.Kind &&
+				identity.Resource == requested.APIResource && identity.Namespace == requested.Namespace &&
+				identity.Name == requested.Name && identity.UID == requested.UID {
+				matches++
+			}
+		}
+	}
+	if matches != 1 || selectedMatches != 1 {
+		return guardrails.ErrInvalid
+	}
+	targetDigest, err := requested.Digest()
+	if err != nil || targetDigest != key.TargetDigest {
+		return guardrails.ErrInvalid
+	}
+
+	// The durable Attempt and its recorded lease reservation must agree on every
+	// identity-bearing field before the first budget reservation is inserted.
+	var attemptNumber, attemptFence, reservedNumber, reservedFence, reservedLeaseRevision int64
+	var attemptIntentAt time.Time
+	var reservationStatus, reservedWorker string
+	err = tx.QueryRow(ctx, `SELECT a.snapshot,a.attempt_number,a.fencing_token,ar.attempt_number,ar.fencing_token,ar.lease_revision,ar.status,ar.worker_id,a.intent_at
+		FROM durable_attempts a
+		JOIN durable_attempt_reservations ar ON ar.step_id=a.step_id AND ar.attempt_id=a.attempt_id
+		WHERE a.attempt_id=$1 AND a.step_id=$2`, key.AttemptID, key.StepID).
+		Scan(&attemptRaw, &attemptNumber, &attemptFence, &reservedNumber, &reservedFence, &reservedLeaseRevision, &reservationStatus, &reservedWorker, &attemptIntentAt)
+	if err != nil {
+		return guardrails.ErrInvalid
+	}
+	var attemptSnapshot runDomain.AttemptSnapshot
+	if json.Unmarshal(attemptRaw, &attemptSnapshot) != nil {
+		return guardrails.ErrInvalid
+	}
+	attempt, err := runDomain.RestoreAttempt(attemptSnapshot)
+	if err != nil || attempt.ID() != runDomain.AttemptID(key.AttemptID) ||
+		attempt.StepID() != step.ID() || int64(attempt.Number()) != attemptNumber ||
+		attempt.ActionID() != action.Action.ID || attempt.ActionVersion() != action.Action.Version ||
+		attempt.InputDigest() != step.InputDigest() || int64(attempt.FencingToken()) != attemptFence ||
+		attemptNumber != reservedNumber || attemptFence != reservedFence || reservationStatus != "recorded" ||
+		reservedWorker != string(attempt.WorkerID()) || !attempt.IntentAt().Equal(attemptIntentAt) {
+		return guardrails.ErrInvalid
+	}
+	if existingReservation {
+		if attempt.Number() > step.Attempt() {
+			return guardrails.ErrInvalid
+		}
+	} else if attempt.Number() != step.Attempt() || string(stepSnapshot.LastAttemptID) != key.AttemptID ||
+		step.State() != runDomain.StepPreconditionCheck || step.Lease().Owner() != attempt.WorkerID() ||
+		step.Lease().FencingToken() != attempt.FencingToken() || int64(step.Lease().Revision()) != reservedLeaseRevision ||
+		attemptFence != int64(step.Lease().FencingToken()) || !attempt.DispatchCommittedAt().IsZero() ||
+		attempt.OutcomeRef() != "" || attempt.VerificationRef() != "" || attempt.ResultCode() != "" {
+		return guardrails.ErrInvalid
+	}
+	return nil
+}
+
+func containsRunStep(ids []runDomain.StepID, wanted runDomain.StepID) bool {
+	for _, id := range ids {
+		if id == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 // usageRowPredicate addresses exactly one autonomy_budget_usage row (its primary key).
@@ -445,7 +765,13 @@ func budgetNextState(row guardrails.Reservation, cmd guardrails.SettlementComman
 			return guardrails.ReservationReleased, true
 		}
 	case guardrails.SettlementUnknown:
-		if row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetActionAttempts || row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetConcurrentRuns {
+		// The committed dispatch boundary consumes an Action attempt even if the
+		// external outcome is unknown. Only held capacity (for example a Run slot)
+		// remains HeldUnknown until terminal reconciliation.
+		if row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetActionAttempts {
+			return guardrails.ReservationConsumed, true
+		}
+		if row.State == guardrails.ReservationReserved && row.Key.Dimension == autonomy.BudgetConcurrentRuns {
 			return guardrails.ReservationHeldUnknown, true
 		}
 	case guardrails.SettlementReconciledDispatched:
@@ -453,9 +779,9 @@ func budgetNextState(row guardrails.Reservation, cmd guardrails.SettlementComman
 			return guardrails.ReservationConsumed, true
 		}
 	case guardrails.SettlementReconciledNotDispatched:
-		if row.State == guardrails.ReservationHeldUnknown && row.Key.Dimension == autonomy.BudgetActionAttempts {
-			return guardrails.ReservationReleased, true
-		}
+		// Once the dispatch transaction committed, an Action attempt is charged
+		// regardless of a later provider reconciliation. Never refund it here.
+
 	case guardrails.SettlementRunTerminal:
 		if (row.State == guardrails.ReservationReserved || row.State == guardrails.ReservationHeldUnknown || row.State == guardrails.ReservationConsumed) && row.Key.Dimension == autonomy.BudgetConcurrentRuns {
 			return guardrails.ReservationReleased, true
@@ -467,12 +793,22 @@ func budgetNextState(row guardrails.Reservation, cmd guardrails.SettlementComman
 func loadBudgetReservation(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, key guardrails.ReservationKey, lock bool, out *guardrails.Reservation) (bool, error) {
-	query := `SELECT reservation_id,action_id,action_version,target_digest,policy_revision,amount,window_start,window_end,window_timezone,window_tzdata_id,state,charged,audit_ref,created_at,updated_at,rule_snapshot FROM autonomy_budget_reservations WHERE reservation_key=$1`
+	query := `SELECT reservation_id,organization_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,
+		run_owner_kind,run_owner_org_id,run_owner_team_id,run_owner_scope_key,plan_id,plan_digest,run_id,step_id,attempt_id,
+		budget_id,budget_revision,dimension,action_id,action_version,target_digest,policy_revision,amount,
+		window_start,window_end,window_timezone,window_tzdata_id,state,charged,audit_ref,created_at,updated_at,rule_snapshot
+		FROM autonomy_budget_reservations WHERE reservation_key=$1`
 	if lock {
 		query += " FOR UPDATE"
 	}
 	var ruleJSON []byte
-	err := q.QueryRow(ctx, query, key.Digest()).Scan(&out.ID, &out.Action.ID, &out.Action.Version, &out.TargetDigest, &out.PolicyRevision, &out.Amount, &out.Window.StartUTC, &out.Window.EndUTC, &out.Window.TimeZone, &out.Window.TzdataID, &out.State, &out.Charged, &out.AuditRef, &out.CreatedAt, &out.UpdatedAt, &ruleJSON)
+	var organizationID, ownerKind, ownerOrg, ownerTeam, ownerScope, runOwnerKind, runOwnerOrg, runOwnerTeam, runOwnerScope string
+	var planID, planDigest, runID, stepID, attemptID, budgetID, dimension, actionID string
+	var budgetRevision, actionVersion int64
+	err := q.QueryRow(ctx, query, key.Digest()).Scan(&out.ID, &organizationID, &ownerKind, &ownerOrg, &ownerTeam, &ownerScope,
+		&runOwnerKind, &runOwnerOrg, &runOwnerTeam, &runOwnerScope, &planID, &planDigest, &runID, &stepID, &attemptID,
+		&budgetID, &budgetRevision, &dimension, &actionID, &actionVersion, &out.TargetDigest, &out.PolicyRevision, &out.Amount,
+		&out.Window.StartUTC, &out.Window.EndUTC, &out.Window.TimeZone, &out.Window.TzdataID, &out.State, &out.Charged, &out.AuditRef, &out.CreatedAt, &out.UpdatedAt, &ruleJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, guardrails.ErrNotFound
 	}
@@ -480,17 +816,64 @@ func loadBudgetReservation(ctx context.Context, q interface {
 		return false, guardrails.ErrUnavailable
 	}
 	out.Key = key
-	if json.Unmarshal(ruleJSON, &out.Rule) != nil || out.Rule.Validate() != nil {
+	if actionVersion > 0 {
+		out.Action = autonomy.ActionRef{ID: actionID, Version: uint64(actionVersion)}
+	}
+	switch out.State {
+	case guardrails.ReservationReserved, guardrails.ReservationConsumed, guardrails.ReservationReleased, guardrails.ReservationHeldUnknown:
+	default:
+		return false, guardrails.ErrUnavailable
+	}
+	if organizationID != key.OrganizationID || ownerKind != string(key.Owner.Kind) || ownerOrg != key.Owner.OrganizationID || ownerTeam != key.Owner.TeamID || ownerScope != budgetOwnerKey(key.Owner.Kind, key.Owner.OrganizationID, key.Owner.TeamID) ||
+		runOwnerKind != string(key.RunOwner.Kind) || runOwnerOrg != key.RunOwner.OrganizationID || runOwnerTeam != key.RunOwner.TeamID || runOwnerScope != budgetOwnerKey(key.RunOwner.Kind, key.RunOwner.OrganizationID, key.RunOwner.TeamID) ||
+		planID != key.PlanID || planDigest != key.PlanDigest || runID != key.RunID || stepID != key.StepID || attemptID != key.AttemptID ||
+		budgetID != key.BudgetID || budgetRevision <= 0 || uint64(budgetRevision) != key.BudgetRevision || dimension != string(key.Dimension) ||
+		actionID != key.Action.ID || actionVersion <= 0 || uint64(actionVersion) != key.Action.Version || out.TargetDigest != key.TargetDigest {
+		return false, guardrails.ErrUnavailable
+	}
+	if json.Unmarshal(ruleJSON, &out.Rule) != nil || out.Rule.Validate() != nil || out.Rule.ID != key.BudgetID ||
+		out.Rule.Revision != key.BudgetRevision || out.Rule.Dimension != key.Dimension || out.Rule.Owner != key.Owner ||
+		out.Action != key.Action || out.Amount <= 0 || uint64(out.Amount) > out.Rule.Limit || out.PolicyRevision == 0 ||
+		!identity.ValidID(out.ID) || !identity.ValidID(out.AuditRef) || out.CreatedAt.IsZero() || out.UpdatedAt.Before(out.CreatedAt) {
 		return false, guardrails.ErrUnavailable
 	}
 	out.Window.StartUTC = out.Window.StartUTC.UTC()
 	out.Window.EndUTC = out.Window.EndUTC.UTC()
 	out.CreatedAt = out.CreatedAt.UTC()
 	out.UpdatedAt = out.UpdatedAt.UTC()
+	resolvedWindow, windowErr := guardrails.ResolveBudgetWindow(out.Rule, out.CreatedAt)
+	if windowErr != nil || resolvedWindow != out.Window {
+		return false, guardrails.ErrUnavailable
+	}
 	return true, nil
 }
-func reservationKey(base guardrails.ReservationKey, rule autonomy.BudgetRule) guardrails.ReservationKey {
+func durableBudgetRunOwner(ctx context.Context, tx pgx.Tx, organizationID, runID string) (autonomy.OwnerScope, error) {
+	if tx == nil || organizationID == "" || runID == "" {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
+	var raw []byte
+	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, runID).Scan(&raw); err != nil {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
+	var snapshot runDomain.RunSnapshot
+	if json.Unmarshal(raw, &snapshot) != nil {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
+	run, err := runDomain.RestoreRun(snapshot)
+	if err != nil || run.ID() != runDomain.RunID(runID) || run.Owner().OrganizationID != organizationID {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
+	steps, loadErr := loadRunStepsFrom(ctx, tx, run.Owner(), run.ID())
+	if loadErr != nil || validateRunSnapshots(ctx, tx, run, steps) != nil {
+		return autonomy.OwnerScope{}, guardrails.ErrInvalid
+	}
+	return autonomy.OwnerScope{Kind: autonomy.OwnerKind(run.Owner().Kind), OrganizationID: run.Owner().OrganizationID, TeamID: run.Owner().TeamID}, nil
+}
+
+func reservationKey(base guardrails.ReservationKey, rule autonomy.BudgetRule, action autonomy.ActionRef, targetDigest string) guardrails.ReservationKey {
 	base.Owner = rule.Owner
+	base.Action = action
+	base.TargetDigest = targetDigest
 	base.BudgetID = rule.ID
 	base.BudgetRevision = rule.Revision
 	base.Dimension = rule.Dimension

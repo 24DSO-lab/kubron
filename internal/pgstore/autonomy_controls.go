@@ -18,6 +18,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
 )
 
@@ -126,6 +127,14 @@ func controlErr(err error) error {
 	default:
 		return autonomy.ErrUnavailable
 	}
+}
+
+func validControlDigest(value string) bool {
+	if len(value) != len("sha256:")+64 || value[:len("sha256:")] != "sha256:" {
+		return false
+	}
+	_, err := hex.DecodeString(value[len("sha256:"):])
+	return err == nil
 }
 
 func controlsInTx(ctx context.Context, s *Store, fn func(tx pgx.Tx) error) error {
@@ -752,6 +761,124 @@ func (o *ControlsObserver) Observe(ctx context.Context, scopes []autonomy.KillSw
 	return out, nil
 }
 
+// LockRolloutOutcomeTx сериализует durable terminal outcome с dispatch admission
+// для одного rollout scope. Вызывающий владеет tx; метод не читает/evaluates Kill
+// Switch, не открывает транзакцию и не запрещает запись outcome при активном switch.
+// Вызывать до любых Run/Step/Attempt row locks, соблюдая общий advisory lock order.
+func LockRolloutOutcomeTx(ctx context.Context, tx pgx.Tx, scope autonomy.RolloutScope) error {
+	if tx == nil || scope.Validate() != nil {
+		return autonomy.ErrInvalid
+	}
+	if err := lockControlScopes(ctx, tx, []lockTarget{{rank: 4, key: scope.Key()}}); err != nil {
+		return controlErr(err)
+	}
+	return nil
+}
+
+// RecordRolloutStepOutcomeTx records one terminal Step (not an Attempt) and updates
+// the durable stop state. The caller must first call LockRolloutOutcomeTx in this
+// same transaction, before acquiring Run/Step/Attempt row locks, then commit this
+// record with the terminal Step outcome. This method deliberately does not acquire
+// the advisory lock itself, because doing so after row locks would invert lock order.
+// Duplicate Step versions are idempotent; conflicting or stale versions fail closed.
+func RecordRolloutStepOutcomeTx(ctx context.Context, tx pgx.Tx, scope autonomy.RolloutScope,
+	expectedRevision, stepVersion uint64, runID, stepID, planDigest string, outcome autonomy.RolloutTerminalOutcome) (autonomy.RolloutStopState, error) {
+	if tx == nil || scope.Validate() != nil || expectedRevision == 0 || stepVersion == 0 ||
+		expectedRevision > uint64(^uint64(0)>>1) || stepVersion > uint64(^uint64(0)>>1) || !identity.ValidID(runID) ||
+		!identity.ValidID(stepID) || !validControlDigest(planDigest) ||
+		(outcome != autonomy.RolloutStepFailed && outcome != autonomy.RolloutStepUnknown && outcome != autonomy.RolloutStepResolved) {
+		return autonomy.RolloutStopState{}, autonomy.ErrInvalid
+	}
+	record, err := readRolloutLocked(ctx, tx, scope, false)
+	if err != nil {
+		return autonomy.RolloutStopState{}, err
+	}
+	if record.Revision != expectedRevision || record.Config.Stage == autonomy.RolloutObserveOnly || record.Config.Validate() != nil {
+		return autonomy.RolloutStopState{}, autonomy.ErrControlsUnproven
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
+	}
+	var priorRun, priorDigest string
+	var priorVersion, runCount, digestCount int64
+	priorErr := tx.QueryRow(ctx, `SELECT COALESCE(min(run_id),''),COALESCE(min(plan_digest),''),COALESCE(max(outcome_version),0),
+		count(DISTINCT run_id),count(DISTINCT plan_digest) FROM autonomy_rollout_step_outcomes
+		WHERE scope_key=$1 AND rollout_revision=$2 AND step_id=$3`,
+		scope.Key(), int64(expectedRevision), stepID).Scan(&priorRun, &priorDigest, &priorVersion, &runCount, &digestCount)
+	if priorErr != nil {
+		return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
+	}
+	if priorVersion > 0 && (runCount != 1 || digestCount != 1 || priorRun != runID || priorDigest != planDigest || int64(stepVersion) < priorVersion) {
+		return autonomy.RolloutStopState{}, autonomy.ErrConflict
+	}
+	var inserted string
+	err = tx.QueryRow(ctx, `INSERT INTO autonomy_rollout_step_outcomes(scope_key,rollout_revision,run_id,step_id,outcome_version,plan_digest,outcome,recorded_at)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(scope_key,rollout_revision,step_id,outcome_version) DO NOTHING RETURNING step_id`,
+		scope.Key(), int64(expectedRevision), runID, stepID, int64(stepVersion), planDigest, string(outcome), now).Scan(&inserted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var oldRun, oldDigest, oldOutcome string
+		if err := tx.QueryRow(ctx, `SELECT run_id,plan_digest,outcome FROM autonomy_rollout_step_outcomes WHERE scope_key=$1 AND rollout_revision=$2 AND step_id=$3 AND outcome_version=$4`,
+			scope.Key(), int64(expectedRevision), stepID, int64(stepVersion)).Scan(&oldRun, &oldDigest, &oldOutcome); err != nil {
+			return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
+		}
+		if oldRun != runID || oldDigest != planDigest || oldOutcome != string(outcome) {
+			return autonomy.RolloutStopState{}, autonomy.ErrConflict
+		}
+	} else if err != nil {
+		return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
+	}
+	var latestVersion int64
+	if err := tx.QueryRow(ctx, `SELECT max(outcome_version) FROM autonomy_rollout_step_outcomes WHERE scope_key=$1 AND rollout_revision=$2 AND step_id=$3`,
+		scope.Key(), int64(expectedRevision), stepID).Scan(&latestVersion); err != nil || latestVersion != int64(stepVersion) {
+		return autonomy.RolloutStopState{}, autonomy.ErrConflict
+	}
+	var failed, unknown int64
+	if err := tx.QueryRow(ctx, `WITH latest AS (
+			SELECT DISTINCT ON(step_id) step_id,outcome,recorded_at FROM autonomy_rollout_step_outcomes
+			WHERE scope_key=$1 AND rollout_revision=$2 ORDER BY step_id,outcome_version DESC)
+		SELECT count(*) FILTER (WHERE outcome='failed'), count(*) FILTER (WHERE outcome='unknown')
+		FROM latest WHERE recorded_at > ($3::timestamptz - make_interval(secs => $4::double precision)) AND recorded_at <= $3::timestamptz`,
+		scope.Key(), int64(expectedRevision), now, float64(record.Config.Stop.WindowSeconds)).Scan(&failed, &unknown); err != nil {
+		return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
+	}
+	stopped := uint64(failed) >= uint64(record.Config.Stop.MaxFailedSteps) || uint64(unknown) >= uint64(record.Config.Stop.MaxUnknownOutcomes)
+	reason := ""
+	if uint64(failed) >= uint64(record.Config.Stop.MaxFailedSteps) {
+		reason = "max_failed_steps"
+	}
+	if uint64(unknown) >= uint64(record.Config.Stop.MaxUnknownOutcomes) {
+		reason = "max_unknown_outcomes"
+	}
+	if stopped {
+		if _, err := tx.Exec(ctx, `INSERT INTO autonomy_rollout_stop_state(scope_key,rollout_revision,stopped,reason_code,failed_steps,unknown_outcomes,stopped_at)
+			VALUES($1,$2,true,$3,$4,$5,$6) ON CONFLICT(scope_key,rollout_revision) DO UPDATE SET
+			stopped=true,reason_code=CASE WHEN autonomy_rollout_stop_state.stopped THEN autonomy_rollout_stop_state.reason_code ELSE EXCLUDED.reason_code END,
+			failed_steps=GREATEST(autonomy_rollout_stop_state.failed_steps,EXCLUDED.failed_steps),
+			unknown_outcomes=GREATEST(autonomy_rollout_stop_state.unknown_outcomes,EXCLUDED.unknown_outcomes),
+			stopped_at=LEAST(autonomy_rollout_stop_state.stopped_at,EXCLUDED.stopped_at)`,
+			scope.Key(), int64(expectedRevision), reason, failed, unknown, now); err != nil {
+			return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
+		}
+	}
+	// Once tripped, the latch remains stopped for this rollout revision even after
+	// the rolling observation window later expires.
+	var latchedReason string
+	var latchedFailed, latchedUnknown int64
+	var latchedAt time.Time
+	latched := false
+	err = tx.QueryRow(ctx, `SELECT stopped,reason_code,failed_steps,unknown_outcomes,stopped_at FROM autonomy_rollout_stop_state
+		WHERE scope_key=$1 AND rollout_revision=$2`, scope.Key(), int64(expectedRevision)).Scan(&latched, &latchedReason, &latchedFailed, &latchedUnknown, &latchedAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
+	}
+	if latched {
+		stopped, reason, failed, unknown, now = true, latchedReason, latchedFailed, latchedUnknown, latchedAt
+	}
+	return autonomy.RolloutStopState{Scope: scope, RolloutRevision: expectedRevision, Stopped: stopped, ReasonCode: reason,
+		FailedSteps: uint64(failed), UnknownOutcomes: uint64(unknown), At: now.UTC()}, nil
+}
+
 // GuardDispatchTx — контракт Lane C для транзакции dispatch boundary (владелец dispatch — Lane D).
 //
 // Вызывается ВНУТРИ транзакции, которая затем в этой же транзакции выполняет fenced CAS Step marker и commit:
@@ -778,6 +905,17 @@ func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, e
 		DeploymentID: f.DeploymentID, OrganizationID: f.Organization, ClusterID: f.Cluster})
 	if err != nil {
 		return autonomy.ControlsProof{}, controlErr(err)
+	}
+	if snap.Rollout.Revision > 0 {
+		var stopped bool
+		err := tx.QueryRow(ctx, `SELECT stopped FROM autonomy_rollout_stop_state WHERE scope_key=$1 AND rollout_revision=$2`,
+			snap.Rollout.Config.Scope.Key(), int64(snap.Rollout.Revision)).Scan(&stopped)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return autonomy.ControlsProof{}, autonomy.ErrUnavailable
+		}
+		if stopped {
+			return autonomy.ControlsProof{}, autonomy.ErrRolloutDenied
+		}
 	}
 	// Неактивный switch не считается подтверждённым, пока outcome Critical Audit не durable.
 	// Проверка использует ту же транзакцию и блокировки scope, поэтому неподтверждённый disable

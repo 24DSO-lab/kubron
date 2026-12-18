@@ -4,6 +4,7 @@
 package guardrails
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +33,8 @@ func TestResolveBudgetWindowUsesUTCAndCalendarZone(t *testing.T) {
 }
 
 func TestReservationKeyIncludesAttemptAndDimension(t *testing.T) {
-	key := ReservationKey{OrganizationID: "org-1", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}, PlanID: "plan-1", PlanDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", RunID: "run-1", StepID: "step-1", AttemptID: "attempt-1", BudgetID: "budget-1", BudgetRevision: 2, Dimension: autonomy.BudgetActionAttempts}
+	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
+	key := ReservationKey{OrganizationID: "org-1", Owner: owner, RunOwner: owner, Action: autonomy.ActionRef{ID: "action.test", Version: 1}, TargetDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PlanID: "plan-1", PlanDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", RunID: "run-1", StepID: "step-1", AttemptID: "attempt-1", BudgetID: "budget-1", BudgetRevision: 2, Dimension: autonomy.BudgetActionAttempts}
 	if err := key.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +47,21 @@ func TestReservationKeyIncludesAttemptAndDimension(t *testing.T) {
 	other.Dimension = autonomy.BudgetRunsPerWindow
 	if key.Digest() == other.Digest() {
 		t.Fatal("distinct dimensions shared a reservation key")
+	}
+	other = key
+	other.Action.Version++
+	if key.Digest() == other.Digest() {
+		t.Fatal("different Action version shared a reservation key")
+	}
+	other = key
+	other.TargetDigest = "sha256:" + strings.Repeat("b", 64)
+	if key.Digest() == other.Digest() {
+		t.Fatal("different target identity shared a reservation key")
+	}
+	other = key
+	other.RunOwner = autonomy.OwnerScope{Kind: autonomy.OwnerTeam, OrganizationID: "org-1", TeamID: "team-1"}
+	if key.Digest() == other.Digest() {
+		t.Fatal("different Run owner shared a reservation key")
 	}
 }
 

@@ -4,6 +4,7 @@
 CREATE TABLE autonomy_budget_reservations (
     reservation_id text PRIMARY KEY,
     reservation_key text NOT NULL UNIQUE CHECK (reservation_key ~ '^sha256:[0-9a-f]{64}$'),
+    idempotency_key text NOT NULL UNIQUE CHECK (idempotency_key ~ '^sha256:[0-9a-f]{64}$'),
     organization_id text NOT NULL REFERENCES organizations(id) ON DELETE RESTRICT,
     owner_kind text NOT NULL CHECK (owner_kind IN ('organization', 'team')),
     owner_org_id text NOT NULL,

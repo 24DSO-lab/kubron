@@ -43,11 +43,8 @@ func auMeta(exp uint64) autonomy.MutationMeta {
 
 func TestAutonomyRepositoriesContract(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
-	ctx := context.Background()
 	autonomyrepotest.Run(t, func(t *testing.T) autonomyrepotest.Repos {
-		if _, err := s.pool.Exec(ctx, `TRUNCATE autonomy_revisions, autonomy_heads`); err != nil {
-			t.Fatal(err)
-		}
+		resetEvidenceTables(t, s, `autonomy_revisions, autonomy_heads`)
 		return s.AutonomyRepositories()
 	})
 }
@@ -93,9 +90,7 @@ func TestAutonomyRepositoriesCorruptionFailsClosed(t *testing.T) {
 	r := s.AutonomyRepositories()
 	seed := func(t *testing.T) {
 		t.Helper()
-		if _, err := s.pool.Exec(ctx, `TRUNCATE autonomy_revisions, autonomy_heads`); err != nil {
-			t.Fatal(err)
-		}
+		resetEvidenceTables(t, s, `autonomy_revisions, autonomy_heads`)
 		if err := r.CreateProfile(ctx, auProfile("pr1")); err != nil {
 			t.Fatal(err)
 		}
@@ -109,9 +104,11 @@ func TestAutonomyRepositoriesCorruptionFailsClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			seed(t)
-			if _, err := s.pool.Exec(ctx, sql); err != nil {
-				t.Fatal(err)
-			}
+			withUserTriggersDisabled(t, s, "autonomy_revisions", func() {
+				if _, err := s.pool.Exec(ctx, sql); err != nil {
+					t.Fatal(err)
+				}
+			})
 			if _, err := r.GetProfile(ctx, auOrgA, "pr1"); !errors.Is(err, autonomy.ErrUnavailable) {
 				t.Fatalf("GetProfile on a corrupted row = %v, want unavailable", err)
 			}
@@ -128,9 +125,11 @@ func TestAutonomyRepositoriesCorruptionFailsClosed(t *testing.T) {
 	}
 	t.Run("history document of another revision", func(t *testing.T) {
 		seed(t)
-		if _, err := s.pool.Exec(ctx, `UPDATE autonomy_revisions SET doc = doc || '{"Revision":9}'::jsonb`); err != nil {
-			t.Fatal(err)
-		}
+		withUserTriggersDisabled(t, s, "autonomy_revisions", func() {
+			if _, err := s.pool.Exec(ctx, `UPDATE autonomy_revisions SET doc = doc || '{"Revision":9}'::jsonb`); err != nil {
+				t.Fatal(err)
+			}
+		})
 		if _, err := r.GetProfileRevision(ctx, auOrgA, "pr1", 1); !errors.Is(err, autonomy.ErrUnavailable) {
 			t.Fatalf("GetProfileRevision = %v, want unavailable", err)
 		}
@@ -172,9 +171,7 @@ func TestAutonomyBindingVersusProfileDeactivation(t *testing.T) {
 	ctx := context.Background()
 	r := s.AutonomyRepositories()
 	for round := 0; round < 15; round++ {
-		if _, err := s.pool.Exec(ctx, `TRUNCATE autonomy_revisions, autonomy_heads`); err != nil {
-			t.Fatal(err)
-		}
+		resetEvidenceTables(t, s, `autonomy_revisions, autonomy_heads`)
 		if err := r.CreateProfile(ctx, auProfile("pr1")); err != nil {
 			t.Fatal(err)
 		}

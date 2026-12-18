@@ -57,6 +57,26 @@ func decodePlanPrincipalRef(selector string, s *Store) (identity.PrincipalRef, e
 	return current.Ref, nil
 }
 
+// pgFixtureTriggerKind is the trigger kind recorded in fixture Plan provenance. Tests that need
+// a Plan that cannot originate from the manual Phase 5 flow temporarily change it.
+var pgFixtureTriggerKind = "manual"
+
+// pgFixtureActionCount is the number of identical Actions in the fixture Plan. Tests that
+// need a multi-Step Run raise it before building the fixture and restore it afterwards.
+var pgFixtureActionCount = 1
+
+func pgFixtureActions() []plan.ActionInput {
+	actions := make([]plan.ActionInput, pgFixtureActionCount)
+	for i := range actions {
+		actions[i] = plan.ActionInput{
+			Action: plan.ActionRef{ID: "action.test", Version: 1}, SchemaVersion: 1,
+			CanonicalInputs: json.RawMessage(`{"kind":"Deployment","name":"workload","namespace":"default"}`),
+			InputDigest:     plan.Digest([]byte(`{"kind":"Deployment","name":"workload","namespace":"default"}`)),
+		}
+	}
+	return actions
+}
+
 func pgPlanFixture(t *testing.T, s *Store, id, auditID string) (plan.Plan, plan.OwnerScope, string) {
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
 	return pgPlanFixtureForOwner(t, s, id, auditID, owner)
@@ -288,11 +308,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 		CanonicalizationVersion: plan.CanonicalizationVersion,
 		Operation: plan.OperationPayload{
 			Operation: plan.OperationRef{ID: "op.test", Version: 1},
-			Actions: []plan.ActionInput{{
-				Action: plan.ActionRef{ID: "action.test", Version: 1}, SchemaVersion: 1,
-				CanonicalInputs: json.RawMessage(`{"kind":"Deployment","name":"workload","namespace":"default"}`),
-				InputDigest:     plan.Digest([]byte(`{"kind":"Deployment","name":"workload","namespace":"default"}`)),
-			}},
+			Actions:   pgFixtureActions(),
 		},
 		CatalogVersion: plan.Digest([]byte("catalog")),
 		Target: plan.TargetBinding{
@@ -303,7 +319,7 @@ func pgPlanFixtureWithOwners(t *testing.T, s *Store, id, auditID string, owner p
 			Kind: plan.IdentityBindingTechnical, PrincipalRef: testEncodePrincipalRef(principal), PrincipalRevision: 1, CredentialBindingRef: bindingID,
 			CredentialBindingRevision: 1, CredentialVersion: uint64(credentialMeta.Version), ClusterID: "cluster-1",
 		}},
-		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: "manual", CreatedAt: now},
+		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: "user", ID: "initiator"}, TriggerKind: pgFixtureTriggerKind, CreatedAt: now},
 		Revisions: plan.RevisionVector{
 			FenceDomain: "organization", FenceRevision: fence,
 			Items: []plan.Revision{

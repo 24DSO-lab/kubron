@@ -1471,6 +1471,7 @@
   "trigger: idempotency digest conflict": "trigger: конфликт digest ключа идемпотентности",
   "trigger: durable store unavailable": "trigger: постоянное хранилище недоступно",
   "trigger: not found": "trigger: не найдено",
-  "{p0}: ambiguous reservation": "{p0}: неоднозначный результат резервирования"
+  "{p0}: ambiguous reservation": "{p0}: неоднозначный результат резервирования",
+  "{p0}: run integrity check {p1}": "{p0}: проверка целостности запуска {p1}"
 
 }

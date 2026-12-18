@@ -65,11 +65,8 @@ func TestResolveSnapshotIsTenantBound(t *testing.T) {
 
 func TestTargetBackendContract(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
-	ctx := context.Background()
 	targettest.Run(t, func(t *testing.T) target.Backend {
-		if _, err := s.pool.Exec(ctx, `TRUNCATE target_snapshots, target_groups`); err != nil {
-			t.Fatal(err)
-		}
+		resetEvidenceTables(t, s, `target_snapshots, target_groups`)
 		return s.TargetBackend()
 	})
 }

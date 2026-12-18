@@ -75,6 +75,98 @@ func (b *TriggerBackend) GetSourceByKeyID(ctx context.Context, keyID string) (tr
 // the human administrator and append a Critical Audit intent; this method verifies that
 // exact intent before changing durable trust state. A successful result must be followed
 // by the matching Critical Audit outcome before the source is used.
+func (b *TriggerBackend) GetPrincipalProvenance(ctx context.Context, ref identity.PrincipalRef) (trigger.PrincipalProvenance, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || ref.Validate() != nil || ref.Kind != identity.PrincipalService || ref.OrgID != b.s.orgID {
+		return trigger.PrincipalProvenance{}, trigger.ErrInvalid
+	}
+	var state, auditID, outcome string
+	if err := b.s.pool.QueryRow(ctx, `SELECT state,document->>'LastAuditEventID' FROM technical_identities
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''`, ref.ID, ref.OrgID).Scan(&state, &auditID); err != nil {
+		return trigger.PrincipalProvenance{}, trigger.ErrSourceDisabled
+	}
+	if !identity.ValidID(auditID) || b.s.pool.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, ref.OrgID, auditID).Scan(&outcome) != nil || outcome != string(audit.CriticalSucceeded) {
+		return trigger.PrincipalProvenance{}, trigger.ErrSourceDisabled
+	}
+	return trigger.PrincipalProvenance{State: identity.IdentityState(state), AuditEventID: auditID}, nil
+}
+
+// ValidateProcessingContextTx is the transaction-bound final provenance check for
+// Plan creation. The caller must already hold Lane C advisory locks; this method takes
+// the Organization fence FOR SHARE, then Source, principal and inbox row locks. Keep
+// tx open through Plan persistence so neither mutation nor claim takeover can race it.
+func (b *TriggerBackend) ValidateProcessingContextTx(ctx context.Context, tx pgx.Tx, processing trigger.ProcessingContext) error {
+	if b == nil || b.s == nil || b.s.pool == nil || tx == nil {
+		return trigger.ErrInvalid
+	}
+	receipt := processing.Receipt()
+	if receipt.ValidateSnapshot() != nil || receipt.State != trigger.ReceiptProcessing || receipt.FencingEpoch != processing.FencingEpoch() ||
+		receipt.SourcePrincipalAuditID != processing.PrincipalAuditEventID() || processing.SourcePrincipal() != receipt.SourcePrincipal ||
+		processing.MappingDigest() != receipt.MappingDigest || receipt.ID != trigger.ReceiptID(receipt.OrganizationID, receipt.SourceID, receipt.TriggerID) {
+		return trigger.ErrInvalid
+	}
+	if receipt.OrganizationID != b.s.orgID {
+		return trigger.ErrSourceDisabled
+	}
+	if err := lockOrganizationRevisionFence(ctx, tx, receipt.OrganizationID, "FOR SHARE"); err != nil {
+		return trigger.ErrUnavailable
+	}
+	var sourceRaw []byte
+	if err := tx.QueryRow(ctx, `SELECT document FROM trigger_sources WHERE organization_id=$1 AND source_id=$2 FOR SHARE`, receipt.OrganizationID, receipt.SourceID).Scan(&sourceRaw); err != nil {
+		return trigger.ErrSourceDisabled
+	}
+	var source trigger.Source
+	if json.Unmarshal(sourceRaw, &source) != nil || source.Validate() != nil {
+		return trigger.ErrUnavailable
+	}
+	if source.State != trigger.SourceEnabled || source.ID != receipt.SourceID || source.OrganizationID != receipt.OrganizationID ||
+		source.SourceType != receipt.SourceType || source.KeyID != receipt.KeyID || source.Revision != receipt.SourceRevision ||
+		source.Principal != receipt.SourcePrincipal || source.MutationID != receipt.SourceMutationID || source.LastAuditEventID != receipt.SourceAuditID {
+		return trigger.ErrSourceDisabled
+	}
+	mappingDigest, err := source.MappingDigest()
+	if err != nil || mappingDigest != receipt.MappingDigest {
+		return trigger.ErrSourceDisabled
+	}
+	var principalState, principalAuditID, principalOutcome, sourceOutcome string
+	if err := tx.QueryRow(ctx, `SELECT state,document->>'LastAuditEventID' FROM technical_identities
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id='' FOR SHARE`, receipt.SourcePrincipal.ID, receipt.OrganizationID).Scan(&principalState, &principalAuditID); err != nil ||
+		principalState != string(identity.IdentityActive) || principalAuditID != receipt.SourcePrincipalAuditID {
+		return trigger.ErrSourceDisabled
+	}
+	if err := tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, receipt.OrganizationID, principalAuditID).Scan(&principalOutcome); err != nil || principalOutcome != string(audit.CriticalSucceeded) {
+		return trigger.ErrSourceDisabled
+	}
+	if err := tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, receipt.OrganizationID, receipt.SourceAuditID).Scan(&sourceOutcome); err != nil || sourceOutcome != string(audit.CriticalSucceeded) {
+		return trigger.ErrSourceDisabled
+	}
+	stored, err := scanTriggerReceipt(tx.QueryRow(ctx, `SELECT document FROM trigger_inbox WHERE organization_id=$1 AND source_id=$2 AND trigger_id=$3 FOR SHARE`, receipt.OrganizationID, receipt.SourceID, receipt.TriggerID))
+	if err != nil || !stored.SameProcessingSnapshot(receipt) {
+		return trigger.ErrConflict
+	}
+	dbNow, err := ReadDatabaseTimeTx(ctx, tx)
+	if err != nil || !receipt.LeaseUntil.After(dbNow) {
+		return trigger.ErrConflict
+	}
+	candidates := source.Mappings[receipt.EventType+"@"+receipt.EventVersion]
+	contextCandidates := processing.MappingCandidates()
+	if len(candidates) != len(contextCandidates) {
+		return trigger.ErrConflict
+	}
+	for i := range candidates {
+		if candidates[i] != contextCandidates[i] {
+			return trigger.ErrConflict
+		}
+	}
+	tr := processing.Trigger()
+	if tr.SourceID != receipt.SourceID || tr.SourceType != receipt.SourceType || tr.OrganizationID != receipt.OrganizationID ||
+		tr.TriggerID != receipt.TriggerID || tr.EventType != receipt.EventType || tr.EventVersion != receipt.EventVersion ||
+		tr.SourceRevision != receipt.SourceRevision || tr.KeyID != receipt.KeyID || tr.PayloadDigest != receipt.PayloadDigest ||
+		tr.TargetReference != receipt.TargetReference || tr.CorrelationID != receipt.CorrelationID {
+		return trigger.ErrConflict
+	}
+	return nil
+}
+
 func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, expectedRevision uint64, actor identity.ActorRef, mutationID, auditEventID string) (trigger.Source, error) {
 	if b == nil || b.s == nil || b.s.pool == nil || source.Validate() != nil ||
 		actor.Validate() != nil || actor.Kind != identity.ActorUser ||
@@ -117,7 +209,7 @@ func (b *TriggerBackend) PutSource(ctx context.Context, source trigger.Source, e
 	if source.State == trigger.SourceEnabled {
 		var principalOutcome string
 		if principalState != string(identity.IdentityActive) || !identity.ValidID(principalAuditID) ||
-			tx.QueryRow(ctx, `SELECT result FROM critical_outcomes WHERE event_id=$1`, principalAuditID).Scan(&principalOutcome) != nil ||
+			tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, source.OrganizationID, principalAuditID).Scan(&principalOutcome) != nil ||
 			principalOutcome != string(audit.CriticalSucceeded) {
 			return trigger.Source{}, trigger.ErrInvalid
 		}
@@ -208,55 +300,14 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 		PayloadDigest: event.PayloadDigest, State: trigger.ReceiptAccepted,
 		CreatedAt: event.AuthenticatedAt.UTC(), UpdatedAt: event.AuthenticatedAt.UTC(),
 	}
-	doc, err := json.Marshal(struct {
-		Trigger trigger.Trigger `json:"trigger"`
-		Receipt trigger.Receipt `json:"receipt"`
-	}{Trigger: event, Receipt: receipt})
-	if err != nil {
-		return trigger.Receipt{}, trigger.ErrInvalid
-	}
 	tx, err := b.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return trigger.Receipt{}, trigger.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	// Serialize receipt reservation with source disable/revoke/key rotation. A request
-	// authenticated against an old registry snapshot cannot win after the mutation.
-	var currentState, currentKey, principalID, sourceAuditID, sourceType string
-	var currentRevision int64
-	var sourceRateLimit int
-	if err := tx.QueryRow(ctx, `
-		SELECT state,key_id,revision,principal_id,rate_limit_per_minute,document->>'lastAuditEventId',document->>'sourceType' FROM trigger_sources
-		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, event.OrganizationID, event.SourceID).Scan(&currentState, &currentKey, &currentRevision, &principalID, &sourceRateLimit, &sourceAuditID, &sourceType); err != nil {
-		return trigger.Receipt{}, trigger.ErrUnauthenticated
-	}
-	var principalState, principalAuditID string
-	if err := tx.QueryRow(ctx, `
-		SELECT state,document->>'LastAuditEventID' FROM technical_identities
-		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
-		FOR SHARE
-	`, principalID, event.OrganizationID).Scan(&principalState, &principalAuditID); err != nil {
-		return trigger.Receipt{}, trigger.ErrUnauthenticated
-	}
-	var principalOutcome string
-	if !identity.ValidID(principalAuditID) ||
-		tx.QueryRow(ctx, `SELECT result FROM critical_outcomes WHERE event_id=$1`, principalAuditID).Scan(&principalOutcome) != nil ||
-		principalOutcome != string(audit.CriticalSucceeded) {
-		return trigger.Receipt{}, trigger.ErrSourceDisabled
-	}
-	var sourceOutcome string
-	if !identity.ValidID(sourceAuditID) ||
-		tx.QueryRow(ctx, `SELECT result FROM critical_outcomes WHERE event_id=$1`, sourceAuditID).Scan(&sourceOutcome) != nil ||
-		sourceOutcome != string(audit.CriticalSucceeded) {
-		return trigger.Receipt{}, trigger.ErrSourceDisabled
-	}
-	if currentState != string(trigger.SourceEnabled) || principalState != string(identity.IdentityActive) ||
-		currentKey != event.KeyID || sourceType != event.SourceType || currentRevision <= 0 || uint64(currentRevision) != event.SourceRevision {
-		return trigger.Receipt{}, trigger.ErrUnauthenticated
-	}
-	// Serialize the exact inbox key before checking for an existing receipt. This
-	// prevents concurrent identical deliveries from consuming multiple quota units.
+	// The durable receipt is an idempotency acknowledgement, not authority to create
+	// a Plan. Resolve it before consulting mutable Source/principal state so an
+	// identical retry remains stable after disable, revoke, mapping or key rotation.
 	if _, err := tx.Exec(ctx, `
 		SELECT pg_advisory_xact_lock(hashtextextended($1 || chr(31) || $2 || chr(31) || $3, 0))
 	`, event.OrganizationID, event.SourceID, event.TriggerID); err != nil {
@@ -277,6 +328,64 @@ func (b *TriggerBackend) Accept(ctx context.Context, event trigger.Trigger) (tri
 	}
 	if !errors.Is(existingErr, trigger.ErrNotFound) {
 		return trigger.Receipt{}, existingErr
+	}
+	// New receipts still require current authoritative Source/principal validation.
+	var currentState, currentKey, principalID, sourceAuditID, sourceType string
+	var currentRevision int64
+	var sourceRateLimit int
+	var sourceRaw []byte
+	if err := tx.QueryRow(ctx, `
+		SELECT state,key_id,revision,principal_id,rate_limit_per_minute,document->>'lastAuditEventId',document->>'sourceType',document FROM trigger_sources
+		WHERE organization_id=$1 AND source_id=$2 FOR SHARE
+	`, event.OrganizationID, event.SourceID).Scan(&currentState, &currentKey, &currentRevision, &principalID, &sourceRateLimit, &sourceAuditID, &sourceType, &sourceRaw); err != nil {
+		return trigger.Receipt{}, trigger.ErrUnauthenticated
+	}
+	var principalState, principalAuditID string
+	if err := tx.QueryRow(ctx, `
+		SELECT state,document->>'LastAuditEventID' FROM technical_identities
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
+		FOR SHARE
+	`, principalID, event.OrganizationID).Scan(&principalState, &principalAuditID); err != nil {
+		return trigger.Receipt{}, trigger.ErrUnauthenticated
+	}
+	var principalOutcome string
+	if !identity.ValidID(principalAuditID) ||
+		tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, event.OrganizationID, principalAuditID).Scan(&principalOutcome) != nil ||
+		principalOutcome != string(audit.CriticalSucceeded) {
+		return trigger.Receipt{}, trigger.ErrSourceDisabled
+	}
+	var sourceOutcome string
+	if !identity.ValidID(sourceAuditID) ||
+		tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, event.OrganizationID, sourceAuditID).Scan(&sourceOutcome) != nil ||
+		sourceOutcome != string(audit.CriticalSucceeded) {
+		return trigger.Receipt{}, trigger.ErrSourceDisabled
+	}
+	var currentSource trigger.Source
+	if json.Unmarshal(sourceRaw, &currentSource) != nil || currentSource.Validate() != nil ||
+		currentSource.Principal.ID != principalID || currentSource.OrganizationID != event.OrganizationID {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	mappingDigest, digestErr := currentSource.MappingDigest()
+	if digestErr != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	if currentState != string(trigger.SourceEnabled) || principalState != string(identity.IdentityActive) ||
+		currentKey != event.KeyID || sourceType != event.SourceType || currentRevision <= 0 || uint64(currentRevision) != event.SourceRevision ||
+		currentSource.MutationID == "" || currentSource.LastAuditEventID != sourceAuditID {
+		return trigger.Receipt{}, trigger.ErrUnauthenticated
+	}
+	receipt.SourceType, receipt.KeyID = currentSource.SourceType, currentSource.KeyID
+	receipt.SourceRevision, receipt.MappingDigest = currentSource.Revision, mappingDigest
+	receipt.SourcePrincipal, receipt.SourceMutationID, receipt.SourceAuditID = currentSource.Principal, currentSource.MutationID, currentSource.LastAuditEventID
+	receipt.SourcePrincipalAuditID = principalAuditID
+	receipt.EventType, receipt.EventVersion, receipt.ObservedAt = event.EventType, event.EventVersion, event.ObservedAt.UTC()
+	receipt.TargetReference, receipt.CorrelationID = event.TargetReference, event.CorrelationID
+	doc, err := json.Marshal(struct {
+		Trigger trigger.Trigger `json:"trigger"`
+		Receipt trigger.Receipt `json:"receipt"`
+	}{Trigger: event, Receipt: receipt})
+	if err != nil {
+		return trigger.Receipt{}, trigger.ErrInvalid
 	}
 	var requestCount int
 	if err := tx.QueryRow(ctx, `
@@ -360,10 +469,11 @@ func (b *TriggerBackend) Lookup(ctx context.Context, event trigger.Trigger) (tri
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var state, keyID, principalID, sourceAuditID, sourceType string
 	var revision int64
+	var sourceRaw []byte
 	if err := tx.QueryRow(ctx, `
-		SELECT state,key_id,principal_id,document->>'lastAuditEventId',revision,document->>'sourceType'
+		SELECT state,key_id,principal_id,document->>'lastAuditEventId',revision,document->>'sourceType',document
 		FROM trigger_sources WHERE organization_id=$1 AND source_id=$2 FOR SHARE
-	`, event.OrganizationID, event.SourceID).Scan(&state, &keyID, &principalID, &sourceAuditID, &revision, &sourceType); err != nil {
+	`, event.OrganizationID, event.SourceID).Scan(&state, &keyID, &principalID, &sourceAuditID, &revision, &sourceType, &sourceRaw); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnauthenticated
 	}
 	if state != string(trigger.SourceEnabled) || keyID != event.KeyID || sourceType != event.SourceType ||
@@ -382,7 +492,7 @@ func (b *TriggerBackend) Lookup(ctx context.Context, event trigger.Trigger) (tri
 	for _, auditID := range []string{sourceAuditID, principalAuditID} {
 		var result string
 		if !identity.ValidID(auditID) ||
-			tx.QueryRow(ctx, `SELECT result FROM critical_outcomes WHERE event_id=$1`, auditID).Scan(&result) != nil ||
+			tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, event.OrganizationID, auditID).Scan(&result) != nil ||
 			result != string(audit.CriticalSucceeded) {
 			return trigger.Receipt{}, trigger.ErrSourceDisabled
 		}
@@ -397,11 +507,65 @@ func (b *TriggerBackend) Lookup(ctx context.Context, event trigger.Trigger) (tri
 	if receipt.PayloadDigest != event.PayloadDigest {
 		return trigger.Receipt{}, trigger.ErrConflict
 	}
+	var source trigger.Source
+	if json.Unmarshal(sourceRaw, &source) != nil || source.Validate() != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	mappingDigest, digestErr := source.MappingDigest()
+	if digestErr != nil || receipt.ValidateSnapshot() != nil || receipt.SourceRevision != source.Revision ||
+		receipt.MappingDigest != mappingDigest || receipt.SourcePrincipal != source.Principal || receipt.SourceMutationID != source.MutationID ||
+		receipt.SourceAuditID != source.LastAuditEventID || receipt.SourcePrincipalAuditID != principalAuditID {
+		return trigger.Receipt{}, trigger.ErrSourceDisabled
+	}
 	receipt.Replay = true
 	if err := tx.Commit(ctx); err != nil {
 		return trigger.Receipt{}, trigger.ErrUnavailable
 	}
 	return receipt, nil
+}
+
+// lockAndValidateReceiptSource acquires source/principal locks before the inbox row
+// lock, matching Accept's source -> inbox order and preventing claim/source-mutation
+// deadlocks. It rejects processing if provenance changed after event acceptance.
+func lockAndValidateReceiptSource(ctx context.Context, tx pgx.Tx, receipt trigger.Receipt) error {
+	if receipt.ValidateSnapshot() != nil {
+		return trigger.ErrUnavailable
+	}
+	var state, keyID, principalID, auditID string
+	var revision int64
+	var raw []byte
+	err := tx.QueryRow(ctx, `SELECT state,key_id,principal_id,document->>'lastAuditEventId',revision,document FROM trigger_sources WHERE organization_id=$1 AND source_id=$2 FOR SHARE`,
+		receipt.OrganizationID, receipt.SourceID).Scan(&state, &keyID, &principalID, &auditID, &revision, &raw)
+	if err != nil {
+		return trigger.ErrSourceDisabled
+	}
+	var source trigger.Source
+	if json.Unmarshal(raw, &source) != nil || source.Validate() != nil {
+		return trigger.ErrUnavailable
+	}
+	digest, err := source.MappingDigest()
+	if err != nil {
+		return trigger.ErrUnavailable
+	}
+	if state != string(trigger.SourceEnabled) || keyID != receipt.KeyID || principalID != receipt.SourcePrincipal.ID ||
+		auditID != receipt.SourceAuditID || revision <= 0 || uint64(revision) != receipt.SourceRevision ||
+		source.SourceType != receipt.SourceType || source.Principal != receipt.SourcePrincipal ||
+		source.MutationID != receipt.SourceMutationID || digest != receipt.MappingDigest {
+		return trigger.ErrSourceDisabled
+	}
+	var principalState, principalAuditID, principalOutcome string
+	if err := tx.QueryRow(ctx, `SELECT state,document->>'LastAuditEventID' FROM technical_identities WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id='' FOR SHARE`,
+		principalID, receipt.OrganizationID).Scan(&principalState, &principalAuditID); err != nil || principalState != string(identity.IdentityActive) || !identity.ValidID(principalAuditID) || principalAuditID != receipt.SourcePrincipalAuditID {
+		return trigger.ErrSourceDisabled
+	}
+	if tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, source.OrganizationID, principalAuditID).Scan(&principalOutcome) != nil || principalOutcome != string(audit.CriticalSucceeded) {
+		return trigger.ErrSourceDisabled
+	}
+	var sourceOutcome string
+	if tx.QueryRow(ctx, `SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2`, receipt.OrganizationID, auditID).Scan(&sourceOutcome) != nil || sourceOutcome != string(audit.CriticalSucceeded) {
+		return trigger.ErrSourceDisabled
+	}
+	return nil
 }
 
 func scanTriggerReceipt(row interface{ Scan(...any) error }) (trigger.Receipt, error) {
@@ -436,9 +600,19 @@ func (b *TriggerBackend) Claim(ctx context.Context, orgID, sourceID, triggerID, 
 		return trigger.Receipt{}, trigger.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	_, snapshot, err := loadTriggerInbox(ctx, tx, orgID, sourceID, triggerID, false)
+	if err != nil {
+		return trigger.Receipt{}, err
+	}
+	if err := lockAndValidateReceiptSource(ctx, tx, snapshot); err != nil {
+		return trigger.Receipt{}, err
+	}
 	event, receipt, err := loadTriggerInbox(ctx, tx, orgID, sourceID, triggerID, true)
 	if err != nil {
 		return trigger.Receipt{}, err
+	}
+	if !receipt.SameAcceptedSnapshot(snapshot) || receipt.FencingEpoch != snapshot.FencingEpoch {
+		return trigger.Receipt{}, trigger.ErrConflict
 	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {

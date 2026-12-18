@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
@@ -196,6 +197,38 @@ func createRunRequestDigest(c CreateRunCommand) (Digest, error) {
 	return Digest("sha256:" + hex.EncodeToString(sum[:])), nil
 }
 func stepManifestDigest(steps []Step) (Digest, error) {
+	hasRolloutBinding := false
+	for _, step := range steps {
+		if _, ok := step.RolloutBinding(); ok {
+			hasRolloutBinding = true
+			break
+		}
+	}
+	if !hasRolloutBinding {
+		type legacyItem struct {
+			ID             string
+			Ordinal        uint32
+			ActionID       string
+			ActionVersion  uint64
+			InputDigest    Digest
+			TargetRef      string
+			TargetDigest   Digest
+			ClusterID      string
+			IdentityRef    string
+			IdentityDigest Digest
+		}
+		items := make([]legacyItem, len(steps))
+		for i, step := range steps {
+			items[i] = legacyItem{string(step.id), step.ordinal, step.actionID, step.actionVersion, step.inputDigest,
+				step.targetBindingRef, step.targetBindingDigest, step.clusterID, step.identityBindingRef, step.identityBindingDigest}
+		}
+		body, err := json.Marshal(items)
+		if err != nil {
+			return "", ErrInvalid
+		}
+		sum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), body...))
+		return Digest("sha256:" + hex.EncodeToString(sum[:])), nil
+	}
 	type item struct {
 		ID             string
 		Ordinal        uint32
@@ -207,10 +240,17 @@ func stepManifestDigest(steps []Step) (Digest, error) {
 		ClusterID      string
 		IdentityRef    string
 		IdentityDigest Digest
+		RolloutBinding *autonomy.RolloutBinding
 	}
 	items := make([]item, len(steps))
 	for i, s := range steps {
-		items[i] = item{string(s.id), s.ordinal, s.actionID, s.actionVersion, s.inputDigest, s.targetBindingRef, s.targetBindingDigest, s.clusterID, s.identityBindingRef, s.identityBindingDigest}
+		items[i] = item{string(s.id), s.ordinal, s.actionID, s.actionVersion, s.inputDigest, s.targetBindingRef, s.targetBindingDigest, s.clusterID, s.identityBindingRef, s.identityBindingDigest, func() *autonomy.RolloutBinding {
+			b, ok := s.RolloutBinding()
+			if !ok {
+				return nil
+			}
+			return &b
+		}()}
 	}
 	body, err := json.Marshal(items)
 	if err != nil {

@@ -1471,6 +1471,7 @@
   "trigger: idempotency digest conflict": "trigger：幂等摘要冲突",
   "trigger: durable store unavailable": "trigger：持久化存储不可用",
   "trigger: not found": "trigger：未找到",
-  "{p0}: ambiguous reservation": "{p0}：预留结果不明确"
+  "{p0}: ambiguous reservation": "{p0}：预留结果不明确",
+  "{p0}: run integrity check {p1}": "{p0}：运行完整性检查 {p1}"
 
 }

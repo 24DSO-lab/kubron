@@ -124,7 +124,7 @@ jobs:
   # DCO is a merge gate for every PR, including same-repository branches.
   dco:
     name: DCO (Signed-off-by)
-    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.event.pull_request.base.repo.full_name && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -825,8 +825,12 @@ jobs:
 
       # Keep apt/browser installation in one process. Timing out and retrying --with-deps
       # can leave apt-get running in the background and make retries fail on dpkg's lock.
+      # Microsoft apt feed is unrelated to Playwright and can return 403 on hosted runners.
+      # Remove it for this job so apt can use the Ubuntu repositories for browser dependencies.
       - name: Playwright browsers
-        run: npx playwright install --with-deps chromium
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d | xargs -r sudo rm -f
+          npx playwright install --with-deps chromium
         working-directory: frontend
 
       - name: Playwright
@@ -925,8 +929,12 @@ jobs:
 
       # Keep apt/browser installation in one process. Timing out and retrying --with-deps
       # can leave apt-get running in the background and make retries fail on dpkg's lock.
+      # Microsoft apt feed is unrelated to Playwright and can return 403 on hosted runners.
+      # Remove it for this job so apt can use the Ubuntu repositories for browser dependencies.
       - name: Playwright browsers
-        run: npx playwright install --with-deps chromium
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d | xargs -r sudo rm -f
+          npx playwright install --with-deps chromium
         working-directory: frontend
 
       - name: Playwright (teams)

@@ -31,8 +31,8 @@ func (s *Store) Rekey(ctx context.Context) (RekeyReport, error) {
 	cur := s.keys.CurrentID()
 
 	type row struct {
-		id, keyID string
-		ct        []byte
+		id, orgID, keyID string
+		ct               []byte
 	}
 	load := func(q string) ([]row, error) {
 		rows, err := s.pool.Query(ctx, q, cur)
@@ -43,7 +43,7 @@ func (s *Store) Rekey(ctx context.Context) (RekeyReport, error) {
 		var out []row
 		for rows.Next() {
 			var r row
-			if err := rows.Scan(&r.id, &r.ct, &r.keyID); err != nil {
+			if err := rows.Scan(&r.id, &r.orgID, &r.ct, &r.keyID); err != nil {
 				return nil, err
 			}
 			out = append(out, r)
@@ -51,7 +51,7 @@ func (s *Store) Rekey(ctx context.Context) (RekeyReport, error) {
 		return out, rows.Err()
 	}
 
-	cl, err := load(`SELECT id, kubeconfig_enc, key_id FROM clusters WHERE kubeconfig_enc IS NOT NULL AND key_id <> $1`)
+	cl, err := load(`SELECT id, org_id, kubeconfig_enc, key_id FROM clusters WHERE kubeconfig_enc IS NOT NULL AND key_id <> $1`)
 	if err != nil {
 		return rep, err
 	}
@@ -64,15 +64,24 @@ func (s *Store) Rekey(ctx context.Context) (RekeyReport, error) {
 		if err != nil {
 			return rep, err
 		}
-		tag, err := s.pool.Exec(ctx, `UPDATE clusters SET kubeconfig_enc=$2, key_id=$3 WHERE id=$1 AND key_id=$4 AND kubeconfig_enc=$5`,
-			r.id, ct, keyID, r.keyID, r.ct)
+		var affected int64
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := lockOrganizationRevisionFence(ctx, tx, r.orgID, "FOR UPDATE"); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE clusters SET kubeconfig_enc=$2,key_id=$3 WHERE id=$1 AND key_id=$4 AND kubeconfig_enc=$5`, r.id, ct, keyID, r.keyID, r.ct)
+			if err == nil {
+				affected = tag.RowsAffected()
+			}
+			return err
+		})
 		if err != nil {
 			return rep, err
 		}
-		rep.Clusters += int(tag.RowsAffected())
+		rep.Clusters += int(affected)
 	}
 
-	sec, err := load(`SELECT id, secret_enc, secret_key_id FROM clusters WHERE secret_enc IS NOT NULL AND secret_key_id <> $1`)
+	sec, err := load(`SELECT id, org_id, secret_enc, secret_key_id FROM clusters WHERE secret_enc IS NOT NULL AND secret_key_id <> $1`)
 	if err != nil {
 		return rep, err
 	}
@@ -85,15 +94,24 @@ func (s *Store) Rekey(ctx context.Context) (RekeyReport, error) {
 		if err != nil {
 			return rep, err
 		}
-		tag, err := s.pool.Exec(ctx, `UPDATE clusters SET secret_enc=$2, secret_key_id=$3 WHERE id=$1 AND secret_key_id=$4 AND secret_enc=$5`,
-			r.id, ct, keyID, r.keyID, r.ct)
+		var affected int64
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := lockOrganizationRevisionFence(ctx, tx, r.orgID, "FOR UPDATE"); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE clusters SET secret_enc=$2,secret_key_id=$3 WHERE id=$1 AND secret_key_id=$4 AND secret_enc=$5`, r.id, ct, keyID, r.keyID, r.ct)
+			if err == nil {
+				affected = tag.RowsAffected()
+			}
+			return err
+		})
 		if err != nil {
 			return rep, err
 		}
-		rep.Secrets += int(tag.RowsAffected())
+		rep.Secrets += int(affected)
 	}
 
-	tk, err := load(`SELECT cluster_id, token_enc, key_id FROM argo_tokens WHERE key_id <> $1`)
+	tk, err := load(`SELECT t.cluster_id,c.org_id,t.token_enc,t.key_id FROM argo_tokens t JOIN clusters c ON c.id=t.cluster_id WHERE t.key_id <> $1`)
 	if err != nil {
 		return rep, err
 	}
@@ -106,12 +124,21 @@ func (s *Store) Rekey(ctx context.Context) (RekeyReport, error) {
 		if err != nil {
 			return rep, err
 		}
-		tag, err := s.pool.Exec(ctx, `UPDATE argo_tokens SET token_enc=$2, key_id=$3, updated_at=now() WHERE cluster_id=$1 AND key_id=$4 AND token_enc=$5`,
-			r.id, ct, keyID, r.keyID, r.ct)
+		var affected int64
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := lockOrganizationRevisionFence(ctx, tx, r.orgID, "FOR UPDATE"); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE argo_tokens SET token_enc=$2,key_id=$3,updated_at=now() WHERE cluster_id=$1 AND key_id=$4 AND token_enc=$5`, r.id, ct, keyID, r.keyID, r.ct)
+			if err == nil {
+				affected = tag.RowsAffected()
+			}
+			return err
+		})
 		if err != nil {
 			return rep, err
 		}
-		rep.Tokens += int(tag.RowsAffected())
+		rep.Tokens += int(affected)
 	}
 
 	if rep.Helm, err = s.rekeyHelm(ctx, cur); err != nil {

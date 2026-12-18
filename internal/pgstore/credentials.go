@@ -268,10 +268,12 @@ func (c *Credentials) RekeyCredentials(ctx context.Context) (credential.RekeyRep
 	cur := c.s.keys.CurrentID()
 	type row struct {
 		k             credential.Key
+		orgID         string
 		blob          []byte
 		keyID, format string
 	}
-	rows, err := c.s.pool.Query(ctx, `SELECT cluster_id, owner_kind, owner_id, secret_enc, secret_key_id, enc_format FROM cluster_credentials`)
+	rows, err := c.s.pool.Query(ctx, `SELECT cc.cluster_id,c.org_id,cc.owner_kind,cc.owner_id,cc.secret_enc,cc.secret_key_id,cc.enc_format
+		FROM cluster_credentials cc JOIN clusters c ON c.id=cc.cluster_id`)
 	if err != nil {
 		return rep, err
 	}
@@ -279,7 +281,7 @@ func (c *Credentials) RekeyCredentials(ctx context.Context) (credential.RekeyRep
 	for rows.Next() {
 		var r row
 		var scope string
-		if err := rows.Scan(&r.k.ClusterID, &scope, &r.k.OwnerID, &r.blob, &r.keyID, &r.format); err != nil {
+		if err := rows.Scan(&r.k.ClusterID, &r.orgID, &scope, &r.k.OwnerID, &r.blob, &r.keyID, &r.format); err != nil {
 			rows.Close()
 			return rep, err
 		}
@@ -306,13 +308,22 @@ func (c *Credentials) RekeyCredentials(ctx context.Context) (credential.RekeyRep
 		if !changed {
 			continue
 		}
-		tag, err := c.s.pool.Exec(ctx, `UPDATE cluster_credentials SET secret_enc=$4, secret_key_id=$5, enc_format='envelope-v1'
-			WHERE cluster_id=$1 AND owner_kind=$2 AND owner_id=$3 AND secret_enc=$6`,
-			r.k.ClusterID, string(r.k.Scope), r.k.OwnerID, out, id, r.blob)
+		var affected int64
+		err = pgx.BeginFunc(ctx, c.s.pool, func(tx pgx.Tx) error {
+			if err := lockOrganizationRevisionFence(ctx, tx, r.orgID, "FOR UPDATE"); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE cluster_credentials SET secret_enc=$4,secret_key_id=$5,enc_format='envelope-v1'
+				WHERE cluster_id=$1 AND owner_kind=$2 AND owner_id=$3 AND secret_enc=$6`, r.k.ClusterID, string(r.k.Scope), r.k.OwnerID, out, id, r.blob)
+			if err == nil {
+				affected = tag.RowsAffected()
+			}
+			return err
+		})
 		if err != nil {
 			return rep, err
 		}
-		rep.Changed += int(tag.RowsAffected())
+		rep.Changed += int(affected)
 	}
 	// Technical records are rekeyed independently from the legacy table. Their typed
 	// principal/binding tuple is reconstructed in full before opening the ciphertext.
@@ -330,6 +341,7 @@ func (c *Credentials) RekeyCredentials(ctx context.Context) (credential.RekeyRep
 			principalRows.Close()
 			return rep, err
 		}
+		r.orgID = orgID
 		r.k.Scope = credential.ScopePrincipal
 		r.k.Principal = identity.PrincipalRef{Kind: identity.PrincipalKind(kind), ID: id, OrgID: orgID, TeamID: teamID}
 		r.k.BindingID = bindingID
@@ -352,16 +364,23 @@ func (c *Credentials) RekeyCredentials(ctx context.Context) (credential.RekeyRep
 		if !changed {
 			continue
 		}
-		tag, err := c.s.pool.Exec(ctx, `UPDATE principal_credentials
-			SET secret_enc=$7,secret_key_id=$8,enc_format='envelope-v1'
-			WHERE cluster_id=$1 AND principal_kind=$2 AND principal_id=$3 AND org_id=$4 AND team_id=$5 AND binding_id=$6
-			  AND secret_enc=$9`,
-			r.k.ClusterID, string(r.k.Principal.Kind), r.k.Principal.ID, r.k.Principal.OrgID,
-			r.k.Principal.TeamID, r.k.BindingID, out, id, r.blob)
+		var affected int64
+		err = pgx.BeginFunc(ctx, c.s.pool, func(tx pgx.Tx) error {
+			if err := lockOrganizationRevisionFence(ctx, tx, r.orgID, "FOR UPDATE"); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `UPDATE principal_credentials SET secret_enc=$7,secret_key_id=$8,enc_format='envelope-v1'
+				WHERE cluster_id=$1 AND principal_kind=$2 AND principal_id=$3 AND org_id=$4 AND team_id=$5 AND binding_id=$6 AND secret_enc=$9`,
+				r.k.ClusterID, string(r.k.Principal.Kind), r.k.Principal.ID, r.k.Principal.OrgID, r.k.Principal.TeamID, r.k.BindingID, out, id, r.blob)
+			if err == nil {
+				affected = tag.RowsAffected()
+			}
+			return err
+		})
 		if err != nil {
 			return rep, err
 		}
-		rep.Changed += int(tag.RowsAffected())
+		rep.Changed += int(affected)
 	}
 	if len(rep.Failed) > 0 {
 		return rep, credential.ErrRekeyIncomplete

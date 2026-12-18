@@ -27,11 +27,11 @@ func TestEmbeddedMigrationsAreValid(t *testing.T) {
 }
 
 func TestTriggerIngressMigrationIsProposedButNotExecutable(t *testing.T) {
-	up, err := migrationProposalsFS.ReadFile("migration-proposals/0032_trigger_ingress.up.sql")
+	up, err := migrationProposalsFS.ReadFile("migration-proposals/0035_trigger_ingress.up.sql")
 	if err != nil {
 		t.Fatalf("read proposed up migration: %v", err)
 	}
-	down, err := migrationProposalsFS.ReadFile("migration-proposals/0032_trigger_ingress.down.sql")
+	down, err := migrationProposalsFS.ReadFile("migration-proposals/0035_trigger_ingress.down.sql")
 	if err != nil {
 		t.Fatalf("read proposed down migration: %v", err)
 	}
@@ -42,12 +42,12 @@ func TestTriggerIngressMigrationIsProposedButNotExecutable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(active) != 34 || active[len(active)-1].Version != 34 || active[len(active)-1].Name != "immutable_rollout_binding" {
+		t.Fatalf("expected active migrations 0001..0034 ending in immutable_rollout_binding, got %d", len(active))
+	}
 	for _, migration := range active {
-		if migration.Version == 32 || migration.Name == "trigger_ingress" {
+		if migration.Version == 35 || migration.Name == "trigger_ingress" {
 			t.Fatalf("proposed Trigger Ingress migration was loaded as active: %+v", migration)
 		}
-	}
-	if len(active) != 31 || active[len(active)-1].Version != 31 {
-		t.Fatalf("expected active migrations 0001..0031, got %d", len(active))
 	}
 }

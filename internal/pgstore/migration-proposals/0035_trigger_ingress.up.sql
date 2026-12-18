@@ -59,7 +59,14 @@ CREATE TABLE trigger_inbox (
     CHECK (document #>> '{receipt,TriggerID}' IS NOT DISTINCT FROM trigger_id),
     CHECK (document #>> '{receipt,PayloadDigest}' IS NOT DISTINCT FROM payload_digest),
     CHECK (document #>> '{receipt,ID}' IS NOT DISTINCT FROM receipt_id),
-    CHECK (document #>> '{receipt,State}' IS NOT DISTINCT FROM state)
+    CHECK (document #>> '{receipt,State}' IS NOT DISTINCT FROM state),
+    CHECK (COALESCE((document #>> '{receipt,sourceRevision}')::bigint, 0) > 0),
+    CHECK (COALESCE(document #>> '{receipt,mappingDigest}', '') ~ '^sha256:[0-9a-f]{64}$'),
+    CHECK (COALESCE(document #>> '{receipt,sourceAuditId}', '') <> ''),
+    CHECK (COALESCE(document #>> '{receipt,sourcePrincipal,ID}', '') <> ''),
+    CHECK (document #>> '{receipt,sourcePrincipal,Kind}' IS NOT DISTINCT FROM 'service'),
+    CHECK (document #>> '{receipt,sourcePrincipal,OrgID}' IS NOT DISTINCT FROM organization_id),
+    CHECK (COALESCE(document #>> '{receipt,sourcePrincipalAuditId}', '') <> '')
 );
 
 CREATE INDEX trigger_inbox_pending_idx
@@ -178,3 +185,16 @@ $$;
 CREATE TRIGGER trigger_inbox_insert_guard
     BEFORE INSERT ON trigger_inbox
     FOR EACH ROW EXECUTE FUNCTION kubron_trigger_inbox_insert_guard();
+
+-- TRUNCATE does not fire row triggers. Migration 0032 installed kubron_fence_truncate() for the
+-- other fenced tables and trigger_sources joins them here (this proposal owns the trigger).
+CREATE TRIGGER trigger_sources_revision_fence_truncate
+    BEFORE TRUNCATE ON trigger_sources
+    FOR EACH STATEMENT EXECUTE FUNCTION kubron_fence_truncate();
+
+-- The inbox is the durable receipt/dedup evidence of accepted events: erasing it would let a
+-- replayed event be accepted again. Migration 0033 owns kubron_forbid_truncate_evidence();
+-- this proposal owns the trigger.
+CREATE TRIGGER trigger_inbox_no_truncate
+    BEFORE TRUNCATE ON trigger_inbox
+    FOR EACH STATEMENT EXECUTE FUNCTION kubron_forbid_truncate_evidence();

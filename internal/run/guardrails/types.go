@@ -39,7 +39,10 @@ const (
 
 type ReservationKey struct {
 	OrganizationID string
-	Owner          autonomy.OwnerScope
+	Owner          autonomy.OwnerScope // budget owner scope
+	RunOwner       autonomy.OwnerScope // immutable Run owner scope
+	Action         autonomy.ActionRef
+	TargetDigest   string
 	PlanID         string
 	PlanDigest     string
 	RunID          string
@@ -52,6 +55,10 @@ type ReservationKey struct {
 
 func (k ReservationKey) Validate() error {
 	if k.Owner.Validate() != nil || k.OrganizationID == "" || k.OrganizationID != k.Owner.OrganizationID ||
+		(k.RunOwner != (autonomy.OwnerScope{}) && (k.RunOwner.Validate() != nil || k.OrganizationID != k.RunOwner.OrganizationID)) ||
+		(k.Action != (autonomy.ActionRef{}) && k.Action.Validate() != nil) ||
+		((k.Action == (autonomy.ActionRef{})) != (k.TargetDigest == "")) ||
+		(k.TargetDigest != "" && !digest(k.TargetDigest)) ||
 		k.PlanID == "" || !digest(k.PlanDigest) || k.RunID == "" || k.BudgetID == "" ||
 		k.BudgetRevision == 0 || !knownDimension(k.Dimension) {
 		return ErrInvalid
@@ -66,10 +73,33 @@ func (k ReservationKey) Validate() error {
 }
 
 func (k ReservationKey) Canonical() string {
-	return strings.Join([]string{k.OrganizationID, string(k.Owner.Kind), k.Owner.OrganizationID, k.Owner.TeamID, k.PlanID, k.PlanDigest, k.RunID, k.StepID, k.AttemptID, k.BudgetID, fmt.Sprint(k.BudgetRevision), string(k.Dimension)}, "\x00")
+	legacy := []string{k.OrganizationID, string(k.Owner.Kind), k.Owner.OrganizationID, k.Owner.TeamID,
+		k.PlanID, k.PlanDigest, k.RunID, k.StepID, k.AttemptID, k.BudgetID, fmt.Sprint(k.BudgetRevision), string(k.Dimension)}
+	if k.RunOwner == (autonomy.OwnerScope{}) && k.Action == (autonomy.ActionRef{}) && k.TargetDigest == "" {
+		return strings.Join(legacy, "\x00") // preserve existing File-ledger keys on disk
+	}
+	return strings.Join(append([]string{"reservation-v2"}, []string{k.OrganizationID, string(k.Owner.Kind), k.Owner.OrganizationID, k.Owner.TeamID,
+		string(k.RunOwner.Kind), k.RunOwner.OrganizationID, k.RunOwner.TeamID, k.PlanID, k.PlanDigest, k.RunID,
+		k.StepID, k.AttemptID, k.BudgetID, fmt.Sprint(k.BudgetRevision), string(k.Dimension),
+		k.Action.ID, fmt.Sprint(k.Action.Version), k.TargetDigest}...), "\x00")
 }
 func (k ReservationKey) Digest() string {
 	sum := sha256.Sum256([]byte(k.Canonical()))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// IdempotencyDigest identifies the logical budget reservation independently of
+// mutable request facts (Action and target). Those facts remain part of Digest()
+// and are checked against the stored reservation when an idempotency key replays.
+func (k ReservationKey) IdempotencyDigest() string {
+	fields := []string{
+		"reservation-idempotency-v2",
+		k.OrganizationID, string(k.Owner.Kind), k.Owner.OrganizationID, k.Owner.TeamID,
+		string(k.RunOwner.Kind), k.RunOwner.OrganizationID, k.RunOwner.TeamID,
+		k.PlanID, k.PlanDigest, k.RunID, k.StepID, k.AttemptID,
+		k.BudgetID, fmt.Sprint(k.BudgetRevision), string(k.Dimension),
+	}
+	sum := sha256.Sum256([]byte(strings.Join(fields, "\x00")))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
@@ -298,7 +328,8 @@ func (c ReservationCommand) Validate() error {
 	seen := map[string]bool{}
 	for _, charge := range c.Charges {
 		key := string(charge.Rule.Owner.Kind) + "/" + charge.Rule.Owner.OrganizationID + "/" + charge.Rule.Owner.TeamID + "/" + charge.Rule.ID + "/" + fmt.Sprint(charge.Rule.Revision) + "/" + string(charge.Rule.Dimension)
-		if seen[key] || charge.Validate(c.At) != nil {
+		resolvedWindow, windowErr := ResolveBudgetWindow(charge.Rule, c.At)
+		if seen[key] || windowErr != nil || resolvedWindow != charge.Window || charge.Validate(c.At) != nil {
 			return ErrInvalid
 		}
 		seen[key] = true

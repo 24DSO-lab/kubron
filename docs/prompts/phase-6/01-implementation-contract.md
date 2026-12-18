@@ -885,11 +885,11 @@ File contract tests must not be used as evidence of Web HA safety. PostgreSQL co
 
 ### 10.13 Migration sequencing and ownership
 
-The current repository has migrations through 0031_authorization_principal_revision. pgstore.Migrations() embeds migrations/*.sql and migrate.Load requires versions to be contiguous from 0001, with one matching .up.sql and .down.sql pair per version. There is no explicit registration table in Go.
+The current repository has active migrations 0001 through 0034. Three of them are D0 corrections sanctioned by the repository owner: 0032_revision_fence_truncate (closes gap G-1: statement-level TRUNCATE fence on every row-fenced table), 0033_immutable_evidence_truncate (closes gap G-2: TRUNCATE guards on 14 immutable/durable evidence tables, append-only guards and cascade-only DELETE for `durable_*`), and 0034_immutable_rollout_binding (freezes Run/Step rollout provenance at the PostgreSQL boundary). Lane A's Trigger Ingress is the proposal 0035_trigger_ingress; it is not loaded (`internal/pgstore/migration-proposals/`) and owns its own TRUNCATE triggers. pgstore.Migrations() embeds migrations/*.sql and migrate.Load requires versions to be contiguous from 0001, with one matching .up.sql and .down.sql pair per version. There is no explicit registration table in Go. 0033 was assigned to G-2 because the active chain cannot skip a number; that is why the Trigger Ingress proposal moved from 0034 to 0035. Rollback order is proposal 0035 → active 0034 → 0033 → 0032. Details and tests: ADR-0074, section "Миграции 0032, 0033, 0034".
 
 Consequences:
 
-1. The next available migration is 0032; versions 0032 onward are not independently allocatable by parallel lanes.
+1. Active migrations 0032, 0033 and 0034 are allocated to the D0 revision-fence, immutable-evidence and immutable-rollout protections. The next available active version is 0035, currently reserved by the Trigger Ingress proposal; future versions remain centrally allocated by the migration integrator.
 2. A single migration integrator maintains the ordered version ledger and assigns numbers after reviewing all lane schema proposals.
 3. Each lane may author isolated SQL proposals, but only one integrator merges/renames them into the final contiguous sequence.
 4. Every migration must have an up and down file, a stable lowercase filename, tenant/deployment ownership constraints, indexes for idempotency/lease expiry, and explicit rollback analysis.
@@ -1071,7 +1071,7 @@ The acceptance suite must explicitly prove these serializable outcomes (not just
 
 ### 15.2 Platform/test matrix
 
-- PostgreSQL: supported version from CONTRIBUTING; real independent connections; migration upgrade from schema 0031; rollback and checksum tests.
+- PostgreSQL: supported version from CONTRIBUTING; real independent connections; migration upgrade from schema 0034 (the last active migration); rollback and checksum tests, including the proposal 0035 → active 0034 → 0033 → 0032 rollback order.
 - File: single-process contract only, shared coordinator and atomic replacement; no claim of HA.
 - Go: unit, integration, go test -race ./internal/... for concurrency-sensitive packages; fuzz strict envelope parsing and canonical digest.
 - Frontend: localization completeness, lint, unit/e2e for any Lane F UI; no hardcoded text.
@@ -1110,7 +1110,7 @@ Phase 6 does not enable, add, or expand the production Action allowlist. The pro
 | D-11 | Processor principal representation | Separate field/union, not ActorRef{Kind:"system"} in RequestedBy; no implied permissions. | Architectural approval | Architect + Lane D. |
 | D-12 | Global switch audit visibility | Deployment operators may inspect global state; Organization users see only a safe effective-denied result unless separately authorized. | Architectural approval | Architect + Lane C/F. |
 | D-13 | Budget reservation transaction integration | Run creation + concurrent reservation atomic; dispatch boundary + attempt consume/hold + Kill Switch + Step CAS atomic. | Architectural approval | Architect + Lane B/D/E. |
-| D-14 | Migration allocation | One integrator assigns contiguous versions starting after 0031; no parallel numbering. | Integration decision | Lane E integrator assigns contiguous versions after reviewing the complete migration set; lane owners coordinate dependencies. This is not an architect approval gate. |
+| D-14 | Migration allocation | One integrator assigns contiguous versions starting after 0033 (0032 and 0033 are the D0 TRUNCATE migrations); no parallel numbering. | Integration decision | Lane E integrator assigns contiguous versions after reviewing the complete migration set; lane owners coordinate dependencies. This is not an architect approval gate. |
 
 ### 16.3 Approval status
 

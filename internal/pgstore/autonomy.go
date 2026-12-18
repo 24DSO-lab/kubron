@@ -175,6 +175,9 @@ func pgCreate[T any](ctx context.Context, s *Store, ops autonomyrepo.Ops[T], kin
 		return err
 	}
 	return autonomyInTx(ctx, s, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, ops.Owner(v).OrganizationID, "FOR UPDATE"); err != nil {
+			return autonomy.ErrUnavailable
+		}
 		if b, ok := any(v).(autonomy.Binding); ok {
 			if err := checkBindingProfile(ctx, tx, b); err != nil {
 				return err
@@ -244,6 +247,9 @@ func pgWrite[T any](ctx context.Context, tx pgx.Tx, ops autonomyrepo.Ops[T], kin
 func pgUpdate[T any](ctx context.Context, s *Store, ops autonomyrepo.Ops[T], kind autonomyKind, o autonomy.OwnerScope, id string, expected uint64, next T) (T, error) {
 	var out T
 	err := autonomyInTx(ctx, s, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, o.OrganizationID, "FOR UPDATE"); err != nil {
+			return autonomy.ErrUnavailable
+		}
 		cur, err := loadCurrent(ctx, tx, ops, kind, o, id, "FOR UPDATE")
 		if err != nil {
 			return err
@@ -272,6 +278,9 @@ func pgUpdate[T any](ctx context.Context, s *Store, ops autonomyrepo.Ops[T], kin
 func pgDeactivate[T any](ctx context.Context, s *Store, ops autonomyrepo.Ops[T], kind autonomyKind, o autonomy.OwnerScope, id string, expected uint64, meta autonomy.MutationMeta) (T, error) {
 	var out T
 	err := autonomyInTx(ctx, s, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, o.OrganizationID, "FOR UPDATE"); err != nil {
+			return autonomy.ErrUnavailable
+		}
 		cur, err := loadCurrent(ctx, tx, ops, kind, o, id, "FOR UPDATE")
 		if err != nil {
 			return err

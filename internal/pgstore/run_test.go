@@ -20,22 +20,34 @@ import (
 )
 
 func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
+	return insertRunFixtureNamed(t, s, "pg-fixture")
+}
+
+func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
 	t.Helper()
 	ctx := context.Background()
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
+	planID, runName, stepName := "plan-"+fixtureID, "run-"+fixtureID, "step-"+fixtureID
+	committed, owner, requestDigest := pgPlanFixture(t, s, planID, "audit-plan-"+fixtureID)
+	commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key-"+fixtureID)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	digest := runDomain.Digest("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	runID, stepID := runDomain.RunID("run-pg-fixture"), runDomain.StepID("step-pg-fixture")
-	actor := plan.ActorRef{Kind: "user", ID: "initiator"}
-	provenance := plan.Provenance{Initiator: actor, TriggerKind: "manual", CreatedAt: now}
+	runID, stepID := runDomain.RunID(runName), runDomain.StepID(stepName)
+	actor := committed.Payload.Provenance.Initiator
+	provenance := committed.Payload.Provenance
+	action := committed.Payload.Operation.Actions[0]
+	identity := committed.Payload.Identities[0]
+	identityRaw, err := json.Marshal(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identitySum := sha256.Sum256(identityRaw)
+	identityDigest := runDomain.Digest("sha256:" + hex.EncodeToString(identitySum[:]))
 	stepSnap := runDomain.StepSnapshot{
-		ID: stepID, Owner: owner, RunID: runID, Ordinal: 0, ActionID: "action.test", ActionVersion: 1,
-		InputDigest: digest, TargetBindingRef: "target-ref", TargetBindingDigest: digest,
-		ClusterID: "cluster-id", IdentityBindingRef: "identity-ref", IdentityBindingDigest: digest,
+		ID: stepID, Owner: owner, RunID: runID, Ordinal: 0, ActionID: action.Action.ID, ActionVersion: action.Action.Version,
+		InputDigest: runDomain.Digest(action.InputDigest), TargetBindingRef: committed.Payload.Target.SnapshotRef,
+		TargetBindingDigest: runDomain.Digest(committed.Payload.Target.SnapshotDigest), ClusterID: identity.ClusterID,
+		IdentityBindingRef: identity.CredentialBindingRef, IdentityBindingDigest: identityDigest,
 		State: runDomain.StepPending, Version: 1, CreatedAt: now, UpdatedAt: now,
 	}
-	// GetRun revalidates the persisted Step manifest (kubron.run.step-manifest.v2),
-	// so the fixture must carry the real digest instead of a placeholder.
 	manifestBody, err := json.Marshal([]struct {
 		ID             string
 		Ordinal        uint32
@@ -57,12 +69,12 @@ func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID,
 	}
 	manifestSum := sha256.Sum256(append([]byte("kubron.run.step-manifest.v2\x00"), manifestBody...))
 	runSnap := runDomain.RunSnapshot{
-		ID: runID, Owner: owner, PlanID: "plan-pg-fixture", PlanDigest: digest, PlanSchemaVersion: 1,
-		Initiator: actor, Trigger: provenance, RequestedBy: actor, IdempotencyKey: "fixture-key",
-		RequestDigest: digest, RequestCanonicalizationVersion: runDomain.CanonicalizationVersion,
-		RequestDigestAlgorithm: runDomain.DigestAlgorithm, State: runDomain.RunQueued, Version: 1,
-		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), StepIDs: []runDomain.StepID{stepID},
-		ManifestDigest: runDomain.Digest("sha256:" + hex.EncodeToString(manifestSum[:])),
+		ID: runID, Owner: owner, PlanID: committed.ID, PlanDigest: runDomain.Digest(committed.Digest),
+		PlanSchemaVersion: committed.Payload.CanonicalizationVersion, Initiator: actor, Trigger: provenance, RequestedBy: actor,
+		IdempotencyKey: runDomain.IdempotencyKey("fixture-key-" + fixtureID), RequestDigest: runDomain.Digest(requestDigest),
+		RequestCanonicalizationVersion: runDomain.CanonicalizationVersion, RequestDigestAlgorithm: runDomain.DigestAlgorithm,
+		State: runDomain.RunQueued, Version: 1, CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
+		StepIDs: []runDomain.StepID{stepID}, ManifestDigest: runDomain.Digest("sha256:" + hex.EncodeToString(manifestSum[:])),
 	}
 	runRaw, err := json.Marshal(runSnap)
 	if err != nil {
@@ -73,10 +85,12 @@ func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID,
 		t.Fatal(err)
 	}
 	kind, org, team, key := runOwnerArgs(owner)
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13)`, string(runID), kind, org, team, key, runSnap.PlanID, string(runSnap.IdempotencyKey), string(digest), string(runSnap.State), runSnap.Version, now, now, runRaw); err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		string(runID), kind, org, team, key, runSnap.PlanID, string(runSnap.IdempotencyKey), string(runSnap.RequestDigest), string(runSnap.State), runSnap.Version, now, now, runRaw); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_steps(step_id,run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,ordinal,state,version,attempt,updated_at,snapshot) VALUES($1,$2,$3,$4,NULLIF($5,''),$6,0,$7,1,0,$8,$9)`, string(stepID), string(runID), kind, org, team, key, string(stepSnap.State), now, stepRaw); err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_steps(step_id,run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,ordinal,state,version,attempt,updated_at,snapshot) VALUES($1,$2,$3,$4,NULLIF($5,''),$6,0,$7,1,0,$8,$9)`,
+		string(stepID), string(runID), kind, org, team, key, string(stepSnap.State), now, stepRaw); err != nil {
 		t.Fatal(err)
 	}
 	return owner, runID, stepID
@@ -295,8 +309,8 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 31 {
-		t.Fatalf("expected active migrations 0001..0031, got %d migrations", len(migrations))
+	if len(migrations) != 34 {
+		t.Fatalf("expected active migrations 0001..0034, got %d migrations", len(migrations))
 	}
 	var runName, runUp, runDown string
 	var organizationClusterName, organizationClusterUp, organizationClusterDown string
@@ -558,45 +572,84 @@ func TestPostgresExpiredUndispatchedLeaseRecoversBeforeReclaim(t *testing.T) {
 }
 
 func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
-	s := newTestStore(t, keyString("run-dispatch-recovery"))
+	s := newControlsStore(t)
 	ctx := context.Background()
-	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	digest := runDomain.Digest("sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-	runID, stepID, attemptID := runDomain.RunID("run-dispatch-fixture"), runDomain.StepID("step-dispatch-fixture"), runDomain.AttemptID("attempt-dispatch-fixture")
-	actor := plan.ActorRef{Kind: "user", ID: "initiator"}
-	provenance := plan.Provenance{Initiator: actor, TriggerKind: "manual", CreatedAt: now.Add(-3 * time.Minute)}
-	runSnap := runDomain.RunSnapshot{ID: runID, Owner: owner, PlanID: "plan-dispatch-fixture", PlanDigest: digest, PlanSchemaVersion: 1, Initiator: actor, Trigger: provenance, RequestedBy: actor, IdempotencyKey: "dispatch-fixture-key", RequestDigest: digest, RequestCanonicalizationVersion: 1, RequestDigestAlgorithm: "sha256", State: runDomain.RunRunning, Version: 2, CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-time.Minute), StartedAt: now.Add(-2 * time.Minute), ExpiresAt: now.Add(time.Hour), StepIDs: []runDomain.StepID{stepID}, ManifestDigest: digest}
-	stepSnap := runDomain.StepSnapshot{ID: stepID, Owner: owner, RunID: runID, Ordinal: 0, ActionID: "action.test", ActionVersion: 1, InputDigest: digest, TargetBindingRef: "target-ref", TargetBindingDigest: digest, ClusterID: "cluster-id", IdentityBindingRef: "identity-ref", IdentityBindingDigest: digest, State: runDomain.StepExecuting, Version: 3, Attempt: 1, CreatedAt: now.Add(-3 * time.Minute), UpdatedAt: now.Add(-time.Minute), StartedAt: now.Add(-2 * time.Minute), Lease: runDomain.LeaseSnapshot{Owner: "old-worker", ExpiresAt: now.Add(-30 * time.Second), FencingToken: 1, Revision: 1, Purpose: runDomain.LeaseExecution}, IntentAuditEventID: "audit-intent-fixture", LastAttemptID: attemptID, DispatchCommitted: true, LastFencingToken: 1, LastLeaseRevision: 1}
-	attemptSnap := runDomain.AttemptSnapshot{ID: attemptID, StepID: stepID, Number: 1, ActionID: "action.test", ActionVersion: 1, InputDigest: digest, WorkerID: "old-worker", FencingToken: 1, IntentAt: now.Add(-2 * time.Minute), DispatchCommittedAt: now.Add(-time.Minute)}
-	runRaw, _ := json.Marshal(runSnap)
-	stepRaw, _ := json.Marshal(stepSnap)
-	attemptRaw, _ := json.Marshal(attemptSnap)
-	kind, org, team, key := runOwnerArgs(owner)
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13)`, string(runID), kind, org, team, key, runSnap.PlanID, string(runSnap.IdempotencyKey), string(digest), string(runSnap.State), runSnap.Version, runSnap.CreatedAt, runSnap.UpdatedAt, runRaw); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_steps(step_id,run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,ordinal,state,version,attempt,lease_owner,lease_expires_at,fencing_token,lease_revision,updated_at,snapshot) VALUES($1,$2,$3,$4,NULLIF($5,''),$6,0,$7,$8,1,$9,$10,1,1,$11,$12)`, string(stepID), string(runID), kind, org, team, key, string(stepSnap.State), stepSnap.Version, string(stepSnap.Lease.Owner), stepSnap.Lease.ExpiresAt, stepSnap.UpdatedAt, stepRaw); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,1,1,$3,$4)`, string(attemptID), string(stepID), attemptSnap.IntentAt, attemptRaw); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,attempt_id,status) VALUES($1,1,'old-worker',1,1,$2,'recorded')`, string(stepID), string(attemptID)); err != nil {
-		t.Fatal(err)
-	}
+	owner, runID, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstReconciledAt := time.Now().UTC()
+
+	var runRaw, stepRaw []byte
+	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&runRaw); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE step_id=$1`, string(stepID)).Scan(&stepRaw); err != nil {
+		t.Fatal(err)
+	}
+	var runSnap runDomain.RunSnapshot
+	var stepSnap runDomain.StepSnapshot
+	if json.Unmarshal(runRaw, &runSnap) != nil || json.Unmarshal(stepRaw, &stepSnap) != nil {
+		t.Fatal("decode committed Run/Step fixture")
+	}
+
+	startedAt := runSnap.CreatedAt.Add(time.Millisecond)
+	firstReconciledAt := time.Now().UTC().Truncate(time.Microsecond)
+	runSnap.State, runSnap.Version, runSnap.StartedAt, runSnap.UpdatedAt = runDomain.RunRunning, 2, startedAt, firstReconciledAt
+	stepSnap.State, stepSnap.Version, stepSnap.Attempt = runDomain.StepExecuting, 3, 1
+	stepSnap.StartedAt, stepSnap.UpdatedAt = startedAt, firstReconciledAt
+	stepSnap.Lease = runDomain.LeaseSnapshot{Owner: "old-worker", ExpiresAt: firstReconciledAt.Add(-time.Second),
+		FencingToken: 1, Revision: 1, Purpose: runDomain.LeaseExecution}
+	stepSnap.IntentAuditEventID, stepSnap.LastAttemptID = "audit-intent-fixture", "attempt-dispatch-fixture"
+	stepSnap.DispatchCommitted, stepSnap.LastFencingToken, stepSnap.LastLeaseRevision = true, 1, 1
+	runRaw, err = json.Marshal(runSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stepRaw, err = json.Marshal(stepSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET state=$2,version=2,updated_at=$3,snapshot=$4::jsonb WHERE run_id=$1`,
+		string(runID), string(runSnap.State), runSnap.UpdatedAt, string(runRaw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET state=$2,version=3,attempt=1,lease_owner=$3,lease_expires_at=$4,fencing_token=1,lease_revision=1,updated_at=$5,snapshot=$6::jsonb WHERE step_id=$1`,
+		string(stepID), string(stepSnap.State), string(stepSnap.Lease.Owner), stepSnap.Lease.ExpiresAt, stepSnap.UpdatedAt, string(stepRaw)); err != nil {
+		t.Fatal(err)
+	}
+
+	attemptID := runDomain.AttemptID("attempt-dispatch-fixture")
+	attemptSnap := runDomain.AttemptSnapshot{ID: attemptID, StepID: stepID, Number: 1, ActionID: stepSnap.ActionID,
+		ActionVersion: stepSnap.ActionVersion, InputDigest: stepSnap.InputDigest, WorkerID: "old-worker", FencingToken: 1,
+		IntentAt: startedAt, DispatchCommittedAt: startedAt.Add(time.Millisecond)}
+	attemptRaw, err := json.Marshal(attemptSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempts(attempt_id,step_id,attempt_number,fencing_token,intent_at,snapshot) VALUES($1,$2,1,1,$3,$4)`,
+		string(attemptID), string(stepID), attemptSnap.IntentAt, string(attemptRaw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO durable_attempt_reservations(step_id,attempt_number,worker_id,fencing_token,lease_revision,attempt_id,status) VALUES($1,1,'old-worker',1,1,$2,'recorded')`,
+		string(stepID), string(attemptID)); err != nil {
+		t.Fatal(err)
+	}
+
+	facts := rolloutFactsForFixture(s)
+	rollout := setCanary(t, s, facts, 0)
+	binding := bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
 	firstLeaseUntil := firstReconciledAt.Add(200 * time.Millisecond)
-	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2, ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker", FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile", Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch", LeaseUntil: firstLeaseUntil, ReconciledAt: firstReconciledAt}
+	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2,
+		ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker",
+		FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile",
+		Outcome: runDomain.StepInterrupted, ReasonCode: "worker_lost_after_dispatch",
+		LeaseUntil: firstLeaseUntil, ReconciledAt: firstReconciledAt}
 	command.CommandDigest, err = runDomain.ReconcileCommandDigest(command)
 	if err != nil {
 		t.Fatal(err)
 	}
-	interrupted, err := repo.ReconcileInterrupted(ctx, command)
+	interrupted, err := repo.ReconcileInterruptedWithRollout(ctx, command, binding)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,8 +659,6 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 		t.Fatalf("dispatched interruption was not preserved: %+v", interrupted.Step())
 	}
 
-	// Allow a small clock/scheduler margin so PostgreSQL's clock has certainly
-	// crossed the persisted lease deadline before the takeover command is issued.
 	expiry := time.Until(interrupted.Step().Lease().ExpiresAt()) + 100*time.Millisecond
 	if expiry > 0 {
 		timer := time.NewTimer(expiry)
@@ -629,14 +680,29 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := repo.ReconcileInterrupted(ctx, settle)
+	reconcileTx, err := s.pool.Begin(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := repo.ReconcileInterruptedWithRolloutTx(ctx, reconcileTx, settle, binding)
+	if err != nil {
+		_ = reconcileTx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err := reconcileTx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if receipt.Step().State() != runDomain.StepUnknown || !receipt.Step().DispatchCommitted() ||
 		!receipt.Step().Lease().Empty() || receipt.Step().LastFencingToken() != 3 ||
 		receipt.Step().LeaseRevision() != 3 {
 		t.Fatalf("expired dispatched work was not taken over with a higher fence: %+v", receipt.Step())
+	}
+	var stopped int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM autonomy_rollout_stop_state WHERE scope_key=$1 AND rollout_revision=$2 AND stopped=true AND reason_code='max_unknown_outcomes'`, binding.Scope.Key(), int64(binding.Revision)).Scan(&stopped); err != nil {
+		t.Fatal(err)
+	}
+	if stopped != 1 {
+		t.Fatalf("reconciled Unknown Step did not persist rollout stop latch: got %d rows", stopped)
 	}
 }
 
@@ -695,9 +761,11 @@ func TestPostgresListRunsRejectsBrokenStepManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(context.Background(), `DELETE FROM durable_steps WHERE step_id=$1`, string(stepID)); err != nil {
-		t.Fatal(err)
-	}
+	withUserTriggersDisabled(t, s, "durable_steps", func() {
+		if _, err := s.pool.Exec(context.Background(), `DELETE FROM durable_steps WHERE step_id=$1`, string(stepID)); err != nil {
+			t.Fatal(err)
+		}
+	})
 	if _, _, err := repo.ListRuns(context.Background(), owner, runDomain.RunFilter{}, runDomain.PageCursor{}, 20); !errors.Is(err, runDomain.ErrUnavailable) {
 		t.Fatalf("ListRuns must reject a Run with a broken Step manifest, got %v", err)
 	}

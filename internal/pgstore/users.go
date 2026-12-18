@@ -108,6 +108,9 @@ func (b userBackend) Save(d *ext.UserData) error {
 	ctx, cancel := opCtx()
 	defer cancel()
 	err = pgx.BeginFunc(ctx, b.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, b.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(0x6B756274)); err != nil {
 			return err
 		}
@@ -219,6 +222,9 @@ func (b userBackend) UpsertUser(u ext.UserRecord) error {
 	ctx, cancel := opCtx()
 	defer cancel()
 	err := pgx.BeginFunc(ctx, b.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, b.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(0x6B756274)); err != nil {
 			return err
 		}
@@ -250,10 +256,17 @@ func (b userBackend) TouchLogin(id string, at time.Time, passwordHash string) er
 	}
 	ctx, cancel := opCtx()
 	defer cancel()
-	_, err := b.s.pool.Exec(ctx, `
-		UPDATE users SET last_login_at = $2, password_hash = CASE WHEN $3::text <> '' THEN $3::text ELSE password_hash END
-		WHERE id = $1 AND org_id = $4`, id, at, passwordHash, b.s.orgID)
-	return err
+	if passwordHash == "" {
+		_, err := b.s.pool.Exec(ctx, `UPDATE users SET last_login_at=$2 WHERE id=$1 AND org_id=$3`, id, at, b.s.orgID)
+		return err
+	}
+	return pgx.BeginFunc(ctx, b.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, b.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE users SET last_login_at=$2,password_hash=$3 WHERE id=$1 AND org_id=$4`, id, at, passwordHash, b.s.orgID)
+		return err
+	})
 }
 
 // DeleteUser удаляет пользователя (сессии, членства и записи, зависящие от него, удаляет БД каскадом).
@@ -265,6 +278,9 @@ func (b userBackend) DeleteUser(id string) error {
 	defer cancel()
 	// Сохранённые данные входа пользователя в кластеры удаляются вместе с ним (cluster_credentials.owner_id без FK).
 	err := pgx.BeginFunc(ctx, b.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, b.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
 		if err := dropOwnerCredentials(ctx, tx, "user", id); err != nil {
 			return err
 		}
@@ -305,6 +321,9 @@ func (b userBackend) InsertFirstUser(u ext.UserRecord) (bool, error) {
 	defer cancel()
 	created := false
 	err := pgx.BeginFunc(ctx, b.s.pool, func(tx pgx.Tx) error {
+		if err := lockOrganizationRevisionFence(ctx, tx, b.s.orgID, "FOR UPDATE"); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(0x6B756274)); err != nil {
 			return err
 		}

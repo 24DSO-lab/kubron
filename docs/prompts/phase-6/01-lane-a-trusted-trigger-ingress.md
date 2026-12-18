@@ -70,7 +70,7 @@
 ## Tenant isolation and migration hand-off
 
 - `GetSourceByKeyID` is tenant-scoped in SQL: the lookup always filters by both `organization_id` from the current `Store` and the supplied `key_id`. A KeyID belonging to another organization is indistinguishable from an unknown KeyID (`ErrNotFound`); database failures remain unavailable errors.
-- The PostgreSQL Trigger Ingress schema is retained as a **proposed migration**, not an executable migration. Its current filename `0032_trigger_ingress` is provisional and is not registered by `pgstore.Migrations()` / `migrate.Load`.
+- The PostgreSQL Trigger Ingress schema is retained as a **proposed migration**, not an executable migration. Its current filename `0035_trigger_ingress` is provisional (it was `0033` until the D0 migration `0033_immutable_evidence_truncate` took that number) and it is not registered by `pgstore.Migrations()` / `migrate.Load`. The proposal owns its own TRUNCATE triggers (`trigger_sources_revision_fence_truncate`, `trigger_inbox_no_truncate`); its down removes them first, so rollback order is proposal 0035 → active 0034 → 0033 → 0032.
 - The up/down SQL is kept under `internal/pgstore/migration-proposals/`. Lane E's migration integrator must review the complete migration set and D-14, then assign the final version and move the proposal into the executable migration directory as part of integration. Lane A does not assign a replacement version or apply this schema.
 
 
@@ -88,3 +88,15 @@
 Обязательные regression tests: source mutation после Accept; mapping change после Accept; disable/revoke после Accept; restart/reclaim с тем же receipt; concurrent Claim/fencing takeover; same key/different digest; tenant isolation; ambiguous receipt write/readback.
 
 D0 владеет необходимыми corrective changes в `internal/trigger/**` и `internal/pgstore/trigger.go`. Не менять Run Engine, Budget или Kill Switch реализации в Lane A.
+
+## D0 implementation handoff (2026-12-16)
+
+The cross-lane correction is implemented on `phase6/lane-d0-cross-lane-corrections`:
+
+- `trigger.Receipt` now persists the immutable accepted-source snapshot: SourceRevision, canonical MappingDigest, principal reference, source MutationID, successful source and principal Critical Audit event IDs, KeyID and safe event metadata. Mappings remain in the Source revision domain; do not introduce a separate MappingRevision.
+- `TriggerBackend.Accept` captures the snapshot under source/principal locks. `Claim` pre-reads the inbox receipt, locks source and principal, validates exact provenance, then locks the inbox row. This preserves source/principal → inbox lock order and fails closed on mutation, disable or revoke.
+- `trigger.Ingress.ProcessingContext` reloads the durable receipt and authoritative source, checks the current lease/fencing epoch and exact snapshot, and returns a typed immutable context with copied mapping candidates. `ValidateProcessingContext` is a preflight; `TriggerBackend.ValidateProcessingContextTx` is the final same-transaction check, taking Organization fence `FOR SHARE`, Source/principal and inbox row locks through Plan commit, and checking the lease against DB `clock_timestamp()`. This prevents source/principal mutation and claim takeover between validation and Plan commit.
+- Do not expose a mutable `Source` or its map from ProcessingContext. Never rebind an accepted event to a newer Source revision.
+- Tests cover mapping mutation between acceptance and processing, disable/revoke after acceptance, durable recovery, source revision/digest persistence, and claim takeover through an independent PostgreSQL pool.
+
+The current repository has no Trigger-to-Plan orchestration writer. Lane D must call `ValidateProcessingContext` immediately before committing a Plan; this is a required integration point, not permission to skip revalidation.

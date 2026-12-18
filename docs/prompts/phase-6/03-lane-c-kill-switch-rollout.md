@@ -58,3 +58,16 @@ Kill Switch проверяется непосредственно перед к�
 Каждый commit message обязательно заканчивать:
 
 `Signed-off-by: Vadim <vmilyash@mts.ru>`
+
+## D0 implementation handoff (2026-12-16)
+
+The cross-lane correction is implemented on `phase6/lane-d0-cross-lane-corrections`:
+
+- `pgstore.LockRolloutOutcomeTx(ctx, tx, scope)` acquires the same rollout advisory lock used by dispatch (rank 4). It is lock-only, caller-owned, does not inspect Kill Switch and must be called before any Run/Step/Attempt row lock.
+- `pgstore.RecordRolloutStepOutcomeTx` requires that lock already be held in the same transaction. It appends a versioned outcome per Step: `failed`, `unknown` or `resolved`. It never opens a nested transaction.
+- StopCriteria counts the latest version per Step, not Attempts. A later resolved/reconciled version supersedes an earlier Unknown/Failed for the rolling count. A stop latch already tripped remains monotonic for that rollout revision.
+- The window is evaluated using PostgreSQL `clock_timestamp()` and the half-open interval `(now-window, now]`. The stop-state row is revision-bound and `GuardDispatchTx` denies the next dispatch when it is latched.
+- `RunRepository.TransitionStepWithRollout` and `ReconcileInterruptedWithRollout` acquire the rollout lock before command/Run/Step locks, verify the server-owned `autonomy.RolloutBinding` against Plan digest and Step/action/target/identity bindings, then persist the outcome version with the Step CAS in one transaction. Outcome writers must not call `GuardDispatchTx`.
+- New outcome/stop-state SQL remains in `lane_c_autonomy_controls.proposal.up.sql`; no active migration number is assigned in D0. These tables (`autonomy_kill_switches`, `autonomy_rollouts`, `autonomy_rollout_step_outcomes`, `autonomy_rollout_stop_state` and the history tables) are not part of the active schema and are therefore outside the G-2 protections of migration 0033 (TRUNCATE/append-only guards); the integrator must decide their TRUNCATE protection when the proposal is activated.
+
+Lane D must construct `RolloutBinding` from the server-validated committed Plan and use these rollout-aware methods for every Step transition/reconciliation belonging to a rollout. Generic non-rollout Run APIs remain for manual Runs only.

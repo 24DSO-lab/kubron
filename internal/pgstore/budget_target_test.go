@@ -6,6 +6,7 @@ package pgstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func TestPostgresUniqueTargetsDistinguishAPIVersionKindAndUID(t *testing.T) {
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	base := pgBudgetAttemptCommand(t, owner, runID, stepID, "attempt-x", now)
+	base := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-x", now)
 	repo := s.BudgetRepositories()
 	original := base.Target
 
@@ -73,7 +74,7 @@ func TestPostgresReserveRejectsTargetWithoutUID(t *testing.T) {
 	s := newTestStore(t, keyString("budget-uid-test"))
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
-	cmd := pgBudgetAttemptCommand(t, owner, runID, stepID, "attempt-x", time.Now().UTC().Truncate(time.Microsecond))
+	cmd := pgBudgetAttemptCommand(t, s, owner, runID, stepID, "attempt-x", time.Now().UTC().Truncate(time.Microsecond))
 	cmd.Target.UID = ""
 	if _, err := s.BudgetRepositories().Reserve(context.Background(), cmd); !errors.Is(err, guardrails.ErrInvalid) {
 		t.Fatalf("target without UID was accepted: %v", err)
@@ -82,8 +83,10 @@ func TestPostgresReserveRejectsTargetWithoutUID(t *testing.T) {
 
 func TestPostgresTargetGroupBudgetRequiresTrustedEvidence(t *testing.T) {
 	e := newBudgetEnv(t)
+	attemptSequence := 0
 	group := func(mutate func(*guardrails.ReservationCommand)) guardrails.ReservationCommand {
-		cmd := e.attempts(t, "group-attempts", 3, "attempt-1")
+		attemptSequence++
+		cmd := e.attempts(t, "group-attempts", 3, fmt.Sprintf("attempt-%d", attemptSequence))
 		cmd.Charges[0].Rule.Scope = autonomy.ScopeRef{Kind: autonomy.ScopeTargetGroup, OrganizationID: cmd.KeyBase.OrganizationID, TargetGroupID: "group-1"}
 		ev, err := guardrails.NewTargetGroupEvidence(cmd.KeyBase.OrganizationID, "group-1", 4, cmd.Target, cmd.KeyBase.PlanID, cmd.PlanDigest)
 		if err != nil {

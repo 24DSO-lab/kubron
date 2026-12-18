@@ -134,10 +134,10 @@ E must inject the same `pgstore.Store`/pool into Trigger, Budget, Controls, Plan
 
 ### Migration integration
 
-D0/A/B/C SQL remains proposal-only. E is the sole migration integrator:
+A/B/C SQL remains proposal-only; the active D0 SQL includes migrations 0032 (G-1), 0033 (G-2), and 0034 (immutable Rollout Binding); Trigger Ingress remains proposal 0035. E is the sole migration integrator:
 1. inventory all proposal files from A/B/C/D and existing active migrations;
 2. inspect dependencies, schema collisions, indexes, constraints and up/down behavior;
-3. assign one contiguous final sequence after the actual current active migration;
+3. assign one contiguous final sequence after the actual current active migration (0034 after the D0 immutable Rollout Binding correction), keeping the rollback order of later migrations ahead of 0034 → 0033 → 0032 and reviewing whether each activated table needs the G-2 style TRUNCATE guard;
 4. move only reviewed proposals into active migrations;
 5. add upgrade-from-current, fresh-install, rollback/forward and multi-replica tests;
 6. publish the final migration map and exact source PR/SHAs.
