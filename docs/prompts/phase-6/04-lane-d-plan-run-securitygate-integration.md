@@ -26,7 +26,7 @@ Lane D не реализует source registry/inbox (A), Budget persistence/tim
 До кода:
 1. Проверить, что D0 merged и A/B/C ports frozen.
 2. Зафиксировать таблицу: concern → exact interface/signature → owning package → transaction ownership → merge SHA → tests.
-3. Проверить, что все migrations остаются proposals до Lane E integration.
+3. Сохранить активные D0 migrations `0032_revision_fence_truncate`, `0033_immutable_evidence_truncate` и `0034_immutable_rollout_binding`. Не активировать и не перенумеровывать proposals A/B/C самостоятельно; `0035_trigger_ingress` и оставшиеся proposals остаются в зоне интеграции Lane E. Lane E отвечает за итоговую последовательность и allocation новых migration numbers после анализа полного набора.
 4. Повторно проверить что Production Action allowlist пуст и `kubernetes.deployment.scale@1` не включён.
 5. Если D0 handoff, implementation или tests расходятся, исправить зависимость через D0 owner; не принимать предположения.
 
@@ -39,7 +39,7 @@ Trigger — только повод повторно оценить актуал
 ## 1. Autonomous Plan provenance
 
 Реализовать versioned Autonomous provenance, сохраняемую под Plan digest:
-- Source ID/type, Organization, SourceRevision и mapping digest/revision;
+- Source ID/type, Organization, SourceRevision и MappingDigest (mappings входят в `trigger.Source`, поэтому SourceRevision покрывает их изменения; отдельный MappingRevision не вводить, пока mappings не станут самостоятельной сущностью);
 - Trigger ID, event type/version, ObservedAt, CorrelationID, PayloadDigest;
 - source principal и processor principal как отдельные typed references;
 - receipt ID, receipt digest/state и fencing provenance;
@@ -86,7 +86,7 @@ Plan строится только через существующий trusted f
 - exact built-in Action ID/version и production allowlist membership;
 - explicit Autonomous Policy/Profile/Binding decision и актуальные revisions;
 - Grant/Delegation и membership/team authorization;
-- Source state/revision, mapping digest, receipt fencing и processor principal authorization;
+- Source state/SourceRevision, MappingDigest, receipt fencing и processor principal authorization;
 - per-Action Execution Identity, credential binding и Kubernetes RBAC;
 - обязательные Approval и approval binding;
 - exact eight-field TargetIdentity, UID и свежие action-specific preconditions;
@@ -272,8 +272,8 @@ Do not edit A/B/C internals to bypass ownership. Any required API change returns
 
 ## 9. Sign-off
 
-Сохранять авторство. Для каждого нового коммита Vadim добавляет после пустой строки:
+Сохранять авторство: каждый автор использует собственный sign-off. Для коммитов, созданных Vadim, после пустой строки добавлять:
 
 `Signed-off-by: Vadim <vmilyash@mts.ru>`
 
-Для коммитов других разработчиков сохранять их собственные sign-off; не переписывать чужую историю.
+Для коммитов других разработчиков сохранять их собственные подписи; не добавлять подпись Vadim от их имени и не переписывать чужую историю.
