@@ -103,17 +103,17 @@ Go repository/service writer mapping:
 | authorization_grants, authorization_delegations | internal/pgstore/authorization.go | FOR UPDATE Organization fence in the write transaction. |
 | principal_credentials | internal/pgstore/principal_credentials.go | DB BEFORE trigger is the common fence boundary for Go and raw SQL writers. |
 | credential re-key/reconciliation | internal/pgstore/maintenance.go | FOR UPDATE Organization fence plus underlying table triggers. |
-| trigger_sources | internal/pgstore/trigger.go | PutSource FOR UPDATE; processing validation FOR SHARE; proposal 0033 protects raw SQL. |
+| trigger_sources | internal/pgstore/trigger.go | PutSource FOR UPDATE; processing validation FOR SHARE; proposal 0034 protects raw SQL. |
 
 
 - BEFORE trigger writers: memberships, group_mappings and helm_repositories use kubron_fence_team_owned_row_change; argo_tokens and principal_credentials use kubron_fence_cluster_owned_row_change; cluster_credentials uses kubron_fence_row_change as a BEFORE trigger.
-- AFTER trigger writers: target_groups, autonomy_heads, clusters, trigger_sources (proposal 0033), technical_identities, identity_credential_bindings, authorization_grants and authorization_delegations use kubron_fence_row_change. Users and Teams have security/ownership triggers. Organizations use a dedicated AFTER INSERT / BEFORE DELETE lifecycle trigger.
-- Trigger Source has trigger_sources_revision_fence in the existing non-active proposal migration-proposals/0033_trigger_ingress.up.sql; PutSource also takes the fence FOR UPDATE, while ValidateProcessingContextTx takes FOR SHARE and holds Source/principal/inbox locks through Plan commit. Trigger inbox receipt changes are not Plan-vector facts.
+- AFTER trigger writers: target_groups, autonomy_heads, clusters, trigger_sources (proposal 0034), technical_identities, identity_credential_bindings, authorization_grants and authorization_delegations use kubron_fence_row_change. Users and Teams have security/ownership triggers. Organizations use a dedicated AFTER INSERT / BEFORE DELETE lifecycle trigger.
+- Trigger Source has trigger_sources_revision_fence in the non-active proposal migration-proposals/0034_trigger_ingress.up.sql; PutSource also takes the fence FOR UPDATE, while ValidateProcessingContextTx takes FOR SHARE and holds Source/principal/inbox locks through Plan commit. Trigger inbox receipt changes are not Plan-vector facts.
 - Cascades: Organization/Team/Cluster parent triggers advance the fence; child trigger functions skip only cascade DELETE paths where the parent owner is already invisible. Unknown owner on INSERT/UPDATE raises an error. Parent deletes and their cascades are part of the same PostgreSQL transaction.
 - Maintenance and reconciliation re-encryption update cluster_credentials, argo_tokens or principal_credentials and therefore execute the same DB triggers. TargetSnapshot publication takes the fence FOR SHARE; snapshots are immutable and UPDATE/DELETE are rejected. New snapshots do not change a Plan that references a fixed SnapshotRef+digest.
 - Critical Audit intent/outcome rows are append-only and immutable. Action catalog is code/catalog version. External Kubernetes RBAC/provider facts are outside PostgreSQL and require bounded-age preflight; they cannot be covered by the Organization fence.
 
-PostgreSQL concurrency tests use independent connections against the real `CommitPlan`. The matrix now covers INSERT, DELETE, cascade (user, team, cluster), maintenance/raw-SQL re-encryption and upsert writers on every fenced table, in three checks each: writer-first (CommitPlan waits on the same fence row, then conflicts), plan-first (CommitPlan parked after taking the fence; the writer waits and cannot slip in before commit) and fence-missing (writer and CommitPlan fail closed; no fence row is recreated). Extra tests cover an unavailable (locked) fence, Organization cascade delete and insert, and real `Store.Rekey`. Paths that do not change a Plan vector are listed with reasons in ADR-0074. **Gap G-1 (TRUNCATE bypassed row-level triggers) is closed** by active migration `0032_revision_fence_truncate`: a statement-level `BEFORE TRUNCATE` trigger advances every Organization fence, fails closed on a missing fence row, and `TRUNCATE` of the fence table is rejected. The Trigger Ingress proposal was renumbered to `0033`. Remaining out-of-model risk: owner-level `DISABLE TRIGGER` / `session_replication_role=replica`.
+PostgreSQL concurrency tests use independent connections against the real `CommitPlan`. The matrix now covers INSERT, DELETE, cascade (user, team, cluster), maintenance/raw-SQL re-encryption and upsert writers on every fenced table, in three checks each: writer-first (CommitPlan waits on the same fence row, then conflicts), plan-first (CommitPlan parked after taking the fence; the writer waits and cannot slip in before commit) and fence-missing (writer and CommitPlan fail closed; no fence row is recreated). Extra tests cover an unavailable (locked) fence, Organization cascade delete and insert, and real `Store.Rekey`. Paths that do not change a Plan vector are listed with reasons in ADR-0074. **Gap G-1 (TRUNCATE bypassed row-level triggers) is closed** by active migration `0032_revision_fence_truncate`: a statement-level `BEFORE TRUNCATE` trigger advances every Organization fence, fails closed on a missing fence row, and `TRUNCATE` of the fence table is rejected. The Trigger Ingress proposal is now `0034` (0033 is the active G-2 migration). Remaining out-of-model risk: owner-level `DISABLE TRIGGER` / `session_replication_role=replica`.
 
 ## Lock and transaction contract for Lane D
 
@@ -128,9 +128,31 @@ PostgreSQL concurrency tests use independent connections against the real `Commi
 
 ## Migrations
 
-- Active migrations still end at `0031_authorization_principal_revision`.
-- Lane A `0033_trigger_ingress.*` and Lane C autonomy-control SQL remain proposals. D0 updates the Lane C proposal with versioned Step outcomes and monotonic stop state; it does not allocate/activate a migration number.
+| Version | Name | Status | Closes |
+| --- | --- | --- | --- |
+| 0032 | `revision_fence_truncate` | active (loaded by `pgstore.Migrations()`) | G-1 |
+| 0033 | `immutable_evidence_truncate` | active (loaded by `pgstore.Migrations()`) | G-2 |
+| 0034 | `trigger_ingress` (Lane A) | proposal, `migration-proposals/`, **not** loaded | — |
+
+- Actual loader: `migrate.Load` over `migrations/*.sql` requires contiguous versions, so active migrations are 0001..0033. 0033 was taken for G-2 because the active chain cannot skip numbers; the Trigger Ingress proposal was therefore renumbered from 0033 to 0034 and owns its own triggers (`trigger_sources_revision_fence_truncate`, `trigger_inbox_no_truncate`). Tests: `TestEmbeddedMigrationsAreValid`, `TestTriggerIngressMigrationIsProposedButNotExecutable`.
+- Object ownership: 0032 down removes only 0032 objects; 0033 down only 0033 objects; 0034 down removes the two triggers it attached to 0032/0033 functions first. Rollback order is **0034 → 0033 → 0032**; any other order is refused by PostgreSQL at `DROP FUNCTION` and changes nothing. Tests: `TestMigrationOwnershipOf0032And0033AndTriggerIngressProposal`, `TestMigration0033DownThenUpRestoresProtection`.
+- Lane C autonomy-control SQL (`proposals/lane_c_autonomy_controls.proposal.*`, with versioned Step outcomes and monotonic stop state) and the Lane B ledger proposal remain inactive; D0 allocates no number for them and they are outside G-2.
 - Lane E owns final migration ordering/integration after architecture review.
+
+### G-2 protections added by 0033 (full list and limits in ADR-0074)
+
+- `BEFORE TRUNCATE` guard (SQLSTATE 23514, also through `TRUNCATE ... CASCADE`) on 14 tables: `committed_plans`, `plan_approval_events`, `plan_approval_idempotency`, `plan_idempotency`, `target_snapshots`, `critical_intents`, `critical_outcomes`, `autonomy_revisions`, `audit_events`, `durable_runs`, `durable_steps`, `durable_attempts`, `durable_attempt_reservations`, `durable_run_commands`.
+- Append-only (UPDATE and DELETE rejected): `autonomy_revisions`, `plan_idempotency`, `plan_approval_idempotency`, `durable_run_commands`.
+- Durable guard on `durable_runs`, `durable_steps`, `durable_attempts`, `durable_attempt_reservations`: identity columns frozen, client DELETE rejected, rows disappear only through a referential cascade; CAS writers keep working.
+- `audit_events` gets the TRUNCATE guard only.
+- Tests: `TestImmutableEvidenceTruncateIsRejectedOnEveryEvidenceTable`, `TestImmutableEvidenceRowGuards`, `TestImmutableEvidenceTruncateInventoryFromCatalog`.
+
+### Known limits of the database guards
+
+- The table owner can run `ALTER TABLE ... DISABLE TRIGGER` (or use `session_replication_role = replica`); this disables every guard and fence trigger.
+- Cascade deletion of `durable_*` rows when a team is deleted is kept on purpose.
+- UPDATE of the `snapshot` column in `durable_*` is not blocked by the database; the protection is validation on read (`validateRunSnapshots`).
+- Lane C tables (`autonomy_rollouts` and the others) stay in the inactive proposal and are not covered by G-2.
 
 ## Validation performed
 
@@ -142,8 +164,16 @@ Local, PostgreSQL 16.15, Go 1.27.5, vendored dependencies, `-p 1` (the suites re
 - Mutation check: disabling `verifyStepReplayTx` makes 39 subtests of `TestPostgresClaimStepReplayRevalidatesCurrentState` fail.
 - `go build ./...` fails only because `frontend/dist` (embedded assets) is absent; this is unrelated to the change.
 
-NOT run locally and therefore not claimed: the full `go test ./...` and `-race` over the whole repository, E2E HA two replicas, Web PostgreSQL/teams, Web Playwright/kind, CodeQL, Credential integration, DCO CI, frontend tests/lint/i18n. Nothing was pushed, so no CI run exists for this working tree.
+NOT run locally and therefore not claimed: the full `go test ./...` and `-race` over the whole repository, E2E HA two replicas, Web PostgreSQL/teams, Web Playwright/kind, CodeQL, Credential integration, DCO CI, frontend tests/lint/i18n. That pass was local only; the G-2 pass below was pushed to PR #393, where CI runs.
 
+
+## D0 completion pass — Rollout Binding over the complete Step set and G-2
+
+Rollout Binding is now decided over the **complete** Step set of a Run: `verifyRunSnapshots` returns the verified Plan context and `validateDurableRolloutBinding(ctx, q, run, steps, stepID)` classifies the Run from all Steps, so a Run whose Run-level binding and selected Step's binding were stripped while a sibling Step stays bound is no longer served as an ordinary Phase 5 Run. The writers in `TransitionStep` and `ReconcileInterrupted` take the Run → all Steps row locks and re-validate the set under them. Tests (`run_rollout_complete_binding_test.go`): `TestPostgresRolloutBindingIsDecidedOverTheCompleteStepSet`, `TestPostgresPartialBindingIsNotClassifiedAsPhase5`, `TestPostgresCompleteBindingAndOrdinaryPhase5RunsStillTransition`, `TestPostgresBindingIsRevalidatedUnderLocksAfterConcurrentChange`.
+
+G-2 is closed by migration 0033 (protections and limits above). Test fixtures that emulate a privileged writer now lift the guards explicitly with `withUserTriggersDisabled`, including the forged `durable_run_commands` receipts in `TestPostgresClaimStepReplayRevalidatesCurrentState`.
+
+Local validation of this pass (PostgreSQL 16.16, Go 1.27.5, vendored, `-p 1`): `gofmt -l` and `go vet ./...` clean; the full `internal/pgstore` suite passed except the forged-receipt cases fixed in this pass, which then passed; `go test -race` over `internal/...` passed for the packages up to `internal/logging` in alphabetical order. The remaining race packages and `go test ./...` were deferred to CI and are not claimed as run locally.
 
 ## D0 completion pass — Run/Step replay/read integrity
 
@@ -171,9 +201,9 @@ Behavior change to review: `ListSteps` for a missing or foreign-tenant Run now r
 
 ## Open items (D0 must not be called complete while these stand)
 
-1. **G-2:** TRUNCATE of `committed_plans`, `plan_approval_events`, `target_snapshots`, `critical_intents`, `critical_outcomes` is accepted by the active schema. Proposal and test exist (`internal/pgstore/proposals/immutable_evidence_truncate.*`); the migration number must be allocated by the owner. `autonomy_revisions`, `durable_*` and `plan_idempotency` were not examined for the same class.
+1. **G-2: closed** by active migration `0033_immutable_evidence_truncate` (see Migrations). `autonomy_revisions`, `durable_*`, `plan_idempotency` and `plan_approval_idempotency` were examined and are now guarded. Residual limits are listed under "Known limits of the database guards".
 2. **DCO:** see PR report; several commits authored by `Boss devops` carry `Signed-off-by: Vadim <vmilyash@mts.ru>`, which the project rule forbids. Not changed here (no history rewrite / authorship change).
-3. **CI not run:** E2E HA two replicas, Web PostgreSQL/teams, Web Playwright/kind, CodeQL, Credential integration and DCO CI run only on GitHub and were not executed; nothing was pushed.
+3. **CI:** E2E HA two replicas, Web PostgreSQL/teams, Web Playwright/kind, CodeQL and Credential integration run only on GitHub; their result on the current PR head is the acceptance evidence and is not claimed here.
 4. No dedicated regression tests for `ReconcileInterrupted` and `UpdateOutcomeSummary` replay tampering.
 5. Frontend tests/lint/i18n not run.
 
@@ -181,7 +211,7 @@ Behavior change to review: `ListSteps` for a missing or foreign-tenant Run now r
 
 1. **Durable Rollout Binding / generic API bypass:** implemented; read, replay and fresh-mutation validation completed in this pass (see above).
 2. **Authoritative Budget identity:** implemented; now uses the same full validation.
-3. **Organization Revision Fence inventory:** INSERT/DELETE/cascade/maintenance/raw-SQL/TRUNCATE coverage with independent-connection tests; G-1 closed by migration 0032; G-2 open (above).
+3. **Organization Revision Fence inventory:** INSERT/DELETE/cascade/maintenance/raw-SQL/TRUNCATE coverage with independent-connection tests; G-1 closed by migration 0032; G-2 closed by migration 0033.
 
 No P1 is declared closed in the merge sense until the PostgreSQL tests pass on the final HEAD and full CI is green.
 
