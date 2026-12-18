@@ -278,51 +278,64 @@ func validateCommittedStepIdentity(p plan.Plan, action plan.ActionInput, step ru
 // caller argument is deliberately not interpreted as evidence that the Run is ordinary.
 func (r *RunRepository) resolveDurableRolloutBinding(ctx context.Context, tx pgx.Tx, owner runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID) (runDomain.Run, runDomain.Step, *autonomy.RolloutBinding, error) {
 	k := runOwnerKey(owner)
-	var runRaw, stepRaw []byte
+	var runRaw []byte
 	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_runs WHERE owner_scope_key=$1 AND run_id=$2`, k, string(runID)).Scan(&runRaw); err != nil {
-		return runDomain.Run{}, runDomain.Step{}, nil, mapRunDBError(err)
-	}
-	if err := tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3`, k, string(runID), string(stepID)).Scan(&stepRaw); err != nil {
 		return runDomain.Run{}, runDomain.Step{}, nil, mapRunDBError(err)
 	}
 	run, err := decodeRun(runRaw)
 	if err != nil {
 		return runDomain.Run{}, runDomain.Step{}, nil, err
 	}
-	step, err := decodeStep(stepRaw)
+	if checkRunScope(run, owner, runID) != nil {
+		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+	}
+	// The decision "ordinary Phase 5 or rollout-bound" is made over the COMPLETE Step
+	// set (manifest, Plan provenance, every Step and the Run binding), never from the
+	// selected Step alone. This read is unlocked and advisory: it only selects the
+	// rollout lock scope; the caller re-reads and revalidates the same set under the
+	// Run → Steps row locks and requires an identical result.
+	steps, err := r.loadRunSteps(ctx, tx, owner, runID)
 	if err != nil {
 		return runDomain.Run{}, runDomain.Step{}, nil, err
 	}
-	if checkRunScope(run, owner, runID) != nil || checkStepScope(step, owner, stepID, runID) != nil {
-		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
-	}
-	// Verify the immutable Step manifest before deciding that a nil binding means
-	// ordinary Phase 5. Removing both Run and Step rollout fields without updating
-	// the original manifest digest is therefore corruption, not an ordinary Run.
-	rows, err := tx.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`, k, string(runID))
+	binding, err := validateDurableRolloutBinding(ctx, tx, run, steps, stepID)
 	if err != nil {
-		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+		return runDomain.Run{}, runDomain.Step{}, nil, err
 	}
-	var manifestSteps []runDomain.Step
+	for _, step := range steps {
+		if step.ID() == stepID {
+			return run, step, binding, nil
+		}
+	}
+	return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrNotFound
+}
+
+// loadRunSteps reads every Step of a Run in ordinal order without row locks.
+func (r *RunRepository) loadRunSteps(ctx context.Context, q runReadQuerier, o runDomain.OwnerScope, id runDomain.RunID) ([]runDomain.Step, error) {
+	rows, err := q.Query(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 ORDER BY ordinal`, runOwnerKey(o), string(id))
+	if err != nil {
+		return nil, mapRunDBError(err)
+	}
+	defer rows.Close()
+	var out []runDomain.Step
 	for rows.Next() {
 		var raw []byte
-		if rows.Scan(&raw) != nil {
-			rows.Close()
-			return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+		if err := rows.Scan(&raw); err != nil {
+			return nil, runDomain.ErrUnavailable
 		}
-		decoded, decodeErr := decodeStep(raw)
-		if decodeErr != nil {
-			rows.Close()
-			return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+		v, e := decodeStep(raw)
+		if e != nil {
+			return nil, e
 		}
-		manifestSteps = append(manifestSteps, decoded)
+		if e = checkStepScope(v, o, v.ID(), id); e != nil {
+			return nil, e
+		}
+		out = append(out, v)
 	}
-	rows.Close()
-	if rows.Err() != nil || validateRunManifest(run, manifestSteps) != nil {
-		return runDomain.Run{}, runDomain.Step{}, nil, runDomain.ErrUnavailable
+	if err := rows.Err(); err != nil {
+		return nil, mapRunDBError(err)
 	}
-	binding, err := validateDurableRolloutBinding(ctx, tx, run, step)
-	return run, step, binding, err
+	return out, nil
 }
 
 func mapRunDBError(err error) error {
@@ -1453,20 +1466,26 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 	if c.Transition.Target() == runDomain.StepExecuting && parentRun.State() != runDomain.RunQueued && parentRun.State() != runDomain.RunRunning {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrRunNotDispatchable
 	}
-	var raw []byte
-	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND step_id=$2 FOR UPDATE`, k, string(c.StepID)).Scan(&raw)
-	if e != nil {
-		return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
-	}
-	step, e := decodeStep(raw)
+	// Canonical lock order Run → every Step. The complete locked Step set is revalidated
+	// (manifest, Plan provenance, every Step and Run binding) and the selected Step's
+	// binding must equal the one that chose the rollout lock above.
+	lockedSteps, e := r.loadRunStepsForUpdate(ctx, tx, c.Owner, runDomain.RunID(runID))
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
-	if e = checkStepScope(step, c.Owner, c.StepID, runDomain.RunID(runID)); e != nil {
-		return runDomain.TransitionStepReceipt{}, e
-	}
-	lockedBinding, bindingErr := validateDurableRolloutBinding(ctx, tx, parentRun, step)
+	lockedBinding, bindingErr := validateDurableRolloutBinding(ctx, tx, parentRun, lockedSteps, c.StepID)
 	if bindingErr != nil || (binding == nil) != (lockedBinding == nil) || (binding != nil && *binding != *lockedBinding) {
+		return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
+	}
+	var step runDomain.Step
+	stepFound := false
+	for _, candidate := range lockedSteps {
+		if candidate.ID() == c.StepID {
+			step, stepFound = candidate, true
+			break
+		}
+	}
+	if !stepFound {
 		return runDomain.TransitionStepReceipt{}, runDomain.ErrUnavailable
 	}
 	if binding != nil && (binding.StepID != string(step.ID()) || step.ClusterID() != binding.Scope.ClusterID ||
@@ -1757,20 +1776,23 @@ func (r *RunRepository) reconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c
 	if binding != nil && (string(run.PlanDigest()) != binding.PlanDigest || run.Owner().OrganizationID != binding.Scope.OrganizationID) {
 		return runDomain.ReconcileReceipt{}, runDomain.ErrInvalid
 	}
-	var raw []byte
-	e = tx.QueryRow(ctx, `SELECT snapshot FROM durable_steps WHERE owner_scope_key=$1 AND run_id=$2 AND step_id=$3 FOR UPDATE`, k, string(c.RunID), string(c.StepID)).Scan(&raw)
-	if e != nil {
-		return runDomain.ReconcileReceipt{}, mapRunDBError(e)
-	}
-	step, e := decodeStep(raw)
+	lockedSteps, e := r.loadRunStepsForUpdate(ctx, tx, c.Owner, c.RunID)
 	if e != nil {
 		return runDomain.ReconcileReceipt{}, e
 	}
-	if e = checkStepScope(step, c.Owner, c.StepID, c.RunID); e != nil {
-		return runDomain.ReconcileReceipt{}, e
-	}
-	lockedBinding, bindingErr := validateDurableRolloutBinding(ctx, tx, run, step)
+	lockedBinding, bindingErr := validateDurableRolloutBinding(ctx, tx, run, lockedSteps, c.StepID)
 	if bindingErr != nil || (binding == nil) != (lockedBinding == nil) || (binding != nil && *binding != *lockedBinding) {
+		return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
+	}
+	var step runDomain.Step
+	stepFound := false
+	for _, candidate := range lockedSteps {
+		if candidate.ID() == c.StepID {
+			step, stepFound = candidate, true
+			break
+		}
+	}
+	if !stepFound {
 		return runDomain.ReconcileReceipt{}, runDomain.ErrUnavailable
 	}
 	if binding != nil && (binding.StepID != string(step.ID()) || step.ClusterID() != binding.Scope.ClusterID ||

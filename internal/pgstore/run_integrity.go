@@ -178,55 +178,83 @@ func rolloutBindingRequired(pc runPlanContext, run runDomain.Run, steps []runDom
 // complete Step set. Every loader that hands a Run, Step, receipt or restored state to
 // a caller must pass through it, inside the same transaction that reads the returned
 // rows. It verifies, in order: the Step manifest digest; the committed Plan (owner, ID,
-// digest, provenance, schema version) and the immutable TargetSnapshot; for every Step
-// its exact correspondence with the Plan Action (ID/version/input digest/target ref and
+// digest, provenance, schema version) and the immutable TargetSnapshot; the Step set
+// itself (dense ordinals, unique IDs, one Step per Plan Action); for every Step its exact
+// correspondence with the Plan Action (ID/version/input digest/target ref and
 // digest/credential identity); and, when the Run is rollout-bound by authoritative
 // evidence, a complete valid Rollout Binding on the Run and on every Step including all
 // eight TargetIdentity fields. Ordinary Phase 5 Runs (manual trigger kind, no binding
-// fields) pass the same Plan checks and are never required to carry a binding.
+// fields anywhere) pass the same Plan checks and are never required to carry a binding.
 // Any partial or contradictory state yields an error, never an object.
 func validateRunSnapshots(ctx context.Context, q runReadQuerier, run runDomain.Run, steps []runDomain.Step) error {
+	_, _, err := verifyRunSnapshots(ctx, q, run, steps)
+	return err
+}
+
+// verifyRunSnapshots is validateRunSnapshots that also returns the verified Plan
+// context and the authoritative rollout-bound decision it was made with, so callers that
+// need one Step's binding derive it from the same verified, complete Step set instead of
+// re-deciding "ordinary Phase 5" from a single Step.
+func verifyRunSnapshots(ctx context.Context, q runReadQuerier, run runDomain.Run, steps []runDomain.Step) (runPlanContext, bool, error) {
 	if err := validateRunManifest(run, steps); err != nil {
-		return err
+		return runPlanContext{}, false, err
 	}
 	pc, err := loadRunPlanContext(ctx, q, run)
 	if err != nil {
-		return err
+		return runPlanContext{}, false, err
 	}
 	if len(steps) != len(pc.committed.Payload.Operation.Actions) {
-		return integrityErr("v13")
+		return runPlanContext{}, false, integrityErr("v13")
+	}
+	seen := make(map[runDomain.StepID]struct{}, len(steps))
+	for i, step := range steps {
+		if _, dup := seen[step.ID()]; dup || step.Ordinal() != uint32(i) {
+			return runPlanContext{}, false, integrityErr("v14")
+		}
+		seen[step.ID()] = struct{}{}
 	}
 	required := rolloutBindingRequired(pc, run, steps)
 	for _, step := range steps {
 		action, err := validateStepAgainstPlan(pc, run, step)
 		if err != nil {
-			return err
+			return runPlanContext{}, false, err
 		}
 		if required {
 			if _, err := validateStepRolloutBinding(pc, run, step, action); err != nil {
-				return err
+				return runPlanContext{}, false, err
 			}
 		}
 	}
-	return nil
+	return pc, required, nil
 }
 
-// validateDurableRolloutBinding validates one Step in the context of its Run and
-// returns its Rollout Binding, or nil only when the authoritative evidence says the Run
-// is an ordinary Phase 5 Run.
-func validateDurableRolloutBinding(ctx context.Context, q runReadQuerier, run runDomain.Run, step runDomain.Step) (*autonomy.RolloutBinding, error) {
-	pc, err := loadRunPlanContext(ctx, q, run)
+// validateDurableRolloutBinding returns the validated Rollout Binding of one Step of a
+// Run, or nil only when the authoritative evidence over the COMPLETE Step set says the
+// Run is an ordinary Phase 5 Run. steps must be the Run's full Step set, read in the
+// same transaction (and, for writers, under the Run → Steps row locks): a binding on any
+// sibling Step, on the Run, or a non-manual committed Plan trigger kind makes the Run
+// rollout-bound, and then every Step and the Run must carry a complete, mutually
+// consistent binding. Deciding from the selected Step alone would let a Run with one
+// binding stripped (and its manifest recomputed) pass as ordinary.
+func validateDurableRolloutBinding(ctx context.Context, q runReadQuerier, run runDomain.Run, steps []runDomain.Step, stepID runDomain.StepID) (*autonomy.RolloutBinding, error) {
+	pc, required, err := verifyRunSnapshots(ctx, q, run, steps)
 	if err != nil {
 		return nil, err
 	}
-	action, err := validateStepAgainstPlan(pc, run, step)
-	if err != nil {
-		return nil, err
+	for _, step := range steps {
+		if step.ID() != stepID {
+			continue
+		}
+		if !required {
+			return nil, nil
+		}
+		binding, bindErr := validateStepRolloutBinding(pc, run, step, pc.committed.Payload.Operation.Actions[step.Ordinal()])
+		if bindErr != nil {
+			return nil, bindErr
+		}
+		return binding, nil
 	}
-	if !rolloutBindingRequired(pc, run, []runDomain.Step{step}) {
-		return nil, nil
-	}
-	return validateStepRolloutBinding(pc, run, step, action)
+	return nil, integrityErr("v15")
 }
 
 // sameStepIdentity compares every immutable field of two Step snapshots, including the

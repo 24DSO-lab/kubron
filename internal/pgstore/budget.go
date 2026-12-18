@@ -498,7 +498,7 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 	if validateCommittedStepIdentity(committed, action, step) != nil {
 		return guardrails.ErrInvalid
 	}
-	if _, bindingErr := validateDurableRolloutBinding(ctx, tx, run, step); bindingErr != nil {
+	if _, bindingErr := validateDurableRolloutBinding(ctx, tx, run, allSteps, step.ID()); bindingErr != nil {
 		return guardrails.ErrInvalid
 	}
 	if step.TargetBindingRef() != committed.Payload.Target.SnapshotRef ||
