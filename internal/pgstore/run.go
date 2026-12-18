@@ -1498,60 +1498,12 @@ func (r *RunRepository) transitionStepTx(ctx context.Context, tx pgx.Tx, c runDo
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, e
 	}
-	// A rollout-bound Run cannot cross the dispatch boundary through this repository
-	// API: this layer has no DispatchFacts/ControlsProof/AuditTrust with which to run
-	// GuardDispatchTx. Lane D must provide that same-tx guard boundary; D0 refuses
-	// dispatch rather than letting a direct generic or rollout-aware call skip it.
-	if binding != nil && tr.Target() == runDomain.StepExecuting {
-		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalidTransition
-	}
-	// Recovery states must go through ReconcileInterrupted, which validates the
-	// reconciliation fence and durable evidence as one operation. The generic
-	// transition path must never be able to bypass that contract.
-	if step.State() == runDomain.StepInterrupted || step.State() == runDomain.StepUnknown {
-		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalidTransition
-	}
-	lease := step.Lease()
-	if !lease.Empty() {
-		if c.WorkerID == "" {
-			return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
-		}
-		var now time.Time
-		if e = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
-			return runDomain.TransitionStepReceipt{}, mapRunDBError(e)
-		}
-		if lease.Owner() != c.WorkerID || lease.FencingToken() != c.FencingToken ||
-			lease.Revision() != c.LeaseRevision || !now.Before(lease.ExpiresAt()) {
-			return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
-		}
-	} else if c.WorkerID != "" || c.FencingToken != 0 || c.LeaseRevision != 0 {
-		return runDomain.TransitionStepReceipt{}, runDomain.ErrLeaseLost
-	}
-	if step.State() == runDomain.StepCancelRequested && step.DispatchCommitted() && lease.Empty() {
-		return runDomain.TransitionStepReceipt{}, runDomain.ErrInvalidTransition
-	}
-	next, e := step.Transition(c.ExpectedVersion, tr)
+	next, e := r.applyLockedStepTransitionTx(ctx, tx, lockedStepTransition{
+		Owner: c.Owner, Run: parentRun, Step: step, Binding: binding, ExpectedVersion: c.ExpectedVersion,
+		WorkerID: c.WorkerID, FencingToken: c.FencingToken, LeaseRevision: c.LeaseRevision, Transition: tr,
+	})
 	if e != nil {
 		return runDomain.TransitionStepReceipt{}, e
-	}
-	if binding != nil {
-		outcome := rolloutOutcomeForStep(next.State())
-		if _, e = RecordRolloutStepOutcomeTx(ctx, tx, binding.Scope, binding.Revision, next.Version(), string(parentRun.ID()), string(next.ID()), binding.PlanDigest, outcome); e != nil {
-			return runDomain.TransitionStepReceipt{}, e
-		}
-	}
-	if e = saveStep(ctx, tx, c.Owner, next, c.ExpectedVersion); e != nil {
-		return runDomain.TransitionStepReceipt{}, e
-	}
-	if a, ok := tr.Attempt(); ok {
-		ab, _ := json.Marshal(a.Snapshot())
-		tag, updateErr := tx.Exec(ctx, `UPDATE durable_attempts SET snapshot=$1 WHERE attempt_id=$2 AND step_id=$3`, ab, string(a.ID()), string(a.StepID()))
-		if updateErr != nil {
-			return runDomain.TransitionStepReceipt{}, mapRunDBError(updateErr)
-		}
-		if tag.RowsAffected() != 1 {
-			return runDomain.TransitionStepReceipt{}, runDomain.ErrOutcomeUnknown
-		}
 	}
 	if e = saveCommand(ctx, tx, c.Owner, c.CommandID, "transition_step", commandDigest, stepCommandReceipt{Step: next.Snapshot()}); e != nil {
 		return runDomain.TransitionStepReceipt{}, e
@@ -1955,6 +1907,88 @@ func (r *RunRepository) reconcileInterruptedTx(ctx context.Context, tx pgx.Tx, c
 		return runDomain.ReconcileReceipt{}, e
 	}
 	return runDomain.NewReconcileReceipt(next, c.CommandID, false)
+}
+
+// lockedStepTransition is the input of the shared tx-local Step CAS helper. Run and Step
+// MUST have been read under row locks inside tx by the caller.
+type lockedStepTransition struct {
+	Owner           runDomain.OwnerScope
+	Run             runDomain.Run
+	Step            runDomain.Step
+	Binding         *autonomy.RolloutBinding
+	ExpectedVersion uint64
+	WorkerID        runDomain.WorkerID
+	FencingToken    uint64
+	LeaseRevision   uint64
+	Transition      runDomain.StepTransition
+	// AllowRolloutDispatch is set only by the atomic dispatch boundary, which has already
+	// run GuardDispatchTx in the same transaction.
+	AllowRolloutDispatch bool
+}
+
+// applyLockedStepTransitionTx is the single Step transition/CAS implementation shared by
+// TransitionStep and the atomic dispatch boundary: lease/fencing against the DB clock,
+// cancellation, domain CAS, rollout outcome, Step and Attempt persistence.
+func (r *RunRepository) applyLockedStepTransitionTx(ctx context.Context, tx pgx.Tx, in lockedStepTransition) (runDomain.Step, error) {
+	binding, step, parentRun, tr := in.Binding, in.Step, in.Run, in.Transition
+	_ = parentRun
+	var e error
+	// A rollout-bound Run cannot cross the dispatch boundary through this repository
+	// API: this layer has no DispatchFacts/ControlsProof/AuditTrust with which to run
+	// GuardDispatchTx. Lane D must provide that same-tx guard boundary; D0 refuses
+	// dispatch rather than letting a direct generic or rollout-aware call skip it.
+	if in.Binding != nil && tr.Target() == runDomain.StepExecuting && !in.AllowRolloutDispatch {
+		return runDomain.Step{}, runDomain.ErrInvalidTransition
+	}
+	// Recovery states must go through ReconcileInterrupted, which validates the
+	// reconciliation fence and durable evidence as one operation. The generic
+	// transition path must never be able to bypass that contract.
+	if step.State() == runDomain.StepInterrupted || step.State() == runDomain.StepUnknown {
+		return runDomain.Step{}, runDomain.ErrInvalidTransition
+	}
+	lease := step.Lease()
+	if !lease.Empty() {
+		if in.WorkerID == "" {
+			return runDomain.Step{}, runDomain.ErrLeaseLost
+		}
+		var now time.Time
+		if e = tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+			return runDomain.Step{}, mapRunDBError(e)
+		}
+		if lease.Owner() != in.WorkerID || lease.FencingToken() != in.FencingToken ||
+			lease.Revision() != in.LeaseRevision || !now.Before(lease.ExpiresAt()) {
+			return runDomain.Step{}, runDomain.ErrLeaseLost
+		}
+	} else if in.WorkerID != "" || in.FencingToken != 0 || in.LeaseRevision != 0 {
+		return runDomain.Step{}, runDomain.ErrLeaseLost
+	}
+	if step.State() == runDomain.StepCancelRequested && step.DispatchCommitted() && lease.Empty() {
+		return runDomain.Step{}, runDomain.ErrInvalidTransition
+	}
+	next, e := step.Transition(in.ExpectedVersion, tr)
+	if e != nil {
+		return runDomain.Step{}, e
+	}
+	if binding != nil {
+		outcome := rolloutOutcomeForStep(next.State())
+		if _, e = RecordRolloutStepOutcomeTx(ctx, tx, binding.Scope, binding.Revision, next.Version(), string(parentRun.ID()), string(next.ID()), binding.PlanDigest, outcome); e != nil {
+			return runDomain.Step{}, e
+		}
+	}
+	if e = saveStep(ctx, tx, in.Owner, next, in.ExpectedVersion); e != nil {
+		return runDomain.Step{}, e
+	}
+	if a, ok := tr.Attempt(); ok {
+		ab, _ := json.Marshal(a.Snapshot())
+		tag, updateErr := tx.Exec(ctx, `UPDATE durable_attempts SET snapshot=$1 WHERE attempt_id=$2 AND step_id=$3`, ab, string(a.ID()), string(a.StepID()))
+		if updateErr != nil {
+			return runDomain.Step{}, mapRunDBError(updateErr)
+		}
+		if tag.RowsAffected() != 1 {
+			return runDomain.Step{}, runDomain.ErrOutcomeUnknown
+		}
+	}
+	return next, nil
 }
 
 func rolloutBoundCommandDigest(commandDigest string, binding autonomy.RolloutBinding) string {

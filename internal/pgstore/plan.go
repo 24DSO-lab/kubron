@@ -59,6 +59,27 @@ func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.Ow
 	return validatePlanTargetSnapshot(ctx, tx, owner, p)
 }
 
+// ValidateForExecutionTx is ValidateForExecution inside a caller-owned transaction. It opens no
+// nested transaction and takes no locks of its own: the caller must already hold the
+// Organization revision fence FOR SHARE so that every fact it reads stays unchanged until commit.
+// The local-user initiator access check applies only to interactive Plans: an Autonomous Plan has
+// no interactive initiator, and its principals are verified by the Autonomous SecurityGate.
+func (r *PlanRepository) ValidateForExecutionTx(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
+	if r == nil || r.s == nil || tx == nil || r.catalogVersion == "" || r.actionFactsResolver == nil ||
+		owner.Validate() != nil || !p.Owner.Equal(owner) || p.Validate() != nil {
+		return plan.ErrUnavailable
+	}
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
+		return err
+	}
+	if p.Payload.Provenance.TriggerKind != "autonomous" {
+		if err := validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions); err != nil {
+			return err
+		}
+	}
+	return validatePlanTargetSnapshot(ctx, tx, owner, p)
+}
+
 // validatePlanInitiatorAccess re-checks, at execution time and from durable state only, that the
 // local user who initiated the Plan still holds every Kubron permission the Catalog requires for
 // each Action on the Plan's cluster. It mirrors the access rules of the interactive session
