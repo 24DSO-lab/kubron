@@ -24,6 +24,9 @@ func New(d Dependencies) (*Engine, error) {
 	if d.Repository == nil || d.Plans == nil || d.Security == nil || d.Catalog == nil || d.Runner == nil || d.Audit == nil {
 		return nil, fmt.Errorf("%w: missing engine port", ErrIntegrity)
 	}
+	if (d.Atomic == nil) != (d.Trust == nil) {
+		return nil, fmt.Errorf("%w: atomic dispatch boundary and trust resolver must be configured together", ErrIntegrity)
+	}
 	if d.Clock == nil {
 		d.Clock = time.Now
 	}
@@ -185,18 +188,31 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		return e.blockStep(ctx, heartbeat, claim, step, req, securityBlockReason(err))
 	}
 	call.DecisionRef = decision.DecisionRef
-	// This fenced CAS is the durable dispatch boundary. Cancellation racing this call is
-	// linearized by the repository: cancellation first rejects dispatch; dispatch first may proceed.
-	err = heartbeat.withLease(func(lease Lease) error {
-		var dispatchErr error
-		step, dispatchErr = e.deps.Repository.MarkDispatchBoundary(ctx, DispatchRequest{
-			Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
-			FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, AttemptID: attempt.ID, At: e.deps.Clock().UTC(),
+	if e.deps.Atomic == nil && claim.Plan.Payload.Provenance.TriggerKind == "autonomous" {
+		// An Autonomous Plan may only cross the single atomic PostgreSQL boundary.
+		return e.blockStep(ctx, heartbeat, claim, step, req, "autonomous_boundary_unavailable")
+	}
+	if e.deps.Atomic != nil {
+		var res Result
+		var done bool
+		step, res, done, err = e.atomicBoundary(ctx, heartbeat, claim, contract, step, attempt, auditID, req)
+		if done {
+			return res, err
+		}
+	} else {
+		// This fenced CAS is the durable dispatch boundary. Cancellation racing this call is
+		// linearized by the repository: cancellation first rejects dispatch; dispatch first may proceed.
+		err = heartbeat.withLease(func(lease Lease) error {
+			var dispatchErr error
+			step, dispatchErr = e.deps.Repository.MarkDispatchBoundary(ctx, DispatchRequest{
+				Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, ExpectedVersion: step.Version, WorkerID: req.WorkerID,
+				FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, AttemptID: attempt.ID, At: e.deps.Clock().UTC(),
+			})
+			return dispatchErr
 		})
-		return dispatchErr
-	})
-	if err != nil {
-		return Result{Run: claim.Run, Step: step}, err
+		if err != nil {
+			return Result{Run: claim.Run, Step: step}, err
+		}
 	}
 	if step.State != StepExecuting || !step.DispatchStarted {
 		return e.unknown(ctx, heartbeat, claim, step, req, "dispatch_boundary_integrity", ErrIntegrity)
@@ -276,6 +292,57 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		return e.unknown(ctx, heartbeat, claim, step, req, "step_finalization_pending", err)
 	}
 	return Result{Run: claim.Run, Step: step, Dispatched: true}, nil
+}
+
+// atomicBoundary crosses the dispatch boundary through the single atomic repository call.
+// It returns done=true when the caller must return res/err immediately (denied, replay,
+// ambiguous). Only a fresh commit returns done=false with the committed Step.
+func (e *Engine) atomicBoundary(ctx context.Context, heartbeat *leaseHeartbeat, claim Claim, contract ActionContract,
+	step Step, attempt Attempt, auditID string, req Request) (Step, Result, bool, error) {
+	trust, err := e.deps.Trust.ResolveDispatchTrust(ctx, claim, step, attempt)
+	if err != nil {
+		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, "dispatch_trust_unavailable")
+		return step, res, true, berr
+	}
+	_ = contract
+	var out AtomicDispatchResult
+	err = heartbeat.withLease(func(lease Lease) error {
+		var commitErr error
+		out, commitErr = e.deps.Atomic.CommitDispatch(ctx, AtomicDispatchRequest{
+			Owner: req.Owner, RunID: claim.Run.ID, StepID: step.ID, AttemptID: attempt.ID, WorkerID: req.WorkerID,
+			FencingToken: lease.FencingToken, LeaseRevision: lease.Revision, ExpectedVersion: step.Version,
+			CommandID: stableID("dispatch", attempt.ID), PlanID: claim.Plan.ID, PlanDigest: claim.Plan.Digest,
+			IntentAuditEventID: auditID, Trust: trust,
+		})
+		return commitErr
+	})
+	switch {
+	case err == nil && out.Kind == AtomicBoundaryFresh:
+		return out.Step, Result{}, false, nil
+	case err == nil:
+		// Replay or readback is acknowledgement only. The Runner is never invoked again;
+		// an unproven side effect stays Unknown for the existing reconciliation path.
+		cur := out.Step
+		res, uerr := e.unknown(ctx, heartbeat, claim, cur, req, "dispatch_replay_no_reinvoke", ErrUnknown)
+		return cur, res, true, uerr
+	case errors.Is(err, ErrCancelled):
+		return step, Result{Run: claim.Run, Step: step}, true, err
+	case errors.Is(err, ErrBlocked):
+		// Definitive denial: nothing was committed, the Step is still undispatched.
+		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, "dispatch_boundary_denied")
+		return step, res, true, berr
+	case errors.Is(err, ErrFenced), errors.Is(err, ErrConflict):
+		return step, Result{Run: claim.Run, Step: step}, true, err
+	default:
+		// Unestablished commit outcome: never invoke, never retry with a new key. If the boundary
+		// did commit, the Step is Executing and is retained as Unknown; otherwise lease expiry
+		// and the existing recovery path resolve it.
+		if cur, gerr := e.deps.Repository.GetStep(context.WithoutCancel(ctx), req.Owner, claim.Run.ID, step.ID); gerr == nil && cur.State == StepExecuting {
+			res, uerr := e.unknown(ctx, heartbeat, claim, cur, req, "dispatch_boundary_outcome_unknown", err)
+			return cur, res, true, uerr
+		}
+		return step, Result{Run: claim.Run, Step: step, Unknown: true}, true, fmt.Errorf("%w: dispatch boundary outcome unproven", ErrUnknown)
+	}
 }
 
 func (e *Engine) Cancel(ctx context.Context, c CancelCommand) (Run, error) {

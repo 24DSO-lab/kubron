@@ -8,6 +8,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -344,8 +346,66 @@ type ActionCatalog interface {
 }
 type Clock func() time.Time
 
+// DispatchTrust is the set of trusted, server-resolved inputs of the atomic dispatch boundary.
+// It is produced by server composition from the committed Plan and the Run/Step record; it is never
+// derived from a trigger payload or any client input.
+type DispatchTrust struct {
+	Facts            autonomy.DispatchFacts
+	ExpectedControls *autonomy.ControlsProof
+	BudgetKeys       []guardrails.ReservationKey
+	Autonomous       bool
+}
+
+// DispatchTrustResolver resolves DispatchTrust for the exact Step and Attempt about to dispatch.
+// Any error denies the dispatch before the boundary.
+type DispatchTrustResolver interface {
+	ResolveDispatchTrust(context.Context, Claim, Step, Attempt) (DispatchTrust, error)
+}
+
+// AtomicBoundaryKind tells a boundary committed by this very call from an acknowledgement.
+type AtomicBoundaryKind uint8
+
+const (
+	AtomicBoundaryFresh AtomicBoundaryKind = iota + 1
+	AtomicBoundaryReplay
+)
+
+// AtomicDispatchRequest carries stable identifiers and trusted inputs; no Step snapshot is
+// authoritative (ExpectedVersion is only a CAS precondition).
+type AtomicDispatchRequest struct {
+	Owner              plan.OwnerScope
+	RunID              string
+	StepID             string
+	AttemptID          string
+	WorkerID           string
+	FencingToken       uint64
+	LeaseRevision      uint64
+	ExpectedVersion    uint64
+	CommandID          string
+	PlanID             string
+	PlanDigest         string
+	IntentAuditEventID string
+	Trust              DispatchTrust
+}
+
+type AtomicDispatchResult struct {
+	Kind AtomicBoundaryKind
+	Step Step
+}
+
+// AtomicDispatcher is the single PostgreSQL boundary. Only Kind == AtomicBoundaryFresh returned
+// by the current call authorizes Runner.Invoke. ErrBlocked means nothing was committed;
+// ErrUnknown means the commit could not be established and must never be retried blindly.
+type AtomicDispatcher interface {
+	CommitDispatch(context.Context, AtomicDispatchRequest) (AtomicDispatchResult, error)
+}
+
 type Dependencies struct {
-	Repository        Repository
+	Repository Repository
+	// Atomic and Trust are set together. When set, the Engine crosses the dispatch boundary only
+	// through Atomic; an Autonomous Plan without them is blocked before the boundary.
+	Atomic            AtomicDispatcher
+	Trust             DispatchTrustResolver
 	Plans             PlanReader
 	Security          SecurityGate
 	Catalog           ActionCatalog

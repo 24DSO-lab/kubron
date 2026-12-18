@@ -28,11 +28,14 @@ type Config struct {
 	Recovery run.RecoveryRepository
 	Plans    engine.PlanReader
 	Clock    engine.Clock
+	// Boundary is the optional single atomic PostgreSQL dispatch boundary (Phase 6).
+	Boundary run.AtomicDispatchBoundaryRepository
 }
 
 type Repository struct{ c Config }
 
 var _ engine.Repository = (*Repository)(nil)
+var _ engine.AtomicDispatcher = (*Repository)(nil)
 
 func New(c Config) (*Repository, error) {
 	if c.Runs == nil || c.Steps == nil || c.Recovery == nil || c.Plans == nil || c.Clock == nil {
@@ -439,4 +442,44 @@ func (r *Repository) RequestCancel(ctx context.Context, req engine.CancelRequest
 		return engine.Run{}, mapErr(err)
 	}
 	return toRun(receipt.Run()), nil
+}
+
+// CommitDispatch adapts the atomic dispatch boundary to the Engine vocabulary. A denial is
+// reported as ErrBlocked (nothing committed); an unestablished commit as ErrUnknown. Neither is
+// ever turned into a fresh result.
+func (r *Repository) CommitDispatch(ctx context.Context, req engine.AtomicDispatchRequest) (engine.AtomicDispatchResult, error) {
+	if r.c.Boundary == nil {
+		return engine.AtomicDispatchResult{}, fmt.Errorf("%w: atomic dispatch boundary not configured", engine.ErrBlocked)
+	}
+	cmd := run.DispatchBoundaryCommand{
+		Owner: req.Owner, RunID: run.RunID(req.RunID), StepID: run.StepID(req.StepID), AttemptID: run.AttemptID(req.AttemptID),
+		WorkerID: req.WorkerID, FencingToken: req.FencingToken, LeaseRevision: req.LeaseRevision, ExpectedStepVersion: req.ExpectedVersion,
+		CommandID: run.CommandID(req.CommandID), PlanID: req.PlanID, PlanDigest: run.Digest(req.PlanDigest),
+		Facts: req.Trust.Facts, ExpectedControls: req.Trust.ExpectedControls, BudgetKeys: req.Trust.BudgetKeys,
+		Autonomous: req.Trust.Autonomous, IntentAuditEventID: req.IntentAuditEventID,
+	}
+	res, err := r.c.Boundary.CommitDispatchBoundary(ctx, cmd)
+	if err != nil {
+		switch {
+		case errors.Is(err, run.ErrOutcomeUnknown):
+			return engine.AtomicDispatchResult{}, fmt.Errorf("%w: %w", engine.ErrUnknown, err)
+		case errors.Is(err, run.ErrDispatchDenied):
+			if errors.Is(err, run.ErrRunNotDispatchable) {
+				return engine.AtomicDispatchResult{}, fmt.Errorf("%w: %w", engine.ErrCancelled, err)
+			}
+			return engine.AtomicDispatchResult{}, fmt.Errorf("%w: %w", engine.ErrBlocked, err)
+		case errors.Is(err, run.ErrRunNotDispatchable):
+			return engine.AtomicDispatchResult{}, fmt.Errorf("%w: %w", engine.ErrCancelled, err)
+		}
+		return engine.AtomicDispatchResult{}, mapErr(err)
+	}
+	step, err := r.toStep(ctx, res.Step)
+	if err != nil {
+		return engine.AtomicDispatchResult{}, err
+	}
+	kind := engine.AtomicBoundaryReplay
+	if res.AuthorizesRunner() {
+		kind = engine.AtomicBoundaryFresh
+	}
+	return engine.AtomicDispatchResult{Kind: kind, Step: step}, nil
 }
