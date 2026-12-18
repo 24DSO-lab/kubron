@@ -94,18 +94,22 @@ func resealRun(t *testing.T, s *Store, runID runDomain.RunID, mutateRun func(*ru
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET snapshot=$2::jsonb WHERE run_id=$1`, string(runID), string(runRaw)); err != nil {
-		t.Fatal(err)
-	}
-	for _, snap := range snaps {
-		raw, err := json.Marshal(snap)
-		if err != nil {
+	withUserTriggersDisabled(t, s, "durable_runs", func() {
+		if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET snapshot=$2::jsonb WHERE run_id=$1`, string(runID), string(runRaw)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET snapshot=$2::jsonb WHERE step_id=$1`, string(snap.ID), string(raw)); err != nil {
-			t.Fatal(err)
+	})
+	withUserTriggersDisabled(t, s, "durable_steps", func() {
+		for _, snap := range snaps {
+			raw, err := json.Marshal(snap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET snapshot=$2::jsonb WHERE step_id=$1`, string(snap.ID), string(raw)); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
+	})
 }
 
 // planSideTampers corrupt authoritative records or the Run/Step↔Plan association of a
@@ -685,10 +689,14 @@ func TestPostgresReadersReturnOnlyRowsOfTheValidatedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop := make(chan struct{})
+	if _, err := f.s.pool.Exec(ctx, `ALTER TABLE durable_steps DISABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
 	var writer sync.WaitGroup
 	writer.Add(1)
 	go func() {
 		defer writer.Done()
+		defer func() { _, _ = f.s.pool.Exec(context.Background(), `ALTER TABLE durable_steps ENABLE TRIGGER USER`) }()
 		for i := 0; ; i++ {
 			select {
 			case <-stop:

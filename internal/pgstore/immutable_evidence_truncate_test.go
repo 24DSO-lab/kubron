@@ -231,7 +231,7 @@ func TestImmutableEvidenceTruncateInventoryFromCatalog(t *testing.T) {
 	}
 }
 
-// ----- migration ownership (0032 / 0033 / Trigger Ingress proposal 0034) -----
+// ----- migration ownership (0032 / 0033 / Trigger Ingress proposal 0035) -----
 
 var (
 	fenceFunctions    = []string{"kubron_fence_forbid_truncate", "kubron_fence_truncate"}
@@ -324,15 +324,18 @@ func assertObjects(t *testing.T, s *Store, stage string, triggers, functions []s
 func TestMigrationOwnershipOf0032And0033AndTriggerIngressProposal(t *testing.T) {
 	s := newTestStore(t, keyString("ownership"))
 	ctx := context.Background()
-	m32, m33 := migrationByVersion(t, 32), migrationByVersion(t, 33)
+	m32, m33, m34 := migrationByVersion(t, 32), migrationByVersion(t, 33), migrationByVersion(t, 34)
+	if m34.Name != "immutable_rollout_binding" {
+		t.Fatalf("0034 = %q", m34.Name)
+	}
 	if m32.Name != "revision_fence_truncate" {
 		t.Fatalf("0032 = %q", m32.Name)
 	}
-	ingressUp, err := migrationProposalsFS.ReadFile("migration-proposals/0034_trigger_ingress.up.sql")
+	ingressUp, err := migrationProposalsFS.ReadFile("migration-proposals/0035_trigger_ingress.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ingressDown, err := migrationProposalsFS.ReadFile("migration-proposals/0034_trigger_ingress.down.sql")
+	ingressDown, err := migrationProposalsFS.ReadFile("migration-proposals/0035_trigger_ingress.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,30 +347,35 @@ func TestMigrationOwnershipOf0032And0033AndTriggerIngressProposal(t *testing.T) 
 	}
 	// newTestStore applied everything; peel it back to a bare schema through the real downs.
 	exec("down ingress", string(ingressDown))
+	exec("down 0034", m34.Down)
 	exec("down 0033", m33.Down)
 	exec("down 0032", m32.Down)
-	assertObjects(t, s, "0032 and 0033 rolled back", nil, nil)
+	assertObjects(t, s, "0032..0034 rolled back", nil, nil)
 
 	exec("up 0032", m32.Up)
 	assertObjects(t, s, "after 0032", fenceTriggerNames(), fenceFunctions) // only 0032 objects
 	exec("up 0033", m33.Up)
-	assertObjects(t, s, "after 0033", sortedUnion(fenceTriggerNames(), evidenceTriggerNames()), sortedUnion(fenceFunctions, evidenceFunctions))
+	exec("up 0034", m34.Up)
+	rolloutTriggers := []string{"durable_runs_rollout_binding_immutable", "durable_steps_rollout_binding_immutable"}
+	rolloutFunctions := []string{"kubron_durable_rollout_binding_guard"}
 	exec("up ingress", string(ingressUp))
-	all := sortedUnion(fenceTriggerNames(), evidenceTriggerNames(), ingressTriggerNames)
-	assertObjects(t, s, "after Trigger Ingress", all, sortedUnion(fenceFunctions, evidenceFunctions))
+	all := sortedUnion(fenceTriggerNames(), evidenceTriggerNames(), ingressTriggerNames, rolloutTriggers)
+	allFunctions := sortedUnion(fenceFunctions, evidenceFunctions, rolloutFunctions)
+	assertObjects(t, s, "after Trigger Ingress and rollout binding", all, allFunctions)
 
 	// Out-of-order rollbacks are refused by PostgreSQL and change nothing (single implicit tx).
 	if _, err := s.pool.Exec(ctx, m32.Down); err == nil {
 		t.Fatal("0032 down succeeded while the Trigger Ingress trigger still uses kubron_fence_truncate()")
 	}
-	assertObjects(t, s, "after refused 0032 down", all, sortedUnion(fenceFunctions, evidenceFunctions))
+	assertObjects(t, s, "after refused 0032 down", all, allFunctions)
 	if _, err := s.pool.Exec(ctx, m33.Down); err == nil {
 		t.Fatal("0033 down succeeded while the Trigger Ingress trigger still uses kubron_forbid_truncate_evidence()")
 	}
-	assertObjects(t, s, "after refused 0033 down", all, sortedUnion(fenceFunctions, evidenceFunctions))
+	assertObjects(t, s, "after refused 0033 down", all, allFunctions)
 
-	exec("down ingress", string(ingressDown)) // rollback of the proposal keeps 0032 and 0033 intact
-	assertObjects(t, s, "after Trigger Ingress rollback", sortedUnion(fenceTriggerNames(), evidenceTriggerNames()), sortedUnion(fenceFunctions, evidenceFunctions))
+	exec("down ingress", string(ingressDown)) // proposal rollback keeps active migrations intact
+	exec("down 0034", m34.Down)
+	assertObjects(t, s, "after 0034 rollback", sortedUnion(fenceTriggerNames(), evidenceTriggerNames()), sortedUnion(fenceFunctions, evidenceFunctions))
 	if _, err := s.pool.Exec(ctx, `TRUNCATE committed_plans CASCADE`); pgCode(err) != "23514" {
 		t.Fatalf("0033 protection lost after the proposal rollback: %v", err)
 	}
@@ -379,21 +387,25 @@ func TestMigrationOwnershipOf0032And0033AndTriggerIngressProposal(t *testing.T) 
 	// Full cycle restores the complete protection.
 	exec("re-up 0032", m32.Up)
 	exec("re-up 0033", m33.Up)
+	exec("re-up 0034", m34.Up)
 	exec("re-up ingress", string(ingressUp))
-	assertObjects(t, s, "after re-apply", all, sortedUnion(fenceFunctions, evidenceFunctions))
+	assertObjects(t, s, "after re-apply", all, allFunctions)
 }
 
 // 0033 rolls back to an unprotected state (documented) and re-applies cleanly.
 func TestMigration0033DownThenUpRestoresProtection(t *testing.T) {
 	s := newTestStore(t, keyString("migrator-0033"))
 	ctx := context.Background()
-	m33 := migrationByVersion(t, 33)
-	ingressDown, err := migrationProposalsFS.ReadFile("migration-proposals/0034_trigger_ingress.down.sql")
+	m33, m34 := migrationByVersion(t, 33), migrationByVersion(t, 34)
+	ingressDown, err := migrationProposalsFS.ReadFile("migration-proposals/0035_trigger_ingress.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.pool.Exec(ctx, string(ingressDown)); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, m34.Down); err != nil {
+		t.Fatalf("0034 down: %v", err)
 	}
 	if _, err := s.pool.Exec(ctx, m33.Down); err != nil {
 		t.Fatalf("0033 down: %v", err)
@@ -403,6 +415,9 @@ func TestMigration0033DownThenUpRestoresProtection(t *testing.T) {
 	}
 	if _, err := s.pool.Exec(ctx, m33.Up); err != nil {
 		t.Fatalf("0033 re-up: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, m34.Up); err != nil {
+		t.Fatalf("0034 re-up: %v", err)
 	}
 	if _, err := s.pool.Exec(ctx, `TRUNCATE plan_approval_events CASCADE`); pgCode(err) != "23514" {
 		t.Fatalf("after 0033 re-up TRUNCATE must be rejected: %v", err)

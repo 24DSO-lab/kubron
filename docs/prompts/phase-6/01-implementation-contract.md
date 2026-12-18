@@ -885,11 +885,11 @@ File contract tests must not be used as evidence of Web HA safety. PostgreSQL co
 
 ### 10.13 Migration sequencing and ownership
 
-The current repository has active migrations 0001 through 0033. Two of them are D0 corrections sanctioned by the repository owner: 0032_revision_fence_truncate (closes gap G-1: statement-level TRUNCATE fence on every row-fenced table) and 0033_immutable_evidence_truncate (closes gap G-2: TRUNCATE guards on 14 immutable/durable evidence tables, append-only guards and cascade-only DELETE for `durable_*`). Lane A's Trigger Ingress is the proposal 0034_trigger_ingress; it is not loaded (`internal/pgstore/migration-proposals/`) and owns its own TRUNCATE triggers. pgstore.Migrations() embeds migrations/*.sql and migrate.Load requires versions to be contiguous from 0001, with one matching .up.sql and .down.sql pair per version. There is no explicit registration table in Go. 0033 was assigned to G-2 because the active chain cannot skip a number; that is why the Trigger Ingress proposal moved from 0033 to 0034. Rollback order of these three is 0034 → 0033 → 0032. Details and tests: ADR-0074, section "Миграции 0032, 0033, 0034".
+The current repository has active migrations 0001 through 0034. Three of them are D0 corrections sanctioned by the repository owner: 0032_revision_fence_truncate (closes gap G-1: statement-level TRUNCATE fence on every row-fenced table), 0033_immutable_evidence_truncate (closes gap G-2: TRUNCATE guards on 14 immutable/durable evidence tables, append-only guards and cascade-only DELETE for `durable_*`), and 0034_immutable_rollout_binding (freezes Run/Step rollout provenance at the PostgreSQL boundary). Lane A's Trigger Ingress is the proposal 0035_trigger_ingress; it is not loaded (`internal/pgstore/migration-proposals/`) and owns its own TRUNCATE triggers. pgstore.Migrations() embeds migrations/*.sql and migrate.Load requires versions to be contiguous from 0001, with one matching .up.sql and .down.sql pair per version. There is no explicit registration table in Go. 0033 was assigned to G-2 because the active chain cannot skip a number; that is why the Trigger Ingress proposal moved from 0034 to 0035. Rollback order is proposal 0035 → active 0034 → 0033 → 0032. Details and tests: ADR-0074, section "Миграции 0032, 0033, 0034".
 
 Consequences:
 
-1. The next available active migration is 0034 (0032 and 0033 are the active D0 TRUNCATE protections); versions 0034 onward are not independently allocatable by parallel lanes. The Trigger Ingress proposal is provisionally 0034 and the integrator may renumber it again.
+1. Active migrations 0032, 0033 and 0034 are allocated to the D0 revision-fence, immutable-evidence and immutable-rollout protections. The next available active version is 0035, currently reserved by the Trigger Ingress proposal; future versions remain centrally allocated by the migration integrator.
 2. A single migration integrator maintains the ordered version ledger and assigns numbers after reviewing all lane schema proposals.
 3. Each lane may author isolated SQL proposals, but only one integrator merges/renames them into the final contiguous sequence.
 4. Every migration must have an up and down file, a stable lowercase filename, tenant/deployment ownership constraints, indexes for idempotency/lease expiry, and explicit rollback analysis.
@@ -1071,7 +1071,7 @@ The acceptance suite must explicitly prove these serializable outcomes (not just
 
 ### 15.2 Platform/test matrix
 
-- PostgreSQL: supported version from CONTRIBUTING; real independent connections; migration upgrade from schema 0033 (the last active migration); rollback and checksum tests, including the 0034 → 0033 → 0032 rollback order.
+- PostgreSQL: supported version from CONTRIBUTING; real independent connections; migration upgrade from schema 0034 (the last active migration); rollback and checksum tests, including the proposal 0035 → active 0034 → 0033 → 0032 rollback order.
 - File: single-process contract only, shared coordinator and atomic replacement; no claim of HA.
 - Go: unit, integration, go test -race ./internal/... for concurrency-sensitive packages; fuzz strict envelope parsing and canonical digest.
 - Frontend: localization completeness, lint, unit/e2e for any Lane F UI; no hardcoded text.

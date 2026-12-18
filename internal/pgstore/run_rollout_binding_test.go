@@ -52,7 +52,9 @@ func bindRunToRolloutWithUID(t *testing.T, s *Store, owner runDomain.OwnerScope,
 	}
 	runSnap.RolloutScope = &scope
 	runSnap.RolloutRevision = revision
+	runSnap.RolloutBindingRequired = true
 	stepSnap.RolloutBinding = &binding
+	stepSnap.RolloutBindingRequired = true
 	manifest, err := json.Marshal([]struct {
 		ID             string
 		Ordinal        uint32
@@ -81,12 +83,18 @@ func bindRunToRolloutWithUID(t *testing.T, s *Store, owner runDomain.OwnerScope,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET snapshot=$2::jsonb WHERE run_id=$1`, string(runID), string(runRaw)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET snapshot=$2::jsonb WHERE step_id=$1`, string(stepID), string(stepRaw)); err != nil {
-		t.Fatal(err)
-	}
+	// This helper retrofits a bound fixture after CreateRun. Production writers must
+	// persist the binding in the initial INSERT; bypass the immutable trigger only here.
+	withUserTriggersDisabled(t, s, "durable_runs", func() {
+		if _, err := s.pool.Exec(ctx, `UPDATE durable_runs SET snapshot=$2::jsonb WHERE run_id=$1`, string(runID), string(runRaw)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	withUserTriggersDisabled(t, s, "durable_steps", func() {
+		if _, err := s.pool.Exec(ctx, `UPDATE durable_steps SET snapshot=$2::jsonb WHERE step_id=$1`, string(stepID), string(stepRaw)); err != nil {
+			t.Fatal(err)
+		}
+	})
 	return binding
 }
 
@@ -236,40 +244,48 @@ func TestPostgresRolloutBindingCorruptionFailsClosedAndPhase5RemainsCompatible(t
 		corrupt func(*testing.T, *Store, runDomain.OwnerScope, runDomain.RunID, runDomain.StepID, autonomy.RolloutBinding)
 	}{
 		{"missing-step-binding", func(t *testing.T, s *Store, _ runDomain.OwnerScope, _ runDomain.RunID, stepID runDomain.StepID, _ autonomy.RolloutBinding) {
-			_, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID))
-			if err != nil {
-				t.Fatal(err)
-			}
+			withUserTriggersDisabled(t, s, "durable_steps", func() {
+				if _, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID)); err != nil {
+					t.Fatal(err)
+				}
+			})
 		}},
 		{"missing-run-binding", func(t *testing.T, s *Store, _ runDomain.OwnerScope, runID runDomain.RunID, _ runDomain.StepID, _ autonomy.RolloutBinding) {
-			_, err := s.pool.Exec(context.Background(), `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID))
-			if err != nil {
-				t.Fatal(err)
-			}
+			withUserTriggersDisabled(t, s, "durable_runs", func() {
+				if _, err := s.pool.Exec(context.Background(), `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID)); err != nil {
+					t.Fatal(err)
+				}
+			})
 		}},
 		{"missing-both-bindings", func(t *testing.T, s *Store, _ runDomain.OwnerScope, runID runDomain.RunID, stepID runDomain.StepID, _ autonomy.RolloutBinding) {
-			if _, err := s.pool.Exec(context.Background(), `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID)); err != nil {
-				t.Fatal(err)
-			}
+			withUserTriggersDisabled(t, s, "durable_runs", func() {
+				if _, err := s.pool.Exec(context.Background(), `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID)); err != nil {
+					t.Fatal(err)
+				}
+			})
+			withUserTriggersDisabled(t, s, "durable_steps", func() {
+				if _, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID)); err != nil {
+					t.Fatal(err)
+				}
+			})
 		}},
 		{"revision-mismatch", func(t *testing.T, s *Store, _ runDomain.OwnerScope, _ runDomain.RunID, stepID runDomain.StepID, b autonomy.RolloutBinding) {
 			b.Revision++
 			encoded, _ := json.Marshal(b)
-			_, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded))
-			if err != nil {
-				t.Fatal(err)
-			}
+			withUserTriggersDisabled(t, s, "durable_steps", func() {
+				if _, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded)); err != nil {
+					t.Fatal(err)
+				}
+			})
 		}},
 		{"damaged-target-identity", func(t *testing.T, s *Store, _ runDomain.OwnerScope, _ runDomain.RunID, stepID runDomain.StepID, b autonomy.RolloutBinding) {
 			b.Target.UID = "other-uid"
 			encoded, _ := json.Marshal(b)
-			_, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded))
-			if err != nil {
-				t.Fatal(err)
-			}
+			withUserTriggersDisabled(t, s, "durable_steps", func() {
+				if _, err := s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded)); err != nil {
+					t.Fatal(err)
+				}
+			})
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

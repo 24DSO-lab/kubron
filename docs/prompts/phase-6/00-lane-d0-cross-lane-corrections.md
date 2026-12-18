@@ -198,7 +198,7 @@ Outcome writers берут rollout advisory lock ДО Run/Step/Attempt locks и 
 - Вызов полного GuardDispatchTx из outcome writer.
 - In-memory StopCriteria counters.
 - Изменение Production Action allowlist; она остаётся пустой.
-- Перенос SQL proposals в active migrations или назначение migration numbers; это Lane E после общего migration inventory. Исключение, санкционированное владельцем репозитория: активные миграции `0032_revision_fence_truncate` (G-1) и `0033_immutable_evidence_truncate` (G-2); Trigger Ingress остаётся proposal `0034`.
+- Перенос SQL proposals в active migrations или назначение migration numbers; это Lane E после общего migration inventory. Исключение, санкционированное владельцем репозитория: активные миграции `0032_revision_fence_truncate` (G-1), `0033_immutable_evidence_truncate` (G-2) и `0034_immutable_rollout_binding` (D0 P1); Trigger Ingress остаётся proposal `0035`.
 - Ослабление manual Phase 5 CreateRun, approval, grants/delegations, RBAC, Critical Audit, leases/fencing или cancellation.
 
 ## 8. Deliverables and acceptance

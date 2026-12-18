@@ -14,37 +14,41 @@ import (
 // They deliberately do not expose mutable domain records: callers must pass them
 // through RestoreRun/RestoreStep/RestoreAttempt before applying domain behavior.
 type RunSnapshot struct {
-	ID                             RunID                  `json:"id"`
-	Owner                          OwnerScope             `json:"owner"`
-	PlanID                         string                 `json:"plan_id"`
-	PlanDigest                     Digest                 `json:"plan_digest"`
-	RolloutScope                   *autonomy.RolloutScope `json:"rollout_scope,omitempty"`
-	RolloutRevision                uint64                 `json:"rollout_revision,omitempty"`
-	PlanSchemaVersion              uint32                 `json:"plan_schema_version"`
-	Initiator                      plan.ActorRef          `json:"initiator"`
-	Trigger                        plan.Provenance        `json:"trigger"`
-	RequestedBy                    plan.ActorRef          `json:"requested_by"`
-	CorrelationRef                 string                 `json:"correlation_ref"`
-	IdempotencyKey                 IdempotencyKey         `json:"idempotency_key"`
-	RequestDigest                  Digest                 `json:"request_digest"`
-	RequestCanonicalizationVersion uint32                 `json:"request_canonicalization_version"`
-	RequestDigestAlgorithm         string                 `json:"request_digest_algorithm"`
-	State                          RunState               `json:"state"`
-	Version                        uint64                 `json:"version"`
-	CreatedAt                      time.Time              `json:"created_at"`
-	UpdatedAt                      time.Time              `json:"updated_at"`
-	StartedAt                      time.Time              `json:"started_at"`
-	FinishedAt                     time.Time              `json:"finished_at"`
-	ExpiresAt                      time.Time              `json:"expires_at"`
-	CancelRequestedAt              time.Time              `json:"cancel_requested_at"`
-	CancelReasonCode               string                 `json:"cancel_reason_code"`
-	StepIDs                        []StepID               `json:"step_ids"`
-	ManifestDigest                 Digest                 `json:"manifest_digest"`
-	Succeeded                      int                    `json:"succeeded"`
-	Failed                         int                    `json:"failed"`
-	Blocked                        int                    `json:"blocked"`
-	Unknown                        int                    `json:"unknown"`
-	LastErrorCode                  string                 `json:"last_error_code"`
+	ID              RunID                  `json:"id"`
+	Owner           OwnerScope             `json:"owner"`
+	PlanID          string                 `json:"plan_id"`
+	PlanDigest      Digest                 `json:"plan_digest"`
+	RolloutScope    *autonomy.RolloutScope `json:"rollout_scope,omitempty"`
+	RolloutRevision uint64                 `json:"rollout_revision,omitempty"`
+	// RolloutBindingRequired is immutable creation-time evidence. It remains true
+	// even if a damaged durable snapshot loses its binding fields, preventing Phase 5
+	// fallback. False is tolerated for legacy append-only command receipts that predate it.
+	RolloutBindingRequired         bool            `json:"rollout_binding_required,omitempty"`
+	PlanSchemaVersion              uint32          `json:"plan_schema_version"`
+	Initiator                      plan.ActorRef   `json:"initiator"`
+	Trigger                        plan.Provenance `json:"trigger"`
+	RequestedBy                    plan.ActorRef   `json:"requested_by"`
+	CorrelationRef                 string          `json:"correlation_ref"`
+	IdempotencyKey                 IdempotencyKey  `json:"idempotency_key"`
+	RequestDigest                  Digest          `json:"request_digest"`
+	RequestCanonicalizationVersion uint32          `json:"request_canonicalization_version"`
+	RequestDigestAlgorithm         string          `json:"request_digest_algorithm"`
+	State                          RunState        `json:"state"`
+	Version                        uint64          `json:"version"`
+	CreatedAt                      time.Time       `json:"created_at"`
+	UpdatedAt                      time.Time       `json:"updated_at"`
+	StartedAt                      time.Time       `json:"started_at"`
+	FinishedAt                     time.Time       `json:"finished_at"`
+	ExpiresAt                      time.Time       `json:"expires_at"`
+	CancelRequestedAt              time.Time       `json:"cancel_requested_at"`
+	CancelReasonCode               string          `json:"cancel_reason_code"`
+	StepIDs                        []StepID        `json:"step_ids"`
+	ManifestDigest                 Digest          `json:"manifest_digest"`
+	Succeeded                      int             `json:"succeeded"`
+	Failed                         int             `json:"failed"`
+	Blocked                        int             `json:"blocked"`
+	Unknown                        int             `json:"unknown"`
+	LastErrorCode                  string          `json:"last_error_code"`
 }
 
 type LeaseSnapshot struct {
@@ -56,38 +60,42 @@ type LeaseSnapshot struct {
 }
 
 type StepSnapshot struct {
-	ID                    StepID                   `json:"id"`
-	Owner                 OwnerScope               `json:"owner"`
-	RunID                 RunID                    `json:"run_id"`
-	Ordinal               uint32                   `json:"ordinal"`
-	ActionID              string                   `json:"action_id"`
-	ActionVersion         uint64                   `json:"action_version"`
-	InputDigest           Digest                   `json:"input_digest"`
-	InputRef              string                   `json:"input_ref"`
-	TargetBindingRef      string                   `json:"target_binding_ref"`
-	TargetBindingDigest   Digest                   `json:"target_binding_digest"`
-	ClusterID             string                   `json:"cluster_id"`
-	RolloutBinding        *autonomy.RolloutBinding `json:"rollout_binding,omitempty"`
-	IdentityBindingRef    string                   `json:"identity_binding_ref"`
-	IdentityBindingDigest Digest                   `json:"identity_binding_digest"`
-	State                 StepState                `json:"state"`
-	Version               uint64                   `json:"version"`
-	Attempt               uint32                   `json:"attempt"`
-	CreatedAt             time.Time                `json:"created_at"`
-	UpdatedAt             time.Time                `json:"updated_at"`
-	StartedAt             time.Time                `json:"started_at"`
-	FinishedAt            time.Time                `json:"finished_at"`
-	NextAttemptAt         time.Time                `json:"next_attempt_at"`
-	Lease                 LeaseSnapshot            `json:"lease"`
-	IntentAuditEventID    string                   `json:"intent_audit_event_id"`
-	OutcomeAuditEventID   string                   `json:"outcome_audit_event_id"`
-	LastAttemptID         AttemptID                `json:"last_attempt_id"`
-	VerificationRef       string                   `json:"verification_ref"`
-	ResultCode            string                   `json:"result_code"`
-	UnknownReasonCode     string                   `json:"unknown_reason_code"`
-	DispatchCommitted     bool                     `json:"dispatch_committed"`
-	LastFencingToken      uint64                   `json:"last_fencing_token"`
-	LastLeaseRevision     uint64                   `json:"last_lease_revision"`
+	ID                  StepID                   `json:"id"`
+	Owner               OwnerScope               `json:"owner"`
+	RunID               RunID                    `json:"run_id"`
+	Ordinal             uint32                   `json:"ordinal"`
+	ActionID            string                   `json:"action_id"`
+	ActionVersion       uint64                   `json:"action_version"`
+	InputDigest         Digest                   `json:"input_digest"`
+	InputRef            string                   `json:"input_ref"`
+	TargetBindingRef    string                   `json:"target_binding_ref"`
+	TargetBindingDigest Digest                   `json:"target_binding_digest"`
+	ClusterID           string                   `json:"cluster_id"`
+	RolloutBinding      *autonomy.RolloutBinding `json:"rollout_binding,omitempty"`
+	// RolloutBindingRequired is immutable creation-time evidence, independent of
+	// the binding subdocument whose integrity is validated on restore. False remains
+	// compatible with legacy command receipts created before this marker existed.
+	RolloutBindingRequired bool          `json:"rollout_binding_required,omitempty"`
+	IdentityBindingRef     string        `json:"identity_binding_ref"`
+	IdentityBindingDigest  Digest        `json:"identity_binding_digest"`
+	State                  StepState     `json:"state"`
+	Version                uint64        `json:"version"`
+	Attempt                uint32        `json:"attempt"`
+	CreatedAt              time.Time     `json:"created_at"`
+	UpdatedAt              time.Time     `json:"updated_at"`
+	StartedAt              time.Time     `json:"started_at"`
+	FinishedAt             time.Time     `json:"finished_at"`
+	NextAttemptAt          time.Time     `json:"next_attempt_at"`
+	Lease                  LeaseSnapshot `json:"lease"`
+	IntentAuditEventID     string        `json:"intent_audit_event_id"`
+	OutcomeAuditEventID    string        `json:"outcome_audit_event_id"`
+	LastAttemptID          AttemptID     `json:"last_attempt_id"`
+	VerificationRef        string        `json:"verification_ref"`
+	ResultCode             string        `json:"result_code"`
+	UnknownReasonCode      string        `json:"unknown_reason_code"`
+	DispatchCommitted      bool          `json:"dispatch_committed"`
+	LastFencingToken       uint64        `json:"last_fencing_token"`
+	LastLeaseRevision      uint64        `json:"last_lease_revision"`
 }
 
 type AttemptSnapshot struct {
@@ -108,7 +116,7 @@ type AttemptSnapshot struct {
 
 func (r Run) Snapshot() RunSnapshot {
 	return RunSnapshot{
-		ID: r.id, Owner: r.owner, PlanID: r.planID, PlanDigest: r.planDigest, RolloutScope: r.rolloutScope, RolloutRevision: r.rolloutRevision, PlanSchemaVersion: r.planSchemaVersion,
+		ID: r.id, Owner: r.owner, PlanID: r.planID, PlanDigest: r.planDigest, RolloutScope: r.rolloutScope, RolloutRevision: r.rolloutRevision, RolloutBindingRequired: r.rolloutScope != nil || r.rolloutRevision != 0, PlanSchemaVersion: r.planSchemaVersion,
 		Initiator: r.initiator, Trigger: r.trigger, RequestedBy: r.requestedBy, CorrelationRef: r.correlationRef,
 		IdempotencyKey: r.idempotencyKey, RequestDigest: r.requestDigest,
 		RequestCanonicalizationVersion: r.requestCanonicalizationVersion, RequestDigestAlgorithm: r.requestDigestAlgorithm,
@@ -124,6 +132,7 @@ func RestoreRun(s RunSnapshot) (Run, error) {
 	if !validOpaqueID(string(s.ID)) || s.Owner.Validate() != nil || !validOpaqueID(s.PlanID) ||
 		(s.RolloutScope == nil && s.RolloutRevision != 0) ||
 		(s.RolloutScope != nil && (s.RolloutScope.Validate() != nil || s.RolloutRevision == 0 || s.RolloutScope.OrganizationID != s.Owner.OrganizationID)) ||
+		(s.RolloutBindingRequired && (s.RolloutScope == nil || s.RolloutRevision == 0)) ||
 		!validDigest(s.PlanDigest) || s.PlanSchemaVersion == 0 || !validKey(s.IdempotencyKey) ||
 		s.Initiator.Validate() != nil || s.RequestedBy.Validate() != nil || s.Trigger.Validate() != nil ||
 		s.Trigger.Initiator != s.Initiator || (s.CorrelationRef != "" && !validOpaqueID(s.CorrelationRef)) ||
@@ -173,7 +182,7 @@ func (s Step) Snapshot() StepSnapshot {
 	return StepSnapshot{
 		ID: s.id, Owner: s.owner, RunID: s.runID, Ordinal: s.ordinal, ActionID: s.actionID, ActionVersion: s.actionVersion,
 		InputDigest: s.inputDigest, InputRef: s.inputRef, TargetBindingRef: s.targetBindingRef,
-		TargetBindingDigest: s.targetBindingDigest, ClusterID: s.clusterID, RolloutBinding: s.rolloutBinding, IdentityBindingRef: s.identityBindingRef,
+		TargetBindingDigest: s.targetBindingDigest, ClusterID: s.clusterID, RolloutBinding: s.rolloutBinding, RolloutBindingRequired: s.rolloutBinding != nil, IdentityBindingRef: s.identityBindingRef,
 		IdentityBindingDigest: s.identityBindingDigest, State: s.state, Version: s.version, Attempt: s.attempt,
 		CreatedAt: s.createdAt, UpdatedAt: s.updatedAt, StartedAt: s.startedAt, FinishedAt: s.finishedAt,
 		NextAttemptAt: s.nextAttemptAt, Lease: LeaseSnapshot{Owner: s.lease.owner, ExpiresAt: s.lease.expiresAt,
@@ -193,6 +202,7 @@ func RestoreStep(s StepSnapshot) (Step, error) {
 		(s.TargetBindingRef == "" && s.TargetBindingDigest != "") ||
 		(s.TargetBindingRef != "" && (!validOpaqueID(s.TargetBindingRef) || !validDigest(s.TargetBindingDigest))) ||
 		!validOpaqueID(s.ClusterID) ||
+		(s.RolloutBindingRequired && s.RolloutBinding == nil) ||
 		(s.RolloutBinding != nil && (s.RolloutBinding.Validate() != nil || s.RolloutBinding.StepID != string(s.ID) || s.RolloutBinding.Action.ID != s.ActionID || s.RolloutBinding.Action.Version != s.ActionVersion || s.RolloutBinding.Target.ClusterID != s.ClusterID || s.RolloutBinding.TargetBindingRef != s.TargetBindingRef || s.RolloutBinding.TargetBindingDigest != string(s.TargetBindingDigest) || s.RolloutBinding.IdentityBindingRef != s.IdentityBindingRef || s.RolloutBinding.IdentityBindingDigest != string(s.IdentityBindingDigest))) ||
 		(s.IdentityBindingRef == "" && s.IdentityBindingDigest != "") ||
 		(s.IdentityBindingRef != "" && (!validOpaqueID(s.IdentityBindingRef) || !validDigest(s.IdentityBindingDigest))) ||

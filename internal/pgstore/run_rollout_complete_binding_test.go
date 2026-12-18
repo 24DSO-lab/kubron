@@ -75,10 +75,13 @@ func (m *multiRun) mutateRun(t *testing.T, f func(*runDomain.RunSnapshot)) {
 		t.Fatal(err)
 	}
 	f(&snap)
+	snap.RolloutBindingRequired = snap.RolloutScope != nil || snap.RolloutRevision != 0
 	raw, _ = json.Marshal(snap)
-	if _, err := m.s.pool.Exec(context.Background(), `UPDATE durable_runs SET snapshot=$2::jsonb WHERE run_id=$1`, string(m.runID), string(raw)); err != nil {
-		t.Fatal(err)
-	}
+	withUserTriggersDisabled(t, m.s, "durable_runs", func() {
+		if _, err := m.s.pool.Exec(context.Background(), `UPDATE durable_runs SET snapshot=$2::jsonb WHERE run_id=$1`, string(m.runID), string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func (m *multiRun) mutateStep(t *testing.T, id runDomain.StepID, f func(*runDomain.StepSnapshot)) {
@@ -92,10 +95,13 @@ func (m *multiRun) mutateStep(t *testing.T, id runDomain.StepID, f func(*runDoma
 		t.Fatal(err)
 	}
 	f(&snap)
+	snap.RolloutBindingRequired = snap.RolloutBinding != nil
 	raw, _ = json.Marshal(snap)
-	if _, err := m.s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=$2::jsonb WHERE step_id=$1`, string(id), string(raw)); err != nil {
-		t.Fatal(err)
-	}
+	withUserTriggersDisabled(t, m.s, "durable_steps", func() {
+		if _, err := m.s.pool.Exec(context.Background(), `UPDATE durable_steps SET snapshot=$2::jsonb WHERE step_id=$1`, string(id), string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // rewriteManifest recomputes the Run manifest digest from the persisted rows, modelling an
@@ -151,9 +157,12 @@ func (m *multiRun) bindAll(t *testing.T) {
 				t.Fatalf("fixture binding invalid: %v", err)
 			}
 			st.RolloutBinding = &b
+			st.RolloutBindingRequired = true
 		})
 	}
-	m.mutateRun(t, func(r *runDomain.RunSnapshot) { r.RolloutScope, r.RolloutRevision = &scope, m.rev })
+	m.mutateRun(t, func(r *runDomain.RunSnapshot) {
+		r.RolloutScope, r.RolloutRevision, r.RolloutBindingRequired = &scope, m.rev, true
+	})
 	m.rewriteManifest(t)
 }
 
@@ -342,6 +351,12 @@ func TestPostgresBindingIsRevalidatedUnderLocksAfterConcurrentChange(t *testing.
 	m := newMultiStepRun(t, "")
 	m.bindAll(t)
 	ctx := context.Background()
+	// This test models a privileged corruption writer. Disable user triggers before
+	// opening the row-lock race, then restore them after the concurrent validation.
+	if _, err := m.s.pool.Exec(ctx, `ALTER TABLE durable_steps DISABLE TRIGGER USER`); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = m.s.pool.Exec(context.Background(), `ALTER TABLE durable_steps ENABLE TRIGGER USER`) }()
 	blocker, err := m.s.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

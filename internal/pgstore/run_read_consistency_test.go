@@ -20,7 +20,7 @@ var readConsistencyCorruptions = []struct {
 	corrupt func(*testing.T, *Store, runDomain.RunID, runDomain.StepID, autonomy.RolloutBinding)
 }{
 	{"run-revision-differs-from-step-revision", func(t *testing.T, s *Store, runID runDomain.RunID, _ runDomain.StepID, b autonomy.RolloutBinding) {
-		mustExecRead(t, s, `UPDATE durable_runs SET snapshot=jsonb_set(snapshot,'{rollout_revision}',to_jsonb($2::bigint)) WHERE run_id=$1`, string(runID), int64(b.Revision)+1)
+		mustExecReadWithTriggersDisabled(t, s, "durable_runs", `UPDATE durable_runs SET snapshot=jsonb_set(snapshot,'{rollout_revision}',to_jsonb($2::bigint)) WHERE run_id=$1`, string(runID), int64(b.Revision)+1)
 	}},
 	{"run-deployment-differs-from-step-binding", func(t *testing.T, s *Store, runID runDomain.RunID, _ runDomain.StepID, b autonomy.RolloutBinding) {
 		scope := b.Scope
@@ -29,32 +29,32 @@ var readConsistencyCorruptions = []struct {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mustExecRead(t, s, `UPDATE durable_runs SET snapshot=jsonb_set(snapshot,'{rollout_scope}',$2::jsonb) WHERE run_id=$1`, string(runID), string(encoded))
+		mustExecReadWithTriggersDisabled(t, s, "durable_runs", `UPDATE durable_runs SET snapshot=jsonb_set(snapshot,'{rollout_scope}',$2::jsonb) WHERE run_id=$1`, string(runID), string(encoded))
 	}},
 	{"run-binding-missing-while-step-bound", func(t *testing.T, s *Store, runID runDomain.RunID, _ runDomain.StepID, _ autonomy.RolloutBinding) {
-		mustExecRead(t, s, `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID))
+		mustExecReadWithTriggersDisabled(t, s, "durable_runs", `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID))
 	}},
 	{"step-binding-missing-while-run-bound", func(t *testing.T, s *Store, _ runDomain.RunID, stepID runDomain.StepID, _ autonomy.RolloutBinding) {
-		mustExecRead(t, s, `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID))
+		mustExecReadWithTriggersDisabled(t, s, "durable_steps", `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID))
 	}},
 	{"both-bindings-removed-manifest-digest-stale", func(t *testing.T, s *Store, runID runDomain.RunID, stepID runDomain.StepID, _ autonomy.RolloutBinding) {
-		mustExecRead(t, s, `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID))
-		mustExecRead(t, s, `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID))
+		mustExecReadWithTriggersDisabled(t, s, "durable_runs", `UPDATE durable_runs SET snapshot=snapshot-'rollout_scope'-'rollout_revision' WHERE run_id=$1`, string(runID))
+		mustExecReadWithTriggersDisabled(t, s, "durable_steps", `UPDATE durable_steps SET snapshot=snapshot-'rollout_binding' WHERE step_id=$1`, string(stepID))
 	}},
 	{"substituted-plan-digest", func(t *testing.T, s *Store, _ runDomain.RunID, stepID runDomain.StepID, b autonomy.RolloutBinding) {
 		b.PlanDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 		encoded, _ := json.Marshal(b)
-		mustExecRead(t, s, `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded))
+		mustExecReadWithTriggersDisabled(t, s, "durable_steps", `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded))
 	}},
 	{"damaged-target-ref-uid", func(t *testing.T, s *Store, _ runDomain.RunID, stepID runDomain.StepID, b autonomy.RolloutBinding) {
 		b.Target.UID = "other-uid"
 		encoded, _ := json.Marshal(b)
-		mustExecRead(t, s, `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded))
+		mustExecReadWithTriggersDisabled(t, s, "durable_steps", `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded))
 	}},
 	{"damaged-target-ref-name", func(t *testing.T, s *Store, _ runDomain.RunID, stepID runDomain.StepID, b autonomy.RolloutBinding) {
 		b.Target.Name = "other-workload"
 		encoded, _ := json.Marshal(b)
-		mustExecRead(t, s, `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded))
+		mustExecReadWithTriggersDisabled(t, s, "durable_steps", `UPDATE durable_steps SET snapshot=jsonb_set(snapshot,'{rollout_binding}',$2::jsonb) WHERE step_id=$1`, string(stepID), string(encoded))
 	}},
 }
 
@@ -63,6 +63,11 @@ func mustExecRead(t *testing.T, s *Store, sql string, args ...any) {
 	if _, err := s.pool.Exec(context.Background(), sql, args...); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func mustExecReadWithTriggersDisabled(t *testing.T, s *Store, table, sql string, args ...any) {
+	t.Helper()
+	withUserTriggersDisabled(t, s, table, func() { mustExecRead(t, s, sql, args...) })
 }
 
 func TestPostgresRunStepReadersRejectInconsistentRolloutBinding(t *testing.T) {

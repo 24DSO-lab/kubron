@@ -60,7 +60,7 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	// The proposal is deliberately not part of Migrations()/migrate.Load.
 	// PostgreSQL integration tests opt into its SQL explicitly so Lane A can
 	// exercise the proposed schema without activating it for production.
-	proposal, err := migrationProposalsFS.ReadFile("migration-proposals/0034_trigger_ingress.up.sql")
+	proposal, err := migrationProposalsFS.ReadFile("migration-proposals/0035_trigger_ingress.up.sql")
 	if err != nil {
 		t.Fatalf("read Trigger Ingress migration proposal: %v", err)
 	}
