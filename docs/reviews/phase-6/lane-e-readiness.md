@@ -1,0 +1,512 @@
+# Phase 6 — Lane E Web Integration Readiness
+
+- Status: **Readiness audit / implementation plan** (not Lane E implementation)
+- Audited branch: `refactor`
+- Audited head: `d104584def04f6f2855e391bf4bd9e012d16628e`
+- Audit date: 2026-12-18
+- Target branch for this document: `phase6/lane-e-readiness`
+- Scope: Web/server composition, Trigger Inbox processing, APIs, HA/concurrency, migrations, and Lane D integration dependencies.
+- Production-code changes: none intended by this audit.
+
+## 1. Executive summary
+
+Kubron already has a server-owned Web composition root, a durable PostgreSQL Run Engine runtime, shared PostgreSQL storage, per-replica lifecycle/draining, advisory-lock-based maintenance jobs, a Web RPC allowlist, and substantial Phase 6 domain/storage primitives. Lane E should extend these seams rather than introduce new infrastructure.
+
+The key findings are:
+
+1. **The Web composition root is `cmd/kubron-server/main.go`.** It constructs one `pgstore.Store`, injects it into app/store services, starts the existing RunRuntime, starts maintenance jobs, registers the HTTP handler in `internal/server.NewHandler`, and shuts the HTTP server down through `server.RunWith`. This is the correct integration point for the Lane A/B/C/D service graph.
+2. **Lane A is not merely a proposal.** The current `refactor` branch contains `internal/trigger`, `internal/pgstore/trigger.go`, and `internal/server/trigger_ingress.go`. The PostgreSQL `TriggerBackend` implements both `trigger.Registry` and `trigger.Inbox` over the existing Store pool. The HTTP handler is deliberately not registered. The trigger package does not provide a Lane E-owned processor loop; the README explicitly assigns router registration and runtime composition to Lane E.
+3. **Do not create a second processor or execution worker.** The existing `internal/jobs` lock pattern is appropriate for selecting a single inbox-scan leader, while inbox receipt claims/lease expiry/fencing must remain the per-item concurrency authority. The existing `RunRuntime` remains the only Run executor. The job leader lock is an optimization/supervisor, not a substitute for receipt-level fencing.
+4. **The Lane D integration is active and materially advanced but not frozen.** The current refactor head commit is Lane D slice 2 and adds the atomic dispatch boundary integration. The Lane D prompt still requires a frozen service/API handoff before Lane E implementation. This audit therefore identifies known current contracts and leaves unresolved D interfaces explicitly blocked.
+5. **Migration integration is the critical schema coordination task.** Active D0 migrations `0032`, `0033`, and `0034` are already in the active chain and must remain unchanged. A's `0035_trigger_ingress`, B's budget ledger, and C's autonomy controls remain proposals. Lane E must own final contiguous numbering and dependency ordering; do not activate any proposal in this readiness change.
+6. **No production Actions are enabled.** The current Web RunRuntime is created from `production.Production()`; the Web Plan-bound runtime comment states the production allowlist remains empty. No Lane E API or composition work may change that.
+7. **No test execution is claimed.** GitHub source inspection was possible, but a local checkout could not be obtained in this environment (the attempted clone failed because GitHub DNS/network access was unavailable). Consequently Go tests, migration tests, vet, race tests, and frontend checks were not run.
+
+The implementation can proceed independently on composition scaffolding, API inventory/design, metrics/logging design, migration dependency analysis, and test harness planning. Wiring any processor that creates Plans/Runs, or exposing controls mutations, must wait for Lane D's exact constructors and authorization/transaction contracts.
+
+## 2. Audit basis and evidence
+
+### 2.1 Repository state
+
+- Repository: `24DSO-lab/kubron`
+- Base branch: `refactor`
+- Audited refactor head: `d104584def04f6f2855e391bf4bd9e012d16628e`
+- The head commit message is `feat(engine): cross the dispatch boundary only through the atomic repository (Lane D, slice 2)`.
+- The commit message describes an `AtomicDispatcher + DispatchTrustResolver` pair, the `CommitDispatch` path, replay-as-Unknown semantics, definitive denial handling, and `domainrepo.Repository` mapping to the existing Run engine error vocabulary.
+
+### 2.2 Contribution rules
+
+`CONTRIBUTING.md` was read before the audit. Relevant constraints:
+
+- Go/frontend source headers are required for new source files; this document is Markdown and does not require source headers.
+- Existing Go, frontend, i18n, license and DCO checks are documented there.
+- The migration test database is PostgreSQL 16 via `KUBRON_TEST_DATABASE_URL`.
+- Day-to-day work targets `refactor` through a PR.
+- Accepted ADRs must not be edited; material cross-layer choices need a new ADR.
+
+### 2.3 Source files reviewed
+
+The primary evidence set includes:
+
+- `cmd/kubron-server/main.go`, `cmd/kubron-server/setup.go`, `cmd/kubron-server/jobs.go`
+- `internal/server/server.go`, `internal/server/setup.go`, `internal/server/lifecycle.go`, `internal/server/rpc.go`, `internal/server/methods.go`, `internal/server/trigger_ingress.go`
+- `internal/jobs/jobs.go`
+- `internal/app/web_plan.go`, `internal/app/web_run_identity.go`
+- `internal/trigger/README.md`, `internal/trigger/types.go`, `internal/trigger/receipt.go`, `internal/trigger/registry.go`, `internal/trigger/resolution.go`
+- `internal/pgstore/trigger.go`, `internal/pgstore/run_dispatch_boundary.go`, `internal/pgstore/migrations.go`
+- `internal/run/dispatch_boundary.go`, `internal/run/engine/securitygate/gate.go`
+- `internal/autonomy/budget.go`, `internal/autonomy/dispatch_controls.go`, `internal/autonomy/killswitch.go`, `internal/autonomy/rollout.go`
+- `internal/pgstore/migrations/0032_*.sql`, `0033_*.sql`, `0034_*.sql`
+- `internal/pgstore/migration-proposals/0035_trigger_ingress.{up,down}.sql`
+- `internal/pgstore/migrations/proposals/budget_ledger.{up,down}.sql`
+- `internal/pgstore/proposals/lane_c_autonomy_controls.proposal.{up,down}.sql`
+- `docs/prompts/phase-6/01-implementation-contract.md`
+- `docs/prompts/phase-6/01-lane-a-trusted-trigger-ingress.md`, `02-lane-b-budget-time-enforcement.md`, `03-lane-c-kill-switch-rollout.md`, `04-lane-d-plan-run-securitygate-integration.md`, `05-lane-e-web-runtime.md`
+- `docs/adr/0072-trusted-autonomous-triggers.md`, `0073-autonomous-execution-guardrails.md`, `0074-phase6-lane-d0-cross-lane-transaction-contracts.md`
+
+The tree also contains `docs/reviews/phase-6/lane-f-readiness.md`, which was inspected as a neighboring lane artifact, not treated as an authority for current Lane D implementation details.
+
+## 3. Current Web/server architecture
+
+### 3.1 Startup and composition flow
+
+The Web server's composition sequence is:
+
+1. `cmd/kubron-server/main.go:main` loads `server.Config`, configures secrets/network policy, resolves a per-process `replicaID`, creates `server.Lifecycle`, and establishes a signal-cancelled root context.
+2. It creates the HTTP event hub and Web platform, then `app.NewApp(platform)` and the immutable built-in Action Catalog.
+3. If PostgreSQL is configured, `openPostgres` opens exactly one `pgstore.Store`, runs `pg.Migrate`, calls `pg.Init`, and stores that instance as `pgStore`. The same instance backs `store.FromPostgres(pg)`, web sessions, identity/credential/audit and other PostgreSQL adapters.
+4. `app.SetupIncidents`, `setupBroker`, `app.OnStartup`, and `app.StartUserRefresh` initialize existing application services.
+5. With PostgreSQL enabled, `app.NewWebPlanBoundRunRuntime(pgStore, catalog, broker, executionIdentities, ...)` constructs the existing durable Run Engine runtime and `Start(ctx)` starts its process-owned workers. A startup error aborts startup before serving traffic.
+6. Existing cross-replica notifications are wired by `setupReplicaEvents`; the listener is started only after health monitor setup.
+7. The main function builds `server.Guard`, session callbacks and terminal lifecycle, starts health monitoring and maintenance jobs, and creates the HTTP handler through `server.NewHandler`.
+8. Metrics, port-forward host handling, allowed-host validation and request-ID middleware are wrapped around the handler.
+9. `server.RunWith(ctx, cfg, handler, ShutdownPlan)` serves HTTP and coordinates draining/shutdown.
+
+**Integration point:** add a dedicated composition helper called from `cmd/kubron-server/main.go` after the PostgreSQL Store and all required trusted services exist, but before handler construction and before any request is served. Prefer a typed `webPhase6Runtime`/composition result over wiring individual dependencies throughout `main`. Its exact type and constructors must follow Lane D's frozen interfaces, not be invented now.
+
+### 3.2 Component map
+
+| Concern | Current implementation | Current responsibility | Lane E integration point |
+|---|---|---|---|
+| Web process root | `cmd/kubron-server/main.go` | Configuration, single Store, app/services, runtime, jobs, HTTP handler | Add one Phase 6 composition helper and attach lifecycle |
+| PostgreSQL authority | `internal/pgstore/store.go` (Store API referenced by `main.go`) | One pgxpool and domain repositories | Every new repository receives the same `pgStore`; no second pool |
+| Application methods | `internal/app/**` | Business logic and authorization | Lane D services called from internal composition; never duplicate business rules in handlers |
+| Web RPC | `internal/server/rpc.go`, `methods.go` | Reflective dispatch over explicit allowlist | Add only user-authorized read/configuration methods after service API freeze |
+| HTTP routing | `internal/server/server.go` | RPC/session/auth routes, health/readiness, SPA fallback | Register the dedicated trigger handler with a separate auth boundary |
+| Trigger ingress | `internal/server/trigger_ingress.go` | Bounded JSON POST to `trigger.Ingress`; no Plan/Run/dispatch | Register only after composition has durable Registry + Inbox |
+| Trigger domain | `internal/trigger/types.go`, `registry.go`, `receipt.go`, `resolution.go` | Signature envelope, source lifecycle, receipts, typed trusted target resolver port | Wire concrete PostgreSQL backend and source admin service |
+| Trigger persistence | `internal/pgstore/trigger.go` | PostgreSQL Registry + Inbox backend, transaction-bound processing context validation | Use `pgStore.TriggerBackend()` |
+| Run Engine | `internal/app/web_run_identity.go` and Web RunRuntime composition | Existing durable Run/Step execution and recovery | Reuse existing RunRuntime; do not create another worker |
+| Atomic dispatch | `internal/run/dispatch_boundary.go`, `internal/pgstore/run_dispatch_boundary.go` | Fenced DB transaction for controls, Plan, Budget, Step/Attempt and receipt | Supply Lane D's trusted dispatcher/guard composition |
+| Background jobs | `internal/jobs/jobs.go`, `cmd/kubron-server/jobs.go` | Periodic tasks, optional distributed leader lock | Add a single inbox-scan job using existing locker pattern; receipt claims remain authoritative |
+| HA session state | `internal/server/session.go`, `internal/server/replica.go`, `internal/websession/**` | Shared PostgreSQL sessions and replica resync | Preserve shared Store and replica identity |
+| HTTP shutdown | `internal/server/lifecycle.go` | Drain, readiness transition, WebSocket close, graceful HTTP shutdown | Stop accepting/claiming inbox work before dependencies close; await bounded worker shutdown |
+| Schema | `internal/pgstore/migrations.go`, migration dirs | Embed active migrations and load contiguous sequence | Single Lane E-owned migration integration |
+
+### 3.3 Lifecycle and error handling
+
+Existing lifecycle primitives:
+
+- Root `ctx` is created from SIGINT/SIGTERM in `cmd/kubron-server/main.go`.
+- `server.Lifecycle` tracks `Draining` and `Closing`; `Guard.refuseIfDraining` returns 503 and `Retry-After`.
+- `server.ShutdownPlan` calls `Drain`, waits optional `DrainDelay`, calls `CloseConns`, then `http.Server.Shutdown` with a bounded timeout (default 10 seconds).
+- RunRuntime is stopped in a deferred cleanup with a 20-second timeout; unfinished work is expected to be recovered on a later start.
+- `jobs.Run` owns its goroutines and releases its leader lock on context cancellation; a job panic is recovered and logged by `Job.run`.
+- `openPostgres` closes the Store on migration/init failure; `main` defers Store close on successful startup.
+
+**Required Lane E lifecycle order:**
+
+1. On process cancellation, mark lifecycle draining and stop new HTTP ingress as today.
+2. Stop the inbox scheduler from taking new batches/claims. A worker already holding a claim must either finish a bounded durable stage or return; it must not start a Kubernetes side effect.
+3. Cancel/stop the Phase 6 processor and wait with a bounded timeout while the Store and RunRuntime dependencies remain alive.
+4. Do not release a live receipt lease early unless the repository provides an explicit fenced release transition. Otherwise let the DB lease expire and allow another replica to reclaim it with a new epoch.
+5. Stop the existing RunRuntime using its current stop/recovery behavior.
+6. Close notifier/session and PostgreSQL resources only after their consumers have stopped.
+
+The current main function starts `jobs.Run(ctx, ...)` in a goroutine and relies on root context cancellation; a dedicated Phase 6 processor should expose an explicit `Stop(ctx)`/wait contract only if Lane D/A types require it. Do not assume a goroutine exit proves a durable claim was released.
+
+### 3.4 Multi-instance startup
+
+The server already resolves `replicaID` from configuration/hostname and supports shared sessions and cross-replica events. The RunRuntime uses durable PostgreSQL leases and fencing, while maintenance tasks use `pg.Leader(pgstore.JobsKey)` and `pg_try_advisory_lock`.
+
+For Phase 6:
+- PostgreSQL mode is mandatory for authoritative Trigger Inbox, autonomous Run, Budget, Kill Switch and Rollout state. File mode must not silently enable any of them.
+- Every replica may start the processor supervisor, but only the replica holding the shared job lock should perform the periodic scan if that lock is selected for scheduling. This avoids unnecessary duplicate polling.
+- Correctness must still hold if two replicas race a receipt claim: the inbox repository claim operation, DB time, lease expiry and fencing epoch determine the sole valid owner.
+- The job advisory lock must not be held across long Kubernetes/API calls or the full Plan/Run flow. Use it to select a scanner/leader, claim a bounded batch, and return quickly; receipt claims carry per-item ownership. If implementation instead runs the entire batch while holding the global job lock, it increases failover latency and serializes unrelated work.
+- A lost leader connection releases the advisory lock; another replica can resume polling. A stale processor's updates must fail against the receipt's current fencing epoch.
+- A stale Run worker is independently rejected by the existing Run Engine lease/fencing token and atomic dispatch boundary.
+
+## 4. Trigger Inbox processing integration plan
+
+### 4.1 Existing Lane A ports and facts
+
+The current branch contains:
+
+- `trigger.Source` and source validation in `internal/trigger/types.go`.
+- `trigger.Ingress` (used by `NewTriggerIngressHandler`) for signed event acceptance.
+- `trigger.Registry` and `trigger.Inbox` ports implemented by `*pgstore.TriggerBackend`; `Store.TriggerBackend()` returns this backend over the existing pool.
+- `trigger.ReceiptID(org, source, trigger)` deterministic tenant-scoped receipt key.
+- `trigger.ProcessingContext` and immutable snapshots, including source revision/mapping digest/principal/audit references/fencing epoch.
+- `TriggerBackend.ValidateProcessingContextTx(ctx, tx, processing)`, which rechecks source, principal, successful Critical Audit outcomes, exact receipt snapshot, mapping candidates and DB-clock lease while holding Organization/source/principal/inbox locks in the caller's Plan transaction.
+- `trigger.TargetResolver` in `internal/trigger/resolution.go`; its contract requires organization/cluster ownership resolution and a fresh Kubernetes read returning UID-bound exact identity.
+- `RegistryManager.Put` in `internal/trigger/registry.go`, which sequences human authorization, Critical Audit intent, revision-fenced repository mutation and Critical Audit outcome.
+
+Authentication is Ed25519 signed envelope (`kubron-trigger-v1`), not Web session, IP, forwarded client certificate, or caller-supplied Authorization. The request is bounded to 64 KiB; the closed envelope rejects unknown fields, duplicate keys and trailing JSON. Key/source/principal revocation and durable source rate limiting are checked on acceptance. Raw payload/signature are not stored.
+
+The PostgreSQL backend uses the same `pgstore.Store`; its source and inbox rows have immutable identity and terminal receipt rules. A claim takeover after lease expiry advances the fencing epoch. The README specifies the uniqueness key as `(OrganizationID, SourceID, TriggerID)`; same key+same digest returns the prior receipt; same key+different digest is a security conflict.
+
+### 4.2 What is missing at the Web boundary
+
+- `internal/server/trigger_ingress.go` has `NewTriggerIngressHandler`, but `internal/server/server.go:NewHandler` does not register it.
+- `internal/trigger/README.md` explicitly states that router registration and Web runtime composition belong to Lane E.
+- The handler only accepts and durably records an event; it does not resolve targets, create Plans/Runs, or dispatch.
+- The current tree shows no standalone Lane A processor package or Lane E runtime wiring. No second processor should be added until exact Claim/Complete/Reject interface signatures are confirmed from Lane A's final API.
+- Source management has a domain manager, but user-facing HTTP/RPC route wiring is not present in the inspected `NewHandler`/RPC allowlist.
+
+### 4.3 Processor ownership and stage model
+
+The processor is a Web-runtime supervisor around existing Lane A and Lane D services, not an independent execution engine:
+
+1. Poll/claim a bounded number of `accepted` or lease-expired `processing` receipts through Lane A Inbox.
+2. Verify claim snapshot and fencing epoch; re-check Source enabled/current revision and processor-principal trust.
+3. Resolve one exact target via trusted owner/catalog + fresh Kubernetes read; never accept tenant, cluster, namespace, name, Action or identity as authorization from event JSON.
+4. Call Lane D's Autonomous Plan application service with immutable ProcessingContext and deterministic Plan idempotency key.
+5. Persist/resolve Plan commit receipt by the same key. On unknown commit, read back; do not create a new Plan key.
+6. Call Lane D's dedicated Autonomous Run creation service with committed Plan ID+digest, processor principal, receipt and deterministic Run key.
+7. Persist/resolve Run receipt by the same key.
+8. Mark inbox terminal only through the Lane A fenced completion/rejection operation, linking Plan/Run IDs and safe reason code.
+9. If a stage outcome is unknown, leave the receipt recoverable/in-progress and reconcile by readback. Never mark completed on timeout, never turn Unknown into retryable external dispatch.
+
+The Plan, Run and inbox completion are separate idempotent transactions; do not pretend they form one distributed transaction. Each stage must be independently replay-safe and stable-keyed. No direct Runner invocation from the processor.
+
+### 4.4 Retry, replay, idempotency, lease and recovery
+
+| Condition | Required behavior |
+|---|---|
+| Same inbox key + same digest | Return existing receipt; do not create another Plan/Run |
+| Same key + different digest | Conflict; preserve original receipt; security audit |
+| Accepted receipt | Claim through Inbox; lease and fencing epoch from DB authority |
+| Processing lease active | Another processor cannot claim |
+| Lease expired | New owner claims and advances epoch; stale owner can no longer update |
+| Source disabled/revoked or revision mismatch | Reject or stop before Plan; no permissive source fallback |
+| Crash after Plan commit | Resume by deterministic Plan idempotency readback |
+| Crash after Run creation | Resume by deterministic Run idempotency readback |
+| Ambiguous DB commit | Read back by same stable key; never generate a replacement key |
+| Unknown external Action outcome | Existing Run Engine reconciliation; no blind retry |
+| Terminal receipt | Immutable; diagnostics/audit append-only |
+
+Do not add a new retry table, event queue, lock manager or state machine. Backoff/poll interval belongs to the scheduler; per-event state/ownership belongs to Lane A Inbox.
+
+### 4.5 Critical Audit and Unknown Outcome
+
+- Trigger source creation/update/revoke already requires a human user actor, authorization, a Critical Audit intent, a revision-fenced mutation and a durable outcome. A source with missing/unknown audit outcome is unusable.
+- Trigger processor itself uses a trusted server technical principal, distinct from the source principal and from the Action Execution Identity.
+- A failed or unknown Critical Audit write must not be represented as success. Any state mutation whose outcome is unknown must remain denied until authoritative reconciliation proves the outcome.
+- The processor must not complete a receipt if Plan/Run creation or its audit evidence is ambiguous.
+- API responses should expose stable enum/reason codes (for example `unknown`, `critical_audit_unknown`) and safe correlation/receipt references only; never raw payload, signature, credentials, or cross-tenant source details.
+- A read-only operator view may show “Unknown outcome — reconciliation required” and “Critical audit pending/unknown” with a non-success status. It must not offer a retry button that re-dispatches an Action; only the Run Engine's reconciliation operation may resolve execution outcome.
+
+## 5. API inventory and proposed API plan
+
+### 5.1 Existing HTTP/API surface
+
+| Surface | Route / mechanism | Auth and access behavior | Relevant source |
+|---|---|---|---|
+| Web RPC | `POST /api/rpc/{method}` | Session Guard; RPC methods are explicit allowlist; each App method must perform its own authz | `internal/server/server.go`, `rpc.go`, `methods.go` |
+| Session | `GET /api/session` | Session-backed identity/session data | `internal/server/server.go`, `session.go` |
+| WebSocket | `GET /api/ws` | Guard/session and lifecycle protections | `internal/server/server.go`, `ws.go` |
+| Terminal | `GET /api/terminal/{id}` | Guard, per-session ownership and terminal limits | `internal/server/server.go`, `terminal_ws.go` |
+| OIDC/SSO | `/auth/cluster/callback`, `/auth/sso/*` | Explicit callback/SSO flow handlers | `internal/server/server.go`, `sso_http.go` |
+| Health/readiness | `GET /healthz`, `GET /readyz` | Operational status; readiness consults lifecycle/DB readiness | `internal/server/server.go`, `readyz.go` |
+| Metrics | Configured metrics handler | Operational/metrics auth and exposure configured in server startup | `cmd/kubron-server/main.go`, `cmd/kubron-server/metrics.go` |
+| Trigger ingress handler | Not registered by `NewHandler` | Dedicated signed-source authentication, not browser session auth | `internal/server/trigger_ingress.go`, `internal/trigger/README.md` |
+
+`internal/server/methods.go` is an explicit RPC allowlist; newly exported App methods do not become web-callable automatically. `Dispatcher.NewDispatcher` fails server construction if an allowlisted method is missing or has an invalid signature. `rpc.go` maps request/method/argument failures through the existing error mapper. User-facing RPC must not expose repository methods or generic TriggerKind fields.
+
+### 5.2 API plan (all endpoints are proposals until Lane D/API review)
+
+| API / operation | Purpose and handler | Service / repository | AuthN/AuthZ and restrictions | Error contract | Required tests |
+|---|---|---|---|---|---|
+| `POST /api/triggers` (or agreed dedicated path) | Signed external event acceptance; `TriggerIngressHandler` | `trigger.Ingress` + `pgStore.TriggerBackend()` | Ed25519 source signature; exact active Source/ServicePrincipal; no browser session or source-supplied execution identity; strict body/content type/size | 202 for accepted/replayed receipt; 400 malformed; 401/403 invalid/disabled source (avoid tenant enumeration); 409 digest conflict; 413 too large; 415 unsupported media; 429 rate limit; 503 durable store unavailable. Stable JSON error envelope should align with server error contract | Signature, duplicate key, oversized body, revoked source, DB unavailable, duplicate/replay/conflict, error format |
+| Source list/get | Authorized configuration and status view | Lane A source service/Registry | Organization/team owner authorization; no public key private material; redact source key/public details if not required | Existing API error envelope; unknown/unauthorized non-enumerating behavior | Cross-tenant denial, owner boundaries, disabled/revoked visibility |
+| Source create/update/revoke | Manage trusted source and mapping | `trigger.RegistryManager.Put` + source authorizer + Critical Audit + TriggerBackend | Human session actor only; admin/owner auth; expected revision CAS; every mutation Critical Audit intent/outcome; revoked terminal; no generic direct repository mutation | Conflict on revision/digest, forbidden, audit unknown/unavailable remains fail-closed | Intent/mutation/outcome ordering, replay, stale revision, unknown audit, source revocation |
+| Trigger receipt list/get | Inspect receipt state and safe correlation | Lane A Inbox read port (confirm exact interface) | Organization-scoped permission; no raw payload/signature; no cross-tenant source enumeration | Stable status enum + safe reason code | Tenant isolation, field redaction, pagination, Unknown display |
+| Autonomous Run list/get | Observe server-owned Runs | Lane D Run query service / existing RunRepository read APIs | Existing Run owner/tenant authorization; read-only; no user mutation of Autonomous provenance | Existing error mapping; expose execution status incl. Unknown separately | Tenant isolation, plan/run digest, unknown outcome, no execution identity leak |
+| Critical Audit status | Show intent/outcome status and reconciliation-needed marker | `audit.CriticalRecorder` read path / Lane D audit integration | Deployment operators for global operations; tenant-scoped details for organization operators | `succeeded`, `failed`, `unknown` plus safe reason/reference; no assumption that absent outcome means success | Unknown remains deny; reconciliation transitions; redaction |
+| Kill Switch read/effective state | Show applicable deny state | Lane C ControlsService / ControlsReader | Deployment-wide visibility restricted to deployment operators; tenant users see only safe effective-denied status unless separately authorized | unavailable/unknown is deny, not “off” | all scopes, missing scope, stale proof, cross-tenant concealment |
+| Kill Switch mutation | Enable/disable controls | Lane C ControlsService + Critical Audit | Dedicated ControlsAccess; trusted server DeploymentID and DeploymentAuditOrganizationID; no client scope ownership override; Global/server Action special policy | Unknown audit outcome remains active/deny pending reconciliation | authorization matrix, intent/outcome, ambiguous disable, concurrent dispatch |
+| Rollout read/update | Inspect and configure rollout | Lane C ControlsService | Organization/deployment ownership; exact targets/actions; audited revisions; rollout only restricts | invalid/stale revision conflict; unavailable denies dispatch | stage transition, canary exact identity, stop latch, stale revisions |
+
+**Internal server-to-server operations (not public API):**
+
+- Trigger processor claim/complete/reject/reconcile through Lane A Inbox interfaces.
+- Autonomous Plan resolution/commit through Lane D's internal application service.
+- Autonomous Run creation through Lane D's dedicated typed service (not manual CreateRun and not RPC).
+- Lane D SecurityGate preflight and atomic dispatch-boundary calls.
+- Budget reservation/settlement and Kill Switch/Rollout transaction calls through B/C/D ports.
+- Reconciliation of ambiguous Plan/Run/dispatch/Critical Audit receipts by stable key.
+
+No public API should accept arbitrary Plan ID/digest, Action candidate, tenant, Execution Identity, DeploymentID, audit organization, or `TriggerKind=autonomous` as authority. Client requests can identify a resource to read/change, but the service resolves ownership and trusted context server-side.
+
+### 5.3 Error format and status semantics
+
+Existing RPC uses the shared `MapError`/safe error path; the Trigger handler currently writes plain `http.Error` tokens. Before publishing the endpoint, normalize errors to the server's stable JSON error envelope and ensure response bodies do not leak parser/signature details. Keep status distinctions useful to integrations but do not reveal whether a source exists in another tenant.
+
+Unknown is a domain state, not an HTTP success. A successful acceptance response says only that the event was durably accepted, not that a Plan/Run exists or execution succeeded. Critical Audit `unknown` is not `failed` and not `succeeded`; it requires reconciliation and keeps the guarded operation denied.
+
+## 6. HA and concurrency analysis
+
+### 6.1 Existing coordination primitives
+
+| Primitive | Existing owner | Semantics | Phase 6 use |
+|---|---|---|---|
+| Process identity | `server.ResolveReplicaID`, `Lifecycle` | Unique configured/hostname replica identity | Diagnostics, lease owner identity |
+| Maintenance leader | `pgstore.Store.Leader(pgstore.JobsKey)` | PostgreSQL advisory lock; one scheduler leader while DB session alive | Optional single inbox poller; not per-receipt ownership |
+| Job loop | `internal/jobs.Job` | Periodic, context-cancelled, panic-contained task | Schedule bounded inbox claim batches |
+| Trigger receipt lease | Lane A `Inbox` / `TriggerBackend` | DB-time lease, fencing epoch, terminal immutability | Authoritative ownership of each receipt |
+| Run/Step lease | Existing Run repository/Engine | Durable lease + fencing token + CAS | Authoritative execution worker ownership |
+| Organization revision fence | `pgstore` revision fence | Serialize Plan-vector writers with final Plan validation | Preserve Lane D/Trigger provenance transaction order |
+| Atomic dispatch boundary | `run.AtomicDispatchBoundaryRepository`, `pgstore.DispatchBoundaryRepository` | One DB transaction for controls, Plan, budget, Run/Step/Attempt and durable receipt | Final dispatch linearization |
+| Replica notifications | `pgstore.Notifier`, `replicaevents` | LISTEN/NOTIFY-like event propagation with DB resync | UI/session invalidation only; not correctness lock |
+
+### 6.2 Required multi-replica invariants
+
+- Multiple Web servers may run the same supervisor. No process-local mutex or in-memory queue is an HA authority.
+- Every claim must be atomic in PostgreSQL, keyed by `OrganizationID + SourceID + TriggerID`; claim takeover increments the fencing epoch and uses database time.
+- The processor carries the immutable `ProcessingContext`; completion must compare its epoch and receipt snapshot. Old workers must fail after takeover.
+- Duplicate deliveries and duplicate polling must converge to the same receipt, Plan and Run via deterministic keys.
+- A scanner leader lock may reduce contention but cannot replace claim fencing. Correctness must hold even if a duplicate scanner runs due to a lost advisory-lock connection.
+- No Kubernetes/API operation is performed while a DB transaction is open. The only required long-lived DB transaction in the documented A→D flow is the specific Plan-commit transaction that calls `ValidateProcessingContextTx` and persists the Plan atomically with source/receipt validation. External target discovery occurs before that transaction; do not hold DB locks over Kubernetes network I/O.
+- The atomic dispatch boundary does not execute Kubernetes calls inside the transaction. It commits a fenced durable boundary first; only the fresh boundary result authorizes the existing Runner to invoke the external Action.
+- Do not use LISTEN/NOTIFY as a source of truth. Notifications are wakeups; polling/recovery reads authoritative DB state.
+
+### 6.3 Risk register
+
+| Risk | Evidence / failure mode | Mitigation / acceptance condition |
+|---|---|---|
+| Duplicate processor work | Multiple replicas or duplicate job loop | Inbox claim CAS + epoch; idempotent Plan/Run stage keys |
+| Stale processor updates | Lease expired and another replica claimed | All writes validate epoch and snapshot in DB |
+| Leader lock held too long | Long Kubernetes call under scheduler lock | Claim bounded batch; release leader lock before external resolution/work |
+| Ambiguous Plan/Run commit | Network timeout after DB commit | Read back same idempotency key; no new key |
+| Ambiguous dispatch | Commit response lost | Existing atomic boundary readback; replay never invokes Runner |
+| Split-brain execution | Duplicate Run workers | Existing Run lease/fencing; do not add another engine |
+| PostgreSQL unavailable | No authoritative claim/control state | Fail closed; no File-store fallback |
+| Shutdown during processing | Cancellation mid-stage | Stop new claims; preserve receipt; recover via lease and stage readback |
+| Cross-replica cache staleness | Process-local facts differ | Authoritative source/control read at defined transaction/dispatch boundary |
+
+## 7. Migration integration matrix
+
+### 7.1 Current migration inventory
+
+The active chain in `internal/pgstore/migrations` currently ends at `0034_immutable_rollout_binding`. `Migrations()` embeds only `migrations/*.sql` and calls `migrate.Load`; the separate proposal directories are not loaded into the active chain.
+
+| Existing/proposal artifact | Status | Depends on | Lane E disposition |
+|---|---|---|---|
+| `0032_revision_fence_truncate` up/down | Active D0 | Existing revision-fence schema/functions | Keep active and byte-for-byte unchanged |
+| `0033_immutable_evidence_truncate` up/down | Active D0 | Durable Plan/Run/Step/Attempt and audit evidence tables | Keep active and byte-for-byte unchanged |
+| `0034_immutable_rollout_binding` up/down | Active D0 | Durable Run/Step snapshots and rollout binding fields | Keep active and byte-for-byte unchanged |
+| `0035_trigger_ingress` up/down | Proposal in `migration-proposals/`; number explicitly provisional | 0032/0033 functions; organizations, technical identities, Critical Audit intents; Trigger source/inbox tables | Include only after Lane A/B/C/D proposal audit; allocate final contiguous version (may remain 0035 if no conflict) |
+| `budget_ledger` up/down | Lane B proposal in `migrations/proposals/` | durable_runs, durable_attempts / durable_attempt_reservations, Plan and owner keys | Assign next free version after proposal dependency validation |
+| `lane_c_autonomy_controls.proposal` up/down | Lane C proposal in `internal/pgstore/proposals/` | Kill Switch/Rollout ownership and durable control/audit tables; D0 rollout binding/Run evidence | Assign next free version after dependency validation |
+| Lane D integration schema changes | Not assumed; pending frozen D handoff | Autonomous Plan provenance and Run snapshot/idempotency schema, if any | Inventory actual D diff before final numbering; do not invent a migration here |
+
+### 7.2 Proposed dependency ordering (DAG, not final numbers)
+
+1. Preserve active 0032 → 0033 → 0034 without edits.
+2. Integrate Lane A Trigger source/inbox schema. It adds a uniqueness constraint on `technical_identities(principal_kind, principal_id, org_id)`, source/inbox tables and their guards; it relies on existing Critical Audit and revision/evidence guard functions.
+3. Integrate Lane B Budget ledger schema. Its reservations reference existing durable Run/Attempt ownership and store budget rule snapshots, usage buckets, target uniqueness, frequency state and append-only transitions. Its own comment explicitly assigns version selection to Lane E.
+4. Integrate Lane C control schema for durable Kill Switch/Rollout configuration, outcomes and stop state after verifying its references and D0 lock/order assumptions.
+5. Add any confirmed Lane D schema changes only where their actual foreign keys/columns require them; the final order must be a topological sort of all actual references and SQL function dependencies, not an assumed A-B-C-D numbering.
+
+A and B/C may be independent after the active D0 base; the order above is a proposed review order, not a semantic dependency between unrelated domains. Before assigning versions, compare every up/down file, SQL object name, FK, trigger, function, backfill, and index across all lane branches. A number in a proposal filename is not authority to activate it.
+
+### 7.3 Upgrade, rollback and migration test requirements
+
+- Upgrade from every supported active schema through 0034 must work on PostgreSQL 16 with existing data; test empty database and representative populated DB.
+- Preserve contiguous numbering because `migrate.Load` expects a complete sequence. Test active embedded FS does not accidentally include proposal folders.
+- Run each migration up and down in isolation on disposable DBs; validate dependency teardown order and that down scripts do not remove D0-owned functions/triggers.
+- Rollback of a proposal must be explicit and data-safe. For append-only receipts, Critical Audit, budget transitions and control history, prefer forward corrective migrations over destructive down migrations in production. Document any down migration that necessarily drops durable evidence as non-production rollback only.
+- Test migration re-run/idempotency according to the migrator's actual contract; do not assume SQL is idempotent if it uses CREATE without guards.
+- Test 0035 FK/unique key behavior and trigger receipt constraints; B budget reservation key uniqueness and held_unknown preservation; C control history and stop-latch monotonicity.
+- Test migration lock/transaction behavior and concurrent startup of two Web replicas; only one process should apply schema migrations successfully while others wait/fail safely under current migrator behavior.
+- Validate `0032`–`0034` rollback dependencies, but do not modify their SQL. New proposal down scripts must remove only objects they own and must not weaken protections established by D0.
+- Validate schema version ahead behavior in `openPostgres`: current code warns when schema is newer and enters compatibility mode. Phase 6 runtime must additionally refuse to start if required tables/columns or migration capabilities are missing; warning-only compatibility cannot activate an incomplete autonomous runtime.
+
+## 8. Lane D dependency matrix
+
+The Lane D prompt assigns Plan, Run, SecurityGate, Engine and dispatch-boundary integration to D; Lane E must consume the frozen contracts. Current refactor contains D implementation work, but the current Lane D handoff is not treated as complete merely because some types exist.
+
+| Contract | What exists now | Lane D work / current state | Needed frozen handoff for E | E can prepare independently | Must remain blocked until D |
+|---|---|---|---|---|---|
+| Autonomous Plan provenance | Existing immutable Plan/Draft/Commit flow, `plan.Provenance`, PlanRepository revision fence and validation | Lane D owns versioned autonomous provenance and legacy digest compatibility; implementation underway | Exact provenance schema/version, typed source/processor refs, receipt and mapping digest fields, trusted resolver API, commit idempotency key and readback semantics | Composition dependency slots, receipt→Plan correlation model, safe logs/metrics, migration inventory | Creating/committing Autonomous Plans or relying on incomplete provenance |
+| Autonomous Run creation | Manual `CreateRun` and shared RunRepository transaction already exist; manual trigger kinds remain guarded | Lane D owns separate typed Autonomous Run service reusing same factory/repository | Constructor, request/result types, processor principal semantics, durable idempotency receipt/readback, authorization contract | Internal service boundary, no public RPC exposure, tests for stage orchestration | Calling generic/manual CreateRun with autonomous trigger or inventing a parallel Run factory |
+| Trusted Trigger context | Lane A ProcessingContext and TriggerBackend.ValidateProcessingContextTx exist | Lane D must consume it during Plan commit after Lane C locks; D prompt requires exact provenance | Exact transaction adapter signature, lock ordering, when/how E obtains immutable context and error mapping | Wire existing TriggerBackend; unit test composition dependency presence | Plan creation without same-tx source/receipt/fencing validation |
+| SecurityGate | Existing Phase 5 `internal/run/engine/securitygate` and WebFacts path | D extends it with Phase 6 trusted policy/source/budget/control/time evidence | Final constructor, facts resolver, mandatory gate list and failure/error semantics | API exposure policy, observability labels, fail-closed startup validation | Any bypass, handler-side authorization substitute, or dispatch with incomplete evidence |
+| Budget consumption | Existing autonomy budget rule model and Lane B PostgreSQL repository/proposal; atomic boundary accepts Budget keys | D wires reserve/consume/settle semantics into Run/Step/Attempt and dispatch | Exact BudgetRepository/guard interfaces, reservation-key version, transaction ownership and unknown settlement semantics | Confirm proposal dependencies, DB metrics and HA test design | Independent ledger, best-effort writes, dispatch without required reservation |
+| Kill Switch and Rollout | Existing domain types, deny-only evaluation and Lane C proposal; dispatch boundary expects controls guard | D wires controls proof and atomic transaction guard | Exact ControlsService, ControlsAccess, DispatchGuard, DispatchAuditTrust types and lock rank/ordering | Server-owned config validation slots; role/visibility matrix; API route design | Any client-provided deployment/audit identity or preflight-only dispatch enforcement |
+| Atomic Dispatch Boundary | Existing `run.AtomicDispatchBoundaryRepository`, `pgstore.DispatchBoundaryRepository`, Run Engine integration; current head is D slice 2 | D currently integrates `AtomicDispatcher + DispatchTrustResolver`; contract remains subject to D completion | Exact runtime constructor and resolver signatures, command semantics, receipt readback and replay result semantics | Main composition insertion point, shutdown ordering, multi-replica tests | Calling Runner without fresh boundary result; external Kubernetes call inside DB tx |
+| Unknown Outcome | Run Engine and boundary distinguish fresh vs replay; unknown dispatch outcome is not safe to retry | D integrates replay/lost-commit behavior and reconciliation | Exact statuses/errors, readback API and reconciliation owner; mapping from Plan/Run/dispatch uncertainty | API status representation, safe UI contract, metrics/backlog definitions | Treating unknown as success/failure or automatic redispatch |
+| Critical Audit | Existing `audit.CriticalRecorder`, intent/outcome records and Trigger source checks require succeeded outcome | D integrates audit intent at dispatch and Phase 6 action audit | Exact critical event lifecycle for Autonomous Plan/Run, Controls mutation, dispatch and reconciliation | Reuse recorder, define safe status API and alert dimensions | Any side effect or control mutation when audit intent/outcome is unknown |
+
+### 8.1 Lane D interface freeze checklist
+
+Before Lane E wires runtime, request one checked-in handoff from D containing:
+
+- Exact constructors and Go interface signatures with package paths.
+- Exact transaction owner for Plan commit, Run create, budget reservation, controls guard and dispatch.
+- Stable idempotency key derivation and readback method for Plan, Run and dispatch.
+- Typed processor principal vs source principal vs Action execution identity semantics.
+- Error taxonomy: denied vs conflict vs unavailable vs unknown commit; no collapsing unknown into ordinary failure.
+- SecurityGate facts and revision-age requirements, including external Kubernetes RBAC refresh.
+- Controls lock order (deployment → organization → cluster → action → rollout) and compatibility with Lane C outcome locks.
+- Critical Audit intent/outcome ordering and Unknown reconciliation behavior.
+- PostgreSQL integration test evidence on two independent connections and multiple Web runtime instances.
+- Confirmed empty production Action allowlist.
+
+## 9. Security risks and fail-closed requirements
+
+1. **Trigger is not authorization.** A valid signature authenticates a registered source only. It cannot grant permissions, approval, Action selection, target ownership, credentials or execution identity.
+2. **Three identities remain distinct.** Source ServicePrincipal, server-owned Trigger processor principal, and per-Action Execution Identity must never be conflated.
+3. **No permissive fallback.** Missing DB, source registry, inbox, processor principal, Plan resolver, policy evidence, controls, budget or audit must block the relevant operation. No File store, browser identity or operator identity fallback.
+4. **No duplicate engines.** The existing Run Engine is the only Run executor. The inbox processor only orchestrates durable stages and hands off to Lane D.
+5. **No independent policy/ledger/control.** Reuse Lane B Budget repository, Lane C Kill Switch/Rollout and existing SecurityGate. Handlers are transport adapters only.
+6. **No network calls inside DB transactions.** Resolve Kubernetes target facts before Plan transaction. Dispatch transaction commits the durable boundary; Runner invokes Kubernetes only after fresh commit.
+7. **Unknown is deny.** Unknown Plan/Run/dispatch/Critical Audit outcome must be reconciled by stable-key readback. Never auto-retry external side effects.
+8. **Critical Audit is a gate.** Missing, pending, failed or unknown intent/outcome cannot be presented as success; any mutation whose audit outcome is unknown remains unusable/denied until reconciliation.
+9. **Controls are deny-only.** Kill Switch active at any applicable scope denies; missing/stale/partial controls snapshot denies. Rollout can only narrow.
+10. **Deployment identity is server-owned.** DeploymentID and DeploymentAuditOrganizationID must come from validated server config; do not infer from current user Organization or trigger.
+11. **Tenant boundaries are enforced in service and storage.** Never reveal other tenants' source/trigger/Run/target data through error messages or status APIs.
+12. **No Action allowlist expansion.** Phase 6 readiness, source mapping, rollout stage or user role cannot activate a Production Action.
+13. **No desktop authority.** Autonomous runtime is PostgreSQL/Web-owned; no desktop-local worker, local kubeconfig or local file authority.
+14. **Migration compatibility is a security boundary.** If the schema is ahead or incomplete, do not start autonomous processor/controls runtime in compatibility mode.
+
+## 10. Lane E implementation tasks in dependency order
+
+### E0 — Contract and migration preflight (no production behavior)
+- Record exact Lane A/B/C merged API signatures and migration proposal commits.
+- Record Lane D merge/head SHA and frozen API handoff.
+- Confirm DeploymentID and DeploymentAuditOrganizationID configuration owner and validation rules.
+- Inventory all Lane D schema diffs before assigning migration versions.
+- Confirm Production Action allowlist remains empty.
+
+### E1 — Composition design and constructors
+- Add a small typed Web Phase 6 composition function under the existing app/server composition boundary.
+- Reuse the one `pgstore.Store`, its CriticalRecorder, TriggerBackend, Plan/Run repositories and the existing RunRuntime.
+- Wire trusted source/processor/Execution Identity resolvers separately.
+- Validate mandatory dependencies at startup; missing dependency must fail startup or keep the specific endpoint unregistered/503, never partial-permissive.
+- Make Web runtime PostgreSQL-only; explicitly reject File mode for autonomous features.
+
+### E2 — Source configuration and ingress API
+- Add source list/get/create/update/revoke application operations with explicit authz and Critical Audit ordering.
+- Register `TriggerIngressHandler` on a dedicated route with independent signed-source authentication.
+- Normalize its error body to the existing server API error envelope while preserving stable status semantics.
+- Ensure route is not protected by browser-session CSRF as a substitute for source signature, and ensure it is not accidentally exposed through generic RPC.
+- Add request metrics and structured safe logging.
+
+### E3 — Inbox processor supervisor
+- Add the one periodic inbox job using `internal/jobs` and the existing PostgreSQL leader lock (or D's approved alternative).
+- Use bounded batch size and short claim transaction; never hold global scheduler lock across Kubernetes calls.
+- Use only Lane A Inbox Claim/Complete/Reject methods and their immutable ProcessingContext.
+- Add graceful stop, context propagation and bounded shutdown before Store close.
+- Orchestrate D's Plan and Run services via stable idempotency/readback keys; no business logic in handler or worker.
+
+### E4 — Controls and Budget composition
+- Wire Lane B Budget and Lane C Controls through D's approved DispatchGuard/atomic boundary.
+- Supply validated server-owned deployment identity and DispatchAuditTrust.
+- Implement user-visible control configuration/observation only through dedicated authorized services.
+- Keep global visibility restricted; expose only effective deny state to ordinary tenant users.
+- Ensure Unknown Critical Audit on control disable leaves control effective/deny until reconciled.
+
+### E5 — API and observability
+- Add protected read APIs for Trigger receipts, Autonomous Runs, Critical Audit and effective controls status.
+- Add audited mutation APIs only where ownership/role matrix is explicit.
+- Correlate Trigger receipt → Plan → Run → Step → Attempt → Critical Audit reference.
+- Add metrics for receipt accepted/rejected/duplicate/conflict, queue age, lease takeover, worker errors, Plan/Run handoff, Unknown/reconciliation backlog, held_unknown budget and control denies/unavailability.
+- Redact raw payload, signature, keys, credentials, normalized Action input and sensitive target details.
+
+### E6 — Migration integration
+- Finalize dependency DAG and assign the contiguous versions after 0034.
+- Integrate proposals in one migration owner change; do not change 0032–0034.
+- Update embedded active chain only after up/down review; keep proposal-only directories out of active embed.
+- Add upgrade/rollback and concurrent migration startup tests on PostgreSQL 16.
+- Add compatibility guard so Phase 6 runtime cannot start against schema missing required Phase 6 structures.
+
+### E7 — HA, recovery and acceptance
+- Exercise two independent Web runtime instances against one PostgreSQL database.
+- Test simultaneous claim, lease takeover, stale epoch update, duplicate event, same-key conflict, lost Plan/Run response, worker crash at each stage, shutdown during claim and DB outage.
+- Verify no Kubernetes call occurs in a DB transaction and no stale/unknown boundary invokes Runner.
+- Run all Go, race, migration, vet, frontend/i18n and static checks in CI/local environment.
+- Publish final frozen contracts and test evidence in PR before enabling any production behavior.
+
+## 11. Acceptance criteria and test matrix
+
+| Area | Acceptance criteria | Test level / evidence |
+|---|---|---|
+| Composition | All Phase 6 repos use the same Store/pool; runtime is built once; missing dependencies fail closed | Unit composition tests; PostgreSQL integration; inspect dependency identity |
+| Startup | PostgreSQL schema ready before Phase 6 services start; incompatible schema prevents processor startup | startup tests with absent/ahead schema and injected failures |
+| Ingress | Only valid signed bounded JSON accepted; source revocation and rate limits enforced; handler registered only in Web server | HTTP handler tests + router integration |
+| Inbox | One active fenced claim; terminal immutable; old epoch cannot complete; deterministic Plan/Run idempotency | PostgreSQL concurrent test with independent connections |
+| Processor | One orchestration path; no direct dispatch; each durable stage can recover after crash | fault injection after claim, Plan commit, Run create and inbox completion |
+| Run engine | Existing RunRuntime only; no duplicate worker or manual API expansion | composition test + Run Engine integration |
+| SecurityGate | Every side effect checks current Plan/policy/authorization/source/identity/budget/time/controls facts | Gate tests + dispatch boundary PostgreSQL integration |
+| Atomic boundary | Only fresh boundary commit authorizes Runner; replay/unknown never invoke Runner | race/replay/commit-loss tests |
+| Budget | Reservations and durable attempt transitions are atomic/idempotent; held_unknown is not released prematurely | Lane B PostgreSQL tests + dispatch transaction tests |
+| Kill Switch/Rollout | All applicable scopes read under ordered locks; unknown/stale/missing denies; stop latch monotonic | two-connection lock-order/race tests |
+| Critical Audit | intent/outcome ordering enforced; unknown state remains denied; reconciliation is explicit | audit integration tests and API status tests |
+| API/AuthZ | No generic autonomous create endpoint; all user APIs tenant-scoped; global operations deployment-authorized | HTTP/RPC authz matrix and cross-tenant tests |
+| Migration | contiguous chain upgrades from supported pre-Phase-6 versions; proposals not accidentally embedded | migration suite, schema diff and upgrade matrix |
+| Shutdown | no new claims after drain; in-flight work bounded; lease recovery works after forced stop | lifecycle tests and process integration |
+| Observability | structured logs/metrics correlate stable IDs and never include raw payload/secrets | logger/metrics tests and redaction tests |
+
+### 11.1 Minimum concurrent PostgreSQL scenarios
+
+- Two independent connections claim the same accepted receipt concurrently: one epoch wins.
+- Old worker completes after lease takeover: rejected by fencing.
+- Two replicas receive same event concurrently: one durable receipt; same digest replay.
+- Same tenant/source/trigger key with different digest: conflict, original receipt unchanged.
+- Processor crashes after Plan commit but before acknowledgement: Plan readback returns same Plan.
+- Processor crashes after Run creation but before inbox completion: Run readback returns same Run.
+- Kill Switch update races dispatch: exactly one serial order at the atomic boundary.
+- Critical Audit outcome is unknown during control disable: disable cannot make dispatch permissive.
+- Budget reservation and dispatch commit race/replay: no double consume or premature release.
+- PostgreSQL disappears while scanner leader is active: lock/claim expires; another replica recovers without stale completion.
+- SIGTERM while a claim is held: no new claim, no unbounded wait, lease expiry/takeover recovers.
+
+## 12. Open architectural questions (only genuine decisions)
+
+1. **Processor scheduler lock scope:** should the existing global `pgstore.JobsKey` lock be shared with maintenance jobs, or should Lane E define a dedicated stable lock key for Trigger polling? Recommendation: use a dedicated key to avoid coupling Trigger backlog to maintenance jobs, but keep the same existing `pg.Leader(key)` primitive. Confirm key allocation and lifecycle.
+2. **Claim batch and processing concurrency:** what bounded batch size and per-replica concurrency should be used? Decide from DB pool limits, expected event rate and Kubernetes API budgets; it must not affect fencing correctness.
+3. **Trigger endpoint path and response receipt shape:** current handler has no registered route and Lane A README does not freeze a public URL. Confirm whether `POST /api/triggers` is the canonical external endpoint and what minimal receipt metadata is returned.
+4. **Deployment configuration ownership:** which config source supplies DeploymentID and DeploymentAuditOrganizationID, how are they validated/rotated, and what is the supported behavior when absent? D's Lane E prompt requires these to be server-owned.
+5. **Control API visibility:** confirm exact role/capability names for deployment operators vs Organization users, particularly global Kill Switch and server-owned Action scopes.
+6. **Critical Audit reconciliation ownership:** identify the service/job and API responsible for reconciling Unknown control mutations and dispatch audit outcomes; no Lane E duplicate audit worker should be introduced.
+7. **Migration rollback policy:** confirm production policy for destructive down migrations that would remove append-only Trigger receipts, Budget transitions, or control history. Recommendation: forward-fix only after release; down migrations are for disposable test DBs.
+
+## 13. Verification performed and not performed
+
+### Performed
+- Read `CONTRIBUTING.md` on `refactor`.
+- Inspected the `refactor` branch head and recursive repository tree.
+- Inspected relevant Phase 6 contracts/prompts, ADRs, Web startup, server router/RPC allowlist, lifecycle, job scheduler, Trigger domain/handler/PostgreSQL backend, Run dispatch boundary, autonomy controls/budget types and migration files/proposals.
+- Confirmed active migration files through `0034` and proposal locations for A/B/C.
+- Confirmed `NewHandler` does not register TriggerIngressHandler.
+- Confirmed current Web RunRuntime composition uses the existing runtime and production allowlist constructor.
+- Confirmed no new production code was changed by this readiness audit; intended change is this document only.
+
+### Not performed
+- `go test`, `go test -race`, `go vet`, `gofmt`
+- PostgreSQL migration/integration tests
+- Frontend tests, lint, i18n check
+- Static analysis or local documentation link checker
+
+Reason: local `git clone` failed because the execution environment could not resolve `github.com`; the GitHub API source inspection was available but cannot execute repository tests. CI must provide these checks before merge.
+
+## 14. Definition of Done for Lane E readiness
+
+- This document is the sole intended file change in the readiness branch.
+- No production Go, SQL, Vue, workflow, DCO or CI configuration is changed.
+- Lane D dependencies and explicit blocked items are tracked in §8.
+- Migration strategy preserves active D0 migrations and leaves A/B/C proposals inactive until the integrator's reviewed allocation.
+- Lane E tasks are ordered in §10 and acceptance criteria are testable in §11.
+- PR is opened against `refactor` as a preparatory architecture review, not as Lane E implementation.
