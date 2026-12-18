@@ -168,7 +168,11 @@ func TestPostgresReconcileInterruptedReplayRejectsDamagedRolloutBinding(t *testi
 		{`SELECT md5(coalesce(string_agg(x::text,'|' ORDER BY x::text),'')) FROM autonomy_rollout_stop_state x`, nil, &stopsAfter},
 		{`SELECT md5(coalesce(string_agg(x::text,'|' ORDER BY x::text),'')) FROM audit_events x`, nil, &auditsAfter},
 	} {
-		if err := f.s.pool.QueryRow(ctx, q.sql, q.arg).Scan(q.dst); err != nil {
+		var args []any
+		if q.arg != nil {
+			args = []any{q.arg}
+		}
+		if err := f.s.pool.QueryRow(ctx, q.sql, args...).Scan(q.dst); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -203,11 +207,25 @@ func TestPostgresUpdateOutcomeSummaryReplayRejectsDamagedRolloutBinding(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An outcome summary is accepted only for an active Run: move the queued Run to running first.
+	runTransition, err := runDomain.NewRunTransition(runDomain.RunRunning, "", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCmd := runDomain.TransitionRunCommand{Owner: f.owner, RunID: f.runID, ExpectedVersion: 1, CommandID: "summary-run-running", Transition: runTransition}
+	runCmd.CommandDigest, err = runDomain.TransitionRunCommandDigest(runCmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runReceipt, err := repo.TransitionRun(ctx, runCmd)
+	if err != nil {
+		t.Fatal(err)
+	}
 	summary, err := runDomain.NewOutcomeSummary(0, 0, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := runDomain.UpdateOutcomeSummaryCommand{Owner: f.owner, RunID: f.runID, ExpectedVersion: 1, CommandID: "summary-binding-replay",
+	cmd := runDomain.UpdateOutcomeSummaryCommand{Owner: f.owner, RunID: f.runID, ExpectedVersion: runReceipt.Run().Version(), CommandID: "summary-binding-replay",
 		Summary: summary, StepOutcomes: []runDomain.StepOutcome{{StepID: f.stepID, ExpectedVersion: stepReceipt.Step().Version(), State: runDomain.StepBlocked}}, UpdatedAt: time.Now().UTC()}
 	cmd.CommandDigest, err = runDomain.UpdateOutcomeSummaryCommandDigest(cmd)
 	if err != nil {

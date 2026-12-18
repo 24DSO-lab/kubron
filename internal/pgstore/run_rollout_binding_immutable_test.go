@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
 
@@ -48,7 +49,14 @@ func TestPostgresDurableRolloutBindingIsImmutableAgainstDirectSQL(t *testing.T) 
 	m := newMultiStepRun(t, "")
 	m.bindAll(t)
 	ctx := context.Background()
-	second := setCanary(t, m.s, rolloutFactsForFixture(m.s), m.rev).Revision
+	widened := canaryConfig(rolloutFactsForFixture(m.s))
+	widened.Stop.WindowSeconds = 900 // identical config is rejected as a conflict; a real new revision needs a change
+	secondRec, err := m.s.AutonomyControls().Rollouts.Apply(ctx, autonomy.RolloutCommand{Config: widened, ExpectedRevision: m.rev,
+		Actor: ctlActor, ReasonCode: "canary_window", EventID: ctlEvent()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := secondRec.Revision
 	if second == m.rev {
 		t.Fatal("fixture did not create a second existing Rollout revision")
 	}

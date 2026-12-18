@@ -270,7 +270,7 @@ func protectionObjects(t *testing.T, s *Store) (triggers, functions []string) {
 	ctx := context.Background()
 	rows, err := s.pool.Query(ctx, `SELECT t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
 		WHERE NOT t.tgisinternal AND n.nspname='public' AND (t.tgname LIKE '%\_no\_truncate' OR t.tgname LIKE '%\_revision\_fence\_truncate'
-		OR t.tgname LIKE '%\_evidence\_append\_only' OR t.tgname LIKE '%\_durable\_guard') ORDER BY 1`)
+		OR t.tgname LIKE '%\_evidence\_append\_only' OR t.tgname LIKE '%\_durable\_guard' OR t.tgname LIKE '%\_rollout\_binding\_immutable') ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func protectionObjects(t *testing.T, s *Store) (triggers, functions []string) {
 		triggers = append(triggers, n)
 	}
 	rows.Close()
-	frows, err := s.pool.Query(ctx, `SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND proname IN ('kubron_fence_truncate','kubron_fence_forbid_truncate','kubron_forbid_truncate_evidence','kubron_forbid_evidence_mutation','kubron_durable_guard') ORDER BY 1`)
+	frows, err := s.pool.Query(ctx, `SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND proname IN ('kubron_fence_truncate','kubron_fence_forbid_truncate','kubron_forbid_truncate_evidence','kubron_forbid_evidence_mutation','kubron_durable_guard','kubron_durable_rollout_binding_guard') ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
 	}
