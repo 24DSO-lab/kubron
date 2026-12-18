@@ -1,6 +1,6 @@
 # ADR-0074: Phase 6 Lane D0 — межслойные provenance, budget и rollout transaction contracts
 
-- Статус: In Progress (D0 acceptance gated on current-head CI and PostgreSQL/race validation)
+- Статус: In Progress (G-1 и G-2 закрыты активными миграциями 0032 и 0033; D0 acceptance gated on current-head CI, включая PostgreSQL и race)
 - Дата: 2026-12-16
 - Область: Phase 6 — Lane D0 cross-lane corrections
 - Связано: ADR-0045, ADR-0046, ADR-0047, ADR-0050, ADR-0072, ADR-0073
@@ -47,7 +47,8 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 
 - Новые rollout outcome/stop-state таблицы остаются в Lane C proposal SQL. Номер активной миграции не назначается в D0; Lane E интегрирует все proposals после проверки ownership и lock order.
 - Никакой proposal SQL не копируется в активный migration chain до архитектурного согласования.
-- Исключение, санкционированное владельцем репозитория для закрытия P1.3: активная миграция `0032_revision_fence_truncate` (statement-level `BEFORE TRUNCATE` fence, см. ниже). Proposal Trigger Ingress перенумерован в `0033_trigger_ingress` и остаётся неактивным; он добавляет TRUNCATE-trigger для `trigger_sources` поверх функции из 0032.
+- Исключения, санкционированные владельцем репозитория для закрытия P1.3: две активные миграции, `0032_revision_fence_truncate` (G-1, statement-level `BEFORE TRUNCATE` fence) и `0033_immutable_evidence_truncate` (G-2, защита неизменяемых и durable evidence). Подробности, список защит и порядок отката — в разделе «Миграции 0032, 0033, 0034» ниже.
+- Номер 0033 занят под G-2: `migrate.Load` требует непрерывную нумерацию с 0001, поэтому в активной цепочке номера пропускать нельзя. Proposal Trigger Ingress поэтому перенумерован в `0034_trigger_ingress`; он остаётся неактивным (loader его не загружает) и сам владеет своими триггерами поверх функций из 0032 и 0033.
 
 ## Реализация D0 и проверяемые инварианты
 
@@ -95,7 +96,7 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 
 - Для обычного (manual-trigger) Run восемь полей TargetIdentity не хранятся на Step; проверяются целостность и digest TargetSnapshot и привязка Step↔Plan, а не сопоставление идентичности. Полная восьмиполевая проверка выполняется для rollout-bound Steps.
 - Run, у которого binding удалён и manifest пересчитан, неотличим от обычного, если его committed Plan имеет manual trigger kind. Для Plan с иным trigger kind (все будущие autonomous Plans) отказ гарантируется (`TestPostgresRolloutBindingRequiredByPlanProvenance`).
-- Записи в `committed_plans`/`target_snapshots` защищены триггерами неизменяемости; привилегированный писатель, отключающий триггеры, обнаруживается только по несоответствию digest при чтении (fail-closed), но не предотвращается.
+- Записи в `committed_plans`/`target_snapshots` защищены триггерами неизменяемости; привилегированный писатель, отключающий триггеры, обнаруживается только по несоответствию digest при чтении (fail-closed), но не предотвращается (см. «Явные ограничения защит БД»).
 - Синтетические Plan в тестах `internal/app` и `domainrepo` теперь коммитятся через test-only `internal/testsupport/planseed`; этот пакет не должен импортироваться продакшен-кодом.
 
 
@@ -103,11 +104,11 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 
 ### Полнота Organization Revision Fence и TRUNCATE (завершение D0)
 
-- Домены Plan revision vector → fenced источники: target-group → `target_groups`; autonomy-policy/profile/binding → `autonomy_heads` (immutable `autonomy_revisions` следуют за head); identity → `technical_identities`; credential-binding → `identity_credential_bindings`; credential → `cluster_credentials`/`principal_credentials`; grant/delegation → `authorization_*`; Organization/Team/User/Membership/Group mapping/Cluster ownership → `organizations`, `teams`, `users`, `memberships`, `group_mappings`, `clusters`; `trigger_sources` (proposal 0033). `validatePlanRevisionVector` читает только эти таблицы и immutable `target_snapshots`/`autonomy_revisions`.
+- Домены Plan revision vector → fenced источники: target-group → `target_groups`; autonomy-policy/profile/binding → `autonomy_heads` (immutable `autonomy_revisions` следуют за head); identity → `technical_identities`; credential-binding → `identity_credential_bindings`; credential → `cluster_credentials`/`principal_credentials`; grant/delegation → `authorization_*`; Organization/Team/User/Membership/Group mapping/Cluster ownership → `organizations`, `teams`, `users`, `memberships`, `group_mappings`, `clusters`; `trigger_sources` (proposal 0034). `validatePlanRevisionVector` читает только эти таблицы и immutable `target_snapshots`/`autonomy_revisions`.
 - Полнота выводится из БД, а не из списка в тесте: `TestOrganizationRevisionFenceTruncateCoversEveryRowFencedTable` требует BEFORE TRUNCATE fence trigger на каждой таблице с row-level fence trigger и запрещает «лишние» TRUNCATE-триггеры. Матрица writer-first/plan-first/fence-missing для TRUNCATE расширена на `trigger_sources`.
 - `CommitPlan` берёт fence `FOR UPDATE` (строже share-side: сериализует и параллельные commit одной Organization), writers — `FOR UPDATE`; share-side `LockOrganizationRevisionFenceTx(..., RevisionFenceShare)` остаётся контрактом финальной execution boundary Lane D. Расхождение с формулировкой «Plan Commit берёт share-lock» зафиксировано; выбрано более строгое существующее поведение, контракт не менялся.
-- Migration 0032: загружается штатным `Migrations()`, down удаляет все триггеры и обе функции (нет частичной защиты); триггер `trigger_sources` принадлежит proposal 0033, поэтому down 0033 обязан выполняться до down 0032. Тест: `TestRevisionFenceTruncateMigration0032LoadsAndRollsBackCompletely`.
-- **Открытый пробел G-2 (не закрыт):** `committed_plans`, `plan_approval_events`, `target_snapshots`, `critical_intents`, `critical_outcomes` неизменяемы только row-level триггерами; TRUNCATE их обходит (подтверждено `TestImmutableEvidenceTruncateGapAndProposal`). Все read-пути Run при отсутствии Plan/Snapshot отказывают (fail-closed), но журнал аудита уничтожается. Закрывающий SQL лежит как proposal `internal/pgstore/proposals/immutable_evidence_truncate.proposal.{up,down}.sql` и проверен тестом; активная миграция не добавлена, так как нумерация принадлежит Lane E. Не проверялись `autonomy_revisions`, `durable_*`, `plan_idempotency` на тот же класс TRUNCATE.
+- Migration 0032: загружается штатным `Migrations()`. Её down удаляет только собственные объекты (15 триггеров `*_revision_fence_truncate`, `organization_revision_fences_no_truncate` и обе функции). Триггер `trigger_sources_revision_fence_truncate` принадлежит proposal 0034, поэтому down 0034 выполняется до down 0032; нарушение порядка PostgreSQL отвергает при `DROP FUNCTION`. Тесты: `TestMigrationOwnershipOf0032And0033AndTriggerIngressProposal`, `TestEmbeddedMigrationsAreValid`.
+- **Пробел G-2 закрыт миграцией 0033** (`TRUNCATE` обходил row-level triggers неизменяемых таблиц, а у части evidence-таблиц защиты не было вовсе). Описание, перечень защит и ограничения — в разделе «Миграции 0032, 0033, 0034» ниже.
 
 ### Go writer mapping to the common fence
 
@@ -124,18 +125,56 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 | Authorization grants and delegations | internal/pgstore/authorization.go | FOR UPDATE Organization fence in the same transaction before writes. |
 | Principal credentials | internal/pgstore/principal_credentials.go | Go writes rely on the table's BEFORE trigger, which resolves cluster/team/org and advances the fence in the same transaction; direct SQL uses the same trigger. |
 | Credential re-key/reconciliation | internal/pgstore/maintenance.go | FOR UPDATE Organization fence before re-encryption/re-key updates; underlying table triggers remain a second line of defense. |
-| Trigger Source | internal/pgstore/trigger.go | PutSource takes FOR UPDATE; processing-context validation takes FOR SHARE. Proposal 0033 adds the raw-SQL trigger. |
+| Trigger Source | internal/pgstore/trigger.go | PutSource takes FOR UPDATE; processing-context validation takes FOR SHARE. Proposal 0034 adds the raw-SQL trigger. |
 
 
 - Revision vector непосредственно содержит target-group, action-catalog, autonomy-policy/profile/binding, identity, credential-binding, credential, grant и delegation. Остальные Plan evaluation facts (Organization/Team/User/Membership/Group mapping/Cluster ownership) защищены общей Organization fence, которую Plan commit блокирует FOR UPDATE.
-- BEFORE-trigger writers (INSERT/UPDATE/DELETE): memberships, group_mappings, helm_repositories (`kubron_fence_team_owned_row_change`); argo_tokens, principal_credentials (`kubron_fence_cluster_owned_row_change`); cluster_credentials (`kubron_fence_row_change`, BEFORE). AFTER-trigger writers (INSERT/UPDATE/DELETE): target_groups, autonomy_heads, clusters, users, teams, technical_identities, identity_credential_bindings, authorization_grants, authorization_delegations, trigger_sources (proposal 0033); Organization имеет отдельные AFTER INSERT / BEFORE DELETE lifecycle triggers.
-- trigger_sources имеет revision-fence trigger в существующем proposal migration-proposals/0033_trigger_ingress.up.sql; source mutation дополнительно берёт fence update в Go, а финальная ValidateProcessingContextTx держит fence share и Source/principal/inbox locks до Plan commit.
+- BEFORE-trigger writers (INSERT/UPDATE/DELETE): memberships, group_mappings, helm_repositories (`kubron_fence_team_owned_row_change`); argo_tokens, principal_credentials (`kubron_fence_cluster_owned_row_change`); cluster_credentials (`kubron_fence_row_change`, BEFORE). AFTER-trigger writers (INSERT/UPDATE/DELETE): target_groups, autonomy_heads, clusters, users, teams, technical_identities, identity_credential_bindings, authorization_grants, authorization_delegations, trigger_sources (proposal 0034); Organization имеет отдельные AFTER INSERT / BEFORE DELETE lifecycle triggers.
+- trigger_sources имеет revision-fence trigger в неактивном proposal `migration-proposals/0034_trigger_ingress.up.sql`; source mutation дополнительно берёт fence update в Go, а финальная ValidateProcessingContextTx держит fence share и Source/principal/inbox locks до Plan commit.
 - Cascade deletes: Organization/Team/Cluster parent triggers advance fence; child triggers, которые уже не могут разрешить owner после удаления родителя, пропускают только эти cascade DELETE paths. INSERT/UPDATE с неизвестным owner fail closed.
 - Maintenance/reconciliation re-encryption меняет те же cluster/Argo/principal credential rows и наследует их DB triggers. TargetSnapshot publication берёт fence FOR SHARE; сами snapshots immutable, UPDATE/DELETE запрещены. Вставка нового snapshot не меняет уже committed Plan, который адресует immutable SnapshotRef+digest.
 - Critical Audit intent/outcome rows append-only и immutable; Action catalog — code/catalog version; внешнее Kubernetes RBAC/provider state не является PostgreSQL fact и требует bounded-age preflight перед dispatch.
 - PostgreSQL concurrency tests используют независимые connections. Для каждого сценария матрицы (`revision_fence_coverage_*_test.go`, 38 writers: 15 INSERT, 15 DELETE, 3 cascade, 5 maintenance/raw-SQL, плюс существующая UPDATE-матрица) проверяется: (1) writer-first: реальный `CommitPlan` ждёт fence-row, удерживаемую writer (атрибуция через `pg_blocking_pids` + tuple lock на `organization_revision_fences`), после commit writer получает `ErrConflict`, plan не записан; (2) plan-first: `CommitPlan` припаркован после взятия fence (row lock на critical intent у третьего connection), writer ждёт этот fence и не может вклиниться между проверкой revision и commit, затем fence растёт; (3) fence-missing: writer падает с 23514, `CommitPlan` отказывает, fence row не пересоздаётся. Дополнительно: fence row, занятая другим tx, → `CommitPlan` по таймауту и writer по `lock_timeout` не продолжают (fail-closed); Organization cascade delete (secondary Organization, стенд — тот же `FOR UPDATE` statement, что берёт CommitPlan), Organization insert (создаёт независимую fence, вектор чужих Plan не меняет), реальный `Store.Rekey` (ждёт fence, после — Plan конфликтует; без fence — отказ).
 - Не меняют Plan-vector и потому вне матрицы: INSERT организации (см. выше), `organization_revision_fences` (сама fence), TargetSnapshot INSERT (immutable, адресуется SnapshotRef+digest), Critical Audit/inbox receipts (append-only, не Plan-vector), код/каталог Action.
 - **Пробел G-1 закрыт миграцией 0032.** Fence строилась на row-level triggers, а `TRUNCATE` их не вызывает, поэтому TRUNCATE fenced-таблицы убирал Plan-vector факты без движения fence. Теперь на каждой fenced-таблице стоит `BEFORE TRUNCATE ... FOR EACH STATEMENT` trigger `kubron_fence_truncate()`: он в той же транзакции увеличивает fence всех Organization (Plan, построенный до TRUNCATE, получает conflict) и при отсутствующей fence row падает с 23514. `TRUNCATE organization_revision_fences` отклоняется (иначе revisions начали бы с 1). Сериализация с Plan commit: TRUNCATE требует ACCESS EXCLUSIVE, а валидация `CommitPlan` держит ACCESS SHARE до commit, поэтому в plan-first TRUNCATE ждёт Plan commit либо на table lock, либо на fence; встречный порядок блокировок даёт deadlock, который PostgreSQL разрешает отменой одной из сторон (fail-closed). Тесты: `TestOrganizationRevisionFenceTruncateMatrix` (15 таблиц × writer-first/plan-first/fence-missing), `...TruncateInventory`, `...TruncateOfFenceTableIsRejected`. Остаточный риск вне модели угроз: привилегированный DDL владельца (`ALTER TABLE ... DISABLE TRIGGER`, `session_replication_role=replica`) отключает любые triggers, включая row-level.
+
+### Миграции 0032, 0033, 0034 и защиты неизменяемости (закрытие G-1 и G-2)
+
+**Статусы.**
+
+| Версия | Имя | Статус | Закрывает | Владеет объектами |
+| --- | --- | --- | --- | --- |
+| 0032 | `revision_fence_truncate` | активна, загружается `pgstore.Migrations()` | G-1 | функции `kubron_fence_truncate()`, `kubron_fence_forbid_truncate()`; 15 триггеров `<table>_revision_fence_truncate`; `organization_revision_fences_no_truncate` |
+| 0033 | `immutable_evidence_truncate` | активна, загружается `pgstore.Migrations()` | G-2 | функции `kubron_forbid_truncate_evidence()`, `kubron_forbid_evidence_mutation()`, `kubron_durable_guard()`; триггеры `*_no_truncate`, `*_evidence_append_only`, `*_durable_guard` |
+| 0034 | `trigger_ingress` | **proposal**, не загружается loader'ом (`internal/pgstore/migration-proposals/`) | — | таблицы Trigger Ingress; `trigger_sources_revision_fence_truncate` и `trigger_inbox_no_truncate` (использует функции 0032 и 0033, но удаляет их сам) |
+
+**Фактический loader.** `pgstore.Migrations()` встраивает только `migrations/*.sql`; `migrate.Load` требует непрерывную последовательность с 0001 и пару up/down для каждой версии. Активны 0001..0033. Файлы `migration-proposals/*.sql`, `proposals/*.sql` и `migrations/proposals/*` в loader не попадают; `migrationProposalsFS` используется только тестами. Тесты: `TestEmbeddedMigrationsAreValid`, `TestTriggerIngressMigrationIsProposedButNotExecutable`.
+
+**G-1 (закрыт 0032).** Revision Fence строилась на row-level triggers, которые `TRUNCATE` не вызывает. Теперь на каждой fenced-таблице есть `BEFORE TRUNCATE ... FOR EACH STATEMENT` fence (описание — в разделе о полноте Organization Revision Fence выше). Тесты: `TestOrganizationRevisionFenceTruncateMatrix`, `...TruncateInventory`, `...TruncateOfFenceTableIsRejected`, `...TruncateCoversEveryRowFencedTable`.
+
+**G-2 (закрыт 0033).** Immutable/durable evidence защищалась только row-level `BEFORE UPDATE/DELETE`, который `TRUNCATE` не вызывает, а часть таблиц не имела защиты вообще. Полный перечень защит после 0033 (SQLSTATE `23514` везде):
+
+| Защита | Таблицы | Происхождение |
+| --- | --- | --- |
+| `BEFORE TRUNCATE` (`kubron_forbid_truncate_evidence`), 14 таблиц; срабатывает и при `TRUNCATE ... CASCADE` с родителя, поэтому `TRUNCATE organizations/teams/target_groups/autonomy_heads CASCADE` тоже отклоняется | `committed_plans`, `plan_approval_events`, `plan_approval_idempotency`, `plan_idempotency`, `target_snapshots`, `critical_intents`, `critical_outcomes`, `autonomy_revisions`, `audit_events`, `durable_runs`, `durable_steps`, `durable_attempts`, `durable_attempt_reservations`, `durable_run_commands` | 0033 |
+| Append-only: `UPDATE` и `DELETE` отклоняются (`kubron_forbid_evidence_mutation`) | `autonomy_revisions`, `plan_idempotency`, `plan_approval_idempotency`, `durable_run_commands` | 0033 (раньше защиты не было) |
+| Durable guard (`kubron_durable_guard`): identity-колонки заморожены; client `DELETE` отклоняется, строка исчезает только через referential CASCADE (`pg_trigger_depth() > 1`); CAS-writers изменяемых колонок (state, version, lease, snapshot) работают | `durable_runs`, `durable_steps`, `durable_attempts`, `durable_attempt_reservations` (у `recorded` reservation дополнительно заморожены `status` и `attempt_id`) | 0033 |
+| Immutable `UPDATE/DELETE` | `critical_intents`, `critical_outcomes`, `committed_plans`, `plan_approval_events`, `target_snapshots` | существующие row-triggers 0019, 0020, 0021, 0023 |
+| Revision Fence `BEFORE TRUNCATE` | 15 fenced-таблиц и `organization_revision_fences` | 0032 |
+| `BEFORE TRUNCATE` для `trigger_sources` и `trigger_inbox` | Trigger Ingress | 0034, только после его активации |
+
+`audit_events` получает от 0033 только защиту от `TRUNCATE`; row-level защиты `UPDATE/DELETE` этой миграцией не вводятся. Остальные таблицы схемы (кэши, сессии, настройки, rate counters и т. п.) явно классифицированы в тесте как не требующие TRUNCATE-защиты; новая таблица без защиты и без классификации роняет `TestImmutableEvidenceTruncateInventoryFromCatalog`.
+
+**Rollback-порядок: 0034 → 0033 → 0032.** Down 0034 сначала удаляет `trigger_inbox_no_truncate` и `trigger_sources_revision_fence_truncate`, затем свои таблицы и функции. Down 0033 удаляет только свои триггеры и три функции; down 0032 — только свои. Нарушение порядка PostgreSQL отвергает при `DROP FUNCTION` (есть зависимые триггеры), а down выполняется атомарно, поэтому частичного состояния не остаётся. После down 0033 14 таблиц снова доступны для `TRUNCATE`, а `autonomy_revisions`, `plan_idempotency`, `plan_approval_idempotency`, `durable_*` теряют row-guards; повторный up восстанавливает защиту полностью. Тесты: `TestMigrationOwnershipOf0032And0033AndTriggerIngressProposal` (up, out-of-order down, down, полный повторный цикл и точный набор объектов на каждом этапе), `TestMigration0033DownThenUpRestoresProtection`.
+
+**Тесты G-2.** `TestImmutableEvidenceTruncateIsRejectedOnEveryEvidenceTable` (TRUNCATE, `CASCADE`, `RESTART IDENTITY CASCADE`, родительские таблицы; строки сохраняются), `TestImmutableEvidenceRowGuards` (append-only, freeze identity, CAS-writers не сломаны, cascade-only DELETE), `TestImmutableEvidenceTruncateInventoryFromCatalog` (инвентарь из каталога PostgreSQL). Тесты, которые эмулируют привилегированного writer'а (forged receipt в `TestPostgresClaimStepReplayRevalidatesCurrentState`, подмена `durable_steps`, `autonomy_revisions`, `durable_attempts`), отключают триггеры через `withUserTriggersDisabled`.
+
+**Явные ограничения защит БД.**
+
+- Owner таблиц (и суперпользователь) может выполнить `ALTER TABLE ... DISABLE TRIGGER` или `session_replication_role = replica`; это отключает любые triggers, включая fence и evidence-guards. Модель угроз этого не покрывает; такое вмешательство обнаруживается при чтении по digest/snapshot-проверкам (fail-closed), но не предотвращается.
+- Cascade-удаление `durable_*` при удалении team сохранено намеренно: guard разрешает DELETE, пришедший из referential action, и отклоняет только client DELETE.
+- UPDATE колонки `snapshot` в `durable_*` на уровне БД не блокируется (это изменяемое состояние CAS-writers). Защита — проверка при чтении: manifest digest, committed Plan, immutable TargetSnapshot и Rollout Binding (`validateRunSnapshots`).
+- Таблицы Lane C (`autonomy_kill_switches`, `autonomy_rollouts`, `autonomy_rollout_step_outcomes`, `autonomy_rollout_stop_state` и др.) остаются в неактивном proposal `proposals/lane_c_autonomy_controls.proposal.*` и под G-2 не попадают; то же относится к proposal ledger Lane B. TRUNCATE-защита этих таблиц должна быть рассмотрена при их активации (Lane E).
 
 ## Последствия
 
