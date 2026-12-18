@@ -190,7 +190,7 @@ Local validation of this pass (PostgreSQL 16.16, Go 1.27.5, vendored, `-p 1`): `
 
 ## D0 completion pass — Run/Step replay/read integrity
 
-Status: implemented and verified locally on PostgreSQL 16.15; **D0 is not declared closed** (see "Open items"). Details and the full per-API table are in ADR-0074, section "Run/Step read, replay и mutation paths".
+Status: implemented and reviewed; **D0 is accepted and complete**. The final corrective replay tests and GitHub validation are recorded in the acceptance sections below. Details and the full per-API table are in ADR-0074, section "Run/Step read, replay и mutation paths".
 
 Correction of an earlier statement: this handoff previously said one `validateRunSnapshots` covered GetRun, GetStep, ListRuns, ListSteps, ResolveCreateRunIdempotency and ClaimStep. That was not accurate for command-receipt replay, `CreateRun` replay (manifest only, READ COMMITTED), `ListSteps`/`ListRuns` (validation and returned rows in different snapshots), `GetAttempt` and `RenewLease`.
 
