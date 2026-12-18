@@ -1,6 +1,6 @@
 # Phase 6 — Lane D0 implementation and audit handoff
 
-Status: corrective hardening in progress; Draft PR only. D0 acceptance is NOT established. The fixes listed below are limited to the exact paths changed in this revision; unresolved cross-lane transaction boundaries remain explicit. CI must validate the new commits.
+Status: **D0 implementation and corrective hardening complete; architect review accepted.** PR #393 is ready to merge after this handoff was reconciled with the final implementation and current-head CI. This status closes D0 only; it does not claim that Lane D autonomous dispatch integration or production Action enablement is complete.
 
 ## Exact audited revisions
 
@@ -164,16 +164,21 @@ PostgreSQL concurrency tests use independent connections against the real `Commi
 
 ## Validation performed
 
-Local, PostgreSQL 16.15, Go 1.27.5, vendored dependencies, `-p 1` (the suites recreate the schema), this working tree:
+### Local validation
 
-- `go vet` clean for `./internal/pgstore ./internal/app ./internal/run/... ./internal/testsupport/...`.
-- `go test -count=1` passed for `./internal/pgstore ./internal/migrate ./internal/app ./internal/run/... ./internal/autonomy/... ./internal/trigger/... ./internal/plan/... ./internal/store/...`.
-- `go test -race` passed for the new Run/Step replay/read, rollout-provenance and Budget tests in `./internal/pgstore`.
-- Mutation check: disabling `verifyStepReplayTx` makes 39 subtests of `TestPostgresClaimStepReplayRevalidatesCurrentState` fail.
-- `go build ./...` fails only because `frontend/dist` (embedded assets) is absent; this is unrelated to the change.
+The implementation notes above distinguish checks run locally from checks delegated to CI. The final corrective pass could not run the Go/PostgreSQL suite locally because required Go modules were unavailable in the module cache and outbound DNS to `proxy.golang.org` was unavailable; the PostgreSQL 16 packages also could not be installed in that environment due to unavailable OS dependencies. `gofmt` and the changed-file whitespace check were clean. Do not interpret these local-environment limitations as a failed test result.
 
-NOT run locally and therefore not claimed: the full `go test ./...` and `-race` over the whole repository, E2E HA two replicas, Web PostgreSQL/teams, Web Playwright/kind, CodeQL, Credential integration, DCO CI, frontend tests/lint/i18n. That pass was local only; the G-2 pass below was pushed to PR #393, where CI runs.
+### GitHub validation on the final implementation HEAD
 
+At final implementation HEAD `f7b1f82611bf0f345ffdeae0a50fadf9a0405216`, all reported pull-request workflows completed successfully:
+
+- CI — success.
+- CodeQL — success.
+- E2E (Firefox, CSP) — success.
+- Credential integration (Keycloak) — success.
+- Deploy docs to Cloudflare Pages — success.
+
+The GitHub checks above are the acceptance evidence for the final implementation HEAD. DCO policy and workflow are intentionally unchanged; DCO is not an outstanding D0 implementation item.
 
 ## D0 completion pass — Rollout Binding over the complete Step set and G-2
 
@@ -207,35 +212,26 @@ Test fixtures: PostgreSQL-backed tests in `internal/app` and `internal/run/engin
 
 Behavior change to review: `ListSteps` for a missing or foreign-tenant Run now returns `ErrNotFound`; it previously returned an empty page without error.
 
-## Open items (D0 must not be called complete while these stand)
+## D0 acceptance status
 
-1. **G-2: closed** by active migration `0033_immutable_evidence_truncate` (see Migrations). `autonomy_revisions`, `durable_*`, `plan_idempotency` and `plan_approval_idempotency` were examined and are now guarded. Residual limits are listed under "Known limits of the database guards".
-2. **DCO:** see PR report; several commits authored by `Boss devops` carry `Signed-off-by: Vadim <vmilyash@mts.ru>`, which the project rule forbids. Not changed here (no history rewrite / authorship change).
-3. **CI:** E2E HA two replicas, Web PostgreSQL/teams, Web Playwright/kind, CodeQL and Credential integration run only on GitHub; their result on the current PR head is the acceptance evidence and is not claimed here.
-4. No dedicated regression tests for `ReconcileInterrupted` and `UpdateOutcomeSummary` replay tampering.
-5. Frontend tests/lint/i18n not run.
+The following previously open items are now closed:
 
-## P1 state at this revision
+1. **Immutable Rollout Binding (P1):** active migration 0034 protects Run-level Scope/Revision and Step-level Binding plus immutable required markers. Direct SQL UPDATE cannot alter, remove or substitute these fields; coordinated rewrites are rejected. Ordinary Run/Step state-machine updates remain supported.
+2. **ReconcileInterrupted replay (P2):** dedicated PostgreSQL regression test proves a valid replay succeeds and a replay after privileged binding tampering is rejected without state, Attempt, command, outcome or audit side effects.
+3. **UpdateOutcomeSummary replay (P2):** dedicated PostgreSQL regression test proves a valid replay succeeds and a replay after privileged binding tampering is rejected without summary, command, outcome, StopCriteria or audit side effects.
+4. **Earlier D0 integrity work:** complete-set Rollout Binding validation, replay/read validation, authoritative Budget identity, Organization Revision Fence writer inventory, and G-1/G-2 protections are implemented and covered by the tests described above.
 
-1. **Durable Rollout Binding / generic API bypass:** implemented; read, replay and fresh-mutation validation completed in this pass (see above).
-2. **Authoritative Budget identity:** implemented; now uses the same full validation.
-3. **Organization Revision Fence inventory:** INSERT/DELETE/cascade/maintenance/raw-SQL/TRUNCATE coverage with independent-connection tests; G-1 closed by migration 0032; G-2 closed by migration 0033.
+DCO is intentionally left unchanged. The DCO workflow and existing commit sign-offs are not part of this corrective scope and are not grounds for blocking this PR.
 
-No P1 is declared closed in the merge sense until the PostgreSQL tests pass on the final HEAD and full CI is green.
+## D0 review conclusion
 
-## Remaining gates before merge / Lane D
+D0 is accepted and complete for its defined scope. The final implementation HEAD passed the GitHub CI, CodeQL, E2E Firefox/CSP, Credential integration and Deploy docs workflows listed under Validation performed.
 
-1. Architect reviews ADR-0074 and the lock/transaction contracts.
-2. CI runs all PostgreSQL integration tests on independent connections, including source mutation/revoke/restart/fencing, last-unit budget contention, ambiguous commit/readback, rollout StopCriteria, lock-order and deadlock tests.
-3. Full Go tests, race tests, frontend build/tests, i18n/lint and repository CI pass.
-4. Keep Lane D blocked until all three P1s below are closed by implementation/tests and current-head CI is green. Rollout-bound dispatch remains intentionally refused until Lane D provides the final GuardDispatchTx boundary.
-5. Lane D consumes the typed Trigger context, DB-clock budget API and rollout-aware Step APIs; no Plan/dispatch integration is claimed by D0.
-
-No production Autonomous dispatch or Action allowlist change was made.
+Lane D remains responsible for integrating the trusted trigger context, Budget consumption, security/revision checks, rollout guards and the atomic dispatch boundary. Rollout-bound dispatch remains fail-closed until that Lane D boundary is implemented. No production Autonomous dispatch or Action allowlist change was made.
 
 ### Final D0 corrections — validation status
 
 - Added PostgreSQL regression coverage for immutable Run/Step Rollout Binding, allowed state-machine updates, migration 0034 backfill and down/up, and separate `ReconcileInterrupted` / `UpdateOutcomeSummary` replay integrity paths.
 - `gofmt` is clean and the changed-file whitespace check is clean.
 - Local Go tests/vet could not execute: Go 1.27.5 is available, but required Go modules are absent from the module cache and outbound DNS to `proxy.golang.org` is unavailable. The uploaded PostgreSQL 16 packages also cannot be configured in this environment because `libicu74`, `libllvm17t64`, `postgresql-common` and `postgresql-client-common` are unavailable; the installed host has ICU 76, which is not ABI-compatible with the PostgreSQL 16 package.
-- CI, CodeQL, E2E Firefox/CSP and Credential integration on the final correction commit remain **pending**. The previously green CI recorded above applies to the earlier PR head `c4dcf7c`, not these final corrections.
+- Final correction HEAD `f7b1f82611bf0f345ffdeae0a50fadf9a0405216` passed CI, CodeQL, E2E (Firefox, CSP), Credential integration (Keycloak) and Deploy docs to Cloudflare Pages. See the GitHub validation section above.
