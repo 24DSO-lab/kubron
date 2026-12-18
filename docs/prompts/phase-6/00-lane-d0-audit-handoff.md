@@ -1,6 +1,6 @@
 # Phase 6 — Lane D0 implementation and audit handoff
 
-Status: **D0 implementation and corrective hardening complete; architect review accepted.** PR #393 is ready to merge after this handoff was reconciled with the final implementation and current-head CI. This status closes D0 only; it does not claim that Lane D autonomous dispatch integration or production Action enablement is complete.
+Status: **D0 implementation and corrective hardening complete; architect review accepted and PR #393 merged into `refactor`.** This status closes D0 only; it does not claim that Lane D autonomous dispatch integration or production Action enablement is complete.
 
 ## Exact audited revisions
 
