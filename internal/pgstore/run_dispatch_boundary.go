@@ -204,7 +204,7 @@ func (r *DispatchBoundaryRepository) commitOnce(ctx context.Context, cmd runDoma
 	}
 	now = now.UTC().Round(0)
 	// 8. Time Window at the same instant (fail closed on missing facts for Autonomous).
-	if err = checkPlanTimeWindows(committed, locked.step, now, cmd.Autonomous); err != nil {
+	if err = checkPlanTimeWindows(committed, plan.ActionRef{ID: locked.step.ActionID(), Version: locked.step.ActionVersion()}, now, cmd.Autonomous); err != nil {
 		return runDomain.DispatchBoundaryResult{}, r.denied(err)
 	}
 	// 9. Build the transition from LOCKED records only.
@@ -368,8 +368,7 @@ func (r *DispatchBoundaryRepository) lockAndVerifyTx(ctx context.Context, tx pgx
 // the supplied PostgreSQL instant. Legacy windows are UTC minute-of-day; rule sets use the
 // Lane B evaluator with the pinned tzdata. An Autonomous boundary without a decision,
 // without constraints, or with an evaluation error is denied.
-func checkPlanTimeWindows(p plan.Plan, step runDomain.Step, at time.Time, autonomous bool) error {
-	action := plan.ActionRef{ID: step.ActionID(), Version: step.ActionVersion()}
+func checkPlanTimeWindows(p plan.Plan, action plan.ActionRef, at time.Time, autonomous bool) error {
 	var effective *autonomy.EffectiveConstraints
 	for _, d := range p.Payload.Policy.ActionDecisions {
 		if d.Action == action {
