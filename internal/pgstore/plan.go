@@ -53,10 +53,21 @@ func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.Ow
 	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return err
 	}
-	if err := validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions); err != nil {
+	if err := r.validateInitiatorAccessUnlessAutonomous(ctx, tx, p); err != nil {
 		return err
 	}
 	return validatePlanTargetSnapshot(ctx, tx, owner, p)
+}
+
+// validateInitiatorAccessUnlessAutonomous applies the local-user initiator re-check to interactive
+// Plans only. An Autonomous Plan has no interactive initiator (its Initiator is the trigger
+// processor principal); its principals, execution identity and grants are verified by the vector
+// validation above and by the Autonomous SecurityGate, never by a user lookup.
+func (r *PlanRepository) validateInitiatorAccessUnlessAutonomous(ctx context.Context, tx pgx.Tx, p plan.Plan) error {
+	if p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
+		return nil
+	}
+	return validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions)
 }
 
 // ValidateForExecutionTx is ValidateForExecution inside a caller-owned transaction. It opens no
@@ -72,10 +83,8 @@ func (r *PlanRepository) ValidateForExecutionTx(ctx context.Context, tx pgx.Tx, 
 	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return err
 	}
-	if p.Payload.Provenance.TriggerKind != "autonomous" {
-		if err := validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions); err != nil {
-			return err
-		}
+	if err := r.validateInitiatorAccessUnlessAutonomous(ctx, tx, p); err != nil {
+		return err
 	}
 	return validatePlanTargetSnapshot(ctx, tx, owner, p)
 }

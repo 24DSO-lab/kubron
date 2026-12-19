@@ -1472,6 +1472,24 @@
   "trigger: durable store unavailable": "trigger: durable store unavailable",
   "trigger: not found": "trigger: not found",
   "{p0}: ambiguous reservation": "{p0}: ambiguous reservation",
-  "{p0}: run integrity check {p1}": "{p0}: run integrity check {p1}"
+  "{p0}: run integrity check {p1}": "{p0}: run integrity check {p1}",
+  "budget attempt already consumed": "budget attempt already consumed",
+  "autonomous action decision missing": "autonomous action decision missing",
+  "plan decision is not autonomous": "plan decision is not autonomous",
+  "outside allowed time window": "outside allowed time window",
+  "outside time window rule set": "outside time window rule set",
+  "run engine: dispatch denied": "run engine: dispatch denied",
+  "{p0}: dispatch boundary command": "{p0}: dispatch boundary command",
+  "{p0}: budget reservation required": "{p0}: budget reservation required",
+  "{p0}: atomic dispatch boundary not configured": "{p0}: atomic dispatch boundary not configured",
+  "{p0}: atomic dispatch boundary and trust resolver must be configured together": "{p0}: atomic dispatch boundary and trust resolver must be configured together",
+  "{p0}: dispatch boundary outcome unproven": "{p0}: dispatch boundary outcome unproven",
+  "{p0}: plan is not autonomous": "{p0}: plan is not autonomous",
+  "{p0}: run provenance differs from the autonomous plan": "{p0}: run provenance differs from the autonomous plan",
+  "{p0}: autonomous evidence: {p1}": "{p0}: autonomous evidence: {p1}",
+  "autonomous evidence source not configured": "autonomous evidence source not configured",
+  "run engine security gate: evidence age out of range": "run engine security gate: evidence age out of range",
+  "{p0}: explicit Autonomous policy decision required": "{p0}: explicit Autonomous policy decision required",
+  "{p0}: autonomous evidence unavailable": "{p0}: autonomous evidence unavailable"
 
 }

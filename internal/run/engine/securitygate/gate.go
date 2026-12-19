@@ -253,6 +253,12 @@ type Config struct {
 	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
 	Clock          engine.Clock
 	DecisionTTL    time.Duration // zero selects 30s; values above one minute are rejected
+	// Autonomous is mandatory for Autonomous Plans: without it every Autonomous Plan is blocked.
+	// It has no effect on Plans of any other trigger kind.
+	Autonomous AutonomousEvidenceSource
+	// MaxEvidenceAge bounds the age of external (Kubernetes/provider) evidence. Zero selects 15s;
+	// values above 30s are rejected.
+	MaxEvidenceAge time.Duration
 }
 
 type Gate struct{ c Config }
@@ -276,6 +282,12 @@ func New(c Config) (*Gate, error) {
 	}
 	if c.DecisionTTL < 0 || c.DecisionTTL > maxDecisionTTL {
 		return nil, errors.New("run engine security gate: decision TTL out of range")
+	}
+	if c.MaxEvidenceAge == 0 {
+		c.MaxEvidenceAge = defaultEvidenceAge
+	}
+	if c.MaxEvidenceAge < 0 || c.MaxEvidenceAge > maxEvidenceAge {
+		return nil, errors.New("run engine security gate: evidence age out of range")
 	}
 	return &Gate{c: c}, nil
 }
@@ -308,7 +320,20 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 	}
 	scaleAction := plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion}
 	isScale := step.Action == scaleAction
-	if isScale {
+	isAutonomous := p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous || p.Payload.Autonomous != nil
+	if isAutonomous {
+		// Autonomous never falls back to Assisted: it needs its own explicit per-Action decision,
+		// a configured evidence source and a Run bound to the immutable Plan.
+		if g.c.Autonomous == nil {
+			return engine.SecurityDecision{}, fmt.Errorf("%w: %v", engine.ErrBlocked, errAutonomousUnconfigured)
+		}
+		if err := checkAutonomousRun(p, run); err != nil {
+			return engine.SecurityDecision{}, err
+		}
+		if !policyAllows(p.Payload.Policy, step.Action, autonomy.Autonomous) {
+			return engine.SecurityDecision{}, fmt.Errorf("%w: explicit Autonomous policy decision required", engine.ErrBlocked)
+		}
+	} else if isScale {
 		if !assistedMutationPolicyAllows(p.Payload.Policy, step.Action) {
 			return engine.SecurityDecision{}, fmt.Errorf("%w: mutating Action requires explicit Assisted policy decision", engine.ErrBlocked)
 		}
@@ -350,6 +375,7 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 	if ctx.Err() != nil {
 		return engine.SecurityDecision{}, engine.ErrBlocked
 	}
+	var rbacReview *engine.PlanBoundKubernetesRBACReview
 	if isScale {
 		if g.c.KubernetesRBAC == nil {
 			return engine.SecurityDecision{}, engine.ErrPlanBoundRBACUnavailable
@@ -366,6 +392,24 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 		review, reviewErr := g.c.KubernetesRBAC.ReviewPlanBoundKubernetesRBAC(reviewCtx, reviewRequest)
 		cancel()
 		if reviewErr != nil || engine.ValidatePlanBoundKubernetesRBACReview(reviewRequest, review) != nil {
+			return engine.SecurityDecision{}, engine.ErrBlocked
+		}
+		rbacReview = &review
+	}
+	if isAutonomous {
+		evidenceCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		ev, evErr := g.c.Autonomous.ResolveAutonomousEvidence(evidenceCtx, AutonomousEvidenceRequest{
+			Owner: p.Owner, Plan: p, RunID: run.ID, StepID: step.ID, Action: step.Action, ClusterID: step.ClusterID,
+			BeforeDispatch: req.BeforeDispatch,
+		})
+		cancel()
+		if evErr != nil {
+			return engine.SecurityDecision{}, fmt.Errorf("%w: autonomous evidence unavailable", engine.ErrBlocked)
+		}
+		if err := verifyAutonomousEvidence(g.c.Clock().UTC(), g.c.MaxEvidenceAge, p, ev, rbacReview); err != nil {
+			return engine.SecurityDecision{}, err
+		}
+		if ctx.Err() != nil {
 			return engine.SecurityDecision{}, engine.ErrBlocked
 		}
 	}
@@ -395,27 +439,11 @@ func planIdentityForStep(p plan.Plan, step engine.Step) (plan.IdentityBinding, b
 }
 
 func assistedMutationPolicyAllows(policy plan.PolicyDecision, action plan.ActionRef) bool {
-	if policy.Version != plan.PolicyDecisionVersion || autonomy.Mode(policy.Decision) != autonomy.Assisted ||
-		!policy.Allowed || !policy.MutatingAllowed || policy.NoApplicablePolicy ||
-		policy.Effective == nil || policy.Effective.Mode != autonomy.Assisted ||
-		policy.Risk > policy.Effective.MaxRisk || len(policy.UnknownInputs) != 0 ||
-		!effectiveConstraintsAllowAction(policy.Effective, action) {
-		return false
-	}
-	for _, decision := range policy.ActionDecisions {
-		if decision.Action != action {
-			continue
-		}
-		return autonomy.Mode(decision.Decision) == autonomy.Assisted && decision.Allowed &&
-			decision.MutatingAllowed && decision.Effective != nil &&
-			decision.Effective.Mode == autonomy.Assisted && decision.Risk <= decision.Effective.MaxRisk &&
-			len(decision.UnknownInputs) == 0 && effectiveConstraintsAllowAction(decision.Effective, action)
-	}
-	return false
+	return policyAllows(policy, action, autonomy.Assisted)
 }
 
-func effectiveConstraintsAllowAction(effective *autonomy.EffectiveConstraints, action plan.ActionRef) bool {
-	if effective == nil || effective.Mode != autonomy.Assisted {
+func effectiveConstraintsAllowAction(effective *autonomy.EffectiveConstraints, action plan.ActionRef, mode autonomy.Mode) bool {
+	if effective == nil || effective.Mode != mode {
 		return false
 	}
 	if len(effective.AllowedActions) > 0 {
