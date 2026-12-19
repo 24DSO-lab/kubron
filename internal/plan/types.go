@@ -614,6 +614,9 @@ type Payload struct {
 	Policy                  PolicyDecision       `json:"policy"`
 	Approvals               ApprovalRequirements `json:"approvals"`
 	Expiry                  ExpiryConstraints    `json:"expiry"`
+	// Autonomous is present if and only if Provenance.TriggerKind is "autonomous". It is omitted
+	// from the canonical encoding of every other Plan, so legacy digests are byte-for-byte unchanged.
+	Autonomous *AutonomousProvenance `json:"autonomous,omitempty"`
 }
 
 func (p Payload) Validate() error {
@@ -640,6 +643,9 @@ func (p Payload) Validate() error {
 		seen[i.ClusterID] = true
 	}
 	if err := p.Provenance.Validate(); err != nil {
+		return err
+	}
+	if err := p.validateAutonomous(); err != nil {
 		return err
 	}
 	if err := p.Revisions.Validate(); err != nil {
@@ -688,6 +694,7 @@ func (p Payload) canonical() Payload {
 		p.Operation.Actions[i].CanonicalInputs = append(json.RawMessage(nil), p.Operation.Actions[i].CanonicalInputs...)
 	}
 	p.Policy = canonicalPolicyDecision(p.Policy)
+	p.Autonomous = canonicalAutonomous(p.Autonomous)
 	return p
 }
 

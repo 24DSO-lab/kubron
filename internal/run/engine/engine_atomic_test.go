@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
@@ -137,19 +139,58 @@ func TestEngineRequiresAtomicBoundaryAndTrustTogether(t *testing.T) {
 	}
 }
 
+// autonomousPayload turns the fixture payload into a fully valid Autonomous one.
+func autonomousPayload(base plan.Payload) plan.Payload {
+	p := base
+	action := p.Operation.Actions[0]
+	created := p.Provenance.CreatedAt
+	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
+	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "rule-a", Owner: owner,
+		Scope:     autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Dimension: autonomy.BudgetActionAttempts, Limit: 3, Revision: 1, Lifecycle: autonomy.Active,
+		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, PolicyRef: "policy-1", PolicyRevision: 1,
+		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "u1", UpdatedByKind: "user", UpdatedByID: "u1", CreatedAt: created, UpdatedAt: created}}
+	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 50, BudgetRules: []autonomy.BudgetRule{rule}}
+	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "trigger_processor", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
+		TriggerRef: "trg-1", CreatedAt: created}
+	p.Identities = append([]plan.IdentityBinding(nil), p.Identities...)
+	p.Identities[0].CredentialVersion = 2
+	p.Policy = plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
+		Risk: 10, Effective: effective, Policies: []plan.PolicyFactRef{{Ref: "policy-1", Revision: 1}},
+		ActionDecisions: []plan.ActionPolicyDecision{{Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true,
+			MutatingAllowed: true, Risk: 10, Effective: effective}}}
+	target := autonomy.TargetRef{ClusterID: p.Identities[0].ClusterID, APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
+		APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-1"}
+	digest := func(s string) string { return plan.Digest([]byte(s)) }
+	p.Autonomous = &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
+		Source:             plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 1, MappingDigest: digest("m")},
+		Trigger:            plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: digest("e")},
+		SourcePrincipal:    plan.PrincipalProvenance{Kind: "source", ID: "src-1", Revision: 1},
+		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 1},
+		Receipt:            plan.ReceiptProvenance{ID: "rcpt-1", Digest: digest("r"), State: "processing", FencingEpoch: 1},
+		DeploymentID:       "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
+		Budgets: []plan.BudgetProvenance{{RuleID: "rule-a", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}}}
+	return p
+}
+
 func TestEngineAutonomousPlanWithoutAtomicBoundaryIsBlocked(t *testing.T) {
 	f := newFixture(t)
 	p := f.repo.plan
-	p.Payload.Provenance.TriggerKind = "autonomous"
+	p.Payload = autonomousPayload(p.Payload)
 	digest, err := plan.PayloadDigest(p.Payload)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("fixture must be a valid autonomous payload: %v", err)
 	}
 	p.Digest = digest
 	if err := p.Validate(); err != nil {
-		t.Skipf("autonomous provenance is not yet a valid Plan shape (slice 3): %v", err)
+		t.Fatalf("fixture Plan invalid: %v", err)
 	}
 	f.repo.plan, f.repo.run.PlanDigest = p, digest
+	identityDigest, err := digestIdentity(p.Payload.Identities[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.repo.step.IdentityDigest = identityDigest
 	f.engine.deps.Plans = memoryPlans{plan: p}
 	_, err = f.engine.ExecuteNext(context.Background(), f.request)
 	if !errors.Is(err, ErrBlocked) || f.runner.invocations != 0 || f.repo.dispatches != 0 || f.repo.step.State != StepBlocked {
