@@ -50,6 +50,9 @@ type CreateRunRequest struct {
 	Run            Run
 	Steps          []Step
 	ManifestDigest Digest
+	// Autonomous is set only by AutonomousRunService. A Plan with the autonomous trigger kind is
+	// valid only together with it, and it is invalid for every other Plan.
+	Autonomous *AutonomousRunBinding
 }
 
 func (r CreateRunRequest) Validate() error {
@@ -75,7 +78,17 @@ func (r CreateRunRequest) Validate() error {
 	command := CreateRunCommand{Owner: r.Plan.Owner, PlanID: r.Plan.ID, PlanDigest: Digest(r.Plan.Digest),
 		Provenance: r.Plan.Payload.Provenance, RequestedBy: r.RequestedBy,
 		IdempotencyKey: r.IdempotencyKey, CorrelationRef: r.CorrelationRef}
-	expectedDigest, digestErr := createRunRequestDigest(command)
+	isAutonomousPlan := r.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous
+	if isAutonomousPlan != (r.Autonomous != nil) {
+		return ErrPlanMismatch
+	}
+	var expectedDigest Digest
+	var digestErr error
+	if r.Autonomous != nil {
+		expectedDigest, digestErr = autonomousRunRequestDigest(r.Plan, *r.Autonomous)
+	} else {
+		expectedDigest, digestErr = createRunRequestDigest(command)
+	}
 	if digestErr != nil || expectedDigest != r.RequestDigest {
 		return ErrPlanMismatch
 	}

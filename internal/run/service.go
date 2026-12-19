@@ -114,29 +114,45 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 			return CreateRunReceipt{}, ErrPlanMismatch
 		}
 	}
-	runID, err := s.newID()
+	run, steps, manifest, err := buildRunManifest(p, now, s.newID, command.RequestedBy, command.CorrelationRef, command.IdempotencyKey, digest)
+	if err != nil {
+		return CreateRunReceipt{}, err
+	}
+	request := CreateRunRequest{Plan: p, RequestedBy: command.RequestedBy, IdempotencyKey: command.IdempotencyKey,
+		CorrelationRef: command.CorrelationRef, RequestDigest: digest, Run: run, Steps: steps, ManifestDigest: manifest}
+	if err := request.Validate(); err != nil {
+		return CreateRunReceipt{}, err
+	}
+	return s.runs.CreateRun(ctx, request)
+}
+
+// buildRunManifest is the single Run/Step factory shared by the manual and the Autonomous Run
+// creation services: Run, complete ordered Step manifest and manifest digest from a committed Plan.
+func buildRunManifest(p plan.Plan, now time.Time, newID IDGenerator, requestedBy plan.ActorRef, correlationRef string,
+	key IdempotencyKey, digest Digest) (Run, []Step, Digest, error) {
+	runID, err := newID()
 	if err != nil || !validOpaqueID(runID) {
-		return CreateRunReceipt{}, ErrUnavailable
+		return Run{}, nil, "", ErrUnavailable
 	}
 	created := now
 	run := Run{
 		id: RunID(runID), owner: p.Owner, planID: p.ID, planDigest: Digest(p.Digest),
 		planSchemaVersion: p.Payload.CanonicalizationVersion, initiator: p.Payload.Provenance.Initiator,
-		trigger: p.Payload.Provenance, requestedBy: command.RequestedBy, correlationRef: command.CorrelationRef,
-		idempotencyKey: command.IdempotencyKey, requestDigest: digest,
+		trigger: p.Payload.Provenance, requestedBy: requestedBy, correlationRef: correlationRef,
+		idempotencyKey: key, requestDigest: digest,
 		requestCanonicalizationVersion: CanonicalizationVersion, requestDigestAlgorithm: DigestAlgorithm,
 		state: RunQueued, version: 1,
 		createdAt: created, updatedAt: created, expiresAt: utc(p.Payload.Expiry.CommitExpiresAt),
 	}
 	steps := make([]Step, 0, len(p.Payload.Operation.Actions))
 	for i, action := range p.Payload.Operation.Actions {
-		id, e := s.newID()
+		id, e := newID()
 		if e != nil || !validOpaqueID(id) {
-			return CreateRunReceipt{}, ErrUnavailable
+			return Run{}, nil, "", ErrUnavailable
 		}
 		identity, e := identityForAction(action, p.Payload.Identities)
 		if e != nil {
-			return CreateRunReceipt{}, e
+			return Run{}, nil, "", e
 		}
 		identityRef := identity.CredentialBindingRef
 		if identity.Kind == plan.IdentityBindingLocalUser {
@@ -154,15 +170,10 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	}
 	manifest, err := stepManifestDigest(steps)
 	if err != nil {
-		return CreateRunReceipt{}, err
+		return Run{}, nil, "", err
 	}
 	run.manifestDigest = manifest
-	request := CreateRunRequest{Plan: p, RequestedBy: command.RequestedBy, IdempotencyKey: command.IdempotencyKey,
-		CorrelationRef: command.CorrelationRef, RequestDigest: digest, Run: run, Steps: steps, ManifestDigest: manifest}
-	if err := request.Validate(); err != nil {
-		return CreateRunReceipt{}, err
-	}
-	return s.runs.CreateRun(ctx, request)
+	return run, steps, manifest, nil
 }
 
 type createRunDigestEnvelope struct {
