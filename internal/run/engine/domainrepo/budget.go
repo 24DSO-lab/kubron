@@ -155,3 +155,30 @@ func (b *AttemptBudget) SettleAttempt(ctx context.Context, s engine.AttemptBudge
 		EvidenceRef: s.EvidenceRef, ProvesNotDispatched: s.ProvesNotDispatched, NoFurtherDispatch: s.NoFurtherDispatch})
 	return err
 }
+
+var _ RunTerminalSettler = (*AttemptBudget)(nil)
+
+// SettleTerminalRun releases the Run-level capacity (for example the concurrent-run slot) of a Run
+// that AdvanceRun observed in a terminal state. Terminal implies that no Step is Unknown, so every
+// outcome is definitive and a HeldUnknown slot may now be settled. It is idempotent.
+func (b *AttemptBudget) SettleTerminalRun(ctx context.Context, rn engine.Run) error {
+	keys, err := b.ledger.RunReservationKeys(ctx, ownerScope(rn.Owner), rn.ID)
+	if err != nil {
+		return err
+	}
+	var held []guardrails.ReservationKey
+	for _, k := range keys {
+		if k.PlanID != rn.PlanID || k.PlanDigest != rn.PlanDigest {
+			return fmt.Errorf("%w: reservation is bound to another Plan", guardrails.ErrConflict)
+		}
+		if k.StepID == "" && k.AttemptID == "" {
+			held = append(held, k)
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	_, err = b.ledger.SettleAtDatabaseTime(ctx, guardrails.SettlementCommand{Keys: held, Kind: guardrails.SettlementRunTerminal,
+		EvidenceRef: "engine:run_terminal:" + string(rn.State), NoFurtherDispatch: true})
+	return err
+}

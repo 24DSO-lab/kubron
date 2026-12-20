@@ -141,11 +141,12 @@ func (e *Engine) holdUnknownBudget(ctx context.Context, c Claim, step Step, reas
 }
 
 // settleVerifiedBudget settles a definitive, verified outcome (success or failure). The consumed
-// Action attempt is never refunded; when the Run is terminal its held dimensions are released.
+// Action attempt is never refunded.
 func (e *Engine) settleVerifiedBudget(ctx context.Context, c Claim, step Step, reconciled bool) {
 	e.settleBudget(ctx, c, step.ID, step.LastAttemptID, AttemptBudgetSettlement{
 		Kind: kindForOutcome(reconciled), EvidenceRef: "engine:outcome_verified", Reconciled: reconciled})
-	e.settleRunTerminalBudget(ctx, c, step, reconciled)
+	// Run-level held capacity is released where the Run actually becomes terminal
+	// (domainrepo.Repository.AdvanceRun), never here: a Step outcome does not end a Run.
 }
 
 func kindForOutcome(reconciled bool) guardrails.SettlementKind {
@@ -153,26 +154,4 @@ func kindForOutcome(reconciled bool) guardrails.SettlementKind {
 		return guardrails.SettlementReconciledDispatched
 	}
 	return guardrails.SettlementDispatchCommitted
-}
-
-// settleRunTerminalBudget releases Run-level held capacity once the Run is terminal. A Run that
-// still has an Unknown step is not terminal, so nothing held is released.
-func (e *Engine) settleRunTerminalBudget(ctx context.Context, c Claim, step Step, reconciled bool) {
-	if e.deps.Budget == nil {
-		return
-	}
-	run, err := e.deps.Repository.GetRun(context.WithoutCancel(ctx), c.Run.Owner, c.Run.ID)
-	if err != nil || !terminalRun(run.State) {
-		return
-	}
-	e.settleBudget(ctx, c, step.ID, step.LastAttemptID, AttemptBudgetSettlement{
-		Kind: guardrails.SettlementRunTerminal, EvidenceRef: "engine:run_terminal", NoFurtherDispatch: true, Reconciled: reconciled})
-}
-
-func terminalRun(s RunState) bool {
-	switch s {
-	case RunSucceeded, RunPartiallySucceeded, RunFailed, RunCancelled, RunExpired:
-		return true
-	}
-	return false
 }

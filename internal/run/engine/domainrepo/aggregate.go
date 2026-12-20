@@ -44,7 +44,7 @@ func (r *Repository) AdvanceRun(ctx context.Context, owner plan.OwnerScope, runI
 			return engine.Run{}, mapErr(err)
 		}
 		if rn.State().Terminal() {
-			return toRun(rn), nil
+			return r.settleTerminal(ctx, toRun(rn))
 		}
 		steps, err := r.listSteps(ctx, owner, rn.ID())
 		if err != nil {
@@ -57,6 +57,7 @@ func (r *Repository) AdvanceRun(ctx context.Context, owner plan.OwnerScope, runI
 		if !changed {
 			return toRun(rn), nil
 		}
+		// A change may have made the Run terminal: the next iteration observes it and settles.
 	}
 	return engine.Run{}, fmt.Errorf("%w: run did not settle", engine.ErrIntegrity)
 }
@@ -111,6 +112,23 @@ func (r *Repository) advanceOnce(ctx context.Context, o plan.OwnerScope, rn run.
 	tr, err := run.NewRunTransition(next, reason, notBefore(r.now(), rn.UpdatedAt()))
 	if err != nil {
 		return false, mapErr(err)
+	}
+	if rn.State() == run.RunUnknown && next == run.RunVerifying {
+		// The domain requires an explicit, audited recovery decision to leave Unknown. It is only
+		// ever derived from definitive Step outcomes whose Critical Audit outcome the Step
+		// reconciliation already recorded; nothing is guessed.
+		var auditEvent string
+		outcomes := make([]run.StepOutcome, 0, len(steps))
+		for _, s := range steps {
+			outcomes = append(outcomes, run.StepOutcome{StepID: s.ID(), ExpectedVersion: s.Version(), State: s.State()})
+			if auditEvent == "" && s.IntentAuditEventID() != "" {
+				auditEvent = s.IntentAuditEventID()
+			}
+		}
+		if auditEvent == "" {
+			return false, nil // no audited outcome to bind: leave the Run Unknown (fail closed)
+		}
+		tr = tr.WithRecoveryEvidence("reconciled-"+string(rn.ID()), auditEvent, outcomes)
 	}
 	cmd := run.TransitionRunCommand{
 		Owner: o, RunID: rn.ID(), ExpectedVersion: rn.Version(),
@@ -174,6 +192,10 @@ func (r *Repository) nextRunState(rn run.Run, c map[run.StepState]int) (run.RunS
 		return run.RunVerifying, ""
 	case run.RunVerifying:
 		return terminal(), ""
+	case run.RunUnknown:
+		// Recovery resolved every unknown Step (unknown == 0 here): the Run resumes verification
+		// from the now-definitive Step outcomes. It never skips verification.
+		return run.RunVerifying, ""
 	case run.RunCancelRequested:
 		switch {
 		case succeeded > 0:
@@ -184,4 +206,16 @@ func (r *Repository) nextRunState(rn run.Run, c map[run.StepState]int) (run.RunS
 		return run.RunCancelled, ""
 	}
 	return "", ""
+}
+
+// settleTerminal releases Run-level Budget capacity of a terminal Run. A failure is returned so
+// the caller repeats AdvanceRun; it never reverts the Run state.
+func (r *Repository) settleTerminal(ctx context.Context, rn engine.Run) (engine.Run, error) {
+	if r.c.RunTerminal == nil {
+		return rn, nil
+	}
+	if err := r.c.RunTerminal.SettleTerminalRun(ctx, rn); err != nil {
+		return rn, fmt.Errorf("run budget settlement: %w", err)
+	}
+	return rn, nil
 }
