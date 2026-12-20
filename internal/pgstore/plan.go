@@ -1244,34 +1244,35 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	if req.Plan.Payload.Autonomous != nil || req.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
 		return plan.CommitReceipt{}, plan.ErrInvalid
 	}
-	return r.commitPlan(ctx, req, nil)
+	return r.commitPlan(ctx, req, nil, nil)
 }
 
 // CommitAutonomousPlan commits an Autonomous Plan. Inside the one transaction that holds the
 // Organization fence and writes the Plan it re-validates the processing context (Source state and
-// SourceRevision, MappingDigest, receipt, fencing epoch, processor principal) via
-// TriggerBackend.ValidateProcessingContextTx and proves the Plan provenance restates it.
+// SourceRevision, MappingDigest, receipt and fencing epoch) via
+// TriggerBackend.ValidateProcessingContextTx, binds the server-composed processor principal, and
+// proves the Plan provenance restates both.
 func (r *PlanRepository) CommitAutonomousPlan(ctx context.Context, req plan.AutonomousCommitRequest) (plan.CommitReceipt, error) {
 	a := req.Plan.Payload.Autonomous
 	if r == nil || r.s == nil || a == nil || req.Plan.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous {
 		return plan.CommitReceipt{}, plan.ErrInvalid
 	}
-	return r.commitPlan(ctx, req.CommitRequest, &req.Processing)
+	return r.commitPlan(ctx, req.CommitRequest, &req.Processing, &req.Processor)
 }
 
-// bindPlanToProcessing proves that the committed provenance is exactly the verified context.
-func bindPlanToProcessing(p plan.Plan, processing trigger.ProcessingContext) error {
+// bindPlanToProcessing proves that the committed provenance restates the verified processing
+// context and the processor principal supplied by trusted server composition. ProcessingContext
+// carries the Source principal, not the Plan processor.
+func bindPlanToProcessing(p plan.Plan, processing trigger.ProcessingContext, processor plan.PrincipalProvenance) error {
 	a, r := p.Payload.Autonomous, processing.Receipt()
 	if a == nil || a.Source.ID != r.SourceID || a.Source.Type != r.SourceType || a.Source.OrganizationID != r.OrganizationID ||
 		a.Source.Revision != r.SourceRevision || a.Source.MappingDigest != processing.MappingDigest() ||
 		a.Trigger.ID != r.TriggerID || a.Trigger.PayloadDigest != r.PayloadDigest || a.Receipt.ID != r.ID ||
 		a.Receipt.FencingEpoch != processing.FencingEpoch() || a.SourcePrincipal.ID != r.SourcePrincipal.ID ||
 		p.Owner.OrganizationID != r.OrganizationID ||
-		// Source principal kind must match the verified receipt principal.
+		// Source principal must match the verified receipt; processor comes from server composition.
 		a.SourcePrincipal.Kind != string(r.SourcePrincipal.Kind) ||
-		// Processor principal must match the verified processing principal.
-		a.ProcessorPrincipal.Kind != string(processing.SourcePrincipal().Kind) ||
-		a.ProcessorPrincipal.ID != processing.SourcePrincipal().ID ||
+		a.ProcessorPrincipal != processor ||
 		// Trigger immutable metadata must match the verified context.
 		a.Trigger.EventType != r.EventType ||
 		a.Trigger.CorrelationID != r.CorrelationID ||
@@ -1299,7 +1300,7 @@ func processingError(err error) error {
 	return plan.ErrUnavailable
 }
 
-func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest, processing *trigger.ProcessingContext) (plan.CommitReceipt, error) {
+func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest, processing *trigger.ProcessingContext, processor *plan.PrincipalProvenance) (plan.CommitReceipt, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil ||
 		req.Plan.Validate() != nil || !req.Plan.Owner.Equal(req.Owner) ||
 		!validPlanIdempotencyKey(req.IdempotencyKey) || !validPlanDigest(req.RequestDigest) || req.AuditEventID == "" ||
@@ -1375,7 +1376,10 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 		return plan.CommitReceipt{}, plan.ErrConflict
 	}
 	if processing != nil {
-		if err = bindPlanToProcessing(req.Plan, *processing); err != nil {
+		if processor == nil {
+			return plan.CommitReceipt{}, plan.ErrInvalid
+		}
+		if err = bindPlanToProcessing(req.Plan, *processing, *processor); err != nil {
 			return plan.CommitReceipt{}, err
 		}
 		if err = r.s.TriggerBackend().ValidateProcessingContextTx(ctx, tx, *processing); err != nil {

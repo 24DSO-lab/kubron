@@ -36,17 +36,19 @@ type AutonomousFactsResolver interface {
 	ResolveAutonomousPlanFacts(context.Context, AutonomousFactsRequest) (AutonomousPlanFacts, error)
 }
 
-// AutonomousCommitRequest is a CommitRequest together with the processing context whose
-// provenance the repository must re-validate inside the same transaction as the Plan insert.
+// AutonomousCommitRequest is a CommitRequest together with the processing context and trusted
+// processor principal whose provenance the repository must bind inside the same transaction as
+// the Plan insert. The processor is supplied by server composition, not by the trigger payload.
 type AutonomousCommitRequest struct {
 	CommitRequest
 	Processing trigger.ProcessingContext
+	Processor  PrincipalProvenance
 }
 
 // AutonomousCommitRepository persists an Autonomous Plan. Implementations must hold the
 // Organization fence, validate the processing context (Source, SourceRevision, MappingDigest,
-// receipt, fencing epoch, processor principal) and the revision vector, and write the Plan and its
-// idempotency record in one transaction.
+// receipt and fencing epoch), bind the processor principal supplied by server composition, and
+// validate the revision vector before writing the Plan and idempotency record in one transaction.
 type AutonomousCommitRepository interface {
 	CommitAutonomousPlan(context.Context, AutonomousCommitRequest) (CommitReceipt, error)
 }
@@ -186,7 +188,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 		}
 	}
 	commit := func(ctx context.Context, req CommitRequest) (CommitReceipt, error) {
-		return s.auto.CommitAutonomousPlan(ctx, AutonomousCommitRequest{CommitRequest: req, Processing: c.Processing})
+		return s.auto.CommitAutonomousPlan(ctx, AutonomousCommitRequest{CommitRequest: req, Processing: c.Processing, Processor: c.Processor})
 	}
 	return s.base.commitDraft(ctx, actor, owner, d.ID, d.Revision, commitKey, commit)
 }

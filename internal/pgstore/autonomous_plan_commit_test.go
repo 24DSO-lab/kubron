@@ -193,7 +193,7 @@ func TestAutonomousPlanIdempotencyConflictIsRejected(t *testing.T) {
 	if err := e.s.pool.QueryRow(context.Background(), `SELECT idempotency_key FROM plan_idempotency WHERE plan_id=$1`, p.ID).Scan(&key); err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.repo.CommitAutonomousPlan(context.Background(), plan.AutonomousCommitRequest{Processing: e.processing, CommitRequest: plan.CommitRequest{
+	_, err = e.repo.CommitAutonomousPlan(context.Background(), plan.AutonomousCommitRequest{Processing: e.processing, Processor: e.command.Processor, CommitRequest: plan.CommitRequest{
 		Owner: e.owner, IdempotencyKey: key, RequestDigest: plan.Digest([]byte("different request")),
 		ExpectedRevisions: p.Payload.Revisions, Plan: p, AuditEventID: p.AuditEventID}})
 	if !errors.Is(err, plan.ErrConflict) {
