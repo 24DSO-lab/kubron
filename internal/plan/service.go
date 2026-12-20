@@ -193,6 +193,14 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if err != nil {
 		return Plan{}, err
 	}
+	return s.commitDraft(ctx, actor, owner, draftID, expectedRevision, idempotencyKey, s.commits.CommitPlan)
+}
+
+// commitDraft is the single Draft → Commit implementation shared by the interactive service and
+// the Autonomous service. The caller has already resolved and authorized owner; commit is the
+// repository operation that crosses the linearization point.
+func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerScope, draftID string, expectedRevision uint64, idempotencyKey string,
+	commit func(context.Context, CommitRequest) (CommitReceipt, error)) (Plan, error) {
 	if !validID(idempotencyKey) {
 		return Plan{}, invalid("idempotency_key")
 	}
@@ -277,7 +285,7 @@ func (s *Service) CommitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	}
 	req := CommitRequest{Owner: owner, IdempotencyKey: idempotencyKey, RequestDigest: requestDigest,
 		ExpectedRevisions: d.Payload.Revisions.canonical(), Plan: p, AuditEventID: eventID}
-	receipt, err := s.commits.CommitPlan(ctx, req)
+	receipt, err := commit(ctx, req)
 	if err != nil {
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
 			if auditErr := s.appendAuditOutcome(ctx, owner.OrganizationID, eventID, audit.CriticalFailed, 0, commitFailureReason(err)); auditErr != nil {

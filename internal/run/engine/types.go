@@ -404,8 +404,11 @@ type Dependencies struct {
 	Repository Repository
 	// Atomic and Trust are set together. When set, the Engine crosses the dispatch boundary only
 	// through Atomic; an Autonomous Plan without them is blocked before the boundary.
-	Atomic            AtomicDispatcher
-	Trust             DispatchTrustResolver
+	Atomic AtomicDispatcher
+	Trust  DispatchTrustResolver
+	// Budget is the optional Attempt-bound Budget lifecycle (existing Lane B API). An Autonomous
+	// Plan without it is blocked before the dispatch boundary.
+	Budget            BudgetLifecycle
 	Plans             PlanReader
 	Security          SecurityGate
 	Catalog           ActionCatalog

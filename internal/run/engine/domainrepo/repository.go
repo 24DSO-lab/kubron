@@ -30,6 +30,15 @@ type Config struct {
 	Clock    engine.Clock
 	// Boundary is the optional single atomic PostgreSQL dispatch boundary (Phase 6).
 	Boundary run.AtomicDispatchBoundaryRepository
+	// RunTerminal, when set, is called with every Run observed in a terminal state by AdvanceRun
+	// (including repeated calls, which heal an earlier failed call). It releases Run-level held
+	// Budget capacity. A Run is terminal only when no Step is Unknown, so the outcome is reliable.
+	RunTerminal RunTerminalSettler
+}
+
+// RunTerminalSettler settles Run-level Budget reservations of a terminal Run, idempotently.
+type RunTerminalSettler interface {
+	SettleTerminalRun(context.Context, engine.Run) error
 }
 
 type Repository struct{ c Config }
