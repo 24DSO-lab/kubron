@@ -122,13 +122,27 @@ func (b *AttemptBudget) SettleAttempt(ctx context.Context, s engine.AttemptBudge
 			if attemptBound && k.Dimension == autonomy.BudgetActionAttempts {
 				selected = append(selected, k)
 			}
+		case guardrails.SettlementUnknown:
+			// The Action attempt is charged at the dispatch boundary, while a held Run-level
+			// capacity reservation must become HeldUnknown until the external result is known.
+			if (attemptBound && k.Dimension == autonomy.BudgetActionAttempts) || (runLevel && k.Dimension == autonomy.BudgetConcurrentRuns) {
+				selected = append(selected, k)
+			}
+		case guardrails.SettlementReconciledDispatched:
+			// A reliable reconciliation turns the held Run slot into Consumed. It still stays
+			// held until the Run is terminal; only then can SettlementRunTerminal release it.
+			if (attemptBound && k.Dimension == autonomy.BudgetActionAttempts) ||
+				(s.Reconciled && runLevel && k.Dimension == autonomy.BudgetConcurrentRuns) {
+				selected = append(selected, k)
+			}
 		case guardrails.SettlementRunTerminal:
 			if runLevel {
 				selected = append(selected, k)
 			}
 		default:
 			// Attempt-level settlements only release attempt-bound reservations.
-			// Run-level reservations are released exclusively by SettlementRunTerminal.
+			// Run-level reservations are settled only for Unknown, reliable reconciliation,
+			// or RunTerminal; none of those paths refund them before the Run is terminal.
 			if attemptBound && k.Dimension == autonomy.BudgetActionAttempts {
 				selected = append(selected, k)
 			}
