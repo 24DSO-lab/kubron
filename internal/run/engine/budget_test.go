@@ -44,14 +44,6 @@ func (b *fakeBudget) SettleAttempt(_ context.Context, s AttemptBudgetSettlement)
 	return nil
 }
 
-func (b *fakeBudget) kinds() []guardrails.SettlementKind {
-	var out []guardrails.SettlementKind
-	for _, s := range b.settled {
-		out = append(out, s.Kind)
-	}
-	return out
-}
-
 func budgetFixture(t *testing.T, a *fakeAtomic, b *fakeBudget) *fixture {
 	t.Helper()
 	f := atomicFixture(t, a)
