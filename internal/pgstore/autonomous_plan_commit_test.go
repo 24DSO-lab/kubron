@@ -245,7 +245,7 @@ func TestAutonomousPlanRejectsFactsThatDoNotRestateTheVerifiedContext(t *testing
 		"fencing epoch":            func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.FencingEpoch++ },
 		"trigger":                  func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.ID = "trg-other" },
 		"processor":                func(f *plan.AutonomousPlanFacts) { f.Autonomous.ProcessorPrincipal.ID = "processor-other" },
-		"source principal kind":    func(f *plan.AutonomousPlanFacts) { f.Autonomous.SourcePrincipal.Kind = "service" },
+		"source principal kind":    func(f *plan.AutonomousPlanFacts) { f.Autonomous.SourcePrincipal.Kind = string(identity.PrincipalTeam) },
 		"processor principal kind": func(f *plan.AutonomousPlanFacts) { f.Autonomous.ProcessorPrincipal.Kind = "system" },
 		"trigger event type":       func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.EventType = "other.event" },
 		"trigger correlation id":   func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.CorrelationID = "corr-other" },
