@@ -21,6 +21,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -1237,6 +1238,52 @@ func validatePlanTargetSnapshot(ctx context.Context, tx pgx.Tx, owner plan.Owner
 }
 
 func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest) (plan.CommitReceipt, error) {
+	// An Autonomous Plan is created only through CommitAutonomousPlan, which re-validates the
+	// trigger processing context in the same transaction. A generic commit can never persist one.
+	if req.Plan.Payload.Autonomous != nil || req.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	return r.commitPlan(ctx, req, nil)
+}
+
+// CommitAutonomousPlan commits an Autonomous Plan. Inside the one transaction that holds the
+// Organization fence and writes the Plan it re-validates the processing context (Source state and
+// SourceRevision, MappingDigest, receipt, fencing epoch, processor principal) via
+// TriggerBackend.ValidateProcessingContextTx and proves the Plan provenance restates it.
+func (r *PlanRepository) CommitAutonomousPlan(ctx context.Context, req plan.AutonomousCommitRequest) (plan.CommitReceipt, error) {
+	a := req.Plan.Payload.Autonomous
+	if r == nil || r.s == nil || a == nil || req.Plan.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous {
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	return r.commitPlan(ctx, req.CommitRequest, &req.Processing)
+}
+
+// bindPlanToProcessing proves that the committed provenance is exactly the verified context.
+func bindPlanToProcessing(p plan.Plan, processing trigger.ProcessingContext) error {
+	a, r := p.Payload.Autonomous, processing.Receipt()
+	if a == nil || a.Source.ID != r.SourceID || a.Source.Type != r.SourceType || a.Source.OrganizationID != r.OrganizationID ||
+		a.Source.Revision != r.SourceRevision || a.Source.MappingDigest != processing.MappingDigest() ||
+		a.Trigger.ID != r.TriggerID || a.Trigger.PayloadDigest != r.PayloadDigest || a.Receipt.ID != r.ID ||
+		a.Receipt.FencingEpoch != processing.FencingEpoch() || a.SourcePrincipal.ID != r.SourcePrincipal.ID ||
+		p.Owner.OrganizationID != r.OrganizationID {
+		return plan.ErrConflict
+	}
+	return nil
+}
+
+func processingError(err error) error {
+	switch {
+	case errors.Is(err, trigger.ErrSourceDisabled):
+		return plan.ErrForbidden
+	case errors.Is(err, trigger.ErrConflict):
+		return plan.ErrConflict
+	case errors.Is(err, trigger.ErrInvalid):
+		return plan.ErrInvalid
+	}
+	return plan.ErrUnavailable
+}
+
+func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest, processing *trigger.ProcessingContext) (plan.CommitReceipt, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil ||
 		req.Plan.Validate() != nil || !req.Plan.Owner.Equal(req.Owner) ||
 		!validPlanIdempotencyKey(req.IdempotencyKey) || !validPlanDigest(req.RequestDigest) || req.AuditEventID == "" ||
@@ -1310,6 +1357,14 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	// must not invalidate an already committed idempotency receipt.
 	if fence != req.ExpectedRevisions.FenceRevision {
 		return plan.CommitReceipt{}, plan.ErrConflict
+	}
+	if processing != nil {
+		if err = bindPlanToProcessing(req.Plan, *processing); err != nil {
+			return plan.CommitReceipt{}, err
+		}
+		if err = r.s.TriggerBackend().ValidateProcessingContextTx(ctx, tx, *processing); err != nil {
+			return plan.CommitReceipt{}, processingError(err)
+		}
 	}
 	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return plan.CommitReceipt{}, err
@@ -1703,3 +1758,5 @@ func (r *PlanRepository) ListApprovals(ctx context.Context, owner plan.OwnerScop
 func (r *PlanRepository) String() string {
 	return fmt.Sprintf("PostgreSQL PlanRepository(%p)", r.s)
 }
+
+var _ plan.AutonomousCommitRepository = (*PlanRepository)(nil)

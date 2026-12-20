@@ -1,0 +1,218 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package plan
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/trigger"
+)
+
+// AutonomousFactsRequest is the only input of the Autonomous facts resolver: the verified,
+// immutable processing context of a durable Trigger receipt (Lane A) and the processor principal
+// injected by server composition. Nothing in it is a permission, capability or Action input.
+type AutonomousFactsRequest struct {
+	Owner      OwnerScope
+	Processing trigger.ProcessingContext
+	Processor  PrincipalProvenance
+}
+
+// AutonomousPlanFacts are the server-resolved facts of one Autonomous Plan. The resolver is owned
+// by Lane A (Source/mapping/target resolution) and Lane E composition (Policy, Budget and Time
+// Window facts). It must derive everything from server-side state; it never reads the trigger
+// payload and never returns more than one Action or one exact target.
+type AutonomousPlanFacts struct {
+	TrustedPlanFacts
+	Operation OperationRef
+	Inputs    []ActionInput
+}
+
+type AutonomousFactsResolver interface {
+	ResolveAutonomousPlanFacts(context.Context, AutonomousFactsRequest) (AutonomousPlanFacts, error)
+}
+
+// AutonomousCommitRequest is a CommitRequest together with the processing context whose
+// provenance the repository must re-validate inside the same transaction as the Plan insert.
+type AutonomousCommitRequest struct {
+	CommitRequest
+	Processing trigger.ProcessingContext
+}
+
+// AutonomousCommitRepository persists an Autonomous Plan. Implementations must hold the
+// Organization fence, validate the processing context (Source, SourceRevision, MappingDigest,
+// receipt, fencing epoch, processor principal) and the revision vector, and write the Plan and its
+// idempotency record in one transaction.
+type AutonomousCommitRepository interface {
+	CommitAutonomousPlan(context.Context, AutonomousCommitRequest) (CommitReceipt, error)
+}
+
+type AutonomousServiceDeps struct {
+	Drafts            DraftRepository
+	Commits           CommitRepository
+	AutonomousCommits AutonomousCommitRepository
+	Catalog           CatalogReader
+	Facts             AutonomousFactsResolver
+	Audit             CriticalAudit
+	Clock             ServiceClock
+}
+
+// AutonomousService creates Autonomous Plans through the same Draft → Commit pipeline as
+// interactive Plans: same Draft repository, catalog normalization, payload validation, digest and
+// canonicalization, approval binding, revision vector, expiry, idempotency and Critical Audit.
+// It adds only the trusted source of facts and the transaction-bound provenance check.
+type AutonomousService struct {
+	base  *Service
+	auto  AutonomousCommitRepository
+	facts AutonomousFactsResolver
+}
+
+func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
+	if d.Drafts == nil || d.Commits == nil || d.AutonomousCommits == nil || d.Catalog == nil || d.Facts == nil || d.Audit == nil {
+		return nil, invalid("autonomous_service_dependencies")
+	}
+	if d.Clock == nil {
+		d.Clock = time.Now
+	}
+	// access is intentionally nil: the interactive Authorizer is never consulted. Authority comes
+	// from the verified processing context and the processor principal of server composition.
+	base := &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, audit: d.Audit, clock: d.Clock}
+	return &AutonomousService{base: base, auto: d.AutonomousCommits, facts: d.Facts}, nil
+}
+
+// AutonomousPlanCommand is an internal server-side command. There is no RPC shape for it.
+type AutonomousPlanCommand struct {
+	Owner      OwnerScope
+	Processing trigger.ProcessingContext
+	// Processor is the trusted processor principal from server composition, never from a request.
+	Processor PrincipalProvenance
+}
+
+func (c AutonomousPlanCommand) validate() error {
+	r := c.Processing.Receipt()
+	if c.Owner.Validate() != nil || c.Processor.validate() != nil || r.ValidateSnapshot() != nil ||
+		r.State != trigger.ReceiptProcessing || r.FencingEpoch == 0 || r.FencingEpoch != c.Processing.FencingEpoch() ||
+		r.OrganizationID != c.Owner.OrganizationID || r.ID != trigger.ReceiptID(r.OrganizationID, r.SourceID, r.TriggerID) ||
+		c.Processing.MappingDigest() != r.MappingDigest {
+		return invalid("autonomous_plan_command")
+	}
+	return nil
+}
+
+func receiptKey(prefix string, owner OwnerScope, receiptID string) string {
+	sum := sha256.Sum256([]byte(owner.OrganizationID + "\x00" + owner.TeamID + "\x00" + receiptID))
+	return prefix + "-" + hex.EncodeToString(sum[:16])
+}
+
+// CreateAutonomousPlan resolves trusted facts, stores (or refreshes) the one Draft of this
+// receipt, and commits it. A trigger yields at most one Plan: the Draft ID and the commit
+// idempotency key are derived from the tenant-scoped receipt ID, so a redelivery or a crash
+// between Commit and receipt completion returns the original Plan.
+func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c AutonomousPlanCommand) (Plan, error) {
+	if err := c.validate(); err != nil {
+		return Plan{}, err
+	}
+	receipt := c.Processing.Receipt()
+	owner := c.Owner
+	actor := ActorRef{Kind: c.Processor.Kind, ID: c.Processor.ID}
+	draftID := receiptKey("adr", owner, receipt.ID)
+	commitKey := receiptKey("acm", owner, receipt.ID)
+
+	// A committed Plan of this receipt is returned as is (idempotent replay), after the same audit
+	// confirmation as any replayed commit. Facts are not re-resolved: they may legitimately have
+	// moved on, and a committed Plan is immutable.
+	if prior, err := s.base.commits.GetCommitByIdempotency(ctx, owner, commitKey); err == nil {
+		if !boundToReceipt(prior.Plan, c) {
+			return Plan{}, ErrConflict
+		}
+		if err := s.base.confirmAudit(ctx, prior.AuditEventID, prior.Plan); err != nil {
+			return Plan{}, err
+		}
+		return prior.Plan, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return Plan{}, ErrUnavailable
+	}
+
+	facts, err := s.facts.ResolveAutonomousPlanFacts(ctx, AutonomousFactsRequest{Owner: owner, Processing: c.Processing, Processor: c.Processor})
+	if err != nil {
+		return Plan{}, normalize(err)
+	}
+	if err := checkFactsAgainstProcessing(facts, c); err != nil {
+		return Plan{}, err
+	}
+	op, catalogVersion, err := s.base.catalog.NormalizeOperation(ctx, facts.Operation, facts.Inputs)
+	if err != nil {
+		return Plan{}, normalize(err)
+	}
+	payload := Payload{Operation: op, CatalogVersion: catalogVersion, CanonicalizationVersion: CanonicalizationVersion}
+	facts.apply(&payload)
+	if err := payload.Validate(); err != nil {
+		return Plan{}, err
+	}
+	payload = payload.canonical()
+	now := s.base.clock().UTC().Truncate(time.Microsecond)
+
+	d, err := s.base.drafts.GetDraft(ctx, owner, draftID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		d = Draft{ID: draftID, Owner: owner, Revision: 1, Payload: payload, UpdatedAt: now}
+		if err := s.base.drafts.CreateDraft(ctx, d); err != nil {
+			if !errors.Is(err, ErrConflict) {
+				return Plan{}, normalize(err)
+			}
+			// A concurrent delivery of the same receipt created it first: use that Draft.
+			if d, err = s.base.drafts.GetDraft(ctx, owner, draftID); err != nil {
+				return Plan{}, normalize(err)
+			}
+		}
+	case err != nil:
+		return Plan{}, normalize(err)
+	}
+	if d.Revision == 0 || !d.Owner.Equal(owner) || d.Payload.Autonomous == nil || d.Payload.Autonomous.Receipt.ID != receipt.ID {
+		return Plan{}, ErrConflict
+	}
+	if same, derr := PayloadDigest(d.Payload); derr != nil {
+		return Plan{}, derr
+	} else if want, _ := PayloadDigest(payload); same != want {
+		// Facts moved since the Draft was written (for example a newer revision vector): refresh
+		// it through the Draft repository's CAS rather than committing stale facts.
+		next := Draft{ID: d.ID, Owner: owner, Revision: d.Revision + 1, Payload: payload, UpdatedAt: now}
+		if d, err = s.base.drafts.UpdateDraft(ctx, owner, d.ID, d.Revision, next); err != nil {
+			return Plan{}, normalize(err)
+		}
+	}
+	commit := func(ctx context.Context, req CommitRequest) (CommitReceipt, error) {
+		return s.auto.CommitAutonomousPlan(ctx, AutonomousCommitRequest{CommitRequest: req, Processing: c.Processing})
+	}
+	return s.base.commitDraft(ctx, actor, owner, d.ID, d.Revision, commitKey, commit)
+}
+
+func boundToReceipt(p Plan, c AutonomousPlanCommand) bool {
+	a := p.Payload.Autonomous
+	r := c.Processing.Receipt()
+	return a != nil && p.Owner.Equal(c.Owner) && a.Receipt.ID == r.ID && a.Trigger.ID == r.TriggerID && a.Source.ID == r.SourceID
+}
+
+// checkFactsAgainstProcessing proves that the facts restate the verified processing context: a
+// resolver cannot bind the Plan to another Source, SourceRevision, mapping, receipt, fencing
+// epoch, tenant, trigger or processor.
+func checkFactsAgainstProcessing(f AutonomousPlanFacts, c AutonomousPlanCommand) error {
+	a := f.Autonomous
+	r := c.Processing.Receipt()
+	if a == nil || !f.Owner.Equal(c.Owner) || f.Provenance.TriggerKind != TriggerKindAutonomous ||
+		f.Provenance.Initiator != (ActorRef{Kind: c.Processor.Kind, ID: c.Processor.ID}) {
+		return ErrForbidden
+	}
+	if a.Source.ID != r.SourceID || a.Source.Type != r.SourceType || a.Source.OrganizationID != r.OrganizationID ||
+		a.Source.Revision != r.SourceRevision || a.Source.MappingDigest != c.Processing.MappingDigest() ||
+		a.Trigger.ID != r.TriggerID || a.Trigger.PayloadDigest != r.PayloadDigest || a.Trigger.CorrelationID != r.CorrelationID ||
+		a.Receipt.ID != r.ID || a.Receipt.FencingEpoch != r.FencingEpoch || a.Receipt.State != string(r.State) ||
+		a.ProcessorPrincipal != c.Processor || a.SourcePrincipal.ID != r.SourcePrincipal.ID {
+		return ErrForbidden
+	}
+	return nil
+}
