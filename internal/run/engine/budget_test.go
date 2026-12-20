@@ -45,8 +45,6 @@ func (b *fakeBudget) ReserveAttempt(_ context.Context, r AttemptBudgetRequest) (
 	return []guardrails.ReservationKey{k}, nil
 }
 
-
-
 func budgetFixture(t *testing.T, a *fakeAtomic, b *fakeBudget) *fixture {
 	t.Helper()
 	f := atomicFixture(t, a)
@@ -222,7 +220,6 @@ func TestEngineAutonomousPlanWithoutBudgetLifecycleIsBlocked(t *testing.T) {
 		t.Fatalf("autonomous without Budget must be blocked: %v", err)
 	}
 }
-
 
 // TestEngineSettlementErrorIsPropagatedNotSwallowed verifies that settlement failures
 // are returned to the caller instead of being silently ignored. A failed settlement must

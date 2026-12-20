@@ -239,21 +239,21 @@ func TestAutonomousPlanRejectsStaleFencingEpoch(t *testing.T) {
 
 func TestAutonomousPlanRejectsFactsThatDoNotRestateTheVerifiedContext(t *testing.T) {
 	cases := map[string]func(*plan.AutonomousPlanFacts){
-		"source revision": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
-		"mapping digest":  func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.MappingDigest = plan.Digest([]byte("other")) },
-		"receipt":         func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.ID = "rcpt-other" },
-		"fencing epoch":   func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.FencingEpoch++ },
-		"trigger":         func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.ID = "trg-other" },
-		"processor":       func(f *plan.AutonomousPlanFacts) { f.Autonomous.ProcessorPrincipal.ID = "processor-other" },
-		"source principal kind": func(f *plan.AutonomousPlanFacts) { f.Autonomous.SourcePrincipal.Kind = "service" },
+		"source revision":          func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
+		"mapping digest":           func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.MappingDigest = plan.Digest([]byte("other")) },
+		"receipt":                  func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.ID = "rcpt-other" },
+		"fencing epoch":            func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.FencingEpoch++ },
+		"trigger":                  func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.ID = "trg-other" },
+		"processor":                func(f *plan.AutonomousPlanFacts) { f.Autonomous.ProcessorPrincipal.ID = "processor-other" },
+		"source principal kind":    func(f *plan.AutonomousPlanFacts) { f.Autonomous.SourcePrincipal.Kind = "service" },
 		"processor principal kind": func(f *plan.AutonomousPlanFacts) { f.Autonomous.ProcessorPrincipal.Kind = "system" },
-		"trigger event type":    func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.EventType = "other.event" },
-		"trigger correlation id": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.CorrelationID = "corr-other" },
-		"receipt state":         func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.State = "closed" },
-		"trigger event version": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.EventVersion = 999 },
-		"initiator":             func(f *plan.AutonomousPlanFacts) { f.Provenance.Initiator = plan.ActorRef{Kind: "user", ID: "someone"} },
-		"tenant":          func(f *plan.AutonomousPlanFacts) { f.Owner.OrganizationID = "org-other" },
-		"source org":      func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.OrganizationID = "org-other" },
+		"trigger event type":       func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.EventType = "other.event" },
+		"trigger correlation id":   func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.CorrelationID = "corr-other" },
+		"receipt state":            func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.State = "closed" },
+		"trigger event version":    func(f *plan.AutonomousPlanFacts) { f.Autonomous.Trigger.EventVersion = 999 },
+		"initiator":                func(f *plan.AutonomousPlanFacts) { f.Provenance.Initiator = plan.ActorRef{Kind: "user", ID: "someone"} },
+		"tenant":                   func(f *plan.AutonomousPlanFacts) { f.Owner.OrganizationID = "org-other" },
+		"source org":               func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.OrganizationID = "org-other" },
 	}
 	for name, tamper := range cases {
 		t.Run(name, func(t *testing.T) {
