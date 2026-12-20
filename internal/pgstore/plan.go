@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1265,7 +1266,22 @@ func bindPlanToProcessing(p plan.Plan, processing trigger.ProcessingContext) err
 		a.Source.Revision != r.SourceRevision || a.Source.MappingDigest != processing.MappingDigest() ||
 		a.Trigger.ID != r.TriggerID || a.Trigger.PayloadDigest != r.PayloadDigest || a.Receipt.ID != r.ID ||
 		a.Receipt.FencingEpoch != processing.FencingEpoch() || a.SourcePrincipal.ID != r.SourcePrincipal.ID ||
-		p.Owner.OrganizationID != r.OrganizationID {
+		p.Owner.OrganizationID != r.OrganizationID ||
+		// Source principal kind must match the verified receipt principal.
+		a.SourcePrincipal.Kind != string(r.SourcePrincipal.Kind) ||
+		// Processor principal must match the verified processing principal.
+		a.ProcessorPrincipal.Kind != string(processing.SourcePrincipal().Kind) ||
+		a.ProcessorPrincipal.ID != processing.SourcePrincipal().ID ||
+		// Trigger immutable metadata must match the verified context.
+		a.Trigger.EventType != r.EventType ||
+		a.Trigger.CorrelationID != r.CorrelationID ||
+		// Receipt state must match the verified receipt.
+		a.Receipt.State != string(r.State) {
+		return plan.ErrConflict
+	}
+	// Trigger EventVersion is uint32 in provenance, string in receipt: parse and compare.
+	evVersion, err := strconv.ParseUint(r.EventVersion, 10, 32)
+	if err != nil || uint32(evVersion) != a.Trigger.EventVersion {
 		return plan.ErrConflict
 	}
 	return nil

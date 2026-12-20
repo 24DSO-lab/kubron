@@ -72,7 +72,9 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 		}
 		finalized, ferr := e.deps.Repository.FinalizeRecoveredOutcome(ctx, finalize)
 		if ferr == nil {
-			e.settleVerifiedBudget(ctx, claim, finalized, true)
+			if berr := e.settleVerifiedBudget(ctx, claim, finalized, true); berr != nil {
+				return finalized, berr
+			}
 		}
 		return finalized, ferr
 	}
@@ -154,7 +156,9 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 	if ferr == nil {
 		// A definitive outcome from the existing reconciliation flow: only now may held
 		// capacity be settled and, if the Run is terminal, released.
-		e.settleVerifiedBudget(ctx, claim, finalized, true)
+		if berr := e.settleVerifiedBudget(ctx, claim, finalized, true); berr != nil {
+			return finalized, berr
+		}
 	}
 	return finalized, ferr
 }
@@ -165,7 +169,9 @@ func (e *Engine) reconcileUnknown(ctx context.Context, c Claim, worker, reason s
 	if err != nil {
 		return Step{}, err
 	}
-	e.holdUnknownBudget(ctx, c, step, reason)
+	if berr := e.holdUnknownBudget(ctx, c, step, reason); berr != nil {
+		return Step{}, berr
+	}
 	return step, fmt.Errorf("%w: %s", ErrUnknown, reason)
 }
 func matchesOutcome(o audit.CriticalOutcome, p VerifiedOutcome) bool {

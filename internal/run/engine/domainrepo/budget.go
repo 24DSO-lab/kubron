@@ -127,7 +127,9 @@ func (b *AttemptBudget) SettleAttempt(ctx context.Context, s engine.AttemptBudge
 				selected = append(selected, k)
 			}
 		default:
-			if attemptBound || runLevel {
+			// Attempt-level settlements only release attempt-bound reservations.
+			// Run-level reservations are released exclusively by SettlementRunTerminal.
+			if attemptBound && k.Dimension == autonomy.BudgetActionAttempts {
 				selected = append(selected, k)
 			}
 		}

@@ -17,10 +17,16 @@ import (
 // fakeBudget records every call of the Engine into the Budget lifecycle.
 type fakeBudget struct {
 	reserveErr error
+	settleErr  error
 	// mutate lets a test return a reservation that belongs to another Attempt/Action/Plan/tenant.
 	mutate   func(*guardrails.ReservationKey)
 	reserved []AttemptBudgetRequest
 	settled  []AttemptBudgetSettlement
+}
+
+func (b *fakeBudget) SettleAttempt(_ context.Context, s AttemptBudgetSettlement) error {
+	b.settled = append(b.settled, s)
+	return b.settleErr
 }
 
 func (b *fakeBudget) ReserveAttempt(_ context.Context, r AttemptBudgetRequest) ([]guardrails.ReservationKey, error) {
@@ -39,10 +45,7 @@ func (b *fakeBudget) ReserveAttempt(_ context.Context, r AttemptBudgetRequest) (
 	return []guardrails.ReservationKey{k}, nil
 }
 
-func (b *fakeBudget) SettleAttempt(_ context.Context, s AttemptBudgetSettlement) error {
-	b.settled = append(b.settled, s)
-	return nil
-}
+
 
 func budgetFixture(t *testing.T, a *fakeAtomic, b *fakeBudget) *fixture {
 	t.Helper()
@@ -217,5 +220,67 @@ func TestEngineAutonomousPlanWithoutBudgetLifecycleIsBlocked(t *testing.T) {
 	_, err = f.engine.reserveAttemptBudget(context.Background(), Claim{Plan: p}, Step{}, Attempt{}, DispatchTrust{})
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("autonomous without Budget must be blocked: %v", err)
+	}
+}
+
+
+// TestEngineSettlementErrorIsPropagatedNotSwallowed verifies that settlement failures
+// are returned to the caller instead of being silently ignored. A failed settlement must
+// not change the execution outcome, but the error must surface so recovery can retry.
+func TestEngineSettlementErrorIsPropagatedNotSwallowed(t *testing.T) {
+	a := &fakeAtomic{commitFirst: true, kind: AtomicBoundaryFresh}
+	b := &fakeBudget{settleErr: errors.New("budget settlement unavailable")}
+	f := budgetFixture(t, a, b)
+	_, err := f.engine.ExecuteNext(context.Background(), f.request)
+	if err == nil {
+		t.Fatal("settlement error was swallowed, expected error")
+	}
+	if !strings.Contains(err.Error(), "budget settlement unavailable") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// TestEngineReleaseUndispatchedBudgetPropagatesSettlementError verifies that a
+// SettlementPreDispatchBlocked failure is surfaced to the boundary caller.
+func TestEngineReleaseUndispatchedBudgetPropagatesSettlementError(t *testing.T) {
+	a := &fakeAtomic{commitFirst: false, kind: AtomicBoundaryFresh}
+	b := &fakeBudget{settleErr: errors.New("pre-dispatch release failed")}
+	f := budgetFixture(t, a, b)
+	claim := Claim{Plan: f.repo.plan, Run: Run{ID: f.request.RunID, Owner: f.request.Owner}, Step: f.repo.step}
+	step := f.repo.step
+	attempt := Attempt{ID: "attempt-1"}
+	err := f.engine.releaseUndispatchedBudget(context.Background(), claim, step, attempt.ID, "test_reason")
+	if err == nil {
+		t.Fatal("releaseUndispatchedBudget did not propagate settlement error")
+	}
+}
+
+// TestEngineHoldUnknownBudgetPropagatesSettlementError verifies that a
+// SettlementUnknown failure is surfaced to the unknown-path caller.
+func TestEngineHoldUnknownBudgetPropagatesSettlementError(t *testing.T) {
+	a := &fakeAtomic{commitFirst: true, kind: AtomicBoundaryFresh}
+	b := &fakeBudget{settleErr: errors.New("hold unknown failed")}
+	f := budgetFixture(t, a, b)
+	claim := Claim{Plan: f.repo.plan, Run: Run{ID: f.request.RunID, Owner: f.request.Owner}, Step: f.repo.step}
+	step := f.repo.step
+	step.LastAttemptID = "attempt-1"
+	err := f.engine.holdUnknownBudget(context.Background(), claim, step, "test_reason")
+	if err == nil {
+		t.Fatal("holdUnknownBudget did not propagate settlement error")
+	}
+}
+
+// TestEngineSettleVerifiedBudgetPropagatesSettlementError verifies that a verified
+// outcome settlement failure is surfaced to the outcome-path caller.
+func TestEngineSettleVerifiedBudgetPropagatesSettlementError(t *testing.T) {
+	a := &fakeAtomic{commitFirst: true, kind: AtomicBoundaryFresh}
+	b := &fakeBudget{settleErr: errors.New("verified settlement failed")}
+	f := budgetFixture(t, a, b)
+	claim := Claim{Plan: f.repo.plan, Run: Run{ID: f.request.RunID, Owner: f.request.Owner}, Step: f.repo.step}
+	step := f.repo.step
+	step.LastAttemptID = "attempt-1"
+	err := f.engine.settleVerifiedBudget(context.Background(), claim, step, false)
+	if err == nil {
+		t.Fatal("settleVerifiedBudget did not propagate settlement error")
 	}
 }

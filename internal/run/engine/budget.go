@@ -115,38 +115,41 @@ func sameKeySet(a, b []guardrails.ReservationKey) bool {
 	return true
 }
 
-func (e *Engine) settleBudget(ctx context.Context, c Claim, stepID, attemptID string, s AttemptBudgetSettlement) {
+func (e *Engine) settleBudget(ctx context.Context, c Claim, stepID, attemptID string, s AttemptBudgetSettlement) error {
 	if e.deps.Budget == nil || attemptID == "" {
-		return
+		return nil
 	}
 	s.Owner, s.RunID, s.StepID, s.AttemptID, s.PlanID, s.PlanDigest = c.Run.Owner, c.Run.ID, stepID, attemptID, c.Plan.ID, c.Plan.Digest
 	// A settlement failure never changes the execution outcome and never triggers a second
 	// dispatch. The reservation simply stays in its conservative state (Reserved, Consumed or
 	// HeldUnknown) until the idempotent settlement is repeated by recovery.
-	_ = e.deps.Budget.SettleAttempt(context.WithoutCancel(ctx), s)
+	return e.deps.Budget.SettleAttempt(context.WithoutCancel(ctx), s)
 }
 
 // releaseUndispatchedBudget settles a reservation after a definitive pre-dispatch denial. The
 // boundary transaction rolled back, so the reservation is still Reserved and is released without
 // any consumption.
-func (e *Engine) releaseUndispatchedBudget(ctx context.Context, c Claim, step Step, attemptID, reason string) {
-	e.settleBudget(ctx, c, step.ID, attemptID, AttemptBudgetSettlement{
+func (e *Engine) releaseUndispatchedBudget(ctx context.Context, c Claim, step Step, attemptID, reason string) error {
+	return e.settleBudget(ctx, c, step.ID, attemptID, AttemptBudgetSettlement{
 		Kind: guardrails.SettlementPreDispatchBlocked, EvidenceRef: "engine:" + reason, ProvesNotDispatched: true})
 }
 
 // holdUnknownBudget records an ambiguous external outcome: the consumed Action attempt stays
 // consumed and every held dimension of the Attempt becomes HeldUnknown. Never released here.
-func (e *Engine) holdUnknownBudget(ctx context.Context, c Claim, step Step, reason string) {
-	e.settleBudget(ctx, c, step.ID, step.LastAttemptID, AttemptBudgetSettlement{Kind: guardrails.SettlementUnknown, EvidenceRef: "engine:" + reason})
+func (e *Engine) holdUnknownBudget(ctx context.Context, c Claim, step Step, reason string) error {
+	return e.settleBudget(ctx, c, step.ID, step.LastAttemptID, AttemptBudgetSettlement{Kind: guardrails.SettlementUnknown, EvidenceRef: "engine:" + reason})
 }
 
 // settleVerifiedBudget settles a definitive, verified outcome (success or failure). The consumed
 // Action attempt is never refunded.
-func (e *Engine) settleVerifiedBudget(ctx context.Context, c Claim, step Step, reconciled bool) {
-	e.settleBudget(ctx, c, step.ID, step.LastAttemptID, AttemptBudgetSettlement{
-		Kind: kindForOutcome(reconciled), EvidenceRef: "engine:outcome_verified", Reconciled: reconciled})
+func (e *Engine) settleVerifiedBudget(ctx context.Context, c Claim, step Step, reconciled bool) error {
+	if err := e.settleBudget(ctx, c, step.ID, step.LastAttemptID, AttemptBudgetSettlement{
+		Kind: kindForOutcome(reconciled), EvidenceRef: "engine:outcome_verified", Reconciled: reconciled}); err != nil {
+		return err
+	}
 	// Run-level held capacity is released where the Run actually becomes terminal
 	// (domainrepo.Repository.AdvanceRun), never here: a Step outcome does not end a Run.
+	return nil
 }
 
 func kindForOutcome(reconciled bool) guardrails.SettlementKind {
