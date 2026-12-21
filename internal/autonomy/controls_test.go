@@ -486,8 +486,29 @@ func (a *fakeAudit) GetIntent(_ context.Context, _ string, eventID string) (audi
 	}
 	return audit.CriticalIntent{}, audit.ErrCriticalNotFound
 }
-func (a *fakeAudit) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
-	return nil, nil
+func (a *fakeAudit) ListPending(_ context.Context, org string, limit int) ([]audit.CriticalIntent, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]audit.CriticalIntent, 0, limit)
+	for _, in := range a.intents {
+		if in.OrgID != org {
+			continue
+		}
+		found := false
+		for _, outcome := range a.outcomes {
+			if outcome.EventID == in.EventID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, in)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 type fakeAccess struct {
@@ -563,6 +584,14 @@ func (m *memSwitches) ByEvent(_ context.Context, _ KillSwitchScope, id string) (
 func (m *memSwitches) History(context.Context, KillSwitchScope, uint64, int) ([]KillSwitchRecord, error) {
 	return nil, nil
 }
+func (m *memSwitches) ScopeByAuditEvent(_ context.Context, eventID string) (KillSwitchScope, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.byEvent[eventID]; ok {
+		return rec.Scope, nil
+	}
+	return KillSwitchScope{}, ErrNotFound
+}
 
 type noRollouts struct{}
 
@@ -626,6 +655,33 @@ func TestDisableOutcomeUnknownCanBeReconciledWithoutRepeatingMutation(t *testing
 	}
 	if st.applied != 2 {
 		t.Fatalf("reconciliation repeated the Kill Switch mutation: applied=%d", st.applied)
+	}
+}
+
+func TestPendingKillSwitchDisableAuditIsReconciledByEvent(t *testing.T) {
+	s, st, au, _ := newTestService(t)
+	globalScope := KillSwitchScope{Kind: KillScopeGlobal, DeploymentID: testDep}
+	if _, err := s.SetKillSwitch(context.Background(), opUser, globalScope, true, 0, "incident"); err != nil {
+		t.Fatal(err)
+	}
+	au.failOutcome = true
+	if _, err := s.SetKillSwitch(context.Background(), opUser, globalScope, false, 1, "resolved"); !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("disable with unknown audit result = %v", err)
+	}
+	if count, err := s.ReconcilePendingKillSwitchDisables(context.Background(), 100); count != 0 || !errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("reconcile while audit unavailable = (%d, %v)", count, err)
+	}
+	au.mu.Lock()
+	au.failOutcome = false
+	au.mu.Unlock()
+	count, err := s.ReconcilePendingKillSwitchDisables(context.Background(), 100)
+	if err != nil || count != 1 {
+		t.Fatalf("reconcile pending disable = (%d, %v)", count, err)
+	}
+	rec, _ := st.Read(context.Background(), globalScope)
+	out, err := au.GetOutcome(context.Background(), "org-ops", rec.AuditEventID)
+	if err != nil || out.Result != audit.CriticalSucceeded || out.ResourceRevision != rec.Revision {
+		t.Fatalf("reconciled outcome: %+v %v", out, err)
 	}
 }
 
