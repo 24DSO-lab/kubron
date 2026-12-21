@@ -97,6 +97,16 @@ func checkAccessToken(c Connection, t *oauth2.Token) (token, error) {
 		// A three-part token is treated as a JWT. Malformed JWTs must not fall
 		// through as opaque tokens: that would bypass the local issuer/audience
 		// defense-in-depth checks.
+		if parts[0] == "" || parts[2] == "" {
+			return token{}, ErrSignInFailed
+		}
+		header, err := base64.RawURLEncoding.DecodeString(parts[0])
+		var metadata struct {
+			Algorithm string `json:"alg"`
+		}
+		if err != nil || json.Unmarshal(header, &metadata) != nil || metadata.Algorithm == "" || strings.EqualFold(metadata.Algorithm, "none") {
+			return token{}, ErrSignInFailed
+		}
 		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 		if err != nil {
 			return token{}, ErrSignInFailed
