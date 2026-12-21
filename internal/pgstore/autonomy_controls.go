@@ -326,6 +326,36 @@ func (r *KillSwitchRepository) Read(ctx context.Context, scope autonomy.KillSwit
 }
 
 // ByEvent реализует autonomy.KillSwitchStore.
+// ScopeByAuditEvent resolves the authoritative scope of a committed Kill Switch history row.
+// The Critical Audit Organization filter prevents cross-tenant event probing.
+func (r *KillSwitchRepository) ScopeByAuditEvent(ctx context.Context, eventID string) (autonomy.KillSwitchScope, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || !identity.ValidID(eventID) || ctx.Err() != nil {
+		return autonomy.KillSwitchScope{}, autonomy.ErrInvalid
+	}
+	var scope autonomy.KillSwitchScope
+	var kind string
+	var version int64
+	err := r.s.pool.QueryRow(ctx, `
+		SELECT k.scope_kind, k.deployment_id, k.organization_id, k.cluster_id, k.action_id, k.action_version
+		FROM autonomy_kill_switch_history h
+		JOIN autonomy_kill_switches k ON k.scope_key = h.scope_key
+		JOIN critical_intents i ON i.event_id = h.audit_event_id AND i.org_id = $1
+		WHERE h.audit_event_id = $2`, r.s.orgID, eventID).Scan(
+		&kind, &scope.DeploymentID, &scope.OrganizationID, &scope.ClusterID, &scope.ActionID, &version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return autonomy.KillSwitchScope{}, autonomy.ErrNotFound
+	}
+	if err != nil || version < 0 {
+		return autonomy.KillSwitchScope{}, autonomy.ErrUnavailable
+	}
+	scope.Kind = autonomy.KillScopeKind(kind)
+	scope.ActionVersion = uint64(version)
+	if scope.Validate() != nil {
+		return autonomy.KillSwitchScope{}, autonomy.ErrUnavailable
+	}
+	return scope, nil
+}
+
 func (r *KillSwitchRepository) ByEvent(ctx context.Context, scope autonomy.KillSwitchScope, eventID string) (autonomy.KillSwitchRecord, error) {
 	if err := scope.Validate(); err != nil {
 		return autonomy.KillSwitchRecord{}, err
