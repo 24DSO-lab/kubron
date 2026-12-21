@@ -94,6 +94,7 @@ func (r dispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim e
 		ProfileID: trusted.ProfileID, ProfileRevision: trusted.ProfileRevision,
 	}
 	return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof, Autonomous: true}, nil
+}
 
 type unavailableAttemptChargeResolver struct{}
 
