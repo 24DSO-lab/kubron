@@ -25,8 +25,11 @@ type Locker interface {
 type Job struct {
 	Name  string
 	Every time.Duration // пауза между тактами; 0 — минута
-	// Lock необязателен: без него (одна реплика, файловое хранилище) задача выполняется на каждом такте.
+	// Lock необязателен: без него задача выполняется на каждом такте.
 	Lock Locker
+	// NoDefaultLock запрещает composition roots автоматически назначать общий leader lock.
+	// Используется задачами, которые сами берут отдельную блокировку только на короткую фазу.
+	NoDefaultLock bool
 	// Run выполняет работу и возвращает, сколько записей обработано.
 	Run func(ctx context.Context) (int, error)
 	// Logf — журнал процесса; nil — молча.
