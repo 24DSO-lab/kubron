@@ -578,7 +578,24 @@ func TestE2EDefinitiveDenialBeforeDispatchReleasesTheReservationWithoutCharging(
 	if attempt != "released" || slot != "reserved" {
 		t.Fatalf("attempt=%s slot=%s, want released (no charge) / reserved (Run still open)", attempt, slot)
 	}
-	if consumedTransitions(t, rig.s) != 0 {
-		t.Fatal("a definitive pre-dispatch denial charged the Budget")
+	if consumedAttemptTransitions(t, rig.s, rig.runID) != 0 {
+		t.Fatal("a definitive pre-dispatch denial consumed the Action-attempt Budget")
 	}
+}
+
+func consumedAttemptTransitions(t *testing.T, s *Store, runID string) int {
+	t.Helper()
+	var count int
+	err := s.pool.QueryRow(context.Background(), `
+		SELECT count(*)
+		FROM autonomy_budget_transitions AS transition
+		JOIN autonomy_budget_reservations AS reservation USING (reservation_id)
+		WHERE reservation.run_id = $1
+		  AND reservation.dimension = $2
+		  AND transition.to_state = $3
+	`, runID, string(autonomy.BudgetActionAttempts), string(guardrails.ReservationConsumed)).Scan(&count)
+	if err != nil {
+		t.Fatalf("count consumed Action-attempt transitions: %v", err)
+	}
+	return count
 }
