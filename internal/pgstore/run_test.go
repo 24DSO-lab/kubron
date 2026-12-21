@@ -871,4 +871,3 @@ func TestPostgresListRunsRejectsBrokenStepManifest(t *testing.T) {
 		t.Fatalf("ListRuns must reject a Run with a broken Step manifest, got %v", err)
 	}
 }
-
