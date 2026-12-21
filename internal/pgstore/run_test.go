@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
@@ -39,41 +38,6 @@ func insertRunFixtureNamedWithPlan(t *testing.T, s *Store, fixtureID string, con
 		configure(&committed, owner)
 		if err := committed.Validate(); err != nil {
 			t.Fatalf("validate configured Run fixture Plan: %v", err)
-		}
-		// Version-1 Plans are checked against the complete immutable Autonomy
-		// revision document at commit time, not just the mutable head row.
-		decision := committed.Payload.Policy
-		if decision.Version == plan.PolicyDecisionVersion && !decision.NoApplicablePolicy {
-			if len(decision.Policies) != 1 || decision.Effective == nil {
-				t.Fatal("autonomous fixture must reference one complete Policy")
-			}
-			autonomousTarget := committed.Payload.Autonomous.Target
-			action := committed.Payload.Operation.Actions[0].Action
-			effective := decision.Effective
-			policy := autonomy.Policy{
-				ID:    decision.Policies[0].Ref,
-				Owner: autonomy.OwnerScope{Kind: autonomy.OwnerKind(owner.Kind), OrganizationID: owner.OrganizationID, TeamID: owner.TeamID},
-				Scope: autonomy.ScopeRef{
-					Kind: autonomy.ScopeAction, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID,
-					ClusterID: autonomousTarget.ClusterID, ObjectUID: autonomousTarget.UID,
-					ActionID: action.ID, ActionVersion: action.Version,
-				},
-				Constraints: autonomy.Constraints{
-					ModeCeiling: effective.Mode, AllowedActions: effective.AllowedActions,
-					DeniedActions: effective.DeniedActions, MaxRisk: effective.MaxRisk,
-					RequiredApprovals: effective.RequiredApprovals, Budgets: effective.Budgets,
-					BudgetRules: effective.BudgetRules, AllowedTimeWindows: effective.AllowedTimeWindows,
-					RequireVerification: effective.RequireVerification, RequireRecovery: effective.RequireRecovery,
-					RequireAudit: effective.RequireAudit,
-				},
-				Revision: decision.Policies[0].Revision, Lifecycle: autonomy.Active,
-				Provenance: autonomy.Provenance{
-					CreatedByKind: "user", CreatedByID: "initiator",
-					UpdatedByKind: "user", UpdatedByID: "initiator",
-					CreatedAt: committed.CommittedAt, UpdatedAt: committed.CommittedAt,
-				},
-			}
-			insertPGAutonomyRevision(t, s, "policy", policy.Owner, policy.ID, "", policy.Revision, policy.Lifecycle, policy)
 		}
 	}
 	commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key-"+fixtureID)

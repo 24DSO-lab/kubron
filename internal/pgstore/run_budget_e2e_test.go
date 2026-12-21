@@ -136,36 +136,7 @@ func configureE2EAutonomousPlan(p *plan.Plan, owner plan.OwnerScope) {
 			Risk: 10, Effective: effective, Policies: policyRefs,
 		}},
 	}
-	processorID, triggerID := "processor-pg-fixture", "trigger-pg-fixture"
-	p.Payload.Provenance.Initiator = plan.ActorRef{Kind: "trigger_processor", ID: processorID}
-	p.Payload.Provenance.TriggerKind = plan.TriggerKindAutonomous
-	p.Payload.Provenance.TriggerRef = triggerID
-	target := autonomy.TargetRef{
-		ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
-		APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-" + p.ID,
-	}
-	p.Payload.Autonomous = &plan.AutonomousProvenance{
-		SchemaVersion: plan.AutonomousProvenanceVersion,
-		Source: plan.SourceProvenance{
-			ID: "source-pg-fixture", Type: "webhook", OrganizationID: owner.OrganizationID,
-			Revision: 1, MappingDigest: plan.Digest([]byte("mapping-pg-fixture")),
-		},
-		Trigger: plan.TriggerProvenance{
-			ID: triggerID, EventType: "event.test", EventVersion: 1, ObservedAt: createdAt,
-			CorrelationID: "correlation-pg-fixture", PayloadDigest: plan.Digest([]byte("payload-pg-fixture")),
-		},
-		SourcePrincipal:    plan.PrincipalProvenance{Kind: "service", ID: "source-principal-pg-fixture", Revision: 1},
-		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: processorID, Revision: 1},
-		Receipt: plan.ReceiptProvenance{
-			ID: "receipt-pg-fixture", Digest: plan.Digest([]byte("receipt-pg-fixture")),
-			State: "processing", FencingEpoch: 1,
-		},
-		DeploymentID: "deployment-pg-fixture", Target: target, Action: action.Action,
-		ActionInputDigest: action.InputDigest,
-		Budgets: []plan.BudgetProvenance{{
-			RuleID: rule.ID, Revision: rule.Revision, Dimension: string(rule.Dimension), Limit: rule.Limit,
-		}},
-	}
+
 	p.Digest, _ = plan.PayloadDigest(p.Payload)
 }
 
