@@ -75,6 +75,10 @@ kubectl exec -i -n kubron deployment/kubron -- \
   /kubron-server create-admin --username demo-admin < "$WORK/admin-password"
 printf 'Username: demo-admin\nPassword: %s\n' "$(cat "$WORK/admin-password")" > "$WORK/credentials"
 
+echo "Deploying a small sample workload for the cluster browser..."
+kubectl apply -f "$SCRIPT_DIR/workloads.yaml"
+kubectl rollout status deployment/web -n demo --timeout=120s
+
 echo "Opening the Killercoda traffic port..."
 nohup kubectl port-forward --address 0.0.0.0 -n kubron service/kubron 8080:80 \
   > "$WORK/port-forward.log" 2>&1 < /dev/null &

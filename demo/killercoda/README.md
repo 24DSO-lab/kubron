@@ -20,6 +20,7 @@ After the scenario is tested and this branch is merged, switch the Creator confi
 - The in-cluster Kubron ServiceAccount with the chart's readonly RBAC profile.
 - A PostgreSQL-backed organization with two teams and sample members with different team roles.
 - The current Killercoda cluster registered in the Platform team.
+- A small two-replica Nginx workload for exploring Kubernetes resources.
 - A port-forward on port 8080, exposed by Killercoda's Traffic Port Accessor.
 
 The demo deliberately uses one Kubron replica and small resource requests. PostgreSQL and all application data are temporary and disappear when the Killercoda environment is destroyed.

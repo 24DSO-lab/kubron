@@ -13,6 +13,7 @@ Wait until the setup script finishes in the terminal. It prints unique credentia
 - Two sample teams: Platform and Development.
 - Sample members with admin, operator, and read-only team roles.
 - The Killercoda cluster registered in the Platform team using Kubron's in-cluster ServiceAccount.
+- A small two-replica Nginx workload in the demo namespace for exploring deployments, pods, and services.
 
 The Kubron ServiceAccount is readonly: the demo can inspect cluster resources, but cannot read Kubernetes Secrets or change workloads. Exec, node shell, debug containers, and Kubron port-forward are disabled.
 
