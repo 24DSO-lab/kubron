@@ -50,6 +50,8 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 		return app.RunRuntimeComposition{}, err
 	}
 	return app.RunRuntimeComposition{
+		DeploymentID: deploymentID,
+		DispatchGuard: guard,
 		Boundary: boundary,
 		Trust:    dispatchTrustResolver{deploymentID: deploymentID, guard: guard},
 		Budget:   selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
