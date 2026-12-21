@@ -15,6 +15,7 @@ import (
 )
 
 func TestCriticalRecorderContract(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	criticaltest.Run(t, func(t *testing.T) audit.CriticalRecorder {
 		// The Plan persistence migration adds restrictive FKs from both Plan tables
@@ -26,6 +27,7 @@ func TestCriticalRecorderContract(t *testing.T) {
 
 // Записи неизменяемы на уровне БД: даже прямой UPDATE/DELETE отклоняется.
 func TestCriticalRecordsAreImmutableInDB(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	r := s.CriticalRecorder()
@@ -51,6 +53,7 @@ func TestCriticalRecordsAreImmutableInDB(t *testing.T) {
 
 // Наносекундное время переживает запись и не ломает идемпотентный повтор (timestamptz округлил бы до микросекунд).
 func TestCriticalNanosecondTimeIdempotentReplay(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	r := s.CriticalRecorder()
@@ -79,6 +82,7 @@ func TestCriticalNanosecondTimeIdempotentReplay(t *testing.T) {
 }
 
 func TestCriticalCorruptionAndDriverErrorsFailClosed(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	r := s.CriticalRecorder()

@@ -261,6 +261,7 @@ func (r *e2eRig) states(t *testing.T) (attempt, slot string) {
 }
 
 func TestE2ECrashBetweenDispatchCommitAndRunnerNeverRepeatsAndKeepsBudgetConsistent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rig := newE2ERig(t, nil)
 
@@ -396,6 +397,7 @@ func TestE2ECrashBetweenDispatchCommitAndRunnerNeverRepeatsAndKeepsBudgetConsist
 }
 
 func TestE2EDefinitiveDenialBeforeDispatchReleasesTheReservationWithoutCharging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// The trust resolver restates another Action version: the boundary denies before any consume.
 	rig := newE2ERig(t, func(f autonomy.DispatchFacts) autonomy.DispatchFacts { f.ActionVersion = 2; return f })

@@ -81,6 +81,7 @@ func countTable(t *testing.T, s *Store, table string) int {
 // The migration is part of the ACTIVE loader (not a proposal), carries up and down SQL, and
 // every audited table rejects TRUNCATE and TRUNCATE ... CASCADE without deleting a row.
 func TestImmutableEvidenceTruncateIsRejectedOnEveryEvidenceTable(t *testing.T) {
+	t.Parallel()
 	m := migrationByVersion(t, 33)
 	if m.Name != "immutable_evidence_truncate" || strings.TrimSpace(m.Up) == "" || strings.TrimSpace(m.Down) == "" {
 		t.Fatalf("0033 is not the active immutable_evidence_truncate migration: %q", m.Name)
@@ -130,6 +131,7 @@ func TestImmutableEvidenceTruncateIsRejectedOnEveryEvidenceTable(t *testing.T) {
 // compare-and-swap writers but freeze identity and refuse client DELETE; a referential
 // cascade is the only way a Run-engine row disappears.
 func TestImmutableEvidenceRowGuards(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("evidence-rows"))
 	ctx := context.Background()
 	_, runID, stepID := insertRunFixture(t, s)
@@ -182,6 +184,7 @@ func TestImmutableEvidenceRowGuards(t *testing.T) {
 // Inventory straight from the catalog: every audited table has a statement-level TRUNCATE
 // guard, and every other table is explicitly classified as unguarded operational state.
 func TestImmutableEvidenceTruncateInventoryFromCatalog(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("evidence-inventory"))
 	guarded := func(table string) bool {
 		var n int
@@ -325,6 +328,7 @@ func assertObjects(t *testing.T, s *Store, stage string, triggers, functions []s
 // objects and the rollback order is enforced by the database (a dependent object blocks the
 // rollback of the migration that owns the function it uses, atomically).
 func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("ownership"))
 	ctx := context.Background()
 	m32, m33, m34, m35, m36, m37 := migrationByVersion(t, 32), migrationByVersion(t, 33), migrationByVersion(t, 34), migrationByVersion(t, 35), migrationByVersion(t, 36), migrationByVersion(t, 37)
@@ -397,6 +401,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 
 // 0033 rolls back to an unprotected state (documented) and re-applies cleanly.
 func TestMigration0033DownThenUpRestoresProtection(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("migrator-0033"))
 	ctx := context.Background()
 	m33, m34 := migrationByVersion(t, 33), migrationByVersion(t, 34)

@@ -6,7 +6,6 @@ package pgstore
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +41,7 @@ func auMeta(exp uint64) autonomy.MutationMeta {
 }
 
 func TestAutonomyRepositoriesContract(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	autonomyrepotest.Run(t, func(t *testing.T) autonomyrepotest.Repos {
 		resetEvidenceTables(t, s, `autonomy_revisions, autonomy_heads`)
@@ -51,6 +51,7 @@ func TestAutonomyRepositoriesContract(t *testing.T) {
 
 // Данные переживают переоткрытие хранилища, включая историю и tombstone'ы.
 func TestAutonomyRepositoriesSurviveReopen(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	r := s.AutonomyRepositories()
@@ -68,7 +69,7 @@ func TestAutonomyRepositoriesSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	again, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), mustKeyring(t, keyString("k1")))
+	again, err := Open(ctx, testDatabaseURL(s), mustKeyring(t, keyString("k1")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +86,7 @@ func TestAutonomyRepositoriesSurviveReopen(t *testing.T) {
 }
 
 func TestAutonomyRepositoriesCorruptionFailsClosed(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	r := s.AutonomyRepositories()
@@ -137,6 +139,7 @@ func TestAutonomyRepositoriesCorruptionFailsClosed(t *testing.T) {
 }
 
 func TestAutonomyRepositoriesDoNotLeakDriverErrors(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	r := s.AutonomyRepositories()
 	s.Close()
@@ -167,6 +170,7 @@ func TestAutonomyRepositoriesDoNotLeakDriverErrors(t *testing.T) {
 // Создание Binding и деактивация его Profile взаимно исключаются: после коммита деактивации новый Binding на этот
 // Profile не появляется, а уже созданный остаётся читаемым и ссылается на существующий Profile.
 func TestAutonomyBindingVersusProfileDeactivation(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	r := s.AutonomyRepositories()

@@ -30,6 +30,7 @@ func committedForExecution(t *testing.T, id string) (*Store, plan.Plan, plan.Own
 }
 
 func TestExecutionFactsDenyStaleOrInconsistentTargetGroupEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := []struct {
 		name   string
@@ -80,6 +81,7 @@ func TestExecutionFactsDenyStaleOrInconsistentTargetGroupEvidence(t *testing.T) 
 }
 
 func TestExecutionFactsDenyTamperedPlanTargetBinding(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, p, owner, repo := committedForExecution(t, "exec-tamper")
 	for name, mutate := range map[string]func(*plan.Plan){
@@ -144,6 +146,7 @@ func mustExecUnguarded(t *testing.T, s *Store, sql string, args ...any) {
 }
 
 func TestTargetSnapshotsAreImmutableInTheDatabase(t *testing.T) {
+	t.Parallel()
 	s, p, _, _ := committedForExecution(t, "exec-immutable")
 	if _, err := s.pool.Exec(context.Background(), `UPDATE target_snapshots SET doc=doc WHERE id=$1`, p.Payload.Target.SnapshotRef); err == nil {
 		t.Fatal("a committed Plan's TargetSnapshot must be immutable")

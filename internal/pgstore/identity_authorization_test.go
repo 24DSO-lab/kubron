@@ -40,6 +40,7 @@ func pgTechnicalIdentity(t *testing.T, s *Store, kind identity.PrincipalKind, id
 }
 
 func TestPostgresServicePrincipalBindingToOrganizationOwnedCluster(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-org-cluster-binding")
@@ -64,6 +65,7 @@ func TestPostgresServicePrincipalBindingToOrganizationOwnedCluster(t *testing.T)
 }
 
 func TestPostgresIdentityBackendMutationsAdvanceOrganizationFence(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalTeam, "team-principal-fence")
@@ -139,6 +141,7 @@ func TestPostgresIdentityBackendMutationsAdvanceOrganizationFence(t *testing.T) 
 }
 
 func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-principal-authz")
@@ -244,6 +247,7 @@ func TestPostgresAuthorizationBackendsSerializeAndFenceWrites(t *testing.T) {
 // transaction-scoped fence lock as CommitPlan. A writer that reaches its AFTER trigger
 // while the fence is held must not become visible before that transaction commits.
 func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-fence-serialization")
@@ -366,6 +370,7 @@ func TestOrganizationRevisionFenceSerializesAllPhase3SecuritySources(t *testing.
 }
 
 func TestPostgresPhase3RevisionSourcesRejectIndexedDocumentDivergence(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	principal, actor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-document-consistency")

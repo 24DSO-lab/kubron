@@ -71,6 +71,7 @@ func mustExecReadWithTriggersDisabled(t *testing.T, s *Store, table, sql string,
 }
 
 func TestPostgresRunStepReadersRejectInconsistentRolloutBinding(t *testing.T) {
+	t.Parallel()
 	for _, tc := range readConsistencyCorruptions {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newControlsStore(t)
@@ -109,6 +110,7 @@ func TestPostgresRunStepReadersRejectInconsistentRolloutBinding(t *testing.T) {
 }
 
 func TestPostgresRunStepReadersKeepOrdinaryPhase5RunReadable(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	owner, runID, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()

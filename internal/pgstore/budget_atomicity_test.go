@@ -166,6 +166,7 @@ func (e *budgetEnv) clearUsageFault(t *testing.T) {
 // ---- RowsAffected helper contract (no database) ---------------------------------------------
 
 func TestExactlyOneRowHelpers(t *testing.T) {
+	t.Parallel()
 	boom := errors.New("boom")
 	for _, tc := range []struct {
 		name string
@@ -201,6 +202,7 @@ func TestExactlyOneRowHelpers(t *testing.T) {
 // ---- missing usage row ---------------------------------------------------------------------
 
 func TestPostgresReserveFailsClosedWhenUsageRowIsMissing(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	// Suppress the window-row INSERT so the locked SELECT that follows finds no row.
 	e.exec(t, `CREATE FUNCTION test_skip_insert() RETURNS trigger AS $$ BEGIN RETURN NULL; END $$ LANGUAGE plpgsql;
@@ -241,6 +243,7 @@ CREATE TRIGGER test_skip_insert BEFORE INSERT ON autonomy_budget_usage FOR EACH 
 }
 
 func TestPostgresSettleFailsClosedWhenUsageRowIsMissingOrUnderflows(t *testing.T) {
+	t.Parallel()
 	for name, tamper := range map[string]string{
 		"usage row deleted":               `DELETE FROM autonomy_budget_usage`,
 		"reserved counter too low":        `UPDATE autonomy_budget_usage SET reserved_amount=0`,
@@ -272,6 +275,7 @@ func TestPostgresSettleFailsClosedWhenUsageRowIsMissingOrUnderflows(t *testing.T
 // ---- conditional UPDATE that touches no row ----------------------------------------------------
 
 func TestPostgresReserveRejectsCounterUpdateThatChangesNoRow(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	e.faultOnUsageUpdate(t, "", "skip")
 	before := e.ledgerState(t)
@@ -296,6 +300,7 @@ func TestPostgresReserveRejectsCounterUpdateThatChangesNoRow(t *testing.T) {
 }
 
 func TestPostgresSettleRejectsCounterUpdateThatChangesNoRow(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	receipt, err := e.repo.Reserve(context.Background(), e.attempts(t, "action-attempts", 3, "attempt-1"))
 	if err != nil {
@@ -322,6 +327,7 @@ func TestPostgresSettleRejectsCounterUpdateThatChangesNoRow(t *testing.T) {
 // ---- failure after an earlier successful UPDATE -------------------------------------------------
 
 func TestPostgresMultiChargeFailureRollsBackEarlierSuccessfulUpdates(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"skip", "error"} { // zero rows affected, and a SQL error
 		t.Run("reserve/"+mode, func(t *testing.T) {
 			e := newBudgetEnv(t)
@@ -382,6 +388,7 @@ func TestPostgresMultiChargeFailureRollsBackEarlierSuccessfulUpdates(t *testing.
 // ---- idempotency -----------------------------------------------------------------------
 
 func TestPostgresIdempotentReserveDoesNotChargeTwice(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	cmd := e.attempts(t, "action-attempts", 3, "attempt-1")
 	first, err := e.repo.Reserve(context.Background(), cmd)
@@ -418,6 +425,7 @@ func TestPostgresIdempotentReserveDoesNotChargeTwice(t *testing.T) {
 }
 
 func TestPostgresSettlementTransitionsAreIdempotentAndNeverRefundAfterBoundary(t *testing.T) {
+	t.Parallel()
 	type step = guardrails.SettlementKind
 	const (
 		blocked  = guardrails.SettlementPreDispatchBlocked
@@ -482,6 +490,7 @@ func TestPostgresSettlementTransitionsAreIdempotentAndNeverRefundAfterBoundary(t
 // ---- concurrency -----------------------------------------------------------------------
 
 func TestPostgresConcurrentReservationsNeverOvershootTheLimit(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	const limit, racers = 5, 24
 	commands := make([]guardrails.ReservationCommand, racers)
@@ -521,6 +530,7 @@ func TestPostgresConcurrentReservationsNeverOvershootTheLimit(t *testing.T) {
 }
 
 func TestPostgresConcurrentIdempotentReplayChargesOnce(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	cmd := e.attempts(t, "action-attempts", 3, "attempt-1")
 	var wg sync.WaitGroup
@@ -549,6 +559,7 @@ func TestPostgresConcurrentIdempotentReplayChargesOnce(t *testing.T) {
 }
 
 func TestCallerOwnedBudgetTransactionRollbackAndSettlementReplay(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	ctx := context.Background()
 	cmd := e.attempts(t, "caller-tx-attempts", 3, "attempt-caller-tx")
@@ -601,6 +612,7 @@ func TestCallerOwnedBudgetTransactionRollbackAndSettlementReplay(t *testing.T) {
 }
 
 func TestActionAttemptReservationRequiresExistingDurableAttemptAndBindsFullKey(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	ctx := context.Background()
 	cmd := e.attempts(t, "action-attempts", 3, "attempt-must-exist")
@@ -638,6 +650,7 @@ func TestActionAttemptReservationRequiresExistingDurableAttemptAndBindsFullKey(t
 }
 
 func TestReserveInTransactionUsesPostgresClockAndRevalidatesWindow(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	ctx := context.Background()
 	cmd := e.attempts(t, "database-clock", 3, "attempt-db-clock")
@@ -683,6 +696,7 @@ func (t ambiguousCommitTx) Commit(ctx context.Context) error {
 }
 
 func TestBudgetAmbiguousCommitHasDeterministicReadback(t *testing.T) {
+	t.Parallel()
 	e := newBudgetEnv(t)
 	ctx := context.Background()
 	cmd := e.attempts(t, "ambiguous-commit", 2, "attempt-ambiguous-commit")

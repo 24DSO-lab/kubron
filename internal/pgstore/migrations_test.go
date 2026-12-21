@@ -9,6 +9,7 @@ import (
 )
 
 func TestEmbeddedMigrationsAreValid(t *testing.T) {
+	t.Parallel()
 	ms, err := Migrations()
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +28,7 @@ func TestEmbeddedMigrationsAreValid(t *testing.T) {
 }
 
 func TestPhase6MigrationsAreActiveAndContiguous(t *testing.T) {
+	t.Parallel()
 	active, err := Migrations()
 	if err != nil {
 		t.Fatal(err)

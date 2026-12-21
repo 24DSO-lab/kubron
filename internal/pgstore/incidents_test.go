@@ -16,11 +16,13 @@ import (
 
 // Те же контрактные тесты, что и у файловой реализации (нужна KUBRON_TEST_DATABASE_URL).
 func TestIncidentBackendContract(t *testing.T) {
+	t.Parallel()
 	key := keyString("k1")
 	incidenttest.Run(t, func(t *testing.T) incident.Backend { return newIncidentBackend(newTestStore(t, key)) })
 }
 
 func TestIncidentFragmentsAreEncryptedAtRest(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	b := newIncidentBackend(s)
 	sc := incidenttest.Scope
@@ -50,6 +52,7 @@ func TestIncidentFragmentsAreEncryptedAtRest(t *testing.T) {
 
 // После перешифровки фрагменты читаются новым ключом; проверка ключей видит таблицу.
 func TestIncidentFragmentsSurviveRekey(t *testing.T) {
+	t.Parallel()
 	old, cur := keyString("old"), keyString("cur")
 	s := newTestStore(t, old)
 	b := newIncidentBackend(s)
@@ -90,6 +93,7 @@ func TestIncidentFragmentsSurviveRekey(t *testing.T) {
 
 // Контрактные тесты хранилища проблем те же, что у файловой реализации (нужна KUBRON_TEST_DATABASE_URL).
 func TestProblemBackendContract(t *testing.T) {
+	t.Parallel()
 	key := keyString("k1")
 	incidenttest.RunProblems(t, func(t *testing.T) incident.ProblemBackend { return newProblemBackend(newTestStore(t, key)) })
 }

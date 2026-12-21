@@ -116,6 +116,7 @@ func (f boundaryFixture) assertUndispatched(t *testing.T, why string) {
 }
 
 func TestDispatchBoundaryFreshCommitThenReplayNeverAuthorizesRunner(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	ctx := context.Background()
 	res, err := f.boundry.CommitDispatchBoundary(ctx, f.cmd)
@@ -149,6 +150,7 @@ func TestDispatchBoundaryFreshCommitThenReplayNeverAuthorizesRunner(t *testing.T
 }
 
 func TestDispatchBoundaryConcurrentIdenticalCommandsYieldExactlyOneFresh(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	const callers = 6
 	results := make([]runDomain.DispatchBoundaryResult, callers)
@@ -177,6 +179,7 @@ func TestDispatchBoundaryConcurrentIdenticalCommandsYieldExactlyOneFresh(t *test
 }
 
 func TestDispatchBoundaryDeniesAndRollsBackEverything(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cases := []struct {
 		name   string
@@ -240,6 +243,7 @@ func TestDispatchBoundaryDeniesAndRollsBackEverything(t *testing.T) {
 }
 
 func TestDispatchBoundaryObserveOnlyAutonomousWithoutDecisionIsDenied(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	f.cmd.Autonomous = true
 	if _, err := f.boundry.CommitDispatchBoundary(context.Background(), f.cmd); err == nil {
@@ -249,12 +253,14 @@ func TestDispatchBoundaryObserveOnlyAutonomousWithoutDecisionIsDenied(t *testing
 }
 
 func TestDispatchBoundaryLegacyTransitionStillRefusesRolloutBoundDispatch(t *testing.T) {
+	t.Parallel()
 	// The generic TransitionStep API must keep refusing rollout-bound dispatch; only the
 	// atomic boundary (which runs GuardDispatchTx in the same tx) may cross it.
 	TestPostgresRolloutBoundRunCannotCrossDispatchBoundaryWithoutGuard(t)
 }
 
 func TestDispatchBoundaryWaitsForRevisionWriterThenDeniesStaleFact(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	ctx := context.Background()
 	committed, err := mustPlanRepository(t, f.s).GetPlan(ctx, f.owner, f.cmd.PlanID)
@@ -300,6 +306,7 @@ func TestDispatchBoundaryWaitsForRevisionWriterThenDeniesStaleFact(t *testing.T)
 }
 
 func TestDispatchBoundaryLockTimeoutFailsClosedAndLeavesNoState(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	ctx := context.Background()
 	writer, err := f.s.pool.Begin(ctx)
@@ -391,6 +398,7 @@ func consumedTransitions(t *testing.T, s *Store) int {
 }
 
 func TestDispatchBoundaryConsumesBudgetInTheSameTransaction(t *testing.T) {
+	t.Parallel()
 	f, _ := newBudgetBoundaryFixture(t)
 	res, err := f.boundry.CommitDispatchBoundary(context.Background(), f.cmd)
 	if err != nil || !res.AuthorizesRunner() {
@@ -411,6 +419,7 @@ func TestDispatchBoundaryConsumesBudgetInTheSameTransaction(t *testing.T) {
 }
 
 func TestDispatchBoundaryLaterFailureRollsBackBudgetConsume(t *testing.T) {
+	t.Parallel()
 	f, _ := newBudgetBoundaryFixture(t)
 	f.cmd.FencingToken++ // fails at the Run/Step/Attempt stage, after the Budget consume
 	if res, err := f.boundry.CommitDispatchBoundary(context.Background(), f.cmd); err == nil || res.AuthorizesRunner() {
@@ -427,6 +436,7 @@ func TestDispatchBoundaryLaterFailureRollsBackBudgetConsume(t *testing.T) {
 }
 
 func TestDispatchBoundaryAlreadyConsumedReservationIsDeniedNotReplayed(t *testing.T) {
+	t.Parallel()
 	f, key := newBudgetBoundaryFixture(t)
 	ctx := context.Background()
 	tx, err := f.s.pool.Begin(ctx)
@@ -470,6 +480,7 @@ func tripStopCriteria(ctx context.Context, t *testing.T, f boundaryFixture, hold
 }
 
 func TestDispatchBoundaryDeniedByTrippedStopCriteria(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	ctx := context.Background()
 	tripStopCriteria(ctx, t, f, nil)
@@ -481,6 +492,7 @@ func TestDispatchBoundaryDeniedByTrippedStopCriteria(t *testing.T) {
 }
 
 func TestDispatchBoundarySerializesWithRolloutOutcomeWriter(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	ctx := context.Background()
 	f.boundry.cfg.LockTimeout = 10 * time.Second
@@ -508,6 +520,7 @@ func TestDispatchBoundarySerializesWithRolloutOutcomeWriter(t *testing.T) {
 }
 
 func TestDispatchBoundaryKillSwitchRaceIsConsistent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
 		f := newBoundaryFixture(t)

@@ -89,6 +89,7 @@ func applyDisable(t *testing.T, s *Store, scope autonomy.KillSwitchScope, defOrg
 func confirmed(r audit.CriticalResult) disableSpec { return disableSpec{outcome: r} }
 
 func TestGlobalKillSwitchDisableIsBoundToTrustedAuditOrganization(t *testing.T) {
+	t.Parallel()
 	f := ctlFacts()
 	global := func(t *testing.T) autonomy.KillSwitchScope { return ctlScopes(t)[ctlGlobalIndex] }
 
@@ -216,6 +217,7 @@ func TestGlobalKillSwitchDisableIsBoundToTrustedAuditOrganization(t *testing.T) 
 // Global, созданный и выключенный через ControlsService, проходит dispatch boundary только при той же доверенной
 // Organization, что и в ControlsDeps.
 func TestGlobalDisableThroughServiceMatchesDispatchTrust(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	f := ctlFacts()
@@ -248,6 +250,7 @@ func TestGlobalDisableThroughServiceMatchesDispatchTrust(t *testing.T) {
 
 // Серверный Action (без Organization) имеет ту же привязку, что и Global.
 func TestServerActionKillSwitchDisableIsBoundToTrustedAuditOrganization(t *testing.T) {
+	t.Parallel()
 	f := ctlFacts()
 	for _, tc := range []struct {
 		name  string
@@ -280,6 +283,7 @@ func TestServerActionKillSwitchDisableIsBoundToTrustedAuditOrganization(t *testi
 // Organization и Cluster scope продолжают работать по собственным правилам: Organization scope, а не доверенная
 // Organization deployment.
 func TestOrganizationScopedKillSwitchDisableKeepsOwnAuditRule(t *testing.T) {
+	t.Parallel()
 	f := ctlFacts()
 	for _, idx := range []int{ctlOrgIndex, ctlClustIndex} {
 		name := map[int]string{ctlOrgIndex: "organization", ctlClustIndex: "cluster"}[idx]
@@ -318,6 +322,7 @@ func TestOrganizationScopedKillSwitchDisableKeepsOwnAuditRule(t *testing.T) {
 
 // Ожидаемая Organization определяется только scope и серверной конфигурацией (без БД).
 func TestAuditOrganizationForScope(t *testing.T) {
+	t.Parallel()
 	f := ctlFacts()
 	sc, err := f.KillScopes()
 	if err != nil {

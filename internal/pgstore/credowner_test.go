@@ -33,6 +33,7 @@ func countCreds(t *testing.T, s *Store, ownerKind, owner string) int {
 
 // Удаление пользователя или команды убирает их данные входа: у owner_id нет внешнего ключа.
 func TestDeleteOwnerRemovesCredentials(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")
 

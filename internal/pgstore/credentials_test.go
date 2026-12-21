@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -25,9 +24,9 @@ func ensureCluster(t *testing.T, s *Store, id string) {
 	}
 }
 
-func openSecond(t *testing.T, keys *secretbox.Keyring) *Store {
+func openSecond(t *testing.T, databaseURL string, keys *secretbox.Keyring) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), keys)
+	s, err := Open(context.Background(), databaseURL, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +42,7 @@ func TestCredentialStoreContract(t *testing.T) {
 			Store:   s.Credentials(),
 			Prepare: func(t *testing.T, id string) { ensureCluster(t, s, id) },
 			Second: func(t *testing.T) credential.CredentialStore {
-				return openSecond(t, s.keys).Credentials()
+				return openSecond(t, testDatabaseURL(s), s.keys).Credentials()
 			},
 			Dump: func(t *testing.T) []byte {
 				rows, err := s.pool.Query(ctx, `SELECT cluster_id, owner_kind, owner_id, kind, secret_enc, secret_key_id, enc_format, principal FROM cluster_credentials`)
@@ -307,7 +306,7 @@ func TestTwoReplicasDoNotLoseTokenRotation(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")
-	other := openSecond(t, s.keys)
+	other := openSecond(t, testDatabaseURL(s), s.keys)
 	k := credential.Key{ClusterID: "c1", Scope: credential.ScopeUser, OwnerID: "u1"}
 	if _, err := s.Credentials().Put(ctx, credential.Record{Meta: credential.Meta{Key: k, Kind: credential.KindOIDC}, Secret: []byte("R0")}, 0); err != nil {
 		t.Fatal(err)

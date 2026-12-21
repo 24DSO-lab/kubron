@@ -19,6 +19,7 @@ import (
 // the identity provider accepts every refresh token only once. No sign-in request may appear and the saved
 // refresh token must always be the newest one: no rotation is lost.
 func TestTwoServicesOverOnePostgresDoNotLoseRefreshRotation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -74,7 +73,7 @@ func newFenceEnv(t *testing.T, sfx string, prepare fencePrepare) *fenceEnv {
 
 func (e *fenceEnv) conn() *pgx.Conn {
 	e.t.Helper()
-	c, err := pgx.Connect(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"))
+	c, err := pgx.Connect(context.Background(), testDatabaseURL(e.s))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -363,12 +362,14 @@ func runFenceScenario(t *testing.T, i int, sc fenceScenario, tableLockWait bool)
 }
 
 func TestOrganizationRevisionFenceInsertDeleteCascadeMatrix(t *testing.T) {
+	t.Parallel()
 	for i, sc := range fenceCoverageScenarios() {
 		runFenceScenario(t, i, sc, false)
 	}
 }
 
 func TestOrganizationRevisionFenceUnavailableFailsClosed(t *testing.T) {
+	t.Parallel()
 	e := newFenceEnv(t, "unavail", nil)
 	ctx := context.Background()
 	holder, writer := e.conn(), e.conn()

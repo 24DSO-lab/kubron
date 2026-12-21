@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -427,6 +426,7 @@ func appendApprovalIntent(t *testing.T, s *Store, event plan.ApprovalEvent, dige
 }
 
 func TestPostgresPlanCommitIgnoresLegacyStaleGrantRevision(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-stale-legacy-grant", "audit-plan-stale-legacy-grant")
@@ -462,6 +462,7 @@ func TestPostgresPlanCommitIgnoresLegacyStaleGrantRevision(t *testing.T) {
 }
 
 func TestPostgresPlanCommitIgnoresLegacyStaleDelegationRevision(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
@@ -501,6 +502,7 @@ func TestPostgresPlanCommitIgnoresLegacyStaleDelegationRevision(t *testing.T) {
 }
 
 func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-idem", "audit-plan-approval-idem")
@@ -579,6 +581,7 @@ func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
 }
 
 func TestPostgresPlanApprovalRevokeIsSerializedAndAppendOnly(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-revoke", "audit-plan-approval-revoke")
@@ -642,6 +645,7 @@ func TestPostgresPlanApprovalRevokeIsSerializedAndAppendOnly(t *testing.T) {
 }
 
 func TestPostgresPlanReplaySurvivesLaterFenceAdvance(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-replay-after-fence", "audit-plan-replay-after-fence")
@@ -721,6 +725,7 @@ func (a *failOnceOutcomeAudit) AppendOutcome(ctx context.Context, out audit.Crit
 }
 
 func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "unused-plan-fixture", "unused-audit-fixture")
@@ -757,7 +762,7 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 	}
 
 	// Simulate process restart: close every original PostgreSQL pool and reopen the same DB.
-	databaseURL := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	databaseURL := testDatabaseURL(s)
 	s.Close()
 	reopened, err := Open(ctx, databaseURL, mustKeyring(t, keyString("k1")))
 	if err != nil {
@@ -820,6 +825,7 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 }
 
 func TestPostgresPlanApprovalRecoversOriginalAuditOutcomeAfterRestart(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-recovery", "audit-plan-approval-recovery")
@@ -861,7 +867,7 @@ func TestPostgresPlanApprovalRecoversOriginalAuditOutcomeAfterRestart(t *testing
 		t.Fatalf("first approval append must fail closed on unknown audit outcome: event=%+v err=%v", first, err)
 	}
 
-	databaseURL := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	databaseURL := testDatabaseURL(s)
 	s.Close()
 	reopened, err := Open(ctx, databaseURL, mustKeyring(t, keyString("k1")))
 	if err != nil {
@@ -928,6 +934,7 @@ func TestPostgresPlanApprovalRecoversOriginalAuditOutcomeAfterRestart(t *testing
 }
 
 func TestPostgresPlanCommitConcurrentIdempotencyIsAtomic(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-concurrent-commit", "audit-plan-concurrent-commit")
@@ -1002,6 +1009,7 @@ func TestPostgresPlanCommitConcurrentIdempotencyIsAtomic(t *testing.T) {
 }
 
 func TestPostgresPlanCommitWaitsForFenceWriterAndRejectsStaleVector(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-fence-race", "audit-plan-fence-race")
@@ -1065,6 +1073,7 @@ func TestPostgresPlanCommitWaitsForFenceWriterAndRejectsStaleVector(t *testing.T
 }
 
 func TestPostgresPlanCommitRollsBackWhenIdempotencyWriteFails(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-idempotency-rollback", "audit-plan-idempotency-rollback")
@@ -1123,6 +1132,7 @@ func TestPostgresPlanCommitRollsBackWhenIdempotencyWriteFails(t *testing.T) {
 }
 
 func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	teamOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
@@ -1181,6 +1191,7 @@ func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T
 }
 
 func TestPostgresPlanCommitFailsClosedForUnsupportedRevisionDomain(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-unsupported-revision", "audit-plan-unsupported-revision")
@@ -1213,6 +1224,7 @@ func TestPostgresPlanCommitFailsClosedForUnsupportedRevisionDomain(t *testing.T)
 }
 
 func TestPostgresPlanCommitValidatesCurrentAutonomyPolicyRevision(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-stale-policy", "audit-plan-stale-policy")
@@ -1246,6 +1258,7 @@ func TestPostgresPlanCommitValidatesCurrentAutonomyPolicyRevision(t *testing.T) 
 }
 
 func TestPostgresPlanCommitRequiresEveryPayloadRevision(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-missing-policy-revision", "audit-plan-missing-policy-revision")
@@ -1269,6 +1282,7 @@ func TestPostgresPlanCommitRequiresEveryPayloadRevision(t *testing.T) {
 }
 
 func TestPostgresPlanCommitValidatesCurrentTargetGroupRevision(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-stale-target-group", "audit-plan-stale-target-group")
@@ -1299,6 +1313,7 @@ func TestPostgresPlanCommitValidatesCurrentTargetGroupRevision(t *testing.T) {
 }
 
 func TestPostgresPlanCommitValidatesCurrentAutonomyProfileAndBindingRevisions(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-profile-binding", "audit-plan-profile-binding")
@@ -1344,6 +1359,7 @@ func TestPostgresPlanCommitValidatesCurrentAutonomyProfileAndBindingRevisions(t 
 }
 
 func TestPostgresPlanCommitRejectsMismatchedTargetSnapshotDigest(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-snapshot-digest", "audit-plan-snapshot-digest")
@@ -1367,6 +1383,7 @@ func TestPostgresPlanCommitRejectsMismatchedTargetSnapshotDigest(t *testing.T) {
 }
 
 func TestPostgresTargetSnapshotsAreImmutable(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, _, _ := pgPlanFixture(t, s, "plan-immutable-snapshot", "audit-immutable-snapshot")
@@ -1379,6 +1396,7 @@ func TestPostgresTargetSnapshotsAreImmutable(t *testing.T) {
 }
 
 func TestPostgresPlanCommitSerializesWriterThatStartsAfterFenceLock(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-writer-after-fence", "audit-plan-writer-after-fence")
@@ -1493,6 +1511,7 @@ func TestPostgresPlanCommitSerializesWriterThatStartsAfterFenceLock(t *testing.T
 }
 
 func TestPostgresPlanAndApprovalRejectAuditOutcomesWrittenBeforeMutation(t *testing.T) {
+	t.Parallel()
 	t.Run("plan commit", func(t *testing.T) {
 		s := newTestStore(t, keyString("k1"))
 		ctx := context.Background()
@@ -1540,6 +1559,7 @@ func TestPostgresPlanAndApprovalRejectAuditOutcomesWrittenBeforeMutation(t *test
 }
 
 func TestPostgresPlanRejectsReusedCredentialBindingAcrossClusters(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-duplicate-binding-ref", "audit-duplicate-binding-ref")
@@ -1566,6 +1586,7 @@ func TestPostgresPlanRejectsReusedCredentialBindingAcrossClusters(t *testing.T) 
 }
 
 func TestPostgresPlanFailsClosedWhenOrganizationFenceIsMissing(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-missing-org-fence", "audit-missing-org-fence")
@@ -1587,6 +1608,7 @@ func TestPostgresPlanFailsClosedWhenOrganizationFenceIsMissing(t *testing.T) {
 }
 
 func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTarget(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "plan-org-delegation-scope", "audit-plan-org-delegation-scope")
@@ -1805,6 +1827,7 @@ func pgPlanActionScope(owner plan.OwnerScope, objectUID string) autonomy.ScopeRe
 }
 
 func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
@@ -1905,6 +1928,7 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 }
 
 func TestPostgresPlanNoApplicablePolicyCommitsWithoutAutonomyFacts(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixture(t, s, "no-policy-no-facts", "audit-no-policy-no-facts")
 	deletePGPlanFixturePolicy(t, s, owner, p.Payload.Policy.PolicyRef)
@@ -1917,6 +1941,7 @@ func TestPostgresPlanNoApplicablePolicyCommitsWithoutAutonomyFacts(t *testing.T)
 }
 
 func TestPostgresPlanNoApplicablePolicyFailsClosedForDamagedPolicyDocument(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixtureForOwner(t, s, "no-policy-damaged-policy", "audit-no-policy-damaged-policy",
 		plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID})
@@ -1932,6 +1957,7 @@ func TestPostgresPlanNoApplicablePolicyFailsClosedForDamagedPolicyDocument(t *te
 }
 
 func TestPostgresPlanNoApplicablePolicyAllowsValidBindingAndProfileWithoutRefs(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixtureForOwner(t, s, "no-policy-with-facts", "audit-no-policy-with-facts",
 		plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID})
@@ -1966,6 +1992,7 @@ func TestPostgresPlanNoApplicablePolicyAllowsValidBindingAndProfileWithoutRefs(t
 }
 
 func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixtureForOwner(t, s, "no-policy-missing-profile", "audit-no-policy-missing-profile",
 		plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID})
@@ -1992,6 +2019,7 @@ func TestPostgresPlanNoApplicablePolicyFailsClosedForMissingBindingProfile(t *te
 }
 
 func TestPostgresPlanNoApplicablePolicyCannotGainPermissionFromBindingAlone(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
 	p, _, _ := pgPlanFixtureForOwner(t, s, "no-policy-no-escalation", "audit-no-policy-no-escalation", owner)
@@ -2049,6 +2077,7 @@ func commitPGPlanExpectError(t *testing.T, s *Store, p plan.Plan, owner plan.Own
 }
 
 func TestPostgresTeamPlanRevisionVectorRejectsAutonomyFactOwnedByAnotherTeam(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
@@ -2080,6 +2109,7 @@ func TestPostgresTeamPlanRevisionVectorRejectsAutonomyFactOwnedByAnotherTeam(t *
 }
 
 func TestPostgresTeamPlanRevisionVectorRejectsAmbiguousAutonomyFactOwner(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
@@ -2101,6 +2131,7 @@ func TestPostgresTeamPlanRevisionVectorRejectsAmbiguousAutonomyFactOwner(t *test
 }
 
 func TestPostgresPlanValidateForExecutionIsReadOnlyAndDetectsStaleFacts(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixture(t, s, "exec-validate", "audit-exec-validate")
 	repo := commitPGPlan(t, s, p, owner, requestDigest, "exec-validate-commit")
@@ -2135,6 +2166,7 @@ func TestPostgresPlanValidateForExecutionIsReadOnlyAndDetectsStaleFacts(t *testi
 }
 
 func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
+	t.Parallel()
 	t.Run("organization owner", func(t *testing.T) {
 		s := newTestStore(t, keyString("k1"))
 		p, owner, digest := pgPlanFixture(t, s, "resolve-plan-owner-org", "audit-resolve-plan-owner-org")
@@ -2163,6 +2195,7 @@ func TestPostgresPlanGetByIDResolvesOwnerWithinOrganization(t *testing.T) {
 }
 
 func TestPostgresPlanCommitRejectsOrganizationGrantChangedAfterDraft(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
 	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
@@ -2198,6 +2231,7 @@ func TestPostgresPlanCommitRejectsOrganizationGrantChangedAfterDraft(t *testing.
 }
 
 func TestPostgresPlanCommitRejectsTeamDelegationChangedAfterDraft(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixture(t, s, "team-delegation-stale-commit", "audit-team-delegation-stale-commit")
 	var delegationID string
@@ -2228,6 +2262,7 @@ func TestPostgresPlanCommitRejectsTeamDelegationChangedAfterDraft(t *testing.T) 
 }
 
 func TestPostgresPlanExecutionRejectsRevokedOrganizationGrant(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
 	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
@@ -2256,6 +2291,7 @@ func TestPostgresPlanExecutionRejectsRevokedOrganizationGrant(t *testing.T) {
 }
 
 func TestPostgresPlanExecutionRejectsRevokedTeamDelegation(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, requestDigest := pgPlanFixture(t, s, "team-delegation-revoked", "audit-team-delegation-revoked")
 	repo := commitPGPlan(t, s, p, owner, requestDigest, "team-delegation-revoked-commit")
@@ -2279,6 +2315,7 @@ func TestPostgresPlanExecutionRejectsRevokedTeamDelegation(t *testing.T) {
 }
 
 func TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
 	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}
@@ -2293,6 +2330,7 @@ func TestPostgresPlanCommitAllowsOrganizationGrantForOrganizationOwnedCluster(t 
 }
 
 func TestPostgresOrganizationPlanCanUseTeamPrincipalOnItsOwnTeamCluster(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: s.orgID}
 	clusterOwner := target.OwnerScope{Kind: target.OwnerTeam, OrgID: s.orgID, TeamID: s.teamID}
@@ -2304,6 +2342,7 @@ func TestPostgresOrganizationPlanCanUseTeamPrincipalOnItsOwnTeamCluster(t *testi
 }
 
 func TestPostgresTeamPlanCanUseOrganizationOwnedClusterWithOrganizationGrant(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
 	clusterOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: s.orgID}

@@ -320,7 +320,7 @@ jobs:
         run: |
           psql -c 'CREATE DATABASE kubron_test'
           mkdir -p frontend/dist && touch frontend/dist/.keep
-          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
+          go test -race -count=1 -parallel 8 ./internal/pgstore/ && go test -race -count=1 ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
       # Run Engine на PostgreSQL 16 (Phase 4): рабочий runtime Web, production allowlist, две реплики, восстановление
       # после рестарта и потеря соединения с БД. Тесты Run Engine сами вызывают t.Skip без БД, поэтому шаг
       # требует базу (KUBRON_REQUIRE_POSTGRES) и дополнительно падает, если хоть один тест пропущен или

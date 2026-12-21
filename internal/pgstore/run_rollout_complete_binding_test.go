@@ -229,6 +229,7 @@ func (m *multiRun) reconcile(t *testing.T, step runDomain.StepID, id string) err
 }
 
 func TestPostgresRolloutBindingIsDecidedOverTheCompleteStepSet(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		kind    string // committed Plan trigger kind; "" = manual
@@ -307,6 +308,7 @@ func TestPostgresRolloutBindingIsDecidedOverTheCompleteStepSet(t *testing.T) {
 // both removed (manifest recomputed) while a sibling Step stays bound must NOT be served
 // as an ordinary Phase 5 Run. The exact refusal class is an integrity failure.
 func TestPostgresPartialBindingIsNotClassifiedAsPhase5(t *testing.T) {
+	t.Parallel()
 	m := newMultiStepRun(t, "")
 	m.bindAll(t)
 	m.mutateRun(t, func(r *runDomain.RunSnapshot) { r.RolloutScope, r.RolloutRevision = nil, 0 })
@@ -323,6 +325,7 @@ func TestPostgresPartialBindingIsNotClassifiedAsPhase5(t *testing.T) {
 
 // Positive controls: a complete bound Run and an ordinary multi-Step Phase 5 Run keep working.
 func TestPostgresCompleteBindingAndOrdinaryPhase5RunsStillTransition(t *testing.T) {
+	t.Parallel()
 	t.Run("rollout-bound", func(t *testing.T) {
 		m := newMultiStepRun(t, "")
 		m.bindAll(t)
@@ -348,6 +351,7 @@ func TestPostgresCompleteBindingAndOrdinaryPhase5RunsStillTransition(t *testing.
 // binding is stripped AFTER the unlocked pre-read but BEFORE the locks are granted must be
 // seen by the locked revalidation: the mutation fails closed and writes nothing.
 func TestPostgresBindingIsRevalidatedUnderLocksAfterConcurrentChange(t *testing.T) {
+	t.Parallel()
 	m := newMultiStepRun(t, "")
 	m.bindAll(t)
 	ctx := context.Background()

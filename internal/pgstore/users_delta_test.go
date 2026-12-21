@@ -26,6 +26,7 @@ func userIDs(t *testing.T, s *Store) map[string]ext.UserRecord {
 }
 
 func TestUserDeltaDoesNotTouchOtherUsers(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	d := s.UserDelta()
 	now := time.Now().UTC().Truncate(time.Millisecond)

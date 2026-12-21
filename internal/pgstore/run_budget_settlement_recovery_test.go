@@ -107,6 +107,7 @@ func slotUsage(t *testing.T, r *e2eRig) int64 {
 
 // P4: a transient settlement failure after the Step outcome is final, followed by a process stop.
 func TestE2ESettlementFailureAfterFinalOutcomeIsRepeatedByRestartRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rig, flaky := newFlakyRig(t)
 
@@ -192,6 +193,7 @@ func TestE2ESettlementFailureAfterFinalOutcomeIsRepeatedByRestartRecovery(t *tes
 
 // P3: a HeldUnknown slot whose outcome was reconciled, with a failing first settlement.
 func TestE2EHeldUnknownIsReleasedAfterConfirmedReconciliationDespiteSettlementFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rig, flaky := newFlakyRig(t)
 
@@ -269,6 +271,7 @@ func TestE2EHeldUnknownIsReleasedAfterConfirmedReconciliationDespiteSettlementFa
 
 // A Run that is not terminal never releases its slot, whatever the settlement state of its Steps.
 func TestE2EUnknownRunIsNeverListedForTerminalSettlementAndKeepsItsSlot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rig, _ := newFlakyRig(t)
 	rig.crash.armed.Store(true)
@@ -294,6 +297,7 @@ func TestE2EUnknownRunIsNeverListedForTerminalSettlementAndKeepsItsSlot(t *testi
 
 // P2: failure to persist HeldUnknown must not make a still-Reserved Run slot releasable.
 func TestE2EUnknownSettlementFailureKeepsReservedCapacityUntilDefinitiveReconciliation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rig, flaky := newFlakyRig(t)
 

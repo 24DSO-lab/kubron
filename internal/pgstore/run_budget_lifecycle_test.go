@@ -38,6 +38,7 @@ func transitionCount(t *testing.T, s *Store) int {
 }
 
 func TestDispatchBoundaryRejectsBudgetKeysOfAnotherAttemptActionTargetPlanOrTenant(t *testing.T) {
+	t.Parallel()
 	tamper := map[string]func(*runDomain.DispatchBoundaryCommand){
 		"attempt":        func(c *runDomain.DispatchBoundaryCommand) { c.BudgetKeys[0].AttemptID = "attempt-other" },
 		"step":           func(c *runDomain.DispatchBoundaryCommand) { c.BudgetKeys[0].StepID = "step-other" },
@@ -95,6 +96,7 @@ func (noCharges) ResolveAttemptReservation(context.Context, engine.AttemptBudget
 }
 
 func TestAttemptBudgetPreDispatchDenialReleasesOnceAndNeverConsumes(t *testing.T) {
+	t.Parallel()
 	f, _ := newBudgetBoundaryFixture(t)
 	ab, err := domainrepo.NewAttemptBudget(f.s.BudgetRepositories(), noCharges{})
 	if err != nil {
@@ -122,6 +124,7 @@ func TestAttemptBudgetPreDispatchDenialReleasesOnceAndNeverConsumes(t *testing.T
 }
 
 func TestAttemptBudgetNeverRefundsAfterCommittedBoundary(t *testing.T) {
+	t.Parallel()
 	f, _ := newBudgetBoundaryFixture(t)
 	ctx := context.Background()
 	if res, err := f.boundry.CommitDispatchBoundary(ctx, f.cmd); err != nil || !res.AuthorizesRunner() {
@@ -147,6 +150,7 @@ func TestAttemptBudgetNeverRefundsAfterCommittedBoundary(t *testing.T) {
 }
 
 func TestAttemptBudgetRejectsSettlementAgainstAnotherPlan(t *testing.T) {
+	t.Parallel()
 	f, _ := newBudgetBoundaryFixture(t)
 	ab, _ := domainrepo.NewAttemptBudget(f.s.BudgetRepositories(), noCharges{})
 	s := attemptSettlement(f, guardrails.SettlementPreDispatchBlocked)
@@ -175,6 +179,7 @@ func reserveRunSlot(t *testing.T, f boundaryFixture) {
 }
 
 func TestAttemptBudgetHeldUnknownIsReleasedOnlyAfterReliableReconciliation(t *testing.T) {
+	t.Parallel()
 	f, _ := newBudgetBoundaryFixture(t)
 	reserveRunSlot(t, f)
 	ctx := context.Background()
