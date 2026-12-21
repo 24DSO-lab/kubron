@@ -1024,3 +1024,31 @@ The historical audit sections are retained as a record of the earlier baseline.
   reservations, and end-to-end processor/job composition. Trigger ingress remains disabled and
   the production Action allowlist remains empty.
 
+
+
+## 15.16 Run-level Budget reservation — 2026-12-21
+
+- RunRepository.CreateRun now reserves runs_per_window and concurrent_runs from the immutable
+  Plan's effective BudgetRules inside the same PostgreSQL transaction as the Run and Steps.
+  A reservation failure aborts the complete Run creation transaction.
+- The reservation command is bound to the committed Plan digest, exact Action/Target, Run owner,
+  and (for Autonomous Runs) the processing receipt. Policy/Profile source revisions are pinned
+  with the immutable rule snapshots. Target-group rules remain fail-closed until matching group
+  evidence is available.
+- runs_per_window is consumed at creation and never refunded. concurrent_runs remains reserved
+  until reliable terminal settlement; only this concurrent capacity is released at terminal.
+  Budget exhaustion is a non-claimable result; a database window conflict remains retryable.
+- PostgreSQL integration coverage now exercises the real AutonomousRunService to RunRepository
+  CreateRun path, reservation creation, idempotent replay, and terminal settlement semantics.
+  The E2E fixture uses the same reservation helper.
+- This change has been committed, but the exact branch HEAD has no Go CI workflow run attached.
+  GitHub API ref updates are updating the PR head/check summaries, but they have not started the
+  repository's Actions workflows. Therefore these new integration tests are not yet executed;
+  no passing test claim is made.
+- Remaining production blockers: concrete fresh Target/identity resolver, trusted Autonomous
+  Plan facts resolver, receipt processor that creates Plans/Runs and completes receipts, trusted
+  Attempt Budget charge resolver, inbox worker registration in the server job graph, and
+  protected status/metrics/correlation plus HA race/restart verification. AutonomousEvidence
+  remains nil and the production Action allowlist remains empty, so Autonomous dispatch stays
+  fail-closed.
+

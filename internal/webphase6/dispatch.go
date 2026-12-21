@@ -19,8 +19,10 @@ import (
 // NewRunRuntimeComposition wires the same PostgreSQL Store into the atomic dispatch boundary,
 // Critical Audit trust, Controls preflight and the Lane B Budget ledger. The Autonomous evidence
 // source and attempt charge resolver remain deliberately unavailable until trusted trigger/target/
-// identity facts, Plan Budget canonicalization and Run-level reservation creation are complete.
-// Autonomous dispatch therefore fails closed. The production Action allowlist remains empty.
+// identity facts and a concrete receipt-to-Plan/Run processor are composed. Plan Budget
+// canonicalization and transaction-bound Run-level reservations are implemented, but this does
+// not authorize dispatch. Autonomous dispatch therefore fails closed; the production Action
+// allowlist remains empty.
 func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganizationID string) (app.RunRuntimeComposition, error) {
 	if pg == nil {
 		return app.RunRuntimeComposition{}, errors.New("Phase 6 dispatch composition requires PostgreSQL")
@@ -101,8 +103,8 @@ func (r dispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim e
 
 type unavailableAttemptChargeResolver struct{}
 
-// ResolveAttemptReservation is deliberately fail-closed until Lane B BudgetRules are preserved
-// in the immutable Plan and Run-level reservation creation has an atomic repository contract.
+// ResolveAttemptReservation remains fail-closed until a trusted Lane E resolver can derive
+// attempt charges from the committed Plan and fresh execution facts.
 func (unavailableAttemptChargeResolver) ResolveAttemptReservation(context.Context, engine.AttemptBudgetRequest) (guardrails.ReservationCommand, error) {
 	return guardrails.ReservationCommand{}, autonomy.ErrUnavailable
 }
