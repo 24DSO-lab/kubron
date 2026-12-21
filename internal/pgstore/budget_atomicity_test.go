@@ -242,7 +242,7 @@ CREATE TRIGGER test_skip_insert BEFORE INSERT ON autonomy_budget_usage FOR EACH 
 
 func TestPostgresSettleFailsClosedWhenUsageRowIsMissingOrUnderflows(t *testing.T) {
 	for name, tamper := range map[string]string{
-		"usage row deleted":               `DELETE FROM autonomy_budget_usage`,
+		"usage row deleted":               `ALTER TABLE autonomy_budget_usage DISABLE TRIGGER autonomy_budget_usage_no_delete; DELETE FROM autonomy_budget_usage; ALTER TABLE autonomy_budget_usage ENABLE TRIGGER autonomy_budget_usage_no_delete`,
 		"reserved counter too low":        `UPDATE autonomy_budget_usage SET reserved_amount=0`,
 		"usage row is for another window": `UPDATE autonomy_budget_usage SET window_end=window_end+interval '1 second', window_start=window_start-interval '1 second'`,
 	} {
