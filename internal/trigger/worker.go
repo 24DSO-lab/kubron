@@ -130,4 +130,3 @@ func (w *Worker) Tick(ctx context.Context) (int, error) {
 	}
 	return processed, nil
 }
-
