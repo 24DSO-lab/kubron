@@ -55,17 +55,59 @@ func optionalIdempotencyKey(r *http.Request) (string, bool, bool) {
 	return values[0], true, true
 }
 
-func (h *HTTPHandler) controlsClock(ctx context.Context, eventID string) (autonomy.Clock, error) {
+func (h *HTTPHandler) prepareControlCommand(w http.ResponseWriter, r *http.Request, eventID string) (autonomy.Clock, bool) {
+	if h == nil || h.criticalAudit == nil || !identity.ValidID(h.auditOrganizationID) {
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return nil, false
+	}
+	outcome, outcomeErr := h.criticalAudit.GetOutcome(r.Context(), h.auditOrganizationID, eventID)
+	switch {
+	case outcomeErr == nil:
+		switch outcome.Result {
+		case audit.CriticalFailed:
+			writeAPIJSON(w, 409, commandStatus{CommandID: eventID, State: "failed", ReasonCode: outcome.ReasonCode})
+			return nil, false
+		case audit.CriticalUnknown:
+			writeAPIJSON(w, 202, commandStatus{CommandID: eventID, State: "unknown", ReasonCode: outcome.ReasonCode})
+			return nil, false
+		case audit.CriticalSucceeded:
+			// A repeated command is allowed through the domain service so its intent digest
+			// can reject reuse of the same key with a different payload.
+		default:
+			writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+			return nil, false
+		}
+	case errors.Is(outcomeErr, audit.ErrCriticalNotFound):
+		reader, ok := h.criticalAudit.(audit.CriticalIntentReader)
+		if !ok {
+			writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+			return nil, false
+		}
+		_, intentErr := reader.GetIntent(r.Context(), h.auditOrganizationID, eventID)
+		if errors.Is(intentErr, audit.ErrCriticalNotFound) {
+			return nil, true
+		}
+		if intentErr == nil {
+			// Durable intent without a proven outcome is ambiguous. Never replay it blindly.
+			writeAPIJSON(w, 202, commandStatus{CommandID: eventID, State: "unknown"})
+			return nil, false
+		}
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return nil, false
+	default:
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return nil, false
+	}
+
 	reader, ok := h.criticalAudit.(audit.CriticalIntentReader)
-	if !ok || !identity.ValidID(h.auditOrganizationID) {
-		return nil, autonomy.ErrUnavailable
+	if !ok {
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return nil, false
 	}
-	intent, err := reader.GetIntent(ctx, h.auditOrganizationID, eventID)
-	if errors.Is(err, audit.ErrCriticalNotFound) {
-		return nil, nil
-	}
+	intent, err := reader.GetIntent(r.Context(), h.auditOrganizationID, eventID)
 	if err != nil || intent.EventID != eventID || intent.OrgID != h.auditOrganizationID || intent.OccurredAt.IsZero() {
-		return nil, autonomy.ErrUnavailable
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return nil, false
 	}
 	var first sync.Once
 	return func() time.Time {
@@ -75,5 +117,5 @@ func (h *HTTPHandler) controlsClock(ctx context.Context, eventID string) (autono
 			return original
 		}
 		return time.Now().UTC()
-	}, nil
+	}, true
 }
