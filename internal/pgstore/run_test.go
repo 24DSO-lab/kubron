@@ -26,7 +26,12 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string) (p
 	t.Helper()
 	ctx := context.Background()
 	id := "plan-" + fixtureID
+	// Build the ordinary base payload first; AutonomousService below upgrades it with
+	// the verified trigger context and complete immutable AutonomousProvenance.
+	previousTriggerKind := pgFixtureTriggerKind
+	pgFixtureTriggerKind = "manual"
 	base, owner, _ := pgPlanFixture(t, s, id, "audit-"+id)
+	pgFixtureTriggerKind = previousTriggerKind
 	source, actor := pgTriggerSource(t, s, "src-"+fixtureID, 10)
 	source = pgPutTriggerSource(t, s, source, 0, actor)
 	backend := s.TriggerBackend()
