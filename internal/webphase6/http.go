@@ -529,7 +529,9 @@ func writeDomainError(w http.ResponseWriter, err error) {
 		writeAPIError(w, 409, "conflict", "control state changed or blocks this operation")
 	case errors.Is(err, autonomy.ErrNotFound):
 		writeAPIError(w, 404, "not_found", "control scope not found")
-	case errors.Is(err, audit.ErrOutcomeUnknown), errors.Is(err, autonomy.ErrUnavailable):
+	case errors.Is(err, audit.ErrOutcomeUnknown):
+		writeAPIError(w, 503, "outcome_unknown", "mutation outcome is unknown; read back with the same Idempotency-Key")
+	case errors.Is(err, autonomy.ErrUnavailable):
 		writeAPIError(w, 503, "unavailable", "control service unavailable")
 	default:
 		writeAPIError(w, 503, "unavailable", "control service unavailable")
