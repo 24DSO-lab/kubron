@@ -44,7 +44,9 @@ func (e2eCatalog) Resolve(_ context.Context, ref plan.ActionRef) (engine.ActionC
 	return engine.ActionContract{Action: ref, ReadOnly: true, SideEffectFree: true, Retry: engine.RetryNever, Timeout: 5 * time.Second}, nil
 }
 
-type pgBudgetRunVerifier struct{ facts runDomain.AutonomousProcessingFacts }
+type pgBudgetRunVerifier struct {
+	facts runDomain.AutonomousProcessingFacts
+}
 
 func (v pgBudgetRunVerifier) VerifyProcessing(_ context.Context, owner runDomain.OwnerScope, receiptID string) (runDomain.AutonomousProcessingFacts, error) {
 	facts := v.facts
@@ -73,20 +75,28 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 		FencingEpoch: auto.Receipt.FencingEpoch, Processor: auto.ProcessorPrincipal, ProcessorAuthorized: true,
 	}
 	plans, err := s.PlanRepository()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	runs, err := s.RunRepository()
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	service, err := runDomain.NewAutonomousRunService(runDomain.AutonomousRunServiceDeps{
 		Plans: plans, Actions: pgBudgetActionCatalog{}, Runs: runs, Verifier: pgBudgetRunVerifier{facts: facts},
 	})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	command := runDomain.AutonomousRunCommand{
 		Owner: owner, PlanID: committed.ID, PlanDigest: runDomain.Digest(committed.Digest),
 		Processor: auto.ProcessorPrincipal, ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest,
 		FencingEpoch: auto.Receipt.FencingEpoch, IdempotencyKey: "auto-budget-create-1", CorrelationRef: "budget-create-1",
 	}
 	receipt, err := service.CreateAutonomousRun(context.Background(), command)
-	if err != nil { t.Fatalf("create autonomous Run: %v", err) }
+	if err != nil {
+		t.Fatalf("create autonomous Run: %v", err)
+	}
 	runID := string(receipt.Run().ID())
 	currentReceipt, receiptErr := s.TriggerBackend().GetReceiptByID(context.Background(), owner.OrganizationID, auto.Receipt.ID)
 	if receiptErr != nil || string(currentReceipt.State) != "processing" || currentReceipt.FencingEpoch != auto.Receipt.FencingEpoch ||
@@ -113,10 +123,14 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 		t.Fatalf("Run replay changed Budget reservations: count=%d err=%v", reservationCount, err)
 	}
 	budget, err := domainrepo.NewAttemptBudget(s.BudgetRepositories(), noCharges{})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	settlement := engine.AttemptBudgetSettlement{Owner: owner, RunID: runID, PlanID: committed.ID, PlanDigest: committed.Digest,
 		Kind: guardrails.SettlementRunTerminal, Reconciled: true, NoFurtherDispatch: true, EvidenceRef: "run-budget-terminal"}
-	if err := budget.SettleAttempt(context.Background(), settlement); err != nil { t.Fatalf("settle terminal Run budget: %v", err) }
+	if err := budget.SettleAttempt(context.Background(), settlement); err != nil {
+		t.Fatalf("settle terminal Run budget: %v", err)
+	}
 	if got := runReservationState(t, s, runID, autonomy.BudgetRunsPerWindow); got != "consumed" {
 		t.Fatalf("runs_per_window was refunded at terminal: %s", got)
 	}

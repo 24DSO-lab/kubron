@@ -15,9 +15,9 @@ func receiptDigestFixture() Receipt {
 	return Receipt{
 		OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
 		PayloadDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		SourceType: "webhook", KeyID: "key-1", SourceRevision: 7,
-		MappingDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		SourcePrincipal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
+		SourceType:    "webhook", KeyID: "key-1", SourceRevision: 7,
+		MappingDigest:    "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		SourcePrincipal:  identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
 		SourceMutationID: "mutation-1", SourceAuditID: "audit-source-1", SourcePrincipalAuditID: "audit-principal-1",
 		EventType: "deployment.completed", EventVersion: "1", ObservedAt: now,
 		TargetReference: TargetReference{Reference: "cluster-a/deployment/api"}, CorrelationID: "correlation-1",
@@ -37,23 +37,34 @@ func TestReceiptDigestBindsImmutableAcceptedProvenance(t *testing.T) {
 	}
 
 	mutations := map[string]func(*Receipt){
-		"organization": func(r *Receipt) { r.OrganizationID = "org-2"; r.SourcePrincipal.OrgID = "org-2"; r.ID = ReceiptID(r.OrganizationID, r.SourceID, r.TriggerID) },
+		"organization": func(r *Receipt) {
+			r.OrganizationID = "org-2"
+			r.SourcePrincipal.OrgID = "org-2"
+			r.ID = ReceiptID(r.OrganizationID, r.SourceID, r.TriggerID)
+		},
 		"source": func(r *Receipt) { r.SourceID = "source-2"; r.ID = ReceiptID(r.OrganizationID, r.SourceID, r.TriggerID) },
-		"trigger": func(r *Receipt) { r.TriggerID = "trigger-2"; r.ID = ReceiptID(r.OrganizationID, r.SourceID, r.TriggerID) },
-		"payload digest": func(r *Receipt) { r.PayloadDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" },
-		"source type": func(r *Receipt) { r.SourceType = "scheduler" },
-		"key id": func(r *Receipt) { r.KeyID = "key-2" },
+		"trigger": func(r *Receipt) {
+			r.TriggerID = "trigger-2"
+			r.ID = ReceiptID(r.OrganizationID, r.SourceID, r.TriggerID)
+		},
+		"payload digest": func(r *Receipt) {
+			r.PayloadDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+		},
+		"source type":     func(r *Receipt) { r.SourceType = "scheduler" },
+		"key id":          func(r *Receipt) { r.KeyID = "key-2" },
 		"source revision": func(r *Receipt) { r.SourceRevision++ },
-		"mapping digest": func(r *Receipt) { r.MappingDigest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" },
-		"principal": func(r *Receipt) { r.SourcePrincipal.ID = "source-principal-2" },
-		"source mutation": func(r *Receipt) { r.SourceMutationID = "mutation-2" },
-		"source audit": func(r *Receipt) { r.SourceAuditID = "audit-source-2" },
-		"principal audit": func(r *Receipt) { r.SourcePrincipalAuditID = "audit-principal-2" },
-		"event type": func(r *Receipt) { r.EventType = "deployment.failed" },
-		"event version": func(r *Receipt) { r.EventVersion = "2" },
-		"observed at": func(r *Receipt) { r.ObservedAt = r.ObservedAt.Add(time.Second) },
+		"mapping digest": func(r *Receipt) {
+			r.MappingDigest = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+		},
+		"principal":        func(r *Receipt) { r.SourcePrincipal.ID = "source-principal-2" },
+		"source mutation":  func(r *Receipt) { r.SourceMutationID = "mutation-2" },
+		"source audit":     func(r *Receipt) { r.SourceAuditID = "audit-source-2" },
+		"principal audit":  func(r *Receipt) { r.SourcePrincipalAuditID = "audit-principal-2" },
+		"event type":       func(r *Receipt) { r.EventType = "deployment.failed" },
+		"event version":    func(r *Receipt) { r.EventVersion = "2" },
+		"observed at":      func(r *Receipt) { r.ObservedAt = r.ObservedAt.Add(time.Second) },
 		"target reference": func(r *Receipt) { r.TargetReference.Reference = "cluster-a/deployment/other" },
-		"correlation id": func(r *Receipt) { r.CorrelationID = "correlation-2" },
+		"correlation id":   func(r *Receipt) { r.CorrelationID = "correlation-2" },
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {

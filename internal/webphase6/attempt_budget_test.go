@@ -70,7 +70,7 @@ func testAttemptBudgetRequest(rules ...autonomy.BudgetRule) engine.AttemptBudget
 		Payload: plan.Payload{
 			Operation: plan.OperationPayload{Operation: plan.OperationRef{ID: "operation-1", Version: 1},
 				Actions: []plan.ActionInput{{Action: action, SchemaVersion: 1, CanonicalInputs: json.RawMessage("{}"), InputDigest: inputDigest}}},
-			Policy: plan.PolicyDecision{Effective: &autonomy.EffectiveConstraints{BudgetRules: rules}},
+			Policy:     plan.PolicyDecision{Effective: &autonomy.EffectiveConstraints{BudgetRules: rules}},
 			Autonomous: &plan.AutonomousProvenance{Target: target},
 		},
 	}
@@ -85,7 +85,7 @@ func testAttemptBudgetRule(id string, dimension autonomy.BudgetDimension, revisi
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
 	return autonomy.BudgetRule{
 		SchemaVersion: 1, ID: id, Owner: owner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Scope:     autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
 		Dimension: dimension, Limit: 10, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
 		Revision: 1, PolicyRef: "policy-1", PolicyRevision: revision, Lifecycle: autonomy.Active,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user",

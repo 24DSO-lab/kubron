@@ -218,7 +218,9 @@ func TestAutonomousGateFailsClosed(t *testing.T) {
 			h.evidence.ev.ReceiptPlanDigest = h.p.Digest
 			h.evidence.ev.ReceiptRunID = "run-other"
 		},
-		"receipt lease expired": func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.ReceiptLeaseUntil = h.now.Add(-time.Second) },
+		"receipt lease expired": func(h *autoHarness, _ *engine.SecurityRequest) {
+			h.evidence.ev.ReceiptLeaseUntil = h.now.Add(-time.Second)
+		},
 		"fencing epoch moved back": func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.FencingEpoch-- },
 		"processor revoked":        func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.ProcessorAuthorized = false },
 		"processor revision moved": func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.Processor.Revision++ },

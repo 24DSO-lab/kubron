@@ -168,7 +168,6 @@ func validateEnvelopeFieldNames(raw []byte) error {
 	return nil
 }
 
-
 // ReceiptDigest returns the versioned digest of the immutable accepted receipt
 // provenance. Mutable processing state (lease, fencing epoch, state and handoff)
 // is deliberately excluded so a reclaimed receipt still identifies the same event.
