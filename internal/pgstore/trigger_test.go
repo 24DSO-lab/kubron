@@ -15,8 +15,8 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/trigger"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 type pgTriggerAuthorizer struct{}
