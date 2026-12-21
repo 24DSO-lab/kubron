@@ -242,7 +242,7 @@ var (
 func fenceTriggerNames() []string {
 	var names []string
 	for _, table := range fencedTruncateTables {
-		if table != "trigger_sources" { // owned by the Trigger Ingress proposal
+		if table != "trigger_sources" { // owned by active migration 0035
 			names = append(names, table+"_revision_fence_truncate")
 		}
 	}
@@ -347,7 +347,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	exec("down 0034", m34.Down)
 	exec("down 0033", m33.Down)
 	exec("down 0032", m32.Down)
-	assertObjects(t, s, "0032..0034 rolled back", nil, nil)
+	assertObjects(t, s, "0032..0037 rolled back", nil, nil)
 
 	exec("up 0032", m32.Up)
 	assertObjects(t, s, "after 0032", fenceTriggerNames(), fenceFunctions) // only 0032 objects
@@ -360,7 +360,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	exec("up controls", m37.Up)
 	all := sortedUnion(fenceTriggerNames(), evidenceTriggerNames(), ingressTriggerNames, budgetTriggerNames, controlsTriggerNames, rolloutTriggers)
 	allFunctions := sortedUnion(fenceFunctions, evidenceFunctions, rolloutFunctions, controlsFunctions)
-	assertObjects(t, s, "after Trigger Ingress and rollout binding", all, allFunctions)
+	assertObjects(t, s, "after 0032..0037 applied", all, allFunctions)
 
 	// Out-of-order rollbacks are refused by PostgreSQL and change nothing (single implicit tx).
 	if _, err := s.pool.Exec(ctx, m32.Down); err == nil {
@@ -368,7 +368,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	}
 	assertObjects(t, s, "after refused 0032 down", all, allFunctions)
 	if _, err := s.pool.Exec(ctx, m33.Down); err == nil {
-		t.Fatal("0033 down succeeded while the Trigger Ingress trigger still uses kubron_forbid_truncate_evidence()")
+		t.Fatal("0033 down succeeded while Trigger Ingress and Budget Ledger still use kubron_forbid_truncate_evidence()")
 	}
 	assertObjects(t, s, "after refused 0033 down", all, allFunctions)
 
@@ -378,7 +378,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	exec("down 0034", m34.Down)
 	assertObjects(t, s, "after 0034 rollback", sortedUnion(fenceTriggerNames(), evidenceTriggerNames()), sortedUnion(fenceFunctions, evidenceFunctions))
 	if _, err := s.pool.Exec(ctx, `TRUNCATE committed_plans CASCADE`); pgCode(err) != "23514" {
-		t.Fatalf("0033 protection lost after the proposal rollback: %v", err)
+		t.Fatalf("0033 protection lost after 0035–0037 rollback: %v", err)
 	}
 	exec("down 0033", m33.Down) // 0033 first, then 0032
 	assertObjects(t, s, "after 0033 rollback", fenceTriggerNames(), fenceFunctions)
