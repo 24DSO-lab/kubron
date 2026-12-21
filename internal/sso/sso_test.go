@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -164,6 +165,7 @@ func TestNormalizeUsername(t *testing.T) {
 
 type fakeIDP struct {
 	server            *httptest.Server
+	mu                sync.RWMutex
 	key               *rsa.PrivateKey
 	keyID             string
 	nonce             string
@@ -248,7 +250,10 @@ func sha256String(s string) string {
 
 func (f *fakeIDP) accessToken(t *testing.T, typ string, claims map[string]any) string {
 	t.Helper()
-	return f.accessTokenWithKey(t, f.key, f.keyID, typ, claims)
+	f.mu.RLock()
+	key, keyID := f.key, f.keyID
+	f.mu.RUnlock()
+	return f.accessTokenWithKey(t, key, keyID, typ, claims)
 }
 
 func (f *fakeIDP) accessTokenWithKey(t *testing.T, key *rsa.PrivateKey, keyID, typ string, claims map[string]any) string {
@@ -404,7 +409,10 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	badSignature := f.accessTokenWithKey(t, wrongKey, f.keyID, "at+jwt", validClaims)
+	f.mu.RLock()
+	keyID := f.keyID
+	f.mu.RUnlock()
+	badSignature := f.accessTokenWithKey(t, wrongKey, keyID, "at+jwt", validClaims)
 	if _, err := p.VerifyAccessToken(context.Background(), badSignature); !errors.Is(err, ErrAccessToken) {
 		t.Fatalf("invalid signature error = %v, want ErrAccessToken", err)
 	}
@@ -467,8 +475,10 @@ func TestVerifyAccessTokenSupportsJWKSKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.mu.Lock()
 	f.key = rotated
 	f.keyID = "rotated-key"
+	f.mu.Unlock()
 	claims["jti"] = "token-after-rotation"
 	if _, err := p.VerifyAccessToken(context.Background(), f.accessToken(t, "at+jwt", claims)); err != nil {
 		t.Fatalf("rotated JWKS key: %v", err)
