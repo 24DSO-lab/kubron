@@ -93,7 +93,7 @@ test('экран входа, интерфейс и диалог добавлен
 
   // Кнопка находится в навигации кластеров, а не внутри welcome-screen.
   // Проверяем диалог и после первого входа, и при уже существующем кластере.
-  const addClusterButton = page.getByRole('button', { name: 'Добавить кластер', exact: true })
+  const addClusterButton = page.locator('button.btn').filter({ hasText: 'Добавить кластер' })
   await expect(addClusterButton).toBeVisible()
   await addClusterButton.click()
   await expect(page.locator('.cl-dialog')).toBeVisible()
