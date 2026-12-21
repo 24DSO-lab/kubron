@@ -46,17 +46,20 @@ type triggerReceiptStatus struct {
 
 type HTTPHandler struct {
 	controls       *autonomy.ControlsService
+	controlsFactory func(autonomy.IDGenerator) (*autonomy.ControlsService, error)
 	repositories   *pgstore.AutonomyControls
+	criticalAudit  audit.CriticalRecorder
 	access         *webControlsAccess
 	guard          *server.Guard
 	deploymentID   string
 	organizationID string
+	auditOrganizationID string
 	triggerManager *trigger.RegistryManager
 	triggerBackend *pgstore.TriggerBackend
 }
 
 func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) *HTTPHandler {
-	h := &HTTPHandler{guard: guard, deploymentID: deploymentID}
+	h := &HTTPHandler{guard: guard, deploymentID: deploymentID, auditOrganizationID: auditOrganizationID}
 	if pg == nil || guard == nil {
 		return h
 	}
@@ -66,9 +69,14 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	}
 	backend := pg.TriggerBackend()
 	h.access, h.organizationID, h.triggerBackend = access, pg.OrgID(), backend
-	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: pg.CriticalRecorder()}
-	if controls, err := NewControlsService(pg, deploymentID, auditOrganizationID, operatorIDs); err == nil {
-		h.controls, h.repositories = controls, pg.AutonomyControls()
+	h.criticalAudit = pg.CriticalRecorder()
+	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: h.criticalAudit}
+	h.repositories = pg.AutonomyControls()
+	h.controlsFactory = func(ids autonomy.IDGenerator) (*autonomy.ControlsService, error) {
+		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids)
+	}
+	if controls, err := h.controlsFactory(nil); err == nil {
+		h.controls = controls
 	}
 	return h
 }
