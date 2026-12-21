@@ -73,7 +73,8 @@ type ClaimBatch struct {
 	rejected int
 }
 
-func (w *Worker) validate() error {
+// Validate reports whether the worker has all dependencies and bounded settings required to claim and process receipts.
+func (w *Worker) Validate() error {
 	if w == nil || w.Ingress == nil || w.Ingress.Inbox == nil || w.Ingress.Registry == nil ||
 		w.Pending == nil || w.Processor == nil || !identity.ValidID(w.WorkerID) ||
 		w.Lease <= 0 || w.Lease > 5*time.Minute || w.BatchSize < 1 || w.BatchSize > 100 {
@@ -86,7 +87,7 @@ func (w *Worker) validate() error {
 // receipt and reload its verified ProcessingContext. The caller may protect this
 // phase with the scanner leader lock, then release that lock before ProcessClaimed.
 func (w *Worker) ClaimPending(ctx context.Context) (ClaimBatch, error) {
-	if err := w.validate(); err != nil {
+	if err := w.Validate(); err != nil {
 		return ClaimBatch{}, err
 	}
 	candidates, err := w.Pending.ListPending(ctx, w.BatchSize)

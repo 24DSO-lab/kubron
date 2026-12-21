@@ -9,7 +9,6 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
@@ -21,10 +20,7 @@ const inboxWorkerInterval = 5 * time.Second
 // it is released before Plan/Run processing starts. Receipt leases and fencing remain
 // authoritative if a worker or its scanner leader loses the database connection.
 func NewInboxJob(worker *trigger.Worker, lock jobs.Locker, logf func(string, ...any)) *jobs.Job {
-	if worker == nil || lock == nil || worker.Ingress == nil || worker.Ingress.Inbox == nil ||
-		worker.Ingress.Registry == nil || worker.Pending == nil || worker.Processor == nil ||
-		!identity.ValidID(worker.WorkerID) || worker.Lease <= 0 || worker.Lease > 5*time.Minute ||
-		worker.BatchSize < 1 || worker.BatchSize > 100 {
+	if lock == nil || worker == nil || worker.Validate() != nil {
 		return nil
 	}
 	return &jobs.Job{
