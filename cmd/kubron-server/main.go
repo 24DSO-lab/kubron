@@ -33,6 +33,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/sso"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/trigger"
+	"github.com/24DSO-lab/kubron/internal/webphase6"
 	"github.com/24DSO-lab/kubron/internal/websession"
 )
 
@@ -319,6 +320,8 @@ func main() {
 		triggerBackend := pgStore.TriggerBackend()
 		triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}
 		handlerOptions = append(handlerOptions, server.WithTriggerIngress(triggerIngress))
+		handlerOptions = append(handlerOptions, server.WithPhase6Handler(webphase6.NewHTTPHandler(
+			pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID, cfg.DeploymentOperatorIDs, guard)))
 	}
 	if oidcProvider != nil {
 		handlerOptions = append(handlerOptions, server.WithSSO(oidcProvider, ssoFlowKey, cfg.PublicURL,
