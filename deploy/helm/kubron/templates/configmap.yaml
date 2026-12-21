@@ -1,4 +1,7 @@
 {{- /* Несекретные настройки сервера (internal/server/config.go). Секреты — только из Secret. */ -}}
+{{- if and (not .Values.sso.enabled) (or .Values.sso.apiAudience (or (gt (len .Values.sso.apiClientIds) 0) (gt (len .Values.sso.apiScopes) 0))) }}
+{{- fail "sso.apiAudience/apiClientIds/apiScopes require sso.enabled=true" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
