@@ -81,6 +81,12 @@ type Config struct {
 	// ReplicaID — идентификатор реплики (KUBRON_REPLICA_ID): буквы, цифры, «-», «_», до 63 символов, без точки.
 	// Пусто — «<имя узла>-<случайный суффикс процесса>». Заданный вручную должен быть уникален среди реплик.
 	ReplicaID string
+	// DeploymentID and DeploymentAuditOrganizationID are trusted server-owned Phase 6 identity.
+	// They are never accepted from an API request; if either is missing, dispatch stays fail-closed.
+	DeploymentID                   string
+	DeploymentAuditOrganizationID string
+	// DeploymentOperatorIDs is the explicit allowlist for deployment-wide control mutations.
+	DeploymentOperatorIDs []string
 	// DrainDelay — пауза между переходом в draining (SIGTERM) и закрытием WebSocket кадром 1012: за это время
 	// балансировщик снимает реплику с обслуживания (KUBRON_DRAIN_DELAY, по умолчанию 0; для сервиса за
 	// балансировщиком рекомендуется 5s). Меньше предела ожидания остановки пода (terminationGracePeriodSeconds).
@@ -120,6 +126,12 @@ type Config struct {
 
 // ServiceMode — сервер для нескольких пользователей: база данных или адрес не на loopback.
 // Port-forward на localhost хоста сервера в нём недопустим.
+// Phase6DeploymentConfigured reports whether trusted deployment identity is complete.
+// A false result must disable Global/server-owned controls and Autonomous dispatch.
+func (c Config) Phase6DeploymentConfigured() bool {
+	return identity.ValidID(c.DeploymentID) && identity.ValidID(c.DeploymentAuditOrganizationID)
+}
+
 func (c Config) ServiceMode() bool {
 	if c.DatabaseURL != "" || c.AllowRemote {
 		return true
@@ -179,6 +191,9 @@ func LoadConfig(args []string, getenv func(string) string, out io.Writer) (Confi
 	cfg.GKEOAuthClientID = strings.TrimSpace(getenv("KUBRON_GKE_OAUTH_CLIENT_ID"))
 	cfg.GKEOAuthClientSecret = strings.TrimSpace(getenv("KUBRON_GKE_OAUTH_CLIENT_SECRET"))
 	cfg.ReplicaID = strings.TrimSpace(getenv("KUBRON_REPLICA_ID"))
+	cfg.DeploymentID = strings.TrimSpace(getenv("KUBRON_DEPLOYMENT_ID"))
+	cfg.DeploymentAuditOrganizationID = strings.TrimSpace(getenv("KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID"))
+	cfg.DeploymentOperatorIDs = splitList(getenv("KUBRON_DEPLOYMENT_OPERATOR_IDS"))
 	cfg.MetricsListen = strings.TrimSpace(getenv("KUBRON_METRICS_LISTEN"))
 	cfg.DataDir = getenv("KUBRON_DATA_DIR")
 	cfg.SetupToken = strings.TrimSpace(getenv("KUBRON_SETUP_TOKEN"))
@@ -360,6 +375,19 @@ func (c Config) Validate() error {
 		if err := ValidateReplicaID(c.ReplicaID); err != nil {
 			return err
 		}
+	}
+	if (c.DeploymentID == "") != (c.DeploymentAuditOrganizationID == "") {
+		return errors.New("KUBRON_DEPLOYMENT_ID and KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID must be configured together")
+	}
+	if c.DeploymentID != "" && (!identity.ValidID(c.DeploymentID) || !identity.ValidID(c.DeploymentAuditOrganizationID)) {
+		return errors.New("KUBRON_DEPLOYMENT_ID and KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID must be valid server-owned IDs")
+	}
+	seenDeploymentOperators := make(map[string]bool, len(c.DeploymentOperatorIDs))
+	for _, id := range c.DeploymentOperatorIDs {
+		if c.DeploymentID == "" || !identity.ValidID(id) || seenDeploymentOperators[id] {
+			return errors.New("KUBRON_DEPLOYMENT_OPERATOR_IDS requires a deployment identity and unique valid user IDs")
+		}
+		seenDeploymentOperators[id] = true
 	}
 	if c.DrainDelay < 0 || c.DrainDelay > MaxDrainDelay {
 		return errors.New("drain delay must be between 0 and 60s")
