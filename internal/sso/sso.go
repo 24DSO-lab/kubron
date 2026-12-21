@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -49,6 +50,7 @@ var (
 	ErrAuthorization   = errors.New("OIDC authorization was rejected")
 	ErrMissingCode     = errors.New("OIDC authorization code is missing")
 	ErrInvalidRedirect = errors.New("OIDC redirect URL is invalid")
+	ErrAccessToken     = errors.New("OIDC API access token is invalid")
 )
 
 // ConfigError describes which setting is invalid. It unwraps to ErrInvalidConfig so callers can use errors.Is.
@@ -74,6 +76,9 @@ type Config struct {
 	DisableLocalLogin bool
 	ButtonLabel       string
 	CAFile            string
+	APIAudience       string
+	APIClientIDs      []string
+	APIScopes         []string
 	Desktop           bool
 }
 
@@ -104,6 +109,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		DisableLocalLogin: disableLocalLogin,
 		ButtonLabel:       strings.TrimSpace(getenv("KUBRON_OIDC_BUTTON_LABEL")),
 		CAFile:            strings.TrimSpace(getenv("KUBRON_OIDC_CA_FILE")),
+		APIAudience:       strings.TrimSpace(getenv("KUBRON_OIDC_API_AUDIENCE")),
+		APIClientIDs:      splitList(getenv("KUBRON_OIDC_API_CLIENT_IDS")),
+		APIScopes:         strings.Fields(getenv("KUBRON_OIDC_API_SCOPES")),
 		// Desktop is deliberately never taken from the environment: it relaxes the transport and SSRF
 		// policy, so only the native application sets it explicitly (see app.desktopSSOProvider).
 	}
@@ -126,9 +134,12 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if cfg.DefaultRole == "" {
 		cfg.DefaultRole = "user"
 	}
+	if err := validateAPIAccessConfig(cfg); err != nil {
+		return Config{}, err
+	}
 	if cfg.Issuer == "" {
-		if cfg.ClientID != "" || cfg.ClientSecret != "" {
-			return Config{}, invalidConfig("KUBRON_OIDC_ISSUER is required when KUBRON_OIDC_CLIENT_ID or KUBRON_OIDC_CLIENT_SECRET is set")
+		if cfg.ClientID != "" || cfg.ClientSecret != "" || cfg.APIAudience != "" || len(cfg.APIClientIDs) != 0 || len(cfg.APIScopes) != 0 {
+			return Config{}, invalidConfig("KUBRON_OIDC_ISSUER is required when OIDC client or API access-token settings are set")
 		}
 		return cfg, nil
 	}
@@ -142,6 +153,45 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return Config{}, invalidConfig("KUBRON_OIDC_DEFAULT_ROLE must be admin, operator or user")
 	}
 	return cfg, nil
+}
+
+func validateAPIAccessConfig(cfg Config) error {
+	enabled := cfg.APIAudience != "" || len(cfg.APIClientIDs) != 0 || len(cfg.APIScopes) != 0
+	if !enabled {
+		return nil
+	}
+	if cfg.APIAudience == "" || !validConfigAtom(cfg.APIAudience, 256) ||
+		len(cfg.APIClientIDs) == 0 || len(cfg.APIClientIDs) > 16 ||
+		len(cfg.APIScopes) == 0 || len(cfg.APIScopes) > 32 {
+		return invalidConfig("KUBRON_OIDC_API_AUDIENCE, KUBRON_OIDC_API_CLIENT_IDS and KUBRON_OIDC_API_SCOPES must be configured together")
+	}
+	seen := map[string]bool{}
+	for _, id := range cfg.APIClientIDs {
+		if !validConfigAtom(id, 256) || seen[id] {
+			return invalidConfig("KUBRON_OIDC_API_CLIENT_IDS must contain unique non-empty client IDs")
+		}
+		seen[id] = true
+	}
+	seen = map[string]bool{}
+	for _, scope := range cfg.APIScopes {
+		if !validConfigAtom(scope, 128) || seen[scope] {
+			return invalidConfig("KUBRON_OIDC_API_SCOPES must contain unique non-empty scope names")
+		}
+		seen[scope] = true
+	}
+	return nil
+}
+
+func validConfigAtom(value string, max int) bool {
+	if value == "" || len(value) > max || strings.TrimSpace(value) != value {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func validRole(role string) bool { return role == "admin" || role == "operator" || role == "user" }
@@ -609,6 +659,94 @@ func claimBool(v any) bool {
 // authoritative for the role on this sign-in: that holds whenever group mapping is configured and the
 // groups claim was present, so a user removed from a privileged group is demoted to the default role.
 // With no mapping configured, or with the claim absent (nil groups), the existing role is left alone.
+// AccessTokenIdentity is the verified, non-authoritative identity envelope of an API access token.
+// User roles and tenant membership are deliberately resolved separately from server-owned records.
+type AccessTokenIdentity struct {
+	Issuer    string
+	Subject   string
+	ClientID  string
+	Scopes    []string
+	IssuedAt  time.Time
+	ExpiresAt time.Time
+}
+
+// VerifyAccessToken validates an RFC 9068 JWT access token against the configured API audience,
+// issuer JWKS, allowed native client IDs and required scopes. ID tokens and opaque tokens are rejected.
+func (p *Provider) VerifyAccessToken(ctx context.Context, raw string) (AccessTokenIdentity, error) {
+	if p == nil || p.cfg.Issuer == "" || p.cfg.APIAudience == "" ||
+		len(p.cfg.APIClientIDs) == 0 || len(p.cfg.APIScopes) == 0 || !validAccessTokenType(raw) {
+		return AccessTokenIdentity{}, ErrAccessToken
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	provider, err := p.provider(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return AccessTokenIdentity{}, ctx.Err()
+		}
+		return AccessTokenIdentity{}, ErrProvider
+	}
+	verifyCtx := gooidc.ClientContext(ctx, p.httpClient)
+	token, err := provider.Verifier(&gooidc.Config{ClientID: p.cfg.APIAudience}).Verify(verifyCtx, raw)
+	if err != nil {
+		if ctx.Err() != nil {
+			return AccessTokenIdentity{}, ctx.Err()
+		}
+		return AccessTokenIdentity{}, ErrAccessToken
+	}
+	var claims struct {
+		ClientID string   `json:"client_id"`
+		Scope    string   `json:"scope"`
+		SCP      []string `json:"scp"`
+	}
+	if token.Claims(&claims) != nil || !contains(p.cfg.APIClientIDs, claims.ClientID) ||
+		!validConfigAtom(token.Subject, 256) || token.Issuer != p.cfg.Issuer {
+		return AccessTokenIdentity{}, ErrAccessToken
+	}
+	now := time.Now().UTC()
+	if token.IssuedAt.IsZero() || !token.Expiry.After(now) ||
+		token.IssuedAt.After(now.Add(30*time.Second)) || token.Expiry.Before(token.IssuedAt) ||
+		token.Expiry.Sub(token.IssuedAt) > 5*time.Minute {
+		return AccessTokenIdentity{}, ErrAccessToken
+	}
+	scopes := map[string]bool{}
+	for _, scope := range strings.Fields(claims.Scope) {
+		scopes[scope] = true
+	}
+	for _, scope := range claims.SCP {
+		scopes[scope] = true
+	}
+	for _, required := range p.cfg.APIScopes {
+		if !scopes[required] {
+			return AccessTokenIdentity{}, ErrAccessToken
+		}
+	}
+	outScopes := make([]string, 0, len(scopes))
+	for scope := range scopes {
+		outScopes = append(outScopes, scope)
+	}
+	return AccessTokenIdentity{
+		Issuer: token.Issuer, Subject: token.Subject, ClientID: claims.ClientID,
+		Scopes: outScopes, IssuedAt: token.IssuedAt, ExpiresAt: token.Expiry,
+	}, nil
+}
+
+func validAccessTokenType(raw string) bool {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 || len(raw) > 16<<10 {
+		return false
+	}
+	header, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return false
+	}
+	var parsed struct {
+		Type string `json:"typ"`
+	}
+	return json.Unmarshal(header, &parsed) == nil && strings.EqualFold(parsed.Type, "at+jwt")
+}
+
 func (p *Provider) RoleFor(groups []string) (string, bool) {
 	if p == nil {
 		return "user", false
