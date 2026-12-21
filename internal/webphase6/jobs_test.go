@@ -22,7 +22,7 @@ func (l *testInboxJobLocker) Acquire(context.Context) bool {
 }
 func (l *testInboxJobLocker) Release() { l.released++ }
 
-var _ jobs.Locker = testInboxJobLocker{}
+var _ jobs.Locker = (*testInboxJobLocker)(nil)
 
 func TestNewInboxJobUsesDedicatedLockOnlyForClaimPhase(t *testing.T) {
 	lock := &testInboxJobLocker{}
