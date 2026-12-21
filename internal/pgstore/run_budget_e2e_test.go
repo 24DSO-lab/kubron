@@ -47,9 +47,16 @@ func (e2eCatalog) Resolve(_ context.Context, ref plan.ActionRef) (engine.ActionC
 type e2eAdapter struct {
 	dispatches atomic.Int32
 	definitive atomic.Bool
+	// every other Runner entry point, so a test can prove that recovery never touches the Runner
+	observes, verifies, reconciles atomic.Int32
+}
+
+func (a *e2eAdapter) runnerCalls() int32 {
+	return a.dispatches.Load() + a.observes.Load() + a.verifies.Load() + a.reconciles.Load()
 }
 
 func (a *e2eAdapter) Observe(_ context.Context, c engine.ActionCall) (engine.Observation, error) {
+	a.observes.Add(1)
 	return engine.Observation{ObservedAt: time.Now().UTC(), TargetRevision: "1", SnapshotDigest: c.Target.SnapshotDigest, SafeCode: "observed"}, nil
 }
 func (a *e2eAdapter) Dispatch(context.Context, engine.ActionCall) (engine.InvocationResult, error) {
@@ -57,9 +64,11 @@ func (a *e2eAdapter) Dispatch(context.Context, engine.ActionCall) (engine.Invoca
 	return engine.InvocationResult{Completed: true, SafeCode: "done", ProviderRevision: "1"}, nil
 }
 func (a *e2eAdapter) VerifyFresh(_ context.Context, _ engine.ActionCall, o engine.Observation, _ engine.InvocationResult) (engine.Verification, error) {
+	a.verifies.Add(1)
 	return engine.Verification{Verified: true, Definitive: true, ObservedAt: time.Now().UTC(), TargetRevision: o.TargetRevision, SafeCode: "verified"}, nil
 }
 func (a *e2eAdapter) ReconcileFresh(context.Context, engine.ActionCall) (engine.Verification, error) {
+	a.reconciles.Add(1)
 	if !a.definitive.Load() {
 		return engine.Verification{Verified: false, Definitive: false, ObservedAt: time.Now().UTC(), SafeCode: "provider_unreachable"}, nil
 	}
@@ -136,9 +145,14 @@ type e2eRig struct {
 	eng     *engine.Engine
 	adapter *e2eAdapter
 	crash   *crashAtomic
+	facts   autonomy.DispatchFacts
 }
 
 func newE2ERig(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.DispatchFacts) *e2eRig {
+	return newE2ERigWrapped(t, facts, nil)
+}
+
+func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.DispatchFacts, wrap func(domainrepo.BudgetLedger) domainrepo.BudgetLedger) *e2eRig {
 	t.Helper()
 	s := newControlsStore(t)
 	applyBudgetProposal(t, s)
@@ -150,19 +164,11 @@ func newE2ERig(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.Dispatc
 	if facts != nil {
 		f = facts(f)
 	}
-	runs, err := s.RunRepository()
-	if err != nil {
-		t.Fatal(err)
-	}
 	plans, err := s.PlanRepository()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := DispatchBoundaryConfig{AuditTrust: ctlAuditTrust, Plans: plans, Budgets: s.BudgetRepositories()}
-	boundary, err := s.DispatchBoundaryRepository(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
 	committed, err := plans.GetPlan(context.Background(), owner, "plan-pg-fixture")
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +184,41 @@ func newE2ERig(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.Dispatc
 	if _, err := s.BudgetRepositories().Reserve(context.Background(), slot); err != nil {
 		t.Fatalf("reserve concurrent-run slot: %v", err)
 	}
-	attemptBudget, err := domainrepo.NewAttemptBudget(s.BudgetRepositories(), e2eCharges{owner: owner})
+	adapter := &e2eAdapter{}
+	st := buildE2EStack(t, s, owner, f, adapter, wrap, nil)
+	return &e2eRig{s: s, cfg: cfg, owner: owner, runID: string(runID), stepID: string(stepID), repo: st.repo, eng: st.eng, adapter: adapter, crash: st.crash, facts: f}
+}
+
+// e2eStack is one "process": repositories, Budget adapter and Engine wired over a Store. Building a
+// second stack over another Store connection models a restart of the component.
+type e2eStack struct {
+	repo  *domainrepo.Repository
+	eng   *engine.Engine
+	runs  *RunRepository
+	crash *crashAtomic
+}
+
+// buildE2EStack wires the real repositories, boundary and Budget adapter. wrap, when set, decorates the
+// Budget ledger (failure injection); crash, when set, replaces the atomic dispatcher decorator.
+func buildE2EStack(t *testing.T, s *Store, owner plan.OwnerScope, f autonomy.DispatchFacts, adapter *e2eAdapter, wrap func(domainrepo.BudgetLedger) domainrepo.BudgetLedger, crash *crashAtomic) *e2eStack {
+	t.Helper()
+	runs, err := s.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundary, err := s.DispatchBoundaryRepository(DispatchBoundaryConfig{AuditTrust: ctlAuditTrust, Plans: plans, Budgets: s.BudgetRepositories()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ledger domainrepo.BudgetLedger = s.BudgetRepositories()
+	if wrap != nil {
+		ledger = wrap(ledger)
+	}
+	attemptBudget, err := domainrepo.NewAttemptBudget(ledger, e2eCharges{owner: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,18 +227,20 @@ func newE2ERig(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.Dispatc
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapter := &e2eAdapter{}
 	runner, err := engine.NewStaticRunner(adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
-	crash := &crashAtomic{inner: repo}
+	if crash == nil {
+		crash = &crashAtomic{}
+	}
+	crash.inner = repo
 	eng, err := engine.New(engine.Dependencies{Repository: repo, Atomic: crash, Trust: e2eTrust{facts: f}, Budget: attemptBudget, Plans: e2ePlans{plans},
 		Security: e2eGate{}, Catalog: e2eCatalog{}, Runner: runner, Audit: s.CriticalRecorder(), Clock: clock})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &e2eRig{s: s, cfg: cfg, owner: owner, runID: string(runID), stepID: string(stepID), repo: repo, eng: eng, adapter: adapter, crash: crash}
+	return &e2eStack{repo: repo, eng: eng, runs: runs, crash: crash}
 }
 
 func (r *e2eRig) request(worker string, lease time.Duration) engine.Request {
