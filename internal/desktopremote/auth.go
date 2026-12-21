@@ -94,19 +94,26 @@ func checkAccessToken(c Connection, t *oauth2.Token) (token, error) {
 		return token{}, ErrSignInFailed
 	}
 	if parts := strings.Split(t.AccessToken, "."); len(parts) == 3 {
+		// A three-part token is treated as a JWT. Malformed JWTs must not fall
+		// through as opaque tokens: that would bypass the local issuer/audience
+		// defense-in-depth checks.
 		payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			return token{}, ErrSignInFailed
+		}
 		var claims struct {
 			Issuer   string `json:"iss"`
 			Audience any    `json:"aud"`
 		}
-		if err == nil && json.Unmarshal(payload, &claims) == nil {
-			audiences, _ := claims.Audience.([]any)
-			if s, ok := claims.Audience.(string); ok {
-				audiences = []any{s}
-			}
-			if claims.Issuer != c.Issuer || !slices.Contains(audiences, any(c.Audience)) {
-				return token{}, ErrSignInFailed
-			}
+		if err := json.Unmarshal(payload, &claims); err != nil {
+			return token{}, ErrSignInFailed
+		}
+		audiences, _ := claims.Audience.([]any)
+		if s, ok := claims.Audience.(string); ok {
+			audiences = []any{s}
+		}
+		if claims.Issuer != c.Issuer || !slices.Contains(audiences, any(c.Audience)) {
+			return token{}, ErrSignInFailed
 		}
 	}
 	expiry := t.Expiry
