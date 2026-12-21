@@ -13,7 +13,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
-	"github.com/24DSO-lab/kubron/internal/trigger"
 	"github.com/24DSO-lab/kubron/pkg/ext"
 )
 
