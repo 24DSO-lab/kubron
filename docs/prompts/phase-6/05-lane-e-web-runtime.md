@@ -50,6 +50,21 @@ Lane E owns Web composition, server startup, Web API/authorization composition, 
 - Global Kill Switch visibility ограничена deployment operators; Organization users получают только безопасное effective-denied состояние, если нет отдельного разрешения.
 - Все mutation operations имеют Critical Audit intent/outcome и tenant/deployment authorization; unknown audit result — fail closed.
 
+### 4. Native Desktop authentication and protected API (ADR-0075)
+
+Q1 принят: Option A — native Desktop HTTP(S) client with OIDC Authorization Code + PKCE and a Kubron Server API audience. Lane E owns the server half; do not reopen the transport choice or substitute browser cookies/Wails bindings.
+
+- Audit ADR-0059 and the current OIDC/auth/session implementation first. Distinguish the existing local Desktop sign-in from authentication to a remote Kubron Server. Reuse existing OIDC/authentication primitives where valid; do not assume the local Desktop identity or local session is a remote server principal.
+- Define and implement the actual protected API Bearer-token validation path for the configured Kubron API audience. Validate exact issuer and audience, signature via current JWKS (or configured introspection where required), expiry, scopes/claims and applicable revocation/session state. Fail closed on unavailable/unknown validation, wrong issuer/audience, expired/revoked token or unsupported token format.
+- Resolve the authenticated principal through the existing identity model using stable issuer + subject semantics. Do not auto-link accounts by email/name. Derive roles, organization/team membership, deployment scope and operator status from server-owned records and the existing authorization evaluator.
+- Preserve browser cookie/CSRF authentication for Web UI. Native Bearer authentication is an additional transport entry to the same server authorization model, not a second permission model, parallel user store or alternate tenant resolver.
+- Establish explicit API audience/client registration/configuration requirements and document the provider claims/scopes needed by the native public client. Never ship a client secret in Desktop. Do not accept ID tokens as API access tokens.
+- Define expiry, refresh/re-auth and revocation behavior compatible with the configured IdP. Do not invent a custom refresh protocol or claim immediate revocation if the provider/server cannot guarantee it. If revocation cannot be checked online, enforce short-lived access tokens and the existing server session/revocation policy; unavailable required checks deny.
+- Expose only actual protected API routes/DTOs with stable error and idempotency semantics. Mutation readback must use the original command/idempotency key. Timeout after possible mutation send remains Unknown; do not return optimistic success.
+- Keep server-owned authorization and Critical Audit on every mutation. No client-supplied tenant/deployment/operator/trust fields become authority.
+- Add tests for wrong issuer/audience, signature/JWKS rotation or introspection failure, expiry/revocation, missing/invalid principal mapping, tenant isolation, unauthorized deployment-wide controls, bearer-vs-cookie route behavior and Unknown/idempotency readback.
+- Do not implement Desktop client/vault/UI here; that is Lane F. Coordinate exact issuer/audience/claim/API contracts with F through ADR-0075 and the merged implementation, not ad-hoc assumptions.
+
 ### 4. Web HA, supervision и recovery
 
 - Web Runtime владеет Autonomous Runs независимо от браузера/Desktop.
