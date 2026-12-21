@@ -712,7 +712,7 @@ func (p *Provider) VerifyAccessToken(ctx context.Context, raw string) (AccessTok
 		SCP       []string `json:"scp"`
 		NotBefore int64    `json:"nbf"`
 	}
-	if token.Claims(&claims) != nil || !contains(token.Audience, p.cfg.APIAudience) ||
+	if token.Claims(&claims) != nil || len(token.Audience) != 1 || token.Audience[0] != p.cfg.APIAudience ||
 		!contains(p.cfg.APIClientIDs, claims.ClientID) || !validConfigAtom(token.Subject, 256) ||
 		!validConfigAtom(claims.JTI, 256) || token.Issuer != p.cfg.Issuer {
 		return AccessTokenIdentity{}, ErrAccessToken
