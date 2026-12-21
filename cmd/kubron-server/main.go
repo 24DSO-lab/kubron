@@ -189,7 +189,7 @@ func main() {
 	if pgStore != nil {
 		dispatchComposition, err := webphase6.NewRunRuntimeComposition(pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID)
 		if err != nil {
-			log.Fatalf("Phase 6 dispatch composition: %v", err)
+			fatal("Phase 6 dispatch composition", err)
 		}
 		runEngine, err := app.NewWebPlanBoundRunRuntimeWithComposition(pgStore, catalog, broker, executionIdentities, app.RunRuntimeTuning{}, dispatchComposition)
 		if err != nil {
