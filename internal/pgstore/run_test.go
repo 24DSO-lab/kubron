@@ -51,7 +51,7 @@ func insertRunFixtureNamedWithPlan(t *testing.T, s *Store, fixtureID string, con
 			action := committed.Payload.Operation.Actions[0].Action
 			effective := decision.Effective
 			policy := autonomy.Policy{
-				ID: decision.Policies[0].Ref,
+				ID:    decision.Policies[0].Ref,
 				Owner: autonomy.OwnerScope{Kind: autonomy.OwnerKind(owner.Kind), OrganizationID: owner.OrganizationID, TeamID: owner.TeamID},
 				Scope: autonomy.ScopeRef{
 					Kind: autonomy.ScopeAction, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID,
