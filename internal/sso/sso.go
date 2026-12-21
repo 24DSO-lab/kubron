@@ -740,6 +740,7 @@ func (p *Provider) VerifyAccessToken(ctx context.Context, raw string) (AccessTok
 	for scope := range scopes {
 		outScopes = append(outScopes, scope)
 	}
+	sort.Strings(outScopes)
 	return AccessTokenIdentity{
 		Issuer: token.Issuer, Subject: token.Subject, ClientID: claims.ClientID,
 		Scopes: outScopes, IssuedAt: token.IssuedAt, ExpiresAt: token.Expiry,
