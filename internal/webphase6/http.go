@@ -18,6 +18,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/server"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -38,7 +39,7 @@ type HTTPHandler struct {
 	triggerBackend *pgstore.TriggerBackend
 }
 
-func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) http.Handler {
+func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) *HTTPHandler {
 	h := &HTTPHandler{guard: guard, deploymentID: deploymentID}
 	if pg == nil || guard == nil {
 		return h
@@ -54,6 +55,14 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 		h.controls, h.repositories = controls, pg.AutonomyControls()
 	}
 	return h
+}
+
+// CriticalAuditJob exposes the trusted reconciliation job to the existing leader-locked supervisor.
+func (h *HTTPHandler) CriticalAuditJob(logf func(string, ...any)) *jobs.Job {
+	if h == nil {
+		return nil
+	}
+	return NewCriticalAuditJob(h.controls, logf)
 }
 
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
