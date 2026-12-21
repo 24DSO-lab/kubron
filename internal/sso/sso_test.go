@@ -165,6 +165,7 @@ func TestNormalizeUsername(t *testing.T) {
 type fakeIDP struct {
 	server            *httptest.Server
 	key               *rsa.PrivateKey
+	keyID             string
 	nonce             string
 	verifierChallenge string
 	claims            map[string]any
@@ -177,7 +178,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeIDP{key: key, claims: map[string]any{}}
+	f := &fakeIDP{key: key, keyID: "test-key", claims: map[string]any{}}
 	mux := http.NewServeMux()
 	f.server = httptest.NewServer(mux)
 	issuer := f.server.URL
@@ -198,7 +199,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		}
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{
 			Keys: []jose.JSONWebKey{{
-				Key: &key.PublicKey, KeyID: "test-key", Algorithm: string(jose.RS256), Use: "sig",
+				Key: &f.key.PublicKey, KeyID: f.keyID, Algorithm: string(jose.RS256), Use: "sig",
 			}},
 		})
 	})
@@ -247,9 +248,14 @@ func sha256String(s string) string {
 
 func (f *fakeIDP) accessToken(t *testing.T, typ string, claims map[string]any) string {
 	t.Helper()
+	return f.accessTokenWithKey(t, f.key, f.keyID, typ, claims)
+}
+
+func (f *fakeIDP) accessTokenWithKey(t *testing.T, key *rsa.PrivateKey, keyID, typ string, claims map[string]any) string {
+	t.Helper()
 	signer, err := jose.NewSigner(
-		jose.SigningKey{Algorithm: jose.RS256, Key: f.key},
-		(&jose.SignerOptions{}).WithType(typ).WithHeader("kid", "test-key"),
+		jose.SigningKey{Algorithm: jose.RS256, Key: key},
+		(&jose.SignerOptions{}).WithType(typ).WithHeader("kid", keyID),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -427,6 +433,37 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 				t.Fatalf("VerifyAccessToken error = %v, want ErrAccessToken", err)
 			}
 		})
+	}
+}
+
+func TestVerifyAccessTokenSupportsJWKSKeyRotation(t *testing.T) {
+	f := newFakeIDP(t)
+	defer f.close()
+	p, err := NewProvider(Config{
+		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
+		APIAudience: "kubron-api", APIClientIDs: []string{"kubron-desktop"}, APIScopes: []string{"kubron.api"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	claims := map[string]any{
+		"iss": f.server.URL, "sub": "subject-1", "aud": "kubron-api",
+		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(),
+		"client_id": "kubron-desktop", "jti": "token-before-rotation", "scope": "kubron.api",
+	}
+	if _, err := p.VerifyAccessToken(context.Background(), f.accessToken(t, "at+jwt", claims)); err != nil {
+		t.Fatalf("initial JWKS key: %v", err)
+	}
+	rotated, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.key = rotated
+	f.keyID = "rotated-key"
+	claims["jti"] = "token-after-rotation"
+	if _, err := p.VerifyAccessToken(context.Background(), f.accessToken(t, "at+jwt", claims)); err != nil {
+		t.Fatalf("rotated JWKS key: %v", err)
 	}
 }
 
