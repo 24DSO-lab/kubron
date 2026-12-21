@@ -254,6 +254,13 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 		writeAPIError(w, 400, "bad_request", "invalid request body")
 		return
 	}
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
+	ids := idempotencyIDs{key: key}
+	mutationID, _ := ids.NewID("trigger-mutation")
+	auditEventID, _ := ids.NewID("trigger-audit")
 	source := request.Source
 	if request.MaxEventAgeSeconds < 1 || request.MaxEventAgeSeconds > 86400 || request.ExpectedRevision == math.MaxUint64 ||
 		(source.OrganizationID != "" && source.OrganizationID != h.organizationID) ||
@@ -264,37 +271,149 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 		writeAPIError(w, 400, "bad_request", "invalid or server-owned source fields")
 		return
 	}
-	now := time.Now().UTC()
 	source.OrganizationID = h.organizationID
 	source.Principal.Kind, source.Principal.OrgID, source.Principal.TeamID = identity.PrincipalService, h.organizationID, ""
 	source.MaxEventAge = time.Duration(request.MaxEventAgeSeconds) * time.Second
-	source.Revision, source.CreatedAt, source.UpdatedAt = request.ExpectedRevision+1, now, now
-	if request.ExpectedRevision > 0 {
-		existing, err := h.triggerBackend.GetSourceForManagement(r.Context(), source.KeyID)
-		if err != nil {
-			writeTriggerError(w, err)
+	source.MutationID, source.LastAuditEventID = mutationID, auditEventID
+
+	intentReader, ok := h.criticalAudit.(audit.CriticalIntentReader)
+	if !ok {
+		writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+		return
+	}
+	var existingIntent *audit.CriticalIntent
+	now := time.Now().UTC()
+	intent, intentErr := intentReader.GetIntent(r.Context(), h.organizationID, auditEventID)
+	switch {
+	case intentErr == nil:
+		existingIntent = &intent
+		now = intent.OccurredAt.UTC()
+	case errors.Is(intentErr, audit.ErrCriticalNotFound):
+	default:
+		writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+		return
+	}
+
+	source.Revision = request.ExpectedRevision + 1
+	source.CreatedAt, source.UpdatedAt = now, now
+	existing, existingErr := h.triggerBackend.GetSourceForManagement(r.Context(), source.KeyID)
+	switch {
+	case existingErr == nil:
+		if existing.ID != source.ID {
+			writeAPIError(w, 409, "conflict", "source identity changed")
 			return
 		}
-		if existing.ID != source.ID || existing.Revision != request.ExpectedRevision {
+		if existing.MutationID == mutationID && existing.LastAuditEventID == auditEventID {
+			source.CreatedAt, source.UpdatedAt, source.Revision = existing.CreatedAt, existing.UpdatedAt, existing.Revision
+			digest, digestErr := trigger.MutationDigest(source)
+			if digestErr != nil || existingIntent == nil || existingIntent.RequestDigest != digest ||
+				existingIntent.ActorID != session.UserID || existingIntent.ExpectedRevision != request.ExpectedRevision ||
+				existingIntent.Action != "trigger.source.put" || existingIntent.ResourceID != source.ID {
+				writeAPIError(w, 409, "idempotency_conflict", "Idempotency-Key was already used for a different command")
+				return
+			}
+			outcome, known := h.readCommandOutcome(w, r, auditEventID)
+			if !known {
+				return
+			}
+			if outcome.ResourceRevision != existing.Revision {
+				writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+				return
+			}
+			writeAPIJSON(w, 200, existing)
+			return
+		}
+		if existingIntent != nil {
+			outcome, outcomeErr := h.criticalAudit.GetOutcome(r.Context(), h.organizationID, auditEventID)
+			if outcomeErr == nil {
+				switch outcome.Result {
+				case audit.CriticalFailed:
+					writeAPIJSON(w, 409, commandStatus{CommandID: auditEventID, State: "failed", ReasonCode: outcome.ReasonCode})
+				case audit.CriticalUnknown:
+					writeAPIJSON(w, 202, commandStatus{CommandID: auditEventID, State: "unknown", ReasonCode: outcome.ReasonCode})
+				case audit.CriticalSucceeded:
+					writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+				default:
+					writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+				}
+				return
+			}
+			if !errors.Is(outcomeErr, audit.ErrCriticalNotFound) {
+				writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+				return
+			}
+		}
+		if existing.Revision != request.ExpectedRevision {
 			writeAPIError(w, 409, "conflict", "source revision changed")
 			return
 		}
 		source.CreatedAt = existing.CreatedAt
-	}
-	ids := target.RandomIDs{}
-	mutationID, err := ids.NewID("trigger-mutation")
-	if err != nil {
-		writeAPIError(w, 503, "unavailable", "source mutation unavailable")
+	case errors.Is(existingErr, trigger.ErrNotFound):
+		if request.ExpectedRevision != 0 {
+			writeTriggerError(w, existingErr)
+			return
+		}
+	case errors.Is(existingErr, trigger.ErrUnavailable):
+		if existingIntent != nil {
+			_, _ = h.readCommandOutcome(w, r, auditEventID)
+			return
+		}
+		writeTriggerError(w, existingErr)
+		return
+	default:
+		writeTriggerError(w, existingErr)
 		return
 	}
-	auditEventID, err := ids.NewID("trigger-audit")
+
+	digest, err := trigger.MutationDigest(source)
 	if err != nil {
-		writeAPIError(w, 503, "unavailable", "source mutation unavailable")
+		writeTriggerError(w, trigger.ErrInvalid)
 		return
 	}
-	source.MutationID, source.LastAuditEventID = mutationID, auditEventID
+	if existingIntent != nil {
+		if existingIntent.MutationID != mutationID || existingIntent.RequestDigest != digest ||
+			existingIntent.ActorKind != string(identity.ActorUser) || existingIntent.ActorID != session.UserID ||
+			existingIntent.OrgID != h.organizationID || existingIntent.Action != "trigger.source.put" ||
+			existingIntent.ResourceID != source.ID || existingIntent.ExpectedRevision != request.ExpectedRevision {
+			writeAPIError(w, 409, "idempotency_conflict", "Idempotency-Key was already used for a different command")
+			return
+		}
+		if outcome, outcomeErr := h.criticalAudit.GetOutcome(r.Context(), h.organizationID, auditEventID); outcomeErr == nil {
+			switch outcome.Result {
+			case audit.CriticalFailed:
+				writeAPIJSON(w, 409, commandStatus{CommandID: auditEventID, State: "failed", ReasonCode: outcome.ReasonCode})
+			case audit.CriticalUnknown:
+				writeAPIJSON(w, 202, commandStatus{CommandID: auditEventID, State: "unknown", ReasonCode: outcome.ReasonCode})
+			case audit.CriticalSucceeded:
+				writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+			default:
+				writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+			}
+			return
+		} else if !errors.Is(outcomeErr, audit.ErrCriticalNotFound) {
+			writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+			return
+		}
+	}
+
+	manager := *h.triggerManager
+	manager.Now = func() time.Time { return now }
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: session.UserID}
-	updated, err := h.triggerManager.Put(r.Context(), source, request.ExpectedRevision, actor, mutationID, auditEventID)
+	updated, err := manager.Put(r.Context(), source, request.ExpectedRevision, actor, mutationID, auditEventID)
+	if errors.Is(err, trigger.ErrUnavailable) {
+		outcome, known := h.readCommandOutcome(w, r, auditEventID)
+		if !known {
+			return
+		}
+		current, readErr := h.triggerBackend.GetSourceForManagement(r.Context(), source.KeyID)
+		if readErr == nil && current.MutationID == mutationID && current.LastAuditEventID == auditEventID &&
+			current.Revision == outcome.ResourceRevision {
+			writeAPIJSON(w, 200, current)
+			return
+		}
+		writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+		return
+	}
 	if err != nil {
 		writeTriggerError(w, err)
 		return
