@@ -385,7 +385,7 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 	defer f.close()
 	cfg := Config{
 		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
-		APIAudience: "https://kubron.example.test/api",
+		APIAudience: "https://kubron.example.test/api", APITokenMode: "jwt",
 		APIClientIDs: []string{"kubron-desktop"},
 		APIScopes: []string{"kubron.read", "kubron.write"},
 	}
@@ -457,7 +457,7 @@ func TestVerifyAccessTokenSupportsJWKSKeyRotation(t *testing.T) {
 	defer f.close()
 	p, err := NewProvider(Config{
 		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
-		APIAudience: "kubron-api", APIClientIDs: []string{"kubron-desktop"}, APIScopes: []string{"kubron.api"},
+		APIAudience: "kubron-api", APITokenMode: "jwt", APIClientIDs: []string{"kubron-desktop"}, APIScopes: []string{"kubron.api"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -519,6 +519,7 @@ func TestLoadConfigRequiresCompleteAPIAuthenticationSettings(t *testing.T) {
 		{name: "audience only", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api"}},
 		{name: "missing client", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api", "KUBRON_OIDC_API_SCOPES": "kubron.read"}},
 		{name: "missing scopes", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api", "KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop"}},
+		{name: "missing token mode", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api", "KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop", "KUBRON_OIDC_API_SCOPES": "kubron.read"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := map[string]string{}
@@ -537,11 +538,12 @@ func TestLoadConfigRequiresCompleteAPIAuthenticationSettings(t *testing.T) {
 		"KUBRON_OIDC_ISSUER": "https://id.example.test",
 		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
 		"KUBRON_OIDC_API_AUDIENCE": "kubron-api",
+		"KUBRON_OIDC_API_TOKEN_MODE": "jwt",
 		"KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop",
 		"KUBRON_OIDC_API_SCOPES": "kubron.read kubron.write",
 	}
 	if got, err := LoadConfig(func(k string) string { return cfg[k] }); err != nil ||
-		got.APIAudience != "kubron-api" || len(got.APIClientIDs) != 1 || len(got.APIScopes) != 2 {
+		got.APIAudience != "kubron-api" || got.APITokenMode != "jwt" || len(got.APIClientIDs) != 1 || len(got.APIScopes) != 2 {
 		t.Fatalf("valid API config: %+v %v", got, err)
 	}
 }
