@@ -640,9 +640,12 @@ checks. The failures identified were:
 
 Corrections for those findings were committed after that HEAD, through
 `0a220714523927dea4fe7e0b7c564e8620da010c`. They have not yet been verified by a subsequent
-successful CI run. A local checkout of the exact current branch was unavailable because this
-execution environment could not resolve GitHub; therefore no current-HEAD Go tests, race tests,
-vet, PostgreSQL migration suite or frontend checks are claimed.
+successful CI run. A local checkout of the exact current branch was unavailable because this execution environment
+could not resolve GitHub. The uploaded repository ZIP is an earlier snapshot and does not contain
+a usable vendor tree (only the `.test/build vendor` helper); `-mod=vendor` therefore fails before
+compilation, while `-mod=mod` cannot download modules in this network-restricted environment.
+Therefore no current-HEAD Go tests, race tests, vet, PostgreSQL migration suite or frontend checks
+are claimed.
 
 ### 15.6 Remaining Lane E work before sign-off
 
