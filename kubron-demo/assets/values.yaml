@@ -1,0 +1,44 @@
+replicaCount: 1
+
+image:
+  tag: "1.3.0"
+  pullPolicy: IfNotPresent
+
+secrets:
+  existingSecret: kubron-secrets
+
+setup:
+  enabled: false
+
+kubron:
+  updateCheck: false
+  disableExec: true
+  disableNodeShell: true
+  disableDebug: true
+  disablePortForward: true
+
+inCluster:
+  enabled: true
+
+serviceAccount:
+  create: true
+
+rbac:
+  create: true
+  profile: readonly
+  allowSecretsRead: false
+
+# Killercoda exposes the service through its host-side port-forward, not an ingress controller.
+networkPolicy:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 768Mi
+
+podDisruptionBudget:
+  enabled: false

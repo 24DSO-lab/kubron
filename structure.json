@@ -1,0 +1,9 @@
+{
+  "items": [
+    {
+      "path": "kubron-demo",
+      "title": "Kubron Demo",
+      "description": "Live Kubron Web demo with Kubernetes, PostgreSQL, and Teams."
+    }
+  ]
+}

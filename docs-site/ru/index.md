@@ -12,6 +12,9 @@ hero:
       text: Выбрать версию
       link: /ru/guide/getting-started
     - theme: alt
+      text: Попробовать демо
+      link: https://killercoda.com/kubron/scenario/kubron-demo
+    - theme: alt
       text: Скачать Kubron
       link: https://github.com/24DSO-lab/kubron/releases
     - theme: alt
