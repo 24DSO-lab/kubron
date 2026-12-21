@@ -1515,5 +1515,6 @@
   "apiAuthenticationResponseWasAlreadyWritten": "API 身份验证响应已写入",
   "phase6DispatchCompositionRequiresPostgresql": "Phase 6 dispatch 组合需要 PostgreSQL",
   "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Phase 6 审计组织必须与服务器 PostgreSQL 组织一致",
-  "trailingJsonData": "JSON 后存在多余数据"
+  "trailingJsonData": "JSON 后存在多余数据",
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIds": "KUBRON_DEPLOYMENT_ID 和 KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID 必须是有效的服务器端 ID"
 }
