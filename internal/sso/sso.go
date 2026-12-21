@@ -77,6 +77,7 @@ type Config struct {
 	ButtonLabel       string
 	CAFile            string
 	APIAudience       string
+	APITokenMode      string
 	APIClientIDs      []string
 	APIScopes         []string
 	Desktop           bool
@@ -110,6 +111,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		ButtonLabel:       strings.TrimSpace(getenv("KUBRON_OIDC_BUTTON_LABEL")),
 		CAFile:            strings.TrimSpace(getenv("KUBRON_OIDC_CA_FILE")),
 		APIAudience:       strings.TrimSpace(getenv("KUBRON_OIDC_API_AUDIENCE")),
+		APITokenMode:      strings.TrimSpace(getenv("KUBRON_OIDC_API_TOKEN_MODE")),
 		APIClientIDs:      splitList(getenv("KUBRON_OIDC_API_CLIENT_IDS")),
 		APIScopes:         strings.Fields(getenv("KUBRON_OIDC_API_SCOPES")),
 		// Desktop is deliberately never taken from the environment: it relaxes the transport and SSRF
@@ -156,14 +158,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 }
 
 func validateAPIAccessConfig(cfg Config) error {
-	enabled := cfg.APIAudience != "" || len(cfg.APIClientIDs) != 0 || len(cfg.APIScopes) != 0
+	enabled := cfg.APIAudience != "" || cfg.APITokenMode != "" || len(cfg.APIClientIDs) != 0 || len(cfg.APIScopes) != 0
 	if !enabled {
 		return nil
 	}
-	if cfg.APIAudience == "" || !validConfigAtom(cfg.APIAudience, 256) ||
+	if cfg.APIAudience == "" || !validConfigAtom(cfg.APIAudience, 256) || cfg.APITokenMode != "jwt" ||
 		len(cfg.APIClientIDs) == 0 || len(cfg.APIClientIDs) > 16 ||
 		len(cfg.APIScopes) == 0 || len(cfg.APIScopes) > 32 {
-		return invalidConfig("KUBRON_OIDC_API_AUDIENCE, KUBRON_OIDC_API_CLIENT_IDS and KUBRON_OIDC_API_SCOPES must be configured together")
+		return invalidConfig("KUBRON_OIDC_API_AUDIENCE, KUBRON_OIDC_API_TOKEN_MODE=jwt, KUBRON_OIDC_API_CLIENT_IDS and KUBRON_OIDC_API_SCOPES must be configured together")
 	}
 	seen := map[string]bool{}
 	for _, id := range cfg.APIClientIDs {
@@ -674,7 +676,7 @@ type AccessTokenIdentity struct {
 // VerifyAccessToken validates an RFC 9068 JWT access token against the configured API audience,
 // issuer JWKS, allowed native client IDs and required scopes. ID tokens and opaque tokens are rejected.
 func (p *Provider) VerifyAccessToken(ctx context.Context, raw string) (AccessTokenIdentity, error) {
-	if p == nil || p.cfg.Issuer == "" || p.cfg.APIAudience == "" ||
+	if p == nil || p.cfg.Issuer == "" || p.cfg.APIAudience == "" || p.cfg.APITokenMode != "jwt" ||
 		len(p.cfg.APIClientIDs) == 0 || len(p.cfg.APIScopes) == 0 || !validAccessTokenType(raw) {
 		return AccessTokenIdentity{}, ErrAccessToken
 	}
