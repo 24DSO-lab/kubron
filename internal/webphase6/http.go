@@ -216,7 +216,7 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	source.MutationID, source.LastAuditEventID = mutationID, auditEventID
-	actor := identity.ActorRef{Kind: identity.ActorUser, ID: session.UserID, OrgID: h.organizationID}
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: session.UserID}
 	updated, err := h.triggerManager.Put(r.Context(), source, request.ExpectedRevision, actor, mutationID, auditEventID)
 	if err != nil {
 		writeTriggerError(w, err)
