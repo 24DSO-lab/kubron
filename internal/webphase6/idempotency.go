@@ -4,10 +4,15 @@
 package webphase6
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"encoding/hex"
 	"net/http"
+	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
 )
 
@@ -47,4 +52,26 @@ func optionalIdempotencyKey(r *http.Request) (string, bool, bool) {
 		return "", true, false
 	}
 	return values[0], true, true
+}
+
+func (h *HTTPHandler) controlsClock(ctx context.Context, eventID string) (autonomy.Clock, error) {
+	reader, ok := h.criticalAudit.(audit.CriticalIntentReader)
+	if !ok || !identity.ValidID(h.auditOrganizationID) {
+		return nil, autonomy.ErrUnavailable
+	}
+	intent, err := reader.GetIntent(ctx, h.auditOrganizationID, eventID)
+	if errors.Is(err, audit.ErrCriticalNotFound) {
+		return nil, nil
+	}
+	if err != nil || intent.EventID != eventID || intent.OrgID != h.auditOrganizationID || intent.OccurredAt.IsZero() {
+		return nil, autonomy.ErrUnavailable
+	}
+	first := true
+	return func() time.Time {
+		if first {
+			first = false
+			return intent.OccurredAt.UTC()
+		}
+		return time.Now().UTC()
+	}, nil
 }
