@@ -94,7 +94,15 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	if got := runReservationState(t, s, runID, autonomy.BudgetConcurrentRuns); got != "reserved" {
 		t.Fatalf("concurrent_runs state=%s, want reserved at Run creation", got)
 	}
-	budget, err := domainrepo.NewAttemptBudget(s.BudgetRepositories(), e2eCharges{owner: owner})
+	replayed, err := service.CreateAutonomousRun(context.Background(), command)
+	if err != nil || !replayed.Replayed() {
+		t.Fatalf("same Run request must replay without reserving twice: replayed=%v err=%v", replayed.Replayed(), err)
+	}
+	var reservationCount int
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, runID).Scan(&reservationCount); err != nil || reservationCount != 2 {
+		t.Fatalf("Run replay changed Budget reservations: count=%d err=%v", reservationCount, err)
+	}
+	budget, err := domainrepo.NewAttemptBudget(s.BudgetRepositories(), noCharges{})
 	if err != nil { t.Fatal(err) }
 	settlement := engine.AttemptBudgetSettlement{Owner: owner, RunID: runID, PlanID: committed.ID, PlanDigest: committed.Digest,
 		Kind: guardrails.SettlementRunTerminal, Reconciled: true, NoFurtherDispatch: true, EvidenceRef: "run-budget-terminal"}
