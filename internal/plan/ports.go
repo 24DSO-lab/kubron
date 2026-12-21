@@ -50,6 +50,9 @@ type TrustedPlanFacts struct {
 	Policy     PolicyDecision
 	Approvals  ApprovalRequirements
 	Expiry     ExpiryConstraints
+	// Autonomous is set only by the Autonomous facts resolver (never by a client or a trigger
+	// payload) and only for TriggerKind "autonomous".
+	Autonomous *AutonomousProvenance
 }
 
 func (f TrustedPlanFacts) apply(p *Payload) {
@@ -60,6 +63,7 @@ func (f TrustedPlanFacts) apply(p *Payload) {
 	p.Policy = f.Policy
 	p.Approvals = f.Approvals
 	p.Expiry = f.Expiry
+	p.Autonomous = canonicalAutonomous(f.Autonomous)
 }
 
 // DraftRepository is a storage-neutral CAS contract for mutable previews.

@@ -48,6 +48,10 @@ CREATE TABLE autonomy_budget_reservations (
 );
 CREATE INDEX autonomy_budget_reservations_run_idx ON autonomy_budget_reservations(run_owner_scope_key, run_id, dimension);
 CREATE INDEX autonomy_budget_reservations_budget_window_idx ON autonomy_budget_reservations(owner_scope_key, budget_id, budget_revision, dimension, window_start, window_end);
+-- Open Run-level slots: keeps the supervisor's "terminal Run with an unreleased slot" lookup (ListWork)
+-- proportional to the number of such slots instead of the size of the ledger.
+CREATE INDEX autonomy_budget_reservations_open_run_slot_idx ON autonomy_budget_reservations(run_owner_scope_key, run_id)
+    WHERE dimension = 'concurrent_runs' AND step_id = '' AND attempt_id = '' AND state <> 'released';
 CREATE INDEX autonomy_budget_reservations_unknown_idx ON autonomy_budget_reservations(updated_at) WHERE state = 'held_unknown';
 
 CREATE TABLE autonomy_budget_usage (

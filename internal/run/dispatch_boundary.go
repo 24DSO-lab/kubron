@@ -78,6 +78,38 @@ func (c DispatchBoundaryCommand) Validate() error {
 	if (c.RequireBudget || c.Autonomous) && len(c.BudgetKeys) == 0 {
 		return fmt.Errorf("%w: budget reservation required", ErrInvalid)
 	}
+	return c.validateBudgetBinding()
+}
+
+// validateBudgetBinding proves that every Budget reservation key of the command belongs to
+// exactly this durable Attempt: tenant, Run owner scope, Plan ID+digest, Run, Step, Attempt,
+// Action ID/version and the digest of the complete eight-field Target identity. A key built for
+// another Attempt, Action, Target, Plan or tenant is rejected before any row is touched, so a
+// reservation can never be consumed on behalf of a different dispatch.
+func (c DispatchBoundaryCommand) validateBudgetBinding() error {
+	if len(c.BudgetKeys) == 0 {
+		return nil
+	}
+	t := c.Facts.Target
+	targetDigest, err := guardrails.TargetIdentity{ClusterID: t.ClusterID, APIGroup: t.APIGroup, APIVersion: t.APIVersion,
+		Kind: t.Kind, APIResource: t.APIResource, Namespace: t.Namespace, Name: t.Name, UID: t.UID}.Digest()
+	if err != nil {
+		return fmt.Errorf("%w: %w: budget target identity", ErrDispatchDenied, ErrInvalid)
+	}
+	runOwner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(c.Owner.Kind), OrganizationID: c.Owner.OrganizationID, TeamID: c.Owner.TeamID}
+	action := autonomy.ActionRef{ID: c.Facts.ActionID, Version: c.Facts.ActionVersion}
+	seen := make(map[string]bool, len(c.BudgetKeys))
+	for _, k := range c.BudgetKeys {
+		if k.Validate() != nil || k.Dimension != autonomy.BudgetActionAttempts ||
+			k.OrganizationID != c.Owner.OrganizationID || k.RunOwner != runOwner ||
+			k.PlanID != c.PlanID || k.PlanDigest != string(c.PlanDigest) ||
+			k.RunID != string(c.RunID) || k.StepID != string(c.StepID) || k.AttemptID != string(c.AttemptID) ||
+			k.Action != action || k.TargetDigest != targetDigest || seen[k.Digest()] {
+			// A denial (not a malformed command): nothing was touched, the Step stays undispatched.
+			return fmt.Errorf("%w: %w: budget reservation is not bound to this attempt", ErrDispatchDenied, ErrInvalid)
+		}
+		seen[k.Digest()] = true
+	}
 	return nil
 }
 

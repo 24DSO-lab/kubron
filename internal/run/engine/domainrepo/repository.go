@@ -30,6 +30,24 @@ type Config struct {
 	Clock    engine.Clock
 	// Boundary is the optional single atomic PostgreSQL dispatch boundary (Phase 6).
 	Boundary run.AtomicDispatchBoundaryRepository
+	// RunTerminal, when set, is called with every Run observed in a terminal state by AdvanceRun
+	// (including repeated calls, which heal an earlier failed call). It releases Run-level held
+	// Budget capacity. A Run is terminal only when no Step is Unknown, so the outcome is reliable.
+	RunTerminal RunTerminalSettler
+}
+
+// TerminalEvidence is the durable proof, read from the Run's own Step records by settleTerminal,
+// that every external outcome of the terminal Run is definitive. Definitive is true only if no Step
+// that was dispatched is Unknown or still in flight and every dispatched Step that finished carries
+// the Critical Audit intent its reconciliation or verification bound the outcome to. Without it a
+// HeldUnknown reservation must never be released: a terminal Run alone is not that proof.
+type TerminalEvidence struct {
+	Definitive bool
+}
+
+// RunTerminalSettler settles Run-level Budget reservations of a terminal Run, idempotently.
+type RunTerminalSettler interface {
+	SettleTerminalRun(context.Context, engine.Run, TerminalEvidence) error
 }
 
 type Repository struct{ c Config }

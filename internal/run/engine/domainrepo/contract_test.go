@@ -38,6 +38,10 @@ import (
 // envSeq makes every env create its own Run instead of replaying an earlier idempotent request.
 var envSeq atomic.Int64
 
+// planSeq keeps fixtures distinct when several environments share one backend.
+// Reusing an audit event ID with a new timestamp/digest is a critical record conflict.
+var planSeq atomic.Int64
+
 type testPlans struct{ value plan.Plan }
 
 func (p testPlans) GetPlan(_ context.Context, o run.OwnerScope, id string) (plan.Plan, error) {
@@ -147,11 +151,20 @@ func testPlan(t *testing.T, owner run.OwnerScope) plan.Plan {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := plan.Plan{ID: "plan-1", Owner: owner, Digest: digest, Payload: payload, CommittedAt: now, AuditEventID: "audit-plan-1"}
+	id := planSeq.Add(1)
+	p := plan.Plan{ID: fmt.Sprintf("plan-%d", id), Owner: owner, Digest: digest, Payload: payload, CommittedAt: now, AuditEventID: fmt.Sprintf("audit-plan-%d", id)}
 	if err := p.Validate(); err != nil {
 		t.Fatalf("invalid test Plan: %v", err)
 	}
 	return p
+}
+
+func TestContractPlanFixturesHaveDistinctIdentities(t *testing.T) {
+	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	first, second := testPlan(t, owner), testPlan(t, owner)
+	if first.ID == second.ID || first.AuditEventID == second.AuditEventID {
+		t.Fatal("independent Plan fixtures must not reuse Plan or Critical Audit identities")
+	}
 }
 
 // backend bundles one persistence implementation behind the domain ports.

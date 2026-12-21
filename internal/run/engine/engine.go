@@ -291,6 +291,9 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return e.unknown(ctx, heartbeat, claim, step, req, "step_finalization_pending", err)
 	}
+	if err := e.settleVerifiedBudget(ctx, claim, step, false); err != nil {
+		return Result{}, err
+	}
 	return Result{Run: claim.Run, Step: step, Dispatched: true}, nil
 }
 
@@ -305,6 +308,19 @@ func (e *Engine) atomicBoundary(ctx context.Context, heartbeat *leaseHeartbeat, 
 		return step, res, true, berr
 	}
 	_ = contract
+	trust, err = e.reserveAttemptBudget(ctx, claim, step, attempt, trust)
+	if err != nil {
+		// Nothing was committed and nothing was consumed: the reservation (if any) is released.
+		if berr := e.releaseUndispatchedBudget(ctx, claim, step, attempt.ID, "budget_reservation_denied"); berr != nil {
+			return step, Result{}, true, berr
+		}
+		reason := "budget_reservation_denied"
+		if errors.Is(err, ErrBudgetExhausted) {
+			reason = "budget_exhausted"
+		}
+		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, reason)
+		return step, res, true, berr
+	}
 	var out AtomicDispatchResult
 	err = heartbeat.withLease(func(lease Lease) error {
 		var commitErr error
@@ -326,9 +342,15 @@ func (e *Engine) atomicBoundary(ctx context.Context, heartbeat *leaseHeartbeat, 
 		res, uerr := e.unknown(ctx, heartbeat, claim, cur, req, "dispatch_replay_no_reinvoke", ErrUnknown)
 		return cur, res, true, uerr
 	case errors.Is(err, ErrCancelled):
+		if berr := e.releaseUndispatchedBudget(ctx, claim, step, attempt.ID, "dispatch_cancelled"); berr != nil {
+			return step, Result{}, true, berr
+		}
 		return step, Result{Run: claim.Run, Step: step}, true, err
 	case errors.Is(err, ErrBlocked):
 		// Definitive denial: nothing was committed, the Step is still undispatched.
+		if berr := e.releaseUndispatchedBudget(ctx, claim, step, attempt.ID, "dispatch_boundary_denied"); berr != nil {
+			return step, Result{}, true, berr
+		}
 		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, "dispatch_boundary_denied")
 		return step, res, true, berr
 	case errors.Is(err, ErrFenced), errors.Is(err, ErrConflict):
@@ -447,6 +469,11 @@ func (e *Engine) unknown(ctx context.Context, heartbeat *leaseHeartbeat, c Claim
 	if err != nil {
 		return Result{}, err
 	}
+	// The external outcome is not proven: the consumed Action attempt stays consumed and held
+	// dimensions become HeldUnknown. Nothing is released until a reliable reconciliation.
+	if berr := e.holdUnknownBudget(ctx, c, unknown, reason); berr != nil {
+		return Result{}, berr
+	}
 	return Result{Run: c.Run, Step: unknown, Dispatched: true, Unknown: true}, fmt.Errorf("%w: %s", ErrUnknown, reason)
 }
 func (e *Engine) appendIntent(ctx context.Context, owner plan.OwnerScope, intent audit.CriticalIntent) error {
@@ -485,6 +512,9 @@ func (e *Engine) recordDefinitiveFailure(ctx context.Context, heartbeat *leaseHe
 	})
 	if err != nil {
 		return e.unknown(ctx, heartbeat, c, step, req, "step_finalization_pending", err)
+	}
+	if err := e.settleVerifiedBudget(ctx, c, step, false); err != nil {
+		return Result{}, err
 	}
 	return Result{Run: c.Run, Step: step, Dispatched: true}, nil
 }

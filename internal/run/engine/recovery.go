@@ -70,7 +70,13 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 			finalize.Outcome = &VerifiedOutcome{Result: outcome.Result, ReasonCode: outcome.ReasonCode,
 				ResourceRevision: outcome.ResourceRevision, VerifiedAt: outcome.CompletedAt}
 		}
-		return e.deps.Repository.FinalizeRecoveredOutcome(ctx, finalize)
+		finalized, ferr := e.deps.Repository.FinalizeRecoveredOutcome(ctx, finalize)
+		if ferr == nil {
+			if berr := e.settleVerifiedBudget(ctx, claim, finalized, true); berr != nil {
+				return finalized, berr
+			}
+		}
+		return finalized, ferr
 	}
 	if !errors.Is(err, audit.ErrCriticalNotFound) {
 		return Step{}, ErrUnknown
@@ -144,9 +150,17 @@ func (e *Engine) ReconcileStep(ctx context.Context, owner plan.OwnerScope, runID
 	if err := e.deps.Audit.AppendOutcome(ctx, auditOut); err != nil {
 		return e.reconcileUnknown(ctx, claim, workerID, "audit_outcome_pending")
 	}
-	return e.deps.Repository.FinalizeRecoveredOutcome(ctx, FinalizeRequest{Owner: owner, RunID: runID, StepID: step.ID,
+	finalized, ferr := e.deps.Repository.FinalizeRecoveredOutcome(ctx, FinalizeRequest{Owner: owner, RunID: runID, StepID: step.ID,
 		ExpectedVersion: step.Version, WorkerID: workerID, FencingToken: step.Lease.FencingToken,
 		AttemptID: step.LastAttemptID, AuditEventID: step.IntentAuditEventID, Outcome: carried})
+	if ferr == nil {
+		// A definitive outcome from the existing reconciliation flow: only now may held
+		// capacity be settled and, if the Run is terminal, released.
+		if berr := e.settleVerifiedBudget(ctx, claim, finalized, true); berr != nil {
+			return finalized, berr
+		}
+	}
+	return finalized, ferr
 }
 
 func (e *Engine) reconcileUnknown(ctx context.Context, c Claim, worker, reason string) (Step, error) {
@@ -154,6 +168,9 @@ func (e *Engine) reconcileUnknown(ctx context.Context, c Claim, worker, reason s
 		ExpectedVersion: c.Step.Version, WorkerID: worker, FencingToken: c.Step.Lease.FencingToken, ReasonCode: reason})
 	if err != nil {
 		return Step{}, err
+	}
+	if berr := e.holdUnknownBudget(ctx, c, step, reason); berr != nil {
+		return Step{}, berr
 	}
 	return step, fmt.Errorf("%w: %s", ErrUnknown, reason)
 }

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -1237,6 +1239,121 @@ func validatePlanTargetSnapshot(ctx context.Context, tx pgx.Tx, owner plan.Owner
 }
 
 func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest) (plan.CommitReceipt, error) {
+	// An Autonomous Plan is created only through CommitAutonomousPlan, which re-validates the
+	// trigger processing context in the same transaction. A generic commit can never persist one.
+	if req.Plan.Payload.Autonomous != nil || req.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	return r.commitPlan(ctx, req, nil, nil)
+}
+
+// CommitAutonomousPlan commits an Autonomous Plan. Inside the one transaction that holds the
+// Organization fence and writes the Plan it re-validates the processing context (Source state and
+// SourceRevision, MappingDigest, receipt and fencing epoch) via
+// TriggerBackend.ValidateProcessingContextTx, binds the server-composed processor principal, and
+// proves the Plan provenance restates both.
+func (r *PlanRepository) CommitAutonomousPlan(ctx context.Context, req plan.AutonomousCommitRequest) (plan.CommitReceipt, error) {
+	a := req.Plan.Payload.Autonomous
+	if r == nil || r.s == nil || a == nil || req.Plan.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous {
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	return r.commitPlan(ctx, req.CommitRequest, &req.Processing, &req.Processor)
+}
+
+// bindPlanToProcessing proves that the committed provenance restates the verified processing
+// context and the processor principal supplied by trusted server composition. ProcessingContext
+// carries the Source principal, not the Plan processor.
+//
+// Every immutable, security-relevant field of the context is compared: tenant, Source (ID, type,
+// organization, revision, mapping digest), Trigger (ID, event type and version, correlation ID,
+// payload digest, observation time), Source principal (kind, ID), the Receipt (ID, state, fencing
+// epoch) and the whole processor principal. The Source principal revision is not part of the
+// context; it is compared against the authoritative identity row in validateAutonomousProvenanceTx.
+//
+// Fields that are deliberately not compared, with the reason:
+//   - Receipt.Digest: the receipt has no digest of its own; it is a facts-resolver value that is
+//     covered by the Plan digest and has no authoritative counterpart to compare with.
+//   - Target, Action, Budgets, TimeWindow, Rollout, DeploymentID: Plan facts resolved by the server
+//     from live state, validated by validatePlanRevisionVector/validatePlanTargetSnapshot, not part
+//     of the trigger's ProcessingContext.
+//   - Receipt lease owner/expiry/update time: mutable. Freshness is proved by ValidateProcessingContextTx.
+//
+// With replay set the Plan may have been committed under an earlier fencing epoch of the same
+// receipt (the worker that committed it died before completing the receipt and the receipt was
+// reclaimed): its epoch must not exceed the epoch of the current context, which in turn must still
+// be the live one (ValidateProcessingContextTx). A newer epoch in the Plan than in the context
+// means the caller holds a superseded context and is refused.
+func bindPlanToProcessing(p plan.Plan, processing trigger.ProcessingContext, processor plan.PrincipalProvenance, replay bool) error {
+	a, r := p.Payload.Autonomous, processing.Receipt()
+	if a == nil || a.Source.ID != r.SourceID || a.Source.Type != r.SourceType || a.Source.OrganizationID != r.OrganizationID ||
+		a.Source.Revision != r.SourceRevision || a.Source.MappingDigest != processing.MappingDigest() ||
+		a.Trigger.ID != r.TriggerID || a.Trigger.PayloadDigest != r.PayloadDigest || a.Receipt.ID != r.ID ||
+		a.SourcePrincipal.ID != r.SourcePrincipal.ID ||
+		p.Owner.OrganizationID != r.OrganizationID ||
+		// Source principal must match the verified receipt; processor comes from server composition.
+		a.SourcePrincipal.Kind != string(r.SourcePrincipal.Kind) ||
+		a.ProcessorPrincipal != processor ||
+		// Trigger immutable metadata must match the verified context.
+		a.Trigger.EventType != r.EventType ||
+		a.Trigger.CorrelationID != r.CorrelationID ||
+		!a.Trigger.ObservedAt.Equal(r.ObservedAt) ||
+		// Receipt state must match the verified receipt.
+		a.Receipt.State != string(r.State) {
+		return plan.ErrConflict
+	}
+	epoch := processing.FencingEpoch()
+	if epoch == 0 || a.Receipt.FencingEpoch == 0 || (!replay && a.Receipt.FencingEpoch != epoch) || (replay && a.Receipt.FencingEpoch > epoch) {
+		return plan.ErrConflict
+	}
+	// Trigger EventVersion is uint32 in provenance, string in receipt: parse and compare.
+	evVersion, err := strconv.ParseUint(r.EventVersion, 10, 32)
+	if err != nil || uint32(evVersion) != a.Trigger.EventVersion {
+		return plan.ErrConflict
+	}
+	return nil
+}
+
+// validateAutonomousProvenanceTx is the repository's own, caller-independent proof that p is
+// bound to the immutable ProcessingContext: the pure field comparison, the transaction-bound
+// freshness and ownership check of the live receipt/Source/principal rows (so a reclaimed receipt,
+// an older fencing epoch, another tenant or a changed Source are refused), and the Source
+// principal revision against the authoritative identity row locked by that check.
+func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx pgx.Tx, p plan.Plan, processing trigger.ProcessingContext, processor plan.PrincipalProvenance, replay bool) error {
+	if err := bindPlanToProcessing(p, processing, processor, replay); err != nil {
+		return err
+	}
+	if err := r.s.TriggerBackend().ValidateProcessingContextTx(ctx, tx, processing); err != nil {
+		return processingError(err)
+	}
+	receipt := processing.Receipt()
+	var revision int64
+	if err := tx.QueryRow(ctx, `SELECT revision FROM technical_identities
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''`,
+		receipt.SourcePrincipal.ID, receipt.OrganizationID).Scan(&revision); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return plan.ErrForbidden
+		}
+		return plan.ErrUnavailable
+	}
+	if revision <= 0 || uint64(revision) != p.Payload.Autonomous.SourcePrincipal.Revision {
+		return plan.ErrConflict
+	}
+	return nil
+}
+
+func processingError(err error) error {
+	switch {
+	case errors.Is(err, trigger.ErrSourceDisabled):
+		return plan.ErrForbidden
+	case errors.Is(err, trigger.ErrConflict):
+		return plan.ErrConflict
+	case errors.Is(err, trigger.ErrInvalid):
+		return plan.ErrInvalid
+	}
+	return plan.ErrUnavailable
+}
+
+func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest, processing *trigger.ProcessingContext, processor *plan.PrincipalProvenance) (plan.CommitReceipt, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || req.Owner.Validate() != nil ||
 		req.Plan.Validate() != nil || !req.Plan.Owner.Equal(req.Owner) ||
 		!validPlanIdempotencyKey(req.IdempotencyKey) || !validPlanDigest(req.RequestDigest) || req.AuditEventID == "" ||
@@ -1298,6 +1415,21 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 		if decodeErr != nil || !p.Owner.Equal(req.Owner) || p.AuditEventID != priorAudit {
 			return plan.CommitReceipt{}, plan.ErrUnavailable
 		}
+		// An earlier Autonomous Plan is handed out only to the trusted context that is entitled to
+		// it. The unrelated Organization revision fence is deliberately not compared here: an
+		// idempotent replay must survive later unrelated writes, but never a foreign, stale or
+		// reclaimed ProcessingContext.
+		if processing == nil && p.Payload.Autonomous != nil {
+			return plan.CommitReceipt{}, plan.ErrConflict
+		}
+		if processing != nil {
+			if processor == nil {
+				return plan.CommitReceipt{}, plan.ErrInvalid
+			}
+			if err = r.validateAutonomousProvenanceTx(ctx, tx, p, *processing, *processor, true); err != nil {
+				return plan.CommitReceipt{}, err
+			}
+		}
 		if err = tx.Commit(ctx); err != nil {
 			return plan.CommitReceipt{}, plan.ErrUnavailable
 		}
@@ -1310,6 +1442,14 @@ func (r *PlanRepository) CommitPlan(ctx context.Context, req plan.CommitRequest)
 	// must not invalidate an already committed idempotency receipt.
 	if fence != req.ExpectedRevisions.FenceRevision {
 		return plan.CommitReceipt{}, plan.ErrConflict
+	}
+	if processing != nil {
+		if processor == nil {
+			return plan.CommitReceipt{}, plan.ErrInvalid
+		}
+		if err = r.validateAutonomousProvenanceTx(ctx, tx, req.Plan, *processing, *processor, false); err != nil {
+			return plan.CommitReceipt{}, err
+		}
 	}
 	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return plan.CommitReceipt{}, err
@@ -1703,3 +1843,5 @@ func (r *PlanRepository) ListApprovals(ctx context.Context, owner plan.OwnerScop
 func (r *PlanRepository) String() string {
 	return fmt.Sprintf("PostgreSQL PlanRepository(%p)", r.s)
 }
+
+var _ plan.AutonomousCommitRepository = (*PlanRepository)(nil)

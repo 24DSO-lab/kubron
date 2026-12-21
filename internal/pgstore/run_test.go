@@ -639,7 +639,12 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 	facts := rolloutFactsForFixture(s)
 	rollout := setCanary(t, s, facts, 0)
 	binding := bindRunFixtureToRollout(t, s, owner, runID, stepID, rollout.Revision)
-	firstLeaseUntil := firstReconciledAt.Add(200 * time.Millisecond)
+	// Recovery-аренда должна быть жива на момент перехода Executing -> Interrupted
+	// (проверка transition.at.Before(recoveryLease.expiresAt) в домене). Буфер в 200 мс
+	// от момента фиксации фикстуры не выдерживается на загруженном CI: до первого
+	// вызова ReconcileInterruptedWithRollout выполняется несколько SQL-операций.
+	// Берем expiresAt от текущего момента с запасом в 5 секунд (лимит команды — 5 минут).
+	firstLeaseUntil := time.Now().UTC().Add(5 * time.Second)
 	command := runDomain.ReconcileCommand{Owner: owner, RunID: runID, StepID: stepID, ExpectedRunVersion: 2,
 		ExpectedStepVersion: 3, LeaseRevision: 2, CommandID: "classify-dispatched-interrupted", WorkerID: "recovery-worker",
 		FencingToken: 2, EvidenceRef: "fresh-observation", AuditEventID: "audit-reconcile",

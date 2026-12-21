@@ -574,7 +574,8 @@ func validateDurableAttemptIdentity(ctx context.Context, tx pgx.Tx, key guardrai
 		attempt.ActionID() != action.Action.ID || attempt.ActionVersion() != action.Action.Version ||
 		attempt.InputDigest() != step.InputDigest() || int64(attempt.FencingToken()) != attemptFence ||
 		attemptNumber != reservedNumber || attemptFence != reservedFence || reservationStatus != "recorded" ||
-		reservedWorker != string(attempt.WorkerID()) || !attempt.IntentAt().Equal(attemptIntentAt) {
+		reservedWorker != string(attempt.WorkerID()) || !attempt.IntentAt().Truncate(time.Microsecond).Equal(attemptIntentAt.Truncate(time.Microsecond)) {
+		// PostgreSQL stores microseconds; the Attempt snapshot keeps the Engine clock's precision.
 		return guardrails.ErrInvalid
 	}
 	if existingReservation {
