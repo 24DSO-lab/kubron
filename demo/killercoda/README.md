@@ -8,7 +8,7 @@ Connect the Kubron GitHub repository to a Killercoda Creator profile and select:
 
 - Repository: 24DSO-lab/kubron
 - Branch for testing: demo/killercoda-kubron
-- Scenario path: demo/killercoda/kubron-demo
+- Scenario path: kubron-demo
 
 After the scenario is tested and this branch is merged, switch the Creator configuration to the target branch containing the merged files.
 
