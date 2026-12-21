@@ -527,7 +527,13 @@ func (b *TriggerBackend) GetReceiptByID(ctx context.Context, orgID, receiptID st
 	if err != nil {
 		return trigger.Receipt{}, err
 	}
-	if receipt.ID != receiptID || receipt.OrganizationID != orgID || receipt.ValidateSnapshot() != nil {
+	if receipt.ID != receiptID || receipt.OrganizationID != orgID || receipt.ValidateSnapshot() != nil ||
+		receipt.CreatedAt.IsZero() || receipt.UpdatedAt.IsZero() || receipt.UpdatedAt.Before(receipt.CreatedAt) {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	switch receipt.State {
+	case trigger.ReceiptAccepted, trigger.ReceiptProcessing, trigger.ReceiptCompleted, trigger.ReceiptRejected:
+	default:
 		return trigger.Receipt{}, trigger.ErrUnavailable
 	}
 	return receipt, nil
