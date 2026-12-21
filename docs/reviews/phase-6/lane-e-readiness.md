@@ -771,7 +771,10 @@ a handoff synchronously; claiming multiple leases and then processing them seria
 later leases to expire while waiting. Replicas may scan again while another replica is processing
 a different receipt, and PostgreSQL claim fencing prevents duplicate ownership.
 
-Tests added cover (a) no processor invocation during `ClaimPending`, (b) durable processing state
-before handoff, (c) successful completion in `ProcessClaimed`, and (d) scanner lock acquisition
-and release within one job invocation. Full Go test execution is still pending; these tests have
-not yet been run in this environment.
+The generic `jobs.Job.NoDefaultLock` opt-out prevents `maintenanceJobs` from silently
+reintroducing the long-lived shared maintenance lock. Its helper now preserves explicit locks,
+assigns the shared lock by default, and respects this opt-out. Tests added cover (a) no processor
+invocation during `ClaimPending`, (b) durable processing state before handoff, (c) successful
+completion in `ProcessClaimed`, (d) scanner lock acquisition/release within one job invocation,
+and (e) default/explicit/opt-out lock assignment in the server job composition. Full Go test
+execution is still pending; these tests have not yet been run in this environment.
