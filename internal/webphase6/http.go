@@ -134,9 +134,9 @@ func (h *HTTPHandler) getTriggerSource(w http.ResponseWriter, r *http.Request, a
 
 func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, session server.Session) {
 	var request struct {
-		Source trigger.Source
-		ExpectedRevision uint64
-		MaxEventAgeSeconds int64
+		Source trigger.Source `json:"source"`
+		ExpectedRevision uint64 `json:"expectedRevision"`
+		MaxEventAgeSeconds int64 `json:"maxEventAgeSeconds"`
 	}
 	if err := decodeBody(w, r, &request); err != nil { writeAPIError(w, 400, "bad_request", "invalid request body"); return }
 	source := request.Source
@@ -175,10 +175,10 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 
 func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
 	var request struct {
-		Scope autonomy.KillSwitchScope
-		Active bool
-		ExpectedRevision uint64
-		ReasonCode string
+		Scope autonomy.KillSwitchScope `json:"scope"`
+		Active bool `json:"active"`
+		ExpectedRevision uint64 `json:"expectedRevision"`
+		ReasonCode string `json:"reasonCode"`
 	}
 	if err := decodeBody(w, r, &request); err != nil { writeAPIError(w, 400, "bad_request", "invalid request body"); return }
 	if request.Scope.DeploymentID != "" && request.Scope.DeploymentID != h.deploymentID {
@@ -209,9 +209,9 @@ func (h *HTTPHandler) getKillSwitch(w http.ResponseWriter, r *http.Request, acto
 
 func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
 	var request struct {
-		Config autonomy.RolloutConfig
-		ExpectedRevision uint64
-		ReasonCode string
+		Config autonomy.RolloutConfig `json:"config"`
+		ExpectedRevision uint64 `json:"expectedRevision"`
+		ReasonCode string `json:"reasonCode"`
 	}
 	if err := decodeBody(w, r, &request); err != nil { writeAPIError(w, 400, "bad_request", "invalid request body"); return }
 	if request.Config.Scope.DeploymentID != "" && request.Config.Scope.DeploymentID != h.deploymentID {
