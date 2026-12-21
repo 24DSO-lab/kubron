@@ -7,8 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,28 +18,10 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 )
 
-func applyBudgetProposal(t *testing.T, s *Store) {
+func applyBudgetProposal(t *testing.T, _ *Store) {
 	t.Helper()
-	raw, err := os.ReadFile("migrations/proposals/budget_ledger.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := s.pool.Begin(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback(context.Background())
-	for _, statement := range strings.Split(string(raw), ";") {
-		statement = strings.TrimSpace(statement)
-		if statement == "" {
-			continue
-		}
-		if _, err := tx.Exec(context.Background(), statement); err != nil {
-			t.Fatalf("apply budget schema proposal: %v\n%s", err, statement)
-		}
-	}
-	if err := tx.Commit(context.Background()); err != nil {
-		t.Fatal(err)
+	if m := migrationByVersion(t, 36); m.Name != "budget_ledger" {
+		t.Fatalf("migration 0036 = %q, want budget_ledger", m.Name)
 	}
 }
 
