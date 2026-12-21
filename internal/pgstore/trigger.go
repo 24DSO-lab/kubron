@@ -513,6 +513,26 @@ func (b *TriggerBackend) Get(ctx context.Context, orgID, sourceID, triggerID str
 // Lookup returns an existing idempotency receipt only while the same source key,
 // source revision, ServicePrincipal and audit outcomes remain current. The source and
 // principal locks make the replay decision linearizable with disable/revoke operations.
+// GetReceiptByID returns a receipt status only within this Store's Organization.
+// Receipt IDs are globally unique in the schema, but the explicit tenant predicate
+// keeps this management read tenant-scoped and avoids cross-Organization existence leaks.
+func (b *TriggerBackend) GetReceiptByID(ctx context.Context, orgID, receiptID string) (trigger.Receipt, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || ctx.Err() != nil ||
+		!identity.ValidID(orgID) || !identity.ValidID(receiptID) || orgID != b.s.orgID {
+		return trigger.Receipt{}, trigger.ErrNotFound
+	}
+	receipt, err := scanTriggerReceipt(b.s.pool.QueryRow(ctx, `
+		SELECT document FROM trigger_inbox WHERE organization_id=$1 AND receipt_id=$2
+	`, orgID, receiptID))
+	if err != nil {
+		return trigger.Receipt{}, err
+	}
+	if receipt.ID != receiptID || receipt.OrganizationID != orgID || receipt.ValidateSnapshot() != nil {
+		return trigger.Receipt{}, trigger.ErrUnavailable
+	}
+	return receipt, nil
+}
+
 func (b *TriggerBackend) Lookup(ctx context.Context, event trigger.Trigger) (trigger.Receipt, error) {
 	if b == nil || b.s == nil || b.s.pool == nil || event.Validate() != nil ||
 		event.OrganizationID != b.s.orgID {
