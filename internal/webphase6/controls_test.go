@@ -10,6 +10,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/pkg/ext"
 )
@@ -87,5 +88,16 @@ func TestControlsAccessFailsClosedWhenPermissionSourceIsUnavailable(t *testing.T
 	scope := autonomy.KillSwitchScope{Kind: autonomy.KillScopeOrganization, DeploymentID: "deployment-1", OrganizationID: "org-1"}
 	if err := a.AuthorizeKillSwitch(context.Background(), autonomy.Actor{Kind: autonomy.ActorUser, ID: "tenant-admin"}, scope, true); !errors.Is(err, autonomy.ErrUnavailable) {
 		t.Fatalf("permission-store outage was not fail-closed: %v", err)
+	}
+}
+
+func TestControlsAccessAuthorizesTriggerSourceMutationOnlyForTenantAdmins(t *testing.T) {
+	a := controlsAccessFixture(t)
+	ctx := context.Background()
+	if err := a.AuthorizeTriggerSourceMutation(ctx, identity.ActorRef{Kind: identity.ActorUser, ID: "tenant-user"}, "org-1", "source-1"); !errors.Is(err, autonomy.ErrForbidden) {
+		t.Fatalf("tenant user changed a trigger source: %v", err)
+	}
+	if err := a.AuthorizeTriggerSourceMutation(ctx, identity.ActorRef{Kind: identity.ActorUser, ID: "tenant-admin"}, "org-1", "source-1"); err != nil {
+		t.Fatalf("tenant admin could not manage trigger source: %v", err)
 	}
 }
