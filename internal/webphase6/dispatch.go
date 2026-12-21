@@ -93,45 +93,7 @@ func (r dispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim e
 		ActionOwnerOrganization: trusted.ActionOwnerOrganization, Target: trusted.Target,
 		ProfileID: trusted.ProfileID, ProfileRevision: trusted.ProfileRevision,
 	}
-	keys, err := dispatchBudgetKeys(claim, step, attempt, provenance)
-	if err != nil {
-		return engine.DispatchTrust{}, err
-	}
-	return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof, BudgetKeys: keys, Autonomous: true}, nil
-}
-
-func dispatchBudgetKeys(claim engine.Claim, step engine.Step, attempt engine.Attempt, provenance *plan.AutonomousProvenance) ([]guardrails.ReservationKey, error) {
-	owner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(claim.Plan.Owner.Kind), OrganizationID: claim.Plan.Owner.OrganizationID, TeamID: claim.Plan.Owner.TeamID}
-	runOwner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(claim.Run.Owner.Kind), OrganizationID: claim.Run.Owner.OrganizationID, TeamID: claim.Run.Owner.TeamID}
-	action := autonomy.ActionRef{ID: provenance.Action.ID, Version: provenance.Action.Version}
-	keys := make([]guardrails.ReservationKey, 0, len(provenance.Budgets))
-	for _, budget := range provenance.Budgets {
-		dimension := autonomy.BudgetDimension(budget.Dimension)
-		if dimension == autonomy.BudgetRunsPerWindow || dimension == autonomy.BudgetConcurrentRuns {
-			continue // Run-level reservations are created by AutonomousRunService, not per Attempt.
-		}
-		key := guardrails.ReservationKey{
-			OrganizationID: claim.Plan.Owner.OrganizationID, Owner: owner, RunOwner: runOwner,
-			PlanID: claim.Plan.ID, PlanDigest: claim.Plan.Digest, RunID: claim.Run.ID,
-			BudgetID: budget.RuleID, BudgetRevision: budget.Revision, Dimension: dimension,
-		}
-		switch dimension {
-		case autonomy.BudgetActionAttempts, autonomy.BudgetUniqueTargets, autonomy.BudgetBlastRadius, autonomy.BudgetMinimumInterval:
-			key.Action = action
-			key.TargetDigest = claim.Plan.Payload.Target.SnapshotDigest
-		default:
-			return nil, autonomy.ErrUnavailable
-		}
-		if dimension == autonomy.BudgetActionAttempts {
-			key.StepID, key.AttemptID = step.ID, attempt.ID
-		}
-		if err := key.Validate(); err != nil {
-			return nil, autonomy.ErrUnavailable
-		}
-		keys = append(keys, key)
-	}
-	return keys, nil
-}
+	return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof, Autonomous: true}, nil
 
 type unavailableAttemptChargeResolver struct{}
 
