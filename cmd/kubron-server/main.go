@@ -285,20 +285,7 @@ func main() {
 		slog.Error("readiness retention is off", "error", err)
 		readinessJob = nil
 	}
-	if pgStore != nil {
-		// Очистка просроченных строк и хранение аудита: исполняет одна реплика (pg_try_advisory_lock).
-		blRetention, err := loadBaselineRetention()
-		if err != nil {
-			fatal("configuration", err)
-		}
-		go jobs.Run(ctx, maintenanceJobs(pgStore, sessionBackend, cfg.AuditRetention, blRetention, readinessJob, incidentJob, phase6Handler.CriticalAuditJob(logf))...)
-	} else {
-		for _, j := range []*jobs.Job{readinessJob, incidentJob} {
-			if j != nil {
-				go jobs.Run(ctx, j) // файловое хранилище: одна реплика, блокировка не нужна
-			}
-		}
-	}
+	var inboxJob *jobs.Job
 	// Фоновая уборка веб-сессий: закрывает те, у которых ядро уже завершило пользовательскую сессию
 	// (простой, отключение пользователя) или истёк срок, и освобождает их ресурсы и ссылки пула.
 	go func() {
@@ -344,8 +331,7 @@ func main() {
 				Ingress: triggerIngress, Pending: triggerBackend, Processor: receiptProcessor,
 				WorkerID: cfg.DeploymentID, Lease: 2 * time.Minute, BatchSize: 10,
 			}
-			inboxJob := webphase6.NewInboxJob(worker, pgStore.Leader(pgstore.TriggerInboxJobsKey), logf)
-			extraJobs = append(extraJobs, inboxJob)
+			inboxJob = webphase6.NewInboxJob(worker, pgStore.Leader(pgstore.TriggerInboxJobsKey), logf)
 		} else {
 			logf("trigger ingress and inbox processing disabled: trusted autonomous processing dependencies are incomplete")
 		}
@@ -366,6 +352,21 @@ func main() {
 					DefaultRole: auth.Role(cfg.SSO.DefaultRole),
 				})
 			}, cfg.SSO.DisableLocalLogin, cfg.SSO.ButtonLabel))
+	}
+	if pgStore != nil {
+		// Очистка просроченных строк и хранение аудита: исполняет одна реплика (pg_try_advisory_lock).
+		blRetention, err := loadBaselineRetention()
+		if err != nil {
+			fatal("configuration", err)
+		}
+		go jobs.Run(ctx, maintenanceJobs(pgStore, sessionBackend, cfg.AuditRetention, blRetention,
+			readinessJob, incidentJob, phase6Handler.CriticalAuditJob(logf), inboxJob)...)
+	} else {
+		for _, j := range []*jobs.Job{readinessJob, incidentJob} {
+			if j != nil {
+				go jobs.Run(ctx, j) // файловое хранилище: одна реплика, блокировка не нужна
+			}
+		}
 	}
 	handler := server.NewHandler(dispatcher, dist, guard, handlerOptions...)
 	handler = setupMetrics(ctx, cfg, metricsDeps{Core: core, Sessions: sessions, Hub: hub, Terminals: terminals,
