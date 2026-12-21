@@ -73,24 +73,19 @@ sso:
 
 Создайте Secret заранее, не помещайте client secret в values:
 
+```sh
+kubectl -n kubron create secret generic kubron-oidc \
+  --from-literal=client-secret='ВАШ_CLIENT_SECRET'
 ```
 
-  defaultRole: user
-  autoCreate: true
-  disableLocalLogin: false
-```
+For native Desktop API access, add the following optional values to the same `sso` block
+(the public client ID must match the IdP registration):
 
-For native Desktop API access, add the following optional values to the same `sso` block (the
-public client ID must match the IdP registration):
 ```yaml
   apiAudience: https://kubron.example.com/api
   apiTokenMode: jwt
   apiClientIds: [kubron-desktop]
   apiScopes: [kubron.api]
-```
-sh
-kubectl -n kubron create secret generic kubron-oidc \
-  --from-literal=client-secret='ВАШ_CLIENT_SECRET'
 ```
 
 Затем примените values обычным `helm upgrade --install`. Чарт передаёт секрет в контейнер только через `secretKeyRef`; он не попадает в ConfigMap и отрендеренный манифест values. Существующий Secret должен находиться в том же namespace, что и релиз.
