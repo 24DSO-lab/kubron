@@ -732,56 +732,6 @@ func (b *TriggerBackend) Claim(ctx context.Context, orgID, sourceID, triggerID, 
 
 // Renew extends the current processing lease without changing its fencing epoch. Only the
 // exact owner/epoch may renew, and an expired lease must be reclaimed through Claim instead.
-func (b *TriggerBackend) Renew(ctx context.Context, orgID, sourceID, triggerID, worker string,
-	epoch uint64, lease time.Duration) (trigger.Receipt, error) {
-	if b == nil || b.s == nil || b.s.pool == nil || orgID != b.s.orgID ||
-		!identity.ValidID(orgID) || !identity.ValidID(sourceID) || !identity.ValidID(triggerID) ||
-		!identity.ValidID(worker) || epoch == 0 || lease <= 0 || lease > 5*time.Minute || ctx.Err() != nil {
-		return trigger.Receipt{}, trigger.ErrInvalid
-	}
-	tx, err := b.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
-	if err != nil {
-		return trigger.Receipt{}, trigger.ErrUnavailable
-	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	_, snapshot, err := loadTriggerInbox(ctx, tx, orgID, sourceID, triggerID, false)
-	if err != nil {
-		return trigger.Receipt{}, err
-	}
-	if err := lockAndValidateReceiptSource(ctx, tx, snapshot); err != nil {
-		return trigger.Receipt{}, err
-	}
-	event, receipt, err := loadTriggerInbox(ctx, tx, orgID, sourceID, triggerID, true)
-	if err != nil {
-		return trigger.Receipt{}, err
-	}
-	if !receipt.SameAcceptedSnapshot(snapshot) || receipt.State != trigger.ReceiptProcessing ||
-		receipt.LeaseOwner != worker || receipt.FencingEpoch != epoch {
-		return trigger.Receipt{}, trigger.ErrConflict
-	}
-	var dbNow time.Time
-	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&dbNow); err != nil {
-		return trigger.Receipt{}, trigger.ErrUnavailable
-	}
-	if !receipt.LeaseUntil.After(dbNow) {
-		return trigger.Receipt{}, trigger.ErrConflict
-	}
-	receipt.LeaseUntil = dbNow.Add(lease)
-	receipt.UpdatedAt = dbNow.UTC()
-	if err := writeTriggerReceipt(ctx, tx, event, receipt); err != nil {
-		return trigger.Receipt{}, trigger.ErrUnavailable
-	}
-	if err := tx.Commit(ctx); err != nil {
-		readback, readErr := b.Get(context.WithoutCancel(ctx), orgID, sourceID, triggerID)
-		if readErr == nil && readback.State == trigger.ReceiptProcessing && readback.LeaseOwner == worker &&
-			readback.FencingEpoch == epoch && readback.LeaseUntil.After(time.Now().UTC()) {
-			return readback, nil
-		}
-		return trigger.Receipt{}, trigger.ErrUnavailable
-	}
-	return receipt, nil
-}
-
 // Complete is an idempotent terminal transition fenced by the current lease epoch.
 func (b *TriggerBackend) Complete(ctx context.Context, orgID, sourceID, triggerID, worker string,
 	epoch uint64, planID, planDigest, runID string) (trigger.Receipt, error) {
