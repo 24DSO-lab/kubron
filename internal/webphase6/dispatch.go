@@ -50,11 +50,11 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 		return app.RunRuntimeComposition{}, err
 	}
 	return app.RunRuntimeComposition{
-		DeploymentID: deploymentID,
+		DeploymentID:  deploymentID,
 		DispatchGuard: guard,
-		Boundary: boundary,
-		Trust:    dispatchTrustResolver{deploymentID: deploymentID, guard: guard},
-		Budget:   selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
+		Boundary:      boundary,
+		Trust:         dispatchTrustResolver{deploymentID: deploymentID, guard: guard},
+		Budget:        selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
 		// Nil is deliberate and fail-closed. It must not be replaced with trigger/request facts.
 		AutonomousEvidence: nil,
 	}, nil
