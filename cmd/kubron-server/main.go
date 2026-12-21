@@ -263,6 +263,10 @@ func main() {
 	guard.RestoreCluster = func(v any, id string) error { return app.RestoreActiveCluster(v.(*app.App), id) }
 	sessions.Release = func(v any) { app.ReleaseView(v.(*app.App)) }
 	sessions.OnEnd = guard.CloseSession // закрытая сессия закрывает и свои WebSocket
+	var phase6Handler *webphase6.HTTPHandler
+	if pgStore != nil {
+		phase6Handler = webphase6.NewHTTPHandler(pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID, cfg.DeploymentOperatorIDs, guard)
+	}
 	go terminals.Run(ctx.Done(), 5*time.Second)
 	app.StartHealthMonitor(ctx, core, cfg.ClusterCheckInterval)
 	startEvents() // слушатель стартует после монитора: первая сверка читает результаты проверок
@@ -277,7 +281,7 @@ func main() {
 		if err != nil {
 			fatal("configuration", err)
 		}
-		go jobs.Run(ctx, maintenanceJobs(pgStore, sessionBackend, cfg.AuditRetention, blRetention, readinessJob, incidentJob)...)
+		go jobs.Run(ctx, maintenanceJobs(pgStore, sessionBackend, cfg.AuditRetention, blRetention, readinessJob, incidentJob, phase6Handler.CriticalAuditJob(log.Printf))...)
 	} else {
 		for _, j := range []*jobs.Job{readinessJob, incidentJob} {
 			if j != nil {
@@ -320,8 +324,7 @@ func main() {
 		triggerBackend := pgStore.TriggerBackend()
 		triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}
 		handlerOptions = append(handlerOptions, server.WithTriggerIngress(triggerIngress))
-		handlerOptions = append(handlerOptions, server.WithPhase6Handler(webphase6.NewHTTPHandler(
-			pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID, cfg.DeploymentOperatorIDs, guard)))
+		handlerOptions = append(handlerOptions, server.WithPhase6Handler(phase6Handler))
 	}
 	if oidcProvider != nil {
 		handlerOptions = append(handlerOptions, server.WithSSO(oidcProvider, ssoFlowKey, cfg.PublicURL,
