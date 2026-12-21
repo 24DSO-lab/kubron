@@ -213,3 +213,11 @@ Critical Audit outcome before returning a resource. A confirmed success returns 
 a confirmed failure returns `409`, and an unresolved result returns `202` (`unknown`) or
 `503` (`unknown` when the outcome store is unavailable). Never treat `unknown` as success or
 as proof that no mutation occurred. The raw idempotency key is not persisted or logged.
+
+
+Bearer requests are accepted only over HTTPS (direct TLS or a correctly configured trusted TLS-terminating proxy); plain HTTP is rejected. This v1 release supports only the explicit `jwt` validation profile; it does not implement introspection. If the IdP requires introspection or issues opaque tokens, do not set these variables until an introspection mode is implemented.
+
+For readback, repeat the same `Idempotency-Key` on `GET /api/triggers/sources/{keyId}`,
+`GET /api/autonomy/kill-switches` (with the original scope query), or
+`GET /api/autonomy/rollouts` (with the original scope query). The receipt status GET is read-only
+and does not use a mutation key.
