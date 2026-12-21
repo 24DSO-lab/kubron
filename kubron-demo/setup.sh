@@ -6,7 +6,6 @@ set -Eeuo pipefail
 umask 077
 
 WORK=/tmp/kubron-demo
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$WORK"
 exec > >(tee -a "$WORK/setup.log") 2>&1
 
@@ -24,6 +23,10 @@ fail() {
 
 for command in kubectl curl openssl python3 tar install; do
   command -v "$command" >/dev/null 2>&1 || fail "Required command not found: $command"
+done
+
+for asset in postgres.yaml values.yaml workloads.yaml bootstrap.py; do
+  [ -s "$WORK/$asset" ] || fail "Killercoda asset is missing: $WORK/$asset"
 done
 
 echo "Checking the Kubernetes playground..."
@@ -56,14 +59,14 @@ kubectl -n kubron create secret generic kubron-secrets \
   --dry-run=client -o yaml | kubectl apply -f -
 
 echo "Starting PostgreSQL..."
-kubectl apply -f "$SCRIPT_DIR/postgres.yaml"
+kubectl apply -f "$WORK/postgres.yaml"
 kubectl rollout status deployment/postgres -n kubron --timeout=180s
 
 echo "Installing Kubron Web and its readonly in-cluster identity..."
 helm upgrade --install kubron oci://ghcr.io/24dso-lab/charts/kubron \
   --version 1.3.0 \
   --namespace kubron \
-  --values "$SCRIPT_DIR/values.yaml" \
+  --values "$WORK/values.yaml" \
   --wait \
   --timeout 5m
 
@@ -84,7 +87,7 @@ kubectl exec -i -n kubron deployment/kubron -- \
 printf 'Username: demo-admin\nPassword: %s\n' "$(cat "$WORK/admin-password")" > "$WORK/credentials"
 
 echo "Deploying a small sample workload for the cluster browser..."
-kubectl apply -f "$SCRIPT_DIR/workloads.yaml"
+kubectl apply -f "$WORK/workloads.yaml"
 kubectl rollout status deployment/web -n demo --timeout=120s
 
 echo "Opening the Killercoda traffic port..."
@@ -107,6 +110,6 @@ done
 [ "$ready" = true ] || fail "Kubron HTTP endpoint did not become ready"
 
 echo "Creating sample teams, users, and registering the live cluster..."
-python3 "$SCRIPT_DIR/bootstrap.py" "$WORK/admin-password" "$WORK/member-credentials"
+python3 "$WORK/bootstrap.py" "$WORK/admin-password" "$WORK/member-credentials"
 
 echo "Kubron demo is ready."
