@@ -130,8 +130,9 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 		h.issued++
 		claims, _ := json.Marshal(map[string]any{"iss": h.srv.URL, "aud": h.audience, "n": h.issued})
 		enc := base64.RawURLEncoding.EncodeToString
+		header := enc([]byte(`{"alg":"RS256","typ":"JWT"}`))
 		_ = json.NewEncoder(w).Encode(map[string]any{"token_type": "Bearer", "expires_in": h.expires,
-			"access_token":  enc([]byte(`{}`)) + "." + enc(claims) + ".sig",
+			"access_token":  header + "." + enc(claims) + ".sig",
 			"refresh_token": "refresh-" + strings.Repeat("x", h.issued)})
 	case "/revoke":
 		h.revoked++
