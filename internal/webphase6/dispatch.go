@@ -17,9 +17,10 @@ import (
 )
 
 // NewRunRuntimeComposition wires the same PostgreSQL Store into the atomic dispatch boundary,
-// Critical Audit trust, controls preflight and Budget lifecycle. Autonomous evidence remains nil
-// until the trusted trigger/target/identity resolver is available; SecurityGate therefore blocks
-// every Autonomous Plan. The production Action allowlist remains empty.
+// Critical Audit trust, Controls preflight and the Lane B Budget ledger. The Autonomous evidence
+// source and attempt charge resolver remain deliberately unavailable until trusted trigger/target/
+// identity facts, Plan Budget canonicalization and Run-level reservation creation are complete.
+// Autonomous dispatch therefore fails closed. The production Action allowlist remains empty.
 func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganizationID string) (app.RunRuntimeComposition, error) {
 	if pg == nil {
 		return app.RunRuntimeComposition{}, errors.New("Phase 6 dispatch composition requires PostgreSQL")
