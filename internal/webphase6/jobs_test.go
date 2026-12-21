@@ -30,8 +30,8 @@ func TestNewInboxJobUsesDedicatedLockOnlyForClaimPhase(t *testing.T) {
 	if job == nil {
 		t.Fatal("configured inbox worker must produce a job")
 	}
-	if job.Lock != nil {
-		t.Fatal("inbox lock must not be held by the periodic jobs runner across receipt processing")
+	if job.Lock != nil || !job.NoDefaultLock {
+		t.Fatal("inbox scanner must opt out of the jobs runner's persistent/shared leader lock")
 	}
 	if _, err := job.Run(context.Background()); err == nil {
 		t.Fatal("incomplete worker must fail closed")
