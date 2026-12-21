@@ -6,7 +6,7 @@ set -Eeuo pipefail
 umask 077
 
 WORK=/tmp/kubron-demo
-SCRIPT_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]})" && pwd)"
 mkdir -p "$WORK"
 exec > >(tee -a "$WORK/setup.log") 2>&1
 
@@ -33,7 +33,7 @@ kubectl get nodes -o wide
 if ! command -v helm >/dev/null 2>&1; then
   echo "Installing Helm..."
   HELM_VERSION=v3.17.3
-  curl -fsSLo "$WORK/helm.tar.gz" "https://get.helm.sh/helm-\${HELM_VERSION}-linux-amd64.tar.gz"
+  curl -fsSLo "$WORK/helm.tar.gz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
   tar -xzf "$WORK/helm.tar.gz" -C "$WORK"
   install "$WORK/linux-amd64/helm" /usr/local/bin/helm
 fi
