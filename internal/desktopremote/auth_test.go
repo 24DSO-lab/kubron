@@ -13,8 +13,9 @@ import (
 
 func TestCheckAccessTokenFailsClosedForMalformedJWT(t *testing.T) {
 	connection := Connection{Issuer: "https://idp.example", Audience: "kubron-api"}
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
 	jwt := func(payload string) string {
-		return "header." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".signature"
+		return header + "." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".signature"
 	}
 	valid := jwt(`{"iss":"https://idp.example","aud":"kubron-api"}`)
 
@@ -25,8 +26,10 @@ func TestCheckAccessTokenFailsClosedForMalformedJWT(t *testing.T) {
 	}{
 		{name: "valid JWT", token: valid, want: true},
 		{name: "opaque access token", token: "opaque-access-token", want: true},
-		{name: "invalid JWT payload encoding", token: "header.%%%.signature"},
+		{name: "invalid JWT header encoding", token: "%%%.e30.signature"},
+		{name: "invalid JWT payload encoding", token: header + ".%%%.signature"},
 		{name: "invalid JWT payload JSON", token: jwt("{")},
+		{name: "unsigned JWT", token: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." + base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"https://idp.example","aud":"kubron-api"}`)) + ".signature"},
 		{name: "missing issuer", token: jwt(`{"aud":"kubron-api"}`)},
 		{name: "wrong issuer", token: jwt(`{"iss":"https://other.example","aud":"kubron-api"}`)},
 		{name: "wrong audience", token: jwt(`{"iss":"https://idp.example","aud":"other-api"}`)},
