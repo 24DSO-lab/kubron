@@ -170,18 +170,18 @@ Issuer обычно имеет вид `https://id.example.com/realms/<realm>`; �
 Desktop использует PKCE и системный браузер; client secret не поддерживается и не нужен. Параметры хранятся локально в файле с правами `0600`; пользователи и сессии десктопа не общие с веб-сервером. В десктопе привязка существующей локальной записи по имени не поддерживается: если локальный пользователь с таким именем уже есть, вход через SSO будет отклонён (`not_provisioned`). Используйте username claim, дающий другое имя, или создайте отдельную учётную запись.
 
 
-## Native Desktop access to the Kubron Server API
+## Доступ Native Desktop к API Kubron Server
 
-Native Desktop uses a separate public OIDC client (no client secret) and sends an API access token
-as `Authorization: Bearer …`. This is distinct from the existing local Desktop sign-in and from
-the Web browser cookie/CSRF session. The Server accepts the token only on protected Phase 6
-configuration/observation APIs; it does not accept a Bearer token as a replacement for the Web
-RPC cookie session or the signed Trigger Ingress protocol.
+Native Desktop использует отдельный публичный OIDC-клиент (без client secret) и передаёт API
+access token в заголовке `Authorization: Bearer …`. Этот механизм отличается от существующего
+локального входа Desktop и от Web-сессии на cookie/CSRF. Сервер принимает такой токен только
+на защищённых API Phase 6 для конфигурации и наблюдения. Bearer-токен не заменяет cookie-сессию
+Web RPC и подписанный протокол Trigger Ingress.
 
-Configure all three variables below together. They are optional; without them, native Bearer
-authentication is disabled.
+Настройте вместе все четыре переменные ниже. Они необязательны; если они не заданы,
+Native Bearer-аутентификация отключена.
 
-| Variable | Purpose |
+| Переменная | Назначение |
 |---|---|
 | `KUBRON_OIDC_API_AUDIENCE` | Точное значение audience API в claim `aud` access token. |
 | `KUBRON_OIDC_API_TOKEN_MODE` | Явный профиль проверки токена; эта версия поддерживает только `jwt`. |
