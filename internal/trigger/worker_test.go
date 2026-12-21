@@ -53,7 +53,7 @@ func TestWorkerCompletesOnlyVerifiedReceiptHandoff(t *testing.T) {
 
 func TestWorkerLeavesTransientOutcomeForFencedRetry(t *testing.T) {
 	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
-	worker := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: 10 * time.Millisecond, BatchSize: 10,
+	worker := Worker{Ingress: ingress, Pending: inbox, Renewer: inbox, WorkerID: "worker-a", Lease: 10 * time.Millisecond, BatchSize: 10,
 		Processor: receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
 			return Handoff{}, errors.New("sensitive processor detail")
 		})}
@@ -81,7 +81,7 @@ func TestWorkerLeavesTransientOutcomeForFencedRetry(t *testing.T) {
 
 func TestWorkerRejectsOnlyExplicitPermanentFailures(t *testing.T) {
 	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
-	worker := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10,
+	worker := Worker{Ingress: ingress, Pending: inbox, Renewer: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10,
 		Processor: receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
 			return Handoff{}, &PermanentError{ReasonCode: "mapping_unsupported", Cause: ErrNotFound}
 		})}
