@@ -62,7 +62,7 @@ func openSecondStore(t *testing.T, databaseURL ...string) *Store {
 	if len(databaseURL) > 0 && databaseURL[0] != "" {
 		url = databaseURL[0]
 	}
-	s, err := Open(context.Background(), url, mustKeyring(t, keyString("k1")) )
+	s, err := Open(context.Background(), url, mustKeyring(t, keyString("k1")))
 	if err != nil {
 		t.Fatal(err)
 	}
