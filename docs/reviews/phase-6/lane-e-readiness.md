@@ -685,3 +685,17 @@ are claimed.
 
 This update is a progress record, not a Lane E completion sign-off. The user requested direct work on
 `refactor` without opening a PR; changes remain on that branch.
+
+
+## 15.7 Lane E feature-branch implementation — 2026-12-21
+
+- Working branch: `feature/phase-6-lane-e-web-runtime`.
+- Base: `refactor` at `98931982dac0f6508bfa2a788ca5e02f83d17b9c`.
+- The inbox scanner now has a reserved advisory-lock key (`pgstore.TriggerInboxJobsKey`) distinct from the maintenance group key. This prevents a future long-running inbox handoff from monopolizing the maintenance leader connection.
+- `webphase6.NewInboxJob` now requires an explicit leader lock and retains it on the job. It fails closed when the worker or lock is absent.
+- `maintenanceJobs` now preserves an explicitly supplied job lock and assigns the shared maintenance lock only to jobs without one.
+- Added unit coverage for the inbox job's required/dedicated lock behavior.
+- These changes establish the correct lock boundary but do **not** register an inbox worker: the concrete ReceiptProcessor and the verified facts/receipt digest contracts remain unresolved. No autonomous processing is enabled by this change.
+- Verification: the feature branch contains four commits and is four commits ahead of its base. No CI workflow run or status check was returned for the latest commit. Local Go tests could not be run against the exact branch because the environment cannot resolve `github.com`; the uploaded ZIP predates this branch and does not contain its current Lane E files.
+
+Remaining integration blockers are unchanged: receipt-by-ID plus canonical receipt digest ownership, immutable Plan canonicalization of BudgetRules/TimeWindowSets, trusted Autonomous facts/processing verification, and same-transaction Run-level Budget reservations. These require explicit A/B/D contract ownership before production composition can safely be enabled.
