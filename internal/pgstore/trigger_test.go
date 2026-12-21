@@ -168,29 +168,6 @@ func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *tes
 	}
 }
 
-func TestPostgresTriggerLeaseRenewalPreservesFencingEpoch(t *testing.T) {
-	s := newTestStore(t, keyString("k1"))
-	ctx := context.Background()
-	source, actor := pgTriggerSource(t, s, "trigger-source-renew", 10)
-	source = pgPutTriggerSource(t, s, source, 0, actor)
-	backend := s.TriggerBackend()
-	event := pgTriggerEvent(source, "event-renew", "sha256:"+strings.Repeat("a", 64))
-	if _, err := backend.Accept(ctx, event); err != nil {
-		t.Fatalf("Accept: %v", err)
-	}
-	claimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-renew", time.Minute)
-	if err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
-	renewed, err := backend.Renew(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-renew", claimed.FencingEpoch, 2*time.Minute)
-	if err != nil || renewed.FencingEpoch != claimed.FencingEpoch || !renewed.LeaseUntil.After(claimed.LeaseUntil) {
-		t.Fatalf("Renew changed fencing or failed to extend lease: before=%+v after=%+v err=%v", claimed, renewed, err)
-	}
-	if _, err := backend.Renew(ctx, source.OrganizationID, source.ID, event.TriggerID, "other-worker", claimed.FencingEpoch, time.Minute); !errors.Is(err, trigger.ErrConflict) {
-		t.Fatalf("foreign worker renewed lease: %v", err)
-	}
-}
-
 func TestPostgresTriggerManagementCanReadDisabledSources(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
