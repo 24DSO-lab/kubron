@@ -585,6 +585,19 @@ Important limitations — the current code is not yet a complete Autonomous Web 
   `AutonomousEvidenceSource` are not yet concretely composed. In particular, the source-side
   target reference is only an opaque lookup hint; it cannot be used as a Kubernetes selector or
   as authorization.
+- A further Lane B/Plan contract gap was found: `autonomy.EffectiveConstraints` carries
+  `BudgetRules` and `TimeWindowSets`, but `plan.canonicalEffectiveConstraints` and the
+  `PolicyDecision.Validate` projection currently copy/validate only legacy `Budgets` and
+  `AllowedTimeWindows`. The new fields can therefore be omitted from canonical Plan handling and
+  cannot safely serve as immutable Budget/TimeWindow evidence until the owning Plan contract is
+  corrected and covered by digest/replay tests.
+- Run-level Budget dimensions are not yet reserved by the current Autonomous Run composition.
+  `AutonomousRunService` persists the Run through `RunRepository.CreateRun`; the current
+  `AttemptBudget` reserves at Attempt dispatch and its terminal hook only settles Run-level keys
+  that already exist. The current dispatch trust adapter explicitly skips
+  `runs_per_window` and `concurrent_runs`. This is a material enforcement gap, not a reason to
+  silently treat those dimensions as advisory. A same-transaction Run creation reservation path
+  must be supplied by the owning Lane B/D contract before enabling Autonomous processing.
 - The current synchronous receipt Worker holds a processing lease while its processor runs.
   It must be integrated with a bounded supervisor/scanner design that does not hold the shared
   maintenance leader lock across a long Plan/Run flow.
@@ -640,7 +653,11 @@ vet, PostgreSQL migration suite or frontend checks are claimed.
    Trigger/identity/Plan/Controls/Budget repositories; missing or stale facts must deny.
 3. Replace the unavailable Budget resolver with dimension-specific charges and correct
    HeldUnknown/settlement semantics; preserve the D-owned transaction boundary.
-4. Compose one idempotent receipt processor that calls the frozen Autonomous Plan and Run services,
+4. Resolve the Plan canonicalization gap for `BudgetRules` and `TimeWindowSets` with the
+   owning domain lane, including immutable digest/replay coverage.
+5. Add atomic Run-level reservation creation for `runs_per_window` and
+   `concurrent_runs`; do not rely on Attempt-time reservation or an out-of-transaction side write.
+6. Compose one idempotent receipt processor that calls the frozen Autonomous Plan and Run services,
    uses stable keys/readback after ambiguous outcomes, and never invokes Runner.
 5. Add a dedicated inbox scanner leader key plus bounded processing concurrency and shutdown
    ownership. Do not hold the maintenance leader lock while waiting for a Run to finish.
