@@ -41,6 +41,17 @@ func TestSingleDispatchProfileRequiresOneExactProfile(t *testing.T) {
 		},
 		{name: "missing", policy: plan.PolicyDecision{Version: plan.PolicyDecisionVersion}, wantErr: true},
 		{
+			name: "zero revision",
+			policy: plan.PolicyDecision{Version: plan.PolicyDecisionVersion,
+				Profiles: []plan.PolicyFactRef{{Ref: "profile-a", Revision: 0}}},
+			wantErr: true,
+		},
+		{
+			name: "legacy zero revision",
+			policy: plan.PolicyDecision{ProfileRef: "profile-legacy"},
+			wantErr: true,
+		},
+		{
 			name: "ambiguous",
 			policy: plan.PolicyDecision{Version: plan.PolicyDecisionVersion,
 				Profiles: []plan.PolicyFactRef{{Ref: "profile-a", Revision: 1}, {Ref: "profile-b", Revision: 1}}},
