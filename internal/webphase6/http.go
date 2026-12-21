@@ -59,7 +59,8 @@ type HTTPHandler struct {
 
 func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) *HTTPHandler {
 	h := &HTTPHandler{guard: guard, deploymentID: deploymentID, auditOrganizationID: auditOrganizationID}
-	if pg == nil || guard == nil {
+	if pg == nil || guard == nil || !identity.ValidID(deploymentID) ||
+		!identity.ValidID(auditOrganizationID) || auditOrganizationID != pg.OrgID() {
 		return h
 	}
 	access, err := newWebControlsAccess(pg.Users(), pg.OrgID(), store.NewTargetOwnership(store.FromPostgres(pg)), operatorIDs)
