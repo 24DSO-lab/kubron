@@ -316,8 +316,8 @@ func TestE2EUnknownSettlementFailureKeepsReservedCapacityUntilDefinitiveReconcil
 	// Reconciliation is ambiguous and the SettlementUnknown write fails. The row stays Reserved.
 	flaky.failUnknown.Store(true)
 	rig.adapter.definitive.Store(false)
-	if _, err := rig.eng.ReconcileStep(ctx, rig.owner, rig.runID, rig.stepID, "worker-recovery-1", 30*time.Second); !errors.Is(err, engine.ErrUnknown) {
-		t.Fatalf("want unknown, got %v", err)
+	if _, err := rig.eng.ReconcileStep(ctx, rig.owner, rig.runID, rig.stepID, "worker-recovery-1", 30*time.Second); !errors.Is(err, guardrails.ErrUnavailable) {
+		t.Fatalf("want the injected SettlementUnknown failure, got %v", err)
 	}
 	flaky.failUnknown.Store(false)
 	if attempt, slot := rig.states(t); attempt != "consumed" || slot != "reserved" {
