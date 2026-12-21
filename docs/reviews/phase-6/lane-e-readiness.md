@@ -778,3 +778,21 @@ invocation during `ClaimPending`, (b) durable processing state before handoff, (
 completion in `ProcessClaimed`, (d) scanner lock acquisition/release within one job invocation,
 and (e) default/explicit/opt-out lock assignment in the server job composition. Full Go test
 execution is still pending; these tests have not yet been run in this environment.
+
+
+## 15.10 Tenant-scoped receipt observation API — 2026-12-21
+
+Added a read-only `GET /api/triggers/receipts/{receiptId}` endpoint to the protected
+`webphase6.HTTPHandler`. It uses the existing authenticated Web session/CSRF boundary and
+requires the current Organization's tenant-admin permission. The persistence read is scoped by
+both `organization_id` and `receipt_id`, even though receipt IDs are unique in the schema;
+cross-Organization lookups return the same not-found result as missing receipts.
+
+The response is a deliberately restricted status projection: receipt/source/trigger IDs, state,
+fencing epoch, safe rejection reason code, Plan ID, Run ID and timestamps. It does not expose
+the signed envelope, target reference, payload digest, public key or other source credentials.
+The PostgreSQL read validates tenant identity, receipt snapshot, state and timestamps before
+returning data. Integration coverage checks accepted/completed status and cross-tenant denial.
+
+This is an observation endpoint only. It does not create, retry, claim, complete or otherwise
+mutate receipts, and it does not imply that an Autonomous ReceiptProcessor is currently wired.
