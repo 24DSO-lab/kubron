@@ -687,6 +687,175 @@ This update is a progress record, not a Lane E completion sign-off. The user req
 `refactor` without opening a PR; changes remain on that branch.
 
 
+## 15.7 Lane E feature-branch implementation — 2026-12-21
+
+- Working branch: `feature/phase-6-lane-e-web-runtime`.
+- Base: `refactor` at `98931982dac0f6508bfa2a788ca5e02f83d17b9c`.
+- The inbox scanner now has a reserved advisory-lock key (`pgstore.TriggerInboxJobsKey`) distinct from the maintenance group key. This prevents a future long-running inbox handoff from monopolizing the maintenance leader connection.
+- `webphase6.NewInboxJob` requires an explicit dedicated leader lock but deliberately leaves `jobs.Job.Lock` unset: the existing jobs runner retains that lock for the entire lifetime of a periodic job.
+- `trigger.Worker` now separates `ClaimPending` from `ProcessClaimed`. The scanner leader lock covers only candidate listing, one durable claim and provenance reload; it is released before Plan/Run processing.
+- A claim batch contains at most one live receipt, preventing a serial processor from holding multiple leases while waiting behind an earlier handoff. Receipt-level lease renewal and fencing remain authoritative during processing.
+- `maintenanceJobs` preserves explicit locks for other jobs and assigns the shared maintenance lock only when no lock is supplied.
+- Added unit coverage for split claim/handoff phases and for acquiring/releasing the scanner lock within one job tick.
+- These changes establish the intended short scanner-lock boundary but do **not** register an inbox worker: the concrete ReceiptProcessor and verified facts/receipt digest contracts remain unresolved. No autonomous processing is enabled by this change.
+- Verification: the feature branch is ahead of its base; the exact comparison is available from GitHub. No CI workflow run or status check was returned for the latest commit. Local Go tests could not be run against the exact branch because the environment cannot resolve `github.com`; the uploaded ZIP predates this branch and does not contain its current Lane E files.
+
+Remaining integration blockers are unchanged: receipt-by-ID plus canonical receipt digest ownership, immutable Plan canonicalization of BudgetRules/TimeWindowSets, trusted Autonomous facts/processing verification, and same-transaction Run-level Budget reservations. These require explicit A/B/D contract ownership before production composition can safely be enabled.
+
+
+## 15.8 Migration re-inventory on the Lane E feature branch — 2026-12-21
+
+A fresh recursive-tree inspection and direct SQL comparison was performed on the feature branch
+HEAD after the Lane E lock commits. The active embedded migration chain is contiguous through
+`0037`, not `0034`:
+
+- `0032_revision_fence_truncate`
+- `0033_immutable_evidence_truncate`
+- `0034_immutable_rollout_binding`
+- `0035_trigger_ingress`
+- `0036_budget_ledger`
+- `0037_autonomy_controls`
+
+No new migration was allocated by this Lane E feature work. Migrations `0032–0037` were not
+modified on this branch.
+
+The proposal directories still contain copies of the A/B/C SQL. They are **not byte-identical
+authorities** for the active chain:
+
+- Trigger `0035` up: active and proposal SQL have identical executable non-comment lines.
+  Trigger `0035` down: active SQL adds a guarded `DO $$ ... $$` check that refuses rollback
+  after any source or inbox receipt has been provisioned; the proposal copy lacks that guard.
+- Budget `0036` up: active SQL adds append-only UPDATE/DELETE protections and
+  `BEFORE TRUNCATE` evidence guards for reservations, usage, targets, frequency and transitions;
+  these protections are absent from the proposal copy. Active down SQL refuses rollback of a
+  populated ledger and removes the added guards in dependency-safe order; the proposal down
+  copy does not contain those protections.
+- Controls `0037` up: active and proposal SQL have identical executable non-comment lines.
+  Active down SQL also refuses rollback when live Kill Switch or Rollout rows exist, whereas the
+  proposal down copy checks only history tables.
+
+Therefore the active embedded migrations are the schema authority. The proposal copies are stale
+review artifacts and must not be copied over active SQL or independently re-activated. This
+comparison also confirms the G-2-style truncate protection is present in the active Budget evidence
+tables, while the Trigger operational rate-limit table is not treated as append-only evidence.
+No SQL change is warranted from this inventory alone; any future schema change requires a new
+forward migration after reviewing the active chain and proposal dependencies.
+
+The Lane E scheduler-lock work does not change schema. Autonomous processing remains disabled
+until the receipt-by-ID/digest, immutable Plan facts and atomic Run-level Budget contracts are
+resolved by their owning lanes.
+
+
+## 15.9 Scanner lock lifetime correction — 2026-12-21
+
+Inspection of `internal/jobs/jobs.go` showed that `jobs.Run` calls `Locker.Acquire` for the
+periodic task and defers `Release` until the task exits; the lock is not scoped to one `Tick`.
+Consequently, assigning the Trigger scanner lock to `Job.Lock` would retain it throughout a
+long Plan/Run handoff and would not satisfy the Lane E requirement.
+
+The feature branch now scopes the dedicated lock explicitly inside `NewInboxJob.Run`:
+
+1. Acquire `pgstore.TriggerInboxJobsKey`.
+2. Call `Worker.ClaimPending`, which lists candidates, claims at most one live receipt, and
+   reloads the immutable processing context. Any verified permanent source/receipt rejection
+   is recorded in this short phase.
+3. Release the advisory lock immediately after the claim phase, including on errors.
+4. Call `Worker.ProcessClaimed` outside the advisory lock. The receipt lease is renewed while
+   the Plan/Run processor runs; completion/rejection remains fenced by the receipt epoch.
+5. The periodic `jobs.Job` has no persistent `Lock`, so the jobs package cannot retain the
+   scanner lock across ticks or handoff processing.
+
+The Worker one-shot `Tick` API remains as a convenience wrapper around the two phases.
+The claim batch intentionally contains no more than one live receipt because the Worker processes
+a handoff synchronously; claiming multiple leases and then processing them serially could allow
+later leases to expire while waiting. Replicas may scan again while another replica is processing
+a different receipt, and PostgreSQL claim fencing prevents duplicate ownership.
+
+The generic `jobs.Job.NoDefaultLock` opt-out prevents `maintenanceJobs` from silently
+reintroducing the long-lived shared maintenance lock. Its helper now preserves explicit locks,
+assigns the shared lock by default, and respects this opt-out. Tests added cover (a) no processor
+invocation during `ClaimPending`, (b) durable processing state before handoff, (c) successful
+completion in `ProcessClaimed`, (d) scanner lock acquisition/release within one job invocation,
+and (e) default/explicit/opt-out lock assignment in the server job composition. Full Go test
+execution is still pending; these tests have not yet been run in this environment.
+
+
+## 15.10 Tenant-scoped receipt observation API — 2026-12-21
+
+Added a read-only `GET /api/triggers/receipts/{receiptId}` endpoint to the protected
+`webphase6.HTTPHandler`. It uses the existing authenticated Web session/CSRF boundary and
+requires the current Organization's tenant-admin permission. The persistence read is scoped by
+both `organization_id` and `receipt_id`, even though receipt IDs are unique in the schema;
+cross-Organization lookups return the same not-found result as missing receipts.
+
+The response is a deliberately restricted status projection: receipt/source/trigger IDs, state,
+fencing epoch, safe rejection reason code, Plan ID, Run ID and timestamps. It does not expose
+the signed envelope, target reference, payload digest, public key or other source credentials.
+The PostgreSQL read validates tenant identity, receipt snapshot, state and timestamps before
+returning data. Integration coverage checks accepted/completed status and cross-tenant denial.
+
+This is an observation endpoint only. It does not create, retry, claim, complete or otherwise
+mutate receipts, and it does not imply that an Autonomous ReceiptProcessor is currently wired.
+
+
+## 15.11 Branch and verification status — 2026-12-21
+
+- Feature branch HEAD at this update: `4e5b7df443bae48e19ea08ac277a1164aa74346f`.
+- Original base: `refactor` at `98931982dac0f6508bfa2a788ca5e02f83d17b9c`.
+- The live `refactor` branch has since advanced to `0a992e9a4cb01ea88bd15c1e27a53808833fbc03`
+  (four commits). Its changes are limited to ADR-0075, the Lane F prompt, one RunRuntime line and
+  a dispatch-trust test; none overlap the files changed by this Lane E branch.
+- The feature branch therefore remains four commits behind current `refactor` and 29 commits ahead
+  of it at the time of this check. It has not been rebased or merged into `refactor`.
+- GitHub Actions reports only the `Mirror to GitLab` push workflow, currently queued; no CI status
+  checks are present. No local Go tests, race tests, vet, PostgreSQL integration tests or frontend
+  checks have been executed. Added tests are source changes only, not verified passing tests.
+- No PR was opened. The feature branch is separate and the `refactor` ref was not modified by this
+  work.
+
+
+## 15.12 Lane E follow-up on isolated feature branch — 2026-12-21
+
+This section supersedes earlier statements in this document about writing directly to
+`refactor`. The user subsequently directed that all implementation remain on a separate
+feature branch. No PR has been opened and no changes from this work have been written directly
+to `refactor`.
+
+- Feature branch: `feature/phase-6-lane-e-web-runtime`.
+- Current feature HEAD at this update: `7ed4966a0f4b05c585e28e6e4bc55da1d1745963`.
+- Current `refactor` HEAD at this update: `67b0ee65dcc91a4658d18084fab8ba1d61942c32`.
+- GitHub compare reports the feature branch 133 commits ahead and 22 behind current `refactor`.
+  It has not been merged or rebased onto those 22 newer commits; the original feature base remains
+  `98931982dac0f6508bfa2a788ca5e02f83d17b9c`.
+- The branch now includes protected OIDC API bearer authentication, explicit JWT validation
+  profile configuration, tenant-scoped external-user resolution, TLS enforcement for bearer
+  requests, Helm configuration/schema, and localized documentation. The SSO verifier checks the
+  configured issuer/audience/client, short token lifetime, JTI, scopes and signature; JWKS
+  rotation and provider outage cases have test coverage in source.
+- The protected Phase 6 HTTP adapter now requires stable `Idempotency-Key` values for source,
+  Kill Switch and Rollout mutations. It derives domain-separated command IDs without persisting
+  or logging the raw key, authorizes before readback, resolves Critical Audit outcomes, and
+  returns explicit `unknown` responses instead of claiming success when an outcome cannot be
+  proven. Trigger source retries compare the durable intent digest and server-owned source fields.
+  Control retries continue through the existing ControlsService and PostgreSQL event-id
+  idempotency checks; the Web adapter does not bypass the domain digest validation.
+- A successful retry uses the original durable Critical Audit intent timestamp when constructing
+  the control command, preserving the original request digest. A durable intent without a proven
+  outcome is not replayed blindly.
+- Production Autonomous receipt processing remains disabled. There is still no concrete
+  `ReceiptProcessor` because receipt-by-ID/canonical digest, trusted facts/processing verification,
+  immutable Plan BudgetRules/TimeWindowSets and same-transaction Run-level Budget reservation
+  contracts remain unresolved with their owning lanes. The production Action allowlist remains
+  empty.
+- Verification on the current HEAD: GitHub returned only the `Mirror to GitLab` workflow in
+  `queued` state and no commit status checks. The exact branch could not be checked out in the
+  execution environment, so no Go tests, race tests, vet, PostgreSQL integration/migration tests,
+  or frontend/i18n checks are claimed as passing.
+
+The branch is not ready for Lane E sign-off. Before merge/review, reconcile the 22 commits now
+ahead on `refactor`, inspect any overlapping paths, and run the complete repository validation
+suite against the final feature HEAD.
+
 ## ADR-0075 native API authentication gate (HEAD 0a992e9)
 
 The accepted ADR-0075 makes native Desktop Bearer authentication part of Lane E. The existing

@@ -158,6 +158,13 @@ func (a *webControlsAccess) AuthorizeRollout(ctx context.Context, actor autonomy
 // server-owned deployment identity and Web authorization. The audit Organization must be
 // the same Organization used by this PostgreSQL Store; callers validate it against Config.
 func NewControlsService(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string) (*autonomy.ControlsService, error) {
+	return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, nil, nil)
+}
+
+// NewControlsServiceWithIDs composes the same trusted dependencies while allowing the Web
+// adapter to supply a stable per-command ID generator for HTTP idempotency.
+func NewControlsServiceWithIDs(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string,
+	ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 	if pg == nil || !identity.ValidID(deploymentID) || auditOrganizationID == "" || auditOrganizationID != pg.OrgID() {
 		return nil, autonomy.ErrInvalid
 	}
@@ -171,6 +178,8 @@ func NewControlsService(pg *pgstore.Store, deploymentID, auditOrganizationID str
 		Rollouts:                      repositories.Rollouts,
 		Access:                        access,
 		Audit:                         pg.CriticalRecorder(),
+		Clock:                         clock,
+		IDs:                           ids,
 		DeploymentID:                  deploymentID,
 		DeploymentAuditOrganizationID: auditOrganizationID,
 	})

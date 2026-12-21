@@ -15,6 +15,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,10 +165,13 @@ func TestNormalizeUsername(t *testing.T) {
 
 type fakeIDP struct {
 	server            *httptest.Server
+	mu                sync.RWMutex
 	key               *rsa.PrivateKey
+	keyID             string
 	nonce             string
 	verifierChallenge string
 	claims            map[string]any
+	jwksUnavailable   atomic.Bool
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -175,7 +180,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeIDP{key: key, claims: map[string]any{}}
+	f := &fakeIDP{key: key, keyID: "test-key", claims: map[string]any{}}
 	mux := http.NewServeMux()
 	f.server = httptest.NewServer(mux)
 	issuer := f.server.URL
@@ -190,9 +195,16 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		})
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
+		if f.jwksUnavailable.Load() {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		f.mu.RLock()
+		key, keyID := f.key, f.keyID
+		f.mu.RUnlock()
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{
 			Keys: []jose.JSONWebKey{{
-				Key: &key.PublicKey, KeyID: "test-key", Algorithm: string(jose.RS256), Use: "sig",
+				Key: &key.PublicKey, KeyID: keyID, Algorithm: string(jose.RS256), Use: "sig",
 			}},
 		})
 	})
@@ -237,6 +249,30 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 func sha256String(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func (f *fakeIDP) accessToken(t *testing.T, typ string, claims map[string]any) string {
+	t.Helper()
+	f.mu.RLock()
+	key, keyID := f.key, f.keyID
+	f.mu.RUnlock()
+	return f.accessTokenWithKey(t, key, keyID, typ, claims)
+}
+
+func (f *fakeIDP) accessTokenWithKey(t *testing.T, key *rsa.PrivateKey, keyID, typ string, claims map[string]any) string {
+	t.Helper()
+	signer, err := jose.NewSigner(
+		jose.SigningKey{Algorithm: jose.RS256, Key: key},
+		(&jose.SignerOptions{}).WithType(typ).WithHeader("kid", keyID),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := jwt.Signed(signer).Claims(claims).Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func (f *fakeIDP) close() {
@@ -344,6 +380,175 @@ func TestCompleteRejectsWrongNonceAudienceAndExpiry(t *testing.T) {
 				t.Fatalf("error = %v", err)
 			}
 		})
+	}
+}
+
+func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
+	f := newFakeIDP(t)
+	defer f.close()
+	cfg := Config{
+		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
+		APIAudience: "https://kubron.example.test/api", APITokenMode: "jwt",
+		APIClientIDs: []string{"kubron-desktop"},
+		APIScopes: []string{"kubron.read", "kubron.write"},
+	}
+	p, err := NewProvider(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	validClaims := map[string]any{
+		"iss": f.server.URL, "sub": "external-subject-1", "aud": cfg.APIAudience,
+		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(2 * time.Minute).Unix(),
+		"client_id": "kubron-desktop", "jti": "token-identifier-1", "scope": "kubron.read kubron.write",
+	}
+	valid := f.accessToken(t, "at+jwt", validClaims)
+	got, err := p.VerifyAccessToken(context.Background(), valid)
+	if err != nil || got.Issuer != f.server.URL || got.Subject != "external-subject-1" ||
+		got.ClientID != "kubron-desktop" || !got.ExpiresAt.After(now) {
+		t.Fatalf("valid access token: %+v %v", got, err)
+	}
+	wrongKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.RLock()
+	keyID := f.keyID
+	f.mu.RUnlock()
+	badSignature := f.accessTokenWithKey(t, wrongKey, keyID, "at+jwt", validClaims)
+	if _, err := p.VerifyAccessToken(context.Background(), badSignature); !errors.Is(err, ErrAccessToken) {
+		t.Fatalf("invalid signature error = %v, want ErrAccessToken", err)
+	}
+
+	cases := []struct {
+		name   string
+		typ    string
+		change func(map[string]any)
+	}{
+		{name: "ID token type", typ: "JWT"},
+		{name: "wrong issuer", typ: "at+jwt", change: func(c map[string]any) { c["iss"] = "https://other.example" }},
+		{name: "wrong audience", typ: "at+jwt", change: func(c map[string]any) { c["aud"] = "other-api" }},
+		{name: "multiple audiences", typ: "at+jwt", change: func(c map[string]any) { c["aud"] = []string{"https://kubron.example.test/api", "other-api"} }},
+		{name: "expired", typ: "at+jwt", change: func(c map[string]any) { c["exp"] = now.Add(-time.Second).Unix() }},
+		{name: "long lifetime", typ: "at+jwt", change: func(c map[string]any) { c["exp"] = now.Add(10 * time.Minute).Unix() }},
+		{name: "unregistered client", typ: "at+jwt", change: func(c map[string]any) { c["client_id"] = "other-client" }},
+		{name: "missing token ID", typ: "at+jwt", change: func(c map[string]any) { delete(c, "jti") }},
+		{name: "missing scope", typ: "at+jwt", change: func(c map[string]any) { c["scope"] = "kubron.read" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := make(map[string]any, len(validClaims))
+			for k, v := range validClaims {
+				claims[k] = v
+			}
+			if tc.change != nil {
+				tc.change(claims)
+			}
+			typ := tc.typ
+			if typ == "" {
+				typ = "at+jwt"
+			}
+			raw := f.accessToken(t, typ, claims)
+			if _, err := p.VerifyAccessToken(context.Background(), raw); !errors.Is(err, ErrAccessToken) {
+				t.Fatalf("VerifyAccessToken error = %v, want ErrAccessToken", err)
+			}
+		})
+	}
+}
+
+func TestVerifyAccessTokenSupportsJWKSKeyRotation(t *testing.T) {
+	f := newFakeIDP(t)
+	defer f.close()
+	p, err := NewProvider(Config{
+		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
+		APIAudience: "kubron-api", APITokenMode: "jwt", APIClientIDs: []string{"kubron-desktop"}, APIScopes: []string{"kubron.api"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	claims := map[string]any{
+		"iss": f.server.URL, "sub": "subject-1", "aud": "kubron-api",
+		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(),
+		"client_id": "kubron-desktop", "jti": "token-before-rotation", "scope": "kubron.api",
+	}
+	if _, err := p.VerifyAccessToken(context.Background(), f.accessToken(t, "at+jwt", claims)); err != nil {
+		t.Fatalf("initial JWKS key: %v", err)
+	}
+	rotated, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.key = rotated
+	f.keyID = "rotated-key"
+	f.mu.Unlock()
+	claims["jti"] = "token-after-rotation"
+	if _, err := p.VerifyAccessToken(context.Background(), f.accessToken(t, "at+jwt", claims)); err != nil {
+		t.Fatalf("rotated JWKS key: %v", err)
+	}
+}
+
+func TestVerifyAccessTokenDistinguishesJWKSOutage(t *testing.T) {
+	f := newFakeIDP(t)
+	defer f.close()
+	p, err := NewProvider(Config{
+		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
+		APIAudience: "kubron-api", APITokenMode: "jwt", APIClientIDs: []string{"kubron-desktop"}, APIScopes: []string{"kubron.api"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	raw := f.accessToken(t, "at+jwt", map[string]any{
+		"iss": f.server.URL, "sub": "subject-1", "aud": "kubron-api",
+		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(),
+		"client_id": "kubron-desktop", "jti": "token-1", "scope": "kubron.api",
+	})
+	f.jwksUnavailable.Store(true)
+	if _, err := p.VerifyAccessToken(context.Background(), raw); !errors.Is(err, ErrProvider) {
+		t.Fatalf("JWKS outage error = %v, want ErrProvider", err)
+	}
+}
+
+func TestLoadConfigRequiresCompleteAPIAuthenticationSettings(t *testing.T) {
+	base := map[string]string{
+		"KUBRON_OIDC_ISSUER": "https://id.example.test",
+		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
+	}
+	for _, tc := range []struct {
+		name string
+		set  map[string]string
+	}{
+		{name: "audience only", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api"}},
+		{name: "missing client", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api", "KUBRON_OIDC_API_SCOPES": "kubron.read"}},
+		{name: "missing scopes", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api", "KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop"}},
+		{name: "missing token mode", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api", "KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop", "KUBRON_OIDC_API_SCOPES": "kubron.read"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{}
+			for k, v := range base {
+				env[k] = v
+			}
+			for k, v := range tc.set {
+				env[k] = v
+			}
+			if _, err := LoadConfig(func(k string) string { return env[k] }); !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("LoadConfig error = %v, want ErrInvalidConfig", err)
+			}
+		})
+	}
+	cfg := map[string]string{
+		"KUBRON_OIDC_ISSUER": "https://id.example.test",
+		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
+		"KUBRON_OIDC_API_AUDIENCE": "kubron-api",
+		"KUBRON_OIDC_API_TOKEN_MODE": "jwt",
+		"KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop",
+		"KUBRON_OIDC_API_SCOPES": "kubron.read kubron.write",
+	}
+	if got, err := LoadConfig(func(k string) string { return cfg[k] }); err != nil ||
+		got.APIAudience != "kubron-api" || got.APITokenMode != "jwt" || len(got.APIClientIDs) != 1 || len(got.APIScopes) != 2 {
+		t.Fatalf("valid API config: %+v %v", got, err)
 	}
 }
 

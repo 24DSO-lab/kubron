@@ -1,4 +1,7 @@
 {{- /* Несекретные настройки сервера (internal/server/config.go). Секреты — только из Secret. */ -}}
+{{- if and (not .Values.sso.enabled) (or .Values.sso.apiAudience (or .Values.sso.apiTokenMode (or (gt (len .Values.sso.apiClientIds) 0) (gt (len .Values.sso.apiScopes) 0)))) }}
+{{- fail "sso.apiAudience/apiTokenMode/apiClientIds/apiScopes require sso.enabled=true" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -49,6 +52,16 @@ data:
   {{- end }}
   KUBRON_OIDC_DEFAULT_ROLE: {{ .Values.sso.defaultRole | quote }}
   KUBRON_OIDC_AUTO_CREATE: {{ .Values.sso.autoCreate | toString | quote }}
+  {{- $apiConfigured := or .Values.sso.apiAudience (or .Values.sso.apiTokenMode (or (gt (len .Values.sso.apiClientIds) 0) (gt (len .Values.sso.apiScopes) 0))) }}
+  {{- if $apiConfigured }}
+  {{- if not (and .Values.sso.apiAudience (eq .Values.sso.apiTokenMode "jwt") (gt (len .Values.sso.apiClientIds) 0) (gt (len .Values.sso.apiScopes) 0)) }}
+  {{- fail "sso.apiAudience, sso.apiTokenMode=jwt, sso.apiClientIds and sso.apiScopes must be configured together" }}
+  {{- end }}
+  KUBRON_OIDC_API_AUDIENCE: {{ .Values.sso.apiAudience | quote }}
+  KUBRON_OIDC_API_TOKEN_MODE: {{ .Values.sso.apiTokenMode | quote }}
+  KUBRON_OIDC_API_CLIENT_IDS: {{ join "," .Values.sso.apiClientIds | quote }}
+  KUBRON_OIDC_API_SCOPES: {{ join " " .Values.sso.apiScopes | quote }}
+  {{- end }}
   {{- if .Values.sso.linkExisting }}
   KUBRON_OIDC_LINK_EXISTING: "1"
   {{- end }}

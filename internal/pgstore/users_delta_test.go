@@ -101,3 +101,31 @@ func TestUserDeltaDoesNotTouchOtherUsers(t *testing.T) {
 		t.Errorf("settings: %+v", data.Settings)
 	}
 }
+
+func TestResolveExternalUserRequiresExactActiveIssuerSubject(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	now := time.Now().UTC()
+	user := ext.UserRecord{
+		ID: "external-user-1", Username: "externaluser", Role: "user",
+		ExternalIssuer: "https://id.example.test", ExternalSubject: "stable-subject-1",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.UserDelta().UpsertUser(user); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ResolveExternalUser(ctx, user.ExternalIssuer, user.ExternalSubject); err != nil || got != user.ID {
+		t.Fatalf("exact external identity lookup = (%q, %v)", got, err)
+	}
+	if got, err := s.ResolveExternalUser(ctx, user.ExternalIssuer, "different-subject"); err != nil || got != "" {
+		t.Fatalf("unknown external subject was provisioned: (%q, %v)", got, err)
+	}
+	user.Disabled = true
+	user.UpdatedAt = now.Add(time.Second)
+	if err := s.UserDelta().UpsertUser(user); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ResolveExternalUser(ctx, user.ExternalIssuer, user.ExternalSubject); err != nil || got != "" {
+		t.Fatalf("disabled external user remained authenticated: (%q, %v)", got, err)
+	}
+}

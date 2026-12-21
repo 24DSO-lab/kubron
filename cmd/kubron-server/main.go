@@ -236,6 +236,12 @@ func main() {
 	guard := &server.Guard{Sessions: sessions, TrustProxy: cfg.TrustProxy, Hub: hub, Terminals: terminals,
 		TrustedProxyHops: cfg.TrustedProxyHops, TrustedProxies: cfg.TrustedProxies,
 		AnonLimiter: server.NewRateLimiter(server.DefaultAnonRate, server.DefaultAnonBurst), Lifecycle: lifecycle}
+	if cfg.SSO.APIAudience != "" {
+		guard.Bearer = server.NewBearerAuthenticator(oidcProvider, pgStore)
+		if guard.Bearer == nil {
+			fatal("OIDC API authentication", errors.New("bearer authenticator is not configured"))
+		}
+	}
 	guard.Setup = setupGate(cfg, core)
 	app.SetResourceLimits(core, k8s.Limits{Terminals: cfg.MaxTerminals, LogStreams: cfg.MaxLogStreams, PortForwards: cfg.MaxPortForwards,
 		TerminalMaxDuration: cfg.TerminalMaxDuration, TerminalIdleTimeout: cfg.TerminalIdleTimeout})

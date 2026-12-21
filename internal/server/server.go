@@ -31,6 +31,7 @@ func NewHandler(d *Dispatcher, static fs.FS, g *Guard, opts ...HandlerOption) ht
 		mux.Handle("/api/autonomy/", o.phase6Handler)
 		mux.Handle("/api/triggers/sources", o.phase6Handler)
 		mux.Handle("/api/triggers/sources/", o.phase6Handler)
+		mux.Handle("/api/triggers/receipts/", o.phase6Handler)
 	}
 	mux.Handle("GET /api/session", SessionHandler(g))
 	if g != nil && o.webOIDCCallback != nil {

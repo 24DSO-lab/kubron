@@ -74,6 +74,11 @@ const LeaderKey int64 = 0x6B756275
 // транзакций.
 const JobsKey int64 = 0x6B756276
 
+// TriggerInboxJobsKey — отдельная advisory-блокировка сканера Trigger Inbox. Она намеренно
+// не разделяется с JobsKey: длительная обработка receipt не должна останавливать retention
+// и обслуживание сессий. Receipt-level lease/fencing остаётся источником корректности.
+const TriggerInboxJobsKey int64 = 0x6B757472
+
 // Leader — блокировка pg_advisory_lock уровня сессии БД: держится на отдельном соединении, пока
 // соединение живо. Если реплика упала или потеряла БД, сервер снимает блокировку сам, и проверку
 // подхватывает другая реплика.

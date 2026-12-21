@@ -39,6 +39,31 @@ type UserDelta interface {
 // UserDelta возвращает точечные операции над пользователями.
 func (s *Store) UserDelta() UserDelta { return userBackend{s} }
 
+// ResolveExternalUser maps the exact (issuer, subject) pair to an active user in this
+// Store's Organization. It never links or provisions accounts from token attributes.
+func (s *Store) ResolveExternalUser(ctx context.Context, issuer, subject string) (string, error) {
+	if s == nil || s.pool == nil || ctx == nil || ctx.Err() != nil ||
+		issuer == "" || len(issuer) > 512 || subject == "" || len(subject) > 256 {
+		return "", errors.New("external identity lookup unavailable")
+	}
+	if err := s.ready(); err != nil {
+		return "", err
+	}
+	var id string
+	var disabled bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, disabled FROM users
+		WHERE org_id=$1 AND external_issuer=$2 AND external_subject=$3
+	`, s.orgID, issuer, subject).Scan(&id, &disabled)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && disabled) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
 type userBackend struct{ s *Store }
 
 func (b userBackend) Load() (*ext.UserData, error) {

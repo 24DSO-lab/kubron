@@ -45,6 +45,10 @@ sso:
   operatorGroups: [kubron-operators]
   defaultRole: user
   autoCreate: true
+  apiAudience: https://kubron.example.com/api
+  apiTokenMode: jwt
+  apiClientIds: [kubron-desktop]
+  apiScopes: [kubron.api]
 ```
 
 Создайте Secret отдельно в namespace релиза. Чарт передаёт секрет через `secretKeyRef`; значение не попадает в ConfigMap и отрендеренный values:
@@ -119,3 +123,53 @@ kubectl -n kubron create secret generic kubron-oidc \
 Для Desktop создайте отдельный public OIDC client без client secret. В настройках Kubron задайте issuer, client ID, claims и сопоставление ролей. В IdP зарегистрируйте loopback redirect, который показывает интерфейс: `http://127.0.0.1:<port>/callback`. Authentik может требовать regex вида `^http://127\\.0\\.0\\.1:[0-9]+/callback$`.
 
 Desktop использует системный браузер и PKCE; настройки хранятся локально. Переменные окружения веб-сервера не настраивают вход Desktop. Привязка существующей локальной записи по имени в Desktop не поддерживается: если локальный пользователь с таким именем уже есть, вход через SSO будет отклонён, поэтому используйте username claim, дающий другое имя, или создайте отдельную учётную запись.
+
+
+## Native Desktop и доступ к Server API
+
+Native Desktop использует отдельный публичный OIDC client без client secret. Он передаёт access
+token в заголовке `Authorization: Bearer` для защищённых Phase 6 API конфигурации и наблюдения.
+Это отдельный механизм от локального входа в Desktop и browser cookie/CSRF session. Он не
+заменяет аутентификацию Web RPC и подписанный протокол Trigger Ingress.
+
+Чтобы включить этот необязательный транспорт, задайте все три переменные:
+
+| Переменная | Назначение |
+|---|---|
+| `KUBRON_OIDC_API_AUDIENCE` | Точная audience, обязательная в access token. |
+| `KUBRON_OIDC_API_TOKEN_MODE` | Явный профиль проверки токена; в этой версии поддерживается только `jwt`. |
+| `KUBRON_OIDC_API_CLIENT_IDS` | Allowlist public Desktop client ID через запятую; проверяется claim `client_id`. |
+| `KUBRON_OIDC_API_SCOPES` | Обязательные scopes через пробел; каждый должен присутствовать в токене. |
+
+Сервер принимает только подписанные JWT access tokens стандарта RFC 9068. Обязателен JOSE
+`typ=at+jwt`; проверяются issuer, подпись через актуальные JWKS, audience, срок действия,
+время выпуска, client ID и все настроенные scopes. Срок токена не может превышать пять минут.
+ID tokens и opaque tokens отклоняются. Требуется PostgreSQL: на каждом запросе сервер находит
+существующего активного пользователя по точной паре `(issuer, sub)`. Аккаунты не создаются и
+не связываются по email или username из токена. Отключённый или удалённый пользователь сразу
+теряет доступ; максимальный срок токена ограничивает остаточное окно, если IdP не предоставляет
+онлайн-проверку отзыва.
+
+Публичный Desktop client должен быть зарегистрирован для заданных API audience/scopes и выдавать
+RFC 9068 JWT access tokens с claim `client_id`. Не помещайте токены в URL и не встраивайте
+client secret в Desktop. Если IdP выдаёт opaque tokens или не поддерживает необходимые claims,
+этот JWT-режим v1 несовместим; сервер откажет в доступе, а не будет принимать ID token.
+
+
+Для каждой изменяющей Phase 6 API-команды обязателен уникальный заголовок `Idempotency-Key`
+(16–128 символов, без пробелов). Повторяйте тот же ключ при retry и readback; после timeout
+нельзя генерировать новый ключ. Соответствующие GET-маршруты сначала проверяют durable Critical
+Audit outcome и только затем возвращают ресурс. Подтверждённый отказ возвращает `409`;
+неразрешённый результат — `202 unknown` или `503 unknown`, если хранилище outcome недоступно.
+`unknown` не означает ни успех, ни доказательство отсутствия мутации. Исходный ключ не хранится
+и не записывается в логи.
+
+
+Bearer-запросы принимаются только по HTTPS: напрямую через TLS либо через корректно настроенный
+доверенный TLS-терминирующий proxy. Обычный HTTP отклоняется. В этой версии поддерживается только
+явный профиль `jwt`; introspection не реализован. Не включайте транспорт для IdP, которому
+требуется introspection или который выдаёт opaque tokens.
+
+Для readback передавайте тот же `Idempotency-Key` в `GET /api/triggers/sources/{keyId}`,
+`GET /api/autonomy/kill-switches` или `GET /api/autonomy/rollouts`; для двух последних маршрутов
+сохраните исходные scope query-параметры. GET статуса receipt — read-only и не использует ключ мутации.

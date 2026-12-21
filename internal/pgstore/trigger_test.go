@@ -134,8 +134,16 @@ func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *tes
 	source = pgPutTriggerSource(t, s, source, 0, actor)
 	backend := s.TriggerBackend()
 	event := pgTriggerEvent(source, "trigger-event-pending-scan", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	if _, err := backend.Accept(ctx, event); err != nil {
+	accepted, err := backend.Accept(ctx, event)
+	if err != nil {
 		t.Fatal(err)
+	}
+	status, err := backend.GetReceiptByID(ctx, source.OrganizationID, accepted.ID)
+	if err != nil || status.ID != accepted.ID || status.State != trigger.ReceiptAccepted {
+		t.Fatalf("tenant receipt status lookup: %+v %v", status, err)
+	}
+	if _, err := backend.GetReceiptByID(ctx, "another-org", accepted.ID); !errors.Is(err, trigger.ErrNotFound) {
+		t.Fatalf("cross-tenant receipt status lookup = %v, want not found", err)
 	}
 	pending, err := backend.ListPending(ctx, 10)
 	if err != nil || len(pending) != 1 || pending[0].State != trigger.ReceiptAccepted {
@@ -161,6 +169,10 @@ func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *tes
 	if _, err := backend.Complete(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-b", 2,
 		"plan-pending", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "run-pending"); err != nil {
 		t.Fatal(err)
+	}
+	status, err = backend.GetReceiptByID(ctx, source.OrganizationID, accepted.ID)
+	if err != nil || status.State != trigger.ReceiptCompleted || status.PlanID != "plan-pending" || status.RunID != "run-pending" {
+		t.Fatalf("completed receipt status lookup: %+v %v", status, err)
 	}
 	pending, err = backend.ListPending(ctx, 10)
 	if err != nil || len(pending) != 0 {
