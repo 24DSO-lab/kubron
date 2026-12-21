@@ -1,0 +1,14 @@
+{
+  "title": "Kubron — live Kubernetes and Teams demo",
+  "description": "Explore the real Kubron Web interface connected to a live Kubernetes cluster, PostgreSQL, and Teams.",
+  "details": {
+    "intro": {
+      "text": "intro.md",
+      "background": "setup.sh",
+      "foreground": "wait.sh"
+    }
+  },
+  "backend": {
+    "imageid": "kubernetes-kubeadm-2nodes"
+  }
+}
