@@ -338,6 +338,25 @@ func (h *HTTPHandler) getKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		writeDomainError(w, err)
 		return
 	}
+	key, hasKey, validKey := optionalIdempotencyKey(r)
+	if !validKey {
+		writeAPIError(w, 400, "bad_request", "invalid Idempotency-Key header")
+		return
+	}
+	if hasKey {
+		eventID, _ := (idempotencyIDs{key: key}).NewID("ks")
+		outcome, ok := h.readCommandOutcome(w, r, eventID)
+		if !ok {
+			return
+		}
+		record, readErr := h.repositories.KillSwitches.ByEvent(r.Context(), scope, eventID)
+		if readErr != nil || record.Revision != outcome.ResourceRevision {
+			writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+			return
+		}
+		writeAPIJSON(w, 200, record)
+		return
+	}
 	record, err := h.repositories.KillSwitches.Read(r.Context(), scope)
 	if err != nil {
 		writeDomainError(w, err)
@@ -391,6 +410,25 @@ func (h *HTTPHandler) getRollout(w http.ResponseWriter, r *http.Request, actor a
 	}
 	if err := h.access.AuthorizeRollout(r.Context(), actor, scope); err != nil {
 		writeDomainError(w, err)
+		return
+	}
+	key, hasKey, validKey := optionalIdempotencyKey(r)
+	if !validKey {
+		writeAPIError(w, 400, "bad_request", "invalid Idempotency-Key header")
+		return
+	}
+	if hasKey {
+		eventID, _ := (idempotencyIDs{key: key}).NewID("ro")
+		outcome, ok := h.readCommandOutcome(w, r, eventID)
+		if !ok {
+			return
+		}
+		record, readErr := h.repositories.Rollouts.ByEvent(r.Context(), scope, eventID)
+		if readErr != nil || record.Revision != outcome.ResourceRevision {
+			writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+			return
+		}
+		writeAPIJSON(w, 200, record)
 		return
 	}
 	record, err := h.repositories.Rollouts.Read(r.Context(), scope)
