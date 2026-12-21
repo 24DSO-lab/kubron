@@ -47,14 +47,14 @@ func (a *BearerAuthenticator) Authenticate(ctx context.Context, raw string) (str
 			return "", auth.ErrNotAuthenticated
 		}
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", ErrBearerUnavailable
 		}
 		return "", ErrBearerUnavailable
 	}
 	userID, err := a.users.ResolveExternalUser(ctx, identity.Issuer, identity.Subject)
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return "", ErrBearerUnavailable
 		}
 		return "", ErrBearerUnavailable
 	}
