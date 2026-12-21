@@ -250,7 +250,7 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 	t.Cleanup(func() { pgFixtureTriggerKind = previousTriggerKind })
 	s := newControlsStore(t)
 	applyBudgetProposal(t, s)
-	owner, runID, stepID := insertRunFixtureNamed(t, s, "pg-budget-e2e")
+	owner, runID, stepID := insertRunFixtureNamed(t, s, "pg-fixture", true)
 	f := rolloutFactsForFixture(s)
 	f.ProfileID, f.ProfileRevision = "prof-1", 1
 	rollout := setCanary(t, s, f, 0)

@@ -21,7 +21,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
-func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string) (plan.Plan, plan.OwnerScope, string) {
+func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, withRunBudgets ...bool) (plan.Plan, plan.OwnerScope, string) {
 	t.Helper()
 	ctx := context.Background()
 	id := "plan-" + fixtureID
@@ -49,7 +49,11 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string) (p
 	orgOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
 	policyCreatedAt := time.Now().UTC().Truncate(time.Microsecond)
 	constraints := autonomy.Constraints{ModeCeiling: autonomy.Autonomous}
-	if strings.Contains(fixtureID, "budget") {
+	budgeted := strings.Contains(fixtureID, "budget")
+	if len(withRunBudgets) > 0 {
+		budgeted = withRunBudgets[0]
+	}
+	if budgeted {
 		scope := pgPlanActionScope(owner, "uid-"+id)
 		provenance := pgPlanAutonomyProvenance(policyCreatedAt)
 		constraints.BudgetRules = []autonomy.BudgetRule{
@@ -98,7 +102,7 @@ func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID,
 	return insertRunFixtureNamed(t, s, "pg-fixture")
 }
 
-func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
+func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string, withRunBudgets ...bool) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
 	t.Helper()
 	ctx := context.Background()
 	planID, runName, stepName := "plan-"+fixtureID, "run-"+fixtureID, "step-"+fixtureID
@@ -106,7 +110,7 @@ func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.Owner
 	var owner plan.OwnerScope
 	var requestDigest string
 	if pgFixtureTriggerKind == plan.TriggerKindAutonomous {
-		committed, owner, requestDigest = insertAutonomousRunPlanFixture(t, s, fixtureID)
+		committed, owner, requestDigest = insertAutonomousRunPlanFixture(t, s, fixtureID, withRunBudgets...)
 	} else {
 		committed, owner, requestDigest = pgPlanFixture(t, s, planID, "audit-plan-"+fixtureID)
 		commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key-"+fixtureID)
