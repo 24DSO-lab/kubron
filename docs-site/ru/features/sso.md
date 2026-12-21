@@ -172,4 +172,4 @@ Bearer-запросы принимаются только по HTTPS: напря
 
 Для readback передавайте тот же `Idempotency-Key` в `GET /api/triggers/sources/{keyId}`,
 `GET /api/autonomy/kill-switches` или `GET /api/autonomy/rollouts`; для двух последних маршрутов
-сохраните исходные scope query-параметры. GET статуса receipt — read-only и не использует ключ мутации.
+сохраните исходные scope query-параметры. `GET /api/triggers/receipts/{receiptId}` доступен только для чтения и не использует ключ мутации.
