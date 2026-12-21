@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -89,9 +90,11 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 	if err != nil {
 		t.Fatalf("build autonomous run fixture service: %v", err)
 	}
+	processor, processorActor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-processor-"+fixtureID)
+	pgRecordIdentityCreateOutcome(t, s, processor, processorActor)
 	cmd := plan.AutonomousPlanCommand{
 		Owner: owner, Processing: processing,
-		Processor: plan.PrincipalProvenance{Kind: "service", ID: "processor-run-fixture", Revision: 1},
+		Processor: plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: processor.Ref.ID, Revision: processor.Revision},
 	}
 	committed, err := svc.CreateAutonomousPlan(ctx, cmd)
 	if err != nil {

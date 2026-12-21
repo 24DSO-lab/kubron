@@ -1111,3 +1111,37 @@ This section supersedes the Run-level Budget blocker recorded in section 15.15.
   mapping contract and its fresh Kubernetes resolver, followed by Autonomous facts/evidence
   composition and worker registration.
 
+
+
+## 15.17 Autonomous Run/receipt fencing and dispatch lifecycle — 2026-12-21
+
+- Run creation now performs a final transaction-bound read of the accepted receipt, enabled Source,
+  Source service principal and server processor principal. It locks the Organization revision fence,
+  Source, both technical identities and receipt row through the Run/Step/Budget commit. It verifies
+  current revisions, successful Critical Audit outcomes, canonical ReceiptDigest, exact source/event
+  provenance, current fencing epoch and a non-expired lease. Source revocation or receipt takeover
+  cannot race the durable Run creation.
+- The immutable Plan retains the receipt epoch at Plan creation. A later worker lease may have a
+  greater epoch; Run creation accepts only a current epoch greater than or equal to the Plan epoch.
+  The Run idempotency digest excludes the mutable lease epoch but still binds Source revision,
+  mapping, ReceiptDigest, Plan and processor, so a takeover cannot turn a replay into a new Run.
+- SecurityGate distinguishes the two valid receipt lifecycle states: a processing receipt must have
+  a live lease and a current epoch not older than the Plan; a completed receipt must carry the exact
+  Plan ID/digest and Run ID handoff. Accepted, rejected, expired, stale or mismatched receipts deny
+  dispatch. This removes the race where a queued Run could be blocked solely because the worker
+  had not yet written its terminal receipt handoff.
+- PostgreSQL fixtures now provision a separately audited server processor identity and use the
+  canonical Lane A ReceiptDigest. The Run/Budget integration test asserts that creation retains
+  the current processing receipt for the worker handoff.
+- These checks close the Run/receipt transaction and replay contracts; they do not supply the
+  missing production Autonomous facts/evidence resolvers or ReceiptProcessor. Trigger ingress
+  remains disabled and Autonomous dispatch remains fail-closed until those components exist and
+  are tested end to end.
+
+### Verification
+
+- The canonical Trigger package test passed locally under Go 1.27.5.
+- The new Run, SecurityGate and PostgreSQL integration tests were formatted but could not be run
+  locally because the source archive does not include vendor dependencies and the Go module proxy
+  is unreachable from this environment. No Actions CI run is attached to the latest ref update;
+  no full-suite pass is claimed.

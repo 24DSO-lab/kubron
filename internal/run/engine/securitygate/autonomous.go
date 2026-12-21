@@ -54,6 +54,10 @@ type AutonomousEvidence struct {
 	ReceiptID           string
 	ReceiptDigest       string
 	ReceiptState        string
+	ReceiptLeaseUntil   time.Time
+	ReceiptPlanID       string
+	ReceiptPlanDigest   string
+	ReceiptRunID        string
 	FencingEpoch        uint64
 	Processor           plan.PrincipalProvenance
 	ProcessorAuthorized bool
@@ -126,7 +130,7 @@ func checkAutonomousRun(p plan.Plan, run engine.Run) error {
 
 // verifyAutonomousEvidence compares fresh evidence with the immutable Plan provenance. Anything
 // unknown, stale, partial or different is a denial.
-func verifyAutonomousEvidence(now time.Time, maxAge time.Duration, p plan.Plan, ev AutonomousEvidence, review *engine.PlanBoundKubernetesRBACReview) error {
+func verifyAutonomousEvidence(now time.Time, maxAge time.Duration, p plan.Plan, runID string, ev AutonomousEvidence, review *engine.PlanBoundKubernetesRBACReview) error {
 	a := *p.Payload.Autonomous
 	deny := func(reason string) error { return fmt.Errorf("%w: autonomous evidence: %s", engine.ErrBlocked, reason) }
 	fresh := func(at time.Time) bool {
@@ -142,9 +146,21 @@ func verifyAutonomousEvidence(now time.Time, maxAge time.Duration, p plan.Plan, 
 		ev.SourceRevision != a.Source.Revision || ev.MappingDigest != a.Source.MappingDigest {
 		return deny("source state or revision")
 	}
-	if ev.ReceiptID != a.Receipt.ID || ev.ReceiptDigest != a.Receipt.Digest || ev.ReceiptState != a.Receipt.State ||
-		ev.FencingEpoch != a.Receipt.FencingEpoch {
-		return deny("receipt or fencing epoch")
+	if ev.ReceiptID != a.Receipt.ID || ev.ReceiptDigest != a.Receipt.Digest || ev.FencingEpoch < a.Receipt.FencingEpoch {
+		return deny("receipt identity or fencing epoch")
+	}
+	switch ev.ReceiptState {
+	case "processing":
+		if !ev.ReceiptLeaseUntil.After(now) || ev.ReceiptPlanID != "" || ev.ReceiptPlanDigest != "" || ev.ReceiptRunID != "" {
+			return deny("processing receipt lease or handoff")
+		}
+	case "completed":
+		if ev.ReceiptPlanID != p.ID || ev.ReceiptPlanDigest != p.Digest || ev.ReceiptRunID != runID ||
+			!ev.ReceiptLeaseUntil.IsZero() {
+			return deny("completed receipt handoff")
+		}
+	default:
+		return deny("receipt state")
 	}
 	if !ev.ProcessorAuthorized || ev.Processor != a.ProcessorPrincipal {
 		return deny("processor principal")

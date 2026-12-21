@@ -77,7 +77,7 @@ func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.
 	if binding == nil || !p.Owner.Equal(req.Run.Owner()) || req.Run.PlanID() != p.ID || req.Run.PlanDigest() != runDomain.Digest(p.Digest) ||
 		binding.SourceID != auto.Source.ID || binding.SourceRevision != auto.Source.Revision ||
 		binding.MappingDigest != auto.Source.MappingDigest || binding.ReceiptID != auto.Receipt.ID ||
-		binding.ReceiptDigest != auto.Receipt.Digest || binding.FencingEpoch != auto.Receipt.FencingEpoch ||
+		binding.ReceiptDigest != auto.Receipt.Digest || binding.FencingEpoch < auto.Receipt.FencingEpoch ||
 		binding.Processor != auto.ProcessorPrincipal || p.Payload.Policy.Effective == nil {
 		return runDomain.ErrPlanMismatch
 	}

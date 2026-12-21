@@ -58,7 +58,10 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 		Effective: effective, Policies: []plan.PolicyFactRef{{Ref: f.base.Policy.PolicyRef, Revision: f.base.Policy.PolicyRevision}},
 		ActionDecisions: []plan.ActionPolicyDecision{{Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true, Risk: 10, Effective: effective,
 			Policies: []plan.PolicyFactRef{{Ref: f.base.Policy.PolicyRef, Revision: f.base.Policy.PolicyRevision}}}}}
-	digest := func(s string) string { return plan.Digest([]byte(s)) }
+	receiptDigest, err := trigger.ReceiptDigest(r)
+	if err != nil {
+		return plan.AutonomousPlanFacts{}, err
+	}
 	target := autonomy.TargetRef{ClusterID: f.base.Identities[0].ClusterID, APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: f.uid}
 	facts := plan.AutonomousPlanFacts{
 		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: f.owner, Target: f.base.Target, Identities: f.base.Identities,
@@ -68,7 +71,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 				Source:          plan.SourceProvenance{ID: r.SourceID, Type: r.SourceType, OrganizationID: r.OrganizationID, Revision: r.SourceRevision, MappingDigest: req.Processing.MappingDigest()},
 				Trigger:         plan.TriggerProvenance{ID: r.TriggerID, EventType: r.EventType, EventVersion: 1, ObservedAt: r.ObservedAt, CorrelationID: r.CorrelationID, PayloadDigest: r.PayloadDigest},
 				SourcePrincipal: plan.PrincipalProvenance{Kind: string(r.SourcePrincipal.Kind), ID: r.SourcePrincipal.ID, Revision: 1}, ProcessorPrincipal: req.Processor,
-				Receipt:      plan.ReceiptProvenance{ID: r.ID, Digest: digest(r.ID), State: string(r.State), FencingEpoch: r.FencingEpoch},
+				Receipt:      plan.ReceiptProvenance{ID: r.ID, Digest: receiptDigest, State: string(r.State), FencingEpoch: r.FencingEpoch},
 				DeploymentID: "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
 				Budgets: []plan.BudgetProvenance{{RuleID: "attempts", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}}}},
 		Operation: f.base.Operation.Operation, Inputs: f.base.Operation.Actions,

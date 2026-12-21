@@ -114,7 +114,7 @@ func newAutoHarness(t *testing.T) *autoHarness {
 	h.evidence = &evidenceSource{ev: securitygate.AutonomousEvidence{
 		CheckedAt: now, DeploymentID: "deploy-1", ClusterOwned: true,
 		SourceID: "src-1", SourceType: "webhook", SourceEnabled: true, SourceRevision: 4, MappingDigest: a.Source.MappingDigest,
-		ReceiptID: "rcpt-1", ReceiptDigest: a.Receipt.Digest, ReceiptState: "processing", FencingEpoch: 9,
+		ReceiptID: "rcpt-1", ReceiptDigest: a.Receipt.Digest, ReceiptState: "processing", ReceiptLeaseUntil: now.Add(time.Minute), FencingEpoch: 9,
 		Processor: a.ProcessorPrincipal, ProcessorAuthorized: true,
 		Target: target, TargetOwned: true, PreconditionsCheckedAt: now,
 		Budgets: append([]plan.BudgetProvenance(nil), a.Budgets...), Rollout: &securitygate.RolloutEvidence{RolloutProvenance: *a.Rollout},
@@ -171,6 +171,29 @@ func TestAutonomousGateAllowsOnlyWithExactFreshEvidence(t *testing.T) {
 	}
 }
 
+func TestAutonomousGateAllowsReceiptTakeoverAndCompletedHandoff(t *testing.T) {
+	for name, mutate := range map[string]func(*autoHarness){
+		"processing after takeover": func(h *autoHarness) { h.evidence.ev.FencingEpoch = 10 },
+		"completed handoff": func(h *autoHarness) {
+			h.evidence.ev.ReceiptState = "completed"
+			h.evidence.ev.ReceiptLeaseUntil = time.Time{}
+			h.evidence.ev.ReceiptPlanID = h.p.ID
+			h.evidence.ev.ReceiptPlanDigest = h.p.Digest
+			h.evidence.ev.ReceiptRunID = "run-1"
+			h.evidence.ev.FencingEpoch = 10
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newAutoHarness(t)
+			mutate(h)
+			d, err := h.gate(t, nil).Revalidate(context.Background(), h.request())
+			if err != nil || !d.Allowed {
+				t.Fatalf("valid receipt lifecycle evidence must allow dispatch: %+v %v", d, err)
+			}
+		})
+	}
+}
+
 func TestAutonomousGateFailsClosed(t *testing.T) {
 	cases := map[string]func(h *autoHarness, r *engine.SecurityRequest){
 		"evidence unavailable":      func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.err = errors.New("provider down") },
@@ -187,8 +210,16 @@ func TestAutonomousGateFailsClosed(t *testing.T) {
 		"mapping changed": func(h *autoHarness, _ *engine.SecurityRequest) {
 			h.evidence.ev.MappingDigest = plan.Digest([]byte("x"))
 		},
-		"receipt completed":        func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.ReceiptState = "completed" },
-		"fencing epoch moved":      func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.FencingEpoch++ },
+		"receipt accepted": func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.ReceiptState = "accepted" },
+		"completed receipt wrong run": func(h *autoHarness, _ *engine.SecurityRequest) {
+			h.evidence.ev.ReceiptState = "completed"
+			h.evidence.ev.ReceiptLeaseUntil = time.Time{}
+			h.evidence.ev.ReceiptPlanID = h.p.ID
+			h.evidence.ev.ReceiptPlanDigest = h.p.Digest
+			h.evidence.ev.ReceiptRunID = "run-other"
+		},
+		"receipt lease expired": func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.ReceiptLeaseUntil = h.now.Add(-time.Second) },
+		"fencing epoch moved back": func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.FencingEpoch-- },
 		"processor revoked":        func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.ProcessorAuthorized = false },
 		"processor revision moved": func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.Processor.Revision++ },
 		"target uid replaced":      func(h *autoHarness, _ *engine.SecurityRequest) { h.evidence.ev.Target.UID = "uid-2" },

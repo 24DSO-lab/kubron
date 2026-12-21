@@ -88,6 +88,11 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	receipt, err := service.CreateAutonomousRun(context.Background(), command)
 	if err != nil { t.Fatalf("create autonomous Run: %v", err) }
 	runID := string(receipt.Run().ID())
+	currentReceipt, receiptErr := s.TriggerBackend().GetReceiptByID(context.Background(), owner.OrganizationID, auto.Receipt.ID)
+	if receiptErr != nil || string(currentReceipt.State) != "processing" || currentReceipt.FencingEpoch != auto.Receipt.FencingEpoch ||
+		!currentReceipt.LeaseUntil.After(time.Now()) {
+		t.Fatalf("Run creation must retain the live, fenced receipt for the worker handoff: %+v err=%v", currentReceipt, receiptErr)
+	}
 	if got := runReservationState(t, s, runID, autonomy.BudgetRunsPerWindow); got != "consumed" {
 		t.Fatalf("runs_per_window state=%s, want consumed at Run creation", got)
 	}

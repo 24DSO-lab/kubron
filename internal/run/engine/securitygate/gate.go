@@ -406,7 +406,7 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 		if evErr != nil {
 			return engine.SecurityDecision{}, fmt.Errorf("%w: autonomous evidence unavailable", engine.ErrBlocked)
 		}
-		if err := verifyAutonomousEvidence(g.c.Clock().UTC(), g.c.MaxEvidenceAge, p, ev, rbacReview); err != nil {
+		if err := verifyAutonomousEvidence(g.c.Clock().UTC(), g.c.MaxEvidenceAge, p, run.ID, ev, rbacReview); err != nil {
 			return engine.SecurityDecision{}, err
 		}
 		if ctx.Err() != nil {
