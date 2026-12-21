@@ -50,7 +50,7 @@ func (e *PermanentError) Unwrap() error { return e.Cause }
 // records only a completed Plan/Run handoff. Any ambiguous/transient processor outcome
 // leaves the lease to expire so a later worker can read back the same stable keys.
 type Worker struct {
-	Ingress   *Ingress
+	Ingress         *Ingress
 	Pending         PendingInbox
 	Renewer         LeaseRenewer
 	Processor       ReceiptProcessor
