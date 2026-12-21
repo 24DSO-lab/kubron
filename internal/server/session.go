@@ -698,6 +698,35 @@ type Guard struct {
 	termConns termConns
 }
 
+// ErrInvalidCSRF is returned when a state-changing Web API request lacks the session CSRF token.
+var (
+	ErrInvalidCSRF        = errors.New("invalid or missing CSRF token")
+	ErrAPIResponseWritten = errors.New("API authentication response was already written")
+)
+
+// AuthenticateAPIRequest authenticates a dedicated Web API handler using the same cookie-backed
+// session store as RPC. State-changing requests must require the per-session CSRF header. Anonymous
+// failures use the shared IP limiter and may write their own 429 response.
+func (g *Guard) AuthenticateAPIRequest(w http.ResponseWriter, r *http.Request, requireCSRF bool) (Session, error) {
+	if g == nil || g.Sessions == nil || r == nil {
+		return Session{}, auth.ErrNotAuthenticated
+	}
+	sess, err := g.Sessions.Lookup(g.token(r))
+	if errors.Is(err, ErrSessionStoreUnavailable) {
+		return Session{}, ErrSessionStoreUnavailable
+	}
+	if err != nil {
+		if !g.limitAnonymous(w, r) {
+			return Session{}, ErrAPIResponseWritten
+		}
+		return Session{}, auth.ErrNotAuthenticated
+	}
+	if requireCSRF && !csrfEqual(r.Header.Get(csrfHeader), sess.CSRF) {
+		return Session{}, ErrInvalidCSRF
+	}
+	return sess, nil
+}
+
 // CloseSession закрывает все WebSocket сессии (события и терминалы). Подключается к Sessions.OnEnd.
 func (g *Guard) CloseSession(sessionID string) {
 	if g.Hub != nil {
