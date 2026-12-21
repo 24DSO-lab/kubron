@@ -154,6 +154,11 @@ sso:
   buttonLabel: ""
   # Путь к CA bundle внутри контейнера; смонтируйте его через extraVolumes/extraVolumeMounts.
   caFile: ""
+  # Необязательная аутентификация Native Desktop API access tokens (RFC 9068 JWT).
+  # Все три поля задаются вместе; API auth требует PostgreSQL и существующего user mapping.
+  apiAudience: ""
+  apiClientIds: []
+  apiScopes: []
 
 # ── Port-forward в браузере (ADR-0017) ───────────────────────────────────────
 # В сервисе порт на хосте не открывается: каждый поток живёт на своём origin {id}.pf.<baseDomain>. Для этого нужны
