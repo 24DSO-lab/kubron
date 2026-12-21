@@ -25,6 +25,8 @@ type TriggerBackend struct{ s *Store }
 
 var _ trigger.Registry = (*TriggerBackend)(nil)
 var _ trigger.Inbox = (*TriggerBackend)(nil)
+var _ trigger.PendingInbox = (*TriggerBackend)(nil)
+var _ trigger.PrincipalProvenanceRegistry = (*TriggerBackend)(nil)
 
 func (s *Store) TriggerBackend() *TriggerBackend {
 	if s == nil || s.pool == nil {
