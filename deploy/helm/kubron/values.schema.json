@@ -385,7 +385,18 @@
         "linkExisting": { "type": "boolean" },
         "disableLocalLogin": { "type": "boolean" },
         "buttonLabel": { "type": "string" },
-        "caFile": { "type": "string" }
+        "caFile": { "type": "string" },
+        "apiAudience": { "type": "string" },
+        "apiClientIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "apiScopes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
       }
     },
     "containerPort": {
