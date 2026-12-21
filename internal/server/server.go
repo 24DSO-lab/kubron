@@ -25,7 +25,7 @@ func NewHandler(d *Dispatcher, static fs.FS, g *Guard, opts ...HandlerOption) ht
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/rpc/{method}", contractGuard(o.build, RPCHandler(d, g)))
 	if o.triggerIngress != nil {
-		mux.Handle("POST /api/triggers", NewTriggerIngressHandler(o.triggerIngress))
+		mux.Handle("/api/triggers", NewTriggerIngressHandler(o.triggerIngress))
 	}
 	if o.phase6Handler != nil {
 		mux.Handle("/api/autonomy/", o.phase6Handler)
