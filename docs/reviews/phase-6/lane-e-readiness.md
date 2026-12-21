@@ -721,3 +721,5 @@ frontend+server build, govulncheck, npm/OSV dependency checks, dependency licens
 restore checks passed. Web Playwright and Web-on-PostgreSQL teams E2E completed successfully.
 PostgreSQL integration tests, race tests and HA E2E were cancelled when a newer commit updated
 ADR-0075 on the same branch; they are not claimed as passed.
+
+- Receipt processing completes as soon as the stable receipt/idempotency keys resolve to one durable Plan/Run handoff. The receipt lease is not held or renewed for the lifetime of the Run; the existing Run Engine owns execution, recovery and terminal state independently.
