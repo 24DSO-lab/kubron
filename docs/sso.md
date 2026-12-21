@@ -206,3 +206,13 @@ and scopes and to receive RFC 9068 JWT access tokens with a `client_id` claim. D
 an ID token as the API token, do not send tokens in URLs, and do not add a client secret to the
 Desktop application. If the IdP issues opaque tokens or cannot meet these claims, this v1 JWT
 mode is not compatible; the server fails closed rather than guessing or accepting an ID token.
+
+
+All mutating Phase 6 API requests (`POST /api/triggers/sources`, `POST /api/autonomy/kill-switches`,
+and `POST /api/autonomy/rollouts`) require a unique `Idempotency-Key` header (16–128 characters,
+no whitespace). Reuse the exact same key for the same command; do not generate a new key after a
+timeout. The corresponding GET readback routes accept that same header and resolve the durable
+Critical Audit outcome before returning a resource. A confirmed success returns the resource,
+a confirmed failure returns `409`, and an unresolved result returns `202` (`unknown`) or
+`503` (`unknown` when the outcome store is unavailable). Never treat `unknown` as success or
+as proof that no mutation occurred. The raw idempotency key is not persisted or logged.
