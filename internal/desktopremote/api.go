@@ -5,7 +5,9 @@ package desktopremote
 
 import (
 	"bytes"
+	"crypto/rand"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,7 +18,7 @@ import (
 const (
 	ResultOK             = "ok"
 	ResultSignInRequired = "sign_in_required"
-	ResultRejected       = "rejected" // сервер не принял Desktop access token
+	ResultRejected       = "rejected" // сервер отклонил Desktop access token
 	ResultForbidden      = "forbidden"
 	ResultNotFound       = "not_found"
 	ResultInvalid        = "invalid"
@@ -28,6 +30,16 @@ const (
 )
 
 const maxResponse = 4 << 20
+
+// newIdempotencyKey creates a fresh opaque key for each mutation. Lane E requires
+// this header for every POST; the raw key is never logged or persisted.
+func newIdempotencyKey() (string, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
 
 // call выполняет один запрос к документированному маршруту Lane E.
 //
@@ -47,6 +59,13 @@ func (b *Bridge) call(method, path string, query url.Values, in, out any) (strin
 	mutation := method != http.MethodGet
 	if mutation && !verified {
 		return ResultUnverified, nil
+	}
+	idempotencyKey := ""
+	if mutation {
+		idempotencyKey, err = newIdempotencyKey()
+		if err != nil {
+			return ResultUnavailable, nil
+		}
 	}
 	var body []byte
 	if in != nil {
@@ -79,6 +98,9 @@ func (b *Bridge) call(method, path string, query url.Values, in, out any) (strin
 		}
 		req.Header.Set("Authorization", "Bearer "+access)
 		req.Header.Set("Accept", "application/json")
+		if mutation {
+			req.Header.Set("Idempotency-Key", idempotencyKey)
+		}
 		if in != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}

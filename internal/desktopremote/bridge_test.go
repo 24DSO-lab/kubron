@@ -6,6 +6,7 @@ package desktopremote
 import (
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"go/parser"
 	gotoken "go/token"
@@ -175,6 +176,26 @@ func killRecord(active bool, revision uint64) autonomy.KillSwitchRecord {
 
 var orgScope = SwitchScope{Kind: "organization", OrganizationID: "org"}
 
+func TestNewIdempotencyKeyIsOpaqueAndUnique(t *testing.T) {
+	seen := make(map[string]bool)
+	for range 32 {
+		key, err := newIdempotencyKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(key) != 64 {
+			t.Fatalf("unexpected key length %d", len(key))
+		}
+		if _, err := hex.DecodeString(key); err != nil {
+			t.Fatalf("key is not lowercase hex: %q", key)
+		}
+		if seen[key] {
+			t.Fatal("idempotency key repeated")
+		}
+		seen[key] = true
+	}
+}
+
 func TestCanonicalOrigin(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://Kubron.Example:443/": "https://kubron.example", "https://kubron.example:8443": "https://kubron.example:8443",
@@ -288,6 +309,12 @@ func TestUnknownMutationReadsBackAndNeverRepeats(t *testing.T) {
 	revision := uint64(0)
 	h.api = func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
+			key := r.Header.Get("Idempotency-Key")
+			if len(key) != 64 {
+				t.Errorf("POST missing valid Idempotency-Key: %q", key)
+			} else if _, err := hex.DecodeString(key); err != nil {
+				t.Errorf("POST Idempotency-Key is not hex: %q", key)
+			}
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if scope, _ := body["scope"].(map[string]any); scope["DeploymentID"] != "" {
