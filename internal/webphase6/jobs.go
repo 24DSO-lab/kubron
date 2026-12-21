@@ -30,7 +30,6 @@ func NewInboxJob(worker *trigger.Worker, logf func(string, ...any)) *jobs.Job {
 	}
 }
 
-
 // NewCriticalAuditJob reconciles ambiguous Kill Switch disable outcomes using only durable
 // control history and the original Critical Audit intent. It never mutates the control state.
 func NewCriticalAuditJob(controls *autonomy.ControlsService, logf func(string, ...any)) *jobs.Job {
