@@ -1505,5 +1505,15 @@
   "{p0}: autonomous evidence unavailable": "{p0}：自主证据不可用",
   "{p0}: {p1}: budget target identity": "{p0}: {p1}: 预算目标标识",
   "{p0}: {p1}: budget reservation is not bound to this attempt": "{p0}: {p1}：预算预留未绑定到此尝试",
-  "{p0}: trusted budget keys differ from the attempt reservation": "{p0}：可信预算键与尝试预留不一致"
+  "{p0}: trusted budget keys differ from the attempt reservation": "{p0}：可信预算键与尝试预留不一致",
+  "runEngineRuntimeAtomicBoundaryDispatchTrustAndBudgetLifecycleMustBeConfiguredTogether": "Run Engine 运行时：必须同时配置原子边界、dispatch 信任和预算生命周期",
+  "autonomousDispatchTrustIsUnavailable": "{p0}：自主 dispatch 信任不可用",
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeConfiguredTogether": "必须同时配置 KUBRON_DEPLOYMENT_ID 和 KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID",
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIdentifiers": "KUBRON_DEPLOYMENT_ID 和 KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID 必须是有效的服务器标识符",
+  "kubronDeploymentOperatorIdsMayContainAtMost100UserIds": "KUBRON_DEPLOYMENT_OPERATOR_IDS 最多可包含 100 个用户 ID",
+  "kubronDeploymentOperatorIdsRequiresADeploymentIdentityAndUniqueValidUserIds": "KUBRON_DEPLOYMENT_OPERATOR_IDS 需要 deployment 标识以及唯一有效的用户 ID",
+  "apiAuthenticationResponseWasAlreadyWritten": "API 身份验证响应已写入",
+  "phase6DispatchCompositionRequiresPostgresql": "Phase 6 dispatch 组合需要 PostgreSQL",
+  "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Phase 6 审计组织必须与服务器 PostgreSQL 组织一致",
+  "trailingJsonData": "JSON 后存在多余数据"
 }
