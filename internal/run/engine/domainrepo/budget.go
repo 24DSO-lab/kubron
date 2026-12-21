@@ -197,19 +197,10 @@ func (b *AttemptBudget) SettleTerminalRun(ctx context.Context, rn engine.Run, ev
 		return nil
 	}
 	if !evidence.Definitive {
-		receipt, err := b.ledger.Get(ctx, held)
-		if err != nil {
-			return err
-		}
-		held = held[:0]
-		for _, r := range receipt.Reservations {
-			if r.State != guardrails.ReservationHeldUnknown {
-				held = append(held, r.Key)
-			}
-		}
-		if len(held) == 0 {
-			return nil
-		}
+		// A Reserved state does not prove that dispatch never happened: the attempt to
+		// persist HeldUnknown may itself have failed. Keep every Run-level reservation
+		// until durable reconciliation proves the external outcome.
+		return nil
 	}
 	_, err = b.ledger.SettleAtDatabaseTime(ctx, guardrails.SettlementCommand{Keys: held, Kind: guardrails.SettlementRunTerminal,
 		EvidenceRef: "engine:run_terminal:" + string(rn.State), NoFurtherDispatch: true})

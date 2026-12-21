@@ -22,12 +22,13 @@ import (
 // always reach the real PostgreSQL Budget ledger.
 type flakyLedger struct {
 	domainrepo.BudgetLedger
-	failSettle atomic.Bool
-	failures   atomic.Int32
+	failSettle  atomic.Bool
+	failUnknown atomic.Bool
+	failures    atomic.Int32
 }
 
 func (l *flakyLedger) SettleAtDatabaseTime(ctx context.Context, cmd guardrails.SettlementCommand) (guardrails.ReservationReceipt, error) {
-	if l.failSettle.Load() {
+	if l.failSettle.Load() || (l.failUnknown.Load() && cmd.Kind == guardrails.SettlementUnknown) {
 		l.failures.Add(1)
 		return guardrails.ReservationReceipt{}, guardrails.ErrUnavailable
 	}
@@ -289,4 +290,78 @@ func TestE2EUnknownRunIsNeverListedForTerminalSettlementAndKeepsItsSlot(t *testi
 	if _, slot := rig.states(t); slot != "held_unknown" {
 		t.Fatalf("an unresolved outcome must keep the slot HeldUnknown: %s", slot)
 	}
+}
+
+
+// P2: failure to persist HeldUnknown must not make a still-Reserved Run slot releasable.
+func TestE2EUnknownSettlementFailureKeepsReservedCapacityUntilDefinitiveReconciliation(t *testing.T) {
+	ctx := context.Background()
+	rig, flaky := newFlakyRig(t)
+
+	// The worker stops immediately after the durable dispatch boundary.
+	rig.crash.armed.Store(true)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = rig.eng.ExecuteNext(ctx, rig.request("worker-crashed", 1500*time.Millisecond))
+	}()
+	select {
+	case <-done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("worker did not reach the dispatch boundary")
+	}
+	rig.crash.armed.Store(false)
+	st := rig.step(t)
+	time.Sleep(time.Until(st.Lease.ExpiresAt) + 200*time.Millisecond)
+
+	// Reconciliation is ambiguous and the SettlementUnknown write fails. The row stays Reserved.
+	flaky.failUnknown.Store(true)
+	rig.adapter.definitive.Store(false)
+	if _, err := rig.eng.ReconcileStep(ctx, rig.owner, rig.runID, rig.stepID, "worker-recovery-1", 30*time.Second); !errors.Is(err, engine.ErrUnknown) {
+		t.Fatalf("want unknown, got %v", err)
+	}
+	flaky.failUnknown.Store(false)
+	if attempt, slot := rig.states(t); attempt != "consumed" || slot != "reserved" {
+		t.Fatalf("attempt=%s slot=%s, want consumed/reserved after failed SettlementUnknown", attempt, slot)
+	}
+
+	// Terminal aggregation must not interpret Reserved as proof of no dispatch.
+	if _, err := rig.repo.AdvanceRun(ctx, rig.owner, rig.runID); err == nil {
+		t.Fatal("an Unknown terminal Run without definitive evidence must retain capacity")
+	}
+	if got := runStateOf(t, rig.s, rig.runID); got != "unknown" {
+		t.Fatalf("run state %s, want unknown", got)
+	}
+	if _, slot := rig.states(t); slot != "reserved" {
+		t.Fatalf("recovery released a Reserved slot without evidence: %s", slot)
+	}
+	if n := slotUsage(t, rig); n != 1 {
+		t.Fatalf("unknown dispatch must retain capacity: usage=%d", n)
+	}
+	calls, dispatches := rig.adapter.runnerCalls(), rig.adapter.dispatches.Load()
+
+	// Definitive reconciliation resolves the same durable Step; only then may terminal recovery release.
+	rig.adapter.definitive.Store(true)
+	st2, sup := rig.restart(t)
+	if err := sup.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitSlot(t, rig.s, "released")
+	if err := sup.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if attempt, slot := rig.states(t); attempt != "consumed" || slot != "released" {
+		t.Fatalf("attempt=%s slot=%s, want consumed/released after reconciliation", attempt, slot)
+	}
+	if got := rig.step(t); got.State != engine.StepSucceeded {
+		t.Fatalf("reconciled Step state %s, want succeeded", got.State)
+	}
+	if rig.adapter.runnerCalls() != calls || rig.adapter.dispatches.Load() != dispatches || dispatches != 0 {
+		t.Fatalf("recovery reran Runner/dispatch: runner=%d (was %d) dispatches=%d (was %d)",
+			rig.adapter.runnerCalls(), calls, rig.adapter.dispatches.Load(), dispatches)
+	}
+	if n := slotUsage(t, rig); n != 0 {
+		t.Fatalf("capacity must be free after definitive reconciliation: usage=%d", n)
+	}
+	_ = st2
 }

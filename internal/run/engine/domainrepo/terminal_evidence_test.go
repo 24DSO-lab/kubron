@@ -57,7 +57,7 @@ func TestSettleTerminalRunReleasesHeldUnknownOnlyWithDefinitiveEvidence(t *testi
 		evidence TerminalEvidence
 		want     int
 	}{
-		{"without evidence the held-unknown reservation is kept", TerminalEvidence{}, 1},
+		{"without evidence both held-unknown and reserved reservations are kept", TerminalEvidence{}, 0},
 		{"with definitive evidence everything is released", TerminalEvidence{Definitive: true}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,8 +76,8 @@ func TestSettleTerminalRunReleasesHeldUnknownOnlyWithDefinitiveEvidence(t *testi
 				if len(c.Keys) != tc.want || c.Kind != guardrails.SettlementRunTerminal || !c.NoFurtherDispatch {
 					t.Fatalf("settled %d keys kind=%s, want %d run_terminal", len(c.Keys), c.Kind, tc.want)
 				}
-				if tc.want == 1 && c.Keys[0].Digest() == held.Digest() {
-					t.Fatal("a HeldUnknown reservation was released without evidence")
+				if tc.want == 0 {
+					t.Fatal("reservations were settled without definitive evidence")
 				}
 			}
 		})
