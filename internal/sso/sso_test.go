@@ -199,9 +199,12 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		f.mu.RLock()
+		key, keyID := f.key, f.keyID
+		f.mu.RUnlock()
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{
 			Keys: []jose.JSONWebKey{{
-				Key: &f.key.PublicKey, KeyID: f.keyID, Algorithm: string(jose.RS256), Use: "sig",
+				Key: &key.PublicKey, KeyID: keyID, Algorithm: string(jose.RS256), Use: "sig",
 			}},
 		})
 	})
