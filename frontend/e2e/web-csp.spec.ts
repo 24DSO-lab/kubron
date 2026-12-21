@@ -91,11 +91,14 @@ test('экран входа, интерфейс и диалог добавлен
   await expect(page.locator('#app[data-v-app]')).not.toBeEmpty() // скрипты приложения выполнились
   await signIn(page)
 
-  // Кнопка находится в навигации кластеров, а не внутри welcome-screen.
-  // Проверяем диалог и после первого входа, и при уже существующем кластере.
-  const addClusterButton = page.locator('button.btn').filter({ hasText: 'Добавить кластер' })
-  await expect(addClusterButton).toBeVisible()
-  await addClusterButton.click()
+  // Кнопка добавления находится либо на welcome-screen (пустой аккаунт),
+  // либо в cluster bar. Оба варианта доступны с клавиатуры.
+  const welcomeAdd = page.locator('.welcome-screen button.btn').filter({ hasText: 'Добавить кластер' })
+  const clusterBarAdd = page.locator('.cluster-bar .add-cluster[role="button"]')
+  const addClusterControl = await welcomeAdd.isVisible() ? welcomeAdd : clusterBarAdd
+  await expect(addClusterControl).toBeVisible()
+  await addClusterControl.focus()
+  await addClusterControl.press('Enter')
   await expect(page.locator('.cl-dialog')).toBeVisible()
   await page.locator('.cl-dialog').getByRole('button', { name: /Отмена|Закрыть/ }).first().click()
 
