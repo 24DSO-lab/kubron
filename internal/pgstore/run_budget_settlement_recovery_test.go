@@ -292,7 +292,6 @@ func TestE2EUnknownRunIsNeverListedForTerminalSettlementAndKeepsItsSlot(t *testi
 	}
 }
 
-
 // P2: failure to persist HeldUnknown must not make a still-Reserved Run slot releasable.
 func TestE2EUnknownSettlementFailureKeepsReservedCapacityUntilDefinitiveReconciliation(t *testing.T) {
 	ctx := context.Background()
