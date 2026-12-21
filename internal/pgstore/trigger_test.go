@@ -16,6 +16,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/trigger"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 type pgTriggerAuthorizer struct{}
@@ -164,6 +165,39 @@ func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *tes
 	pending, err = backend.ListPending(ctx, 10)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("terminal receipt was listed as pending: %+v %v", pending, err)
+	}
+}
+
+func TestPostgresTriggerManagementCanReadDisabledSources(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	source, actor := pgTriggerSource(t, s, "trigger-source-management", 10)
+	source = pgPutTriggerSource(t, s, source, 0, actor)
+	ids := target.RandomIDs{}
+	mutationID, err := ids.NewID("mutation-disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditEventID, err := ids.NewID("audit-disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.State = trigger.SourceDisabled
+	source.Revision = 2
+	source.MutationID = mutationID
+	source.LastAuditEventID = auditEventID
+	source.UpdatedAt = time.Now().UTC()
+	source = pgPutTriggerSource(t, s, source, 1, actor)
+	if _, err := s.TriggerBackend().GetSourceByKeyID(ctx, source.KeyID); !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("ingress lookup exposed disabled source: %v", err)
+	}
+	managed, err := s.TriggerBackend().GetSourceForManagement(ctx, source.KeyID)
+	if err != nil || managed.State != trigger.SourceDisabled || managed.Revision != 2 {
+		t.Fatalf("management lookup failed for disabled source: %+v %v", managed, err)
+	}
+	listed, err := s.TriggerBackend().ListSources(ctx, 10)
+	if err != nil || len(listed) != 1 || listed[0].State != trigger.SourceDisabled {
+		t.Fatalf("management list omitted disabled source: %+v %v", listed, err)
 	}
 }
 
