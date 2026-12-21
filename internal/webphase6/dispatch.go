@@ -98,6 +98,8 @@ func (r dispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim e
 
 type unavailableAttemptChargeResolver struct{}
 
+// ResolveAttemptReservation is deliberately fail-closed until Lane B BudgetRules are preserved
+// in the immutable Plan and Run-level reservation creation has an atomic repository contract.
 func (unavailableAttemptChargeResolver) ResolveAttemptReservation(context.Context, engine.AttemptBudgetRequest) (guardrails.ReservationCommand, error) {
 	return guardrails.ReservationCommand{}, autonomy.ErrUnavailable
 }
