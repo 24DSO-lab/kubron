@@ -699,3 +699,46 @@ This update is a progress record, not a Lane E completion sign-off. The user req
 - Verification: the feature branch is ahead of its base; the exact comparison is available from GitHub. No CI workflow run or status check was returned for the latest commit. Local Go tests could not be run against the exact branch because the environment cannot resolve `github.com`; the uploaded ZIP predates this branch and does not contain its current Lane E files.
 
 Remaining integration blockers are unchanged: receipt-by-ID plus canonical receipt digest ownership, immutable Plan canonicalization of BudgetRules/TimeWindowSets, trusted Autonomous facts/processing verification, and same-transaction Run-level Budget reservations. These require explicit A/B/D contract ownership before production composition can safely be enabled.
+
+
+## 15.8 Migration re-inventory on the Lane E feature branch — 2026-12-21
+
+A fresh recursive-tree inspection and direct SQL comparison was performed on the feature branch
+HEAD after the Lane E lock commits. The active embedded migration chain is contiguous through
+`0037`, not `0034`:
+
+- `0032_revision_fence_truncate`
+- `0033_immutable_evidence_truncate`
+- `0034_immutable_rollout_binding`
+- `0035_trigger_ingress`
+- `0036_budget_ledger`
+- `0037_autonomy_controls`
+
+No new migration was allocated by this Lane E feature work. Migrations `0032–0037` were not
+modified on this branch.
+
+The proposal directories still contain copies of the A/B/C SQL. They are **not byte-identical
+authorities** for the active chain:
+
+- Trigger `0035` up: active and proposal SQL have identical executable non-comment lines.
+  Trigger `0035` down: active SQL adds a guarded `DO $$ ... $$` check that refuses rollback
+  after any source or inbox receipt has been provisioned; the proposal copy lacks that guard.
+- Budget `0036` up: active SQL adds append-only UPDATE/DELETE protections and
+  `BEFORE TRUNCATE` evidence guards for reservations, usage, targets, frequency and transitions;
+  these protections are absent from the proposal copy. Active down SQL refuses rollback of a
+  populated ledger and removes the added guards in dependency-safe order; the proposal down
+  copy does not contain those protections.
+- Controls `0037` up: active and proposal SQL have identical executable non-comment lines.
+  Active down SQL also refuses rollback when live Kill Switch or Rollout rows exist, whereas the
+  proposal down copy checks only history tables.
+
+Therefore the active embedded migrations are the schema authority. The proposal copies are stale
+review artifacts and must not be copied over active SQL or independently re-activated. This
+comparison also confirms the G-2-style truncate protection is present in the active Budget evidence
+tables, while the Trigger operational rate-limit table is not treated as append-only evidence.
+No SQL change is warranted from this inventory alone; any future schema change requires a new
+forward migration after reviewing the active chain and proposal dependencies.
+
+The Lane E scheduler-lock work does not change schema. Autonomous processing remains disabled
+until the receipt-by-ID/digest, immutable Plan facts and atomic Run-level Budget contracts are
+resolved by their owning lanes.
