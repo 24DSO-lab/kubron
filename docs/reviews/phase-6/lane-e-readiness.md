@@ -685,3 +685,39 @@ are claimed.
 
 This update is a progress record, not a Lane E completion sign-off. The user requested direct work on
 `refactor` without opening a PR; changes remain on that branch.
+
+
+## ADR-0075 native API authentication gate (HEAD 0a992e9)
+
+The accepted ADR-0075 makes native Desktop Bearer authentication part of Lane E. The existing
+implementation has been audited, but it does not yet provide this contract:
+
+- `internal/sso.Provider` implements browser Authorization Code + PKCE and verifies the returned
+  **ID token** against the browser OIDC client ID. It is not an API access-token verifier.
+- `server.Guard` and the current protected Phase 6 handler authenticate browser sessions with the
+  session cookie/CSRF flow. There is no native Bearer-token middleware or API principal context.
+- `auth.LoginExternal` stores stable issuer+subject mappings, but it opens the browser auth session
+  and can optionally link an existing account by username. It must not be reused as a per-request
+  native API authenticator or allowed to auto-link by email/name.
+- Existing `KUBRON_OIDC_ISSUER` / `KUBRON_OIDC_CLIENT_ID` configuration is for browser sign-in.
+  There is no explicit Kubron API audience, public Desktop client registration, access-token type,
+  API scopes, introspection configuration or API revocation/session policy.
+- `internal/idpnet` already provides the hardened IdP HTTP client and is a candidate for reuse for
+  discovery/JWKS/introspection, but it does not define the missing token contract.
+
+Do not accept an ID token as an API bearer token and do not infer an access-token format from the
+existing browser flow. Before implementing the verifier/middleware, Lane F must confirm the
+provider contract through ADR-0075: exact API audience and public-client registration, JWT
+access-token type/required claims or introspection mode, stable issuer+subject principal mapping,
+scope/role claim semantics, revocation/session guarantees, and which API routes accept Bearer
+versus browser cookie/CSRF authentication. No open Lane F PR was available at this audit point.
+This is a blocking integration dependency, not permission to invent a provider-specific protocol.
+
+### CI evidence at this audit point
+
+On the latest code-bearing CI run before the ADR-0075 documentation commit (run `50733389659`),
+Go build/vet/unit tests, golangci-lint, Windows build, frontend tests/type-check/build, Wails
+frontend+server build, govulncheck, npm/OSV dependency checks, dependency licenses and PostgreSQL
+restore checks passed. Web Playwright and Web-on-PostgreSQL teams E2E completed successfully.
+PostgreSQL integration tests, race tests and HA E2E were cancelled when a newer commit updated
+ADR-0075 on the same branch; they are not claimed as passed.
