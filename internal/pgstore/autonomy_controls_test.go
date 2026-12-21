@@ -6,7 +6,6 @@ package pgstore
 import (
 	"context"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,14 +20,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
-
-// Схема Lane C — предложение для Lane E вне активной последовательности миграций. Тесты применяют её к одноразовой БД.
-//
-//go:embed proposals/lane_c_autonomy_controls.proposal.up.sql
-var controlsProposalUp string
-
-//go:embed proposals/lane_c_autonomy_controls.proposal.down.sql
-var controlsProposalDown string
 
 const (
 	ctlDep = "dep-1"
@@ -60,8 +51,8 @@ func ctlScopes(t *testing.T) []autonomy.KillSwitchScope {
 func newControlsStore(t *testing.T) *Store {
 	t.Helper()
 	s := newTestStore(t, keyString("k1"))
-	if _, err := s.pool.Exec(context.Background(), controlsProposalUp); err != nil {
-		t.Fatal(err)
+	if m := migrationByVersion(t, 37); m.Name != "autonomy_controls" {
+		t.Fatalf("migration 0037 = %q, want autonomy_controls", m.Name)
 	}
 	return s
 }
@@ -942,11 +933,12 @@ func TestServiceWithCriticalAuditOnPostgres(t *testing.T) {
 
 // ---- Предложение схемы: up / down ---------------------------------------------------------------------------
 
-func TestProposalDownRefusesToDropRecordedHistory(t *testing.T) {
+func TestMigration0037DownRefusesToDropRecordedHistory(t *testing.T) {
 	s := newControlsStore(t)
 	ctx := context.Background()
 	setSwitch(t, s, ctlScopes(t)[1], true, 0)
-	if _, err := s.pool.Exec(ctx, controlsProposalDown); err == nil {
+	m37 := migrationByVersion(t, 37)
+	if _, err := s.pool.Exec(ctx, m37.Down); err == nil {
 		t.Fatal("down migration must refuse to destroy recorded transition history")
 	}
 	// Схема цела после отказа.
@@ -955,10 +947,10 @@ func TestProposalDownRefusesToDropRecordedHistory(t *testing.T) {
 	}
 	// Пустая схема откатывается и накатывается заново (up/down симметричны).
 	s2 := newControlsStore(t)
-	if _, err := s2.pool.Exec(ctx, controlsProposalDown); err != nil {
+	if _, err := s2.pool.Exec(ctx, m37.Down); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s2.pool.Exec(ctx, controlsProposalUp); err != nil {
+	if _, err := s2.pool.Exec(ctx, m37.Up); err != nil {
 		t.Fatal(err)
 	}
 }
