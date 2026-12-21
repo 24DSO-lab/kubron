@@ -206,8 +206,10 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 	}
 	ids := target.RandomIDs{}
 	mutationID, err := ids.NewID("trigger-mutation")
-	if err != nil { writeAPIError(w, 503, "unavailable", "source mutation unavailable")
-		return }
+	if err != nil {
+		writeAPIError(w, 503, "unavailable", "source mutation unavailable")
+		return
+	}
 	auditEventID, err := ids.NewID("trigger-audit")
 	if err != nil {
 		writeAPIError(w, 503, "unavailable", "source mutation unavailable")
@@ -227,8 +229,8 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 	var request struct {
 		Scope            autonomy.KillSwitchScope `json:"scope"`
 		Active           bool                     `json:"active"`
-		ExpectedRevision   uint64                   `json:"expectedRevision"`
-		ReasonCode       string                   `json:"reasonCode"`
+		ExpectedRevision uint64                   `json:"expectedRevision"`
+		ReasonCode       string                 `json:"reasonCode"`
 	}
 	if err := decodeBody(w, r, &request); err != nil {
 		writeAPIError(w, 400, "bad_request", "invalid request body")
@@ -279,7 +281,7 @@ func (h *HTTPHandler) getKillSwitch(w http.ResponseWriter, r *http.Request, acto
 func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
 	var request struct {
 		Config           autonomy.RolloutConfig `json:"config"`
-		ExpectedRevision uint64 `json:"expectedRevision"`
+		ExpectedRevision uint64                 `json:"expectedRevision"`
 		ReasonCode       string                   `json:"reasonCode"`
 	}
 	if err := decodeBody(w, r, &request); err != nil {
@@ -287,7 +289,8 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 		return
 	}
 	if request.Config.Scope.DeploymentID != "" && request.Config.Scope.DeploymentID != h.deploymentID {
-		writeAPIError(w, 400, "bad_request", "deployment ID is server-owned"); return
+		writeAPIError(w, 400, "bad_request", "deployment ID is server-owned")
+		return
 	}
 	request.Config.Scope.DeploymentID = h.deploymentID
 	record, err := h.controls.SetRollout(r.Context(), actor, request.Config, request.ExpectedRevision, request.ReasonCode)
