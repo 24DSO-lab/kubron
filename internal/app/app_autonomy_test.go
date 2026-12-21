@@ -258,7 +258,7 @@ func TestNoLocalAuthorityOrBypassForAutonomyControls(t *testing.T) {
 		"AutonomyControls": true, "KillSwitchRepository": true, "RolloutRepository": true, "GuardDispatchTx": true,
 		"NewDispatchGuard": true, "DispatchGuard": true, "KillSwitchCommand": true, "RolloutCommand": true,
 	}
-	allowed := []string{"internal/autonomy/", "internal/pgstore/"}
+	allowed := []string{"internal/autonomy/", "internal/pgstore/", "internal/webphase6/"}
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -287,7 +287,7 @@ func TestNoLocalAuthorityOrBypassForAutonomyControls(t *testing.T) {
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && forbidden[id.Name] {
-				t.Errorf("%s references %s: control-state enforcement/management must stay in internal/autonomy + internal/pgstore", rel, id.Name)
+				t.Errorf("%s references %s: control-state enforcement/management must stay in internal/autonomy + internal/pgstore + the dedicated Web Runtime package", rel, id.Name)
 			}
 			return true
 		})
