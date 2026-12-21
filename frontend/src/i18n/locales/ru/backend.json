@@ -1505,5 +1505,15 @@
   "{p0}: autonomous evidence unavailable": "{p0}: данные автономного режима недоступны",
   "{p0}: {p1}: budget target identity": "{p0}: {p1}: идентификатор целевого объекта бюджета",
   "{p0}: {p1}: budget reservation is not bound to this attempt": "{p0}: {p1}: резервирование бюджета не привязано к этой попытке",
-  "{p0}: trusted budget keys differ from the attempt reservation": "{p0}: доверенные ключи бюджета отличаются от резервирования попытки"
+  "{p0}: trusted budget keys differ from the attempt reservation": "{p0}: доверенные ключи бюджета отличаются от резервирования попытки",
+  "runEngineRuntimeAtomicBoundaryDispatchTrustAndBudgetLifecycleMustBeConfiguredTogether": "Среда Run Engine: атомарная граница, доверие dispatch и жизненный цикл бюджета должны быть настроены вместе",
+  "autonomousDispatchTrustIsUnavailable": "{p0}: доверие для автономного dispatch недоступно",
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeConfiguredTogether": "KUBRON_DEPLOYMENT_ID и KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID должны задаваться вместе",
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIdentifiers": "KUBRON_DEPLOYMENT_ID и KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID должны быть корректными идентификаторами сервера",
+  "kubronDeploymentOperatorIdsMayContainAtMost100UserIds": "KUBRON_DEPLOYMENT_OPERATOR_IDS может содержать не более 100 идентификаторов пользователей",
+  "kubronDeploymentOperatorIdsRequiresADeploymentIdentityAndUniqueValidUserIds": "KUBRON_DEPLOYMENT_OPERATOR_IDS требует идентификатор deployment и уникальные корректные ID пользователей",
+  "apiAuthenticationResponseWasAlreadyWritten": "Ответ API-аутентификации уже был отправлен",
+  "phase6DispatchCompositionRequiresPostgresql": "Композиция dispatch Фазы 6 требует PostgreSQL",
+  "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Организация аудита Фазы 6 должна совпадать с организацией PostgreSQL сервера",
+  "trailingJsonData": "лишние данные после JSON"
 }
