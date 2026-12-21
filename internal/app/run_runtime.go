@@ -78,16 +78,16 @@ func (c committedPlans) GetCommittedPlan(ctx context.Context, owner plan.OwnerSc
 
 // runRuntimeParts are the already-built, backend-specific production components.
 type runRuntimeParts struct {
-	Mode           string // "web" or "desktop", used in the worker identity
-	Runs           runRuntimeStore
-	Plans          runRuntimePlans
-	Facts          securitygate.Facts
-	Audit          audit.CriticalRecorder
-	Catalog        *actioncatalog.Catalog
-	KubernetesRBAC    engine.PlanBoundKubernetesRBACReviewer
-	Boundary          run.AtomicDispatchBoundaryRepository
-	Trust             engine.DispatchTrustResolver
-	Budget            engine.BudgetLifecycle
+	Mode               string // "web" or "desktop", used in the worker identity
+	Runs               runRuntimeStore
+	Plans              runRuntimePlans
+	Facts              securitygate.Facts
+	Audit              audit.CriticalRecorder
+	Catalog            *actioncatalog.Catalog
+	KubernetesRBAC     engine.PlanBoundKubernetesRBACReviewer
+	Boundary           run.AtomicDispatchBoundaryRepository
+	Trust              engine.DispatchTrustResolver
+	Budget             engine.BudgetLifecycle
 	AutonomousEvidence securitygate.AutonomousEvidenceSource
 	// WrapRepository and WrapAudit are optional composition seams used by integration tests
 	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
