@@ -34,5 +34,6 @@
     "baseline": "Baseline конфигурации"
   },
   "teams": "Команды",
-  "incidents": "Инциденты"
+  "incidents": "Инциденты",
+  "server": "Kubron Server"
 }

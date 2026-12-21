@@ -11,6 +11,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/apierr"
 	"github.com/24DSO-lab/kubron/internal/app"
+	"github.com/24DSO-lab/kubron/internal/desktopremote"
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	wailsplatform "github.com/24DSO-lab/kubron/internal/platform/wails"
@@ -36,6 +37,7 @@ func main() {
 	wailsplatform.HideChildConsole() // без мигающих окон cmd от kubectl oidc-login на Windows
 	platform := &wailsplatform.Platform{}
 	a := &App{app.NewApp(platform)}
+	remote := newDesktopRemote(a.App, platform)
 
 	err := wails.Run(&options.App{
 		Title:     "Kubron",
@@ -66,13 +68,17 @@ func main() {
 				go jobs.Run(ctx, job)
 			}
 		},
-		OnShutdown: app.OnShutdown(a.App),
+		OnShutdown: func(ctx context.Context) {
+			desktopremote.Shutdown(remote)
+			app.OnShutdown(a.App)(ctx)
+		},
 		// Код ошибки для решений клиента (ADR-0059). Wails отдаёт ошибку метода строкой, а JS-рантайм превращает
 		// не-строку в Error("[object Object]"), поэтому код едет внутри строки-конверта (apierr.Envelope);
 		// platform/apiError.ts разбирает её обратно в {code, message}.
 		ErrorFormatter: func(err error) any { return apierr.Envelope(err) },
 		Bind: []interface{}{
 			a,
+			remote,
 		},
 		Windows: &windows.Options{
 			WebviewIsTransparent: false,

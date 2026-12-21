@@ -1522,5 +1522,13 @@
   "OIDC API authentication requires issuer, audience, allowed client IDs and required scopes": "OIDC API authentication requires issuer, audience, allowed client IDs and required scopes",
   "OIDC API bearer authentication requires PostgreSQL for server-owned principal resolution": "OIDC API bearer authentication requires PostgreSQL for server-owned principal resolution",
   "bearer authentication requires HTTPS": "bearer authentication requires HTTPS",
-  "OIDC API access token is invalid": "OIDC API access token is invalid"
+  "OIDC API access token is invalid": "OIDC API access token is invalid",
+  "serverConnectionSettingsAreInvalid": "server connection settings are invalid",
+  "serverAddressIsNotConfirmed": "server address is not confirmed",
+  "signInToKubronBeforeUsingAServerConnection": "sign in to Kubron before using a server connection",
+  "serverConnectionIsNotConfigured": "server connection is not configured",
+  "aServerSignInIsAlreadyInProgress": "a server sign-in is already in progress",
+  "serverSignInFailed": "server sign-in failed",
+  "serverSignInIsRequired": "server sign-in is required",
+  "serverOrIdentityProviderIsUnavailable": "server or identity provider is unavailable"
 }

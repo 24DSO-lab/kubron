@@ -34,5 +34,6 @@
     "baseline": "Configuration baseline"
   },
   "teams": "Teams",
-  "incidents": "Incidents"
+  "incidents": "Incidents",
+  "server": "Kubron Server"
 }

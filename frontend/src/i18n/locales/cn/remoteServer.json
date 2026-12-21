@@ -1,0 +1,108 @@
+{
+  "title": "Kubron Server",
+  "subtitle": "配置并观察由服务器管理的自主操作。本机不执行任何操作。",
+  "read": "从服务器读取",
+  "state": "状态",
+  "revision": "修订版本",
+  "reasonCode": "原因代码",
+  "changedAt": "修改时间",
+  "organizationId": "组织 ID",
+  "clusterId": "集群 ID",
+  "stale": "下列值可能已过期。更改前请重新读取。",
+  "loadedAt": "已于 {time} 从服务器读取",
+  "unverified": "服务器尚未接受此次登录。成功读取后才能进行更改。",
+  "connection": {
+    "title": "连接",
+    "serverUrl": "服务器地址",
+    "issuer": "身份提供方 (issuer)",
+    "clientId": "桌面客户端 ID",
+    "audience": "API audience",
+    "audienceParameter": "audience 请求方式",
+    "scopes": "Scopes",
+    "confirm": "我确认登录凭据可以发送到 {origin}",
+    "save": "保存连接",
+    "signIn": "使用浏览器登录",
+    "cancel": "取消登录",
+    "signOut": "退出登录",
+    "memoryOnly": "登录仅保存在内存中，应用关闭后失效。",
+    "state": {
+      "not_configured": "未配置",
+      "signed_out": "未登录",
+      "signing_in": "正在等待浏览器…",
+      "signed_in": "已登录",
+      "reauth_required": "请重新登录"
+    }
+  },
+  "result": {
+    "ok": "完成",
+    "sign_in_required": "请重新登录服务器。",
+    "rejected": "服务器未接受桌面端访问令牌。服务器可能尚不支持桌面端登录，或登录已被撤销。",
+    "forbidden": "您没有执行此操作的权限。",
+    "not_found": "服务器上没有该记录或路由。",
+    "invalid": "服务器认为请求无效。请检查标识符和原因代码。",
+    "conflict": "服务器上的状态已变化。请重新读取。",
+    "rate_limited": "请求过多，请稍后重试。",
+    "unavailable": "服务器或身份提供方不可用。",
+    "unknown": "结果未知：更改可能已生效，也可能未生效。执行其他操作前请重新读取状态。",
+    "unverified": "更改前请先从服务器读取状态。"
+  },
+  "sources": {
+    "title": "触发源",
+    "empty": "没有触发源。",
+    "type": "类型",
+    "keyId": "密钥 ID",
+    "principal": "服务主体",
+    "events": "事件",
+    "actions": "候选 Action",
+    "enable": "启用",
+    "disable": "停用",
+    "revoke": "撤销",
+    "state": {
+      "enabled": "已启用",
+      "disabled": "已停用",
+      "revoked": "已撤销"
+    },
+    "confirm": {
+      "enabled": "启用触发源 {id}？",
+      "disabled": "停用触发源 {id}？",
+      "revoked": "撤销触发源 {id}？"
+    }
+  },
+  "kill": {
+    "title": "终止开关",
+    "scope": "范围",
+    "actionId": "Action ID",
+    "actionVersion": "Action 版本",
+    "active": "已激活：禁止派发",
+    "inactive": "未激活",
+    "activate": "激活终止开关",
+    "deactivate": "关闭终止开关",
+    "confirmOn": "要为此范围激活终止开关吗？",
+    "confirmOff": "要为此范围关闭终止开关吗？",
+    "kinds": {
+      "organization": "组织",
+      "cluster": "集群",
+      "action": "Action 版本",
+      "global": "整个部署"
+    }
+  },
+  "rollout": {
+    "title": "发布控制",
+    "actions": "Actions",
+    "targets": "目标",
+    "limited": "暂时无法在桌面应用中配置金丝雀和受控扩展。",
+    "observeOnly": "恢复为仅观察",
+    "confirm": "要将此集群恢复为仅观察模式吗？",
+    "stage": {
+      "observe_only": "仅观察",
+      "canary": "金丝雀",
+      "controlled_expansion": "受控扩展"
+    }
+  },
+  "missing": {
+    "title": "服务器暂未提供",
+    "policy": "自主 Policy、Profile 和绑定",
+    "budget": "预算和时间窗口",
+    "runs": "自主 Run、步骤及其来源"
+  }
+}

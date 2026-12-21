@@ -1522,5 +1522,13 @@
   "OIDC API authentication requires issuer, audience, allowed client IDs and required scopes": "OIDC API 身份验证需要配置 issuer、audience、允许的客户端 ID 和必需的 scopes",
   "OIDC API bearer authentication requires PostgreSQL for server-owned principal resolution": "OIDC API Bearer 身份验证需要 PostgreSQL 来解析服务器端主体",
   "bearer authentication requires HTTPS": "Bearer 身份验证需要 HTTPS",
-  "OIDC API access token is invalid": "OIDC API 访问令牌无效"
+  "OIDC API access token is invalid": "OIDC API 访问令牌无效",
+  "serverConnectionSettingsAreInvalid": "服务器连接设置无效",
+  "serverAddressIsNotConfirmed": "服务器地址未确认",
+  "signInToKubronBeforeUsingAServerConnection": "使用服务器连接前请先登录 Kubron",
+  "serverConnectionIsNotConfigured": "尚未配置服务器连接",
+  "aServerSignInIsAlreadyInProgress": "服务器登录正在进行中",
+  "serverSignInFailed": "服务器登录失败",
+  "serverSignInIsRequired": "需要登录服务器",
+  "serverOrIdentityProviderIsUnavailable": "服务器或身份提供方不可用"
 }

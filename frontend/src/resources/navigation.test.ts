@@ -63,6 +63,7 @@ describe('navigation: пункты меню и реестр', () => {
       ['settings', null],
       ['teams', 'teams'],
       ['incidents', null],
+      ['server', null],
       ['users', 'users.manage'],
       ['audit', 'audit.read'],
     ])
