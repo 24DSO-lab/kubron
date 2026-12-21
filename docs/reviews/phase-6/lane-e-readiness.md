@@ -943,3 +943,64 @@ Lane E is not ready for sign-off until the missing owner contracts are integrate
 - `Mirror to GitLab` completed successfully for this HEAD (run 6223). Combined GitHub commit status contains no test/check entries. This does not establish that Go or PostgreSQL tests passed.
 - Since section 15.13, the inbox job adapter was tightened to reject incomplete workers and its test now verifies the dedicated scanner lock is released before receipt processing. The main composition now explicitly keeps Trigger ingress disabled while the trusted processor dependencies remain unavailable. Documentation for the native API profile and receipt-status readback was localized/clarified in the Russian docs.
 - No PR was created. No Go tests, race tests, `go vet`, PostgreSQL HA/multi-connection tests, Helm lint, frontend tests, or build were run. The feature remains blocked from sign-off by the missing trusted Autonomous facts/processing verifier and atomic Run-level Budget reservation contracts described above.
+
+
+## Current integration audit — 2026-12-21 (feature branch)
+
+This addendum supersedes the older status statements above where they conflict. It is based on
+the current Lane E feature branch HEAD `8e45706e961428f92203a26d77712a58ac51ed23`, with
+PR #405 targeting `refactor` at base SHA `67b0ee65dcc91a4658d18084fab8ba1d61942c32`.
+The historical audit sections are retained as a record of the earlier baseline.
+
+### Implemented on the current branch
+
+- `internal/trigger/worker.go` provides a two-phase worker: bounded candidate scan/claim,
+  then processing after the scanner lock is released. Receipt leases are not renewed during
+  handoff; the fencing epoch rejects stale terminal writes.
+- `internal/webphase6/jobs.go` adapts that worker to the existing jobs scheduler and takes
+  the dedicated advisory lock only around scanning/claiming.
+- `internal/webphase6/http.go` composes protected Trigger source/receipt observation and
+  autonomy controls endpoints; it uses the existing Guard and tenant/deployment authorization.
+- `cmd/kubron-server/main.go` composes one PostgreSQL Store, the existing RunRuntime and
+  trusted dispatch configuration. Trigger ingress remains deliberately unregistered while
+  the autonomous processing dependencies below are incomplete. This is fail-closed behavior,
+  not a working autonomous processing path.
+- Active migrations now include `0035_trigger_ingress`, `0036_budget_ledger`, and
+  `0037_autonomy_controls`, following immutable active migrations `0032–0034`. The
+  remaining proposal copies are not additional active migrations and must not be re-numbered
+  or re-applied. The active migration chain ends at `0037` on this branch.
+
+### Remaining production blockers
+
+1. **Trusted target resolution:** `trigger.TargetResolver` is only a port in
+   `internal/trigger/resolution.go`; no concrete `ResolveFresh` implementation is present.
+   A correct implementation must prove tenant/cluster ownership and perform a fresh Kubernetes
+   read that returns UID-bound exact identity. Name-only resolution is not acceptable.
+2. **Autonomous Plan facts:** `plan.AutonomousFactsResolver` is only an interface in
+   `internal/plan/autonomous_service.go`; no concrete `ResolveAutonomousPlanFacts`
+   implementation is present. It must compose the one mapped Action with server-owned target,
+   identity, policy, Budget and Time Window facts. The event payload must not supply any of them.
+3. **Run processing verifier:** `run.AutonomousProcessingVerifier` is only an interface in
+   `internal/run/autonomous_service.go`; no concrete verifier is wired to re-read the receipt,
+   Source revision/mapping and processor principal before Run creation.
+4. **Atomic Run-level Budget reservation:** `RunRepository.CreateRun` currently persists
+   Run and Step rows, validates snapshots, then commits. It does not reserve the Plan's
+   `concurrent_runs` Budget dimension in that same transaction. The existing
+   `BudgetRepositories.ReserveInTransactionAtDatabaseTime` helper is transaction-capable,
+   but the Run-creation boundary does not yet invoke it. A separate post-commit reservation
+   would introduce an unsafe gap and is not an acceptable substitute.
+5. **End-to-end processor composition:** because blockers 1–4 are unresolved, main keeps
+   `receiptProcessor` nil and does not register signed Trigger ingress or start the inbox job.
+   Do not replace this with a placeholder processor or enable ingress before all four contracts
+   are composed and tested against PostgreSQL.
+
+### Validation status
+
+- The Firefox E2E workflow on the previous head failed before tests because
+  `internal/sso/sso.go` used `sort.Strings` without importing `sort`. This was fixed in
+  commit `8e45706e961428f92203a26d77712a58ac51ed23`; the access-token test now also asserts
+  deterministic scope ordering.
+- CI, Firefox E2E, CodeQL, Keycloak integration and image/Helm workflows for that commit
+  were still running at the time of this audit. No local Go, race, vet, PostgreSQL integration
+  or frontend test result is claimed.
+- PR #405 remains open and unmerged. Production Action allowlist remains empty.
