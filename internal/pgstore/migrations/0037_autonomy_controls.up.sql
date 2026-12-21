@@ -3,14 +3,6 @@
 
 -- Lane C deployment/tenant controls. This schema is activated only after the
 -- PostgreSQL repository contracts and durable audit path are present.
--- PROPOSAL (Phase 6 Lane C): NOT part of the active migration sequence.
---
--- This file is deliberately outside internal/pgstore/migrations: pgstore.Migrations() embeds migrations/*.sql
--- and requires a contiguous, integrator-assigned sequence (contract §10.13). The Lane E migration integrator
--- assigns the number (the next free version after 0031 at the time of writing) after reviewing the complete set
--- of lane proposals, and moves this text unchanged into a NNNN_autonomy_controls.up.sql / .down.sql pair.
--- Until then it is exercised only by the Lane C PostgreSQL tests, which apply it to a disposable database.
---
 -- Authoritative, durable, versioned Kill Switch and staged-rollout state (ADR-0073 §4-5).
 -- Concurrency control is NOT done by these rows alone: every writer and every dispatch guard first takes the
 -- transaction-scoped advisory lock of the exact scope key (including scopes that have no row yet) through
