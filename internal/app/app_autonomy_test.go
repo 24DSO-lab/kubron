@@ -287,7 +287,7 @@ func TestNoLocalAuthorityOrBypassForAutonomyControls(t *testing.T) {
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && forbidden[id.Name] {
-				t.Errorf("%s references %s: control-state enforcement/management must stay in internal/autonomy + internal/pgstore + the dedicated Web Runtime package", rel, id.Name)
+				t.Errorf("%s references %s: control-state enforcement/management must stay in internal/autonomy + internal/pgstore + the dedicated Web Runtime package + the dedicated Web Runtime package", rel, id.Name)
 			}
 			return true
 		})
