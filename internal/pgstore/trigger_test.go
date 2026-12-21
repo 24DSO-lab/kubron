@@ -689,4 +689,3 @@ func TestPostgresTriggerCriticalOutcomeCannotCrossTenantIntent(t *testing.T) {
 		t.Fatalf("foreign-tenant succeeded outcome validated local principal: %v", err)
 	}
 }
-

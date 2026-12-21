@@ -883,4 +883,3 @@ func writeTriggerReceipt(ctx context.Context, tx pgx.Tx, event trigger.Trigger, 
 	}
 	return nil
 }
-
