@@ -1052,3 +1052,38 @@ The historical audit sections are retained as a record of the earlier baseline.
   remains nil and the production Action allowlist remains empty, so Autonomous dispatch stays
   fail-closed.
 
+
+
+## 15.16 Receipt provenance and Run-level Budget integration — 2026-12-21
+
+This section supersedes the Run-level Budget blocker recorded in section 15.15.
+
+- Run-level Budget reservation is now wired into RunRepository.CreateRun: the Run and Step
+  rows, immutable Plan/snapshot validation, runs_per_window consumption and concurrent_runs
+  reservation share one PostgreSQL transaction. Budget failure aborts Run creation; an
+  ambiguous commit is resolved only through the original owner-scoped idempotency key.
+- AttemptBudget includes Run-level reservations in terminal settlement. runs_per_window
+  remains consumed; concurrent_runs remains held until terminal evidence is definitive.
+- TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction exercises creation,
+  replay and terminal settlement. The current feature branch includes follow-up fixes for
+  source-revision grouping and retryable database-window conflicts.
+- trigger.ReceiptDigest now defines one domain-separated canonical digest over immutable
+  accepted receipt provenance. It intentionally excludes lease/state/fencing and Plan/Run
+  handoff fields so receipt takeover does not change event identity. The same package exposes
+  ReceiptReaderByID; PostgreSQL TriggerBackend implements the tenant-scoped readback port.
+- The receipt digest is an enabling Lane A contract; no production resolver or Run verifier is
+  claimed by this change. The remaining production blockers are still the concrete fresh
+  UID-bound Target resolver, the trusted Autonomous Plan facts resolver, the processing
+  verifier with transaction-bound final checks, and their end-to-end ReceiptProcessor
+  composition. Trigger ingress remains disabled and the production Action allowlist remains
+  empty.
+
+### Verification for this increment
+
+- go test ./internal/trigger passed with Go 1.27.5 against the uploaded source snapshot plus
+  this change. The Trigger package was unchanged by the six subsequent Run/Budget commits on
+  the feature branch.
+- gofmt is clean for the changed Go files.
+- Full repository tests, race, vet, PostgreSQL integration/HA tests, frontend checks and builds
+  are not claimed: this execution environment has no vendored dependencies or populated Go
+  module cache, and DNS resolution for the Go module proxy/GitHub is unavailable.

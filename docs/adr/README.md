@@ -94,3 +94,4 @@
 | [0073](0073-autonomous-execution-guardrails.md) | Бюджеты, временные окна, Kill Switch и staged rollout для Autonomous Execution |
 | [0074](0074-phase6-lane-d0-cross-lane-transaction-contracts.md) | Межслойные provenance, budget и rollout transaction contracts для Phase 6 Lane D0 |
 | [0075](0075-native-desktop-server-transport.md) | Native Desktop-to-Server transport: OIDC PKCE и защищённый API-клиент |
+| [0076](0076-canonical-autonomous-receipt-digest.md) | Канонический digest принятого Trigger receipt |
