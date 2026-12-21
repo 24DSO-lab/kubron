@@ -6,6 +6,14 @@
       "text": "intro.md",
       "background": "setup.sh",
       "foreground": "wait.sh"
+    },
+    "assets": {
+      "host01": [
+        {
+          "file": "*",
+          "target": "/tmp/kubron-demo"
+        }
+      ]
     }
   },
   "backend": {
