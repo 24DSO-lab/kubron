@@ -6,7 +6,7 @@ set -Eeuo pipefail
 umask 077
 
 WORK=/tmp/kubron-demo
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]})" && pwd)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$WORK"
 exec > >(tee -a "$WORK/setup.log") 2>&1
 
