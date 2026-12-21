@@ -55,8 +55,10 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 		t.Fatal(err)
 	}
 	testDatabaseURLs.Store(s, testURL)
+	testDatabaseURLsByT.Store(t, testURL)
 	t.Cleanup(func() {
 		testDatabaseURLs.Delete(s)
+		testDatabaseURLsByT.Delete(t)
 		s.Close()
 		cleanup()
 	})
