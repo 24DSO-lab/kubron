@@ -689,7 +689,7 @@ func (p *Provider) VerifyAccessToken(ctx context.Context, raw string) (AccessTok
 		return AccessTokenIdentity{}, ErrProvider
 	}
 	verifyCtx := gooidc.ClientContext(ctx, p.httpClient)
-	token, err := provider.Verifier(&gooidc.Config{ClientID: p.cfg.APIAudience}).Verify(verifyCtx, raw)
+	token, err := provider.Verifier(&gooidc.Config{SkipClientIDCheck: true}).Verify(verifyCtx, raw)
 	if err != nil {
 		if ctx.Err() != nil {
 			return AccessTokenIdentity{}, ctx.Err()
@@ -701,8 +701,9 @@ func (p *Provider) VerifyAccessToken(ctx context.Context, raw string) (AccessTok
 		Scope    string   `json:"scope"`
 		SCP      []string `json:"scp"`
 	}
-	if token.Claims(&claims) != nil || !contains(p.cfg.APIClientIDs, claims.ClientID) ||
-		!validConfigAtom(token.Subject, 256) || token.Issuer != p.cfg.Issuer {
+	if token.Claims(&claims) != nil || !contains(token.Audience, p.cfg.APIAudience) ||
+		!contains(p.cfg.APIClientIDs, claims.ClientID) || !validConfigAtom(token.Subject, 256) ||
+		token.Issuer != p.cfg.Issuer {
 		return AccessTokenIdentity{}, ErrAccessToken
 	}
 	now := time.Now().UTC()
