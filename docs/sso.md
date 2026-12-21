@@ -78,8 +78,8 @@ kubectl -n kubron create secret generic kubron-oidc \
   --from-literal=client-secret='ВАШ_CLIENT_SECRET'
 ```
 
-For native Desktop API access, add the following optional values to the same `sso` block
-(the public client ID must match the IdP registration):
+Для доступа Native Desktop к API добавьте следующие необязательные параметры в тот же блок `sso`.
+Публичный client ID должен совпадать с регистрацией клиента в IdP:
 
 ```yaml
   apiAudience: https://kubron.example.com/api
@@ -183,41 +183,45 @@ authentication is disabled.
 
 | Variable | Purpose |
 |---|---|
-| `KUBRON_OIDC_API_AUDIENCE` | Exact API audience expected in the access token's `aud` claim. |
-| `KUBRON_OIDC_API_TOKEN_MODE` | Explicit token validation profile; this release supports `jwt` only. |
-| `KUBRON_OIDC_API_CLIENT_IDS` | Comma-separated allowlist of registered public Desktop client IDs; must match `client_id` in the access token. |
-| `KUBRON_OIDC_API_SCOPES` | Space-separated scopes that every accepted API token must contain. |
+| `KUBRON_OIDC_API_AUDIENCE` | Точное значение audience API в claim `aud` access token. |
+| `KUBRON_OIDC_API_TOKEN_MODE` | Явный профиль проверки токена; эта версия поддерживает только `jwt`. |
+| `KUBRON_OIDC_API_CLIENT_IDS` | Разделённый запятыми allowlist зарегистрированных публичных Desktop client ID; значения должны совпадать с claim `client_id`. |
+| `KUBRON_OIDC_API_SCOPES` | Разделённый пробелами список scopes, которые должен содержать каждый принимаемый API token. |
 
-This v1 server path accepts signed RFC 9068 JWT access tokens only: the JOSE header must contain
-`typ=at+jwt`; issuer, signature (current discovery/JWKS), exact API audience, expiration, issue
-time, allowed `client_id` and every configured scope are checked. Tokens must have a lifetime
-of at most five minutes. ID tokens and opaque access tokens are rejected. The API bearer feature
-requires PostgreSQL because the server resolves the exact `(issuer, sub)` pair to an existing,
-active user record on every request. It never auto-creates or links accounts from token claims,
-email or username. Disabling/deleting the user denies subsequent requests; the five-minute
-maximum token lifetime bounds the remaining exposure if the IdP cannot provide online token
-revocation.
+Серверная часть v1 принимает только подписанные JWT access tokens по RFC 9068: JOSE-заголовок
+должен содержать `typ=at+jwt`. Проверяются issuer, подпись через актуальные discovery/JWKS,
+точная audience API, срок действия, время выпуска, разрешённый `client_id` и каждый настроенный
+scope. Срок жизни токена не должен превышать пять минут. ID tokens и opaque access tokens
+отклоняются. Для Bearer API требуется PostgreSQL: при каждом запросе сервер сопоставляет точную
+пару `(issuer, sub)` с существующей активной записью пользователя. Учётные записи не создаются
+автоматически и не связываются по claims, email или username. Отключение или удаление локального
+пользователя запрещает последующие запросы; если IdP не поддерживает онлайн-отзыв access token,
+максимальный срок его действия ограничивает остаточное окно доступа пятью минутами.
 
-The provider's public Desktop client must be registered to request the configured API audience
-and scopes and to receive RFC 9068 JWT access tokens with a `client_id` claim. Do not configure
-an ID token as the API token, do not send tokens in URLs, and do not add a client secret to the
-Desktop application. If the IdP issues opaque tokens or cannot meet these claims, this v1 JWT
-mode is not compatible; the server fails closed rather than guessing or accepting an ID token.
-
-
-All mutating Phase 6 API requests (`POST /api/triggers/sources`, `POST /api/autonomy/kill-switches`,
-and `POST /api/autonomy/rollouts`) require a unique `Idempotency-Key` header (16–128 characters,
-no whitespace). Reuse the exact same key for the same command; do not generate a new key after a
-timeout. The corresponding GET readback routes accept that same header and resolve the durable
-Critical Audit outcome before returning a resource. A confirmed success returns the resource,
-a confirmed failure returns `409`, and an unresolved result returns `202` (`unknown`) or
-`503` (`unknown` when the outcome store is unavailable). Never treat `unknown` as success or
-as proof that no mutation occurred. The raw idempotency key is not persisted or logged.
+Публичный Desktop-клиент в IdP должен быть зарегистрирован для запроса настроенной API
+audience и scopes и получения JWT access tokens по RFC 9068 с claim `client_id`. Не используйте
+ID token в качестве API token, не передавайте токены в URL и не встраивайте client secret в
+Desktop-приложение. Если IdP выдаёт opaque tokens или не поддерживает требуемые claims, режим
+JWT v1 несовместим с ним; сервер откажет в доступе, а не будет угадывать тип токена или принимать ID token.
 
 
-Bearer requests are accepted only over HTTPS (direct TLS or a correctly configured trusted TLS-terminating proxy); plain HTTP is rejected. This v1 release supports only the explicit `jwt` validation profile; it does not implement introspection. If the IdP requires introspection or issues opaque tokens, do not set these variables until an introspection mode is implemented.
+Все изменяющие запросы Phase 6 API (`POST /api/triggers/sources`, `POST /api/autonomy/kill-switches`
+и `POST /api/autonomy/rollouts`) требуют уникальный заголовок `Idempotency-Key` длиной 16–128
+символов без пробелов. Для повтора той же команды передавайте в точности тот же ключ; после
+тайм-аута не создавайте новый. Соответствующие GET-маршруты readback принимают тот же заголовок
+и проверяют долговечный результат Critical Audit до возврата ресурса. Подтверждённый успех
+возвращает ресурс, подтверждённая ошибка — `409`, неразрешённый результат — `202` (`unknown`)
+или `503` (`unknown`, если хранилище результатов недоступно). Не трактуйте `unknown` как успех
+или как доказательство того, что мутация не произошла. Исходный ключ идемпотентности не
+сохраняется и не попадает в логи.
 
-For readback, repeat the same `Idempotency-Key` on `GET /api/triggers/sources/{keyId}`,
-`GET /api/autonomy/kill-switches` (with the original scope query), or
-`GET /api/autonomy/rollouts` (with the original scope query). The receipt status GET is read-only
-and does not use a mutation key.
+
+Bearer-запросы принимаются только по HTTPS — напрямую через TLS либо через корректно настроенный
+доверенный TLS-терминирующий proxy. Обычный HTTP отклоняется. В этой версии поддерживается
+только явный профиль проверки `jwt`; introspection не реализован. Если IdP требует introspection
+или выдаёт opaque tokens, не задавайте эти переменные до реализации соответствующего режима.
+
+Для readback повторно передавайте тот же `Idempotency-Key` в `GET /api/triggers/sources/{keyId}`,
+`GET /api/autonomy/kill-switches` (с исходными scope query-параметрами) или
+`GET /api/autonomy/rollouts` (также с исходными scope query-параметрами). GET статуса receipt
+доступен только для чтения и не использует ключ мутации.
