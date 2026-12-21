@@ -310,7 +310,18 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		return
 	}
 	record, err := controls.SetKillSwitch(r.Context(), actor, request.Scope, request.Active, request.ExpectedRevision, request.ReasonCode)
-	if err != nil {
+	if errors.Is(err, audit.ErrOutcomeUnknown) {
+		eventID, _ := (idempotencyIDs{key: key}).NewID("ks")
+		outcome, known := h.readCommandOutcome(w, r, eventID)
+		if !known {
+			return
+		}
+		record, err = h.repositories.KillSwitches.ByEvent(r.Context(), request.Scope, eventID)
+		if err != nil || record.Revision != outcome.ResourceRevision {
+			writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+			return
+		}
+	} else if err != nil {
 		writeDomainError(w, err)
 		return
 	}
@@ -394,7 +405,18 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 		return
 	}
 	record, err := controls.SetRollout(r.Context(), actor, request.Config, request.ExpectedRevision, request.ReasonCode)
-	if err != nil {
+	if errors.Is(err, audit.ErrOutcomeUnknown) {
+		eventID, _ := (idempotencyIDs{key: key}).NewID("ro")
+		outcome, known := h.readCommandOutcome(w, r, eventID)
+		if !known {
+			return
+		}
+		record, err = h.repositories.Rollouts.ByEvent(r.Context(), request.Config.Scope, eventID)
+		if err != nil || record.Revision != outcome.ResourceRevision {
+			writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+			return
+		}
+	} else if err != nil {
 		writeDomainError(w, err)
 		return
 	}
