@@ -14,13 +14,13 @@
 [![Downloads](https://img.shields.io/github/downloads/24DSO-lab/kubron/total)](https://github.com/24DSO-lab/kubron/releases)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/24DSO-lab/kubron/badge)](https://scorecard.dev/viewer/?uri=github.com/24DSO-lab/kubron)
 
-[Скачать](#загрузка) · [Возможности](#возможности) · [Документация](https://kubron.pages.dev/ru/) · [Сборка](#сборка-из-исходников) · [Серверный режим](#серверный-режим) · [Английская версия](README.md)
+[Попробовать демо](https://killercoda.com/kubron/scenario/kubron-demo) · [Скачать](#загрузка) · [Возможности](#возможности) · [Документация](https://kubron.pages.dev/ru/) · [Сборка](#сборка-из-исходников) · [Серверный режим](#серверный-режим) · [Английская версия](README.md)
 
 </div>
 
 Kubron — это open-source **рабочее пространство для управления Kubernetes** на настольных компьютерах и в Web. Проект создан на **Go**, **Wails** и **Vue**. Управляйте кластерами, разбирайтесь с проблемами workloads и работайте с Helm и GitOps в одном интерфейсе — без постоянного переключения между разрозненными инструментами.
 
-Выберите локальное Desktop-приложение или собственный Web-сервер для команды. Kubron не отправляет телеметрию и не требует облачной учётной записи. В Desktop-режиме kubeconfig остаётся на вашем компьютере; в Web-режиме конфигурации кластеров хранятся на вашем сервере в зашифрованном виде.
+Выберите локальное Desktop-приложение или собственный Web-сервер для команды. [Попробуйте живое демо Kubron Web](https://killercoda.com/kubron/scenario/kubron-demo) в одноразовом Kubernetes-окружении. Kubron не отправляет телеметрию и не требует облачной учётной записи. В Desktop-режиме kubeconfig остаётся на вашем компьютере; в Web-режиме конфигурации кластеров хранятся на вашем сервере в зашифрованном виде.
 
 <p align="center">
   <img src="docs-site/public/images/kubron-demo.gif" alt="Демонстрация Kubron: обзор кластера, поды и приложения Argo CD" width="100%">
