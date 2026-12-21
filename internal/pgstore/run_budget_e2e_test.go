@@ -102,7 +102,7 @@ func (c *crashAtomic) CommitDispatch(ctx context.Context, req engine.AtomicDispa
 type e2eTrust struct{ facts autonomy.DispatchFacts }
 
 func (t e2eTrust) ResolveDispatchTrust(context.Context, engine.Claim, engine.Step, engine.Attempt) (engine.DispatchTrust, error) {
-	return engine.DispatchTrust{Facts: t.facts}, nil
+	return engine.DispatchTrust{Facts: t.facts, Autonomous: true}, nil
 }
 
 // e2eCharges resolves the Budget charges of the exact Attempt. It mirrors what Lane A/E
