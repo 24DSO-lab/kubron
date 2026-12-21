@@ -493,7 +493,7 @@ func TestVerifyAccessTokenDistinguishesJWKSOutage(t *testing.T) {
 	defer f.close()
 	p, err := NewProvider(Config{
 		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
-		APIAudience: "kubron-api", APIClientIDs: []string{"kubron-desktop"}, APIScopes: []string{"kubron.api"},
+		APIAudience: "kubron-api", APITokenMode: "jwt", APIClientIDs: []string{"kubron-desktop"}, APIScopes: []string{"kubron.api"},
 	})
 	if err != nil {
 		t.Fatal(err)
