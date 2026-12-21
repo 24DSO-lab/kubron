@@ -5,6 +5,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -445,5 +446,28 @@ func TestSecureRequestIgnoresPlainSessionCookie(t *testing.T) {
 	}
 	if w, rep := call(hp, "Add", `[1,2]`, c, csrf2); w.Code != 200 || rep.Error != nil {
 		t.Errorf("the plain cookie works over plain HTTP: %d", w.Code)
+	}
+}
+
+func TestAuthenticateAPIRequestUsesSharedSessionAndCSRFBoundary(t *testing.T) {
+	sessions := NewSessions(time.Hour, false)
+	token, sess, err := sessions.Open("user-1", nil, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard := &Guard{Sessions: sessions}
+	req := httptest.NewRequest(http.MethodPost, "/api/autonomy/kill-switches", nil)
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	if _, err := guard.AuthenticateAPIRequest(httptest.NewRecorder(), req, true); !errors.Is(err, ErrInvalidCSRF) {
+		t.Fatalf("state-changing request without CSRF = %v, want ErrInvalidCSRF", err)
+	}
+	req.Header.Set(csrfHeader, sess.CSRF)
+	got, err := guard.AuthenticateAPIRequest(httptest.NewRecorder(), req, true)
+	if err != nil || got.UserID != "user-1" {
+		t.Fatalf("authenticated API session = %+v, %v", got, err)
+	}
+	got, err = guard.AuthenticateAPIRequest(httptest.NewRecorder(), req, false)
+	if err != nil || got.UserID != "user-1" {
+		t.Fatalf("read-only API session = %+v, %v", got, err)
 	}
 }
