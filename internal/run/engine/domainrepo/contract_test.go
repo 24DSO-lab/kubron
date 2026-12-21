@@ -579,7 +579,7 @@ func (e *env) crashAfterDispatch(t *testing.T, worker string, lease time.Duratio
 func TestContractRecoveryAfterDispatchNeverRepeatsTheAction(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		e := newEnv(t, b, nil, 0)
-		e.crashAfterDispatch(t, "worker-dead", time.Second)
+		e.crashAfterDispatch(t, "worker-dead", 10*time.Second)
 		if s := e.onlyStep(t); !s.DispatchStarted {
 			t.Fatalf("dispatch boundary must be durable before the crash: %+v", s)
 		}
@@ -712,7 +712,7 @@ func TestContractInspectDecidesWorkFromDurableState(t *testing.T) {
 			t.Fatal("pending Step was silently hidden from the Engine")
 		}
 
-		e.crashAfterDispatch(t, "worker-dead", time.Second)
+		e.crashAfterDispatch(t, "worker-dead", 10*time.Second)
 		w, err = e.repo.Inspect(ctx, b.owner, e.runID)
 		if err != nil || w.Execute || len(w.Recover) != 1 {
 			t.Fatalf("a dispatched, abandoned step needs recovery and no execution: %+v %v", w, err)
