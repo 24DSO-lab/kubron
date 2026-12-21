@@ -2,7 +2,7 @@
 
 ## Цель и зависимости
 
-Подключить Phase 6 к server-side Web Runtime после того, как Lane D заморозила application/service и dispatch API. Обеспечить безопасную работу нескольких экземпляров сервера, workers и рестартов.
+Подключить уже реализованные Phase 6 lanes к server-side Web Runtime. Lane D (PR #404) слита в `refactor`; задача Lane E — интегрировать фактические merged contracts, а не повторно проектировать или реализовывать D. Обеспечить безопасную работу нескольких экземпляров сервера, workers и рестартов.
 
 Основа: ADR-0072/0073, ADR-0046/0047 и принятый `01-implementation-contract.md` §4–§5, §9–§15.
 
@@ -12,18 +12,19 @@ Lane E owns Web composition, server startup, Web API/authorization composition, 
 
 До реализации:
 
-1. Проверить, что A–D интегрированы в актуальный `refactor`, а Lane D зафиксировала frozen service/API contracts.
-2. Сверить актуальные constructors/ports для Trigger inbox, Autonomous Plan/Run service, BudgetRepository, ControlsService/DispatchGuard и RunRuntime.
-3. Проверить существующую композицию `pgstore.Store`, `internal/jobs`, leader-lock pattern и RunRuntime. Все PostgreSQL repositories получают тот же Store/pool; не открывать второй pool.
-4. Согласовать с Lane D единый источник deployment configuration, `DeploymentID` и `DeploymentAuditOrganizationID`. Эти значения — server-owned configuration, не API/request/trigger inputs.
-5. Проверить, что Global и server-owned Action Kill Switch mutations используют доверенный `DeploymentAuditOrganizationID`, а dispatch boundary получает соответствующий `DispatchAuditTrust`. Отсутствующая/невалидная конфигурация должна блокировать соответствующие операции, а не выбирать Organization оператора.
-6. Проверить migration proposals всех A–D. Lane E integrator единолично назначает непрерывные migration versions после полного обзора; не использовать номера, выбранные lane параллельно.
+1. Начать с актуального `refactor` после merge Lane D PR #404. SHA `00564f218e77cf7c7a0e714e3ae16fdddae00935` — исходная точка предыдущей проверки; если ветка продвинулась, использовать её новый HEAD и зафиксировать его в отчёте.
+2. Проверить merged implementation A–D непосредственно в коде. Не считать readiness-документы, старые prompts или прежние audit SHAs источником актуальных API-контрактов.
+3. Снять точные package paths, constructors, интерфейсы, request/result types, transaction ownership и error semantics для Trigger Inbox, Autonomous Plan/Run services, BudgetRepository, ControlsService/DispatchGuard, SecurityGate, atomic dispatch boundary и RunRuntime. Сверить их с тестами Lane D, включая provenance/replay, fencing epoch, Unknown, Budget settlement и recovery после рестарта.
+4. Проверить существующую композицию `pgstore.Store`, `internal/jobs`, leader-lock pattern и RunRuntime. Все PostgreSQL repositories получают тот же Store/pool; не открывать второй pool.
+5. Проверить существующий server-owned источник `DeploymentID` и `DeploymentAuditOrganizationID` и точный путь передачи `DispatchAuditTrust`. Не вводить новый config owner без необходимости. Эти значения — server-owned configuration, не API/request/trigger inputs.
+6. Проверить, что Global и server-owned Action Kill Switch mutations используют доверенный `DeploymentAuditOrganizationID`, а dispatch boundary получает соответствующий `DispatchAuditTrust`. Отсутствующая/невалидная конфигурация должна блокировать соответствующие операции, а не выбирать Organization оператора.
+7. Инвентаризировать фактические active migrations и все оставшиеся proposal SQL после merge D. Lane E integrator единолично назначает непрерывные migration versions после полного обзора; не использовать номера, выбранные lane параллельно.
 
 ## Реализовать
 
 ### 1. Server composition
 
-- Подключить A–D сервисы через существующий composition root.
+- Подключить уже слитые A–D сервисы через существующий composition root, используя фактические merged constructors и интерфейсы. Не создавать временные адаптеры, дублирующие domain/application logic Lane D.
 - Подключить source registry/inbox, Autonomous Plan/Run application service, Budget repository, ControlsService/DispatchGuard и существующий RunRuntime.
 - Передавать единый server-owned deployment identity и доверенную audit Organization из конфигурации.
 - Для PostgreSQL использовать один существующий `pgstore.Store`/pgxpool.Pool и транзакционные repositories.
@@ -109,40 +110,34 @@ PostgreSQL integration tests с независимыми соединениям�
 
 PR в `refactor` с Web composition, protected APIs, HA/recovery tests и описанием deployment configuration. До Ready for review — независимая проверка API/security boundaries.
 
-Для каждого нового коммита Vadim добавляет после пустой строки:
-
-`Signed-off-by: Vadim <vmilyash@mts.ru>`
-
-Для других авторов сохранять их собственные sign-off; не переписывать авторство.
+Каждый автор подписывает собственные коммиты в соответствии с действующей DCO-политикой репозитория. Не подменять автора, не добавлять чужой sign-off и не переписывать историю ради подписи. DCO-проверки и существующие корректные подписи оставить без изменений.
 
 Итоговый отчёт: HEAD SHA; frozen API D; используемые Store/Pool/Locker; trust config path; migration allocation и rationale; тесты/CI; recovery доказательства; sign-off; оставшиеся ограничения.
 
 
 ## D0 / atomic dispatch integration gate
 
-Lane E does not start production Web composition for Autonomous execution until Lane D0 and Lane D contracts are merged and frozen.
-
-Before composing services, record exact SHAs and verify:
+Lane D0 и Lane D уже слиты в `refactor`. Этот gate теперь является обязательной проверкой фактического состояния merged implementation, а не ожиданием будущего merge/freeze. До production Web composition для Autonomous execution Lane E должна записать точные SHAs A–D и подтвердить по коду и тестам:
 - A processing snapshot exposes durable SourceRevision + mapping digest/revision, receipt fencing and source principal;
 - B exposes caller-transaction Budget operations with dimension-specific Consumed/HeldUnknown semantics;
 - C exposes `GuardDispatchTx` and lock-only rollout outcome lock API;
 - D uses one repository-owned PostgreSQL transaction for controls guard, revision validation, Budget transition, Run/Step/Attempt CAS and dispatch receipt;
-- D's replay result cannot invoke Runner and ambiguous commit follows Unknown/reconciliation;
+- D's replay result cannot invoke Runner; ambiguous commit follows Unknown/reconciliation; settlement/recovery после definitive и Unknown outcomes сохраняет Budget capacity до достаточного evidence;
 - StopCriteria outcome writers serialize with dispatch on the same rollout lock without calling full GuardDispatchTx.
 
 E must inject the same `pgstore.Store`/pool into Trigger, Budget, Controls, Plan, Run, Critical Audit and revision-fence repositories. Do not construct a second pool, independent coordinator or alternate transaction boundary. Do not let HTTP handler or inbox worker own the dispatch transaction.
 
 ### Migration integration
 
-A/B/C SQL remains proposal-only; the active D0 SQL includes migrations 0032 (G-1), 0033 (G-2), and 0034 (immutable Rollout Binding); Trigger Ingress remains proposal 0035. E is the sole migration integrator:
+Migration integration начинается с повторной инвентаризации `internal/pgstore/migrations` и всех proposal directories на актуальном HEAD. На проверенной исходной точке active chain заканчивается `0034` (D0 migrations `0032` G-1, `0033` G-2 и `0034` immutable Rollout Binding); Trigger Ingress `0035` и Budget ledger находились в proposal-only locations. Это baseline, а не гарантия текущего состояния: перепроверь после merge D и не предполагай, что proposals не менялись. E is the sole migration integrator:
 1. inventory all proposal files from A/B/C/D and existing active migrations;
 2. inspect dependencies, schema collisions, indexes, constraints and up/down behavior;
-3. assign one contiguous final sequence after the actual current active migration (0034 after the D0 immutable Rollout Binding correction), keeping the rollback order of later migrations ahead of 0034 → 0033 → 0032 and reviewing whether each activated table needs the G-2 style TRUNCATE guard;
+3. assign one contiguous final sequence after the actual current active migration; do not hardcode `0035` until the active chain is re-read. Preserve dependency-aware rollback order and keep `0032–0034` unchanged; assess whether each activated immutable/evidence table needs a G-2-style TRUNCATE guard;
 4. move only reviewed proposals into active migrations;
 5. add upgrade-from-current, fresh-install, rollback/forward and multi-replica tests;
 6. publish the final migration map and exact source PR/SHAs.
 
-Do not infer a final version from provisional filenames and do not activate a proposal merely because its lane is merged. No migration may be independently renumbered by A/B/C/D.
+Do not infer a final version from provisional filenames and do not activate a proposal merely because its lane is merged. No migration may be independently renumbered by A/B/C/D. Do not rewrite or renumber already-active migrations `0032–0034`; if current HEAD contains additional active migrations, continue strictly after the actual latest version.
 
 ### Runtime recovery and ownership
 
