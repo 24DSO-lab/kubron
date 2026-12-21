@@ -13,6 +13,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 	"github.com/24DSO-lab/kubron/pkg/ext"
 )
 
@@ -50,7 +51,7 @@ func (a *webControlsAccess) activeUser(ctx context.Context, id string) (ext.User
 		return ext.UserRecord{}, autonomy.ErrForbidden
 	}
 	data, err := a.users.Load()
-	if err != nil {
+	if err != nil || data == nil {
 		return ext.UserRecord{}, autonomy.ErrUnavailable
 	}
 	for _, user := range data.Users {
@@ -77,6 +78,9 @@ func (a *webControlsAccess) deploymentOperator(ctx context.Context, actor autono
 }
 
 func (a *webControlsAccess) tenantAdmin(ctx context.Context, actor autonomy.Actor, organizationID string, permission auth.Permission) error {
+	if a == nil {
+		return autonomy.ErrUnavailable
+	}
 	if actor.Kind != autonomy.ActorUser || organizationID != a.orgID {
 		return autonomy.ErrForbidden
 	}
@@ -88,6 +92,13 @@ func (a *webControlsAccess) tenantAdmin(ctx context.Context, actor autonomy.Acto
 		return autonomy.ErrForbidden
 	}
 	return nil
+}
+
+func (a *webControlsAccess) AuthorizeTriggerSourceMutation(ctx context.Context, actor identity.ActorRef, organizationID, sourceID string) error {
+	if actor.Kind != identity.ActorUser || !identity.ValidID(sourceID) {
+		return autonomy.ErrForbidden
+	}
+	return a.tenantAdmin(ctx, autonomy.Actor{Kind: autonomy.ActorUser, ID: actor.ID}, organizationID, auth.PermUsersManage)
 }
 
 func (a *webControlsAccess) AuthorizeKillSwitch(ctx context.Context, actor autonomy.Actor, scope autonomy.KillSwitchScope, _ bool) error {
