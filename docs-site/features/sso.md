@@ -163,3 +163,10 @@ timeout. The matching GET routes resolve the durable Critical Audit outcome befo
 resource. Confirmed failure is `409`; unresolved outcome is `202 unknown` or `503 unknown` if
 the outcome store is unavailable. Unknown is neither success nor proof that no mutation happened.
 The raw key is not stored or logged.
+
+
+Bearer requests are accepted only over HTTPS, either direct TLS or through a correctly configured trusted TLS-terminating proxy. Plain HTTP is rejected. This release supports only the explicit `jwt` profile; it does not implement introspection. Do not enable this transport for an IdP that requires introspection or issues opaque tokens.
+
+Read back a command by sending the same `Idempotency-Key` to `GET /api/triggers/sources/{keyId}`,
+`GET /api/autonomy/kill-switches`, or `GET /api/autonomy/rollouts`, preserving the original scope
+query for the latter two. Receipt-status GET is read-only and has no mutation key.
