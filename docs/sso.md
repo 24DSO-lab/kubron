@@ -158,3 +158,37 @@ Issuer обычно имеет вид `https://id.example.com/realms/<realm>`; �
 В десктопном приложении настройте отдельный public OIDC client без client secret. В настройках Kubron задайте issuer, client ID, username/groups claims и сопоставление ролей. В IdP зарегистрируйте loopback redirect, который показывает интерфейс настроек: `http://127.0.0.1:<port>/callback`. Для Authentik может потребоваться regex redirect URI вида `^http://127\\.0\\.0\\.1:[0-9]+/callback$`.
 
 Desktop использует PKCE и системный браузер; client secret не поддерживается и не нужен. Параметры хранятся локально в файле с правами `0600`; пользователи и сессии десктопа не общие с веб-сервером. В десктопе привязка существующей локальной записи по имени не поддерживается: если локальный пользователь с таким именем уже есть, вход через SSO будет отклонён (`not_provisioned`). Используйте username claim, дающий другое имя, или создайте отдельную учётную запись.
+
+
+## Native Desktop access to the Kubron Server API
+
+Native Desktop uses a separate public OIDC client (no client secret) and sends an API access token
+as `Authorization: Bearer …`. This is distinct from the existing local Desktop sign-in and from
+the Web browser cookie/CSRF session. The Server accepts the token only on protected Phase 6
+configuration/observation APIs; it does not accept a Bearer token as a replacement for the Web
+RPC cookie session or the signed Trigger Ingress protocol.
+
+Configure all three variables below together. They are optional; without them, native Bearer
+authentication is disabled.
+
+| Variable | Purpose |
+|---|---|
+| `KUBRON_OIDC_API_AUDIENCE` | Exact API audience expected in the access token's `aud` claim. |
+| `KUBRON_OIDC_API_CLIENT_IDS` | Comma-separated allowlist of registered public Desktop client IDs; must match `client_id` in the access token. |
+| `KUBRON_OIDC_API_SCOPES` | Space-separated scopes that every accepted API token must contain. |
+
+This v1 server path accepts signed RFC 9068 JWT access tokens only: the JOSE header must contain
+`typ=at+jwt`; issuer, signature (current discovery/JWKS), exact API audience, expiration, issue
+time, allowed `client_id` and every configured scope are checked. Tokens must have a lifetime
+of at most five minutes. ID tokens and opaque access tokens are rejected. The API bearer feature
+requires PostgreSQL because the server resolves the exact `(issuer, sub)` pair to an existing,
+active user record on every request. It never auto-creates or links accounts from token claims,
+email or username. Disabling/deleting the user denies subsequent requests; the five-minute
+maximum token lifetime bounds the remaining exposure if the IdP cannot provide online token
+revocation.
+
+The provider's public Desktop client must be registered to request the configured API audience
+and scopes and to receive RFC 9068 JWT access tokens with a `client_id` claim. Do not configure
+an ID token as the API token, do not send tokens in URLs, and do not add a client secret to the
+Desktop application. If the IdP issues opaque tokens or cannot meet these claims, this v1 JWT
+mode is not compatible; the server fails closed rather than guessing or accepting an ID token.
