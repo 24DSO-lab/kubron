@@ -214,6 +214,28 @@ func (h *HTTPHandler) getTriggerSource(w http.ResponseWriter, r *http.Request, a
 		writeDomainError(w, err)
 		return
 	}
+	key, hasKey, validKey := optionalIdempotencyKey(r)
+	if !validKey {
+		writeAPIError(w, 400, "bad_request", "invalid Idempotency-Key header")
+		return
+	}
+	if hasKey {
+		ids := idempotencyIDs{key: key}
+		mutationID, _ := ids.NewID("trigger-mutation")
+		auditEventID, _ := ids.NewID("trigger-audit")
+		outcome, known := h.readCommandOutcome(w, r, auditEventID)
+		if !known {
+			return
+		}
+		source, err := h.triggerBackend.GetSourceForManagement(r.Context(), keyID)
+		if err != nil || source.MutationID != mutationID || source.LastAuditEventID != auditEventID ||
+			source.Revision != outcome.ResourceRevision {
+			writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+			return
+		}
+		writeAPIJSON(w, 200, source)
+		return
+	}
 	source, err := h.triggerBackend.GetSourceForManagement(r.Context(), keyID)
 	if err != nil {
 		writeTriggerError(w, err)
