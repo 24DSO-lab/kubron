@@ -26,8 +26,9 @@ func NewInboxJob(worker *trigger.Worker, lock jobs.Locker, logf func(string, ...
 	}
 	return &jobs.Job{
 		Name:  "trigger inbox",
-		Every: inboxWorkerInterval,
-		Logf:  logf,
+		Every:         inboxWorkerInterval,
+		NoDefaultLock: true,
+		Logf:          logf,
 		Run: func(ctx context.Context) (int, error) {
 			if !lock.Acquire(ctx) {
 				return 0, nil
