@@ -40,7 +40,6 @@ func TestTriggerIngressHandlerRejectsOversizedBody(t *testing.T) {
 	}
 }
 
-
 func TestNewHandlerRegistersTriggerIngressOnlyWhenConfigured(t *testing.T) {
 	d := &Dispatcher{}
 	configured := NewHandler(d, nil, nil, WithTriggerIngress(&trigger.Ingress{}))
