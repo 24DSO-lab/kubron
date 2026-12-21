@@ -466,7 +466,6 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 	}
 	record, err := controls.SetKillSwitch(r.Context(), actor, request.Scope, request.Active, request.ExpectedRevision, request.ReasonCode)
 	if errors.Is(err, audit.ErrOutcomeUnknown) {
-		eventID, _ := (idempotencyIDs{key: key}).NewID("ks")
 		outcome, known := h.readCommandOutcome(w, r, eventID)
 		if !known {
 			return
@@ -568,7 +567,6 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 	}
 	record, err := controls.SetRollout(r.Context(), actor, request.Config, request.ExpectedRevision, request.ReasonCode)
 	if errors.Is(err, audit.ErrOutcomeUnknown) {
-		eventID, _ := (idempotencyIDs{key: key}).NewID("ro")
 		outcome, known := h.readCommandOutcome(w, r, eventID)
 		if !known {
 			return
