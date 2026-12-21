@@ -350,6 +350,9 @@ func (r *KillSwitchRepository) ScopeByAuditEvent(ctx context.Context, eventID st
 	}
 	scope.Kind = autonomy.KillScopeKind(kind)
 	scope.ActionVersion = uint64(version)
+	if scope.OrganizationID != "" && scope.OrganizationID != r.s.orgID {
+		return autonomy.KillSwitchScope{}, autonomy.ErrUnavailable
+	}
 	if scope.Validate() != nil {
 		return autonomy.KillSwitchScope{}, autonomy.ErrUnavailable
 	}
