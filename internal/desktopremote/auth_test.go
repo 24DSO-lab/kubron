@@ -27,6 +27,7 @@ func TestCheckAccessTokenFailsClosedForMalformedJWT(t *testing.T) {
 		{name: "valid JWT", token: valid, want: true},
 		{name: "opaque access token", token: "opaque-access-token", want: true},
 		{name: "invalid JWT header encoding", token: "%%%.e30.signature"},
+		{name: "invalid JWT header JSON", token: base64.RawURLEncoding.EncodeToString([]byte("{")) + ".e30.signature"},
 		{name: "invalid JWT payload encoding", token: header + ".%%%.signature"},
 		{name: "invalid JWT payload JSON", token: jwt("{")},
 		{name: "unsigned JWT", token: base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." + base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"https://idp.example","aud":"kubron-api"}`)) + ".signature"},
