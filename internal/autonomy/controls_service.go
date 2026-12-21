@@ -166,6 +166,48 @@ func (s *ControlsService) SetRollout(ctx context.Context, actor Actor, cfg Rollo
 // ReconcileKillSwitchDisable восстанавливает только outcome уже применённого disable-перехода.
 // Метод не меняет Kill Switch: он читает текущую запись и доказывает её связь с исходным Critical Audit intent,
 // после чего идемпотентно дописывает CriticalSucceeded. Вызывать его можно только из доверенного recovery path.
+// ReconcilePendingKillSwitchDisables resolves pending disable intents only when durable
+// control history proves that the corresponding disable transition committed.
+func (s *ControlsService) ReconcilePendingKillSwitchDisables(ctx context.Context, limit int) (int, error) {
+	if s == nil || s.d.Audit == nil || s.d.DeploymentAuditOrganizationID == "" || limit < 1 || limit > audit.CriticalMaxPending {
+		return 0, ErrUnavailable
+	}
+	scopeReader, ok := s.d.KillSwitches.(interface {
+		ScopeByAuditEvent(context.Context, string) (KillSwitchScope, error)
+	})
+	if !ok {
+		return 0, ErrUnavailable
+	}
+	pending, err := s.d.Audit.ListPending(ctx, s.d.DeploymentAuditOrganizationID, limit)
+	if err != nil {
+		return 0, ErrUnavailable
+	}
+	reconciled := 0
+	for _, intent := range pending {
+		if intent.Action != "autonomy.killswitch.disable" || intent.ResourceType != auditResourceKillSwitch {
+			continue
+		}
+		scope, err := scopeReader.ScopeByAuditEvent(ctx, intent.EventID)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return reconciled, ErrUnavailable
+		}
+		if scope.DeploymentID != s.d.DeploymentID {
+			return reconciled, ErrForbidden
+		}
+		if err := s.reconcileKillSwitchDisableEvent(ctx, scope, intent.EventID); err != nil {
+			if errors.Is(err, ErrConflict) {
+				continue
+			}
+			return reconciled, err
+		}
+		reconciled++
+	}
+	return reconciled, nil
+}
+
 func (s *ControlsService) ReconcileKillSwitchDisable(ctx context.Context, scope KillSwitchScope) error {
 	if err := scope.Validate(); err != nil {
 		return err
@@ -180,11 +222,27 @@ func (s *ControlsService) ReconcileKillSwitchDisable(ctx context.Context, scope 
 	if rec.Revision == 0 || rec.Active || rec.Validate() != nil {
 		return ErrConflict
 	}
-	byEvent, err := s.d.KillSwitches.ByEvent(ctx, scope, rec.AuditEventID)
-	if err != nil || byEvent.Scope != rec.Scope || byEvent.Active != rec.Active || byEvent.Revision != rec.Revision ||
-		byEvent.Actor != rec.Actor || !byEvent.At.Equal(rec.At) || byEvent.ReasonCode != rec.ReasonCode ||
-		byEvent.AuditEventID != rec.AuditEventID {
+	return s.reconcileKillSwitchDisableEvent(ctx, scope, rec.AuditEventID)
+}
+
+func (s *ControlsService) reconcileKillSwitchDisableEvent(ctx context.Context, scope KillSwitchScope, eventID string) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	if scope.DeploymentID != s.d.DeploymentID {
+		return ErrForbidden
+	}
+	current, err := s.d.KillSwitches.Read(ctx, scope)
+	if err != nil {
 		return ErrUnavailable
+	}
+	if current.Revision == 0 || current.Active || current.Validate() != nil {
+		return ErrConflict
+	}
+	byEvent, err := s.d.KillSwitches.ByEvent(ctx, scope, eventID)
+	if err != nil || byEvent.Scope != scope || byEvent.Active || byEvent.Revision == 0 ||
+		byEvent.Revision > current.Revision || byEvent.Validate() != nil {
+		return ErrConflict
 	}
 	intentReader, ok := s.d.Audit.(audit.CriticalIntentReader)
 	if !ok {
@@ -197,36 +255,34 @@ func (s *ControlsService) ReconcileKillSwitchDisable(ctx context.Context, scope 
 	if auditOrg == "" {
 		return ErrForbidden
 	}
-	intent, err := intentReader.GetIntent(ctx, auditOrg, rec.AuditEventID)
+	intent, err := intentReader.GetIntent(ctx, auditOrg, eventID)
 	if err != nil {
 		return ErrUnavailable
 	}
 	wantResourceID := "ks-" + digest(scope.Key())[:32]
-	wantDigest := digest(scope.Key(), "false", strconv.FormatUint(rec.Revision-1, 10), rec.ReasonCode)
-	if intent.EventID != rec.AuditEventID || intent.MutationID != rec.AuditEventID || intent.RequestDigest != wantDigest ||
-		intent.ActorKind != rec.Actor.Kind || intent.ActorID != rec.Actor.ID || intent.OrgID != auditOrg ||
+	wantDigest := digest(scope.Key(), "false", strconv.FormatUint(byEvent.Revision-1, 10), byEvent.ReasonCode)
+	if intent.EventID != eventID || intent.MutationID != eventID || intent.RequestDigest != wantDigest ||
+		intent.ActorKind != byEvent.Actor.Kind || intent.ActorID != byEvent.Actor.ID || intent.OrgID != auditOrg ||
 		intent.ClusterID != scope.ClusterID || intent.Action != "autonomy.killswitch.disable" ||
 		intent.ResourceType != auditResourceKillSwitch || intent.ResourceID != wantResourceID ||
-		intent.ExpectedRevision != rec.Revision-1 {
+		intent.ExpectedRevision != byEvent.Revision-1 {
 		return audit.ErrOutcomeUnknown
 	}
-	if outcome, getErr := s.d.Audit.GetOutcome(ctx, auditOrg, rec.AuditEventID); getErr == nil {
-		if outcome.EventID == rec.AuditEventID && outcome.Result == audit.CriticalSucceeded && outcome.ResourceRevision == rec.Revision {
+	if outcome, getErr := s.d.Audit.GetOutcome(ctx, auditOrg, eventID); getErr == nil {
+		if outcome.EventID == eventID && outcome.Result == audit.CriticalSucceeded && outcome.ResourceRevision == byEvent.Revision {
 			return nil
 		}
 		return audit.ErrOutcomeUnknown
 	} else if !errors.Is(getErr, audit.ErrCriticalNotFound) {
 		return audit.ErrOutcomeUnknown
 	}
-	out := audit.CriticalOutcome{EventID: rec.AuditEventID, Result: audit.CriticalSucceeded,
-		ResourceRevision: rec.Revision, CompletedAt: s.d.Clock().UTC()}
+	out := audit.CriticalOutcome{EventID: eventID, Result: audit.CriticalSucceeded,
+		ResourceRevision: byEvent.Revision, CompletedAt: s.d.Clock().UTC()}
 	if err := s.d.Audit.AppendOutcome(context.WithoutCancel(ctx), out); err == nil {
 		return nil
 	}
-	// AppendOutcome идемпотентен: потерянный ответ не исключает commit. Подтверждаем по EventID;
-	// сама ошибка записи никогда не считается доказательством успеха.
-	confirm, confirmErr := s.d.Audit.GetOutcome(context.WithoutCancel(ctx), auditOrg, rec.AuditEventID)
-	if confirmErr == nil && confirm.EventID == rec.AuditEventID && confirm.Result == audit.CriticalSucceeded && confirm.ResourceRevision == rec.Revision {
+	confirm, confirmErr := s.d.Audit.GetOutcome(context.WithoutCancel(ctx), auditOrg, eventID)
+	if confirmErr == nil && confirm.EventID == eventID && confirm.Result == audit.CriticalSucceeded && confirm.ResourceRevision == byEvent.Revision {
 		return nil
 	}
 	return audit.ErrOutcomeUnknown
