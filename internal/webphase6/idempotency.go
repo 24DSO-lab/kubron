@@ -9,6 +9,7 @@ import (
 	"errors"
 	"encoding/hex"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -66,11 +67,12 @@ func (h *HTTPHandler) controlsClock(ctx context.Context, eventID string) (autono
 	if err != nil || intent.EventID != eventID || intent.OrgID != h.auditOrganizationID || intent.OccurredAt.IsZero() {
 		return nil, autonomy.ErrUnavailable
 	}
-	first := true
+	var first sync.Once
 	return func() time.Time {
-		if first {
-			first = false
-			return intent.OccurredAt.UTC()
+		var original time.Time
+		first.Do(func() { original = intent.OccurredAt.UTC() })
+		if !original.IsZero() {
+			return original
 		}
 		return time.Now().UTC()
 	}, nil
