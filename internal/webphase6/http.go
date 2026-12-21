@@ -170,8 +170,8 @@ func (h *HTTPHandler) getTriggerSource(w http.ResponseWriter, r *http.Request, a
 func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, session server.Session) {
 	var request struct {
 		Source             trigger.Source `json:"source"`
-		ExpectedRevision   uint64        `json:"expectedRevision"`
-		MaxEventAgeSeconds int64         `json:"maxEventAgeSeconds"`
+		ExpectedRevision   uint64         `json:"expectedRevision"`
+		MaxEventAgeSeconds int64          `json:"maxEventAgeSeconds"`
 	}
 	if err := decodeBody(w, r, &request); err != nil {
 		writeAPIError(w, 400, "bad_request", "invalid request body")
