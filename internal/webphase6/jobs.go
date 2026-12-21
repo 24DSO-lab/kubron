@@ -16,10 +16,10 @@ import (
 
 const inboxWorkerInterval = 5 * time.Second
 
-// NewInboxJob adapts the fenced receipt worker to the existing jobs runner. The caller
-// supplies a dedicated PostgreSQL advisory lock (pgstore.TriggerInboxJobsKey); sharing the
-// maintenance lock would let a long Plan/Run handoff stall unrelated retention jobs.
-// Receipt-level leases and fencing remain authoritative if the leader connection is lost.
+// NewInboxJob adapts the fenced receipt worker to the existing jobs runner. The
+// dedicated PostgreSQL advisory lock protects only the short candidate-scan/claim phase;
+// it is released before Plan/Run processing starts. Receipt leases and fencing remain
+// authoritative if a worker or its scanner leader loses the database connection.
 func NewInboxJob(worker *trigger.Worker, lock jobs.Locker, logf func(string, ...any)) *jobs.Job {
 	if worker == nil || lock == nil {
 		return nil
@@ -27,9 +27,24 @@ func NewInboxJob(worker *trigger.Worker, lock jobs.Locker, logf func(string, ...
 	return &jobs.Job{
 		Name:  "trigger inbox",
 		Every: inboxWorkerInterval,
-		Lock:  lock,
 		Logf:  logf,
-		Run:   worker.Tick,
+		Run: func(ctx context.Context) (int, error) {
+			if !lock.Acquire(ctx) {
+				return 0, nil
+			}
+			// internal/jobs holds Job.Lock for the lifetime of the periodic task. Do
+			// not attach this lock to Job.Lock: the receipt handoff can outlive a tick.
+			var batch trigger.ClaimBatch
+			var err error
+			func() {
+				defer lock.Release()
+				batch, err = worker.ClaimPending(ctx)
+			}()
+			if err != nil {
+				return 0, err
+			}
+			return worker.ProcessClaimed(ctx, batch)
+		},
 	}
 }
 
