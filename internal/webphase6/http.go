@@ -274,6 +274,11 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 	source.Principal.Kind, source.Principal.OrgID, source.Principal.TeamID = identity.PrincipalService, h.organizationID, ""
 	source.MaxEventAge = time.Duration(request.MaxEventAgeSeconds) * time.Second
 	source.MutationID, source.LastAuditEventID = mutationID, auditEventID
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: session.UserID}
+	if err := h.access.AuthorizeTriggerSourceMutation(r.Context(), actor, h.organizationID, source.ID); err != nil {
+		writeTriggerError(w, err)
+		return
+	}
 
 	intentReader, ok := h.criticalAudit.(audit.CriticalIntentReader)
 	if !ok {
@@ -405,7 +410,6 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 
 	manager := *h.triggerManager
 	manager.Now = func() time.Time { return now }
-	actor := identity.ActorRef{Kind: identity.ActorUser, ID: session.UserID}
 	updated, err := manager.Put(r.Context(), source, request.ExpectedRevision, actor, mutationID, auditEventID)
 	if errors.Is(err, trigger.ErrUnavailable) {
 		outcome, known := h.readCommandOutcome(w, r, auditEventID)
@@ -444,6 +448,10 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		return
 	}
 	request.Scope.DeploymentID = h.deploymentID
+	if err := h.access.AuthorizeKillSwitch(r.Context(), actor, request.Scope, request.Active); err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	key, ok := requireIdempotencyKey(w, r)
 	if !ok {
 		return
@@ -545,6 +553,10 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 		return
 	}
 	request.Config.Scope.DeploymentID = h.deploymentID
+	if err := h.access.AuthorizeRollout(r.Context(), actor, request.Config.Scope); err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	key, ok := requireIdempotencyKey(w, r)
 	if !ok {
 		return
