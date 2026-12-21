@@ -47,6 +47,9 @@ sso:
   operatorGroups: [kubron-operators]
   defaultRole: user
   autoCreate: true
+  apiAudience: https://kubron.example.com/api
+  apiClientIds: [kubron-desktop]
+  apiScopes: [kubron.api]
 ```
 
 Create the Secret separately, in the release namespace. The chart injects it through `secretKeyRef`; the value is never rendered into ConfigMap or Helm values:
