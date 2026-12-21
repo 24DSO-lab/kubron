@@ -15,6 +15,7 @@ import type { ScreenDefinition } from './types'
  *  - settings — форма настроек кластера
  *  - users, teams, audit — управление (бэкенд сам проверяет права users.manage / audit.read;
  *    teams — только сервисный режим)
+ *  - server — подключение к Kubron Server: настройка и наблюдение (ADR-0075), только Desktop
  *  - incidents — расследования Kubron Intelligence (ADR-0024)
  * Все остальные view (k8s-ресурсы, helm-релизы, port forwarding) — data-driven, см. registry.ts.
  *
@@ -83,6 +84,12 @@ export const screens: ScreenDefinition[] = [
     component: defineAsyncComponent(() => import('../components/views/IncidentsView.vue')),
     sidebar: { slot: 'bottom', label: 'nav.incidents', testid: 'nav-incidents' },
   },
+  // Только Desktop: web-клиент и так работает с сервером (ADR-0075)
+  ...(import.meta.env.VITE_TARGET === 'web' ? [] : [{
+    view: 'server',
+    component: defineAsyncComponent(() => import('../components/views/ServerView.vue')),
+    sidebar: { slot: 'bottom' as const, label: 'nav.server', testid: 'nav-server' },
+  }]),
   {
     view: 'users',
     component: defineAsyncComponent(() => import('../components/views/UsersView.vue')),

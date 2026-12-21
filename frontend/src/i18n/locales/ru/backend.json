@@ -1516,5 +1516,13 @@
   "apiAuthenticationResponseWasAlreadyWritten": "Ответ API-аутентификации уже был отправлен",
   "phase6DispatchCompositionRequiresPostgresql": "Композиция dispatch Фазы 6 требует PostgreSQL",
   "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Организация аудита Фазы 6 должна совпадать с организацией PostgreSQL сервера",
-  "trailingJsonData": "лишние данные после JSON"
+  "trailingJsonData": "лишние данные после JSON",
+  "serverConnectionSettingsAreInvalid": "настройки подключения к серверу некорректны",
+  "serverAddressIsNotConfirmed": "адрес сервера не подтверждён",
+  "signInToKubronBeforeUsingAServerConnection": "войдите в Kubron, прежде чем использовать подключение к серверу",
+  "serverConnectionIsNotConfigured": "подключение к серверу не настроено",
+  "aServerSignInIsAlreadyInProgress": "вход на сервер уже выполняется",
+  "serverSignInFailed": "не удалось войти на сервер",
+  "serverSignInIsRequired": "требуется вход на сервер",
+  "serverOrIdentityProviderIsUnavailable": "сервер или поставщик входа недоступен"
 }

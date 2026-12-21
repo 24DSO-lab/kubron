@@ -1,0 +1,108 @@
+{
+  "title": "Kubron Server",
+  "subtitle": "Configure and observe server-owned autonomous operations. Nothing runs on this computer.",
+  "read": "Read from server",
+  "state": "State",
+  "revision": "Revision",
+  "reasonCode": "Reason code",
+  "changedAt": "Changed",
+  "organizationId": "Organization ID",
+  "clusterId": "Cluster ID",
+  "stale": "The values below may be out of date. Read them again before changing anything.",
+  "loadedAt": "Read from the server at {time}",
+  "unverified": "The server has not accepted this sign-in yet. Changes are available after a successful read.",
+  "connection": {
+    "title": "Connection",
+    "serverUrl": "Server address",
+    "issuer": "Identity provider (issuer)",
+    "clientId": "Desktop client ID",
+    "audience": "API audience",
+    "audienceParameter": "How to request the audience",
+    "scopes": "Scopes",
+    "confirm": "I confirm that sign-in credentials may be sent to {origin}",
+    "save": "Save connection",
+    "signIn": "Sign in with browser",
+    "cancel": "Cancel sign-in",
+    "signOut": "Sign out",
+    "memoryOnly": "The sign-in is kept in memory only and ends when the app closes.",
+    "state": {
+      "not_configured": "Not configured",
+      "signed_out": "Signed out",
+      "signing_in": "Waiting for the browser…",
+      "signed_in": "Signed in",
+      "reauth_required": "Sign in again"
+    }
+  },
+  "result": {
+    "ok": "Done",
+    "sign_in_required": "Sign in to the server again.",
+    "rejected": "The server did not accept the Desktop access token. It may not support Desktop sign-in yet, or the sign-in was revoked.",
+    "forbidden": "You do not have permission for this operation.",
+    "not_found": "The server has no such record or route.",
+    "invalid": "The server rejected the request as invalid. Check the identifiers and the reason code.",
+    "conflict": "The state on the server has changed. Read it again.",
+    "rate_limited": "Too many requests. Try again later.",
+    "unavailable": "The server or identity provider is unavailable.",
+    "unknown": "The outcome is unknown: the change may or may not have been applied. Read the state again before doing anything else.",
+    "unverified": "Read the state from the server before changing it."
+  },
+  "sources": {
+    "title": "Trigger sources",
+    "empty": "No trigger sources.",
+    "type": "Type",
+    "keyId": "Key ID",
+    "principal": "Service principal",
+    "events": "Events",
+    "actions": "Action candidates",
+    "enable": "Enable",
+    "disable": "Disable",
+    "revoke": "Revoke",
+    "state": {
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "revoked": "Revoked"
+    },
+    "confirm": {
+      "enabled": "Enable source {id}?",
+      "disabled": "Disable source {id}?",
+      "revoked": "Revoke source {id}?"
+    }
+  },
+  "kill": {
+    "title": "Kill switch",
+    "scope": "Scope",
+    "actionId": "Action ID",
+    "actionVersion": "Action version",
+    "active": "Active: dispatch is blocked",
+    "inactive": "Not active",
+    "activate": "Activate kill switch",
+    "deactivate": "Deactivate kill switch",
+    "confirmOn": "Activate the kill switch for this scope?",
+    "confirmOff": "Deactivate the kill switch for this scope?",
+    "kinds": {
+      "organization": "Organization",
+      "cluster": "Cluster",
+      "action": "Action version",
+      "global": "Whole deployment"
+    }
+  },
+  "rollout": {
+    "title": "Rollout",
+    "actions": "Actions",
+    "targets": "Targets",
+    "limited": "Canary and controlled expansion cannot be configured from the desktop app yet.",
+    "observeOnly": "Return to observe-only",
+    "confirm": "Return this cluster to observe-only?",
+    "stage": {
+      "observe_only": "Observe-only",
+      "canary": "Canary",
+      "controlled_expansion": "Controlled expansion"
+    }
+  },
+  "missing": {
+    "title": "Not available from the server yet",
+    "policy": "Autonomous policy, profile and bindings",
+    "budget": "Budgets and time windows",
+    "runs": "Autonomous runs, steps and their provenance"
+  }
+}

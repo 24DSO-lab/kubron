@@ -1516,5 +1516,13 @@
   "apiAuthenticationResponseWasAlreadyWritten": "API authentication response was already written",
   "phase6DispatchCompositionRequiresPostgresql": "Phase 6 dispatch composition requires PostgreSQL",
   "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Phase 6 audit Organization must match the server PostgreSQL Organization",
-  "trailingJsonData": "trailing JSON data"
+  "trailingJsonData": "trailing JSON data",
+  "serverConnectionSettingsAreInvalid": "server connection settings are invalid",
+  "serverAddressIsNotConfirmed": "server address is not confirmed",
+  "signInToKubronBeforeUsingAServerConnection": "sign in to Kubron before using a server connection",
+  "serverConnectionIsNotConfigured": "server connection is not configured",
+  "aServerSignInIsAlreadyInProgress": "a server sign-in is already in progress",
+  "serverSignInFailed": "server sign-in failed",
+  "serverSignInIsRequired": "server sign-in is required",
+  "serverOrIdentityProviderIsUnavailable": "server or identity provider is unavailable"
 }

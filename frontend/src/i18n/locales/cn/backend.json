@@ -1516,5 +1516,13 @@
   "phase6DispatchCompositionRequiresPostgresql": "Phase 6 dispatch 组合需要 PostgreSQL",
   "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Phase 6 审计组织必须与服务器 PostgreSQL 组织一致",
   "trailingJsonData": "JSON 后存在多余数据",
-  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIds": "KUBRON_DEPLOYMENT_ID 和 KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID 必须是有效的服务器端 ID"
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIds": "KUBRON_DEPLOYMENT_ID 和 KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID 必须是有效的服务器端 ID",
+  "serverConnectionSettingsAreInvalid": "服务器连接设置无效",
+  "serverAddressIsNotConfirmed": "服务器地址未确认",
+  "signInToKubronBeforeUsingAServerConnection": "使用服务器连接前请先登录 Kubron",
+  "serverConnectionIsNotConfigured": "尚未配置服务器连接",
+  "aServerSignInIsAlreadyInProgress": "服务器登录正在进行中",
+  "serverSignInFailed": "服务器登录失败",
+  "serverSignInIsRequired": "需要登录服务器",
+  "serverOrIdentityProviderIsUnavailable": "服务器或身份提供方不可用"
 }

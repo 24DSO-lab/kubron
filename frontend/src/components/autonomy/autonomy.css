@@ -1,0 +1,22 @@
+/* Copyright 2026 The Kubron Authors */
+/* SPDX-License-Identifier: Apache-2.0 */
+.server-view { padding: 24px; text-align: left; max-width: 960px; }
+.server-view h2 { margin: 0; font-size: 22px; color: var(--accent); }
+.panel { margin-top: 28px; }
+.panel h3 { margin: 0 0 8px; font-size: 16px; color: var(--text); }
+.hint { margin: 4px 0; font-size: 13px; color: var(--text-muted); }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0; }
+.fields label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-muted); }
+.check { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.notice { margin: 8px 0; padding: 8px 12px; font-size: 13px; border-left: 3px solid; overflow-wrap: anywhere; }
+.notice-ok { border-color: var(--ok); }
+.notice-warn { border-color: #f9e2af; }
+.notice-bad { border-color: #f38ba8; }
+.notice-pending { border-color: var(--accent); border-left-style: dashed; }
+.rows { list-style: none; margin: 8px 0; padding: 0; }
+.rows > li { padding: 10px 0; border-bottom: 1px solid var(--surface-0); font-size: 13px; overflow-wrap: anywhere; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0; font-size: 13px; }
+dt { color: var(--text-muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
