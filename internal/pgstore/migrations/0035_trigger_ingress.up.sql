@@ -132,7 +132,7 @@ BEGIN
         END IF;
     ELSIF NEW.state IN ('completed','rejected') THEN
         IF OLD.state <> 'processing' OR new_epoch <> old_epoch OR
-           NEW.document #>> '{receipt,LeaseOwner}' <> '' THEN
+           NEW.document #>> '{receipt,LeaseOwner}' IS DISTINCT FROM '' THEN
             RAISE EXCEPTION 'invalid trigger inbox terminal transition' USING ERRCODE='23514';
         END IF;
     ELSE
