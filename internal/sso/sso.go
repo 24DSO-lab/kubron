@@ -697,19 +697,22 @@ func (p *Provider) VerifyAccessToken(ctx context.Context, raw string) (AccessTok
 		return AccessTokenIdentity{}, ErrAccessToken
 	}
 	var claims struct {
-		ClientID string   `json:"client_id"`
-		Scope    string   `json:"scope"`
-		SCP      []string `json:"scp"`
+		ClientID  string   `json:"client_id"`
+		JTI       string   `json:"jti"`
+		Scope     string   `json:"scope"`
+		SCP       []string `json:"scp"`
+		NotBefore int64    `json:"nbf"`
 	}
 	if token.Claims(&claims) != nil || !contains(token.Audience, p.cfg.APIAudience) ||
 		!contains(p.cfg.APIClientIDs, claims.ClientID) || !validConfigAtom(token.Subject, 256) ||
-		token.Issuer != p.cfg.Issuer {
+		!validConfigAtom(claims.JTI, 256) || token.Issuer != p.cfg.Issuer {
 		return AccessTokenIdentity{}, ErrAccessToken
 	}
 	now := time.Now().UTC()
 	if token.IssuedAt.IsZero() || !token.Expiry.After(now) ||
 		token.IssuedAt.After(now.Add(30*time.Second)) || token.Expiry.Before(token.IssuedAt) ||
-		token.Expiry.Sub(token.IssuedAt) > 5*time.Minute {
+		token.Expiry.Sub(token.IssuedAt) > 5*time.Minute ||
+		(claims.NotBefore != 0 && time.Unix(claims.NotBefore, 0).After(now.Add(30*time.Second))) {
 		return AccessTokenIdentity{}, ErrAccessToken
 	}
 	scopes := map[string]bool{}
