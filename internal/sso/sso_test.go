@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,7 +168,7 @@ type fakeIDP struct {
 	nonce             string
 	verifierChallenge string
 	claims            map[string]any
-	jwksUnavailable   bool
+	jwksUnavailable   atomic.Bool
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -191,7 +192,7 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		})
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
-		if f.jwksUnavailable {
+		if f.jwksUnavailable.Load() {
 			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -445,7 +446,7 @@ func TestVerifyAccessTokenDistinguishesJWKSOutage(t *testing.T) {
 		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(),
 		"client_id": "kubron-desktop", "jti": "token-1", "scope": "kubron.api",
 	})
-	f.jwksUnavailable = true
+	f.jwksUnavailable.Store(true)
 	if _, err := p.VerifyAccessToken(context.Background(), raw); !errors.Is(err, ErrProvider) {
 		t.Fatalf("JWKS outage error = %v, want ErrProvider", err)
 	}
