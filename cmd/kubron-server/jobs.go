@@ -52,10 +52,14 @@ func maintenanceJobs(pg *pgstore.Store, sessions websession.Backend, auditRetent
 		})
 	}
 	list = append(list, baselineJobs(pg.Baselines(), lock, bl)...)
-	// Задачи доменов (retention отчётов Readiness, retention расследований и др.) делят исполнителя с остальными.
+	// Задачи доменов по умолчанию делят maintenance leader lock. Задачи с отдельным
+	// lock (например, Trigger Inbox scanner) сохраняют собственную группу лидерства,
+	// чтобы длительная обработка не блокировала обслуживание БД.
 	for _, j := range extra {
 		if j != nil {
-			j.Lock = lock
+			if j.Lock == nil {
+				j.Lock = lock
+			}
 			list = append(list, j)
 		}
 	}
