@@ -373,7 +373,8 @@ func NewProvider(cfg Config) (*Provider, error) {
 	if cfg.Issuer == "" {
 		return nil, ErrDisabled
 	}
-	if err := validateIssuer(cfg.Issuer, cfg.Desktop); err != nil || cfg.ClientID == "" || !validRole(defaultRole(cfg.DefaultRole)) {
+	if err := validateIssuer(cfg.Issuer, cfg.Desktop); err != nil || cfg.ClientID == "" ||
+		!validRole(defaultRole(cfg.DefaultRole)) || validateAPIAccessConfig(cfg) != nil {
 		return nil, ErrInvalidConfig
 	}
 	var ca []byte
