@@ -43,9 +43,11 @@ func (r testRegistry) GetPrincipalProvenance(_ context.Context, ref identity.Pri
 }
 
 type testInbox struct {
-	mu        sync.Mutex
-	rows      map[string]Receipt
-	ambiguous bool
+	mu               sync.Mutex
+	rows             map[string]Receipt
+	source           Source
+	principalAuditID string
+	ambiguous        bool
 }
 
 func (i *testInbox) Accept(_ context.Context, event Trigger) (Receipt, error) {
@@ -59,9 +61,23 @@ func (i *testInbox) Accept(_ context.Context, event Trigger) (Receipt, error) {
 		old.Replay = true
 		return old, nil
 	}
-	got := Receipt{ID: ReceiptID(event.OrganizationID, event.SourceID, event.TriggerID),
-		OrganizationID: event.OrganizationID, SourceID: event.SourceID, TriggerID: event.TriggerID,
-		PayloadDigest: event.PayloadDigest, State: ReceiptAccepted, CreatedAt: event.AuthenticatedAt}
+	digest, err := i.source.MappingDigest()
+	if err != nil {
+		return Receipt{}, ErrInvalid
+	}
+	principalAuditID := i.principalAuditID
+	if principalAuditID == "" {
+		principalAuditID = "principal-audit"
+	}
+	got := Receipt{
+		SourceType: event.SourceType, KeyID: event.KeyID, SourceRevision: event.SourceRevision, MappingDigest: digest,
+		SourcePrincipal: i.source.Principal, SourceMutationID: i.source.MutationID, SourceAuditID: i.source.LastAuditEventID,
+		SourcePrincipalAuditID: principalAuditID, EventType: event.EventType, EventVersion: event.EventVersion,
+		ObservedAt: event.ObservedAt, TargetReference: event.TargetReference, CorrelationID: event.CorrelationID,
+		ID: ReceiptID(event.OrganizationID, event.SourceID, event.TriggerID), OrganizationID: event.OrganizationID,
+		SourceID: event.SourceID, TriggerID: event.TriggerID, PayloadDigest: event.PayloadDigest,
+		State: ReceiptAccepted, CreatedAt: event.AuthenticatedAt, UpdatedAt: event.AuthenticatedAt,
+	}
 	i.rows[key] = got
 	if i.ambiguous {
 		i.ambiguous = false
@@ -87,6 +103,25 @@ func (i *testInbox) Lookup(ctx context.Context, event Trigger) (Receipt, error) 
 		return Receipt{}, ErrConflict
 	}
 	return got, nil
+}
+
+func (i *testInbox) ListPending(_ context.Context, limit int) ([]Receipt, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if limit < 1 || limit > 100 {
+		return nil, ErrInvalid
+	}
+	now := time.Now().UTC()
+	out := make([]Receipt, 0, limit)
+	for _, receipt := range i.rows {
+		if receipt.State == ReceiptAccepted || (receipt.State == ReceiptProcessing && !receipt.LeaseUntil.After(now)) {
+			out = append(out, receipt)
+			if len(out) == limit {
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 func (i *testInbox) Claim(_ context.Context, org, source, id, worker string, lease time.Duration) (Receipt, error) {
@@ -161,7 +196,7 @@ func fixture(t *testing.T, now time.Time) (*Ingress, ed25519.PrivateKey, Envelop
 		KeyID:     "key-1", PublicKey: pub, AllowedEvents: []EventVersion{{Type: "deployment.changed", Version: "1"}},
 		Mappings:    map[string][]ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
 		MaxEventAge: time.Hour, RateLimitPerMinute: 60, State: SourceEnabled, Revision: 1, MutationID: "mutation-1", LastAuditEventID: "audit-1", CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour)}
-	inbox := &testInbox{rows: map[string]Receipt{}}
+	inbox := &testInbox{rows: map[string]Receipt{}, source: source, principalAuditID: "principal-audit"}
 	ingress := &Ingress{Registry: testRegistry{source: source}, Inbox: inbox, Now: func() time.Time { return now }}
 	env := Envelope{ProtocolVersion: ProtocolVersion, KeyID: "key-1", SourceID: "source-1", OrganizationID: "org-1",
 		TriggerID: "event-1", EventType: "deployment.changed", EventVersion: "1", ObservedAt: now.Add(-time.Second).UTC(),
