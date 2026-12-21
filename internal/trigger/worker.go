@@ -190,7 +190,7 @@ func (w *Worker) ProcessClaimed(ctx context.Context, batch ClaimBatch) (int, err
 func (w *Worker) Tick(ctx context.Context) (int, error) {
 	batch, err := w.ClaimPending(ctx)
 	if err != nil {
-		return 0, err
+		return batch.rejected, err
 	}
 	return w.ProcessClaimed(ctx, batch)
 }
