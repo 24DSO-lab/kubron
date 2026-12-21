@@ -27,6 +27,11 @@ func NewHandler(d *Dispatcher, static fs.FS, g *Guard, opts ...HandlerOption) ht
 	if o.triggerIngress != nil {
 		mux.Handle("POST /api/triggers", NewTriggerIngressHandler(o.triggerIngress))
 	}
+	if o.phase6Handler != nil {
+		mux.Handle("/api/autonomy/", o.phase6Handler)
+		mux.Handle("/api/triggers/sources", o.phase6Handler)
+		mux.Handle("/api/triggers/sources/", o.phase6Handler)
+	}
 	mux.Handle("GET /api/session", SessionHandler(g))
 	if g != nil && o.webOIDCCallback != nil {
 		mux.Handle("GET /auth/cluster/callback", webOIDCCallbackHandler(g, o.webOIDCCallback))
