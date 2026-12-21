@@ -11,21 +11,33 @@ import (
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
-type testInboxJobLocker struct{}
+type testInboxJobLocker struct {
+	acquired int
+	released int
+}
 
-func (testInboxJobLocker) Acquire(context.Context) bool { return true }
-func (testInboxJobLocker) Release()                     {}
+func (l *testInboxJobLocker) Acquire(context.Context) bool {
+	l.acquired++
+	return true
+}
+func (l *testInboxJobLocker) Release() { l.released++ }
 
 var _ jobs.Locker = testInboxJobLocker{}
 
-func TestNewInboxJobRequiresAndKeepsDedicatedLeaderLock(t *testing.T) {
-	lock := testInboxJobLocker{}
+func TestNewInboxJobUsesDedicatedLockOnlyForClaimPhase(t *testing.T) {
+	lock := &testInboxJobLocker{}
 	job := NewInboxJob(&trigger.Worker{}, lock, nil)
 	if job == nil {
 		t.Fatal("configured inbox worker must produce a job")
 	}
-	if job.Lock != lock {
-		t.Fatal("inbox job must retain its dedicated leader lock")
+	if job.Lock != nil {
+		t.Fatal("inbox lock must not be held by the periodic jobs runner across receipt processing")
+	}
+	if _, err := job.Run(context.Background()); err == nil {
+		t.Fatal("incomplete worker must fail closed")
+	}
+	if lock.acquired != 1 || lock.released != 1 {
+		t.Fatalf("scanner lock must be acquired and released within one claim phase: acquired=%d released=%d", lock.acquired, lock.released)
 	}
 	if job.Name != "trigger inbox" || job.Every != inboxWorkerInterval {
 		t.Fatalf("unexpected inbox job configuration: %#v", job)
@@ -33,7 +45,7 @@ func TestNewInboxJobRequiresAndKeepsDedicatedLeaderLock(t *testing.T) {
 }
 
 func TestNewInboxJobFailsClosedWithoutWorkerOrLeaderLock(t *testing.T) {
-	if job := NewInboxJob(nil, testInboxJobLocker{}, nil); job != nil {
+	if job := NewInboxJob(nil, &testInboxJobLocker{}, nil); job != nil {
 		t.Fatal("nil worker must not produce an active job")
 	}
 	if job := NewInboxJob(&trigger.Worker{}, nil, nil); job != nil {
