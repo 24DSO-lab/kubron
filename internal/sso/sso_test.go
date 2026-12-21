@@ -239,6 +239,22 @@ func sha256String(s string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
+func (f *fakeIDP) accessToken(t *testing.T, typ string, claims map[string]any) string {
+	t.Helper()
+	signer, err := jose.NewSigner(
+		jose.SigningKey{Algorithm: jose.RS256, Key: f.key},
+		(&jose.SignerOptions{}).WithType(typ).WithHeader("kid", "test-key"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := jwt.Signed(signer).Claims(claims).Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 func (f *fakeIDP) close() {
 	f.server.Close()
 }
@@ -344,6 +360,105 @@ func TestCompleteRejectsWrongNonceAudienceAndExpiry(t *testing.T) {
 				t.Fatalf("error = %v", err)
 			}
 		})
+	}
+}
+
+func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
+	f := newFakeIDP(t)
+	defer f.close()
+	cfg := Config{
+		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
+		APIAudience: "https://kubron.example.test/api",
+		APIClientIDs: []string{"kubron-desktop"},
+		APIScopes: []string{"kubron.read", "kubron.write"},
+	}
+	p, err := NewProvider(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	validClaims := map[string]any{
+		"iss": f.server.URL, "sub": "external-subject-1", "aud": cfg.APIAudience,
+		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(2 * time.Minute).Unix(),
+		"client_id": "kubron-desktop", "scope": "kubron.read kubron.write",
+	}
+	valid := f.accessToken(t, "at+jwt", validClaims)
+	got, err := p.VerifyAccessToken(context.Background(), valid)
+	if err != nil || got.Issuer != f.server.URL || got.Subject != "external-subject-1" ||
+		got.ClientID != "kubron-desktop" || !got.ExpiresAt.After(now) {
+		t.Fatalf("valid access token: %+v %v", got, err)
+	}
+
+	cases := []struct {
+		name   string
+		typ    string
+		change func(map[string]any)
+	}{
+		{name: "ID token type", typ: "JWT"},
+		{name: "wrong issuer", typ: "at+jwt", change: func(c map[string]any) { c["iss"] = "https://other.example" }},
+		{name: "wrong audience", typ: "at+jwt", change: func(c map[string]any) { c["aud"] = "other-api" }},
+		{name: "expired", typ: "at+jwt", change: func(c map[string]any) { c["exp"] = now.Add(-time.Second).Unix() }},
+		{name: "long lifetime", typ: "at+jwt", change: func(c map[string]any) { c["exp"] = now.Add(10 * time.Minute).Unix() }},
+		{name: "unregistered client", typ: "at+jwt", change: func(c map[string]any) { c["client_id"] = "other-client" }},
+		{name: "missing scope", typ: "at+jwt", change: func(c map[string]any) { c["scope"] = "kubron.read" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := make(map[string]any, len(validClaims))
+			for k, v := range validClaims {
+				claims[k] = v
+			}
+			if tc.change != nil {
+				tc.change(claims)
+			}
+			typ := tc.typ
+			if typ == "" {
+				typ = "at+jwt"
+			}
+			raw := f.accessToken(t, typ, claims)
+			if _, err := p.VerifyAccessToken(context.Background(), raw); !errors.Is(err, ErrAccessToken) {
+				t.Fatalf("VerifyAccessToken error = %v, want ErrAccessToken", err)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRequiresCompleteAPIAuthenticationSettings(t *testing.T) {
+	base := map[string]string{
+		"KUBRON_OIDC_ISSUER": "https://id.example.test",
+		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
+	}
+	for _, tc := range []struct {
+		name string
+		set  map[string]string
+	}{
+		{name: "audience only", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api"}},
+		{name: "missing client", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api", "KUBRON_OIDC_API_SCOPES": "kubron.read"}},
+		{name: "missing scopes", set: map[string]string{"KUBRON_OIDC_API_AUDIENCE": "kubron-api", "KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{}
+			for k, v := range base {
+				env[k] = v
+			}
+			for k, v := range tc.set {
+				env[k] = v
+			}
+			if _, err := LoadConfig(func(k string) string { return env[k] }); !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("LoadConfig error = %v, want ErrInvalidConfig", err)
+			}
+		})
+	}
+	cfg := map[string]string{
+		"KUBRON_OIDC_ISSUER": "https://id.example.test",
+		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
+		"KUBRON_OIDC_API_AUDIENCE": "kubron-api",
+		"KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop",
+		"KUBRON_OIDC_API_SCOPES": "kubron.read kubron.write",
+	}
+	if got, err := LoadConfig(func(k string) string { return cfg[k] }); err != nil ||
+		got.APIAudience != "kubron-api" || len(got.APIClientIDs) != 1 || len(got.APIScopes) != 2 {
+		t.Fatalf("valid API config: %+v %v", got, err)
 	}
 }
 
