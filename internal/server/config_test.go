@@ -51,7 +51,7 @@ func TestLoadConfigNativeAPIBearerRequiresPostgresAndCompleteOIDCSettings(t *tes
 	values["KUBRON_DATABASE_URL"] = "postgres://kubron:secret@127.0.0.1:5432/kubron?sslmode=disable"
 	values["KUBRON_SECRET_KEY"] = "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	cfg, err := LoadConfig(nil, env(values), io.Discard)
-	if err != nil || cfg.SSO.APIAudience != "https://kubron.example.test/api" ||
+	if err != nil || cfg.SSO.APIAudience != "https://kubron.example.test/api" || cfg.SSO.APITokenMode != "jwt" ||
 		len(cfg.SSO.APIClientIDs) != 1 || len(cfg.SSO.APIScopes) != 1 {
 		t.Fatalf("valid native API auth configuration: %+v %v", cfg.SSO, err)
 	}
