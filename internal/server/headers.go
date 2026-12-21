@@ -20,6 +20,7 @@ type handlerOptions struct {
 	webOIDCCallback func(context.Context, any, string, string) error
 	sso             *ssoHandlerConfig
 	triggerIngress  *trigger.Ingress
+	phase6Handler   http.Handler
 
 	cspReportOnly bool
 	readyz        ReadyzConfig
@@ -35,6 +36,13 @@ func WithWebOIDCCallback(fn func(context.Context, any, string, string) error) Ha
 // use browser-session authentication: the Trigger Ingress verifies the source signature.
 func WithTriggerIngress(ingress *trigger.Ingress) HandlerOption {
 	return func(o *handlerOptions) { o.triggerIngress = ingress }
+}
+
+// WithPhase6Handler registers the dedicated Web Runtime APIs for autonomy controls and
+// trigger-source administration. The handler owns its own session/CSRF checks; the core
+// server depends only on http.Handler.
+func WithPhase6Handler(handler http.Handler) HandlerOption {
+	return func(o *handlerOptions) { o.phase6Handler = handler }
 }
 
 // WithCSPReportOnly отдаёт политику в заголовке Content-Security-Policy-Report-Only: браузер
