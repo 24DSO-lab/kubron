@@ -230,7 +230,7 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		Scope            autonomy.KillSwitchScope `json:"scope"`
 		Active           bool                     `json:"active"`
 		ExpectedRevision uint64                   `json:"expectedRevision"`
-		ReasonCode       string                 `json:"reasonCode"`
+		ReasonCode       string                   `json:"reasonCode"`
 	}
 	if err := decodeBody(w, r, &request); err != nil {
 		writeAPIError(w, 400, "bad_request", "invalid request body")
@@ -282,7 +282,7 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 	var request struct {
 		Config           autonomy.RolloutConfig `json:"config"`
 		ExpectedRevision uint64                 `json:"expectedRevision"`
-		ReasonCode       string                     `json:"reasonCode"`
+		ReasonCode       string                 `json:"reasonCode"`
 	}
 	if err := decodeBody(w, r, &request); err != nil {
 		writeAPIError(w, 400, "bad_request", "invalid request body")
