@@ -33,6 +33,62 @@ func (s *Store) TriggerBackend() *TriggerBackend {
 	return &TriggerBackend{s: s}
 }
 
+// GetSourceForManagement returns an audited source record including disabled/revoked entries.
+// It is only for the authenticated management API; ingress must use GetSourceByKeyID so
+// disabled sources remain unusable at the authentication boundary.
+func (b *TriggerBackend) GetSourceForManagement(ctx context.Context, keyID string) (trigger.Source, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || !identity.ValidID(keyID) || ctx.Err() != nil {
+		return trigger.Source{}, trigger.ErrUnavailable
+	}
+	var raw []byte
+	if err := b.s.pool.QueryRow(ctx, `SELECT document FROM trigger_sources WHERE organization_id=$1 AND key_id=$2`, b.s.orgID, keyID).Scan(&raw); errors.Is(err, pgx.ErrNoRows) {
+		return trigger.Source{}, trigger.ErrNotFound
+	} else if err != nil {
+		return trigger.Source{}, trigger.ErrUnavailable
+	}
+	var source trigger.Source
+	if json.Unmarshal(raw, &source) != nil || source.Validate() != nil || source.OrganizationID != b.s.orgID || source.KeyID != keyID {
+		return trigger.Source{}, trigger.ErrUnavailable
+	}
+	outcome, err := b.s.CriticalRecorder().GetOutcome(ctx, source.OrganizationID, source.LastAuditEventID)
+	if err != nil || outcome.Result != audit.CriticalSucceeded {
+		return trigger.Source{}, trigger.ErrUnavailable
+	}
+	return source, nil
+}
+
+// ListSources returns a bounded, audited management view for the current Organization.
+func (b *TriggerBackend) ListSources(ctx context.Context, limit int) ([]trigger.Source, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || limit < 1 || limit > 100 || ctx.Err() != nil {
+		return nil, trigger.ErrInvalid
+	}
+	rows, err := b.s.pool.Query(ctx, `SELECT document FROM trigger_sources WHERE organization_id=$1 ORDER BY updated_at DESC, source_id LIMIT $2`, b.s.orgID, limit)
+	if err != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]trigger.Source, 0, limit)
+	for rows.Next() {
+		var raw []byte
+		if rows.Scan(&raw) != nil {
+			return nil, trigger.ErrUnavailable
+		}
+		var source trigger.Source
+		if json.Unmarshal(raw, &source) != nil || source.Validate() != nil || source.OrganizationID != b.s.orgID {
+			return nil, trigger.ErrUnavailable
+		}
+		outcome, auditErr := b.s.CriticalRecorder().GetOutcome(ctx, source.OrganizationID, source.LastAuditEventID)
+		if auditErr != nil || outcome.Result != audit.CriticalSucceeded {
+			return nil, trigger.ErrUnavailable
+		}
+		out = append(out, source)
+	}
+	if rows.Err() != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	return out, nil
+}
+
 func (b *TriggerBackend) GetSourceByKeyID(ctx context.Context, keyID string) (trigger.Source, error) {
 	if b == nil || b.s == nil || b.s.pool == nil || !identity.ValidID(keyID) || ctx.Err() != nil {
 		return trigger.Source{}, trigger.ErrUnavailable
