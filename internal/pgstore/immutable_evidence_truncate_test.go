@@ -231,11 +231,11 @@ func TestImmutableEvidenceTruncateInventoryFromCatalog(t *testing.T) {
 	}
 }
 
-// ----- migration ownership (0032 / 0033 / Trigger Ingress proposal 0035) -----
+// ----- migration ownership (0032–0037) -----
 
 var (
 	fenceFunctions    = []string{"kubron_fence_forbid_truncate", "kubron_fence_truncate"}
-	evidenceFunctions = []string{"kubron_durable_guard", "kubron_forbid_evidence_mutation", "kubron_forbid_truncate_evidence"}
+	evidenceFunctions = []string{"kubron_durable_guard", "kubron_forbid_evidence_mutation", "kubron_forbid_truncate_evidence", "autonomy_controls_forbid", "autonomy_rollout_stop_monotonic", "autonomy_controls_head_step", "autonomy_kill_switch_history_check", "autonomy_rollout_history_check"}
 )
 
 func fenceTriggerNames() []string {
@@ -263,6 +263,8 @@ func evidenceTriggerNames() []string {
 }
 
 var ingressTriggerNames = []string{"trigger_sources_revision_fence_truncate", "trigger_inbox_no_truncate"}
+var budgetTriggerNames = []string{"autonomy_budget_reservations_no_truncate", "autonomy_budget_usage_no_truncate", "autonomy_budget_targets_no_truncate", "autonomy_budget_frequency_no_truncate", "autonomy_budget_transitions_no_truncate"}
+var controlsTriggerNames = []string{"autonomy_rollout_stop_state_no_truncate", "autonomy_rollout_step_outcomes_no_truncate", "autonomy_kill_switch_history_no_truncate", "autonomy_rollout_history_no_truncate", "autonomy_kill_switches_no_truncate", "autonomy_rollouts_no_truncate"}
 
 // protectionObjects lists the TRUNCATE/evidence guard triggers and functions that exist.
 func protectionObjects(t *testing.T, s *Store) (triggers, functions []string) {
@@ -282,7 +284,7 @@ func protectionObjects(t *testing.T, s *Store) (triggers, functions []string) {
 		triggers = append(triggers, n)
 	}
 	rows.Close()
-	frows, err := s.pool.Query(ctx, `SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND proname IN ('kubron_fence_truncate','kubron_fence_forbid_truncate','kubron_forbid_truncate_evidence','kubron_forbid_evidence_mutation','kubron_durable_guard','kubron_durable_rollout_binding_guard') ORDER BY 1`)
+	frows, err := s.pool.Query(ctx, `SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND proname IN ('kubron_fence_truncate','kubron_fence_forbid_truncate','kubron_forbid_truncate_evidence','kubron_forbid_evidence_mutation','kubron_durable_guard','kubron_durable_rollout_binding_guard','autonomy_controls_forbid','autonomy_rollout_stop_monotonic','autonomy_controls_head_step','autonomy_kill_switch_history_check','autonomy_rollout_history_check') ORDER BY 1`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,10 +323,10 @@ func assertObjects(t *testing.T, s *Store, stage string, triggers, functions []s
 // Every guard object is owned by exactly one migration; rollback removes only its own
 // objects and the rollback order is enforced by the database (a dependent object blocks the
 // rollback of the migration that owns the function it uses, atomically).
-func TestMigrationOwnershipOf0032Through0035(t *testing.T) {
+func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	s := newTestStore(t, keyString("ownership"))
 	ctx := context.Background()
-	m32, m33, m34, m35 := migrationByVersion(t, 32), migrationByVersion(t, 33), migrationByVersion(t, 34), migrationByVersion(t, 35)
+	m32, m33, m34, m35, m36, m37 := migrationByVersion(t, 32), migrationByVersion(t, 33), migrationByVersion(t, 34), migrationByVersion(t, 35), migrationByVersion(t, 36), migrationByVersion(t, 37)
 	if m34.Name != "immutable_rollout_binding" {
 		t.Fatalf("0034 = %q", m34.Name)
 	}
@@ -337,7 +339,9 @@ func TestMigrationOwnershipOf0032Through0035(t *testing.T) {
 			t.Fatalf("%s: %v", stage, err)
 		}
 	}
-	// newTestStore applied everything; peel it back to a bare schema through the real downs.
+	// newTestStore applied everything; peel it back in reverse dependency order.
+	exec("down controls", m37.Down)
+	exec("down budget", m36.Down)
 	exec("down ingress", m35.Down)
 	exec("down 0034", m34.Down)
 	exec("down 0033", m33.Down)
@@ -351,7 +355,9 @@ func TestMigrationOwnershipOf0032Through0035(t *testing.T) {
 	rolloutTriggers := []string{"durable_runs_rollout_binding_immutable", "durable_steps_rollout_binding_immutable"}
 	rolloutFunctions := []string{"kubron_durable_rollout_binding_guard"}
 	exec("up ingress", m35.Up)
-	all := sortedUnion(fenceTriggerNames(), evidenceTriggerNames(), ingressTriggerNames, rolloutTriggers)
+	exec("up budget", m36.Up)
+	exec("up controls", m37.Up)
+	all := sortedUnion(fenceTriggerNames(), evidenceTriggerNames(), ingressTriggerNames, budgetTriggerNames, controlsTriggerNames, rolloutTriggers)
 	allFunctions := sortedUnion(fenceFunctions, evidenceFunctions, rolloutFunctions)
 	assertObjects(t, s, "after Trigger Ingress and rollout binding", all, allFunctions)
 
@@ -365,6 +371,8 @@ func TestMigrationOwnershipOf0032Through0035(t *testing.T) {
 	}
 	assertObjects(t, s, "after refused 0033 down", all, allFunctions)
 
+	exec("down controls", m37.Down)
+	exec("down budget", m36.Down)
 	exec("down ingress", m35.Down) // 0035 rollback keeps 0032–0034 intact
 	exec("down 0034", m34.Down)
 	assertObjects(t, s, "after 0034 rollback", sortedUnion(fenceTriggerNames(), evidenceTriggerNames()), sortedUnion(fenceFunctions, evidenceFunctions))
@@ -381,6 +389,8 @@ func TestMigrationOwnershipOf0032Through0035(t *testing.T) {
 	exec("re-up 0033", m33.Up)
 	exec("re-up 0034", m34.Up)
 	exec("re-up ingress", m35.Up)
+	exec("re-up budget", m36.Up)
+	exec("re-up controls", m37.Up)
 	assertObjects(t, s, "after re-apply", all, allFunctions)
 }
 
@@ -389,7 +399,13 @@ func TestMigration0033DownThenUpRestoresProtection(t *testing.T) {
 	s := newTestStore(t, keyString("migrator-0033"))
 	ctx := context.Background()
 	m33, m34 := migrationByVersion(t, 33), migrationByVersion(t, 34)
-	m35 := migrationByVersion(t, 35)
+	m35, m36, m37 := migrationByVersion(t, 35), migrationByVersion(t, 36), migrationByVersion(t, 37)
+	if _, err := s.pool.Exec(ctx, m37.Down); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, m36.Down); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.pool.Exec(ctx, m35.Down); err != nil {
 		t.Fatal(err)
 	}
@@ -410,6 +426,12 @@ func TestMigration0033DownThenUpRestoresProtection(t *testing.T) {
 	}
 	if _, err := s.pool.Exec(ctx, m35.Up); err != nil {
 		t.Fatalf("0035 re-up: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, m36.Up); err != nil {
+		t.Fatalf("0036 re-up: %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, m37.Up); err != nil {
+		t.Fatalf("0037 re-up: %v", err)
 	}
 	if _, err := s.pool.Exec(ctx, `TRUNCATE plan_approval_events CASCADE`); pgCode(err) != "23514" {
 		t.Fatalf("after 0033 re-up TRUNCATE must be rejected: %v", err)
