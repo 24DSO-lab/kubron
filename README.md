@@ -14,11 +14,11 @@
 [![Downloads](https://img.shields.io/github/downloads/24DSO-lab/kubron/total)](https://github.com/24DSO-lab/kubron/releases)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/24DSO-lab/kubron/badge)](https://scorecard.dev/viewer/?uri=github.com/24DSO-lab/kubron)
 
-[Download](#download) · [Features](#features) · [Documentation](https://kubron.pages.dev/) · [Build from source](#build-from-source) · [Server mode](#server-mode) · [Русский](README.ru.md)
+[Try live demo](https://killercoda.com/kubron/scenario/kubron-demo) · [Download](#download) · [Features](#features) · [Documentation](https://kubron.pages.dev/) · [Build from source](#build-from-source) · [Server mode](#server-mode) · [Русский](README.ru.md)
 
 </div>
 
-Kubron is an open-source **Kubernetes Operations Workspace** for desktop and web, built with **Go**, **Wails** and **Vue**. Manage clusters, investigate workload issues, and work with Helm and GitOps from one place — without switching between disconnected tools. Choose a local desktop app or a self-hosted web workspace for your team. There is no telemetry or mandatory cloud account. In desktop mode, kubeconfig stays on your machine; in web mode, kubeconfig is stored encrypted on your server.
+Kubron is an open-source **Kubernetes Operations Workspace** for desktop and web, built with **Go**, **Wails** and **Vue**. Manage clusters, investigate workload issues, and work with Helm and GitOps from one place — without switching between disconnected tools. Choose a local desktop app or a self-hosted web workspace for your team. [Try the live Kubron Web demo](https://killercoda.com/kubron/scenario/kubron-demo) in a disposable Kubernetes environment. There is no telemetry or mandatory cloud account. In desktop mode, kubeconfig stays on your machine; in web mode, kubeconfig is stored encrypted on your server.
 
 <p align="center">
   <img src="docs-site/public/images/kubron-demo.gif" alt="Kubron demo: cluster dashboard, pods and Argo CD applications" width="100%">
