@@ -77,7 +77,8 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 		Constraints: constraints, Revision: 1, Lifecycle: autonomy.Active,
 		Provenance: pgPlanAutonomyProvenance(policyCreatedAt),
 	})
-	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-" + id}
+	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-" + id,
+		budgetRules: append([]autonomy.BudgetRule(nil), constraints.BudgetRules...)}
 	drafts, err := s.PlanDraftRepository()
 	if err != nil {
 		t.Fatalf("open autonomous run fixture drafts: %v", err)

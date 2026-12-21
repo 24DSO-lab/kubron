@@ -32,7 +32,8 @@ type autoFacts struct {
 	base  plan.Payload
 	owner plan.OwnerScope
 	calls atomic.Int32
-	uid   string
+	uid         string
+	budgetRules []autonomy.BudgetRule
 	// tamper lets a test make the resolver return facts that do not restate the context.
 	tamper func(*plan.AutonomousPlanFacts)
 }
@@ -53,7 +54,14 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 		Dimension: autonomy.BudgetActionAttempts, Limit: 3, Revision: 1, Lifecycle: autonomy.Active,
 		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, PolicyRef: f.base.Policy.PolicyRef, PolicyRevision: 1,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "u1", UpdatedByKind: "user", UpdatedByID: "u1", CreatedAt: now, UpdatedAt: now}}
-	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 50, BudgetRules: []autonomy.BudgetRule{rule}}
+	effectiveBudgetRules := append([]autonomy.BudgetRule{rule}, f.budgetRules...)
+	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 50, BudgetRules: effectiveBudgetRules}
+	budgetProvenance := []plan.BudgetProvenance{{RuleID: rule.ID, Revision: rule.Revision, Dimension: string(rule.Dimension), Limit: rule.Limit}}
+	for _, budgetRule := range f.budgetRules {
+		budgetProvenance = append(budgetProvenance, plan.BudgetProvenance{
+			RuleID: budgetRule.ID, Revision: budgetRule.Revision, Dimension: string(budgetRule.Dimension), Limit: budgetRule.Limit,
+		})
+	}
 	policy := plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true, Risk: 10,
 		Effective: effective, Policies: []plan.PolicyFactRef{{Ref: f.base.Policy.PolicyRef, Revision: f.base.Policy.PolicyRevision}},
 		ActionDecisions: []plan.ActionPolicyDecision{{Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true, Risk: 10, Effective: effective,
@@ -73,7 +81,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 				SourcePrincipal: plan.PrincipalProvenance{Kind: string(r.SourcePrincipal.Kind), ID: r.SourcePrincipal.ID, Revision: 1}, ProcessorPrincipal: req.Processor,
 				Receipt:      plan.ReceiptProvenance{ID: r.ID, Digest: receiptDigest, State: string(r.State), FencingEpoch: r.FencingEpoch},
 				DeploymentID: "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
-				Budgets: []plan.BudgetProvenance{{RuleID: "attempts", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}}}},
+				Budgets: budgetProvenance}},
 		Operation: f.base.Operation.Operation, Inputs: f.base.Operation.Actions,
 	}
 	if f.tamper != nil {

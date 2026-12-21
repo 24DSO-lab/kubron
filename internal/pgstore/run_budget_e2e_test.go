@@ -67,6 +67,26 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	s := newControlsStore(t)
 	applyBudgetProposal(t, s)
 	committed, owner, _ := insertAutonomousRunPlanFixture(t, s, "pg-budget-create")
+	// The shared Plan fixture requires one approval. This test exercises Run-level Budget
+	// reservation, so satisfy that requirement explicitly instead of bypassing production checks.
+	approval := approvalFixture(committed, owner, "approval-pg-budget-create", "audit-approval-pg-budget-create",
+		plan.DecisionApprove, "", time.Now().UTC().Truncate(time.Microsecond))
+	approval.PolicyRef = ""
+	approval.PolicyRevision = 0
+	approval.PolicyDecisionVersion = plan.PolicyDecisionVersion
+	approval.PolicyDecisionDigest, err := plan.PolicyDecisionDigest(committed.Payload.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approvalDigest := plan.Digest([]byte("approve-pg-budget-create"))
+	appendApprovalIntent(t, s, approval, approvalDigest)
+	approvalRepo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approvalRepo.AppendApproval(context.Background(), owner, "approval-key-pg-budget-create", approvalDigest, approval); err != nil {
+		t.Fatalf("approve Autonomous Plan fixture: %v", err)
+	}
 	auto := committed.Payload.Autonomous
 	facts := runDomain.AutonomousProcessingFacts{
 		Owner: owner, TriggerID: auto.Trigger.ID, SourceID: auto.Source.ID, SourceType: auto.Source.Type,
