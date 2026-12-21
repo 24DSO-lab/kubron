@@ -157,6 +157,7 @@ sso:
   # Необязательная аутентификация Native Desktop API access tokens (RFC 9068 JWT).
   # Все три поля задаются вместе; API auth требует PostgreSQL и существующего user mapping.
   apiAudience: ""
+  apiTokenMode: ""
   apiClientIds: []
   apiScopes: []
 
