@@ -337,11 +337,14 @@ func TestE2EUnknownSettlementFailureKeepsReservedCapacityUntilDefinitiveReconcil
 	if n := slotUsage(t, rig); n != 1 {
 		t.Fatalf("unknown dispatch must retain capacity: usage=%d", n)
 	}
-	calls, dispatches := rig.adapter.runnerCalls(), rig.adapter.dispatches.Load()
+	// The ambiguous reconciliation above already called ReconcileFresh once. The restart must
+	// call it once more to obtain definitive evidence, but must never Observe, Dispatch or Verify again.
+	observes, dispatches, verifies := rig.adapter.observes.Load(), rig.adapter.dispatches.Load(), rig.adapter.verifies.Load()
+	reconciles := rig.adapter.reconciles.Load()
 
 	// Definitive reconciliation resolves the same durable Step; only then may terminal recovery release.
 	rig.adapter.definitive.Store(true)
-	st2, sup := rig.restart(t)
+	_, sup := rig.restart(t)
 	if err := sup.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -355,12 +358,13 @@ func TestE2EUnknownSettlementFailureKeepsReservedCapacityUntilDefinitiveReconcil
 	if got := rig.step(t); got.State != engine.StepSucceeded {
 		t.Fatalf("reconciled Step state %s, want succeeded", got.State)
 	}
-	if rig.adapter.runnerCalls() != calls || rig.adapter.dispatches.Load() != dispatches || dispatches != 0 {
-		t.Fatalf("recovery reran Runner/dispatch: runner=%d (was %d) dispatches=%d (was %d)",
-			rig.adapter.runnerCalls(), calls, rig.adapter.dispatches.Load(), dispatches)
+	if rig.adapter.observes.Load() != observes || rig.adapter.dispatches.Load() != dispatches ||
+		dispatches != 0 || rig.adapter.verifies.Load() != verifies || rig.adapter.reconciles.Load() != reconciles+1 {
+		t.Fatalf("recovery must reconcile once without re-running execution: observe=%d (was %d) dispatch=%d (was %d) verify=%d (was %d) reconcile=%d (was %d)",
+			rig.adapter.observes.Load(), observes, rig.adapter.dispatches.Load(), dispatches,
+			rig.adapter.verifies.Load(), verifies, rig.adapter.reconciles.Load(), reconciles)
 	}
 	if n := slotUsage(t, rig); n != 0 {
 		t.Fatalf("capacity must be free after definitive reconciliation: usage=%d", n)
 	}
-	_ = st2
 }
