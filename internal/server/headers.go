@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 // HandlerOption настраивает NewHandler.
@@ -17,6 +19,7 @@ type HandlerOption func(*handlerOptions)
 type handlerOptions struct {
 	webOIDCCallback func(context.Context, any, string, string) error
 	sso             *ssoHandlerConfig
+	triggerIngress  *trigger.Ingress
 
 	cspReportOnly bool
 	readyz        ReadyzConfig
@@ -26,6 +29,12 @@ type handlerOptions struct {
 // WithWebOIDCCallback registers the session-bound OIDC browser callback route.
 func WithWebOIDCCallback(fn func(context.Context, any, string, string) error) HandlerOption {
 	return func(o *handlerOptions) { o.webOIDCCallback = fn }
+}
+
+// WithTriggerIngress registers the signed-source event endpoint. It deliberately does not
+// use browser-session authentication: the Trigger Ingress verifies the source signature.
+func WithTriggerIngress(ingress *trigger.Ingress) HandlerOption {
+	return func(o *handlerOptions) { o.triggerIngress = ingress }
 }
 
 // WithCSPReportOnly отдаёт политику в заголовке Content-Security-Policy-Report-Only: браузер
