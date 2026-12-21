@@ -47,10 +47,24 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string) (p
 		t.Fatalf("build autonomous run fixture processing context: %v", err)
 	}
 	orgOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
+	policyCreatedAt := time.Now().UTC().Truncate(time.Microsecond)
+	constraints := autonomy.Constraints{ModeCeiling: autonomy.Autonomous}
+	if strings.Contains(fixtureID, "budget") {
+		scope := autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID}
+		provenance := pgPlanAutonomyProvenance(policyCreatedAt)
+		constraints.BudgetRules = []autonomy.BudgetRule{
+			{SchemaVersion: 1, ID: "concurrent-runs", Owner: orgOwner, Scope: scope, Dimension: autonomy.BudgetConcurrentRuns,
+				Limit: 1, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowNone}, Revision: 1,
+				PolicyRef: base.Payload.Policy.PolicyRef, PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance},
+			{SchemaVersion: 1, ID: "runs-per-window", Owner: orgOwner, Scope: scope, Dimension: autonomy.BudgetRunsPerWindow,
+				Limit: 10, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, Revision: 1,
+				PolicyRef: base.Payload.Policy.PolicyRef, PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance},
+		}
+	}
 	insertPGAutonomyRevision(t, s, "policy", orgOwner, base.Payload.Policy.PolicyRef, "", 1, autonomy.Active, autonomy.Policy{
 		ID: base.Payload.Policy.PolicyRef, Owner: orgOwner, Scope: pgPlanActionScope(owner, "uid-"+id),
-		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Autonomous}, Revision: 1, Lifecycle: autonomy.Active,
-		Provenance: pgPlanAutonomyProvenance(time.Now().UTC().Truncate(time.Microsecond)),
+		Constraints: constraints, Revision: 1, Lifecycle: autonomy.Active,
+		Provenance: pgPlanAutonomyProvenance(policyCreatedAt),
 	})
 	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-" + id}
 	drafts, err := s.PlanDraftRepository()

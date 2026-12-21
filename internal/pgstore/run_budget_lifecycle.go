@@ -5,11 +5,13 @@ package pgstore
 
 import (
 	"context"
+	"errors"
 	"sort"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 )
 
@@ -56,6 +58,97 @@ func (r *BudgetRepositories) SettleAtDatabaseTime(ctx context.Context, cmd guard
 		return guardrails.ReservationReceipt{}, mapBudgetError(err)
 	}
 	return out, nil
+}
+
+// reserveAutonomousRunBudgetTx binds the Run-level Budget dimensions to the immutable Plan
+// and writes them in the same PostgreSQL transaction as the Run and Step manifest. A failure
+// aborts Run creation; no post-commit reservation window is permitted.
+func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.CreateRunRequest, ledger *BudgetRepositories) error {
+	p := req.Plan
+	auto := p.Payload.Autonomous
+	if auto == nil {
+		if req.Autonomous != nil {
+			return runDomain.ErrPlanMismatch
+		}
+		return nil
+	}
+	binding := req.Autonomous
+	if binding == nil || !p.Owner.Equal(req.Run.Owner()) || req.Run.PlanID() != p.ID || req.Run.PlanDigest() != runDomain.Digest(p.Digest) ||
+		binding.SourceID != auto.Source.ID || binding.SourceRevision != auto.Source.Revision ||
+		binding.MappingDigest != auto.Source.MappingDigest || binding.ReceiptID != auto.Receipt.ID ||
+		binding.ReceiptDigest != auto.Receipt.Digest || binding.FencingEpoch != auto.Receipt.FencingEpoch ||
+		binding.Processor != auto.ProcessorPrincipal || p.Payload.Policy.Effective == nil {
+		return runDomain.ErrPlanMismatch
+	}
+	if ledger == nil || len(p.Payload.Operation.Actions) != 1 {
+		return runDomain.ErrPlanMismatch
+	}
+	owner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(p.Owner.Kind), OrganizationID: p.Owner.OrganizationID, TeamID: p.Owner.TeamID}
+	if owner.Validate() != nil {
+		return runDomain.ErrPlanMismatch
+	}
+	target := guardrails.TargetIdentity{ClusterID: auto.Target.ClusterID, APIGroup: auto.Target.APIGroup, APIVersion: auto.Target.APIVersion,
+		Kind: auto.Target.Kind, APIResource: auto.Target.APIResource, Namespace: auto.Target.Namespace, Name: auto.Target.Name, UID: auto.Target.UID}
+	if target.Validate() != nil {
+		return runDomain.ErrPlanMismatch
+	}
+	action := p.Payload.Operation.Actions[0].Action
+	actionRef := autonomy.ActionRef{ID: action.ID, Version: action.Version}
+	if actionRef.Validate() != nil {
+		return runDomain.ErrPlanMismatch
+	}
+	byPolicyRevision := make(map[uint64][]guardrails.BudgetCharge)
+	for _, rule := range p.Payload.Policy.Effective.BudgetRules {
+		switch rule.Dimension {
+		case autonomy.BudgetRunsPerWindow, autonomy.BudgetConcurrentRuns:
+		default:
+			continue
+		}
+		if rule.Validate() != nil || rule.Scope.Kind == autonomy.ScopeTargetGroup {
+			return runDomain.ErrPlanMismatch
+		}
+		revision := rule.PolicyRevision
+		if revision == 0 {
+			revision = rule.ProfileRevision
+		}
+		if revision == 0 {
+			return runDomain.ErrPlanMismatch
+		}
+		byPolicyRevision[revision] = append(byPolicyRevision[revision], guardrails.BudgetCharge{Rule: rule, Amount: 1})
+	}
+	if len(byPolicyRevision) == 0 {
+		return nil
+	}
+	revisions := make([]uint64, 0, len(byPolicyRevision))
+	for revision := range byPolicyRevision {
+		revisions = append(revisions, revision)
+	}
+	sort.Slice(revisions, func(i, j int) bool { return revisions[i] < revisions[j] })
+	for _, revision := range revisions {
+		cmd := guardrails.ReservationCommand{
+			KeyBase: guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: owner, RunOwner: owner,
+				PlanID: p.ID, PlanDigest: p.Digest, RunID: string(req.Run.ID())},
+			PlanDigest: p.Digest, Action: actionRef, Target: target, PolicyRevision: revision,
+			Charges: byPolicyRevision[revision], AuditRef: binding.ReceiptID,
+		}
+		if _, err := ledger.ReserveInTransactionAtDatabaseTime(ctx, tx, cmd); err != nil {
+			return mapAutonomousRunBudgetError(err)
+		}
+	}
+	return nil
+}
+
+func mapAutonomousRunBudgetError(err error) error {
+	switch {
+	case errors.Is(err, guardrails.ErrExhausted):
+		return runDomain.ErrNotClaimable
+	case errors.Is(err, guardrails.ErrConflict):
+		return runDomain.ErrIdempotencyConflict
+	case errors.Is(err, guardrails.ErrInvalid), errors.Is(err, guardrails.ErrNotFound):
+		return runDomain.ErrPlanMismatch
+	default:
+		return runDomain.ErrUnavailable
+	}
 }
 
 // RunReservationKeys lists the keys of every reservation durably bound to one Run: Attempt-bound

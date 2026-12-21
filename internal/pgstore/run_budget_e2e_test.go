@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/domainrepo"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
@@ -41,6 +42,78 @@ type e2eCatalog struct{}
 
 func (e2eCatalog) Resolve(_ context.Context, ref plan.ActionRef) (engine.ActionContract, error) {
 	return engine.ActionContract{Action: ref, ReadOnly: true, SideEffectFree: true, Retry: engine.RetryNever, Timeout: 5 * time.Second}, nil
+}
+
+type pgBudgetRunVerifier struct{ facts runDomain.AutonomousProcessingFacts }
+
+func (v pgBudgetRunVerifier) VerifyProcessing(_ context.Context, owner runDomain.OwnerScope, receiptID string) (runDomain.AutonomousProcessingFacts, error) {
+	facts := v.facts
+	facts.Owner, facts.ReceiptID = owner, receiptID
+	return facts, nil
+}
+
+type pgBudgetActionCatalog struct{}
+
+func (pgBudgetActionCatalog) ValidateAction(context.Context, string, plan.OperationRef, plan.ActionRef) error {
+	return nil
+}
+
+func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.T) {
+	previousTriggerKind := pgFixtureTriggerKind
+	pgFixtureTriggerKind = plan.TriggerKindAutonomous
+	t.Cleanup(func() { pgFixtureTriggerKind = previousTriggerKind })
+	s := newControlsStore(t)
+	applyBudgetProposal(t, s)
+	committed, owner, _ := insertAutonomousRunPlanFixture(t, s, "pg-budget-create")
+	auto := committed.Payload.Autonomous
+	facts := runDomain.AutonomousProcessingFacts{
+		Owner: owner, TriggerID: auto.Trigger.ID, SourceID: auto.Source.ID, SourceType: auto.Source.Type,
+		SourceEnabled: true, SourceRevision: auto.Source.Revision, MappingDigest: auto.Source.MappingDigest,
+		ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest, ReceiptState: "processing",
+		FencingEpoch: auto.Receipt.FencingEpoch, Processor: auto.ProcessorPrincipal, ProcessorAuthorized: true,
+	}
+	plans, err := s.PlanRepository()
+	if err != nil { t.Fatal(err) }
+	runs, err := s.RunRepository()
+	if err != nil { t.Fatal(err) }
+	service, err := runDomain.NewAutonomousRunService(runDomain.AutonomousRunServiceDeps{
+		Plans: plans, Actions: pgBudgetActionCatalog{}, Runs: runs, Verifier: pgBudgetRunVerifier{facts: facts},
+	})
+	if err != nil { t.Fatal(err) }
+	command := runDomain.AutonomousRunCommand{
+		Owner: owner, PlanID: committed.ID, PlanDigest: runDomain.Digest(committed.Digest),
+		Processor: auto.ProcessorPrincipal, ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest,
+		FencingEpoch: auto.Receipt.FencingEpoch, IdempotencyKey: "auto-budget-create-1", CorrelationRef: "budget-create-1",
+	}
+	receipt, err := service.CreateAutonomousRun(context.Background(), command)
+	if err != nil { t.Fatalf("create autonomous Run: %v", err) }
+	runID := string(receipt.Run().ID())
+	if got := runReservationState(t, s, runID, autonomy.BudgetRunsPerWindow); got != "consumed" {
+		t.Fatalf("runs_per_window state=%s, want consumed at Run creation", got)
+	}
+	if got := runReservationState(t, s, runID, autonomy.BudgetConcurrentRuns); got != "reserved" {
+		t.Fatalf("concurrent_runs state=%s, want reserved at Run creation", got)
+	}
+	budget, err := domainrepo.NewAttemptBudget(s.BudgetRepositories(), e2eCharges{owner: owner})
+	if err != nil { t.Fatal(err) }
+	settlement := engine.AttemptBudgetSettlement{Owner: owner, RunID: runID, PlanID: committed.ID, PlanDigest: committed.Digest,
+		Kind: guardrails.SettlementRunTerminal, Reconciled: true, NoFurtherDispatch: true, EvidenceRef: "run-budget-terminal"}
+	if err := budget.SettleAttempt(context.Background(), settlement); err != nil { t.Fatalf("settle terminal Run budget: %v", err) }
+	if got := runReservationState(t, s, runID, autonomy.BudgetRunsPerWindow); got != "consumed" {
+		t.Fatalf("runs_per_window was refunded at terminal: %s", got)
+	}
+	if got := runReservationState(t, s, runID, autonomy.BudgetConcurrentRuns); got != "released" {
+		t.Fatalf("concurrent_runs state=%s, want released at terminal", got)
+	}
+}
+
+func runReservationState(t *testing.T, s *Store, runID string, dimension autonomy.BudgetDimension) string {
+	t.Helper()
+	var state string
+	if err := s.pool.QueryRow(context.Background(), `SELECT state FROM autonomy_budget_reservations WHERE run_id=$1 AND dimension=$2`, runID, string(dimension)).Scan(&state); err != nil {
+		t.Fatalf("read %s Run reservation: %v", dimension, err)
+	}
+	return state
 }
 
 // e2eAdapter is the Runner.Invoke side: dispatches counts every external call.
@@ -169,7 +242,7 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 	t.Cleanup(func() { pgFixtureTriggerKind = previousTriggerKind })
 	s := newControlsStore(t)
 	applyBudgetProposal(t, s)
-	owner, runID, stepID := insertRunFixture(t, s)
+	owner, runID, stepID := insertRunFixtureNamed(t, s, "pg-budget-e2e")
 	f := rolloutFactsForFixture(s)
 	f.ProfileID, f.ProfileRevision = "prof-1", 1
 	rollout := setCanary(t, s, f, 0)
@@ -192,16 +265,30 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The Run-level concurrent-run slot is reserved when the Run is created (Lane D create path).
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	slotRule := e2eAttemptRule(owner, now)
-	slotRule.ID, slotRule.Dimension, slotRule.Limit, slotRule.Window = "concurrent-runs", autonomy.BudgetConcurrentRuns, 1, autonomy.BudgetWindow{Kind: autonomy.BudgetWindowNone}
-	slot, err := e2eReservation(owner, committed, string(runID), "", "", slotRule, now)
+	// Reuse the production helper to model the Run-creation transaction for this direct-SQL fixture.
+	runRepo, err := s.RunRepository()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.BudgetRepositories().Reserve(context.Background(), slot); err != nil {
-		t.Fatalf("reserve concurrent-run slot: %v", err)
+	createdRun, err := runRepo.GetRun(context.Background(), owner, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto := committed.Payload.Autonomous
+	binding := &runDomain.AutonomousRunBinding{SourceID: auto.Source.ID, SourceRevision: auto.Source.Revision,
+		MappingDigest: auto.Source.MappingDigest, ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest,
+		FencingEpoch: auto.Receipt.FencingEpoch, Processor: auto.ProcessorPrincipal}
+	request := runDomain.CreateRunRequest{Plan: committed, Run: createdRun, Autonomous: binding}
+	tx, err := s.pool.Begin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reserveAutonomousRunBudgetTx(context.Background(), tx, request, s.BudgetRepositories()); err != nil {
+		_ = tx.Rollback(context.Background())
+		t.Fatalf("reserve Run-level Budgets: %v", err)
+	}
+	if err := tx.Commit(context.Background()); err != nil {
+		t.Fatalf("commit Run-level Budgets: %v", err)
 	}
 	adapter := &e2eAdapter{}
 	st := buildE2EStack(t, s, owner, f, adapter, wrap, nil)
