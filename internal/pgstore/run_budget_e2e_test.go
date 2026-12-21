@@ -116,11 +116,16 @@ func configureE2EAutonomousPlan(p *plan.Plan, owner plan.OwnerScope) {
 	}
 	rule := e2eAttemptRule(owner, createdAt)
 	rule.PolicyRef = policyRef
+	action := p.Payload.Operation.Actions[0]
+	rule.Scope = autonomy.ScopeRef{
+		Kind: autonomy.ScopeAction, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID,
+		ClusterID: "cluster-1", ObjectUID: "uid-" + p.ID,
+		ActionID: action.Action.ID, ActionVersion: action.Action.Version,
+	}
 	effective := &autonomy.EffectiveConstraints{
 		Mode: autonomy.Autonomous, MaxRisk: 100,
 		BudgetRules: []autonomy.BudgetRule{rule},
 	}
-	action := p.Payload.Operation.Actions[0]
 	policyRefs := []plan.PolicyFactRef{{Ref: policyRef, Revision: 1}}
 	p.Payload.Policy = plan.PolicyDecision{
 		Version: plan.PolicyDecisionVersion, Policies: policyRefs,
