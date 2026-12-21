@@ -1,0 +1,93 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { errorText } from '../../composables/errorText'
+import type { ServerResult } from '../../platform/remoteServer'
+import { needsReread } from './outcome'
+
+/**
+ * Состояние одного server-owned ресурса. Кэш не авторитетен: неудачное перечитывание помечает
+ * показанное устаревшим и закрывает изменения; возврат фокуса в окно перечитывает.
+ */
+export function useServerResource<T>(read: () => Promise<{ result: ServerResult; data?: T }>, changed: () => void) {
+  const data = shallowRef<T>()
+  const result = ref<ServerResult>()
+  const error = ref('')
+  const busy = ref(false)
+  const stale = ref(false)
+  const loadedAt = ref(0)
+  let generation = 0
+
+  /** Ответ на прежний выбор не должен показываться как относящийся к новому */
+  function reset() {
+    generation++
+    data.value = undefined
+    result.value = undefined
+    error.value = ''
+    busy.value = false
+    stale.value = false
+  }
+
+  async function run(task: () => Promise<() => void>) {
+    const mine = ++generation
+    busy.value = true
+    error.value = ''
+    try {
+      const apply = await task()
+      if (mine === generation) apply()
+    } catch (e) {
+      if (mine !== generation) return
+      error.value = errorText(e)
+      stale.value = data.value !== undefined
+    } finally {
+      if (mine === generation) {
+        busy.value = false
+        changed()
+      }
+    }
+  }
+
+  const load = () => run(async () => {
+    const reply = await read()
+    return () => {
+      result.value = reply.result
+      if (reply.result === 'ok') {
+        data.value = reply.data
+        stale.value = false
+        loadedAt.value = Date.now()
+      } else {
+        stale.value = data.value !== undefined
+      }
+    }
+  })
+
+  /** Изменение никогда не повторяется; после Unknown сохраняется только прочитанное с сервера */
+  const mutate = (send: () => Promise<{ result: ServerResult; data?: T }>) => run(async () => {
+    let reply: { result: ServerResult; data?: T }
+    try {
+      reply = await send()
+    } catch (e) {
+      stale.value = true
+      throw e
+    }
+    return () => {
+      result.value = reply.result
+      if (reply.data !== undefined) {
+        data.value = reply.data
+        loadedAt.value = Date.now()
+      }
+      stale.value = needsReread(reply.result)
+    }
+  })
+
+  const canMutate = computed(() => data.value !== undefined && !stale.value && !busy.value)
+
+  const refocus = () => { if (data.value !== undefined && !busy.value) void load() }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', refocus)
+    onBeforeUnmount(() => window.removeEventListener('focus', refocus))
+  }
+
+  return { data, result, error, busy, stale, loadedAt, canMutate, load, mutate, reset }
+}

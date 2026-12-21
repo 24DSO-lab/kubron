@@ -599,3 +599,4 @@ func consumedAttemptTransitions(t *testing.T, s *Store, runID string) int {
 	}
 	return count
 }
+

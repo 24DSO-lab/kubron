@@ -435,6 +435,12 @@ func desktopSSOContextError(err error) error {
 	return err
 }
 
+// DesktopLoopbackCallbackHandler отдаёт проверенный loopback callback ADR-0059 другим Desktop-only входам
+// (подключение к Kubron Server, ADR-0075). Функция, а не метод, чтобы Wails её не биндил.
+func DesktopLoopbackCallbackHandler(state string, callback chan<- url.Values) http.Handler {
+	return desktopSSOCallbackHandler(state, callback)
+}
+
 func desktopSSOCallbackHandler(expectedState string, callback chan<- url.Values) http.Handler {
 	var accepted sync.Once
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

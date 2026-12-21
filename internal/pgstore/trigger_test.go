@@ -485,8 +485,8 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	source.UpdatedAt = source.UpdatedAt.Add(time.Second)
 	source = pgPutTriggerSource(t, s, source, 2, actor)
 	loaded, err := backend.GetSourceForManagement(context.Background(), source.KeyID)
-	if err != nil || loaded.State != trigger.SourceDisabled {
-		t.Fatalf("disabled source lookup: %+v %v", loaded, err)
+	if !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("disabled source lookup: %+v %v; want ErrSourceDisabled", loaded, err)
 	}
 
 	source.State = trigger.SourceRevoked
@@ -497,6 +497,9 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	source = pgPutTriggerSource(t, s, source, 3, actor)
 	if _, err := backend.GetSourceForManagement(context.Background(), source.KeyID); err != nil {
 		t.Fatalf("revoked source remains readable for management: %v", err)
+	}
+	if _, err := backend.GetSourceByKeyID(context.Background(), source.KeyID); !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("revoked source remained available for ingress: %v", err)
 	}
 
 	source.State = trigger.SourceEnabled
@@ -686,3 +689,4 @@ func TestPostgresTriggerCriticalOutcomeCannotCrossTenantIntent(t *testing.T) {
 		t.Fatalf("foreign-tenant succeeded outcome validated local principal: %v", err)
 	}
 }
+

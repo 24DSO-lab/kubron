@@ -1522,5 +1522,13 @@
   "OIDC API authentication requires issuer, audience, allowed client IDs and required scopes": "Для аутентификации OIDC API необходимы issuer, audience, разрешённые client ID и обязательные scopes",
   "OIDC API bearer authentication requires PostgreSQL for server-owned principal resolution": "Для аутентификации OIDC API Bearer требуется PostgreSQL для разрешения субъектов, принадлежащих серверу",
   "bearer authentication requires HTTPS": "Для аутентификации Bearer требуется HTTPS",
-  "OIDC API access token is invalid": "Токен доступа OIDC API недействителен"
+  "OIDC API access token is invalid": "Токен доступа OIDC API недействителен",
+  "serverConnectionSettingsAreInvalid": "настройки подключения к серверу некорректны",
+  "serverAddressIsNotConfirmed": "адрес сервера не подтверждён",
+  "signInToKubronBeforeUsingAServerConnection": "войдите в Kubron, прежде чем использовать подключение к серверу",
+  "serverConnectionIsNotConfigured": "подключение к серверу не настроено",
+  "aServerSignInIsAlreadyInProgress": "вход на сервер уже выполняется",
+  "serverSignInFailed": "не удалось войти на сервер",
+  "serverSignInIsRequired": "требуется вход на сервер",
+  "serverOrIdentityProviderIsUnavailable": "сервер или поставщик входа недоступен"
 }

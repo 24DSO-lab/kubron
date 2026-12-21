@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop: connection to Kubron Server (Phase 6, ADR-0075).** A native HTTPS client with browser sign-in (OIDC with PKCE), the refresh credential in the OS keyring only, and views for Trigger Sources, the Kill Switch and Rollout. The server accepts Desktop Bearer access tokens when its OIDC API audience, token mode, client allowlist and scopes are configured; mutations use required Idempotency-Key headers and revision fencing.
+
 ### Security
 
 - **Immutable evidence is protected against TRUNCATE and silent edits (PostgreSQL, migrations 0032 and 0033):** `TRUNCATE` bypassed the row-level triggers that guard the Organization revision fence and the immutable evidence tables. Migration 0032 adds a statement-level fence that advances every Organization revision (and rejects `TRUNCATE` of the fence table), and migration 0033 rejects `TRUNCATE` on 14 evidence tables (Plans, approvals, idempotency keys, TargetSnapshots, Critical Audit, autonomy revisions, the audit log and the durable Run Engine tables), makes `autonomy_revisions`, `plan_idempotency`, `plan_approval_idempotency` and `durable_run_commands` append-only, and freezes the identity of Runs, Steps, Attempts and reservations (a row can then disappear only through a referential cascade). Roll back in the order proposal 0035 → active 0034 → 0033 → 0032. The table owner can still disable triggers; this is outside the protected threat model.
