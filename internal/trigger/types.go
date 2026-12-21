@@ -273,6 +273,13 @@ type PrincipalProvenanceRegistry interface {
 	GetPrincipalProvenance(context.Context, identity.PrincipalRef) (PrincipalProvenance, error)
 }
 
+// PendingInbox is the scanner surface used by the Lane E worker. Listing is advisory:
+// Claim remains the per-receipt PostgreSQL fencing authority and must be attempted for
+// every candidate before processing.
+type PendingInbox interface {
+	ListPending(context.Context, int) ([]Receipt, error)
+}
+
 type Inbox interface {
 	// Accept must reserve (OrganizationID, SourceID, TriggerID) atomically.
 	// It returns the existing receipt for an identical digest and ErrConflict otherwise.
