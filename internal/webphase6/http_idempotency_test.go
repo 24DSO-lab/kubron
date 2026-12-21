@@ -63,13 +63,14 @@ func TestReadCommandOutcomeNeverPromotesUnknownToSuccess(t *testing.T) {
 
 func TestControlsClockReusesIntentTimeOnlyForFirstCall(t *testing.T) {
 	occurredAt := time.Now().UTC().Add(-time.Hour)
-	recorder := &fakeCriticalAPIRecorder{intent: audit.CriticalIntent{
-		EventID: "event-1", OrgID: "org-1", OccurredAt: occurredAt,
-	}}
+	recorder := &fakeCriticalAPIRecorder{
+		intent: audit.CriticalIntent{EventID: "event-1", OrgID: "org-1", OccurredAt: occurredAt},
+		outcome: audit.CriticalOutcome{Result: audit.CriticalSucceeded},
+	}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
-	clock, err := h.controlsClock(context.Background(), "event-1")
-	if err != nil || clock == nil {
-		t.Fatalf("controlsClock = (%v, %v)", clock, err)
+	clock, ok := h.prepareControlCommand(httptest.NewRecorder(), httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/kill-switches", nil), "event-1")
+	if !ok || clock == nil {
+		t.Fatalf("prepareControlCommand = (%v, %v)", clock, ok)
 	}
 	first, second := clock(), clock()
 	if !first.Equal(occurredAt) || !second.After(first) {
@@ -77,11 +78,43 @@ func TestControlsClockReusesIntentTimeOnlyForFirstCall(t *testing.T) {
 	}
 }
 
-func TestControlsClockTreatsMissingIntentAsNewCommand(t *testing.T) {
-	recorder := &fakeCriticalAPIRecorder{intentErr: audit.ErrCriticalNotFound}
+func TestPrepareControlCommandTreatsMissingIntentAsNewCommand(t *testing.T) {
+	recorder := &fakeCriticalAPIRecorder{intentErr: audit.ErrCriticalNotFound, outcomeErr: audit.ErrCriticalNotFound}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
-	clock, err := h.controlsClock(context.Background(), "event-1")
-	if err != nil || clock != nil {
-		t.Fatalf("missing intent clock = (%v, %v), want nil clock", clock, err)
+	clock, ok := h.prepareControlCommand(httptest.NewRecorder(), httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/kill-switches", nil), "event-1")
+	if !ok || clock != nil {
+		t.Fatalf("missing intent command = (%v, %v), want nil clock and proceed", clock, ok)
+	}
+}
+
+func TestPrepareControlCommandDoesNotReplayIntentWithoutOutcome(t *testing.T) {
+	recorder := &fakeCriticalAPIRecorder{
+		intent: audit.CriticalIntent{EventID: "event-1", OrgID: "org-1", OccurredAt: time.Now().Add(-time.Minute)},
+		outcomeErr: audit.ErrCriticalNotFound,
+	}
+	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
+	w := httptest.NewRecorder()
+	if _, ok := h.prepareControlCommand(w, httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/kill-switches", nil), "event-1"); ok || w.Code != 202 {
+		t.Fatalf("unresolved intent = ok %v status %d, want 202 unknown", ok, w.Code)
+	}
+}
+
+func TestPrepareControlCommandBlocksKnownFailedAndUnknownOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		result audit.CriticalResult
+		status int
+	}{
+		{name: "failed", result: audit.CriticalFailed, status: 409},
+		{name: "unknown", result: audit.CriticalUnknown, status: 202},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &fakeCriticalAPIRecorder{outcome: audit.CriticalOutcome{Result: tc.result}}
+			h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
+			w := httptest.NewRecorder()
+			if _, ok := h.prepareControlCommand(w, httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/kill-switches", nil), "event-1"); ok || w.Code != tc.status {
+				t.Fatalf("outcome %s = ok %v status %d", tc.result, ok, w.Code)
+			}
+		})
 	}
 }
