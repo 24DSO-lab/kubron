@@ -45,6 +45,9 @@ sso:
   operatorGroups: [kubron-operators]
   defaultRole: user
   autoCreate: true
+  apiAudience: https://kubron.example.com/api
+  apiClientIds: [kubron-desktop]
+  apiScopes: [kubron.api]
 ```
 
 Создайте Secret отдельно в namespace релиза. Чарт передаёт секрет через `secretKeyRef`; значение не попадает в ConfigMap и отрендеренный values:
