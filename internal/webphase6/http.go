@@ -28,6 +28,22 @@ import (
 
 const controlsBodyLimit = 64 << 10
 
+// triggerReceiptStatus is the deliberately small, tenant-scoped observation
+// contract. It excludes the signed envelope, target reference, payload digest and
+// all source credentials/public-key material.
+type triggerReceiptStatus struct {
+	ReceiptID   string               `json:"receiptId"`
+	SourceID    string               `json:"sourceId"`
+	TriggerID   string               `json:"triggerId"`
+	State       trigger.ReceiptState `json:"state"`
+	FencingEpoch uint64              `json:"fencingEpoch"`
+	ReasonCode  string               `json:"reasonCode,omitempty"`
+	PlanID      string               `json:"planId,omitempty"`
+	RunID       string               `json:"runId,omitempty"`
+	CreatedAt   time.Time            `json:"createdAt"`
+	UpdatedAt   time.Time            `json:"updatedAt"`
+}
+
 type HTTPHandler struct {
 	controls       *autonomy.ControlsService
 	repositories   *pgstore.AutonomyControls
@@ -99,6 +115,13 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.listTriggerSources(w, r, actor)
 		}
+	case strings.HasPrefix(r.URL.Path, "/api/triggers/receipts/"):
+		if mutating {
+			w.Header().Set("Allow", "GET")
+			writeAPIError(w, 405, "method_not_allowed", "method not allowed")
+		} else {
+			h.getTriggerReceiptStatus(w, r, actor)
+		}
 	case strings.HasPrefix(r.URL.Path, "/api/triggers/sources/"):
 		if mutating {
 			w.Header().Set("Allow", "GET")
@@ -147,6 +170,28 @@ func (h *HTTPHandler) listTriggerSources(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	writeAPIJSON(w, 200, sources)
+}
+
+func (h *HTTPHandler) getTriggerReceiptStatus(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
+	receiptID, err := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/api/triggers/receipts/"))
+	if err != nil || !identity.ValidID(receiptID) || strings.Contains(receiptID, "/") {
+		writeAPIError(w, 400, "bad_request", "invalid receipt ID")
+		return
+	}
+	if err := h.access.tenantAdmin(r.Context(), actor, h.organizationID, auth.PermUsersManage); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	receipt, err := h.triggerBackend.GetReceiptByID(r.Context(), h.organizationID, receiptID)
+	if err != nil {
+		writeTriggerError(w, err)
+		return
+	}
+	writeAPIJSON(w, 200, triggerReceiptStatus{
+		ReceiptID: receipt.ID, SourceID: receipt.SourceID, TriggerID: receipt.TriggerID,
+		State: receipt.State, FencingEpoch: receipt.FencingEpoch, ReasonCode: receipt.ReasonCode,
+		PlanID: receipt.PlanID, RunID: receipt.RunID, CreatedAt: receipt.CreatedAt, UpdatedAt: receipt.UpdatedAt,
+	})
 }
 
 func (h *HTTPHandler) getTriggerSource(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
@@ -371,7 +416,7 @@ func writeTriggerError(w http.ResponseWriter, err error) {
 	case errors.Is(err, trigger.ErrConflict):
 		writeAPIError(w, 409, "conflict", "trigger source revision changed")
 	case errors.Is(err, trigger.ErrNotFound):
-		writeAPIError(w, 404, "not_found", "trigger source not found")
+		writeAPIError(w, 404, "not_found", "trigger resource not found")
 	default:
 		writeAPIError(w, 503, "unavailable", "trigger source service unavailable")
 	}
