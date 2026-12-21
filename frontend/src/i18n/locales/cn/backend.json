@@ -1487,6 +1487,7 @@
   "{p0}: budget reservation missing": "{p0}：缺少预算预留",
   "trusted budget keys differ from the attempt reservation": "可信预算键与尝试预留不一致",
   "run budget settlement: {p0}": "运行预算结算：{p0}",
+  "{p0}: terminal run {p1} lacks definitive outcome evidence; held capacity kept": "{p0}：已结束的运行 {p1} 缺少确定的结果证据；已保留占用的容量",
   "run engine attempt budget: incomplete configuration": "Run Engine 尝试预算：配置不完整",
   "{p0}: no action-attempt reservation": "{p0}：没有操作尝试预留",
   "{p0}: reservation command is not bound to the attempt": "{p0}：预留命令未绑定到尝试",

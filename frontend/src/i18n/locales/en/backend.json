@@ -1487,6 +1487,7 @@
   "{p0}: budget reservation missing": "{p0}: budget reservation missing",
   "trusted budget keys differ from the attempt reservation": "trusted budget keys differ from the attempt reservation",
   "run budget settlement: {p0}": "run budget settlement: {p0}",
+  "{p0}: terminal run {p1} lacks definitive outcome evidence; held capacity kept": "{p0}: terminal run {p1} lacks definitive outcome evidence; held capacity kept",
   "run engine attempt budget: incomplete configuration": "run engine attempt budget: incomplete configuration",
   "{p0}: no action-attempt reservation": "{p0}: no action-attempt reservation",
   "{p0}: reservation command is not bound to the attempt": "{p0}: reservation command is not bound to the attempt",
