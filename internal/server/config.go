@@ -356,8 +356,8 @@ func (c Config) Validate() error {
 	if c.SSO.DisableLocalLogin && c.SSO.Issuer == "" {
 		return errors.New("KUBRON_OIDC_DISABLE_LOCAL_LOGIN requires OIDC sign-in to be enabled")
 	}
-	if (c.SSO.APIAudience != "" || len(c.SSO.APIClientIDs) != 0 || len(c.SSO.APIScopes) != 0) &&
-		(c.SSO.Issuer == "" || c.SSO.APIAudience == "" || len(c.SSO.APIClientIDs) == 0 || len(c.SSO.APIScopes) == 0) {
+	if (c.SSO.APIAudience != "" || c.SSO.APITokenMode != "" || len(c.SSO.APIClientIDs) != 0 || len(c.SSO.APIScopes) != 0) &&
+		(c.SSO.Issuer == "" || c.SSO.APIAudience == "" || c.SSO.APITokenMode != "jwt" || len(c.SSO.APIClientIDs) == 0 || len(c.SSO.APIScopes) == 0) {
 		return errors.New("OIDC API authentication requires issuer, audience, allowed client IDs and required scopes")
 	}
 	if c.SSO.APIAudience != "" && c.DatabaseURL == "" {
