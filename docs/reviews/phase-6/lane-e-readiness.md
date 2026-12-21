@@ -812,3 +812,46 @@ mutate receipts, and it does not imply that an Autonomous ReceiptProcessor is cu
   checks have been executed. Added tests are source changes only, not verified passing tests.
 - No PR was opened. The feature branch is separate and the `refactor` ref was not modified by this
   work.
+
+
+## 15.12 Lane E follow-up on isolated feature branch — 2026-12-21
+
+This section supersedes earlier statements in this document about writing directly to
+`refactor`. The user subsequently directed that all implementation remain on a separate
+feature branch. No PR has been opened and no changes from this work have been written directly
+to `refactor`.
+
+- Feature branch: `feature/phase-6-lane-e-web-runtime`.
+- Current feature HEAD at this update: `7ed4966a0f4b05c585e28e6e4bc55da1d1745963`.
+- Current `refactor` HEAD at this update: `67b0ee65dcc91a4658d18084fab8ba1d61942c32`.
+- GitHub compare reports the feature branch 133 commits ahead and 22 behind current `refactor`.
+  It has not been merged or rebased onto those 22 newer commits; the original feature base remains
+  `98931982dac0f6508bfa2a788ca5e02f83d17b9c`.
+- The branch now includes protected OIDC API bearer authentication, explicit JWT validation
+  profile configuration, tenant-scoped external-user resolution, TLS enforcement for bearer
+  requests, Helm configuration/schema, and localized documentation. The SSO verifier checks the
+  configured issuer/audience/client, short token lifetime, JTI, scopes and signature; JWKS
+  rotation and provider outage cases have test coverage in source.
+- The protected Phase 6 HTTP adapter now requires stable `Idempotency-Key` values for source,
+  Kill Switch and Rollout mutations. It derives domain-separated command IDs without persisting
+  or logging the raw key, authorizes before readback, resolves Critical Audit outcomes, and
+  returns explicit `unknown` responses instead of claiming success when an outcome cannot be
+  proven. Trigger source retries compare the durable intent digest and server-owned source fields.
+  Control retries continue through the existing ControlsService and PostgreSQL event-id
+  idempotency checks; the Web adapter does not bypass the domain digest validation.
+- A successful retry uses the original durable Critical Audit intent timestamp when constructing
+  the control command, preserving the original request digest. A durable intent without a proven
+  outcome is not replayed blindly.
+- Production Autonomous receipt processing remains disabled. There is still no concrete
+  `ReceiptProcessor` because receipt-by-ID/canonical digest, trusted facts/processing verification,
+  immutable Plan BudgetRules/TimeWindowSets and same-transaction Run-level Budget reservation
+  contracts remain unresolved with their owning lanes. The production Action allowlist remains
+  empty.
+- Verification on the current HEAD: GitHub returned only the `Mirror to GitLab` workflow in
+  `queued` state and no commit status checks. The exact branch could not be checked out in the
+  execution environment, so no Go tests, race tests, vet, PostgreSQL integration/migration tests,
+  or frontend/i18n checks are claimed as passing.
+
+The branch is not ready for Lane E sign-off. Before merge/review, reconcile the 22 commits now
+ahead on `refactor`, inspect any overlapping paths, and run the complete repository validation
+suite against the final feature HEAD.
