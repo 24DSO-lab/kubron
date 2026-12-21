@@ -61,7 +61,7 @@ func TestReadCommandOutcomeNeverPromotesUnknownToSuccess(t *testing.T) {
 	}
 }
 
-func TestControlsClockReusesIntentTimeOnlyForFirstCall(t *testing.T) {
+func TestPrepareControlCommandReusesIntentTimeOnlyForFirstCall(t *testing.T) {
 	occurredAt := time.Now().UTC().Add(-time.Hour)
 	recorder := &fakeCriticalAPIRecorder{
 		intent: audit.CriticalIntent{EventID: "event-1", OrgID: "org-1", OccurredAt: occurredAt},
