@@ -157,6 +157,13 @@ func newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg *pgstore.Store, 
 		return nil, err
 	}
 	resolver := planidentity.NewResolver(webWorkerSnapshots{pg: pg}, trusted, owners, grants)
+	dispatchTrust := composition.Trust
+	if composition.DispatchGuard != nil {
+		dispatchTrust = webDispatchTrustResolver{
+			deploymentID: composition.DeploymentID, guard: composition.DispatchGuard,
+			identities: resolver, autonomous: composition.Trust,
+		}
+	}
 	clients := planidentity.NewClientProvider(manager, broker, trusted)
 	reviewer := engineReviewer(planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients))
 	if wrapReviewer != nil {
@@ -165,6 +172,6 @@ func newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg *pgstore.Store, 
 	return buildRunRuntime(runRuntimeParts{
 		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: recorder,
 		Catalog: catalog, KubernetesRBAC: reviewer,
-		Boundary: composition.Boundary, Trust: composition.Trust, Budget: composition.Budget, AutonomousEvidence: composition.AutonomousEvidence,
+		Boundary: composition.Boundary, Trust: dispatchTrust, Budget: composition.Budget, AutonomousEvidence: composition.AutonomousEvidence,
 	}, registry, tuning)
 }
