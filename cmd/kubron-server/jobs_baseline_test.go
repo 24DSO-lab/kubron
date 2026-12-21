@@ -36,7 +36,7 @@ func TestBaselineRetentionFromEnv(t *testing.T) {
 	}
 }
 
-type testMaintenanceJobLocker struct{}
+type testMaintenanceJobLocker struct{ id string }
 
 func (testMaintenanceJobLocker) Acquire(context.Context) bool { return true }
 func (testMaintenanceJobLocker) Release()                     {}
@@ -44,8 +44,8 @@ func (testMaintenanceJobLocker) Release()                     {}
 var _ jobs.Locker = testMaintenanceJobLocker{}
 
 func TestAppendExtraJobsRespectsExplicitAndOptOutLocks(t *testing.T) {
-	maintenance := testMaintenanceJobLocker{}
-	dedicated := testMaintenanceJobLocker{}
+	maintenance := testMaintenanceJobLocker{id: "maintenance"}
+	dedicated := testMaintenanceJobLocker{id: "dedicated"}
 	defaultJob := &jobs.Job{Name: "default"}
 	dedicatedJob := &jobs.Job{Name: "dedicated", Lock: dedicated}
 	shortLockJob := &jobs.Job{Name: "short-lock", NoDefaultLock: true}
