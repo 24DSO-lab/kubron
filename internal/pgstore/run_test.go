@@ -21,7 +21,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
-
 func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string) (plan.Plan, plan.OwnerScope, string) {
 	t.Helper()
 	ctx := context.Background()
