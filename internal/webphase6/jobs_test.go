@@ -16,9 +16,9 @@ import (
 )
 
 type testInboxScannerLock struct {
-	held          bool
-	acquireCalls  int
-	releaseCalls  int
+	held         bool
+	acquireCalls int
+	releaseCalls int
 }
 
 func (l *testInboxScannerLock) Acquire(context.Context) bool {
@@ -104,15 +104,15 @@ func newTestInboxWorker(lock *testInboxScannerLock) *trigger.Worker {
 	}
 	mappingDigest, _ := source.MappingDigest()
 	receipt := trigger.Receipt{
-		ID: trigger.ReceiptID("org-1", "source-1", "trigger-1"),
+		ID:             trigger.ReceiptID("org-1", "source-1", "trigger-1"),
 		OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
 		PayloadDigest: "sha256:" + strings.Repeat("a", 64),
-		SourceType: source.SourceType, KeyID: source.KeyID, SourceRevision: source.Revision,
+		SourceType:    source.SourceType, KeyID: source.KeyID, SourceRevision: source.Revision,
 		MappingDigest: mappingDigest, SourcePrincipal: principal, SourceMutationID: source.MutationID,
 		SourceAuditID: source.LastAuditEventID, SourcePrincipalAuditID: "principal-audit-1",
 		EventType: "event.created", EventVersion: "v1", ObservedAt: now.Add(-30 * time.Second),
 		TargetReference: trigger.TargetReference{Reference: "opaque-target-reference"},
-		CorrelationID: "corr-1", State: trigger.ReceiptProcessing, CreatedAt: now.Add(-20 * time.Second),
+		CorrelationID:   "corr-1", State: trigger.ReceiptProcessing, CreatedAt: now.Add(-20 * time.Second),
 		UpdatedAt: now.Add(-10 * time.Second), LeaseOwner: "worker-1", LeaseUntil: now.Add(time.Minute),
 		FencingEpoch: 1,
 	}
@@ -122,8 +122,8 @@ func newTestInboxWorker(lock *testInboxScannerLock) *trigger.Worker {
 	store := &testInboxStore{receipt: receipt}
 	processor := &testInboxProcessor{lock: lock}
 	return &trigger.Worker{
-		Ingress: &trigger.Ingress{Registry: testInboxRegistry{source: source}, Inbox: store},
-		Pending: testInboxPending{candidate: pendingReceipt},
+		Ingress:   &trigger.Ingress{Registry: testInboxRegistry{source: source}, Inbox: store},
+		Pending:   testInboxPending{candidate: pendingReceipt},
 		Processor: processor, WorkerID: "worker-1", Lease: time.Minute, BatchSize: 1,
 	}
 }

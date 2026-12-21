@@ -15,7 +15,7 @@ import (
 func TestTriggerReceiptStatusJSONIsMinimal(t *testing.T) {
 	status := triggerReceiptStatus{
 		ReceiptID: "trg_0123456789abcdef0123456789abcdef",
-		SourceID: "source-1", TriggerID: "trigger-1", State: trigger.ReceiptCompleted,
+		SourceID:  "source-1", TriggerID: "trigger-1", State: trigger.ReceiptCompleted,
 		FencingEpoch: 2, PlanID: "plan-1", RunID: "run-1",
 		CreatedAt: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC),
 		UpdatedAt: time.Date(2026, 12, 21, 0, 1, 0, 0, time.UTC),

@@ -31,30 +31,30 @@ const controlsBodyLimit = 64 << 10
 // contract. It excludes the signed envelope, target reference, payload digest and
 // all source credentials/public-key material.
 type triggerReceiptStatus struct {
-	ReceiptID   string               `json:"receiptId"`
-	SourceID    string               `json:"sourceId"`
-	TriggerID   string               `json:"triggerId"`
-	State       trigger.ReceiptState `json:"state"`
-	FencingEpoch uint64              `json:"fencingEpoch"`
-	ReasonCode  string               `json:"reasonCode,omitempty"`
-	PlanID      string               `json:"planId,omitempty"`
-	RunID       string               `json:"runId,omitempty"`
-	CreatedAt   time.Time            `json:"createdAt"`
-	UpdatedAt   time.Time            `json:"updatedAt"`
+	ReceiptID    string               `json:"receiptId"`
+	SourceID     string               `json:"sourceId"`
+	TriggerID    string               `json:"triggerId"`
+	State        trigger.ReceiptState `json:"state"`
+	FencingEpoch uint64               `json:"fencingEpoch"`
+	ReasonCode   string               `json:"reasonCode,omitempty"`
+	PlanID       string               `json:"planId,omitempty"`
+	RunID        string               `json:"runId,omitempty"`
+	CreatedAt    time.Time            `json:"createdAt"`
+	UpdatedAt    time.Time            `json:"updatedAt"`
 }
 
 type HTTPHandler struct {
-	controls       *autonomy.ControlsService
-	controlsFactory func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.ControlsService, error)
-	repositories   *pgstore.AutonomyControls
-	criticalAudit  audit.CriticalRecorder
-	access         *webControlsAccess
-	guard          *server.Guard
-	deploymentID   string
-	organizationID string
+	controls            *autonomy.ControlsService
+	controlsFactory     func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.ControlsService, error)
+	repositories        *pgstore.AutonomyControls
+	criticalAudit       audit.CriticalRecorder
+	access              *webControlsAccess
+	guard               *server.Guard
+	deploymentID        string
+	organizationID      string
 	auditOrganizationID string
-	triggerManager *trigger.RegistryManager
-	triggerBackend *pgstore.TriggerBackend
+	triggerManager      *trigger.RegistryManager
+	triggerBackend      *pgstore.TriggerBackend
 }
 
 func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) *HTTPHandler {
@@ -647,9 +647,9 @@ func decodeBody(w http.ResponseWriter, r *http.Request, target any) error {
 }
 
 type commandStatus struct {
-	CommandID  string                `json:"commandId"`
-	State      string                `json:"state"`
-	ReasonCode string                `json:"reasonCode,omitempty"`
+	CommandID  string `json:"commandId"`
+	State      string `json:"state"`
+	ReasonCode string `json:"reasonCode,omitempty"`
 }
 
 func (h *HTTPHandler) readCommandOutcome(w http.ResponseWriter, r *http.Request, eventID string) (audit.CriticalOutcome, bool) {

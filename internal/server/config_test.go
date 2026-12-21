@@ -37,13 +37,13 @@ func TestLoadConfigOIDC(t *testing.T) {
 
 func TestLoadConfigNativeAPIBearerRequiresPostgresAndCompleteOIDCSettings(t *testing.T) {
 	values := map[string]string{
-		"KUBRON_PUBLIC_URL": "https://kubron.example.test",
-		"KUBRON_OIDC_ISSUER": "https://id.example.test",
-		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
-		"KUBRON_OIDC_API_AUDIENCE": "https://kubron.example.test/api",
+		"KUBRON_PUBLIC_URL":          "https://kubron.example.test",
+		"KUBRON_OIDC_ISSUER":         "https://id.example.test",
+		"KUBRON_OIDC_CLIENT_ID":      "kubron-web",
+		"KUBRON_OIDC_API_AUDIENCE":   "https://kubron.example.test/api",
 		"KUBRON_OIDC_API_TOKEN_MODE": "jwt",
 		"KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop",
-		"KUBRON_OIDC_API_SCOPES": "kubron.read",
+		"KUBRON_OIDC_API_SCOPES":     "kubron.read",
 	}
 	if _, err := LoadConfig(nil, env(values), io.Discard); err == nil {
 		t.Fatal("API bearer authentication must require PostgreSQL")

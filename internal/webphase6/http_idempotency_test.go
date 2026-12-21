@@ -14,14 +14,18 @@ import (
 )
 
 type fakeCriticalAPIRecorder struct {
-	intent       audit.CriticalIntent
-	outcome      audit.CriticalOutcome
-	intentErr    error
-	outcomeErr   error
+	intent     audit.CriticalIntent
+	outcome    audit.CriticalOutcome
+	intentErr  error
+	outcomeErr error
 }
 
-func (f *fakeCriticalAPIRecorder) AppendIntent(context.Context, audit.CriticalIntent) error { return nil }
-func (f *fakeCriticalAPIRecorder) AppendOutcome(context.Context, audit.CriticalOutcome) error { return nil }
+func (f *fakeCriticalAPIRecorder) AppendIntent(context.Context, audit.CriticalIntent) error {
+	return nil
+}
+func (f *fakeCriticalAPIRecorder) AppendOutcome(context.Context, audit.CriticalOutcome) error {
+	return nil
+}
 func (f *fakeCriticalAPIRecorder) GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error) {
 	return f.outcome, f.outcomeErr
 }
@@ -64,7 +68,7 @@ func TestReadCommandOutcomeNeverPromotesUnknownToSuccess(t *testing.T) {
 func TestPrepareControlCommandReusesIntentTimeOnlyForFirstCall(t *testing.T) {
 	occurredAt := time.Now().UTC().Add(-time.Hour)
 	recorder := &fakeCriticalAPIRecorder{
-		intent: audit.CriticalIntent{EventID: "event-1", OrgID: "org-1", OccurredAt: occurredAt},
+		intent:  audit.CriticalIntent{EventID: "event-1", OrgID: "org-1", OccurredAt: occurredAt},
 		outcome: audit.CriticalOutcome{Result: audit.CriticalSucceeded},
 	}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
@@ -89,7 +93,7 @@ func TestPrepareControlCommandTreatsMissingIntentAsNewCommand(t *testing.T) {
 
 func TestPrepareControlCommandDoesNotReplayIntentWithoutOutcome(t *testing.T) {
 	recorder := &fakeCriticalAPIRecorder{
-		intent: audit.CriticalIntent{EventID: "event-1", OrgID: "org-1", OccurredAt: time.Now().Add(-time.Minute)},
+		intent:     audit.CriticalIntent{EventID: "event-1", OrgID: "org-1", OccurredAt: time.Now().Add(-time.Minute)},
 		outcomeErr: audit.ErrCriticalNotFound,
 	}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
@@ -101,7 +105,7 @@ func TestPrepareControlCommandDoesNotReplayIntentWithoutOutcome(t *testing.T) {
 
 func TestPrepareControlCommandBlocksKnownFailedAndUnknownOutcomes(t *testing.T) {
 	for _, tc := range []struct {
-		name string
+		name   string
 		result audit.CriticalResult
 		status int
 	}{

@@ -24,7 +24,7 @@ func NewInboxJob(worker *trigger.Worker, lock jobs.Locker, logf func(string, ...
 		return nil
 	}
 	return &jobs.Job{
-		Name:  "trigger inbox",
+		Name:          "trigger inbox",
 		Every:         inboxWorkerInterval,
 		NoDefaultLock: true,
 		Logf:          logf,

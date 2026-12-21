@@ -1516,5 +1516,11 @@
   "apiAuthenticationResponseWasAlreadyWritten": "Ответ API-аутентификации уже был отправлен",
   "phase6DispatchCompositionRequiresPostgresql": "Композиция dispatch Фазы 6 требует PostgreSQL",
   "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Организация аудита Фазы 6 должна совпадать с организацией PostgreSQL сервера",
-  "trailingJsonData": "лишние данные после JSON"
+  "trailingJsonData": "лишние данные после JSON",
+  "external identity lookup unavailable": "поиск внешней идентичности недоступен",
+  "bearer authentication is unavailable": "аутентификация Bearer недоступна",
+  "OIDC API authentication requires issuer, audience, allowed client IDs and required scopes": "Для аутентификации OIDC API необходимы issuer, audience, разрешённые client ID и обязательные scopes",
+  "OIDC API bearer authentication requires PostgreSQL for server-owned principal resolution": "Для аутентификации OIDC API Bearer требуется PostgreSQL для разрешения субъектов, принадлежащих серверу",
+  "bearer authentication requires HTTPS": "Для аутентификации Bearer требуется HTTPS",
+  "OIDC API access token is invalid": "Токен доступа OIDC API недействителен"
 }

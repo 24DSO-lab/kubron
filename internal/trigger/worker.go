@@ -50,12 +50,12 @@ func (e *PermanentError) Unwrap() error { return e.Cause }
 // records only a completed Plan/Run handoff. Any ambiguous/transient processor outcome
 // leaves the lease to expire so a later worker can read back the same stable keys.
 type Worker struct {
-	Ingress         *Ingress
-	Pending         PendingInbox
-	Processor       ReceiptProcessor
-	WorkerID        string
-	Lease           time.Duration
-	BatchSize       int
+	Ingress   *Ingress
+	Pending   PendingInbox
+	Processor ReceiptProcessor
+	WorkerID  string
+	Lease     time.Duration
+	BatchSize int
 }
 
 // ClaimedReceipt is an opaque handoff between the short scanner phase and the
@@ -191,4 +191,3 @@ func (w *Worker) Tick(ctx context.Context) (int, error) {
 	}
 	return w.ProcessClaimed(ctx, batch)
 }
-

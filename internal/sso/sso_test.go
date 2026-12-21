@@ -263,7 +263,7 @@ func (f *fakeIDP) accessTokenWithKey(t *testing.T, key *rsa.PrivateKey, keyID, t
 	t.Helper()
 	signer, err := jose.NewSigner(
 		jose.SigningKey{Algorithm: jose.RS256, Key: key},
-		(&jose.SignerOptions{}).WithType(typ).WithHeader("kid", keyID),
+		(&jose.SignerOptions{}).WithType(jose.ContentType(typ)).WithHeader("kid", keyID),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -390,7 +390,7 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
 		APIAudience: "https://kubron.example.test/api", APITokenMode: "jwt",
 		APIClientIDs: []string{"kubron-desktop"},
-		APIScopes: []string{"kubron.read", "kubron.write"},
+		APIScopes:    []string{"kubron.read", "kubron.write"},
 	}
 	p, err := NewProvider(cfg)
 	if err != nil {
@@ -514,7 +514,7 @@ func TestVerifyAccessTokenDistinguishesJWKSOutage(t *testing.T) {
 
 func TestLoadConfigRequiresCompleteAPIAuthenticationSettings(t *testing.T) {
 	base := map[string]string{
-		"KUBRON_OIDC_ISSUER": "https://id.example.test",
+		"KUBRON_OIDC_ISSUER":    "https://id.example.test",
 		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
 	}
 	for _, tc := range []struct {
@@ -540,12 +540,12 @@ func TestLoadConfigRequiresCompleteAPIAuthenticationSettings(t *testing.T) {
 		})
 	}
 	cfg := map[string]string{
-		"KUBRON_OIDC_ISSUER": "https://id.example.test",
-		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
-		"KUBRON_OIDC_API_AUDIENCE": "kubron-api",
+		"KUBRON_OIDC_ISSUER":         "https://id.example.test",
+		"KUBRON_OIDC_CLIENT_ID":      "kubron-web",
+		"KUBRON_OIDC_API_AUDIENCE":   "kubron-api",
 		"KUBRON_OIDC_API_TOKEN_MODE": "jwt",
 		"KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop",
-		"KUBRON_OIDC_API_SCOPES": "kubron.read kubron.write",
+		"KUBRON_OIDC_API_SCOPES":     "kubron.read kubron.write",
 	}
 	if got, err := LoadConfig(func(k string) string { return cfg[k] }); err != nil ||
 		got.APIAudience != "kubron-api" || got.APITokenMode != "jwt" || len(got.APIClientIDs) != 1 || len(got.APIScopes) != 2 {
