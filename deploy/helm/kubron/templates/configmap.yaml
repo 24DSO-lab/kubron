@@ -49,6 +49,15 @@ data:
   {{- end }}
   KUBRON_OIDC_DEFAULT_ROLE: {{ .Values.sso.defaultRole | quote }}
   KUBRON_OIDC_AUTO_CREATE: {{ .Values.sso.autoCreate | toString | quote }}
+  {{- $apiConfigured := or .Values.sso.apiAudience (or (gt (len .Values.sso.apiClientIds) 0) (gt (len .Values.sso.apiScopes) 0)) }}
+  {{- if $apiConfigured }}
+  {{- if not (and .Values.sso.apiAudience (gt (len .Values.sso.apiClientIds) 0) (gt (len .Values.sso.apiScopes) 0)) }}
+  {{- fail "sso.apiAudience, sso.apiClientIds and sso.apiScopes must be configured together" }}
+  {{- end }}
+  KUBRON_OIDC_API_AUDIENCE: {{ .Values.sso.apiAudience | quote }}
+  KUBRON_OIDC_API_CLIENT_IDS: {{ join "," .Values.sso.apiClientIds | quote }}
+  KUBRON_OIDC_API_SCOPES: {{ join " " .Values.sso.apiScopes | quote }}
+  {{- end }}
   {{- if .Values.sso.linkExisting }}
   KUBRON_OIDC_LINK_EXISTING: "1"
   {{- end }}
