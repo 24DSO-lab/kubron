@@ -143,6 +143,16 @@ func lessTimeWindowRule(a, b TimeWindowRule) bool {
 	return canonicalTimeWindowRule(a) < canonicalTimeWindowRule(b)
 }
 
+// LessBudgetRule exposes the canonical total order used by policy evaluation and Plan digests.
+func LessBudgetRule(a, b BudgetRule) bool { return lessBudgetRule(a, b) }
+
+// LessTimeWindowRule exposes the canonical total order used by policy evaluation and Plan digests.
+// Days must already be sorted.
+func LessTimeWindowRule(a, b TimeWindowRule) bool { return lessTimeWindowRule(a, b) }
+
+// LessTimeWindowSet exposes the canonical ordering of two already-canonicalized time-window sets.
+func LessTimeWindowSet(a, b []TimeWindowRule) bool { return lessTimeWindowSet(a, b) }
+
 // lessTimeWindowSet orders two sets of already-sorted rules element by element,
 // then by length. The historical order compared only the first element, so the
 // sets that were distinguishable by it keep their position.
