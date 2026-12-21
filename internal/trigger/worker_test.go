@@ -30,6 +30,36 @@ func acceptWorkerFixture(t *testing.T, now time.Time) (*Ingress, *testInbox) {
 	return ingress, inbox
 }
 
+func TestWorkerSeparatesShortClaimPhaseFromReceiptHandoff(t *testing.T) {
+	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
+	called := 0
+	worker := Worker{Ingress: ingress, Pending: inbox, Renewer: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10,
+		Processor: receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
+			called++
+			return Handoff{PlanID: "plan-1", PlanDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", RunID: "run-1"}, nil
+		})}
+
+	batch, err := worker.ClaimPending(context.Background())
+	if err != nil {
+		t.Fatalf("ClaimPending: %v", err)
+	}
+	if called != 0 {
+		t.Fatal("claim phase must not invoke the Plan/Run processor")
+	}
+	receipt, err := inbox.Get(context.Background(), "org-1", "source-1", "event-1")
+	if err != nil || receipt.State != ReceiptProcessing {
+		t.Fatalf("claim phase must leave a durable processing lease: %+v, %v", receipt, err)
+	}
+	processed, err := worker.ProcessClaimed(context.Background(), batch)
+	if err != nil || processed != 1 || called != 1 {
+		t.Fatalf("ProcessClaimed = (%d, %v), processor calls=%d", processed, err, called)
+	}
+	receipt, err = inbox.Get(context.Background(), "org-1", "source-1", "event-1")
+	if err != nil || receipt.State != ReceiptCompleted {
+		t.Fatalf("handoff did not complete the receipt: %+v, %v", receipt, err)
+	}
+}
+
 func TestWorkerCompletesOnlyVerifiedReceiptHandoff(t *testing.T) {
 	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
 	called := 0
