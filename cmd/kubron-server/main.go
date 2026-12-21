@@ -285,7 +285,7 @@ func main() {
 		if err != nil {
 			fatal("configuration", err)
 		}
-		go jobs.Run(ctx, maintenanceJobs(pgStore, sessionBackend, cfg.AuditRetention, blRetention, readinessJob, incidentJob, phase6Handler.CriticalAuditJob(log.Printf))...)
+		go jobs.Run(ctx, maintenanceJobs(pgStore, sessionBackend, cfg.AuditRetention, blRetention, readinessJob, incidentJob, phase6Handler.CriticalAuditJob(logf))...)
 	} else {
 		for _, j := range []*jobs.Job{readinessJob, incidentJob} {
 			if j != nil {
