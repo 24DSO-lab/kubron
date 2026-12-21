@@ -115,7 +115,7 @@ def main() -> None:
                 "displayName": "Killercoda Demo Cluster",
                 "icon": "",
                 "color": "",
-                "environment": "Demo",
+                "environment": "dev",
                 "defaultNamespace": "default",
                 "contextName": "killercoda",
             },
