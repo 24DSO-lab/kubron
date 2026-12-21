@@ -174,7 +174,13 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 		t.Fatal(err)
 	}
 	cfg := DispatchBoundaryConfig{AuditTrust: ctlAuditTrust, Plans: plans, Budgets: s.BudgetRepositories()}
-	committed, err := plans.GetPlan(context.Background(), owner, "plan-pg-fixture")
+	// AutonomousService assigns the committed Plan identity; resolve it from the durable
+	// Run instead of assuming the ordinary manual fixture's deterministic ID.
+	var planID string
+	if err := s.pool.QueryRow(context.Background(), `SELECT plan_id FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&planID); err != nil {
+		t.Fatalf("read E2E Run Plan ID: %v", err)
+	}
+	committed, err := plans.GetPlan(context.Background(), owner, planID)
 	if err != nil {
 		t.Fatal(err)
 	}
