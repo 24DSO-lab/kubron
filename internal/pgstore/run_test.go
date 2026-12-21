@@ -454,7 +454,7 @@ func TestPostgresCancelAndClaimShareRunSerializationBoundary(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("run-cancel-race"))
 	owner, runID, stepID := insertRunFixture(t, s)
-	second, err := Open(context.Background(), mustTestDatabaseURL(t), s.keys)
+	second, err := Open(context.Background(), mustTestDatabaseURL(t, s), s.keys)
 	if err != nil {
 		t.Fatal(err)
 	}
