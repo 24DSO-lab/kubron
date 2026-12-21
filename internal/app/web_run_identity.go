@@ -70,10 +70,17 @@ func (r webWorkerAuthorizationOwners) ResolveTargetFacts(ctx context.Context, re
 // and credential services used by the broker. The production execution allowlist remains empty.
 func NewWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
 	identities *identity.Service, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	return NewWebPlanBoundRunRuntimeWithComposition(pg, catalog, broker, identities, tuning, RunRuntimeComposition{})
+}
+
+// NewWebPlanBoundRunRuntimeWithComposition injects the server-owned Phase 6 dispatch boundary
+// without changing the existing Web identity/credential composition.
+func NewWebPlanBoundRunRuntimeWithComposition(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
+	identities *identity.Service, tuning RunRuntimeTuning, composition RunRuntimeComposition) (*RunRuntime, error) {
 	if pg == nil || catalog == nil || broker == nil || identities == nil {
 		return nil, errors.New("run engine runtime: PostgreSQL, catalog, credential broker and identity service are required")
 	}
-	return newWebPlanBoundRunRuntime(pg, catalog, broker, identities, production.Production(), tuning)
+	return newWebPlanBoundRunRuntimeWithComposition(pg, catalog, broker, identities, production.Production(), tuning, composition)
 }
 
 type webPlanBoundCredentialBroker interface {
@@ -83,11 +90,16 @@ type webPlanBoundCredentialBroker interface {
 
 func newWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
 	identities *identity.Service, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	return newWebPlanBoundRunRuntimeWithComposition(pg, catalog, broker, identities, registry, tuning, RunRuntimeComposition{})
+}
+
+func newWebPlanBoundRunRuntimeWithComposition(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
+	identities *identity.Service, registry *production.Registry, tuning RunRuntimeTuning, composition RunRuntimeComposition) (*RunRuntime, error) {
 	if pg == nil {
 		return nil, errors.New("run engine runtime: a required production dependency is missing")
 	}
-	return newWebPlanBoundRunRuntimeWithDependencies(pg, catalog, broker, identities, registry,
-		k8s.NewManager(), pg.CriticalRecorder(), nil, tuning)
+	return newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg, catalog, broker, identities, registry,
+		k8s.NewManager(), pg.CriticalRecorder(), nil, tuning, composition)
 }
 
 // newWebPlanBoundRunRuntimeWithDependencies is the package-private composition seam for
@@ -98,6 +110,14 @@ func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actio
 	broker webPlanBoundCredentialBroker, identities *identity.Service, registry *production.Registry,
 	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder,
 	wrapReviewer func(engineReviewer) engineReviewer, tuning RunRuntimeTuning) (*RunRuntime, error) {
+	return newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg, catalog, broker, identities, registry,
+		manager, recorder, wrapReviewer, tuning, RunRuntimeComposition{})
+}
+
+func newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg *pgstore.Store, catalog *actioncatalog.Catalog,
+	broker webPlanBoundCredentialBroker, identities *identity.Service, registry *production.Registry,
+	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder,
+	wrapReviewer func(engineReviewer) engineReviewer, tuning RunRuntimeTuning, composition RunRuntimeComposition) (*RunRuntime, error) {
 	if pg == nil || catalog == nil || broker == nil || identities == nil || registry == nil || manager == nil || recorder == nil {
 		return nil, errors.New("run engine runtime: a required production dependency is missing")
 	}
@@ -145,5 +165,6 @@ func newWebPlanBoundRunRuntimeWithDependencies(pg *pgstore.Store, catalog *actio
 	return buildRunRuntime(runRuntimeParts{
 		Mode: "web", Runs: runs, Plans: plans, Facts: facts, Audit: recorder,
 		Catalog: catalog, KubernetesRBAC: reviewer,
+		Boundary: composition.Boundary, Trust: composition.Trust, Budget: composition.Budget, AutonomousEvidence: composition.AutonomousEvidence,
 	}, registry, tuning)
 }
