@@ -17,8 +17,8 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
-	"github.com/24DSO-lab/kubron/internal/trigger"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 
