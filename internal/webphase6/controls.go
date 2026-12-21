@@ -162,7 +162,7 @@ func NewControlsService(pg *pgstore.Store, deploymentID, auditOrganizationID str
 }
 
 // NewControlsServiceWithIDs composes the same trusted dependencies while allowing the Web
-// adapter to supply a stable per-command ID generator for HTTP idempotency.
+// adapter to supply a stable per-command ID generator and original-intent clock for HTTP retries.
 func NewControlsServiceWithIDs(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string,
 	ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 	if pg == nil || !identity.ValidID(deploymentID) || auditOrganizationID == "" || auditOrganizationID != pg.OrgID() {
