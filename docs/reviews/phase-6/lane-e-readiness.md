@@ -569,6 +569,10 @@ Already connected on `refactor`:
   and included in the existing PostgreSQL maintenance job group. The reconciliation reads durable
   intent/history and never changes the Kill Switch state.
 - The existing production Action allowlist remains empty.
+- Manual dispatch trust is now composed in `app.webDispatchTrustResolver` from the existing
+  `planidentity.Resolver` and Lane C `DispatchGuard`; it resolves the exact committed target/identity,
+  requires one unambiguous Profile reference, and passes the resulting Controls proof into the same
+  D-owned atomic boundary. Autonomous Plans continue to delegate to the Lane D resolver.
 
 Important limitations — the current code is not yet a complete Autonomous Web Runtime:
 
