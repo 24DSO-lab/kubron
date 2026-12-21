@@ -29,8 +29,8 @@ import (
 // RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
 // configuration: nothing here can widen what the runtime is allowed to execute.
 // RunRuntimeComposition contains the Phase 6 server-owned dispatch dependencies. The
-// application package accepts interfaces only; autonomy policy and controls composition stay
-// in the dedicated Web Runtime package.
+// application package receives the server-owned guard and repository ports; policy and Controls
+// construction stays in the dedicated Web Runtime package.
 type RunRuntimeComposition struct {
 	DeploymentID       string
 	DispatchGuard      *autonomy.DispatchGuard
