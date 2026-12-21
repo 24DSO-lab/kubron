@@ -892,3 +892,42 @@ PostgreSQL integration tests, race tests and HA E2E were cancelled when a newer 
 ADR-0075 on the same branch; they are not claimed as passed.
 
 - Receipt processing completes as soon as the stable receipt/idempotency keys resolve to one durable Plan/Run handoff. The receipt lease is not held or renewed for the lifetime of the Run; the existing Run Engine owns execution, recovery and terminal state independently.
+
+
+## 15.13 Current integration and verification — 2026-12-21
+
+This section supersedes the earlier branch/ADR status notes above.
+
+- Feature branch: `feature/phase-6-lane-e-web-runtime`.
+- Feature HEAD before this readiness-note commit: `1e52e7151790df413836c1fc8f93683f5159bf03`.
+- Current `refactor` HEAD: `67b0ee65dcc91a4658d18084fab8ba1d61942c32`.
+- GitHub compare: feature branch is 144 commits ahead and 0 behind; 35 paths differ. The current `refactor` history is an ancestor of the feature branch. No PR was opened and no implementation was written directly to `refactor`.
+- The GitHub `Mirror to GitLab` workflow completed successfully (run 6211). This is mirror evidence only: no Go/test/CI status checks were reported for the feature HEAD.
+
+### Native API authentication
+
+ADR-0075's server-side Bearer path is implemented on this branch. The API verifier accepts only the explicitly configured `jwt` profile and requires a signed `at+jwt` access token, exact configured issuer and single audience, allowlisted `client_id`, configured scopes, `jti`, bounded `iat`/`nbf`/`exp`, and a signature verified against the current OIDC JWKS. Bearer requests require HTTPS (direct TLS or a configured trusted TLS-terminating proxy). The issuer+subject pair is resolved to an existing active user in the current PostgreSQL organization; there is no auto-create, email/name linking, or role/tenant trust from token claims.
+
+This release does **not** implement introspection or an online per-token JTI revocation list. IdP access-token revocation is therefore bounded by the enforced five-minute token lifetime; disabling/unmapping the local user is checked on every API request. An IdP that requires opaque tokens or online introspection is not supported by this profile and must remain disabled until that mode is implemented.
+
+### Mutation idempotency and inbox scheduling
+
+- Source, Kill Switch and Rollout mutations require a stable `Idempotency-Key`; corresponding GET routes can read back the durable Critical Audit outcome using the same key. The raw key is reduced to domain-separated deterministic IDs and is not stored or logged.
+- Control retries reuse the original durable intent timestamp so the ControlsService sees the same intent. A known failed/unknown outcome, or an intent without a proven outcome, is not replayed. A successful outcome is resolved through the domain service and event-ID repository readback; digest conflicts are not promoted to success.
+- Trigger source retries compare the durable intent digest, actor, resource, revision and server-owned source fields. A committed source whose audit outcome cannot be proven remains `unknown`.
+- `NewInboxJob` separates the short candidate/claim phase from receipt processing. Its dedicated `TriggerInboxJobsKey` advisory lock is released before `ProcessClaimed`; `NoDefaultLock` prevents the generic maintenance lock from being held for the inbox job's lifetime. Tests exercise the lock boundary and durable receipt handoff.
+- Production Trigger ingress and the inbox job remain **disabled** in `main`: no receipt is accepted until the trusted Autonomous facts resolver, Run processing verifier and same-transaction Budget reservation contract can be composed. This avoids accumulating accepted receipts that cannot safely produce a Plan/Run handoff.
+
+### Remaining Lane E dependencies
+
+1. A concrete trusted `AutonomousFactsResolver` and `AutonomousProcessingVerifier` must be supplied by their owning lanes; Web composition must not fabricate target, principal, mapping or processing facts.
+2. Plan `BudgetRules` and `TimeWindowSets` need an immutable canonical representation owned by the Plan/Policy lanes.
+3. Run-level Budget reservation must be committed atomically with the Run's durable processing state; no Web-side second reservation or external Action retry is permitted.
+4. The production `ReceiptProcessor` and its server-owned processor identity remain unwired until those contracts are available. Receipt observation by tenant-scoped receipt ID is implemented, but it does not imply processing readiness.
+5. The production Action allowlist remains empty. Unknown Run/Action outcomes remain unknown; no blind external retry was added.
+
+### Verification status
+
+No Go tests, race tests, `go vet`, PostgreSQL multi-connection/HA tests, migration tests, frontend tests, type-check, build, or i18n checks have been executed against this feature HEAD. The uploaded ZIP predates the current feature branch and cannot validate this tree. The Mirror to GitLab workflow succeeded, but no repository CI checks were reported. Added tests are not claimed as passing.
+
+Lane E is not ready for sign-off until the missing owner contracts are integrated and the full repository validation suite passes against the final feature HEAD.
