@@ -331,10 +331,24 @@ func main() {
 		}),
 	}
 	if pgStore != nil {
-		triggerBackend := pgStore.TriggerBackend()
-		triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}
-		handlerOptions = append(handlerOptions, server.WithTriggerIngress(triggerIngress))
 		handlerOptions = append(handlerOptions, server.WithPhase6Handler(phase6Handler))
+		// Do not accept durable Trigger receipts until the trusted AutonomousFactsResolver,
+		// Run processing verifier and same-transaction Budget reservation contract are composed.
+		// The inbox worker adapter is ready, but a nil processor must fail closed at ingress.
+		var receiptProcessor trigger.ReceiptProcessor
+		if receiptProcessor != nil {
+			triggerBackend := pgStore.TriggerBackend()
+			triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}
+			handlerOptions = append(handlerOptions, server.WithTriggerIngress(triggerIngress))
+			worker := &trigger.Worker{
+				Ingress: triggerIngress, Pending: triggerBackend, Processor: receiptProcessor,
+				WorkerID: cfg.DeploymentID, Lease: 2 * time.Minute, BatchSize: 10,
+			}
+			inboxJob := webphase6.NewInboxJob(worker, pgStore.Leader(pgstore.TriggerInboxJobsKey), logf)
+			extraJobs = append(extraJobs, inboxJob)
+		} else {
+			logf("trigger ingress and inbox processing disabled: trusted autonomous processing dependencies are incomplete")
+		}
 	}
 	if oidcProvider != nil {
 		handlerOptions = append(handlerOptions, server.WithSSO(oidcProvider, ssoFlowKey, cfg.PublicURL,
