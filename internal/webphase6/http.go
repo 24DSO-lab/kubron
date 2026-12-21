@@ -45,7 +45,7 @@ type triggerReceiptStatus struct {
 
 type HTTPHandler struct {
 	controls       *autonomy.ControlsService
-	controlsFactory func(autonomy.IDGenerator) (*autonomy.ControlsService, error)
+	controlsFactory func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.ControlsService, error)
 	repositories   *pgstore.AutonomyControls
 	criticalAudit  audit.CriticalRecorder
 	access         *webControlsAccess
@@ -71,10 +71,10 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	h.criticalAudit = pg.CriticalRecorder()
 	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: h.criticalAudit}
 	h.repositories = pg.AutonomyControls()
-	h.controlsFactory = func(ids autonomy.IDGenerator) (*autonomy.ControlsService, error) {
-		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids)
+	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
+		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)
 	}
-	if controls, err := h.controlsFactory(nil); err == nil {
+	if controls, err := h.controlsFactory(nil, nil); err == nil {
 		h.controls = controls
 	}
 	return h
