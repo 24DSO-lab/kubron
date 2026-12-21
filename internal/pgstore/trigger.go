@@ -743,8 +743,8 @@ func (b *TriggerBackend) Renew(ctx context.Context, orgID, sourceID, triggerID, 
 	if err != nil {
 		return trigger.Receipt{}, trigger.ErrUnavailable
 	}
-	defer tx.Rollback(context.Background())
-	event, snapshot, err := loadTriggerInbox(ctx, tx, orgID, sourceID, triggerID, false)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	_, snapshot, err := loadTriggerInbox(ctx, tx, orgID, sourceID, triggerID, false)
 	if err != nil {
 		return trigger.Receipt{}, err
 	}
