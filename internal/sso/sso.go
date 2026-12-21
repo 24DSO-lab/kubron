@@ -694,6 +694,13 @@ func (p *Provider) VerifyAccessToken(ctx context.Context, raw string) (AccessTok
 		if ctx.Err() != nil {
 			return AccessTokenIdentity{}, ctx.Err()
 		}
+		// go-oidc wraps remote JWKS fetch/decode failures in its signature error.
+		// Keep provider outages distinct from an invalid client token so callers return 503.
+		message := strings.ToLower(err.Error())
+		if strings.Contains(message, "fetching keys") || strings.Contains(message, "get keys failed") ||
+			strings.Contains(message, "failed to decode keys") {
+			return AccessTokenIdentity{}, ErrProvider
+		}
 		return AccessTokenIdentity{}, ErrAccessToken
 	}
 	var claims struct {
