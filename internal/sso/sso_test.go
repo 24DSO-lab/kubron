@@ -400,6 +400,14 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 		got.ClientID != "kubron-desktop" || !got.ExpiresAt.After(now) {
 		t.Fatalf("valid access token: %+v %v", got, err)
 	}
+	wrongKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badSignature := f.accessTokenWithKey(t, wrongKey, f.keyID, "at+jwt", validClaims)
+	if _, err := p.VerifyAccessToken(context.Background(), badSignature); !errors.Is(err, ErrAccessToken) {
+		t.Fatalf("invalid signature error = %v, want ErrAccessToken", err)
+	}
 
 	cases := []struct {
 		name   string
