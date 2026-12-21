@@ -34,6 +34,7 @@ func pgUniqueTargetCommand(t *testing.T, base guardrails.ReservationCommand, pla
 }
 
 func TestPostgresUniqueTargetsDistinguishAPIVersionKindAndUID(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("budget-target-test"))
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
@@ -71,6 +72,7 @@ func TestPostgresUniqueTargetsDistinguishAPIVersionKindAndUID(t *testing.T) {
 }
 
 func TestPostgresReserveRejectsTargetWithoutUID(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("budget-uid-test"))
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)

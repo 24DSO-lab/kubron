@@ -29,6 +29,7 @@ func productionEligibilityValidator(t *testing.T) PlanActionValidator {
 // The destructive resolver (fixture: always false) can never admit an Action by itself: the
 // independent eligibility validator is consulted at ValidateForExecution and its verdict wins.
 func TestPostgresPlanValidateForExecutionAppliesActionEligibility(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, digest := pgPlanFixture(t, s, "eligibility-exec", "audit-eligibility-exec")
 	repo := commitPGPlan(t, s, p, owner, digest, "eligibility-exec-commit")
@@ -60,6 +61,7 @@ func TestPostgresPlanValidateForExecutionAppliesActionEligibility(t *testing.T) 
 }
 
 func TestPostgresPlanCommitAppliesActionEligibility(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	p, owner, digest := pgPlanFixture(t, s, "eligibility-commit", "audit-eligibility-commit")
 	if err := s.SetPlanActionValidator(productionEligibilityValidator(t)); err != nil {

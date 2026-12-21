@@ -18,6 +18,7 @@ const (
 )
 
 func TestLoginFailuresLockAfterFreeAttempts(t *testing.T) {
+	t.Parallel()
 	f := newTestStore(t, keyString("k1")).LoginFailures()
 	for i := 1; i < testFree; i++ {
 		if err := f.RecordFailure(t.Context(), "alice", testFree, testBase, testMax); err != nil {
@@ -49,6 +50,7 @@ func TestLoginFailuresLockAfterFreeAttempts(t *testing.T) {
 }
 
 func TestLoginFailuresClear(t *testing.T) {
+	t.Parallel()
 	f := newTestStore(t, keyString("k1")).LoginFailures()
 	for i := 0; i < testFree; i++ {
 		_ = f.RecordFailure(t.Context(), "alice", testFree, testBase, testMax)
@@ -66,6 +68,7 @@ func TestLoginFailuresClear(t *testing.T) {
 
 // Параллельные неудачи на разных репликах не теряются: обновление атомарное.
 func TestLoginFailuresConcurrentRecordsAreNotLost(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	f := s.LoginFailures()
 	var wg sync.WaitGroup
@@ -87,6 +90,7 @@ func TestLoginFailuresConcurrentRecordsAreNotLost(t *testing.T) {
 
 // Логин в таблице не хранится открыто.
 func TestLoginFailuresDoNotStoreTheLogin(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	_ = s.LoginFailures().RecordFailure(t.Context(), "alice", testFree, testBase, testMax)
 	var n int
@@ -96,6 +100,7 @@ func TestLoginFailuresDoNotStoreTheLogin(t *testing.T) {
 }
 
 func TestLoginFailuresCleanupKeepsActiveLocks(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	f := s.LoginFailures()
 	ctx := context.Background()
@@ -119,6 +124,7 @@ func TestLoginFailuresCleanupKeepsActiveLocks(t *testing.T) {
 }
 
 func TestLoginFailuresCleanupCapsTheTable(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, `
@@ -133,6 +139,7 @@ func TestLoginFailuresCleanupCapsTheTable(t *testing.T) {
 }
 
 func TestDeleteAuditBefore(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, `
@@ -155,6 +162,7 @@ func TestDeleteAuditBefore(t *testing.T) {
 
 // Задачи обслуживания выполняет одна реплика: вторая не берёт блокировку, пока первая её держит.
 func TestJobsKeyHasOneHolder(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	a, b := s.Leader(JobsKey), s.Leader(JobsKey)
 	ctx := context.Background()
@@ -173,6 +181,7 @@ func TestJobsKeyHasOneHolder(t *testing.T) {
 
 // Отмена контекста вызывающего слоя доходит до PostgreSQL: операция не ждёт собственного таймаута.
 func TestLoginFailuresHonorCallerCancellation(t *testing.T) {
+	t.Parallel()
 	f := newTestStore(t, keyString("k1")).LoginFailures()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

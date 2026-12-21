@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -74,7 +73,7 @@ func newFenceEnv(t *testing.T, sfx string, prepare fencePrepare) *fenceEnv {
 
 func (e *fenceEnv) conn() *pgx.Conn {
 	e.t.Helper()
-	c, err := pgx.Connect(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"))
+	c, err := pgx.Connect(context.Background(), testDatabaseURL(e.t))
 	if err != nil {
 		e.t.Fatal(err)
 	}

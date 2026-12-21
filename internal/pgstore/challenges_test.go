@@ -20,6 +20,7 @@ import (
 )
 
 func TestChallengeStoreContract(t *testing.T) {
+	t.Parallel()
 	credtest.ChallengeStoreContract(t, func(t *testing.T) credtest.ChallengeHarness {
 		s := newTestStore(t, keyString("k1"))
 		return credtest.ChallengeHarness{
@@ -31,6 +32,7 @@ func TestChallengeStoreContract(t *testing.T) {
 }
 
 func TestCredentialAttemptLimitsAreSharedAcrossPostgresStores(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	a := s.Challenges()
@@ -71,6 +73,7 @@ func TestCredentialAttemptLimitsAreSharedAcrossPostgresStores(t *testing.T) {
 }
 
 func TestChallengesDieWithTheCluster(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")
@@ -94,6 +97,7 @@ func TestChallengesDieWithTheCluster(t *testing.T) {
 // Two replicas, one database: the completion of a pending request happens exactly once, the credential
 // is saved, and neither the password nor the client secret is readable in either table.
 func TestServicesOverOnePostgresCompleteOnce(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")

@@ -18,6 +18,7 @@ import (
 type fenceWriter func(context.Context, pgx.Tx, *Store, plan.Plan, string) error
 
 func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *testing.T) {
+	t.Parallel()
 	writers := []struct {
 		name  string
 		write fenceWriter
@@ -164,6 +165,7 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 }
 
 func TestOrganizationRevisionFenceMissingRowFailsClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("fence-missing-row"))
 	p, owner, requestDigest := pgPlanFixture(t, s, "fence-missing", "audit-fence-missing")

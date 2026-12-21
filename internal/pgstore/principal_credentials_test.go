@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -16,6 +15,7 @@ import (
 )
 
 func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("principal-credentials"))
 	ctx := context.Background()
 	fixture, _, _ := pgPlanFixture(t, s, "principal-credential-plan", "audit-principal-credential")
@@ -46,7 +46,7 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), s.keys)
+	second, err := Open(ctx, testDatabaseURL(t), s.keys)
 	if err != nil {
 		t.Fatal(err)
 	}

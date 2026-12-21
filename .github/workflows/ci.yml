@@ -320,7 +320,7 @@ jobs:
         run: |
           psql -c 'CREATE DATABASE kubron_test'
           mkdir -p frontend/dist && touch frontend/dist/.keep
-          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
+          go test -race -count=1 -parallel=8 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -parallel=8 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
       # Run Engine на PostgreSQL 16 (Phase 4): рабочий runtime Web, production allowlist, две реплики, восстановление
       # после рестарта и потеря соединения с БД. Тесты Run Engine сами вызывают t.Skip без БД, поэтому шаг
       # требует базу (KUBRON_REQUIRE_POSTGRES) и дополнительно падает, если хоть один тест пропущен или
@@ -334,7 +334,7 @@ jobs:
           mkdir -p frontend/dist && touch frontend/dist/.keep
           groups='TestWebRunRuntime TestWebRunCreation TestRunRuntime TestBuildRunRuntime TestProductionAllowlist TestTwoWebReplicas TestRestartRecovers TestWebAndDesktop TestRunWorker TestRunWorkerClaimTransactionRollback TestRunWorkerRecoveryTransactionRollback TestNewWebPlanBoundRunRuntimeComposesProductionDependenciesAndKeepsScaleDisabled TestNewWebPlanBoundRunRuntimeRejectsMissingTopLevelDependencies TestWebCredentialProvisioningAndRotationRemainUnavailableWithoutProvisioningAuthorizer'
           pattern="^($(echo $groups | tr ' ' '|'))"
-          go test -race -count=1 -v -run "$pattern" ./internal/app/ | tee run-engine-pg.log
+          go test -race -count=1 -parallel=8 -v -run "$pattern" ./internal/app/ | tee run-engine-pg.log
           if grep -E -- '^[[:space:]]*--- SKIP' run-engine-pg.log; then
             echo '::error::a Run Engine test was skipped on PostgreSQL'
             exit 1

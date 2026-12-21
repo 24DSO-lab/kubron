@@ -12,6 +12,7 @@ import (
 )
 
 func TestPostgresBudgetReservationRequiresAuthoritativeActionAndTargetIdentity(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("budget-authoritative-identity"))
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
@@ -57,6 +58,7 @@ func TestPostgresBudgetReservationRequiresAuthoritativeActionAndTargetIdentity(t
 }
 
 func TestPostgresBudgetReservationRejectsPlanRunStepAttemptAndTenantMismatch(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("budget-authoritative-links"))
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
@@ -101,6 +103,7 @@ func TestPostgresBudgetReservationRejectsPlanRunStepAttemptAndTenantMismatch(t *
 }
 
 func TestPostgresBudgetReservationRejectsTamperedDurableStepAndAttemptSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		table  string

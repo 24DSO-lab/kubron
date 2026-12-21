@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -29,6 +28,7 @@ func helmRepo(name, secret string) HelmRepo {
 }
 
 func TestHelmReposAreEncryptedAndIsolatedByTeam(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	h := s.Helm()
 	red, blue := s.teamID, newBlueTeam(t, s)
@@ -97,6 +97,7 @@ func TestHelmReposAreEncryptedAndIsolatedByTeam(t *testing.T) {
 
 // Шифротекст привязан к команде и имени: скопированный в другую строку он не расшифровывается.
 func TestHelmSecretIsBoundToTeamAndName(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	h := s.Helm()
 	red, blue := s.teamID, newBlueTeam(t, s)
@@ -117,6 +118,7 @@ func TestHelmSecretIsBoundToTeamAndName(t *testing.T) {
 }
 
 func TestHelmRekey(t *testing.T) {
+	t.Parallel()
 	oldK, newK := keyString("2026-01"), keyString("2026-07")
 	s := newTestStore(t, oldK)
 	red, blue := s.teamID, newBlueTeam(t, s)
@@ -125,7 +127,7 @@ func TestHelmRekey(t *testing.T) {
 	_ = s.Helm().Create(red, HelmRepo{Name: "anon", Kind: "http", URL: "https://x.example"}) // без пароля
 
 	keys, _ := secretbox.ParseKeyring(newK, oldK)
-	n, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), keys)
+	n, err := Open(context.Background(), testDatabaseURL(t), keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +141,7 @@ func TestHelmRekey(t *testing.T) {
 	}
 	// Старый ключ больше не нужен.
 	only, _ := secretbox.ParseKeyring(newK)
-	m, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), only)
+	m, err := Open(context.Background(), testDatabaseURL(t), only)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +169,7 @@ func TestHelmRekey(t *testing.T) {
 func opJSON(id string) []byte { return []byte(fmt.Sprintf(`{"id":%q,"op":"install"}`, id)) }
 
 func TestHelmJournalIsolationAndLimit(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	h := s.Helm()
 	red, blue := s.teamID, newBlueTeam(t, s)
@@ -212,6 +215,7 @@ func TestHelmJournalIsolationAndLimit(t *testing.T) {
 }
 
 func TestHelmJournalSurvivesClusterDeletion(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	h := s.Helm()
 	blue := newBlueTeam(t, s)
@@ -249,6 +253,7 @@ func TestHelmJournalSurvivesClusterDeletion(t *testing.T) {
 }
 
 func TestHelmStateIsDeletedWithTeam(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	blue := newBlueTeam(t, s)
 	_ = s.Helm().Create(blue, helmRepo("x", "p"))
@@ -264,6 +269,7 @@ func TestHelmStateIsDeletedWithTeam(t *testing.T) {
 }
 
 func TestHelmRepoNameConstraint(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	for _, bad := range []string{"", "UPPER", "../x", "a b"} {
 		if err := s.Helm().Create(s.teamID, helmRepo(bad, "")); err == nil {

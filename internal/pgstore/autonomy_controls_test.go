@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -59,7 +58,7 @@ func newControlsStore(t *testing.T) *Store {
 
 func openSecondStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), mustKeyring(t, keyString("k1")))
+	s, err := Open(context.Background(), testDatabaseURL(t), mustKeyring(t, keyString("k1")))
 	if err != nil {
 		t.Fatal(err)
 	}

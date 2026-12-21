@@ -27,6 +27,7 @@ func tgViewer(s ...target.OwnerScope) target.Viewer { return target.Viewer{Scope
 // Каждый подтест получает чистую схему, поэтому контрактный набор запускается на одном Store по очереди.
 
 func TestResolveSnapshotIsTenantBound(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	owner := target.OrganizationOwner(s.OrgID())
@@ -64,6 +65,7 @@ func TestResolveSnapshotIsTenantBound(t *testing.T) {
 }
 
 func TestTargetBackendContract(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	targettest.Run(t, func(t *testing.T) target.Backend {
 		resetEvidenceTables(t, s, `target_snapshots, target_groups`)
@@ -72,6 +74,7 @@ func TestTargetBackendContract(t *testing.T) {
 }
 
 func TestTargetBackendSharedWithVisibility(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	b := s.TargetBackend()
@@ -122,6 +125,7 @@ func withTargetSnapshotImmutabilityDisabled(t *testing.T, s *Store, fn func()) {
 }
 
 func TestTargetBackendCorruptedRowsFailClosed(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	b := s.TargetBackend()
@@ -190,6 +194,7 @@ func TestTargetBackendCorruptedRowsFailClosed(t *testing.T) {
 }
 
 func TestTargetBackendDoesNotLeakDriverErrors(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	b := s.TargetBackend()
 	s.Close() // дальше любое обращение к БД завершается ошибкой драйвера
@@ -219,6 +224,7 @@ func TestTargetBackendDoesNotLeakDriverErrors(t *testing.T) {
 
 // Публикация и изменение группы взаимно исключаются: snapshot с устаревшей revision не появляется никогда.
 func TestTargetBackendPublishVsUpdateNeverStale(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	b := s.TargetBackend()

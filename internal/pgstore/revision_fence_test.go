@@ -29,6 +29,7 @@ func assertFenceAdvanced(t *testing.T, s *Store, before int64, operation string)
 }
 
 func TestOrganizationRevisionFenceCoversSecurityWriters(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	fence := readOrganizationFence(t, s)
@@ -123,6 +124,7 @@ func TestOrganizationRevisionFenceCoversSecurityWriters(t *testing.T) {
 }
 
 func TestOrganizationRevisionFenceRollsBackWithDomainMutation(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, `
@@ -147,6 +149,7 @@ func TestOrganizationRevisionFenceRollsBackWithDomainMutation(t *testing.T) {
 }
 
 func TestOrganizationRevisionFenceTracksOwnerTransfers(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	var secondOrg, secondTeam string
@@ -227,6 +230,7 @@ func TestOrganizationRevisionFenceTracksOwnerTransfers(t *testing.T) {
 }
 
 func TestOrganizationRevisionFenceMissingFailsClosedForDomainWriter(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, `DELETE FROM organization_revision_fences WHERE organization_id=$1`, s.orgID); err != nil {
@@ -256,6 +260,7 @@ func readOrganizationFenceForOrg(t *testing.T, s *Store, orgID string) int64 {
 }
 
 func TestOrganizationRevisionFenceRejectsUnresolvedOwners(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 

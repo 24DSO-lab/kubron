@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -97,6 +96,7 @@ func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.Owner
 }
 
 func TestPostgresRunClaimIsAtomicAndIdempotent(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-test"))
 	owner, runID, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
@@ -240,6 +240,7 @@ func TestPostgresRunClaimIsAtomicAndIdempotent(t *testing.T) {
 }
 
 func TestPostgresRunClaimSerializesIndependentConnections(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-race"))
 	owner, runID, stepID := insertRunFixture(t, s)
 	second, err := Open(context.Background(), mustTestDatabaseURL(t), s.keys)
@@ -283,6 +284,7 @@ func TestPostgresRunClaimSerializesIndependentConnections(t *testing.T) {
 }
 
 func TestPostgresRunReadsAreTenantScoped(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-scope"))
 	owner, _, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
@@ -297,7 +299,7 @@ func TestPostgresRunReadsAreTenantScoped(t *testing.T) {
 
 func mustTestDatabaseURL(t *testing.T) string {
 	t.Helper()
-	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	url := testDatabaseURL(t)
 	if url == "" {
 		t.Skip("KUBRON_TEST_DATABASE_URL is not set")
 	}
@@ -379,6 +381,7 @@ func createPGRunService(t *testing.T, s *Store) (*runDomain.CreateRunService, pl
 }
 
 func TestPostgresCreateRunIdempotencyIsAtomicAcrossConnections(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-create-race"))
 	service1, p, owner := createPGRunService(t, s)
 	secondStore, err := Open(context.Background(), mustTestDatabaseURL(t), s.keys)
@@ -447,6 +450,7 @@ func TestPostgresCreateRunIdempotencyIsAtomicAcrossConnections(t *testing.T) {
 }
 
 func TestPostgresCancelAndClaimShareRunSerializationBoundary(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-cancel-race"))
 	owner, runID, stepID := insertRunFixture(t, s)
 	second, err := Open(context.Background(), mustTestDatabaseURL(t), s.keys)
@@ -517,6 +521,7 @@ func TestPostgresCancelAndClaimShareRunSerializationBoundary(t *testing.T) {
 }
 
 func TestPostgresExpiredUndispatchedLeaseRecoversBeforeReclaim(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-expiry-recovery"))
 	owner, runID, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
@@ -712,6 +717,7 @@ func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
 }
 
 func TestPostgresTransitionStepRequiresActiveLeaseFence(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-transition-fence"))
 	owner, runID, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
@@ -760,6 +766,7 @@ func TestPostgresTransitionStepRequiresActiveLeaseFence(t *testing.T) {
 }
 
 func TestPostgresListRunsRejectsBrokenStepManifest(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-list-integrity"))
 	owner, _, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()

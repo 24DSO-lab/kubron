@@ -12,6 +12,7 @@ import (
 )
 
 func TestClustersSaveCannotReassignExistingOrganizationOwner(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	c := s.Clusters()
 	original := []byte("apiVersion: v1\nkind: Config\n")
@@ -40,6 +41,7 @@ func TestClustersSaveCannotReassignExistingOrganizationOwner(t *testing.T) {
 }
 
 func TestClustersDatabaseRejectsOwnershipTransferWithinOrganization(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	clusters := s.Clusters()
@@ -69,6 +71,7 @@ func TestClustersDatabaseRejectsOwnershipTransferWithinOrganization(t *testing.T
 }
 
 func TestClustersOrganizationOwnedRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	c := s.Clusters()
 	kubeconfig := []byte("apiVersion: v1\nkind: Config\n")
