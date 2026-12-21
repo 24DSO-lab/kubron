@@ -462,9 +462,8 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 	}
 	ids := idempotencyIDs{key: key}
 	eventID, _ := ids.NewID("ks")
-	clock, err := h.controlsClock(r.Context(), eventID)
-	if err != nil {
-		writeDomainError(w, err)
+	clock, ok := h.prepareControlCommand(w, r, eventID)
+	if !ok {
 		return
 	}
 	controls, err := h.controlsFactory(ids, clock)
