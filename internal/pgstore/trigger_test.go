@@ -508,9 +508,12 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	if _, err := manager.Put(context.Background(), source, 4, actor, source.MutationID, source.LastAuditEventID); err == nil {
 		t.Fatal("revoked source was re-enabled")
 	}
-	revoked, err := backend.GetSourceByKeyID(context.Background(), source.KeyID)
+	revoked, err := backend.GetSourceByID(context.Background(), source.OrganizationID, source.ID)
 	if err != nil || revoked.State != trigger.SourceRevoked {
-		t.Fatalf("revoked source did not remain terminal: %+v %v", revoked, err)
+		t.Fatalf("revoked source did not remain terminal in management readback: %+v %v", revoked, err)
+	}
+	if _, err := backend.GetSourceByKeyID(context.Background(), source.KeyID); !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("revoked source must remain unavailable for ingress: %v", err)
 	}
 }
 

@@ -105,41 +105,6 @@ func (t e2eTrust) ResolveDispatchTrust(context.Context, engine.Claim, engine.Ste
 	return engine.DispatchTrust{Facts: t.facts, Autonomous: true}, nil
 }
 
-func configureE2EAutonomousPlan(p *plan.Plan, owner plan.OwnerScope) {
-	createdAt := p.Payload.Provenance.CreatedAt
-	policyRef := ""
-	for _, revision := range p.Payload.Revisions.Items {
-		if revision.Domain == "autonomy-policy" {
-			policyRef = revision.Ref
-			break
-		}
-	}
-	rule := e2eAttemptRule(owner, createdAt)
-	rule.PolicyRef = policyRef
-	action := p.Payload.Operation.Actions[0]
-	rule.Scope = autonomy.ScopeRef{
-		Kind: autonomy.ScopeAction, OrganizationID: owner.OrganizationID, TeamID: owner.TeamID,
-		ClusterID: "cluster-1", ObjectUID: "uid-" + p.ID,
-		ActionID: action.Action.ID, ActionVersion: action.Action.Version,
-	}
-	effective := &autonomy.EffectiveConstraints{
-		Mode: autonomy.Autonomous, MaxRisk: 100,
-		BudgetRules: []autonomy.BudgetRule{rule},
-	}
-	policyRefs := []plan.PolicyFactRef{{Ref: policyRef, Revision: 1}}
-	p.Payload.Policy = plan.PolicyDecision{
-		Version: plan.PolicyDecisionVersion, Policies: policyRefs,
-		Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
-		Risk: 10, Effective: effective,
-		ActionDecisions: []plan.ActionPolicyDecision{{
-			Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
-			Risk: 10, Effective: effective, Policies: policyRefs,
-		}},
-	}
-
-	p.Digest, _ = plan.PayloadDigest(p.Payload)
-}
-
 // e2eCharges resolves the Budget charges of the exact Attempt. It mirrors what Lane A/E
 // composition provides: the Plan, Run, Step, Attempt, Action and Target all come from the request.
 type e2eCharges struct{ owner plan.OwnerScope }
@@ -148,7 +113,7 @@ func e2eAttemptRule(owner plan.OwnerScope, at time.Time) autonomy.BudgetRule {
 	return autonomy.BudgetRule{SchemaVersion: 1, ID: "action-attempts", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID},
 		Scope:     autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID},
 		Dimension: autonomy.BudgetActionAttempts, Limit: 3, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
-		Revision: 1, PolicyRef: "policy-plan-pg-fixture", PolicyRevision: 1, Lifecycle: autonomy.Active,
+		Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user", UpdatedByID: "user-1", CreatedAt: at, UpdatedAt: at}}
 }
 
@@ -157,12 +122,20 @@ func e2eReservation(owner plan.OwnerScope, p plan.Plan, runID, stepID, attemptID
 	if err != nil {
 		return guardrails.ReservationCommand{}, err
 	}
+	target := guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-" + p.ID}
+	// An Autonomous Plan pins its own target: AutonomousService assigns the Plan ID, so the
+	// UID cannot be derived from it.
+	if auto := p.Payload.Autonomous; auto != nil {
+		t := auto.Target
+		target = guardrails.TargetIdentity{ClusterID: t.ClusterID, APIGroup: t.APIGroup, APIVersion: t.APIVersion, Kind: t.Kind,
+			APIResource: t.APIResource, Namespace: t.Namespace, Name: t.Name, UID: t.UID}
+	}
 	a := p.Payload.Operation.Actions[0].Action
 	return guardrails.ReservationCommand{
 		KeyBase: guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID},
 			PlanID: p.ID, PlanDigest: p.Digest, RunID: runID, StepID: stepID, AttemptID: attemptID},
 		PlanDigest: p.Digest, Action: autonomy.ActionRef{ID: a.ID, Version: a.Version},
-		Target:         guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-" + p.ID},
+		Target:         target,
 		PolicyRevision: 1, At: at, Charges: []guardrails.BudgetCharge{{Rule: rule, Amount: 1, Window: window}}, AuditRef: "audit-budget-e2e"}, nil
 }
 
@@ -189,9 +162,14 @@ func newE2ERig(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.Dispatc
 
 func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.DispatchFacts, wrap func(domainrepo.BudgetLedger) domainrepo.BudgetLedger) *e2eRig {
 	t.Helper()
+	// These tests exercise the autonomous Budget lifecycle. The shared Plan fixture defaults
+	// to manual (Phase 5), for which the Engine correctly skips autonomous Budget reservations.
+	previousTriggerKind := pgFixtureTriggerKind
+	pgFixtureTriggerKind = plan.TriggerKindAutonomous
+	t.Cleanup(func() { pgFixtureTriggerKind = previousTriggerKind })
 	s := newControlsStore(t)
 	applyBudgetProposal(t, s)
-	owner, runID, stepID := insertRunFixtureNamedWithPlan(t, s, "pg-fixture", configureE2EAutonomousPlan)
+	owner, runID, stepID := insertRunFixture(t, s)
 	f := rolloutFactsForFixture(s)
 	f.ProfileID, f.ProfileRevision = "prof-1", 1
 	rollout := setCanary(t, s, f, 0)
@@ -204,7 +182,13 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 		t.Fatal(err)
 	}
 	cfg := DispatchBoundaryConfig{AuditTrust: ctlAuditTrust, Plans: plans, Budgets: s.BudgetRepositories()}
-	committed, err := plans.GetPlan(context.Background(), owner, "plan-pg-fixture")
+	// AutonomousService assigns the committed Plan identity; resolve it from the durable
+	// Run instead of assuming the ordinary manual fixture's deterministic ID.
+	var planID string
+	if err := s.pool.QueryRow(context.Background(), `SELECT plan_id FROM durable_runs WHERE run_id=$1`, string(runID)).Scan(&planID); err != nil {
+		t.Fatalf("read E2E Run Plan ID: %v", err)
+	}
+	committed, err := plans.GetPlan(context.Background(), owner, planID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,9 +286,10 @@ func TestE2ECrashBetweenDispatchCommitAndRunnerNeverRepeatsAndKeepsBudgetConsist
 	// 1-4. The worker commits the atomic boundary and dies before Runner.Invoke.
 	rig.crash.armed.Store(true)
 	done := make(chan struct{})
+	var executeErr error
 	go func() {
 		defer close(done)
-		_, _ = rig.eng.ExecuteNext(ctx, rig.request("worker-crashed", 1500*time.Millisecond))
+		_, executeErr = rig.eng.ExecuteNext(ctx, rig.request("worker-crashed", 1500*time.Millisecond))
 	}()
 	select {
 	case <-done:
@@ -313,7 +298,7 @@ func TestE2ECrashBetweenDispatchCommitAndRunnerNeverRepeatsAndKeepsBudgetConsist
 	}
 	rig.crash.armed.Store(false)
 	if rig.crash.calls.Load() != 1 || rig.adapter.dispatches.Load() != 0 {
-		t.Fatalf("boundary calls=%d dispatches=%d, want 1/0", rig.crash.calls.Load(), rig.adapter.dispatches.Load())
+		t.Fatalf("boundary calls=%d dispatches=%d, want 1/0; ExecuteNext error=%v", rig.crash.calls.Load(), rig.adapter.dispatches.Load(), executeErr)
 	}
 	st := rig.step(t)
 	if !st.DispatchStarted || st.State != engine.StepExecuting {
