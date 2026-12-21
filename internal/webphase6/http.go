@@ -100,6 +100,8 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, server.ErrSessionStoreUnavailable), errors.Is(err, server.ErrBearerUnavailable):
 			writeAPIError(w, 503, "unavailable", "authentication service unavailable")
+		case errors.Is(err, server.ErrBearerInsecureTransport):
+			writeAPIError(w, 403, "secure_transport_required", "Bearer authentication requires HTTPS")
 		case errors.Is(err, server.ErrInvalidCSRF):
 			writeAPIError(w, 403, "csrf", "invalid or missing CSRF token")
 		default:
