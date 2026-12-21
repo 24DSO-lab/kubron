@@ -1,0 +1,96 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package trigger
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+)
+
+type receiptProcessorFunc func(context.Context, ProcessingContext) (Handoff, error)
+
+func (f receiptProcessorFunc) ProcessReceipt(ctx context.Context, c ProcessingContext) (Handoff, error) {
+	return f(ctx, c)
+}
+
+func acceptWorkerFixture(t *testing.T, now time.Time) (*Ingress, *testInbox) {
+	t.Helper()
+	ingress, _, env, inbox := fixture(t, now)
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ingress.Accept(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	return ingress, inbox
+}
+
+func TestWorkerCompletesOnlyVerifiedReceiptHandoff(t *testing.T) {
+	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
+	called := 0
+	worker := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10}
+	worker.Processor = receiptProcessorFunc(func(_ context.Context, processing ProcessingContext) (Handoff, error) {
+		called++
+		if processing.Receipt().State != ReceiptProcessing || processing.FencingEpoch() != 1 || len(processing.MappingCandidates()) != 1 {
+			t.Fatalf("processor received an unverified receipt: %+v", processing.Receipt())
+		}
+		return Handoff{PlanID: "plan-1", PlanDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", RunID: "run-1"}, nil
+	})
+	processed, err := worker.Tick(context.Background())
+	if err != nil || processed != 1 || called != 1 {
+		t.Fatalf("Tick = (%d, %v), processor calls=%d", processed, err, called)
+	}
+	receipt, err := inbox.Get(context.Background(), "org-1", "source-1", "event-1")
+	if err != nil || receipt.State != ReceiptCompleted || receipt.PlanID != "plan-1" || receipt.RunID != "run-1" {
+		t.Fatalf("receipt was not completed with the durable handoff: %+v, %v", receipt, err)
+	}
+}
+
+func TestWorkerLeavesTransientOutcomeForFencedRetry(t *testing.T) {
+	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
+	worker := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: 10 * time.Millisecond, BatchSize: 10,
+		Processor: receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
+			return Handoff{}, errors.New("sensitive processor detail")
+		})}
+	if _, err := worker.Tick(context.Background()); !errors.Is(err, ErrUnavailable) || err.Error() == "sensitive processor detail" {
+		t.Fatalf("transient error was not safely normalized: %v", err)
+	}
+	receipt, err := inbox.Get(context.Background(), "org-1", "source-1", "event-1")
+	if err != nil || receipt.State != ReceiptProcessing {
+		t.Fatalf("transient result must retain its processing lease: %+v, %v", receipt, err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	worker.WorkerID = "worker-b"
+	worker.Processor = receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
+		return Handoff{PlanID: "plan-1", PlanDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", RunID: "run-1"}, nil
+	})
+	processed, err := worker.Tick(context.Background())
+	if err != nil || processed != 1 {
+		t.Fatalf("fenced retry = (%d, %v)", processed, err)
+	}
+	receipt, err = inbox.Get(context.Background(), "org-1", "source-1", "event-1")
+	if err != nil || receipt.State != ReceiptCompleted || receipt.FencingEpoch != 2 || receipt.LeaseOwner != "" {
+		t.Fatalf("expired lease was not reclaimed with a new epoch: %+v, %v", receipt, err)
+	}
+}
+
+func TestWorkerRejectsOnlyExplicitPermanentFailures(t *testing.T) {
+	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
+	worker := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10,
+		Processor: receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
+			return Handoff{}, &PermanentError{ReasonCode: "mapping_unsupported", Cause: ErrNotFound}
+		})}
+	processed, err := worker.Tick(context.Background())
+	if err != nil || processed != 1 {
+		t.Fatalf("Tick = (%d, %v)", processed, err)
+	}
+	receipt, err := inbox.Get(context.Background(), "org-1", "source-1", "event-1")
+	if err != nil || receipt.State != ReceiptRejected || receipt.ReasonCode != "mapping_unsupported" {
+		t.Fatalf("permanent rejection was not recorded: %+v, %v", receipt, err)
+	}
+}
