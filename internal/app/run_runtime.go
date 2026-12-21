@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
@@ -31,6 +32,8 @@ import (
 // application package accepts interfaces only; autonomy policy and controls composition stay
 // in the dedicated Web Runtime package.
 type RunRuntimeComposition struct {
+	DeploymentID       string
+	DispatchGuard      *autonomy.DispatchGuard
 	Boundary           run.AtomicDispatchBoundaryRepository
 	Trust              engine.DispatchTrustResolver
 	Budget             engine.BudgetLifecycle
