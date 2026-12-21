@@ -74,10 +74,11 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	approval.PolicyRef = ""
 	approval.PolicyRevision = 0
 	approval.PolicyDecisionVersion = plan.PolicyDecisionVersion
-	approval.PolicyDecisionDigest, err := plan.PolicyDecisionDigest(committed.Payload.Policy)
+	policyDigest, err := plan.PolicyDecisionDigest(committed.Payload.Policy)
 	if err != nil {
 		t.Fatal(err)
 	}
+	approval.PolicyDecisionDigest = policyDigest
 	approvalDigest := plan.Digest([]byte("approve-pg-budget-create"))
 	appendApprovalIntent(t, s, approval, approvalDigest)
 	approvalRepo, err := s.PlanRepository()
