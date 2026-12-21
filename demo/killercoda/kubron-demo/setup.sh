@@ -33,7 +33,7 @@ kubectl get nodes -o wide
 if ! command -v helm >/dev/null 2>&1; then
   echo "Installing Helm..."
   HELM_VERSION=v3.17.3
-  curl -fsSLo "$WORK/helm.tar.gz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+  curl --connect-timeout 15 --max-time 180 -fsSLo "$WORK/helm.tar.gz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
   tar -xzf "$WORK/helm.tar.gz" -C "$WORK"
   install "$WORK/linux-amd64/helm" /usr/local/bin/helm
 fi
@@ -66,6 +66,14 @@ helm upgrade --install kubron oci://ghcr.io/24dso-lab/charts/kubron \
   --values "$SCRIPT_DIR/values.yaml" \
   --wait \
   --timeout 5m
+
+KUBRON_SA=system:serviceaccount:kubron:kubron
+if kubectl auth can-i get secrets --as="$KUBRON_SA" -n kubron | grep -qx yes; then
+  fail "Kubron ServiceAccount unexpectedly has permission to read Secrets"
+fi
+if kubectl auth can-i delete deployments --as="$KUBRON_SA" -n demo | grep -qx yes; then
+  fail "Kubron ServiceAccount unexpectedly has permission to mutate Deployments"
+fi
 
 echo "Creating the per-session demo administrator..."
 ADMIN_PASSWORD="$(openssl rand -hex 16)"
