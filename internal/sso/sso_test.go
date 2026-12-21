@@ -428,6 +428,7 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 		{name: "ID token type", typ: "JWT"},
 		{name: "wrong issuer", typ: "at+jwt", change: func(c map[string]any) { c["iss"] = "https://other.example" }},
 		{name: "wrong audience", typ: "at+jwt", change: func(c map[string]any) { c["aud"] = "other-api" }},
+		{name: "multiple audiences", typ: "at+jwt", change: func(c map[string]any) { c["aud"] = []string{"https://kubron.example.test/api", "other-api"} }},
 		{name: "expired", typ: "at+jwt", change: func(c map[string]any) { c["exp"] = now.Add(-time.Second).Unix() }},
 		{name: "long lifetime", typ: "at+jwt", change: func(c map[string]any) { c["exp"] = now.Add(10 * time.Minute).Unix() }},
 		{name: "unregistered client", typ: "at+jwt", change: func(c map[string]any) { c["client_id"] = "other-client" }},
