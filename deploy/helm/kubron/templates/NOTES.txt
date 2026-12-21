@@ -1,0 +1,107 @@
+Kubron {{ include "kubron.image" . }} установлен в namespace {{ .Release.Namespace }}.
+
+{{- if .Values.ingress.enabled }}
+
+Адрес:
+{{- range .Values.ingress.hosts }}
+  {{ if $.Values.ingress.tls }}https{{ else }}http{{ end }}://{{ .host }}
+{{- end }}
+{{- else }}
+
+Ingress выключен. Для проверки пробросьте порт:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "kubron.fullname" . }} 8080:{{ .Values.service.port }}
+  открыть http://127.0.0.1:8080
+Для доступа по сети включите ingress (ingress.enabled) с TLS: без TLS cookie сессии идёт открытым текстом.
+{{- end }}
+
+{{- if .Values.setup.enabled }}
+Первый запуск: пока в БД нет пользователей, администратора по сети можно создать только с токеном первичной настройки.
+Прочитайте токен (экран «Добро пожаловать» попросит его):
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "kubron.setupSecretName" . }} -o jsonpath='{.data.{{ include "kubron.setupTokenKey" . }}}' | base64 -d; echo
+{{- if not (or .Values.setup.existingSecret .Values.secrets.keys.setupToken) }}
+Токен сгенерирован чартом и хранится в Secret {{ include "kubron.setupSecretName" . }}. При рендере без доступа к кластеру
+(helm template, Argo CD) он менялся бы на каждом рендере: в GitOps задайте setup.existingSecret.
+{{- end }}
+Без сети: администратора можно создать прямо в БД, пароль не аргументом, а через stdin:
+  kubectl -n {{ .Release.Namespace }} exec -i deploy/{{ include "kubron.fullname" . }} -- /kubron-server create-admin --username <имя> < файл-с-паролем
+{{- else }}
+Первый вход: откройте адрес и создайте администратора (экран «Добро пожаловать»). setup.enabled=false: токен выключен,
+защищайте адрес до создания администратора сами.
+{{- end }}
+
+{{- if and .Values.ingress.enabled (not .Values.ingress.tls) }}
+
+ВНИМАНИЕ: ingress включён без TLS (ingress.tls пуст). Cookie сессии не получит флаг Secure и пойдёт
+открытым текстом. Включите TLS или завершайте его на балансировщике и задайте kubron.trustProxy=true.
+{{- end }}
+
+{{- if .Values.portForward.baseDomain }}
+{{- $base := .Values.portForward.baseDomain }}
+{{- range .Values.ingress.hosts }}
+{{- if or (eq .host $base) (hasSuffix (printf ".%s" $base) .host) (hasSuffix (printf ".%s" .host) $base) }}
+
+ВНИМАНИЕ: portForward.baseDomain ({{ $base }}) совпадает с хостом Kubron {{ .host }} или вложен в него (или наоборот).
+JS проксированного приложения сможет подменять cookie Kubron. Используйте отдельный регистрируемый домен.
+{{- end }}
+{{- end }}
+
+Port-forward в браузере: потоки открываются на https://{id}.pf.{{ .Values.portForward.baseDomain }}. Нужны DNS-запись
+*.pf.{{ .Values.portForward.baseDomain }} и wildcard-сертификат (ingress.tls){{ if not .Values.ingress.enabled }}, а также маршрут на сервис для этого хоста (ingress выключен){{ end }}.
+{{- end }}
+
+{{- if gt (int .Values.replicaCount) 1 }}
+
+Реплик: {{ .Values.replicaCount }}. Они должны работать с одной и той же PostgreSQL. Для событий между репликами нужно прямое
+соединение с БД: если KUBRON_DATABASE_URL ведёт через pgbouncer в режиме transaction, задайте secrets.keys.dbListenUrl.
+Открытые терминалы и логи пропадают вместе с репликой и открываются заново (docs/ha.md).
+{{- end }}
+
+{{- if .Values.secrets.create }}
+
+ВНИМАНИЕ: secrets.create=true — Secret создан из values (режим для разработки). Ключ шифрования теперь
+хранится в истории релиза Helm и, скорее всего, в вашем репозитории или CI-логах. Чарт ключ не генерирует
+и не хранит копию вне кластера. Для production создайте Secret отдельно и задайте secrets.existingSecret.
+Secret помечен helm.sh/resource-policy: keep и переживёт `helm uninstall`.
+{{- end }}
+
+Ключ шифрования ({{ .Values.secrets.keys.secretKey }}) нужен всегда: БЕЗ НЕГО секреты в БД (kubeconfig, токены Argo CD)
+прочитать невозможно. Храните копию ключа отдельно от резервных копий БД (docs/deploy.md).
+{{- if not .Values.secrets.create }}
+Секреты читаются из Secret «{{ .Values.secrets.existingSecret }}»; после смены его содержимого перезапустите Deployment:
+  kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "kubron.fullname" . }}
+{{- end }}
+
+{{- if .Values.inCluster.enabled }}
+
+Режим in-cluster: токен ServiceAccount «{{ include "kubron.serviceAccountName" . }}» смонтирован в под.
+{{- if .Values.rbac.create }}
+{{- if .Values.rbac.existingClusterRole }}
+ServiceAccount привязан к существующей ClusterRole «{{ .Values.rbac.existingClusterRole }}» (rbac.profile=custom).
+{{- else }}
+Создан ClusterRole «{{ include "kubron.clusterRoleName" . }}», профиль «{{ .Values.rbac.profile }}»{{ if eq .Values.rbac.profile "readonly" }}: только чтение без secrets{{ else if eq .Values.rbac.profile "operator" }}: чтение и операции restart/scale/rollback/повтор Job/cordon без secrets и без exec{{ end }}{{ if .Values.rbac.allowSecretsRead }}; чтение secrets включено (rbac.allowSecretsRead){{ end }}.
+{{- end }}
+Токен ServiceAccount общий для всех пользователей Kubron: профиль — потолок прав в кластере (docs/deploy.md, «RBAC режима in-cluster»).
+{{- else }}
+RBAC не создан (rbac.create=false): права ServiceAccount нужно выдать самостоятельно.
+{{- end }}
+{{- end }}
+
+{{- if .Values.networkPolicy.enabled }}
+
+NetworkPolicy включена: входящий трафик — из {{ if .Values.networkPolicy.ingress.from }}заданных источников (networkPolicy.ingress.from){{ else }}любых источников{{ end }}.
+Egress: DNS, PostgreSQL и API-серверы кластеров (порты {{ join "/" .Values.networkPolicy.egress.clusterApi.ports }} по умолчанию){{ if .Values.networkPolicy.egress.idp.ports }} и IdP (порты {{ join "/" .Values.networkPolicy.egress.idp.ports }}){{ end }}.
+{{- if and (not .Values.networkPolicy.egress.clusterApi.to) (not .Values.networkPolicy.egress.clusterApi.cidrs) }}
+К API-серверам разрешены любые адреса, кроме {{ join ", " .Values.networkPolicy.egress.clusterApi.except }} (метаданные облака и link-local).
+Рекомендуется сузить: networkPolicy.egress.clusterApi.cidrs (сети ваших кластеров).
+{{- end }}
+Если БД или кластеры на других портах или адресах, задайте networkPolicy.egress.*, иначе подключения будут отклонены.
+{{- end }}
+
+{{- with (include "kubron.allowedHosts" .) }}
+
+Допустимые значения Host (KUBRON_ALLOWED_HOSTS): {{ . }}. Запросы с другим Host сервер не обслуживает.
+{{- else }}
+
+ВНИМАНИЕ: список допустимых Host пуст (ingress выключен, port-forward не настроен). Если доступ идёт через Service или
+LoadBalancer, перечислите адреса в kubron.allowedHosts.
+{{- end }}

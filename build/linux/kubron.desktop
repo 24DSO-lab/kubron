@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Kubron
+GenericName=Kubernetes Operations Workspace
+Comment=Workspace for Kubernetes operations across clusters
+Exec=kubron
+Icon=kubron
+Terminal=false
+Categories=Development;System;
+Keywords=kubernetes;k8s;cluster;kubectl;
+StartupWMClass=Kubron

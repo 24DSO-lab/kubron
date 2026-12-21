@@ -1,0 +1,38 @@
+{
+  "overview": "Overview",
+  "settings": "Settings",
+  "users": "Users",
+  "audit": "Audit",
+  "namespace": "Namespace",
+  "allNamespaces": "All namespaces",
+  "resizeSidebar": "Resize sidebar",
+  "customResources": "CRD",
+  "definitions": "Definitions",
+  "filterKinds": "Filter kinds…",
+  "groups": {
+    "workloads": "Workloads",
+    "config": "Config",
+    "auditCompliance": "Cluster Lifecycle",
+    "network": "Network",
+    "storage": "Storage",
+    "helm": "Helm",
+    "access": "Access Control",
+    "argocd": "Argo CD",
+    "argocdSettings": "Settings",
+    "flux": "Flux CD",
+    "fluxSources": "Sources",
+    "fluxNotifications": "Notifications",
+    "fluxImages": "Image automation"
+  },
+  "views": {
+    "argoDashboard": "Dashboard",
+    "helmRepos": "Repositories",
+    "helmCatalog": "Catalog",
+    "helmOps": "Operations",
+    "fluxDashboard": "Dashboard",
+    "readiness": "Upgrade readiness",
+    "baseline": "Configuration baseline"
+  },
+  "teams": "Teams",
+  "incidents": "Incidents"
+}

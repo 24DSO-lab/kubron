@@ -1,0 +1,66 @@
+{
+  "title": "Cluster settings",
+  "refresh": {
+    "title": "Auto-refresh",
+    "description": "Periodic refresh of resource lists",
+    "interval": "Refresh interval",
+    "seconds": "seconds",
+    "hint": "0 disables auto-refresh. Lists are refreshed manually only."
+  },
+  "language": {
+    "title": "Language",
+    "description": "Interface language. The choice is remembered on this device."
+  },
+  "theme": {
+    "title": "Theme",
+    "description": "Interface color scheme. The choice is remembered on this device.",
+    "dark": "Dark",
+    "light": "Light",
+    "system": "System"
+  },
+  "metrics": {
+    "title": "Metrics stack",
+    "installHint": "Install the Kubron metrics stack to enable cluster monitoring with CPU, memory and network charts. It creates the {namespace} namespace.",
+    "components": "Components",
+    "componentPrometheus": "metrics collection and storage",
+    "componentNodeExporter": "hardware and OS metrics",
+    "componentKubeState": "Kubernetes object metrics",
+    "install": "Install metrics stack",
+    "installing": "Installing…",
+    "adminOnly": "Installing the metrics stack is available to administrators.",
+    "installingStatus": "Installing the metrics stack… This may take a few minutes.",
+    "running": "The metrics stack is running. Monitoring data is being collected.",
+    "runningComponents": "Running components",
+    "ready": "{available}/{total} ready",
+    "uninstall": "Remove metrics stack",
+    "uninstallHint": "Removes the kubron-metrics namespace and all its data",
+    "confirm": "Are you sure?",
+    "confirmUninstall": "Confirm removal",
+    "degraded": "The metrics stack is not working",
+    "reinstall": "Reinstall"
+  },
+  "sso": {
+    "title": "OpenID Connect sign-in",
+    "description": "Configure the identity provider used by this desktop installation.",
+    "issuer": "Issuer URL",
+    "clientId": "Public client ID",
+    "usernameClaim": "Username claim",
+    "groupsClaim": "Groups claim",
+    "adminGroups": "Administrator groups",
+    "operatorGroups": "Operator groups",
+    "defaultRole": "Default role",
+    "buttonLabel": "Sign-in button label",
+    "redirectTitle": "Redirect URI",
+    "redirect": "http://127.0.0.1:<port>/callback",
+    "redirectHint": "Register the loopback URI with a variable port in your identity provider. In Authentik, use a regular expression such as ^http://127\\.0\\.0\\.1:[0-9]+/callback$.",
+    "publicClient": "Kubron is a native public client. No client secret is stored or supported; authorization uses PKCE (S256).",
+    "save": "Save SSO settings",
+    "saved": "SSO settings saved.",
+    "disabled": "Leave both issuer and client ID empty to disable desktop SSO.",
+    "loading": "Loading SSO settings…",
+    "error": "Could not load SSO settings.",
+    "roleUser": "User",
+    "roleOperator": "Operator",
+    "roleAdmin": "Admin"
+  }
+}
