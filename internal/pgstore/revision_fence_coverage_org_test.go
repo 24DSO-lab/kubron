@@ -377,4 +377,18 @@ func liftEvidenceTruncateGuards(t *testing.T, s *Store) {
 			t.Fatal(err)
 		}
 	}
+	// Budget ledger tables are protected by migration 0036, independently of the
+	// immutable evidence guards. This matrix isolates the Organization fence (0032),
+	// so disable those guards on this disposable database as well.
+	for _, trigger := range []struct{ table, name string }{
+		{"autonomy_budget_reservations", "autonomy_budget_reservations_no_truncate"},
+		{"autonomy_budget_usage", "autonomy_budget_usage_no_truncate"},
+		{"autonomy_budget_targets", "autonomy_budget_targets_no_truncate"},
+		{"autonomy_budget_frequency", "autonomy_budget_frequency_no_truncate"},
+		{"autonomy_budget_transitions", "autonomy_budget_transitions_no_truncate"},
+	} {
+		if _, err := s.pool.Exec(context.Background(), `ALTER TABLE `+trigger.table+` DISABLE TRIGGER `+trigger.name); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
