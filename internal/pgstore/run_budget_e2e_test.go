@@ -149,7 +149,7 @@ func configureE2EAutonomousPlan(p *plan.Plan, owner plan.OwnerScope) {
 			ID: triggerID, EventType: "event.test", EventVersion: 1, ObservedAt: createdAt,
 			CorrelationID: "correlation-pg-fixture", PayloadDigest: plan.Digest([]byte("payload-pg-fixture")),
 		},
-		SourcePrincipal: plan.PrincipalProvenance{Kind: "service", ID: "source-principal-pg-fixture", Revision: 1},
+		SourcePrincipal:    plan.PrincipalProvenance{Kind: "service", ID: "source-principal-pg-fixture", Revision: 1},
 		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: processorID, Revision: 1},
 		Receipt: plan.ReceiptProvenance{
 			ID: "receipt-pg-fixture", Digest: plan.Digest([]byte("receipt-pg-fixture")),
