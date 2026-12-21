@@ -160,7 +160,10 @@ func (h *HTTPHandler) getTriggerSource(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	source, err := h.triggerBackend.GetSourceForManagement(r.Context(), keyID)
-	if err != nil { writeTriggerError(w, err); return }
+	if err != nil {
+		writeTriggerError(w, err)
+		return
+	}
 	writeAPIJSON(w, 200, source)
 }
 
@@ -168,7 +171,7 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 	var request struct {
 		Source             trigger.Source `json:"source"`
 		ExpectedRevision   uint64         `json:"expectedRevision"`
-		MaxEventAgeSeconds int64 `json:"maxEventAgeSeconds"`
+		MaxEventAgeSeconds int64          `json:"maxEventAgeSeconds"`
 	}
 	if err := decodeBody(w, r, &request); err != nil {
 		writeAPIError(w, 400, "bad_request", "invalid request body")
@@ -191,7 +194,10 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 	source.Revision, source.CreatedAt, source.UpdatedAt = request.ExpectedRevision+1, now, now
 	if request.ExpectedRevision > 0 {
 		existing, err := h.triggerBackend.GetSourceForManagement(r.Context(), source.KeyID)
-		if err != nil { writeTriggerError(w, err); return }
+		if err != nil {
+			writeTriggerError(w, err)
+			return
+		}
 		if existing.ID != source.ID || existing.Revision != request.ExpectedRevision {
 			writeAPIError(w, 409, "conflict", "source revision changed")
 			return
@@ -203,11 +209,17 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 	if err != nil { writeAPIError(w, 503, "unavailable", "source mutation unavailable")
 		return }
 	auditEventID, err := ids.NewID("trigger-audit")
-	if err != nil { writeAPIError(w, 503, "unavailable", "source mutation unavailable"); return }
+	if err != nil {
+		writeAPIError(w, 503, "unavailable", "source mutation unavailable")
+		return
+	}
 	source.MutationID, source.LastAuditEventID = mutationID, auditEventID
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: session.UserID, OrgID: h.organizationID}
 	updated, err := h.triggerManager.Put(r.Context(), source, request.ExpectedRevision, actor, mutationID, auditEventID)
-	if err != nil { writeTriggerError(w, err); return }
+	if err != nil {
+		writeTriggerError(w, err)
+		return
+	}
 	writeAPIJSON(w, 200, updated)
 }
 
@@ -215,17 +227,23 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 	var request struct {
 		Scope            autonomy.KillSwitchScope `json:"scope"`
 		Active           bool                     `json:"active"`
-		ExpectedRevision uint64 `json:"expectedRevision"`
+		ExpectedRevision   uint64                   `json:"expectedRevision"`
 		ReasonCode       string                   `json:"reasonCode"`
 	}
-	if err := decodeBody(w, r, &request); err != nil { writeAPIError(w, 400, "bad_request", "invalid request body"); return }
+	if err := decodeBody(w, r, &request); err != nil {
+		writeAPIError(w, 400, "bad_request", "invalid request body")
+		return
+	}
 	if request.Scope.DeploymentID != "" && request.Scope.DeploymentID != h.deploymentID {
 		writeAPIError(w, 400, "bad_request", "deployment ID is server-owned")
 		return
 	}
 	request.Scope.DeploymentID = h.deploymentID
 	record, err := h.controls.SetKillSwitch(r.Context(), actor, request.Scope, request.Active, request.ExpectedRevision, request.ReasonCode)
-	if err != nil { writeDomainError(w, err); return }
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	writeAPIJSON(w, 200, record)
 }
 
@@ -251,7 +269,10 @@ func (h *HTTPHandler) getKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		return
 	}
 	record, err := h.repositories.KillSwitches.Read(r.Context(), scope)
-	if err != nil { writeDomainError(w, err); return }
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	writeAPIJSON(w, 200, record)
 }
 
@@ -259,28 +280,40 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 	var request struct {
 		Config           autonomy.RolloutConfig `json:"config"`
 		ExpectedRevision uint64 `json:"expectedRevision"`
-		ReasonCode string `json:"reasonCode"`
+		ReasonCode       string                   `json:"reasonCode"`
 	}
-	if err := decodeBody(w, r, &request); err != nil { writeAPIError(w, 400, "bad_request", "invalid request body"); return }
+	if err := decodeBody(w, r, &request); err != nil {
+		writeAPIError(w, 400, "bad_request", "invalid request body")
+		return
+	}
 	if request.Config.Scope.DeploymentID != "" && request.Config.Scope.DeploymentID != h.deploymentID {
 		writeAPIError(w, 400, "bad_request", "deployment ID is server-owned"); return
 	}
 	request.Config.Scope.DeploymentID = h.deploymentID
 	record, err := h.controls.SetRollout(r.Context(), actor, request.Config, request.ExpectedRevision, request.ReasonCode)
-	if err != nil { writeDomainError(w, err); return }
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	writeAPIJSON(w, 200, record)
 }
 
 func (h *HTTPHandler) getRollout(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
 	q := r.URL.Query()
 	scope := autonomy.RolloutScope{DeploymentID: h.deploymentID, OrganizationID: q.Get("organizationId"), ClusterID: q.Get("clusterId")}
-	if err := scope.Validate(); err != nil { writeDomainError(w, autonomy.ErrInvalid); return }
+	if err := scope.Validate(); err != nil {
+		writeDomainError(w, autonomy.ErrInvalid)
+		return
+	}
 	if err := h.access.AuthorizeRollout(r.Context(), actor, scope); err != nil {
 		writeDomainError(w, err)
 		return
 	}
 	record, err := h.repositories.Rollouts.Read(r.Context(), scope)
-	if err != nil { writeDomainError(w, err); return }
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	writeAPIJSON(w, 200, record)
 }
 
