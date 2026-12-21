@@ -432,6 +432,68 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 	writeAPIJSON(w, 200, updated)
 }
 
+func (h *HTTPHandler) readExistingKillSwitchCommand(w http.ResponseWriter, r *http.Request, scope autonomy.KillSwitchScope, eventID string) bool {
+	if h == nil || h.criticalAudit == nil || !identity.ValidID(h.auditOrganizationID) {
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return true
+	}
+	outcome, err := h.criticalAudit.GetOutcome(r.Context(), h.auditOrganizationID, eventID)
+	switch {
+	case errors.Is(err, audit.ErrCriticalNotFound):
+		return false
+	case err != nil:
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return true
+	case outcome.Result == audit.CriticalFailed:
+		writeAPIJSON(w, 409, commandStatus{CommandID: eventID, State: "failed", ReasonCode: outcome.ReasonCode})
+		return true
+	case outcome.Result == audit.CriticalUnknown:
+		writeAPIJSON(w, 202, commandStatus{CommandID: eventID, State: "unknown", ReasonCode: outcome.ReasonCode})
+		return true
+	case outcome.Result != audit.CriticalSucceeded:
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return true
+	}
+	record, err := h.repositories.KillSwitches.ByEvent(r.Context(), scope, eventID)
+	if err != nil || record.Revision != outcome.ResourceRevision {
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return true
+	}
+	writeAPIJSON(w, 200, record)
+	return true
+}
+
+func (h *HTTPHandler) readExistingRolloutCommand(w http.ResponseWriter, r *http.Request, scope autonomy.RolloutScope, eventID string) bool {
+	if h == nil || h.criticalAudit == nil || !identity.ValidID(h.auditOrganizationID) {
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return true
+	}
+	outcome, err := h.criticalAudit.GetOutcome(r.Context(), h.auditOrganizationID, eventID)
+	switch {
+	case errors.Is(err, audit.ErrCriticalNotFound):
+		return false
+	case err != nil:
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return true
+	case outcome.Result == audit.CriticalFailed:
+		writeAPIJSON(w, 409, commandStatus{CommandID: eventID, State: "failed", ReasonCode: outcome.ReasonCode})
+		return true
+	case outcome.Result == audit.CriticalUnknown:
+		writeAPIJSON(w, 202, commandStatus{CommandID: eventID, State: "unknown", ReasonCode: outcome.ReasonCode})
+		return true
+	case outcome.Result != audit.CriticalSucceeded:
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return true
+	}
+	record, err := h.repositories.Rollouts.ByEvent(r.Context(), scope, eventID)
+	if err != nil || record.Revision != outcome.ResourceRevision {
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return true
+	}
+	writeAPIJSON(w, 200, record)
+	return true
+}
+
 func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
 	var request struct {
 		Scope            autonomy.KillSwitchScope `json:"scope"`
@@ -462,6 +524,9 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 	}
 	ids := idempotencyIDs{key: key}
 	eventID, _ := ids.NewID("ks")
+	if h.readExistingKillSwitchCommand(w, r, request.Scope, eventID) {
+		return
+	}
 	clock, ok := h.prepareControlCommand(w, r, eventID)
 	if !ok {
 		return
@@ -566,6 +631,9 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 	}
 	ids := idempotencyIDs{key: key}
 	eventID, _ := ids.NewID("ro")
+	if h.readExistingRolloutCommand(w, r, request.Config.Scope, eventID) {
+		return
+	}
 	clock, ok := h.prepareControlCommand(w, r, eventID)
 	if !ok {
 		return
