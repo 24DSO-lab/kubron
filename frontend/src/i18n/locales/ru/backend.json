@@ -1509,6 +1509,7 @@
   "runEngineRuntimeAtomicBoundaryDispatchTrustAndBudgetLifecycleMustBeConfiguredTogether": "Среда Run Engine: атомарная граница, доверие dispatch и жизненный цикл бюджета должны быть настроены вместе",
   "autonomousDispatchTrustIsUnavailable": "{p0}: доверие для автономного dispatch недоступно",
   "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeConfiguredTogether": "KUBRON_DEPLOYMENT_ID и KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID должны задаваться вместе",
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIds": "KUBRON_DEPLOYMENT_ID и KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID должны быть корректными ID, принадлежащими серверу",
   "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIdentifiers": "KUBRON_DEPLOYMENT_ID и KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID должны быть корректными идентификаторами сервера",
   "kubronDeploymentOperatorIdsMayContainAtMost100UserIds": "KUBRON_DEPLOYMENT_OPERATOR_IDS может содержать не более 100 идентификаторов пользователей",
   "kubronDeploymentOperatorIdsRequiresADeploymentIdentityAndUniqueValidUserIds": "KUBRON_DEPLOYMENT_OPERATOR_IDS требует идентификатор deployment и уникальные корректные ID пользователей",
