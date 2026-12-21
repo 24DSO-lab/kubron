@@ -359,9 +359,9 @@ func TestPhase6DeploymentConfigurationIsServerOwnedAndFailClosed(t *testing.T) {
 		t.Fatalf("missing Phase 6 deployment config must remain disabled: %+v %v", cfg, err)
 	}
 	cfg, err = LoadConfig(nil, env(map[string]string{
-		"KUBRON_DEPLOYMENT_ID": "deployment-prod",
+		"KUBRON_DEPLOYMENT_ID":                    "deployment-prod",
 		"KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID": "org-operations",
-		"KUBRON_DEPLOYMENT_OPERATOR_IDS": "user-ops-1,user-ops-2",
+		"KUBRON_DEPLOYMENT_OPERATOR_IDS":          "user-ops-1,user-ops-2",
 	}), io.Discard)
 	if err != nil || !cfg.Phase6DeploymentConfigured() || len(cfg.DeploymentOperatorIDs) != 2 {
 		t.Fatalf("valid server-owned deployment config: %+v %v", cfg, err)
