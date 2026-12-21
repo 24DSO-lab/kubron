@@ -122,13 +122,13 @@ func TestGuardDoesNotFallBackToCookieForMalformedBearerHeader(t *testing.T) {
 		Bearer:   testAPIAuthenticator{token: "valid", userID: "user-1"},
 	}
 	for _, header := range []string{"Basic valid", "Bearer", "Bearer one two"} {
-		req := httptest.NewRequest(http.MethodGet, "/api/triggers/receipts/receipt-1", nil)
+		req := httptest.NewRequest(http.MethodGet, "https://kubron.example.test/api/triggers/receipts/receipt-1", nil)
 		req.Header.Set("Authorization", header)
 		if _, err := guard.AuthenticateAPIRequest(httptest.NewRecorder(), req, false); !errors.Is(err, auth.ErrNotAuthenticated) {
 			t.Errorf("malformed Authorization %q returned %v", header, err)
 		}
 	}
-	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	req := httptest.NewRequest(http.MethodGet, "https://kubron.example.test/api/test", nil)
 	req.Header.Add("Authorization", "Bearer valid")
 	req.Header.Add("Authorization", "Bearer valid")
 	if _, err := guard.AuthenticateAPIRequest(httptest.NewRecorder(), req, false); !errors.Is(err, auth.ErrNotAuthenticated) {
