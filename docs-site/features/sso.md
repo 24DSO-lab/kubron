@@ -153,3 +153,11 @@ The public Desktop client must be registered for the configured API audience/sco
 RFC 9068 JWT access tokens with a `client_id` claim. Do not put tokens in URLs or ship a client
 secret in Desktop. Providers that issue opaque tokens or cannot meet these requirements are not
 supported by this v1 JWT mode; the server fails closed.
+
+
+Every mutating Phase 6 API request requires a unique `Idempotency-Key` header (16–128 characters,
+without whitespace). Reuse the same key for retries and readback; never create a new key after a
+timeout. The matching GET routes resolve the durable Critical Audit outcome before returning a
+resource. Confirmed failure is `409`; unresolved outcome is `202 unknown` or `503 unknown` if
+the outcome store is unavailable. Unknown is neither success nor proof that no mutation happened.
+The raw key is not stored or logged.
