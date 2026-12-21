@@ -280,6 +280,12 @@ type PendingInbox interface {
 	ListPending(context.Context, int) ([]Receipt, error)
 }
 
+// ReceiptReaderByID is the tenant-scoped readback port used by downstream processing.
+// Implementations must not reveal whether a receipt exists in another tenant.
+type ReceiptReaderByID interface {
+	GetReceiptByID(context.Context, string, string) (Receipt, error)
+}
+
 type Inbox interface {
 	// Accept must reserve (OrganizationID, SourceID, TriggerID) atomically.
 	// It returns the existing receipt for an identical digest and ErrConflict otherwise.

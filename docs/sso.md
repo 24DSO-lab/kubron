@@ -78,6 +78,16 @@ kubectl -n kubron create secret generic kubron-oidc \
   --from-literal=client-secret='ВАШ_CLIENT_SECRET'
 ```
 
+Для доступа Native Desktop к API добавьте следующие необязательные параметры в тот же блок `sso`.
+Публичный client ID должен совпадать с регистрацией клиента в IdP:
+
+```yaml
+  apiAudience: https://kubron.example.com/api
+  apiTokenMode: jwt
+  apiClientIds: [kubron-desktop]
+  apiScopes: [kubron.api]
+```
+
 Затем примените values обычным `helm upgrade --install`. Чарт передаёт секрет в контейнер только через `secretKeyRef`; он не попадает в ConfigMap и отрендеренный манифест values. Существующий Secret должен находиться в том же namespace, что и релиз.
 
 Для ограниченной egress NetworkPolicy проверьте доступ к issuer и всем hostname, которые IdP публикует в discovery для authorization, token и JWKS. Если `kubron.clusterAddrPolicy: strict`, добавьте адрес IdP в `kubron.clusterAddrAllowCidrs`. Не разрешайте доступ к cloud metadata и link-local диапазонам.
@@ -158,3 +168,59 @@ Issuer обычно имеет вид `https://id.example.com/realms/<realm>`; �
 В десктопном приложении настройте отдельный public OIDC client без client secret. В настройках Kubron задайте issuer, client ID, username/groups claims и сопоставление ролей. В IdP зарегистрируйте loopback redirect, который показывает интерфейс настроек: `http://127.0.0.1:<port>/callback`. Для Authentik может потребоваться regex redirect URI вида `^http://127\\.0\\.0\\.1:[0-9]+/callback$`.
 
 Desktop использует PKCE и системный браузер; client secret не поддерживается и не нужен. Параметры хранятся локально в файле с правами `0600`; пользователи и сессии десктопа не общие с веб-сервером. В десктопе привязка существующей локальной записи по имени не поддерживается: если локальный пользователь с таким именем уже есть, вход через SSO будет отклонён (`not_provisioned`). Используйте username claim, дающий другое имя, или создайте отдельную учётную запись.
+
+
+## Доступ Native Desktop к API Kubron Server
+
+Native Desktop использует отдельный публичный OIDC-клиент (без client secret) и передаёт API
+access token в заголовке `Authorization: Bearer …`. Этот механизм отличается от существующего
+локального входа Desktop и от Web-сессии на cookie/CSRF. Сервер принимает такой токен только
+на защищённых API Phase 6 для конфигурации и наблюдения. Bearer-токен не заменяет cookie-сессию
+Web RPC и подписанный протокол Trigger Ingress.
+
+Настройте вместе все четыре переменные ниже. Они необязательны; если они не заданы,
+Native Bearer-аутентификация отключена.
+
+| Переменная | Назначение |
+|---|---|
+| `KUBRON_OIDC_API_AUDIENCE` | Точное значение audience API в claim `aud` access token. |
+| `KUBRON_OIDC_API_TOKEN_MODE` | Явный профиль проверки токена; эта версия поддерживает только `jwt`. |
+| `KUBRON_OIDC_API_CLIENT_IDS` | Разделённый запятыми allowlist зарегистрированных публичных Desktop client ID; значения должны совпадать с claim `client_id`. |
+| `KUBRON_OIDC_API_SCOPES` | Разделённый пробелами список scopes, которые должен содержать каждый принимаемый API token. |
+
+Серверная часть v1 принимает только подписанные JWT access tokens по RFC 9068: JOSE-заголовок
+должен содержать `typ=at+jwt`. Проверяются issuer, подпись через актуальные discovery/JWKS,
+точная audience API, срок действия, время выпуска, разрешённый `client_id` и каждый настроенный
+scope. Срок жизни токена не должен превышать пять минут. ID tokens и opaque access tokens
+отклоняются. Для Bearer API требуется PostgreSQL: при каждом запросе сервер сопоставляет точную
+пару `(issuer, sub)` с существующей активной записью пользователя. Учётные записи не создаются
+автоматически и не связываются по claims, email или username. Отключение или удаление локального
+пользователя запрещает последующие запросы; если IdP не поддерживает онлайн-отзыв access token,
+максимальный срок его действия ограничивает остаточное окно доступа пятью минутами.
+
+Публичный Desktop-клиент в IdP должен быть зарегистрирован для запроса настроенной API
+audience и scopes и получения JWT access tokens по RFC 9068 с claim `client_id`. Не используйте
+ID token в качестве API token, не передавайте токены в URL и не встраивайте client secret в
+Desktop-приложение. Если IdP выдаёт opaque tokens или не поддерживает требуемые claims, режим
+JWT v1 несовместим с ним; сервер откажет в доступе, а не будет угадывать тип токена или принимать ID token.
+
+
+Все изменяющие запросы Phase 6 API (`POST /api/triggers/sources`, `POST /api/autonomy/kill-switches`
+и `POST /api/autonomy/rollouts`) требуют уникальный заголовок `Idempotency-Key` длиной 16–128
+символов без пробелов. Для повтора той же команды передавайте в точности тот же ключ; после
+тайм-аута не создавайте новый. Соответствующие GET-маршруты readback принимают тот же заголовок
+и проверяют долговечный результат Critical Audit до возврата ресурса. Подтверждённый успех
+возвращает ресурс, подтверждённая ошибка — `409`, неразрешённый результат — `202` (`unknown`)
+или `503` (`unknown`, если хранилище результатов недоступно). Не трактуйте `unknown` как успех
+или как доказательство того, что мутация не произошла. Исходный ключ идемпотентности не
+сохраняется и не попадает в логи.
+
+
+Bearer-запросы принимаются только по HTTPS — напрямую через TLS либо через корректно настроенный
+доверенный TLS-терминирующий proxy. Обычный HTTP отклоняется. В этой версии поддерживается
+только явный профиль проверки `jwt`; introspection не реализован. Если IdP требует introspection
+или выдаёт opaque tokens, не задавайте эти переменные до реализации соответствующего режима.
+
+Для readback повторно передавайте тот же `Idempotency-Key` в `GET /api/triggers/sources/{keyId}`,
+`GET /api/autonomy/kill-switches` (с исходными scope query-параметрами) или
+`GET /api/autonomy/rollouts` (также с исходными scope query-параметрами). `GET /api/triggers/receipts/{receiptId}` доступен только для чтения и не использует ключ мутации.

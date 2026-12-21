@@ -134,8 +134,16 @@ func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *tes
 	source = pgPutTriggerSource(t, s, source, 0, actor)
 	backend := s.TriggerBackend()
 	event := pgTriggerEvent(source, "trigger-event-pending-scan", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	if _, err := backend.Accept(ctx, event); err != nil {
+	accepted, err := backend.Accept(ctx, event)
+	if err != nil {
 		t.Fatal(err)
+	}
+	status, err := backend.GetReceiptByID(ctx, source.OrganizationID, accepted.ID)
+	if err != nil || status.ID != accepted.ID || status.State != trigger.ReceiptAccepted {
+		t.Fatalf("tenant receipt status lookup: %+v %v", status, err)
+	}
+	if _, err := backend.GetReceiptByID(ctx, "another-org", accepted.ID); !errors.Is(err, trigger.ErrNotFound) {
+		t.Fatalf("cross-tenant receipt status lookup = %v, want not found", err)
 	}
 	pending, err := backend.ListPending(ctx, 10)
 	if err != nil || len(pending) != 1 || pending[0].State != trigger.ReceiptAccepted {
@@ -161,6 +169,10 @@ func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *tes
 	if _, err := backend.Complete(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-b", 2,
 		"plan-pending", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "run-pending"); err != nil {
 		t.Fatal(err)
+	}
+	status, err = backend.GetReceiptByID(ctx, source.OrganizationID, accepted.ID)
+	if err != nil || status.State != trigger.ReceiptCompleted || status.PlanID != "plan-pending" || status.RunID != "run-pending" {
+		t.Fatalf("completed receipt status lookup: %+v %v", status, err)
 	}
 	pending, err = backend.ListPending(ctx, 10)
 	if err != nil || len(pending) != 0 {
@@ -472,7 +484,7 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	source.LastAuditEventID = "audit-disable"
 	source.UpdatedAt = source.UpdatedAt.Add(time.Second)
 	source = pgPutTriggerSource(t, s, source, 2, actor)
-	loaded, err := backend.GetSourceByKeyID(context.Background(), source.KeyID)
+	loaded, err := backend.GetSourceForManagement(context.Background(), source.KeyID)
 	if err != nil || loaded.State != trigger.SourceDisabled {
 		t.Fatalf("disabled source lookup: %+v %v", loaded, err)
 	}
@@ -483,8 +495,8 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	source.LastAuditEventID = "audit-revoke"
 	source.UpdatedAt = source.UpdatedAt.Add(time.Second)
 	source = pgPutTriggerSource(t, s, source, 3, actor)
-	if _, err := backend.GetSourceByKeyID(context.Background(), source.KeyID); err != nil {
-		t.Fatalf("revoked source remains readable for fail-closed rejection: %v", err)
+	if _, err := backend.GetSourceForManagement(context.Background(), source.KeyID); err != nil {
+		t.Fatalf("revoked source remains readable for management: %v", err)
 	}
 
 	source.State = trigger.SourceEnabled
@@ -496,9 +508,12 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	if _, err := manager.Put(context.Background(), source, 4, actor, source.MutationID, source.LastAuditEventID); err == nil {
 		t.Fatal("revoked source was re-enabled")
 	}
-	revoked, err := backend.GetSourceByKeyID(context.Background(), source.KeyID)
+	revoked, err := backend.GetSourceByID(context.Background(), source.OrganizationID, source.ID)
 	if err != nil || revoked.State != trigger.SourceRevoked {
-		t.Fatalf("revoked source did not remain terminal: %+v %v", revoked, err)
+		t.Fatalf("revoked source did not remain terminal in management readback: %+v %v", revoked, err)
+	}
+	if _, err := backend.GetSourceByKeyID(context.Background(), source.KeyID); !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("revoked source must remain unavailable for ingress: %v", err)
 	}
 }
 

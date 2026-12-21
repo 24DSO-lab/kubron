@@ -136,13 +136,13 @@ func (b *AttemptBudget) SettleAttempt(ctx context.Context, s engine.AttemptBudge
 				selected = append(selected, k)
 			}
 		case guardrails.SettlementRunTerminal:
-			if runLevel {
+			if runLevel && k.Dimension == autonomy.BudgetConcurrentRuns {
 				selected = append(selected, k)
 			}
 		default:
 			// Attempt-level settlements only release attempt-bound reservations.
-			// Run-level reservations are settled only for Unknown, reliable reconciliation,
-			// or RunTerminal; none of those paths refund them before the Run is terminal.
+			// Concurrent-run capacity is settled only for Unknown, reliable reconciliation,
+			// or RunTerminal. Per-window run counts remain consumed.
 			if attemptBound && k.Dimension == autonomy.BudgetActionAttempts {
 				selected = append(selected, k)
 			}
@@ -174,11 +174,10 @@ func (b *AttemptBudget) SettleAttempt(ctx context.Context, s engine.AttemptBudge
 
 var _ RunTerminalSettler = (*AttemptBudget)(nil)
 
-// SettleTerminalRun releases the Run-level capacity (for example the concurrent-run slot) of a Run
-// that AdvanceRun observed in a terminal state. A HeldUnknown slot is released only with definitive
-// outcome evidence (read from the durable Step records), so a settlement that failed after a
-// reliable reconciliation can be repeated at any time, while a reservation whose outcome is still
-// unproven is never released. It is idempotent.
+// SettleTerminalRun releases only held concurrent-run capacity for a terminal Run.
+// Per-window run counts are consumed at creation and are deliberately never refunded. A
+// HeldUnknown slot is released only with definitive outcome evidence read from durable Steps,
+// so a failed settlement can be retried without releasing an unproven reservation.
 func (b *AttemptBudget) SettleTerminalRun(ctx context.Context, rn engine.Run, evidence TerminalEvidence) error {
 	keys, err := b.ledger.RunReservationKeys(ctx, ownerScope(rn.Owner), rn.ID)
 	if err != nil {
@@ -189,7 +188,7 @@ func (b *AttemptBudget) SettleTerminalRun(ctx context.Context, rn engine.Run, ev
 		if k.PlanID != rn.PlanID || k.PlanDigest != rn.PlanDigest {
 			return fmt.Errorf("%w: reservation is bound to another Plan", guardrails.ErrConflict)
 		}
-		if k.StepID == "" && k.AttemptID == "" {
+		if k.StepID == "" && k.AttemptID == "" && k.Dimension == autonomy.BudgetConcurrentRuns {
 			held = append(held, k)
 		}
 	}

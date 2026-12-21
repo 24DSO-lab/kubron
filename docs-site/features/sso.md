@@ -47,6 +47,10 @@ sso:
   operatorGroups: [kubron-operators]
   defaultRole: user
   autoCreate: true
+  apiAudience: https://kubron.example.com/api
+  apiTokenMode: jwt
+  apiClientIds: [kubron-desktop]
+  apiScopes: [kubron.api]
 ```
 
 Create the Secret separately, in the release namespace. The chart injects it through `secretKeyRef`; the value is never rendered into ConfigMap or Helm values:
@@ -121,3 +125,48 @@ Inspect structured `kubron-server` logs and the IdP's sign-in events. Kubron mus
 Desktop uses a separate public OIDC client with no client secret. Configure issuer, client ID, claims and role mapping in Kubron's administrator settings. Register the loopback redirect shown by the app: `http://127.0.0.1:<port>/callback`. Authentik may require a regular-expression redirect such as `^http://127\\.0\\.0\\.1:[0-9]+/callback$`.
 
 Desktop uses the system browser and PKCE; its settings are local to the machine. Web server environment variables do not configure Desktop sign-in. Desktop does not link existing local accounts by name: if a local user with the same name already exists, SSO sign-in is rejected as not provisioned, so use a username claim that yields a different name or create a separate account.
+
+
+## Native Desktop access to the Server API
+
+Native Desktop uses a separate public OIDC client without a client secret. It sends an access
+token in the `Authorization: Bearer` header to the protected Phase 6 configuration and
+observation APIs. This is separate from local Desktop sign-in and from the browser cookie/CSRF
+session. It does not replace Web RPC authentication or the signed Trigger Ingress protocol.
+
+Set all three variables together to enable this optional transport:
+
+| Variable | Purpose |
+|---|---|
+| `KUBRON_OIDC_API_AUDIENCE` | Exact audience required in the access token. |
+| `KUBRON_OIDC_API_TOKEN_MODE` | Explicit token validation profile; v1 supports `jwt`. |
+| `KUBRON_OIDC_API_CLIENT_IDS` | Comma-separated allowlist of public Desktop client IDs, matched against `client_id`. |
+| `KUBRON_OIDC_API_SCOPES` | Space-separated scopes required on every accepted API token. |
+
+The server accepts signed RFC 9068 JWT access tokens only. It requires JOSE `typ=at+jwt`,
+validates issuer, signature through current JWKS, audience, expiry, issue time, client ID and
+all configured scopes. The token lifetime must not exceed five minutes. ID tokens and opaque
+tokens are rejected. PostgreSQL is required: on every request the server maps the exact
+`(issuer, sub)` pair to an existing, active user. It never provisions or links accounts using
+email or username claims. Disabled/deleted users are denied immediately; the short token lifetime
+bounds exposure where the IdP cannot provide online revocation.
+
+The public Desktop client must be registered for the configured API audience/scopes and issue
+RFC 9068 JWT access tokens with a `client_id` claim. Do not put tokens in URLs or ship a client
+secret in Desktop. Providers that issue opaque tokens or cannot meet these requirements are not
+supported by this v1 JWT mode; the server fails closed.
+
+
+Every mutating Phase 6 API request requires a unique `Idempotency-Key` header (16–128 characters,
+without whitespace). Reuse the same key for retries and readback; never create a new key after a
+timeout. The matching GET routes resolve the durable Critical Audit outcome before returning a
+resource. Confirmed failure is `409`; unresolved outcome is `202 unknown` or `503 unknown` if
+the outcome store is unavailable. Unknown is neither success nor proof that no mutation happened.
+The raw key is not stored or logged.
+
+
+Bearer requests are accepted only over HTTPS, either direct TLS or through a correctly configured trusted TLS-terminating proxy. Plain HTTP is rejected. This release supports only the explicit `jwt` profile; it does not implement introspection. Do not enable this transport for an IdP that requires introspection or issues opaque tokens.
+
+Read back a command by sending the same `Idempotency-Key` to `GET /api/triggers/sources/{keyId}`,
+`GET /api/autonomy/kill-switches`, or `GET /api/autonomy/rollouts`, preserving the original scope
+query for the latter two. Receipt-status GET is read-only and has no mutation key.

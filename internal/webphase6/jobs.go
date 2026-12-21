@@ -9,24 +9,42 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 const inboxWorkerInterval = 5 * time.Second
 
-// NewInboxJob adapts the fenced receipt worker to the existing single-leader jobs runner.
-// Pass the returned job as an extra to maintenanceJobs so it shares the PostgreSQL leader lock.
-func NewInboxJob(worker *trigger.Worker, logf func(string, ...any)) *jobs.Job {
-	if worker == nil {
+// NewInboxJob adapts the fenced receipt worker to the existing jobs runner. The
+// dedicated PostgreSQL advisory lock protects only the short candidate-scan/claim phase;
+// it is released before Plan/Run processing starts. Receipt leases and fencing remain
+// authoritative if a worker or its scanner leader loses the database connection.
+func NewInboxJob(worker *trigger.Worker, lock jobs.Locker, logf func(string, ...any)) *jobs.Job {
+	if lock == nil || worker == nil || worker.Validate() != nil {
 		return nil
 	}
 	return &jobs.Job{
-		Name:  "trigger inbox",
-		Every: inboxWorkerInterval,
-		Logf:  logf,
-		Run:   worker.Tick,
+		Name:          "trigger inbox",
+		Every:         inboxWorkerInterval,
+		NoDefaultLock: true,
+		Logf:          logf,
+		Run: func(ctx context.Context) (int, error) {
+			if !lock.Acquire(ctx) {
+				return 0, nil
+			}
+			// internal/jobs holds Job.Lock for the lifetime of the periodic task. Do
+			// not attach this lock to Job.Lock: the receipt handoff can outlive a tick.
+			var batch trigger.ClaimBatch
+			var err error
+			func() {
+				defer lock.Release()
+				batch, err = worker.ClaimPending(ctx)
+			}()
+			if err != nil {
+				return 0, err
+			}
+			return worker.ProcessClaimed(ctx, batch)
+		},
 	}
 }
 

@@ -123,6 +123,35 @@ func TestAutonomousRunUsesSharedFactoryAndPreservesPrincipalSeparation(t *testin
 	}
 }
 
+func TestAutonomousRunReplayAcceptsNewReceiptLeaseEpoch(t *testing.T) {
+	f := newAutonomousFixture(t, false)
+	f.cmd.FencingEpoch++
+	f.verifier.facts = func(x AutonomousProcessingFacts) AutonomousProcessingFacts {
+		x.FencingEpoch = f.cmd.FencingEpoch
+		return x
+	}
+	got, err := f.svc.CreateAutonomousRun(context.Background(), f.cmd)
+	if err != nil {
+		t.Fatalf("reclaimed receipt should reuse the immutable Plan: %v", err)
+	}
+	if f.repo.request.Autonomous == nil || f.repo.request.Autonomous.FencingEpoch != f.cmd.FencingEpoch {
+		t.Fatalf("Run binding must carry the current receipt epoch: %+v", f.repo.request.Autonomous)
+	}
+	stable, err := autonomousRunRequestDigest(f.plans.p, *f.repo.request.Autonomous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := *f.repo.request.Autonomous
+	original.FencingEpoch--
+	previousDigest, err := autonomousRunRequestDigest(f.plans.p, original)
+	if err != nil || stable != previousDigest {
+		t.Fatalf("lease takeover changed the stable Run idempotency digest: %s %s %v", stable, previousDigest, err)
+	}
+	if got.Run().ID() == "" {
+		t.Fatal("Run identity missing")
+	}
+}
+
 func TestAutonomousRunBindsRolloutFromProvenance(t *testing.T) {
 	f := newAutonomousFixture(t, true)
 	receipt, err := f.svc.CreateAutonomousRun(context.Background(), f.cmd)
@@ -201,7 +230,7 @@ func TestAutonomousRunFailsClosed(t *testing.T) {
 		{"verifier forbids", func(f *autonomousFixture) { f.verifier.err = ErrForbidden }, ErrForbidden, false},
 		{"digest mismatch", func(f *autonomousFixture) { f.cmd.PlanDigest = digestValue("other") }, ErrPlanMismatch, true},
 		{"wrong receipt digest", func(f *autonomousFixture) { f.cmd.ReceiptDigest = plan.Digest([]byte("other")) }, ErrPlanMismatch, true},
-		{"wrong fencing epoch", func(f *autonomousFixture) { f.cmd.FencingEpoch = 10 }, ErrPlanMismatch, true},
+		{"fencing epoch predates Plan", func(f *autonomousFixture) { f.cmd.FencingEpoch = 8 }, ErrPlanMismatch, true},
 		{"wrong processor", func(f *autonomousFixture) { f.cmd.Processor.ID = "proc-2" }, ErrPlanMismatch, true},
 		{"expired plan", func(f *autonomousFixture) {
 			f.svc.clock = func() time.Time { return testTime().Add(48 * time.Hour) }
@@ -259,7 +288,7 @@ func TestCreateRunRequestRejectsAutonomousMismatchAtTheRepositoryBoundary(t *tes
 	}
 	tampered := req
 	b := *req.Autonomous
-	b.FencingEpoch++
+	b.ReceiptDigest = string(Digest([]byte("tampered receipt evidence")))
 	tampered.Autonomous = &b
 	if err := tampered.Validate(); !errors.Is(err, ErrPlanMismatch) {
 		t.Fatalf("tampered receipt evidence must change the digest: %v", err)

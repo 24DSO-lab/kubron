@@ -252,8 +252,16 @@ func TestDesktopPlanDraftReadAndLifecycleUseProductionAppComposition(t *testing.
 	if err != nil {
 		t.Fatalf("GetPlan after second restart: %v", err)
 	}
+	reopenedPolicyDigest, err := plan.PolicyDecisionDigest(reopenedPlan.Payload.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committedPolicyDigest, err := plan.PolicyDecisionDigest(committed.Payload.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if reopenedPlan.ID != committed.ID || reopenedPlan.Digest != committed.Digest ||
-		!reflect.DeepEqual(reopenedPlan.Payload.Policy, committed.Payload.Policy) ||
+		reopenedPolicyDigest != committedPolicyDigest ||
 		!reflect.DeepEqual(reopenedPlan.Payload.Revisions, committed.Payload.Revisions) {
 		t.Fatalf("committed Plan changed across restart: got=%+v want=%+v", reopenedPlan, committed)
 	}

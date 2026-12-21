@@ -1516,5 +1516,11 @@
   "apiAuthenticationResponseWasAlreadyWritten": "API authentication response was already written",
   "phase6DispatchCompositionRequiresPostgresql": "Phase 6 dispatch composition requires PostgreSQL",
   "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Phase 6 audit Organization must match the server PostgreSQL Organization",
-  "trailingJsonData": "trailing JSON data"
+  "trailingJsonData": "trailing JSON data",
+  "external identity lookup unavailable": "external identity lookup unavailable",
+  "bearer authentication is unavailable": "bearer authentication is unavailable",
+  "OIDC API authentication requires issuer, audience, allowed client IDs and required scopes": "OIDC API authentication requires issuer, audience, allowed client IDs and required scopes",
+  "OIDC API bearer authentication requires PostgreSQL for server-owned principal resolution": "OIDC API bearer authentication requires PostgreSQL for server-owned principal resolution",
+  "bearer authentication requires HTTPS": "bearer authentication requires HTTPS",
+  "OIDC API access token is invalid": "OIDC API access token is invalid"
 }

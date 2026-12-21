@@ -252,7 +252,15 @@ func TestPostgresSettleFailsClosedWhenUsageRowIsMissingOrUnderflows(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			e.exec(t, tamper)
+			if name == "usage row deleted" {
+				// This is an adversarial storage-corruption fixture, not an application write.
+				// Disable user triggers only inside the disposable test database, then restore them.
+				e.exec(t, `ALTER TABLE autonomy_budget_usage DISABLE TRIGGER USER`)
+				e.exec(t, tamper)
+				e.exec(t, `ALTER TABLE autonomy_budget_usage ENABLE TRIGGER USER`)
+			} else {
+				e.exec(t, tamper)
+			}
 			before := e.ledgerState(t)
 			for _, kind := range []guardrails.SettlementCommand{
 				{Keys: keysOf(receipt), Kind: guardrails.SettlementDispatchCommitted, At: e.now.Add(time.Second), EvidenceRef: "boundary"},

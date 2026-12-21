@@ -47,9 +47,16 @@ func (e *Engine) startLeaseHeartbeat(parent context.Context, req Request, step S
 					return
 				}
 				current := h.lease
-				renewTimeout := req.LeaseDuration / 3
+				// Use the remaining lease window rather than an arbitrary fraction of the
+				// configured duration. File-backed repositories can need longer fsyncs under
+				// CI load; leave one heartbeat interval as a safety margin before expiry.
+				remaining := current.ExpiresAt.Sub(e.deps.Clock())
+				renewTimeout := remaining - interval
 				if renewTimeout <= 0 {
-					renewTimeout = time.Millisecond
+					h.lost = ErrFenced
+					h.mu.Unlock()
+					cancel()
+					return
 				}
 				renewCtx, renewCancel := context.WithTimeout(ctx, renewTimeout)
 				next, err := e.deps.Repository.RenewLease(renewCtx, LeaseRenewalRequest{

@@ -14,10 +14,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/replicaevents"
 	"github.com/24DSO-lab/kubron/internal/termbuf"
 	"github.com/24DSO-lab/kubron/internal/websession"
@@ -662,6 +664,8 @@ const (
 // Guard — защита веб-API: cookie-сессии, CSRF-токен, источник запроса.
 type Guard struct {
 	Sessions *Sessions
+	// Bearer authenticates native API access tokens; browser cookie sessions remain the fallback.
+	Bearer APIAuthenticator
 	// DisableLocalLogin rejects password-based RPC login when SSO is the configured sign-in method.
 	DisableLocalLogin bool
 	// SSOStatus is added to AuthStatus by the HTTP layer; it is never populated by the auth core.
@@ -700,16 +704,61 @@ type Guard struct {
 
 // ErrInvalidCSRF is returned when a state-changing Web API request lacks the session CSRF token.
 var (
-	ErrInvalidCSRF        = errors.New("invalid or missing CSRF token")
-	ErrAPIResponseWritten = errors.New("API authentication response was already written")
+	ErrInvalidCSRF             = errors.New("invalid or missing CSRF token")
+	ErrAPIResponseWritten      = errors.New("API authentication response was already written")
+	ErrBearerInsecureTransport = errors.New("bearer authentication requires HTTPS")
 )
 
 // AuthenticateAPIRequest authenticates a dedicated Web API handler using the same cookie-backed
 // session store as RPC. State-changing requests must require the per-session CSRF header. Anonymous
 // failures use the shared IP limiter and may write their own 429 response.
+// APIAuthenticator validates a native Bearer token and returns its server-owned user ID.
+type APIAuthenticator interface {
+	Authenticate(context.Context, string) (string, error)
+}
+
+func bearerToken(r *http.Request) (string, bool) {
+	values := r.Header.Values("Authorization")
+	if len(values) == 0 {
+		return "", false
+	}
+	if len(values) != 1 {
+		return "", true
+	}
+	parts := strings.Fields(values[0])
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") ||
+		parts[1] == "" || len(parts[1]) > 16<<10 {
+		return "", true
+	}
+	return parts[1], true
+}
+
 func (g *Guard) AuthenticateAPIRequest(w http.ResponseWriter, r *http.Request, requireCSRF bool) (Session, error) {
 	if g == nil || g.Sessions == nil || r == nil {
 		return Session{}, auth.ErrNotAuthenticated
+	}
+	if raw, present := bearerToken(r); present {
+		if !g.secure(r) {
+			return Session{}, ErrBearerInsecureTransport
+		}
+		if raw == "" || g.Bearer == nil {
+			if !g.limitAnonymous(w, r) {
+				return Session{}, ErrAPIResponseWritten
+			}
+			return Session{}, auth.ErrNotAuthenticated
+		}
+		userID, err := g.Bearer.Authenticate(r.Context(), raw)
+		if errors.Is(err, ErrBearerUnavailable) {
+			return Session{}, ErrBearerUnavailable
+		}
+		if err != nil || !identity.ValidID(userID) {
+			if !g.limitAnonymous(w, r) {
+				return Session{}, ErrAPIResponseWritten
+			}
+			return Session{}, auth.ErrNotAuthenticated
+		}
+		// Bearer requests are not browser requests: no cookie is read and CSRF is not applicable.
+		return Session{UserID: userID}, nil
 	}
 	sess, err := g.Sessions.Lookup(g.token(r))
 	if errors.Is(err, ErrSessionStoreUnavailable) {

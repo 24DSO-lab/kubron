@@ -35,6 +35,32 @@ func TestLoadConfigOIDC(t *testing.T) {
 	}
 }
 
+func TestLoadConfigNativeAPIBearerRequiresPostgresAndCompleteOIDCSettings(t *testing.T) {
+	values := map[string]string{
+		"KUBRON_PUBLIC_URL":          "https://kubron.example.test",
+		"KUBRON_OIDC_ISSUER":         "https://id.example.test",
+		"KUBRON_OIDC_CLIENT_ID":      "kubron-web",
+		"KUBRON_OIDC_API_AUDIENCE":   "https://kubron.example.test/api",
+		"KUBRON_OIDC_API_TOKEN_MODE": "jwt",
+		"KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop",
+		"KUBRON_OIDC_API_SCOPES":     "kubron.read",
+	}
+	if _, err := LoadConfig(nil, env(values), io.Discard); err == nil {
+		t.Fatal("API bearer authentication must require PostgreSQL")
+	}
+	values["KUBRON_DATABASE_URL"] = "postgres://kubron:secret@127.0.0.1:5432/kubron?sslmode=disable"
+	values["KUBRON_SECRET_KEY"] = "k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	cfg, err := LoadConfig(nil, env(values), io.Discard)
+	if err != nil || cfg.SSO.APIAudience != "https://kubron.example.test/api" || cfg.SSO.APITokenMode != "jwt" ||
+		len(cfg.SSO.APIClientIDs) != 1 || len(cfg.SSO.APIScopes) != 1 {
+		t.Fatalf("valid native API auth configuration: %+v %v", cfg.SSO, err)
+	}
+	delete(values, "KUBRON_OIDC_API_CLIENT_IDS")
+	if _, err := LoadConfig(nil, env(values), io.Discard); err == nil {
+		t.Fatal("partial API bearer settings must be rejected")
+	}
+}
+
 func TestLoadConfigDefaultsEnvAndFlags(t *testing.T) {
 	cfg, err := LoadConfig(nil, env(nil), io.Discard)
 	if err != nil || cfg.Listen != "127.0.0.1:8080" || cfg.AllowRemote {

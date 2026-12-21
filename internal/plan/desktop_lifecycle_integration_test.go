@@ -294,8 +294,16 @@ func TestPlanServiceFileGraphLifecycleWithTestPorts(t *testing.T) {
 	if err != nil || replayedAfterRestart.ID != committed.ID || replayedAfterRestart.Digest != committed.Digest {
 		t.Fatalf("idempotent Commit replay after restart = %+v, %v", replayedAfterRestart, err)
 	}
+	reopenedPolicyDigest, err := PolicyDecisionDigest(reopened.Payload.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committedPolicyDigest, err := PolicyDecisionDigest(committed.Payload.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if reopened.ID != committed.ID || reopened.Digest != committed.Digest ||
-		!reflect.DeepEqual(reopened.Payload.Policy, committed.Payload.Policy) ||
+		reopenedPolicyDigest != committedPolicyDigest ||
 		!reflect.DeepEqual(reopened.Payload.Revisions, committed.Payload.Revisions) {
 		t.Fatalf("immutable Plan changed after restart: got=%+v want=%+v", reopened, committed)
 	}

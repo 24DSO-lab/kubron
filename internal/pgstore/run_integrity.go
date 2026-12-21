@@ -170,6 +170,16 @@ func rolloutBindingRequired(pc runPlanContext, run runDomain.Run, steps []runDom
 			return true
 		}
 	}
+	// Autonomous Plans may intentionally omit rollout provenance: the
+	// AutonomousRunService binds rollout evidence only when the immutable Plan
+	// carries an explicit Rollout revision. Treating every non-manual trigger as
+	// rollout-bound made valid non-rollout Autonomous Runs fail v9 before their
+	// atomic Run/Budget creation could commit. The Plan is the authority here;
+	// any partial Run/Step binding above still forces full validation.
+	if pc.committed.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous &&
+		pc.committed.Payload.Autonomous != nil && pc.committed.Payload.Autonomous.Rollout == nil {
+		return false
+	}
 	_, manual := manualRunTriggerKinds[pc.committed.Payload.Provenance.TriggerKind]
 	return !manual
 }

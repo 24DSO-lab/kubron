@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"time"
 	"unicode/utf8"
 )
@@ -165,4 +166,31 @@ func validateEnvelopeFieldNames(raw []byte) error {
 		}
 	}
 	return nil
+}
+
+// ReceiptDigest returns the versioned digest of the immutable accepted receipt
+// provenance. Mutable processing state (lease, fencing epoch, state and handoff)
+// is deliberately excluded so a reclaimed receipt still identifies the same event.
+func ReceiptDigest(r Receipt) (string, error) {
+	if err := r.ValidateSnapshot(); err != nil {
+		return "", err
+	}
+	fields := [][]byte{
+		[]byte(r.OrganizationID), []byte(r.SourceID), []byte(r.TriggerID),
+		[]byte(r.PayloadDigest), []byte(r.SourceType), []byte(r.KeyID),
+		[]byte(strconv.FormatUint(r.SourceRevision, 10)), []byte(r.MappingDigest),
+		[]byte(r.SourcePrincipal.Kind), []byte(r.SourcePrincipal.ID),
+		[]byte(r.SourcePrincipal.OrgID), []byte(r.SourcePrincipal.TeamID),
+		[]byte(r.SourceMutationID), []byte(r.SourceAuditID), []byte(r.SourcePrincipalAuditID),
+		[]byte(r.EventType), []byte(r.EventVersion),
+		[]byte(r.ObservedAt.UTC().Format(time.RFC3339Nano)),
+		[]byte(r.TargetReference.Reference), []byte(r.CorrelationID),
+	}
+	var b bytes.Buffer
+	b.WriteString("kubron/trigger/receipt/v1\x00")
+	for _, field := range fields {
+		appendField(&b, field)
+	}
+	sum := sha256.Sum256(b.Bytes())
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }

@@ -1034,14 +1034,16 @@ jobs:
         with:
           browsers: chromium
 
-      # --with-deps ставит системные пакеты через apt: при сбое зеркала без таймаута шаг висел до конца job'а
+      # Run apt/browser dependency installation once. Retrying after killing the parent
+      # process can leave apt-get alive and make the next attempt collide on dpkg's lock.
       - name: Playwright browsers
         run: |
-          for attempt in 1 2 3; do
-            timeout 300 npx playwright install --with-deps chromium && exit 0
-            echo "::warning::playwright install, попытка $attempt из 3: ошибка или таймаут"
-          done
-          exit 1
+          sudo tee /etc/apt/apt.conf.d/99kubron-timeouts >/dev/null <<'EOF'
+          Acquire::Retries "3";
+          Acquire::http::Timeout "30";
+          Acquire::https::Timeout "30";
+          EOF
+          npx playwright install --with-deps chromium
         working-directory: frontend
 
       - name: Playwright (HA)

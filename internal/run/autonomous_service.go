@@ -79,17 +79,26 @@ type AutonomousRunBinding struct {
 	Processor      plan.PrincipalProvenance
 }
 
+type autonomousRunDigestBinding struct {
+	SourceID       string                   `json:"source_id"`
+	SourceRevision uint64                   `json:"source_revision"`
+	MappingDigest  string                   `json:"mapping_digest"`
+	ReceiptID      string                   `json:"receipt_id"`
+	ReceiptDigest  string                   `json:"receipt_digest"`
+	Processor      plan.PrincipalProvenance `json:"processor"`
+}
+
 type autonomousDigestEnvelope struct {
-	Domain     string                   `json:"domain"`
-	Version    uint32                   `json:"version"`
-	Algorithm  string                   `json:"algorithm"`
-	Owner      OwnerScope               `json:"owner"`
-	PlanID     string                   `json:"plan_id"`
-	PlanDigest string                   `json:"plan_digest"`
-	Initiator  plan.ActorRef            `json:"initiator"`
-	TriggerRef string                   `json:"trigger_ref"`
-	Binding    AutonomousRunBinding     `json:"binding"`
-	Requester  plan.PrincipalProvenance `json:"requester"`
+	Domain     string                     `json:"domain"`
+	Version    uint32                     `json:"version"`
+	Algorithm  string                     `json:"algorithm"`
+	Owner      OwnerScope                 `json:"owner"`
+	PlanID     string                     `json:"plan_id"`
+	PlanDigest string                     `json:"plan_digest"`
+	Initiator  plan.ActorRef              `json:"initiator"`
+	TriggerRef string                     `json:"trigger_ref"`
+	Binding    autonomousRunDigestBinding `json:"binding"`
+	Requester  plan.PrincipalProvenance   `json:"requester"`
 }
 
 // autonomousRunRequestDigest is domain-separated from the manual create-run digest, so the same
@@ -97,7 +106,10 @@ type autonomousDigestEnvelope struct {
 func autonomousRunRequestDigest(p plan.Plan, b AutonomousRunBinding) (Digest, error) {
 	body, err := json.Marshal(autonomousDigestEnvelope{Domain: "kubron.run.create.autonomous", Version: CanonicalizationVersion,
 		Algorithm: DigestAlgorithm, Owner: p.Owner, PlanID: p.ID, PlanDigest: p.Digest, Initiator: p.Payload.Provenance.Initiator,
-		TriggerRef: p.Payload.Provenance.TriggerRef, Binding: b, Requester: b.Processor})
+		TriggerRef: p.Payload.Provenance.TriggerRef, Binding: autonomousRunDigestBinding{
+			SourceID: b.SourceID, SourceRevision: b.SourceRevision, MappingDigest: b.MappingDigest,
+			ReceiptID: b.ReceiptID, ReceiptDigest: b.ReceiptDigest, Processor: b.Processor,
+		}, Requester: b.Processor})
 	if err != nil {
 		return "", ErrInvalid
 	}
@@ -222,7 +234,7 @@ func (s *AutonomousRunService) loadAutonomousPlan(ctx context.Context, c Autonom
 	}
 	a := p.Payload.Autonomous
 	// The command can only restate what the immutable Plan already carries.
-	if a.Receipt.ID != c.ReceiptID || a.Receipt.Digest != c.ReceiptDigest || a.Receipt.FencingEpoch != c.FencingEpoch ||
+	if a.Receipt.ID != c.ReceiptID || a.Receipt.Digest != c.ReceiptDigest || a.Receipt.FencingEpoch > c.FencingEpoch ||
 		a.ProcessorPrincipal != c.Processor || a.Source.OrganizationID != c.Owner.OrganizationID {
 		return plan.Plan{}, ErrPlanMismatch
 	}

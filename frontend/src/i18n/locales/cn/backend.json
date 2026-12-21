@@ -1516,5 +1516,11 @@
   "phase6DispatchCompositionRequiresPostgresql": "Phase 6 dispatch 组合需要 PostgreSQL",
   "phase6AuditOrganizationMustMatchTheServerPostgresqlOrganization": "Phase 6 审计组织必须与服务器 PostgreSQL 组织一致",
   "trailingJsonData": "JSON 后存在多余数据",
-  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIds": "KUBRON_DEPLOYMENT_ID 和 KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID 必须是有效的服务器端 ID"
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIds": "KUBRON_DEPLOYMENT_ID 和 KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID 必须是有效的服务器端 ID",
+  "external identity lookup unavailable": "外部身份查询不可用",
+  "bearer authentication is unavailable": "Bearer 身份验证不可用",
+  "OIDC API authentication requires issuer, audience, allowed client IDs and required scopes": "OIDC API 身份验证需要配置 issuer、audience、允许的客户端 ID 和必需的 scopes",
+  "OIDC API bearer authentication requires PostgreSQL for server-owned principal resolution": "OIDC API Bearer 身份验证需要 PostgreSQL 来解析服务器端主体",
+  "bearer authentication requires HTTPS": "Bearer 身份验证需要 HTTPS",
+  "OIDC API access token is invalid": "OIDC API 访问令牌无效"
 }

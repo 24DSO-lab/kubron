@@ -52,12 +52,20 @@ func maintenanceJobs(pg *pgstore.Store, sessions websession.Backend, auditRetent
 		})
 	}
 	list = append(list, baselineJobs(pg.Baselines(), lock, bl)...)
-	// Задачи доменов (retention отчётов Readiness, retention расследований и др.) делят исполнителя с остальными.
+	return appendExtraJobs(list, extra, lock)
+}
+
+// appendExtraJobs assigns the maintenance leader lock by default. Jobs that acquire
+// a short-lived lock inside Run can opt out with NoDefaultLock.
+func appendExtraJobs(list, extra []*jobs.Job, lock jobs.Locker) []*jobs.Job {
 	for _, j := range extra {
-		if j != nil {
-			j.Lock = lock
-			list = append(list, j)
+		if j == nil {
+			continue
 		}
+		if j.Lock == nil && !j.NoDefaultLock {
+			j.Lock = lock
+		}
+		list = append(list, j)
 	}
 	return list
 }

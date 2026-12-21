@@ -18,3 +18,7 @@ sso:
   autoCreate: true
   linkExisting: false
   disableLocalLogin: true
+  apiAudience: https://kubron.example.com/api
+  apiTokenMode: jwt
+  apiClientIds: [kubron-desktop]
+  apiScopes: [kubron.api]

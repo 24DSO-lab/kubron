@@ -236,6 +236,12 @@ func main() {
 	guard := &server.Guard{Sessions: sessions, TrustProxy: cfg.TrustProxy, Hub: hub, Terminals: terminals,
 		TrustedProxyHops: cfg.TrustedProxyHops, TrustedProxies: cfg.TrustedProxies,
 		AnonLimiter: server.NewRateLimiter(server.DefaultAnonRate, server.DefaultAnonBurst), Lifecycle: lifecycle}
+	if cfg.SSO.APIAudience != "" {
+		guard.Bearer = server.NewBearerAuthenticator(oidcProvider, pgStore)
+		if guard.Bearer == nil {
+			fatal("OIDC API authentication", errors.New("bearer authenticator is not configured"))
+		}
+	}
 	guard.Setup = setupGate(cfg, core)
 	app.SetResourceLimits(core, k8s.Limits{Terminals: cfg.MaxTerminals, LogStreams: cfg.MaxLogStreams, PortForwards: cfg.MaxPortForwards,
 		TerminalMaxDuration: cfg.TerminalMaxDuration, TerminalIdleTimeout: cfg.TerminalIdleTimeout})
@@ -279,20 +285,7 @@ func main() {
 		slog.Error("readiness retention is off", "error", err)
 		readinessJob = nil
 	}
-	if pgStore != nil {
-		// Очистка просроченных строк и хранение аудита: исполняет одна реплика (pg_try_advisory_lock).
-		blRetention, err := loadBaselineRetention()
-		if err != nil {
-			fatal("configuration", err)
-		}
-		go jobs.Run(ctx, maintenanceJobs(pgStore, sessionBackend, cfg.AuditRetention, blRetention, readinessJob, incidentJob, phase6Handler.CriticalAuditJob(logf))...)
-	} else {
-		for _, j := range []*jobs.Job{readinessJob, incidentJob} {
-			if j != nil {
-				go jobs.Run(ctx, j) // файловое хранилище: одна реплика, блокировка не нужна
-			}
-		}
-	}
+	var inboxJob *jobs.Job
 	// Фоновая уборка веб-сессий: закрывает те, у которых ядро уже завершило пользовательскую сессию
 	// (простой, отключение пользователя) или истёк срок, и освобождает их ресурсы и ссылки пула.
 	go func() {
@@ -325,10 +318,23 @@ func main() {
 		}),
 	}
 	if pgStore != nil {
-		triggerBackend := pgStore.TriggerBackend()
-		triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}
-		handlerOptions = append(handlerOptions, server.WithTriggerIngress(triggerIngress))
 		handlerOptions = append(handlerOptions, server.WithPhase6Handler(phase6Handler))
+		// Do not accept durable Trigger receipts until the trusted AutonomousFactsResolver,
+		// Run processing verifier and same-transaction Budget reservation contract are composed.
+		// The inbox worker adapter is ready, but a nil processor must fail closed at ingress.
+		var receiptProcessor trigger.ReceiptProcessor
+		if receiptProcessor != nil {
+			triggerBackend := pgStore.TriggerBackend()
+			triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}
+			handlerOptions = append(handlerOptions, server.WithTriggerIngress(triggerIngress))
+			worker := &trigger.Worker{
+				Ingress: triggerIngress, Pending: triggerBackend, Processor: receiptProcessor,
+				WorkerID: cfg.DeploymentID, Lease: 2 * time.Minute, BatchSize: 10,
+			}
+			inboxJob = webphase6.NewInboxJob(worker, pgStore.Leader(pgstore.TriggerInboxJobsKey), logf)
+		} else {
+			logf("trigger ingress and inbox processing disabled: trusted autonomous processing dependencies are incomplete")
+		}
 	}
 	if oidcProvider != nil {
 		handlerOptions = append(handlerOptions, server.WithSSO(oidcProvider, ssoFlowKey, cfg.PublicURL,
@@ -346,6 +352,21 @@ func main() {
 					DefaultRole: auth.Role(cfg.SSO.DefaultRole),
 				})
 			}, cfg.SSO.DisableLocalLogin, cfg.SSO.ButtonLabel))
+	}
+	if pgStore != nil {
+		// Очистка просроченных строк и хранение аудита: исполняет одна реплика (pg_try_advisory_lock).
+		blRetention, err := loadBaselineRetention()
+		if err != nil {
+			fatal("configuration", err)
+		}
+		go jobs.Run(ctx, maintenanceJobs(pgStore, sessionBackend, cfg.AuditRetention, blRetention,
+			readinessJob, incidentJob, phase6Handler.CriticalAuditJob(logf), inboxJob)...)
+	} else {
+		for _, j := range []*jobs.Job{readinessJob, incidentJob} {
+			if j != nil {
+				go jobs.Run(ctx, j) // файловое хранилище: одна реплика, блокировка не нужна
+			}
+		}
 	}
 	handler := server.NewHandler(dispatcher, dist, guard, handlerOptions...)
 	handler = setupMetrics(ctx, cfg, metricsDeps{Core: core, Sessions: sessions, Hub: hub, Terminals: terminals,

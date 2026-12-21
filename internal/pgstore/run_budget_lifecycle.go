@@ -5,11 +5,13 @@ package pgstore
 
 import (
 	"context"
+	"errors"
 	"sort"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 )
 
@@ -58,8 +60,123 @@ func (r *BudgetRepositories) SettleAtDatabaseTime(ctx context.Context, cmd guard
 	return out, nil
 }
 
+// reserveAutonomousRunBudgetTx binds Run-creation Budget dimensions to the immutable Plan
+// (runs_per_window, concurrent_runs, unique_targets and minimum_interval) and writes them in
+// the same PostgreSQL transaction as the Run and Step manifest. A failure
+// aborts Run creation; no post-commit reservation window is permitted.
+func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.CreateRunRequest, ledger *BudgetRepositories) error {
+	p := req.Plan
+	auto := p.Payload.Autonomous
+	if auto == nil {
+		if req.Autonomous != nil {
+			return runDomain.ErrPlanMismatch
+		}
+		return nil
+	}
+	binding := req.Autonomous
+	if binding == nil || !p.Owner.Equal(req.Run.Owner()) || req.Run.PlanID() != p.ID || req.Run.PlanDigest() != runDomain.Digest(p.Digest) ||
+		binding.SourceID != auto.Source.ID || binding.SourceRevision != auto.Source.Revision ||
+		binding.MappingDigest != auto.Source.MappingDigest || binding.ReceiptID != auto.Receipt.ID ||
+		binding.ReceiptDigest != auto.Receipt.Digest || binding.FencingEpoch < auto.Receipt.FencingEpoch ||
+		binding.Processor != auto.ProcessorPrincipal || p.Payload.Policy.Effective == nil {
+		return runDomain.ErrPlanMismatch
+	}
+	if ledger == nil {
+		return runDomain.ErrUnavailable
+	}
+	if len(p.Payload.Operation.Actions) != 1 {
+		return runDomain.ErrPlanMismatch
+	}
+	owner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(p.Owner.Kind), OrganizationID: p.Owner.OrganizationID, TeamID: p.Owner.TeamID}
+	if owner.Validate() != nil {
+		return runDomain.ErrPlanMismatch
+	}
+	target := guardrails.TargetIdentity{ClusterID: auto.Target.ClusterID, APIGroup: auto.Target.APIGroup, APIVersion: auto.Target.APIVersion,
+		Kind: auto.Target.Kind, APIResource: auto.Target.APIResource, Namespace: auto.Target.Namespace, Name: auto.Target.Name, UID: auto.Target.UID}
+	if target.Validate() != nil {
+		return runDomain.ErrPlanMismatch
+	}
+	action := p.Payload.Operation.Actions[0].Action
+	actionRef := autonomy.ActionRef{ID: action.ID, Version: action.Version}
+	if actionRef.Validate() != nil {
+		return runDomain.ErrPlanMismatch
+	}
+	bySourceRevision := make(map[uint64][]guardrails.BudgetCharge)
+	targetDigest, err := target.Digest()
+	if err != nil {
+		return runDomain.ErrPlanMismatch
+	}
+	for _, rule := range p.Payload.Policy.Effective.BudgetRules {
+		switch rule.Dimension {
+		case autonomy.BudgetRunsPerWindow, autonomy.BudgetConcurrentRuns, autonomy.BudgetUniqueTargets, autonomy.BudgetMinimumInterval:
+		case autonomy.BudgetActionAttempts:
+			continue // Reserved at the exact Attempt dispatch boundary.
+		case autonomy.BudgetBlastRadius:
+			return runDomain.ErrUnavailable // Requires fresh, Action-specific ImpactEvidence.
+		default:
+			return runDomain.ErrPlanMismatch
+		}
+		if rule.Validate() != nil || rule.Scope.Kind == autonomy.ScopeTargetGroup {
+			return runDomain.ErrPlanMismatch
+		}
+		// ReservationCommand has one revision slot. Pin the rule's source revision here;
+		// the immutable Rule snapshot retains the full Policy/Profile references.
+		sourceRevision := rule.PolicyRevision
+		if sourceRevision == 0 {
+			sourceRevision = rule.ProfileRevision
+		}
+		if sourceRevision == 0 {
+			return runDomain.ErrPlanMismatch
+		}
+		charge := guardrails.BudgetCharge{Rule: rule, Amount: 1}
+		switch rule.Dimension {
+		case autonomy.BudgetUniqueTargets:
+			charge.TargetDigest = targetDigest
+		case autonomy.BudgetMinimumInterval:
+			charge.Frequency = guardrails.FrequencyIdentity{SourceID: auto.Source.ID, Owner: rule.Owner, Action: actionRef}
+		}
+		bySourceRevision[sourceRevision] = append(bySourceRevision[sourceRevision], charge)
+	}
+	if len(bySourceRevision) == 0 {
+		return nil
+	}
+	revisions := make([]uint64, 0, len(bySourceRevision))
+	for revision := range bySourceRevision {
+		revisions = append(revisions, revision)
+	}
+	sort.Slice(revisions, func(i, j int) bool { return revisions[i] < revisions[j] })
+	for _, revision := range revisions {
+		cmd := guardrails.ReservationCommand{
+			KeyBase: guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: owner, RunOwner: owner,
+				PlanID: p.ID, PlanDigest: p.Digest, RunID: string(req.Run.ID())},
+			PlanDigest: p.Digest, Action: actionRef, Target: target, PolicyRevision: revision,
+			Charges: bySourceRevision[revision], AuditRef: binding.ReceiptID,
+		}
+		if _, err := ledger.ReserveInTransactionAtDatabaseTime(ctx, tx, cmd); err != nil {
+			return mapAutonomousRunBudgetError(err)
+		}
+	}
+	return nil
+}
+
+func mapAutonomousRunBudgetError(err error) error {
+	switch {
+	case errors.Is(err, guardrails.ErrExhausted):
+		return runDomain.ErrNotClaimable
+	case errors.Is(err, guardrails.ErrConflict):
+		// Budget conflicts include a DB-window boundary crossing; let the caller retry
+		// the same idempotency key after the readback path rather than mislabeling it.
+		return runDomain.ErrUnavailable
+	case errors.Is(err, guardrails.ErrInvalid), errors.Is(err, guardrails.ErrNotFound):
+		return runDomain.ErrPlanMismatch
+	default:
+		return runDomain.ErrUnavailable
+	}
+}
+
 // RunReservationKeys lists the keys of every reservation durably bound to one Run: Attempt-bound
-// Action-attempt reservations and Run-level held dimensions. The result is only a way to address
+// Action-attempt reservations and Run-level reservations. Only concurrent_runs is held;
+// runs_per_window is consumed at creation and never refunded. The result addresses
 // rows that already exist; it grants nothing and never creates a reservation.
 func (r *BudgetRepositories) RunReservationKeys(ctx context.Context, runOwner autonomy.OwnerScope, runID string) ([]guardrails.ReservationKey, error) {
 	if r == nil || r.s == nil || r.s.pool == nil {

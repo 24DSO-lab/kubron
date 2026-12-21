@@ -759,6 +759,15 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 	if err := validateRunSnapshots(ctx, tx, req.Run, req.Steps); err != nil {
 		return runDomain.CreateRunReceipt{}, err
 	}
+	// Revalidate the live Trigger receipt, Source and both technical principals while
+	// holding their tenant-fenced rows through the Run/Step/Budget commit.
+	if err := validateAutonomousRunReceiptTx(ctx, tx, r.s, req); err != nil {
+		return runDomain.CreateRunReceipt{}, err
+	}
+	// Budget capacity and the Run/Step manifest share one commit boundary.
+	if err := reserveAutonomousRunBudgetTx(ctx, tx, req, r.s.BudgetRepositories()); err != nil {
+		return runDomain.CreateRunReceipt{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		// Commit may have reached PostgreSQL even when the response was lost. Resolve only
 		// through the original owner-scoped idempotency key; never generate a replacement key.

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -249,15 +250,7 @@ func (d ActionPolicyDecision) Validate() error {
 		d.MutatingAllowed && (!d.Allowed || autonomy.Mode(d.Decision) == autonomy.Observe) {
 		return invalid("action_policy_decision")
 	}
-	effective := autonomy.Constraints{
-		ModeCeiling: d.Effective.Mode, AllowedActions: d.Effective.AllowedActions,
-		DeniedActions: d.Effective.DeniedActions, MaxRisk: d.Effective.MaxRisk,
-		RequiredApprovals: d.Effective.RequiredApprovals, Budgets: d.Effective.Budgets,
-		AllowedTimeWindows:  d.Effective.AllowedTimeWindows,
-		RequireVerification: d.Effective.RequireVerification, RequireRecovery: d.Effective.RequireRecovery,
-		RequireAudit: d.Effective.RequireAudit,
-	}
-	if effective.Validate() != nil {
+	if validateEffectiveConstraints(d.Effective) != nil {
 		return invalid("action_policy_effective")
 	}
 	if containsString(d.ReasonCodes, "no_applicable_policy") &&
@@ -397,15 +390,7 @@ func (p PolicyDecision) Validate() error {
 		if p.Effective == nil || autonomy.Mode(p.Effective.Mode) != autonomy.Mode(p.Decision) || p.Effective.MaxRisk > 100 {
 			return invalid("policy_effective")
 		}
-		effective := autonomy.Constraints{
-			ModeCeiling: p.Effective.Mode, AllowedActions: p.Effective.AllowedActions,
-			DeniedActions: p.Effective.DeniedActions, MaxRisk: p.Effective.MaxRisk,
-			RequiredApprovals: p.Effective.RequiredApprovals, Budgets: p.Effective.Budgets,
-			AllowedTimeWindows:  p.Effective.AllowedTimeWindows,
-			RequireVerification: p.Effective.RequireVerification, RequireRecovery: p.Effective.RequireRecovery,
-			RequireAudit: p.Effective.RequireAudit,
-		}
-		if effective.Validate() != nil {
+		if validateEffectiveConstraints(p.Effective) != nil {
 			return invalid("policy_effective")
 		}
 		if p.NoApplicablePolicy && (p.Allowed || p.MutatingAllowed) {
@@ -741,10 +726,80 @@ func PolicyDecisionDigest(decision PolicyDecision) (string, error) {
 	return Digest(raw), nil
 }
 
+func validateEffectiveConstraints(in *autonomy.EffectiveConstraints) error {
+	if in == nil {
+		return invalid("policy_effective")
+	}
+	base := autonomy.Constraints{
+		ModeCeiling: in.Mode, AllowedActions: in.AllowedActions, DeniedActions: in.DeniedActions,
+		MaxRisk: in.MaxRisk, RequiredApprovals: in.RequiredApprovals, Budgets: in.Budgets,
+		AllowedTimeWindows: in.AllowedTimeWindows, RequireVerification: in.RequireVerification,
+		RequireRecovery: in.RequireRecovery, RequireAudit: in.RequireAudit,
+	}
+	if base.Validate() != nil {
+		return invalid("policy_effective")
+	}
+	for _, rule := range in.BudgetRules {
+		if rule.Validate() != nil {
+			return invalid("policy_effective_budget_rule")
+		}
+	}
+	for _, set := range in.TimeWindowSets {
+		if len(set) == 0 {
+			return invalid("policy_effective_time_window_set")
+		}
+		seen := make(map[string]bool, len(set))
+		for _, rule := range set {
+			if rule.Validate() != nil {
+				return invalid("policy_effective_time_window_rule")
+			}
+			key := rule.ID + "/" + strconv.FormatUint(rule.Revision, 10)
+			if seen[key] {
+				return invalid("policy_effective_time_window_set")
+			}
+			seen[key] = true
+		}
+	}
+	return nil
+}
+
+func lessEffectiveBudgetRule(a, b autonomy.BudgetRule) bool {
+	return autonomy.LessBudgetRule(a, b)
+}
+
+func lessEffectiveTimeWindowRule(a, b autonomy.TimeWindowRule) bool {
+	return autonomy.LessTimeWindowRule(a, b)
+}
+
+func lessEffectiveTimeWindowSet(a, b []autonomy.TimeWindowRule) bool {
+	return autonomy.LessTimeWindowSet(a, b)
+}
+
 func canonicalEffectiveConstraints(in autonomy.EffectiveConstraints) autonomy.EffectiveConstraints {
 	out := in
 	out.AllowedActions = append([]autonomy.ActionRef(nil), in.AllowedActions...)
 	out.DeniedActions = append([]autonomy.ActionRef(nil), in.DeniedActions...)
+	out.BudgetRules = append([]autonomy.BudgetRule(nil), in.BudgetRules...)
+	sort.Slice(out.BudgetRules, func(i, j int) bool {
+		return lessEffectiveBudgetRule(out.BudgetRules[i], out.BudgetRules[j])
+	})
+	out.TimeWindowSets = make([][]autonomy.TimeWindowRule, len(in.TimeWindowSets))
+	for i, set := range in.TimeWindowSets {
+		out.TimeWindowSets[i] = append([]autonomy.TimeWindowRule(nil), set...)
+		for j := range out.TimeWindowSets[i] {
+			out.TimeWindowSets[i][j].Days = append([]time.Weekday(nil), set[j].Days...)
+			sort.Slice(out.TimeWindowSets[i][j].Days, func(a, b int) bool {
+				return out.TimeWindowSets[i][j].Days[a] < out.TimeWindowSets[i][j].Days[b]
+			})
+			out.TimeWindowSets[i][j].Days = compactWeekdays(out.TimeWindowSets[i][j].Days)
+		}
+		sort.Slice(out.TimeWindowSets[i], func(a, b int) bool {
+			return lessEffectiveTimeWindowRule(out.TimeWindowSets[i][a], out.TimeWindowSets[i][b])
+		})
+	}
+	sort.Slice(out.TimeWindowSets, func(i, j int) bool {
+		return lessEffectiveTimeWindowSet(out.TimeWindowSets[i], out.TimeWindowSets[j])
+	})
 	sort.Slice(out.AllowedActions, func(i, j int) bool {
 		if out.AllowedActions[i].ID != out.AllowedActions[j].ID {
 			return out.AllowedActions[i].ID < out.AllowedActions[j].ID

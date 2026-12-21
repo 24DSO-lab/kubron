@@ -57,7 +57,7 @@ func validAutonomousPayload() Payload {
 		Mode: autonomy.Autonomous, MaxRisk: 50,
 		BudgetRules: []autonomy.BudgetRule{rule("rule-b", autonomy.BudgetRunsPerWindow, 5, 1), rule("rule-a", autonomy.BudgetActionAttempts, 3, 2)},
 		TimeWindowSets: [][]autonomy.TimeWindowRule{{{SchemaVersion: 1, ID: "tw-1", Revision: 1, TimeZone: "Europe/Amsterdam",
-			StartMinute: 60, EndMinute: 120}}},
+			StartMinute: 60, EndMinute: 120, CrossMidnight: autonomy.NoCrossMidnight}}},
 	}
 	ref := []PolicyFactRef{{Ref: "policy-1", Revision: 1}}
 	p.Policy = PolicyDecision{
@@ -108,6 +108,56 @@ func TestAutonomousPayloadValidatesAndDigestIsDeterministic(t *testing.T) {
 	}
 	if d3, err := PayloadDigest(back); err != nil || d3 != d1 {
 		t.Fatalf("round trip digest %s %v", d3, err)
+	}
+}
+
+func TestAutonomousEffectiveConstraintsCanonicalDigestIsOrderIndependent(t *testing.T) {
+	build := func() Payload {
+		p := validAutonomousPayload()
+		second := autonomy.TimeWindowRule{SchemaVersion: 1, ID: "tw-2", Revision: 2, TimeZone: "UTC",
+			StartMinute: 180, EndMinute: 240, CrossMidnight: autonomy.NoCrossMidnight}
+		third := autonomy.TimeWindowRule{SchemaVersion: 1, ID: "tw-3", Revision: 3, TimeZone: "Europe/Amsterdam",
+			StartMinute: 300, EndMinute: 360, CrossMidnight: autonomy.NoCrossMidnight}
+		p.Policy.Effective.TimeWindowSets[0] = append(p.Policy.Effective.TimeWindowSets[0], second)
+		p.Policy.Effective.TimeWindowSets = append(p.Policy.Effective.TimeWindowSets, []autonomy.TimeWindowRule{third})
+		return p
+	}
+	first := build()
+	want, err := PayloadDigest(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permuted := build()
+	permuted.Policy.Effective.BudgetRules[0], permuted.Policy.Effective.BudgetRules[1] =
+		permuted.Policy.Effective.BudgetRules[1], permuted.Policy.Effective.BudgetRules[0]
+	permuted.Policy.Effective.TimeWindowSets[0][0], permuted.Policy.Effective.TimeWindowSets[0][1] =
+		permuted.Policy.Effective.TimeWindowSets[0][1], permuted.Policy.Effective.TimeWindowSets[0][0]
+	permuted.Policy.Effective.TimeWindowSets[0], permuted.Policy.Effective.TimeWindowSets[1] =
+		permuted.Policy.Effective.TimeWindowSets[1], permuted.Policy.Effective.TimeWindowSets[0]
+	got, err := PayloadDigest(permuted)
+	if err != nil || got != want {
+		t.Fatalf("effective constraint order changed digest: got %s want %s err=%v", got, want, err)
+	}
+}
+
+func TestAutonomousEffectiveConstraintFieldsAreDigestBound(t *testing.T) {
+	base, err := PayloadDigest(validAutonomousPayload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]func(*Payload){
+		"budget rule":      func(p *Payload) { p.Policy.Effective.BudgetRules[0].Limit++ },
+		"time window rule": func(p *Payload) { p.Policy.Effective.TimeWindowSets[0][0].EndMinute++ },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			p := validAutonomousPayload()
+			mutate(&p)
+			got, err := PayloadDigest(p)
+			if err == nil && got == base {
+				t.Fatalf("effective %s is neither digest-bound nor rejected", name)
+			}
+		})
 	}
 }
 

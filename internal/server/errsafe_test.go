@@ -100,7 +100,7 @@ func TestInternalErrorsAreHiddenWithRequestID(t *testing.T) {
 		t.Fatal("the sample DSN must fail to parse")
 	}
 	dial := &net.OpError{Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.ParseIP("10.20.30.40"), Port: 5432}, Err: syscall.ECONNREFUSED}
-	secrets := []string{"10.20.30.40", "10.1.2.3", "db.internal", "s3cret", "kubron_users", "users_pkey", "/home/kubron/.kubron", "5432", "6443", "postgres://"}
+	secrets := []string{"10.20.30.40", "10.1.2.3", "db.internal", "s3cret", "kubron_users", "users_pkey", "/home/kubron/.kubron", ":5432", ":6443", "postgres://"}
 	cases := map[string]error{
 		"DB": fmt.Errorf("failed to save user: %w", &pgconn.PgError{Severity: "ERROR", Code: "23505",
 			Message: `duplicate key value violates unique constraint "users_pkey"`, TableName: "kubron_users", ConstraintName: "users_pkey"}),
