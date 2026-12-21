@@ -39,3 +39,22 @@ func TestTriggerIngressHandlerRejectsOversizedBody(t *testing.T) {
 		t.Fatalf("oversized body status = %d", recorder.Code)
 	}
 }
+
+
+func TestNewHandlerRegistersTriggerIngressOnlyWhenConfigured(t *testing.T) {
+	d := &Dispatcher{}
+	configured := NewHandler(d, nil, nil, WithTriggerIngress(&trigger.Ingress{}))
+	req := httptest.NewRequest(http.MethodGet, "/api/triggers", nil)
+	rec := httptest.NewRecorder()
+	configured.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("configured trigger route status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
+	}
+
+	unconfigured := NewHandler(d, nil, nil)
+	rec = httptest.NewRecorder()
+	unconfigured.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/triggers", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unconfigured trigger route status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
