@@ -167,11 +167,11 @@ func NewControlsService(pg *pgstore.Store, deploymentID, auditOrganizationID str
 	}
 	repositories := pg.AutonomyControls()
 	return autonomy.NewControlsService(autonomy.ControlsDeps{
-		KillSwitches: repositories.KillSwitches,
-		Rollouts: repositories.Rollouts,
-		Access: access,
-		Audit: pg.CriticalRecorder(),
-		DeploymentID: deploymentID,
+		KillSwitches:                  repositories.KillSwitches,
+		Rollouts:                      repositories.Rollouts,
+		Access:                        access,
+		Audit:                         pg.CriticalRecorder(),
+		DeploymentID:                  deploymentID,
 		DeploymentAuditOrganizationID: auditOrganizationID,
 	})
 }
