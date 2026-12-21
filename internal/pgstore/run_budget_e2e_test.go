@@ -94,12 +94,17 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	if got := runReservationState(t, s, runID, autonomy.BudgetConcurrentRuns); got != "reserved" {
 		t.Fatalf("concurrent_runs state=%s, want reserved at Run creation", got)
 	}
+	for _, dimension := range []autonomy.BudgetDimension{autonomy.BudgetUniqueTargets, autonomy.BudgetMinimumInterval} {
+		if got := runReservationState(t, s, runID, dimension); got != "consumed" {
+			t.Fatalf("%s state=%s, want consumed at Run creation", dimension, got)
+		}
+	}
 	replayed, err := service.CreateAutonomousRun(context.Background(), command)
 	if err != nil || !replayed.Replayed() {
 		t.Fatalf("same Run request must replay without reserving twice: replayed=%v err=%v", replayed.Replayed(), err)
 	}
 	var reservationCount int
-	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, runID).Scan(&reservationCount); err != nil || reservationCount != 2 {
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM autonomy_budget_reservations WHERE run_id=$1`, runID).Scan(&reservationCount); err != nil || reservationCount != 4 {
 		t.Fatalf("Run replay changed Budget reservations: count=%d err=%v", reservationCount, err)
 	}
 	budget, err := domainrepo.NewAttemptBudget(s.BudgetRepositories(), noCharges{})
@@ -112,6 +117,11 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	}
 	if got := runReservationState(t, s, runID, autonomy.BudgetConcurrentRuns); got != "released" {
 		t.Fatalf("concurrent_runs state=%s, want released at terminal", got)
+	}
+	for _, dimension := range []autonomy.BudgetDimension{autonomy.BudgetUniqueTargets, autonomy.BudgetMinimumInterval} {
+		if got := runReservationState(t, s, runID, dimension); got != "consumed" {
+			t.Fatalf("%s was refunded at terminal: %s", dimension, got)
+		}
 	}
 }
 

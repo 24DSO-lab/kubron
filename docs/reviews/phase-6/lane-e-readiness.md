@@ -1028,14 +1028,16 @@ The historical audit sections are retained as a record of the earlier baseline.
 
 ## 15.16 Run-level Budget reservation — 2026-12-21
 
-- RunRepository.CreateRun now reserves runs_per_window and concurrent_runs from the immutable
+- RunRepository.CreateRun now reserves runs_per_window, concurrent_runs, unique_targets and
+  minimum_interval from the immutable
   Plan's effective BudgetRules inside the same PostgreSQL transaction as the Run and Steps.
   A reservation failure aborts the complete Run creation transaction.
 - The reservation command is bound to the committed Plan digest, exact Action/Target, Run owner,
   and (for Autonomous Runs) the processing receipt. Policy/Profile source revisions are pinned
   with the immutable rule snapshots. Target-group rules remain fail-closed until matching group
   evidence is available.
-- runs_per_window is consumed at creation and never refunded. concurrent_runs remains reserved
+- runs_per_window, unique_targets and minimum_interval are consumed at creation and never refunded.
+  concurrent_runs remains reserved
   until reliable terminal settlement; only this concurrent capacity is released at terminal.
   Budget exhaustion is a non-claimable result; a database window conflict remains retryable.
 - PostgreSQL integration coverage now exercises the real AutonomousRunService to RunRepository

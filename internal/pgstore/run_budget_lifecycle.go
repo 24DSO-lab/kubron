@@ -60,8 +60,9 @@ func (r *BudgetRepositories) SettleAtDatabaseTime(ctx context.Context, cmd guard
 	return out, nil
 }
 
-// reserveAutonomousRunBudgetTx binds the Run-level Budget dimensions to the immutable Plan
-// and writes them in the same PostgreSQL transaction as the Run and Step manifest. A failure
+// reserveAutonomousRunBudgetTx binds Run-creation Budget dimensions to the immutable Plan
+// (runs_per_window, concurrent_runs, unique_targets and minimum_interval) and writes them in
+// the same PostgreSQL transaction as the Run and Step manifest. A failure
 // aborts Run creation; no post-commit reservation window is permitted.
 func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.CreateRunRequest, ledger *BudgetRepositories) error {
 	p := req.Plan
@@ -101,11 +102,19 @@ func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.
 		return runDomain.ErrPlanMismatch
 	}
 	bySourceRevision := make(map[uint64][]guardrails.BudgetCharge)
+	targetDigest, err := target.Digest()
+	if err != nil {
+		return runDomain.ErrPlanMismatch
+	}
 	for _, rule := range p.Payload.Policy.Effective.BudgetRules {
 		switch rule.Dimension {
-		case autonomy.BudgetRunsPerWindow, autonomy.BudgetConcurrentRuns:
+		case autonomy.BudgetRunsPerWindow, autonomy.BudgetConcurrentRuns, autonomy.BudgetUniqueTargets, autonomy.BudgetMinimumInterval:
+		case autonomy.BudgetActionAttempts:
+			continue // Reserved at the exact Attempt dispatch boundary.
+		case autonomy.BudgetBlastRadius:
+			return runDomain.ErrUnavailable // Requires fresh, Action-specific ImpactEvidence.
 		default:
-			continue
+			return runDomain.ErrPlanMismatch
 		}
 		if rule.Validate() != nil || rule.Scope.Kind == autonomy.ScopeTargetGroup {
 			return runDomain.ErrPlanMismatch
@@ -119,7 +128,14 @@ func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.
 		if sourceRevision == 0 {
 			return runDomain.ErrPlanMismatch
 		}
-		bySourceRevision[sourceRevision] = append(bySourceRevision[sourceRevision], guardrails.BudgetCharge{Rule: rule, Amount: 1})
+		charge := guardrails.BudgetCharge{Rule: rule, Amount: 1}
+		switch rule.Dimension {
+		case autonomy.BudgetUniqueTargets:
+			charge.TargetDigest = targetDigest
+		case autonomy.BudgetMinimumInterval:
+			charge.Frequency = guardrails.FrequencyIdentity{SourceID: auto.Source.ID, Owner: rule.Owner, Action: actionRef}
+		}
+		bySourceRevision[sourceRevision] = append(bySourceRevision[sourceRevision], charge)
 	}
 	if len(bySourceRevision) == 0 {
 		return nil

@@ -60,7 +60,13 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 			{SchemaVersion: 1, ID: "concurrent-runs", Owner: orgOwner, Scope: scope, Dimension: autonomy.BudgetConcurrentRuns,
 				Limit: 1, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowNone}, Revision: 1,
 				PolicyRef: base.Payload.Policy.PolicyRef, PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance},
+			{SchemaVersion: 1, ID: "minimum-interval", Owner: orgOwner, Scope: scope, Dimension: autonomy.BudgetMinimumInterval,
+				Limit: 1, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: 5 * time.Minute}, Revision: 1,
+				PolicyRef: base.Payload.Policy.PolicyRef, PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance},
 			{SchemaVersion: 1, ID: "runs-per-window", Owner: orgOwner, Scope: scope, Dimension: autonomy.BudgetRunsPerWindow,
+				Limit: 10, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, Revision: 1,
+				PolicyRef: base.Payload.Policy.PolicyRef, PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance},
+			{SchemaVersion: 1, ID: "unique-targets", Owner: orgOwner, Scope: scope, Dimension: autonomy.BudgetUniqueTargets,
 				Limit: 10, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, Revision: 1,
 				PolicyRef: base.Payload.Policy.PolicyRef, PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance},
 		}
