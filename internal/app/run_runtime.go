@@ -14,7 +14,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
-	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -28,14 +28,12 @@ import (
 
 // RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
 // configuration: nothing here can widen what the runtime is allowed to execute.
-// RunRuntimeComposition contains the Phase 6 server-owned dispatch dependencies. The
-// application package receives the server-owned guard and repository ports; policy and Controls
-// construction stays in the dedicated Web Runtime package.
+// RunRuntimeComposition contains the Phase 6 server-owned dispatch ports. Policy and Controls
+// construction and trust resolution stay in the dedicated Web Runtime package.
 type RunRuntimeComposition struct {
-	DeploymentID       string
-	DispatchGuard      *autonomy.DispatchGuard
 	Boundary           run.AtomicDispatchBoundaryRepository
 	Trust              engine.DispatchTrustResolver
+	TrustFactory       func(*planidentity.Resolver) engine.DispatchTrustResolver
 	Budget             engine.BudgetLifecycle
 	AutonomousEvidence securitygate.AutonomousEvidenceSource
 }
