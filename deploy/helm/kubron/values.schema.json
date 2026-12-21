@@ -387,6 +387,7 @@
         "buttonLabel": { "type": "string" },
         "caFile": { "type": "string" },
         "apiAudience": { "type": "string" },
+        "apiTokenMode": { "type": "string", "enum": ["", "jwt"] },
         "apiClientIds": {
           "type": "array",
           "uniqueItems": true,
