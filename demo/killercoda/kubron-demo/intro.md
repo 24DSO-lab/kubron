@@ -4,7 +4,7 @@ This scenario automatically deploys the real Kubron Web application into an isol
 
 **[Open Kubron Web]({{TRAFFIC_HOST1_8080}})**
 
-Wait until the setup script finishes in the terminal. It will print a unique administrator username and password for this session.
+Wait until the setup script finishes in the terminal. It prints unique credentials for the organization administrator and two sample team members. The sample members must change their password on first login.
 
 ## What is running
 

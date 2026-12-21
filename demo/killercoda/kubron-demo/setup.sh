@@ -95,6 +95,6 @@ done
 [ "$ready" = true ] || fail "Kubron HTTP endpoint did not become ready"
 
 echo "Creating sample teams, users, and registering the live cluster..."
-python3 "$SCRIPT_DIR/bootstrap.py" "$WORK/admin-password"
+python3 "$SCRIPT_DIR/bootstrap.py" "$WORK/admin-password" "$WORK/member-credentials"
 
 echo "Kubron demo is ready."

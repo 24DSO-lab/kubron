@@ -22,10 +22,11 @@ echo "============================================================"
 echo "Kubron is ready. Open the Kubron Web link in the scenario."
 echo "============================================================"
 echo
+echo "Organization administrator:"
 cat "$WORK/credentials"
 echo
-echo "Login with the credentials above. The password is unique to this session."
-echo "The demo contains the Platform and Development teams and sample members."
+echo "Sample team accounts (first login requires a password change):"
+cat "$WORK/member-credentials"
 echo
 echo "Useful checks:"
 echo "  kubectl get pods -n kubron"

@@ -32,7 +32,7 @@ Killercoda warns that anyone who obtains the scenario's traffic URL can access t
 
 The Kubron Kubernetes identity is restricted to readonly RBAC. It cannot read Kubernetes Secrets or mutate cluster resources. Kubron exec, node shell, debug containers, and its own port-forward feature are disabled. The Kubernetes API credentials are mounted only into the Kubron pod.
 
-The generated demo administrator password is unique per session and printed in the foreground terminal. Sample member accounts are created with random temporary passwords that are not printed.
+The generated administrator and sample member passwords are unique per session and printed in the foreground terminal. Sample member accounts must change their password at first login.
 
 ## Limits
 

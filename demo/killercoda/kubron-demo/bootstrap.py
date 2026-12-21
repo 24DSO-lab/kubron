@@ -59,12 +59,17 @@ class KubronRPC:
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: bootstrap.py ADMIN_PASSWORD_FILE")
+    if len(sys.argv) != 3:
+        raise SystemExit(
+            "usage: bootstrap.py ADMIN_PASSWORD_FILE MEMBER_CREDENTIALS_FILE"
+        )
 
     password = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
     if not password:
         raise SystemExit("the demo administrator password file is empty")
+
+    operator_password = secrets.token_urlsafe(24)
+    viewer_password = secrets.token_urlsafe(24)
 
     api = KubronRPC()
     api.call("Login", [ADMIN_USERNAME, password])
@@ -72,14 +77,8 @@ def main() -> None:
     platform = api.call("CreateTeam", ["Platform"])
     development = api.call("CreateTeam", ["Development"])
 
-    api.call(
-        "CreateUser",
-        ["demo-operator", secrets.token_urlsafe(24), "user"],
-    )
-    api.call(
-        "CreateUser",
-        ["demo-viewer", secrets.token_urlsafe(24), "user"],
-    )
+    api.call("CreateUser", ["demo-operator", operator_password, "user"])
+    api.call("CreateUser", ["demo-viewer", viewer_password, "user"])
 
     users = api.call("ListUsers")
     users_by_name = {user["username"]: user for user in users}
@@ -121,6 +120,14 @@ def main() -> None:
                 "contextName": "killercoda",
             },
         ],
+    )
+
+    Path(sys.argv[2]).write_text(
+        "demo-operator (Platform: operator, Development: admin)\n"
+        f"Password: {operator_password}\n\n"
+        "demo-viewer (Platform: user, Development: user)\n"
+        f"Password: {viewer_password}\n",
+        encoding="utf-8",
     )
 
     print("Sample organization created:")
