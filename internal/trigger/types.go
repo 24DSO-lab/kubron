@@ -280,12 +280,6 @@ type PendingInbox interface {
 	ListPending(context.Context, int) ([]Receipt, error)
 }
 
-// LeaseRenewer extends the inbox contract for long-lived autonomous Run handoffs. Renewal
-// must preserve the fencing epoch and succeed only for the current lease owner.
-type LeaseRenewer interface {
-	Renew(context.Context, string, string, string, string, uint64, time.Duration) (Receipt, error)
-}
-
 type Inbox interface {
 	// Accept must reserve (OrganizationID, SourceID, TriggerID) atomically.
 	// It returns the existing receipt for an identical digest and ErrConflict otherwise.
