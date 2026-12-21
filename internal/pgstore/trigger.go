@@ -587,6 +587,39 @@ func scanTriggerReceipt(row interface{ Scan(...any) error }) (trigger.Receipt, e
 	return stored.Receipt, nil
 }
 
+// ListPending returns a bounded advisory snapshot of accepted receipts and expired
+// processing leases. Claim remains the authoritative per-receipt fencing operation.
+func (b *TriggerBackend) ListPending(ctx context.Context, limit int) ([]trigger.Receipt, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || limit < 1 || limit > 100 {
+		return nil, trigger.ErrInvalid
+	}
+	rows, err := b.s.pool.Query(ctx, `
+		SELECT document FROM trigger_inbox
+		WHERE organization_id=$1 AND (
+			state='accepted' OR
+			(state='processing' AND NULLIF(document #>> '{receipt,LeaseUntil}', '')::timestamptz <= clock_timestamp())
+		)
+		ORDER BY created_at, source_id, trigger_id
+		LIMIT $2
+	`, b.s.orgID, limit)
+	if err != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]trigger.Receipt, 0, limit)
+	for rows.Next() {
+		receipt, scanErr := scanTriggerReceipt(rows)
+		if scanErr != nil {
+			return nil, trigger.ErrUnavailable
+		}
+		out = append(out, receipt)
+	}
+	if rows.Err() != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	return out, nil
+}
+
 // Claim atomically leases an accepted receipt or reclaims an expired processing
 // lease. Every reclaim advances the fencing epoch.
 func (b *TriggerBackend) Claim(ctx context.Context, orgID, sourceID, triggerID, worker string, lease time.Duration) (trigger.Receipt, error) {
