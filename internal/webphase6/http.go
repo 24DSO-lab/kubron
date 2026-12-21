@@ -452,7 +452,14 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		writeAPIError(w, 503, "unavailable", "control service unavailable")
 		return
 	}
-	controls, err := h.controlsFactory(idempotencyIDs{key: key})
+	ids := idempotencyIDs{key: key}
+	eventID, _ := ids.NewID("ks")
+	clock, err := h.controlsClock(r.Context(), eventID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	controls, err := h.controlsFactory(ids, clock)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -547,7 +554,14 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 		writeAPIError(w, 503, "unavailable", "control service unavailable")
 		return
 	}
-	controls, err := h.controlsFactory(idempotencyIDs{key: key})
+	ids := idempotencyIDs{key: key}
+	eventID, _ := ids.NewID("ro")
+	clock, err := h.controlsClock(r.Context(), eventID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	controls, err := h.controlsFactory(ids, clock)
 	if err != nil {
 		writeDomainError(w, err)
 		return
