@@ -325,8 +325,8 @@ func TestE2EUnknownSettlementFailureKeepsReservedCapacityUntilDefinitiveReconcil
 	}
 
 	// Terminal aggregation must not interpret Reserved as proof of no dispatch.
-	if _, err := rig.repo.AdvanceRun(ctx, rig.owner, rig.runID); err == nil {
-		t.Fatal("an Unknown terminal Run without definitive evidence must retain capacity")
+	if _, err := rig.repo.AdvanceRun(ctx, rig.owner, rig.runID); err != nil {
+		t.Fatalf("an Unknown terminal Run must remain safely pending without definitive evidence: %v", err)
 	}
 	if got := runStateOf(t, rig.s, rig.runID); got != "unknown" {
 		t.Fatalf("run state %s, want unknown", got)
