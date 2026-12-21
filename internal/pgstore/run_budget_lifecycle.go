@@ -80,7 +80,10 @@ func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.
 		binding.Processor != auto.ProcessorPrincipal || p.Payload.Policy.Effective == nil {
 		return runDomain.ErrPlanMismatch
 	}
-	if ledger == nil || len(p.Payload.Operation.Actions) != 1 {
+	if ledger == nil {
+		return runDomain.ErrUnavailable
+	}
+	if len(p.Payload.Operation.Actions) != 1 {
 		return runDomain.ErrPlanMismatch
 	}
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(p.Owner.Kind), OrganizationID: p.Owner.OrganizationID, TeamID: p.Owner.TeamID}
@@ -97,7 +100,7 @@ func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.
 	if actionRef.Validate() != nil {
 		return runDomain.ErrPlanMismatch
 	}
-	byPolicyRevision := make(map[uint64][]guardrails.BudgetCharge)
+	bySourceRevision := make(map[uint64][]guardrails.BudgetCharge)
 	for _, rule := range p.Payload.Policy.Effective.BudgetRules {
 		switch rule.Dimension {
 		case autonomy.BudgetRunsPerWindow, autonomy.BudgetConcurrentRuns:
@@ -107,20 +110,22 @@ func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.
 		if rule.Validate() != nil || rule.Scope.Kind == autonomy.ScopeTargetGroup {
 			return runDomain.ErrPlanMismatch
 		}
-		revision := rule.PolicyRevision
-		if revision == 0 {
-			revision = rule.ProfileRevision
+		// ReservationCommand has one revision slot. Pin the rule's source revision here;
+		// the immutable Rule snapshot retains the full Policy/Profile references.
+		sourceRevision := rule.PolicyRevision
+		if sourceRevision == 0 {
+			sourceRevision = rule.ProfileRevision
 		}
-		if revision == 0 {
+		if sourceRevision == 0 {
 			return runDomain.ErrPlanMismatch
 		}
-		byPolicyRevision[revision] = append(byPolicyRevision[revision], guardrails.BudgetCharge{Rule: rule, Amount: 1})
+		bySourceRevision[sourceRevision] = append(bySourceRevision[sourceRevision], guardrails.BudgetCharge{Rule: rule, Amount: 1})
 	}
-	if len(byPolicyRevision) == 0 {
+	if len(bySourceRevision) == 0 {
 		return nil
 	}
-	revisions := make([]uint64, 0, len(byPolicyRevision))
-	for revision := range byPolicyRevision {
+	revisions := make([]uint64, 0, len(bySourceRevision))
+	for revision := range bySourceRevision {
 		revisions = append(revisions, revision)
 	}
 	sort.Slice(revisions, func(i, j int) bool { return revisions[i] < revisions[j] })
@@ -129,7 +134,7 @@ func reserveAutonomousRunBudgetTx(ctx context.Context, tx pgx.Tx, req runDomain.
 			KeyBase: guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: owner, RunOwner: owner,
 				PlanID: p.ID, PlanDigest: p.Digest, RunID: string(req.Run.ID())},
 			PlanDigest: p.Digest, Action: actionRef, Target: target, PolicyRevision: revision,
-			Charges: byPolicyRevision[revision], AuditRef: binding.ReceiptID,
+			Charges: bySourceRevision[revision], AuditRef: binding.ReceiptID,
 		}
 		if _, err := ledger.ReserveInTransactionAtDatabaseTime(ctx, tx, cmd); err != nil {
 			return mapAutonomousRunBudgetError(err)
@@ -143,7 +148,9 @@ func mapAutonomousRunBudgetError(err error) error {
 	case errors.Is(err, guardrails.ErrExhausted):
 		return runDomain.ErrNotClaimable
 	case errors.Is(err, guardrails.ErrConflict):
-		return runDomain.ErrIdempotencyConflict
+		// Budget conflicts include a DB-window boundary crossing; let the caller retry
+		// the same idempotency key after the readback path rather than mislabeling it.
+		return runDomain.ErrUnavailable
 	case errors.Is(err, guardrails.ErrInvalid), errors.Is(err, guardrails.ErrNotFound):
 		return runDomain.ErrPlanMismatch
 	default:
