@@ -3,7 +3,6 @@
 
 -- Lane B durable runtime ledger. This migration follows Trigger Ingress (0035) and
 -- depends on durable_runs from 0029 and the evidence guards from 0033.
--- Lane B schema proposal. Migration version is intentionally assigned by the Lane E integrator.
 -- Budget usage is a runtime ledger and must not advance the Organization Plan revision fence.
 
 CREATE TABLE autonomy_budget_reservations (
