@@ -136,7 +136,9 @@ func (w *Worker) ClaimPending(ctx context.Context) (ClaimBatch, error) {
 }
 
 // ProcessClaimed records the durable Plan/Run handoff after the scanner lock is released.
-// The receipt lease fences this short handoff; Run execution has its own lifecycle.
+// The receipt lease is not renewed during this call: the processor must use stable receipt and
+// idempotency keys for durable readback, while the fencing epoch rejects stale terminal writes.
+// Run execution has its own independent lifecycle.
 func (w *Worker) ProcessClaimed(ctx context.Context, batch ClaimBatch) (int, error) {
 	if err := w.validate(); err != nil {
 		return batch.rejected, err
