@@ -167,6 +167,7 @@ type fakeIDP struct {
 	nonce             string
 	verifierChallenge string
 	claims            map[string]any
+	jwksUnavailable   bool
 }
 
 func newFakeIDP(t *testing.T) *fakeIDP {
@@ -190,6 +191,10 @@ func newFakeIDP(t *testing.T) *fakeIDP {
 		})
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
+		if f.jwksUnavailable {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{
 			Keys: []jose.JSONWebKey{{
 				Key: &key.PublicKey, KeyID: "test-key", Algorithm: string(jose.RS256), Use: "sig",
@@ -421,6 +426,28 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 				t.Fatalf("VerifyAccessToken error = %v, want ErrAccessToken", err)
 			}
 		})
+	}
+}
+
+func TestVerifyAccessTokenDistinguishesJWKSOutage(t *testing.T) {
+	f := newFakeIDP(t)
+	defer f.close()
+	p, err := NewProvider(Config{
+		Issuer: f.server.URL, ClientID: "kubron-web", Desktop: true,
+		APIAudience: "kubron-api", APIClientIDs: []string{"kubron-desktop"}, APIScopes: []string{"kubron.api"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	raw := f.accessToken(t, "at+jwt", map[string]any{
+		"iss": f.server.URL, "sub": "subject-1", "aud": "kubron-api",
+		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(),
+		"client_id": "kubron-desktop", "jti": "token-1", "scope": "kubron.api",
+	})
+	f.jwksUnavailable = true
+	if _, err := p.VerifyAccessToken(context.Background(), raw); !errors.Is(err, ErrProvider) {
+		t.Fatalf("JWKS outage error = %v, want ErrProvider", err)
 	}
 }
 
