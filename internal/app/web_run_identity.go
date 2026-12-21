@@ -160,8 +160,10 @@ func newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg *pgstore.Store, 
 	dispatchTrust := composition.Trust
 	if composition.DispatchGuard != nil {
 		dispatchTrust = webDispatchTrustResolver{
-			deploymentID: composition.DeploymentID, guard: composition.DispatchGuard,
-			identities: resolver, autonomous: composition.Trust,
+			deploymentID: composition.DeploymentID,
+			guard:        composition.DispatchGuard,
+			identities:   resolver,
+			autonomous:   composition.Trust,
 		}
 	}
 	clients := planidentity.NewClientProvider(manager, broker, trusted)
