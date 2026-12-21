@@ -84,7 +84,7 @@ type Config struct {
 	ReplicaID string
 	// DeploymentID and DeploymentAuditOrganizationID are trusted server-owned Phase 6 identity.
 	// They are never accepted from an API request; if either is missing, dispatch stays fail-closed.
-	DeploymentID                   string
+	DeploymentID                  string
 	DeploymentAuditOrganizationID string
 	// DeploymentOperatorIDs is the explicit allowlist for deployment-wide control mutations.
 	DeploymentOperatorIDs []string
