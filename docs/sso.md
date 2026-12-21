@@ -84,6 +84,7 @@ For native Desktop API access, add the following optional values to the same `ss
 public client ID must match the IdP registration):
 ```yaml
   apiAudience: https://kubron.example.com/api
+  apiTokenMode: jwt
   apiClientIds: [kubron-desktop]
   apiScopes: [kubron.api]
 ```
@@ -188,7 +189,7 @@ authentication is disabled.
 | Variable | Purpose |
 |---|---|
 | `KUBRON_OIDC_API_AUDIENCE` | Exact API audience expected in the access token's `aud` claim. |
-| `KUBRON_OIDC_API_CLIENT_IDS` | Comma-separated allowlist of registered public Desktop client IDs; must match `client_id` in the access token. |
+| `KUBRON_OIDC_API_TOKEN_MODE` | Explicit token validation profile; this release supports `jwt` only. | | Comma-separated allowlist of registered public Desktop client IDs; must match `client_id` in the access token. |
 | `KUBRON_OIDC_API_SCOPES` | Space-separated scopes that every accepted API token must contain. |
 
 This v1 server path accepts signed RFC 9068 JWT access tokens only: the JOSE header must contain
