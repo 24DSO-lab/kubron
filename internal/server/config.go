@@ -383,6 +383,9 @@ func (c Config) Validate() error {
 	if c.DeploymentID != "" && (!identity.ValidID(c.DeploymentID) || !identity.ValidID(c.DeploymentAuditOrganizationID)) {
 		return errors.New("KUBRON_DEPLOYMENT_ID and KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID must be valid server-owned IDs")
 	}
+	if len(c.DeploymentOperatorIDs) > 100 {
+		return errors.New("KUBRON_DEPLOYMENT_OPERATOR_IDS may contain at most 100 user IDs")
+	}
 	seenDeploymentOperators := make(map[string]bool, len(c.DeploymentOperatorIDs))
 	for _, id := range c.DeploymentOperatorIDs {
 		if c.DeploymentID == "" || !identity.ValidID(id) || seenDeploymentOperators[id] {
