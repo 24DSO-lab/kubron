@@ -28,21 +28,38 @@ Lane D PR #404 уже слит. Lane E находится в разработк�
 
 Не останавливай работу из-за обычных инженерных вопросов. Самостоятельно выбирай обратимые детали UI, компонентов, тестовых фикстур и внутренней организации Desktop-кода. Не принимай за архитектора решения, меняющие security boundary, transport trust model, identity/session model или cross-lane ownership.
 
-## 1. Q1 — Desktop → Server transport: решение НЕ принято
+## 1. Q1 — Accepted: native Desktop-to-Server transport (ADR-0075)
 
-В `docs/reviews/phase-6/lane-f-readiness.md` описаны варианты native protected transport, Wails WebView workspace и external system browser. Этот readiness документ — исторический discovery/audit, выполненный на старом HEAD; его сведения о D0/D/E, миграциях, API availability и текущем состоянии ветки устарели. Используй его только как исторический материал о рисках и вопросах, но перепроверь все факты в актуальном коде.
+Архитектурное решение принято: реализовать Option A — отдельный native HTTP(S) client с защищённой Bearer-аутентификацией к Kubron Server API. Нормативный контракт находится в ADR-0075 и Implementation Contract §3.12. Не пересматривать выбор и не ждать дополнительного подтверждения.
 
-**Не выбирай самостоятельно Option A/B/C и не реализуй новый удалённый transport до явного архитектурного решения Q1.** В частности:
-- Wails in-process bindings не считать удалённым защищённым транспортом;
-- browser cookie/CSRF RPC не считать автоматически пригодным native Desktop transport;
-- не включать remote origins в Wails allowlist и не ослаблять CSP/origin validation;
-- не переносить credentials/cookies/tokens между Desktop и browser profile;
-- не использовать kubeconfig или локальную Kubernetes identity как замену server authentication;
-- не строить временный transport, который позднее станет production security boundary.
+В `docs/reviews/phase-6/lane-f-readiness.md` сохранён исторический discovery/audit. Используй его только как источник ранее выявленных рисков; его статусы D/E, migration baseline и API availability перепроверь в актуальном коде.
 
-В рамках параллельной работы можно завершить независимые части: UI skeleton/views, navigation, localization, presentation models, mock-free component tests, loading/empty/error states и адаптеры над уже существующими безопасными локальными контрактами. Для remote features, которым нужен ещё не утверждённый transport, подготовь интерфейс/ADR decision brief и оставь интеграцию явно gated; не маскируй отсутствие transport фальшивой реализацией.
+### 1.1 Реализовать native transport
 
-Если для завершения конкретной задачи требуется Q1, продолжай остальные независимые задачи и в отчёте укажи точный блокирующий вопрос и последствия каждого варианта. Не задавай владельцу проекта серию вопросов по деталям реализации.
+- Использовать OIDC Authorization Code + PKCE S256 через системный браузер и public Desktop client без client secret. Проверить ADR-0059 и фактическую реализацию loopback callback; переиспользовать безопасные primitives, но не считать локальный Desktop login/session авторизацией на удалённом Server.
+- Получать только access token с точной Kubron Server API audience. ID token не использовать как Bearer token.
+- Использовать native typed HTTP client. Не вызывать remote API через Wails in-process bindings, WebView remote origin или browser cookie/CSRF session.
+- Явно настраивать и подтверждать Server connection. Привязывать credentials к canonical server origin и issuer; не переносить их на другой host/port/scheme/issuer.
+- Требовать HTTPS, системную certificate chain и hostname verification. Отключить redirects для authenticated requests; не пересылать Authorization на другой origin. Не добавлять certificate pinning, insecure TLS exception или HTTP fallback.
+- Access token хранить только в памяти. Refresh credential сохранять только в OS credential vault (Windows Credential Manager/macOS Keychain/Linux Secret Service или штатный эквивалент). Если vault недоступен — memory-only session и повторный login; plaintext/config/SQLite/browser storage fallback запрещён.
+- Реализовать single-flight refresh, rotation/reuse failure handling, logout/disconnect и re-auth-required states в рамках provider/server contracts. Не изобретать собственный refresh protocol.
+- Изолировать connections и credentials по server origin/issuer/account. При смене endpoint или account не отправлять старый token новому server.
+- Не логировать tokens, authorization codes, callback query, cookies, refresh credentials или чувствительные response bodies.
+
+### 1.2 Интеграция с Lane E API
+
+1. Сверить точные issuer, API audience, scopes/claims, supported token validation mode, routes, DTO и error codes с фактической Lane E реализацией. Не угадывать и не создавать собственный auth endpoint.
+2. Если server-side Bearer contract ещё не готов, продолжить native transport foundation, PKCE/vault/TLS tests и независимую UI работу; remote API integration оставить явно gated. Не использовать fake auth/API responses и не объявлять feature работающей.
+3. Каждая операция должна использовать серверную авторизацию; tenant/deployment/operator scope не передавать как доверенный client context.
+4. Для mutation использовать стабильный idempotency key, если его поддерживает API. Timeout после возможной отправки означает Unknown; выполнить readback по тому же ключу. Не повторять с новым ключом и не показывать optimistic success.
+5. Не делать локальную оценку Policy/Budget/Kill Switch/Rollout authoritative.
+
+Wails bindings остаются локальным UI bridge. Не добавлять remote origins в Wails allowlist, не ослаблять CSP/origin/navigation validation и не передавать browser cookies/tokens в Desktop. Kubeconfig и local Kubernetes identity не являются server API credentials.
+
+### 1.3 Независимая работа и исторические ограничения
+
+Продолжай UI skeleton/views, navigation, localization, presentation models, component tests, loading/empty/error states и адаптеры к подтверждённым контрактам независимо от готовности Lane E. Если конкретный API отсутствует, зафиксируй точный operation/DTO/error/auth gap и владельца, но не останавливай независимую работу и не добавляй временный endpoint.
+
 
 ## 2. Server-backed configuration
 
@@ -145,7 +162,7 @@ Desktop может закрываться без остановки server-owned
 
 Lane F можно считать завершённой только если:
 1. Desktop UI использует исключительно подтверждённые server-owned contracts для доступных remote operations.
-2. Transport Q1 не подменён самовольным решением или небезопасным временным каналом.
+2. Native transport соответствует ADR-0075: PKCE, API audience, TLS/endpoint trust, OS vault и безопасный token lifecycle; отсутствие готового Lane E auth contract явно отделено от завершённой интеграции.
 3. Нет локального Autonomous execution, worker, daemon или authoritative state.
 4. Tenant/deployment visibility и authorization доказаны тестами.
 5. Unknown/pending/stale/unavailable states не маскируются под success или definitive state.
@@ -163,11 +180,11 @@ DCO оставляем без изменений: каждый автор под
 - список изменённых файлов и подтверждение Lane F ownership;
 - таблицу используемых API с route/method, auth context, DTO и error/Unknown semantics;
 - что сделано независимо от Lane E и что ожидает её API;
-- Q1 transport decision status и заблокированные transport-dependent части;
+- ADR-0075 transport implementation status, точные issuer/audience/scopes/API contracts, token/vault lifecycle и оставшиеся Lane E dependencies;
 - tenant/deployment visibility matrix;
 - localization, lint/typecheck/unit/e2e/integration команды и результаты;
 - доказательства отсутствия local Autonomous worker/daemon и сохранения Phase 5 lifecycle;
 - ограничения, известные gaps и рекомендации владельцам D/E;
 - PR URL.
 
-Не объявлять Lane F полностью завершённой, если transport Q1 или обязательные server contracts остаются нерешёнными. При этом не блокировать merge безопасной независимой части F только из-за явно отделённых будущих зависимостей.
+Не объявлять remote integration завершённой, пока фактический Lane E Bearer-auth/API contract и обязательные transport/security tests не работают. При этом не блокировать merge безопасной независимой части F из-за явно отделённых API dependencies.
