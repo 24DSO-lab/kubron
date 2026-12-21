@@ -15,9 +15,66 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
+
+
+func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string) (plan.Plan, plan.OwnerScope, string) {
+	t.Helper()
+	ctx := context.Background()
+	id := "plan-" + fixtureID
+	base, owner, _ := pgPlanFixture(t, s, id, "audit-"+id)
+	source, actor := pgTriggerSource(t, s, "src-"+fixtureID, 10)
+	source = pgPutTriggerSource(t, s, source, 0, actor)
+	backend := s.TriggerBackend()
+	event := pgTriggerEvent(source, "trg-"+fixtureID, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if _, err := backend.Accept(ctx, event); err != nil {
+		t.Fatalf("accept autonomous run fixture trigger: %v", err)
+	}
+	claimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-run-fixture", time.Minute)
+	if err != nil {
+		t.Fatalf("claim autonomous run fixture trigger: %v", err)
+	}
+	processing, err := (&trigger.Ingress{Registry: backend, Inbox: backend}).ProcessingContext(ctx, claimed)
+	if err != nil {
+		t.Fatalf("build autonomous run fixture processing context: %v", err)
+	}
+	orgOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
+	insertPGAutonomyRevision(t, s, "policy", orgOwner, base.Payload.Policy.PolicyRef, "", 1, autonomy.Active, autonomy.Policy{
+		ID: base.Payload.Policy.PolicyRef, Owner: orgOwner, Scope: pgPlanActionScope(owner, "uid-"+id),
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Autonomous}, Revision: 1, Lifecycle: autonomy.Active,
+		Provenance: pgPlanAutonomyProvenance(time.Now().UTC().Truncate(time.Microsecond)),
+	})
+	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-" + id}
+	drafts, err := s.PlanDraftRepository()
+	if err != nil {
+		t.Fatalf("open autonomous run fixture drafts: %v", err)
+	}
+	repo := mustPlanRepository(t, s)
+	svc, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{
+		Drafts: drafts, Commits: repo, AutonomousCommits: repo,
+		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Facts: facts, Audit: s.CriticalRecorder(),
+	})
+	if err != nil {
+		t.Fatalf("build autonomous run fixture service: %v", err)
+	}
+	cmd := plan.AutonomousPlanCommand{
+		Owner: owner, Processing: processing,
+		Processor: plan.PrincipalProvenance{Kind: "service", ID: "processor-run-fixture", Revision: 1},
+	}
+	committed, err := svc.CreateAutonomousPlan(ctx, cmd)
+	if err != nil {
+		t.Fatalf("commit autonomous run fixture Plan: %v", err)
+	}
+	var requestDigest string
+	if err := s.pool.QueryRow(ctx, `SELECT request_digest FROM plan_idempotency WHERE plan_id=$1`, committed.ID).Scan(&requestDigest); err != nil {
+		t.Fatalf("read autonomous run fixture request digest: %v", err)
+	}
+	return committed, owner, requestDigest
+}
 
 func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
 	return insertRunFixtureNamed(t, s, "pg-fixture")
@@ -27,8 +84,15 @@ func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.Owner
 	t.Helper()
 	ctx := context.Background()
 	planID, runName, stepName := "plan-"+fixtureID, "run-"+fixtureID, "step-"+fixtureID
-	committed, owner, requestDigest := pgPlanFixture(t, s, planID, "audit-plan-"+fixtureID)
-	commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key-"+fixtureID)
+	var committed plan.Plan
+	var owner plan.OwnerScope
+	var requestDigest string
+	if pgFixtureTriggerKind == plan.TriggerKindAutonomous {
+		committed, owner, requestDigest = insertAutonomousRunPlanFixture(t, s, fixtureID)
+	} else {
+		committed, owner, requestDigest = pgPlanFixture(t, s, planID, "audit-plan-"+fixtureID)
+		commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key-"+fixtureID)
+	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	runID, stepID := runDomain.RunID(runName), runDomain.StepID(stepName)
 	actor := committed.Payload.Provenance.Initiator
