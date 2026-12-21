@@ -80,7 +80,7 @@ def main() -> None:
     api.call("CreateUser", ["demo-operator", operator_password, "user"])
     api.call("CreateUser", ["demo-viewer", viewer_password, "user"])
 
-    users = api.call("ListUsers")
+    users = api.call("ListUsers", [])
     users_by_name = {user["username"]: user for user in users}
 
     platform_id = platform["id"]
