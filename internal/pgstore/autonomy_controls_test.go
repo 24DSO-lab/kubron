@@ -56,9 +56,13 @@ func newControlsStore(t *testing.T) *Store {
 	return s
 }
 
-func openSecondStore(t *testing.T, databaseURL string) *Store {
+func openSecondStore(t *testing.T, databaseURL ...string) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), databaseURL, mustKeyring(t, keyString("k1")))
+	url := testDatabaseURLForT(t)
+	if len(databaseURL) > 0 && databaseURL[0] != "" {
+		url = databaseURL[0]
+	}
+	s, err := Open(context.Background(), url, mustKeyring(t, keyString("k1")) )
 	if err != nil {
 		t.Fatal(err)
 	}
