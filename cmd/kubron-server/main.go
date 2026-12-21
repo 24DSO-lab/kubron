@@ -187,7 +187,11 @@ func main() {
 	// Реплики делят общие аренды в PostgreSQL; allowlist Фазы 4 пуст, поэтому воркер простаивает.
 	// Ошибка старта — отказ запуска до приёма трафика: частично поднятого сервера не бывает.
 	if pgStore != nil {
-		runEngine, err := app.NewWebPlanBoundRunRuntime(pgStore, catalog, broker, executionIdentities, app.RunRuntimeTuning{})
+		dispatchComposition, err := webphase6.NewRunRuntimeComposition(pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID)
+		if err != nil {
+			log.Fatalf("Phase 6 dispatch composition: %v", err)
+		}
+		runEngine, err := app.NewWebPlanBoundRunRuntimeWithComposition(pgStore, catalog, broker, executionIdentities, app.RunRuntimeTuning{}, dispatchComposition)
 		if err != nil {
 			fatal("run engine", err)
 		}
