@@ -10,7 +10,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
-	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/domainrepo"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
