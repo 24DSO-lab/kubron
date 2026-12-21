@@ -278,9 +278,10 @@ func TestE2ECrashBetweenDispatchCommitAndRunnerNeverRepeatsAndKeepsBudgetConsist
 	// 1-4. The worker commits the atomic boundary and dies before Runner.Invoke.
 	rig.crash.armed.Store(true)
 	done := make(chan struct{})
+	var executeErr error
 	go func() {
 		defer close(done)
-		_, _ = rig.eng.ExecuteNext(ctx, rig.request("worker-crashed", 1500*time.Millisecond))
+		_, executeErr = rig.eng.ExecuteNext(ctx, rig.request("worker-crashed", 1500*time.Millisecond))
 	}()
 	select {
 	case <-done:
@@ -289,7 +290,7 @@ func TestE2ECrashBetweenDispatchCommitAndRunnerNeverRepeatsAndKeepsBudgetConsist
 	}
 	rig.crash.armed.Store(false)
 	if rig.crash.calls.Load() != 1 || rig.adapter.dispatches.Load() != 0 {
-		t.Fatalf("boundary calls=%d dispatches=%d, want 1/0", rig.crash.calls.Load(), rig.adapter.dispatches.Load())
+		t.Fatalf("boundary calls=%d dispatches=%d, want 1/0; ExecuteNext error=%v", rig.crash.calls.Load(), rig.adapter.dispatches.Load(), executeErr)
 	}
 	st := rig.step(t)
 	if !st.DispatchStarted || st.State != engine.StepExecuting {
