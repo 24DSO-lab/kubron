@@ -26,28 +26,15 @@ func TestEmbeddedMigrationsAreValid(t *testing.T) {
 	}
 }
 
-func TestTriggerIngressMigrationIsProposedButNotExecutable(t *testing.T) {
-	up, err := migrationProposalsFS.ReadFile("migration-proposals/0035_trigger_ingress.up.sql")
-	if err != nil {
-		t.Fatalf("read proposed up migration: %v", err)
-	}
-	down, err := migrationProposalsFS.ReadFile("migration-proposals/0035_trigger_ingress.down.sql")
-	if err != nil {
-		t.Fatalf("read proposed down migration: %v", err)
-	}
-	if strings.TrimSpace(string(up)) == "" || strings.TrimSpace(string(down)) == "" {
-		t.Fatal("proposed Trigger Ingress migration must retain both up and down SQL")
-	}
+func TestTriggerIngressMigrationIsActiveAndContiguous(t *testing.T) {
 	active, err := Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 34 || active[len(active)-1].Version != 34 || active[len(active)-1].Name != "immutable_rollout_binding" {
-		t.Fatalf("expected active migrations 0001..0034 ending in immutable_rollout_binding, got %d", len(active))
+	if len(active) != 35 || active[len(active)-1].Version != 35 || active[len(active)-1].Name != "trigger_ingress" {
+		t.Fatalf("expected active migrations 0001..0035 ending in trigger_ingress, got %d", len(active))
 	}
-	for _, migration := range active {
-		if migration.Version == 35 || migration.Name == "trigger_ingress" {
-			t.Fatalf("proposed Trigger Ingress migration was loaded as active: %+v", migration)
-		}
+	if strings.TrimSpace(active[34].Up) == "" || strings.TrimSpace(active[34].Down) == "" {
+		t.Fatal("Trigger Ingress migration must retain both up and down SQL")
 	}
 }
