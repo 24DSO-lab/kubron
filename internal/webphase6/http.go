@@ -318,7 +318,7 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 				existingIntent.MutationID != mutationID || existingIntent.ActorKind != string(identity.ActorUser) ||
 				existingIntent.ActorID != session.UserID || existingIntent.OrgID != h.organizationID ||
 				existingIntent.ExpectedRevision != request.ExpectedRevision ||
-				existingIntent.Action != "trigger.source.put" || existingIntent.ResourceID != source.ID {
+				existingIntent.Action != "trigger.source.put" || existingIntent.ResourceType != "trigger_source" || existingIntent.ResourceID != source.ID {
 				writeAPIError(w, 409, "idempotency_conflict", "Idempotency-Key was already used for a different command")
 				return
 			}
@@ -386,7 +386,7 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 		if existingIntent.MutationID != mutationID || existingIntent.RequestDigest != digest ||
 			existingIntent.ActorKind != string(identity.ActorUser) || existingIntent.ActorID != session.UserID ||
 			existingIntent.OrgID != h.organizationID || existingIntent.Action != "trigger.source.put" ||
-			existingIntent.ResourceID != source.ID || existingIntent.ExpectedRevision != request.ExpectedRevision {
+			existingIntent.ResourceType != "trigger_source" || existingIntent.ResourceID != source.ID || existingIntent.ExpectedRevision != request.ExpectedRevision {
 			writeAPIError(w, 409, "idempotency_conflict", "Idempotency-Key was already used for a different command")
 			return
 		}
