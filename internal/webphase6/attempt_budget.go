@@ -88,8 +88,7 @@ func (planAttemptChargeResolver) ResolveAttemptReservation(ctx context.Context, 
 		PlanDigest: p.Digest, Action: action, Target: target, PolicyRevision: sourceRevision,
 		Charges: charges, AuditRef: req.Attempt.ID,
 	}
-	if err := cmd.Validate(); err != nil {
-		return guardrails.ReservationCommand{}, autonomy.ErrInvalid
-	}
+	// ReserveAtDatabaseTime fills the database timestamp and resolved Budget windows
+	// before the repository validates and persists this command.
 	return cmd, nil
 }
