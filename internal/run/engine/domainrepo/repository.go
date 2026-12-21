@@ -36,9 +36,18 @@ type Config struct {
 	RunTerminal RunTerminalSettler
 }
 
+// TerminalEvidence is the durable proof, read from the Run's own Step records by settleTerminal,
+// that every external outcome of the terminal Run is definitive. Definitive is true only if no Step
+// that was dispatched is Unknown or still in flight and every dispatched Step that finished carries
+// the Critical Audit intent its reconciliation or verification bound the outcome to. Without it a
+// HeldUnknown reservation must never be released: a terminal Run alone is not that proof.
+type TerminalEvidence struct {
+	Definitive bool
+}
+
 // RunTerminalSettler settles Run-level Budget reservations of a terminal Run, idempotently.
 type RunTerminalSettler interface {
-	SettleTerminalRun(context.Context, engine.Run) error
+	SettleTerminalRun(context.Context, engine.Run, TerminalEvidence) error
 }
 
 type Repository struct{ c Config }

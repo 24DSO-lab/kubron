@@ -2063,17 +2063,41 @@ func restoreLease(s runDomain.LeaseSnapshot) (runDomain.Lease, error) {
 
 // ListWork implements runDomain.WorkSource for the worker runtime. It is the only cross-tenant
 // read of Run data and returns identifiers only; every later read and write is tenant-scoped.
+//
+// Besides the Runs that still have work, it lists terminal Runs whose Run-level Budget reservation
+// (the concurrent-run slot) is not released yet. A Run becomes terminal in one durable change and its
+// reservation is released afterwards by AdvanceRun; if that release failed, or the process died in
+// between, this is the durable record that makes the supervisor call AdvanceRun again. The listing
+// ends by itself once the reservation is released.
 func (r *RunRepository) ListWork(ctx context.Context, after runDomain.WorkCursor, limit int) ([]runDomain.WorkRef, runDomain.WorkCursor, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || limit < 1 || limit > 500 {
 		return nil, runDomain.WorkCursor{}, runDomain.ErrInvalid
 	}
-	rows, err := r.s.pool.Query(ctx, `SELECT owner_kind, owner_org_id, COALESCE(owner_team_id,''), run_id, updated_at
-		FROM durable_runs
-		WHERE state = ANY($1) AND (updated_at, run_id) > ($2, $3)
-		ORDER BY updated_at, run_id LIMIT $4`,
-		[]string{string(runDomain.RunQueued), string(runDomain.RunRunning), string(runDomain.RunCancelRequested),
-			string(runDomain.RunInterrupted), string(runDomain.RunUnknown)},
-		after.UpdatedAt.UTC(), string(after.RunID), limit)
+	active := []string{string(runDomain.RunQueued), string(runDomain.RunRunning), string(runDomain.RunVerifying), string(runDomain.RunCancelRequested),
+		string(runDomain.RunInterrupted), string(runDomain.RunUnknown)}
+	terminal := []string{string(runDomain.RunSucceeded), string(runDomain.RunPartiallySucceeded), string(runDomain.RunFailed),
+		string(runDomain.RunCancelled), string(runDomain.RunExpired)}
+	// The Budget ledger schema is activated separately (Lane E); without it nothing is ever reserved.
+	var ledger bool
+	if err := r.s.pool.QueryRow(ctx, `SELECT to_regclass('autonomy_budget_reservations') IS NOT NULL`).Scan(&ledger); err != nil {
+		return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
+	}
+	query := `SELECT owner_kind, owner_org_id, COALESCE(owner_team_id,''), run_id, updated_at
+		FROM durable_runs d
+		WHERE (updated_at, run_id) > ($2, $3) AND state = ANY($1)
+		ORDER BY updated_at, run_id LIMIT $4`
+	args := []any{active, after.UpdatedAt.UTC(), string(after.RunID), limit}
+	if ledger {
+		query = `SELECT owner_kind, owner_org_id, COALESCE(owner_team_id,''), run_id, updated_at
+		FROM durable_runs d
+		WHERE (updated_at, run_id) > ($2, $3) AND (state = ANY($1) OR (state = ANY($5) AND EXISTS (
+			SELECT 1 FROM autonomy_budget_reservations b
+			WHERE b.run_owner_scope_key = d.owner_scope_key AND b.run_id = d.run_id
+			  AND b.dimension = 'concurrent_runs' AND b.step_id = '' AND b.attempt_id = '' AND b.state <> 'released')))
+		ORDER BY updated_at, run_id LIMIT $4`
+		args = append(args, terminal)
+	}
+	rows, err := r.s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, runDomain.WorkCursor{}, runDomain.ErrUnavailable
 	}

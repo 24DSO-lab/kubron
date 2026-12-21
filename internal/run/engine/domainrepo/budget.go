@@ -175,9 +175,11 @@ func (b *AttemptBudget) SettleAttempt(ctx context.Context, s engine.AttemptBudge
 var _ RunTerminalSettler = (*AttemptBudget)(nil)
 
 // SettleTerminalRun releases the Run-level capacity (for example the concurrent-run slot) of a Run
-// that AdvanceRun observed in a terminal state. Terminal implies that no Step is Unknown, so every
-// outcome is definitive and a HeldUnknown slot may now be settled. It is idempotent.
-func (b *AttemptBudget) SettleTerminalRun(ctx context.Context, rn engine.Run) error {
+// that AdvanceRun observed in a terminal state. A HeldUnknown slot is released only with definitive
+// outcome evidence (read from the durable Step records), so a settlement that failed after a
+// reliable reconciliation can be repeated at any time, while a reservation whose outcome is still
+// unproven is never released. It is idempotent.
+func (b *AttemptBudget) SettleTerminalRun(ctx context.Context, rn engine.Run, evidence TerminalEvidence) error {
 	keys, err := b.ledger.RunReservationKeys(ctx, ownerScope(rn.Owner), rn.ID)
 	if err != nil {
 		return err
@@ -193,6 +195,21 @@ func (b *AttemptBudget) SettleTerminalRun(ctx context.Context, rn engine.Run) er
 	}
 	if len(held) == 0 {
 		return nil
+	}
+	if !evidence.Definitive {
+		receipt, err := b.ledger.Get(ctx, held)
+		if err != nil {
+			return err
+		}
+		held = held[:0]
+		for _, r := range receipt.Reservations {
+			if r.State != guardrails.ReservationHeldUnknown {
+				held = append(held, r.Key)
+			}
+		}
+		if len(held) == 0 {
+			return nil
+		}
 	}
 	_, err = b.ledger.SettleAtDatabaseTime(ctx, guardrails.SettlementCommand{Keys: held, Kind: guardrails.SettlementRunTerminal,
 		EvidenceRef: "engine:run_terminal:" + string(rn.State), NoFurtherDispatch: true})

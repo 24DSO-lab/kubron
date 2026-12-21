@@ -209,13 +209,48 @@ func (r *Repository) nextRunState(rn run.Run, c map[run.StepState]int) (run.RunS
 }
 
 // settleTerminal releases Run-level Budget capacity of a terminal Run. A failure is returned so
-// the caller repeats AdvanceRun; it never reverts the Run state.
+// the caller repeats AdvanceRun (the worker supervisor lists terminal Runs with unreleased
+// Run-level reservations, so the repetition survives a restart); it never reverts the Run state.
+//
+// The release of a HeldUnknown reservation rests on evidence read from the durable Step records,
+// not on the Run being terminal. A Run whose Steps do not prove a definitive outcome is not released
+// and the failure is loud, never silent.
 func (r *Repository) settleTerminal(ctx context.Context, rn engine.Run) (engine.Run, error) {
 	if r.c.RunTerminal == nil {
 		return rn, nil
 	}
-	if err := r.c.RunTerminal.SettleTerminalRun(ctx, rn); err != nil {
+	steps, err := r.listSteps(ctx, rn.Owner, run.RunID(rn.ID))
+	if err != nil {
 		return rn, fmt.Errorf("run budget settlement: %w", err)
 	}
+	evidence := terminalEvidence(steps)
+	if err := r.c.RunTerminal.SettleTerminalRun(ctx, rn, evidence); err != nil {
+		return rn, fmt.Errorf("run budget settlement: %w", err)
+	}
+	if !evidence.Definitive {
+		return rn, fmt.Errorf("%w: terminal run %s lacks definitive outcome evidence; held capacity kept", engine.ErrIntegrity, rn.ID)
+	}
 	return rn, nil
+}
+
+// terminalEvidence is Definitive only if every dispatched Step has a final, audited outcome. A Step
+// that never dispatched cannot have an unknown external outcome.
+func terminalEvidence(steps []run.Step) TerminalEvidence {
+	for _, s := range steps {
+		if !s.DispatchCommitted() {
+			if s.State() == run.StepUnknown {
+				return TerminalEvidence{}
+			}
+			continue
+		}
+		switch s.State() {
+		case run.StepSucceeded, run.StepFailed:
+			if s.IntentAuditEventID() == "" {
+				return TerminalEvidence{}
+			}
+		default:
+			return TerminalEvidence{}
+		}
+	}
+	return TerminalEvidence{Definitive: true}
 }
