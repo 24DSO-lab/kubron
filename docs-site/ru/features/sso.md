@@ -46,6 +46,7 @@ sso:
   defaultRole: user
   autoCreate: true
   apiAudience: https://kubron.example.com/api
+  apiTokenMode: jwt
   apiClientIds: [kubron-desktop]
   apiScopes: [kubron.api]
 ```
@@ -136,7 +137,7 @@ token в заголовке `Authorization: Bearer` для защищённых 
 | Переменная | Назначение |
 |---|---|
 | `KUBRON_OIDC_API_AUDIENCE` | Точная audience, обязательная в access token. |
-| `KUBRON_OIDC_API_CLIENT_IDS` | Allowlist public Desktop client ID через запятую; проверяется claim `client_id`. |
+| `KUBRON_OIDC_API_TOKEN_MODE` | Явный профиль проверки токена; в этой версии поддерживается только `jwt`. | | Allowlist public Desktop client ID через запятую; проверяется claim `client_id`. |
 | `KUBRON_OIDC_API_SCOPES` | Обязательные scopes через пробел; каждый должен присутствовать в токене. |
 
 Сервер принимает только подписанные JWT access tokens стандарта RFC 9068. Обязателен JOSE
