@@ -288,7 +288,7 @@ func TestCreateRunRequestRejectsAutonomousMismatchAtTheRepositoryBoundary(t *tes
 	}
 	tampered := req
 	b := *req.Autonomous
-	b.ReceiptDigest = Digest([]byte("tampered receipt evidence"))
+	b.ReceiptDigest = string(Digest([]byte("tampered receipt evidence")))
 	tampered.Autonomous = &b
 	if err := tampered.Validate(); !errors.Is(err, ErrPlanMismatch) {
 		t.Fatalf("tampered receipt evidence must change the digest: %v", err)
