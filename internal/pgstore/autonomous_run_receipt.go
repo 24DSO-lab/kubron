@@ -6,7 +6,6 @@ package pgstore
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strconv"
 	"time"
 
@@ -132,11 +131,11 @@ func lockActiveServicePrincipalTx(ctx context.Context, tx pgx.Tx, orgID, princip
 
 func requireCriticalOutcomeTx(ctx context.Context, tx pgx.Tx, orgID, eventID string) error {
 	if !identity.ValidID(eventID) {
-		return errors.New("missing critical audit event")
+		return run.ErrUnavailable
 	}
 	var result string
 	if err := tx.QueryRow(ctx, "SELECT o.result FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id WHERE i.org_id=$1 AND o.event_id=$2", orgID, eventID).Scan(&result); err != nil || result != string(audit.CriticalSucceeded) {
-		return errors.New("critical audit outcome is not successful")
+		return run.ErrUnavailable
 	}
 	return nil
 }

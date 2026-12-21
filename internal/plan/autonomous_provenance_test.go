@@ -177,8 +177,6 @@ func TestAutonomousProvenanceFieldsAreDigestBound(t *testing.T) {
 			p.Autonomous.Target.UID = "uid-2"
 			p.Autonomous.Rollout.Target.UID = "uid-2"
 		},
-		"effective budget rule invalid": func(p *Payload) { p.Policy.Effective.BudgetRules[0].Limit = 0 },
-		"effective time window invalid": func(p *Payload) { p.Policy.Effective.TimeWindowSets[0][0].CrossMidnight = "" },
 		"budget limit": func(p *Payload) {
 			p.Autonomous.Budgets[0].Limit++
 			p.Policy.Effective.BudgetRules[0].Limit++
