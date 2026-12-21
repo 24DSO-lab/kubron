@@ -566,9 +566,8 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 	}
 	ids := idempotencyIDs{key: key}
 	eventID, _ := ids.NewID("ro")
-	clock, err := h.controlsClock(r.Context(), eventID)
-	if err != nil {
-		writeDomainError(w, err)
+	clock, ok := h.prepareControlCommand(w, r, eventID)
+	if !ok {
 		return
 	}
 	controls, err := h.controlsFactory(ids, clock)
