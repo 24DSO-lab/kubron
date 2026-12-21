@@ -50,7 +50,7 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string) (p
 	policyCreatedAt := time.Now().UTC().Truncate(time.Microsecond)
 	constraints := autonomy.Constraints{ModeCeiling: autonomy.Autonomous}
 	if strings.Contains(fixtureID, "budget") {
-		scope := autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID}
+		scope := pgPlanActionScope(owner, "uid-"+id)
 		provenance := pgPlanAutonomyProvenance(policyCreatedAt)
 		constraints.BudgetRules = []autonomy.BudgetRule{
 			{SchemaVersion: 1, ID: "concurrent-runs", Owner: orgOwner, Scope: scope, Dimension: autonomy.BudgetConcurrentRuns,

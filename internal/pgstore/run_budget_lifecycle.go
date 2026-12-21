@@ -153,7 +153,7 @@ func mapAutonomousRunBudgetError(err error) error {
 
 // RunReservationKeys lists the keys of every reservation durably bound to one Run: Attempt-bound
 // Action-attempt reservations and Run-level reservations. Only concurrent_runs is held;
-// runs_per_window is consumed at creation and never refunded. The result is only a way to address
+// runs_per_window is consumed at creation and never refunded. The result addresses
 // rows that already exist; it grants nothing and never creates a reservation.
 func (r *BudgetRepositories) RunReservationKeys(ctx context.Context, runOwner autonomy.OwnerScope, runID string) ([]guardrails.ReservationKey, error) {
 	if r == nil || r.s == nil || r.s.pool == nil {

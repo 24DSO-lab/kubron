@@ -69,7 +69,7 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	facts := runDomain.AutonomousProcessingFacts{
 		Owner: owner, TriggerID: auto.Trigger.ID, SourceID: auto.Source.ID, SourceType: auto.Source.Type,
 		SourceEnabled: true, SourceRevision: auto.Source.Revision, MappingDigest: auto.Source.MappingDigest,
-		ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest, ReceiptState: "processing",
+		ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest, ReceiptState: auto.Receipt.State,
 		FencingEpoch: auto.Receipt.FencingEpoch, Processor: auto.ProcessorPrincipal, ProcessorAuthorized: true,
 	}
 	plans, err := s.PlanRepository()
