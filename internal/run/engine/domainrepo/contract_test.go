@@ -758,7 +758,9 @@ func TestContractAuditOutcomeFailureIsNeverSuccessAndRecoversWithoutRedispatch(t
 	eachBackend(t, func(t *testing.T, b backend) {
 		rec := &failingOutcomeAudit{CriticalRecorder: b.audit}
 		rec.fail.Store(true)
-		e := newEnv(t, b, rec, 0)
+		// Keep the lease alive during the operation even under -race; it must
+		// expire only after ExecuteNext returns so recovery can be exercised.
+		e := newEnv(t, b, rec, 100*time.Millisecond)
 		req := e.request("worker-1")
 		req.LeaseDuration = time.Second
 		res, err := e.eng.ExecuteNext(context.Background(), req)
