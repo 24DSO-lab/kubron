@@ -150,6 +150,9 @@ func main() {
 		}
 		migrateLegacyCredentials(ctx, pg, slog.Default())
 		pgStore = pg
+		if cfg.Phase6DeploymentConfigured() && cfg.DeploymentAuditOrganizationID != pg.OrgID() {
+			fatal("Phase 6 deployment identity", errors.New("KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID must match the configured PostgreSQL organization"))
+		}
 		// События между репликами (LISTEN/NOTIFY, ADR-0016): прямой адрес БД, не pgbouncer в режиме transaction.
 		listenURL := cfg.DBListenURL
 		if listenURL == "" {
