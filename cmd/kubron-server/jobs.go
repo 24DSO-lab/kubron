@@ -57,7 +57,7 @@ func maintenanceJobs(pg *pgstore.Store, sessions websession.Backend, auditRetent
 	// чтобы длительная обработка не блокировала обслуживание БД.
 	for _, j := range extra {
 		if j != nil {
-			if j.Lock == nil {
+			if j.Lock == nil && !j.NoDefaultLock {
 				j.Lock = lock
 			}
 			list = append(list, j)
