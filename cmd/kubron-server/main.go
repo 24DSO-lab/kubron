@@ -32,6 +32,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/server"
 	"github.com/24DSO-lab/kubron/internal/sso"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 	"github.com/24DSO-lab/kubron/internal/websession"
 )
 
@@ -310,6 +311,11 @@ func main() {
 			}
 			return app.CompleteWebOIDCCallback(ctx, v, state, redirectURL)
 		}),
+	}
+	if pgStore != nil {
+		triggerBackend := pgStore.TriggerBackend()
+		triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}
+		handlerOptions = append(handlerOptions, server.WithTriggerIngress(triggerIngress))
 	}
 	if oidcProvider != nil {
 		handlerOptions = append(handlerOptions, server.WithSSO(oidcProvider, ssoFlowKey, cfg.PublicURL,
