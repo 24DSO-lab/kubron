@@ -36,6 +36,7 @@ func openSecond(t *testing.T, keys *secretbox.Keyring) *Store {
 }
 
 func TestCredentialStoreContract(t *testing.T) {
+	t.Parallel()
 	credtest.StoreContract(t, func(t *testing.T) credtest.StoreHarness {
 		s := newTestStore(t, keyString("k1"))
 		ctx := context.Background()
@@ -84,6 +85,7 @@ func TestCredentialStoreContract(t *testing.T) {
 }
 
 func TestCredentialsMissingClusterIsNotFound(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	k := credential.Key{ClusterID: "nocluster", Scope: credential.ScopeUser, OwnerID: "u1"}
 	_, err := s.Credentials().Put(context.Background(), credential.Record{Meta: credential.Meta{Key: k, Kind: credential.KindOIDC}, Secret: []byte("x")}, 0)
@@ -93,6 +95,7 @@ func TestCredentialsMissingClusterIsNotFound(t *testing.T) {
 }
 
 func TestCredentialsDieWithTheCluster(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")
@@ -122,6 +125,7 @@ func legacyKey(s *Store, cluster string) credential.Key {
 }
 
 func TestMigrateLegacyOIDC(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	saveOIDCCluster(t, s, "o1", oidcPlain)
@@ -177,6 +181,7 @@ func TestMigrateLegacyOIDC(t *testing.T) {
 }
 
 func TestMigrateLegacyOIDCNeverOverwritesConvertedRows(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	saveOIDCCluster(t, s, "o1", oidcPlain)
@@ -202,6 +207,7 @@ func TestMigrateLegacyOIDCNeverOverwritesConvertedRows(t *testing.T) {
 
 // A legacy ciphertext moved to another cluster must fail: the AAD is checked strictly.
 func TestLegacyRecordCannotBeMovedBetweenClusters(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	saveOIDCCluster(t, s, "o1", oidcPlain)
@@ -220,6 +226,7 @@ func TestLegacyRecordCannotBeMovedBetweenClusters(t *testing.T) {
 }
 
 func TestLegacyFormatIsTeamOnly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")
@@ -231,6 +238,7 @@ func TestLegacyFormatIsTeamOnly(t *testing.T) {
 }
 
 func TestRekeyConvertsLegacyAndRotatesKeys(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	k1 := keyString("k1")
 	s := newTestStore(t, k1)
@@ -282,6 +290,7 @@ func TestRekeyConvertsLegacyAndRotatesKeys(t *testing.T) {
 }
 
 func TestRekeyCredentialsReportsUnreadableRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	k1 := keyString("k1")
 	s := newTestStore(t, k1)
@@ -304,6 +313,7 @@ func TestRekeyCredentialsReportsUnreadableRecords(t *testing.T) {
 
 // Two instances (replicas) on one database: a refresh-token rotation done by one is never lost by the other.
 func TestTwoReplicasDoNotLoseTokenRotation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")

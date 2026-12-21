@@ -16,6 +16,7 @@ import (
 )
 
 func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("principal-credentials"))
 	ctx := context.Background()
 	fixture, _, _ := pgPlanFixture(t, s, "principal-credential-plan", "audit-principal-credential")

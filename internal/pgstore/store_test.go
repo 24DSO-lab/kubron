@@ -17,6 +17,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/clusterhealth"
+	"github.com/24DSO-lab/kubron/internal/pgstore/pgtest"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/pkg/ext"
 )
@@ -27,8 +28,11 @@ func keyString(id string) string {
 	return id + ":" + base64.StdEncoding.EncodeToString(b)
 }
 
-// newTestStore подключается к БД из KUBRON_TEST_DATABASE_URL и пересоздаёт в ней схему public.
-// База должна быть одноразовой: её имя обязано содержать «test».
+// newTestStore подключается к изолированной тестовой БД (создаётся из шаблона
+// KUBRON_TEST_DATABASE_URL через CREATE DATABASE ... TEMPLATE) и пересоздаёт
+// в ней схему public. Каждый тест получает свою базу, поэтому тесты можно
+// запускать с t.Parallel. Прямые os.Getenv("KUBRON_TEST_DATABASE_URL") внутри
+// теста (после вызова newTestStore) получают DSN своей базы через t.Setenv.
 func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	t.Helper()
 	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
@@ -38,6 +42,7 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	if !strings.Contains(url[strings.LastIndex(url, "/"):], "test") {
 		t.Fatal("the test database name must contain \"test\": the schema is dropped")
 	}
+	url = pgtest.NewTestDB(t, url)
 	keys, err := secretbox.ParseKeyring(keyStr, prev...)
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +76,7 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 }
 
 func TestInitIsIdempotent(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	org, team := s.orgID, s.teamID
 	if err := s.Init(context.Background()); err != nil {
@@ -91,6 +97,7 @@ func TestOpenRequiresKeys(t *testing.T) {
 }
 
 func TestUsersRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	u := s.Users()
 	d, err := u.Load()
@@ -134,6 +141,7 @@ func TestUsersRoundTrip(t *testing.T) {
 }
 
 func TestUsersValidation(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	u := s.Users()
 	now := time.Now()
@@ -163,6 +171,7 @@ func TestUsersValidation(t *testing.T) {
 }
 
 func TestAuditAppendAndScan(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	a := s.Audit()
 	if err := a.ScanNewestFirst(func([]byte) bool { t.Fatal("журнал должен быть пуст"); return false }); err != nil {
@@ -210,6 +219,7 @@ func saveCluster(t *testing.T, s *Store, id, name string, kc []byte) {
 }
 
 func TestClustersLifecycle(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	c := s.Clusters()
 	kc := []byte("apiVersion: v1\nkind: Config\n")
@@ -280,6 +290,7 @@ func TestClustersLifecycle(t *testing.T) {
 }
 
 func TestInClusterModeNeedsNoKubeconfig(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	if err := s.Clusters().Save(&Cluster{ID: "self", DisplayName: "Self", Mode: "in-cluster"}, nil); err != nil {
 		t.Fatal(err)
@@ -290,6 +301,7 @@ func TestInClusterModeNeedsNoKubeconfig(t *testing.T) {
 }
 
 func TestArgoTokens(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	saveCluster(t, s, "a", "A", []byte("kc"))
 	saveCluster(t, s, "b", "B", []byte("kc"))
@@ -336,6 +348,7 @@ func TestArgoTokens(t *testing.T) {
 }
 
 func TestKeyRotationAcrossStores(t *testing.T) {
+	t.Parallel()
 	oldK, newK := keyString("2026-01"), keyString("2026-07")
 	s := newTestStore(t, oldK)
 	saveCluster(t, s, "a", "A", []byte("kc"))
@@ -380,6 +393,7 @@ func TestKeyRotationAcrossStores(t *testing.T) {
 }
 
 func TestRekeyAndCounts(t *testing.T) {
+	t.Parallel()
 	oldK, newK := keyString("2026-01"), keyString("2026-07")
 	s := newTestStore(t, oldK)
 	saveCluster(t, s, "a", "A", []byte("kc-a"))
@@ -425,6 +439,7 @@ func TestRekeyAndCounts(t *testing.T) {
 }
 
 func TestAccessFromMemberships(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	zero := time.Duration(0)
 	s.accessTTLOverride = &zero // без кэша: проверяем сам запрос
@@ -501,6 +516,7 @@ func TestAccessFromMemberships(t *testing.T) {
 }
 
 func TestAccessSnapshotIsCachedAndInvalidated(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	acc := s.Access() // TTL по умолчанию: снимок кэшируется
 	saveCluster(t, s, "c1", "C1", []byte("kc"))
@@ -519,6 +535,7 @@ func TestAccessSnapshotIsCachedAndInvalidated(t *testing.T) {
 }
 
 func TestDirectory(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	zero := time.Duration(0)
 	s.accessTTLOverride = &zero
@@ -611,6 +628,7 @@ func TestDirectory(t *testing.T) {
 }
 
 func TestAuditKeepsTeamAndClusterContext(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	a := s.Audit()
 	if err := a.Append([]byte(`{"time":"2026-10-30T01:00:00Z","user":"u","action":"DeletePod","result":"ok","teamId":"t1","clusterId":"c1","source":"10.0.0.7"}`)); err != nil {
@@ -635,6 +653,7 @@ func TestAuditKeepsTeamAndClusterContext(t *testing.T) {
 }
 
 func TestHealthSaveLoadAndCascade(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	saveCluster(t, s, "c1", "One", []byte("kc"))
@@ -672,6 +691,7 @@ func TestHealthSaveLoadAndCascade(t *testing.T) {
 }
 
 func TestLeaderIsExclusiveAndFailsOver(t *testing.T) {
+	t.Parallel()
 	a := newTestStore(t, keyString("k1"))
 	// вторая «реплика»: свой пул к той же БД
 	b, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), a.keys)
@@ -700,6 +720,7 @@ func TestLeaderIsExclusiveAndFailsOver(t *testing.T) {
 }
 
 func TestLeaderLockDropsWithTheConnection(t *testing.T) {
+	t.Parallel()
 	a := newTestStore(t, keyString("k1"))
 	b, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), a.keys)
 	if err != nil {
@@ -730,6 +751,7 @@ func TestLeaderLockDropsWithTheConnection(t *testing.T) {
 }
 
 func TestClusterSecretIsEncryptedSeparatelyAndSurvivesUpdates(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	c := s.Clusters()
@@ -789,6 +811,7 @@ func TestClusterSecretIsEncryptedSeparatelyAndSurvivesUpdates(t *testing.T) {
 }
 
 func TestInClusterModeWithoutKubeconfigAndSecretRekey(t *testing.T) {
+	t.Parallel()
 	oldK := keyString("old")
 	s := newTestStore(t, oldK)
 	ctx := context.Background()
@@ -831,6 +854,7 @@ func mustKeyring(t *testing.T, cur string, prev ...string) *secretbox.Keyring {
 }
 
 func TestCheckKey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	oldK, newK := keyString("2026-01"), keyString("2026-07")
 	s := newTestStore(t, oldK)
@@ -876,6 +900,7 @@ func TestCheckKey(t *testing.T) {
 
 // TestWebOIDCRoundTrip exercises the shared PostgreSQL settings row.
 func TestWebOIDCRoundTrip(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	if got, err := s.WebOIDC(); err != nil || got != (WebOIDC{}) {
 		t.Fatalf("empty web OIDC client: %+v %v", got, err)

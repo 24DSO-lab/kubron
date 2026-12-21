@@ -45,6 +45,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // Две «реплики» на одной БД: сообщение одной доходит до другой; после обрыва соединения слушателя он
 // переподключается и вызывает сверку (resync).
 func TestNotifierDeliversBetweenReplicasAndResyncsAfterReconnect(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -80,6 +81,7 @@ func TestNotifierDeliversBetweenReplicasAndResyncsAfterReconnect(t *testing.T) {
 }
 
 func TestNotifierPublishNeverBlocks(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	n := s.NewNotifier(os.Getenv("KUBRON_TEST_DATABASE_URL"), t.Logf) // отправитель не запущен: очередь переполнится
 	done := make(chan struct{})
@@ -97,6 +99,7 @@ func TestNotifierPublishNeverBlocks(t *testing.T) {
 }
 
 func TestAccessNotifierFiresOnLocalChangesOnly(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	var fired atomic.Int32
 	s.SetAccessNotifier(func() { fired.Add(1) })

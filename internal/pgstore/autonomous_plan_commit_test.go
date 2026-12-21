@@ -157,6 +157,7 @@ func committedPlanCount(t *testing.T, s *Store) int {
 }
 
 func TestAutonomousPlanCommitFreshThenReplayReturnsTheSamePlan(t *testing.T) {
+	t.Parallel()
 	e := newAutoEnv(t, "fresh")
 	ctx := context.Background()
 	first, err := e.svc.CreateAutonomousPlan(ctx, e.command)
@@ -182,6 +183,7 @@ func TestAutonomousPlanCommitFreshThenReplayReturnsTheSamePlan(t *testing.T) {
 }
 
 func TestAutonomousPlanCannotBeCommittedThroughTheGenericPath(t *testing.T) {
+	t.Parallel()
 	e := newAutoEnv(t, "generic")
 	p, err := e.svc.CreateAutonomousPlan(context.Background(), e.command)
 	if err != nil {
@@ -195,6 +197,7 @@ func TestAutonomousPlanCannotBeCommittedThroughTheGenericPath(t *testing.T) {
 }
 
 func TestAutonomousPlanIdempotencyConflictIsRejected(t *testing.T) {
+	t.Parallel()
 	e := newAutoEnv(t, "conflict")
 	p, err := e.svc.CreateAutonomousPlan(context.Background(), e.command)
 	if err != nil {
@@ -216,6 +219,7 @@ func TestAutonomousPlanIdempotencyConflictIsRejected(t *testing.T) {
 }
 
 func TestAutonomousPlanRejectsStaleSourceRevisionAndMapping(t *testing.T) {
+	t.Parallel()
 	e := newAutoEnv(t, "stale-source")
 	changed := e.source
 	changed.Mappings = map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 2}}}
@@ -233,6 +237,7 @@ func TestAutonomousPlanRejectsStaleSourceRevisionAndMapping(t *testing.T) {
 }
 
 func TestAutonomousPlanRejectsStaleFencingEpoch(t *testing.T) {
+	t.Parallel()
 	e := newAutoEnvLease(t, "fencing", 1500*time.Millisecond)
 	ctx := context.Background()
 	other := openSecondStore(t)
@@ -281,6 +286,7 @@ func TestAutonomousPlanRejectsFactsThatDoNotRestateTheVerifiedContext(t *testing
 }
 
 func TestAutonomousPlanRejectsForeignTargetAndTenantCommands(t *testing.T) {
+	t.Parallel()
 	e := newAutoEnv(t, "foreign")
 	foreign := e.command
 	foreign.Owner = plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-other"}

@@ -427,6 +427,7 @@ func appendApprovalIntent(t *testing.T, s *Store, event plan.ApprovalEvent, dige
 }
 
 func TestPostgresPlanCommitIgnoresLegacyStaleGrantRevision(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-stale-legacy-grant", "audit-plan-stale-legacy-grant")
@@ -462,6 +463,7 @@ func TestPostgresPlanCommitIgnoresLegacyStaleGrantRevision(t *testing.T) {
 }
 
 func TestPostgresPlanCommitIgnoresLegacyStaleDelegationRevision(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: s.orgID, TeamID: s.teamID}
@@ -501,6 +503,7 @@ func TestPostgresPlanCommitIgnoresLegacyStaleDelegationRevision(t *testing.T) {
 }
 
 func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-idem", "audit-plan-approval-idem")
@@ -579,6 +582,7 @@ func TestPostgresPlanApprovalIdempotencyAndTenantIsolation(t *testing.T) {
 }
 
 func TestPostgresPlanApprovalRevokeIsSerializedAndAppendOnly(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-revoke", "audit-plan-approval-revoke")
@@ -642,6 +646,7 @@ func TestPostgresPlanApprovalRevokeIsSerializedAndAppendOnly(t *testing.T) {
 }
 
 func TestPostgresPlanReplaySurvivesLaterFenceAdvance(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-replay-after-fence", "audit-plan-replay-after-fence")
@@ -721,6 +726,7 @@ func (a *failOnceOutcomeAudit) AppendOutcome(ctx context.Context, out audit.Crit
 }
 
 func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, _ := pgPlanFixture(t, s, "unused-plan-fixture", "unused-audit-fixture")
@@ -820,6 +826,7 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 }
 
 func TestPostgresPlanApprovalRecoversOriginalAuditOutcomeAfterRestart(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	p, owner, requestDigest := pgPlanFixture(t, s, "plan-approval-recovery", "audit-plan-approval-recovery")

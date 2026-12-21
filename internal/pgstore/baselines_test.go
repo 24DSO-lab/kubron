@@ -32,6 +32,7 @@ func baselineEnv(t *testing.T, s *Store) baselinetest.Env {
 
 // Один и тот же контракт проверяется против файлового и PostgreSQL-хранилища.
 func TestBaselineBackendContract(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	baselinetest.Run(t, func(t *testing.T) baselinetest.Env {
 		// Retention работает по всем областям, поэтому каждый подтест начинает с пустых таблиц.
@@ -66,6 +67,7 @@ func seedVersion(t *testing.T, b baseline.Backend, sc tenant.Scope) baseline.Ver
 }
 
 func TestBaselineVersionIsEncryptedAtRest(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	sc := tenant.Scope{OrgID: "o", TeamID: "t", ClusterID: "c"}
 	seedVersion(t, s.Baselines(), sc)
@@ -80,6 +82,7 @@ func TestBaselineVersionIsEncryptedAtRest(t *testing.T) {
 
 // Подмена: строка версии, перенесённая в другую область или baseline, не расшифровывается (AAD).
 func TestBaselineVersionBoundToScope(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	sc := tenant.Scope{OrgID: "o", TeamID: "t", ClusterID: "c"}
 	b := s.Baselines()
@@ -100,6 +103,7 @@ func TestBaselineVersionBoundToScope(t *testing.T) {
 }
 
 func TestBaselineRekeyKeepsHashesComparable(t *testing.T) {
+	t.Parallel()
 	oldK := keyString("old")
 	s := newTestStore(t, oldK)
 	sc := tenant.Scope{OrgID: "o", TeamID: "t", ClusterID: "c"}
@@ -144,6 +148,7 @@ func TestBaselineRekeyKeepsHashesComparable(t *testing.T) {
 }
 
 func TestBaselineCascadeAndRetention(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	sc := tenant.Scope{OrgID: "o", TeamID: "t", ClusterID: "c"}
 	b := s.Baselines()

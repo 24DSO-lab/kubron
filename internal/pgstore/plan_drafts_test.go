@@ -15,6 +15,7 @@ import (
 )
 
 func TestPlanDraftRepositoryOwnerScopedCASAcrossStoreInstances(t *testing.T) {
+	t.Parallel()
 	key := keyString("draft-key")
 	s := newTestStore(t, key)
 	ctx := context.Background()

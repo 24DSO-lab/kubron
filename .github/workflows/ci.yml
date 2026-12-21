@@ -319,8 +319,15 @@ jobs:
           KUBRON_REQUIRE_POSTGRES: "1"
         run: |
           psql -c 'CREATE DATABASE kubron_test'
+          # kubron_test — шаблон с применёнными миграциями. pgstore-тесты создают
+          # свою изолированную базу через CREATE DATABASE ... TEMPLATE kubron_test,
+          # domainrepo — свои изолированные базы (isolatedDatabase) и миграции на них.
+          for f in internal/pgstore/migrations/*.up.sql; do
+            echo "apply $(basename "$f")"
+            psql -d kubron_test -v ON_ERROR_STOP=1 -f "$f"
+          done
           mkdir -p frontend/dist && touch frontend/dist/.keep
-          go test -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
+          go test -race -count=1 -parallel 8 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
       # Run Engine на PostgreSQL 16 (Phase 4): рабочий runtime Web, production allowlist, две реплики, восстановление
       # после рестарта и потеря соединения с БД. Тесты Run Engine сами вызывают t.Skip без БД, поэтому шаг
       # требует базу (KUBRON_REQUIRE_POSTGRES) и дополнительно падает, если хоть один тест пропущен или
