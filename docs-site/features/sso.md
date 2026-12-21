@@ -48,6 +48,7 @@ sso:
   defaultRole: user
   autoCreate: true
   apiAudience: https://kubron.example.com/api
+  apiTokenMode: jwt
   apiClientIds: [kubron-desktop]
   apiScopes: [kubron.api]
 ```
@@ -138,7 +139,7 @@ Set all three variables together to enable this optional transport:
 | Variable | Purpose |
 |---|---|
 | `KUBRON_OIDC_API_AUDIENCE` | Exact audience required in the access token. |
-| `KUBRON_OIDC_API_CLIENT_IDS` | Comma-separated allowlist of public Desktop client IDs, matched against `client_id`. |
+| `KUBRON_OIDC_API_TOKEN_MODE` | Explicit token validation profile; v1 supports `jwt`. | | Comma-separated allowlist of public Desktop client IDs, matched against `client_id`. |
 | `KUBRON_OIDC_API_SCOPES` | Space-separated scopes required on every accepted API token. |
 
 The server accepts signed RFC 9068 JWT access tokens only. It requires JOSE `typ=at+jwt`,
