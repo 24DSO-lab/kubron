@@ -1509,6 +1509,7 @@
   "runEngineRuntimeAtomicBoundaryDispatchTrustAndBudgetLifecycleMustBeConfiguredTogether": "run engine runtime: atomic boundary, dispatch trust and budget lifecycle must be configured together",
   "autonomousDispatchTrustIsUnavailable": "{p0}: autonomous dispatch trust is unavailable",
   "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeConfiguredTogether": "KUBRON_DEPLOYMENT_ID and KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID must be configured together",
+  "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIds": "KUBRON_DEPLOYMENT_ID and KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID must be valid server-owned IDs",
   "kubronDeploymentIdAndKubronDeploymentAuditOrganizationIdMustBeValidServerOwnedIdentifiers": "KUBRON_DEPLOYMENT_ID and KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID must be valid server-owned identifiers",
   "kubronDeploymentOperatorIdsMayContainAtMost100UserIds": "KUBRON_DEPLOYMENT_OPERATOR_IDS may contain at most 100 user IDs",
   "kubronDeploymentOperatorIdsRequiresADeploymentIdentityAndUniqueValidUserIds": "KUBRON_DEPLOYMENT_OPERATOR_IDS requires a deployment identity and unique valid user IDs",
