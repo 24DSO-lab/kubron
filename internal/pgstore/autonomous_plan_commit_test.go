@@ -28,10 +28,10 @@ func (c autoCatalog) NormalizeOperation(_ context.Context, op plan.OperationRef,
 // autoFacts is the stand-in for the Lane A/E facts resolver. It derives everything from the
 // verified processing context and a seeded, committed-able base payload.
 type autoFacts struct {
-	s     *Store
-	base  plan.Payload
-	owner plan.OwnerScope
-	calls atomic.Int32
+	s           *Store
+	base        plan.Payload
+	owner       plan.OwnerScope
+	calls       atomic.Int32
 	uid         string
 	budgetRules []autonomy.BudgetRule
 	// tamper lets a test make the resolver return facts that do not restate the context.
