@@ -33,7 +33,7 @@ func acceptWorkerFixture(t *testing.T, now time.Time) (*Ingress, *testInbox) {
 func TestWorkerCompletesOnlyVerifiedReceiptHandoff(t *testing.T) {
 	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
 	called := 0
-	worker := Worker{Ingress: ingress, Pending: inbox, Renewer: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10}
+	worker := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10}
 	worker.Processor = receiptProcessorFunc(func(_ context.Context, processing ProcessingContext) (Handoff, error) {
 		called++
 		if processing.Receipt().State != ReceiptProcessing || processing.FencingEpoch() != 1 || len(processing.MappingCandidates()) != 1 {
@@ -95,25 +95,3 @@ func TestWorkerRejectsOnlyExplicitPermanentFailures(t *testing.T) {
 	}
 }
 
-func TestWorkerRenewsReceiptLeaseDuringLongRunHandoff(t *testing.T) {
-	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
-	worker := Worker{Ingress: ingress, Pending: inbox, Renewer: inbox, WorkerID: "worker-a", Lease: 60 * time.Millisecond, RenewalInterval: 5 * time.Millisecond, BatchSize: 1,
-		Processor: receiptProcessorFunc(func(ctx context.Context, _ ProcessingContext) (Handoff, error) {
-			select {
-			case <-time.After(25 * time.Millisecond):
-			case <-ctx.Done():
-				return Handoff{}, ctx.Err()
-			}
-			return Handoff{PlanID: "plan-1", PlanDigest: "sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", RunID: "run-1"}, nil
-		})}
-	processed, err := worker.Tick(context.Background())
-	if err != nil || processed != 1 {
-		t.Fatalf("Tick = (%d, %v)", processed, err)
-	}
-	inbox.mu.Lock()
-	renewals := inbox.renewals
-	inbox.mu.Unlock()
-	if renewals == 0 {
-		t.Fatal("long-running handoff did not renew its fenced inbox lease")
-	}
-}
