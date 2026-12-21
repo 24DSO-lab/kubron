@@ -51,8 +51,8 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 	}
 	return app.RunRuntimeComposition{
 		Boundary: boundary,
-		Trust: dispatchTrustResolver{deploymentID: deploymentID, guard: guard},
-		Budget: selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
+		Trust:    dispatchTrustResolver{deploymentID: deploymentID, guard: guard},
+		Budget:   selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
 		// Nil is deliberate and fail-closed. It must not be replaced with trigger/request facts.
 		AutonomousEvidence: nil,
 	}, nil
@@ -60,7 +60,7 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 
 type dispatchTrustResolver struct {
 	deploymentID string
-	guard         *autonomy.DispatchGuard
+	guard        *autonomy.DispatchGuard
 }
 
 func (r dispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim engine.Claim, step engine.Step, attempt engine.Attempt) (engine.DispatchTrust, error) {
