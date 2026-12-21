@@ -1089,3 +1089,25 @@ This section supersedes the Run-level Budget blocker recorded in section 15.15.
 - Full repository tests, race, vet, PostgreSQL integration/HA tests, frontend checks and builds
   are not claimed: this execution environment has no vendored dependencies or populated Go
   module cache, and DNS resolution for the Go module proxy/GitHub is unavailable.
+
+
+## 15.17 Attempt Budget resolver composition — 2026-12-21
+
+- Added a production Attempt Budget resolver and wired it into NewRunRuntimeComposition. It derives
+  Action-attempt charges only from the committed Plan's effective BudgetRules and the durable
+  Run/Step/Attempt records. The command is bound to the exact Plan digest, owner, Run, Step,
+  Attempt, Action and Autonomous target.
+- The resolver filters out Run-admission dimensions already reserved atomically at Run creation.
+  It fails closed for missing Action-attempt rules, TargetGroup-scoped rules without trusted group
+  evidence, and mixed Policy/Profile source revisions because ReservationCommand currently carries
+  only one revision scalar. Blast-radius rules also remain unavailable until fresh ImpactEvidence
+  can be resolved.
+- Added unit coverage for Action-attempt rule selection, mismatched Attempt binding, missing rules,
+  and mixed source revisions. The new files were formatted with Go 1.27.5. The repository's Go
+  tests and full CI still have not run on this exact HEAD; no passing test claim is made.
+- AutonomousEvidence is still nil and there is no concrete receipt-to-Plan/Run processor or
+  registered inbox worker. The server therefore continues to fail closed before Autonomous
+  dispatch. The remaining architectural blocker is a trusted TargetReference-to-exact-target
+  mapping contract and its fresh Kubernetes resolver, followed by Autonomous facts/evidence
+  composition and worker registration.
+
