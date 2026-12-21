@@ -95,12 +95,24 @@ func TestGuardAcceptsBearerForProtectedAPIWithoutCookieOrCSRF(t *testing.T) {
 		Sessions: NewSessions(time.Hour, false),
 		Bearer:   testAPIAuthenticator{token: "opaque-test", userID: "user-1"},
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/autonomy/rollouts", nil)
+	req := httptest.NewRequest(http.MethodPost, "https://kubron.example.test/api/autonomy/rollouts", nil)
 	req.Header.Set("Authorization", "Bearer opaque-test")
 	rec := httptest.NewRecorder()
 	session, err := guard.AuthenticateAPIRequest(rec, req, true)
 	if err != nil || session.UserID != "user-1" || session.CSRF != "" {
 		t.Fatalf("Bearer request = (%+v, %v)", session, err)
+	}
+}
+
+func TestGuardRejectsBearerOverInsecureTransport(t *testing.T) {
+	guard := &Guard{
+		Sessions: NewSessions(time.Hour, false),
+		Bearer:   testAPIAuthenticator{token: "opaque-test", userID: "user-1"},
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://kubron.example.test/api/triggers/receipts/receipt-1", nil)
+	req.Header.Set("Authorization", "Bearer opaque-test")
+	if _, err := guard.AuthenticateAPIRequest(httptest.NewRecorder(), req, false); !errors.Is(err, ErrBearerInsecureTransport) {
+		t.Fatalf("insecure Bearer request error = %v", err)
 	}
 }
 
