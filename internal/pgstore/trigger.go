@@ -108,6 +108,9 @@ func (b *TriggerBackend) GetSourceByKeyID(ctx context.Context, keyID string) (tr
 	if json.Unmarshal(raw, &source) != nil || source.Validate() != nil || source.OrganizationID != b.s.orgID || source.KeyID != keyID {
 		return trigger.Source{}, trigger.ErrUnavailable
 	}
+	if source.State != trigger.SourceEnabled {
+		return trigger.Source{}, trigger.ErrSourceDisabled
+	}
 	outcome, auditErr := b.s.CriticalRecorder().GetOutcome(ctx, source.OrganizationID, source.LastAuditEventID)
 	if auditErr != nil || outcome.Result != audit.CriticalSucceeded {
 		return trigger.Source{}, trigger.ErrUnavailable
