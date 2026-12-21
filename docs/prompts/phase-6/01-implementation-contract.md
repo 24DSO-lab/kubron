@@ -4,7 +4,7 @@
 - Base branch: refactor
 - Working branch: phase6/contract-freeze
 - Scope: architecture and shared contracts only; no production implementation
-- Source ADRs: ADR-0042–0047, ADR-0052, ADR-0056–0057, ADR-0062, ADR-0068, ADR-0071–0073
+- Source ADRs: ADR-0042–0047, ADR-0052, ADR-0056–0057, ADR-0062, ADR-0068, ADR-0071–0075
 
 ## 1. Decision summary
 
@@ -295,6 +295,21 @@ For the cross-lane dispatch boundary, the shared request/result shape must addit
 
 These semantics apply to Source Registry, Trigger Inbox, Plan creation, Autonomous Run creation, Budget reservations, Kill Switch mutations, Rollout transitions and the final dispatch boundary.
 
+## 3.12 Native Desktop-to-Server transport (Q1 — Accepted)
+
+ADR-0075 is Accepted. Option A — a native Desktop HTTP(S) client with a dedicated protected server API authentication contract — is the only approved Phase 6 Desktop-to-Server transport.
+
+- Desktop authenticates through OIDC Authorization Code + PKCE S256 using the system browser and a public client without client secret. The existing ADR-0059 loopback callback may be reused, but its local Desktop identity/session is not itself server API authorization.
+- The API access token must have the exact Kubron Server API audience. ID tokens, browser cookies/CSRF state, Wails bindings, local Desktop identity and kubeconfig are not API credentials.
+- Server validates the configured issuer, audience, signature/JWKS or configured introspection profile, expiry, scopes/claims and applicable revocation/session facts. Unknown or unverifiable tokens deny access. Server authorization remains authoritative on every request.
+- Server principal is resolved using the established identity model (issuer + subject); email/name claims are not automatic account-linking authority. Roles, tenant membership, deployment scope and operator status come from server-side records and authorization.
+- Desktop uses a native typed HTTP client and explicit Bearer auth. HTTPS system trust and hostname verification are mandatory; redirects for authenticated requests are disabled; credentials never cross origins or server connections.
+- Access tokens remain in memory. Refresh credentials may be persisted only in a supported OS credential vault; no plaintext/config/browser-storage fallback. If no vault is available, use memory-only auth and require reauthentication after app exit.
+- Reads may retry within bounded policy. Mutations use stable API idempotency keys where supported; timeout after possible send is Unknown and requires same-key readback/reconciliation. Never retry under a new key.
+- Lane E owns server authentication/token validation, principal mapping, revocation/expiry semantics, protected API auth middleware and server contract tests. Lane F owns native transport, system-browser PKCE integration, endpoint trust UX, OS vault, refresh/re-auth lifecycle and client transport tests.
+- No WebView remote origin, browser-cookie RPC, Wails binding transport, mTLS requirement, certificate pinning or device authorization flow is introduced by this decision. Any such change requires a separate ADR.
+- Existing Phase 5 Desktop local Run Engine remains separate. No Desktop Autonomous worker/daemon; closing Desktop does not stop server-owned Runs. Production Action allowlist remains empty.
+
 ## 4. Storage consistency boundaries
 
 ### 4.1 Web / PostgreSQL (the only Autonomous execution backend in v1)
@@ -314,6 +329,8 @@ These semantics apply to Source Registry, Trigger Inbox, Plan creation, Autonomo
 ADR-0072/0073 exclude Desktop-local Autonomous triggers and workers in v1. The File store is therefore not an authority for accepting triggers, creating Autonomous Runs, enforcing server budgets, evaluating Kill Switch state, or dispatching Actions.
 
 - Desktop configuration and observation go through authenticated server APIs and normal tenant authorization.
+- Desktop remote access uses the ADR-0075 native Bearer transport; browser cookies/CSRF and Wails in-process bindings are not server transport.
+- Desktop credentials are isolated per canonical server origin/issuer and persisted only through an OS credential vault; no plaintext fallback.
 - Existing File-backed Policy/Identity/Authorization/Plan contracts remain intact. Any additive File repository must use the exact existing phase3file coordinator and process lock; no repository may construct an independent coordinator.
 - Prompt 3 explicitly requires File/PostgreSQL budget contract tests. Satisfy this with a File contract/reference adapter only if it can be safely composed into the existing File graph. It provides single-process persistence semantics and is not wired to a Desktop worker or treated as Web HA authority.
 - The File budget adapter must serialize its own durable reservation/settlement through the existing shared coordinator and atomic replacement. Usage-counter changes must not advance the global Plan security revision fence for every counter update.
