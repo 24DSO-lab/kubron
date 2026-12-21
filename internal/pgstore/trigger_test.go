@@ -126,6 +126,47 @@ func TestPostgresTriggerKeyLookupIsTenantScoped(t *testing.T) {
 	}
 }
 
+func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *testing.T) {
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	source, actor := pgTriggerSource(t, s, "trigger-source-pending-scan", 10)
+	source = pgPutTriggerSource(t, s, source, 0, actor)
+	backend := s.TriggerBackend()
+	event := pgTriggerEvent(source, "trigger-event-pending-scan", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	if _, err := backend.Accept(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := backend.ListPending(ctx, 10)
+	if err != nil || len(pending) != 1 || pending[0].State != trigger.ReceiptAccepted {
+		t.Fatalf("accepted pending scan: %+v %v", pending, err)
+	}
+	claimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-a", 25*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err = backend.ListPending(ctx, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("active lease was listed as pending: %+v %v", pending, err)
+	}
+	time.Sleep(time.Until(claimed.LeaseUntil.Add(10 * time.Millisecond)))
+	pending, err = backend.ListPending(ctx, 10)
+	if err != nil || len(pending) != 1 || pending[0].State != trigger.ReceiptProcessing {
+		t.Fatalf("expired lease was not listed for reclaim: %+v %v", pending, err)
+	}
+	reclaimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-b", time.Minute)
+	if err != nil || reclaimed.FencingEpoch != 2 {
+		t.Fatalf("expired lease reclaim: %+v %v", reclaimed, err)
+	}
+	if _, err := backend.Complete(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-b", 2,
+		"plan-pending", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "run-pending"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = backend.ListPending(ctx, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("terminal receipt was listed as pending: %+v %v", pending, err)
+	}
+}
+
 func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
