@@ -67,6 +67,12 @@ func (e *Engine) isAutonomous(p plan.Plan) bool {
 // trusted dispatch inputs. Keys supplied by the trust resolver must be identical to the keys
 // returned by the lifecycle: neither side can substitute a reservation of another Attempt.
 func (e *Engine) reserveAttemptBudget(ctx context.Context, claim Claim, step Step, attempt Attempt, trust DispatchTrust) (DispatchTrust, error) {
+	if e.isAutonomous(claim.Plan) && !trust.Autonomous {
+		return trust, fmt.Errorf("%w: autonomous dispatch trust is unavailable", ErrBlocked)
+	}
+	if !e.isAutonomous(claim.Plan) && !trust.Autonomous {
+		return trust, nil // Phase 5/manual runs do not consume Autonomous Budget reservations.
+	}
 	if e.deps.Budget == nil {
 		if e.isAutonomous(claim.Plan) {
 			return trust, fmt.Errorf("%w: budget lifecycle unavailable", ErrBlocked)
