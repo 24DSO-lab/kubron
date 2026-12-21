@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/replicaevents"
 	"github.com/24DSO-lab/kubron/internal/termbuf"
 	"github.com/24DSO-lab/kubron/internal/websession"
@@ -746,7 +747,7 @@ func (g *Guard) AuthenticateAPIRequest(w http.ResponseWriter, r *http.Request, r
 		if errors.Is(err, ErrBearerUnavailable) {
 			return Session{}, ErrBearerUnavailable
 		}
-		if err != nil || !auth.ValidUserID(userID) {
+		if err != nil || !identity.ValidID(userID) {
 			if !g.limitAnonymous(w, r) {
 				return Session{}, ErrAPIResponseWritten
 			}
