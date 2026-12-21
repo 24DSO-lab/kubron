@@ -931,3 +931,13 @@ This release does **not** implement introspection or an online per-token JTI rev
 No Go tests, race tests, `go vet`, PostgreSQL multi-connection/HA tests, migration tests, frontend tests, type-check, build, or i18n checks have been executed against this feature HEAD. The uploaded ZIP predates the current feature branch and cannot validate this tree. The Mirror to GitLab workflow succeeded, but no repository CI checks were reported. Added tests are not claimed as passing.
 
 Lane E is not ready for sign-off until the missing owner contracts are integrated and the full repository validation suite passes against the final feature HEAD.
+
+
+## 15.14 Follow-up verification snapshot — 2026-12-21
+
+- Feature HEAD before this snapshot commit: `cd2cf55e74f1b8e40301ce72e479a13cd2502b90`.
+- `refactor` HEAD: `67b0ee65dcc91a4658d18084fab8ba1d61942c32`.
+- Compare: 155 commits ahead, 0 behind, 35 changed paths. The feature branch includes the current `refactor` tip; the work remains isolated to the feature branch.
+- `Mirror to GitLab` completed successfully for this HEAD (run 6223). Combined GitHub commit status contains no test/check entries. This does not establish that Go or PostgreSQL tests passed.
+- Since section 15.13, the inbox job adapter was tightened to reject incomplete workers and its test now verifies the dedicated scanner lock is released before receipt processing. The main composition now explicitly keeps Trigger ingress disabled while the trusted processor dependencies remain unavailable. Documentation for the native API profile and receipt-status readback was localized/clarified in the Russian docs.
+- No PR was created. No Go tests, race tests, `go vet`, PostgreSQL HA/multi-connection tests, Helm lint, frontend tests, or build were run. The feature remains blocked from sign-off by the missing trusted Autonomous facts/processing verifier and atomic Run-level Budget reservation contracts described above.
