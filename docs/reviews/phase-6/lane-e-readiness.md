@@ -760,8 +760,10 @@ The feature branch now scopes the dedicated lock explicitly inside `NewInboxJob.
    reloads the immutable processing context. Any verified permanent source/receipt rejection
    is recorded in this short phase.
 3. Release the advisory lock immediately after the claim phase, including on errors.
-4. Call `Worker.ProcessClaimed` outside the advisory lock. The receipt lease is renewed while
-   the Plan/Run processor runs; completion/rejection remains fenced by the receipt epoch.
+4. Call `Worker.ProcessClaimed` outside the advisory lock. The receipt lease is not renewed
+   while the Plan/Run handoff runs. The processor must resolve the same stable receipt and
+   idempotency keys durably; if the lease expires, another worker may reclaim the receipt with a
+   higher fencing epoch. Completion/rejection from the stale worker is rejected by the inbox fence.
 5. The periodic `jobs.Job` has no persistent `Lock`, so the jobs package cannot retain the
    scanner lock across ticks or handoff processing.
 

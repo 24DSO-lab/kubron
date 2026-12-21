@@ -33,7 +33,7 @@ func acceptWorkerFixture(t *testing.T, now time.Time) (*Ingress, *testInbox) {
 func TestWorkerSeparatesShortClaimPhaseFromReceiptHandoff(t *testing.T) {
 	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
 	called := 0
-	worker := Worker{Ingress: ingress, Pending: inbox, Renewer: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10,
+	worker := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10,
 		Processor: receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
 			called++
 			return Handoff{PlanID: "plan-1", PlanDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", RunID: "run-1"}, nil
