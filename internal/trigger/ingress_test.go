@@ -48,7 +48,6 @@ type testInbox struct {
 	source           Source
 	principalAuditID string
 	ambiguous        bool
-	renewals         int
 }
 
 func (i *testInbox) Accept(_ context.Context, event Trigger) (Receipt, error) {
@@ -144,25 +143,6 @@ func (i *testInbox) Claim(_ context.Context, org, source, id, worker string, lea
 	i.rows[org+"/"+source+"/"+id] = got
 	return got, nil
 }
-func (i *testInbox) Renew(_ context.Context, org, source, id, worker string, epoch uint64, lease time.Duration) (Receipt, error) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	key := org + "/" + source + "/" + id
-	got, ok := i.rows[key]
-	if !ok {
-		return Receipt{}, ErrNotFound
-	}
-	now := time.Now().UTC()
-	if got.State != ReceiptProcessing || got.LeaseOwner != worker || got.FencingEpoch != epoch || !got.LeaseUntil.After(now) {
-		return Receipt{}, ErrConflict
-	}
-	got.LeaseUntil = now.Add(lease)
-	got.UpdatedAt = now
-	i.rows[key] = got
-	i.renewals++
-	return got, nil
-}
-
 func (i *testInbox) Complete(_ context.Context, org, source, id, worker string, epoch uint64, planID, digest, runID string) (Receipt, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
