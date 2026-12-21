@@ -41,6 +41,7 @@ func TestLoadConfigNativeAPIBearerRequiresPostgresAndCompleteOIDCSettings(t *tes
 		"KUBRON_OIDC_ISSUER": "https://id.example.test",
 		"KUBRON_OIDC_CLIENT_ID": "kubron-web",
 		"KUBRON_OIDC_API_AUDIENCE": "https://kubron.example.test/api",
+		"KUBRON_OIDC_API_TOKEN_MODE": "jwt",
 		"KUBRON_OIDC_API_CLIENT_IDS": "kubron-desktop",
 		"KUBRON_OIDC_API_SCOPES": "kubron.read",
 	}
