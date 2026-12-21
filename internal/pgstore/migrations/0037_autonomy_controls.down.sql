@@ -9,7 +9,8 @@
 -- once any transition has been recorded.
 DO $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM autonomy_kill_switch_history) OR EXISTS (SELECT 1 FROM autonomy_rollout_history)
+    IF EXISTS (SELECT 1 FROM autonomy_kill_switches) OR EXISTS (SELECT 1 FROM autonomy_kill_switch_history)
+       OR EXISTS (SELECT 1 FROM autonomy_rollouts) OR EXISTS (SELECT 1 FROM autonomy_rollout_history)
        OR EXISTS (SELECT 1 FROM autonomy_rollout_step_outcomes) OR EXISTS (SELECT 1 FROM autonomy_rollout_stop_state) THEN
         RAISE EXCEPTION 'autonomy controls: refusing to drop recorded transition history (retention decision required)'
             USING ERRCODE = 'integrity_constraint_violation';
