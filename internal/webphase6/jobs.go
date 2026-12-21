@@ -21,10 +21,7 @@ const inboxWorkerInterval = 5 * time.Second
 // it is released before Plan/Run processing starts. Receipt leases and fencing remain
 // authoritative if a worker or its scanner leader loses the database connection.
 func NewInboxJob(worker *trigger.Worker, lock jobs.Locker, logf func(string, ...any)) *jobs.Job {
-	if worker == nil || lock == nil || worker.Ingress == nil || worker.Pending == nil ||
-		worker.Renewer == nil || worker.Processor == nil || worker.WorkerID == "" ||
-		worker.Lease <= 0 || worker.Lease > 5*time.Minute || worker.BatchSize < 1 || worker.BatchSize > 100 ||
-		(worker.RenewalInterval > 0 && worker.RenewalInterval >= worker.Lease) {
+	if worker == nil || lock == nil {
 		return nil
 	}
 	return &jobs.Job{
