@@ -27,6 +27,16 @@ import (
 
 // RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
 // configuration: nothing here can widen what the runtime is allowed to execute.
+// RunRuntimeComposition contains the Phase 6 server-owned dispatch dependencies. The
+// application package accepts interfaces only; autonomy policy and controls composition stay
+// in the dedicated Web Runtime package.
+type RunRuntimeComposition struct {
+	Boundary           run.AtomicDispatchBoundaryRepository
+	Trust              engine.DispatchTrustResolver
+	Budget             engine.BudgetLifecycle
+	AutonomousEvidence securitygate.AutonomousEvidenceSource
+}
+
 type RunRuntimeTuning struct {
 	PollInterval  time.Duration // zero selects the worker default
 	LeaseDuration time.Duration // zero selects 30s
@@ -111,6 +121,9 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if parts.Runs == nil || parts.Plans == nil || parts.Facts == nil || parts.Audit == nil || parts.Catalog == nil || registry == nil {
 		return nil, errors.New("run engine runtime: a required production dependency is missing")
 	}
+	if (parts.Boundary == nil) != (parts.Trust == nil) || (parts.Boundary == nil) != (parts.Budget == nil) {
+		return nil, errors.New("run engine runtime: atomic boundary, dispatch trust and budget lifecycle must be configured together")
+	}
 	// The production execution allowlist stays empty in Phase 5 (ADR-0052):
 	// kubernetes.deployment.scale@1 remains planning-only until a dedicated
 	// action-specific security review approves it.
@@ -122,7 +135,7 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	// identifies known Actions; SecurityGate and the registry Runner enforce the allowlist.
 	committed := committedPlans{plans: parts.Plans}
 	bridge, err := domainrepo.New(domainrepo.Config{
-		Runs: parts.Runs, Steps: parts.Runs, Recovery: parts.Runs, Plans: committed, Clock: time.Now,
+		Runs: parts.Runs, Steps: parts.Runs, Recovery: parts.Runs, Plans: committed, Clock: time.Now, Boundary: parts.Boundary,
 	})
 	if err != nil {
 		return nil, err
@@ -137,6 +150,7 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	}
 	gate, err := securitygate.New(securitygate.Config{
 		Facts: parts.Facts, Approvals: parts.Plans, Allowlist: registry, KubernetesRBAC: parts.KubernetesRBAC, Clock: time.Now,
+		Autonomous: parts.AutonomousEvidence,
 	})
 	if err != nil {
 		return nil, err
@@ -145,11 +159,14 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if lease == 0 {
 		lease = 30 * time.Second
 	}
-	eng, err := engine.New(engine.Dependencies{
+	deps := engine.Dependencies{
 		Repository: engineRepository, Plans: committed, Security: gate, Catalog: resolver, Runner: registry.Runner(),
-		Preflight: registry.Preflight(),
-		Audit:     criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
-	})
+		Preflight: registry.Preflight(), Audit: criticalAudit, Clock: time.Now, HeartbeatInterval: lease / 3,
+	}
+	if parts.Boundary != nil {
+		deps.Atomic, deps.Trust, deps.Budget = bridge, parts.Trust, parts.Budget
+	}
+	eng, err := engine.New(deps)
 	if err != nil {
 		return nil, err
 	}
