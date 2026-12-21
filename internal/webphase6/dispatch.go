@@ -10,6 +10,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/domainrepo"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
@@ -49,12 +50,15 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 	if err != nil {
 		return app.RunRuntimeComposition{}, err
 	}
+	autonomousTrust := dispatchTrustResolver{deploymentID: deploymentID, guard: guard}
+	trustFactory := func(identities *planidentity.Resolver) engine.DispatchTrustResolver {
+		return webDispatchTrustResolver{
+			deploymentID: deploymentID, guard: guard, identities: identities, autonomous: autonomousTrust,
+		}
+	}
 	return app.RunRuntimeComposition{
-		DeploymentID:  deploymentID,
-		DispatchGuard: guard,
-		Boundary:      boundary,
-		Trust:         dispatchTrustResolver{deploymentID: deploymentID, guard: guard},
-		Budget:        selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
+		Boundary: boundary, Trust: autonomousTrust, TrustFactory: trustFactory,
+		Budget: selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
 		// Nil is deliberate and fail-closed. It must not be replaced with trigger/request facts.
 		AutonomousEvidence: nil,
 	}, nil
