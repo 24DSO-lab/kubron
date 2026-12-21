@@ -9,9 +9,9 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"testing"
 	"sync"
 	"sync/atomic"
+	"testing"
 
 	"github.com/jackc/pgx/v5"
 
@@ -24,6 +24,7 @@ var (
 	testTemplateErr      error
 	testDatabaseSeq      atomic.Uint64
 	testDatabaseURLs     sync.Map
+	testDatabaseURLsByT  sync.Map
 	testDatabaseCreateMu sync.Mutex
 )
 
@@ -146,6 +147,14 @@ func databaseName(rawURL string) (string, error) {
 		return "", fmt.Errorf("invalid database name in URL")
 	}
 	return name, nil
+}
+
+func testDatabaseURLForT(t *testing.T) string {
+	value, ok := testDatabaseURLsByT.Load(t)
+	if !ok {
+		t.Fatalf("no isolated PostgreSQL database registered for this test")
+	}
+	return value.(string)
 }
 
 func testDatabaseURL(store *Store) string {
