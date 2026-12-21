@@ -154,6 +154,11 @@ func newE2ERig(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.Dispatc
 
 func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.DispatchFacts, wrap func(domainrepo.BudgetLedger) domainrepo.BudgetLedger) *e2eRig {
 	t.Helper()
+	// These tests exercise the autonomous Budget lifecycle. The shared Plan fixture defaults
+	// to manual (Phase 5), for which the Engine correctly skips autonomous Budget reservations.
+	previousTriggerKind := pgFixtureTriggerKind
+	pgFixtureTriggerKind = plan.TriggerKindAutonomous
+	t.Cleanup(func() { pgFixtureTriggerKind = previousTriggerKind })
 	s := newControlsStore(t)
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)
