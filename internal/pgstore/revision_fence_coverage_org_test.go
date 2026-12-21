@@ -372,8 +372,13 @@ func TestOrganizationRevisionFenceTruncateCoversEveryRowFencedTable(t *testing.T
 // the given (disposable) test store.
 func liftEvidenceTruncateGuards(t *testing.T, s *Store) {
 	t.Helper()
-	for _, table := range append(append([]string{}, evidenceTruncateTables...), "trigger_inbox") {
-		if _, err := s.pool.Exec(context.Background(), `ALTER TABLE `+table+` DISABLE TRIGGER `+table+`_no_truncate`); err != nil {
+	tables := append(append([]string{}, evidenceTruncateTables...), "trigger_inbox")
+	// Budget ledger tables are runtime state, not Organization-fenced facts; CASCADE
+	// can reach their guards while this test isolates the Revision Fence behavior.
+	tables = append(tables, "autonomy_budget_reservations", "autonomy_budget_usage",
+		"autonomy_budget_targets", "autonomy_budget_frequency", "autonomy_budget_transitions")
+	for _, table := range tables {
+		if _, err := s.pool.Exec(context.Background(), `ALTER TABLE `+table+` DISABLE TRIGGER USER`); err != nil {
 			t.Fatal(err)
 		}
 	}
