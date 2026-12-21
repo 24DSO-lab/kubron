@@ -82,6 +82,10 @@ type runRuntimeParts struct {
 	Audit          audit.CriticalRecorder
 	Catalog        *actioncatalog.Catalog
 	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
+	Boundary           run.AtomicDispatchBoundaryRepository
+	Trust              engine.DispatchTrustResolver
+	Budget             engine.BudgetLifecycle
+	AutonomousEvidence securitygate.AutonomousEvidenceSource
 	// WrapRepository and WrapAudit are optional composition seams used by integration tests
 	// to inject failures at semantic persistence boundaries. Production callers leave them nil.
 	WrapRepository func(engine.Repository) engine.Repository
