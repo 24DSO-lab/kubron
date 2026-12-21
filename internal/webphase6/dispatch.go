@@ -18,11 +18,10 @@ import (
 
 // NewRunRuntimeComposition wires the same PostgreSQL Store into the atomic dispatch boundary,
 // Critical Audit trust, Controls preflight and the Lane B Budget ledger. The Autonomous evidence
-// source and attempt charge resolver remain deliberately unavailable until trusted trigger/target/
-// identity facts and a concrete receipt-to-Plan/Run processor are composed. Plan Budget
-// canonicalization and transaction-bound Run-level reservations are implemented, but this does
-// not authorize dispatch. Autonomous dispatch therefore fails closed; the production Action
-// allowlist remains empty.
+// source remains deliberately unavailable until trusted trigger/target/identity facts and a
+// concrete receipt-to-Plan/Run processor are composed. Attempt charges now derive from immutable
+// Plan BudgetRules and Run-admission dimensions are transaction-bound, but this does not authorize
+// dispatch. Autonomous dispatch therefore fails closed; the production Action allowlist remains empty.
 func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganizationID string) (app.RunRuntimeComposition, error) {
 	if pg == nil {
 		return app.RunRuntimeComposition{}, errors.New("Phase 6 dispatch composition requires PostgreSQL")
@@ -48,7 +47,7 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 	if err != nil {
 		return app.RunRuntimeComposition{}, err
 	}
-	attemptBudget, err := domainrepo.NewAttemptBudget(pg.BudgetRepositories(), unavailableAttemptChargeResolver{})
+	attemptBudget, err := domainrepo.NewAttemptBudget(pg.BudgetRepositories(), planAttemptChargeResolver{})
 	if err != nil {
 		return app.RunRuntimeComposition{}, err
 	}
@@ -99,14 +98,6 @@ func (r dispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim e
 		ProfileID: trusted.ProfileID, ProfileRevision: trusted.ProfileRevision,
 	}
 	return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof, Autonomous: true}, nil
-}
-
-type unavailableAttemptChargeResolver struct{}
-
-// ResolveAttemptReservation remains fail-closed until a trusted Lane E resolver can derive
-// attempt charges from the committed Plan and fresh execution facts.
-func (unavailableAttemptChargeResolver) ResolveAttemptReservation(context.Context, engine.AttemptBudgetRequest) (guardrails.ReservationCommand, error) {
-	return guardrails.ReservationCommand{}, autonomy.ErrUnavailable
 }
 
 // selectiveBudgetLifecycle keeps the Lane B Budget lifecycle scoped to Autonomous Plans. Manual
