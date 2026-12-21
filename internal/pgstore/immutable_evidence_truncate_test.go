@@ -235,7 +235,8 @@ func TestImmutableEvidenceTruncateInventoryFromCatalog(t *testing.T) {
 
 var (
 	fenceFunctions    = []string{"kubron_fence_forbid_truncate", "kubron_fence_truncate"}
-	evidenceFunctions = []string{"kubron_durable_guard", "kubron_forbid_evidence_mutation", "kubron_forbid_truncate_evidence", "autonomy_controls_forbid", "autonomy_rollout_stop_monotonic", "autonomy_controls_head_step", "autonomy_kill_switch_history_check", "autonomy_rollout_history_check"}
+	evidenceFunctions = []string{"kubron_durable_guard", "kubron_forbid_evidence_mutation", "kubron_forbid_truncate_evidence"}
+	controlsFunctions = []string{"autonomy_controls_forbid", "autonomy_rollout_stop_monotonic", "autonomy_controls_head_step", "autonomy_kill_switch_history_check", "autonomy_rollout_history_check"}
 )
 
 func fenceTriggerNames() []string {
@@ -358,7 +359,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	exec("up budget", m36.Up)
 	exec("up controls", m37.Up)
 	all := sortedUnion(fenceTriggerNames(), evidenceTriggerNames(), ingressTriggerNames, budgetTriggerNames, controlsTriggerNames, rolloutTriggers)
-	allFunctions := sortedUnion(fenceFunctions, evidenceFunctions, rolloutFunctions)
+	allFunctions := sortedUnion(fenceFunctions, evidenceFunctions, rolloutFunctions, controlsFunctions)
 	assertObjects(t, s, "after Trigger Ingress and rollout binding", all, allFunctions)
 
 	// Out-of-order rollbacks are refused by PostgreSQL and change nothing (single implicit tx).
