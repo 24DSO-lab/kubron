@@ -1004,3 +1004,23 @@ The historical audit sections are retained as a record of the earlier baseline.
   were still running at the time of this audit. No local Go, race, vet, PostgreSQL integration
   or frontend test result is claimed.
 - PR #405 remains open and unmerged. Production Action allowlist remains empty.
+
+
+## 15.15 Plan Budget canonicalization correction — 2026-12-21
+
+- `internal/plan/types.go` now validates the complete immutable `EffectiveConstraints` value, including
+  `BudgetRules` and every `TimeWindowSets` group. Invalid rule snapshots and duplicate time-window
+  identities inside one policy/profile set fail closed.
+- Plan canonicalization now sorts Budget rules and nested Time Window sets using the exact
+  canonical comparators owned by `internal/autonomy`. This preserves the established ordering
+  used by Autonomy evaluation and avoids a second, subtly different digest ordering.
+- `internal/plan/autonomous_provenance_test.go` adds order-independence, digest-binding and
+  invalid-effective-rule coverage.
+- The first CI attempt on this change reported only a `gofmt` alignment difference in the new
+  test map; that formatting was corrected in commit `eb0e528e`. The exact current HEAD has
+  not yet completed CI, so no passing test result is claimed here.
+- The separate production blockers remain: concrete fresh Target resolver, trusted Autonomous
+  Plan facts resolver, receipt processing verifier, transaction-bound Run-level Budget
+  reservations, and end-to-end processor/job composition. Trigger ingress remains disabled and
+  the production Action allowlist remains empty.
+
