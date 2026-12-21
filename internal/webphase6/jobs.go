@@ -4,7 +4,11 @@
 package webphase6
 
 import (
+	"context"
 	"time"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -23,5 +27,22 @@ func NewInboxJob(worker *trigger.Worker, logf func(string, ...any)) *jobs.Job {
 		Every: inboxWorkerInterval,
 		Logf:  logf,
 		Run:   worker.Tick,
+	}
+}
+
+ 
+// NewCriticalAuditJob reconciles ambiguous Kill Switch disable outcomes using only durable
+// control history and the original Critical Audit intent. It never mutates the control state.
+func NewCriticalAuditJob(controls *autonomy.ControlsService, logf func(string, ...any)) *jobs.Job {
+	if controls == nil {
+		return nil
+	}
+	return &jobs.Job{
+		Name:  "autonomy critical audit reconciliation",
+		Every: 15 * time.Second,
+		Logf:  logf,
+		Run: func(ctx context.Context) (int, error) {
+			return controls.ReconcilePendingKillSwitchDisables(ctx, audit.CriticalDefaultPending)
+		},
 	}
 }
