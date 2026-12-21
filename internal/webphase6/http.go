@@ -22,7 +22,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/server"
 	"github.com/24DSO-lab/kubron/internal/store"
-	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
@@ -296,6 +295,10 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 
 	source.Revision = request.ExpectedRevision + 1
 	source.CreatedAt, source.UpdatedAt = now, now
+	if source.Validate() != nil {
+		writeAPIError(w, 400, "bad_request", "invalid trigger source")
+		return
+	}
 	existing, existingErr := h.triggerBackend.GetSourceForManagement(r.Context(), source.KeyID)
 	switch {
 	case existingErr == nil:
@@ -307,7 +310,9 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 			source.CreatedAt, source.UpdatedAt, source.Revision = existing.CreatedAt, existing.UpdatedAt, existing.Revision
 			digest, digestErr := trigger.MutationDigest(source)
 			if digestErr != nil || existingIntent == nil || existingIntent.RequestDigest != digest ||
-				existingIntent.ActorID != session.UserID || existingIntent.ExpectedRevision != request.ExpectedRevision ||
+				existingIntent.MutationID != mutationID || existingIntent.ActorKind != string(identity.ActorUser) ||
+				existingIntent.ActorID != session.UserID || existingIntent.OrgID != h.organizationID ||
+				existingIntent.ExpectedRevision != request.ExpectedRevision ||
 				existingIntent.Action != "trigger.source.put" || existingIntent.ResourceID != source.ID {
 				writeAPIError(w, 409, "idempotency_conflict", "Idempotency-Key was already used for a different command")
 				return
@@ -355,7 +360,9 @@ func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, s
 		}
 	case errors.Is(existingErr, trigger.ErrUnavailable):
 		if existingIntent != nil {
-			_, _ = h.readCommandOutcome(w, r, auditEventID)
+			if _, known := h.readCommandOutcome(w, r, auditEventID); known {
+				writeAPIJSON(w, 503, commandStatus{CommandID: auditEventID, State: "unknown"})
+			}
 			return
 		}
 		writeTriggerError(w, existingErr)
