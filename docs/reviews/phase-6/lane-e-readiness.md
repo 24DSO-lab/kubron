@@ -796,3 +796,19 @@ returning data. Integration coverage checks accepted/completed status and cross-
 
 This is an observation endpoint only. It does not create, retry, claim, complete or otherwise
 mutate receipts, and it does not imply that an Autonomous ReceiptProcessor is currently wired.
+
+
+## 15.11 Branch and verification status — 2026-12-21
+
+- Feature branch HEAD at this update: `4e5b7df443bae48e19ea08ac277a1164aa74346f`.
+- Original base: `refactor` at `98931982dac0f6508bfa2a788ca5e02f83d17b9c`.
+- The live `refactor` branch has since advanced to `0a992e9a4cb01ea88bd15c1e27a53808833fbc03`
+  (four commits). Its changes are limited to ADR-0075, the Lane F prompt, one RunRuntime line and
+  a dispatch-trust test; none overlap the files changed by this Lane E branch.
+- The feature branch therefore remains four commits behind current `refactor` and 29 commits ahead
+  of it at the time of this check. It has not been rebased or merged into `refactor`.
+- GitHub Actions reports only the `Mirror to GitLab` push workflow, currently queued; no CI status
+  checks are present. No local Go tests, race tests, vet, PostgreSQL integration tests or frontend
+  checks have been executed. Added tests are source changes only, not verified passing tests.
+- No PR was opened. The feature branch is separate and the `refactor` ref was not modified by this
+  work.
