@@ -1,0 +1,287 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package webphase6
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/server"
+	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
+)
+
+const controlsBodyLimit = 64 << 10
+
+type HTTPHandler struct {
+	controls       *autonomy.ControlsService
+	repositories   *pgstore.AutonomyControls
+	access         *webControlsAccess
+	guard          *server.Guard
+	deploymentID   string
+	organizationID string
+	triggerManager *trigger.RegistryManager
+	triggerBackend *pgstore.TriggerBackend
+}
+
+func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) http.Handler {
+	h := &HTTPHandler{guard: guard, deploymentID: deploymentID}
+	if pg == nil || guard == nil {
+		return h
+	}
+	access, err := newWebControlsAccess(pg.Users(), pg.OrgID(), store.NewTargetOwnership(store.FromPostgres(pg)), operatorIDs)
+	if err != nil {
+		return h
+	}
+	backend := pg.TriggerBackend()
+	h.access, h.organizationID, h.triggerBackend = access, pg.OrgID(), backend
+	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: pg.CriticalRecorder()}
+	if controls, err := NewControlsService(pg, deploymentID, auditOrganizationID, operatorIDs); err == nil {
+		h.controls, h.repositories = controls, pg.AutonomyControls()
+	}
+	return h
+}
+
+func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.guard == nil || h.access == nil || (h.controls == nil && h.triggerManager == nil) {
+		writeAPIError(w, 503, "unavailable", "Web Runtime is not configured")
+		return
+	}
+	mutating := r.Method == http.MethodPost
+	if r.Method != http.MethodGet && !mutating {
+		w.Header().Set("Allow", "GET, POST")
+		writeAPIError(w, 405, "method_not_allowed", "method not allowed")
+		return
+	}
+	session, err := h.guard.AuthenticateAPIRequest(w, r, mutating)
+	if err != nil {
+		if errors.Is(err, server.ErrAPIResponseWritten) {
+			return
+		}
+		switch {
+		case errors.Is(err, server.ErrSessionStoreUnavailable):
+			writeAPIError(w, 503, "unavailable", "session service unavailable")
+		case errors.Is(err, server.ErrInvalidCSRF):
+			writeAPIError(w, 403, "csrf", "invalid or missing CSRF token")
+		default:
+			writeAPIError(w, 401, "unauthenticated", "authentication required")
+		}
+		return
+	}
+	actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: session.UserID}
+	switch {
+	case r.URL.Path == "/api/triggers/sources":
+		if mutating { h.putTriggerSource(w, r, session) } else { h.listTriggerSources(w, r, actor) }
+	case strings.HasPrefix(r.URL.Path, "/api/triggers/sources/"):
+		if mutating {
+			w.Header().Set("Allow", "GET")
+			writeAPIError(w, 405, "method_not_allowed", "method not allowed")
+		} else { h.getTriggerSource(w, r, actor) }
+	case r.URL.Path == "/api/autonomy/kill-switches":
+		if h.controls == nil || h.repositories == nil {
+			writeAPIError(w, 503, "unavailable", "autonomy controls are not configured")
+		} else if mutating { h.setKillSwitch(w, r, actor) } else { h.getKillSwitch(w, r, actor) }
+	case r.URL.Path == "/api/autonomy/rollouts":
+		if h.controls == nil || h.repositories == nil {
+			writeAPIError(w, 503, "unavailable", "autonomy controls are not configured")
+		} else if mutating { h.setRollout(w, r, actor) } else { h.getRollout(w, r, actor) }
+	default:
+		writeAPIError(w, 404, "not_found", "resource not found")
+	}
+}
+
+func (h *HTTPHandler) listTriggerSources(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
+	if err := h.access.tenantAdmin(r.Context(), actor, h.organizationID, auth.PermUsersManage); err != nil {
+		writeDomainError(w, err); return
+	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 { writeAPIError(w, 400, "bad_request", "invalid source list limit"); return }
+		limit = n
+	}
+	sources, err := h.triggerBackend.ListSources(r.Context(), limit)
+	if err != nil { writeTriggerError(w, err); return }
+	writeAPIJSON(w, 200, sources)
+}
+
+func (h *HTTPHandler) getTriggerSource(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
+	keyID, err := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/api/triggers/sources/"))
+	if err != nil || !identity.ValidID(keyID) || strings.Contains(keyID, "/") {
+		writeAPIError(w, 400, "bad_request", "invalid source key ID"); return
+	}
+	if err := h.access.tenantAdmin(r.Context(), actor, h.organizationID, auth.PermUsersManage); err != nil {
+		writeDomainError(w, err); return
+	}
+	source, err := h.triggerBackend.GetSourceForManagement(r.Context(), keyID)
+	if err != nil { writeTriggerError(w, err); return }
+	writeAPIJSON(w, 200, source)
+}
+
+func (h *HTTPHandler) putTriggerSource(w http.ResponseWriter, r *http.Request, session server.Session) {
+	var request struct {
+		Source trigger.Source
+		ExpectedRevision uint64
+		MaxEventAgeSeconds int64
+	}
+	if err := decodeBody(w, r, &request); err != nil { writeAPIError(w, 400, "bad_request", "invalid request body"); return }
+	source := request.Source
+	if request.MaxEventAgeSeconds < 1 || request.MaxEventAgeSeconds > 86400 || request.ExpectedRevision == math.MaxUint64 ||
+		(source.OrganizationID != "" && source.OrganizationID != h.organizationID) ||
+		(source.Principal.OrgID != "" && source.Principal.OrgID != h.organizationID) ||
+		(source.Principal.Kind != "" && source.Principal.Kind != identity.PrincipalService) ||
+		source.Principal.TeamID != "" || source.MutationID != "" || source.LastAuditEventID != "" ||
+		source.Revision != 0 || !source.CreatedAt.IsZero() || !source.UpdatedAt.IsZero() || source.MaxEventAge != 0 {
+		writeAPIError(w, 400, "bad_request", "invalid or server-owned source fields"); return
+	}
+	now := time.Now().UTC()
+	source.OrganizationID = h.organizationID
+	source.Principal.Kind, source.Principal.OrgID, source.Principal.TeamID = identity.PrincipalService, h.organizationID, ""
+	source.MaxEventAge = time.Duration(request.MaxEventAgeSeconds) * time.Second
+	source.Revision, source.CreatedAt, source.UpdatedAt = request.ExpectedRevision+1, now, now
+	if request.ExpectedRevision > 0 {
+		existing, err := h.triggerBackend.GetSourceForManagement(r.Context(), source.KeyID)
+		if err != nil { writeTriggerError(w, err); return }
+		if existing.ID != source.ID || existing.Revision != request.ExpectedRevision {
+			writeAPIError(w, 409, "conflict", "source revision changed"); return
+		}
+		source.CreatedAt = existing.CreatedAt
+	}
+	ids := target.RandomIDs{}
+	mutationID, err := ids.NewID("trigger-mutation")
+	if err != nil { writeAPIError(w, 503, "unavailable", "source mutation unavailable"); return }
+	auditEventID, err := ids.NewID("trigger-audit")
+	if err != nil { writeAPIError(w, 503, "unavailable", "source mutation unavailable"); return }
+	source.MutationID, source.LastAuditEventID = mutationID, auditEventID
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: session.UserID, OrgID: h.organizationID}
+	updated, err := h.triggerManager.Put(r.Context(), source, request.ExpectedRevision, actor, mutationID, auditEventID)
+	if err != nil { writeTriggerError(w, err); return }
+	writeAPIJSON(w, 200, updated)
+}
+
+func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
+	var request struct {
+		Scope autonomy.KillSwitchScope
+		Active bool
+		ExpectedRevision uint64
+		ReasonCode string
+	}
+	if err := decodeBody(w, r, &request); err != nil { writeAPIError(w, 400, "bad_request", "invalid request body"); return }
+	if request.Scope.DeploymentID != "" && request.Scope.DeploymentID != h.deploymentID {
+		writeAPIError(w, 400, "bad_request", "deployment ID is server-owned"); return
+	}
+	request.Scope.DeploymentID = h.deploymentID
+	record, err := h.controls.SetKillSwitch(r.Context(), actor, request.Scope, request.Active, request.ExpectedRevision, request.ReasonCode)
+	if err != nil { writeDomainError(w, err); return }
+	writeAPIJSON(w, 200, record)
+}
+
+func (h *HTTPHandler) getKillSwitch(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
+	q := r.URL.Query()
+	version := uint64(0)
+	if raw := q.Get("actionVersion"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil { writeAPIError(w, 400, "bad_request", "invalid action version"); return }
+		version = n
+	}
+	scope := autonomy.KillSwitchScope{Kind: autonomy.KillScopeKind(q.Get("kind")), DeploymentID: h.deploymentID,
+		OrganizationID: q.Get("organizationId"), ClusterID: q.Get("clusterId"), ActionID: q.Get("actionId"), ActionVersion: version}
+	if err := scope.Validate(); err != nil { writeDomainError(w, autonomy.ErrInvalid); return }
+	if err := h.access.AuthorizeKillSwitch(r.Context(), actor, scope, false); err != nil { writeDomainError(w, err); return }
+	record, err := h.repositories.KillSwitches.Read(r.Context(), scope)
+	if err != nil { writeDomainError(w, err); return }
+	writeAPIJSON(w, 200, record)
+}
+
+func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
+	var request struct {
+		Config autonomy.RolloutConfig
+		ExpectedRevision uint64
+		ReasonCode string
+	}
+	if err := decodeBody(w, r, &request); err != nil { writeAPIError(w, 400, "bad_request", "invalid request body"); return }
+	if request.Config.Scope.DeploymentID != "" && request.Config.Scope.DeploymentID != h.deploymentID {
+		writeAPIError(w, 400, "bad_request", "deployment ID is server-owned"); return
+	}
+	request.Config.Scope.DeploymentID = h.deploymentID
+	record, err := h.controls.SetRollout(r.Context(), actor, request.Config, request.ExpectedRevision, request.ReasonCode)
+	if err != nil { writeDomainError(w, err); return }
+	writeAPIJSON(w, 200, record)
+}
+
+func (h *HTTPHandler) getRollout(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
+	q := r.URL.Query()
+	scope := autonomy.RolloutScope{DeploymentID: h.deploymentID, OrganizationID: q.Get("organizationId"), ClusterID: q.Get("clusterId")}
+	if err := scope.Validate(); err != nil { writeDomainError(w, autonomy.ErrInvalid); return }
+	if err := h.access.AuthorizeRollout(r.Context(), actor, scope); err != nil { writeDomainError(w, err); return }
+	record, err := h.repositories.Rollouts.Read(r.Context(), scope)
+	if err != nil { writeDomainError(w, err); return }
+	writeAPIJSON(w, 200, record)
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, target any) error {
+	defer r.Body.Close()
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, controlsBodyLimit))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil { return err }
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) { return errors.New("trailing JSON data") }
+	return nil
+}
+
+func writeAPIJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeAPIError(w http.ResponseWriter, status int, code, message string) {
+	writeAPIJSON(w, status, map[string]string{"error": code, "message": message})
+}
+
+func writeDomainError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, autonomy.ErrForbidden):
+		writeAPIError(w, 403, "forbidden", "operation is not permitted")
+	case errors.Is(err, autonomy.ErrInvalid):
+		writeAPIError(w, 400, "bad_request", "invalid control scope or configuration")
+	case errors.Is(err, autonomy.ErrConflict), errors.Is(err, autonomy.ErrKillSwitchActive),
+		errors.Is(err, autonomy.ErrKillSwitchStale), errors.Is(err, autonomy.ErrRolloutDenied):
+		writeAPIError(w, 409, "conflict", "control state changed or blocks this operation")
+	case errors.Is(err, autonomy.ErrNotFound):
+		writeAPIError(w, 404, "not_found", "control scope not found")
+	case errors.Is(err, audit.ErrOutcomeUnknown), errors.Is(err, autonomy.ErrUnavailable):
+		writeAPIError(w, 503, "unavailable", "control service unavailable")
+	default:
+		writeAPIError(w, 503, "unavailable", "control service unavailable")
+	}
+}
+
+func writeTriggerError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, trigger.ErrUnauthenticated):
+		writeAPIError(w, 403, "forbidden", "operation is not permitted")
+	case errors.Is(err, trigger.ErrInvalid):
+		writeAPIError(w, 400, "bad_request", "invalid trigger source")
+	case errors.Is(err, trigger.ErrConflict):
+		writeAPIError(w, 409, "conflict", "trigger source revision changed")
+	case errors.Is(err, trigger.ErrNotFound):
+		writeAPIError(w, 404, "not_found", "trigger source not found")
+	default:
+		writeAPIError(w, 503, "unavailable", "trigger source service unavailable")
+	}
+}
