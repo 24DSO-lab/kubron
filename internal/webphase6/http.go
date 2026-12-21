@@ -296,7 +296,20 @@ func (h *HTTPHandler) setKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		return
 	}
 	request.Scope.DeploymentID = h.deploymentID
-	record, err := h.controls.SetKillSwitch(r.Context(), actor, request.Scope, request.Active, request.ExpectedRevision, request.ReasonCode)
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
+	if h.controlsFactory == nil {
+		writeAPIError(w, 503, "unavailable", "control service unavailable")
+		return
+	}
+	controls, err := h.controlsFactory(idempotencyIDs{key: key})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	record, err := controls.SetKillSwitch(r.Context(), actor, request.Scope, request.Active, request.ExpectedRevision, request.ReasonCode)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -348,7 +361,20 @@ func (h *HTTPHandler) setRollout(w http.ResponseWriter, r *http.Request, actor a
 		return
 	}
 	request.Config.Scope.DeploymentID = h.deploymentID
-	record, err := h.controls.SetRollout(r.Context(), actor, request.Config, request.ExpectedRevision, request.ReasonCode)
+	key, ok := requireIdempotencyKey(w, r)
+	if !ok {
+		return
+	}
+	if h.controlsFactory == nil {
+		writeAPIError(w, 503, "unavailable", "control service unavailable")
+		return
+	}
+	controls, err := h.controlsFactory(idempotencyIDs{key: key})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	record, err := controls.SetRollout(r.Context(), actor, request.Config, request.ExpectedRevision, request.ReasonCode)
 	if err != nil {
 		writeDomainError(w, err)
 		return
