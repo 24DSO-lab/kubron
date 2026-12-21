@@ -389,6 +389,39 @@ func decodeBody(w http.ResponseWriter, r *http.Request, target any) error {
 	return nil
 }
 
+type commandStatus struct {
+	CommandID  string                `json:"commandId"`
+	State      string                `json:"state"`
+	ReasonCode string                `json:"reasonCode,omitempty"`
+}
+
+func (h *HTTPHandler) readCommandOutcome(w http.ResponseWriter, r *http.Request, eventID string) (audit.CriticalOutcome, bool) {
+	if h == nil || h.criticalAudit == nil || !identity.ValidID(h.auditOrganizationID) {
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return audit.CriticalOutcome{}, false
+	}
+	outcome, err := h.criticalAudit.GetOutcome(r.Context(), h.auditOrganizationID, eventID)
+	if errors.Is(err, audit.ErrCriticalNotFound) {
+		writeAPIJSON(w, 202, commandStatus{CommandID: eventID, State: "unknown"})
+		return audit.CriticalOutcome{}, false
+	}
+	if err != nil {
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+		return audit.CriticalOutcome{}, false
+	}
+	switch outcome.Result {
+	case audit.CriticalSucceeded:
+		return outcome, true
+	case audit.CriticalFailed:
+		writeAPIJSON(w, 409, commandStatus{CommandID: eventID, State: "failed", ReasonCode: outcome.ReasonCode})
+	case audit.CriticalUnknown:
+		writeAPIJSON(w, 202, commandStatus{CommandID: eventID, State: "unknown", ReasonCode: outcome.ReasonCode})
+	default:
+		writeAPIJSON(w, 503, commandStatus{CommandID: eventID, State: "unknown"})
+	}
+	return audit.CriticalOutcome{}, false
+}
+
 func writeAPIJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
