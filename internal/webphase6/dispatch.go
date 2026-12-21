@@ -41,7 +41,7 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 	if err != nil {
 		return app.RunRuntimeComposition{}, err
 	}
-	guard, err := autonomy.NewDispatchGuard(deploymentID, pg.AutonomyControls())
+	guard, err := autonomy.NewDispatchGuard(deploymentID, pg.AutonomyControls().Reader)
 	if err != nil {
 		return app.RunRuntimeComposition{}, err
 	}
