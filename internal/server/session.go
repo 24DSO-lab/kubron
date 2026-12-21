@@ -704,8 +704,9 @@ type Guard struct {
 
 // ErrInvalidCSRF is returned when a state-changing Web API request lacks the session CSRF token.
 var (
-	ErrInvalidCSRF        = errors.New("invalid or missing CSRF token")
-	ErrAPIResponseWritten = errors.New("API authentication response was already written")
+	ErrInvalidCSRF             = errors.New("invalid or missing CSRF token")
+	ErrAPIResponseWritten      = errors.New("API authentication response was already written")
+	ErrBearerInsecureTransport = errors.New("bearer authentication requires HTTPS")
 )
 
 // AuthenticateAPIRequest authenticates a dedicated Web API handler using the same cookie-backed
@@ -737,6 +738,9 @@ func (g *Guard) AuthenticateAPIRequest(w http.ResponseWriter, r *http.Request, r
 		return Session{}, auth.ErrNotAuthenticated
 	}
 	if raw, present := bearerToken(r); present {
+		if !g.secure(r) {
+			return Session{}, ErrBearerInsecureTransport
+		}
 		if raw == "" || g.Bearer == nil {
 			if !g.limitAnonymous(w, r) {
 				return Session{}, ErrAPIResponseWritten
