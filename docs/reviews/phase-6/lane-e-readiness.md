@@ -589,6 +589,13 @@ Important limitations — the current code is not yet a complete Autonomous Web 
   `AutonomousEvidenceSource` are not yet concretely composed. In particular, the source-side
   target reference is only an opaque lookup hint; it cannot be used as a Kubernetes selector or
   as authorization.
+- The Lane D `AutonomousProcessingVerifier.VerifyProcessing(ctx, owner, receiptID)` port cannot
+  currently be implemented using only Lane A's frozen `trigger.Inbox`: `Inbox.Get` requires
+  OrganizationID + SourceID + TriggerID, while the verifier receives only ReceiptID. A typed
+  receipt-by-ID reader or a revised verifier command is required. In addition, A exposes no shared
+  canonical Receipt digest function, although D compares an immutable `ReceiptDigest` across Plan,
+  Run creation and SecurityGate. E must not invent a second digest algorithm. Request the exact
+  receipt lookup/digest contract from the A/D owners before composing the verifier.
 - A further Lane B/Plan contract gap was found: `autonomy.EffectiveConstraints` carries
   `BudgetRules` and `TimeWindowSets`, but `plan.canonicalEffectiveConstraints` and the
   `PolicyDecision.Validate` projection currently copy/validate only legacy `Budgets` and
