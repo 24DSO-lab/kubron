@@ -21,7 +21,7 @@ type controlsUsers struct {
 }
 
 func (u controlsUsers) Load() (*ext.UserData, error) { return u.data, u.err }
-func (u controlsUsers) Save(*ext.UserData) error    { return nil }
+func (u controlsUsers) Save(*ext.UserData) error     { return nil }
 
 type controlsOwners struct {
 	owner target.ClusterOwner
