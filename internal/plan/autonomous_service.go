@@ -124,17 +124,13 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	draftID := receiptKey("adr", owner, receipt.ID)
 	commitKey := receiptKey("acm", owner, receipt.ID)
 
-	// A committed Plan of this receipt is returned as is (idempotent replay), after the same audit
-	// confirmation as any replayed commit. Facts are not re-resolved: they may legitimately have
-	// moved on, and a committed Plan is immutable.
+	// A committed Plan of this receipt is returned as is (idempotent replay), but only after it is
+	// proved to belong to this trusted context. Facts are not re-resolved: they may legitimately
+	// have moved on, and a committed Plan is immutable. Unrelated later changes of the
+	// Organization do not matter for a replay; a foreign, stale (reclaimed) or substituted
+	// ProcessingContext does.
 	if prior, err := s.base.commits.GetCommitByIdempotency(ctx, owner, commitKey); err == nil {
-		if !boundToReceipt(prior.Plan, c) {
-			return Plan{}, ErrConflict
-		}
-		if err := s.base.confirmAudit(ctx, prior.AuditEventID, prior.Plan); err != nil {
-			return Plan{}, err
-		}
-		return prior.Plan, nil
+		return s.replay(ctx, prior, commitKey, c)
 	} else if !errors.Is(err, ErrNotFound) {
 		return Plan{}, ErrUnavailable
 	}
@@ -190,13 +186,58 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	commit := func(ctx context.Context, req CommitRequest) (CommitReceipt, error) {
 		return s.auto.CommitAutonomousPlan(ctx, AutonomousCommitRequest{CommitRequest: req, Processing: c.Processing, Processor: c.Processor})
 	}
-	return s.base.commitDraft(ctx, actor, owner, d.ID, d.Revision, commitKey, commit)
+	p, err := s.base.commitDraft(ctx, actor, owner, d.ID, d.Revision, commitKey, commit)
+	if err != nil {
+		return Plan{}, err
+	}
+	// commitDraft answers a concurrent earlier commit of the same key without consulting the
+	// repository; whatever it returns must still be bound to this context.
+	if !boundToReceipt(p, c) {
+		return Plan{}, ErrConflict
+	}
+	return p, nil
 }
 
+// replay re-validates an earlier commit through the repository, which owns the transaction-bound
+// proof (receipt not reclaimed, current fencing epoch, tenant, Source and principals) and
+// returns the original Plan only if it still holds. The idempotency key and request digest are
+// the ones of the original commit, so a changed request can never match.
+func (s *AutonomousService) replay(ctx context.Context, prior CommitReceipt, commitKey string, c AutonomousPlanCommand) (Plan, error) {
+	if !boundToReceipt(prior.Plan, c) {
+		return Plan{}, ErrConflict
+	}
+	receipt, err := s.auto.CommitAutonomousPlan(ctx, AutonomousCommitRequest{
+		CommitRequest: CommitRequest{Owner: c.Owner, IdempotencyKey: commitKey, RequestDigest: prior.RequestDigest,
+			ExpectedRevisions: prior.Plan.Payload.Revisions, Plan: prior.Plan, AuditEventID: prior.AuditEventID},
+		Processing: c.Processing, Processor: c.Processor})
+	if err != nil {
+		return Plan{}, normalize(err)
+	}
+	if !receipt.Replayed || receipt.Plan.ID != prior.Plan.ID || receipt.Plan.Digest != prior.Plan.Digest || !boundToReceipt(receipt.Plan, c) {
+		return Plan{}, ErrConflict
+	}
+	if err := s.base.confirmAudit(ctx, receipt.AuditEventID, receipt.Plan); err != nil {
+		return Plan{}, err
+	}
+	return receipt.Plan, nil
+}
+
+// boundToReceipt is the service-side restatement of the immutable ProcessingContext in a
+// committed Plan. It is a cheap pre-check that never replaces the repository's transaction-bound
+// proof (pgstore bindPlanToProcessing + ValidateProcessingContextTx). The Plan may have been
+// committed under an earlier fencing epoch of the same receipt, never under a later one.
 func boundToReceipt(p Plan, c AutonomousPlanCommand) bool {
 	a := p.Payload.Autonomous
 	r := c.Processing.Receipt()
-	return a != nil && p.Owner.Equal(c.Owner) && a.Receipt.ID == r.ID && a.Trigger.ID == r.TriggerID && a.Source.ID == r.SourceID
+	return a != nil && p.Owner.Equal(c.Owner) && p.Payload.Provenance.TriggerKind == TriggerKindAutonomous &&
+		a.Receipt.ID == r.ID && a.Receipt.State == string(r.State) && a.Receipt.FencingEpoch != 0 && a.Receipt.FencingEpoch <= c.Processing.FencingEpoch() &&
+		a.Trigger.ID == r.TriggerID && a.Trigger.EventType == r.EventType && a.Trigger.CorrelationID == r.CorrelationID &&
+		a.Trigger.PayloadDigest == r.PayloadDigest && a.Trigger.ObservedAt.Equal(r.ObservedAt) &&
+		a.Source.ID == r.SourceID && a.Source.Type == r.SourceType && a.Source.OrganizationID == r.OrganizationID &&
+		a.Source.Revision == r.SourceRevision && a.Source.MappingDigest == c.Processing.MappingDigest() &&
+		a.SourcePrincipal.ID == r.SourcePrincipal.ID && a.SourcePrincipal.Kind == string(r.SourcePrincipal.Kind) &&
+		a.ProcessorPrincipal == c.Processor &&
+		p.Payload.Provenance.Initiator == (ActorRef{Kind: c.Processor.Kind, ID: c.Processor.ID})
 }
 
 // checkFactsAgainstProcessing proves that the facts restate the verified processing context: a
