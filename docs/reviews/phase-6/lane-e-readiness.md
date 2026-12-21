@@ -692,10 +692,12 @@ This update is a progress record, not a Lane E completion sign-off. The user req
 - Working branch: `feature/phase-6-lane-e-web-runtime`.
 - Base: `refactor` at `98931982dac0f6508bfa2a788ca5e02f83d17b9c`.
 - The inbox scanner now has a reserved advisory-lock key (`pgstore.TriggerInboxJobsKey`) distinct from the maintenance group key. This prevents a future long-running inbox handoff from monopolizing the maintenance leader connection.
-- `webphase6.NewInboxJob` now requires an explicit leader lock and retains it on the job. It fails closed when the worker or lock is absent.
-- `maintenanceJobs` now preserves an explicitly supplied job lock and assigns the shared maintenance lock only to jobs without one.
-- Added unit coverage for the inbox job's required/dedicated lock behavior.
-- These changes establish the correct lock boundary but do **not** register an inbox worker: the concrete ReceiptProcessor and the verified facts/receipt digest contracts remain unresolved. No autonomous processing is enabled by this change.
+- `webphase6.NewInboxJob` requires an explicit dedicated leader lock but deliberately leaves `jobs.Job.Lock` unset: the existing jobs runner retains that lock for the entire lifetime of a periodic job.
+- `trigger.Worker` now separates `ClaimPending` from `ProcessClaimed`. The scanner leader lock covers only candidate listing, one durable claim and provenance reload; it is released before Plan/Run processing.
+- A claim batch contains at most one live receipt, preventing a serial processor from holding multiple leases while waiting behind an earlier handoff. Receipt-level lease renewal and fencing remain authoritative during processing.
+- `maintenanceJobs` preserves explicit locks for other jobs and assigns the shared maintenance lock only when no lock is supplied.
+- Added unit coverage for split claim/handoff phases and for acquiring/releasing the scanner lock within one job tick.
+- These changes establish the intended short scanner-lock boundary but do **not** register an inbox worker: the concrete ReceiptProcessor and verified facts/receipt digest contracts remain unresolved. No autonomous processing is enabled by this change.
 - Verification: the feature branch is ahead of its base; the exact comparison is available from GitHub. No CI workflow run or status check was returned for the latest commit. Local Go tests could not be run against the exact branch because the environment cannot resolve `github.com`; the uploaded ZIP predates this branch and does not contain its current Lane E files.
 
 Remaining integration blockers are unchanged: receipt-by-ID plus canonical receipt digest ownership, immutable Plan canonicalization of BudgetRules/TimeWindowSets, trusted Autonomous facts/processing verification, and same-transaction Run-level Budget reservations. These require explicit A/B/D contract ownership before production composition can safely be enabled.
@@ -742,3 +744,34 @@ forward migration after reviewing the active chain and proposal dependencies.
 The Lane E scheduler-lock work does not change schema. Autonomous processing remains disabled
 until the receipt-by-ID/digest, immutable Plan facts and atomic Run-level Budget contracts are
 resolved by their owning lanes.
+
+
+## 15.9 Scanner lock lifetime correction — 2026-12-21
+
+Inspection of `internal/jobs/jobs.go` showed that `jobs.Run` calls `Locker.Acquire` for the
+periodic task and defers `Release` until the task exits; the lock is not scoped to one `Tick`.
+Consequently, assigning the Trigger scanner lock to `Job.Lock` would retain it throughout a
+long Plan/Run handoff and would not satisfy the Lane E requirement.
+
+The feature branch now scopes the dedicated lock explicitly inside `NewInboxJob.Run`:
+
+1. Acquire `pgstore.TriggerInboxJobsKey`.
+2. Call `Worker.ClaimPending`, which lists candidates, claims at most one live receipt, and
+   reloads the immutable processing context. Any verified permanent source/receipt rejection
+   is recorded in this short phase.
+3. Release the advisory lock immediately after the claim phase, including on errors.
+4. Call `Worker.ProcessClaimed` outside the advisory lock. The receipt lease is renewed while
+   the Plan/Run processor runs; completion/rejection remains fenced by the receipt epoch.
+5. The periodic `jobs.Job` has no persistent `Lock`, so the jobs package cannot retain the
+   scanner lock across ticks or handoff processing.
+
+The Worker one-shot `Tick` API remains as a convenience wrapper around the two phases.
+The claim batch intentionally contains no more than one live receipt because the Worker processes
+a handoff synchronously; claiming multiple leases and then processing them serially could allow
+later leases to expire while waiting. Replicas may scan again while another replica is processing
+a different receipt, and PostgreSQL claim fencing prevents duplicate ownership.
+
+Tests added cover (a) no processor invocation during `ClaimPending`, (b) durable processing state
+before handoff, (c) successful completion in `ProcessClaimed`, and (d) scanner lock acquisition
+and release within one job invocation. Full Go test execution is still pending; these tests have
+not yet been run in this environment.
