@@ -380,7 +380,7 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 	validClaims := map[string]any{
 		"iss": f.server.URL, "sub": "external-subject-1", "aud": cfg.APIAudience,
 		"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(2 * time.Minute).Unix(),
-		"client_id": "kubron-desktop", "scope": "kubron.read kubron.write",
+		"client_id": "kubron-desktop", "jti": "token-identifier-1", "scope": "kubron.read kubron.write",
 	}
 	valid := f.accessToken(t, "at+jwt", validClaims)
 	got, err := p.VerifyAccessToken(context.Background(), valid)
@@ -400,6 +400,7 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 		{name: "expired", typ: "at+jwt", change: func(c map[string]any) { c["exp"] = now.Add(-time.Second).Unix() }},
 		{name: "long lifetime", typ: "at+jwt", change: func(c map[string]any) { c["exp"] = now.Add(10 * time.Minute).Unix() }},
 		{name: "unregistered client", typ: "at+jwt", change: func(c map[string]any) { c["client_id"] = "other-client" }},
+		{name: "missing token ID", typ: "at+jwt", change: func(c map[string]any) { delete(c, "jti") }},
 		{name: "missing scope", typ: "at+jwt", change: func(c map[string]any) { c["scope"] = "kubron.read" }},
 	}
 	for _, tc := range cases {
