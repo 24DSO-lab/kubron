@@ -122,12 +122,20 @@ func e2eReservation(owner plan.OwnerScope, p plan.Plan, runID, stepID, attemptID
 	if err != nil {
 		return guardrails.ReservationCommand{}, err
 	}
+	target := guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-" + p.ID}
+	// An Autonomous Plan pins its own target: AutonomousService assigns the Plan ID, so the
+	// UID cannot be derived from it.
+	if auto := p.Payload.Autonomous; auto != nil {
+		t := auto.Target
+		target = guardrails.TargetIdentity{ClusterID: t.ClusterID, APIGroup: t.APIGroup, APIVersion: t.APIVersion, Kind: t.Kind,
+			APIResource: t.APIResource, Namespace: t.Namespace, Name: t.Name, UID: t.UID}
+	}
 	a := p.Payload.Operation.Actions[0].Action
 	return guardrails.ReservationCommand{
 		KeyBase: guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID},
 			PlanID: p.ID, PlanDigest: p.Digest, RunID: runID, StepID: stepID, AttemptID: attemptID},
 		PlanDigest: p.Digest, Action: autonomy.ActionRef{ID: a.ID, Version: a.Version},
-		Target:         guardrails.TargetIdentity{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-" + p.ID},
+		Target:         target,
 		PolicyRevision: 1, At: at, Charges: []guardrails.BudgetCharge{{Rule: rule, Amount: 1, Window: window}}, AuditRef: "audit-budget-e2e"}, nil
 }
 
