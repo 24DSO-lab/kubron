@@ -26,15 +26,19 @@ func TestEmbeddedMigrationsAreValid(t *testing.T) {
 	}
 }
 
-func TestTriggerIngressMigrationIsActiveAndContiguous(t *testing.T) {
+func TestPhase6MigrationsAreActiveAndContiguous(t *testing.T) {
 	active, err := Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 35 || active[len(active)-1].Version != 35 || active[len(active)-1].Name != "trigger_ingress" {
-		t.Fatalf("expected active migrations 0001..0035 ending in trigger_ingress, got %d", len(active))
+	if len(active) != 37 || active[len(active)-1].Version != 37 || active[len(active)-1].Name != "autonomy_controls" {
+		t.Fatalf("expected active migrations 0001..0037 ending in autonomy_controls, got %d", len(active))
 	}
-	if strings.TrimSpace(active[34].Up) == "" || strings.TrimSpace(active[34].Down) == "" {
-		t.Fatal("Trigger Ingress migration must retain both up and down SQL")
+	want := map[int]string{35: "trigger_ingress", 36: "budget_ledger", 37: "autonomy_controls"}
+	for version, name := range want {
+		m := active[version-1]
+		if m.Name != name || strings.TrimSpace(m.Up) == "" || strings.TrimSpace(m.Down) == "" {
+			t.Fatalf("migration %04d = %+v, want %q with up/down SQL", version, m, name)
+		}
 	}
 }
