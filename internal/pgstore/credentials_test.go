@@ -310,7 +310,7 @@ func TestTwoReplicasDoNotLoseTokenRotation(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")
-	other := openSecond(t, testDatabaseURL(s), s.keys)
+	other := openSecond(t, s.keys)
 	k := credential.Key{ClusterID: "c1", Scope: credential.ScopeUser, OwnerID: "u1"}
 	if _, err := s.Credentials().Put(ctx, credential.Record{Meta: credential.Meta{Key: k, Kind: credential.KindOIDC}, Secret: []byte("R0")}, 0); err != nil {
 		t.Fatal(err)
