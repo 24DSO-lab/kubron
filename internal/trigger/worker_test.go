@@ -94,4 +94,3 @@ func TestWorkerRejectsOnlyExplicitPermanentFailures(t *testing.T) {
 		t.Fatalf("permanent rejection was not recorded: %+v, %v", receipt, err)
 	}
 }
-
