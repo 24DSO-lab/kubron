@@ -105,6 +105,65 @@ func (t e2eTrust) ResolveDispatchTrust(context.Context, engine.Claim, engine.Ste
 	return engine.DispatchTrust{Facts: t.facts, Autonomous: true}, nil
 }
 
+func configureE2EAutonomousPlan(p *plan.Plan, owner plan.OwnerScope) {
+	createdAt := p.Payload.Provenance.CreatedAt
+	policyRef := ""
+	for _, revision := range p.Payload.Revisions.Items {
+		if revision.Domain == "autonomy-policy" {
+			policyRef = revision.Ref
+			break
+		}
+	}
+	rule := e2eAttemptRule(owner, createdAt)
+	rule.PolicyRef = policyRef
+	effective := &autonomy.EffectiveConstraints{
+		Mode: autonomy.Autonomous, MaxRisk: 100,
+		BudgetRules: []autonomy.BudgetRule{rule},
+	}
+	action := p.Payload.Operation.Actions[0]
+	policyRefs := []plan.PolicyFactRef{{Ref: policyRef, Revision: 1}}
+	p.Payload.Policy = plan.PolicyDecision{
+		Version: plan.PolicyDecisionVersion, Policies: policyRefs,
+		Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
+		Risk: 10, Effective: effective,
+		ActionDecisions: []plan.ActionPolicyDecision{{
+			Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
+			Risk: 10, Effective: effective, Policies: policyRefs,
+		}},
+	}
+	processorID, triggerID := "processor-pg-fixture", "trigger-pg-fixture"
+	p.Payload.Provenance.Initiator = plan.ActorRef{Kind: "trigger_processor", ID: processorID}
+	p.Payload.Provenance.TriggerKind = plan.TriggerKindAutonomous
+	p.Payload.Provenance.TriggerRef = triggerID
+	target := autonomy.TargetRef{
+		ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
+		APIResource: "deployments", Namespace: "default", Name: "workload", UID: "uid-" + p.ID,
+	}
+	p.Payload.Autonomous = &plan.AutonomousProvenance{
+		SchemaVersion: plan.AutonomousProvenanceVersion,
+		Source: plan.SourceProvenance{
+			ID: "source-pg-fixture", Type: "webhook", OrganizationID: owner.OrganizationID,
+			Revision: 1, MappingDigest: plan.Digest([]byte("mapping-pg-fixture")),
+		},
+		Trigger: plan.TriggerProvenance{
+			ID: triggerID, EventType: "event.test", EventVersion: 1, ObservedAt: createdAt,
+			CorrelationID: "correlation-pg-fixture", PayloadDigest: plan.Digest([]byte("payload-pg-fixture")),
+		},
+		SourcePrincipal: plan.PrincipalProvenance{Kind: "service", ID: "source-principal-pg-fixture", Revision: 1},
+		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: processorID, Revision: 1},
+		Receipt: plan.ReceiptProvenance{
+			ID: "receipt-pg-fixture", Digest: plan.Digest([]byte("receipt-pg-fixture")),
+			State: "processing", FencingEpoch: 1,
+		},
+		DeploymentID: "deployment-pg-fixture", Target: target, Action: action.Action,
+		ActionInputDigest: action.InputDigest,
+		Budgets: []plan.BudgetProvenance{{
+			RuleID: rule.ID, Revision: rule.Revision, Dimension: string(rule.Dimension), Limit: rule.Limit,
+		}},
+	}
+	p.Digest, _ = plan.PayloadDigest(p.Payload)
+}
+
 // e2eCharges resolves the Budget charges of the exact Attempt. It mirrors what Lane A/E
 // composition provides: the Plan, Run, Step, Attempt, Action and Target all come from the request.
 type e2eCharges struct{ owner plan.OwnerScope }
@@ -113,7 +172,7 @@ func e2eAttemptRule(owner plan.OwnerScope, at time.Time) autonomy.BudgetRule {
 	return autonomy.BudgetRule{SchemaVersion: 1, ID: "action-attempts", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID},
 		Scope:     autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID},
 		Dimension: autonomy.BudgetActionAttempts, Limit: 3, Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
-		Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active,
+		Revision: 1, PolicyRef: "policy-plan-pg-fixture", PolicyRevision: 1, Lifecycle: autonomy.Active,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user", UpdatedByID: "user-1", CreatedAt: at, UpdatedAt: at}}
 }
 
@@ -156,7 +215,7 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 	t.Helper()
 	s := newControlsStore(t)
 	applyBudgetProposal(t, s)
-	owner, runID, stepID := insertRunFixture(t, s)
+	owner, runID, stepID := insertRunFixtureNamedWithPlan(t, s, "pg-fixture", configureE2EAutonomousPlan)
 	f := rolloutFactsForFixture(s)
 	f.ProfileID, f.ProfileRevision = "prof-1", 1
 	rollout := setCanary(t, s, f, 0)

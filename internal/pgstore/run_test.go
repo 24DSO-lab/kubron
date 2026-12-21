@@ -24,10 +24,22 @@ func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID,
 }
 
 func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
+	return insertRunFixtureNamedWithPlan(t, s, fixtureID, nil)
+}
+
+// insertRunFixtureNamedWithPlan lets a focused integration fixture prepare a specific
+// committed Plan mode while keeping the durable Run/Step snapshot construction identical.
+func insertRunFixtureNamedWithPlan(t *testing.T, s *Store, fixtureID string, configure func(*plan.Plan, plan.OwnerScope)) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {
 	t.Helper()
 	ctx := context.Background()
 	planID, runName, stepName := "plan-"+fixtureID, "run-"+fixtureID, "step-"+fixtureID
 	committed, owner, requestDigest := pgPlanFixture(t, s, planID, "audit-plan-"+fixtureID)
+	if configure != nil {
+		configure(&committed, owner)
+		if err := committed.Validate(); err != nil {
+			t.Fatalf("validate configured Run fixture Plan: %v", err)
+		}
+	}
 	commitPGPlan(t, s, committed, owner, requestDigest, "plan-fixture-key-"+fixtureID)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	runID, stepID := runDomain.RunID(runName), runDomain.StepID(stepName)
