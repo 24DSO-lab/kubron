@@ -411,6 +411,18 @@ rbac:
   число повторных открытий терминалов и логов, но не обязательна. `replicaCount: 1` допустим; тогда PDB не
   создаётся. Готовые наборы — `ci/replicas-values.yaml`, `ci/single-values.yaml`.
 
+## Phase 6: Web Trigger Ingress и server-owned deployment identity
+
+При PostgreSQL-конфигурации сервер регистрирует `POST /api/triggers`; endpoint только проверяет подпись источника и сохраняет durable receipt. Он не выполняет Kubernetes-действий. Миграции Trigger Inbox, Budget Ledger и Autonomy Controls активированы как `0035`–`0037`; rollback отказывается удалять уже записанные receipts, reservations и control history.
+
+Для будущего включения Autonomous Web runtime предусмотрены только server-side переменные:
+
+- `KUBRON_DEPLOYMENT_ID` — стабильный ID deployment.
+- `KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID` — Organization для Critical Audit операций deployment-wide scope.
+- `KUBRON_DEPLOYMENT_OPERATOR_IDS` — явный список user ID deployment operators через запятую; этот список не даёт прав на tenant-owned scope.
+
+Первые две переменные задаются вместе. При отсутствии или некорректности deployment identity deployment-wide controls и Autonomous dispatch должны оставаться fail-closed. Значения не принимаются через HTTP/RPC. Само наличие этих переменных пока не включает autonomous processing: для запуска worker требуется завершённая trusted target/facts resolver composition и повторная проверка `ValidateProcessingContextTx` в транзакции создания Plan.
+
 ## Port-forward в веб-режиме
 
 В сервисном режиме port-forward работает через HTTP-прокси (ADR-0017): порт на хосте сервера не
