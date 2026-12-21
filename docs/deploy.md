@@ -413,7 +413,7 @@ rbac:
 
 ## Phase 6: Web Trigger Ingress и server-owned deployment identity
 
-При PostgreSQL-конфигурации сервер регистрирует `POST /api/triggers`; endpoint только проверяет подпись источника и сохраняет durable receipt. Он не выполняет Kubernetes-действий. Миграции Trigger Inbox, Budget Ledger и Autonomy Controls активированы как `0035`–`0037`; rollback отказывается удалять уже записанные receipts, reservations и control history.
+При PostgreSQL-конфигурации сервер регистрирует `POST /api/triggers`; endpoint только проверяет подпись источника и сохраняет durable receipt. Он не выполняет Kubernetes-действий. Inbox worker использует PostgreSQL lease renewal без смены fencing epoch; при потере lease текущая обработка отменяется, а завершение остаётся fenced. `webphase6.NewInboxJob` адаптирует worker к существующему leader-locked jobs runner; он подключается только вместе с полностью сконфигурированным receipt processor.\n\nМиграции Trigger Inbox, Budget Ledger и Autonomy Controls активированы как `0035`–`0037`; rollback отказывается удалять уже записанные receipts, reservations и control history.
 
 Для будущего включения Autonomous Web runtime предусмотрены только server-side переменные:
 
