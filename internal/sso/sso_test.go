@@ -405,7 +405,8 @@ func TestVerifyAccessTokenRequiresRFC9068JWTAndConfiguredClaims(t *testing.T) {
 	valid := f.accessToken(t, "at+jwt", validClaims)
 	got, err := p.VerifyAccessToken(context.Background(), valid)
 	if err != nil || got.Issuer != f.server.URL || got.Subject != "external-subject-1" ||
-		got.ClientID != "kubron-desktop" || !got.ExpiresAt.After(now) {
+		got.ClientID != "kubron-desktop" || !got.ExpiresAt.After(now) ||
+		strings.Join(got.Scopes, " ") != "kubron.read kubron.write" {
 		t.Fatalf("valid access token: %+v %v", got, err)
 	}
 	wrongKey, err := rsa.GenerateKey(rand.Reader, 2048)
