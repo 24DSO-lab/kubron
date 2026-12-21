@@ -16,15 +16,18 @@ import (
 
 const inboxWorkerInterval = 5 * time.Second
 
-// NewInboxJob adapts the fenced receipt worker to the existing single-leader jobs runner.
-// Pass the returned job as an extra to maintenanceJobs so it shares the PostgreSQL leader lock.
-func NewInboxJob(worker *trigger.Worker, logf func(string, ...any)) *jobs.Job {
-	if worker == nil {
+// NewInboxJob adapts the fenced receipt worker to the existing jobs runner. The caller
+// supplies a dedicated PostgreSQL advisory lock (pgstore.TriggerInboxJobsKey); sharing the
+// maintenance lock would let a long Plan/Run handoff stall unrelated retention jobs.
+// Receipt-level leases and fencing remain authoritative if the leader connection is lost.
+func NewInboxJob(worker *trigger.Worker, lock jobs.Locker, logf func(string, ...any)) *jobs.Job {
+	if worker == nil || lock == nil {
 		return nil
 	}
 	return &jobs.Job{
 		Name:  "trigger inbox",
 		Every: inboxWorkerInterval,
+		Lock:  lock,
 		Logf:  logf,
 		Run:   worker.Tick,
 	}
