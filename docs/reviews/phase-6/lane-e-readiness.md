@@ -1,12 +1,12 @@
 # Phase 6 — Lane E Web Integration Readiness
 
-- Status: **Readiness audit / implementation plan** (not Lane E implementation)
+- Status: **Lane E implementation in progress** (not ready for review)
 - Audited branch: `refactor`
-- Audited head: `d104584def04f6f2855e391bf4bd9e012d16628e`
-- Audit date: 2026-12-18
-- Target branch for this document: `phase6/lane-e-readiness`
+- Audited implementation head: `0a220714523927dea4fe7e0b7c564e8620da010c`
+- Audit date: 2026-12-21
+- Target branch for this document: `refactor`
 - Scope: Web/server composition, Trigger Inbox processing, APIs, HA/concurrency, migrations, and Lane D integration dependencies.
-- Production-code changes: none intended by this audit.
+- Production-code changes: Lane E integration and follow-up corrections are committed directly to `refactor`; no PR is opened.
 
 ## 1. Executive summary
 
@@ -509,3 +509,148 @@ Reason: local `git clone` failed because the execution environment could not res
 - Migration strategy preserves active D0 migrations and leaves A/B/C proposals inactive until the integrator's reviewed allocation.
 - Lane E tasks are ordered in §10 and acceptance criteria are testable in §11.
 - PR is opened against `refactor` as a preparatory architecture review, not as Lane E implementation.
+
+
+## 15. Lane E implementation update — 2026-12-21
+
+This section supersedes conflicting statements in the original readiness audit, especially the
+claims that Lane D was not merged, that active migrations ended at 0034, that Trigger ingress was
+not registered, and that no production code had changed.
+
+### 15.1 Audited branch and merged lane references
+
+- Repository: `24DSO-lab/kubron`
+- Branch: `refactor`
+- Audited HEAD before this document update: `0a220714523927dea4fe7e0b7c564e8620da010c`
+- Lane A Trigger Ingress: PR #389, merge `a36e4f30fb4bb4e24b9b3d48c818b07814fc9af6`.
+- Lane B autonomy foundation: PR #302, merge `900c51034a13b120e5e78890a062451384ff82ce`; BudgetRules/TimeWindowSets: PR #391, merge `9d887ae1a7f505799ba626866e12e862f572857c`.
+- Lane C Controls: PR #390, merge `dff284c26a8b0213ecf7178b54b6a86f204c6457`.
+- D0 cross-lane transaction corrections: PR #393, merge `de9d9419901ce473d0e29b5b7501eed52248d445`.
+- Lane D: PR #404, merge `00564f218e77cf7c7a0e714e3ae16fdddae00935`.
+
+The current implementation was inspected directly on `refactor`; these merge SHAs are provenance,
+not substitutes for the current source contracts.
+
+### 15.2 Actual merged API contracts inspected
+
+- Trigger: `trigger.Ingress`, `trigger.Registry`, `trigger.Inbox`,
+  `trigger.ProcessingContext`, `trigger.TargetResolver`, and
+  `(*pgstore.TriggerBackend).ValidateProcessingContextTx`.
+- Autonomous Plan: `plan.NewAutonomousService`,
+  `AutonomousService.CreateAutonomousPlan`, and the transaction-owning
+  `plan.AutonomousCommitRepository.CommitAutonomousPlan`.
+- Autonomous Run: `run.NewAutonomousRunService`,
+  `AutonomousRunService.CreateAutonomousRun`, and
+  `run.AutonomousProcessingVerifier`.
+- Budget: `pgstore.BudgetRepositories` with caller-transaction reservation/settlement methods
+  consumed by `run.AtomicDispatchBoundaryRepository`.
+- Controls: `autonomy.ControlsService`, `autonomy.DispatchGuard`,
+  `GuardDispatchTx`, and rollout outcome locking.
+- Dispatch: `run.AtomicDispatchBoundaryRepository` and
+  `pgstore.DispatchBoundaryRepository`; D owns the dispatch transaction and its replay/Unknown
+  semantics. Lane E does not create an alternate transaction boundary.
+- Web RunRuntime: `app.NewWebPlanBoundRunRuntimeWithComposition` extends the existing
+  process-owned runtime; it does not create another Run executor.
+
+### 15.3 Current Web composition and security state
+
+Already connected on `refactor`:
+
+- `cmd/kubron-server/main.go` opens one `pgstore.Store`; Trigger, controls, Plan, Run,
+  Critical Audit and dispatch repositories are built from that Store/pool.
+- `POST /api/triggers` is registered through `server.WithTriggerIngress` and uses the signed
+  Trigger ingress boundary, separate from browser-session/CSRF authentication.
+- Protected source-management and autonomy-control routes are registered through
+  `server.WithPhase6Handler`.
+- `DeploymentID` and `DeploymentAuditOrganizationID` are read from server configuration and
+  passed into `webphase6.NewRunRuntimeComposition`; the dispatch repository receives
+  `pgstore.DispatchAuditTrust` from the server-owned audit Organization.
+- Critical Audit reconciliation for ambiguous Kill Switch disable outcomes is exposed as a job
+  and included in the existing PostgreSQL maintenance job group. The reconciliation reads durable
+  intent/history and never changes the Kill Switch state.
+- The existing production Action allowlist remains empty.
+
+Important limitations — the current code is not yet a complete Autonomous Web Runtime:
+
+- `webphase6.NewRunRuntimeComposition` currently leaves `AutonomousEvidence` nil. The
+  SecurityGate therefore blocks Autonomous dispatch; this is intentional fail-closed behavior,
+  not a working autonomous execution path.
+- Its attempt-budget resolver currently returns unavailable. It is not a production Budget
+  implementation and must be replaced with a resolver based on the frozen Plan/Budget facts.
+- There is no composed `ReceiptProcessor` connecting `AutonomousService` to
+  `AutonomousRunService`; the inbox job adapter exists but is not registered in the main job
+  graph. Consequently, accepted receipts are durably stored but are not yet processed into
+  Autonomous Plans/Runs.
+- The trusted `AutonomousFactsResolver`, `AutonomousProcessingVerifier`, and
+  `AutonomousEvidenceSource` are not yet concretely composed. In particular, the source-side
+  target reference is only an opaque lookup hint; it cannot be used as a Kubernetes selector or
+  as authorization.
+- The current synchronous receipt Worker holds a processing lease while its processor runs.
+  It must be integrated with a bounded supervisor/scanner design that does not hold the shared
+  maintenance leader lock across a long Plan/Run flow.
+- Full protected status APIs, metrics and correlation logging for receipt → Plan → Run → Step →
+  Attempt are still outstanding.
+
+No claim is made that the Autonomous execution path is enabled or production-ready.
+
+### 15.4 Migration inventory and allocation
+
+The active chain on the audited HEAD is contiguous through `0037`:
+
+| Version | Active migration | Source proposal | Reviewed purpose |
+|---|---|---|---|
+| 0032–0034 | Existing D0 migrations | Already active before Lane E | Revision-fence truncate protection, immutable evidence protection, immutable Rollout Binding; unchanged |
+| 0035 | `0035_trigger_ingress` | `migration-proposals/0035_trigger_ingress` | Trigger sources, inbox receipts and source rate limits |
+| 0036 | `0036_budget_ledger` | `migrations/proposals/budget_ledger` | Budget reservations, usage, target/frequency and transition evidence |
+| 0037 | `0037_autonomy_controls` | `proposals/lane_c_autonomy_controls.proposal` | Kill Switch, rollout and stop/outcome state |
+
+The active sequence was assigned after re-reading the current branch; it is not inferred from proposal
+filenames. Proposal copies remain outside the embedded active migration directory. The active
+migrations were checked for dependencies and data-preserving rollback guards. The Trigger source
+revision fence uses the existing 0032 truncate function; Trigger Inbox and Budget/Controls evidence
+tables use the 0033 append-only truncate guard. The rate-limit table is operational state, not
+receipt/audit evidence. Migration 0035 down quoting was corrected to a valid `DO $$ ... $$;`
+block after the PostgreSQL migration workflow exposed the malformed delimiter.
+
+### 15.5 CI findings and verification status
+
+The previous implementation HEAD `5ac144aa550e1f266c044f82198728c70ee5dedf` had failing CI
+checks. The failures identified were:
+
+- missing Phase 6 dependency fields in `runRuntimeParts`;
+- passing the full PostgreSQL controls adapter instead of its `Reader` to `DispatchGuard`;
+- use of a non-existent `log.Printf` reference in the server composition;
+- Worker tests not supplying the required lease renewer;
+- Go formatting differences in the touched Go files;
+- missing backend error translations in English, Russian and Chinese;
+- malformed dollar quoting in Trigger migration 0035 down.
+
+Corrections for those findings were committed after that HEAD, through
+`0a220714523927dea4fe7e0b7c564e8620da010c`. They have not yet been verified by a subsequent
+successful CI run. A local checkout of the exact current branch was unavailable because this
+execution environment could not resolve GitHub; therefore no current-HEAD Go tests, race tests,
+vet, PostgreSQL migration suite or frontend checks are claimed.
+
+### 15.6 Remaining Lane E work before sign-off
+
+1. Compose the real server-owned Autonomous facts resolver: current source/mapping, trusted
+   processor principal, exact target ownership and fresh UID-bound Kubernetes read, Action Catalog,
+   policy, identity binding, Budget rules and time-window facts. No event payload may supply these.
+2. Implement the Run-time processing verifier and SecurityGate evidence source using current
+   Trigger/identity/Plan/Controls/Budget repositories; missing or stale facts must deny.
+3. Replace the unavailable Budget resolver with dimension-specific charges and correct
+   HeldUnknown/settlement semantics; preserve the D-owned transaction boundary.
+4. Compose one idempotent receipt processor that calls the frozen Autonomous Plan and Run services,
+   uses stable keys/readback after ambiguous outcomes, and never invokes Runner.
+5. Add a dedicated inbox scanner leader key plus bounded processing concurrency and shutdown
+   ownership. Do not hold the maintenance leader lock while waiting for a Run to finish.
+6. Add multi-instance PostgreSQL tests for duplicate delivery, claim takeover, stale fencing,
+   Plan/Run lost-response recovery, revoked source, controls-vs-dispatch races, Budget Unknown and
+   shutdown/restart.
+7. Add safe metrics/logging and protected status/observation APIs; do not expose raw payload,
+   signatures, credentials or sensitive Action inputs.
+8. Run the full Go, race, vet, migration, frontend/i18n and static-analysis suites on the updated
+   branch, then publish the exact verification evidence.
+
+This update is a progress record, not a Lane E completion sign-off. The user requested direct work on
+`refactor` without opening a PR; changes remain on that branch.
