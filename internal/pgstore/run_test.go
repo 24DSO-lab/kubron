@@ -30,7 +30,7 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 	restore := setPlanFixture(s, func(o *planFixtureOptions) { o.triggerKind = "manual" })
 	base, owner, _ := pgPlanFixture(t, s, id, "audit-"+id)
 	restore()
-	exactTarget := pgExactTarget(t, s, base.Target.SnapshotRef)
+	exactTarget := pgExactTarget(t, s, base.Payload.Target.SnapshotRef)
 	source, actor := pgTriggerSource(t, s, "src-"+fixtureID, 10)
 	source.TargetBindings = map[string]trigger.TargetBinding{"production": {SnapshotRef: exactTarget.SnapshotRef}}
 	source = pgPutTriggerSource(t, s, source, 0, actor)
