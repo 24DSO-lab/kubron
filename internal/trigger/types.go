@@ -6,6 +6,7 @@
 package trigger
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -505,7 +506,11 @@ func sameCandidates(a, b []ActionCandidate) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if a[i].CatalogID != b[i].CatalogID ||
+			a[i].Version != b[i].Version ||
+			a[i].OperationID != b[i].OperationID ||
+			a[i].OperationVersion != b[i].OperationVersion ||
+			!bytes.Equal(a[i].InputTemplate, b[i].InputTemplate) {
 			return false
 		}
 	}
