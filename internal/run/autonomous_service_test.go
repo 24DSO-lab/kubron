@@ -71,6 +71,12 @@ func (allowProcessingEvaluator) EvaluateKubronGrant(_ context.Context, req autho
 		GrantIDs: []string{"grant-processing"}, GrantRevisions: []uint64{1}}, nil
 }
 
+type denyProcessingEvaluator struct{}
+
+func (denyProcessingEvaluator) EvaluateKubronGrant(context.Context, authorization.GrantRequest) (authorization.GrantDecision, error) {
+	return authorization.GrantDecision{Granted: false}, nil
+}
+
 type fakeVerifier struct {
 	facts func(AutonomousProcessingFacts) AutonomousProcessingFacts
 	err   error
@@ -334,4 +340,27 @@ func (r *lostResponseRepo) CreateRun(ctx context.Context, request CreateRunReque
 		return CreateRunReceipt{}, err
 	}
 	return CreateRunReceipt{}, ErrOutcomeUnknown
+}
+
+func TestAutonomousRunRequiresConfiguredProcessorAndCurrentGrant(t *testing.T) {
+	t.Run("missing Organization mapping", func(t *testing.T) {
+		f := newAutonomousFixture(t, false)
+		f.svc.processorPrincipals["org-1"] = "another-service"
+		if _, err := f.svc.CreateAutonomousRun(context.Background(), f.cmd); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("mismatched configured processor must be forbidden, got %v", err)
+		}
+		if f.verifier.calls != 0 {
+			t.Fatal("processing must not begin when the Organization processor mapping mismatches")
+		}
+	})
+	t.Run("missing processing Grant", func(t *testing.T) {
+		f := newAutonomousFixture(t, false)
+		f.svc.processingAuthz = denyProcessingEvaluator{}
+		if _, err := f.svc.CreateAutonomousRun(context.Background(), f.cmd); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("missing processing Grant must be forbidden, got %v", err)
+		}
+		if f.verifier.calls != 1 {
+			t.Fatalf("receipt and Source must be revalidated before authorization, calls=%d", f.verifier.calls)
+		}
+	})
 }
