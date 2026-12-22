@@ -38,6 +38,27 @@ type autoFacts struct {
 	tamper func(*plan.AutonomousPlanFacts)
 }
 
+type autoTargetResolver struct{ exact trigger.ExactTarget }
+
+func (r autoTargetResolver) ResolveFresh(_ context.Context, processing trigger.ProcessingContext) (trigger.ExactTarget, error) {
+	binding, err := processing.TargetBinding()
+	if err != nil || binding.SnapshotRef != r.exact.SnapshotRef || r.exact.Validate() != nil {
+		return trigger.ExactTarget{}, trigger.ErrConflict
+	}
+	return r.exact, nil
+}
+
+func pgExactTarget(t *testing.T, s *Store, snapshotRef string) trigger.ExactTarget {
+	t.Helper()
+	snapshot, err := s.ResolveSnapshot(context.Background(), snapshotRef)
+	if err != nil || snapshot.Validate() != nil || len(snapshot.Targets) != 1 {
+		t.Fatalf("load exact fixture TargetSnapshot: %v", err)
+	}
+	id := snapshot.Targets[0].Identity
+	return trigger.ExactTarget{SnapshotRef: snapshot.ID, ClusterID: id.ClusterID, APIGroup: id.Group,
+		APIVersion: id.Version, Kind: id.Kind, Resource: id.Resource, Namespace: id.Namespace, Name: id.Name, UID: id.UID}
+}
+
 func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.AutonomousFactsRequest) (plan.AutonomousPlanFacts, error) {
 	f.calls.Add(1)
 	r := req.Processing.Receipt()
@@ -82,6 +103,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 				Receipt:      plan.ReceiptProvenance{ID: r.ID, Digest: receiptDigest, State: string(r.State), FencingEpoch: r.FencingEpoch},
 				DeploymentID: "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
 				Budgets: budgetProvenance}},
+		Target: req.Target,
 		Operation: f.base.Operation.Operation, Inputs: f.base.Operation.Actions,
 	}
 	if f.tamper != nil {
@@ -96,6 +118,7 @@ type autoEnv struct {
 	svc        *plan.AutonomousService
 	repo       *PlanRepository
 	facts      *autoFacts
+	targets    trigger.TargetResolver
 	owner      plan.OwnerScope
 	source     trigger.Source
 	backend    *TriggerBackend
@@ -110,10 +133,13 @@ func newAutoEnvLease(t *testing.T, id string, lease time.Duration) *autoEnv {
 	s := newTestStore(t, keyString("auto-"+id))
 	ctx := context.Background()
 	base, owner, _ := pgPlanFixture(t, s, "plan-"+id, "audit-plan-"+id)
+	exactTarget := pgExactTarget(t, s, base.Target.SnapshotRef)
 	source, actor := pgTriggerSource(t, s, "src-"+id, 10)
+	source.TargetBindings = map[string]trigger.TargetBinding{"production": {SnapshotRef: exactTarget.SnapshotRef}}
 	source = pgPutTriggerSource(t, s, source, 0, actor)
 	backend := s.TriggerBackend()
 	event := pgTriggerEvent(source, "trg-"+id, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	event.TargetReference.Reference = "production"
 	if _, err := backend.Accept(ctx, event); err != nil {
 		t.Fatal(err)
 	}
@@ -139,12 +165,14 @@ func newAutoEnvLease(t *testing.T, id string, lease time.Duration) *autoEnv {
 		Provenance: pgPlanAutonomyProvenance(time.Now().UTC().Truncate(time.Microsecond))})
 	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-plan-" + id}
 	svc, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{Drafts: drafts, Commits: repo, AutonomousCommits: repo,
-		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Facts: facts, Audit: s.CriticalRecorder()})
+		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Targets: autoTargetResolver{exact: exactTarget},
+		Facts: facts, Audit: s.CriticalRecorder()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := plan.AutonomousPlanCommand{Owner: owner, Processing: processing, Processor: plan.PrincipalProvenance{Kind: "service", ID: "processor-1", Revision: 1}}
-	return &autoEnv{actor: actor, s: s, svc: svc, repo: repo, facts: facts, owner: owner, source: source, backend: backend, processing: processing, command: cmd}
+	return &autoEnv{actor: actor, s: s, svc: svc, repo: repo, facts: facts, targets: autoTargetResolver{exact: exactTarget},
+		owner: owner, source: source, backend: backend, processing: processing, command: cmd}
 }
 
 func committedPlanCount(t *testing.T, s *Store) int {
