@@ -100,6 +100,11 @@ func (p ProcessingAuthorizationProvenance) Validate(processor PrincipalProvenanc
 	return nil
 }
 
+// Canonical returns a detached, deterministically ordered processing authorization proof.
+func (p ProcessingAuthorizationProvenance) Canonical() ProcessingAuthorizationProvenance {
+	return p.canonical()
+}
+
 func (p ProcessingAuthorizationProvenance) canonical() ProcessingAuthorizationProvenance {
 	p.Grants = append([]AuthorizationRevision(nil), p.Grants...)
 	sort.Slice(p.Grants, func(i, j int) bool { return p.Grants[i].ID < p.Grants[j].ID })
