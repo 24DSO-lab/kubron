@@ -1205,3 +1205,24 @@ This section supersedes the Run-level Budget blocker recorded in section 15.15.
 The current signed event carries an opaque target hint, but the Source registry has no target mapping and the existing Action mapping cannot safely double as one. Choosing whether the hint resolves through an existing Target Group/catalog record or a separately versioned source-owned target binding changes the trusted event-to-target contract and potentially Source revision/storage semantics. This is not a local implementation detail. Do not invent a mapping, infer a Kubernetes object from the hint, or add a new schema/endpoint until the architect and Lane A owner settle that contract.
 
 No active migration was added or changed by this re-audit. The production Action allowlist remains empty. Trigger ingress remains fail-closed and disabled until all production dependencies are composed.
+
+
+## Architect-approved Target Binding contract — 2026-12-22
+
+The architect approved a source-owned `Source → Target` binding. `TargetReference.Reference` is an opaque key scoped to one Trigger Source; it is not a Kubernetes selector, resource name, or TargetGroup ID. The binding points to an immutable TargetSnapshot, and resolution must produce exactly one exact target. TargetGroup remains an ownership/authorization constraint only.
+
+Implementation facts verified against the source model:
+
+- `trigger.Source` is already persisted as a JSON aggregate in `trigger_sources.document`.
+- `trigger.MutationDigest` hashes the complete Source aggregate. `RegistryManager.Put` records Critical Audit intent/outcome, and `TriggerBackend.PutSource` applies organization revision fencing plus Source CAS. A Source-owned TargetBindings field therefore participates in the existing mutation digest, audit, CAS, and SourceRevision without a new migration.
+- Accepted receipts already pin SourceRevision and source mutation/audit provenance. `Ingress.ProcessingContext` reloads the Source and rejects a revision/mutation mismatch, so a changed binding cannot redirect an old receipt.
+- Existing `target.TargetSnapshot` is immutable, carries UID-bound TargetIdentity and separate ResourceVersion, and existing Plan commit validation already rejects snapshots with anything other than one target.
+- The Source aggregate now has a validated `TargetBindings` map from opaque Reference to SnapshotRef. Focused package tests pass on the supplied refactor source archive with Go 1.27.5 and the supplied vendor tree.
+
+### Remaining production integration boundary
+
+The current production Kubernetes reader is `app.targetClusterReader`. It explicitly accepts only `target.ActorUser`, starts operations through a web-session-bound `App.beginOp`, and verifies `auth.Current()`. It cannot be used by the background Inbox worker, which has no user session. The existing Plan-bound Kubernetes connection path (`planidentity.ClientProvider` / `k8s.Manager.ConnectionForPlan`) requires a fully resolved technical identity, credential binding revision, and credential version before it can read a target. The current Autonomous facts composition does not yet produce that identity/read adapter.
+
+The next implementation step is to compose the fresh exact-object GET through the existing Plan-bound technical identity path, reusing current identity/credential/ownership/grant services. It must compare the returned GVR, namespace/name and UID with the bound snapshot, preserve ResourceVersion separately, and treat NotFound/UID mismatch as permanent rejection while treating transport/API unavailability as retryable. No user-session impersonation, ambient cluster connection, or fallback to name-only identity is permitted.
+
+Until this production read path and the complete Autonomous facts/Run verifier composition are wired and covered by PostgreSQL contract tests, Trigger ingress and Inbox processing remain disabled. No new migration is currently justified; active migrations 0032–0037 remain unchanged and the production Action allowlist remains empty.
