@@ -321,10 +321,11 @@ type Ingress struct {
 type ProcessingContext struct {
 	trigger       Trigger
 	receipt       Receipt
-	principal     identity.PrincipalRef
-	mapping       []ActionCandidate
-	mappingDigest string
-	fencingEpoch  uint64
+	principal      identity.PrincipalRef
+	mapping        []ActionCandidate
+	targetBindings map[string]TargetBinding
+	mappingDigest  string
+	fencingEpoch   uint64
 }
 
 func (c ProcessingContext) Trigger() Trigger                       { return c.trigger }
@@ -335,6 +336,20 @@ func (c ProcessingContext) MappingDigest() string                  { return c.ma
 func (c ProcessingContext) MappingCandidates() []ActionCandidate {
 	return append([]ActionCandidate(nil), c.mapping...)
 }
+
+// TargetBindingFor returns the immutable Source-owned binding for this accepted receipt.
+// The lookup is scoped to the Source captured by ProcessingContext, never to the event payload alone.
+func (c ProcessingContext) TargetBindingFor(reference TargetReference) (TargetBinding, error) {
+	if !validReference(reference.Reference) {
+		return TargetBinding{}, ErrInvalid
+	}
+	binding, ok := c.targetBindings[reference.Reference]
+	if !ok || !identity.ValidID(binding.SnapshotRef) {
+		return TargetBinding{}, ErrNotFound
+	}
+	return binding, nil
+}
+
 func (c ProcessingContext) FencingEpoch() uint64 { return c.fencingEpoch }
 
 // ProcessingContext reloads the authoritative source after a durable claim. A
@@ -381,7 +396,7 @@ func (i *Ingress) ProcessingContext(ctx context.Context, receipt Receipt) (Proce
 	}
 	mapping := append([]ActionCandidate(nil), source.Mappings[mappingKey(t.EventType, t.EventVersion)]...)
 	return ProcessingContext{trigger: t, receipt: receipt, principal: receipt.SourcePrincipal, mapping: mapping,
-		mappingDigest: digest, fencingEpoch: receipt.FencingEpoch}, nil
+		targetBindings: cloneTargetBindings(source.TargetBindings), mappingDigest: digest, fencingEpoch: receipt.FencingEpoch}, nil
 }
 
 // ValidateProcessingContext must be called immediately before Plan creation. It
@@ -396,10 +411,34 @@ func (i *Ingress) ValidateProcessingContext(ctx context.Context, c ProcessingCon
 		return err
 	}
 	if fresh.fencingEpoch != c.fencingEpoch || fresh.mappingDigest != c.mappingDigest || fresh.trigger != c.trigger ||
-		!sameCandidates(fresh.mapping, c.mapping) || !sameProcessingReceipt(fresh.receipt, c.receipt) {
+		!sameCandidates(fresh.mapping, c.mapping) || !sameTargetBindings(fresh.targetBindings, c.targetBindings) ||
+		!sameProcessingReceipt(fresh.receipt, c.receipt) {
 		return ErrConflict
 	}
 	return nil
+}
+
+func cloneTargetBindings(source map[string]TargetBinding) map[string]TargetBinding {
+	if source == nil {
+		return nil
+	}
+	clone := make(map[string]TargetBinding, len(source))
+	for reference, binding := range source {
+		clone[reference] = binding
+	}
+	return clone
+}
+
+func sameTargetBindings(a, b map[string]TargetBinding) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for reference, binding := range a {
+		if b[reference] != binding {
+			return false
+		}
+	}
+	return true
 }
 
 func sameCandidates(a, b []ActionCandidate) bool {
