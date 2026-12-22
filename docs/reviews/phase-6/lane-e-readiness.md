@@ -1,12 +1,45 @@
 # Phase 6 — Lane E Web Integration Readiness
 
-- Status: **Lane E implementation in progress** (not ready for review)
-- Audited branch: `refactor`
-- Audited implementation head: `0a220714523927dea4fe7e0b7c564e8620da010c`
+- Status: **historical audit with current re-audit addendum below; Lane E is not complete**.
+- Current audited branch: `refactor`, HEAD `0ff2e755c620a2f88cda5a7c2c43f499cb83054a` (2026-12-22).
+- PR #405 and PR #406 are present in the `refactor` history. Their merge does not imply the Lane E/F acceptance criteria are complete.
+- Earlier audit snapshots below are retained as history and must not be read as current source status.
 - Audit date: 2026-12-21
 - Target branch for this document: `refactor`
 - Scope: Web/server composition, Trigger Inbox processing, APIs, HA/concurrency, migrations, and Lane D integration dependencies.
 - Production-code changes: Lane E integration and follow-up corrections are committed directly to `refactor`; no PR is opened.
+
+## Current re-audit — 2026-12-22 (`refactor` HEAD `0ff2e755c620a2f88cda5a7c2c43f499cb83054a`)
+
+This section supersedes earlier implementation-status statements in this historical audit. Source interfaces, constructors, routes, migration registry and production composition were checked again at the audited HEAD.
+
+| Area | Current status | Evidence / boundary |
+|---|---|---|
+| Receipt digest, accepted receipt readback, fencing epoch and lease claims | Implemented | `internal/trigger/**`, `internal/pgstore/trigger.go`; preserve these contracts |
+| Receipt worker claim/process split | Implemented as a worker contract | `internal/trigger/worker.go`; scanner lock can be released before processing |
+| Run-level Budget reservation | Implemented | `RunRepository.CreateRun` transaction; do not move to post-commit work |
+| Attempt Budget resolver | Partially implemented | `internal/webphase6/attempt_budget.go`; unsupported evidence/dimensions must remain denied |
+| TargetResolver production implementation | Missing | Only `trigger.TargetResolver` interface and `ExactTarget` contract were found |
+| AutonomousFactsResolver production implementation | Missing | `plan.AutonomousFactsResolver` interface and service exist; no production implementation is composed |
+| AutonomousProcessingVerifier production implementation | Missing | `run.AutonomousProcessingVerifier` interface exists; no production verifier is composed |
+| ReceiptProcessor production implementation | Missing | `cmd/kubron-server/main.go` retains a nil `trigger.ReceiptProcessor` placeholder |
+| Inbox job | Partially integrated | `NewInboxJob` and worker adapter exist, but job registration is conditional on the nil processor and therefore disabled |
+| Trigger ingress | Fail-closed / disabled | `WithTriggerIngress` is registered only when a processor exists; no receipt acceptance without processing dependencies |
+| AutonomousEvidence / SecurityGate | Fail-closed / incomplete | `internal/webphase6/dispatch.go` still composes `AutonomousEvidence: nil` |
+| Run/Step observation API | Missing | Existing PostgreSQL `RunRepository`/`StepRepository` reads are not exposed by `webphase6.HTTPHandler` |
+| Stable `autonomy_unknown_outcome` | Added in current implementation work | `internal/apierr`, `internal/run`, `internal/server` and frontend code registry; focused tests are being run |
+| Active migrations | 0032–0037 | No migration was changed in this work; do not rewrite active migrations |
+
+### Current production-composition blockers
+
+1. No trusted Kubernetes TargetResolver currently binds Organization/Cluster ownership to a fresh API read and exact UID.
+2. No production Autonomous facts resolver binds Source/Mapping/processor/Action catalog/Policy/Profile/Budget/Time Window/Controls revisions to one `ProcessingContext`.
+3. No transaction-aware production processing verifier is supplied to `AutonomousRunService`.
+4. Without the above, a production `ReceiptProcessor` cannot be safely constructed. Trigger ingress must remain disabled; the nil placeholder is fail-closed and must not be replaced with a permissive stub.
+5. AutonomousEvidence remains nil and therefore dispatch is denied. Do not populate it from HTTP requests or Desktop state.
+6. Existing Run/Step repositories are suitable observation sources, but protected tenant-scoped DTOs/routes and the Desktop observation view remain to be implemented.
+
+No new migration is justified by the current source audit. Active migrations 0032–0037 remain unchanged. Production Action allowlist remains empty.
 
 ## 1. Executive summary
 
