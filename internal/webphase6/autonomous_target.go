@@ -11,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -122,7 +123,7 @@ func (r *PlanBoundPrincipalTargetReader) GetObjectForPrincipal(ctx context.Conte
 	}
 
 	gvr := schema.GroupVersionResource{Group: expected.Group, Version: expected.Version, Resource: expected.Resource}
-	resource := conn.DynamicClient.Resource(gvr)
+	var resource dynamic.ResourceInterface = conn.DynamicClient.Resource(gvr)
 	if expected.Namespace != "" {
 		resource = resource.Namespace(expected.Namespace)
 	}
