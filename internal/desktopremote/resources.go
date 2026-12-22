@@ -194,7 +194,7 @@ func (b *Bridge) ResolveTriggerSourceState(keyID, state string, expectedRevision
 	}
 	scope := "trigger-source:" + keyID
 	fingerprint := commandFingerprint(struct {
-		State trigger.SourceState
+		State            trigger.SourceState
 		ExpectedRevision uint64
 	}{next, expectedRevision})
 	key, ok := b.pendingCommandKey(s, scope, fingerprint)
@@ -359,9 +359,9 @@ func (b *Bridge) ResolveKillSwitch(scope SwitchScope, active bool, expectedRevis
 	}
 	scopeKey := "kill-switch:" + string(want.Kind) + ":" + want.OrganizationID + ":" + want.ClusterID + ":" + want.ActionID + ":" + strconv.FormatUint(want.ActionVersion, 10)
 	fingerprint := commandFingerprint(struct {
-		Active bool
+		Active           bool
 		ExpectedRevision uint64
-		ReasonCode string
+		ReasonCode       string
 	}{active, expectedRevision, reasonCode})
 	key, exists := b.pendingCommandKey(s, scopeKey, fingerprint)
 	if !exists {
@@ -507,9 +507,9 @@ func (b *Bridge) ResolveRolloutObserveOnly(organizationID, clusterID string, exp
 	}
 	scopeKey := "rollout:" + organizationID + ":" + clusterID
 	fingerprint := commandFingerprint(struct {
-		Stage string
+		Stage            string
 		ExpectedRevision uint64
-		ReasonCode string
+		ReasonCode       string
 	}{string(autonomy.RolloutObserveOnly), expectedRevision, reasonCode})
 	key, exists := b.pendingCommandKey(s, scopeKey, fingerprint)
 	if !exists {
