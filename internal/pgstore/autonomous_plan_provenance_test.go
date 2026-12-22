@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
@@ -453,4 +454,36 @@ func TestAutonomousServiceReplayIsBoundToTheContextAndProcessor(t *testing.T) {
 	if committedPlanCount(t, e.s) != 1 || e.facts.calls.Load() != 1 {
 		t.Fatalf("refused replays must not create Plans or re-resolve facts: plans=%d calls=%d", committedPlanCount(t, e.s), e.facts.calls.Load())
 	}
+}
+
+func TestRepositoryCommitAutonomousPlanRefusesRevokedProcessingGrantAndDelegation(t *testing.T) {
+	t.Parallel()
+	t.Run("revoked Grant", func(t *testing.T) {
+		d := newDirectEnv(t, "processing-grant-revoked", time.Minute)
+		if _, err := d.s.AuthorizationBackend().RevokeGrant(context.Background(), "grant-processing", 1,
+			"revoke-processing-grant", "audit-revoke-processing-grant"); err != nil {
+			t.Fatal(err)
+		}
+		before := snapshotDB(t, d.s)
+		if _, err := d.repo.CommitAutonomousPlan(context.Background(), d.req); !errors.Is(err, plan.ErrConflict) {
+			t.Fatalf("revoked processor Grant must be refused: %v", err)
+		}
+		if after := snapshotDB(t, d.s); after != before {
+			t.Fatalf("refused commit left side effects: before=%+v after=%+v", before, after)
+		}
+	})
+	t.Run("revoked Team Delegation", func(t *testing.T) {
+		d := newDirectEnv(t, "processing-delegation-revoked", time.Minute)
+		if _, err := d.s.AuthorizationBackend().RevokeDelegation(context.Background(), "delegation-processing", 1,
+			"revoke-processing-delegation", "audit-revoke-processing-delegation"); err != nil {
+			t.Fatal(err)
+		}
+		before := snapshotDB(t, d.s)
+		if _, err := d.repo.CommitAutonomousPlan(context.Background(), d.req); !errors.Is(err, plan.ErrConflict) {
+			t.Fatalf("revoked processor Team Delegation must be refused: %v", err)
+		}
+		if after := snapshotDB(t, d.s); after != before {
+			t.Fatalf("refused commit left side effects: before=%+v after=%+v", before, after)
+		}
+	})
 }
