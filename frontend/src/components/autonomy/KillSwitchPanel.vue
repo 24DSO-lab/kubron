@@ -24,6 +24,7 @@
     </div>
     <div class="actions">
       <button class="btn btn-secondary" type="button" :disabled="busy" @click="load">{{ $t('remoteServer.read') }}</button>
+      <button v-if="result === 'unknown'" class="btn btn-secondary" type="button" :disabled="busy" @click="resolvePending">{{ $t('remoteServer.resolveUnknown') }}</button>
     </div>
     <ResultNotice :result="result" :error="error" :stale="stale" :loaded-at="loadedAt" />
     <template v-if="data">
@@ -76,7 +77,7 @@ function selected(): SwitchScope {
   }
 }
 
-const { data, result, error, busy, stale, loadedAt, canMutate, load, mutate, reset } = useServerResource<SwitchView>(
+const { data, result, error, busy, stale, loadedAt, canMutate, load, mutate, resolvePending, reset } = useServerResource<SwitchView>(
   async () => {
     const reply = await callServer('GetKillSwitch', selected())
     return { result: reply.result, data: reply.switch }
@@ -95,6 +96,9 @@ async function toggle() {
   if (data.value !== current) return
   await mutate(async () => {
     const reply = await callServer('SetKillSwitch', target, active, current.revision, reason.value)
+    return { result: reply.result, data: reply.switch }
+  }, async () => {
+    const reply = await callServer('ResolveKillSwitch', target, active, current.revision, reason.value)
     return { result: reply.result, data: reply.switch }
   })
 }
