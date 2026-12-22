@@ -26,7 +26,7 @@ func TestActionCandidatesAreServerOwnedAndBounded(t *testing.T) {
 }
 
 func TestExactTargetRequiresUID(t *testing.T) {
-	target := ExactTarget{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
+	target := ExactTarget{SnapshotRef: "snapshot-1", ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
 		Resource: "deployments", Namespace: "default", Name: "api", UID: "uid-123"}
 	if err := target.Validate(); err != nil {
 		t.Fatal(err)
