@@ -75,13 +75,13 @@ func (c AutonomousRunCommand) Validate() error {
 // AutonomousRunBinding is the immutable receipt/Source/processor evidence the request digest
 // covers. It is part of CreateRunRequest so every repository gets the same validation.
 type AutonomousRunBinding struct {
-	SourceID       string
-	SourceRevision uint64
-	MappingDigest  string
-	ReceiptID      string
-	ReceiptDigest  string
-	FencingEpoch   uint64
-	Processor      plan.PrincipalProvenance
+	SourceID                string
+	SourceRevision          uint64
+	MappingDigest           string
+	ReceiptID               string
+	ReceiptDigest           string
+	FencingEpoch            uint64
+	Processor               plan.PrincipalProvenance
 	ProcessingAuthorization plan.ProcessingAuthorizationProvenance
 }
 
@@ -128,25 +128,25 @@ func autonomousRunRequestDigest(p plan.Plan, b AutonomousRunBinding) (Digest, er
 // AutonomousRunService is the only way to create a Run for an Autonomous Plan. The manual
 // CreateRunService keeps refusing the autonomous trigger kind.
 type AutonomousRunService struct {
-	plans    PlanReader
-	actions  ActionCatalogValidator
-	runs     RunRepository
-	verifier           AutonomousProcessingVerifier
-	processingAuthz    authorization.Evaluator
+	plans               PlanReader
+	actions             ActionCatalogValidator
+	runs                RunRepository
+	verifier            AutonomousProcessingVerifier
+	processingAuthz     authorization.Evaluator
 	processorPrincipals map[string]string
-	clock              ServiceClock
-	newID              IDGenerator
+	clock               ServiceClock
+	newID               IDGenerator
 }
 
 type AutonomousRunServiceDeps struct {
-	Plans    PlanReader
-	Actions  ActionCatalogValidator
-	Runs     RunRepository
-	Verifier AutonomousProcessingVerifier
+	Plans                   PlanReader
+	Actions                 ActionCatalogValidator
+	Runs                    RunRepository
+	Verifier                AutonomousProcessingVerifier
 	ProcessingAuthorization authorization.Evaluator
-	ProcessorPrincipals map[string]string
-	Clock    ServiceClock
-	NewID    IDGenerator
+	ProcessorPrincipals     map[string]string
+	Clock                   ServiceClock
+	NewID                   IDGenerator
 }
 
 func NewAutonomousRunService(d AutonomousRunServiceDeps) (*AutonomousRunService, error) {
