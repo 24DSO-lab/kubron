@@ -339,9 +339,11 @@ func TestContractFullLifecycleSucceeds(t *testing.T) {
 func TestContractLeaseRenewalDuringActionKeepsFencingValid(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		e := newEnv(t, b, nil, 40*time.Millisecond)
-		e.adapter.delay = 300 * time.Millisecond
+		// Keep the action longer than the lease so this contract proves that the
+		// heartbeat renews it; leave enough initial lease window for loaded CI runners.
+		e.adapter.delay = 3500 * time.Millisecond
 		req := e.request("worker-1")
-		req.LeaseDuration = 600 * time.Millisecond
+		req.LeaseDuration = 3 * time.Second
 		res, err := e.eng.ExecuteNext(context.Background(), req)
 		if err != nil || res.Step.State != engine.StepSucceeded {
 			t.Fatalf("renewing worker must finish: %+v %v", res.Step, err)
