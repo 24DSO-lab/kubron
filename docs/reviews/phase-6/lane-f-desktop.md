@@ -28,7 +28,8 @@ Each logical mutation command is scoped to the current in-memory Desktop session
 - POST carries the exact pending key. The transport never creates a replacement key and never automatically retries a mutation.
 - Network failure, timeout, redirect, malformed/ambiguous response, or 5xx after a possible send is `Unknown`.
 - Readback uses the same GET resource/scope and sends the original `Idempotency-Key` header. The server routes use that key to derive the durable command identity and verify the Critical Audit outcome plus the exact resource event/revision.
-- Only a successful same-key readback or a definitive mutation/readback failure clears pending state. If readback cannot prove the result, the command remains `Unknown` and blocks a different mutation in the same scope.
+- Dedicated readback-only Bridge methods (`ResolveTriggerSourceState`, `ResolveKillSwitch`, `ResolveRolloutObserveOnly`) check that the matching pending command still exists; if it does not, they return `Unknown` without creating a key or sending a mutation.
+- The UI exposes an explicit “Resolve pending command” action. An ordinary GET/refocus may refresh the displayed resource, but it does not clear the Unknown state or re-enable mutations. Only a successful same-key readback or a definitive failure clears pending state. If readback cannot prove the result, the command remains `Unknown` and blocks a different mutation in the same scope.
 - The key is memory-only. It is not written to logs or plaintext settings. Pending commands do not survive Desktop process restart; restart-safe recovery requires an ADR-compatible encrypted OS-vault design and is not claimed here.
 - Switching local user, server origin, issuer/client binding, signing out, or shutting down drops the session and its pending state. A later startup never replays an unknown mutation.
 
@@ -58,7 +59,8 @@ The server derives principal, Organization, Team and permissions from the valida
 ## Tests added/updated in current implementation work
 
 - PKCE discovery: empty method list, absent list, `plain` only, explicit `S256`, malformed discovery.
-- Mutation lifecycle: same-key readback, pending Unknown retention, blocking a different command, and no blind mutation retry.
+- Mutation lifecycle: same-key readback, pending Unknown retention, blocking a different command, readback-only resolver with no pending command, and no blind mutation retry.
+- UI resource state: ordinary GET does not resolve Unknown; explicit readback-only callback does.
 - Stable `autonomy_unknown_outcome` API code is registered in Go and frontend error-code mirrors.
 
 Actual test execution results are recorded in the implementation report, not inferred from test source presence.
