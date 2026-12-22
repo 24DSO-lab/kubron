@@ -202,9 +202,9 @@ func (r autonomousOwnershipStub) ResolveClusterOwner(context.Context, string) (t
 }
 
 type autonomousPrincipalObjectStub struct {
-	object    target.ObservedObject
-	err       error
-	principal identity.PrincipalRef
+	object       target.ObservedObject
+	err          error
+	principal    identity.PrincipalRef
 	auditEventID string
 }
 
