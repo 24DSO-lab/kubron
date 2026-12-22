@@ -205,10 +205,11 @@ type autonomousPrincipalObjectStub struct {
 	object    target.ObservedObject
 	err       error
 	principal identity.PrincipalRef
+	auditEventID string
 }
 
-func (r *autonomousPrincipalObjectStub) GetObjectForPrincipal(_ context.Context, principal identity.PrincipalRef, expected target.TargetIdentity) (target.ObservedObject, error) {
-	r.principal = principal
+func (r *autonomousPrincipalObjectStub) GetObjectForPrincipal(_ context.Context, principal identity.PrincipalRef, auditEventID string, expected target.TargetIdentity) (target.ObservedObject, error) {
+	r.principal, r.auditEventID = principal, auditEventID
 	if r.object.Group == "" {
 		r.object = target.ObservedObject{
 			Group: expected.Group, Version: expected.Version, Kind: expected.Kind, Resource: expected.Resource,
@@ -259,7 +260,7 @@ func TestAutonomousTargetResolverRequiresOneImmutableUIDBoundTarget(t *testing.T
 		SnapshotRef: snapshot.ID, ClusterID: id.ClusterID, APIGroup: id.Group, APIVersion: id.Version,
 		Kind: id.Kind, Resource: id.Resource, Namespace: id.Namespace, Name: id.Name, UID: id.UID,
 	}
-	if got != want || objects.principal != processing.SourcePrincipal() {
+	if got != want || objects.principal != processing.SourcePrincipal() || objects.auditEventID != processing.PrincipalAuditEventID() {
 		t.Fatalf("resolved target/principal = %+v / %+v, want %+v / %+v", got, objects.principal, want, processing.SourcePrincipal())
 	}
 }
