@@ -41,7 +41,7 @@ func validAutonomousPayload() Payload {
 	target := autonomy.TargetRef{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
 		APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-1"}
 	action := ActionRef{ID: "act.test", Version: 1}
-	p.Provenance = Provenance{Initiator: ActorRef{Kind: "trigger_processor", ID: "proc-1"}, TriggerKind: TriggerKindAutonomous,
+	p.Provenance = Provenance{Initiator: ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: p.Provenance.CreatedAt}
 	p.Identities[0].CredentialVersion = 2
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
@@ -71,8 +71,9 @@ func validAutonomousPayload() Payload {
 		Source:        SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 3, MappingDigest: Digest([]byte("mapping"))},
 		Trigger: TriggerProvenance{ID: "trg-1", EventType: "alert_fired", EventVersion: 1, ObservedAt: p.Provenance.CreatedAt,
 			CorrelationID: "corr-1", PayloadDigest: Digest([]byte("event"))},
-		SourcePrincipal:    PrincipalProvenance{Kind: "source", ID: "src-1", Revision: 3},
-		ProcessorPrincipal: PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 1},
+		SourcePrincipal:    PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 3},
+		ProcessorPrincipal: PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 1},
+		ProcessingAuthorization: ProcessingAuthorizationProvenance{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID, PrincipalRevision: 1, Grants: []AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
 		Receipt:            ReceiptProvenance{ID: "rcpt-1", Digest: Digest([]byte("receipt")), State: "processing", FencingEpoch: 7},
 		DeploymentID:       "deploy-1", Target: target, Action: action, ActionInputDigest: p.Operation.Actions[0].InputDigest,
 		Budgets: []BudgetProvenance{
