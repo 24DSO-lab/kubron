@@ -41,6 +41,8 @@ This section supersedes earlier implementation-status statements in this histori
 
 No new migration is justified by the current source audit. Active migrations 0032–0037 remain unchanged. Production Action allowlist remains empty.
 
+Validation snapshot: `go test ./internal/...` and `go vet ./internal/...` passed on the implementation worktree; focused `go test -count=1 ./internal/desktopremote ./internal/apierr ./internal/run ./internal/server` and focused race tests passed. Full `go test ./...` cannot complete because `frontend/dist` is absent, and PostgreSQL integration/HA tests were not run because `KUBRON_TEST_DATABASE_URL` and a runnable PostgreSQL service are unavailable in this environment.
+
 ## 1. Executive summary
 
 Kubron already has a server-owned Web composition root, a durable PostgreSQL Run Engine runtime, shared PostgreSQL storage, per-replica lifecycle/draining, advisory-lock-based maintenance jobs, a Web RPC allowlist, and substantial Phase 6 domain/storage primitives. Lane E should extend these seams rather than introduce new infrastructure.
