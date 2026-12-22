@@ -530,6 +530,14 @@ Remaining Lane E API/production-composition gaps are implementation work under t
 | Pending command state across process restart | Not implemented; current key storage is intentionally memory-only and does not survive restart |
 | Production autonomous trigger processing | Blocked by Lane E trusted resolver/verifier/processor composition; ingress remains disabled |
 
+### Validation snapshot — 2026-12-22
+
+- `go test ./internal/...`: passed.
+- `go vet ./internal/...`: passed.
+- Focused Desktop/API tests and race tests: passed.
+- `npm run i18n:check`: passed with 21 existing warnings.
+- Full `go test ./...` is blocked by missing embedded `frontend/dist`; frontend dependencies/build and PostgreSQL integration/HA are blocked by environment prerequisites.
+
 ## 10. Recommended sequence under accepted ADR-0075
 
 Q1 and the guard-boundary question are resolved. ADR-0075 Option A is the required transport architecture; do not reopen it for implementation convenience.
