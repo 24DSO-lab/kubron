@@ -1,6 +1,7 @@
 {
   "title": "Kubron Server",
   "subtitle": "配置并观察由服务器管理的自主操作。本机不执行任何操作。",
+  "resolveUnknown": "核实待处理命令结果",
   "read": "从服务器读取",
   "state": "状态",
   "revision": "修订版本",
