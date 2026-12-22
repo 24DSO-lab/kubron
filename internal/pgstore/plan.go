@@ -1371,6 +1371,135 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 	if !processorAuditOK {
 		return plan.ErrConflict
 	}
+	processorRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: receipt.OrganizationID}
+	if err := validateAutonomousProcessingAuthorizationTx(ctx, tx, p, processorRef); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateAutonomousProcessingAuthorizationTx verifies the exact processing Grant and optional
+// Team Delegation captured by the Evaluator. It runs under the Organization fence held by CommitPlan:
+ // every identity/Grant/Delegation mutation advances that fence, while this function rechecks expiry,
+ // state, target scope, permission pair and Critical Audit using the same transaction as the Plan insert.
+func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx, p plan.Plan, processor identity.PrincipalRef) error {
+	a := p.Payload.Autonomous
+	if a == nil || processor.Validate() != nil || processor.Kind != identity.PrincipalService ||
+		processor.OrgID != p.Owner.OrganizationID || processor.TeamID != "" {
+		return plan.ErrForbidden
+	}
+	proof := a.ProcessingAuthorization
+	if proof.Validate(a.ProcessorPrincipal) != nil || proof.PrincipalRevision != a.ProcessorPrincipal.Revision {
+		return plan.ErrForbidden
+	}
+
+	var snapshotDoc []byte
+	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
+		return plan.ErrUnavailable
+	}
+	var snapshot target.TargetSnapshot
+	if !strictJSON(snapshotDoc, &snapshot) || snapshot.Validate() != nil || len(snapshot.Targets) != 1 {
+		return plan.ErrConflict
+	}
+	resolved := snapshot.Targets[0].Identity
+	wantTarget := authorization.TargetRef{
+		ClusterID: a.Target.ClusterID, Group: a.Target.APIGroup, Version: a.Target.APIVersion,
+		Resource: a.Target.APIResource, Namespace: a.Target.Namespace, Name: a.Target.Name, UID: a.Target.UID,
+	}
+	if resolved.ClusterID != wantTarget.ClusterID || resolved.Group != wantTarget.Group ||
+		resolved.Version != wantTarget.Version || resolved.Resource != wantTarget.Resource ||
+		resolved.Namespace != wantTarget.Namespace || resolved.Name != wantTarget.Name || resolved.UID != wantTarget.UID {
+		return plan.ErrConflict
+	}
+	expectedOwner, err := snapshotClusterOwner(snapshot, wantTarget.ClusterID)
+	if err != nil {
+		return plan.ErrConflict
+	}
+	var clusterOrg string
+	var teamOwner sql.NullString
+	var environment string
+	if err := tx.QueryRow(ctx, `SELECT c.org_id,c.team_id,c.environment FROM clusters c
+		LEFT JOIN teams tm ON tm.id=c.team_id AND tm.org_id=c.org_id
+		WHERE c.id=$1 AND c.org_id=$2 AND (c.team_id IS NULL OR tm.id IS NOT NULL)`,
+		wantTarget.ClusterID, p.Owner.OrganizationID).Scan(&clusterOrg, &teamOwner, &environment); err != nil {
+		return plan.ErrConflict
+	}
+	teamID := teamOwner.String
+	currentOwner := target.OwnerScope{Kind: target.OwnerOrganization, OrgID: clusterOrg}
+	if teamID != "" {
+		currentOwner.Kind, currentOwner.TeamID = target.OwnerTeam, teamID
+	}
+	if currentOwner.Validate() != nil || currentOwner != expectedOwner || clusterOrg != p.Owner.OrganizationID {
+		return plan.ErrConflict
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return plan.ErrUnavailable
+	}
+	for _, ref := range proof.Grants {
+		var grant authorization.Grant
+		var raw []byte
+		if err := tx.QueryRow(ctx, `SELECT document FROM authorization_grants
+			WHERE grant_id=$1 AND org_id=$2 AND principal_kind='service' AND principal_id=$3 AND team_id=''
+			  AND state='active' AND revision=$4`, ref.ID, processor.OrgID, processor.ID, ref.Revision).Scan(&raw); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return plan.ErrConflict
+			}
+			return plan.ErrUnavailable
+		}
+		if !strictJSON(raw, &grant) || grant.Validate() != nil || grant.ID != ref.ID ||
+			grant.Revision != ref.Revision || grant.Principal != processor ||
+			grant.PrincipalRevision != proof.PrincipalRevision || grant.State != authorization.GrantActive ||
+			!grant.ExpiresAt.After(now) ||
+			!containsAuthorizationAction(grant.Actions, proof.OperationID, proof.ActionID) ||
+			!planTargetScopeCovers(grant.Targets, processor.OrgID, teamID, wantTarget) ||
+			!planAuthorizationConstraintsAllow(grant.Constraints, environment, false, now) {
+			return plan.ErrConflict
+		}
+		succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, processor.OrgID, grant.LastAuditEventID)
+		if auditErr != nil {
+			return plan.ErrUnavailable
+		}
+		if !succeeded {
+			return plan.ErrConflict
+		}
+	}
+	if teamID == "" {
+		if proof.Delegation != nil {
+			return plan.ErrConflict
+		}
+		return nil
+	}
+	if proof.Delegation == nil {
+		return plan.ErrForbidden
+	}
+	var raw []byte
+	if err := tx.QueryRow(ctx, `SELECT document FROM authorization_delegations
+		WHERE delegation_id=$1 AND org_id=$2 AND owner_team_id=$3 AND service_principal_id=$4 AND state='active' AND revision=$5`,
+		proof.Delegation.ID, processor.OrgID, teamID, processor.ID, proof.Delegation.Revision).Scan(&raw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return plan.ErrConflict
+		}
+		return plan.ErrUnavailable
+	}
+	var delegation authorization.Delegation
+	if !strictJSON(raw, &delegation) || delegation.Validate() != nil ||
+		delegation.ID != proof.Delegation.ID || delegation.Revision != proof.Delegation.Revision ||
+		delegation.ServicePrincipal != processor || delegation.OrgID != processor.OrgID ||
+		delegation.OwnerTeamID != teamID || delegation.PrincipalRevision != proof.PrincipalRevision ||
+		delegation.State != authorization.DelegationActive || !delegation.ExpiresAt.After(now) ||
+		!containsAuthorizationAction(delegation.Actions, proof.OperationID, proof.ActionID) ||
+		!planTargetScopeCovers(delegation.Targets, processor.OrgID, teamID, wantTarget) ||
+		!planAuthorizationConstraintsAllow(delegation.Constraints, environment, false, now) {
+		return plan.ErrConflict
+	}
+	succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, processor.OrgID, delegation.LastAuditEventID)
+	if auditErr != nil {
+		return plan.ErrUnavailable
+	}
+	if !succeeded {
+		return plan.ErrConflict
+	}
 	return nil
 }
 
