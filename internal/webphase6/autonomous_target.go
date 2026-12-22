@@ -275,10 +275,14 @@ func (r *AutonomousTargetResolver) ResolveFresh(ctx context.Context, processing 
 	}
 	currentOwner, err := r.owners.ResolveClusterOwner(resolveCtx, expected.ClusterID)
 	if err != nil {
-		if errors.Is(err, target.ErrNotFound) {
+		switch {
+		case errors.Is(err, target.ErrNotFound), errors.Is(err, target.ErrForbidden):
 			return trigger.ExactTarget{}, trigger.ErrNotFound
+		case errors.Is(err, target.ErrConflict), errors.Is(err, target.ErrInvalid):
+			return trigger.ExactTarget{}, trigger.ErrConflict
+		default:
+			return trigger.ExactTarget{}, trigger.ErrUnavailable
 		}
-		return trigger.ExactTarget{}, trigger.ErrUnavailable
 	}
 	currentScope, err := currentOwner.Scope()
 	if err != nil || currentScope != snapshotOwner {
