@@ -53,11 +53,11 @@ func TestCheckAccessTokenFailsClosedForMalformedJWT(t *testing.T) {
 
 func TestDiscoverRequiresExplicitPKCES256(t *testing.T) {
 	tests := []struct {
-		name string
-		methods []string
-		omit bool
+		name      string
+		methods   []string
+		omit      bool
 		malformed bool
-		wantErr bool
+		wantErr   bool
 	}{
 		{name: "empty list", methods: []string{}, wantErr: true},
 		{name: "missing list", omit: true, wantErr: true},
