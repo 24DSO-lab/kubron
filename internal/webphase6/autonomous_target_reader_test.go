@@ -126,7 +126,7 @@ func TestPlanBoundPrincipalTargetReaderUsesExactVersionAndFreshGet(t *testing.T)
 		ClusterID: "cluster-1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments",
 		Namespace: "default", Name: "workload", UID: "uid-1",
 	}
-	got, err := reader.GetObjectForPrincipal(context.Background(), principal, expected)
+	got, err := reader.GetObjectForPrincipal(context.Background(), principal, "identity-audit", expected)
 	if err != nil {
 		t.Fatalf("fresh Plan-bound GET: %v", err)
 	}
@@ -147,13 +147,13 @@ func TestPlanBoundPrincipalTargetReaderRejectsDeletedAndRecreatedObjects(t *test
 	}
 	t.Run("deleted", func(t *testing.T) {
 		reader, _, principal := autonomousPrincipalReaderFixture(t, nil)
-		if _, err := reader.GetObjectForPrincipal(context.Background(), principal, expected); !errors.Is(err, target.ErrNotFound) {
+		if _, err := reader.GetObjectForPrincipal(context.Background(), principal, "identity-audit", expected); !errors.Is(err, target.ErrNotFound) {
 			t.Fatalf("deleted object error = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("recreated with same name", func(t *testing.T) {
 		reader, _, principal := autonomousPrincipalReaderFixture(t, autonomousDeploymentObject("uid-recreated"))
-		if _, err := reader.GetObjectForPrincipal(context.Background(), principal, expected); !errors.Is(err, target.ErrConflict) {
+		if _, err := reader.GetObjectForPrincipal(context.Background(), principal, "identity-audit", expected); !errors.Is(err, target.ErrConflict) {
 			t.Fatalf("UID mismatch error = %v, want ErrConflict", err)
 		}
 	})
@@ -171,12 +171,12 @@ func TestPlanBoundPrincipalTargetReaderFailsClosedOnIdentityAndCredentialFailure
 		credentials: base.credentials, broker: base.broker, connections: base.connections,
 		buildPlan: base.buildPlan, timeout: base.timeout,
 	}
-	if _, err := reader.GetObjectForPrincipal(context.Background(), principal, expected); !errors.Is(err, target.ErrUnavailable) {
+	if _, err := reader.GetObjectForPrincipal(context.Background(), principal, "identity-audit", expected); !errors.Is(err, target.ErrUnavailable) {
 		t.Fatalf("identity store outage error = %v, want ErrUnavailable", err)
 	}
 	reader = base
 	reader.credentials = autonomousCredentialReaderStub{err: credential.ErrAuditUnavailable}
-	if _, err := reader.GetObjectForPrincipal(context.Background(), principal, expected); !errors.Is(err, target.ErrUnavailable) {
+	if _, err := reader.GetObjectForPrincipal(context.Background(), principal, "identity-audit", expected); !errors.Is(err, target.ErrUnavailable) {
 		t.Fatalf("credential audit outage error = %v, want ErrUnavailable", err)
 	}
 }
