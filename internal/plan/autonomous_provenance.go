@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 )
 
@@ -32,7 +33,8 @@ type AutonomousProvenance struct {
 	DeploymentID       string                `json:"deployment_id"`
 	Target             autonomy.TargetRef    `json:"target"`
 	Action             ActionRef             `json:"action"`
-	ActionInputDigest  string                `json:"action_input_digest"`
+	ActionInputDigest  string                          `json:"action_input_digest"`
+	ProcessingAuthorization ProcessingAuthorizationProvenance `json:"processing_authorization"`
 	Budgets            []BudgetProvenance    `json:"budgets"`
 	TimeWindow         *TimeWindowProvenance `json:"time_window,omitempty"`
 	Rollout            *RolloutProvenance    `json:"rollout,omitempty"`
@@ -62,6 +64,50 @@ type PrincipalProvenance struct {
 	Kind     string `json:"kind"`
 	ID       string `json:"id"`
 	Revision uint64 `json:"revision"`
+}
+
+// AuthorizationRevision pins one exact existing Organization Grant/Delegation revision.
+type AuthorizationRevision struct {
+	ID       string `json:"id"`
+	Revision uint64 `json:"revision"`
+}
+
+// ProcessingAuthorizationProvenance records the narrow, non-dispatch permission used to
+// process this receipt. It is independent of the Kubernetes Action grants in Payload.Revisions.
+type ProcessingAuthorizationProvenance struct {
+	OperationID       string                  `json:"operation_id"`
+	ActionID          string                  `json:"action_id"`
+	PrincipalRevision uint64                  `json:"principal_revision"`
+	Grants            []AuthorizationRevision `json:"grants"`
+	Delegation        *AuthorizationRevision  `json:"delegation,omitempty"`
+}
+
+func (p ProcessingAuthorizationProvenance) Validate(processor PrincipalProvenance) error {
+	if p.OperationID != authorization.ProcessingOperationID || p.ActionID != authorization.ProcessingActionID ||
+		p.PrincipalRevision == 0 || p.PrincipalRevision != processor.Revision || len(p.Grants) == 0 {
+		return invalid("autonomous_processing_authorization")
+	}
+	seen := make(map[string]bool, len(p.Grants))
+	for _, grant := range p.Grants {
+		if !validID(grant.ID) || grant.Revision == 0 || seen[grant.ID] {
+			return invalid("autonomous_processing_grant")
+		}
+		seen[grant.ID] = true
+	}
+	if p.Delegation != nil && (!validID(p.Delegation.ID) || p.Delegation.Revision == 0) {
+		return invalid("autonomous_processing_delegation")
+	}
+	return nil
+}
+
+func (p ProcessingAuthorizationProvenance) canonical() ProcessingAuthorizationProvenance {
+	p.Grants = append([]AuthorizationRevision(nil), p.Grants...)
+	sort.Slice(p.Grants, func(i, j int) bool { return p.Grants[i].ID < p.Grants[j].ID })
+	if p.Delegation != nil {
+		d := *p.Delegation
+		p.Delegation = &d
+	}
+	return p
 }
 
 type ReceiptProvenance struct {
@@ -123,6 +169,9 @@ func (a AutonomousProvenance) Validate() error {
 	}
 	if err := a.ProcessorPrincipal.validate(); err != nil || a.ProcessorPrincipal.Kind != "service" {
 		return invalid("autonomous_processor_principal")
+	}
+	if err := a.ProcessingAuthorization.Validate(a.ProcessorPrincipal); err != nil {
+		return err
 	}
 	r := a.Receipt
 	if !validID(r.ID) || !validDigest(r.Digest) || !validID(r.State) || r.FencingEpoch == 0 {
@@ -239,7 +288,8 @@ func canonicalAutonomous(in *AutonomousProvenance) *AutonomousProvenance {
 		return nil
 	}
 	out := *in
-	out.Budgets = append([]BudgetProvenance(nil), in.Budgets...)
+out.ProcessingAuthorization = in.ProcessingAuthorization.canonical()
+		out.Budgets = append([]BudgetProvenance(nil), in.Budgets...)
 	sort.Slice(out.Budgets, func(i, j int) bool {
 		if out.Budgets[i].RuleID != out.Budgets[j].RuleID {
 			return out.Budgets[i].RuleID < out.Budgets[j].RuleID
