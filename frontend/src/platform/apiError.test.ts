@@ -56,8 +56,8 @@ describe('коды зеркалируют Go (internal/apierr)', () => {
     expect(Object.values(ERROR_CODES).sort()).toEqual([
       'answer_invalid',
       'argo_token_not_set',
-      'autonomy_unknown_outcome',
       'auth_service_unavailable',
+      'autonomy_unknown_outcome',
       'challenge_expired',
       'credential_rejected',
       'grant_invalid',
