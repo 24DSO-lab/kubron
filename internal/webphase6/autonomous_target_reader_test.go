@@ -180,3 +180,15 @@ func TestPlanBoundPrincipalTargetReaderFailsClosedOnIdentityAndCredentialFailure
 		t.Fatalf("credential audit outage error = %v, want ErrUnavailable", err)
 	}
 }
+
+
+func TestPlanBoundPrincipalTargetReaderRejectsPrincipalRevisionAfterReceipt(t *testing.T) {
+	reader, _, principal := autonomousPrincipalReaderFixture(t, autonomousDeploymentObject("uid-1"))
+	expected := target.TargetIdentity{
+		ClusterID: "cluster-1", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments",
+		Namespace: "default", Name: "workload", UID: "uid-1",
+	}
+	if _, err := reader.GetObjectForPrincipal(context.Background(), principal, "stale-principal-audit", expected); !errors.Is(err, target.ErrForbidden) {
+		t.Fatalf("stale principal audit error = %v, want ErrForbidden", err)
+	}
+}
