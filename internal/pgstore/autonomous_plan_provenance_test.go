@@ -472,7 +472,7 @@ func TestRepositoryCommitAutonomousPlanRefusesRevokedProcessingGrantAndDelegatio
 		}
 	})
 	t.Run("revoked Team Delegation", func(t *testing.T) {
-		d := newDirectEnv(t, "processing-delegation-revoked", time.Minute)
+		d := newDirectEnv(t, "proc-deleg-revoked", time.Minute)
 		if _, err := d.s.AuthorizationBackend().RevokeDelegation(context.Background(), "delegation-processing", 1,
 			"revoke-processing-delegation", "audit-revoke-processing-delegation"); err != nil {
 			t.Fatal(err)
