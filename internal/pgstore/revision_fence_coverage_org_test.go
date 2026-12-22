@@ -44,6 +44,7 @@ func seedSecondaryOrganization(t *testing.T, s *Store) string {
 func fenceOf(t *testing.T, s *Store, org string) int64 { return readOrganizationFenceForOrg(t, s, org) }
 
 func TestOrganizationRevisionFenceOrganizationCascadeDelete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("writer-first", func(t *testing.T) {
@@ -147,6 +148,7 @@ func TestOrganizationRevisionFenceOrganizationCascadeDelete(t *testing.T) {
 // Organization INSERT creates its own fence row and cannot alter any existing Plan vector:
 // no Plan can reference an Organization that did not exist when the Plan was built.
 func TestOrganizationRevisionFenceOrganizationInsertCreatesIndependentFence(t *testing.T) {
+	t.Parallel()
 	e := newFenceEnv(t, "orgi", nil)
 	ctx := context.Background()
 	before := e.fence()
@@ -164,6 +166,7 @@ func TestOrganizationRevisionFenceOrganizationInsertCreatesIndependentFence(t *t
 
 // Real Store.Rekey (maintenance) writes fenced rows and must wait on the same fence.
 func TestOrganizationRevisionFenceMaintenanceRekey(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	prepare := func(t *testing.T, ctx context.Context, s *Store, _ plan.Plan, sfx string) {
 		id := fcCluster(t, s.pool, sfx)
@@ -246,6 +249,7 @@ var fencedTruncateTables = []string{
 }
 
 func TestOrganizationRevisionFenceTruncateInventory(t *testing.T) {
+	t.Parallel()
 	e := newFenceEnv(t, "truncinv", nil)
 	var missing []string
 	for _, table := range fencedTruncateTables {
@@ -264,6 +268,7 @@ func TestOrganizationRevisionFenceTruncateInventory(t *testing.T) {
 
 // Every fenced table, run as writer-first / plan-first / fence-missing like the row writers.
 func TestOrganizationRevisionFenceTruncateMatrix(t *testing.T) {
+	t.Parallel()
 	for i, table := range fencedTruncateTables {
 		table := table
 		runFenceScenario(t, 100+i, fenceScenario{
@@ -285,6 +290,7 @@ func TestOrganizationRevisionFenceTruncateMatrix(t *testing.T) {
 }
 
 func TestOrganizationRevisionFenceTruncateOfFenceTableIsRejected(t *testing.T) {
+	t.Parallel()
 	e := newFenceEnv(t, "truncfence", nil)
 	for _, stmt := range []string{`TRUNCATE organization_revision_fences`, `TRUNCATE organizations CASCADE`} {
 		before := e.fence()
@@ -309,6 +315,7 @@ func TestOrganizationRevisionFenceTruncateOfFenceTableIsRejected(t *testing.T) {
 // that is not fenced by rows. Adding a new fenced table without a TRUNCATE trigger, or
 // dropping one, fails this test.
 func TestOrganizationRevisionFenceTruncateCoversEveryRowFencedTable(t *testing.T) {
+	t.Parallel()
 	e := newFenceEnv(t, "trunccomplete", nil)
 	ctx := context.Background()
 	collect := func(query string) map[string]bool {

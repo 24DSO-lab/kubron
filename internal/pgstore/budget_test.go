@@ -26,6 +26,7 @@ func applyBudgetProposal(t *testing.T, _ *Store) {
 }
 
 func TestPostgresBudgetAttemptReservationsAreAtomicAndUnknownIsNotRefunded(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("budget-test"))
 	applyBudgetProposal(t, s)
 	ownerA, runA, stepA := insertRunFixtureNamed(t, s, "budget-a")
@@ -230,6 +231,7 @@ func pgBudgetAttemptCommand(t *testing.T, s *Store, owner runDomain.OwnerScope, 
 // surfaced to the dispatch boundary: only Fresh may cross Runner.Invoke; Replay is
 // acknowledgement-only and cannot authorize a second invocation.
 func TestPostgresConsumeAttemptReportsFreshAndReplay(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("budget-consume-replay"))
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixture(t, s)

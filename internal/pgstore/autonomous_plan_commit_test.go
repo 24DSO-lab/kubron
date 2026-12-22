@@ -254,6 +254,7 @@ func TestAutonomousPlanRejectsStaleFencingEpoch(t *testing.T) {
 }
 
 func TestAutonomousPlanRejectsFactsThatDoNotRestateTheVerifiedContext(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(*plan.AutonomousPlanFacts){
 		"source revision":          func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
 		"mapping digest":           func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.MappingDigest = plan.Digest([]byte("other")) },

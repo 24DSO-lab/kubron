@@ -22,6 +22,7 @@ func corruptBoundStepForReplay(t *testing.T, f replayFixture) {
 }
 
 func TestPostgresReconcileInterruptedReplayRejectsDamagedRolloutBinding(t *testing.T) {
+	t.Parallel()
 	f := boundReplayFixture(t)
 	repo, err := f.s.RunRepository()
 	if err != nil {
@@ -188,6 +189,7 @@ func TestPostgresReconcileInterruptedReplayRejectsDamagedRolloutBinding(t *testi
 }
 
 func TestPostgresUpdateOutcomeSummaryReplayRejectsDamagedRolloutBinding(t *testing.T) {
+	t.Parallel()
 	f := boundReplayFixture(t)
 	repo, err := f.s.RunRepository()
 	if err != nil {

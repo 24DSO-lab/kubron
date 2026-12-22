@@ -143,6 +143,7 @@ func guardTx(ctx context.Context, s *Store, f autonomy.DispatchFacts, expected *
 }
 
 func TestDispatchBoundaryRequiresConfirmedDisableAudit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		withIntent bool
@@ -219,6 +220,7 @@ func controlsService(t *testing.T, s *Store) *autonomy.ControlsService {
 }
 
 func TestKillSwitchIsSharedBetweenIndependentWebSessions(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	// Две независимые веб-сессии: у каждой свой сервис и свой guard, общего процессного состояния нет.
 	sessA, sessB := controlsService(t, s), controlsService(t, s)
@@ -249,6 +251,7 @@ func TestKillSwitchIsSharedBetweenIndependentWebSessions(t *testing.T) {
 }
 
 func TestKillSwitchIsSharedBetweenWebRuntimeInstances(t *testing.T) {
+	t.Parallel()
 	s1 := newControlsStore(t)
 	s2 := openSecondStore(t, s1) // вторая реплика Web Runtime: свой пул соединений к той же БД
 	f := ctlFacts()
@@ -271,6 +274,7 @@ func TestKillSwitchIsSharedBetweenWebRuntimeInstances(t *testing.T) {
 // ---- 3. Рестарт ---------------------------------------------------------------------------------------------
 
 func TestControlsSurviveRestart(t *testing.T) {
+	t.Parallel()
 	s1 := newControlsStore(t)
 	f := ctlFacts()
 	setSwitch(t, s1, ctlScopes(t)[2], true, 0)
@@ -300,6 +304,7 @@ func TestControlsSurviveRestart(t *testing.T) {
 // ---- 4. История и монотонная ревизия ------------------------------------------------------------------------
 
 func TestHistoryIsDurableMonotonicAndImmutable(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	sc := ctlScopes(t)[1]
@@ -343,6 +348,7 @@ func TestHistoryIsDurableMonotonicAndImmutable(t *testing.T) {
 }
 
 func TestConcurrentWritersLoseByRevisionCAS(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	sc := ctlScopes(t)[3]
 	var wins, conflicts atomic.Int32
@@ -373,6 +379,7 @@ func TestConcurrentWritersLoseByRevisionCAS(t *testing.T) {
 }
 
 func TestApplyIsIdempotentByEventID(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	repo := s.AutonomyControls().KillSwitches
@@ -405,6 +412,7 @@ func TestApplyIsIdempotentByEventID(t *testing.T) {
 // ---- 5–6. Активный Kill Switch блокирует dispatch; все применимые scope --------------------------------------
 
 func TestActiveKillSwitchBlocksDispatchWithEnabledRollout(t *testing.T) {
+	t.Parallel()
 	f := ctlFacts()
 	for i, sc := range ctlScopes(t) {
 		s := newControlsStore(t)
@@ -420,6 +428,7 @@ func TestActiveKillSwitchBlocksDispatchWithEnabledRollout(t *testing.T) {
 }
 
 func TestGuardChecksEveryApplicableScopeAndOnlyThose(t *testing.T) {
+	t.Parallel()
 	f := ctlFacts()
 	scopes := ctlScopes(t)
 	for mask := 1; mask < 16; mask++ { // все комбинации одновременно активных родительских и дочерних
@@ -513,6 +522,7 @@ func seedStep(t *testing.T, s *Store, id string, fencing int64) {
 }
 
 func TestEnableRacesDispatchBoundaryInBothOrders(t *testing.T) {
+	t.Parallel()
 	f := ctlFacts()
 	for i, sc := range ctlScopes(t) {
 		t.Run(string(sc.Kind), func(t *testing.T) {
@@ -591,6 +601,7 @@ func TestEnableRacesDispatchBoundaryInBothOrders(t *testing.T) {
 
 // Стресс: любой dispatch, чья граница началась ПОСЛЕ возврата Apply активации, обязан быть запрещён.
 func TestNoDispatchStartsAfterActivationReturned(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, markerSchema); err != nil {
@@ -646,6 +657,7 @@ func TestNoDispatchStartsAfterActivationReturned(t *testing.T) {
 // ---- 8. Устаревшая ревизия ----------------------------------------------------------------------------------
 
 func TestStaleRevisionBlocksDispatchAtBoundary(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	f := ctlFacts()
 	setCanary(t, s, f, 0)
@@ -775,6 +787,7 @@ func TestStorageFailuresDeny(t *testing.T) {
 // ---- 10. Fencing и повторная проверка непосредственно перед side effect ---------------------------------------
 
 func TestFencingAndRecheckImmediatelyBeforeSideEffect(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	if _, err := s.pool.Exec(ctx, markerSchema); err != nil {
@@ -838,6 +851,7 @@ func TestFencingAndRecheckImmediatelyBeforeSideEffect(t *testing.T) {
 // ---- Rollout ------------------------------------------------------------------------------------------------
 
 func TestRolloutIsDenyByDefaultVersionedAndRestrictOnly(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	f := ctlFacts()
@@ -889,6 +903,7 @@ func TestRolloutIsDenyByDefaultVersionedAndRestrictOnly(t *testing.T) {
 // ---- Сервис поверх PostgreSQL и Critical Audit ---------------------------------------------------------------
 
 func TestServiceWithCriticalAuditOnPostgres(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	svc := controlsService(t, s)
@@ -933,6 +948,7 @@ func TestServiceWithCriticalAuditOnPostgres(t *testing.T) {
 // ---- Предложение схемы: up / down ---------------------------------------------------------------------------
 
 func TestMigration0037DownRefusesToDropRecordedHistory(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	setSwitch(t, s, ctlScopes(t)[1], true, 0)
@@ -955,6 +971,7 @@ func TestMigration0037DownRefusesToDropRecordedHistory(t *testing.T) {
 }
 
 func TestRolloutStopCriteriaCountsOneTerminalStepAndDeniesNextDispatch(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	f := ctlFacts()
 	rollout := setCanary(t, s, f, 0)
@@ -998,6 +1015,7 @@ func TestRolloutStopCriteriaCountsOneTerminalStepAndDeniesNextDispatch(t *testin
 }
 
 func TestRolloutOutcomeConflictingStepReplayFailsClosed(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	f := ctlFacts()
 	rollout := setCanary(t, s, f, 0)
@@ -1027,6 +1045,7 @@ func TestRolloutOutcomeConflictingStepReplayFailsClosed(t *testing.T) {
 }
 
 func TestRolloutOutcomeLockSerializesWithDispatchAcrossConnections(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	other := openSecondStore(t, s)
 	f := ctlFacts()
@@ -1067,6 +1086,7 @@ func TestRolloutOutcomeLockSerializesWithDispatchAcrossConnections(t *testing.T)
 }
 
 func TestRolloutStopCriteriaCountsLatestOutcomePerStepVersion(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	f := ctlFacts()
 	config := canaryConfig(f)
@@ -1116,6 +1136,7 @@ func TestRolloutStopCriteriaCountsLatestOutcomePerStepVersion(t *testing.T) {
 }
 
 func TestRunStepOutcomeWriterUsesRolloutLockAndStopCriteria(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	owner, runID, stepID := insertRunFixture(t, s)

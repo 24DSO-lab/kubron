@@ -104,6 +104,7 @@ func snapshotDB(t *testing.T, s *Store) dbSnapshot {
 }
 
 func TestRepositoryCommitAutonomousPlanBindsEveryImmutableProvenanceField(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "prov-fields", time.Minute)
 	ctx := context.Background()
 	cases := map[string]func(*plan.Payload, *plan.AutonomousProvenance){
@@ -174,6 +175,7 @@ func TestRepositoryCommitAutonomousPlanBindsEveryImmutableProvenanceField(t *tes
 }
 
 func TestRepositoryCommitAutonomousPlanComparesTheLiveSourcePrincipalRevision(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "prov-principal-rev", time.Minute)
 	ctx := context.Background()
 	// The principal row advanced after the facts were resolved: the Plan's SourcePrincipal.Revision no
@@ -191,6 +193,7 @@ func TestRepositoryCommitAutonomousPlanComparesTheLiveSourcePrincipalRevision(t 
 }
 
 func TestRepositoryCommitAutonomousPlanRefusesAContextOfAnotherReceipt(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "prov-other-receipt", time.Minute)
 	ctx := context.Background()
 	// A second, perfectly valid claimed receipt of the same Source: a real ProcessingContext, but not
@@ -224,6 +227,7 @@ func TestRepositoryCommitAutonomousPlanRefusesAContextOfAnotherReceipt(t *testin
 }
 
 func TestRepositoryCommitAutonomousPlanRefusesAnotherProcessorAndAnotherTenant(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "prov-processor", time.Minute)
 	ctx := context.Background()
 	before := snapshotDB(t, d.s)
@@ -260,6 +264,7 @@ func commitOnce(t *testing.T, d *directEnv) plan.CommitReceipt {
 }
 
 func TestRepositoryReplayWithTheSameTrustedContextSucceeds(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "replay-same", time.Minute)
 	first := commitOnce(t, d)
 	for i := 0; i < 3; i++ {
@@ -274,6 +279,7 @@ func TestRepositoryReplayWithTheSameTrustedContextSucceeds(t *testing.T) {
 }
 
 func TestRepositoryReplayRefusesAChangedRequestDigest(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "replay-digest", time.Minute)
 	commitOnce(t, d)
 	req := d.req
@@ -284,6 +290,7 @@ func TestRepositoryReplayRefusesAChangedRequestDigest(t *testing.T) {
 }
 
 func TestRepositoryReplayRefusesAnotherProcessorAndAnotherReceiptContext(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "replay-foreign", time.Minute)
 	ctx := context.Background()
 	commitOnce(t, d)
@@ -376,6 +383,7 @@ func TestRepositoryReplayRefusesAnExpiredContext(t *testing.T) {
 }
 
 func TestRepositoryReplayRefusesAChangedSource(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "replay-source", time.Minute)
 	commitOnce(t, d)
 	changed := d.source
@@ -390,6 +398,7 @@ func TestRepositoryReplayRefusesAChangedSource(t *testing.T) {
 }
 
 func TestRepositoryReplaySurvivesAnUnrelatedOrganizationChange(t *testing.T) {
+	t.Parallel()
 	d := newDirectEnv(t, "replay-unrelated", time.Minute)
 	ctx := context.Background()
 	first := commitOnce(t, d)

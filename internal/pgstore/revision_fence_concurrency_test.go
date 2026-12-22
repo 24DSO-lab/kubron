@@ -18,6 +18,7 @@ import (
 type fenceWriter func(context.Context, pgx.Tx, *Store, plan.Plan, string) error
 
 func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *testing.T) {
+	t.Parallel()
 	writers := []struct {
 		name  string
 		write fenceWriter
@@ -138,7 +139,7 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 				default:
 				}
 				var waiters int
-				if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%organization_revision_fences%' AND pid<>pg_backend_pid()`).Scan(&waiters); err == nil && waiters > 0 {
+				if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%organization_revision_fences%' AND pid<>pg_backend_pid()`).Scan(&waiters); err == nil && waiters > 0 {
 					waitingForFence = true
 					break
 				}
@@ -164,6 +165,7 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 }
 
 func TestOrganizationRevisionFenceMissingRowFailsClosed(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := newTestStore(t, keyString("fence-missing-row"))
 	p, owner, requestDigest := pgPlanFixture(t, s, "fence-missing", "audit-fence-missing")

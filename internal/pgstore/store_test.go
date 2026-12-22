@@ -87,6 +87,7 @@ func TestInitIsIdempotent(t *testing.T) {
 }
 
 func TestOpenRequiresKeys(t *testing.T) {
+	t.Parallel()
 	if _, err := Open(context.Background(), "postgres://x", nil); !errors.Is(err, secretbox.ErrNoKey) {
 		t.Fatal(err)
 	}

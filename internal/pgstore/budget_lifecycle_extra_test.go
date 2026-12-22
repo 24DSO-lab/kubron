@@ -19,6 +19,7 @@ import (
 // This prevents a run slot from being leaked when a pre-dispatch denial releases
 // the attempt but the run-level held dimension is still held by a later settlement.
 func TestAttemptBudgetPreDispatchBlockedReleasesAttemptOnly(t *testing.T) {
+	t.Parallel()
 	f, _ := newBudgetBoundaryFixture(t)
 	reserveRunSlot(t, f)
 	ctx := context.Background()
@@ -71,6 +72,7 @@ func TestAttemptBudgetPreDispatchBlockedReleasesAttemptOnly(t *testing.T) {
 // releases run-level reservations (BudgetConcurrentRuns) without touching attempt-level
 // reservations that are already consumed.
 func TestAttemptBudgetRunTerminalReleasesRunLevelOnly(t *testing.T) {
+	t.Parallel()
 	f, _ := newBudgetBoundaryFixture(t)
 	reserveRunSlot(t, f)
 	ctx := context.Background()

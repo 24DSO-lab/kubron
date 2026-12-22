@@ -61,10 +61,9 @@ func (pgBudgetActionCatalog) ValidateAction(context.Context, string, plan.Operat
 }
 
 func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.T) {
-	previousTriggerKind := pgFixtureTriggerKind
-	pgFixtureTriggerKind = plan.TriggerKindAutonomous
-	t.Cleanup(func() { pgFixtureTriggerKind = previousTriggerKind })
+	t.Parallel()
 	s := newControlsStore(t)
+	setPlanFixture(s, func(o *planFixtureOptions) { o.triggerKind = plan.TriggerKindAutonomous })
 	applyBudgetProposal(t, s)
 	committed, owner, _ := insertAutonomousRunPlanFixture(t, s, "pg-budget-create")
 	// The shared Plan fixture requires one approval. This test exercises Run-level Budget
@@ -295,10 +294,8 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 	t.Helper()
 	// These tests exercise the autonomous Budget lifecycle. The shared Plan fixture defaults
 	// to manual (Phase 5), for which the Engine correctly skips autonomous Budget reservations.
-	previousTriggerKind := pgFixtureTriggerKind
-	pgFixtureTriggerKind = plan.TriggerKindAutonomous
-	t.Cleanup(func() { pgFixtureTriggerKind = previousTriggerKind })
 	s := newControlsStore(t)
+	setPlanFixture(s, func(o *planFixtureOptions) { o.triggerKind = plan.TriggerKindAutonomous })
 	applyBudgetProposal(t, s)
 	owner, runID, stepID := insertRunFixtureNamed(t, s, "pg-fixture", true)
 	f := rolloutFactsForFixture(s)
@@ -561,6 +558,7 @@ func TestE2ECrashBetweenDispatchCommitAndRunnerNeverRepeatsAndKeepsBudgetConsist
 }
 
 func TestE2EDefinitiveDenialBeforeDispatchReleasesTheReservationWithoutCharging(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	// The trust resolver restates another Action version: the boundary denies before any consume.
 	rig := newE2ERig(t, func(f autonomy.DispatchFacts) autonomy.DispatchFacts { f.ActionVersion = 2; return f })

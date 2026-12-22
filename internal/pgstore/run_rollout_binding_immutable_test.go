@@ -46,6 +46,7 @@ func updateStepRolloutRevisionSQL(ctx context.Context, s *Store, stepID runDomai
 // binding is written by the initial durable INSERT. Every attempted mutation below
 // is ordinary SQL with triggers enabled, bypassing all Go repositories.
 func TestPostgresDurableRolloutBindingIsImmutableAgainstDirectSQL(t *testing.T) {
+	t.Parallel()
 	m := newMultiStepRun(t, "")
 	m.bindAll(t)
 	ctx := context.Background()
@@ -179,6 +180,7 @@ func TestPostgresDurableRolloutBindingIsImmutableAgainstDirectSQL(t *testing.T) 
 }
 
 func TestPostgresDurableRolloutBindingGuardAllowsStateMachineUpdates(t *testing.T) {
+	t.Parallel()
 	m := newMultiStepRun(t, "")
 	m.bindAll(t)
 	repo, err := m.s.RunRepository()
@@ -238,6 +240,7 @@ func TestPostgresDurableRolloutBindingGuardAllowsStateMachineUpdates(t *testing.
 }
 
 func TestMigration0034DownThenUpRestoresRolloutBindingProtection(t *testing.T) {
+	t.Parallel()
 	m := newMultiStepRun(t, "")
 	m.bindAll(t)
 	migration := migrationByVersion(t, 34)

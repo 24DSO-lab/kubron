@@ -19,6 +19,7 @@ func planWithEffective(e *autonomy.EffectiveConstraints) plan.Plan {
 // The boundary evaluates the window at the PostgreSQL instant taken after every decision lock, so
 // a window that closes while the boundary waits for locks denies the dispatch.
 func TestBoundaryTimeWindowEvaluatedAtTheFinalInstant(t *testing.T) {
+	t.Parallel()
 	action := plan.ActionRef{ID: "action.test", Version: 1}
 	// Legacy UTC minute-of-day window 10:00-11:00 every day.
 	legacy := planWithEffective(&autonomy.EffectiveConstraints{Mode: autonomy.Autonomous,
@@ -49,6 +50,7 @@ func TestBoundaryTimeWindowEvaluatedAtTheFinalInstant(t *testing.T) {
 }
 
 func TestBoundaryTimeWindowFailsClosedOnMissingFacts(t *testing.T) {
+	t.Parallel()
 	action := plan.ActionRef{ID: "action.test", Version: 1}
 	now := time.Now().UTC()
 	if err := checkPlanTimeWindows(plan.Plan{}, action, now, true); err == nil {

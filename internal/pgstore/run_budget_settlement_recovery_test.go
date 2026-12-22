@@ -107,6 +107,7 @@ func slotUsage(t *testing.T, r *e2eRig) int64 {
 
 // P4: a transient settlement failure after the Step outcome is final, followed by a process stop.
 func TestE2ESettlementFailureAfterFinalOutcomeIsRepeatedByRestartRecovery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rig, flaky := newFlakyRig(t)
 

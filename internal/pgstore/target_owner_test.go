@@ -13,6 +13,7 @@ import (
 )
 
 func TestTargetBackendGroupOwner(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	b := s.TargetBackend().(interface {

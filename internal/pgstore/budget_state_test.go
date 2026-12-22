@@ -12,6 +12,7 @@ import (
 )
 
 func TestUnknownSettlementUsesDimensionSpecificAccounting(t *testing.T) {
+	t.Parallel()
 	cmd := guardrails.SettlementCommand{Kind: guardrails.SettlementUnknown, At: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)}
 	cases := []struct {
 		name      string
@@ -37,6 +38,7 @@ func TestUnknownSettlementUsesDimensionSpecificAccounting(t *testing.T) {
 }
 
 func TestReconciliationNeverRefundsCommittedActionAttempt(t *testing.T) {
+	t.Parallel()
 	row := guardrails.Reservation{State: guardrails.ReservationConsumed, Charged: true, Key: guardrails.ReservationKey{Dimension: autonomy.BudgetActionAttempts}}
 	cmd := guardrails.SettlementCommand{Kind: guardrails.SettlementReconciledNotDispatched, At: time.Now().UTC(), ProvesNotDispatched: true, EvidenceRef: "reconcile-1"}
 	got, changed := budgetNextState(row, cmd)

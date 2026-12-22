@@ -106,6 +106,7 @@ func rolloutFactsForFixture(s *Store) autonomy.DispatchFacts {
 }
 
 func TestPostgresGenericTransitionStepUsesDurableRolloutBinding(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	owner, runID, stepID := insertRunFixture(t, s)
 	rollout := setCanary(t, s, rolloutFactsForFixture(s), 0)
@@ -137,6 +138,7 @@ func TestPostgresGenericTransitionStepUsesDurableRolloutBinding(t *testing.T) {
 }
 
 func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	owner, runID, stepID := insertRunFixture(t, s)
 	rollout := setCanary(t, s, rolloutFactsForFixture(s), 0)
@@ -239,6 +241,7 @@ func TestPostgresGenericReconcileInterruptedEnforcesRolloutStopCriteria(t *testi
 }
 
 func TestPostgresRolloutBindingCorruptionFailsClosedAndPhase5RemainsCompatible(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		corrupt func(*testing.T, *Store, runDomain.OwnerScope, runDomain.RunID, runDomain.StepID, autonomy.RolloutBinding)
@@ -334,6 +337,7 @@ func TestPostgresRolloutBindingCorruptionFailsClosedAndPhase5RemainsCompatible(t
 }
 
 func TestPostgresRolloutBoundRunCannotCrossDispatchBoundaryWithoutGuard(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	owner, runID, stepID := insertRunFixture(t, s)
 	rollout := setCanary(t, s, rolloutFactsForFixture(s), 0)

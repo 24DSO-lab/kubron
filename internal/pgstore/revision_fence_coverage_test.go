@@ -362,12 +362,14 @@ func runFenceScenario(t *testing.T, i int, sc fenceScenario, tableLockWait bool)
 }
 
 func TestOrganizationRevisionFenceInsertDeleteCascadeMatrix(t *testing.T) {
+	t.Parallel()
 	for i, sc := range fenceCoverageScenarios() {
 		runFenceScenario(t, i, sc, false)
 	}
 }
 
 func TestOrganizationRevisionFenceUnavailableFailsClosed(t *testing.T) {
+	t.Parallel()
 	e := newFenceEnv(t, "unavail", nil)
 	ctx := context.Background()
 	holder, writer := e.conn(), e.conn()

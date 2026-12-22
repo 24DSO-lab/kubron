@@ -92,6 +92,7 @@ func pgTriggerEvent(source trigger.Source, triggerID, digest string) trigger.Tri
 }
 
 func TestPostgresTriggerKeyLookupIsTenantScoped(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 
@@ -128,6 +129,7 @@ func TestPostgresTriggerKeyLookupIsTenantScoped(t *testing.T) {
 }
 
 func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	source, actor := pgTriggerSource(t, s, "trigger-source-pending-scan", 10)
@@ -181,6 +183,7 @@ func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *tes
 }
 
 func TestPostgresTriggerManagementCanReadDisabledSources(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	source, actor := pgTriggerSource(t, s, "trigger-source-management", 10)
@@ -214,6 +217,7 @@ func TestPostgresTriggerManagementCanReadDisabledSources(t *testing.T) {
 }
 
 func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	source, actor := pgTriggerSource(t, s, "trigger-source-pg", 100)
@@ -351,6 +355,7 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 }
 
 func TestPostgresTriggerClaimRejectsSourceOrMappingMutationAfterAccept(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	source, actor := pgTriggerSource(t, s, "trigger-source-mutation-after-accept", 10)
@@ -408,6 +413,7 @@ func TestPostgresTriggerClaimRejectsSourceOrMappingMutationAfterAccept(t *testin
 }
 
 func TestPostgresTriggerClaimRejectsDisableOrRevokeAfterAccept(t *testing.T) {
+	t.Parallel()
 	for _, state := range []trigger.SourceState{trigger.SourceDisabled, trigger.SourceRevoked} {
 		t.Run(string(state), func(t *testing.T) {
 			s := newTestStore(t, keyString("k1"))
@@ -454,6 +460,7 @@ func TestPostgresTriggerClaimRejectsDisableOrRevokeAfterAccept(t *testing.T) {
 }
 
 func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	source, actor := pgTriggerSource(t, s, "trigger-source-life", 10)
 	source = pgPutTriggerSource(t, s, source, 0, actor)
@@ -524,6 +531,7 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 }
 
 func TestPostgresTriggerSourceMutationDigestIsStable(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	source, _ := pgTriggerSource(t, s, "trigger-source-digest", 10)
 	a, err := trigger.MutationDigest(source)
@@ -545,6 +553,7 @@ func TestPostgresTriggerSourceMutationDigestIsStable(t *testing.T) {
 }
 
 func TestPostgresTriggerQuotaCountsOnlyNewInboxKeys(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	source, actor := pgTriggerSource(t, s, "trigger-source-quota", 1)
 	source = pgPutTriggerSource(t, s, source, 0, actor)
@@ -592,6 +601,7 @@ func TestPostgresTriggerQuotaCountsOnlyNewInboxKeys(t *testing.T) {
 }
 
 func TestPostgresTriggerClaimRejectsPrincipalMutationAfterAccept(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("principal-provenance"))
 	ctx := context.Background()
 	source, actor := pgTriggerSource(t, s, "trigger-principal-provenance", 10)
@@ -658,6 +668,7 @@ func TestPostgresTriggerClaimRejectsPrincipalMutationAfterAccept(t *testing.T) {
 // outcome belonging to another Organization's Critical Intent cannot validate the
 // service principal referenced by this tenant's Source.
 func TestPostgresTriggerCriticalOutcomeCannotCrossTenantIntent(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("trigger-critical-tenant"))
 	ctx := context.Background()
 	source, _ := pgTriggerSource(t, s, "trigger-source-critical-tenant", 10)

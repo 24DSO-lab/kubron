@@ -86,6 +86,7 @@ func TestAutonomyRepositoriesSurviveReopen(t *testing.T) {
 }
 
 func TestAutonomyRepositoriesCorruptionFailsClosed(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	r := s.AutonomyRepositories()

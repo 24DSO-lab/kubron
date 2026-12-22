@@ -293,6 +293,7 @@ func (f replayFixture) resolve(t *testing.T) (runDomain.CreateRunReceipt, error)
 }
 
 func TestPostgresCreateRunReplayRevalidatesCompleteAuthority(t *testing.T) {
+	t.Parallel()
 	type variant struct {
 		name    string
 		fixture func(*testing.T, string) replayFixture
@@ -389,6 +390,7 @@ func TestPostgresCreateRunReplayRevalidatesCompleteAuthority(t *testing.T) {
 }
 
 func TestPostgresCreateRunReplayDoesNotCrossTenantsOrChangedRequests(t *testing.T) {
+	t.Parallel()
 	f := ordinaryReplayFixture(t, "tenant")
 	repo, _ := f.s.RunRepository()
 	req := replayRequest(t, f.s, f.owner, f.runID)
@@ -407,6 +409,7 @@ func TestPostgresCreateRunReplayDoesNotCrossTenantsOrChangedRequests(t *testing.
 }
 
 func TestPostgresCreateRunReplayConcurrent(t *testing.T) {
+	t.Parallel()
 	f := ordinaryReplayFixture(t, "concurrent")
 	const workers = 12
 	var wg sync.WaitGroup
@@ -449,10 +452,9 @@ func TestPostgresCreateRunReplayConcurrent(t *testing.T) {
 // rollout-bound by authoritative evidence: an unbound Run is corruption, even when the
 // Run, every Step and the manifest were rewritten consistently to look ordinary.
 func TestPostgresRolloutBindingRequiredByPlanProvenance(t *testing.T) {
-	previous := pgFixtureTriggerKind
-	pgFixtureTriggerKind = "trigger-ingress"
-	defer func() { pgFixtureTriggerKind = previous }()
+	t.Parallel()
 	s := newControlsStore(t)
+	setPlanFixture(s, func(o *planFixtureOptions) { o.triggerKind = "trigger-ingress" })
 	owner, runID, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
 	if err != nil {
@@ -524,6 +526,7 @@ func countReservations(t *testing.T, s *Store, stepID runDomain.StepID) int {
 }
 
 func TestPostgresClaimStepReplayRevalidatesCurrentState(t *testing.T) {
+	t.Parallel()
 	type tamperCase struct {
 		name   string
 		tamper func(*testing.T, replayFixture)
@@ -681,6 +684,7 @@ func TestPostgresClaimStepReplayRevalidatesCurrentState(t *testing.T) {
 // durable Rollout Binding off and on while readers run must never yield a result that
 // was validated in one state and read in another.
 func TestPostgresReadersReturnOnlyRowsOfTheValidatedSnapshot(t *testing.T) {
+	t.Parallel()
 	f := boundReplayFixture(t)
 	repo, _ := f.s.RunRepository()
 	ctx := context.Background()
@@ -754,6 +758,7 @@ func TestPostgresReadersReturnOnlyRowsOfTheValidatedSnapshot(t *testing.T) {
 }
 
 func TestPostgresListStepsAndListRunsValidateEveryReturnedRow(t *testing.T) {
+	t.Parallel()
 	for _, bound := range []bool{false, true} {
 		name := "ordinary-phase5"
 		if bound {
@@ -812,6 +817,7 @@ func TestPostgresListStepsAndListRunsValidateEveryReturnedRow(t *testing.T) {
 }
 
 func TestPostgresListStepsPagesFromOneValidatedSet(t *testing.T) {
+	t.Parallel()
 	f := ordinaryReplayFixture(t, "paging")
 	repo, _ := f.s.RunRepository()
 	steps, next, err := repo.ListSteps(context.Background(), f.owner, f.runID, runDomain.PageCursor{ID: "unknown-cursor"}, 1)
@@ -827,6 +833,7 @@ func TestPostgresListStepsPagesFromOneValidatedSet(t *testing.T) {
 // Replay paths of the remaining Run/Step commands and GetAttempt/RenewLease must also
 // revalidate the whole Run; a rollout-bound replay must additionally match exactly.
 func TestPostgresCommandReplayPathsRevalidateRollout(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	damage := func(t *testing.T, f replayFixture) {
 		readConsistencyCorruptions[6].corrupt(t, f.s, f.runID, f.stepID, *f.bound) // damaged-target-ref-name

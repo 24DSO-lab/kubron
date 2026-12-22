@@ -27,10 +27,9 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 	id := "plan-" + fixtureID
 	// Build the ordinary base payload first; AutonomousService below upgrades it with
 	// the verified trigger context and complete immutable AutonomousProvenance.
-	previousTriggerKind := pgFixtureTriggerKind
-	pgFixtureTriggerKind = "manual"
+	restore := setPlanFixture(s, func(o *planFixtureOptions) { o.triggerKind = "manual" })
 	base, owner, _ := pgPlanFixture(t, s, id, "audit-"+id)
-	pgFixtureTriggerKind = previousTriggerKind
+	restore()
 	source, actor := pgTriggerSource(t, s, "src-"+fixtureID, 10)
 	source = pgPutTriggerSource(t, s, source, 0, actor)
 	backend := s.TriggerBackend()
@@ -118,7 +117,7 @@ func insertRunFixtureNamed(t *testing.T, s *Store, fixtureID string, withRunBudg
 	var committed plan.Plan
 	var owner plan.OwnerScope
 	var requestDigest string
-	if pgFixtureTriggerKind == plan.TriggerKindAutonomous {
+	if planFixture(s).triggerKind == plan.TriggerKindAutonomous {
 		committed, owner, requestDigest = insertAutonomousRunPlanFixture(t, s, fixtureID, withRunBudgets...)
 	} else {
 		committed, owner, requestDigest = pgPlanFixture(t, s, planID, "audit-plan-"+fixtureID)
@@ -398,6 +397,7 @@ func mustTestDatabaseURL(s *Store) string {
 }
 
 func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
+	t.Parallel()
 	migrations, err := Migrations()
 	if err != nil {
 		t.Fatal(err)
@@ -668,6 +668,7 @@ func TestPostgresExpiredUndispatchedLeaseRecoversBeforeReclaim(t *testing.T) {
 }
 
 func TestPostgresExpiredDispatchedLeaseBecomesUnknownNotPending(t *testing.T) {
+	t.Parallel()
 	s := newControlsStore(t)
 	ctx := context.Background()
 	owner, runID, stepID := insertRunFixture(t, s)
@@ -857,6 +858,7 @@ func TestPostgresTransitionStepRequiresActiveLeaseFence(t *testing.T) {
 }
 
 func TestPostgresListRunsRejectsBrokenStepManifest(t *testing.T) {
+	t.Parallel()
 	s := newTestStore(t, keyString("run-list-integrity"))
 	owner, _, stepID := insertRunFixture(t, s)
 	repo, err := s.RunRepository()
