@@ -67,8 +67,9 @@ type Source struct {
 	KeyID          string                `json:"keyId"`
 	PublicKey      []byte                `json:"publicKey"`
 	AllowedEvents  []EventVersion        `json:"allowedEvents"`
-	// Mappings are server-owned. No event field can add or alter candidates.
-	Mappings           map[string][]ActionCandidate `json:"mappings"`
+	// Mappings and TargetBindings are server-owned. No event field can add or alter either.
+	Mappings       map[string][]ActionCandidate `json:"mappings"`
+	TargetBindings map[string]TargetBinding     `json:"targetBindings"`
 	MaxEventAge        time.Duration                `json:"maxEventAge"`
 	RateLimitPerMinute int                          `json:"rateLimitPerMinute"`
 	State              SourceState                  `json:"state"`
@@ -123,6 +124,11 @@ func (s Source) Validate() error {
 			return ErrInvalid
 		}
 	}
+	for reference, binding := range s.TargetBindings {
+		if !validReference(reference) || !identity.ValidID(binding.SnapshotRef) {
+			return ErrInvalid
+		}
+	}
 	return nil
 }
 
@@ -151,8 +157,14 @@ func seenMappingKey(key string, allowed map[string]bool) bool {
 	return false
 }
 
+// TargetBinding is a server-owned mapping from one opaque source reference to an immutable
+// TargetSnapshot. The referenced snapshot must contain exactly one target when resolved.
+type TargetBinding struct {
+	SnapshotRef string `json:"snapshotRef"`
+}
+
 type TargetReference struct {
-	// Reference is an opaque source-side lookup hint, never a Kubernetes selector.
+	// Reference is an opaque key scoped to its Trigger Source, never a Kubernetes selector.
 	Reference string `json:"reference"`
 }
 
