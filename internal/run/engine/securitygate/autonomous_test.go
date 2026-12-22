@@ -92,13 +92,13 @@ func newAutoHarness(t *testing.T) *autoHarness {
 		APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-1"}
 	dg := func(s string) string { return plan.Digest([]byte(s)) }
 	pl.Autonomous = &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
-		Source:             plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 4, MappingDigest: dg("m")},
-		Trigger:            plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: dg("e")},
-		SourcePrincipal:    plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 4},
-		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 2},
+		Source:                  plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 4, MappingDigest: dg("m")},
+		Trigger:                 plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: dg("e")},
+		SourcePrincipal:         plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 4},
+		ProcessorPrincipal:      plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 2},
 		ProcessingAuthorization: plan.ProcessingAuthorizationProvenance{OperationID: "phase6.autonomous", ActionID: "receipt.process", PrincipalRevision: 2, Grants: []plan.AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
-		Receipt:            plan.ReceiptProvenance{ID: "rcpt-1", Digest: dg("r"), State: "processing", FencingEpoch: 9},
-		DeploymentID:       "deploy-1", Target: target, Action: scaleAction, ActionInputDigest: pl.Operation.Actions[0].InputDigest,
+		Receipt:                 plan.ReceiptProvenance{ID: "rcpt-1", Digest: dg("r"), State: "processing", FencingEpoch: 9},
+		DeploymentID:            "deploy-1", Target: target, Action: scaleAction, ActionInputDigest: pl.Operation.Actions[0].InputDigest,
 		Budgets: []plan.BudgetProvenance{{RuleID: "rule-a", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}},
 		Rollout: &plan.RolloutProvenance{ID: "roll-1", Revision: 6, Stage: "canary", Target: target}}
 	digest, err := plan.PayloadDigest(pl)
