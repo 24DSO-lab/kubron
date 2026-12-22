@@ -10,6 +10,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
@@ -61,8 +63,9 @@ type AutonomousServiceDeps struct {
 	AutonomousCommits AutonomousCommitRepository
 	Catalog           CatalogReader
 	Targets           trigger.TargetResolver
-	Facts             AutonomousFactsResolver
-	Audit             CriticalAudit
+	Facts                    AutonomousFactsResolver
+	ProcessingAuthorization authorization.Evaluator
+	Audit                    CriticalAudit
 	Clock             ServiceClock
 }
 
@@ -74,11 +77,12 @@ type AutonomousService struct {
 	base    *Service
 	auto    AutonomousCommitRepository
 	facts   AutonomousFactsResolver
-	targets trigger.TargetResolver
+	targets          trigger.TargetResolver
+	processingAuthz authorization.Evaluator
 }
 
 func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
-	if d.Drafts == nil || d.Commits == nil || d.AutonomousCommits == nil || d.Catalog == nil || d.Targets == nil || d.Facts == nil || d.Audit == nil {
+	if d.Drafts == nil || d.Commits == nil || d.AutonomousCommits == nil || d.Catalog == nil || d.Targets == nil || d.Facts == nil || d.ProcessingAuthorization == nil || d.Audit == nil {
 		return nil, invalid("autonomous_service_dependencies")
 	}
 	if d.Clock == nil {
@@ -87,7 +91,7 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 	// access is intentionally nil: the interactive Authorizer is never consulted. Authority comes
 	// from the verified processing context and the processor principal of server composition.
 	base := &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, audit: d.Audit, clock: d.Clock}
-	return &AutonomousService{base: base, auto: d.AutonomousCommits, facts: d.Facts, targets: d.Targets}, nil
+	return &AutonomousService{base: base, auto: d.AutonomousCommits, facts: d.Facts, targets: d.Targets, processingAuthz: d.ProcessingAuthorization}, nil
 }
 
 // AutonomousPlanCommand is an internal server-side command. There is no RPC shape for it.
@@ -100,7 +104,7 @@ type AutonomousPlanCommand struct {
 
 func (c AutonomousPlanCommand) validate() error {
 	r := c.Processing.Receipt()
-	if c.Owner.Validate() != nil || c.Processor.validate() != nil || r.ValidateSnapshot() != nil ||
+	if c.Owner.Validate() != nil || c.Processor.validate() != nil || c.Processor.Kind != string(identity.PrincipalService) || r.ValidateSnapshot() != nil ||
 		r.State != trigger.ReceiptProcessing || r.FencingEpoch == 0 || r.FencingEpoch != c.Processing.FencingEpoch() ||
 		r.OrganizationID != c.Owner.OrganizationID || r.ID != trigger.ReceiptID(r.OrganizationID, r.SourceID, r.TriggerID) ||
 		c.Processing.MappingDigest() != r.MappingDigest {
@@ -157,6 +161,23 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 		return Plan{}, normalize(err)
 	}
 	if err := checkFactsAgainstProcessing(facts, c, exactTarget); err != nil {
+		return Plan{}, err
+	}
+	// Facts resolution captures the Organization fence before authorization. Every Grant,
+	// Delegation and technical-identity mutation advances that same fence. The commit compares
+	// this snapshot while holding the fence FOR UPDATE, closing revocation races between this
+	// fresh Evaluator decision and the durable Plan insert.
+	if facts.Revisions.FenceDomain != "organization" || facts.Revisions.FenceRevision == 0 {
+		return Plan{}, ErrUnavailable
+	}
+	processor := identity.PrincipalRef{
+		Kind: identity.PrincipalService, ID: c.Processor.ID, OrgID: owner.OrganizationID,
+	}
+	target := authorization.TargetRef{
+		ClusterID: exactTarget.ClusterID, Group: exactTarget.APIGroup, Version: exactTarget.APIVersion,
+		Resource: exactTarget.Resource, Namespace: exactTarget.Namespace, Name: exactTarget.Name, UID: exactTarget.UID,
+	}
+	if _, err := authorization.EvaluatePhase6ProcessingGrant(ctx, s.processingAuthz, processor, owner.OrganizationID, target); err != nil {
 		return Plan{}, err
 	}
 	op, catalogVersion, err := s.base.catalog.NormalizeOperation(ctx, facts.Operation, facts.Inputs)
