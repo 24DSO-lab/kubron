@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"fmt"
 	"strings"
 	"time"
@@ -54,9 +55,43 @@ type EventVersion struct {
 	Version string `json:"version"`
 }
 
+// ActionCandidate is a server-owned, exact Action mapping. CatalogID/Version identify
+// the Action; OperationID/OperationVersion bind it to one exact Operation. InputTemplate
+// is a static JSON object authored in Source configuration. Dynamic payload mappings are
+// intentionally unsupported until the immutable event payload is durably retained.
 type ActionCandidate struct {
-	CatalogID string `json:"catalogId"`
-	Version   uint64 `json:"version"`
+	CatalogID       string          `json:"catalogId"`
+	Version         uint64          `json:"version"`
+	OperationID     string          `json:"operationId,omitempty"`
+	OperationVersion uint64         `json:"operationVersion,omitempty"`
+	InputTemplate   json.RawMessage `json:"inputTemplate,omitempty"`
+}
+
+// HasStaticPlanMapping reports whether this legacy candidate carries a complete exact
+// Operation/Action reference and a static input object. Legacy candidates remain readable
+// for compatibility but are not executable by the Autonomous Plan path.
+func (c ActionCandidate) HasStaticPlanMapping() bool {
+	if !validToken(c.CatalogID, 128) || c.Version == 0 ||
+		!validToken(c.OperationID, 128) || c.OperationVersion == 0 ||
+		len(c.InputTemplate) == 0 || !json.Valid(c.InputTemplate) {
+		return false
+	}
+	dec := json.NewDecoder(strings.NewReader(string(c.InputTemplate)))
+	var object map[string]json.RawMessage
+	if err := dec.Decode(&object); err != nil || object == nil {
+		return false
+	}
+	var extra any
+	return dec.Decode(&extra) == io.EOF
+}
+
+// StaticInputs returns a defensive copy of the server-authored JSON object. It never
+// reads Trigger Event fields and never performs implicit coercion or expression evaluation.
+func (c ActionCandidate) StaticInputs() (json.RawMessage, error) {
+	if !c.HasStaticPlanMapping() {
+		return nil, ErrInvalid
+	}
+	return append(json.RawMessage(nil), c.InputTemplate...), nil
 }
 
 type Source struct {
@@ -113,6 +148,13 @@ func (s Source) Validate() error {
 			ids := map[string]bool{}
 			for _, c := range candidates {
 				if !validToken(c.CatalogID, 128) || c.Version == 0 || ids[c.CatalogID] {
+					return ErrInvalid
+				}
+				// Exact Plan mappings are all-or-nothing. Older Source documents may
+				// still contain the legacy pair, but the Autonomous processor rejects
+				// those candidates because they do not specify an Operation/input.
+				exact := c.OperationID != "" || c.OperationVersion != 0 || len(c.InputTemplate) != 0
+				if exact && !c.HasStaticPlanMapping() {
 					return ErrInvalid
 				}
 				ids[c.CatalogID] = true
