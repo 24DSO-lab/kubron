@@ -72,7 +72,7 @@ func discover(ctx context.Context, hc *http.Client, c Connection) (provider, err
 	}
 	endpoint := p.Endpoint()
 	if p.Claims(&extra) != nil || !httpsURL(endpoint.AuthURL) || !httpsURL(endpoint.TokenURL) ||
-		(len(extra.PKCE) > 0 && !slices.Contains(extra.PKCE, "S256")) {
+		(len(extra.PKCE) == 0 || !slices.Contains(extra.PKCE, "S256")) {
 		return provider{}, ErrSignInFailed
 	}
 	if !httpsURL(extra.Revocation) {
