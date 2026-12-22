@@ -53,23 +53,28 @@ runs:
           "http://azure.archive.ubuntu.com/ubuntu"
           "http://archive.ubuntu.com/ubuntu"
           "http://de.archive.ubuntu.com/ubuntu"
+          "http://mirror://mirrors.ubuntu.com/mirrors.txt"
         )
         downloaded=0
-        for attempt in 1 2 3; do
-          limit=200; [ "$attempt" = 3 ] && limit=300
+        # Сначала обновим индекс пакетов, иначе apt-get install не найдёт пакеты,
+        # даже если зеркало доступно. Если индекс старый — не страшно, ключевые
+        # пакеты обычно есть в кэше образа.
+        sudo timeout 180 apt-get update || true
+        for attempt in 1 2 3 4; do
+          limit=300; [ "$attempt" = 4 ] && limit=600
           mirror="${mirrors[$((attempt - 1))]}"
           if [ "$attempt" -gt 1 ]; then
             # Зеркало раннера бывает медленным или недоступным: пробуем следующее из списка
             sudo sed -i "s#http://[a-z0-9.]*archive.ubuntu.com/ubuntu#${mirror}#g" \
               /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list 2>/dev/null || true
+            sudo timeout 180 apt-get update || true
           fi
           if sudo timeout "$limit" apt-get install --download-only "${opts[@]}" $pkgs; then
             downloaded=1
             break
           fi
-          echo "::warning::Скачивание пакетов, попытка $attempt из 3 (зеркало $mirror): ошибка или таймаут (${limit} с)"
-          [ "$attempt" = 3 ] && break
-          sudo timeout 120 apt-get update || true
+          echo "::warning::Скачивание пакетов, попытка $attempt из 4 (зеркало $mirror): ошибка или таймаут (${limit} с)"
+          [ "$attempt" = 4 ] && break
         done
         if [ "$downloaded" != 1 ]; then
           echo "::error::Не удалось скачать $pkgs за три попытки"
