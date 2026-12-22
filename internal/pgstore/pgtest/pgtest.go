@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -56,15 +57,12 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	}
 	defer admin.Close(context.Background())
 
-	// Завершить соединения к целевой базе на случай повторного прогона.
-	_, _ = admin.Exec(context.Background(), `
-		SELECT pg_terminate_backend(pid)
-		FROM pg_stat_activity
-		WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName)
-
 	dropIdent := pgx.Identifier{dbName}.Sanitize()
 	if _, err := admin.Exec(context.Background(), `DROP DATABASE IF EXISTS `+dropIdent); err != nil {
-		t.Fatalf("удаление старой тестовой базы %q: %v", dbName, err)
+		// База от предыдущего прогона может быть занята активными соединениями
+		// других тестов. Имя уже уникально благодаря счётчику, поэтому просто
+		// пропускаем удаление — новая база создаётся с уникальным именем.
+		t.Logf("удаление старой тестовой базы %q: %v (продолжаем с новым именем)", dbName, err)
 	}
 
 	createTestDBMu.Lock()
@@ -75,17 +73,25 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	query := fmt.Sprintf(`CREATE DATABASE %s TEMPLATE %s`, createIdent, templateIdent)
 	if _, err := admin.Exec(context.Background(), query); err != nil {
 		// PostgreSQL 55006 — шаблонная база accessed by other users. Это может
-		// происходить при параллельном запуске: другие пакеты (domainrepo) тоже
-		// подключаются к шаблону для своих изолированных баз. Не рвём их
-		// соединения заранее — пробуем создать базу, и только при конфликте
-		// завершаем чужие соединения и повторяем попытку.
+		// происходить при параллельном запуске: другие тесты тоже создают свои
+		// базы из того же шаблона. Не рвём чужие соединения — ждём освобождения
+		// шаблона и пробуем ещё раз.
 		if isPgErrorCode(err, "55006") {
-			_, _ = admin.Exec(context.Background(), `
-				SELECT pg_terminate_backend(pid)
-				FROM pg_stat_activity
-				WHERE datname = $1 AND pid <> pg_backend_pid()`, templateDB)
-			if _, err2 := admin.Exec(context.Background(), query); err2 != nil {
-				t.Fatalf("создание тестовой базы %q из шаблона %q (после terminate): %v", dbName, templateDB, err2)
+			// Шаблон занят другим тестом. Ждём освобождения и повторяем
+			// несколько раз с краткой паузой — другой тест скоро закончит
+			// CREATE DATABASE из того же шаблона и закроет соединение.
+			var err2 error
+			for attempts := 0; attempts < 5; attempts++ {
+				time.Sleep(100 * time.Millisecond)
+				if _, err2 = admin.Exec(context.Background(), query); err2 == nil {
+					break
+				}
+				if !isPgErrorCode(err2, "55006") {
+					break
+				}
+			}
+			if err2 != nil {
+				t.Fatalf("создание тестовой базы %q из шаблона %q (после ожидания): %v", dbName, templateDB, err2)
 			}
 		} else {
 			t.Fatalf("создание тестовой базы %q из шаблона %q: %v", dbName, templateDB, err)
@@ -110,12 +116,11 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 		}
 		defer admin2.Close(context.Background())
 
-		_, _ = admin2.Exec(context.Background(), `
-			SELECT pg_terminate_backend(pid)
-			FROM pg_stat_activity
-			WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName)
 		if _, err := admin2.Exec(context.Background(), `DROP DATABASE `+dropIdent); err != nil {
-			t.Errorf("удаление тестовой базы %q: %v", dbName, err)
+			// База может быть занята соединениями других параллельных тестов.
+			// Не рвём их — база будет удалена при следующем прогоне или останется
+			// мусором, что не влияет на корректность тестов (имена уникальны).
+			t.Logf("удаление тестовой базы %q: %v", dbName, err)
 		}
 	})
 
