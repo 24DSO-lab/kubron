@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"reflect"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -84,7 +85,8 @@ func (r CreateRunRequest) Validate() error {
 	}
 	if r.Autonomous != nil && (r.Plan.Payload.Autonomous == nil ||
 		r.Autonomous.Processor != r.Plan.Payload.Autonomous.ProcessorPrincipal ||
-		r.Autonomous.ProcessingAuthorization.Validate(r.Autonomous.Processor) != nil) {
+		r.Autonomous.ProcessingAuthorization.Validate(r.Autonomous.Processor) != nil ||
+		!reflect.DeepEqual(r.Autonomous.ProcessingAuthorization, r.Plan.Payload.Autonomous.ProcessingAuthorization)) {
 		return ErrPlanMismatch
 	}
 	var expectedDigest Digest
