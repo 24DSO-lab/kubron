@@ -1348,15 +1348,15 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 	}
 	var processorRevision int64
 	var processorState, processorOwnerKind, processorOwnerTeam, processorAuditID string
-	err := tx.QueryRow(ctx, `SELECT revision,state,owner_kind,owner_team_id,document->>'LastAuditEventID'
+	processorErr := tx.QueryRow(ctx, `SELECT revision,state,owner_kind,owner_team_id,document->>'LastAuditEventID'
 		FROM technical_identities
 		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
 		FOR SHARE`, processor.ID, receipt.OrganizationID).Scan(
 		&processorRevision, &processorState, &processorOwnerKind, &processorOwnerTeam, &processorAuditID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(processorErr, pgx.ErrNoRows) {
 		return plan.ErrForbidden
 	}
-	if err != nil {
+	if processorErr != nil {
 		return plan.ErrUnavailable
 	}
 	if processorRevision <= 0 || uint64(processorRevision) != processor.Revision ||
