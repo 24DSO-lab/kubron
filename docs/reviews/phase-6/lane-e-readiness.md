@@ -1180,3 +1180,28 @@ This section supersedes the Run-level Budget blocker recorded in section 15.15.
   locally because the source archive does not include vendor dependencies and the Go module proxy
   is unreachable from this environment. No Actions CI run is attached to the latest ref update;
   no full-suite pass is claimed.
+
+## Working-branch re-audit — 2026-12-22 (PR #413)
+
+- Working branch: `phase6/lane-e-f-completion`
+- Audited HEAD: `9831265ede18b9ff15f31b6e177df4917b86527c`
+- Base: `refactor` at `0ff2e755c620a2f88cda5a7c2c43f499cb83054a`; comparison is 46 commits ahead, 0 behind.
+- PR: [#413](https://github.com/24DSO-lab/kubron/pull/413), open and mergeable.
+- CI evidence for this HEAD: GitHub Actions `CI`, `CodeQL`, and `E2E (Firefox, CSP)` completed successfully. This confirms the branch checks; it does not satisfy the remaining Phase 6 runtime acceptance criteria.
+
+### Reconfirmed production blockers
+
+| Area | Current fact on the working branch | Safe next step |
+|---|---|---|
+| Target resolution | `trigger.TargetReference` contains only an opaque `Reference`; `trigger.TargetResolver` is an interface with no production implementation. The Source mapping maps EventType/EventVersion to Action candidates, not to a target/catalog record. | Lane A + architect must freeze how an opaque reference resolves to one server-owned target/catalog identity. It must not be interpreted as a Kubernetes selector or trusted scope. |
+| Autonomous Plan facts | `plan.AutonomousFactsResolver` and `AutonomousService` exist, but no production resolver composes fresh target, identity, authorization, Policy/Profile/Binding, Budget and Time Window facts. | Lane A supplies the target-resolution contract/port; Lane E composes only the already-owned server facts and existing repositories after those inputs are concrete. |
+| Autonomous Run verification | `run.AutonomousProcessingVerifier` is an interface; no production implementation is wired. | Lane E must implement it against the existing Trigger backend and authoritative processor-principal state, preserving tenant and receipt fencing. |
+| Receipt processing | `cmd/kubron-server/main.go` still has a nil `trigger.ReceiptProcessor` placeholder; ingress and inbox job remain disabled intentionally. | Keep disabled until the real Plan/Run composition and transaction contracts are available. No permissive processor or synthetic handoff. |
+| Autonomous dispatch evidence | `webphase6.NewRunRuntimeComposition` deliberately supplies `AutonomousEvidence: nil`. | Do not fill this from trigger/request/UI data. Compose only from authoritative Lane A–D facts and the existing SecurityGate contract. |
+| Run/Step read DTOs | Domain repositories provide tenant-scoped reads, but no approved Phase 6 observation DTO/API contract is present. Implementation Contract §5.2 assigns Run/Step read DTOs to Lane D and API composition to Lane E. | Lane D must freeze the safe DTO/provenance fields and error semantics before Lane E exposes routes or Lane F consumes them. |
+
+### Contract boundary requiring an owner decision
+
+The current signed event carries an opaque target hint, but the Source registry has no target mapping and the existing Action mapping cannot safely double as one. Choosing whether the hint resolves through an existing Target Group/catalog record or a separately versioned source-owned target binding changes the trusted event-to-target contract and potentially Source revision/storage semantics. This is not a local implementation detail. Do not invent a mapping, infer a Kubernetes object from the hint, or add a new schema/endpoint until the architect and Lane A owner settle that contract.
+
+No active migration was added or changed by this re-audit. The production Action allowlist remains empty. Trigger ingress remains fail-closed and disabled until all production dependencies are composed.
