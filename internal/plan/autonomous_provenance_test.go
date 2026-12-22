@@ -165,18 +165,18 @@ func TestAutonomousEffectiveConstraintFieldsAreDigestBound(t *testing.T) {
 func TestAutonomousProvenanceFieldsAreDigestBound(t *testing.T) {
 	base, _ := PayloadDigest(validAutonomousPayload())
 	mutations := map[string]func(*Payload){
-		"source revision":     func(p *Payload) { p.Autonomous.Source.Revision++ },
-		"mapping digest":      func(p *Payload) { p.Autonomous.Source.MappingDigest = Digest([]byte("other")) },
-		"payload digest":      func(p *Payload) { p.Autonomous.Trigger.PayloadDigest = Digest([]byte("other")) },
-		"observed at":         func(p *Payload) { p.Autonomous.Trigger.ObservedAt = p.Autonomous.Trigger.ObservedAt.Add(time.Second) },
-		"source principal":    func(p *Payload) { p.Autonomous.SourcePrincipal.Revision++ },
+		"source revision":  func(p *Payload) { p.Autonomous.Source.Revision++ },
+		"mapping digest":   func(p *Payload) { p.Autonomous.Source.MappingDigest = Digest([]byte("other")) },
+		"payload digest":   func(p *Payload) { p.Autonomous.Trigger.PayloadDigest = Digest([]byte("other")) },
+		"observed at":      func(p *Payload) { p.Autonomous.Trigger.ObservedAt = p.Autonomous.Trigger.ObservedAt.Add(time.Second) },
+		"source principal": func(p *Payload) { p.Autonomous.SourcePrincipal.Revision++ },
 		"processor principal": func(p *Payload) {
 			p.Autonomous.ProcessorPrincipal.Revision++
 			p.Autonomous.ProcessingAuthorization.PrincipalRevision++
 		},
-		"receipt digest":      func(p *Payload) { p.Autonomous.Receipt.Digest = Digest([]byte("other")) },
-		"fencing epoch":       func(p *Payload) { p.Autonomous.Receipt.FencingEpoch++ },
-		"deployment":          func(p *Payload) { p.Autonomous.DeploymentID = "deploy-2" },
+		"receipt digest": func(p *Payload) { p.Autonomous.Receipt.Digest = Digest([]byte("other")) },
+		"fencing epoch":  func(p *Payload) { p.Autonomous.Receipt.FencingEpoch++ },
+		"deployment":     func(p *Payload) { p.Autonomous.DeploymentID = "deploy-2" },
 		"target uid": func(p *Payload) {
 			p.Autonomous.Target.UID = "uid-2"
 			p.Autonomous.Rollout.Target.UID = "uid-2"
