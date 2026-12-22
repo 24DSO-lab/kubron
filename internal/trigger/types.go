@@ -60,11 +60,11 @@ type EventVersion struct {
 // is a static JSON object authored in Source configuration. Dynamic payload mappings are
 // intentionally unsupported until the immutable event payload is durably retained.
 type ActionCandidate struct {
-	CatalogID       string          `json:"catalogId"`
-	Version         uint64          `json:"version"`
-	OperationID     string          `json:"operationId,omitempty"`
-	OperationVersion uint64         `json:"operationVersion,omitempty"`
-	InputTemplate   json.RawMessage `json:"inputTemplate,omitempty"`
+	CatalogID        string          `json:"catalogId"`
+	Version          uint64          `json:"version"`
+	OperationID      string          `json:"operationId,omitempty"`
+	OperationVersion uint64          `json:"operationVersion,omitempty"`
+	InputTemplate    json.RawMessage `json:"inputTemplate,omitempty"`
 }
 
 // HasStaticPlanMapping reports whether this legacy candidate carries a complete exact
