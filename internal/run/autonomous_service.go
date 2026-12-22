@@ -160,10 +160,12 @@ func NewAutonomousRunService(d AutonomousRunServiceDeps) (*AutonomousRunService,
 		d.NewID = NewID
 	}
 	principals := make(map[string]string, len(d.ProcessorPrincipals))
+	seenProcessorIDs := make(map[string]bool, len(d.ProcessorPrincipals))
 	for organizationID, principalID := range d.ProcessorPrincipals {
-		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) {
+		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) || seenProcessorIDs[principalID] {
 			return nil, ErrInvalid
 		}
+		seenProcessorIDs[principalID] = true
 		principals[organizationID] = principalID
 	}
 	return &AutonomousRunService{
