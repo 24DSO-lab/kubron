@@ -68,16 +68,16 @@ type Source struct {
 	PublicKey      []byte                `json:"publicKey"`
 	AllowedEvents  []EventVersion        `json:"allowedEvents"`
 	// Mappings and TargetBindings are server-owned. No event field can add or alter either.
-	Mappings            map[string][]ActionCandidate `json:"mappings"`
-	TargetBindings      map[string]TargetBinding     `json:"targetBindings"`
-	MaxEventAge         time.Duration                `json:"maxEventAge"`
-	RateLimitPerMinute  int                          `json:"rateLimitPerMinute"`
-	State               SourceState                  `json:"state"`
-	Revision            uint64                       `json:"revision"`
-	CreatedAt           time.Time                    `json:"createdAt"`
-	UpdatedAt           time.Time                    `json:"updatedAt"`
-	MutationID          string                       `json:"mutationId"`
-	LastAuditEventID    string                       `json:"lastAuditEventId"`
+	Mappings           map[string][]ActionCandidate `json:"mappings"`
+	TargetBindings     map[string]TargetBinding     `json:"targetBindings"`
+	MaxEventAge        time.Duration                `json:"maxEventAge"`
+	RateLimitPerMinute int                          `json:"rateLimitPerMinute"`
+	State              SourceState                  `json:"state"`
+	Revision           uint64                       `json:"revision"`
+	CreatedAt          time.Time                    `json:"createdAt"`
+	UpdatedAt          time.Time                    `json:"updatedAt"`
+	MutationID         string                       `json:"mutationId"`
+	LastAuditEventID   string                       `json:"lastAuditEventId"`
 }
 
 func (s Source) Validate() error {
@@ -319,13 +319,13 @@ type Ingress struct {
 // exact source/mapping provenance. It intentionally does not expose Source maps,
 // credentials, public keys, or mutable registry objects.
 type ProcessingContext struct {
-	trigger        Trigger
-	receipt        Receipt
-	principal      identity.PrincipalRef
-	mapping        []ActionCandidate
+	trigger       Trigger
+	receipt       Receipt
+	principal     identity.PrincipalRef
+	mapping       []ActionCandidate
 	targetBindings map[string]TargetBinding
-	mappingDigest  string
-	fencingEpoch   uint64
+	mappingDigest string
+	fencingEpoch  uint64
 }
 
 func (c ProcessingContext) Trigger() Trigger                       { return c.trigger }
