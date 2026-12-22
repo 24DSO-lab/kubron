@@ -253,7 +253,6 @@ func TestDispatchBoundaryObserveOnlyAutonomousWithoutDecisionIsDenied(t *testing
 }
 
 func TestDispatchBoundaryLegacyTransitionStillRefusesRolloutBoundDispatch(t *testing.T) {
-	t.Parallel()
 	// The generic TransitionStep API must keep refusing rollout-bound dispatch; only the
 	// atomic boundary (which runs GuardDispatchTx in the same tx) may cross it.
 	TestPostgresRolloutBoundRunCannotCrossDispatchBoundaryWithoutGuard(t)
