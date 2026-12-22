@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -31,8 +32,8 @@ const (
 
 const maxResponse = 4 << 20
 
-// newIdempotencyKey creates a fresh opaque key for each mutation. Lane E requires
-// this header for every POST; the raw key is never logged or persisted.
+// newIdempotencyKey creates an opaque key for one logical mutation command.
+// The key is retained in the in-memory session until same-key readback proves an outcome.
 func newIdempotencyKey() (string, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -41,11 +42,64 @@ func newIdempotencyKey() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
+// commandFingerprint binds a pending key to the complete logical command without storing its
+// potentially sensitive body in logs or in any persistent Desktop settings.
+func commandFingerprint(command any) string {
+	data, err := json.Marshal(command)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// beginCommand returns the existing key for an unresolved identical command. A different
+// command against the same resource is blocked until the previous command is resolved.
+func (b *Bridge) beginCommand(s *session, scope, fingerprint string) (string, bool, string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.session != s {
+		return "", false, ResultUnavailable
+	}
+	if s.pending == nil {
+		s.pending = make(map[string]pendingCommand)
+	}
+	if pending, ok := s.pending[scope]; ok {
+		if pending.fingerprint != fingerprint {
+			return "", true, ResultUnknown
+		}
+		return pending.key, true, ""
+	}
+	key, err := newIdempotencyKey()
+	if err != nil {
+		return "", false, ResultUnavailable
+	}
+	s.pending[scope] = pendingCommand{key: key, fingerprint: fingerprint}
+	return key, false, ""
+}
+
+func (b *Bridge) resolveCommand(s *session, scope, key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.session != s {
+		return
+	}
+	if pending, ok := s.pending[scope]; ok && pending.key == key {
+		delete(s.pending, scope)
+	}
+}
+
 // call выполняет один запрос к документированному маршруту Lane E.
 //
 // Чтение после 401 повторяется один раз с обновлённым token. Изменение не повторяется никогда:
 // сбой после возможной отправки даёт ResultUnknown.
 func (b *Bridge) call(method, path string, query url.Values, in, out any) (string, error) {
+	return b.callWithKey(method, path, query, in, out, "")
+}
+
+// callWithKey performs exactly one HTTP request. A mutation key is supplied by its logical
+// command owner; this transport helper never invents or rotates idempotency keys.
+func (b *Bridge) callWithKey(method, path string, query url.Values, in, out any, idempotencyKey string) (string, error) {
 	s, err := b.current()
 	if err != nil {
 		return "", err
@@ -60,12 +114,8 @@ func (b *Bridge) call(method, path string, query url.Values, in, out any) (strin
 	if mutation && !verified {
 		return ResultUnverified, nil
 	}
-	idempotencyKey := ""
-	if mutation {
-		idempotencyKey, err = newIdempotencyKey()
-		if err != nil {
-			return ResultUnavailable, nil
-		}
+	if mutation && idempotencyKey == "" {
+		return ResultInvalid, nil
 	}
 	var body []byte
 	if in != nil {
@@ -98,7 +148,7 @@ func (b *Bridge) call(method, path string, query url.Values, in, out any) (strin
 		}
 		req.Header.Set("Authorization", "Bearer "+access)
 		req.Header.Set("Accept", "application/json")
-		if mutation {
+		if idempotencyKey != "" {
 			req.Header.Set("Idempotency-Key", idempotencyKey)
 		}
 		if in != nil {
@@ -110,6 +160,9 @@ func (b *Bridge) call(method, path string, query url.Values, in, out any) (strin
 		}
 		resp, err := b.http.Do(req)
 		if err != nil {
+			if idempotencyKey != "" && !mutation {
+				return ResultUnknown, nil
+			}
 			return failed, nil
 		}
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
@@ -133,16 +186,23 @@ func (b *Bridge) call(method, path string, query url.Values, in, out any) (strin
 			}
 			return ResultRejected, nil
 		case http.StatusForbidden:
+			if idempotencyKey != "" && !mutation { return ResultUnknown, nil }
 			return ResultForbidden, nil
 		case http.StatusNotFound:
+			if idempotencyKey != "" && !mutation { return ResultUnknown, nil }
 			return ResultNotFound, nil
 		case http.StatusBadRequest, http.StatusMethodNotAllowed:
+			if idempotencyKey != "" && !mutation { return ResultUnknown, nil }
 			return ResultInvalid, nil
 		case http.StatusConflict:
 			return ResultConflict, nil
 		case http.StatusTooManyRequests:
 			return ResultRateLimited, nil
-		default: // 5xx, редиректы и неизвестные коды
+		case http.StatusAccepted, http.StatusServiceUnavailable:
+			if idempotencyKey != "" && !mutation { return ResultUnknown, nil }
+			return failed, nil
+		default: // 5xx, redirects and unknown codes
+			if idempotencyKey != "" && !mutation && (resp.StatusCode >= 500 || resp.StatusCode >= 300) { return ResultUnknown, nil }
 			return failed, nil
 		}
 	}
