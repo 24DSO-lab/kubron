@@ -163,13 +163,13 @@ func autonomousPayload(base plan.Payload) plan.Payload {
 		APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-1"}
 	digest := func(s string) string { return plan.Digest([]byte(s)) }
 	p.Autonomous = &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
-		Source:             plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 1, MappingDigest: digest("m")},
-		Trigger:            plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: digest("e")},
-		SourcePrincipal:    plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 1},
-		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 1},
+		Source:                  plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 1, MappingDigest: digest("m")},
+		Trigger:                 plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: digest("e")},
+		SourcePrincipal:         plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 1},
+		ProcessorPrincipal:      plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 1},
 		ProcessingAuthorization: plan.ProcessingAuthorizationProvenance{OperationID: "phase6.autonomous", ActionID: "receipt.process", PrincipalRevision: 1, Grants: []plan.AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
-		Receipt:            plan.ReceiptProvenance{ID: "rcpt-1", Digest: digest("r"), State: "processing", FencingEpoch: 1},
-		DeploymentID:       "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
+		Receipt:                 plan.ReceiptProvenance{ID: "rcpt-1", Digest: digest("r"), State: "processing", FencingEpoch: 1},
+		DeploymentID:            "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
 		Budgets: []plan.BudgetProvenance{{RuleID: "rule-a", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}}}
 	return p
 }
