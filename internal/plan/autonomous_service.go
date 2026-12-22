@@ -58,16 +58,16 @@ type AutonomousCommitRepository interface {
 }
 
 type AutonomousServiceDeps struct {
-	Drafts            DraftRepository
-	Commits           CommitRepository
-	AutonomousCommits AutonomousCommitRepository
-	Catalog           CatalogReader
-	Targets           trigger.TargetResolver
-	Facts                    AutonomousFactsResolver
+	Drafts                  DraftRepository
+	Commits                 CommitRepository
+	AutonomousCommits       AutonomousCommitRepository
+	Catalog                 CatalogReader
+	Targets                 trigger.TargetResolver
+	Facts                   AutonomousFactsResolver
 	ProcessingAuthorization authorization.Evaluator
-	ProcessorPrincipals      map[string]string
-	Audit                    CriticalAudit
-	Clock             ServiceClock
+	ProcessorPrincipals     map[string]string
+	Audit                   CriticalAudit
+	Clock                   ServiceClock
 }
 
 // AutonomousService creates Autonomous Plans through the same Draft → Commit pipeline as
@@ -75,11 +75,11 @@ type AutonomousServiceDeps struct {
 // canonicalization, approval binding, revision vector, expiry, idempotency and Critical Audit.
 // It adds only the trusted source of facts and the transaction-bound provenance check.
 type AutonomousService struct {
-	base    *Service
-	auto    AutonomousCommitRepository
-	facts   AutonomousFactsResolver
-	targets          trigger.TargetResolver
-	processingAuthz authorization.Evaluator
+	base                *Service
+	auto                AutonomousCommitRepository
+	facts               AutonomousFactsResolver
+	targets             trigger.TargetResolver
+	processingAuthz     authorization.Evaluator
 	processorPrincipals map[string]string
 }
 
