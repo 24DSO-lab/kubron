@@ -62,9 +62,9 @@ type harness struct {
 	refresh  int
 	revoked  int
 	grantErr bool
-	pkceMethods []string
-	omitPKCE bool
-	badDiscovery bool
+	pkceMethods        []string
+	omitPKCE           bool
+	badDiscovery       bool
 	lastIdempotencyKey string
 	posts    int
 	gets     int
