@@ -9,8 +9,8 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
@@ -32,9 +32,9 @@ type autonomousIdentityReader interface {
 // RunRepository repeats the security-critical checks under its Organization fence and
 // row locks in the same transaction that persists Run, Steps and Budget reservations.
 type PostgresAutonomousProcessingVerifier struct {
-	receipts           autonomousReceiptReader
-	sources            autonomousSourceReader
-	identities         autonomousIdentityReader
+	receipts            autonomousReceiptReader
+	sources             autonomousSourceReader
+	identities          autonomousIdentityReader
 	processorPrincipals map[string]string
 }
 
@@ -143,8 +143,8 @@ func (v *PostgresAutonomousProcessingVerifier) VerifyProcessing(ctx context.Cont
 		Owner: owner, TriggerID: receipt.TriggerID, SourceID: source.ID, SourceType: source.SourceType,
 		SourceEnabled: true, SourceRevision: source.Revision, MappingDigest: mappingDigest,
 		ReceiptID: receipt.ID, ReceiptDigest: receiptDigest, ReceiptState: string(receipt.State),
-		FencingEpoch: receipt.FencingEpoch,
-		Processor: plan.PrincipalProvenance{Kind: string(processor.Ref.Kind), ID: processor.Ref.ID, Revision: processor.Revision},
+		FencingEpoch:        receipt.FencingEpoch,
+		Processor:           plan.PrincipalProvenance{Kind: string(processor.Ref.Kind), ID: processor.Ref.ID, Revision: processor.Revision},
 		ProcessorAuthorized: true,
 	}, nil
 }
