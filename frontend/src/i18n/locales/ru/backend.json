@@ -1530,5 +1530,12 @@
   "aServerSignInIsAlreadyInProgress": "вход на сервер уже выполняется",
   "serverSignInFailed": "не удалось войти на сервер",
   "serverSignInIsRequired": "требуется вход на сервер",
-  "serverOrIdentityProviderIsUnavailable": "сервер или поставщик входа недоступен"
+  "serverOrIdentityProviderIsUnavailable": "сервер или поставщик входа недоступен",
+  "phase6ProcessorPrincipalsEntriesMustBeOrganizationServicePrincipal": "Элементы KUBRON_PHASE6_PROCESSOR_PRINCIPALS должны иметь формат organization=service-principal",
+  "phase6ProcessorPrincipalsContainsInvalidOrganizationOrServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS содержит некорректный ID Organization или ServicePrincipal",
+  "phase6ProcessorPrincipalsContainsDuplicateOrganization": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS содержит повторяющуюся Organization",
+  "phase6ProcessorPrincipalsRequiresDistinctServicePrincipal": "Для каждой Organization в KUBRON_PHASE6_PROCESSOR_PRINCIPALS нужен отдельный ServicePrincipal",
+  "phase6ProcessorPrincipalsMaximumOrganizations": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS может содержать не более 100 Organizations",
+  "phase6ProcessorPrincipalsMustMapDistinctValidIDs": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS должен сопоставлять каждую Organization с отдельным корректным ID ServicePrincipal",
+  "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Авторизация процессора Phase 6 требует PostgreSQL identity, grants и Critical Audit"
 }
