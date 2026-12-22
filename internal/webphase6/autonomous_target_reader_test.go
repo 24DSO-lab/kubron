@@ -82,7 +82,7 @@ func autonomousPrincipalReaderFixture(t *testing.T, object *unstructured.Unstruc
 		LastMutationID: "binding-mutation", LastAuditEventID: "binding-audit",
 	}
 	meta := credential.Meta{
-		Key: credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: binding.ID},
+		Key:  credential.Key{ClusterID: "cluster-1", Scope: credential.ScopePrincipal, Principal: principal, BindingID: binding.ID},
 		Kind: credential.KindOIDC, Version: 7, KeyID: "master-key", EncFormat: credential.EncEnvelopeV1,
 		LastAuditEventID: "credential-audit", UpdatedAt: now,
 	}
@@ -103,9 +103,9 @@ func autonomousPrincipalReaderFixture(t *testing.T, object *unstructured.Unstruc
 		}}, nil
 	}
 	reader, err := NewPlanBoundPrincipalTargetReader(PlanBoundPrincipalTargetReaderDeps{
-		Identities: autonomousIdentityReaderStub{current: current, binding: binding},
+		Identities:  autonomousIdentityReaderStub{current: current, binding: binding},
 		Credentials: autonomousCredentialReaderStub{metas: []credential.Meta{meta}},
-		Broker: &credential.Service{}, Connections: manager, BuildPlan: planBuilder, Timeout: 2 * time.Second,
+		Broker:      &credential.Service{}, Connections: manager, BuildPlan: planBuilder, Timeout: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestPlanBoundPrincipalTargetReaderFailsClosedOnIdentityAndCredentialFailure
 	}
 	base := reader
 	reader = &PlanBoundPrincipalTargetReader{
-		identities: autonomousIdentityReaderStub{resolveErr: identity.ErrUnavailable},
+		identities:  autonomousIdentityReaderStub{resolveErr: identity.ErrUnavailable},
 		credentials: base.credentials, broker: base.broker, connections: base.connections,
 		buildPlan: base.buildPlan, timeout: base.timeout,
 	}
@@ -180,7 +180,6 @@ func TestPlanBoundPrincipalTargetReaderFailsClosedOnIdentityAndCredentialFailure
 		t.Fatalf("credential audit outage error = %v, want ErrUnavailable", err)
 	}
 }
-
 
 func TestPlanBoundPrincipalTargetReaderRejectsPrincipalRevisionAfterReceipt(t *testing.T) {
 	reader, _, principal := autonomousPrincipalReaderFixture(t, autonomousDeploymentObject("uid-1"))
