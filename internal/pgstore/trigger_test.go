@@ -61,7 +61,10 @@ func pgTriggerSource(t *testing.T, s *Store, id string, rate int) (trigger.Sourc
 		Principal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: principal.Ref.ID, OrgID: s.orgID}, KeyID: "key-" + id, PublicKey: pub,
 		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
 		Mappings:      map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
-		MaxEventAge:   time.Hour, RateLimitPerMinute: rate, State: trigger.SourceEnabled,
+		TargetBindings: map[string]trigger.TargetBinding{
+			"external/deployment/42": {SnapshotRef: "snapshot-" + id},
+		},
+		MaxEventAge: time.Hour, RateLimitPerMinute: rate, State: trigger.SourceEnabled,
 		Revision: 1, CreatedAt: now, UpdatedAt: now,
 		MutationID: "mutation-create-" + id, LastAuditEventID: "audit-create-" + id,
 	}
