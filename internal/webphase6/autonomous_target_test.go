@@ -227,8 +227,6 @@ func autonomousTargetSnapshot(count int) target.TargetSnapshot {
 		ID: "snapshot-1", GroupID: "group-1", GroupRevision: 1, Owner: target.OrganizationOwner("org-1"),
 		RequestedBy: target.Actor{Kind: target.ActorSystem, ID: "autonomous-worker"}, ResolvedAt: now,
 		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner("org-1")}},
-	}
-	for i := 0; i < count; i++ {
 		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: count}},
 	}
 	for i := 0; i < count; i++ {
