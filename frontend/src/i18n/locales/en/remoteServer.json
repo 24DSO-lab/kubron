@@ -1,6 +1,7 @@
 {
   "title": "Kubron Server",
   "subtitle": "Configure and observe server-owned autonomous operations. Nothing runs on this computer.",
+  "resolveUnknown": "Resolve pending command",
   "read": "Read from server",
   "state": "State",
   "revision": "Revision",
