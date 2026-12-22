@@ -96,6 +96,7 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 	}
 	processor, processorActor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-processor-"+fixtureID)
 	pgRecordIdentityCreateOutcome(t, s, processor, processorActor)
+	pgCreateProcessingAuthorization(t, s, processor, processorActor, exactTarget)
 	cmd := plan.AutonomousPlanCommand{
 		Owner: owner, Processing: processing,
 		Processor: plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: processor.Ref.ID, Revision: processor.Revision},
