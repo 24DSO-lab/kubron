@@ -133,7 +133,7 @@ func newAutoEnvLease(t *testing.T, id string, lease time.Duration) *autoEnv {
 	s := newTestStore(t, keyString("auto-"+id))
 	ctx := context.Background()
 	base, owner, _ := pgPlanFixture(t, s, "plan-"+id, "audit-plan-"+id)
-	exactTarget := pgExactTarget(t, s, base.Target.SnapshotRef)
+	exactTarget := pgExactTarget(t, s, base.Payload.Target.SnapshotRef)
 	source, actor := pgTriggerSource(t, s, "src-"+id, 10)
 	source.TargetBindings = map[string]trigger.TargetBinding{"production": {SnapshotRef: exactTarget.SnapshotRef}}
 	source = pgPutTriggerSource(t, s, source, 0, actor)
