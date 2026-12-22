@@ -193,9 +193,36 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 		ClusterID: exactTarget.ClusterID, Group: exactTarget.APIGroup, Version: exactTarget.APIVersion,
 		Resource: exactTarget.Resource, Namespace: exactTarget.Namespace, Name: exactTarget.Name, UID: exactTarget.UID,
 	}
-	if _, err := authorization.EvaluatePhase6ProcessingGrant(ctx, s.processingAuthz, processor, owner.OrganizationID, target); err != nil {
+	processingDecision, err := authorization.EvaluatePhase6ProcessingGrant(ctx, s.processingAuthz, processor, owner.OrganizationID, target)
+	if err != nil {
 		return Plan{}, err
 	}
+	if facts.Autonomous == nil || processingDecision.PrincipalRevision != c.Processor.Revision ||
+		len(processingDecision.GrantIDs) == 0 || len(processingDecision.GrantIDs) != len(processingDecision.GrantRevisions) {
+		return Plan{}, ErrConflict
+	}
+	// Preserve the exact existing Grant/Delegation revisions used by the Evaluator. PostgreSQL
+	// rechecks these records, their expiry and Critical Audit inside the Plan commit transaction.
+	autonomous := *facts.Autonomous
+	processingAuthorization := ProcessingAuthorizationProvenance{
+		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
+		PrincipalRevision: processingDecision.PrincipalRevision,
+	}
+	for i, grantID := range processingDecision.GrantIDs {
+		processingAuthorization.Grants = append(processingAuthorization.Grants, AuthorizationRevision{
+			ID: grantID, Revision: processingDecision.GrantRevisions[i],
+		})
+	}
+	if processingDecision.DelegationID != "" || processingDecision.DelegationRevision != 0 {
+		if processingDecision.DelegationID == "" || processingDecision.DelegationRevision == 0 {
+			return Plan{}, ErrConflict
+		}
+		processingAuthorization.Delegation = &AuthorizationRevision{
+			ID: processingDecision.DelegationID, Revision: processingDecision.DelegationRevision,
+		}
+	}
+	autonomous.ProcessingAuthorization = processingAuthorization.canonical()
+	facts.Autonomous = &autonomous
 	op, catalogVersion, err := s.base.catalog.NormalizeOperation(ctx, facts.Operation, facts.Inputs)
 	if err != nil {
 		return Plan{}, normalize(err)
