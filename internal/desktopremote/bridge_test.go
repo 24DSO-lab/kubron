@@ -53,25 +53,25 @@ func (v *memVault) Delete(k string) {
 
 // harness — тестовый IdP и сервер API на TLS. Это только тестовый двойник: продуктовый код его не содержит.
 type harness struct {
-	t        *testing.T
-	srv      *httptest.Server
-	mu       sync.Mutex
-	audience string
-	expires  int
-	issued   int
-	refresh  int
-	revoked  int
-	grantErr bool
+	t                  *testing.T
+	srv                *httptest.Server
+	mu                 sync.Mutex
+	audience           string
+	expires            int
+	issued             int
+	refresh            int
+	revoked            int
+	grantErr           bool
 	pkceMethods        []string
 	omitPKCE           bool
 	badDiscovery       bool
 	lastIdempotencyKey string
-	posts    int
-	gets     int
-	api      func(w http.ResponseWriter, r *http.Request)
-	user     string
-	bridge   *Bridge
-	vault    *memVault
+	posts              int
+	gets               int
+	api                func(w http.ResponseWriter, r *http.Request)
+	user               string
+	bridge             *Bridge
+	vault              *memVault
 }
 
 func newHarness(t *testing.T) *harness {
