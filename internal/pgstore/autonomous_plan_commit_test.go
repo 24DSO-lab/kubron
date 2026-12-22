@@ -49,7 +49,7 @@ func pgCreateProcessingAuthorization(t *testing.T, s *Store, principal identity.
 		ID: "grant-processing", Principal: principal.Ref, PrincipalRevision: principal.Revision,
 		Actions: []authorization.OperationAction{{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID}},
 		Targets: authorization.TargetScope{OrgID: s.orgID, Objects: []authorization.ObjectRef{object}},
-		State: authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "mutation-processing-grant", LastAuditEventID: "audit-processing-grant",
 	}
 	createdGrant, err := s.AuthorizationBackend().CreateGrant(context.Background(), grant)
@@ -62,9 +62,9 @@ func pgCreateProcessingAuthorization(t *testing.T, s *Store, principal identity.
 	delegation := authorization.Delegation{
 		ID: "delegation-processing", OrgID: s.orgID, OwnerTeamID: s.teamID, ServicePrincipal: principal.Ref,
 		PrincipalRevision: principal.Revision,
-		Actions: []authorization.OperationAction{{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID}},
-		Targets: authorization.TargetScope{OrgID: s.orgID, Objects: []authorization.ObjectRef{object}},
-		State: authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		Actions:           []authorization.OperationAction{{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID}},
+		Targets:           authorization.TargetScope{OrgID: s.orgID, Objects: []authorization.ObjectRef{object}},
+		State:             authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
 		LastMutationID: "mutation-processing-delegation", LastAuditEventID: "audit-processing-delegation",
 	}
 	createdDelegation, err := s.AuthorizationBackend().CreateDelegation(context.Background(), delegation)
@@ -86,7 +86,6 @@ func (allowProcessingEvaluator) EvaluateKubronGrant(_ context.Context, req autho
 	return authorization.GrantDecision{Granted: true, PrincipalRevision: 1, GrantIDs: []string{"grant-processing"}, GrantRevisions: []uint64{1},
 		DelegationID: "delegation-processing", DelegationRevision: 1}, nil
 }
-
 
 func (c autoCatalog) NormalizeOperation(_ context.Context, op plan.OperationRef, in []plan.ActionInput) (plan.OperationPayload, string, error) {
 	return plan.OperationPayload{Operation: op, Actions: in}, c.version, nil
