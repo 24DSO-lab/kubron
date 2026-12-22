@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
@@ -60,6 +62,16 @@ func autonomousCommittedPlan(t *testing.T, owner plan.OwnerScope, withRollout bo
 	return out
 }
 
+type allowProcessingEvaluator struct{}
+
+func (allowProcessingEvaluator) EvaluateKubronGrant(_ context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {
+	if req.OperationID != authorization.ProcessingOperationID || req.ActionID != authorization.ProcessingActionID {
+		return authorization.GrantDecision{}, authorization.ErrForbidden
+	}
+	return authorization.GrantDecision{Granted: true, PrincipalRevision: 2,
+		GrantIDs: []string{"grant-processing"}, GrantRevisions: []uint64{1}}, nil
+}
+
 type fakeVerifier struct {
 	facts func(AutonomousProcessingFacts) AutonomousProcessingFacts
 	err   error
@@ -92,6 +104,7 @@ func newAutonomousFixture(t *testing.T, withRollout bool) autonomousFixture {
 	plans, repo, verifier := &testPlanReader{p: p}, &captureRunRepository{}, &fakeVerifier{}
 	ids := 0
 	svc, err := NewAutonomousRunService(AutonomousRunServiceDeps{Plans: plans, Actions: &allowActionValidator{}, Runs: repo, Verifier: verifier,
+		ProcessingAuthorization: allowProcessingEvaluator{}, ProcessorPrincipals: map[string]string{owner.OrganizationID: "proc-1"},
 		Clock: func() time.Time { return testTime().Add(2 * time.Second) },
 		NewID: func() (string, error) { ids++; return fmt.Sprintf("auto-%d", ids), nil }})
 	if err != nil {
