@@ -339,7 +339,8 @@ func (c ProcessingContext) MappingCandidates() []ActionCandidate {
 
 // TargetBindingFor returns the immutable Source-owned binding for this accepted receipt.
 // The lookup is scoped to the Source captured by ProcessingContext, never to the event payload alone.
-func (c ProcessingContext) TargetBindingFor(reference TargetReference) (TargetBinding, error) {
+func (c ProcessingContext) TargetBinding() (TargetBinding, error) {
+	reference := c.trigger.TargetReference
 	if !validReference(reference.Reference) {
 		return TargetBinding{}, ErrInvalid
 	}
