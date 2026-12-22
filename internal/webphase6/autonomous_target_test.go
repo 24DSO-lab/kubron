@@ -46,7 +46,9 @@ type autonomousTargetInboxStub struct {
 	rows   map[string]trigger.Receipt
 }
 
-func (i *autonomousTargetInboxStub) key(org, source, id string) string { return org + "/" + source + "/" + id }
+func (i *autonomousTargetInboxStub) key(org, source, id string) string {
+	return org + "/" + source + "/" + id
+}
 
 func (i *autonomousTargetInboxStub) Accept(_ context.Context, event trigger.Trigger) (trigger.Receipt, error) {
 	i.mu.Lock()
@@ -56,7 +58,7 @@ func (i *autonomousTargetInboxStub) Accept(_ context.Context, event trigger.Trig
 		return trigger.Receipt{}, trigger.ErrInvalid
 	}
 	receipt := trigger.Receipt{
-		ID: trigger.ReceiptID(event.OrganizationID, event.SourceID, event.TriggerID),
+		ID:             trigger.ReceiptID(event.OrganizationID, event.SourceID, event.TriggerID),
 		OrganizationID: event.OrganizationID, SourceID: event.SourceID, TriggerID: event.TriggerID,
 		PayloadDigest: event.PayloadDigest, SourceType: event.SourceType, KeyID: event.KeyID,
 		SourceRevision: event.SourceRevision, MappingDigest: digest, SourcePrincipal: i.source.Principal,
@@ -122,10 +124,10 @@ func autonomousTargetProcessing(t *testing.T, reference string) trigger.Processi
 	source := trigger.Source{
 		ID: "source-1", OrganizationID: "org-1", SourceType: "monitor",
 		Principal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"},
-		KeyID: "key-1", PublicKey: pub, AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
-		Mappings: map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
+		KeyID:     "key-1", PublicKey: pub, AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
+		Mappings:  map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
 		TargetBindings: map[string]trigger.TargetBinding{"production": {SnapshotRef: "snapshot-1"}},
-		MaxEventAge: time.Hour, RateLimitPerMinute: 60, State: trigger.SourceEnabled, Revision: 1,
+		MaxEventAge:    time.Hour, RateLimitPerMinute: 60, State: trigger.SourceEnabled, Revision: 1,
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
 		MutationID: "source-mutation", LastAuditEventID: "source-audit",
 	}
@@ -224,7 +226,9 @@ func autonomousTargetSnapshot(count int) target.TargetSnapshot {
 	snapshot := target.TargetSnapshot{
 		ID: "snapshot-1", GroupID: "group-1", GroupRevision: 1, Owner: target.OrganizationOwner("org-1"),
 		RequestedBy: target.Actor{Kind: target.ActorSystem, ID: "autonomous-worker"}, ResolvedAt: now,
-		Owners: []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner("org-1")}},
+		Owners:   []target.OwnerObservation{{ClusterID: "cluster-1", Owner: target.OrganizationOwner("org-1")}},
+	}
+	for i := 0; i < count; i++ {
 		Coverage: []target.ClusterCoverage{{ClusterID: "cluster-1", Outcome: target.OutcomeComplete, Targets: count}},
 	}
 	for i := 0; i < count; i++ {
@@ -246,8 +250,8 @@ func TestAutonomousTargetResolverRequiresOneImmutableUIDBoundTarget(t *testing.T
 	objects := &autonomousPrincipalObjectStub{}
 	resolver, err := NewAutonomousTargetResolver(AutonomousTargetResolverDeps{
 		Snapshots: autonomousSnapshotReaderStub{snapshot: snapshot},
-		Owners: autonomousOwnershipStub{owner: target.ClusterOwner{OrgID: "org-1"}},
-		Objects: objects,
+		Owners:    autonomousOwnershipStub{owner: target.ClusterOwner{OrgID: "org-1"}},
+		Objects:   objects,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +305,7 @@ func TestAutonomousTargetResolverFailsClosedForTargetIdentityFailures(t *testing
 			objects := &autonomousPrincipalObjectStub{object: tc.object, err: tc.objectErr}
 			resolver, err := NewAutonomousTargetResolver(AutonomousTargetResolverDeps{
 				Snapshots: autonomousSnapshotReaderStub{snapshot: tc.snapshot, err: tc.snapshotErr},
-				Owners: autonomousOwnershipStub{owner: tc.owner, err: tc.ownerErr}, Objects: objects,
+				Owners:    autonomousOwnershipStub{owner: tc.owner, err: tc.ownerErr}, Objects: objects,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -318,8 +322,8 @@ func TestAutonomousTargetResolverRejectsUnconfiguredSourceReference(t *testing.T
 	processing := autonomousTargetProcessing(t, "staging")
 	resolver, err := NewAutonomousTargetResolver(AutonomousTargetResolverDeps{
 		Snapshots: autonomousSnapshotReaderStub{snapshot: autonomousTargetSnapshot(1)},
-		Owners: autonomousOwnershipStub{owner: target.ClusterOwner{OrgID: "org-1"}},
-		Objects: &autonomousPrincipalObjectStub{},
+		Owners:    autonomousOwnershipStub{owner: target.ClusterOwner{OrgID: "org-1"}},
+		Objects:   &autonomousPrincipalObjectStub{},
 	})
 	if err != nil {
 		t.Fatal(err)
