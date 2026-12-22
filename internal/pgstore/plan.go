@@ -1339,37 +1339,11 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 		return plan.ErrConflict
 	}
 
-	// The processor is a separate, Organization-owned ServicePrincipal. Its active state,
-	// exact revision and Critical Audit outcome are revalidated inside the same transaction
-	// that holds the Organization fence and commits the Plan.
+	// Processor identity and its exact Grant/Delegation proof are revalidated together by the
+	// shared transaction-bound authorization check below.
 	processor := p.Payload.Autonomous.ProcessorPrincipal
 	if processor.Kind != string(identity.PrincipalService) || processor.ID == "" || processor.Revision == 0 {
 		return plan.ErrForbidden
-	}
-	var processorRevision int64
-	var processorState, processorOwnerKind, processorOwnerTeam, processorAuditID string
-	processorErr := tx.QueryRow(ctx, `SELECT revision,state,owner_kind,owner_team_id,document->>'LastAuditEventID'
-		FROM technical_identities
-		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
-		FOR SHARE`, processor.ID, receipt.OrganizationID).Scan(
-		&processorRevision, &processorState, &processorOwnerKind, &processorOwnerTeam, &processorAuditID)
-	if errors.Is(processorErr, pgx.ErrNoRows) {
-		return plan.ErrForbidden
-	}
-	if processorErr != nil {
-		return plan.ErrUnavailable
-	}
-	if processorRevision <= 0 || uint64(processorRevision) != processor.Revision ||
-		processorState != string(identity.IdentityActive) || processorOwnerKind != string(identity.OwnerOrganization) ||
-		processorOwnerTeam != "" || !identity.ValidID(processorAuditID) {
-		return plan.ErrConflict
-	}
-	processorAuditOK, processorAuditErr := criticalOutcomeSucceeded(ctx, tx, receipt.OrganizationID, processorAuditID)
-	if processorAuditErr != nil {
-		return plan.ErrUnavailable
-	}
-	if !processorAuditOK {
-		return plan.ErrConflict
 	}
 	processorRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: receipt.OrganizationID}
 	if err := validateAutonomousProcessingAuthorizationTx(ctx, tx, p, processorRef, p.Payload.Autonomous.ProcessingAuthorization); err != nil {
@@ -1390,6 +1364,31 @@ func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx,
 	}
 	if proof.Validate(a.ProcessorPrincipal) != nil || proof.PrincipalRevision != a.ProcessorPrincipal.Revision {
 		return plan.ErrForbidden
+	}
+	var processorRevision int64
+	var processorState, processorOwnerKind, processorOwnerTeam, processorAuditID string
+	processorErr := tx.QueryRow(ctx, `SELECT revision,state,owner_kind,owner_team_id,document->>'LastAuditEventID'
+		FROM technical_identities
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
+		FOR SHARE`, processor.ID, processor.OrgID).Scan(
+		&processorRevision, &processorState, &processorOwnerKind, &processorOwnerTeam, &processorAuditID)
+	if errors.Is(processorErr, pgx.ErrNoRows) {
+		return plan.ErrForbidden
+	}
+	if processorErr != nil {
+		return plan.ErrUnavailable
+	}
+	if processorRevision <= 0 || uint64(processorRevision) != proof.PrincipalRevision ||
+		processorState != string(identity.IdentityActive) || processorOwnerKind != string(identity.OwnerOrganization) ||
+		processorOwnerTeam != "" || !identity.ValidID(processorAuditID) {
+		return plan.ErrConflict
+	}
+	processorAuditOK, processorAuditErr := criticalOutcomeSucceeded(ctx, tx, processor.OrgID, processorAuditID)
+	if processorAuditErr != nil {
+		return plan.ErrUnavailable
+	}
+	if !processorAuditOK {
+		return plan.ErrConflict
 	}
 
 	var snapshotDoc []byte
