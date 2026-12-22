@@ -222,7 +222,7 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 		}
 		processingAuthorization.Delegation = &plan.AuthorizationRevision{ID: decision.DelegationID, Revision: decision.DelegationRevision}
 	}
-	processingAuthorization = processingAuthorization.canonical()
+	processingAuthorization = processingAuthorization.Canonical()
 	// Run creation cannot silently rebind an immutable Plan to a later Grant or Delegation.
 	// The exact authorization proof captured at Plan commit must still be the current one.
 	if !reflect.DeepEqual(processingAuthorization, a.ProcessingAuthorization) {
