@@ -181,6 +181,29 @@ func (b *Bridge) readbackSource(s *session, scope, key, keyID string, next trigg
 	return SourceResult{Result: ResultUnknown}, nil
 }
 
+// ResolveTriggerSourceState performs readback only. It never creates a key or sends a mutation.
+func (b *Bridge) ResolveTriggerSourceState(keyID, state string, expectedRevision uint64) (SourceResult, error) {
+	next := trigger.SourceState(state)
+	if !identity.ValidID(keyID) || strings.Contains(keyID, "/") || expectedRevision == 0 ||
+		(next != trigger.SourceEnabled && next != trigger.SourceDisabled && next != trigger.SourceRevoked) {
+		return SourceResult{Result: ResultInvalid}, nil
+	}
+	s, err := b.current()
+	if err != nil {
+		return SourceResult{}, err
+	}
+	scope := "trigger-source:" + keyID
+	fingerprint := commandFingerprint(struct {
+		State trigger.SourceState
+		ExpectedRevision uint64
+	}{next, expectedRevision})
+	key, ok := b.pendingCommandKey(s, scope, fingerprint)
+	if !ok {
+		return SourceResult{Result: ResultUnknown}, nil
+	}
+	return b.readbackSource(s, scope, key, keyID, next, expectedRevision)
+}
+
 // SwitchScope — селектор Kill Switch. Права на него проверяет сервер.
 type SwitchScope struct {
 	Kind           string `json:"kind"`
@@ -324,6 +347,29 @@ func (b *Bridge) readbackKillSwitch(s *session, scopeKey, key string, scope Swit
 	return SwitchResult{Result: ResultUnknown}, nil
 }
 
+// ResolveKillSwitch performs readback only. It never creates a key or sends a mutation.
+func (b *Bridge) ResolveKillSwitch(scope SwitchScope, active bool, expectedRevision uint64, reasonCode string) (SwitchResult, error) {
+	want, ok := scope.domain()
+	if !ok {
+		return SwitchResult{Result: ResultInvalid}, nil
+	}
+	s, err := b.current()
+	if err != nil {
+		return SwitchResult{}, err
+	}
+	scopeKey := "kill-switch:" + string(want.Kind) + ":" + want.OrganizationID + ":" + want.ClusterID + ":" + want.ActionID + ":" + strconv.FormatUint(want.ActionVersion, 10)
+	fingerprint := commandFingerprint(struct {
+		Active bool
+		ExpectedRevision uint64
+		ReasonCode string
+	}{active, expectedRevision, reasonCode})
+	key, exists := b.pendingCommandKey(s, scopeKey, fingerprint)
+	if !exists {
+		return SwitchResult{Result: ResultUnknown}, nil
+	}
+	return b.readbackKillSwitch(s, scopeKey, key, scope, active)
+}
+
 // RolloutView — подтверждённое сервером состояние Rollout. Стадия ревизии 0 — observe_only по умолчанию.
 type RolloutView struct {
 	Stage      string   `json:"stage"`
@@ -447,4 +493,27 @@ func (b *Bridge) readbackRollout(s *session, scopeKey, key, organizationID, clus
 		return seen, nil
 	}
 	return RolloutResult{Result: ResultUnknown}, nil
+}
+
+ 
+// ResolveRolloutObserveOnly performs readback only. It never creates a key or sends a mutation.
+func (b *Bridge) ResolveRolloutObserveOnly(organizationID, clusterID string, expectedRevision uint64, reasonCode string) (RolloutResult, error) {
+	if !identity.ValidID(organizationID) || !identity.ValidID(clusterID) {
+		return RolloutResult{Result: ResultInvalid}, nil
+	}
+	s, err := b.current()
+	if err != nil {
+		return RolloutResult{}, err
+	}
+	scopeKey := "rollout:" + organizationID + ":" + clusterID
+	fingerprint := commandFingerprint(struct {
+		Stage string
+		ExpectedRevision uint64
+		ReasonCode string
+	}{string(autonomy.RolloutObserveOnly), expectedRevision, reasonCode})
+	key, exists := b.pendingCommandKey(s, scopeKey, fingerprint)
+	if !exists {
+		return RolloutResult{Result: ResultUnknown}, nil
+	}
+	return b.readbackRollout(s, scopeKey, key, organizationID, clusterID)
 }
