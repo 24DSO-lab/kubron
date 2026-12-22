@@ -484,9 +484,12 @@ func TestPostgresTriggerSourceLifecycleIsAuditedAndRevocationIsTerminal(t *testi
 	source.LastAuditEventID = "audit-disable"
 	source.UpdatedAt = source.UpdatedAt.Add(time.Second)
 	source = pgPutTriggerSource(t, s, source, 2, actor)
+	if _, err := backend.GetSourceByKeyID(context.Background(), source.KeyID); !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("ingress lookup of a disabled source: %v; want ErrSourceDisabled", err)
+	}
 	loaded, err := backend.GetSourceForManagement(context.Background(), source.KeyID)
-	if !errors.Is(err, trigger.ErrSourceDisabled) {
-		t.Fatalf("disabled source lookup: %+v %v; want ErrSourceDisabled", loaded, err)
+	if err != nil || loaded.State != trigger.SourceDisabled {
+		t.Fatalf("management lookup of a disabled source: %+v %v", loaded, err)
 	}
 
 	source.State = trigger.SourceRevoked
