@@ -379,6 +379,22 @@ func (c ProcessingContext) MappingCandidates() []ActionCandidate {
 	return append([]ActionCandidate(nil), c.mapping...)
 }
 
+// StaticActionMapping resolves the one exact server-owned mapping allowed to create a
+// Plan. Multiple candidates are intentionally ambiguous; legacy candidates and dynamic
+// payload mappings fail closed. The returned template is detached from Source storage.
+func (c ProcessingContext) StaticActionMapping() (ActionCandidate, error) {
+	if len(c.mapping) != 1 || !c.mapping[0].HasStaticPlanMapping() {
+		return ActionCandidate{}, ErrNotFound
+	}
+	mapping := c.mapping[0]
+	template, err := mapping.StaticInputs()
+	if err != nil {
+		return ActionCandidate{}, err
+	}
+	mapping.InputTemplate = template
+	return mapping, nil
+}
+
 // TargetBindingFor returns the immutable Source-owned binding for this accepted receipt.
 // The lookup is scoped to the Source captured by ProcessingContext, never to the event payload alone.
 func (c ProcessingContext) TargetBinding() (TargetBinding, error) {
