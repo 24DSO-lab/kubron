@@ -272,6 +272,8 @@ func TestAutonomousTargetResolverFailsClosedForTargetIdentityFailures(t *testing
 		Group: expected.Group, Version: expected.Version, Kind: expected.Kind, Resource: expected.Resource,
 		Namespace: expected.Namespace, Name: expected.Name, UID: expected.UID, ResourceVersion: "2",
 	}
+	teamOwnedGroup := autonomousTargetSnapshot(1)
+	teamOwnedGroup.Owner = target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
 	tests := []struct {
 		name       string
 		snapshot   target.TargetSnapshot
@@ -290,6 +292,7 @@ func TestAutonomousTargetResolverFailsClosedForTargetIdentityFailures(t *testing
 		{name: "deleted object", snapshot: snapshot, owner: target.ClusterOwner{OrgID: "org-1"}, objectErr: target.ErrNotFound, want: trigger.ErrNotFound},
 		{name: "Kubernetes unavailable", snapshot: snapshot, owner: target.ClusterOwner{OrgID: "org-1"}, objectErr: target.ErrUnavailable, want: trigger.ErrUnavailable},
 		{name: "ownership changed", snapshot: snapshot, owner: target.ClusterOwner{OrgID: "org-1", TeamID: "team-1"}, object: observed, want: trigger.ErrConflict},
+		{name: "team-owned group is not visible to organization source", snapshot: teamOwnedGroup, owner: target.ClusterOwner{OrgID: "org-1"}, object: observed, want: trigger.ErrNotFound},
 		{name: "ownership unavailable", snapshot: snapshot, ownerErr: target.ErrUnavailable, object: observed, want: trigger.ErrUnavailable},
 	}
 	for _, tc := range tests {
