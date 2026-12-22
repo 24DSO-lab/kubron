@@ -494,6 +494,7 @@ func (b *Bridge) readbackRollout(s *session, scopeKey, key, organizationID, clus
 	}
 	return RolloutResult{Result: ResultUnknown}, nil
 }
+
 // ResolveRolloutObserveOnly performs readback only. It never creates a key or sends a mutation.
 func (b *Bridge) ResolveRolloutObserveOnly(organizationID, clusterID string, expectedRevision uint64, reasonCode string) (RolloutResult, error) {
 	if !identity.ValidID(organizationID) || !identity.ValidID(clusterID) {
