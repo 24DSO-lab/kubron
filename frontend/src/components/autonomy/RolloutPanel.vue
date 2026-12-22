@@ -11,6 +11,9 @@
       <button class="btn btn-secondary" type="button" :disabled="busy || !organizationId || !clusterId" @click="load">
         {{ $t('remoteServer.read') }}
       </button>
+      <button v-if="result === 'unknown'" class="btn btn-secondary" type="button" :disabled="busy" @click="resolvePending">
+        {{ $t('remoteServer.resolveUnknown') }}
+      </button>
     </div>
     <ResultNotice :result="result" :error="error" :stale="stale" :loaded-at="loadedAt" />
     <template v-if="data">
@@ -58,7 +61,7 @@ const organizationId = ref('')
 const clusterId = ref('')
 const reason = ref('')
 
-const { data, result, error, busy, stale, loadedAt, canMutate, load, mutate, reset } = useServerResource<RolloutView>(
+const { data, result, error, busy, stale, loadedAt, canMutate, load, mutate, resolvePending, reset } = useServerResource<RolloutView>(
   async () => {
     const reply = await callServer('GetRollout', organizationId.value, clusterId.value)
     return { result: reply.result, data: reply.rollout }
@@ -72,6 +75,9 @@ async function observeOnly() {
   if (!current || !(await askConfirm(t('remoteServer.rollout.confirm'))) || data.value !== current) return
   await mutate(async () => {
     const reply = await callServer('SetRolloutObserveOnly', organizationId.value, clusterId.value, current.revision, reason.value)
+    return { result: reply.result, data: reply.rollout }
+  }, async () => {
+    const reply = await callServer('ResolveRolloutObserveOnly', organizationId.value, clusterId.value, current.revision, reason.value)
     return { result: reply.result, data: reply.rollout }
   })
 }
