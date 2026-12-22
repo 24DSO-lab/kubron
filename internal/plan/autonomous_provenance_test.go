@@ -73,7 +73,7 @@ func validAutonomousPayload() Payload {
 			CorrelationID: "corr-1", PayloadDigest: Digest([]byte("event"))},
 		SourcePrincipal:    PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 3},
 		ProcessorPrincipal: PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 1},
-		ProcessingAuthorization: ProcessingAuthorizationProvenance{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID, PrincipalRevision: 1, Grants: []AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
+		ProcessingAuthorization: ProcessingAuthorizationProvenance{OperationID: "phase6.autonomous", ActionID: "receipt.process", PrincipalRevision: 1, Grants: []AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
 		Receipt:            ReceiptProvenance{ID: "rcpt-1", Digest: Digest([]byte("receipt")), State: "processing", FencingEpoch: 7},
 		DeploymentID:       "deploy-1", Target: target, Action: action, ActionInputDigest: p.Operation.Actions[0].InputDigest,
 		Budgets: []BudgetProvenance{
