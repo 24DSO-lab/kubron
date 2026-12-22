@@ -1530,5 +1530,12 @@
   "aServerSignInIsAlreadyInProgress": "服务器登录正在进行中",
   "serverSignInFailed": "服务器登录失败",
   "serverSignInIsRequired": "需要登录服务器",
-  "serverOrIdentityProviderIsUnavailable": "服务器或身份提供方不可用"
+  "serverOrIdentityProviderIsUnavailable": "服务器或身份提供方不可用",
+  "phase6ProcessorPrincipalsEntriesMustBeOrganizationServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 条目格式必须为 organization=service-principal",
+  "phase6ProcessorPrincipalsContainsInvalidOrganizationOrServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 包含无效的 Organization 或 ServicePrincipal ID",
+  "phase6ProcessorPrincipalsContainsDuplicateOrganization": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 包含重复的 Organization",
+  "phase6ProcessorPrincipalsRequiresDistinctServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 中每个 Organization 必须使用不同的 ServicePrincipal",
+  "phase6ProcessorPrincipalsMaximumOrganizations": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 最多可包含 100 个 Organization",
+  "phase6ProcessorPrincipalsMustMapDistinctValidIDs": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 必须为每个 Organization 映射不同且有效的 ServicePrincipal ID",
+  "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Phase 6 处理器授权需要 PostgreSQL identity、grants 和 Critical Audit"
 }
