@@ -423,6 +423,7 @@ func TestLoadConfigPhase6ProcessorPrincipals(t *testing.T) {
 	}
 	for _, raw := range []string{
 		"org-a=processor-a,org-a=processor-b",
+		"org-a=processor-a,org-b=processor-a",
 		"org-a=",
 		"=processor-a",
 		"org-a=processor-a=extra",
