@@ -1240,3 +1240,28 @@ The current production Kubernetes reader is `app.targetClusterReader`. It explic
 The next implementation step is to compose the fresh exact-object GET through the existing Plan-bound technical identity path, reusing current identity/credential/ownership/grant services. It must compare the returned GVR, namespace/name and UID with the bound snapshot, preserve ResourceVersion separately, and treat NotFound/UID mismatch as permanent rejection while treating transport/API unavailability as retryable. No user-session impersonation, ambient cluster connection, or fallback to name-only identity is permitted.
 
 Until this production read path and the complete Autonomous facts/Run verifier composition are wired and covered by PostgreSQL contract tests, Trigger ingress and Inbox processing remain disabled. No new migration is currently justified; active migrations 0032–0037 remain unchanged and the production Action allowlist remains empty.
+
+
+## Processor principal authorization contract (2026-12-22)
+
+- The processor is an explicitly configured Organization-owned ServicePrincipal. Server configuration uses
+  `KUBRON_PHASE6_PROCESSOR_PRINCIPALS=org-id=service-principal-id[,org-id-2=service-principal-id-2]`;
+  duplicate Organizations, malformed IDs and missing per-Organization mappings fail closed. There is no
+  Source-principal, interactive-user, default-principal or Trigger-payload fallback.
+- Processing authority reuses the existing Organization Grant and Team Delegation model. The only new
+  authorization tuple is the reserved, internal, non-dispatchable pair
+  `phase6.autonomous/receipt.process`. It is not an Action Catalog entry and cannot authorize a Kubernetes
+  Action or mutation. Team-owned targets still require an explicit Delegation from that exact Team.
+- The production evaluator is composed from PostgreSQL identity, grants, delegations, cluster ownership and
+  Critical Audit readers. It has no Kubernetes Action resolver; all other action pairs remain unknown.
+- Autonomous Plan provenance schema version 2 records the exact processor identity revision, Grant IDs and
+  revisions, and optional Team Delegation ID/revision. PostgreSQL rechecks identity ownership/state, Grant
+  and Delegation state/scope/expiry/constraints, exact permission tuple and successful Critical Audit in the
+  Plan commit transaction. The Organization revision fence closes races between the fresh Evaluator decision
+  and commit; no new migration or parallel authorization lifecycle is required.
+- The processor permission authorizes only receipt processing and Plan/Run handoff. Existing Policy,
+  SecurityGate, Target ownership, Kubernetes Authorization API and dispatch checks remain independent and
+  mandatory. The production Action allowlist remains empty.
+- This does not enable Trigger ingress or the Inbox worker: the full production Autonomous facts resolver and
+  ReceiptProcessor composition are still incomplete. Missing composition or authorization evidence remains
+  fail-closed.
