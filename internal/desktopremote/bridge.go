@@ -35,6 +35,13 @@ type Options struct {
 }
 
 // session — всё, что относится к одному локальному пользователю и одному подключению.
+type pendingCommand struct {
+	key         string
+	fingerprint string
+}
+
+// Pending mutation keys live only in this user+connection session. They are never logged or
+// written to disk; switching user/origin/issuer drops the whole pending set.
 type session struct {
 	owner      string
 	conn       Connection
@@ -43,6 +50,7 @@ type session struct {
 	reauth     bool
 	verified   bool // сервер хотя бы раз принял Bearer token этой сессии
 	signing    context.CancelFunc
+	pending    map[string]pendingCommand
 }
 
 // Bridge — Wails-привязка. Все экспортированные методы вызываются из локального интерфейса.
