@@ -65,6 +65,7 @@ type AutonomousServiceDeps struct {
 	Targets           trigger.TargetResolver
 	Facts                    AutonomousFactsResolver
 	ProcessingAuthorization authorization.Evaluator
+	ProcessorPrincipals      map[string]string
 	Audit                    CriticalAudit
 	Clock             ServiceClock
 }
@@ -79,10 +80,11 @@ type AutonomousService struct {
 	facts   AutonomousFactsResolver
 	targets          trigger.TargetResolver
 	processingAuthz authorization.Evaluator
+	processorPrincipals map[string]string
 }
 
 func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
-	if d.Drafts == nil || d.Commits == nil || d.AutonomousCommits == nil || d.Catalog == nil || d.Targets == nil || d.Facts == nil || d.ProcessingAuthorization == nil || d.Audit == nil {
+	if d.Drafts == nil || d.Commits == nil || d.AutonomousCommits == nil || d.Catalog == nil || d.Targets == nil || d.Facts == nil || d.ProcessingAuthorization == nil || len(d.ProcessorPrincipals) == 0 || d.Audit == nil {
 		return nil, invalid("autonomous_service_dependencies")
 	}
 	if d.Clock == nil {
@@ -90,8 +92,18 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 	}
 	// access is intentionally nil: the interactive Authorizer is never consulted. Authority comes
 	// from the verified processing context and the processor principal of server composition.
+	principals := make(map[string]string, len(d.ProcessorPrincipals))
+	for organizationID, principalID := range d.ProcessorPrincipals {
+		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) {
+			return nil, invalid("processor_principals")
+		}
+		principals[organizationID] = principalID
+	}
 	base := &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, audit: d.Audit, clock: d.Clock}
-	return &AutonomousService{base: base, auto: d.AutonomousCommits, facts: d.Facts, targets: d.Targets, processingAuthz: d.ProcessingAuthorization}, nil
+	return &AutonomousService{
+		base: base, auto: d.AutonomousCommits, facts: d.Facts, targets: d.Targets,
+		processingAuthz: d.ProcessingAuthorization, processorPrincipals: principals,
+	}, nil
 }
 
 // AutonomousPlanCommand is an internal server-side command. There is no RPC shape for it.
@@ -128,6 +140,10 @@ func receiptKey(prefix string, owner OwnerScope, receiptID string) string {
 func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c AutonomousPlanCommand) (Plan, error) {
 	if err := c.validate(); err != nil {
 		return Plan{}, err
+	}
+	if s == nil || s.processorPrincipals[c.Owner.OrganizationID] == "" ||
+		s.processorPrincipals[c.Owner.OrganizationID] != c.Processor.ID {
+		return Plan{}, ErrForbidden
 	}
 	receipt := c.Processing.Receipt()
 	owner := c.Owner
