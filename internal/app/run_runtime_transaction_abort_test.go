@@ -137,6 +137,7 @@ func (b *rrTransactionBarrier) removeTrigger(t *testing.T) {
 // open rolls back the Run start, Step lease/fence, attempt reservation and command receipt. Once
 // PostgreSQL is reachable again, the same Run is claimed and dispatched exactly once.
 func TestRunWorkerClaimTransactionRollback(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	barrier := rrInstallTransactionBarrier(t, o, "durable_attempt_reservations", "kubron_test_abort_claim")
 	rrStart(t, o.rt)
@@ -179,6 +180,7 @@ func TestRunWorkerClaimTransactionRollback(t *testing.T) {
 // ReconcileInterrupted transaction leaves the dispatched Step's original durable state and fence
 // untouched. After restoring PostgreSQL, recovery completes without dispatching the Action again.
 func TestRunWorkerRecoveryTransactionRollback(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatch = o.proxy.Cut
 	rrStart(t, o.rt)

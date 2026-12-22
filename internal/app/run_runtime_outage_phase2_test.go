@@ -18,6 +18,7 @@ import (
 // TestRunWorkerClaimFailsWhenDatabaseLostDuringClaimPhase2 verifies that a connection loss during
 // ClaimNextStep does not result in a successful claim.
 func TestRunWorkerClaimFailsWhenDatabaseLostDuringClaimPhase2(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	claimCh := make(chan struct{})
 	o.adapter.beforeClaim = func() {
@@ -45,6 +46,7 @@ func TestRunWorkerClaimFailsWhenDatabaseLostDuringClaimPhase2(t *testing.T) {
 // but the database connection is lost before the result is confirmed, the worker does not
 // treat it as a successful claim.
 func TestRunWorkerClaimUnconfirmedDoesNotProceed(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterClaim = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
 	rrStart(t, o.rt)
@@ -66,6 +68,7 @@ func TestRunWorkerClaimUnconfirmedDoesNotProceed(t *testing.T) {
 // TestRunWorkerRestartAfterFailedClaimNoDoubleClaim verifies that restarting the worker
 // after a failed/unconfirmed claim does not result in double-claim or fencing violations.
 func TestRunWorkerRestartAfterFailedClaimNoDoubleClaim(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterClaim = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
 	rrStart(t, o.rt)
@@ -95,6 +98,7 @@ func TestRunWorkerRestartAfterFailedClaimNoDoubleClaim(t *testing.T) {
 // TestRunWorkerLeaseRenewalLossDoesNotContinue verifies that if the database connection
 // is lost during lease renewal, the worker stops executing and does not proceed with dispatch.
 func TestRunWorkerLeaseRenewalLossDoesNotContinue(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	observed := make(chan struct{})
 	releaseObserve := make(chan struct{})
@@ -146,6 +150,7 @@ func TestRunWorkerLeaseRenewalLossDoesNotContinue(t *testing.T) {
 // TestRunWorkerLeaseValidityCheckLossFailsClosed verifies that if the database connection
 // is lost when checking lease validity (fence validation), the worker fails closed.
 func TestRunWorkerLeaseValidityCheckLossFailsClosed(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.beforeFenceRecheck = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -164,6 +169,7 @@ func TestRunWorkerLeaseValidityCheckLossFailsClosed(t *testing.T) {
 // TestRunWorkerStaleWorkerCannotTransitionOrDispatch verifies that a worker whose lease
 // has expired (stale) cannot make durable transitions or dispatch.
 func TestRunWorkerStaleWorkerCannotTransitionOrDispatch(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatchBoundary = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
 	rrStart(t, o.rt)
@@ -182,6 +188,7 @@ func TestRunWorkerStaleWorkerCannotTransitionOrDispatch(t *testing.T) {
 // TestRunWorkerDispatchBoundaryLossFailsClosed verifies that if the database connection
 // is lost when saving the dispatch boundary, the dispatch is not considered committed.
 func TestRunWorkerDispatchBoundaryLossFailsClosed(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatchBoundary = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
 	rrStart(t, o.rt)
@@ -200,6 +207,7 @@ func TestRunWorkerDispatchBoundaryLossFailsClosed(t *testing.T) {
 // boundary is saved but the fence re-check before Runner.Invoke loses the database, the
 // worker must not invoke the Action.
 func TestRunWorkerDispatchBoundaryConfirmedButFenceRecheckLost(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.beforeFenceRecheck = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -218,6 +226,7 @@ func TestRunWorkerDispatchBoundaryConfirmedButFenceRecheckLost(t *testing.T) {
 // TestRunWorkerNoUndefinedDispatchPermission verifies that no undefined write result
 // is treated as permission to dispatch.
 func TestRunWorkerNoUndefinedDispatchPermission(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterObserve = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -232,6 +241,7 @@ func TestRunWorkerNoUndefinedDispatchPermission(t *testing.T) {
 // TestRunWorkerProvisionalOutcomeLossRemainsUnknown verifies that if the database connection
 // is lost when saving the provisional result, the Step remains in unknown state.
 func TestRunWorkerProvisionalOutcomeLossRemainsUnknown(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterProvisionalOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
 	rrStart(t, o.rt)
@@ -256,6 +266,7 @@ func TestRunWorkerProvisionalOutcomeLossRemainsUnknown(t *testing.T) {
 // TestRunWorkerAuditOutcomeCommittedBeforeDatabaseLossCanFinalize verifies that a durable
 // Critical Audit outcome is recovered and finalized after the connection returns.
 func TestRunWorkerAuditOutcomeCommittedBeforeDatabaseLossCanFinalize(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterAuditOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
 	rrStart(t, o.rt)
@@ -281,6 +292,7 @@ func TestRunWorkerAuditOutcomeCommittedBeforeDatabaseLossCanFinalize(t *testing.
 // successful finalization remains durable even when the connection is lost before the worker
 // can advance the Run aggregate.
 func TestRunWorkerFinalizeStepCommittedBeforeDatabaseLossCanCompleteRun(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterFinalizeStep = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
 	rrStart(t, o.rt)
@@ -305,6 +317,7 @@ func TestRunWorkerFinalizeStepCommittedBeforeDatabaseLossCanCompleteRun(t *testi
 // TestRunWorkerUnknownAuditOutcomeNeverBecomesSuccessOrFailure verifies that an ambiguous
 // audit outcome never becomes Succeeded or Failed without a confirmed result.
 func TestRunWorkerUnknownAuditOutcomeNeverBecomesSuccessOrFailure(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatch = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -326,6 +339,7 @@ func TestRunWorkerUnknownAuditOutcomeNeverBecomesSuccessOrFailure(t *testing.T) 
 // TestRunWorkerRecoveryDuringOutageFailsClosed verifies that if PostgreSQL is unavailable
 // during recovery, the recovery fails closed and does not invoke the Action.
 func TestRunWorkerRecoveryDuringOutageFailsClosed(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatch = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -357,6 +371,7 @@ func TestRunWorkerRecoveryDuringOutageFailsClosed(t *testing.T) {
 // interrupted by database loss, and then the database is restored, repeated recovery
 // correctly completes the valid transition without re-invoking the Action.
 func TestRunWorkerRecoveryInterruptedThenRestored(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatch = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -387,6 +402,7 @@ func TestRunWorkerRecoveryInterruptedThenRestored(t *testing.T) {
 // TestRunWorkerRepeatedRecoveryNoRedispatch verifies that repeated recovery attempts
 // do not cause the Action to be invoked again if dispatch might have already occurred.
 func TestRunWorkerRepeatedRecoveryNoRedispatch(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatch = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -418,6 +434,7 @@ func TestRunWorkerRepeatedRecoveryNoRedispatch(t *testing.T) {
 // TestRunWorkerUnknownOutcomeRemainsUnknownUntilResolved verifies that an unknown outcome
 // remains unknown until a definitive reconciliation occurs.
 func TestRunWorkerUnknownOutcomeRemainsUnknownUntilResolved(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatch = func() { o.proxy.Cut() }
 	rrStart(t, o.rt)
@@ -436,6 +453,7 @@ func TestRunWorkerUnknownOutcomeRemainsUnknownUntilResolved(t *testing.T) {
 // TestRunWorkerInabilityToConfirmStateNotOptimisticCompletion verifies that if the worker
 // cannot confirm the state of a Step, it does not optimistically complete the Run as succeeded.
 func TestRunWorkerInabilityToConfirmStateNotOptimisticCompletion(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterProvisionalOutcome = func() error { o.proxy.Cut(); return errRRLostAcknowledgement }
 	rrStart(t, o.rt)
@@ -457,6 +475,7 @@ func TestRunWorkerInabilityToConfirmStateNotOptimisticCompletion(t *testing.T) {
 // TestRunWorkerHAReplicasSingleArbitration verifies that two Web replicas sharing the
 // same PostgreSQL maintain a single arbitration even under connection loss.
 func TestRunWorkerHAReplicasSingleArbitration(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	registry2, err := production.NewRegistry(production.Entry{Action: rrAction, Adapter: o.adapter})
 	if err != nil {
@@ -502,6 +521,7 @@ func TestRunWorkerHAReplicasSingleArbitration(t *testing.T) {
 // TestRunWorkerFailClosedOnDatabaseUnavailability verifies that database unavailability
 // always results in fail-closed behavior.
 func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
+	t.Parallel()
 	type scenario struct {
 		name               string
 		setup              func(*rrOutage)
@@ -634,6 +654,7 @@ func TestRunWorkerFailClosedOnDatabaseUnavailability(t *testing.T) {
 // reconciliation claim whose acknowledgement is lost remains fenced and can be retried by
 // the same worker without repeating the Action.
 func TestRunWorkerClaimReconciliationLostAcknowledgementRecovers(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterDispatch = o.proxy.Cut
 	rrStart(t, o.rt)
@@ -680,6 +701,7 @@ func TestRunWorkerClaimReconciliationLostAcknowledgementRecovers(t *testing.T) {
 // TestRunWorkerRecoveredOutcomeFinalizationLostAcknowledgementRecovers verifies that the
 // recovered finalization commit is durable even when its acknowledgement is lost.
 func TestRunWorkerRecoveredOutcomeFinalizationLostAcknowledgementRecovers(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.adapter.afterAuditOutcome = func() error {
 		o.proxy.Cut()
@@ -731,6 +753,7 @@ func TestRunWorkerRecoveredOutcomeFinalizationLostAcknowledgementRecovers(t *tes
 // TestRunWorkerAggregateFinalizationLostAcknowledgementRecovers verifies that a committed
 // Run aggregate transition is not rolled back or optimistically re-applied after a lost ack.
 func TestRunWorkerAggregateFinalizationLostAcknowledgementRecovers(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	aggregateCommitted := make(chan struct{})
 	o.adapter.afterAdvanceRun = func() error {

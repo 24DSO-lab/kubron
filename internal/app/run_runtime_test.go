@@ -316,6 +316,7 @@ func rrEventually(t *testing.T, what string, cond func() bool) {
 // ---- tests ----
 
 func TestWebRunCreationPersistsKnownActionWithEmptyProductionAllowlist(t *testing.T) {
+	t.Parallel()
 	pg := rrPostgres(t)
 	catalog := rrCatalog(t)
 	st := store.FromPostgres(pg)
@@ -376,6 +377,7 @@ func TestWebRunCreationPersistsKnownActionWithEmptyProductionAllowlist(t *testin
 }
 
 func TestWebRunRuntimeUsesTheEmptyProductionAllowlistAndFailsClosedWithoutDependencies(t *testing.T) {
+	t.Parallel()
 	catalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
 		t.Fatal(err)
@@ -404,6 +406,7 @@ func TestWebRunRuntimeUsesTheEmptyProductionAllowlistAndFailsClosedWithoutDepend
 }
 
 func TestWebRunRuntimeStartAndStopAreDeterministic(t *testing.T) {
+	t.Parallel()
 	pg := rrPostgres(t)
 	catalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
@@ -431,6 +434,7 @@ func TestWebRunRuntimeStartAndStopAreDeterministic(t *testing.T) {
 }
 
 func TestRunRuntimeStartFailureReleasesResourcesAndLeavesNothingRunning(t *testing.T) {
+	t.Parallel()
 	pg := rrPostgres(t)
 	catalog := rrCatalog(t)
 	runs, err := pg.RunRepository()
@@ -461,6 +465,7 @@ func TestRunRuntimeStartFailureReleasesResourcesAndLeavesNothingRunning(t *testi
 }
 
 func TestBuildRunRuntimeRejectsEveryMissingDependency(t *testing.T) {
+	t.Parallel()
 	pg := rrPostgres(t)
 	catalog := rrCatalog(t)
 	runs, _ := pg.RunRepository()
@@ -488,6 +493,7 @@ func TestBuildRunRuntimeRejectsEveryMissingDependency(t *testing.T) {
 }
 
 func TestProductionAllowlistBlocksKnownActionBeforeDispatchInWebRuntime(t *testing.T) {
+	t.Parallel()
 	pg := rrPostgres(t)
 	catalog := rrCatalog(t)
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()}
@@ -519,6 +525,7 @@ func TestProductionAllowlistBlocksKnownActionBeforeDispatchInWebRuntime(t *testi
 }
 
 func TestTwoWebReplicasExecuteARunExactlyOnce(t *testing.T) {
+	t.Parallel()
 	pg := rrPostgres(t)
 	catalog := rrCatalog(t)
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()}
@@ -560,6 +567,7 @@ func rrIntentEvent(t *testing.T, runs run.RunRepository, owner plan.OwnerScope, 
 }
 
 func TestRestartRecoversAnInterruptedRunWithoutRepeatingTheAction(t *testing.T) {
+	t.Parallel()
 	pg := rrPostgres(t)
 	catalog := rrCatalog(t)
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()}

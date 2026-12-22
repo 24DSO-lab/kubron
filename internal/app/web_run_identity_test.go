@@ -42,6 +42,7 @@ func webRuntimeBroker(t *testing.T, pgStore *pgstore.Store, identities *identity
 }
 
 func TestNewWebPlanBoundRunRuntimeComposesProductionDependenciesAndKeepsScaleDisabled(t *testing.T) {
+	t.Parallel()
 	pgStore := rrPostgres(t)
 	catalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
@@ -73,6 +74,7 @@ func TestNewWebPlanBoundRunRuntimeComposesProductionDependenciesAndKeepsScaleDis
 }
 
 func TestNewWebPlanBoundRunRuntimeRejectsMissingTopLevelDependencies(t *testing.T) {
+	t.Parallel()
 	pgStore := rrPostgres(t)
 	catalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
@@ -107,6 +109,7 @@ func TestNewWebPlanBoundRunRuntimeRejectsMissingTopLevelDependencies(t *testing.
 }
 
 func TestWebCredentialProvisioningAndRotationRemainUnavailableWithoutProvisioningAuthorizer(t *testing.T) {
+	t.Parallel()
 	pgStore := rrPostgres(t)
 	identities, err := NewWebExecutionIdentityService(pgStore)
 	if err != nil {

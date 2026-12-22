@@ -567,6 +567,7 @@ func (o *rrOutage) finish(t *testing.T, expectedDispatches ...int) {
 }
 
 func TestRunWorkerStaysIdleWhileTheDatabaseIsDownAndResumesWithoutRepeatingWork(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	o.proxy.Cut() // the database is already gone when the workers start
 	rrStart(t, o.rt)
@@ -582,6 +583,7 @@ func TestRunWorkerStaysIdleWhileTheDatabaseIsDownAndResumesWithoutRepeatingWork(
 }
 
 func TestRunWorkerNeverDispatchesWhenTheDatabaseIsLostBeforeTheIntentIsConfirmed(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	// The Step is claimed and preconditions are observed, then the database goes away before
 	// the intent can be written.
@@ -602,6 +604,7 @@ func TestRunWorkerNeverDispatchesWhenTheDatabaseIsLostBeforeTheIntentIsConfirmed
 }
 
 func TestRunWorkerDoesNotDeclareSuccessOrRepeatTheActionWhenTheDatabaseIsLostAfterDispatch(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	// The Action takes effect and the database goes away before the outcome can be stored.
 	o.adapter.afterDispatch = o.proxy.Cut
@@ -628,6 +631,7 @@ func TestRunWorkerDoesNotDeclareSuccessOrRepeatTheActionWhenTheDatabaseIsLostAft
 // TestRunWorkerClaimFailsWhenDatabaseLostDuringClaim verifies that a connection loss during
 // ClaimNextStep does not result in a successful claim.
 func TestRunWorkerClaimFailsWhenDatabaseLostDuringClaim(t *testing.T) {
+	t.Parallel()
 	o := rrOutageSetup(t)
 	claimCh := make(chan struct{})
 	o.adapter.beforeClaim = func() {

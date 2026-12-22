@@ -379,6 +379,7 @@ func TestDesktopProductionGateFailsClosed(t *testing.T) {
 // and unavailable security facts must produce the same observable result on both: nothing is
 // dispatched and the Run does not succeed.
 func TestWebAndDesktopProductionGatesFailClosedIdentically(t *testing.T) {
+	t.Parallel()
 	catalog := rrCatalog(t)
 
 	desktop := rrOpenDesktop(t, t.TempDir(), rrSealer(t), catalog)
