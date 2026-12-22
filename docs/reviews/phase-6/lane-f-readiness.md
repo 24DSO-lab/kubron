@@ -522,9 +522,9 @@ Remaining Lane E API/production-composition gaps are implementation work under t
 | Native OIDC + PKCE | Implemented; discovery is being tightened to require explicit `S256` advertisement |
 | Bearer native HTTP, TLS chain/hostname verification, no proxy, redirects disabled | Implemented in `internal/desktopremote` |
 | OS vault and memory-only fallback | Implemented; requires platform integration tests with real OS vaults |
-| Mutation idempotency lifecycle | Fixed in current implementation work: per-session pending key, command fingerprint, same-key GET readback, no mutation retry |
+| Mutation idempotency lifecycle | Fixed in current implementation work: per-session pending key, command fingerprint, same-key GET readback, readback-only resolver, no mutation retry |
 | PKCE discovery permissive empty-list handling | Fixed in current implementation work: missing/empty/no-S256 discovery is rejected |
-| Trigger Sources / Kill Switch / Rollout UI | Existing read and limited mutation surfaces; same-key command lifecycle is now enforced in Go client |
+| Trigger Sources / Kill Switch / Rollout UI | Existing read and limited mutation surfaces; same-key command lifecycle and explicit Unknown resolution are enforced in Go client and UI |
 | Run/Step observation DTO and UI | Missing; repositories exist, protected server routes and Desktop view do not |
 | Policy/Profile/Binding/Budget/Time Window server views | Missing; no corresponding safe Lane E API routes are currently registered |
 | Pending command state across process restart | Not implemented; current key storage is intentionally memory-only and does not survive restart |
