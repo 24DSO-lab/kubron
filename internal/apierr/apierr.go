@@ -25,11 +25,12 @@ const (
 	AnswerInvalid          = "answer_invalid"           // ввод непригоден, не неверный пароль (credential.ErrInvalidAnswer)
 	AuthServiceUnavailable = "auth_service_unavailable" // сервис входа недоступен (credential.ErrServiceUnavailable)
 	ArgoTokenNotSet        = "argo_token_not_set"       // не задан токен Argo CD API (k8s.ErrArgoTokenNotSet)
+	AutonomyUnknownOutcome = "autonomy_unknown_outcome" // внешний dispatch мог выполниться; требуется reconciliation
 )
 
 // Codes — все коды, по которым клиент принимает решения, в порядке объявления.
 var Codes = []string{
-	Unauthenticated, CredentialRejected, ChallengeExpired, GrantInvalid, AnswerInvalid, AuthServiceUnavailable, ArgoTokenNotSet,
+	Unauthenticated, CredentialRejected, ChallengeExpired, GrantInvalid, AnswerInvalid, AuthServiceUnavailable, ArgoTokenNotSet, AutonomyUnknownOutcome,
 }
 
 // Coder — ошибка с машинным кодом. Типизированные ошибки реализуют его сами; сентинелы помечаются WithCode.
