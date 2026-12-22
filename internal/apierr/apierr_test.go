@@ -87,7 +87,7 @@ func TestCodesAreUniqueSnakeCase(t *testing.T) {
 			t.Fatalf("code %q must be lower snake_case", c)
 		}
 	}
-	if len(Codes) != 7 {
-		t.Fatalf("expected 7 codes, got %d", len(Codes))
+	if len(Codes) != 8 {
+		t.Fatalf("expected 8 codes, got %d", len(Codes))
 	}
 }
