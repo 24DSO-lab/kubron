@@ -82,7 +82,7 @@ func newAutoHarness(t *testing.T) *autoHarness {
 		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, PolicyRef: "policy-1", PolicyRevision: 1,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "u1", UpdatedByKind: "user", UpdatedByID: "u1", CreatedAt: created, UpdatedAt: created}}
 	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 100, BudgetRules: []autonomy.BudgetRule{rule}}
-	pl.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "trigger_processor", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
+	pl.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: created}
 	pl.Policy = plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
 		Risk: 10, Effective: effective, Policies: []plan.PolicyFactRef{{Ref: "policy-1", Revision: 1}},
@@ -94,8 +94,9 @@ func newAutoHarness(t *testing.T) *autoHarness {
 	pl.Autonomous = &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
 		Source:             plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 4, MappingDigest: dg("m")},
 		Trigger:            plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: dg("e")},
-		SourcePrincipal:    plan.PrincipalProvenance{Kind: "source", ID: "src-1", Revision: 4},
-		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 2},
+		SourcePrincipal:    plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 4},
+		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 2},
+		ProcessingAuthorization: plan.ProcessingAuthorizationProvenance{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID, PrincipalRevision: 2, Grants: []plan.AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
 		Receipt:            plan.ReceiptProvenance{ID: "rcpt-1", Digest: dg("r"), State: "processing", FencingEpoch: 9},
 		DeploymentID:       "deploy-1", Target: target, Action: scaleAction, ActionInputDigest: pl.Operation.Actions[0].InputDigest,
 		Budgets: []plan.BudgetProvenance{{RuleID: "rule-a", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}},
