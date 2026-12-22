@@ -151,9 +151,11 @@ func (r *PlanBoundPrincipalTargetReader) GetObjectForPrincipal(ctx context.Conte
 	defer release()
 
 	gvr := schema.GroupVersionResource{Group: expected.Group, Version: expected.Version, Resource: expected.Resource}
-	var resource dynamic.ResourceInterface = conn.DynamicClient.Resource(gvr)
+	var resource dynamic.ResourceInterface
 	if expected.Namespace != "" {
-		resource = resource.Namespace(expected.Namespace)
+		resource = conn.DynamicClient.Resource(gvr).Namespace(expected.Namespace)
+	} else {
+		resource = conn.DynamicClient.Resource(gvr)
 	}
 	obj, err := resource.Get(readCtx, expected.Name, metav1.GetOptions{})
 	if err != nil {
