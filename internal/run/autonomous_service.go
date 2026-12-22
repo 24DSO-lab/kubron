@@ -184,6 +184,9 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	if err := c.Validate(); err != nil {
 		return CreateRunReceipt{}, err
 	}
+	if s == nil {
+		return CreateRunReceipt{}, ErrInvalid
+	}
 	p, err := s.loadAutonomousPlan(ctx, c)
 	if err != nil {
 		return CreateRunReceipt{}, err
