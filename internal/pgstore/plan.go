@@ -1372,7 +1372,7 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 		return plan.ErrConflict
 	}
 	processorRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: receipt.OrganizationID}
-	if err := validateAutonomousProcessingAuthorizationTx(ctx, tx, p, processorRef); err != nil {
+	if err := validateAutonomousProcessingAuthorizationTx(ctx, tx, p, processorRef, p.Payload.Autonomous.ProcessingAuthorization); err != nil {
 		return err
 	}
 	return nil
@@ -1382,13 +1382,12 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 // Team Delegation captured by the Evaluator. It runs under the Organization fence held by CommitPlan:
  // every identity/Grant/Delegation mutation advances that fence, while this function rechecks expiry,
  // state, target scope, permission pair and Critical Audit using the same transaction as the Plan insert.
-func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx, p plan.Plan, processor identity.PrincipalRef) error {
+func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx, p plan.Plan, processor identity.PrincipalRef, proof plan.ProcessingAuthorizationProvenance) error {
 	a := p.Payload.Autonomous
 	if a == nil || processor.Validate() != nil || processor.Kind != identity.PrincipalService ||
 		processor.OrgID != p.Owner.OrganizationID || processor.TeamID != "" {
 		return plan.ErrForbidden
 	}
-	proof := a.ProcessingAuthorization
 	if proof.Validate(a.ProcessorPrincipal) != nil || proof.PrincipalRevision != a.ProcessorPrincipal.Revision {
 		return plan.ErrForbidden
 	}
