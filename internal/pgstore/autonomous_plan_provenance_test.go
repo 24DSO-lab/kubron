@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
