@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -66,6 +67,14 @@ type ActionCandidate struct {
 	OperationID      string          `json:"operationId,omitempty"`
 	OperationVersion uint64          `json:"operationVersion,omitempty"`
 	InputTemplate    json.RawMessage `json:"inputTemplate,omitempty"`
+}
+
+// Equal reports whether both candidates name the same Action and Operation and carry
+// byte-identical input templates. json.RawMessage makes the struct non-comparable with ==.
+func (c ActionCandidate) Equal(other ActionCandidate) bool {
+	return c.CatalogID == other.CatalogID && c.Version == other.Version &&
+		c.OperationID == other.OperationID && c.OperationVersion == other.OperationVersion &&
+		bytes.Equal(c.InputTemplate, other.InputTemplate)
 }
 
 // HasStaticPlanMapping reports whether this legacy candidate carries a complete exact
@@ -380,6 +389,12 @@ func (c ProcessingContext) MappingCandidates() []ActionCandidate {
 	return append([]ActionCandidate(nil), c.mapping...)
 }
 
+// MatchesMapping reports whether candidates are exactly the mapping captured by this
+// context, in the same order.
+func (c ProcessingContext) MatchesMapping(candidates []ActionCandidate) bool {
+	return slices.EqualFunc(c.mapping, candidates, ActionCandidate.Equal)
+}
+
 // StaticActionMapping resolves the one exact server-owned mapping allowed to create a
 // Plan. Multiple candidates are intentionally ambiguous; legacy candidates and dynamic
 // payload mappings fail closed. The returned template is detached from Source storage.
@@ -471,7 +486,7 @@ func (i *Ingress) ValidateProcessingContext(ctx context.Context, c ProcessingCon
 		return err
 	}
 	if fresh.fencingEpoch != c.fencingEpoch || fresh.mappingDigest != c.mappingDigest || fresh.trigger != c.trigger ||
-		!sameCandidates(fresh.mapping, c.mapping) || !sameTargetBindings(fresh.targetBindings, c.targetBindings) ||
+		!c.MatchesMapping(fresh.mapping) || !sameTargetBindings(fresh.targetBindings, c.targetBindings) ||
 		!sameProcessingReceipt(fresh.receipt, c.receipt) {
 		return ErrConflict
 	}
@@ -495,22 +510,6 @@ func sameTargetBindings(a, b map[string]TargetBinding) bool {
 	}
 	for reference, binding := range a {
 		if b[reference] != binding {
-			return false
-		}
-	}
-	return true
-}
-
-func sameCandidates(a, b []ActionCandidate) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].CatalogID != b[i].CatalogID ||
-			a[i].Version != b[i].Version ||
-			a[i].OperationID != b[i].OperationID ||
-			a[i].OperationVersion != b[i].OperationVersion ||
-			!bytes.Equal(a[i].InputTemplate, b[i].InputTemplate) {
 			return false
 		}
 	}
