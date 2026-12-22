@@ -94,19 +94,41 @@ func (r *PlanBoundPrincipalTargetReader) GetObjectForPrincipal(ctx context.Conte
 	defer cancel()
 
 	current, err := r.identities.Resolve(readCtx, principal)
-	if err != nil || current.Validate() != nil || current.Ref != principal ||
-		current.State != identity.IdentityActive || current.Owner.Kind != identity.OwnerOrganization ||
+	if err != nil {
+		if errors.Is(err, identity.ErrUnavailable) {
+			return target.ObservedObject{}, target.ErrUnavailable
+		}
+		return target.ObservedObject{}, target.ErrForbidden
+	}
+	if current.Validate() != nil {
+		return target.ObservedObject{}, target.ErrUnavailable
+	}
+	if current.Ref != principal || current.State != identity.IdentityActive || current.Owner.Kind != identity.OwnerOrganization ||
 		current.Owner.OrgID != principal.OrgID || principal.TeamID != "" {
 		return target.ObservedObject{}, target.ErrForbidden
 	}
 	binding, err := r.identities.ResolveBinding(readCtx, principal, expected.ClusterID)
-	if err != nil || binding.Validate() != nil || binding.State != identity.BindingActive ||
-		binding.Principal != principal || binding.ClusterID != expected.ClusterID {
+	if err != nil {
+		if errors.Is(err, identity.ErrUnavailable) {
+			return target.ObservedObject{}, target.ErrUnavailable
+		}
+		return target.ObservedObject{}, target.ErrForbidden
+	}
+	if binding.Validate() != nil {
+		return target.ObservedObject{}, target.ErrUnavailable
+	}
+	if binding.State != identity.BindingActive || binding.Principal != principal || binding.ClusterID != expected.ClusterID {
 		return target.ObservedObject{}, target.ErrForbidden
 	}
 	metas, err := r.credentials.ListPrincipalForCluster(readCtx, principal, expected.ClusterID, binding.ID)
-	if err != nil || len(metas) != 1 {
-		return target.ObservedObject{}, target.ErrUnavailable
+	if err != nil {
+		if errors.Is(err, credential.ErrAuditUnavailable) {
+			return target.ObservedObject{}, target.ErrUnavailable
+		}
+		return target.ObservedObject{}, target.ErrForbidden
+	}
+	if len(metas) != 1 {
+		return target.ObservedObject{}, target.ErrForbidden
 	}
 	meta := metas[0]
 	if meta.ValidateAny() != nil || meta.Scope != credential.ScopePrincipal || meta.Key.Principal != principal ||
