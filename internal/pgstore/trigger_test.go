@@ -306,6 +306,7 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer planTx.Rollback(context.Background())
 	if err := backend.ValidateProcessingContextTx(ctx, planTx, processing); err != nil {
 		t.Fatalf("transaction-bound context: %v", err)
 	}
@@ -631,6 +632,7 @@ func TestPostgresTriggerClaimRejectsPrincipalMutationAfterAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer principalTx.Rollback(context.Background())
 	if err := backend.ValidateProcessingContextTx(ctx, principalTx, processing); err != nil {
 		t.Fatalf("fresh principal provenance rejected: %v", err)
 	}
