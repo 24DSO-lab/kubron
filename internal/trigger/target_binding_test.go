@@ -48,3 +48,20 @@ func TestSourceMutationDigestIncludesTargetBindings(t *testing.T) {
 		t.Fatal("TargetBinding mutation did not change full Source mutation digest")
 	}
 }
+
+
+func TestProcessingContextResolvesOnlyItsSourceTargetBinding(t *testing.T) {
+	processing := ProcessingContext{targetBindings: map[string]TargetBinding{
+		"production": {SnapshotRef: "snapshot-1"},
+	}}
+	binding, err := processing.TargetBindingFor(TargetReference{Reference: "production"})
+	if err != nil || binding.SnapshotRef != "snapshot-1" {
+		t.Fatalf("source target binding = %#v, %v", binding, err)
+	}
+	if _, err := processing.TargetBindingFor(TargetReference{Reference: "staging"}); err != ErrNotFound {
+		t.Fatalf("unconfigured reference = %v, want ErrNotFound", err)
+	}
+	if _, err := processing.TargetBindingFor(TargetReference{Reference: "\n"}); err != ErrInvalid {
+		t.Fatalf("invalid reference = %v, want ErrInvalid", err)
+	}
+}
