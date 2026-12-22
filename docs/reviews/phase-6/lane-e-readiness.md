@@ -9,6 +9,20 @@
 - Scope: Web/server composition, Trigger Inbox processing, APIs, HA/concurrency, migrations, and Lane D integration dependencies.
 - Production-code changes: Lane E integration and follow-up corrections are committed directly to `refactor`; no PR is opened.
 
+## PR #413 implementation delta — 2026-12-22
+
+This delta records work on `phase6/lane-e-f-completion`; it does not rewrite the historical `refactor` audit above and does not declare Lane E complete.
+
+| Area | Updated status | Implementation |
+|---|---|---|
+| Source-owned Target Binding | Implemented in PR | `Source.TargetBindings` maps an opaque Source-scoped reference to one immutable TargetSnapshot ref; the full Source mutation digest includes the map. Trigger payload still carries only the opaque reference. |
+| Production TargetResolver | Implemented in PR | `internal/webphase6/autonomous_target.go` loads the snapshot, requires one target, enforces Organization-owned Source visibility, rechecks current cluster ownership, resolves the active Source service-principal credential binding/version, and performs a fresh exact-GVR Kubernetes GET with UID verification. |
+| Autonomous Plan integration | Implemented in PR | `AutonomousService` now requires a TargetResolver; facts receive and must restate its exact target. The committed Plan target snapshot ref is checked against the Source binding on initial commit and replay. |
+| Transaction-bound binding fence | Implemented in PR | `TriggerBackend.ValidateProcessingContextTx` compares the ProcessingContext binding with the locked current Source document before Plan persistence. |
+| Contract coverage | Added in PR | Tests cover Source mutation digest, configured/unconfigured references, single-target resolution, ambiguity, deleted snapshot/object, UID replacement, ownership changes, Kubernetes unavailability, and Plan-bound credential identity reads. |
+
+The remaining Lane E production blockers are unchanged: no production `AutonomousFactsResolver` for Action/Policy/Profile/Budget/Time Window/Controls facts, no production `AutonomousProcessingVerifier`, no complete `ReceiptProcessor`, and no production `AutonomousEvidence` composition. Consequently `cmd/kubron-server/main.go` must continue to keep Trigger ingress and Inbox processing disabled until those dependencies are implemented and transactionally verified. The production Action allowlist remains empty; no migration is introduced.
+
 ## Current re-audit — 2026-12-22 (`refactor` HEAD `0ff2e755c620a2f88cda5a7c2c43f499cb83054a`)
 
 This section supersedes earlier implementation-status statements in this historical audit. Source interfaces, constructors, routes, migration registry and production composition were checked again at the audited HEAD.
