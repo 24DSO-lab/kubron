@@ -457,7 +457,7 @@ func TestE2ECrashBetweenDispatchCommitAndRunnerNeverRepeatsAndKeepsBudgetConsist
 	}
 
 	// 6. Independent connections replay the same boundary command: none may authorize the Runner.
-	other := openSecondStore(t)
+	other := openSecondStore(t, rig.s)
 	other.orgID = rig.s.orgID
 	otherPlans, err := other.PlanRepository()
 	if err != nil {

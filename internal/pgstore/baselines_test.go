@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -110,7 +109,7 @@ func TestBaselineRekeyKeepsHashesComparable(t *testing.T) {
 	orig := seedVersion(t, s.Baselines(), sc)
 	ctx := context.Background()
 
-	n, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), mustKeyring(t, keyString("new"), oldK))
+	n, err := Open(ctx, s.dsn, mustKeyring(t, keyString("new"), oldK))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +136,7 @@ func TestBaselineRekeyKeepsHashesComparable(t *testing.T) {
 		t.Fatal("hashes must stay comparable after rekey")
 	}
 	// Связка без прежнего ключа читать данные не может: проверка ключа это ловит.
-	onlyNew, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), mustKeyring(t, keyString("other")))
+	onlyNew, err := Open(ctx, s.dsn, mustKeyring(t, keyString("other")))
 	if err != nil {
 		t.Fatal(err)
 	}

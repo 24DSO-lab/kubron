@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -763,7 +762,7 @@ func TestPostgresPlanCommitRecoversOriginalAuditOutcomeAfterRestart(t *testing.T
 	}
 
 	// Simulate process restart: close every original PostgreSQL pool and reopen the same DB.
-	databaseURL := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	databaseURL := s.dsn
 	s.Close()
 	reopened, err := Open(ctx, databaseURL, mustKeyring(t, keyString("k1")))
 	if err != nil {
@@ -868,7 +867,7 @@ func TestPostgresPlanApprovalRecoversOriginalAuditOutcomeAfterRestart(t *testing
 		t.Fatalf("first approval append must fail closed on unknown audit outcome: event=%+v err=%v", first, err)
 	}
 
-	databaseURL := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	databaseURL := s.dsn
 	s.Close()
 	reopened, err := Open(ctx, databaseURL, mustKeyring(t, keyString("k1")))
 	if err != nil {

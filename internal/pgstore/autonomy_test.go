@@ -6,7 +6,6 @@ package pgstore
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -70,7 +69,7 @@ func TestAutonomyRepositoriesSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	again, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), mustKeyring(t, keyString("k1")))
+	again, err := Open(ctx, s.dsn, mustKeyring(t, keyString("k1")))
 	if err != nil {
 		t.Fatal(err)
 	}

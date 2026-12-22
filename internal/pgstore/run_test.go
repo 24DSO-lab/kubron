@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -340,7 +339,7 @@ func TestPostgresRunClaimSerializesIndependentConnections(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("run-race"))
 	owner, runID, stepID := insertRunFixture(t, s)
-	second, err := Open(context.Background(), mustTestDatabaseURL(t), s.keys)
+	second, err := Open(context.Background(), mustTestDatabaseURL(s), s.keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,13 +393,8 @@ func TestPostgresRunReadsAreTenantScoped(t *testing.T) {
 	}
 }
 
-func mustTestDatabaseURL(t *testing.T) string {
-	t.Helper()
-	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("KUBRON_TEST_DATABASE_URL is not set")
-	}
-	return url
+func mustTestDatabaseURL(s *Store) string {
+	return s.dsn
 }
 
 func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
@@ -481,7 +475,7 @@ func TestPostgresCreateRunIdempotencyIsAtomicAcrossConnections(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("run-create-race"))
 	service1, p, owner := createPGRunService(t, s)
-	secondStore, err := Open(context.Background(), mustTestDatabaseURL(t), s.keys)
+	secondStore, err := Open(context.Background(), mustTestDatabaseURL(s), s.keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +544,7 @@ func TestPostgresCancelAndClaimShareRunSerializationBoundary(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("run-cancel-race"))
 	owner, runID, stepID := insertRunFixture(t, s)
-	second, err := Open(context.Background(), mustTestDatabaseURL(t), s.keys)
+	second, err := Open(context.Background(), mustTestDatabaseURL(s), s.keys)
 	if err != nil {
 		t.Fatal(err)
 	}

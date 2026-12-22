@@ -33,6 +33,7 @@ const opTimeout = 15 * time.Second
 type Store struct {
 	pool                    *pgxpool.Pool
 	keys                    *secretbox.Keyring
+	dsn                     string // DSN, по которому открыт пул (для дополнительных соединений к той же БД в тестах)
 	orgID                   string
 	teamID                  string
 	planCatalogVersion      string // server-owned immutable Action Catalog digest
@@ -118,7 +119,7 @@ func Open(ctx context.Context, url string, keys *secretbox.Keyring) (*Store, err
 		pool.Close()
 		return nil, fmt.Errorf("connect to the database: %w", err)
 	}
-	return &Store{pool: pool, keys: keys}, nil
+	return &Store{pool: pool, keys: keys, dsn: url}, nil
 }
 
 // Close закрывает соединения.

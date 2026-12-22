@@ -5,7 +5,6 @@ package pgstore
 
 import (
 	"context"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -47,7 +46,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestNotifierDeliversBetweenReplicasAndResyncsAfterReconnect(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
-	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	url := s.dsn
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -83,7 +82,7 @@ func TestNotifierDeliversBetweenReplicasAndResyncsAfterReconnect(t *testing.T) {
 func TestNotifierPublishNeverBlocks(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
-	n := s.NewNotifier(os.Getenv("KUBRON_TEST_DATABASE_URL"), t.Logf) // отправитель не запущен: очередь переполнится
+	n := s.NewNotifier(s.dsn, t.Logf) // отправитель не запущен: очередь переполнится
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 10*notifyQueue; i++ {

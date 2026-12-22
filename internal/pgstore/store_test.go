@@ -350,7 +350,7 @@ func TestKeyRotationAcrossStores(t *testing.T) {
 	saveCluster(t, s, "a", "A", []byte("kc"))
 	_ = s.ArgoTokens().Put("a", "tok")
 
-	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	url := s.dsn
 	open := func(cur string, prev ...string) *Store {
 		keys, err := secretbox.ParseKeyring(cur, prev...)
 		if err != nil {
@@ -401,7 +401,7 @@ func TestRekeyAndCounts(t *testing.T) {
 	}
 
 	keys, _ := secretbox.ParseKeyring(newK, oldK)
-	n, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), keys)
+	n, err := Open(context.Background(), s.dsn, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +418,7 @@ func TestRekeyAndCounts(t *testing.T) {
 	}
 	// После перешифрования старый ключ больше не нужен.
 	only, _ := secretbox.ParseKeyring(newK)
-	m, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), only)
+	m, err := Open(context.Background(), s.dsn, only)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +690,7 @@ func TestLeaderIsExclusiveAndFailsOver(t *testing.T) {
 	t.Parallel()
 	a := newTestStore(t, keyString("k1"))
 	// вторая «реплика»: свой пул к той же БД
-	b, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), a.keys)
+	b, err := Open(context.Background(), a.dsn, a.keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -718,7 +718,7 @@ func TestLeaderIsExclusiveAndFailsOver(t *testing.T) {
 func TestLeaderLockDropsWithTheConnection(t *testing.T) {
 	t.Parallel()
 	a := newTestStore(t, keyString("k1"))
-	b, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), a.keys)
+	b, err := Open(context.Background(), a.dsn, a.keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -821,7 +821,7 @@ func TestInClusterModeWithoutKubeconfigAndSecretRekey(t *testing.T) {
 		t.Fatalf("a cluster without a secret returns nil, got %q %v", sec, err)
 	}
 
-	n, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), mustKeyring(t, keyString("new"), oldK))
+	n, err := Open(ctx, s.dsn, mustKeyring(t, keyString("new"), oldK))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -859,7 +859,7 @@ func TestCheckKey(t *testing.T) {
 	}
 	saveCluster(t, s, "a", "A", []byte("kc"))
 
-	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
+	url := s.dsn
 	open := func(cur string, prev ...string) *Store {
 		keys, err := secretbox.ParseKeyring(cur, prev...)
 		if err != nil {

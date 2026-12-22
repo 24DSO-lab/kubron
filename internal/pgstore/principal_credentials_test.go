@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -47,7 +46,7 @@ func TestPrincipalCredentialsAreTypedFencedAndSharedAcrossStores(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), s.keys)
+	second, err := Open(ctx, s.dsn, s.keys)
 	if err != nil {
 		t.Fatal(err)
 	}

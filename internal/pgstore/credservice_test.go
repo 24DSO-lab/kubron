@@ -49,7 +49,7 @@ func TestTwoServicesOverOnePostgresDoNotLoseRefreshRotation(t *testing.T) {
 		}
 		return svc
 	}
-	replicas := []*credential.Service{newSvc(s), newSvc(openSecond(t, s.keys))}
+	replicas := []*credential.Service{newSvc(s), newSvc(openSecond(t, s.keys, s))}
 
 	sub := credential.Subject{ClusterID: "c1", Scope: credential.ScopeUser, OwnerID: "u1", SessionID: "s1"}
 	d := credential.Descriptor{Kind: credential.KindOIDC, Params: map[string]string{"grant": "password"}}

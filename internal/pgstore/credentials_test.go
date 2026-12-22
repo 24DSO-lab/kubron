@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -25,9 +24,9 @@ func ensureCluster(t *testing.T, s *Store, id string) {
 	}
 }
 
-func openSecond(t *testing.T, keys *secretbox.Keyring) *Store {
+func openSecond(t *testing.T, keys *secretbox.Keyring, source *Store) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), keys)
+	s, err := Open(context.Background(), source.dsn, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +43,7 @@ func TestCredentialStoreContract(t *testing.T) {
 			Store:   s.Credentials(),
 			Prepare: func(t *testing.T, id string) { ensureCluster(t, s, id) },
 			Second: func(t *testing.T) credential.CredentialStore {
-				return openSecond(t, s.keys).Credentials()
+				return openSecond(t, s.keys, s).Credentials()
 			},
 			Dump: func(t *testing.T) []byte {
 				rows, err := s.pool.Query(ctx, `SELECT cluster_id, owner_kind, owner_id, kind, secret_enc, secret_key_id, enc_format, principal FROM cluster_credentials`)
@@ -254,7 +253,7 @@ func TestRekeyConvertsLegacyAndRotatesKeys(t *testing.T) {
 
 	team := s.teamID
 	// Rotate the master key: the new key is current, the old one is still in the ring.
-	n := openSecond(t, mustKeyring(t, keyString("k2"), k1))
+	n := openSecond(t, mustKeyring(t, keyString("k2"), k1), s)
 	rep, err := n.Rekey(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +300,7 @@ func TestRekeyCredentialsReportsUnreadableRecords(t *testing.T) {
 	if _, err := s.pool.Exec(ctx, `UPDATE cluster_credentials SET secret_enc = set_byte(secret_enc, length(secret_enc)-1, get_byte(secret_enc, length(secret_enc)-1) # 1)`); err != nil {
 		t.Fatal(err)
 	}
-	n := openSecond(t, mustKeyring(t, keyString("k2"), k1))
+	n := openSecond(t, mustKeyring(t, keyString("k2"), k1), s)
 	rep, err := n.Credentials().RekeyCredentials(ctx)
 	if !errors.Is(err, credential.ErrRekeyIncomplete) || len(rep.Failed) != 1 || rep.LegacyRemaining != 1 {
 		t.Fatalf("report = %+v, err = %v", rep, err)
@@ -317,7 +316,7 @@ func TestTwoReplicasDoNotLoseTokenRotation(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	ensureCluster(t, s, "c1")
-	other := openSecond(t, s.keys)
+	other := openSecond(t, s.keys, s)
 	k := credential.Key{ClusterID: "c1", Scope: credential.ScopeUser, OwnerID: "u1"}
 	if _, err := s.Credentials().Put(ctx, credential.Record{Meta: credential.Meta{Key: k, Kind: credential.KindOIDC}, Secret: []byte("R0")}, 0); err != nil {
 		t.Fatal(err)

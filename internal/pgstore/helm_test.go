@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -128,7 +127,7 @@ func TestHelmRekey(t *testing.T) {
 	_ = s.Helm().Create(red, HelmRepo{Name: "anon", Kind: "http", URL: "https://x.example"}) // без пароля
 
 	keys, _ := secretbox.ParseKeyring(newK, oldK)
-	n, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), keys)
+	n, err := Open(context.Background(), s.dsn, keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +141,7 @@ func TestHelmRekey(t *testing.T) {
 	}
 	// Старый ключ больше не нужен.
 	only, _ := secretbox.ParseKeyring(newK)
-	m, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), only)
+	m, err := Open(context.Background(), s.dsn, only)
 	if err != nil {
 		t.Fatal(err)
 	}

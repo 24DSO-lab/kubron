@@ -295,7 +295,7 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	if err != nil || processing.MappingDigest() != mappingDigest || processing.FencingEpoch() != claimed.FencingEpoch {
 		t.Fatalf("recovered processing context: %+v %v", processing, err)
 	}
-	secondStore := openSecondStore(t)
+	secondStore := openSecondStore(t, s)
 	secondStore.orgID = s.orgID // Open creates a pool only; bind the second replica to the same tenant.
 	backend2 := secondStore.TriggerBackend()
 	planTx, err := s.pool.Begin(ctx)

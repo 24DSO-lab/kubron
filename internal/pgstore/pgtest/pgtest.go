@@ -10,17 +10,25 @@ package pgtest
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 )
 
+// createTestDBMu сериализует CREATE DATABASE ... TEMPLATE из одного шаблона:
+// PostgreSQL не позволяет одновременно создавать несколько баз из одного
+// шаблона — вторая и следующая получают 55006. Мутекс не блокирует тесты,
+// которые уже имеют свои собственные базы и работают параллельно.
+var createTestDBMu sync.Mutex
+
 // NewTestDB создаёт отдельную базу данных для теста из шаблона, указанного
 // в templateDSN (обычно KUBRON_TEST_DATABASE_URL, указывающий на БД-шаблон с
-// уже применёнными миграциями). Вызывает t.Setenv("KUBRON_TEST_DATABASE_URL",
-// ...), поэтому прямые os.Getenv("KUBRON_TEST_DATABASE_URL") внутри теста
-// получают DSN изолированной базы. Регистрирует t.Cleanup, который завершает
-// соединения и удаляет базу после теста. Возвращает DSN тестовой базы.
+// уже применёнными миграциями). Имя базы уникально для каждого вызова, поэтому
+// тесты можно запускать параллельно (t.Parallel). Регистрирует t.Cleanup, который
+// завершает соединения и удаляет базу после теста. Возвращает DSN тестовой базы.
 func NewTestDB(t *testing.T, templateDSN string) string {
 	t.Helper()
 
@@ -57,8 +65,13 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 		t.Fatalf("удаление старой тестовой базы %q: %v", dbName, err)
 	}
 
+	createTestDBMu.Lock()
+	defer createTestDBMu.Unlock()
+
 	// Завершить соединения к шаблонной базе, иначе CREATE DATABASE ... TEMPLATE
-	// упадёт с «database is being accessed by other users».
+	// упадёт с «database is being accessed by other users». Мутекс гарантирует,
+	// что в этот момент ни один другой тест не создаёт свою базу из того же
+	// шаблона, поэтому terminate не разорвёт чужое соединение.
 	_, _ = admin.Exec(context.Background(), `
 		SELECT pg_terminate_backend(pid)
 		FROM pg_stat_activity
@@ -74,9 +87,6 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	perTestCfg := *cfg
 	perTestCfg.Database = dbName
 	perTestDSN := perTestCfg.ConnString()
-
-	// Прямые os.Getenv("KUBRON_TEST_DATABASE_URL") в этом тесте получат изолированную БД.
-	t.Setenv("KUBRON_TEST_DATABASE_URL", perTestDSN)
 
 	t.Cleanup(func() {
 		admin2, err := pgx.Connect(context.Background(), adminDSN)
@@ -98,9 +108,16 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	return perTestDSN
 }
 
+// testDBCounter гарантирует уникальность имён тестовых баз у параллельных тестов:
+// разные t.Name() после санитации и обрезки могут совпасть, и без счётчика две
+// параллельные тестовые функции получили бы одну и ту же базу.
+var testDBCounter atomic.Uint64
+
 // sanitizeDBName превращает t.Name() в допустимое имя базы PostgreSQL: только
-// буквы, цифры и подчёркивание, обрезая до 63 байт. Имя уникально внутри одного
-// прогона тестового бинарника, потому что t.Name() включает полный путь теста.
+// буквы, цифры и подчёркивание. Имя обрезается так, чтобы в него влезло "_"
+// и счётчик, и итоговая длина не превышала лимит PostgreSQL в 63 байта.
+// Счётчик делает имя уникальным даже для параллельных тестов с одинаковым
+// санитизированным префиксом.
 func sanitizeDBName(name string) string {
 	var b []byte
 	for _, r := range name {
@@ -113,8 +130,10 @@ func sanitizeDBName(name string) string {
 	if len(b) == 0 {
 		b = append(b, 't')
 	}
-	if len(b) > 63 {
-		b = b[:63]
+	// Оставляем место под "_" и счётчик (до 10 десятичных цифр).
+	const maxBase = 63 - 1 - 10
+	if len(b) > maxBase {
+		b = b[:maxBase]
 	}
-	return string(b)
+	return string(b) + "_" + strconv.FormatUint(testDBCounter.Add(1), 10)
 }

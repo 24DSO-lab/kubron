@@ -335,7 +335,7 @@ func TestRepositoryReplayRefusesAReclaimedReceiptButServesTheCurrentEpoch(t *tes
 
 	// The worker died after the commit and before completing the receipt: its lease expires and another
 	// worker reclaims the receipt under a new fencing epoch.
-	other := openSecondStore(t)
+	other := openSecondStore(t, d.s)
 	other.orgID = d.s.orgID
 	time.Sleep(time.Until(d.processing.Receipt().LeaseUntil) + 100*time.Millisecond)
 	reclaimed, err := other.TriggerBackend().Claim(ctx, d.source.OrganizationID, d.source.ID, d.processing.Receipt().TriggerID, "worker-b", time.Minute)
@@ -430,7 +430,7 @@ func TestAutonomousServiceReplayIsBoundToTheContextAndProcessor(t *testing.T) {
 		t.Fatal("replay for another tenant was accepted")
 	}
 	// Reclaimed receipt: the old context can no longer retrieve the Plan.
-	second := openSecondStore(t)
+	second := openSecondStore(t, e.s)
 	second.orgID = e.s.orgID
 	time.Sleep(time.Until(e.processing.Receipt().LeaseUntil) + 100*time.Millisecond)
 	if _, err := second.TriggerBackend().Claim(ctx, e.source.OrganizationID, e.source.ID, e.processing.Receipt().TriggerID, "worker-b", time.Minute); err != nil {

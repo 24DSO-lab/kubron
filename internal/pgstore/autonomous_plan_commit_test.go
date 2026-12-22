@@ -240,7 +240,7 @@ func TestAutonomousPlanRejectsStaleFencingEpoch(t *testing.T) {
 	t.Parallel()
 	e := newAutoEnvLease(t, "fencing", 1500*time.Millisecond)
 	ctx := context.Background()
-	other := openSecondStore(t)
+	other := openSecondStore(t, e.s)
 	other.orgID = e.s.orgID
 	time.Sleep(time.Until(e.processing.Receipt().LeaseUntil) + 100*time.Millisecond)
 	reclaimed, err := other.TriggerBackend().Claim(ctx, e.source.OrganizationID, e.source.ID, e.processing.Receipt().TriggerID, "worker-b", time.Minute)

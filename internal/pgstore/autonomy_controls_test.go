@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -57,9 +56,9 @@ func newControlsStore(t *testing.T) *Store {
 	return s
 }
 
-func openSecondStore(t *testing.T) *Store {
+func openSecondStore(t *testing.T, source *Store) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), os.Getenv("KUBRON_TEST_DATABASE_URL"), mustKeyring(t, keyString("k1")))
+	s, err := Open(context.Background(), source.dsn, mustKeyring(t, keyString("k1")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +250,7 @@ func TestKillSwitchIsSharedBetweenIndependentWebSessions(t *testing.T) {
 
 func TestKillSwitchIsSharedBetweenWebRuntimeInstances(t *testing.T) {
 	s1 := newControlsStore(t)
-	s2 := openSecondStore(t) // вторая реплика Web Runtime: свой пул соединений к той же БД
+	s2 := openSecondStore(t, s1) // вторая реплика Web Runtime: свой пул соединений к той же БД
 	f := ctlFacts()
 	setSwitch(t, s1, ctlScopes(t)[0], true, 0)
 	if _, err := guardTx(context.Background(), s2, f, nil); !errors.Is(err, autonomy.ErrKillSwitchActive) {
@@ -280,7 +279,7 @@ func TestControlsSurviveRestart(t *testing.T) {
 	if _, err := s1.AutonomyControls().KillSwitches.Read(context.Background(), ctlScopes(t)[2]); !errors.Is(err, autonomy.ErrUnavailable) {
 		t.Fatalf("closed store must be unavailable: %v", err)
 	}
-	s2 := openSecondStore(t)
+	s2 := openSecondStore(t, s1)
 	rec, err := s2.AutonomyControls().KillSwitches.Read(context.Background(), ctlScopes(t)[2])
 	if err != nil || !rec.Active || rec.Revision != 1 || rec.Actor != ctlActor {
 		t.Fatalf("state after restart: %+v %v", rec, err)
@@ -988,7 +987,7 @@ func TestRolloutStopCriteriaCountsOneTerminalStepAndDeniesNextDispatch(t *testin
 		t.Fatalf("StopCriteria did not latch at one failed Step: %+v", state)
 	}
 	// Replaying the same Step on an independent pool must not increment the count.
-	other := openSecondStore(t)
+	other := openSecondStore(t, s)
 	replay := record(other, autonomy.RolloutStepFailed)
 	if !replay.Stopped || replay.FailedSteps != 1 {
 		t.Fatalf("duplicate Step changed stop count: %+v", replay)
@@ -1029,7 +1028,7 @@ func TestRolloutOutcomeConflictingStepReplayFailsClosed(t *testing.T) {
 
 func TestRolloutOutcomeLockSerializesWithDispatchAcrossConnections(t *testing.T) {
 	s := newControlsStore(t)
-	other := openSecondStore(t)
+	other := openSecondStore(t, s)
 	f := ctlFacts()
 	rollout := setCanary(t, s, f, 0)
 	ctx := context.Background()

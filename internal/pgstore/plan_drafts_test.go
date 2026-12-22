@@ -6,7 +6,6 @@ package pgstore
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
@@ -34,7 +33,7 @@ func TestPlanDraftRepositoryOwnerScopedCASAcrossStoreInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s2, err := Open(ctx, os.Getenv("KUBRON_TEST_DATABASE_URL"), keys)
+	s2, err := Open(ctx, s.dsn, keys)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,7 @@ func TestChallengeStoreContract(t *testing.T) {
 		return credtest.ChallengeHarness{
 			Store:   s.Challenges(),
 			Prepare: func(t *testing.T, id string) { ensureCluster(t, s, id) },
-			Second:  func(t *testing.T) credential.ChallengeStore { return openSecond(t, s.keys).Challenges() },
+			Second:  func(t *testing.T) credential.ChallengeStore { return openSecond(t, s.keys, s).Challenges() },
 		}
 	})
 }
@@ -34,7 +34,7 @@ func TestCredentialAttemptLimitsAreSharedAcrossPostgresStores(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t, keyString("k1"))
 	a := s.Challenges()
-	b := openSecond(t, s.keys).Challenges()
+	b := openSecond(t, s.keys, s).Challenges()
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 
 	for i := 0; i < 2; i++ {
@@ -118,7 +118,7 @@ func TestServicesOverOnePostgresCompleteOnce(t *testing.T) {
 		}
 		return svc
 	}
-	a, b := newSvc(s), newSvc(openSecond(t, s.keys))
+	a, b := newSvc(s), newSvc(openSecond(t, s.keys, s))
 
 	sub := credential.Subject{ClusterID: "c1", Scope: credential.ScopeUser, OwnerID: "u1", SessionID: "s1"}
 	d := credential.Descriptor{Kind: credential.KindOIDC, Params: map[string]string{"client-secret": "CANARY-pg-client-secret"}}

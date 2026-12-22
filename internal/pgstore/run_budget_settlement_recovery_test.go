@@ -72,7 +72,7 @@ func listsRun(t *testing.T, runs *RunRepository, runID string) bool {
 // healthy ledger, and a worker Supervisor driven by the existing durable work source.
 func (r *e2eRig) restart(t *testing.T) (*e2eStack, *worker.Supervisor) {
 	t.Helper()
-	second := openSecondStore(t)
+	second := openSecondStore(t, r.s)
 	second.orgID = r.s.orgID
 	st := buildE2EStack(t, second, r.owner, r.facts, r.adapter, nil, nil)
 	sup, err := worker.New(worker.Config{Executor: st.eng, Inspector: st.repo, Source: st.runs, WorkerID: "worker-restarted",

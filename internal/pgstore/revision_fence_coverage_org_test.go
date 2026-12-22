@@ -174,7 +174,7 @@ func TestOrganizationRevisionFenceMaintenanceRekey(t *testing.T) {
 		mustExecFence(t, s.pool, `UPDATE clusters SET kubeconfig_enc=$2,key_id=$3 WHERE id=$1`, id, ct, keyID)
 	}
 	rekeyStore := func(t *testing.T, e *fenceEnv) *Store {
-		return openSecond(t, mustKeyring(t, keyString("k2"), e.oldKey))
+		return openSecond(t, mustKeyring(t, keyString("k2"), e.oldKey), e.s)
 	}
 
 	t.Run("waits-for-fence-and-invalidates-plan", func(t *testing.T) {
