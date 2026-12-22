@@ -85,10 +85,10 @@ func NewPlanBoundPrincipalTargetReader(d PlanBoundPrincipalTargetReaderDeps) (*P
 }
 
 // GetObjectForPrincipal reads only the exact GVR/name from the immutable snapshot.
-func (r *PlanBoundPrincipalTargetReader) GetObjectForPrincipal(ctx context.Context, principal identity.PrincipalRef, expected target.TargetIdentity) (target.ObservedObject, error) {
+func (r *PlanBoundPrincipalTargetReader) GetObjectForPrincipal(ctx context.Context, principal identity.PrincipalRef, principalAuditEventID string, expected target.TargetIdentity) (target.ObservedObject, error) {
 	if r == nil || r.identities == nil || r.credentials == nil || r.broker == nil || r.connections == nil ||
 		ctx == nil || ctx.Err() != nil || principal.Validate() != nil || principal.Kind != identity.PrincipalService ||
-		expected.Validate() != nil || expected.Resource == "" || expected.ClusterID == "" {
+		!identity.ValidID(principalAuditEventID) || expected.Validate() != nil || expected.Resource == "" || expected.ClusterID == "" {
 		return target.ObservedObject{}, target.ErrUnavailable
 	}
 	readCtx, cancel := context.WithTimeout(ctx, r.timeout)
@@ -104,7 +104,7 @@ func (r *PlanBoundPrincipalTargetReader) GetObjectForPrincipal(ctx context.Conte
 	if current.Validate() != nil {
 		return target.ObservedObject{}, target.ErrUnavailable
 	}
-	if current.Ref != principal || current.State != identity.IdentityActive || current.Owner.Kind != identity.OwnerOrganization ||
+	if current.Ref != principal || current.LastAuditEventID != principalAuditEventID || current.State != identity.IdentityActive || current.Owner.Kind != identity.OwnerOrganization ||
 		current.Owner.OrgID != principal.OrgID || principal.TeamID != "" {
 		return target.ObservedObject{}, target.ErrForbidden
 	}
@@ -182,7 +182,7 @@ func (r *PlanBoundPrincipalTargetReader) GetObjectForPrincipal(ctx context.Conte
 
 // AutonomousPrincipalObjectReader is the narrow fresh-read capability consumed by the resolver.
 type AutonomousPrincipalObjectReader interface {
-	GetObjectForPrincipal(context.Context, identity.PrincipalRef, target.TargetIdentity) (target.ObservedObject, error)
+	GetObjectForPrincipal(context.Context, identity.PrincipalRef, string, target.TargetIdentity) (target.ObservedObject, error)
 }
 
 // AutonomousTargetResolver resolves one Source-scoped opaque reference to one immutable snapshot,
@@ -285,7 +285,7 @@ func (r *AutonomousTargetResolver) ResolveFresh(ctx context.Context, processing 
 		return trigger.ExactTarget{}, trigger.ErrConflict
 	}
 
-	observed, err := r.objects.GetObjectForPrincipal(resolveCtx, principal, expected)
+	observed, err := r.objects.GetObjectForPrincipal(resolveCtx, principal, processing.PrincipalAuditEventID(), expected)
 	if err != nil {
 		switch {
 		case errors.Is(err, target.ErrNotFound), errors.Is(err, target.ErrForbidden):
