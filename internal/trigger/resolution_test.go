@@ -42,7 +42,6 @@ func TestExactTargetRequiresUID(t *testing.T) {
 	}
 }
 
-
 func TestActionCandidateRequiresExactStaticPlanMapping(t *testing.T) {
 	legacy := ActionCandidate{CatalogID: "scale", Version: 1}
 	if legacy.HasStaticPlanMapping() {
@@ -75,7 +74,6 @@ func TestActionCandidateRequiresExactStaticPlanMapping(t *testing.T) {
 		}
 	}
 }
-
 
 func TestProcessingContextStaticActionMappingRequiresOneExactCandidate(t *testing.T) {
 	candidate := ActionCandidate{
