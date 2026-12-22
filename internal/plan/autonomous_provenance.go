@@ -24,20 +24,20 @@ const AutonomousProvenanceVersion uint32 = 2
 // the first is provenance, the second the processing actor (and therefore the Plan Initiator),
 // the third is Payload.Identities. None of them impersonates an interactive user.
 type AutonomousProvenance struct {
-	SchemaVersion      uint32                `json:"schema_version"`
-	Source             SourceProvenance      `json:"source"`
-	Trigger            TriggerProvenance     `json:"trigger"`
-	SourcePrincipal    PrincipalProvenance   `json:"source_principal"`
-	ProcessorPrincipal PrincipalProvenance   `json:"processor_principal"`
-	Receipt            ReceiptProvenance     `json:"receipt"`
-	DeploymentID       string                `json:"deployment_id"`
-	Target             autonomy.TargetRef    `json:"target"`
-	Action             ActionRef             `json:"action"`
-	ActionInputDigest  string                          `json:"action_input_digest"`
+	SchemaVersion           uint32                            `json:"schema_version"`
+	Source                  SourceProvenance                  `json:"source"`
+	Trigger                 TriggerProvenance                 `json:"trigger"`
+	SourcePrincipal         PrincipalProvenance               `json:"source_principal"`
+	ProcessorPrincipal      PrincipalProvenance               `json:"processor_principal"`
+	Receipt                 ReceiptProvenance                 `json:"receipt"`
+	DeploymentID            string                            `json:"deployment_id"`
+	Target                  autonomy.TargetRef                `json:"target"`
+	Action                  ActionRef                         `json:"action"`
+	ActionInputDigest       string                            `json:"action_input_digest"`
 	ProcessingAuthorization ProcessingAuthorizationProvenance `json:"processing_authorization"`
-	Budgets            []BudgetProvenance    `json:"budgets"`
-	TimeWindow         *TimeWindowProvenance `json:"time_window,omitempty"`
-	Rollout            *RolloutProvenance    `json:"rollout,omitempty"`
+	Budgets                 []BudgetProvenance                `json:"budgets"`
+	TimeWindow              *TimeWindowProvenance             `json:"time_window,omitempty"`
+	Rollout                 *RolloutProvenance                `json:"rollout,omitempty"`
 }
 
 // SourceProvenance pins the trigger Source. Mappings are part of the Source, so SourceRevision
