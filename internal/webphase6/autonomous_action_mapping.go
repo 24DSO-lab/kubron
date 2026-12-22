@@ -21,7 +21,7 @@ func ResolveAutonomousActionMapping(processing trigger.ProcessingContext) (plan.
 		return plan.OperationRef{}, nil, err
 	}
 	return plan.OperationRef{ID: mapping.OperationID, Version: mapping.OperationVersion}, []plan.ActionInput{{
-		Action: plan.ActionRef{ID: mapping.CatalogID, Version: mapping.Version},
+		Action:          plan.ActionRef{ID: mapping.CatalogID, Version: mapping.Version},
 		CanonicalInputs: inputs,
 	}}, nil
 }
