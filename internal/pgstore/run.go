@@ -746,6 +746,15 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 			return runDomain.CreateRunReceipt{}, mapRunDBError(beginErr)
 		}
 		defer func() { _ = readTx.Rollback(ctx) }()
+		if req.Autonomous != nil {
+			processor := identity.PrincipalRef{Kind: identity.PrincipalService, ID: req.Autonomous.Processor.ID, OrgID: o.OrganizationID}
+			if authzErr := validateAutonomousProcessingAuthorizationTx(ctx, readTx, req.Plan, processor, req.Autonomous.ProcessingAuthorization); authzErr != nil {
+				if errors.Is(authzErr, plan.ErrUnavailable) {
+					return runDomain.CreateRunReceipt{}, runDomain.ErrUnavailable
+				}
+				return runDomain.CreateRunReceipt{}, runDomain.ErrPlanMismatch
+			}
+		}
 		return resolveCreateRunReceipt(ctx, readTx, o, req.IdempotencyKey, req.RequestDigest, req.Run.PlanID(), req.Run.PlanDigest())
 	}
 	if err != nil {
