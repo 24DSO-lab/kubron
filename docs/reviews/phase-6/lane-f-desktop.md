@@ -63,4 +63,13 @@ The server derives principal, Organization, Team and permissions from the valida
 - UI resource state: ordinary GET does not resolve Unknown; explicit readback-only callback does.
 - Stable `autonomy_unknown_outcome` API code is registered in Go and frontend error-code mirrors.
 
-Actual test execution results are recorded in the implementation report, not inferred from test source presence.
+Validation performed on the implementation worktree:
+
+- `gofmt -l` for changed Go files: clean.
+- `go test -count=1 ./internal/desktopremote ./internal/apierr ./internal/run ./internal/server`: passed.
+- `go test -race -count=1 ./internal/desktopremote ./internal/apierr ./internal/run`: passed.
+- `go vet ./internal/...`: passed.
+- `go test ./internal/...`: passed.
+- `npm run i18n:check`: passed (21 existing literal/unused-key warnings; no new `resolveUnknown` key warning).
+
+Not run / blocked: frontend Vitest and production build because `npm ci --offline` cannot retrieve uncached `yocto-queue` and the available Node `v22.16.0` is below the lockfile toolchain requirement; Wails build is blocked by the missing `frontend/dist`. PostgreSQL integration and HA tests were not run because `KUBRON_TEST_DATABASE_URL` is unset and no runnable PostgreSQL server is available. The uploaded Ubuntu PostgreSQL package also has an unresolved `libicu74` dependency in this container.
