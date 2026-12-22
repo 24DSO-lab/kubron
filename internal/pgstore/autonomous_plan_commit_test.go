@@ -103,7 +103,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 				Receipt:      plan.ReceiptProvenance{ID: r.ID, Digest: receiptDigest, State: string(r.State), FencingEpoch: r.FencingEpoch},
 				DeploymentID: "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
 				Budgets: budgetProvenance}},
-		Target: req.Target,
+		Target:    req.Target,
 		Operation: f.base.Operation.Operation, Inputs: f.base.Operation.Actions,
 	}
 	if f.tamper != nil {
