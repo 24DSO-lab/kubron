@@ -91,7 +91,8 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 		d.Clock = time.Now
 	}
 	// access is intentionally nil: the interactive Authorizer is never consulted. Authority comes
-	// from the verified processing context and the processor principal of server composition.
+	// from the verified processing context, the configured Organization processor and its explicit
+	// Organization Grant/Team Delegation evaluated below.
 	principals := make(map[string]string, len(d.ProcessorPrincipals))
 	for organizationID, principalID := range d.ProcessorPrincipals {
 		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) {
