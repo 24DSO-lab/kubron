@@ -75,3 +75,31 @@ func TestActionCandidateRequiresExactStaticPlanMapping(t *testing.T) {
 		}
 	}
 }
+
+
+func TestProcessingContextStaticActionMappingRequiresOneExactCandidate(t *testing.T) {
+	candidate := ActionCandidate{
+		CatalogID: "scale", Version: 2,
+		OperationID: "deployment-scale", OperationVersion: 3,
+		InputTemplate: []byte(`{"replicas":3}`),
+	}
+	processing := ProcessingContext{mapping: []ActionCandidate{candidate}}
+	got, err := processing.StaticActionMapping()
+	if err != nil || got.OperationID != candidate.OperationID || string(got.InputTemplate) != string(candidate.InputTemplate) {
+		t.Fatalf("static mapping: %#v, %v", got, err)
+	}
+	got.InputTemplate[0] = '['
+	again, err := processing.StaticActionMapping()
+	if err != nil || string(again.InputTemplate) != `{"replicas":3}` {
+		t.Fatal("mapping template was not isolated from caller mutation")
+	}
+	for _, candidates := range [][]ActionCandidate{
+		nil,
+		{{CatalogID: "legacy", Version: 1}},
+		{candidate, candidate},
+	} {
+		if _, err := (ProcessingContext{mapping: candidates}).StaticActionMapping(); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("ambiguous or legacy mapping accepted: %#v, %v", candidates, err)
+		}
+	}
+}
