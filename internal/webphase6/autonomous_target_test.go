@@ -276,14 +276,14 @@ func TestAutonomousTargetResolverFailsClosedForTargetIdentityFailures(t *testing
 	teamOwnedGroup := autonomousTargetSnapshot(1)
 	teamOwnedGroup.Owner = target.OwnerScope{Kind: target.OwnerTeam, OrgID: "org-1", TeamID: "team-1"}
 	tests := []struct {
-		name       string
-		snapshot   target.TargetSnapshot
+		name        string
+		snapshot    target.TargetSnapshot
 		snapshotErr error
-		owner      target.ClusterOwner
-		ownerErr   error
-		object     target.ObservedObject
-		objectErr  error
-		want       error
+		owner       target.ClusterOwner
+		ownerErr    error
+		object      target.ObservedObject
+		objectErr   error
+		want        error
 	}{
 		{name: "deleted snapshot", snapshotErr: target.ErrNotFound, want: trigger.ErrNotFound},
 		{name: "ambiguous snapshot", snapshot: autonomousTargetSnapshot(2), owner: target.ClusterOwner{OrgID: "org-1"}, object: observed, want: trigger.ErrConflict},
