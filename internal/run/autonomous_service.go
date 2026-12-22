@@ -33,7 +33,9 @@ type AutonomousProcessingFacts struct {
 	ReceiptState   string
 	FencingEpoch   uint64
 	Processor      plan.PrincipalProvenance
-	// ProcessorAuthorized is the verdict of the Trigger backend on the processor principal.
+	// ProcessorAuthorized is only the Trigger backend's identity/audit verification. It is
+	// never sufficient authorization: AutonomousRunService independently requires the live
+	// Organization Grant and, for Team-owned targets, the exact Team Delegation.
 	ProcessorAuthorized bool
 }
 
