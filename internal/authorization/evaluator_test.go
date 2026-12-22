@@ -1062,7 +1062,7 @@ func TestEvaluator_Phase6ProcessingPermissionIsExplicitAndNonDestructive(t *test
 	w := newWorld(t)
 	processing := authorization.OperationAction{
 		OperationID: authorization.ProcessingOperationID,
-		ActionID: authorization.ProcessingActionID,
+		ActionID:    authorization.ProcessingActionID,
 	}
 	// The reserved internal permission is not an executable Action Catalog entry.
 	w.wantDenied(svc1, processing, "c-org", authorization.ReasonGrantRequired)
@@ -1080,7 +1080,7 @@ func TestEvaluator_Phase6ProcessingPermissionRequiresTeamDelegation(t *testing.T
 	w := newWorld(t)
 	processing := authorization.OperationAction{
 		OperationID: authorization.ProcessingOperationID,
-		ActionID: authorization.ProcessingActionID,
+		ActionID:    authorization.ProcessingActionID,
 	}
 	w.grant(svc1, []authorization.OperationAction{processing}, org("c-a1"), authorization.ConstraintSet{})
 	w.wantDenied(svc1, processing, "c-a1", authorization.ReasonDelegationRequired)
