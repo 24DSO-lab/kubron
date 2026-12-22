@@ -448,31 +448,3 @@ func (b *Bridge) readbackRollout(s *session, scopeKey, key, organizationID, clus
 	}
 	return RolloutResult{Result: ResultUnknown}, nil
 }
-// SetRolloutObserveOnly возвращает кластер в observe-only — единственное изменение Rollout из Desktop:
-// оно только сужает исполнение. Canary и расширение требуют редактора целей, которого здесь нет.
-func (b *Bridge) SetRolloutObserveOnly(organizationID, clusterID string, expectedRevision uint64, reasonCode string) (RolloutResult, error) {
-	if !identity.ValidID(organizationID) || !identity.ValidID(clusterID) {
-		return RolloutResult{Result: ResultInvalid}, nil
-	}
-	request := struct {
-		Config           autonomy.RolloutConfig `json:"config"`
-		ExpectedRevision uint64                 `json:"expectedRevision"`
-		ReasonCode       string                 `json:"reasonCode"`
-	}{autonomy.RolloutConfig{Scope: autonomy.RolloutScope{OrganizationID: organizationID, ClusterID: clusterID}, Stage: autonomy.RolloutObserveOnly},
-		expectedRevision, reasonCode}
-	var record autonomy.RolloutRecord
-	result, err := b.call(http.MethodPost, pathRollouts, nil, request, &record)
-	out := RolloutResult{Result: result}
-	if err == nil && result == ResultOK {
-		var ok bool
-		if out.Rollout, ok = checkRollout(record, organizationID, clusterID); !ok || out.Rollout.Stage != string(autonomy.RolloutObserveOnly) {
-			out.Result, out.Rollout = ResultUnknown, nil
-		}
-	}
-	if err == nil && out.Result == ResultUnknown {
-		if seen, readErr := b.GetRollout(organizationID, clusterID); readErr == nil && seen.Result == ResultOK {
-			out.Rollout, out.Observed = seen.Rollout, true
-		}
-	}
-	return out, err
-}
