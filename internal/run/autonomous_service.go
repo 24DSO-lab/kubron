@@ -83,12 +83,13 @@ type AutonomousRunBinding struct {
 }
 
 type autonomousRunDigestBinding struct {
-	SourceID       string                   `json:"source_id"`
-	SourceRevision uint64                   `json:"source_revision"`
-	MappingDigest  string                   `json:"mapping_digest"`
-	ReceiptID      string                   `json:"receipt_id"`
-	ReceiptDigest  string                   `json:"receipt_digest"`
-	Processor      plan.PrincipalProvenance `json:"processor"`
+	SourceID               string                               `json:"source_id"`
+	SourceRevision         uint64                               `json:"source_revision"`
+	MappingDigest          string                               `json:"mapping_digest"`
+	ReceiptID              string                               `json:"receipt_id"`
+	ReceiptDigest          string                               `json:"receipt_digest"`
+	Processor              plan.PrincipalProvenance             `json:"processor"`
+	ProcessingAuthorization plan.ProcessingAuthorizationProvenance `json:"processing_authorization"`
 }
 
 type autonomousDigestEnvelope struct {
