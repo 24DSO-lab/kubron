@@ -51,7 +51,7 @@ func TestSourceMutationDigestIncludesTargetBindings(t *testing.T) {
 
 func TestProcessingContextResolvesOnlyItsSourceTargetBinding(t *testing.T) {
 	processing := ProcessingContext{
-		trigger:       Trigger{TargetReference: TargetReference{Reference: "production"}},
+		trigger:        Trigger{TargetReference: TargetReference{Reference: "production"}},
 		targetBindings: map[string]TargetBinding{"production": {SnapshotRef: "snapshot-1"}},
 	}
 	binding, err := processing.TargetBinding()
