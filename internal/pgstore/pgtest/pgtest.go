@@ -88,6 +88,10 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	perTestCfg.Database = dbName
 	perTestDSN := perTestCfg.ConnString()
 
+	// Прямые os.Getenv("KUBRON_TEST_DATABASE_URL") внутри этого теста (после
+	// вызова NewTestDB) получают DSN изолированной базы, а не шаблона.
+	t.Setenv("KUBRON_TEST_DATABASE_URL", perTestDSN)
+
 	t.Cleanup(func() {
 		admin2, err := pgx.Connect(context.Background(), adminDSN)
 		if err != nil {
