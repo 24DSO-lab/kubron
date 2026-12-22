@@ -220,6 +220,10 @@ func (b *TriggerBackend) ValidateProcessingContextTx(ctx context.Context, tx pgx
 		}
 	}
 	tr := processing.Trigger()
+	binding, bindingErr := processing.TargetBinding()
+	if bindingErr != nil || source.TargetBindings[tr.TargetReference.Reference] != binding {
+		return trigger.ErrConflict
+	}
 	if tr.SourceID != receipt.SourceID || tr.SourceType != receipt.SourceType || tr.OrganizationID != receipt.OrganizationID ||
 		tr.TriggerID != receipt.TriggerID || tr.EventType != receipt.EventType || tr.EventVersion != receipt.EventVersion ||
 		tr.SourceRevision != receipt.SourceRevision || tr.KeyID != receipt.KeyID || tr.PayloadDigest != receipt.PayloadDigest ||
