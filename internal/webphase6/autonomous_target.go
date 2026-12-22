@@ -243,7 +243,7 @@ func (r *AutonomousTargetResolver) ResolveFresh(ctx context.Context, processing 
 		return trigger.ExactTarget{}, trigger.ErrUnavailable
 	}
 	if snapshot.ID != binding.SnapshotRef || snapshot.Validate() != nil {
-		return trigger.ExactTarget{}, trigger.ErrUnavailable
+		return trigger.ExactTarget{}, trigger.ErrConflict
 	}
 	// A Source is Organization-scoped. It cannot inherit visibility of a Team-owned Target Group.
 	if snapshot.Owner != target.OrganizationOwner(receipt.OrganizationID) {
