@@ -7,9 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
-	neturl "net/url"
 	"os"
 	"strings"
 	"sync"
@@ -17,12 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/pgstore/pgtest"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
@@ -165,40 +162,14 @@ type rrSeedTarget struct {
 	pg  *pgstore.Store
 }
 
-// isolatedDatabase creates a private database on the same server and drops it when the test
-// ends. Several test packages share one server in CI and run in parallel; each of them resets its
-// schema, so tests that do must never share a database with another package.
-func isolatedDatabase(t *testing.T, baseURL string) string {
+// testDatabase returns the URL of a private migrated database that is dropped after the test.
+func testDatabase(t *testing.T, baseURL string) string {
 	t.Helper()
-	u, err := neturl.Parse(baseURL)
+	migrations, err := pgstore.Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	suffix := make([]byte, 6)
-	if _, err := rand.Read(suffix); err != nil {
-		t.Fatal(err)
-	}
-	name := "kubron_test_" + hex.EncodeToString(suffix)
-	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, baseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		_ = admin.Close(ctx)
-		t.Fatal(err)
-	}
-	_ = admin.Close(ctx)
-	t.Cleanup(func() {
-		c, err := pgx.Connect(context.Background(), baseURL)
-		if err != nil {
-			return
-		}
-		defer c.Close(context.Background())
-		_, _ = c.Exec(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-	})
-	u.Path = "/" + name
-	return u.String()
+	return pgtest.NewDB(t, baseURL, migrations)
 }
 
 func rrPostgres(t *testing.T) *pgstore.Store {
@@ -228,7 +199,7 @@ func rrPostgresDB(t *testing.T) (*pgstore.Store, string, *secretbox.Keyring) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	url = isolatedDatabase(t, url)
+	url = testDatabase(t, url)
 	pg, err := pgstore.Open(ctx, url, keys)
 	if err != nil {
 		t.Fatal(err)

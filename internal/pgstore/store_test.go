@@ -28,13 +28,9 @@ func keyString(id string) string {
 	return id + ":" + base64.StdEncoding.EncodeToString(b)
 }
 
-// newTestStore подключается к изолированной тестовой БД (создаётся из шаблона
-// KUBRON_TEST_DATABASE_URL через CREATE DATABASE ... TEMPLATE). Шаблон уже
-// содержит применённые миграции, поэтому схема не дропается и миграции не
-// переприменяются на каждый тест — это делалось бы один раз в CI. Каждый тест
-// получает свою базу, поэтому тесты можно запускать с t.Parallel. pgtest.NewTestDB
-// не использует t.Setenv (env-переменные небезопасны при -parallel); DSN
-// изолированной базы возвращается из NewTestDB и используется явно.
+// newTestStore открывает Store в собственной базе теста (см. pgtest.NewDB), поэтому тесты
+// можно запускать с t.Parallel. Второе подключение к той же базе открывайте по s.dsn:
+// KUBRON_TEST_DATABASE_URL указывает не на неё.
 func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	t.Helper()
 	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
@@ -44,7 +40,11 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	if !strings.Contains(url[strings.LastIndex(url, "/"):], "test") {
 		t.Fatal("the test database name must contain \"test\"")
 	}
-	url = pgtest.NewTestDB(t, url)
+	migrations, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	url = pgtest.NewDB(t, url, migrations)
 	keys, err := secretbox.ParseKeyring(keyStr, prev...)
 	if err != nil {
 		t.Fatal(err)

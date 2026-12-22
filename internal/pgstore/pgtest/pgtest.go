@@ -1,165 +1,160 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package pgtest предоставляет хелперы для тестов internal/pgstore:
-// изолированная PostgreSQL-БД на тест, созданная из шаблона через
-// CREATE DATABASE ... TEMPLATE. Это позволяет запускать тесты параллельно
-// (t.Parallel) без конфликтов на схему public.
+// Package pgtest даёт каждому тесту собственную базу PostgreSQL, поэтому тесты с БД можно
+// запускать параллельно. База клонируется из шаблона (CREATE DATABASE ... TEMPLATE), а шаблон
+// собирается штатным мигратором один раз на набор миграций.
+//
+// Только для тестов: из рабочего кода пакет не импортируется.
 package pgtest
 
 import (
 	"context"
-	"errors"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"fmt"
-	"strconv"
-	"sync"
-	"sync/atomic"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+	_ "github.com/jackc/pgx/v5/stdlib" // драйвер "pgx" для database/sql
+
+	"github.com/24DSO-lab/kubron/internal/migrate"
 )
 
-// createTestDBMu сериализует CREATE DATABASE ... TEMPLATE из одного шаблона:
-// PostgreSQL не позволяет одновременно создавать несколько баз из одного
-// шаблона — вторая и следующая получают 55006. Мутекс не блокирует тесты,
-// которые уже имеют свои собственные базы и работают параллельно.
-var createTestDBMu sync.Mutex
+const (
+	// setupTimeout ограничивает подготовку базы: зависание должно давать понятную ошибку теста,
+	// а не общий таймаут go test.
+	setupTimeout = 2 * time.Minute
 
-// NewTestDB создаёт отдельную базу данных для теста из шаблона, указанного
-// в templateDSN (обычно KUBRON_TEST_DATABASE_URL, указывающий на БД-шаблон с
-// уже применёнными миграциями). Имя базы уникально для каждого вызова, поэтому
-// тесты можно запускать параллельно (t.Parallel). Регистрирует t.Cleanup, который
-// завершает соединения и удаляет базу после теста. Возвращает DSN тестовой базы.
-func NewTestDB(t *testing.T, templateDSN string) string {
+	// templateLock — ключ advisory-блокировки: go test запускает пакеты отдельными процессами,
+	// и шаблон должен собирать только один из них.
+	templateLock int64 = 0x6B756274
+)
+
+// NewDB создаёт базу теста с применёнными миграциями и возвращает её URL. База удаляется
+// после теста. baseURL (обычно KUBRON_TEST_DATABASE_URL) задаёт сервер и учётную запись:
+// пользователю нужно право CREATEDB. Саму эту базу тесты не изменяют.
+func NewDB(t testing.TB, baseURL string, migrations []migrate.Migration) string {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+	defer cancel()
 
-	cfg, err := pgx.ParseConfig(templateDSN)
+	admin, err := pgx.Connect(ctx, baseURL)
 	if err != nil {
-		t.Fatalf("разбор URL тестовой базы: %v", err)
+		t.Fatalf("pgtest: connect: %v", err)
 	}
-	templateDB := cfg.Database
-	if templateDB == "" {
-		t.Fatal("KUBRON_TEST_DATABASE_URL не указывает имя базы данных")
-	}
+	defer func() { _ = admin.Close(context.Background()) }()
 
-	// Админ-соединение к базе postgres для создания/удаления тестовых баз.
-	adminCfg := *cfg
-	adminCfg.Database = "postgres"
-	adminDSN := adminCfg.ConnString()
-
-	dbName := sanitizeDBName(t.Name())
-
-	admin, err := pgx.Connect(context.Background(), adminDSN)
+	template, err := ensureTemplate(ctx, admin, baseURL, migrations)
 	if err != nil {
-		t.Fatalf("подключение к админской базе postgres: %v", err)
+		t.Fatalf("pgtest: template database: %v", err)
 	}
-	defer admin.Close(context.Background())
-
-	dropIdent := pgx.Identifier{dbName}.Sanitize()
-	if _, err := admin.Exec(context.Background(), `DROP DATABASE IF EXISTS `+dropIdent); err != nil {
-		// База от предыдущего прогона может быть занята активными соединениями
-		// других тестов. Имя уже уникально благодаря счётчику, поэтому просто
-		// пропускаем удаление — новая база создаётся с уникальным именем.
-		t.Logf("удаление старой тестовой базы %q: %v (продолжаем с новым именем)", dbName, err)
+	name := "kubron_test_" + strings.ToLower(rand.Text())
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quote(name)+" TEMPLATE "+quote(template)); err != nil {
+		t.Fatalf("pgtest: create database: %v", err)
 	}
-
-	createTestDBMu.Lock()
-	defer createTestDBMu.Unlock()
-
-	templateIdent := pgx.Identifier{templateDB}.Sanitize()
-	createIdent := pgx.Identifier{dbName}.Sanitize()
-	query := fmt.Sprintf(`CREATE DATABASE %s TEMPLATE %s`, createIdent, templateIdent)
-	if _, err := admin.Exec(context.Background(), query); err != nil {
-		// PostgreSQL 55006 — шаблонная база accessed by other users. Это может
-		// происходить при параллельном запуске: другие тесты тоже создают свои
-		// базы из того же шаблона. Не рвём чужие соединения — ждём освобождения
-		// шаблона и пробуем ещё раз.
-		if isPgErrorCode(err, "55006") {
-			// Шаблон занят другим тестом. Ждём освобождения и повторяем
-			// несколько раз с краткой паузой — другой тест скоро закончит
-			// CREATE DATABASE из того же шаблона и закроет соединение.
-			var err2 error
-			for attempts := 0; attempts < 5; attempts++ {
-				time.Sleep(100 * time.Millisecond)
-				if _, err2 = admin.Exec(context.Background(), query); err2 == nil {
-					break
-				}
-				if !isPgErrorCode(err2, "55006") {
-					break
-				}
-			}
-			if err2 != nil {
-				t.Fatalf("создание тестовой базы %q из шаблона %q (после ожидания): %v", dbName, templateDB, err2)
-			}
-		} else {
-			t.Fatalf("создание тестовой базы %q из шаблона %q: %v", dbName, templateDB, err)
-		}
-	}
-
-	perTestCfg := *cfg
-	perTestCfg.Database = dbName
-	perTestDSN := perTestCfg.ConnString()
-
-	// t.Setenv здесь НЕ используется: env-переменные — глобальное состояние
-	// процесса, а при -parallel несколько тестов одного пакета работают
-	// одновременно. Вызов t.Setenv в одном тесте перезаписал бы KUBRON_TEST_DATABASE_URL
-	// для всех остальных, и они начали бы использовать чужую изолированную базу
-	// вместо шаблона. DSN возвращается из функции и передаётся вызывающим явно.
-
+	// Cleanup выполняется в порядке LIFO: пулы, открытые тестом позже, закроются раньше.
 	t.Cleanup(func() {
-		admin2, err := pgx.Connect(context.Background(), adminDSN)
+		ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
+		defer cancel()
+		conn, err := pgx.Connect(ctx, baseURL)
 		if err != nil {
-			t.Errorf("повторное подключение к postgres для очистки: %v", err)
+			t.Errorf("pgtest: connect for cleanup: %v", err)
 			return
 		}
-		defer admin2.Close(context.Background())
-
-		if _, err := admin2.Exec(context.Background(), `DROP DATABASE `+dropIdent); err != nil {
-			// База может быть занята соединениями других параллельных тестов.
-			// Не рвём их — база будет удалена при следующем прогоне или останется
-			// мусором, что не влияет на корректность тестов (имена уникальны).
-			t.Logf("удаление тестовой базы %q: %v", dbName, err)
+		defer func() { _ = conn.Close(context.Background()) }()
+		// База принадлежит только этому тесту, поэтому оставшиеся соединения можно разорвать.
+		if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+quote(name)+" WITH (FORCE)"); err != nil {
+			t.Errorf("pgtest: drop database %s: %v", name, err)
 		}
 	})
 
-	return perTestDSN
+	dsn, err := withDatabase(baseURL, name)
+	if err != nil {
+		t.Fatalf("pgtest: %v", err)
+	}
+	return dsn
 }
 
-// testDBCounter гарантирует уникальность имён тестовых баз у параллельных тестов:
-// разные t.Name() после санитации и обрезки могут совпасть, и без счётчика две
-// параллельные тестовые функции получили бы одну и ту же базу.
-var testDBCounter atomic.Uint64
+// ensureTemplate возвращает имя готового шаблона и при необходимости собирает его. Имя зависит
+// от контрольных сумм миграций: после их изменения появляется новый шаблон. Сборка идёт во
+// временной базе с переименованием в конце, так что прерванный прогон не оставит
+// полуготовый шаблон.
+func ensureTemplate(ctx context.Context, admin *pgx.Conn, baseURL string, migrations []migrate.Migration) (string, error) {
+	sum := sha256.New()
+	for _, m := range migrations {
+		fmt.Fprintf(sum, "%d:%s\n", m.Version, m.Checksum)
+	}
+	name := "kubron_tmpl_" + hex.EncodeToString(sum.Sum(nil))[:16]
 
-// isPgErrorCode возвращает true, если err — это pgconn.PgError с заданным
-// SQLSTATE кодом (например, "55006" — объект в использовании другими сессиями).
-func isPgErrorCode(err error, code string) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == code
+	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock($1)", templateLock); err != nil {
+		return "", err
+	}
+	defer func() { _, _ = admin.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", templateLock) }()
+
+	var exists bool
+	if err := admin.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
+		return "", err
+	}
+	if exists {
+		return name, nil
+	}
+
+	build := name + "_build"
+	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+quote(build)+" WITH (FORCE)"); err != nil {
+		return "", err
+	}
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quote(build)); err != nil {
+		return "", err
+	}
+	dsn, err := withDatabase(baseURL, build)
+	if err != nil {
+		return "", err
+	}
+	if err := apply(ctx, dsn, migrations); err != nil {
+		return "", err
+	}
+	if _, err := admin.Exec(ctx, "ALTER DATABASE "+quote(build)+" RENAME TO "+quote(name)); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
-// sanitizeDBName превращает t.Name() в допустимое имя базы PostgreSQL: только
-// буквы, цифры и подчёркивание. Имя обрезается так, чтобы в него влезло "_"
-// и счётчик, и итоговая длина не превышала лимит PostgreSQL в 63 байта.
-// Счётчик делает имя уникальным даже для параллельных тестов с одинаковым
-// санитизированным префиксом.
-func sanitizeDBName(name string) string {
-	var b []byte
-	for _, r := range name {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
-			b = append(b, byte(r))
-		} else {
-			b = append(b, '_')
-		}
+// apply накатывает миграции и закрывает все соединения: шаблон с открытыми сессиями
+// клонировать нельзя.
+func apply(ctx context.Context, dsn string, migrations []migrate.Migration) error {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return err
 	}
-	if len(b) == 0 {
-		b = append(b, 't')
+	defer func() { _ = db.Close() }()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
 	}
-	// Оставляем место под "_" и счётчик (до 10 десятичных цифр).
-	const maxBase = 63 - 1 - 10
-	if len(b) > maxBase {
-		b = b[:maxBase]
-	}
-	return string(b) + "_" + strconv.FormatUint(testDBCounter.Add(1), 10)
+	defer func() { _ = conn.Close() }()
+	_, err = (&migrate.Migrator{DB: migrate.Postgres{Conn: conn}, Migrations: migrations}).Up(ctx)
+	return err
 }
+
+// withDatabase заменяет имя базы в URL подключения. pgx.ConnConfig.ConnString для этого не
+// подходит: он возвращает исходную строку и не учитывает изменения полей конфигурации.
+func withDatabase(baseURL, name string) (string, error) {
+	u, err := url.Parse(baseURL)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		// Ошибку разбора не выводим: в строке может быть пароль.
+		return "", fmt.Errorf("the database URL must start with postgres:// or postgresql://")
+	}
+	u.Path, u.RawPath = "/"+name, ""
+	q := u.Query()
+	q.Del("dbname") // параметр запроса перекрыл бы путь
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func quote(name string) string { return pgx.Identifier{name}.Sanitize() }

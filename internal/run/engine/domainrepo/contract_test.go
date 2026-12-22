@@ -214,7 +214,11 @@ func postgresBackend(t *testing.T) backend {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	url = pgtest.NewTestDB(t, url)
+	migrations, err := pgstore.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	url = pgtest.NewDB(t, url, migrations)
 	s, err := pgstore.Open(ctx, url, keys)
 	if err != nil {
 		t.Fatal(err)
