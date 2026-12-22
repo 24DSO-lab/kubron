@@ -17,7 +17,7 @@ const TriggerKindAutonomous = "autonomous"
 
 // AutonomousProvenanceVersion is the explicit schema/canonicalization version of the Autonomous
 // provenance block. Legacy Plans carry no such block and keep their exact historical digest.
-const AutonomousProvenanceVersion uint32 = 1
+const AutonomousProvenanceVersion uint32 = 2
 
 // AutonomousProvenance is the immutable, digest-covered provenance of an Autonomous Plan. Source
 // Principal, Trigger Processor Principal and the per-Action Execution Identity are independent:
@@ -288,8 +288,8 @@ func canonicalAutonomous(in *AutonomousProvenance) *AutonomousProvenance {
 		return nil
 	}
 	out := *in
-out.ProcessingAuthorization = in.ProcessingAuthorization.canonical()
-		out.Budgets = append([]BudgetProvenance(nil), in.Budgets...)
+	out.ProcessingAuthorization = in.ProcessingAuthorization.canonical()
+	out.Budgets = append([]BudgetProvenance(nil), in.Budgets...)
 	sort.Slice(out.Budgets, func(i, j int) bool {
 		if out.Budgets[i].RuleID != out.Budgets[j].RuleID {
 			return out.Budgets[i].RuleID < out.Budgets[j].RuleID
