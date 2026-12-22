@@ -118,11 +118,11 @@ func (a AutonomousProvenance) Validate() error {
 		!validID(t.CorrelationID) || !validDigest(t.PayloadDigest) {
 		return invalid("autonomous_trigger")
 	}
-	if err := a.SourcePrincipal.validate(); err != nil {
-		return err
+	if err := a.SourcePrincipal.validate(); err != nil || a.SourcePrincipal.Kind != "service" {
+		return invalid("autonomous_source_principal")
 	}
-	if err := a.ProcessorPrincipal.validate(); err != nil {
-		return err
+	if err := a.ProcessorPrincipal.validate(); err != nil || a.ProcessorPrincipal.Kind != "service" {
+		return invalid("autonomous_processor_principal")
 	}
 	r := a.Receipt
 	if !validID(r.ID) || !validDigest(r.Digest) || !validID(r.State) || r.FencingEpoch == 0 {
