@@ -82,6 +82,11 @@ func (r CreateRunRequest) Validate() error {
 	if isAutonomousPlan != (r.Autonomous != nil) {
 		return ErrPlanMismatch
 	}
+	if r.Autonomous != nil && (r.Plan.Payload.Autonomous == nil ||
+		r.Autonomous.Processor != r.Plan.Payload.Autonomous.ProcessorPrincipal ||
+		r.Autonomous.ProcessingAuthorization.Validate(r.Autonomous.Processor) != nil) {
+		return ErrPlanMismatch
+	}
 	var expectedDigest Digest
 	var digestErr error
 	if r.Autonomous != nil {
