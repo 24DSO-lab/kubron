@@ -26,7 +26,7 @@ func autonomousCommittedPlan(t *testing.T, owner plan.OwnerScope, withRollout bo
 		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, PolicyRef: "policy-1", PolicyRevision: 1,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "u1", UpdatedByKind: "user", UpdatedByID: "u1", CreatedAt: created, UpdatedAt: created}}
 	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 50, BudgetRules: []autonomy.BudgetRule{rule}}
-	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "trigger_processor", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
+	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: created}
 	p.Identities = append([]plan.IdentityBinding(nil), p.Identities...)
 	p.Identities[0].CredentialVersion = 2
@@ -40,8 +40,9 @@ func autonomousCommittedPlan(t *testing.T, owner plan.OwnerScope, withRollout bo
 	p.Autonomous = &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
 		Source:             plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: owner.OrganizationID, Revision: 4, MappingDigest: digest("m")},
 		Trigger:            plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: digest("e")},
-		SourcePrincipal:    plan.PrincipalProvenance{Kind: "source", ID: "src-1", Revision: 4},
-		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 2},
+		SourcePrincipal:    plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 4},
+		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 2},
+		ProcessingAuthorization: plan.ProcessingAuthorizationProvenance{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID, PrincipalRevision: 2, Grants: []plan.AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
 		Receipt:            plan.ReceiptProvenance{ID: "rcpt-1", Digest: digest("r"), State: "processing", FencingEpoch: 9},
 		DeploymentID:       "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
 		Budgets: []plan.BudgetProvenance{{RuleID: "rule-a", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}}}
@@ -69,7 +70,7 @@ func (v *fakeVerifier) VerifyProcessing(_ context.Context, owner OwnerScope, rec
 	v.calls++
 	f := AutonomousProcessingFacts{Owner: owner, TriggerID: "trg-1", SourceID: "src-1", SourceType: "webhook", SourceEnabled: true, SourceRevision: 4,
 		MappingDigest: plan.Digest([]byte("m")), ReceiptID: receiptID, ReceiptDigest: plan.Digest([]byte("r")), ReceiptState: "processing",
-		FencingEpoch: 9, Processor: plan.PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 2}, ProcessorAuthorized: true}
+		FencingEpoch: 9, Processor: plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 2}, ProcessorAuthorized: true}
 	if v.facts != nil {
 		f = v.facts(f)
 	}
@@ -112,7 +113,7 @@ func TestAutonomousRunUsesSharedFactoryAndPreservesPrincipalSeparation(t *testin
 	if r.State() != RunQueued || r.Trigger().TriggerKind != plan.TriggerKindAutonomous || len(receipt.Steps()) != 1 {
 		t.Fatalf("unexpected Run: %s %+v steps=%d", r.State(), r.Trigger(), len(receipt.Steps()))
 	}
-	if r.RequestedBy() != (plan.ActorRef{Kind: "trigger_processor", ID: "proc-1"}) || r.Initiator() != r.RequestedBy() {
+	if r.RequestedBy() != (plan.ActorRef{Kind: "service", ID: "proc-1"}) || r.Initiator() != r.RequestedBy() {
 		t.Fatalf("processor must be the processing actor, not an interactive user: %+v %+v", r.RequestedBy(), r.Initiator())
 	}
 	if f.repo.request.Autonomous == nil || f.repo.request.Autonomous.FencingEpoch != 9 || f.repo.request.Autonomous.SourceRevision != 4 {
