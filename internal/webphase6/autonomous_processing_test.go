@@ -69,10 +69,10 @@ func autonomousProcessingFixture(t *testing.T) (*PostgresAutonomousProcessingVer
 	source := trigger.Source{
 		ID: "source-1", OrganizationID: owner.OrganizationID, SourceType: "webhook",
 		Principal: sourcePrincipal, KeyID: "key-1", PublicKey: make(ed25519.PublicKey, ed25519.PublicKeySize),
-		AllowedEvents: []trigger.EventVersion{{Type: "alert_fired", Version: "1"}},
-		Mappings: map[string][]trigger.ActionCandidate{"alert_fired@1": {{CatalogID: "kubron.test", Version: 1}}},
+		AllowedEvents:  []trigger.EventVersion{{Type: "alert_fired", Version: "1"}},
+		Mappings:       map[string][]trigger.ActionCandidate{"alert_fired@1": {{CatalogID: "kubron.test", Version: 1}}},
 		TargetBindings: map[string]trigger.TargetBinding{"production": {SnapshotRef: "snapshot-1"}},
-		MaxEventAge: time.Hour, RateLimitPerMinute: 10, State: trigger.SourceEnabled, Revision: 4,
+		MaxEventAge:    time.Hour, RateLimitPerMinute: 10, State: trigger.SourceEnabled, Revision: 4,
 		CreatedAt: now, UpdatedAt: now, MutationID: "source-mutation", LastAuditEventID: "source-audit",
 	}
 	mappingDigest, err := source.MappingDigest()
@@ -87,7 +87,7 @@ func autonomousProcessingFixture(t *testing.T) (*PostgresAutonomousProcessingVer
 		TargetReference: trigger.TargetReference{Reference: "production"}, CorrelationID: "correlation-1",
 		OrganizationID: owner.OrganizationID, SourceID: source.ID, TriggerID: "trigger-1",
 		PayloadDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		State: trigger.ReceiptProcessing, CreatedAt: now, UpdatedAt: now, LeaseOwner: "worker-1",
+		State:         trigger.ReceiptProcessing, CreatedAt: now, UpdatedAt: now, LeaseOwner: "worker-1",
 		LeaseUntil: now.Add(time.Minute), FencingEpoch: 7,
 	}
 	receipt.ID = trigger.ReceiptID(receipt.OrganizationID, receipt.SourceID, receipt.TriggerID)
