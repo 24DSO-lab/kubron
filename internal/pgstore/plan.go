@@ -1354,8 +1354,8 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 
 // validateAutonomousProcessingAuthorizationTx verifies the exact processing Grant and optional
 // Team Delegation captured by the Evaluator. It runs under the Organization fence held by CommitPlan:
- // every identity/Grant/Delegation mutation advances that fence, while this function rechecks expiry,
- // state, target scope, permission pair and Critical Audit using the same transaction as the Plan insert.
+// every identity/Grant/Delegation mutation advances that fence, while this function rechecks expiry,
+// state, target scope, permission pair and Critical Audit using the same transaction as the Plan insert.
 func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx, p plan.Plan, processor identity.PrincipalRef, proof plan.ProcessingAuthorizationProvenance) error {
 	a := p.Payload.Autonomous
 	if a == nil || processor.Validate() != nil || processor.Kind != identity.PrincipalService ||
