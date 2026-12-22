@@ -29,10 +29,12 @@ func keyString(id string) string {
 }
 
 // newTestStore подключается к изолированной тестовой БД (создаётся из шаблона
-// KUBRON_TEST_DATABASE_URL через CREATE DATABASE ... TEMPLATE) и пересоздаёт
-// в ней схему public. Каждый тест получает свою базу, поэтому тесты можно
-// запускать с t.Parallel. Прямые os.Getenv("KUBRON_TEST_DATABASE_URL") внутри
-// теста (после вызова newTestStore) получают DSN своей базы через t.Setenv.
+// KUBRON_TEST_DATABASE_URL через CREATE DATABASE ... TEMPLATE). Шаблон уже
+// содержит применённые миграции, поэтому схема не дропается и миграции не
+// переприменяются на каждый тест — это делалось бы один раз в CI. Каждый тест
+// получает свою базу, поэтому тесты можно запускать с t.Parallel. Прямые
+// os.Getenv("KUBRON_TEST_DATABASE_URL") внутри теста (после вызова newTestStore)
+// получают DSN своей базы через t.Setenv.
 func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	t.Helper()
 	url := os.Getenv("KUBRON_TEST_DATABASE_URL")
@@ -40,7 +42,7 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 		t.Skip("KUBRON_TEST_DATABASE_URL is not set")
 	}
 	if !strings.Contains(url[strings.LastIndex(url, "/"):], "test") {
-		t.Fatal("the test database name must contain \"test\": the schema is dropped")
+		t.Fatal("the test database name must contain \"test\"")
 	}
 	url = pgtest.NewTestDB(t, url)
 	keys, err := secretbox.ParseKeyring(keyStr, prev...)
@@ -53,12 +55,6 @@ func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	if _, err := s.pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.Init(ctx); err != nil {
 		t.Fatal(err)
 	}

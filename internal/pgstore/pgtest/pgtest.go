@@ -46,7 +46,7 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	}
 	defer admin.Close(context.Background())
 
-	// Завершить висячие соединения к целевой базе на случай повторного прогона.
+	// Завершить соединения к целевой базе на случай повторного прогона.
 	_, _ = admin.Exec(context.Background(), `
 		SELECT pg_terminate_backend(pid)
 		FROM pg_stat_activity
@@ -56,6 +56,13 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	if _, err := admin.Exec(context.Background(), `DROP DATABASE IF EXISTS `+dropIdent); err != nil {
 		t.Fatalf("удаление старой тестовой базы %q: %v", dbName, err)
 	}
+
+	// Завершить соединения к шаблонной базе, иначе CREATE DATABASE ... TEMPLATE
+	// упадёт с «database is being accessed by other users».
+	_, _ = admin.Exec(context.Background(), `
+		SELECT pg_terminate_backend(pid)
+		FROM pg_stat_activity
+		WHERE datname = $1 AND pid <> pg_backend_pid()`, templateDB)
 
 	templateIdent := pgx.Identifier{templateDB}.Sanitize()
 	createIdent := pgx.Identifier{dbName}.Sanitize()
