@@ -90,57 +90,95 @@ type SourceResult struct {
 	Observed bool        `json:"observed"`
 }
 
-func (b *Bridge) readSource(keyID string) (trigger.Source, string, error) {
+func (b *Bridge) readSource(keyID, idempotencyKey string) (trigger.Source, string, error) {
 	var record trigger.Source
-	result, err := b.call(http.MethodGet, pathSources+"/"+url.PathEscape(keyID), nil, nil, &record)
+	result, err := b.callWithKey(http.MethodGet, pathSources+"/"+url.PathEscape(keyID), nil, nil, &record, idempotencyKey)
 	if err == nil && result == ResultOK && (record.Validate() != nil || record.KeyID != keyID) {
 		result = ResultUnavailable
 	}
 	return record, result, err
 }
 
-// SetTriggerSourceState меняет состояние источника по ревизии, которую видел пользователь.
+// SetTriggerSourceState executes one logical command. An unresolved command is read back with
+// its original key; the mutation is never repeated automatically.
 func (b *Bridge) SetTriggerSourceState(keyID, state string, expectedRevision uint64) (SourceResult, error) {
 	next := trigger.SourceState(state)
 	if !identity.ValidID(keyID) || strings.Contains(keyID, "/") || expectedRevision == 0 ||
 		(next != trigger.SourceEnabled && next != trigger.SourceDisabled && next != trigger.SourceRevoked) {
 		return SourceResult{Result: ResultInvalid}, nil
 	}
-	current, result, err := b.readSource(keyID)
+	s, err := b.current()
+	if err != nil {
+		return SourceResult{}, err
+	}
+	scope := "trigger-source:" + keyID
+	fingerprint := commandFingerprint(struct {
+		State trigger.SourceState
+		ExpectedRevision uint64
+	}{next, expectedRevision})
+	key, pending, blocked := b.beginCommand(s, scope, fingerprint)
+	if blocked != "" {
+		return SourceResult{Result: blocked}, nil
+	}
+	if pending {
+		return b.readbackSource(s, scope, key, keyID, next, expectedRevision)
+	}
+	current, result, err := b.readSource(keyID, "")
 	if err != nil || result != ResultOK {
+		b.resolveCommand(s, scope, key)
 		return SourceResult{Result: result}, err
 	}
 	if current.Revision != expectedRevision {
+		b.resolveCommand(s, scope, key)
 		v := sourceView(current)
 		return SourceResult{Result: ResultConflict, Source: &v, Observed: true}, nil
 	}
-	// Поля, которые назначает сервер, не передаются.
 	body := current
 	body.OrganizationID, body.Principal.OrgID, body.MutationID, body.LastAuditEventID = "", "", "", ""
 	body.Revision, body.CreatedAt, body.UpdatedAt, body.MaxEventAge, body.State = 0, time.Time{}, time.Time{}, 0, next
 	request := struct {
-		Source             trigger.Source `json:"source"`
-		ExpectedRevision   uint64         `json:"expectedRevision"`
-		MaxEventAgeSeconds int64          `json:"maxEventAgeSeconds"`
+		Source trigger.Source `json:"source"`
+		ExpectedRevision uint64 `json:"expectedRevision"`
+		MaxEventAgeSeconds int64 `json:"maxEventAgeSeconds"`
 	}{body, expectedRevision, int64(current.MaxEventAge / time.Second)}
 	var updated trigger.Source
-	result, err = b.call(http.MethodPost, pathSources, nil, request, &updated)
-	if err == nil && result == ResultOK && (updated.Validate() != nil || updated.KeyID != keyID || updated.State != next) {
+	result, err = b.callWithKey(http.MethodPost, pathSources, nil, request, &updated, key)
+	if err != nil {
+		return SourceResult{Result: result}, err
+	}
+	if result == ResultOK && (updated.Validate() != nil || updated.KeyID != keyID || updated.State != next || updated.Revision <= expectedRevision) {
 		result = ResultUnknown
 	}
-	out := SourceResult{Result: result}
-	switch {
-	case err != nil:
-	case result == ResultOK:
+	if result == ResultOK {
+		b.resolveCommand(s, scope, key)
 		v := sourceView(updated)
-		out.Source = &v
-	case result == ResultUnknown:
-		if seen, r, readErr := b.readSource(keyID); readErr == nil && r == ResultOK {
-			v := sourceView(seen)
-			out.Source, out.Observed = &v, true
-		}
+		return SourceResult{Result: ResultOK, Source: &v}, nil
 	}
-	return out, err
+	if result != ResultUnknown {
+		b.resolveCommand(s, scope, key)
+		return SourceResult{Result: result}, nil
+	}
+	return b.readbackSource(s, scope, key, keyID, next, expectedRevision)
+}
+
+func (b *Bridge) readbackSource(s *session, scope, key, keyID string, next trigger.SourceState, expectedRevision uint64) (SourceResult, error) {
+	seen, result, err := b.readSource(keyID, key)
+	if err != nil {
+		return SourceResult{Result: ResultUnknown}, err
+	}
+	if result == ResultOK {
+		if seen.State != next || seen.Revision <= expectedRevision {
+			return SourceResult{Result: ResultUnknown}, nil
+		}
+		b.resolveCommand(s, scope, key)
+		v := sourceView(seen)
+		return SourceResult{Result: ResultOK, Source: &v, Observed: true}, nil
+	}
+	if result == ResultConflict {
+		b.resolveCommand(s, scope, key)
+		return SourceResult{Result: ResultConflict}, nil
+	}
+	return SourceResult{Result: ResultUnknown}, nil
 }
 
 // SwitchScope — селектор Kill Switch. Права на него проверяет сервер.
@@ -187,23 +225,27 @@ func checkSwitch(record autonomy.KillSwitchRecord, want autonomy.KillSwitchScope
 	return &SwitchView{Active: record.Active, Revision: record.Revision, ReasonCode: record.ReasonCode, At: timestamp(record.At)}, true
 }
 
-// GetKillSwitch читает состояние одного scope.
+// GetKillSwitch reads one scope. key is supplied only for same-command readback.
 func (b *Bridge) GetKillSwitch(scope SwitchScope) (SwitchResult, error) {
+	return b.getKillSwitch(scope, "")
+}
+
+func (b *Bridge) getKillSwitch(scope SwitchScope, key string) (SwitchResult, error) {
 	want, ok := scope.domain()
 	if !ok {
 		return SwitchResult{Result: ResultInvalid}, nil
 	}
 	q := url.Values{"kind": {scope.Kind}}
-	for key, value := range map[string]string{"organizationId": scope.OrganizationID, "clusterId": scope.ClusterID, "actionId": scope.ActionID} {
+	for k, value := range map[string]string{"organizationId": scope.OrganizationID, "clusterId": scope.ClusterID, "actionId": scope.ActionID} {
 		if value != "" {
-			q.Set(key, value)
+			q.Set(k, value)
 		}
 	}
 	if scope.ActionVersion != 0 {
 		q.Set("actionVersion", strconv.FormatUint(scope.ActionVersion, 10))
 	}
 	var record autonomy.KillSwitchRecord
-	result, err := b.call(http.MethodGet, pathSwitches, q, nil, &record)
+	result, err := b.callWithKey(http.MethodGet, pathSwitches, q, nil, &record, key)
 	out := SwitchResult{Result: result}
 	if err == nil && result == ResultOK {
 		if out.Switch, ok = checkSwitch(record, want); !ok {
@@ -213,32 +255,73 @@ func (b *Bridge) GetKillSwitch(scope SwitchScope) (SwitchResult, error) {
 	return out, err
 }
 
-// SetKillSwitch изменяет состояние по ожидаемой ревизии; после Unknown только перечитывает тот же scope.
+// SetKillSwitch preserves one idempotency key until the server proves a definitive result.
 func (b *Bridge) SetKillSwitch(scope SwitchScope, active bool, expectedRevision uint64, reasonCode string) (SwitchResult, error) {
 	want, ok := scope.domain()
 	if !ok {
 		return SwitchResult{Result: ResultInvalid}, nil
 	}
+	s, err := b.current()
+	if err != nil {
+		return SwitchResult{}, err
+	}
+	scopeKey := "kill-switch:" + string(want.Kind) + ":" + want.OrganizationID + ":" + want.ClusterID + ":" + want.ActionID + ":" + strconv.FormatUint(want.ActionVersion, 10)
+	fingerprint := commandFingerprint(struct {
+		Active bool
+		ExpectedRevision uint64
+		ReasonCode string
+	}{active, expectedRevision, reasonCode})
+	key, pending, blocked := b.beginCommand(s, scopeKey, fingerprint)
+	if blocked != "" {
+		return SwitchResult{Result: blocked}, nil
+	}
+	if pending {
+		return b.readbackKillSwitch(s, scopeKey, key, scope, active)
+	}
 	request := struct {
-		Scope            autonomy.KillSwitchScope `json:"scope"`
-		Active           bool                     `json:"active"`
-		ExpectedRevision uint64                   `json:"expectedRevision"`
-		ReasonCode       string                   `json:"reasonCode"`
+		Scope autonomy.KillSwitchScope `json:"scope"`
+		Active bool `json:"active"`
+		ExpectedRevision uint64 `json:"expectedRevision"`
+		ReasonCode string `json:"reasonCode"`
 	}{want, active, expectedRevision, reasonCode}
 	var record autonomy.KillSwitchRecord
-	result, err := b.call(http.MethodPost, pathSwitches, nil, request, &record)
+	result, err := b.callWithKey(http.MethodPost, pathSwitches, nil, request, &record, key)
+	if err != nil {
+		return SwitchResult{Result: result}, err
+	}
 	out := SwitchResult{Result: result}
-	if err == nil && result == ResultOK {
-		if out.Switch, ok = checkSwitch(record, want); !ok || out.Switch.Active != active {
-			out.Result, out.Switch = ResultUnknown, nil
+	if result == ResultOK {
+		if out.Switch, ok = checkSwitch(record, want); !ok || out.Switch.Active != active || out.Switch.Revision <= expectedRevision {
+			result, out.Switch = ResultUnknown, nil
 		}
 	}
-	if err == nil && out.Result == ResultUnknown {
-		if seen, readErr := b.GetKillSwitch(scope); readErr == nil && seen.Result == ResultOK {
-			out.Switch, out.Observed = seen.Switch, true
-		}
+	if result == ResultOK {
+		b.resolveCommand(s, scopeKey, key)
+		return out, nil
 	}
-	return out, err
+	if result != ResultUnknown {
+		b.resolveCommand(s, scopeKey, key)
+		out.Result = result
+		return out, nil
+	}
+	return b.readbackKillSwitch(s, scopeKey, key, scope, active)
+}
+
+func (b *Bridge) readbackKillSwitch(s *session, scopeKey, key string, scope SwitchScope, active bool) (SwitchResult, error) {
+	seen, err := b.getKillSwitch(scope, key)
+	if err != nil {
+		return SwitchResult{Result: ResultUnknown}, err
+	}
+	if seen.Result == ResultOK && seen.Switch != nil && seen.Switch.Active == active {
+		b.resolveCommand(s, scopeKey, key)
+		seen.Observed = true
+		return seen, nil
+	}
+	if seen.Result == ResultConflict {
+		b.resolveCommand(s, scopeKey, key)
+		return seen, nil
+	}
+	return SwitchResult{Result: ResultUnknown}, nil
 }
 
 // RolloutView — подтверждённое сервером состояние Rollout. Стадия ревизии 0 — observe_only по умолчанию.
@@ -277,13 +360,17 @@ func checkRollout(record autonomy.RolloutRecord, organizationID, clusterID strin
 	return v, true
 }
 
-// GetRollout читает Rollout одного кластера.
+// GetRollout reads one cluster; key is reserved for same-command readback.
 func (b *Bridge) GetRollout(organizationID, clusterID string) (RolloutResult, error) {
+	return b.getRollout(organizationID, clusterID, "")
+}
+
+func (b *Bridge) getRollout(organizationID, clusterID, key string) (RolloutResult, error) {
 	if !identity.ValidID(organizationID) || !identity.ValidID(clusterID) {
 		return RolloutResult{Result: ResultInvalid}, nil
 	}
 	var record autonomy.RolloutRecord
-	result, err := b.call(http.MethodGet, pathRollouts, url.Values{"organizationId": {organizationID}, "clusterId": {clusterID}}, nil, &record)
+	result, err := b.callWithKey(http.MethodGet, pathRollouts, url.Values{"organizationId": {organizationID}, "clusterId": {clusterID}}, nil, &record, key)
 	out := RolloutResult{Result: result}
 	if err == nil && result == ResultOK {
 		var ok bool
@@ -294,6 +381,73 @@ func (b *Bridge) GetRollout(organizationID, clusterID string) (RolloutResult, er
 	return out, err
 }
 
+// SetRolloutObserveOnly is a logical mutation command with same-key reconciliation.
+func (b *Bridge) SetRolloutObserveOnly(organizationID, clusterID string, expectedRevision uint64, reasonCode string) (RolloutResult, error) {
+	if !identity.ValidID(organizationID) || !identity.ValidID(clusterID) {
+		return RolloutResult{Result: ResultInvalid}, nil
+	}
+	s, err := b.current()
+	if err != nil {
+		return RolloutResult{}, err
+	}
+	scopeKey := "rollout:" + organizationID + ":" + clusterID
+	fingerprint := commandFingerprint(struct {
+		Stage string
+		ExpectedRevision uint64
+		ReasonCode string
+	}{string(autonomy.RolloutObserveOnly), expectedRevision, reasonCode})
+	key, pending, blocked := b.beginCommand(s, scopeKey, fingerprint)
+	if blocked != "" {
+		return RolloutResult{Result: blocked}, nil
+	}
+	if pending {
+		return b.readbackRollout(s, scopeKey, key, organizationID, clusterID)
+	}
+	request := struct {
+		Config autonomy.RolloutConfig `json:"config"`
+		ExpectedRevision uint64 `json:"expectedRevision"`
+		ReasonCode string `json:"reasonCode"`
+	}{autonomy.RolloutConfig{Scope: autonomy.RolloutScope{OrganizationID: organizationID, ClusterID: clusterID}, Stage: autonomy.RolloutObserveOnly}, expectedRevision, reasonCode}
+	var record autonomy.RolloutRecord
+	result, err := b.callWithKey(http.MethodPost, pathRollouts, nil, request, &record, key)
+	if err != nil {
+		return RolloutResult{Result: result}, err
+	}
+	out := RolloutResult{Result: result}
+	if result == ResultOK {
+		var ok bool
+		if out.Rollout, ok = checkRollout(record, organizationID, clusterID); !ok || out.Rollout.Stage != string(autonomy.RolloutObserveOnly) || out.Rollout.Revision <= expectedRevision {
+			result, out.Rollout = ResultUnknown, nil
+		}
+	}
+	if result == ResultOK {
+		b.resolveCommand(s, scopeKey, key)
+		return out, nil
+	}
+	if result != ResultUnknown {
+		b.resolveCommand(s, scopeKey, key)
+		out.Result = result
+		return out, nil
+	}
+	return b.readbackRollout(s, scopeKey, key, organizationID, clusterID)
+}
+
+func (b *Bridge) readbackRollout(s *session, scopeKey, key, organizationID, clusterID string) (RolloutResult, error) {
+	seen, err := b.getRollout(organizationID, clusterID, key)
+	if err != nil {
+		return RolloutResult{Result: ResultUnknown}, err
+	}
+	if seen.Result == ResultOK && seen.Rollout != nil && seen.Rollout.Stage == string(autonomy.RolloutObserveOnly) {
+		b.resolveCommand(s, scopeKey, key)
+		seen.Observed = true
+		return seen, nil
+	}
+	if seen.Result == ResultConflict {
+		b.resolveCommand(s, scopeKey, key)
+		return seen, nil
+	}
+	return RolloutResult{Result: ResultUnknown}, nil
+}
 // SetRolloutObserveOnly возвращает кластер в observe-only — единственное изменение Rollout из Desktop:
 // оно только сужает исполнение. Canary и расширение требуют редактора целей, которого здесь нет.
 func (b *Bridge) SetRolloutObserveOnly(organizationID, clusterID string, expectedRevision uint64, reasonCode string) (RolloutResult, error) {
