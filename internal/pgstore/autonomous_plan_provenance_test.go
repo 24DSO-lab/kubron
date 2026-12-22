@@ -43,7 +43,8 @@ func newDirectEnv(t *testing.T, id string, lease time.Duration) *directEnv {
 	}
 	capture := &captureAutoRepo{}
 	svc, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{Drafts: drafts, Commits: e.repo, AutonomousCommits: capture,
-		Catalog: autoCatalog{version: e.facts.base.CatalogVersion}, Facts: e.facts, Audit: e.s.CriticalRecorder()})
+		Catalog: autoCatalog{version: e.facts.base.CatalogVersion}, Targets: e.targets,
+		Facts: e.facts, Audit: e.s.CriticalRecorder()})
 	if err != nil {
 		t.Fatal(err)
 	}
