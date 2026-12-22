@@ -1341,7 +1341,6 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 
 	// Processor identity and its exact Grant/Delegation proof are revalidated together by the
 	// shared transaction-bound authorization check below.
-	processor := p.Payload.Autonomous.ProcessorPrincipal
 	if processor.Kind != string(identity.PrincipalService) || processor.ID == "" || processor.Revision == 0 {
 		return plan.ErrForbidden
 	}
