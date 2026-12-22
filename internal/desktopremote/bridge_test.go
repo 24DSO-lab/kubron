@@ -478,11 +478,26 @@ func TestUnknownCommandRetainsKeyAndBlocksDifferentMutationUntilReadback(t *test
 	if err != nil || blocked.Result != ResultUnknown || h.posts != 1 {
 		t.Fatalf("different command was not blocked: %+v %v posts=%d", blocked, err, h.posts)
 	}
-	resolved, err := h.bridge.SetKillSwitch(orgScope, true, 0, "incident")
+	resolved, err := h.bridge.ResolveKillSwitch(orgScope, true, 0, "incident")
 	if err != nil || resolved.Result != ResultOK || !resolved.Observed || resolved.Switch == nil || !resolved.Switch.Active {
 		t.Fatalf("same-key readback did not resolve: %+v %v", resolved, err)
 	}
 	if h.posts != 1 || readbacks != 2 {
 		t.Fatalf("posts=%d readbacks=%d; mutation must not be repeated", h.posts, readbacks)
+	}
+}
+
+func TestResolveKillSwitchWithoutPendingNeverMutates(t *testing.T) {
+	h := newHarness(t)
+	h.api = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			t.Fatal("readback-only resolver sent a mutation")
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}
+	h.signIn()
+	result, err := h.bridge.ResolveKillSwitch(orgScope, true, 0, "incident")
+	if err != nil || result.Result != ResultUnknown || h.posts != 0 {
+		t.Fatalf("resolve without pending = %+v, %v; posts=%d", result, err, h.posts)
 	}
 }
