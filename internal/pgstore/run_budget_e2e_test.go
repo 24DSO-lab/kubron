@@ -333,7 +333,8 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 	auto := committed.Payload.Autonomous
 	binding := &runDomain.AutonomousRunBinding{SourceID: auto.Source.ID, SourceRevision: auto.Source.Revision,
 		MappingDigest: auto.Source.MappingDigest, ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest,
-		FencingEpoch: auto.Receipt.FencingEpoch, Processor: auto.ProcessorPrincipal}
+		FencingEpoch: auto.Receipt.FencingEpoch, Processor: auto.ProcessorPrincipal,
+		ProcessingAuthorization: auto.ProcessingAuthorization}
 	request := runDomain.CreateRunRequest{Plan: committed, Run: createdRun, Autonomous: binding}
 	tx, err := s.pool.Begin(context.Background())
 	if err != nil {
