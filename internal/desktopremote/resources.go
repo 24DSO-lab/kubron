@@ -113,7 +113,7 @@ func (b *Bridge) SetTriggerSourceState(keyID, state string, expectedRevision uin
 	}
 	scope := "trigger-source:" + keyID
 	fingerprint := commandFingerprint(struct {
-		State trigger.SourceState
+		State            trigger.SourceState
 		ExpectedRevision uint64
 	}{next, expectedRevision})
 	key, pending, blocked := b.beginCommand(s, scope, fingerprint)
@@ -137,9 +137,9 @@ func (b *Bridge) SetTriggerSourceState(keyID, state string, expectedRevision uin
 	body.OrganizationID, body.Principal.OrgID, body.MutationID, body.LastAuditEventID = "", "", "", ""
 	body.Revision, body.CreatedAt, body.UpdatedAt, body.MaxEventAge, body.State = 0, time.Time{}, time.Time{}, 0, next
 	request := struct {
-		Source trigger.Source `json:"source"`
-		ExpectedRevision uint64 `json:"expectedRevision"`
-		MaxEventAgeSeconds int64 `json:"maxEventAgeSeconds"`
+		Source             trigger.Source `json:"source"`
+		ExpectedRevision   uint64         `json:"expectedRevision"`
+		MaxEventAgeSeconds int64          `json:"maxEventAgeSeconds"`
 	}{body, expectedRevision, int64(current.MaxEventAge / time.Second)}
 	var updated trigger.Source
 	result, err = b.callWithKey(http.MethodPost, pathSources, nil, request, &updated, key)
@@ -290,9 +290,9 @@ func (b *Bridge) SetKillSwitch(scope SwitchScope, active bool, expectedRevision 
 	}
 	scopeKey := "kill-switch:" + string(want.Kind) + ":" + want.OrganizationID + ":" + want.ClusterID + ":" + want.ActionID + ":" + strconv.FormatUint(want.ActionVersion, 10)
 	fingerprint := commandFingerprint(struct {
-		Active bool
+		Active           bool
 		ExpectedRevision uint64
-		ReasonCode string
+		ReasonCode       string
 	}{active, expectedRevision, reasonCode})
 	key, pending, blocked := b.beginCommand(s, scopeKey, fingerprint)
 	if blocked != "" {
@@ -302,10 +302,10 @@ func (b *Bridge) SetKillSwitch(scope SwitchScope, active bool, expectedRevision 
 		return b.readbackKillSwitch(s, scopeKey, key, scope, active)
 	}
 	request := struct {
-		Scope autonomy.KillSwitchScope `json:"scope"`
-		Active bool `json:"active"`
-		ExpectedRevision uint64 `json:"expectedRevision"`
-		ReasonCode string `json:"reasonCode"`
+		Scope            autonomy.KillSwitchScope `json:"scope"`
+		Active           bool                     `json:"active"`
+		ExpectedRevision uint64                   `json:"expectedRevision"`
+		ReasonCode       string                   `json:"reasonCode"`
 	}{want, active, expectedRevision, reasonCode}
 	var record autonomy.KillSwitchRecord
 	result, err := b.callWithKey(http.MethodPost, pathSwitches, nil, request, &record, key)
@@ -438,9 +438,9 @@ func (b *Bridge) SetRolloutObserveOnly(organizationID, clusterID string, expecte
 	}
 	scopeKey := "rollout:" + organizationID + ":" + clusterID
 	fingerprint := commandFingerprint(struct {
-		Stage string
+		Stage            string
 		ExpectedRevision uint64
-		ReasonCode string
+		ReasonCode       string
 	}{string(autonomy.RolloutObserveOnly), expectedRevision, reasonCode})
 	key, pending, blocked := b.beginCommand(s, scopeKey, fingerprint)
 	if blocked != "" {
@@ -450,9 +450,9 @@ func (b *Bridge) SetRolloutObserveOnly(organizationID, clusterID string, expecte
 		return b.readbackRollout(s, scopeKey, key, organizationID, clusterID)
 	}
 	request := struct {
-		Config autonomy.RolloutConfig `json:"config"`
-		ExpectedRevision uint64 `json:"expectedRevision"`
-		ReasonCode string `json:"reasonCode"`
+		Config           autonomy.RolloutConfig `json:"config"`
+		ExpectedRevision uint64                 `json:"expectedRevision"`
+		ReasonCode       string                 `json:"reasonCode"`
 	}{autonomy.RolloutConfig{Scope: autonomy.RolloutScope{OrganizationID: organizationID, ClusterID: clusterID}, Stage: autonomy.RolloutObserveOnly}, expectedRevision, reasonCode}
 	var record autonomy.RolloutRecord
 	result, err := b.callWithKey(http.MethodPost, pathRollouts, nil, request, &record, key)
