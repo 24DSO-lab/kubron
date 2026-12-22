@@ -11,7 +11,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
 
@@ -57,7 +59,7 @@ type AutonomousRunCommand struct {
 
 func (c AutonomousRunCommand) Validate() error {
 	if c.Owner.Validate() != nil || !validOpaqueID(c.PlanID) || !validDigest(c.PlanDigest) || !validKey(c.IdempotencyKey) ||
-		c.Processor.Kind == "" || c.Processor.ID == "" || c.Processor.Revision == 0 ||
+		c.Processor.Kind != string(identity.PrincipalService) || c.Processor.ID == "" || c.Processor.Revision == 0 ||
 		!validOpaqueID(c.ReceiptID) || !validDigest(Digest(c.ReceiptDigest)) || c.FencingEpoch == 0 {
 		return ErrInvalid
 	}
@@ -77,6 +79,7 @@ type AutonomousRunBinding struct {
 	ReceiptDigest  string
 	FencingEpoch   uint64
 	Processor      plan.PrincipalProvenance
+	ProcessingAuthorization plan.ProcessingAuthorizationProvenance
 }
 
 type autonomousRunDigestBinding struct {
@@ -109,6 +112,7 @@ func autonomousRunRequestDigest(p plan.Plan, b AutonomousRunBinding) (Digest, er
 		TriggerRef: p.Payload.Provenance.TriggerRef, Binding: autonomousRunDigestBinding{
 			SourceID: b.SourceID, SourceRevision: b.SourceRevision, MappingDigest: b.MappingDigest,
 			ReceiptID: b.ReceiptID, ReceiptDigest: b.ReceiptDigest, Processor: b.Processor,
+			ProcessingAuthorization: b.ProcessingAuthorization,
 		}, Requester: b.Processor})
 	if err != nil {
 		return "", ErrInvalid
@@ -123,9 +127,11 @@ type AutonomousRunService struct {
 	plans    PlanReader
 	actions  ActionCatalogValidator
 	runs     RunRepository
-	verifier AutonomousProcessingVerifier
-	clock    ServiceClock
-	newID    IDGenerator
+	verifier           AutonomousProcessingVerifier
+	processingAuthz    authorization.Evaluator
+	processorPrincipals map[string]string
+	clock              ServiceClock
+	newID              IDGenerator
 }
 
 type AutonomousRunServiceDeps struct {
@@ -133,12 +139,15 @@ type AutonomousRunServiceDeps struct {
 	Actions  ActionCatalogValidator
 	Runs     RunRepository
 	Verifier AutonomousProcessingVerifier
+	ProcessingAuthorization authorization.Evaluator
+	ProcessorPrincipals map[string]string
 	Clock    ServiceClock
 	NewID    IDGenerator
 }
 
 func NewAutonomousRunService(d AutonomousRunServiceDeps) (*AutonomousRunService, error) {
-	if d.Plans == nil || d.Actions == nil || d.Runs == nil || d.Verifier == nil {
+	if d.Plans == nil || d.Actions == nil || d.Runs == nil || d.Verifier == nil ||
+		d.ProcessingAuthorization == nil || len(d.ProcessorPrincipals) == 0 {
 		return nil, ErrInvalid
 	}
 	if d.Clock == nil {
@@ -147,7 +156,17 @@ func NewAutonomousRunService(d AutonomousRunServiceDeps) (*AutonomousRunService,
 	if d.NewID == nil {
 		d.NewID = NewID
 	}
-	return &AutonomousRunService{plans: d.Plans, actions: d.Actions, runs: d.Runs, verifier: d.Verifier, clock: d.Clock, newID: d.NewID}, nil
+	principals := make(map[string]string, len(d.ProcessorPrincipals))
+	for organizationID, principalID := range d.ProcessorPrincipals {
+		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) {
+			return nil, ErrInvalid
+		}
+		principals[organizationID] = principalID
+	}
+	return &AutonomousRunService{
+		plans: d.Plans, actions: d.Actions, runs: d.Runs, verifier: d.Verifier,
+		processingAuthz: d.ProcessingAuthorization, processorPrincipals: principals, clock: d.Clock, newID: d.NewID,
+	}, nil
 }
 
 // CreateAutonomousRun re-verifies receipt, Source/mapping revision, Plan digest, tenant, expiry,
@@ -159,13 +178,48 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	if err := c.Validate(); err != nil {
 		return CreateRunReceipt{}, err
 	}
+	if s == nil || s.processorPrincipals[c.Owner.OrganizationID] == "" ||
+		s.processorPrincipals[c.Owner.OrganizationID] != c.Processor.ID {
+		return CreateRunReceipt{}, ErrForbidden
+	}
 	p, err := s.loadAutonomousPlan(ctx, c)
 	if err != nil {
 		return CreateRunReceipt{}, err
 	}
 	a := *p.Payload.Autonomous
+	if err = s.verifyProcessing(ctx, c, a); err != nil {
+		return CreateRunReceipt{}, err
+	}
+	processor := identity.PrincipalRef{Kind: identity.PrincipalService, ID: c.Processor.ID, OrgID: c.Owner.OrganizationID}
+	target := authorization.TargetRef{
+		ClusterID: a.Target.ClusterID, Group: a.Target.APIGroup, Version: a.Target.APIVersion,
+		Resource: a.Target.APIResource, Namespace: a.Target.Namespace, Name: a.Target.Name, UID: a.Target.UID,
+	}
+	decision, authzErr := authorization.EvaluatePhase6ProcessingGrant(ctx, s.processingAuthz, processor, c.Owner.OrganizationID, target)
+	if authzErr != nil || decision.PrincipalRevision != c.Processor.Revision ||
+		len(decision.GrantIDs) == 0 || len(decision.GrantIDs) != len(decision.GrantRevisions) {
+		if errors.Is(authzErr, authorization.ErrUnavailable) {
+			return CreateRunReceipt{}, ErrUnavailable
+		}
+		return CreateRunReceipt{}, ErrForbidden
+	}
+	processingAuthorization := plan.ProcessingAuthorizationProvenance{
+		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
+		PrincipalRevision: decision.PrincipalRevision,
+	}
+	for i, grantID := range decision.GrantIDs {
+		processingAuthorization.Grants = append(processingAuthorization.Grants, plan.AuthorizationRevision{ID: grantID, Revision: decision.GrantRevisions[i]})
+	}
+	if decision.DelegationID != "" || decision.DelegationRevision != 0 {
+		if decision.DelegationID == "" || decision.DelegationRevision == 0 {
+			return CreateRunReceipt{}, ErrForbidden
+		}
+		processingAuthorization.Delegation = &plan.AuthorizationRevision{ID: decision.DelegationID, Revision: decision.DelegationRevision}
+	}
+	processingAuthorization = processingAuthorization.canonical()
 	binding := AutonomousRunBinding{SourceID: a.Source.ID, SourceRevision: a.Source.Revision, MappingDigest: a.Source.MappingDigest,
-		ReceiptID: c.ReceiptID, ReceiptDigest: c.ReceiptDigest, FencingEpoch: c.FencingEpoch, Processor: c.Processor}
+		ReceiptID: c.ReceiptID, ReceiptDigest: c.ReceiptDigest, FencingEpoch: c.FencingEpoch, Processor: c.Processor,
+		ProcessingAuthorization: processingAuthorization}
 	digest, err := autonomousRunRequestDigest(p, binding)
 	if err != nil {
 		return CreateRunReceipt{}, err
@@ -174,9 +228,6 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 		return receipt, nil
 	} else if !errors.Is(lookupErr, ErrNotFound) {
 		return CreateRunReceipt{}, lookupErr
-	}
-	if err = s.verifyProcessing(ctx, c, a); err != nil {
-		return CreateRunReceipt{}, err
 	}
 	now := utc(s.clock())
 	if !now.Before(p.Payload.Expiry.CommitExpiresAt) {
