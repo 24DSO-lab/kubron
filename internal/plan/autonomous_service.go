@@ -71,8 +71,8 @@ type AutonomousServiceDeps struct {
 // canonicalization, approval binding, revision vector, expiry, idempotency and Critical Audit.
 // It adds only the trusted source of facts and the transaction-bound provenance check.
 type AutonomousService struct {
-	base  *Service
-	auto  AutonomousCommitRepository
+	base    *Service
+	auto    AutonomousCommitRepository
 	facts   AutonomousFactsResolver
 	targets trigger.TargetResolver
 }
