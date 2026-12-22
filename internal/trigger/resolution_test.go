@@ -41,3 +41,37 @@ func TestExactTargetRequiresUID(t *testing.T) {
 		t.Fatal("target without cluster ownership was accepted")
 	}
 }
+
+
+func TestActionCandidateRequiresExactStaticPlanMapping(t *testing.T) {
+	legacy := ActionCandidate{CatalogID: "scale", Version: 1}
+	if legacy.HasStaticPlanMapping() {
+		t.Fatal("legacy action candidate unexpectedly executable")
+	}
+	candidate := ActionCandidate{
+		CatalogID: "scale", Version: 2,
+		OperationID: "deployment-scale", OperationVersion: 3,
+		InputTemplate: []byte(`{"replicas":3}`),
+	}
+	if !candidate.HasStaticPlanMapping() {
+		t.Fatal("valid static mapping was rejected")
+	}
+	inputs, err := candidate.StaticInputs()
+	if err != nil || string(inputs) != `{"replicas":3}` {
+		t.Fatalf("static inputs: %s, %v", inputs, err)
+	}
+	inputs[0] = '['
+	if string(candidate.InputTemplate) != `{"replicas":3}` {
+		t.Fatal("StaticInputs returned mutable Source configuration")
+	}
+	for _, invalid := range []ActionCandidate{
+		{CatalogID: "scale", Version: 2, OperationID: "deployment-scale", OperationVersion: 3},
+		{CatalogID: "scale", Version: 2, OperationID: "deployment-scale", OperationVersion: 3, InputTemplate: []byte(`[]`)},
+		{CatalogID: "scale", Version: 2, OperationID: "deployment-scale", OperationVersion: 3, InputTemplate: []byte(`{"replicas":3} false`)},
+		{CatalogID: "scale", Version: 2, OperationID: "deployment-scale", InputTemplate: []byte(`{"replicas":3}`)},
+	} {
+		if invalid.HasStaticPlanMapping() {
+			t.Fatalf("invalid mapping accepted: %#v", invalid)
+		}
+	}
+}
