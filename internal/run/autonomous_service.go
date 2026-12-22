@@ -184,13 +184,13 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	if err := c.Validate(); err != nil {
 		return CreateRunReceipt{}, err
 	}
-	if s == nil || s.processorPrincipals[c.Owner.OrganizationID] == "" ||
-		s.processorPrincipals[c.Owner.OrganizationID] != c.Processor.ID {
-		return CreateRunReceipt{}, ErrForbidden
-	}
 	p, err := s.loadAutonomousPlan(ctx, c)
 	if err != nil {
 		return CreateRunReceipt{}, err
+	}
+	if s == nil || s.processorPrincipals[c.Owner.OrganizationID] == "" ||
+		s.processorPrincipals[c.Owner.OrganizationID] != c.Processor.ID {
+		return CreateRunReceipt{}, ErrForbidden
 	}
 	a := *p.Payload.Autonomous
 	if err = s.verifyProcessing(ctx, c, a); err != nil {
