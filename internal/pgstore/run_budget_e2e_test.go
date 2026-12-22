@@ -104,6 +104,7 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	}
 	service, err := runDomain.NewAutonomousRunService(runDomain.AutonomousRunServiceDeps{
 		Plans: plans, Actions: pgBudgetActionCatalog{}, Runs: runs, Verifier: pgBudgetRunVerifier{facts: facts},
+		ProcessingAuthorization: allowProcessingEvaluator{}, ProcessorPrincipals: map[string]string{owner.OrganizationID: auto.ProcessorPrincipal.ID},
 	})
 	if err != nil {
 		t.Fatal(err)
