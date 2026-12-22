@@ -319,13 +319,13 @@ type Ingress struct {
 // exact source/mapping provenance. It intentionally does not expose Source maps,
 // credentials, public keys, or mutable registry objects.
 type ProcessingContext struct {
-	trigger       Trigger
-	receipt       Receipt
-	principal     identity.PrincipalRef
-	mapping       []ActionCandidate
+	trigger        Trigger
+	receipt        Receipt
+	principal      identity.PrincipalRef
+	mapping        []ActionCandidate
 	targetBindings map[string]TargetBinding
-	mappingDigest string
-	fencingEpoch  uint64
+	mappingDigest  string
+	fencingEpoch   uint64
 }
 
 func (c ProcessingContext) Trigger() Trigger                       { return c.trigger }
