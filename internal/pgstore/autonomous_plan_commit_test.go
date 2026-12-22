@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -20,6 +21,16 @@ import (
 var seq atomic.Int32
 
 type autoCatalog struct{ version string }
+
+type allowProcessingEvaluator struct{}
+
+func (allowProcessingEvaluator) EvaluateKubronGrant(_ context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {
+	if req.OperationID != authorization.ProcessingOperationID || req.ActionID != authorization.ProcessingActionID {
+		return authorization.GrantDecision{}, authorization.ErrForbidden
+	}
+	return authorization.GrantDecision{Granted: true, PrincipalRevision: 1, GrantIDs: []string{"grant-processing"}, GrantRevisions: []uint64{1}}, nil
+}
+
 
 func (c autoCatalog) NormalizeOperation(_ context.Context, op plan.OperationRef, in []plan.ActionInput) (plan.OperationPayload, string, error) {
 	return plan.OperationPayload{Operation: op, Actions: in}, c.version, nil
@@ -166,7 +177,8 @@ func newAutoEnvLease(t *testing.T, id string, lease time.Duration) *autoEnv {
 	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-plan-" + id}
 	svc, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{Drafts: drafts, Commits: repo, AutonomousCommits: repo,
 		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Targets: autoTargetResolver{exact: exactTarget},
-		Facts: facts, Audit: s.CriticalRecorder()})
+		Facts: facts, ProcessingAuthorization: allowProcessingEvaluator{},
+		ProcessorPrincipals: map[string]string{owner.OrganizationID: "processor-1"}, Audit: s.CriticalRecorder()})
 	if err != nil {
 		t.Fatal(err)
 	}
