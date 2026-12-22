@@ -44,7 +44,7 @@ describe('состояние server-owned ресурса', () => {
   it('после unknown изменения закрыты до перечитывания', async () => {
     const r = make([{ result: 'ok', data: 1 }, { result: 'ok', data: 2 }])
     await r.load()
-    await r.mutate(async () => ({ result: 'unknown', data: 2 }))
+    await r.mutate(async () => ({ result: 'unknown', data: 2 }), async () => ({ result: 'ok', data: 2 }))
     expect([r.result.value, r.data.value, r.canMutate.value]).toEqual(['unknown', 2, false])
     await r.load()
     expect(r.canMutate.value).toBe(true)
