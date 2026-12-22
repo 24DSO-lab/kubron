@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -88,7 +89,8 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 	svc, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{
 		Drafts: drafts, Commits: repo, AutonomousCommits: repo,
 		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Targets: autoTargetResolver{exact: exactTarget},
-		Facts: facts, Audit: s.CriticalRecorder(),
+		Facts: facts, ProcessingAuthorization: allowProcessingEvaluator{},
+		ProcessorPrincipals: map[string]string{owner.OrganizationID: "service-processor-" + fixtureID}, Audit: s.CriticalRecorder(),
 	})
 	if err != nil {
 		t.Fatalf("build autonomous run fixture service: %v", err)
