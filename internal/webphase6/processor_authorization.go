@@ -43,7 +43,10 @@ func (r processorIdentityClusterOwners) ResolveClusterOwner(ctx context.Context,
 	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, clusterID)
 	if err != nil {
-		return identity.OwnerScope{}, identity.ErrNotFound
+		if errors.Is(err, target.ErrNotFound) {
+			return identity.OwnerScope{}, identity.ErrNotFound
+		}
+		return identity.OwnerScope{}, identity.ErrUnavailable
 	}
 	scope, err := owner.Scope()
 	if err != nil {
@@ -68,7 +71,10 @@ func (r processorPrincipalOwnerReader) GetPrincipalOwner(ctx context.Context, pr
 	}
 	resolved, err := r.identities.Resolve(ctx, principal)
 	if err != nil {
-		return identity.OwnerScope{}, authorization.ErrNotFound
+		if errors.Is(err, identity.ErrNotFound) {
+			return identity.OwnerScope{}, authorization.ErrNotFound
+		}
+		return identity.OwnerScope{}, authorization.ErrUnavailable
 	}
 	return resolved.Owner, nil
 }
@@ -86,7 +92,10 @@ func (r processorTargetFactsReader) ResolveTargetFacts(ctx context.Context, ref 
 	}
 	owner, err := r.owners.ResolveClusterOwner(ctx, ref.ClusterID)
 	if err != nil {
-		return authorization.TargetFacts{}, authorization.ErrNotFound
+		if errors.Is(err, target.ErrNotFound) {
+			return authorization.TargetFacts{}, authorization.ErrNotFound
+		}
+		return authorization.TargetFacts{}, authorization.ErrUnavailable
 	}
 	meta, err := r.clusters.Get(ref.ClusterID)
 	if err != nil || meta == nil || meta.ID != ref.ClusterID {
