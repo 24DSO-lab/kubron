@@ -19,7 +19,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
-	"github.com/24DSO-lab/kubron/internal/pgstore/pgtest"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
@@ -28,6 +27,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/worker"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/testsupport/pgtest"
 	"github.com/24DSO-lab/kubron/internal/testsupport/planseed"
 )
 

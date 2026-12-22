@@ -86,11 +86,12 @@ func NewDB(t testing.TB, baseURL string, migrations []migrate.Migration) string 
 // временной базе с переименованием в конце, так что прерванный прогон не оставит
 // полуготовый шаблон.
 func ensureTemplate(ctx context.Context, admin *pgx.Conn, baseURL string, migrations []migrate.Migration) (string, error) {
-	sum := sha256.New()
+	var key []byte
 	for _, m := range migrations {
-		fmt.Fprintf(sum, "%d:%s\n", m.Version, m.Checksum)
+		key = fmt.Appendf(key, "%d:%s\n", m.Version, m.Checksum)
 	}
-	name := "kubron_tmpl_" + hex.EncodeToString(sum.Sum(nil))[:16]
+	sum := sha256.Sum256(key)
+	name := "kubron_tmpl_" + hex.EncodeToString(sum[:8])
 
 	if _, err := admin.Exec(ctx, "SELECT pg_advisory_lock($1)", templateLock); err != nil {
 		return "", err

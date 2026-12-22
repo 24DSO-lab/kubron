@@ -75,7 +75,7 @@ different license (including GPL/AGPL/SSPL) cannot be added without discussion.
 - Frontend: `cd frontend && npm ci && npm run dev` (or `wails dev` from the root for the desktop app).
 - Tests that need PostgreSQL (`internal/pgstore`, migrations) are skipped without a database; point them at a
   PostgreSQL 16 instance via `KUBRON_TEST_DATABASE_URL` (a `postgres://` URL, the database name contains `test`,
-  the user may `CREATE DATABASE`) to run them. Each test gets its own database from `internal/pgstore/pgtest`.
+  the user may `CREATE DATABASE`) to run them. Each test gets its own database from `internal/testsupport/pgtest`.
 - Concurrency-sensitive packages: `go test -race ./internal/...`. Fuzz targets run nightly in CI; locally:
   `go test -run '^$' -fuzz FuzzName -fuzztime 30s ./internal/<package>`.
 

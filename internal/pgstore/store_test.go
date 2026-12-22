@@ -17,8 +17,8 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/clusterhealth"
-	"github.com/24DSO-lab/kubron/internal/pgstore/pgtest"
 	"github.com/24DSO-lab/kubron/internal/secretbox"
+	"github.com/24DSO-lab/kubron/internal/testsupport/pgtest"
 	"github.com/24DSO-lab/kubron/pkg/ext"
 )
 
