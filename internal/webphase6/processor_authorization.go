@@ -61,9 +61,11 @@ func (r processorIdentityClusterOwners) ResolveClusterOwner(ctx context.Context,
 	return identity.OwnerScope{}, identity.ErrUnavailable
 }
 
-type processorPrincipalOwnerReader struct{ identities interface {
-	Resolve(context.Context, identity.PrincipalRef) (identity.Identity, error)
-} }
+type processorPrincipalOwnerReader struct {
+	identities interface {
+		Resolve(context.Context, identity.PrincipalRef) (identity.Identity, error)
+	}
+}
 
 func (r processorPrincipalOwnerReader) GetPrincipalOwner(ctx context.Context, principal identity.PrincipalRef) (identity.OwnerScope, error) {
 	if r.identities == nil {
@@ -142,10 +144,10 @@ func NewPhase6ProcessorAuthorizationEvaluator(pg *pgstore.Store) (authorization.
 	backend := pg.AuthorizationBackend()
 	return authorization.NewEvaluator(authorization.Deps{
 		Grants: backend, Delegations: backend,
-		Owners: processorTargetFactsReader{clusters: st.Clusters(), owners: owners},
-		Principals: authorization.NewIdentityStateReader(identities),
+		Owners:          processorTargetFactsReader{clusters: st.Clusters(), owners: owners},
+		Principals:      authorization.NewIdentityStateReader(identities),
 		PrincipalOwners: processorPrincipalOwnerReader{identities: identities},
-		Actions: processingOnlyActionFactsResolver{}, Outcomes: pg.CriticalRecorder(),
+		Actions:         processingOnlyActionFactsResolver{}, Outcomes: pg.CriticalRecorder(),
 		Clock: authorization.ClockFunc(time.Now),
 	})
 }
