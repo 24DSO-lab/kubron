@@ -28,6 +28,13 @@ import (
 )
 
 // Deps — зависимости Evaluator'а. Все обязательны: «разрешающих» заглушек нет.
+// ProcessingOperationID and ProcessingActionID name the internal Phase 6 receipt-processing
+// permission. This pair is deliberately not an Action Catalog entry and cannot be dispatched to Kubernetes.
+const (
+	ProcessingOperationID = "phase6.autonomous"
+	ProcessingActionID    = "receipt.process"
+)
+
 type Deps struct {
 	Grants          GrantReader
 	Delegations     DelegationReader
@@ -273,13 +280,19 @@ func (e *GrantEvaluator) evaluate(ctx context.Context, req GrantRequest) (GrantD
 	}
 	scope := facts
 
-	// 3. Факты действия из доверенного каталога.
-	af, err := e.d.Actions.ResolveActionFacts(ctx, req.OperationID, req.ActionID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		return deny(ReasonActionUnknown), nil
-	case err != nil:
-		return GrantDecision{}, unavailable("action catalogue")
+	// 3. Facts for the reserved internal processing permission are fixed and non-destructive.
+	// All executable Operation/Action pairs still require the trusted Action Catalog.
+	var af ActionFacts
+	if req.OperationID == ProcessingOperationID && req.ActionID == ProcessingActionID {
+		af = ActionFacts{}
+	} else {
+		af, err = e.d.Actions.ResolveActionFacts(ctx, req.OperationID, req.ActionID)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			return deny(ReasonActionUnknown), nil
+		case err != nil:
+			return GrantDecision{}, unavailable("action catalogue")
+		}
 	}
 
 	ec := evalCtx{
