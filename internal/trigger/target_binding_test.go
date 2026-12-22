@@ -51,17 +51,20 @@ func TestSourceMutationDigestIncludesTargetBindings(t *testing.T) {
 
 
 func TestProcessingContextResolvesOnlyItsSourceTargetBinding(t *testing.T) {
-	processing := ProcessingContext{targetBindings: map[string]TargetBinding{
-		"production": {SnapshotRef: "snapshot-1"},
-	}}
-	binding, err := processing.TargetBindingFor(TargetReference{Reference: "production"})
+	processing := ProcessingContext{
+		trigger: Trigger{TargetReference: TargetReference{Reference: "production"}},
+		targetBindings: map[string]TargetBinding{"production": {SnapshotRef: "snapshot-1"}},
+	}
+	binding, err := processing.TargetBinding()
 	if err != nil || binding.SnapshotRef != "snapshot-1" {
 		t.Fatalf("source target binding = %#v, %v", binding, err)
 	}
-	if _, err := processing.TargetBindingFor(TargetReference{Reference: "staging"}); err != ErrNotFound {
+	processing.trigger.TargetReference.Reference = "staging"
+	if _, err := processing.TargetBinding(); err != ErrNotFound {
 		t.Fatalf("unconfigured reference = %v, want ErrNotFound", err)
 	}
-	if _, err := processing.TargetBindingFor(TargetReference{Reference: "\n"}); err != ErrInvalid {
+	processing.trigger.TargetReference.Reference = "\n"
+	if _, err := processing.TargetBinding(); err != ErrInvalid {
 		t.Fatalf("invalid reference = %v, want ErrInvalid", err)
 	}
 }
