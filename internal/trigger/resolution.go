@@ -13,14 +13,14 @@ import (
 // fresh Kubernetes read. UID is mandatory: names are never a fallback identity.
 type ExactTarget struct {
 	SnapshotRef string
-	ClusterID  string
-	APIGroup   string
-	APIVersion string
-	Kind       string
-	Resource   string
-	Namespace  string
-	Name       string
-	UID        string
+	ClusterID   string
+	APIGroup    string
+	APIVersion  string
+	Kind        string
+	Resource    string
+	Namespace   string
+	Name        string
+	UID         string
 }
 
 func (t ExactTarget) Validate() error {
