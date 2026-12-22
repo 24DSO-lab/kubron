@@ -196,23 +196,33 @@ func (b *Bridge) callWithKey(method, path string, query url.Values, in, out any,
 			}
 			return ResultRejected, nil
 		case http.StatusForbidden:
-			if idempotencyKey != "" && !mutation { return ResultUnknown, nil }
+			if idempotencyKey != "" && !mutation {
+				return ResultUnknown, nil
+			}
 			return ResultForbidden, nil
 		case http.StatusNotFound:
-			if idempotencyKey != "" && !mutation { return ResultUnknown, nil }
+			if idempotencyKey != "" && !mutation {
+				return ResultUnknown, nil
+			}
 			return ResultNotFound, nil
 		case http.StatusBadRequest, http.StatusMethodNotAllowed:
-			if idempotencyKey != "" && !mutation { return ResultUnknown, nil }
+			if idempotencyKey != "" && !mutation {
+				return ResultUnknown, nil
+			}
 			return ResultInvalid, nil
 		case http.StatusConflict:
 			return ResultConflict, nil
 		case http.StatusTooManyRequests:
 			return ResultRateLimited, nil
 		case http.StatusAccepted, http.StatusServiceUnavailable:
-			if idempotencyKey != "" && !mutation { return ResultUnknown, nil }
+			if idempotencyKey != "" && !mutation {
+				return ResultUnknown, nil
+			}
 			return failed, nil
 		default: // 5xx, redirects and unknown codes
-			if idempotencyKey != "" && !mutation && (resp.StatusCode >= 500 || resp.StatusCode >= 300) { return ResultUnknown, nil }
+			if idempotencyKey != "" && !mutation && (resp.StatusCode >= 500 || resp.StatusCode >= 300) {
+				return ResultUnknown, nil
+			}
 			return failed, nil
 		}
 	}
