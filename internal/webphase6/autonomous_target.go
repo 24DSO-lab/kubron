@@ -16,6 +16,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/opsplatform"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
@@ -143,6 +144,11 @@ func (r *PlanBoundPrincipalTargetReader) GetObjectForPrincipal(ctx context.Conte
 	if err != nil || conn == nil || conn.DynamicClient == nil {
 		return target.ObservedObject{}, target.ErrUnavailable
 	}
+	release, err := opsplatform.SharedLimiter().Acquire(readCtx, expected.ClusterID)
+	if err != nil {
+		return target.ObservedObject{}, target.ErrUnavailable
+	}
+	defer release()
 
 	gvr := schema.GroupVersionResource{Group: expected.Group, Version: expected.Version, Resource: expected.Resource}
 	var resource dynamic.ResourceInterface = conn.DynamicClient.Resource(gvr)
