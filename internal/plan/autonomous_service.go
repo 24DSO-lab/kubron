@@ -20,6 +20,7 @@ type AutonomousFactsRequest struct {
 	Owner      OwnerScope
 	Processing trigger.ProcessingContext
 	Processor  PrincipalProvenance
+	Target     trigger.ExactTarget
 }
 
 // AutonomousPlanFacts are the server-resolved facts of one Autonomous Plan. The resolver is owned
@@ -28,6 +29,7 @@ type AutonomousFactsRequest struct {
 // payload and never returns more than one Action or one exact target.
 type AutonomousPlanFacts struct {
 	TrustedPlanFacts
+	Target    trigger.ExactTarget
 	Operation OperationRef
 	Inputs    []ActionInput
 }
@@ -58,6 +60,7 @@ type AutonomousServiceDeps struct {
 	Commits           CommitRepository
 	AutonomousCommits AutonomousCommitRepository
 	Catalog           CatalogReader
+	Targets           trigger.TargetResolver
 	Facts             AutonomousFactsResolver
 	Audit             CriticalAudit
 	Clock             ServiceClock
@@ -70,11 +73,12 @@ type AutonomousServiceDeps struct {
 type AutonomousService struct {
 	base  *Service
 	auto  AutonomousCommitRepository
-	facts AutonomousFactsResolver
+	facts   AutonomousFactsResolver
+	targets trigger.TargetResolver
 }
 
 func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
-	if d.Drafts == nil || d.Commits == nil || d.AutonomousCommits == nil || d.Catalog == nil || d.Facts == nil || d.Audit == nil {
+	if d.Drafts == nil || d.Commits == nil || d.AutonomousCommits == nil || d.Catalog == nil || d.Targets == nil || d.Facts == nil || d.Audit == nil {
 		return nil, invalid("autonomous_service_dependencies")
 	}
 	if d.Clock == nil {
@@ -83,7 +87,7 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 	// access is intentionally nil: the interactive Authorizer is never consulted. Authority comes
 	// from the verified processing context and the processor principal of server composition.
 	base := &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, audit: d.Audit, clock: d.Clock}
-	return &AutonomousService{base: base, auto: d.AutonomousCommits, facts: d.Facts}, nil
+	return &AutonomousService{base: base, auto: d.AutonomousCommits, facts: d.Facts, targets: d.Targets}, nil
 }
 
 // AutonomousPlanCommand is an internal server-side command. There is no RPC shape for it.
@@ -101,6 +105,9 @@ func (c AutonomousPlanCommand) validate() error {
 		r.OrganizationID != c.Owner.OrganizationID || r.ID != trigger.ReceiptID(r.OrganizationID, r.SourceID, r.TriggerID) ||
 		c.Processing.MappingDigest() != r.MappingDigest {
 		return invalid("autonomous_plan_command")
+	}
+	if binding, err := c.Processing.TargetBinding(); err != nil || binding.SnapshotRef == "" {
+		return invalid("autonomous_plan_target_binding")
 	}
 	return nil
 }
@@ -135,11 +142,21 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 		return Plan{}, ErrUnavailable
 	}
 
-	facts, err := s.facts.ResolveAutonomousPlanFacts(ctx, AutonomousFactsRequest{Owner: owner, Processing: c.Processing, Processor: c.Processor})
+	exactTarget, err := s.targets.ResolveFresh(ctx, c.Processing)
+	if err != nil {
+		return Plan{}, err
+	}
+	binding, err := c.Processing.TargetBinding()
+	if err != nil || exactTarget.Validate() != nil || exactTarget.SnapshotRef != binding.SnapshotRef {
+		return Plan{}, ErrConflict
+	}
+	facts, err := s.facts.ResolveAutonomousPlanFacts(ctx, AutonomousFactsRequest{
+		Owner: owner, Processing: c.Processing, Processor: c.Processor, Target: exactTarget,
+	})
 	if err != nil {
 		return Plan{}, normalize(err)
 	}
-	if err := checkFactsAgainstProcessing(facts, c); err != nil {
+	if err := checkFactsAgainstProcessing(facts, c, exactTarget); err != nil {
 		return Plan{}, err
 	}
 	op, catalogVersion, err := s.base.catalog.NormalizeOperation(ctx, facts.Operation, facts.Inputs)
@@ -229,7 +246,11 @@ func (s *AutonomousService) replay(ctx context.Context, prior CommitReceipt, com
 func boundToReceipt(p Plan, c AutonomousPlanCommand) bool {
 	a := p.Payload.Autonomous
 	r := c.Processing.Receipt()
-	return a != nil && p.Owner.Equal(c.Owner) && p.Payload.Provenance.TriggerKind == TriggerKindAutonomous &&
+	binding, err := c.Processing.TargetBinding()
+	if err != nil {
+		return false
+	}
+	return a != nil && p.Payload.Target.SnapshotRef == binding.SnapshotRef && p.Owner.Equal(c.Owner) && p.Payload.Provenance.TriggerKind == TriggerKindAutonomous &&
 		a.Receipt.ID == r.ID && a.Receipt.State == string(r.State) && a.Receipt.FencingEpoch != 0 && a.Receipt.FencingEpoch <= c.Processing.FencingEpoch() &&
 		a.Trigger.ID == r.TriggerID && a.Trigger.EventType == r.EventType && a.Trigger.CorrelationID == r.CorrelationID &&
 		a.Trigger.PayloadDigest == r.PayloadDigest && a.Trigger.ObservedAt.Equal(r.ObservedAt) &&
@@ -243,14 +264,19 @@ func boundToReceipt(p Plan, c AutonomousPlanCommand) bool {
 // checkFactsAgainstProcessing proves that the facts restate the verified processing context: a
 // resolver cannot bind the Plan to another Source, SourceRevision, mapping, receipt, fencing
 // epoch, tenant, trigger or processor.
-func checkFactsAgainstProcessing(f AutonomousPlanFacts, c AutonomousPlanCommand) error {
+func checkFactsAgainstProcessing(f AutonomousPlanFacts, c AutonomousPlanCommand, exactTarget trigger.ExactTarget) error {
 	a := f.Autonomous
 	r := c.Processing.Receipt()
 	if a == nil || !f.Owner.Equal(c.Owner) || f.Provenance.TriggerKind != TriggerKindAutonomous ||
 		f.Provenance.Initiator != (ActorRef{Kind: c.Processor.Kind, ID: c.Processor.ID}) {
 		return ErrForbidden
 	}
-	if a.Source.ID != r.SourceID || a.Source.Type != r.SourceType || a.Source.OrganizationID != r.OrganizationID ||
+	if f.Target != exactTarget || exactTarget.Validate() != nil || f.Target.SnapshotRef != f.TrustedPlanFacts.Target.SnapshotRef ||
+		a.Target.ClusterID != exactTarget.ClusterID || a.Target.APIGroup != exactTarget.APIGroup ||
+		a.Target.APIVersion != exactTarget.APIVersion || a.Target.Kind != exactTarget.Kind ||
+		a.Target.APIResource != exactTarget.Resource || a.Target.Namespace != exactTarget.Namespace ||
+		a.Target.Name != exactTarget.Name || a.Target.UID != exactTarget.UID ||
+		a.Source.ID != r.SourceID || a.Source.Type != r.SourceType || a.Source.OrganizationID != r.OrganizationID ||
 		a.Source.Revision != r.SourceRevision || a.Source.MappingDigest != c.Processing.MappingDigest() ||
 		a.Trigger.ID != r.TriggerID || a.Trigger.PayloadDigest != r.PayloadDigest || a.Trigger.CorrelationID != r.CorrelationID ||
 		a.Receipt.ID != r.ID || a.Receipt.FencingEpoch != r.FencingEpoch || a.Receipt.State != string(r.State) ||
