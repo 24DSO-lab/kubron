@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/jackc/pgx/v5"
@@ -723,6 +724,13 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
+	if req.Autonomous != nil {
+		// Serialize processor authorization with Grant/Delegation revocation and expiry checks.
+		// All Organization authorization mutations take this same fence before changing rows.
+		if err := lockOrganizationRevisionFence(ctx, tx, o.OrganizationID, "FOR UPDATE"); err != nil {
+			return runDomain.CreateRunReceipt{}, runDomain.ErrUnavailable
+		}
+	}
 	var insertedID string
 	err = tx.QueryRow(ctx, `INSERT INTO durable_runs(run_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,plan_id,idempotency_key,request_digest,state,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (owner_scope_key,idempotency_key) DO NOTHING RETURNING run_id`, string(req.Run.ID()), kind, org, team, key, req.Run.PlanID(), string(req.IdempotencyKey), string(req.RequestDigest), string(req.Run.State()), req.Run.Version(), req.Run.CreatedAt(), req.Run.UpdatedAt(), rb).Scan(&insertedID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -763,6 +771,15 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 	// holding their tenant-fenced rows through the Run/Step/Budget commit.
 	if err := validateAutonomousRunReceiptTx(ctx, tx, r.s, req); err != nil {
 		return runDomain.CreateRunReceipt{}, err
+	}
+	if req.Autonomous != nil {
+		processor := identity.PrincipalRef{Kind: identity.PrincipalService, ID: req.Autonomous.Processor.ID, OrgID: o.OrganizationID}
+		if err := validateAutonomousProcessingAuthorizationTx(ctx, tx, req.Plan, processor, req.Autonomous.ProcessingAuthorization); err != nil {
+			if errors.Is(err, plan.ErrUnavailable) {
+				return runDomain.CreateRunReceipt{}, runDomain.ErrUnavailable
+			}
+			return runDomain.CreateRunReceipt{}, runDomain.ErrPlanMismatch
+		}
 	}
 	// Budget capacity and the Run/Step manifest share one commit boundary.
 	if err := reserveAutonomousRunBudgetTx(ctx, tx, req, r.s.BudgetRepositories()); err != nil {
