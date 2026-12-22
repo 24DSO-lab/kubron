@@ -182,7 +182,11 @@ func newAutoEnvLease(t *testing.T, id string, lease time.Duration) *autoEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := plan.AutonomousPlanCommand{Owner: owner, Processing: processing, Processor: plan.PrincipalProvenance{Kind: "service", ID: "processor-1", Revision: 1}}
+	processor, processorActor := pgTechnicalIdentity(t, s, identity.PrincipalService, "processor-1")
+	pgRecordIdentityCreateOutcome(t, s, processor, processorActor)
+	cmd := plan.AutonomousPlanCommand{Owner: owner, Processing: processing, Processor: plan.PrincipalProvenance{
+		Kind: string(identity.PrincipalService), ID: processor.Ref.ID, Revision: processor.Revision,
+	}}
 	return &autoEnv{actor: actor, s: s, svc: svc, repo: repo, facts: facts, targets: autoTargetResolver{exact: exactTarget},
 		owner: owner, source: source, backend: backend, processing: processing, command: cmd}
 }
