@@ -14,7 +14,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0, // тесты зависят друг от друга и меняют состав команд: повтор не идемпотентен
-  reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'playwright-report-pg' }]] : 'list',
+  reporter: process.env.CI ? [['list'], ['github'], ['html', { open: 'never', outputFolder: 'playwright-report-pg' }]] : 'list',
   use: {
     baseURL: process.env.E2E_PG_BASE_URL ?? 'http://127.0.0.1:8081',
     locale: 'ru-RU',

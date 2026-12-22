@@ -268,11 +268,11 @@ jobs:
           scope: race
 
       - name: go test -race
-        run: go test -race -tags $GO_TAGS ./internal/...
+        run: scripts/go-test.sh -race -tags $GO_TAGS ./internal/...
 
       # корневой пакет и pkg/ext — отдельные от ./internal/... цели; pkg/ext — отдельный модуль
       - name: go test -race (root package)
-        run: go test -race -tags $GO_TAGS .
+        run: scripts/go-test.sh -race -tags $GO_TAGS .
       - name: go test -race (pkg/ext)
         run: go test -race ./...
         working-directory: pkg/ext
@@ -319,15 +319,10 @@ jobs:
           KUBRON_REQUIRE_POSTGRES: "1"
         run: |
           psql -c 'CREATE DATABASE kubron_test'
-          # kubron_test — шаблон с применёнными миграциями. pgstore-тесты создают
-          # свою изолированную базу через CREATE DATABASE ... TEMPLATE kubron_test,
-          # domainrepo — свои изолированные базы (isolatedDatabase) и миграции на них.
-          for f in internal/pgstore/migrations/*.up.sql; do
-            echo "apply $(basename "$f")"
-            psql -d kubron_test -v ON_ERROR_STOP=1 -f "$f"
-          done
+          # Каждый тест получает свою базу: pgtest клонирует её из шаблона, который сам собирает мигратором.
           mkdir -p frontend/dist && touch frontend/dist/.keep
-          go test -race -count=1 -parallel 8 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/ && go test -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
+          scripts/go-test.sh -race -count=1 ./internal/pgstore/... ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/
+          scripts/go-test.sh -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
       # Run Engine на PostgreSQL 16 (Phase 4): рабочий runtime Web, production allowlist, две реплики, восстановление
       # после рестарта и потеря соединения с БД. Тесты Run Engine сами вызывают t.Skip без БД, поэтому шаг
       # требует базу (KUBRON_REQUIRE_POSTGRES) и дополнительно падает, если хоть один тест пропущен или
