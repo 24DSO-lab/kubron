@@ -1257,8 +1257,10 @@ Until this production read path and the complete Autonomous facts/Run verifier c
 - Autonomous Plan provenance schema version 2 records the exact processor identity revision, Grant IDs and
   revisions, and optional Team Delegation ID/revision. PostgreSQL rechecks identity ownership/state, Grant
   and Delegation state/scope/expiry/constraints, exact permission tuple and successful Critical Audit in the
-  Plan commit transaction. The Organization revision fence closes races between the fresh Evaluator decision
-  and commit; no new migration or parallel authorization lifecycle is required.
+  Plan commit transaction. Autonomous Run creation independently re-evaluates the same permission, binds
+  its exact Grant/Delegation revisions into the Run idempotency digest, and PostgreSQL rechecks them while
+  holding the Organization fence through Run/Step/Budget commit. No new migration or parallel authorization
+  lifecycle is required.
 - The processor permission authorizes only receipt processing and Plan/Run handoff. Existing Policy,
   SecurityGate, Target ownership, Kubernetes Authorization API and dispatch checks remain independent and
   mandatory. The production Action allowlist remains empty.
