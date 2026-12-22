@@ -206,6 +206,11 @@ func parsePhase6ProcessorPrincipals(raw string) (map[string]string, error) {
 		if _, exists := out[organizationID]; exists {
 			return nil, errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS contains a duplicate Organization")
 		}
+		for _, configuredPrincipal := range out {
+			if configuredPrincipal == principalID {
+				return nil, errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS must use a distinct ServicePrincipal for each Organization")
+			}
+		}
 		out[organizationID] = principalID
 	}
 	return out, nil
@@ -435,10 +440,12 @@ func (c Config) Validate() error {
 	if len(c.Phase6ProcessorPrincipals) > 100 {
 		return errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS may contain at most 100 Organizations")
 	}
+	seenProcessorPrincipals := make(map[string]bool, len(c.Phase6ProcessorPrincipals))
 	for organizationID, principalID := range c.Phase6ProcessorPrincipals {
-		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) {
-			return errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS must map valid Organization IDs to valid ServicePrincipal IDs")
+		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) || seenProcessorPrincipals[principalID] {
+			return errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS must map each Organization to a distinct valid ServicePrincipal ID")
 		}
+		seenProcessorPrincipals[principalID] = true
 	}
 	if len(c.DeploymentOperatorIDs) > 100 {
 		return errors.New("KUBRON_DEPLOYMENT_OPERATOR_IDS may contain at most 100 user IDs")
