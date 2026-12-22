@@ -125,7 +125,7 @@ func autonomousTargetProcessing(t *testing.T, reference string) trigger.Processi
 		ID: "source-1", OrganizationID: "org-1", SourceType: "monitor",
 		Principal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-1", OrgID: "org-1"},
 		KeyID:     "key-1", PublicKey: pub, AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
-		Mappings:  map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
+		Mappings:       map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
 		TargetBindings: map[string]trigger.TargetBinding{"production": {SnapshotRef: "snapshot-1"}},
 		MaxEventAge:    time.Hour, RateLimitPerMinute: 60, State: trigger.SourceEnabled, Revision: 1,
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour),
