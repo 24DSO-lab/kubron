@@ -78,6 +78,16 @@ func (b *Bridge) beginCommand(s *session, scope, fingerprint string) (string, bo
 	return key, false, ""
 }
 
+func (b *Bridge) pendingCommandKey(s *session, scope, fingerprint string) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.session != s {
+		return "", false
+	}
+	pending, ok := s.pending[scope]
+	return pending.key, ok && pending.fingerprint == fingerprint
+}
+
 func (b *Bridge) resolveCommand(s *session, scope, key string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
