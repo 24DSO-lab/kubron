@@ -9,6 +9,7 @@ package pgtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // createTestDBMu сериализует CREATE DATABASE ... TEMPLATE из одного шаблона:
@@ -68,20 +70,26 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	createTestDBMu.Lock()
 	defer createTestDBMu.Unlock()
 
-	// Завершить соединения к шаблонной базе, иначе CREATE DATABASE ... TEMPLATE
-	// упадёт с «database is being accessed by other users». Мутекс гарантирует,
-	// что в этот момент ни один другой тест не создаёт свою базу из того же
-	// шаблона, поэтому terminate не разорвёт чужое соединение.
-	_, _ = admin.Exec(context.Background(), `
-		SELECT pg_terminate_backend(pid)
-		FROM pg_stat_activity
-		WHERE datname = $1 AND pid <> pg_backend_pid()`, templateDB)
-
 	templateIdent := pgx.Identifier{templateDB}.Sanitize()
 	createIdent := pgx.Identifier{dbName}.Sanitize()
 	query := fmt.Sprintf(`CREATE DATABASE %s TEMPLATE %s`, createIdent, templateIdent)
 	if _, err := admin.Exec(context.Background(), query); err != nil {
-		t.Fatalf("создание тестовой базы %q из шаблона %q: %v", dbName, templateDB, err)
+		// PostgreSQL 55006 — шаблонная база accessed by other users. Это может
+		// происходить при параллельном запуске: другие пакеты (domainrepo) тоже
+		// подключаются к шаблону для своих изолированных баз. Не рвём их
+		// соединения заранее — пробуем создать базу, и только при конфликте
+		// завершаем чужие соединения и повторяем попытку.
+		if isPgErrorCode(err, "55006") {
+			_, _ = admin.Exec(context.Background(), `
+				SELECT pg_terminate_backend(pid)
+				FROM pg_stat_activity
+				WHERE datname = $1 AND pid <> pg_backend_pid()`, templateDB)
+			if _, err2 := admin.Exec(context.Background(), query); err2 != nil {
+				t.Fatalf("создание тестовой базы %q из шаблона %q (после terminate): %v", dbName, templateDB, err2)
+			}
+		} else {
+			t.Fatalf("создание тестовой базы %q из шаблона %q: %v", dbName, templateDB, err)
+		}
 	}
 
 	perTestCfg := *cfg
@@ -116,6 +124,13 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 // разные t.Name() после санитации и обрезки могут совпасть, и без счётчика две
 // параллельные тестовые функции получили бы одну и ту же базу.
 var testDBCounter atomic.Uint64
+
+// isPgErrorCode возвращает true, если err — это pgconn.PgError с заданным
+// SQLSTATE кодом (например, "55006" — объект в использовании другими сессиями).
+func isPgErrorCode(err error, code string) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == code
+}
 
 // sanitizeDBName превращает t.Name() в допустимое имя базы PostgreSQL: только
 // буквы, цифры и подчёркивание. Имя обрезается так, чтобы в него влезло "_"
