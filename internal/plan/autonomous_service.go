@@ -94,10 +94,12 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 	// from the verified processing context, the configured Organization processor and its explicit
 	// Organization Grant/Team Delegation evaluated below.
 	principals := make(map[string]string, len(d.ProcessorPrincipals))
+	seenProcessorIDs := make(map[string]bool, len(d.ProcessorPrincipals))
 	for organizationID, principalID := range d.ProcessorPrincipals {
-		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) {
+		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) || seenProcessorIDs[principalID] {
 			return nil, invalid("processor_principals")
 		}
+		seenProcessorIDs[principalID] = true
 		principals[organizationID] = principalID
 	}
 	base := &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, audit: d.Audit, clock: d.Clock}
