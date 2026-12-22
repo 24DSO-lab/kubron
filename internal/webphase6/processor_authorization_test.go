@@ -6,7 +6,6 @@ package webphase6
 import (
 	"testing"
 
-	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/identity"
 )
 
@@ -27,5 +26,4 @@ func TestResolvePhase6ProcessorPrincipalIsOrganizationScoped(t *testing.T) {
 	if _, err := ResolvePhase6ProcessorPrincipal(map[string]string{"org-a": ""}, "org-a"); err == nil {
 		t.Fatal("empty ServicePrincipal ID must fail closed")
 	}
-	_ = authorization.ErrForbidden
 }
