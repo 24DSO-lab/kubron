@@ -13,6 +13,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/run"
 )
 
 // ADR-0059: каждая ошибка, по которой клиент принимает решение, имеет стабильный код, и веб (MapError) и десктоп
@@ -31,6 +32,7 @@ func TestClientDecisionErrorsHaveStableCodes(t *testing.T) {
 		{"credential.ErrInvalidAnswer", credential.ErrInvalidAnswer, apierr.AnswerInvalid},
 		{"credential.ErrServiceUnavailable", credential.ErrServiceUnavailable, apierr.AuthServiceUnavailable},
 		{"k8s.ErrArgoTokenNotSet", k8s.ErrArgoTokenNotSet, apierr.ArgoTokenNotSet},
+		{"run.ErrOutcomeUnknown", run.ErrOutcomeUnknown, apierr.AutonomyUnknownOutcome},
 	}
 	covered := map[string]bool{}
 	for _, tc := range cases {
@@ -65,6 +67,9 @@ func TestMapErrorStatusForCodedErrorsIsUnchanged(t *testing.T) {
 		if st, _ := MapError(err); st != http.StatusInternalServerError {
 			t.Fatalf("%v: status = %d, want 500", err, st)
 		}
+	}
+	if st, code := MapError(run.ErrOutcomeUnknown); st != http.StatusServiceUnavailable || code != apierr.AutonomyUnknownOutcome {
+		t.Fatalf("unknown Run outcome = (%d, %q), want (503, %q)", st, code, apierr.AutonomyUnknownOutcome)
 	}
 }
 
