@@ -170,7 +170,10 @@ func TestAutonomousProvenanceFieldsAreDigestBound(t *testing.T) {
 		"payload digest":      func(p *Payload) { p.Autonomous.Trigger.PayloadDigest = Digest([]byte("other")) },
 		"observed at":         func(p *Payload) { p.Autonomous.Trigger.ObservedAt = p.Autonomous.Trigger.ObservedAt.Add(time.Second) },
 		"source principal":    func(p *Payload) { p.Autonomous.SourcePrincipal.Revision++ },
-		"processor principal": func(p *Payload) { p.Autonomous.ProcessorPrincipal.Revision++ },
+		"processor principal": func(p *Payload) {
+			p.Autonomous.ProcessorPrincipal.Revision++
+			p.Autonomous.ProcessingAuthorization.PrincipalRevision++
+		},
 		"receipt digest":      func(p *Payload) { p.Autonomous.Receipt.Digest = Digest([]byte("other")) },
 		"fencing epoch":       func(p *Payload) { p.Autonomous.Receipt.FencingEpoch++ },
 		"deployment":          func(p *Payload) { p.Autonomous.DeploymentID = "deploy-2" },
@@ -217,7 +220,7 @@ func TestAutonomousProvenanceIsFailClosed(t *testing.T) {
 	cases := map[string]func(*Payload){
 		"kind without block":      func(p *Payload) { p.Autonomous = nil },
 		"block without kind":      func(p *Payload) { p.Provenance.TriggerKind = "user" },
-		"unknown schema":          func(p *Payload) { p.Autonomous.SchemaVersion = 2 },
+		"unknown schema":          func(p *Payload) { p.Autonomous.SchemaVersion = AutonomousProvenanceVersion + 1 },
 		"missing source revision": func(p *Payload) { p.Autonomous.Source.Revision = 0 },
 		"bad mapping digest":      func(p *Payload) { p.Autonomous.Source.MappingDigest = "x" },
 		"missing correlation":     func(p *Payload) { p.Autonomous.Trigger.CorrelationID = "" },
