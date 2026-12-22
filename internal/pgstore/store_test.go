@@ -32,9 +32,9 @@ func keyString(id string) string {
 // KUBRON_TEST_DATABASE_URL через CREATE DATABASE ... TEMPLATE). Шаблон уже
 // содержит применённые миграции, поэтому схема не дропается и миграции не
 // переприменяются на каждый тест — это делалось бы один раз в CI. Каждый тест
-// получает свою базу, поэтому тесты можно запускать с t.Parallel. Прямые
-// os.Getenv("KUBRON_TEST_DATABASE_URL") внутри теста (после вызова newTestStore)
-// получают DSN своей базы через t.Setenv.
+// получает свою базу, поэтому тесты можно запускать с t.Parallel. pgtest.NewTestDB
+// не использует t.Setenv (env-переменные небезопасны при -parallel); DSN
+// изолированной базы возвращается из NewTestDB и используется явно.
 func newTestStore(t *testing.T, keyStr string, prev ...string) *Store {
 	t.Helper()
 	url := os.Getenv("KUBRON_TEST_DATABASE_URL")

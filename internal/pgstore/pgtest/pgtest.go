@@ -96,9 +96,11 @@ func NewTestDB(t *testing.T, templateDSN string) string {
 	perTestCfg.Database = dbName
 	perTestDSN := perTestCfg.ConnString()
 
-	// Прямые os.Getenv("KUBRON_TEST_DATABASE_URL") внутри этого теста (после
-	// вызова NewTestDB) получают DSN изолированной базы, а не шаблона.
-	t.Setenv("KUBRON_TEST_DATABASE_URL", perTestDSN)
+	// t.Setenv здесь НЕ используется: env-переменные — глобальное состояние
+	// процесса, а при -parallel несколько тестов одного пакета работают
+	// одновременно. Вызов t.Setenv в одном тесте перезаписал бы KUBRON_TEST_DATABASE_URL
+	// для всех остальных, и они начали бы использовать чужую изолированную базу
+	// вместо шаблона. DSN возвращается из функции и передаётся вызывающим явно.
 
 	t.Cleanup(func() {
 		admin2, err := pgx.Connect(context.Background(), adminDSN)
