@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/authorization"
@@ -222,6 +223,11 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 		processingAuthorization.Delegation = &plan.AuthorizationRevision{ID: decision.DelegationID, Revision: decision.DelegationRevision}
 	}
 	processingAuthorization = processingAuthorization.canonical()
+	// Run creation cannot silently rebind an immutable Plan to a later Grant or Delegation.
+	// The exact authorization proof captured at Plan commit must still be the current one.
+	if !reflect.DeepEqual(processingAuthorization, a.ProcessingAuthorization) {
+		return CreateRunReceipt{}, ErrForbidden
+	}
 	binding := AutonomousRunBinding{SourceID: a.Source.ID, SourceRevision: a.Source.Revision, MappingDigest: a.Source.MappingDigest,
 		ReceiptID: c.ReceiptID, ReceiptDigest: c.ReceiptDigest, FencingEpoch: c.FencingEpoch, Processor: c.Processor,
 		ProcessingAuthorization: processingAuthorization}
