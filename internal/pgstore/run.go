@@ -797,7 +797,18 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 	if err := tx.Commit(ctx); err != nil {
 		// Commit may have reached PostgreSQL even when the response was lost. Resolve only
 		// through the original owner-scoped idempotency key; never generate a replacement key.
-		if receipt, lookupErr := r.ResolveCreateRunIdempotency(ctx, o, req.IdempotencyKey, req.RequestDigest); lookupErr == nil {
+		if req.Autonomous != nil {
+			readTx, beginErr := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+			if beginErr == nil {
+				defer func() { _ = readTx.Rollback(ctx) }()
+				processor := identity.PrincipalRef{Kind: identity.PrincipalService, ID: req.Autonomous.Processor.ID, OrgID: o.OrganizationID}
+				if authzErr := validateAutonomousProcessingAuthorizationTx(ctx, readTx, req.Plan, processor, req.Autonomous.ProcessingAuthorization); authzErr == nil {
+					if receipt, lookupErr := resolveCreateRunReceipt(ctx, readTx, o, req.IdempotencyKey, req.RequestDigest, req.Run.PlanID(), req.Run.PlanDigest()); lookupErr == nil {
+						return receipt, nil
+					}
+				}
+			}
+		} else if receipt, lookupErr := r.ResolveCreateRunIdempotency(ctx, o, req.IdempotencyKey, req.RequestDigest); lookupErr == nil {
 			return receipt, nil
 		}
 		return runDomain.CreateRunReceipt{}, runDomain.ErrOutcomeUnknown
