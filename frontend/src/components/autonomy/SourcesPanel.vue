@@ -5,6 +5,7 @@
     <h3 id="server-sources">{{ $t('remoteServer.sources.title') }}</h3>
     <div class="actions">
       <button class="btn btn-secondary" type="button" :disabled="busy" @click="load">{{ $t('remoteServer.read') }}</button>
+      <button v-if="result === 'unknown'" class="btn btn-secondary" type="button" :disabled="busy" @click="resolvePending">{{ $t('remoteServer.resolveUnknown') }}</button>
     </div>
     <ResultNotice :result="result" :error="error" :stale="stale" :loaded-at="loadedAt" />
     <p v-if="data && !data.length" class="hint">{{ $t('remoteServer.sources.empty') }}</p>
@@ -43,7 +44,7 @@ import { useServerResource } from './useServerResource'
 
 const emit = defineEmits<{ (e: 'changed'): void }>()
 const { t } = useI18n()
-const { data, result, error, busy, stale, loadedAt, canMutate, load, mutate } = useServerResource<SourceView[]>(
+const { data, result, error, busy, stale, loadedAt, canMutate, load, mutate, resolvePending } = useServerResource<SourceView[]>(
   async () => {
     const reply = await callServer('ListTriggerSources')
     return { result: reply.result, data: reply.sources }
@@ -55,6 +56,10 @@ async function change(source: SourceView, state: SourceView['state']) {
   if (!(await askConfirm(t(`remoteServer.sources.confirm.${state}`, { id: source.id })))) return
   await mutate(async () => {
     const reply = await callServer('SetTriggerSourceState', source.keyId, state, source.revision)
+    const next = reply.source
+    return { result: reply.result, data: next && data.value?.map(s => (s.keyId === next.keyId ? next : s)) }
+  }, async () => {
+    const reply = await callServer('ResolveTriggerSourceState', source.keyId, state, source.revision)
     const next = reply.source
     return { result: reply.result, data: next && data.value?.map(s => (s.keyId === next.keyId ? next : s)) }
   })
