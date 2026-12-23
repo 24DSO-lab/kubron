@@ -226,8 +226,10 @@ test('потеря доступа закрывает уже открытое п�
   await ok(alice, 'RemoveTeamMember', [alphaId, bobId])
   // Сервер проверяет права открытых сессий раз в 10 с
   await expect.poll(() => ok<string>(bob, 'GetActiveContext'), { timeout: 40_000, intervals: [1000] }).toBe('')
+  // GetActiveContext hides the now-forbidden cluster immediately. The server-side sweep
+  // closes the live connection on its next 10-second tick, so allow one full interval plus margin.
   await expect.poll(() => bob.page.evaluate(() => (window as unknown as { __revoked: string[] }).__revoked),
-    { timeout: 10_000 }).toContain(alphaCluster)
+    { timeout: 20_000, intervals: [250] }).toContain(alphaCluster)
   expect((await rpc(bob, 'GetNamespaces')).error).toBeDefined()
   // Свой кластер у bob по-прежнему доступен
   await ok(bob, 'ConnectCluster', [betaCluster])

@@ -1057,3 +1057,36 @@ func TestService_UserPrincipalGetsNoTechnicalGrants(t *testing.T) {
 		t.Fatalf("want ErrInvalid, got %v", err)
 	}
 }
+
+func TestEvaluator_Phase6ProcessingPermissionIsExplicitAndNonDestructive(t *testing.T) {
+	w := newWorld(t)
+	processing := authorization.OperationAction{
+		OperationID: authorization.ProcessingOperationID,
+		ActionID:    authorization.ProcessingActionID,
+	}
+	// The reserved internal permission is not an executable Action Catalog entry.
+	w.wantDenied(svc1, processing, "c-org", authorization.ReasonGrantRequired)
+	grant := w.grant(svc1, []authorization.OperationAction{processing}, org("c-org"), authorization.ConstraintSet{DenyDestructive: true})
+	decision := w.wantGranted(svc1, processing, "c-org")
+	if len(decision.GrantIDs) != 1 || decision.GrantIDs[0] != grant.ID ||
+		decision.GrantRevisions[0] != grant.Revision || decision.PrincipalRevision == 0 {
+		t.Fatalf("processing permission must be tied to the exact Organization Grant: %+v", decision)
+	}
+	// The dedicated permission does not imply any Kubernetes action.
+	w.wantDenied(svc1, restart, "c-org", authorization.ReasonGrantRequired)
+}
+
+func TestEvaluator_Phase6ProcessingPermissionRequiresTeamDelegation(t *testing.T) {
+	w := newWorld(t)
+	processing := authorization.OperationAction{
+		OperationID: authorization.ProcessingOperationID,
+		ActionID:    authorization.ProcessingActionID,
+	}
+	w.grant(svc1, []authorization.OperationAction{processing}, org("c-a1"), authorization.ConstraintSet{})
+	w.wantDenied(svc1, processing, "c-a1", authorization.ReasonDelegationRequired)
+	delegation := w.delegate("team-a", svc1, []authorization.OperationAction{processing}, org("c-a1"))
+	decision := w.wantGranted(svc1, processing, "c-a1")
+	if decision.DelegationID != delegation.ID || decision.DelegationRevision != delegation.Revision {
+		t.Fatalf("processing permission must include the exact Team Delegation: %+v", decision)
+	}
+}

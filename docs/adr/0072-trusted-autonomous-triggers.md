@@ -123,3 +123,18 @@ Action candidates определяются только серверной ко�
 - Autonomous Plan provenance должна быть совместима с immutable Plan canonicalization и per-Action autonomy provenance.
 - Phase 6 не меняет Assisted semantics Phase 5: ручной и автономный launch paths остаются разными, явно маркированными и независимо проверяемыми.
 - Конкретные transport, storage schema и package layout остаются предметом implementation design после принятия ADR; они не должны ослаблять перечисленные guarantees.
+
+## Implementation clarification — Source execution identity (2026-12-23)
+
+The architect approved a narrowly scoped clarification to §§2 and 6 for v1:
+
+1. The Organization-owned Source ServicePrincipal remains the Source trust identity used to authenticate the event and perform the fresh Target read. It is also the execution identity for the single Action selected by that Source's server-owned static Action Mapping.
+2. This does not grant execution authority by ownership or by event authentication. The Source ServicePrincipal must independently resolve as active in the same Organization and pass the ordinary exact Operation/Action/Target Kubron Grant and all existing authorization constraints.
+3. Its active CredentialBinding, exact credential version and successful Critical Audit outcomes are mandatory. No processor-principal, initiating-user, ambient session or kubeconfig credential fallback is allowed.
+4. A separate server-configured Organization-owned Processor ServicePrincipal is used only for receipt processing and Plan/Run handoff, with the reserved `phase6.autonomous/receipt.process` permission. It must not be the Source execution identity.
+5. The Plan's technical `IdentityBinding` and Autonomous provenance pin the Source principal revision, CredentialBinding revision and credential version. The immutable Plan cannot be rebound when Source configuration changes; live revocation/security checks still run at dispatch.
+6. No execution-principal selector is added to Action Mapping. One Source Mapping still resolves to exactly one Action and the Source principal. Trigger payload cannot select or change either.
+7. If an existing execution constraint has no ServicePrincipal-aware authorization path, it remains fail-closed. An Action Grant does not silently replace a separate interactive local-permission check.
+8. The strengthened cross-check between Source principal provenance and the exact Plan IdentityBinding is encoded in Autonomous provenance schema version 3. A Plan using the earlier version is not accepted under this clarified execution-identity contract.
+
+This clarification supersedes the earlier blanket statement in §2.4 and §6.4 that the Source principal cannot be the Execution Identity. It does not change the independent Processor role or any dispatch-time gate.

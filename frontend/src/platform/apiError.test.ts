@@ -57,6 +57,7 @@ describe('коды зеркалируют Go (internal/apierr)', () => {
       'answer_invalid',
       'argo_token_not_set',
       'auth_service_unavailable',
+      'autonomy_unknown_outcome',
       'challenge_expired',
       'credential_rejected',
       'grant_invalid',

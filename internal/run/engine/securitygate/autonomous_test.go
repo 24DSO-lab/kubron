@@ -72,7 +72,11 @@ func newAutoHarness(t *testing.T) *autoHarness {
 	pl := p.Payload
 	pl.Operation.Actions[0].Action = scaleAction
 	pl.Operation.Actions[0].CanonicalInputs = []byte(`{"expectedReplicas":2,"replicas":3}`)
-	pl.Identities[0].CredentialVersion = 1
+	pl.Identities[0] = plan.IdentityBinding{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 4,
+		CredentialBindingRef: "source-binding", CredentialBindingRevision: 2,
+		CredentialVersion: 1, ClusterID: pl.Identities[0].ClusterID,
+	}
 	pl.Approvals.RequireApproverDistinctFromInitiator = true
 	created := pl.Provenance.CreatedAt
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
@@ -82,7 +86,7 @@ func newAutoHarness(t *testing.T) *autoHarness {
 		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, PolicyRef: "policy-1", PolicyRevision: 1,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "u1", UpdatedByKind: "user", UpdatedByID: "u1", CreatedAt: created, UpdatedAt: created}}
 	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 100, BudgetRules: []autonomy.BudgetRule{rule}}
-	pl.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "trigger_processor", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
+	pl.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: created}
 	pl.Policy = plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
 		Risk: 10, Effective: effective, Policies: []plan.PolicyFactRef{{Ref: "policy-1", Revision: 1}},
@@ -92,12 +96,13 @@ func newAutoHarness(t *testing.T) *autoHarness {
 		APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-1"}
 	dg := func(s string) string { return plan.Digest([]byte(s)) }
 	pl.Autonomous = &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
-		Source:             plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 4, MappingDigest: dg("m")},
-		Trigger:            plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: dg("e")},
-		SourcePrincipal:    plan.PrincipalProvenance{Kind: "source", ID: "src-1", Revision: 4},
-		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 2},
-		Receipt:            plan.ReceiptProvenance{ID: "rcpt-1", Digest: dg("r"), State: "processing", FencingEpoch: 9},
-		DeploymentID:       "deploy-1", Target: target, Action: scaleAction, ActionInputDigest: pl.Operation.Actions[0].InputDigest,
+		Source:                  plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 4, MappingDigest: dg("m")},
+		Trigger:                 plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: dg("e")},
+		SourcePrincipal:         plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 4},
+		ProcessorPrincipal:      plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 2},
+		ProcessingAuthorization: plan.ProcessingAuthorizationProvenance{OperationID: "phase6.autonomous", ActionID: "receipt.process", PrincipalRevision: 2, Grants: []plan.AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
+		Receipt:                 plan.ReceiptProvenance{ID: "rcpt-1", Digest: dg("r"), State: "processing", FencingEpoch: 9},
+		DeploymentID:            "deploy-1", Target: target, Action: scaleAction, ActionInputDigest: pl.Operation.Actions[0].InputDigest,
 		Budgets: []plan.BudgetProvenance{{RuleID: "rule-a", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}},
 		Rollout: &plan.RolloutProvenance{ID: "roll-1", Revision: 6, Stage: "canary", Target: target}}
 	digest, err := plan.PayloadDigest(pl)
@@ -118,7 +123,7 @@ func newAutoHarness(t *testing.T) *autoHarness {
 		Processor: a.ProcessorPrincipal, ProcessorAuthorized: true,
 		Target: target, TargetOwned: true, PreconditionsCheckedAt: now,
 		Budgets: append([]plan.BudgetProvenance(nil), a.Budgets...), Rollout: &securitygate.RolloutEvidence{RolloutProvenance: *a.Rollout},
-		PrincipalRef: "principal-1", PrincipalRevision: 1, CredentialBindingRef: "credential-1", CredentialBindingRevision: 1,
+		PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 4, CredentialBindingRef: "source-binding", CredentialBindingRevision: 2,
 	}}
 	approval := approvalEvent(p, "auto-approval", plan.DecisionApprove, "", p.CommittedAt.Add(time.Second))
 	approval.PolicyRef, approval.PolicyRevision = "", 0
@@ -153,7 +158,7 @@ func (h *autoHarness) request() engine.SecurityRequest {
 	return engine.SecurityRequest{Plan: h.p,
 		Run: engine.Run{ID: "run-1", Owner: owner, PlanID: h.p.ID, PlanDigest: h.p.Digest, Initiator: pr.Initiator, Trigger: pr,
 			RequestedBy: pr.Initiator, CreatedAt: h.p.CommittedAt},
-		Step:   engine.Step{ID: "step-1", RunID: "run-1", Owner: owner, Action: scaleAction, ClusterID: "cluster-1", IdentityBindingRef: "credential-1"},
+		Step:   engine.Step{ID: "step-1", RunID: "run-1", Owner: owner, Action: scaleAction, ClusterID: "cluster-1", IdentityBindingRef: "source-binding"},
 		Action: engine.ActionContract{Action: scaleAction, RequiresPreflight: true}, BeforeDispatch: true}
 }
 

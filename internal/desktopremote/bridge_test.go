@@ -53,25 +53,29 @@ func (v *memVault) Delete(k string) {
 
 // harness — тестовый IdP и сервер API на TLS. Это только тестовый двойник: продуктовый код его не содержит.
 type harness struct {
-	t        *testing.T
-	srv      *httptest.Server
-	mu       sync.Mutex
-	audience string
-	expires  int
-	issued   int
-	refresh  int
-	revoked  int
-	grantErr bool
-	posts    int
-	gets     int
-	api      func(w http.ResponseWriter, r *http.Request)
-	user     string
-	bridge   *Bridge
-	vault    *memVault
+	t                  *testing.T
+	srv                *httptest.Server
+	mu                 sync.Mutex
+	audience           string
+	expires            int
+	issued             int
+	refresh            int
+	revoked            int
+	grantErr           bool
+	pkceMethods        []string
+	omitPKCE           bool
+	badDiscovery       bool
+	lastIdempotencyKey string
+	posts              int
+	gets               int
+	api                func(w http.ResponseWriter, r *http.Request)
+	user               string
+	bridge             *Bridge
+	vault              *memVault
 }
 
 func newHarness(t *testing.T) *harness {
-	h := &harness{t: t, audience: "kubron-api", expires: 3600, user: "user-1", vault: &memVault{items: map[string]string{}}}
+	h := &harness{t: t, pkceMethods: []string{"S256"}, audience: "kubron-api", expires: 3600, user: "user-1", vault: &memVault{items: map[string]string{}}}
 	h.srv = httptest.NewTLSServer(http.HandlerFunc(h.serve))
 	t.Cleanup(h.srv.Close)
 	roots := x509.NewCertPool()
@@ -115,8 +119,16 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/.well-known/openid-configuration":
-		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": h.srv.URL, "authorization_endpoint": h.srv.URL + "/auth",
-			"token_endpoint": h.srv.URL + "/token", "jwks_uri": h.srv.URL + "/keys", "revocation_endpoint": h.srv.URL + "/revoke"})
+		if h.badDiscovery {
+			_, _ = w.Write([]byte("{"))
+			return
+		}
+		discovery := map[string]any{"issuer": h.srv.URL, "authorization_endpoint": h.srv.URL + "/auth",
+			"token_endpoint": h.srv.URL + "/token", "jwks_uri": h.srv.URL + "/keys", "revocation_endpoint": h.srv.URL + "/revoke"}
+		if !h.omitPKCE {
+			discovery["code_challenge_methods_supported"] = h.pkceMethods
+		}
+		_ = json.NewEncoder(w).Encode(discovery)
 	case "/token":
 		if r.PostFormValue("grant_type") == "refresh_token" {
 			h.refresh++
@@ -144,6 +156,7 @@ func (h *harness) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.Method == http.MethodPost {
 			h.posts++
+			h.lastIdempotencyKey = r.Header.Get("Idempotency-Key")
 		} else {
 			h.gets++
 		}
@@ -324,6 +337,9 @@ func TestUnknownMutationReadsBackAndNeverRepeats(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable) // записано, но подтверждение потеряно
 			return
 		}
+		if h.posts > 0 && r.Header.Get("Idempotency-Key") != h.lastIdempotencyKey {
+			h.t.Errorf("readback key %q differs from mutation key %q", r.Header.Get("Idempotency-Key"), h.lastIdempotencyKey)
+		}
 		_ = json.NewEncoder(w).Encode(killRecord(active, revision))
 	}
 	h.signIn()
@@ -331,7 +347,7 @@ func TestUnknownMutationReadsBackAndNeverRepeats(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	r, err := h.bridge.SetKillSwitch(orgScope, true, 0, "incident")
-	if err != nil || r.Result != ResultUnknown || !r.Observed || r.Switch == nil || r.Switch.Revision != 1 {
+	if err != nil || r.Result != ResultOK || !r.Observed || r.Switch == nil || r.Switch.Revision != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
 	if h.posts != 1 {
@@ -423,5 +439,65 @@ func TestNoLocalAutonomousRuntime(t *testing.T) {
 				t.Errorf("%s imports %s", f, imp.Path.Value)
 			}
 		}
+	}
+}
+
+func TestUnknownCommandRetainsKeyAndBlocksDifferentMutationUntilReadback(t *testing.T) {
+	h := newHarness(t)
+	active := false
+	revision := uint64(0)
+	readbacks := 0
+	h.api = func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			active, revision = true, 1
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case http.MethodGet:
+			if h.posts > 0 {
+				if r.Header.Get("Idempotency-Key") != h.lastIdempotencyKey {
+					h.t.Errorf("readback key %q differs from mutation key %q", r.Header.Get("Idempotency-Key"), h.lastIdempotencyKey)
+				}
+				readbacks++
+				if readbacks == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+			}
+			_ = json.NewEncoder(w).Encode(killRecord(active, revision))
+		}
+	}
+	h.signIn()
+	if got, _ := h.bridge.GetKillSwitch(orgScope); got.Result != ResultOK {
+		t.Fatalf("initial read: %+v", got)
+	}
+	first, err := h.bridge.SetKillSwitch(orgScope, true, 0, "incident")
+	if err != nil || first.Result != ResultUnknown || first.Observed {
+		t.Fatalf("first mutation: %+v %v", first, err)
+	}
+	blocked, err := h.bridge.SetKillSwitch(orgScope, false, 1, "different-command")
+	if err != nil || blocked.Result != ResultUnknown || h.posts != 1 {
+		t.Fatalf("different command was not blocked: %+v %v posts=%d", blocked, err, h.posts)
+	}
+	resolved, err := h.bridge.ResolveKillSwitch(orgScope, true, 0, "incident")
+	if err != nil || resolved.Result != ResultOK || !resolved.Observed || resolved.Switch == nil || !resolved.Switch.Active {
+		t.Fatalf("same-key readback did not resolve: %+v %v", resolved, err)
+	}
+	if h.posts != 1 || readbacks != 2 {
+		t.Fatalf("posts=%d readbacks=%d; mutation must not be repeated", h.posts, readbacks)
+	}
+}
+
+func TestResolveKillSwitchWithoutPendingNeverMutates(t *testing.T) {
+	h := newHarness(t)
+	h.api = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			t.Fatal("readback-only resolver sent a mutation")
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}
+	h.signIn()
+	result, err := h.bridge.ResolveKillSwitch(orgScope, true, 0, "incident")
+	if err != nil || result.Result != ResultUnknown || h.posts != 0 {
+		t.Fatalf("resolve without pending = %+v, %v; posts=%d", result, err, h.posts)
 	}
 }

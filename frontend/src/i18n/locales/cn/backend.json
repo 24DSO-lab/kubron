@@ -1451,6 +1451,8 @@
   "planIdentityNoGrantEvaluator": "计划身份：缺少 Grant 评估器",
   "planIdentityResolveCurrentClusterOwner": "计划身份：无法解析当前集群所有者：{p0}",
   "planIdentityResolvePrincipalIndependently": "计划身份：无法独立解析 Principal：{p0}",
+  "autonomous plan facts: PostgreSQL, Action Catalog and deployment identity are required": "Autonomous Plan 事实：需要 PostgreSQL、操作目录和部署标识",
+  "autonomous plan facts: trusted authorization or critical audit reader unavailable": "Autonomous Plan 事实：可信授权或关键审计读取器不可用",
   "run engine runtime: trusted authorization or critical audit reader unavailable": "Run Engine 运行环境：可信授权或关键审计读取器不可用",
   "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required": "Run Engine 运行环境：需要 PostgreSQL、目录、凭据代理和身份服务",
   "guardrailsInvalid": "guardrails: 数据无效",
@@ -1530,5 +1532,12 @@
   "aServerSignInIsAlreadyInProgress": "服务器登录正在进行中",
   "serverSignInFailed": "服务器登录失败",
   "serverSignInIsRequired": "需要登录服务器",
-  "serverOrIdentityProviderIsUnavailable": "服务器或身份提供方不可用"
+  "serverOrIdentityProviderIsUnavailable": "服务器或身份提供方不可用",
+  "phase6ProcessorPrincipalsEntriesMustBeOrganizationServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 条目格式必须为 organization=service-principal",
+  "phase6ProcessorPrincipalsContainsInvalidOrganizationOrServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 包含无效的 Organization 或 ServicePrincipal ID",
+  "phase6ProcessorPrincipalsContainsDuplicateOrganization": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 包含重复的 Organization",
+  "phase6ProcessorPrincipalsRequiresDistinctServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 中每个 Organization 必须使用不同的 ServicePrincipal",
+  "phase6ProcessorPrincipalsMaximumOrganizations": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 最多可包含 100 个 Organization",
+  "phase6ProcessorPrincipalsMustMapDistinctValidIDs": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 必须为每个 Organization 映射不同且有效的 ServicePrincipal ID",
+  "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Phase 6 处理器授权需要 PostgreSQL identity、grants 和 Critical Audit"
 }

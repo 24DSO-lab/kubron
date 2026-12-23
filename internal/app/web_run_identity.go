@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
@@ -171,4 +172,47 @@ func newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg *pgstore.Store, 
 		Catalog: catalog, KubernetesRBAC: reviewer,
 		Boundary: composition.Boundary, Trust: dispatchTrust, Budget: composition.Budget, AutonomousEvidence: composition.AutonomousEvidence,
 	}, registry, tuning)
+}
+
+// NewWebAutonomousFactsResolver composes the Lane E Plan facts resolver from the same
+// Organization-scoped PostgreSQL identity, credential, Grant, ownership and autonomy stores
+// used by Web execution. It does not create an interactive user context or credential fallback.
+func NewWebAutonomousFactsResolver(pg *pgstore.Store, catalog *actioncatalog.Catalog, deploymentID string) (*plan.AutonomousWebFactsResolver, error) {
+	if pg == nil || catalog == nil || deploymentID == "" {
+		return nil, errors.New("autonomous plan facts: PostgreSQL, Action Catalog and deployment identity are required")
+	}
+	identities, err := NewWebExecutionIdentityService(pg)
+	if err != nil {
+		return nil, err
+	}
+	st := store.FromPostgres(pg)
+	owners := store.NewTargetOwnership(st)
+	backend := pg.AuthorizationBackend()
+	outcomes, ok := pg.CriticalRecorder().(authorization.OutcomeReader)
+	if !ok || backend == nil {
+		return nil, errors.New("autonomous plan facts: trusted authorization or critical audit reader unavailable")
+	}
+	grants, err := authorization.NewEvaluator(authorization.Deps{
+		Grants: backend, Delegations: backend,
+		Owners:          webWorkerAuthorizationOwners{clusters: st.Clusters(), owners: owners},
+		Principals:      webIdentityStateReader{identities: identities},
+		PrincipalOwners: webIdentityStateReader{identities: identities},
+		Actions:         webActionFactsResolver{catalog: catalog}, Outcomes: outcomes,
+		Clock: authorization.ClockFunc(time.Now),
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Autonomy facts are read through the sanctioned service boundary. The zero LocalIdentity
+	// grants no interactive mutation rights to the worker.
+	autonomyFacts, err := store.NewAutonomyService(st, store.LocalIdentity{})
+	if err != nil {
+		return nil, err
+	}
+	return plan.NewAutonomousWebFactsResolver(plan.AutonomousWebFactsDeps{
+		Fence: pg.OrganizationRevision, Snapshots: webWorkerSnapshots{pg: pg}, Owners: owners,
+		Identities: identities, Credentials: pg.Credentials(), Grants: grants,
+		Autonomy: autonomyFacts, Outcomes: outcomes,
+		Catalog: plan.CatalogAdapter{Catalog: catalog}, DeploymentID: deploymentID, Clock: time.Now,
+	})
 }

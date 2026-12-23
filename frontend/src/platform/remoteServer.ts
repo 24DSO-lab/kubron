@@ -70,10 +70,13 @@ interface Methods {
   SignOut(): void
   ListTriggerSources(): { result: ServerResult; sources: SourceView[] }
   SetTriggerSourceState(keyId: string, state: string, revision: number): { result: ServerResult; source?: SourceView; observed: boolean }
+  ResolveTriggerSourceState(keyId: string, state: string, revision: number): { result: ServerResult; source?: SourceView; observed: boolean }
   GetKillSwitch(scope: SwitchScope): { result: ServerResult; switch?: SwitchView; observed: boolean }
   SetKillSwitch(scope: SwitchScope, active: boolean, revision: number, reasonCode: string): { result: ServerResult; switch?: SwitchView; observed: boolean }
+  ResolveKillSwitch(scope: SwitchScope, active: boolean, revision: number, reasonCode: string): { result: ServerResult; switch?: SwitchView; observed: boolean }
   GetRollout(organizationId: string, clusterId: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
   SetRolloutObserveOnly(organizationId: string, clusterId: string, revision: number, reasonCode: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
+  ResolveRolloutObserveOnly(organizationId: string, clusterId: string, revision: number, reasonCode: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
 }
 
 export async function callServer<K extends keyof Methods>(method: K, ...args: Parameters<Methods[K]>): Promise<ReturnType<Methods[K]>> {

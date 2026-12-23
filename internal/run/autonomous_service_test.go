@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 )
@@ -26,10 +27,13 @@ func autonomousCommittedPlan(t *testing.T, owner plan.OwnerScope, withRollout bo
 		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, PolicyRef: "policy-1", PolicyRevision: 1,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "u1", UpdatedByKind: "user", UpdatedByID: "u1", CreatedAt: created, UpdatedAt: created}}
 	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 50, BudgetRules: []autonomy.BudgetRule{rule}}
-	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "trigger_processor", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
+	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: created}
-	p.Identities = append([]plan.IdentityBinding(nil), p.Identities...)
-	p.Identities[0].CredentialVersion = 2
+	p.Identities = []plan.IdentityBinding{{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 4,
+		CredentialBindingRef: "source-binding", CredentialBindingRevision: 2,
+		CredentialVersion: 2, ClusterID: p.Identities[0].ClusterID,
+	}}
 	p.Policy = plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
 		Risk: 10, Effective: effective, Policies: []plan.PolicyFactRef{{Ref: "policy-1", Revision: 1}},
 		ActionDecisions: []plan.ActionPolicyDecision{{Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true,
@@ -38,12 +42,13 @@ func autonomousCommittedPlan(t *testing.T, owner plan.OwnerScope, withRollout bo
 		APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-1"}
 	digest := func(s string) string { return plan.Digest([]byte(s)) }
 	p.Autonomous = &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
-		Source:             plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: owner.OrganizationID, Revision: 4, MappingDigest: digest("m")},
-		Trigger:            plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: digest("e")},
-		SourcePrincipal:    plan.PrincipalProvenance{Kind: "source", ID: "src-1", Revision: 4},
-		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 2},
-		Receipt:            plan.ReceiptProvenance{ID: "rcpt-1", Digest: digest("r"), State: "processing", FencingEpoch: 9},
-		DeploymentID:       "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
+		Source:                  plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: owner.OrganizationID, Revision: 4, MappingDigest: digest("m")},
+		Trigger:                 plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: digest("e")},
+		SourcePrincipal:         plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 4},
+		ProcessorPrincipal:      plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 2},
+		ProcessingAuthorization: plan.ProcessingAuthorizationProvenance{OperationID: "phase6.autonomous", ActionID: "receipt.process", PrincipalRevision: 2, Grants: []plan.AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
+		Receipt:                 plan.ReceiptProvenance{ID: "rcpt-1", Digest: digest("r"), State: "processing", FencingEpoch: 9},
+		DeploymentID:            "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
 		Budgets: []plan.BudgetProvenance{{RuleID: "rule-a", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}}}
 	if withRollout {
 		p.Autonomous.Rollout = &plan.RolloutProvenance{ID: "roll-1", Revision: 6, Stage: "canary", Target: target}
@@ -59,6 +64,22 @@ func autonomousCommittedPlan(t *testing.T, owner plan.OwnerScope, withRollout bo
 	return out
 }
 
+type allowProcessingEvaluator struct{}
+
+func (allowProcessingEvaluator) EvaluateKubronGrant(_ context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {
+	if req.OperationID != authorization.ProcessingOperationID || req.ActionID != authorization.ProcessingActionID {
+		return authorization.GrantDecision{}, authorization.ErrForbidden
+	}
+	return authorization.GrantDecision{Granted: true, PrincipalRevision: 2,
+		GrantIDs: []string{"grant-processing"}, GrantRevisions: []uint64{1}}, nil
+}
+
+type denyProcessingEvaluator struct{}
+
+func (denyProcessingEvaluator) EvaluateKubronGrant(context.Context, authorization.GrantRequest) (authorization.GrantDecision, error) {
+	return authorization.GrantDecision{Granted: false}, nil
+}
+
 type fakeVerifier struct {
 	facts func(AutonomousProcessingFacts) AutonomousProcessingFacts
 	err   error
@@ -69,7 +90,7 @@ func (v *fakeVerifier) VerifyProcessing(_ context.Context, owner OwnerScope, rec
 	v.calls++
 	f := AutonomousProcessingFacts{Owner: owner, TriggerID: "trg-1", SourceID: "src-1", SourceType: "webhook", SourceEnabled: true, SourceRevision: 4,
 		MappingDigest: plan.Digest([]byte("m")), ReceiptID: receiptID, ReceiptDigest: plan.Digest([]byte("r")), ReceiptState: "processing",
-		FencingEpoch: 9, Processor: plan.PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 2}, ProcessorAuthorized: true}
+		FencingEpoch: 9, Processor: plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 2}, ProcessorAuthorized: true}
 	if v.facts != nil {
 		f = v.facts(f)
 	}
@@ -91,6 +112,7 @@ func newAutonomousFixture(t *testing.T, withRollout bool) autonomousFixture {
 	plans, repo, verifier := &testPlanReader{p: p}, &captureRunRepository{}, &fakeVerifier{}
 	ids := 0
 	svc, err := NewAutonomousRunService(AutonomousRunServiceDeps{Plans: plans, Actions: &allowActionValidator{}, Runs: repo, Verifier: verifier,
+		ProcessingAuthorization: allowProcessingEvaluator{}, ProcessorPrincipals: map[string]string{owner.OrganizationID: "proc-1"},
 		Clock: func() time.Time { return testTime().Add(2 * time.Second) },
 		NewID: func() (string, error) { ids++; return fmt.Sprintf("auto-%d", ids), nil }})
 	if err != nil {
@@ -112,7 +134,7 @@ func TestAutonomousRunUsesSharedFactoryAndPreservesPrincipalSeparation(t *testin
 	if r.State() != RunQueued || r.Trigger().TriggerKind != plan.TriggerKindAutonomous || len(receipt.Steps()) != 1 {
 		t.Fatalf("unexpected Run: %s %+v steps=%d", r.State(), r.Trigger(), len(receipt.Steps()))
 	}
-	if r.RequestedBy() != (plan.ActorRef{Kind: "trigger_processor", ID: "proc-1"}) || r.Initiator() != r.RequestedBy() {
+	if r.RequestedBy() != (plan.ActorRef{Kind: "service", ID: "proc-1"}) || r.Initiator() != r.RequestedBy() {
 		t.Fatalf("processor must be the processing actor, not an interactive user: %+v %+v", r.RequestedBy(), r.Initiator())
 	}
 	if f.repo.request.Autonomous == nil || f.repo.request.Autonomous.FencingEpoch != 9 || f.repo.request.Autonomous.SourceRevision != 4 {
@@ -321,4 +343,27 @@ func (r *lostResponseRepo) CreateRun(ctx context.Context, request CreateRunReque
 		return CreateRunReceipt{}, err
 	}
 	return CreateRunReceipt{}, ErrOutcomeUnknown
+}
+
+func TestAutonomousRunRequiresConfiguredProcessorAndCurrentGrant(t *testing.T) {
+	t.Run("missing Organization mapping", func(t *testing.T) {
+		f := newAutonomousFixture(t, false)
+		f.svc.processorPrincipals["org-1"] = "another-service"
+		if _, err := f.svc.CreateAutonomousRun(context.Background(), f.cmd); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("mismatched configured processor must be forbidden, got %v", err)
+		}
+		if f.verifier.calls != 0 {
+			t.Fatal("processing must not begin when the Organization processor mapping mismatches")
+		}
+	})
+	t.Run("missing processing Grant", func(t *testing.T) {
+		f := newAutonomousFixture(t, false)
+		f.svc.processingAuthz = denyProcessingEvaluator{}
+		if _, err := f.svc.CreateAutonomousRun(context.Background(), f.cmd); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("missing processing Grant must be forbidden, got %v", err)
+		}
+		if f.verifier.calls != 1 {
+			t.Fatalf("receipt and Source must be revalidated before authorization, calls=%d", f.verifier.calls)
+		}
+	})
 }

@@ -30,10 +30,13 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 	restore := setPlanFixture(s, func(o *planFixtureOptions) { o.triggerKind = "manual" })
 	base, owner, _ := pgPlanFixture(t, s, id, "audit-"+id)
 	restore()
+	exactTarget := pgExactTarget(t, s, base.Payload.Target.SnapshotRef)
 	source, actor := pgTriggerSource(t, s, "src-"+fixtureID, 10)
+	source.TargetBindings = map[string]trigger.TargetBinding{"production": {SnapshotRef: exactTarget.SnapshotRef}}
 	source = pgPutTriggerSource(t, s, source, 0, actor)
 	backend := s.TriggerBackend()
 	event := pgTriggerEvent(source, "trg-"+fixtureID, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	event.TargetReference.Reference = "production"
 	if _, err := backend.Accept(ctx, event); err != nil {
 		t.Fatalf("accept autonomous run fixture trigger: %v", err)
 	}
@@ -76,6 +79,7 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 		Provenance: pgPlanAutonomyProvenance(policyCreatedAt),
 	})
 	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-" + id,
+		execution:   pgSeedSourceExecution(t, s, source.Principal),
 		budgetRules: append([]autonomy.BudgetRule(nil), constraints.BudgetRules...)}
 	drafts, err := s.PlanDraftRepository()
 	if err != nil {
@@ -84,13 +88,16 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 	repo := mustPlanRepository(t, s)
 	svc, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{
 		Drafts: drafts, Commits: repo, AutonomousCommits: repo,
-		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Facts: facts, Audit: s.CriticalRecorder(),
+		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Targets: autoTargetResolver{exact: exactTarget},
+		Facts: facts, ProcessingAuthorization: allowProcessingEvaluator{},
+		ProcessorPrincipals: map[string]string{owner.OrganizationID: "service-processor-" + fixtureID}, Audit: s.CriticalRecorder(),
 	})
 	if err != nil {
 		t.Fatalf("build autonomous run fixture service: %v", err)
 	}
 	processor, processorActor := pgTechnicalIdentity(t, s, identity.PrincipalService, "service-processor-"+fixtureID)
 	pgRecordIdentityCreateOutcome(t, s, processor, processorActor)
+	pgCreateProcessingAuthorization(t, s, processor, processorActor, exactTarget)
 	cmd := plan.AutonomousPlanCommand{
 		Owner: owner, Processing: processing,
 		Processor: plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: processor.Ref.ID, Revision: processor.Revision},

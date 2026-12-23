@@ -104,6 +104,7 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 	}
 	service, err := runDomain.NewAutonomousRunService(runDomain.AutonomousRunServiceDeps{
 		Plans: plans, Actions: pgBudgetActionCatalog{}, Runs: runs, Verifier: pgBudgetRunVerifier{facts: facts},
+		ProcessingAuthorization: allowProcessingEvaluator{}, ProcessorPrincipals: map[string]string{owner.OrganizationID: auto.ProcessorPrincipal.ID},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +114,24 @@ func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.
 		Processor: auto.ProcessorPrincipal, ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest,
 		FencingEpoch: auto.Receipt.FencingEpoch, IdempotencyKey: "auto-budget-create-1", CorrelationRef: "budget-create-1",
 	}
+	// The Source Action Grant is revoked between Plan commit and Run creation: no Run, Step or
+	// Budget reservation may be written. Restoring the exact Grant lets the same command succeed.
+	setGrant := func(state string) {
+		tag, err := s.pool.Exec(context.Background(), `UPDATE authorization_grants SET state=$1::text,
+			document=jsonb_set(document,'{State}',to_jsonb($1::text)) WHERE grant_id='source-grant'`, state)
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("set Source Grant state: %v", err)
+		}
+	}
+	setGrant("revoked")
+	if _, err := service.CreateAutonomousRun(context.Background(), command); !errors.Is(err, runDomain.ErrPlanMismatch) {
+		t.Fatalf("Run created after the Source Action Grant was revoked: %v", err)
+	}
+	var written int
+	if err := s.pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM durable_runs)+(SELECT count(*) FROM autonomy_budget_reservations)`).Scan(&written); err != nil || written != 0 {
+		t.Fatalf("refused Run left durable rows: %d %v", written, err)
+	}
+	setGrant("active")
 	receipt, err := service.CreateAutonomousRun(context.Background(), command)
 	if err != nil {
 		t.Fatalf("create autonomous Run: %v", err)
@@ -332,7 +351,8 @@ func newE2ERigWrapped(t *testing.T, facts func(autonomy.DispatchFacts) autonomy.
 	auto := committed.Payload.Autonomous
 	binding := &runDomain.AutonomousRunBinding{SourceID: auto.Source.ID, SourceRevision: auto.Source.Revision,
 		MappingDigest: auto.Source.MappingDigest, ReceiptID: auto.Receipt.ID, ReceiptDigest: auto.Receipt.Digest,
-		FencingEpoch: auto.Receipt.FencingEpoch, Processor: auto.ProcessorPrincipal}
+		FencingEpoch: auto.Receipt.FencingEpoch, Processor: auto.ProcessorPrincipal,
+		ProcessingAuthorization: auto.ProcessingAuthorization}
 	request := runDomain.CreateRunRequest{Plan: committed, Run: createdRun, Autonomous: binding}
 	tx, err := s.pool.Begin(context.Background())
 	if err != nil {

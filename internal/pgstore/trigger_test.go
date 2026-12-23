@@ -61,7 +61,10 @@ func pgTriggerSource(t *testing.T, s *Store, id string, rate int) (trigger.Sourc
 		Principal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: principal.Ref.ID, OrgID: s.orgID}, KeyID: "key-" + id, PublicKey: pub,
 		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
 		Mappings:      map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "observe", Version: 1}}},
-		MaxEventAge:   time.Hour, RateLimitPerMinute: rate, State: trigger.SourceEnabled,
+		TargetBindings: map[string]trigger.TargetBinding{
+			"external/deployment/42": {SnapshotRef: "snapshot-" + id},
+		},
+		MaxEventAge: time.Hour, RateLimitPerMinute: rate, State: trigger.SourceEnabled,
 		Revision: 1, CreatedAt: now, UpdatedAt: now,
 		MutationID: "mutation-create-" + id, LastAuditEventID: "audit-create-" + id,
 	}
@@ -306,6 +309,7 @@ func TestPostgresTriggerRegistryAndDurableInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer planTx.Rollback(context.Background())
 	if err := backend.ValidateProcessingContextTx(ctx, planTx, processing); err != nil {
 		t.Fatalf("transaction-bound context: %v", err)
 	}
@@ -359,9 +363,15 @@ func TestPostgresTriggerClaimRejectsSourceOrMappingMutationAfterAccept(t *testin
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	source, actor := pgTriggerSource(t, s, "trigger-source-mutation-after-accept", 10)
+	source.TargetBindings = map[string]trigger.TargetBinding{"production": {SnapshotRef: "snapshot-production"}}
 	source = pgPutTriggerSource(t, s, source, 0, actor)
 	backend := s.TriggerBackend()
+	storedSource, err := backend.GetSourceForManagement(ctx, source.KeyID)
+	if err != nil || storedSource.TargetBindings["production"].SnapshotRef != "snapshot-production" {
+		t.Fatalf("Source TargetBinding did not survive PostgreSQL persistence: %+v %v", storedSource.TargetBindings, err)
+	}
 	event := pgTriggerEvent(source, "trigger-event-mutation-after-accept", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	event.TargetReference.Reference = "production"
 	if _, err := backend.Accept(ctx, event); err != nil {
 		t.Fatal(err)
 	}
@@ -385,6 +395,7 @@ func TestPostgresTriggerClaimRejectsSourceOrMappingMutationAfterAccept(t *testin
 		t.Fatal(err)
 	}
 	source.Mappings["deployment.changed@1"][0].Version++
+	source.TargetBindings["production"] = trigger.TargetBinding{SnapshotRef: "snapshot-replacement"}
 	source.Revision++
 	source.MutationID = "mutation-map-change"
 	source.LastAuditEventID = "audit-map-change"
@@ -396,11 +407,11 @@ func TestPostgresTriggerClaimRejectsSourceOrMappingMutationAfterAccept(t *testin
 	}
 	if err := backend.ValidateProcessingContextTx(ctx, staleTx, processing); !errors.Is(err, trigger.ErrSourceDisabled) {
 		_ = staleTx.Rollback(ctx)
-		t.Fatalf("transaction-bound Plan check accepted changed mappings: %v", err)
+		t.Fatalf("transaction-bound Plan check accepted changed Source mappings/TargetBindings: %v", err)
 	}
 	_ = staleTx.Rollback(ctx)
 	if _, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-after-mutation", time.Minute); !errors.Is(err, trigger.ErrSourceDisabled) {
-		t.Fatalf("Claim accepted an event against changed mappings: %v", err)
+		t.Fatalf("Claim accepted an event against changed Source mappings/TargetBindings: %v", err)
 	}
 	replayed, err := backend.Accept(ctx, event)
 	if err != nil || !replayed.Replay || replayed.SourceRevision != 1 || replayed.ID != claimed.ID {
@@ -624,6 +635,7 @@ func TestPostgresTriggerClaimRejectsPrincipalMutationAfterAccept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer principalTx.Rollback(context.Background())
 	if err := backend.ValidateProcessingContextTx(ctx, principalTx, processing); err != nil {
 		t.Fatalf("fresh principal provenance rejected: %v", err)
 	}

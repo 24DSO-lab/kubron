@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -19,7 +21,71 @@ import (
 
 var seq atomic.Int32
 
+func pgRecordProcessingAuthorizationOutcome(t *testing.T, s *Store, eventID, mutationID, action, resourceType, resourceID, teamID string, actor identity.ActorRef) {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	if err := s.CriticalRecorder().AppendIntent(context.Background(), audit.CriticalIntent{
+		EventID: eventID, MutationID: mutationID, RequestDigest: plan.Digest([]byte(eventID)),
+		ActorKind: string(actor.Kind), ActorID: actor.ID, OrgID: s.orgID, TeamID: teamID,
+		Action: action, ResourceType: resourceType, ResourceID: resourceID, OccurredAt: now,
+	}); err != nil {
+		t.Fatalf("append processing authorization intent: %v", err)
+	}
+	if err := s.CriticalRecorder().AppendOutcome(context.Background(), audit.CriticalOutcome{
+		EventID: eventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now,
+	}); err != nil {
+		t.Fatalf("append processing authorization outcome: %v", err)
+	}
+}
+
+func pgCreateProcessingAuthorization(t *testing.T, s *Store, principal identity.Identity, actor identity.ActorRef, exact trigger.ExactTarget) {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	object := authorization.ObjectRef{
+		ClusterID: exact.ClusterID, Group: exact.APIGroup, Version: exact.APIVersion, Resource: exact.Resource,
+		Namespace: exact.Namespace, Name: exact.Name, UID: exact.UID,
+	}
+	grant := authorization.Grant{
+		ID: "grant-processing", Principal: principal.Ref, PrincipalRevision: principal.Revision,
+		Actions: []authorization.OperationAction{{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID}},
+		Targets: authorization.TargetScope{OrgID: s.orgID, Objects: []authorization.ObjectRef{object}},
+		State:   authorization.GrantActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		LastMutationID: "mutation-processing-grant", LastAuditEventID: "audit-processing-grant",
+	}
+	createdGrant, err := s.AuthorizationBackend().CreateGrant(context.Background(), grant)
+	if err != nil || createdGrant.Revision != 1 {
+		t.Fatalf("create Phase 6 processing Grant: %+v %v", createdGrant, err)
+	}
+	pgRecordProcessingAuthorizationOutcome(t, s, grant.LastAuditEventID, grant.LastMutationID,
+		"authorization.grant.create", "authorization-grant", grant.ID, "", actor)
+
+	delegation := authorization.Delegation{
+		ID: "delegation-processing", OrgID: s.orgID, OwnerTeamID: s.teamID, ServicePrincipal: principal.Ref,
+		PrincipalRevision: principal.Revision,
+		Actions:           []authorization.OperationAction{{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID}},
+		Targets:           authorization.TargetScope{OrgID: s.orgID, Objects: []authorization.ObjectRef{object}},
+		State:             authorization.DelegationActive, ExpiresAt: now.Add(time.Hour), CreatedBy: actor,
+		LastMutationID: "mutation-processing-delegation", LastAuditEventID: "audit-processing-delegation",
+	}
+	createdDelegation, err := s.AuthorizationBackend().CreateDelegation(context.Background(), delegation)
+	if err != nil || createdDelegation.Revision != 1 {
+		t.Fatalf("create Phase 6 processing Delegation: %+v %v", createdDelegation, err)
+	}
+	pgRecordProcessingAuthorizationOutcome(t, s, delegation.LastAuditEventID, delegation.LastMutationID,
+		"authorization.delegation.create", "authorization-delegation", delegation.ID, s.teamID, actor)
+}
+
 type autoCatalog struct{ version string }
+
+type allowProcessingEvaluator struct{}
+
+func (allowProcessingEvaluator) EvaluateKubronGrant(_ context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {
+	if req.OperationID != authorization.ProcessingOperationID || req.ActionID != authorization.ProcessingActionID {
+		return authorization.GrantDecision{}, authorization.ErrForbidden
+	}
+	return authorization.GrantDecision{Granted: true, PrincipalRevision: 1, GrantIDs: []string{"grant-processing"}, GrantRevisions: []uint64{1},
+		DelegationID: "delegation-processing", DelegationRevision: 1}, nil
+}
 
 func (c autoCatalog) NormalizeOperation(_ context.Context, op plan.OperationRef, in []plan.ActionInput) (plan.OperationPayload, string, error) {
 	return plan.OperationPayload{Operation: op, Actions: in}, c.version, nil
@@ -34,8 +100,30 @@ type autoFacts struct {
 	calls       atomic.Int32
 	uid         string
 	budgetRules []autonomy.BudgetRule
+	execution   sourceExecution
 	// tamper lets a test make the resolver return facts that do not restate the context.
 	tamper func(*plan.AutonomousPlanFacts)
+}
+
+type autoTargetResolver struct{ exact trigger.ExactTarget }
+
+func (r autoTargetResolver) ResolveFresh(_ context.Context, processing trigger.ProcessingContext) (trigger.ExactTarget, error) {
+	binding, err := processing.TargetBinding()
+	if err != nil || binding.SnapshotRef != r.exact.SnapshotRef || r.exact.Validate() != nil {
+		return trigger.ExactTarget{}, trigger.ErrConflict
+	}
+	return r.exact, nil
+}
+
+func pgExactTarget(t *testing.T, s *Store, snapshotRef string) trigger.ExactTarget {
+	t.Helper()
+	snapshot, err := s.ResolveSnapshot(context.Background(), snapshotRef)
+	if err != nil || snapshot.Validate() != nil || len(snapshot.Targets) != 1 {
+		t.Fatalf("load exact fixture TargetSnapshot: %v", err)
+	}
+	id := snapshot.Targets[0].Identity
+	return trigger.ExactTarget{SnapshotRef: snapshot.ID, ClusterID: id.ClusterID, APIGroup: id.Group,
+		APIVersion: id.Version, Kind: id.Kind, Resource: id.Resource, Namespace: id.Namespace, Name: id.Name, UID: id.UID}
 }
 
 func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.AutonomousFactsRequest) (plan.AutonomousPlanFacts, error) {
@@ -46,7 +134,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 	if err := f.s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, f.owner.OrganizationID).Scan(&fence); err != nil {
 		return plan.AutonomousPlanFacts{}, err
 	}
-	revisions := f.base.Revisions
+	revisions := f.execution.apply(f.base.Revisions)
 	revisions.FenceRevision = fence
 	action := f.base.Operation.Actions[0]
 	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "attempts", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: f.owner.OrganizationID},
@@ -72,7 +160,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 	}
 	target := autonomy.TargetRef{ClusterID: f.base.Identities[0].ClusterID, APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: f.uid}
 	facts := plan.AutonomousPlanFacts{
-		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: f.owner, Target: f.base.Target, Identities: f.base.Identities,
+		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: f.owner, Target: f.base.Target, Identities: []plan.IdentityBinding{f.execution.identity},
 			Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: req.Processor.Kind, ID: req.Processor.ID}, TriggerKind: plan.TriggerKindAutonomous, TriggerRef: r.TriggerID, CreatedAt: now},
 			Revisions:  revisions, Policy: policy, Approvals: f.base.Approvals, Expiry: f.base.Expiry,
 			Autonomous: &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
@@ -82,6 +170,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 				Receipt:      plan.ReceiptProvenance{ID: r.ID, Digest: receiptDigest, State: string(r.State), FencingEpoch: r.FencingEpoch},
 				DeploymentID: "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
 				Budgets: budgetProvenance}},
+		Target:    req.Target,
 		Operation: f.base.Operation.Operation, Inputs: f.base.Operation.Actions,
 	}
 	if f.tamper != nil {
@@ -96,6 +185,7 @@ type autoEnv struct {
 	svc        *plan.AutonomousService
 	repo       *PlanRepository
 	facts      *autoFacts
+	targets    trigger.TargetResolver
 	owner      plan.OwnerScope
 	source     trigger.Source
 	backend    *TriggerBackend
@@ -110,10 +200,13 @@ func newAutoEnvLease(t *testing.T, id string, lease time.Duration) *autoEnv {
 	s := newTestStore(t, keyString("auto-"+id))
 	ctx := context.Background()
 	base, owner, _ := pgPlanFixture(t, s, "plan-"+id, "audit-plan-"+id)
+	exactTarget := pgExactTarget(t, s, base.Payload.Target.SnapshotRef)
 	source, actor := pgTriggerSource(t, s, "src-"+id, 10)
+	source.TargetBindings = map[string]trigger.TargetBinding{"production": {SnapshotRef: exactTarget.SnapshotRef}}
 	source = pgPutTriggerSource(t, s, source, 0, actor)
 	backend := s.TriggerBackend()
 	event := pgTriggerEvent(source, "trg-"+id, "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	event.TargetReference.Reference = "production"
 	if _, err := backend.Accept(ctx, event); err != nil {
 		t.Fatal(err)
 	}
@@ -137,14 +230,23 @@ func newAutoEnvLease(t *testing.T, id string, lease time.Duration) *autoEnv {
 		ID: base.Payload.Policy.PolicyRef, Owner: orgOwner, Scope: pgPlanActionScope(owner, "uid-plan-"+id),
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Autonomous}, Revision: 1, Lifecycle: autonomy.Active,
 		Provenance: pgPlanAutonomyProvenance(time.Now().UTC().Truncate(time.Microsecond))})
-	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-plan-" + id}
+	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-plan-" + id,
+		execution: pgSeedSourceExecution(t, s, source.Principal)}
 	svc, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{Drafts: drafts, Commits: repo, AutonomousCommits: repo,
-		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Facts: facts, Audit: s.CriticalRecorder()})
+		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Targets: autoTargetResolver{exact: exactTarget},
+		Facts: facts, ProcessingAuthorization: allowProcessingEvaluator{},
+		ProcessorPrincipals: map[string]string{owner.OrganizationID: "processor-1"}, Audit: s.CriticalRecorder()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := plan.AutonomousPlanCommand{Owner: owner, Processing: processing, Processor: plan.PrincipalProvenance{Kind: "service", ID: "processor-1", Revision: 1}}
-	return &autoEnv{actor: actor, s: s, svc: svc, repo: repo, facts: facts, owner: owner, source: source, backend: backend, processing: processing, command: cmd}
+	processor, processorActor := pgTechnicalIdentity(t, s, identity.PrincipalService, "processor-1")
+	pgRecordIdentityCreateOutcome(t, s, processor, processorActor)
+	pgCreateProcessingAuthorization(t, s, processor, processorActor, exactTarget)
+	cmd := plan.AutonomousPlanCommand{Owner: owner, Processing: processing, Processor: plan.PrincipalProvenance{
+		Kind: string(identity.PrincipalService), ID: processor.Ref.ID, Revision: processor.Revision,
+	}}
+	return &autoEnv{actor: actor, s: s, svc: svc, repo: repo, facts: facts, targets: autoTargetResolver{exact: exactTarget},
+		owner: owner, source: source, backend: backend, processing: processing, command: cmd}
 }
 
 func committedPlanCount(t *testing.T, s *Store) int {

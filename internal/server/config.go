@@ -88,6 +88,10 @@ type Config struct {
 	DeploymentAuditOrganizationID string
 	// DeploymentOperatorIDs is the explicit allowlist for deployment-wide control mutations.
 	DeploymentOperatorIDs []string
+	// Phase6ProcessorPrincipals maps each Organization ID to its pre-created Organization-owned
+	// ServicePrincipal ID (KUBRON_PHASE6_PROCESSOR_PRINCIPALS: org=service,org2=service2).
+	// No default or cross-Organization fallback exists.
+	Phase6ProcessorPrincipals map[string]string
 	// DrainDelay — пауза между переходом в draining (SIGTERM) и закрытием WebSocket кадром 1012: за это время
 	// балансировщик снимает реплику с обслуживания (KUBRON_DRAIN_DELAY, по умолчанию 0; для сервиса за
 	// балансировщиком рекомендуется 5s). Меньше предела ожидания остановки пода (terminationGracePeriodSeconds).
@@ -133,6 +137,15 @@ func (c Config) Phase6DeploymentConfigured() bool {
 	return identity.ValidID(c.DeploymentID) && identity.ValidID(c.DeploymentAuditOrganizationID)
 }
 
+// Phase6ProcessorPrincipal resolves the only server-configured processor for an Organization.
+func (c Config) Phase6ProcessorPrincipal(organizationID string) (string, bool) {
+	if !identity.ValidID(organizationID) {
+		return "", false
+	}
+	id, ok := c.Phase6ProcessorPrincipals[organizationID]
+	return id, ok && identity.ValidID(id)
+}
+
 func (c Config) ServiceMode() bool {
 	if c.DatabaseURL != "" || c.AllowRemote {
 		return true
@@ -174,6 +187,35 @@ func splitList(s string) []string {
 	return out
 }
 
+// parsePhase6ProcessorPrincipals parses an explicit Organization-to-ServicePrincipal map.
+func parsePhase6ProcessorPrincipals(raw string) (map[string]string, error) {
+	entries := splitList(raw)
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		parts := strings.Split(entry, "=")
+		if len(parts) != 2 {
+			return nil, errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS entries must be organization=service-principal")
+		}
+		organizationID, principalID := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) {
+			return nil, errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS contains an invalid Organization or ServicePrincipal ID")
+		}
+		if _, exists := out[organizationID]; exists {
+			return nil, errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS contains a duplicate Organization")
+		}
+		for _, configuredPrincipal := range out {
+			if configuredPrincipal == principalID {
+				return nil, errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS must use a distinct ServicePrincipal for each Organization")
+			}
+		}
+		out[organizationID] = principalID
+	}
+	return out, nil
+}
+
 // LoadConfig разбирает флаги args (без имени программы) и окружение через getenv.
 func LoadConfig(args []string, getenv func(string) string, out io.Writer) (Config, error) {
 	cfg := Config{Listen: "127.0.0.1:8080", SessionTTL: 12 * time.Hour, ClusterCheckInterval: DefaultClusterCheckInterval, TrustedProxyHops: 1,
@@ -195,6 +237,11 @@ func LoadConfig(args []string, getenv func(string) string, out io.Writer) (Confi
 	cfg.DeploymentID = strings.TrimSpace(getenv("KUBRON_DEPLOYMENT_ID"))
 	cfg.DeploymentAuditOrganizationID = strings.TrimSpace(getenv("KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID"))
 	cfg.DeploymentOperatorIDs = splitList(getenv("KUBRON_DEPLOYMENT_OPERATOR_IDS"))
+	processorPrincipals, processorPrincipalsErr := parsePhase6ProcessorPrincipals(getenv("KUBRON_PHASE6_PROCESSOR_PRINCIPALS"))
+	if processorPrincipalsErr != nil {
+		return Config{}, processorPrincipalsErr
+	}
+	cfg.Phase6ProcessorPrincipals = processorPrincipals
 	cfg.MetricsListen = strings.TrimSpace(getenv("KUBRON_METRICS_LISTEN"))
 	cfg.DataDir = getenv("KUBRON_DATA_DIR")
 	cfg.SetupToken = strings.TrimSpace(getenv("KUBRON_SETUP_TOKEN"))
@@ -389,6 +436,16 @@ func (c Config) Validate() error {
 	}
 	if c.DeploymentID != "" && (!identity.ValidID(c.DeploymentID) || !identity.ValidID(c.DeploymentAuditOrganizationID)) {
 		return errors.New("KUBRON_DEPLOYMENT_ID and KUBRON_DEPLOYMENT_AUDIT_ORGANIZATION_ID must be valid server-owned IDs")
+	}
+	if len(c.Phase6ProcessorPrincipals) > 100 {
+		return errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS may contain at most 100 Organizations")
+	}
+	seenProcessorPrincipals := make(map[string]bool, len(c.Phase6ProcessorPrincipals))
+	for organizationID, principalID := range c.Phase6ProcessorPrincipals {
+		if !identity.ValidID(organizationID) || !identity.ValidID(principalID) || seenProcessorPrincipals[principalID] {
+			return errors.New("KUBRON_PHASE6_PROCESSOR_PRINCIPALS must map each Organization to a distinct valid ServicePrincipal ID")
+		}
+		seenProcessorPrincipals[principalID] = true
 	}
 	if len(c.DeploymentOperatorIDs) > 100 {
 		return errors.New("KUBRON_DEPLOYMENT_OPERATOR_IDS may contain at most 100 user IDs")

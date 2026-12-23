@@ -6,6 +6,7 @@
 package trigger
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -14,6 +15,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -54,9 +57,51 @@ type EventVersion struct {
 	Version string `json:"version"`
 }
 
+// ActionCandidate is a server-owned, exact Action mapping. CatalogID/Version identify
+// the Action; OperationID/OperationVersion bind it to one exact Operation. InputTemplate
+// is a static JSON object authored in Source configuration. Dynamic payload mappings are
+// intentionally unsupported until the immutable event payload is durably retained.
 type ActionCandidate struct {
-	CatalogID string `json:"catalogId"`
-	Version   uint64 `json:"version"`
+	CatalogID        string          `json:"catalogId"`
+	Version          uint64          `json:"version"`
+	OperationID      string          `json:"operationId,omitempty"`
+	OperationVersion uint64          `json:"operationVersion,omitempty"`
+	InputTemplate    json.RawMessage `json:"inputTemplate,omitempty"`
+}
+
+// Equal reports whether both candidates name the same Action and Operation and carry
+// byte-identical input templates. json.RawMessage makes the struct non-comparable with ==.
+func (c ActionCandidate) Equal(other ActionCandidate) bool {
+	return c.CatalogID == other.CatalogID && c.Version == other.Version &&
+		c.OperationID == other.OperationID && c.OperationVersion == other.OperationVersion &&
+		bytes.Equal(c.InputTemplate, other.InputTemplate)
+}
+
+// HasStaticPlanMapping reports whether this legacy candidate carries a complete exact
+// Operation/Action reference and a static input object. Legacy candidates remain readable
+// for compatibility but are not executable by the Autonomous Plan path.
+func (c ActionCandidate) HasStaticPlanMapping() bool {
+	if !validToken(c.CatalogID, 128) || c.Version == 0 ||
+		!validToken(c.OperationID, 128) || c.OperationVersion == 0 ||
+		len(c.InputTemplate) == 0 || !json.Valid(c.InputTemplate) {
+		return false
+	}
+	dec := json.NewDecoder(strings.NewReader(string(c.InputTemplate)))
+	var object map[string]json.RawMessage
+	if err := dec.Decode(&object); err != nil || object == nil {
+		return false
+	}
+	var extra any
+	return dec.Decode(&extra) == io.EOF
+}
+
+// StaticInputs returns a defensive copy of the server-authored JSON object. It never
+// reads Trigger Event fields and never performs implicit coercion or expression evaluation.
+func (c ActionCandidate) StaticInputs() (json.RawMessage, error) {
+	if !c.HasStaticPlanMapping() {
+		return nil, ErrInvalid
+	}
+	return append(json.RawMessage(nil), c.InputTemplate...), nil
 }
 
 type Source struct {
@@ -67,8 +112,9 @@ type Source struct {
 	KeyID          string                `json:"keyId"`
 	PublicKey      []byte                `json:"publicKey"`
 	AllowedEvents  []EventVersion        `json:"allowedEvents"`
-	// Mappings are server-owned. No event field can add or alter candidates.
+	// Mappings and TargetBindings are server-owned. No event field can add or alter either.
 	Mappings           map[string][]ActionCandidate `json:"mappings"`
+	TargetBindings     map[string]TargetBinding     `json:"targetBindings"`
 	MaxEventAge        time.Duration                `json:"maxEventAge"`
 	RateLimitPerMinute int                          `json:"rateLimitPerMinute"`
 	State              SourceState                  `json:"state"`
@@ -114,12 +160,24 @@ func (s Source) Validate() error {
 				if !validToken(c.CatalogID, 128) || c.Version == 0 || ids[c.CatalogID] {
 					return ErrInvalid
 				}
+				// Exact Plan mappings are all-or-nothing. Older Source documents may
+				// still contain the legacy pair, but the Autonomous processor rejects
+				// those candidates because they do not specify an Operation/input.
+				exact := c.OperationID != "" || c.OperationVersion != 0 || len(c.InputTemplate) != 0
+				if exact && !c.HasStaticPlanMapping() {
+					return ErrInvalid
+				}
 				ids[c.CatalogID] = true
 			}
 		}
 	}
 	for key := range s.Mappings {
 		if !seenMappingKey(key, seen) {
+			return ErrInvalid
+		}
+	}
+	for reference, binding := range s.TargetBindings {
+		if !validReference(reference) || !identity.ValidID(binding.SnapshotRef) {
 			return ErrInvalid
 		}
 	}
@@ -151,8 +209,14 @@ func seenMappingKey(key string, allowed map[string]bool) bool {
 	return false
 }
 
+// TargetBinding is a server-owned mapping from one opaque source reference to an immutable
+// TargetSnapshot. The referenced snapshot must contain exactly one target when resolved.
+type TargetBinding struct {
+	SnapshotRef string `json:"snapshotRef"`
+}
+
 type TargetReference struct {
-	// Reference is an opaque source-side lookup hint, never a Kubernetes selector.
+	// Reference is an opaque key scoped to its Trigger Source, never a Kubernetes selector.
 	Reference string `json:"reference"`
 }
 
@@ -307,12 +371,13 @@ type Ingress struct {
 // exact source/mapping provenance. It intentionally does not expose Source maps,
 // credentials, public keys, or mutable registry objects.
 type ProcessingContext struct {
-	trigger       Trigger
-	receipt       Receipt
-	principal     identity.PrincipalRef
-	mapping       []ActionCandidate
-	mappingDigest string
-	fencingEpoch  uint64
+	trigger        Trigger
+	receipt        Receipt
+	principal      identity.PrincipalRef
+	mapping        []ActionCandidate
+	targetBindings map[string]TargetBinding
+	mappingDigest  string
+	fencingEpoch   uint64
 }
 
 func (c ProcessingContext) Trigger() Trigger                       { return c.trigger }
@@ -323,6 +388,43 @@ func (c ProcessingContext) MappingDigest() string                  { return c.ma
 func (c ProcessingContext) MappingCandidates() []ActionCandidate {
 	return append([]ActionCandidate(nil), c.mapping...)
 }
+
+// MatchesMapping reports whether candidates are exactly the mapping captured by this
+// context, in the same order.
+func (c ProcessingContext) MatchesMapping(candidates []ActionCandidate) bool {
+	return slices.EqualFunc(c.mapping, candidates, ActionCandidate.Equal)
+}
+
+// StaticActionMapping resolves the one exact server-owned mapping allowed to create a
+// Plan. Multiple candidates are intentionally ambiguous; legacy candidates and dynamic
+// payload mappings fail closed. The returned template is detached from Source storage.
+func (c ProcessingContext) StaticActionMapping() (ActionCandidate, error) {
+	if len(c.mapping) != 1 || !c.mapping[0].HasStaticPlanMapping() {
+		return ActionCandidate{}, ErrNotFound
+	}
+	mapping := c.mapping[0]
+	template, err := mapping.StaticInputs()
+	if err != nil {
+		return ActionCandidate{}, err
+	}
+	mapping.InputTemplate = template
+	return mapping, nil
+}
+
+// TargetBindingFor returns the immutable Source-owned binding for this accepted receipt.
+// The lookup is scoped to the Source captured by ProcessingContext, never to the event payload alone.
+func (c ProcessingContext) TargetBinding() (TargetBinding, error) {
+	reference := c.trigger.TargetReference
+	if !validReference(reference.Reference) {
+		return TargetBinding{}, ErrInvalid
+	}
+	binding, ok := c.targetBindings[reference.Reference]
+	if !ok || !identity.ValidID(binding.SnapshotRef) {
+		return TargetBinding{}, ErrNotFound
+	}
+	return binding, nil
+}
+
 func (c ProcessingContext) FencingEpoch() uint64 { return c.fencingEpoch }
 
 // ProcessingContext reloads the authoritative source after a durable claim. A
@@ -369,7 +471,7 @@ func (i *Ingress) ProcessingContext(ctx context.Context, receipt Receipt) (Proce
 	}
 	mapping := append([]ActionCandidate(nil), source.Mappings[mappingKey(t.EventType, t.EventVersion)]...)
 	return ProcessingContext{trigger: t, receipt: receipt, principal: receipt.SourcePrincipal, mapping: mapping,
-		mappingDigest: digest, fencingEpoch: receipt.FencingEpoch}, nil
+		targetBindings: cloneTargetBindings(source.TargetBindings), mappingDigest: digest, fencingEpoch: receipt.FencingEpoch}, nil
 }
 
 // ValidateProcessingContext must be called immediately before Plan creation. It
@@ -384,18 +486,30 @@ func (i *Ingress) ValidateProcessingContext(ctx context.Context, c ProcessingCon
 		return err
 	}
 	if fresh.fencingEpoch != c.fencingEpoch || fresh.mappingDigest != c.mappingDigest || fresh.trigger != c.trigger ||
-		!sameCandidates(fresh.mapping, c.mapping) || !sameProcessingReceipt(fresh.receipt, c.receipt) {
+		!c.MatchesMapping(fresh.mapping) || !sameTargetBindings(fresh.targetBindings, c.targetBindings) ||
+		!sameProcessingReceipt(fresh.receipt, c.receipt) {
 		return ErrConflict
 	}
 	return nil
 }
 
-func sameCandidates(a, b []ActionCandidate) bool {
+func cloneTargetBindings(source map[string]TargetBinding) map[string]TargetBinding {
+	if source == nil {
+		return nil
+	}
+	clone := make(map[string]TargetBinding, len(source))
+	for reference, binding := range source {
+		clone[reference] = binding
+	}
+	return clone
+}
+
+func sameTargetBindings(a, b map[string]TargetBinding) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i := range a {
-		if a[i] != b[i] {
+	for reference, binding := range a {
+		if b[reference] != binding {
 			return false
 		}
 	}

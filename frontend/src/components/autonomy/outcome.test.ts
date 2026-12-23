@@ -41,13 +41,15 @@ describe('состояние server-owned ресурса', () => {
     expect([r.data.value, r.stale.value, r.canMutate.value]).toEqual([1, true, false])
   })
 
-  it('после unknown изменения закрыты до перечитывания', async () => {
+  it('обычный GET не разрешает Unknown; readback-only callback does', async () => {
     const r = make([{ result: 'ok', data: 1 }, { result: 'ok', data: 2 }])
     await r.load()
-    await r.mutate(async () => ({ result: 'unknown', data: 2 }))
+    await r.mutate(async () => ({ result: 'unknown', data: 2 }), async () => ({ result: 'ok', data: 2 }))
     expect([r.result.value, r.data.value, r.canMutate.value]).toEqual(['unknown', 2, false])
     await r.load()
-    expect(r.canMutate.value).toBe(true)
+    expect([r.result.value, r.stale.value, r.canMutate.value]).toEqual(['unknown', true, false])
+    await r.resolvePending()
+    expect([r.result.value, r.stale.value, r.canMutate.value]).toEqual(['ok', false, true])
   })
 
   it('ответ на прежний выбор отбрасывается', async () => {

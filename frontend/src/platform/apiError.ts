@@ -25,6 +25,7 @@ export const ERROR_CODES = {
   answerInvalid: 'answer_invalid',
   authServiceUnavailable: 'auth_service_unavailable',
   argoTokenNotSet: 'argo_token_not_set',
+  autonomyUnknownOutcome: 'autonomy_unknown_outcome',
 } as const
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES]

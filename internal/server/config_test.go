@@ -404,3 +404,35 @@ func TestPhase6DeploymentConfigurationIsServerOwnedAndFailClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadConfigPhase6ProcessorPrincipals(t *testing.T) {
+	cfg, err := LoadConfig(nil, env(map[string]string{
+		"KUBRON_PHASE6_PROCESSOR_PRINCIPALS": "org-a=processor-a, org-b=processor-b",
+	}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := cfg.Phase6ProcessorPrincipal("org-a"); !ok || id != "processor-a" {
+		t.Fatalf("Organization A processor = %q, %t", id, ok)
+	}
+	if id, ok := cfg.Phase6ProcessorPrincipal("org-b"); !ok || id != "processor-b" {
+		t.Fatalf("Organization B processor = %q, %t", id, ok)
+	}
+	if _, ok := cfg.Phase6ProcessorPrincipal("org-c"); ok {
+		t.Fatal("an unmapped Organization must not receive a fallback processor")
+	}
+	for _, raw := range []string{
+		"org-a=processor-a,org-a=processor-b",
+		"org-a=processor-a,org-b=processor-a",
+		"org-a=",
+		"=processor-a",
+		"org-a=processor-a=extra",
+		"not-a-mapping",
+	} {
+		if _, err := LoadConfig(nil, env(map[string]string{
+			"KUBRON_PHASE6_PROCESSOR_PRINCIPALS": raw,
+		}), io.Discard); err == nil {
+			t.Errorf("invalid processor map %q must be rejected", raw)
+		}
+	}
+}

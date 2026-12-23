@@ -69,6 +69,8 @@ func MapError(err error) (status int, code string) {
 		return http.StatusBadRequest, "bad_request"
 	case errors.As(err, &limited):
 		return http.StatusTooManyRequests, "rate_limited"
+	case apierr.CodeOf(err) == apierr.AutonomyUnknownOutcome:
+		return http.StatusServiceUnavailable, apierr.AutonomyUnknownOutcome
 	case apierr.CodeOf(err) != "":
 		// Ошибка с кодом для клиента (ADR-0059): статус прежний (внутренняя ошибка), а код отдельный, чтобы фронтенд
 		// не распознавал её по тексту.

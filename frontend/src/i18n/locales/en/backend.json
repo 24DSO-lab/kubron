@@ -1451,6 +1451,8 @@
   "planIdentityNoGrantEvaluator": "plan identity: no grant evaluator",
   "planIdentityResolveCurrentClusterOwner": "plan identity: resolve current cluster owner: {p0}",
   "planIdentityResolvePrincipalIndependently": "plan identity: resolve principal independently: {p0}",
+  "autonomous plan facts: PostgreSQL, Action Catalog and deployment identity are required": "autonomous plan facts: PostgreSQL, Action Catalog and deployment identity are required",
+  "autonomous plan facts: trusted authorization or critical audit reader unavailable": "autonomous plan facts: trusted authorization or critical audit reader unavailable",
   "run engine runtime: trusted authorization or critical audit reader unavailable": "run engine runtime: trusted authorization or critical audit reader unavailable",
   "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required": "run engine runtime: PostgreSQL, catalog, credential broker and identity service are required",
   "guardrailsInvalid": "guardrails: invalid",
@@ -1530,5 +1532,12 @@
   "aServerSignInIsAlreadyInProgress": "a server sign-in is already in progress",
   "serverSignInFailed": "server sign-in failed",
   "serverSignInIsRequired": "server sign-in is required",
-  "serverOrIdentityProviderIsUnavailable": "server or identity provider is unavailable"
+  "serverOrIdentityProviderIsUnavailable": "server or identity provider is unavailable",
+  "phase6ProcessorPrincipalsEntriesMustBeOrganizationServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS entries must be organization=service-principal",
+  "phase6ProcessorPrincipalsContainsInvalidOrganizationOrServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS contains an invalid Organization or ServicePrincipal ID",
+  "phase6ProcessorPrincipalsContainsDuplicateOrganization": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS contains a duplicate Organization",
+  "phase6ProcessorPrincipalsRequiresDistinctServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS must use a distinct ServicePrincipal for each Organization",
+  "phase6ProcessorPrincipalsMaximumOrganizations": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS may contain at most 100 Organizations",
+  "phase6ProcessorPrincipalsMustMapDistinctValidIDs": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS must map each Organization to a distinct valid ServicePrincipal ID",
+  "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Phase 6 processor authorization: PostgreSQL identity, grants and Critical Audit are required"
 }

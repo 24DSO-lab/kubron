@@ -1,12 +1,61 @@
 # Phase 6 — Lane E Web Integration Readiness
 
-- Status: **Lane E implementation in progress** (not ready for review)
-- Audited branch: `refactor`
-- Audited implementation head: `0a220714523927dea4fe7e0b7c564e8620da010c`
+- Status: **historical audit with current re-audit addendum below; Lane E is not complete**.
+- Current audited branch: `refactor`, HEAD `0ff2e755c620a2f88cda5a7c2c43f499cb83054a` (2026-12-22).
+- PR #405 and PR #406 are present in the `refactor` history. Their merge does not imply the Lane E/F acceptance criteria are complete.
+- Earlier audit snapshots below are retained as history and must not be read as current source status.
 - Audit date: 2026-12-21
 - Target branch for this document: `refactor`
 - Scope: Web/server composition, Trigger Inbox processing, APIs, HA/concurrency, migrations, and Lane D integration dependencies.
 - Production-code changes: Lane E integration and follow-up corrections are committed directly to `refactor`; no PR is opened.
+
+## PR #413 implementation delta — 2026-12-22
+
+This delta records work on `phase6/lane-e-f-completion`; it does not rewrite the historical `refactor` audit above and does not declare Lane E complete.
+
+| Area | Updated status | Implementation |
+|---|---|---|
+| Source-owned Target Binding | Implemented in PR | `Source.TargetBindings` maps an opaque Source-scoped reference to one immutable TargetSnapshot ref; the full Source mutation digest includes the map. Trigger payload still carries only the opaque reference. |
+| Production TargetResolver | Implemented in PR | `internal/webphase6/autonomous_target.go` loads the snapshot, requires one target, enforces Organization-owned Source visibility, rechecks current cluster ownership, resolves the active Source service-principal credential binding/version, and performs a fresh exact-GVR Kubernetes GET with UID verification. |
+| Autonomous Plan integration | Implemented in PR | `AutonomousService` now requires a TargetResolver; facts receive and must restate its exact target. The committed Plan target snapshot ref is checked against the Source binding on initial commit and replay. |
+| Transaction-bound binding fence | Implemented in PR | `TriggerBackend.ValidateProcessingContextTx` compares the ProcessingContext binding with the locked current Source document before Plan persistence. |
+| Contract coverage | Added in PR | Tests cover Source mutation digest, configured/unconfigured references, single-target resolution, ambiguity, deleted snapshot/object, UID replacement, ownership changes, Kubernetes unavailability, and Plan-bound credential identity reads. |
+
+The remaining Lane E production blockers are unchanged: no production `AutonomousFactsResolver` for Action/Policy/Profile/Budget/Time Window/Controls facts, no production `AutonomousProcessingVerifier`, no complete `ReceiptProcessor`, and no production `AutonomousEvidence` composition. Consequently `cmd/kubron-server/main.go` must continue to keep Trigger ingress and Inbox processing disabled until those dependencies are implemented and transactionally verified. The production Action allowlist remains empty; no migration is introduced.
+
+## Current re-audit — 2026-12-22 (`refactor` HEAD `0ff2e755c620a2f88cda5a7c2c43f499cb83054a`)
+
+This section supersedes earlier implementation-status statements in this historical audit. Source interfaces, constructors, routes, migration registry and production composition were checked again at the audited HEAD.
+
+| Area | Current status | Evidence / boundary |
+|---|---|---|
+| Receipt digest, accepted receipt readback, fencing epoch and lease claims | Implemented | `internal/trigger/**`, `internal/pgstore/trigger.go`; preserve these contracts |
+| Receipt worker claim/process split | Implemented as a worker contract | `internal/trigger/worker.go`; scanner lock can be released before processing |
+| Run-level Budget reservation | Implemented | `RunRepository.CreateRun` transaction; do not move to post-commit work |
+| Attempt Budget resolver | Partially implemented | `internal/webphase6/attempt_budget.go`; unsupported evidence/dimensions must remain denied |
+| TargetResolver production implementation | Missing | Only `trigger.TargetResolver` interface and `ExactTarget` contract were found |
+| AutonomousFactsResolver production implementation | Missing | `plan.AutonomousFactsResolver` interface and service exist; no production implementation is composed |
+| AutonomousProcessingVerifier production implementation | Missing | `run.AutonomousProcessingVerifier` interface exists; no production verifier is composed |
+| ReceiptProcessor production implementation | Missing | `cmd/kubron-server/main.go` retains a nil `trigger.ReceiptProcessor` placeholder |
+| Inbox job | Partially integrated | `NewInboxJob` and worker adapter exist, but job registration is conditional on the nil processor and therefore disabled |
+| Trigger ingress | Fail-closed / disabled | `WithTriggerIngress` is registered only when a processor exists; no receipt acceptance without processing dependencies |
+| AutonomousEvidence / SecurityGate | Fail-closed / incomplete | `internal/webphase6/dispatch.go` still composes `AutonomousEvidence: nil` |
+| Run/Step observation API | Missing | Existing PostgreSQL `RunRepository`/`StepRepository` reads are not exposed by `webphase6.HTTPHandler` |
+| Stable `autonomy_unknown_outcome` | Added in current implementation work | `internal/apierr`, `internal/run`, `internal/server` and frontend code registry; focused tests are being run |
+| Active migrations | 0032–0037 | No migration was changed in this work; do not rewrite active migrations |
+
+### Current production-composition blockers
+
+1. No trusted Kubernetes TargetResolver currently binds Organization/Cluster ownership to a fresh API read and exact UID.
+2. No production Autonomous facts resolver binds Source/Mapping/processor/Action catalog/Policy/Profile/Budget/Time Window/Controls revisions to one `ProcessingContext`.
+3. No transaction-aware production processing verifier is supplied to `AutonomousRunService`.
+4. Without the above, a production `ReceiptProcessor` cannot be safely constructed. Trigger ingress must remain disabled; the nil placeholder is fail-closed and must not be replaced with a permissive stub.
+5. AutonomousEvidence remains nil and therefore dispatch is denied. Do not populate it from HTTP requests or Desktop state.
+6. Existing Run/Step repositories are suitable observation sources, but protected tenant-scoped DTOs/routes and the Desktop observation view remain to be implemented.
+
+No new migration is justified by the current source audit. Active migrations 0032–0037 remain unchanged. Production Action allowlist remains empty.
+
+Validation snapshot: `go test ./internal/...` and `go vet ./internal/...` passed on the implementation worktree; focused `go test -count=1 ./internal/desktopremote ./internal/apierr ./internal/run ./internal/server` and focused race tests passed. Full `go test ./...` cannot complete because `frontend/dist` is absent, and PostgreSQL integration/HA tests were not run because `KUBRON_TEST_DATABASE_URL` and a runnable PostgreSQL service are unavailable in this environment.
 
 ## 1. Executive summary
 
@@ -1145,3 +1194,100 @@ This section supersedes the Run-level Budget blocker recorded in section 15.15.
   locally because the source archive does not include vendor dependencies and the Go module proxy
   is unreachable from this environment. No Actions CI run is attached to the latest ref update;
   no full-suite pass is claimed.
+
+## Working-branch re-audit — 2026-12-22 (PR #413)
+
+- Working branch: `phase6/lane-e-f-completion`
+- Audited HEAD: `9831265ede18b9ff15f31b6e177df4917b86527c`
+- Base: `refactor` at `0ff2e755c620a2f88cda5a7c2c43f499cb83054a`; comparison is 46 commits ahead, 0 behind.
+- PR: [#413](https://github.com/24DSO-lab/kubron/pull/413), open and mergeable.
+- CI evidence for this HEAD: GitHub Actions `CI`, `CodeQL`, and `E2E (Firefox, CSP)` completed successfully. This confirms the branch checks; it does not satisfy the remaining Phase 6 runtime acceptance criteria.
+
+### Reconfirmed production blockers
+
+| Area | Current fact on the working branch | Safe next step |
+|---|---|---|
+| Target resolution | `trigger.TargetReference` contains only an opaque `Reference`; `trigger.TargetResolver` is an interface with no production implementation. The Source mapping maps EventType/EventVersion to Action candidates, not to a target/catalog record. | Lane A + architect must freeze how an opaque reference resolves to one server-owned target/catalog identity. It must not be interpreted as a Kubernetes selector or trusted scope. |
+| Autonomous Plan facts | `plan.AutonomousFactsResolver` and `AutonomousService` exist, but no production resolver composes fresh target, identity, authorization, Policy/Profile/Binding, Budget and Time Window facts. | Lane A supplies the target-resolution contract/port; Lane E composes only the already-owned server facts and existing repositories after those inputs are concrete. |
+| Autonomous Run verification | `run.AutonomousProcessingVerifier` is an interface; no production implementation is wired. | Lane E must implement it against the existing Trigger backend and authoritative processor-principal state, preserving tenant and receipt fencing. |
+| Receipt processing | `cmd/kubron-server/main.go` still has a nil `trigger.ReceiptProcessor` placeholder; ingress and inbox job remain disabled intentionally. | Keep disabled until the real Plan/Run composition and transaction contracts are available. No permissive processor or synthetic handoff. |
+| Autonomous dispatch evidence | `webphase6.NewRunRuntimeComposition` deliberately supplies `AutonomousEvidence: nil`. | Do not fill this from trigger/request/UI data. Compose only from authoritative Lane A–D facts and the existing SecurityGate contract. |
+| Run/Step read DTOs | Domain repositories provide tenant-scoped reads, but no approved Phase 6 observation DTO/API contract is present. Implementation Contract §5.2 assigns Run/Step read DTOs to Lane D and API composition to Lane E. | Lane D must freeze the safe DTO/provenance fields and error semantics before Lane E exposes routes or Lane F consumes them. |
+
+### Contract boundary requiring an owner decision
+
+The current signed event carries an opaque target hint, but the Source registry has no target mapping and the existing Action mapping cannot safely double as one. Choosing whether the hint resolves through an existing Target Group/catalog record or a separately versioned source-owned target binding changes the trusted event-to-target contract and potentially Source revision/storage semantics. This is not a local implementation detail. Do not invent a mapping, infer a Kubernetes object from the hint, or add a new schema/endpoint until the architect and Lane A owner settle that contract.
+
+No active migration was added or changed by this re-audit. The production Action allowlist remains empty. Trigger ingress remains fail-closed and disabled until all production dependencies are composed.
+
+
+## Architect-approved Target Binding contract — 2026-12-22
+
+The architect approved a source-owned `Source → Target` binding. `TargetReference.Reference` is an opaque key scoped to one Trigger Source; it is not a Kubernetes selector, resource name, or TargetGroup ID. The binding points to an immutable TargetSnapshot, and resolution must produce exactly one exact target. TargetGroup remains an ownership/authorization constraint only.
+
+Implementation facts verified against the source model:
+
+- `trigger.Source` is already persisted as a JSON aggregate in `trigger_sources.document`.
+- `trigger.MutationDigest` hashes the complete Source aggregate. `RegistryManager.Put` records Critical Audit intent/outcome, and `TriggerBackend.PutSource` applies organization revision fencing plus Source CAS. A Source-owned TargetBindings field therefore participates in the existing mutation digest, audit, CAS, and SourceRevision without a new migration.
+- Accepted receipts already pin SourceRevision and source mutation/audit provenance. `Ingress.ProcessingContext` reloads the Source and rejects a revision/mutation mismatch, so a changed binding cannot redirect an old receipt.
+- Existing `target.TargetSnapshot` is immutable, carries UID-bound TargetIdentity and separate ResourceVersion, and existing Plan commit validation already rejects snapshots with anything other than one target.
+- The Source aggregate now has a validated `TargetBindings` map from opaque Reference to SnapshotRef. Focused package tests pass on the supplied refactor source archive with Go 1.27.5 and the supplied vendor tree.
+
+### Remaining production integration boundary
+
+The current production Kubernetes reader is `app.targetClusterReader`. It explicitly accepts only `target.ActorUser`, starts operations through a web-session-bound `App.beginOp`, and verifies `auth.Current()`. It cannot be used by the background Inbox worker, which has no user session. The existing Plan-bound Kubernetes connection path (`planidentity.ClientProvider` / `k8s.Manager.ConnectionForPlan`) requires a fully resolved technical identity, credential binding revision, and credential version before it can read a target. The current Autonomous facts composition does not yet produce that identity/read adapter.
+
+The next implementation step is to compose the fresh exact-object GET through the existing Plan-bound technical identity path, reusing current identity/credential/ownership/grant services. It must compare the returned GVR, namespace/name and UID with the bound snapshot, preserve ResourceVersion separately, and treat NotFound/UID mismatch as permanent rejection while treating transport/API unavailability as retryable. No user-session impersonation, ambient cluster connection, or fallback to name-only identity is permitted.
+
+Until this production read path and the complete Autonomous facts/Run verifier composition are wired and covered by PostgreSQL contract tests, Trigger ingress and Inbox processing remain disabled. No new migration is currently justified; active migrations 0032–0037 remain unchanged and the production Action allowlist remains empty.
+
+
+## Processor principal authorization contract (2026-12-22)
+
+- The processor is an explicitly configured Organization-owned ServicePrincipal. Server configuration uses
+  `KUBRON_PHASE6_PROCESSOR_PRINCIPALS=org-id=service-principal-id[,org-id-2=service-principal-id-2]`;
+  duplicate Organizations, malformed IDs and missing per-Organization mappings fail closed. There is no
+  Source-principal, interactive-user, default-principal or Trigger-payload fallback.
+- Processing authority reuses the existing Organization Grant and Team Delegation model. The only new
+  authorization tuple is the reserved, internal, non-dispatchable pair
+  `phase6.autonomous/receipt.process`. It is not an Action Catalog entry and cannot authorize a Kubernetes
+  Action or mutation. Team-owned targets still require an explicit Delegation from that exact Team.
+- The production evaluator is composed from PostgreSQL identity, grants, delegations, cluster ownership and
+  Critical Audit readers. It has no Kubernetes Action resolver; all other action pairs remain unknown.
+- Autonomous Plan provenance schema version 2 records the exact processor identity revision, Grant IDs and
+  revisions, and optional Team Delegation ID/revision. PostgreSQL rechecks identity ownership/state, Grant
+  and Delegation state/scope/expiry/constraints, exact permission tuple and successful Critical Audit in the
+  Plan commit transaction. Autonomous Run creation independently re-evaluates the same permission, binds
+  its exact Grant/Delegation revisions into the Run idempotency digest, and PostgreSQL rechecks them while
+  holding the Organization fence through Run/Step/Budget commit. No new migration or parallel authorization
+  lifecycle is required.
+- The processor permission authorizes only receipt processing and Plan/Run handoff. Existing Policy,
+  SecurityGate, Target ownership, Kubernetes Authorization API and dispatch checks remain independent and
+  mandatory. The production Action allowlist remains empty.
+- This does not enable Trigger ingress or the Inbox worker: the full production Autonomous facts resolver and
+  ReceiptProcessor composition are still incomplete. Missing composition or authorization evidence remains
+  fail-closed.
+
+## PR #413 implementation update — Autonomous facts and Source execution identity (2026-12-23)
+
+The architect approved using the Source ServicePrincipal as the execution identity for the one exact Action in its server-owned mapping. Autonomous provenance is version 3 to bind that Source principal to the exact Plan IdentityBinding. No separate execution-principal field or identity lifecycle is introduced. This is a narrow clarification to ADR-0072; the Processor ServicePrincipal remains distinct and is used only for receipt processing/Plan-Run handoff.
+
+| Area | Updated implementation | Remaining boundary |
+|---|---|---|
+| Autonomous Plan facts | `plan.AutonomousWebFactsResolver` now resolves the immutable Source mapping, exact TargetSnapshot, active Source ServicePrincipal, its exact active CredentialBinding/credential version, ordinary Action Grant, and Policy/Profile/Binding-derived Autonomous decision and Budget/Time Window provenance. | A missing/ambiguous identity, binding, credential, Grant, ownership fact, or revision fence fails closed. |
+| Execution identity | Plan `IdentityBinding` is populated from the Source ServicePrincipal. Autonomous provenance cross-checks its encoded principal and exact principal revision against that binding and requires a distinct Processor principal. | Existing dispatch-time identity, credential, Grant, Kubernetes Authorization API, SecurityGate, typed preflight and provenance checks remain mandatory. |
+| Production composition | `app.NewWebAutonomousFactsResolver` composes PostgreSQL identity, credentials, Grants/Delegations, ownership, Critical Audit, TargetSnapshot and autonomy repositories. | It is not yet connected to a production `ReceiptProcessor`; Trigger ingress and Inbox worker remain disabled. |
+| Contract tests | Tests cover successful Source-principal identity/Grant/credential resolution, absent/revoked Action Grant, absent/mismatched binding or credential, Organization mismatch, Processor/Source separation, and immutable Plan identity binding. | Full PostgreSQL receipt-to-Plan-to-Run composition and HA race tests remain required before enabling ingestion. |
+
+The resolver does not use the Processor or initiating user as an Action credential fallback. It also does not treat an Action Grant as a substitute for any separate interactive local-permission requirement: such Actions remain denied until the existing authorization model can prove that constraint for a ServicePrincipal. The production Action allowlist remains empty, and no migration was added.
+
+## Audit update — local permissions and revalidation (2026-12-23)
+
+- `CommitAutonomousPlan`, Run creation and the dispatch boundary now deny Autonomous Plans whose Actions require a local permission (ADR-0077, Proposed). Before this, only the facts resolver did.
+- Run creation now repeats the execution-time revalidation (identity, Action Grant, credential, policy, target) in its own transaction.
+- The facts resolver uses `ValidateCommitAction` and reads Autonomy facts through `store.NewAutonomyService`.
+- **No Action can currently pass the resolver:** the only Plan-eligible mutating Action requires `operate`. Its success path is unreachable and therefore not covered end to end.
+- Dynamic mapping stays impossible: neither Receipt nor Envelope retains the payload.
+- **Not wired into a production processing path:** `AutonomousWebFactsResolver`, `AutonomousTargetResolver`, `PostgresAutonomousProcessingVerifier`, `AutonomousService`, `AutonomousRunService`. There is no production `ReceiptProcessor`; `AutonomousEvidence` is nil; SecurityGate admits no other mutating Action than scale. Trigger ingress and the Inbox worker stay disabled.
+- Known gap for the future processor: the preflight verifier does not check the processor identity's Critical Audit outcome itself (the Run creation transaction does).
+- The production Action allowlist is empty. No migration was added.

@@ -6,6 +6,7 @@ package pgstore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
@@ -113,6 +115,22 @@ func validateAutonomousRunReceiptTx(ctx context.Context, tx pgx.Tx, s *Store, re
 		return run.ErrUnavailable
 	}
 	if !receipt.LeaseUntil.After(dbNow) {
+		return run.ErrPlanMismatch
+	}
+	return nil
+}
+
+// validateAutonomousExecutionFactsTx applies the dispatch-time Plan revalidation at Run creation.
+// The caller holds the Organization revision fence.
+func (s *Store) validateAutonomousExecutionFactsTx(ctx context.Context, tx pgx.Tx, p plan.Plan) error {
+	plans, err := s.PlanRepository()
+	if err != nil {
+		return run.ErrUnavailable
+	}
+	if err := plans.ValidateForExecutionTx(ctx, tx, p.Owner, p); err != nil {
+		if errors.Is(err, plan.ErrUnavailable) {
+			return run.ErrUnavailable
+		}
 		return run.ErrPlanMismatch
 	}
 	return nil

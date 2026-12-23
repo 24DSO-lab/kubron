@@ -1,6 +1,9 @@
 # Phase 6 — Lane F Discovery & Readiness
 
-- Статус: Draft для архитектурного ревью. Не является реализацией Lane F и не меняет контракты.
+- Статус исходного discovery: исторический аудит; ниже добавлен актуальный re-audit для `refactor` HEAD `0ff2e755c620a2f88cda5a7c2c43f499cb83054a` (2026-12-22).
+- ADR-0075 **Accepted**: Q1 закрыт в пользу Option A — native Desktop + dedicated protected remote transport.
+- Guard boundary закрыт в коде: `TestNoLocalAuthorityOrBypassForAutonomyControls` явно разрешает `internal/webphase6/` вместе с `internal/autonomy/` и `internal/pgstore/`; это не разрешает App/Desktop-local authority.
+- Исторические выводы и старые SHA ниже не являются описанием текущего HEAD.
 - Рабочая ветка: `docs/phase6-lane-f-readiness`, создана от `refactor`.
 - База аудита: `refactor` HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` (`docs(phase6): strengthen Lane G D0 and dispatch acceptance`).
 - D0: contract/documentation присутствует в `refactor`; Draft PR #393 (`phase6/lane-d0-cross-lane-corrections`, HEAD `41dd794dafa7ae4d4f8df6b37cdda9fc8777c771`) не merged. PR changed-files содержит активную миграцию `0032_revision_fence_truncate.up.sql`/`.down.sql`; владелец проекта явно разрешил эту миграцию. При этом PR body §Scope утверждает, что новой/активной миграции нет — это описание PR противоречит фактическому diff и требует исправления владельцем PR до merge. В исследованном `refactor` HEAD `12e5b097b0d99e0ce6d0f3d6889bfa18987bfd35` её ещё нет: активная последовательность остаётся 0001–0031. После D0 merge нужно повторно проверить фактический состав/номер миграций и миграционный loader; отсутствие 0032 в `refactor` не означает отзыв разрешения. D0 acceptance ещё не объявлен, Lane D не считается начатой/интегрированной.
@@ -34,9 +37,9 @@
 7. **[ФАКТ] Phase 5 Desktop Run Engine — легитимный process-owned worker.** Он стартует в Desktop startup и останавливается в shutdown. Запрет Lane F относится к новому Autonomous worker/daemon, а не к существующему Phase 5 local Assisted runtime.
 8. **[ТЕСТ-КОД] Guard tests задают конкретные reflect/AST границы.** Один запрещает определённые имена и поля App; другой сканирует production Go AST по всему репозиторию и запрещает controls identifiers вне internal/autonomy и internal/pgstore. Последний напрямую конфликтует с Lane E composition contract; переименование/перемещение не является допустимым обходом.
 9. **[ФАКТ] WebSocket reconnect реализован**: exponential backoff, повторная подписка и RECONNECTED notification. Но нет подтверждённого Run/Autonomy event contract; после reconnect клиент должен refetch read models.
-10. Рекомендация по Q1 дана в разделе 5 как кандидат на утверждение, а не принятое архитектурное решение.
+10. Исторический Q1 разрешён ADR-0075 (Accepted): Option A обязателен; B/C не выбраны.
 11. **[ФАКТ из исходников Wails v2.17.1]** Bound IPC имеет origin validation на Windows/macOS/Linux; Kubron не добавляет remote origin в allowlist. Но проект не задаёт navigation policy/CSP, а изоляция при remote navigation/redirect и cookie/profile lifecycle не подтверждена интеграционным экспериментом. Option B остаётся unverified и не может быть безопасным default.
-12. **[ФАКТ]** Domain Unknown/Critical Audit состояния типизированы, но `autonomy_unknown_outcome` отсутствует в API error registry; server mapping сейчас сводит untagged Unknown к HTTP 500 `error`. Отдельного клиентского pending-reconciliation DTO нет.
+12. **[Исторический факт]** На базе исходного аудита `autonomy_unknown_outcome` отсутствовал. В текущей реализации добавлена регистрация стабильного кода; отдельный Run/Step pending-reconciliation DTO по-прежнему отсутствует.
 13. **[ФАКТ]** Активная схема исследованного `refactor` заканчивается на 0031. D0 PR #393 содержит отдельно разрешённую владельцем активную 0032 revision-fence migration, но PR не merged; статус в `refactor` не меняется до merge. PR body ошибочно утверждает отсутствие новой/активной миграции, хотя changed-files содержит 0032.
 
 ## 1. Desktop architecture inventory
@@ -316,7 +319,7 @@ Statuses below describe current refactor code, not a proposed design. “Interna
 | pending reconciliation | HeldUnknown, незавершённый `ReconcileKillSwitchDisable`, recovery | [ФАКТ] домен; единый признак для UI [ОТСУТСТВУЕТ] |
 | completed | `RunSucceeded`, `RunPartiallySucceeded` | [ФАКТ] |
 | failed | `RunFailed`, `RunExpired`, `RunCancelled`, `RunInterrupted` (нужна группировка — решение UX) | [ФАКТ]/[ВЫВОД] |
-| unavailable | `ErrUnavailable`, network error (`RpcError('network')`) | [ФАКТ] (транспорт); для Desktop — **неприменимо без серверного канала** (Q1) |
+| unavailable | `ErrUnavailable`, network error (`RpcError('network')`) | [ФАКТ] (транспорт); для Desktop — native transport по ADR-0075 Option A; protected observation API всё ещё отсутствует |
 | stale | клиентское: ответ старше порога / WebSocket потерян | [ПРЕДПОЛОЖЕНИЕ] серверной метки свежести нет |
 
 Статус Run не должен трактоваться как разрешение на новые действия: все новые кнопки Lane F — только конфигурационные мутации с серверной авторизацией; действий «выполнить/повторить Run» в Lane F нет.
@@ -470,14 +473,14 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 | D | Plan/Run read models, Autonomous provenance, Policy decision and Run/Step/Attempt projections; shared Run Engine integration | A/B/C persistence and E server composition |
 | E | Server composition, protected APIs/authorization integration and runtime lifecycle/HA; may coordinate migration sequencing, but is not the exclusive owner of every SQL migration | Domain contracts owned by A–D and Desktop UI |
 | F | Desktop transport/client/UI integration against frozen D/E APIs; shared navigation/i18n integration | Server API creation, domain persistence, migrations, dispatch, controls authority |
-| Architect | Q1 transport selection; deployment-operator authorization model; explicit resolution of test/contract conflict | Routine implementation details already assigned to lanes |
+| Architect | Contract-changing decisions only; deployment-operator authorization model where not already frozen by accepted ADRs | Routine implementation details already assigned to lanes |
 
 ### Dependency interpretation
 
 - **D0:** required gate for D and downstream E/F API delivery. Contract documentation is in refactor; PR #393 is Draft/unmerged and acceptance remains gated on current-head CI and PostgreSQL/race validation. PR #393 changed-files contains active migration `0032_revision_fence_truncate`; it is not present in the audited `refactor` HEAD. The project owner explicitly authorized it. The PR body still says no active/new migration was required, which conflicts with the changed-files list and must be corrected by the PR owner before merge. Recheck the actual migration tree after merge; do not move it to proposals or interpret its absence from `refactor` as revocation.
 - **Lane D:** required for Run/Step/Attempt read, Autonomous provenance and Run-bound Policy/Budget/TimeWindow/reconciliation projections. It has not been declared complete/integrated in the audited refactor HEAD.
 - **Lane E:** required for protected server API composition, ControlsAccess implementation, API authorization, deployment trust composition and API error mapping. E chooses the bounded polling vs event-publisher implementation within its runtime-composition ownership, with F UX input; this is not an architect approval gate. The single migration integrator assigns contiguous versions under Implementation Contract §10.13; E may coordinate, but migration ownership is not reassigned wholesale to E. E is not complete in this HEAD.
-- **Lane F:** depends on the selected Q1 architecture plus frozen D and E APIs. F can independently prepare UX flows, DTO consumption expectations, threat model and test matrix; it cannot implement missing server endpoints or migrations.
+- **Lane F:** depends on accepted ADR-0075 Option A plus frozen D and E APIs. F can independently prepare UX flows, DTO consumption expectations, threat model and test matrix; it cannot implement missing server endpoints or migrations.
 - **A/B/C:** their merged domain code may be read and used through frozen ports; F must not take over their domain ownership.
 - **Migration integration:** A/B/C own their proposal semantics. The implementation contract §10.13 assigns one migration integrator to maintain contiguous numbering; Lane E may coordinate the sequence but is not the exclusive owner of every SQL migration. Project owner has explicitly permitted D0 PR #393 to add active migration `0032_revision_fence_truncate`; that migration exists only on the unmerged D0 branch, not in audited `refactor`. After D0 merge, re-inventory the active sequence and proposals (the D0 PR renumbers Trigger Ingress proposal to 0033). F does not edit proposals, active migrations or the loader.
 
@@ -504,35 +507,54 @@ The table in §2.3 is the operation-by-operation inventory and dependency matrix
 | R16 | D0 PR #393 contains the owner-approved active migration 0032_revision_fence_truncate; it is absent from audited refactor and must be rechecked after merge, not moved to proposals. PR body incorrectly says no active/new migration was required while changed-files contains the migration. | PR #393 body + changed files; refactor migrations tree |
 
 
-## 9. Architect decisions required before Lane F implementation
+## 9. Architect decisions — current status
 
-Only unresolved architecture decisions are listed. Questions already answered by current code or accepted ownership/contract are intentionally excluded.
+No open Q1 architecture decision remains. ADR-0075 is Accepted and selects Option A: native Desktop HTTP(S) transport with OIDC Authorization Code + PKCE S256, public client, Bearer API access token, explicit server-origin confirmation, TLS validation, redirects disabled, OS credential vault and memory-only fallback.
 
-1. **Select the Desktop → Server architecture (Q1):** Option A (native Desktop + dedicated protected remote transport), B (integrated remote workspace in Wails WebView), or C (open server SPA in the external system browser). The choice must include auth/session, server identity, tenant context, credential/cookie lifecycle and mutation/reconnect semantics. §5 recommends A but does not select it. Option B must not be approved without the per-platform isolation experiment in §5.2.1; source-level origin checks alone are not a completed security proof.
-2. **Resolve the Lane E composition guard conflict:** explicitly approve the narrow architectural boundary change to TestNoLocalAuthorityOrBypassForAutonomyControls required for E-owned server composition of ControlsService / DispatchGuard. The resolution must preserve the prohibition on Desktop/App-local control authority. No renaming or code relocation workaround is acceptable.
+The earlier AST guard conflict is also resolved in the current tree: `internal/webphase6/` is an explicit allowed server-composition boundary in `TestNoLocalAuthorityOrBypassForAutonomyControls`. The test continues to prohibit App/Desktop-local control authority. No renaming or bypass is needed.
 
-Not architect decisions: deployment-wide Kill Switch scope and visibility are architect-approved in Implementation Contract D-04/D-12; ControlsAccess/deployment-operator identity integration belongs to C/E within that contract. Push vs bounded polling is an E runtime-composition decision (with F UX input), not an additional architect gate. Migration sequencing is owned by the single integrator under §10.13; F does not own migrations. A/B/C domain ownership and D/E/F dependency order are already specified; Lane F does not own Plan approvals.
+Remaining Lane E API/production-composition gaps are implementation work under the accepted contract, not reasons to reopen Q1. Any future change to ADR-0075's transport or trust boundary requires a new ADR.
 
+## Current re-audit — 2026-12-22
 
-## 10. Recommended sequence after D0/D/E gates
+| Area | Status at audited HEAD / current implementation work |
+|---|---|
+| Native OIDC + PKCE | Implemented; discovery is being tightened to require explicit `S256` advertisement |
+| Bearer native HTTP, TLS chain/hostname verification, no proxy, redirects disabled | Implemented in `internal/desktopremote` |
+| OS vault and memory-only fallback | Implemented; requires platform integration tests with real OS vaults |
+| Mutation idempotency lifecycle | Fixed in current implementation work: per-session pending key, command fingerprint, same-key GET readback, readback-only resolver, no mutation retry |
+| PKCE discovery permissive empty-list handling | Fixed in current implementation work: missing/empty/no-S256 discovery is rejected |
+| Trigger Sources / Kill Switch / Rollout UI | Existing read and limited mutation surfaces; same-key command lifecycle and explicit Unknown resolution are enforced in Go client and UI |
+| Run/Step observation DTO and UI | Missing; repositories exist, protected server routes and Desktop view do not |
+| Policy/Profile/Binding/Budget/Time Window server views | Missing; no corresponding safe Lane E API routes are currently registered |
+| Pending command state across process restart | Not implemented; current key storage is intentionally memory-only and does not survive restart |
+| Production autonomous trigger processing | Blocked by Lane E trusted resolver/verifier/processor composition; ingress remains disabled |
 
-0. Obtain architect decisions listed in §9. Do not start implementation before Q1 and guard-conflict resolution.
-1. Verify D0 PR #393 status and merge/acceptance; record exact A/B/C/D0 SHAs. Do not treat draft PR content as integrated refactor code.
-2. Wait for Lane D to freeze Run/Step/Attempt read DTOs, Autonomous provenance, Policy decision, Budget/TimeWindow result and reconciliation projection.
-3. Wait for Lane E to implement protected API composition, ControlsAccess and server identity/trust configuration; separately confirm the migration integrator and coordinated migration set. Verify routes/authorization/schema integration in code, not only in prompts.
-4. Re-run the API-1…API-13 inventory against the exact D/E integration SHA and update this document before F starts.
-5. Implement the selected transport adapter/client and server endpoint trust/session flow (only if Option A; B/C reuse Web session transport).
-6. Implement read-only Run/Step observation first; prove tenant isolation, no sensitive DTO fields, stale/unavailable/unknown distinctions and reconnect refetch.
-7. Add configuration views/mutations only after each D/E endpoint and authorization matrix is frozen; no local File fallback or authority.
-8. Preserve Phase 5 Desktop Run Engine behavior and test its lifecycle regression separately from the prohibition on Autonomous workers.
-9. Run the required Go/frontend/integration/e2e checks only in the implementation lane; this readiness update intentionally ran none.
+### Validation snapshot — 2026-12-22
 
+- `go test ./internal/...`: passed.
+- `go vet ./internal/...`: passed.
+- Focused Desktop/API tests and race tests: passed.
+- `npm run i18n:check`: passed with 21 existing warnings.
+- Full `go test ./...` is blocked by missing embedded `frontend/dist`; frontend dependencies/build and PostgreSQL integration/HA are blocked by environment prerequisites.
 
-## 11. Files likely to change in Lane F (subject to Q1 and frozen APIs)
+## 10. Recommended sequence under accepted ADR-0075
 
-**[ПРЕДПОЛОЖЕНИЕ]** Exact file list follows the selected transport and accepted ownership; this is not authorization to edit these files now.
+Q1 and the guard-boundary question are resolved. ADR-0075 Option A is the required transport architecture; do not reopen it for implementation convenience.
 
-- Desktop-owned transport/client and remote connection lifecycle files (new; exact package depends on Q1).
+1. Complete Lane E production resolver/processor composition and protected Run/Step observation API.
+2. Complete Desktop read-only Run/Step observation against real tenant-authorized DTOs.
+3. Add configuration views only when corresponding real server APIs and authorization contracts exist.
+4. Keep unsupported configuration read-only; do not synthesize endpoints or local authority.
+5. Define restart-safe pending-command recovery only through an ADR-compatible encrypted OS-vault design; never persist raw idempotency keys in plaintext.
+6. Preserve Phase 5 Desktop Run Engine behavior and run lifecycle regression tests separately from the prohibition on Autonomous workers.
+7. Run Go/frontend/PostgreSQL/Wails validation against the final implementation HEAD.
+
+## 11. Files likely to change in Lane F (under accepted ADR-0075 and frozen APIs)
+
+**[ПРЕДПОЛОЖЕНИЕ]** Exact file list follows accepted ownership; this is not authorization to edit unrelated files.
+
+- Desktop-owned native transport/client and remote connection lifecycle files (implemented in `internal/desktopremote`).
 - Dedicated Desktop UI/views/types/composables for configuration and observation.
 - Desktop localization sections and shared navigation/i18n integration files, with Lane F integration owner as specified in 01-implementation-contract.md §5.2.
 - Desktop tests for remote session, server identity, tenant context, reconnect, unknown mutation outcome and Phase 5 lifecycle regression.
@@ -542,22 +564,6 @@ Shared files requiring owner coordination, not independent F edits:
 - internal/run/**, internal/plan/**, read DTOs/provenance — D.
 - internal/autonomy/**, internal/pgstore/** domain/storage/migration proposals — A/B/C and E integrator per contract.
 - internal/auth/** permission model — architect + E/C as approved.
-- internal/app/app_autonomy_test.go guard-boundary update — architect-approved test-contract change only.
-
-**Do not change in Lane F:** domain contracts, Plan/Run Engine, PostgreSQL schema/migrations, trigger ingress/domain, Budget/Controls repositories, Web Runtime composition, existing Lane prompts or production Action allowlist.
-
-
-## Приложение: что осталось непроверенным
-
-- Exact D0 acceptance outcome: PR #393 is Draft/unmerged at the time of this audit; its CI and acceptance gates have not been independently run or declared passed here. The PR contains owner-approved active migration 0032_revision_fence_truncate, not yet integrated in refactor. PR body scope text says no new/active migration was required, inconsistent with the changed-files list; the PR owner must correct the description before merge.
-- Exact final D and E implementation SHAs/API signatures: Lane D/E are not integrated in the audited refactor HEAD.
-- Concrete production ControlsAccess implementation and deployment-operator identity/permission source.
-- Whether a future server composition can satisfy the accepted Lane E contract after architect resolves the AST guard conflict.
-- Option B: Wails v2.17.1 source shows origin validation for the bound IPC path on all three platforms; the configured allowlist remains the local Wails origin. No project navigation allowlist or Desktop CSP is configured. Remote navigation/redirect, popup/custom-scheme, cookie/profile persistence and the full runtime-channel boundary still require an isolated experiment on Windows/WebView2, macOS/WKWebView and Linux/WebKitGTK. Until then B is unverified and must not be treated as safe/default.
-- Option A: no remote auth/credential-vault implementation exists. DNS rebinding/redirect/credential-leak controls and connection-removal/revocation lifecycle are requirements for a future transport contract, not implemented controls.
-- Full field-by-field security review of every proposed future read DTO; no DTO API is implemented.
-- Unknown outcome: domain states/sentinels exist, but no dedicated API error code or unified pending-reconciliation read DTO is exposed; Lane E mapping and D/C projection remain dependencies.
-- No tests were run: Go tests, frontend unit/e2e, PostgreSQL integration, race, vet, lint and i18n checks were not executed. This is intentional because the change is documentation-only.
 
 ## 12. Change report
 

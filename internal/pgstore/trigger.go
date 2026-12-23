@@ -210,16 +210,14 @@ func (b *TriggerBackend) ValidateProcessingContextTx(ctx context.Context, tx pgx
 		return trigger.ErrConflict
 	}
 	candidates := source.Mappings[receipt.EventType+"@"+receipt.EventVersion]
-	contextCandidates := processing.MappingCandidates()
-	if len(candidates) != len(contextCandidates) {
+	if !processing.MatchesMapping(candidates) {
 		return trigger.ErrConflict
 	}
-	for i := range candidates {
-		if candidates[i] != contextCandidates[i] {
-			return trigger.ErrConflict
-		}
-	}
 	tr := processing.Trigger()
+	binding, bindingErr := processing.TargetBinding()
+	if bindingErr != nil || source.TargetBindings[tr.TargetReference.Reference] != binding {
+		return trigger.ErrConflict
+	}
 	if tr.SourceID != receipt.SourceID || tr.SourceType != receipt.SourceType || tr.OrganizationID != receipt.OrganizationID ||
 		tr.TriggerID != receipt.TriggerID || tr.EventType != receipt.EventType || tr.EventVersion != receipt.EventVersion ||
 		tr.SourceRevision != receipt.SourceRevision || tr.KeyID != receipt.KeyID || tr.PayloadDigest != receipt.PayloadDigest ||

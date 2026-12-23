@@ -151,10 +151,13 @@ func autonomousPayload(base plan.Payload) plan.Payload {
 		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour}, PolicyRef: "policy-1", PolicyRevision: 1,
 		Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "u1", UpdatedByKind: "user", UpdatedByID: "u1", CreatedAt: created, UpdatedAt: created}}
 	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 50, BudgetRules: []autonomy.BudgetRule{rule}}
-	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "trigger_processor", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
+	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: created}
-	p.Identities = append([]plan.IdentityBinding(nil), p.Identities...)
-	p.Identities[0].CredentialVersion = 2
+	p.Identities = []plan.IdentityBinding{{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 1,
+		CredentialBindingRef: "source-binding", CredentialBindingRevision: 1,
+		CredentialVersion: 2, ClusterID: p.Identities[0].ClusterID,
+	}}
 	p.Policy = plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
 		Risk: 10, Effective: effective, Policies: []plan.PolicyFactRef{{Ref: "policy-1", Revision: 1}},
 		ActionDecisions: []plan.ActionPolicyDecision{{Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true,
@@ -163,12 +166,13 @@ func autonomousPayload(base plan.Payload) plan.Payload {
 		APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-1"}
 	digest := func(s string) string { return plan.Digest([]byte(s)) }
 	p.Autonomous = &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
-		Source:             plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 1, MappingDigest: digest("m")},
-		Trigger:            plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: digest("e")},
-		SourcePrincipal:    plan.PrincipalProvenance{Kind: "source", ID: "src-1", Revision: 1},
-		ProcessorPrincipal: plan.PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 1},
-		Receipt:            plan.ReceiptProvenance{ID: "rcpt-1", Digest: digest("r"), State: "processing", FencingEpoch: 1},
-		DeploymentID:       "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
+		Source:                  plan.SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 1, MappingDigest: digest("m")},
+		Trigger:                 plan.TriggerProvenance{ID: "trg-1", EventType: "alert", EventVersion: 1, ObservedAt: created, CorrelationID: "corr-1", PayloadDigest: digest("e")},
+		SourcePrincipal:         plan.PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 1},
+		ProcessorPrincipal:      plan.PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 1},
+		ProcessingAuthorization: plan.ProcessingAuthorizationProvenance{OperationID: "phase6.autonomous", ActionID: "receipt.process", PrincipalRevision: 1, Grants: []plan.AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
+		Receipt:                 plan.ReceiptProvenance{ID: "rcpt-1", Digest: digest("r"), State: "processing", FencingEpoch: 1},
+		DeploymentID:            "deploy-1", Target: target, Action: action.Action, ActionInputDigest: action.InputDigest,
 		Budgets: []plan.BudgetProvenance{{RuleID: "rule-a", Revision: 1, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3}}}
 	return p
 }
@@ -191,6 +195,7 @@ func TestEngineAutonomousPlanWithoutAtomicBoundaryIsBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.repo.step.IdentityDigest = identityDigest
+	f.repo.step.IdentityBindingRef = "source-binding"
 	f.engine.deps.Plans = memoryPlans{plan: p}
 	_, err = f.engine.ExecuteNext(context.Background(), f.request)
 	if !errors.Is(err, ErrBlocked) || f.runner.invocations != 0 || f.repo.dispatches != 0 || f.repo.step.State != StepBlocked {

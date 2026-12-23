@@ -41,9 +41,13 @@ func validAutonomousPayload() Payload {
 	target := autonomy.TargetRef{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
 		APIResource: "deployments", Namespace: "prod", Name: "api", UID: "uid-1"}
 	action := ActionRef{ID: "act.test", Version: 1}
-	p.Provenance = Provenance{Initiator: ActorRef{Kind: "trigger_processor", ID: "proc-1"}, TriggerKind: TriggerKindAutonomous,
+	p.Provenance = Provenance{Initiator: ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: p.Provenance.CreatedAt}
-	p.Identities[0].CredentialVersion = 2
+	p.Identities[0] = IdentityBinding{
+		Kind: IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 3,
+		CredentialBindingRef: "binding-src", CredentialBindingRevision: 4,
+		CredentialVersion: 2, ClusterID: "cluster-1",
+	}
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
 	scope := autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"}
 	created := p.Provenance.CreatedAt
@@ -71,10 +75,11 @@ func validAutonomousPayload() Payload {
 		Source:        SourceProvenance{ID: "src-1", Type: "webhook", OrganizationID: "org-1", Revision: 3, MappingDigest: Digest([]byte("mapping"))},
 		Trigger: TriggerProvenance{ID: "trg-1", EventType: "alert_fired", EventVersion: 1, ObservedAt: p.Provenance.CreatedAt,
 			CorrelationID: "corr-1", PayloadDigest: Digest([]byte("event"))},
-		SourcePrincipal:    PrincipalProvenance{Kind: "source", ID: "src-1", Revision: 3},
-		ProcessorPrincipal: PrincipalProvenance{Kind: "trigger_processor", ID: "proc-1", Revision: 1},
-		Receipt:            ReceiptProvenance{ID: "rcpt-1", Digest: Digest([]byte("receipt")), State: "processing", FencingEpoch: 7},
-		DeploymentID:       "deploy-1", Target: target, Action: action, ActionInputDigest: p.Operation.Actions[0].InputDigest,
+		SourcePrincipal:         PrincipalProvenance{Kind: "service", ID: "src-1", Revision: 3},
+		ProcessorPrincipal:      PrincipalProvenance{Kind: "service", ID: "proc-1", Revision: 1},
+		ProcessingAuthorization: ProcessingAuthorizationProvenance{OperationID: "phase6.autonomous", ActionID: "receipt.process", PrincipalRevision: 1, Grants: []AuthorizationRevision{{ID: "grant-processing", Revision: 1}}},
+		Receipt:                 ReceiptProvenance{ID: "rcpt-1", Digest: Digest([]byte("receipt")), State: "processing", FencingEpoch: 7},
+		DeploymentID:            "deploy-1", Target: target, Action: action, ActionInputDigest: p.Operation.Actions[0].InputDigest,
 		Budgets: []BudgetProvenance{
 			{RuleID: "rule-b", Revision: 1, Dimension: string(autonomy.BudgetRunsPerWindow), Limit: 5},
 			{RuleID: "rule-a", Revision: 2, Dimension: string(autonomy.BudgetActionAttempts), Limit: 3},
@@ -164,15 +169,18 @@ func TestAutonomousEffectiveConstraintFieldsAreDigestBound(t *testing.T) {
 func TestAutonomousProvenanceFieldsAreDigestBound(t *testing.T) {
 	base, _ := PayloadDigest(validAutonomousPayload())
 	mutations := map[string]func(*Payload){
-		"source revision":     func(p *Payload) { p.Autonomous.Source.Revision++ },
-		"mapping digest":      func(p *Payload) { p.Autonomous.Source.MappingDigest = Digest([]byte("other")) },
-		"payload digest":      func(p *Payload) { p.Autonomous.Trigger.PayloadDigest = Digest([]byte("other")) },
-		"observed at":         func(p *Payload) { p.Autonomous.Trigger.ObservedAt = p.Autonomous.Trigger.ObservedAt.Add(time.Second) },
-		"source principal":    func(p *Payload) { p.Autonomous.SourcePrincipal.Revision++ },
-		"processor principal": func(p *Payload) { p.Autonomous.ProcessorPrincipal.Revision++ },
-		"receipt digest":      func(p *Payload) { p.Autonomous.Receipt.Digest = Digest([]byte("other")) },
-		"fencing epoch":       func(p *Payload) { p.Autonomous.Receipt.FencingEpoch++ },
-		"deployment":          func(p *Payload) { p.Autonomous.DeploymentID = "deploy-2" },
+		"source revision":  func(p *Payload) { p.Autonomous.Source.Revision++ },
+		"mapping digest":   func(p *Payload) { p.Autonomous.Source.MappingDigest = Digest([]byte("other")) },
+		"payload digest":   func(p *Payload) { p.Autonomous.Trigger.PayloadDigest = Digest([]byte("other")) },
+		"observed at":      func(p *Payload) { p.Autonomous.Trigger.ObservedAt = p.Autonomous.Trigger.ObservedAt.Add(time.Second) },
+		"source principal": func(p *Payload) { p.Autonomous.SourcePrincipal.Revision++; p.Identities[0].PrincipalRevision++ },
+		"processor principal": func(p *Payload) {
+			p.Autonomous.ProcessorPrincipal.Revision++
+			p.Autonomous.ProcessingAuthorization.PrincipalRevision++
+		},
+		"receipt digest": func(p *Payload) { p.Autonomous.Receipt.Digest = Digest([]byte("other")) },
+		"fencing epoch":  func(p *Payload) { p.Autonomous.Receipt.FencingEpoch++ },
+		"deployment":     func(p *Payload) { p.Autonomous.DeploymentID = "deploy-2" },
 		"target uid": func(p *Payload) {
 			p.Autonomous.Target.UID = "uid-2"
 			p.Autonomous.Rollout.Target.UID = "uid-2"
@@ -216,7 +224,7 @@ func TestAutonomousProvenanceIsFailClosed(t *testing.T) {
 	cases := map[string]func(*Payload){
 		"kind without block":      func(p *Payload) { p.Autonomous = nil },
 		"block without kind":      func(p *Payload) { p.Provenance.TriggerKind = "user" },
-		"unknown schema":          func(p *Payload) { p.Autonomous.SchemaVersion = 2 },
+		"unknown schema":          func(p *Payload) { p.Autonomous.SchemaVersion = AutonomousProvenanceVersion + 1 },
 		"missing source revision": func(p *Payload) { p.Autonomous.Source.Revision = 0 },
 		"bad mapping digest":      func(p *Payload) { p.Autonomous.Source.MappingDigest = "x" },
 		"missing correlation":     func(p *Payload) { p.Autonomous.Trigger.CorrelationID = "" },
@@ -264,5 +272,13 @@ func TestAutonomousProvenanceIsFailClosed(t *testing.T) {
 				t.Fatalf("%s produced a digest", name)
 			}
 		})
+	}
+}
+
+func TestAutonomousProcessorAndSourceExecutionIdentitiesMustBeDistinct(t *testing.T) {
+	p := validAutonomousPayload()
+	p.Autonomous.ProcessorPrincipal.ID = p.Autonomous.SourcePrincipal.ID
+	if err := p.Validate(); err == nil {
+		t.Fatal("processor principal must not be reused as Source execution identity")
 	}
 }
