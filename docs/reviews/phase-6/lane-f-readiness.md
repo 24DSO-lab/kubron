@@ -603,3 +603,15 @@ Shared files requiring owner coordination, not independent F edits:
 No Lane F Desktop transport, mutation lifecycle, Run/Step observation API/UI, or protected configuration panels were implemented in this change set. The earlier discovery findings remain open blockers, not completed features. In particular, same-key readback, session-scoped pending-key invalidation, tenant-scoped Run/Step observation, and API-backed configuration still require implementation and executable tests. Lane F is NOT READY / NOT COMPLETE.
 
 The only related server-side change is the Lane E Processor preflight requirement for a successful, revision-matching Critical Audit outcome. It does not create or expose a Desktop API. No migration was added or changed. ADR-0077 remains Proposed.
+
+
+## Implementation update — restart-safe pending mutation recovery (2026-12-23)
+
+The Desktop remote transport now persists unresolved mutation idempotency metadata in the existing OS credential vault (`internal/desktopremote/vault.go`, `api.go`). The persisted record contains only the opaque idempotency key and command fingerprint; it does not contain request bodies, access tokens, or refresh tokens. Its vault account key is scoped to the local user, exact connection binding (origin/issuer/client/audience), and resource command scope.
+
+- A new mutation is not allowed unless the pending record can be read and written successfully in the OS vault before the command proceeds. Vault timeout, malformed records, and backend errors fail closed; there is no plaintext/file fallback.
+- On process/Bridge recreation, the same command recovers its original key and performs the existing readback-only flow. A different command for the same scope remains blocked while the prior outcome is unresolved.
+- A resolved record is deleted only after the vault confirms deletion; if cleanup is unavailable, the stale record remains and the next operation must reconcile it rather than silently rotate the key.
+- Unit coverage verifies recovery through a newly constructed Bridge, same-key reuse, conflicting-command blocking, and fail-closed behavior during vault outage.
+
+Local validation on the supplied Go 1.27.5 toolchain: `go test -mod=vendor -count=1 ./internal/desktopremote` passed. This is a focused package test, not platform integration evidence: real macOS Keychain, Windows Credential Manager, and Linux Secret Service behavior still requires OS-level CI/manual validation. Lane F remains NOT READY / NOT COMPLETE because secured Run/Step observation API/UI and API-backed configuration surfaces are still absent. Lane E remains NOT READY / NOT COMPLETE; Trigger ingress and Inbox worker remain disabled and the production Action allowlist remains empty.

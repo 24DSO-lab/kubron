@@ -36,12 +36,12 @@ type Options struct {
 
 // session — всё, что относится к одному локальному пользователю и одному подключению.
 type pendingCommand struct {
-	key         string
-	fingerprint string
+	Key         string `json:"key"`
+	Fingerprint string `json:"fingerprint"`
 }
 
-// Pending mutation keys live only in this user+connection session. They are never logged or
-// written to disk; switching user/origin/issuer drops the whole pending set.
+// Pending mutation keys are persisted only in the OS credential vault, scoped to the local
+// user and exact server connection. Request bodies and credentials are never persisted here.
 type session struct {
 	owner      string
 	conn       Connection

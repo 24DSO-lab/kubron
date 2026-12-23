@@ -51,6 +51,39 @@ func (v *memVault) Delete(k string) {
 	delete(v.items, k)
 }
 
+func (v *memVault) LoadPending(k string) (pendingCommand, bool, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.unavailable {
+		return pendingCommand{}, false, false
+	}
+	raw, ok := v.items[k]
+	if !ok {
+		return pendingCommand{}, false, true
+	}
+	var value pendingCommand
+	if json.Unmarshal([]byte(raw), &value) != nil {
+		return pendingCommand{}, false, false
+	}
+	return value, true, true
+}
+func (v *memVault) SavePending(k string, value pendingCommand) bool {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return false
+	}
+	return v.Set(k, string(data))
+}
+func (v *memVault) DeletePending(k string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.unavailable {
+		return false
+	}
+	delete(v.items, k)
+	return true
+}
+
 // harness — тестовый IdP и сервер API на TLS. Это только тестовый двойник: продуктовый код его не содержит.
 type harness struct {
 	t                  *testing.T
@@ -500,4 +533,52 @@ func TestResolveKillSwitchWithoutPendingNeverMutates(t *testing.T) {
 	if err != nil || result.Result != ResultUnknown || h.posts != 0 {
 		t.Fatalf("resolve without pending = %+v, %v; posts=%d", result, err, h.posts)
 	}
+}
+
+
+func TestPendingMutationSurvivesBridgeRestartAndVaultFailureFailsClosed(t *testing.T) {
+	h := newHarness(t)
+	h.signIn()
+	first, err := h.bridge.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, pending, blocked := h.bridge.beginCommand(first, "trigger-source:source-1", "fingerprint-1")
+	if key == "" || pending || blocked != "" {
+		t.Fatalf("begin command = %q, %v, %q", key, pending, blocked)
+	}
+
+	// A fresh Bridge represents a process restart. The connection and OS vault remain.
+	opts := h.bridge.opts
+	Shutdown(h.bridge)
+	restarted := New(opts)
+	restarted.http = h.bridgeHTTPForTest()
+	restarted.vault = h.vault
+	h.bridge = restarted
+	t.Cleanup(func() { Shutdown(restarted) })
+	session, err := restarted.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, pending, blocked := restarted.beginCommand(session, "trigger-source:source-1", "fingerprint-1")
+	if recovered != key || !pending || blocked != "" {
+		t.Fatalf("recovered command = %q, %v, %q; want original key %q", recovered, pending, blocked, key)
+	}
+	if _, pending, blocked = restarted.beginCommand(session, "trigger-source:source-1", "different-fingerprint"); !pending || blocked != ResultUnknown {
+		t.Fatalf("different command was not blocked: pending=%v blocked=%q", pending, blocked)
+	}
+
+	h.vault.mu.Lock()
+	h.vault.unavailable = true
+	h.vault.mu.Unlock()
+	other := "trigger-source:source-2"
+	if got, pending, blocked := restarted.beginCommand(session, other, "fingerprint-2"); got != "" || pending || blocked != ResultUnavailable {
+		t.Fatalf("vault outage must fail closed: key=%q pending=%v blocked=%q", got, pending, blocked)
+	}
+}
+
+func (h *harness) bridgeHTTPForTest() *http.Client {
+	roots := x509.NewCertPool()
+	roots.AddCert(h.srv.Certificate())
+	return newHTTPClient(roots)
 }
