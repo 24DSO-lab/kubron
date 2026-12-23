@@ -458,7 +458,7 @@ func (i *Ingress) EvidenceContext(ctx context.Context, receipt Receipt) (Process
 	if err != nil {
 		return ProcessingContext{}, err
 	}
-	if !stored.SameAcceptedSnapshot(receipt) ||
+	if !stored.SameProcessingSnapshot(receipt) ||
 		(stored.State != ReceiptProcessing && stored.State != ReceiptCompleted) || stored.FencingEpoch == 0 {
 		return ProcessingContext{}, ErrConflict
 	}

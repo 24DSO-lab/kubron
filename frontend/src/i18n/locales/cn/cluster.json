@@ -40,6 +40,7 @@
     "chooseOther": "选择其他…",
     "noFile": "未选择文件",
     "kubeconfigText": "Kubeconfig 文本",
+    "kubeconfigPlaceholder": "apiVersion: v1\nkind: Config\n…",
     "textHint": "内容将存储在 Kubron 目录中，仅您可读。",
     "submit": "添加集群",
     "uploadFromFile": "从文件上传…",
