@@ -9,6 +9,12 @@ WORK=/tmp/kubron-demo
 mkdir -p "$WORK"
 exec >> "$WORK/setup.log" 2>&1
 
+stage() {
+  printf '%s\n' "$1" > "$WORK/status"
+}
+
+stage "Preparing Kubernetes cluster"
+
 finish() {
   local status=$?
   printf '%s\n' "$status" > "$WORK/exit-code"
@@ -29,10 +35,12 @@ for asset in postgres.yaml values.yaml workloads.yaml bootstrap.py argocd-applic
   [ -s "$WORK/$asset" ] || fail "Killercoda asset is missing: $asset"
 done
 
+stage "Preparing Kubernetes cluster"
 echo "Checking the Kubernetes playground..."
 kubectl wait --for=condition=Ready nodes --all --timeout=180s
 kubectl get nodes -o wide
 
+stage "Preparing Helm"
 if ! command -v helm >/dev/null 2>&1; then
   echo "Installing Helm..."
   HELM_VERSION=v3.17.3
@@ -42,6 +50,7 @@ if ! command -v helm >/dev/null 2>&1; then
 fi
 helm version --short
 
+stage "Preparing secure configuration"
 echo "Preparing temporary PostgreSQL and Kubron encryption secrets..."
 kubectl create namespace kubron --dry-run=client -o yaml | kubectl apply -f -
 
@@ -59,10 +68,12 @@ kubectl -n kubron create secret generic kubron-secrets \
   --from-file=POSTGRES_PASSWORD="$WORK/postgres-password" \
   --dry-run=client -o yaml | kubectl apply -f -
 
+stage "Starting PostgreSQL"
 echo "Starting PostgreSQL..."
 kubectl apply -f "$WORK/postgres.yaml"
 kubectl rollout status deployment/postgres -n kubron --timeout=180s
 
+stage "Installing Kubron"
 echo "Installing Kubron Web..."
 helm upgrade --install kubron oci://ghcr.io/24dso-lab/charts/kubron \
   --version 1.3.0 --namespace kubron --values "$WORK/values.yaml" \
@@ -90,15 +101,18 @@ if ! kubectl auth can-i delete deployments.apps --as="$KUBRON_SA" -n demo | grep
   fail "Kubron ServiceAccount cannot manage demo Deployments"
 fi
 
+stage "Configuring Kubron"
 echo "Creating the demo administrator..."
 printf '%s' 'KubronDemoAdmin2026!' > "$WORK/admin-password"
 kubectl exec -i -n kubron deployment/kubron -- \
   /kubron-server create-admin --username demo-admin < "$WORK/admin-password"
 
+stage "Deploying sample workload"
 echo "Deploying a sample workload for the cluster browser..."
 kubectl apply -f "$WORK/workloads.yaml"
 kubectl rollout status deployment/web -n demo --timeout=120s
 
+stage "Installing Argo CD"
 echo "Installing Argo CD..."
 ARGOCD_VERSION=v3.5.12
 kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
@@ -107,6 +121,7 @@ kubectl apply --server-side --force-conflicts -n argocd \
 kubectl wait --for=condition=Available deployments --all -n argocd --timeout=360s
 kubectl rollout status statefulset/argocd-application-controller -n argocd --timeout=360s
 
+stage "Configuring Argo CD"
 echo "Configuring Argo CD for Kubron..."
 curl --connect-timeout 15 --max-time 180 -fsSLo "$WORK/argocd" \
   "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
@@ -138,6 +153,7 @@ for permission in "get services" "list services" "get pods" "list pods" "create 
   fi
 done
 
+stage "Preparing GitOps example"
 echo "Registering the GitOps guestbook example..."
 kubectl apply -f "$WORK/argocd-application.yaml"
 for attempt in $(seq 1 90); do
@@ -148,6 +164,7 @@ for attempt in $(seq 1 90); do
 done
 kubectl rollout status deployment/guestbook-ui -n argocd-demo --timeout=240s
 
+stage "Starting Kubron web access"
 echo "Opening the Killercoda traffic ports..."
 nohup kubectl port-forward --address 0.0.0.0 -n kubron service/kubron 8080:80 \
   > "$WORK/kubron-port-forward.log" 2>&1 < /dev/null &
@@ -162,6 +179,7 @@ for attempt in $(seq 1 60); do
 done
 [ "$kubron_ready" = true ] || { cat "$WORK/kubron-port-forward.log" >&2; fail "Kubron HTTP endpoint did not become ready"; }
 
+stage "Finishing Kubron configuration"
 echo "Creating sample teams, users, and registering the live cluster..."
 python3 "$WORK/bootstrap.py" "$WORK/admin-password"
 echo "Kubron and Argo CD demo are ready."
