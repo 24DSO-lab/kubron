@@ -246,6 +246,10 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 	if err != nil || eventVersion == 0 {
 		return AutonomousPlanFacts{}, ErrForbidden
 	}
+	receiptDigest, err := trigger.ReceiptDigest(receipt)
+	if err != nil {
+		return AutonomousPlanFacts{}, ErrForbidden
+	}
 	prov := &AutonomousProvenance{
 		SchemaVersion: AutonomousProvenanceVersion,
 		Source: SourceProvenance{ID: receipt.SourceID, Type: receipt.SourceType, OrganizationID: receipt.OrganizationID,
@@ -254,7 +258,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 			ObservedAt: receipt.ObservedAt, CorrelationID: receipt.CorrelationID, PayloadDigest: receipt.PayloadDigest},
 		SourcePrincipal:    PrincipalProvenance{Kind: string(principal.Kind), ID: principal.ID, Revision: identityBinding.PrincipalRevision},
 		ProcessorPrincipal: req.Processor,
-		Receipt:            ReceiptProvenance{ID: receipt.ID, Digest: receipt.PayloadDigest, State: string(receipt.State), FencingEpoch: receipt.FencingEpoch},
+		Receipt:            ReceiptProvenance{ID: receipt.ID, Digest: receiptDigest, State: string(receipt.State), FencingEpoch: receipt.FencingEpoch},
 		DeploymentID:       r.d.DeploymentID,
 		Target: autonomy.TargetRef{ClusterID: tid.ClusterID, APIGroup: tid.Group, APIVersion: tid.Version,
 			Kind: tid.Kind, APIResource: tid.Resource, Namespace: tid.Namespace, Name: tid.Name, UID: tid.UID},
