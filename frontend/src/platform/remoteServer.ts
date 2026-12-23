@@ -61,6 +61,44 @@ export interface RolloutView {
   targets: string[]
 }
 
+export interface RunView {
+  runId: string
+  planId: string
+  state: string
+  version: number
+  createdAt: string
+  updatedAt: string
+  startedAt?: string
+  finishedAt?: string
+  expiresAt: string
+  succeeded: number
+  failed: number
+  blocked: number
+  unknown: number
+  lastErrorCode?: string
+}
+
+export interface StepView {
+  stepId: string
+  runId: string
+  ordinal: number
+  actionId: string
+  actionVersion: number
+  state: string
+  version: number
+  attempt: number
+  createdAt: string
+  updatedAt: string
+  startedAt?: string
+  finishedAt?: string
+  resultCode?: string
+  dispatchCommitted: boolean
+}
+
+export interface RunListReply { result: ServerResult; items: RunView[]; nextCursor: string }
+export interface RunReply { result: ServerResult; run?: RunView }
+export interface StepListReply { result: ServerResult; items: StepView[]; nextCursor: string }
+
 interface Methods {
   Status(): ServerStatus
   CanonicalOrigin(serverUrl: string): string
@@ -77,6 +115,9 @@ interface Methods {
   GetRollout(organizationId: string, clusterId: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
   SetRolloutObserveOnly(organizationId: string, clusterId: string, revision: number, reasonCode: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
   ResolveRolloutObserveOnly(organizationId: string, clusterId: string, revision: number, reasonCode: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
+  ListRuns(limit: number, cursor: string, state: string): RunListReply
+  GetRun(runId: string): RunReply
+  ListRunSteps(runId: string, limit: number, cursor: string): StepListReply
 }
 
 export async function callServer<K extends keyof Methods>(method: K, ...args: Parameters<Methods[K]>): Promise<ReturnType<Methods[K]>> {
