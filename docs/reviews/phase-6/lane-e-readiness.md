@@ -1300,3 +1300,15 @@ The current branch corrects one concrete provenance defect: TriggerProvenance.Pa
 The read-only PostgresAutonomousProcessingVerifier preflight now also requires the configured Processor ServicePrincipal's LastAuditEventID to resolve to a successful Critical Audit outcome for the same Organization and exact principal revision. Missing/failed outcomes deny; audit-store errors are unavailable and deny. This remains preliminary evidence only: the existing Run transaction remains the authoritative authorization/fencing gate. This preflight does not establish or replace the processing grant; that is still required by the transaction-bound path.
 
 Lane E remains NOT READY / NOT COMPLETE. There is still no production trigger.ReceiptProcessor, no complete production dependency composition for Target/Facts/Run, and AutonomousEvidence remains nil in NewRunRuntimeComposition. Trigger ingress and Inbox worker therefore remain disabled. No migrations were added or changed; 0032–0037 remain untouched. Production Action allowlist remains empty.
+
+
+## Local verification update — 2026-12-23
+
+On the local Go 1.27.5 worktree with the supplied `vendor` tree, the following uncached focused suites passed:
+
+- `go test -count=1 ./cmd/kubron-server ./internal/plan ./internal/webphase6 ./internal/trigger ./internal/run`
+- `go vet ./internal/plan ./internal/webphase6 ./internal/trigger ./internal/run ./cmd/kubron-server`
+
+Processor preflight tests now also reject a Critical Audit outcome with a mismatched EventID, stale ResourceRevision, or malformed outcome (in addition to missing, failed, and unavailable outcomes). These tests validate only the read-only preflight; they do not prove transaction-bound Plan/Run creation or authorize enabling Trigger ingress.
+
+A full `go test ./...` run did not finish within the available execution window; PostgreSQL 16 integration tests were not run because no compatible local PostgreSQL 16 server is installed. `npm ci --offline` could not complete because `yocto-queue@0.1.0` is absent from the npm cache. No frontend checks are claimed. Lane E and Lane F remain NOT READY / NOT COMPLETE; production Action allowlist remains empty, Trigger ingress and Inbox worker remain disabled, and migrations 0032–0037 remain unchanged.
