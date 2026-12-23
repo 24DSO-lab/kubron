@@ -675,6 +675,48 @@ func (r *RolloutRepository) Read(ctx context.Context, scope autonomy.RolloutScop
 	return out, nil
 }
 
+// StopState reads the durable monotonic StopCriteria latch for the exact current rollout
+// revision. It takes the rollout advisory lock so the returned config revision and stop row
+// are observed consistently with terminal outcome writers and dispatch admission.
+func (r *RolloutRepository) StopState(ctx context.Context, scope autonomy.RolloutScope, revision uint64) (autonomy.RolloutStopState, error) {
+	if r == nil || r.s == nil || scope.Validate() != nil || revision == 0 || revision > uint64(^uint64(0)>>1) {
+		return autonomy.RolloutStopState{}, autonomy.ErrInvalid
+	}
+	var out autonomy.RolloutStopState
+	err := controlsInTx(ctx, r.s, func(tx pgx.Tx) error {
+		if err := lockControlScopes(ctx, tx, []lockTarget{{4, scope.Key()}}); err != nil {
+			return err
+		}
+		record, err := readRolloutLocked(ctx, tx, scope, false)
+		if err != nil {
+			return err
+		}
+		if record.Revision != revision || record.Config.Validate() != nil {
+			return autonomy.ErrConflict
+		}
+		out = autonomy.RolloutStopState{Scope: scope, RolloutRevision: revision}
+		var stopped bool
+		var reason string
+		var failed, unknown int64
+		var at time.Time
+		err = tx.QueryRow(ctx, `SELECT stopped,reason_code,failed_steps,unknown_outcomes,stopped_at
+			FROM autonomy_rollout_stop_state WHERE scope_key=$1 AND rollout_revision=$2`, scope.Key(), int64(revision)).
+			Scan(&stopped, &reason, &failed, &unknown, &at)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil || failed < 0 || unknown < 0 || stopped && (reason == "" || at.IsZero()) || !stopped && (reason != "" || !at.IsZero()) {
+			return autonomy.ErrUnavailable
+		}
+		out.Stopped, out.ReasonCode, out.FailedSteps, out.UnknownOutcomes, out.At = stopped, reason, uint64(failed), uint64(unknown), at.UTC()
+		return nil
+	})
+	if err != nil {
+		return autonomy.RolloutStopState{}, err
+	}
+	return out, nil
+}
+
 // ByEvent реализует autonomy.RolloutStore.
 func (r *RolloutRepository) ByEvent(ctx context.Context, scope autonomy.RolloutScope, eventID string) (autonomy.RolloutRecord, error) {
 	if err := scope.Validate(); err != nil {

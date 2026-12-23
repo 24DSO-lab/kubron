@@ -977,6 +977,10 @@ func TestRolloutStopCriteriaCountsOneTerminalStepAndDeniesNextDispatch(t *testin
 	rollout := setCanary(t, s, f, 0)
 	ctx := context.Background()
 	planDigest := "sha256:" + fmt.Sprintf("%064x", 1)
+	initial, err := s.AutonomyControls().Rollouts.StopState(ctx, rollout.Config.Scope, rollout.Revision)
+	if err != nil || initial.Stopped || initial.RolloutRevision != rollout.Revision {
+		t.Fatalf("initial StopCriteria readback = %+v, %v; want an unstopped current revision", initial, err)
+	}
 
 	record := func(store *Store, outcome autonomy.RolloutTerminalOutcome) autonomy.RolloutStopState {
 		t.Helper()
@@ -1002,6 +1006,11 @@ func TestRolloutStopCriteriaCountsOneTerminalStepAndDeniesNextDispatch(t *testin
 	state := record(s, autonomy.RolloutStepFailed)
 	if !state.Stopped || state.FailedSteps != 1 || state.ReasonCode != "max_failed_steps" {
 		t.Fatalf("StopCriteria did not latch at one failed Step: %+v", state)
+	}
+	observed, err := s.AutonomyControls().Rollouts.StopState(ctx, rollout.Config.Scope, rollout.Revision)
+	if err != nil || !observed.Stopped || observed.ReasonCode != state.ReasonCode || observed.FailedSteps != state.FailedSteps ||
+		observed.RolloutRevision != rollout.Revision || observed.Scope != rollout.Config.Scope {
+		t.Fatalf("durable StopCriteria readback = %+v, %v; want the latched state %+v", observed, err, state)
 	}
 	// Replaying the same Step on an independent pool must not increment the count.
 	other := openSecondStore(t, s)

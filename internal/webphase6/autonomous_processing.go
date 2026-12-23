@@ -179,4 +179,29 @@ func (v *PostgresAutonomousProcessingVerifier) VerifyProcessing(ctx context.Cont
 	}, nil
 }
 
+// ReadReceiptForEvidence returns the current durable receipt only after the same server-side
+// Source, principal and processor checks used by Run creation have succeeded. Callers must still
+// compare the returned receipt with the committed Plan and the current processing/evidence context.
+func (v *PostgresAutonomousProcessingVerifier) ReadReceiptForEvidence(ctx context.Context, owner run.OwnerScope, receiptID string) (trigger.Receipt, error) {
+	facts, err := v.VerifyProcessing(ctx, owner, receiptID)
+	if err != nil {
+		return trigger.Receipt{}, err
+	}
+	receipt, err := v.receipts.GetReceiptByID(ctx, owner.OrganizationID, receiptID)
+	if err != nil {
+		if errors.Is(err, trigger.ErrUnavailable) {
+			return trigger.Receipt{}, run.ErrUnavailable
+		}
+		return trigger.Receipt{}, run.ErrForbidden
+	}
+	digest, digestErr := trigger.ReceiptDigest(receipt)
+	if digestErr != nil || receipt.ID != facts.ReceiptID || digest != facts.ReceiptDigest ||
+		receipt.State != trigger.ReceiptState(facts.ReceiptState) || receipt.FencingEpoch != facts.FencingEpoch ||
+		receipt.PlanID != facts.ReceiptPlanID || receipt.PlanDigest != facts.ReceiptPlanDigest || receipt.RunID != facts.ReceiptRunID ||
+		!receipt.LeaseUntil.Equal(facts.ReceiptLeaseUntil) {
+		return trigger.Receipt{}, run.ErrPlanMismatch
+	}
+	return receipt, nil
+}
+
 var _ run.AutonomousProcessingVerifier = (*PostgresAutonomousProcessingVerifier)(nil)

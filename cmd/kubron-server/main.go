@@ -188,7 +188,11 @@ func main() {
 	// Реплики делят общие аренды в PostgreSQL; allowlist Фазы 4 пуст, поэтому воркер простаивает.
 	// Ошибка старта — отказ запуска до приёма трафика: частично поднятого сервера не бывает.
 	if pgStore != nil {
-		dispatchComposition, err = webphase6.NewRunRuntimeComposition(pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID)
+		dispatchComposition, err = webphase6.NewRunRuntimeComposition(pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID,
+			webphase6.AutonomousCompositionDeps{
+				Catalog: catalog, Broker: broker, ExecutionIdentities: executionIdentities,
+				ProcessorPrincipals: cfg.Phase6ProcessorPrincipals,
+			})
 		if err != nil {
 			fatal("Phase 6 dispatch composition", err)
 		}
@@ -349,8 +353,9 @@ func main() {
 			}
 		}
 		// Trigger acceptance remains gated on complete dispatch evidence composition as
-		// required by the integrated acceptance contract. The current composition deliberately
-		// leaves AutonomousEvidence nil, so ingress and the Inbox worker stay disabled.
+		// required by the integrated acceptance contract. The explicit processor configuration
+		// also causes NewRunRuntimeComposition to build all evidence providers; otherwise these
+		// endpoints and the Inbox worker remain disabled.
 		if receiptProcessor != nil && dispatchComposition.AutonomousEvidence != nil {
 			triggerBackend := pgStore.TriggerBackend()
 			triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}

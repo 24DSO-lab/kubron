@@ -17,8 +17,8 @@
 
 | # | Блокер | Доказательство | Владелец |
 |---|---|---|---|
-| B1 | ReceiptProcessor и Plan/Run composition реализованы и строятся при явном `Phase6ProcessorPrincipals`; ingress `/api/triggers` и inbox worker остаются выключенными, потому что `AutonomousEvidence` не wired | `cmd/kubron-server/main.go` (`var receiptProcessor`), `internal/trigger/worker.go` | D / E |
-| B2 | `AutonomousEvidence: nil`: Autonomous dispatch отказывает fail-closed, положительный путь не доказуем | `internal/webphase6/dispatch.go` | D |
+| B1 | ReceiptProcessor, PostgreSQL AutonomousEvidenceSource и Plan/Run composition строятся при явном `Phase6ProcessorPrincipals`; ingress и inbox worker включаются только при успешной сборке всех providers. Новая composition пока не прошла пользовательский test run | `cmd/kubron-server/main.go`, `internal/webphase6/dispatch.go`, `internal/webphase6/autonomous_evidence.go` | D / E |
+| B2 | Production Action allowlist остаётся пустым, поэтому Runner не может выполнить Action; e2e dispatch и внешняя мутация не разрешены | `internal/run/engine/production/registry.go`, `internal/run/engine/securitygate/gate.go` | D |
 | B3 | ADR-0077 (local permissions) — Proposed; Action, требующий `operate`, недоступен | `docs/adr/0077-autonomous-local-permissions.md` | архитектура |
 | B4 | E2E Firefox/CSP на кандидате пропущен (`skipped`) | runs 51355278013 (PR), 51357693118 (push) | CI |
 
@@ -99,7 +99,7 @@ macOS/Linux OS vault не проверены; CI-доказательство е
 
 ## Что нужно для повторной приёмки
 
-1. Собрать и доказать trusted facts/target/authorization composition; после этого подключить `AutonomousReceiptProcessor` и `AutonomousEvidenceSource` fail-closed.
+1. Повторно проверить новые evidence providers и условную composition на текущем candidate; доказать интеграционный receipt-to-Run flow.
 2. Принять или отклонить ADR-0077.
 3. Запустить Firefox/CSP и полный CI на новом candidate SHA (`workflow_dispatch`).
 4. Добавить fuzz/property-цели Phase 6 и матрицу writers revision vector.
@@ -113,6 +113,10 @@ macOS/Linux OS vault не проверены; CI-доказательство е
 
 Добавлены unit tests для обязательности dependencies, отказа на пустом контексте и tenant-scoped idempotency key в `internal/webphase6/receipt_processor_test.go`. Пользовательские прогоны: `internal/webphase6` и `cmd/kubron-server` прошли. Первый прогон `internal/app` выявил Windows `TempDir` cleanup из-за незакрытых File Critical Audit journal/process-lock handles. Добавлены закрытие cached File recorder в App shutdown, закрытие runtime fixtures и cleanup в `openProductionPlanApp` и двух отказных service tests. Повторный прогон сузил ошибки до трёх оставшихся fixtures; их shutdown cleanup добавлен, ожидается следующий прогон.
 
-Receipt processor условно собирается в `cmd/kubron-server/main.go`, но ingress и Inbox worker остаются выключенными, пока `dispatchComposition.AutonomousEvidence` не настроен. Сейчас он намеренно nil. Поэтому основной end-to-end gate остаётся незакрытым.
+Добавлены `PostgresAutonomousEvidenceSource`, повторная сверка receipt/Plan/Source/target/policy/identity/budget/time-window provenance и точный read-only scale preflight. `RolloutRepository.StopState` читает revision-bound durable StopCriteria latch под rollout advisory lock. При явно настроенных `Phase6ProcessorPrincipals` `NewRunRuntimeComposition` собирает эти providers; ошибка/неполная зависимость блокирует запуск, пустая конфигурация оставляет source nil и ingress/worker выключенными. Production Action allowlist не менялась и остаётся пустой, поэтому SecurityGate не может разрешить dispatch к Runner.
+
+Пользовательские прогоны новых изменений ещё не получены. Даже после их успешного результата обязательные integrated CI, PostgreSQL concurrency, security review и external Action acceptance останутся отдельными gates.
 
 Пользовательский прогон на текущем рабочем дереве после изменений завершился успешно: `go test ./internal/webphase6 ./internal/run ./internal/trigger ./internal/app ./cmd/kubron-server` — все пять пакетов `ok`. Это локальная проверка этих пакетов, а не новый integrated candidate SHA и не замена CI, race, PostgreSQL concurrency или security review. Ветка содержит незакоммиченные правки, поэтому проверка относится к рабочему дереву на момент прогона.
+
+После добавления сравнений полного receipt snapshot и тестов completed handoff пользователь повторно выполнил `go test ./internal/trigger ./internal/webphase6`; оба пакета прошли. Текущий `HEAD` на момент обновления отчёта — `eeafb132`; эти прогоны подтверждают только указанные Go-пакеты и не закрывают evidence composition или остальные acceptance gates.
