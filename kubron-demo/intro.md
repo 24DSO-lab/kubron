@@ -30,7 +30,7 @@ The sample Kubron users may be asked to change their password on first login. Th
 - A small two-replica Nginx workload in the demo namespace for exploring deployments, pods, and services.
 - Argo CD with the `guestbook` example application synced from the public `argoproj/argocd-example-apps` Git repository into the `argocd-demo` namespace.
 
-The Kubron ServiceAccount is readonly: the demo can inspect cluster resources, but cannot read Kubernetes Secrets or change workloads. Exec, node shell, debug containers, and Kubron port-forward are disabled. Argo CD has its own permissions to deploy the example application in this disposable cluster.
+The Kubron ServiceAccount is readonly: the demo can inspect cluster resources, but cannot read Kubernetes Secrets or change workloads. Exec, node shell, debug containers, and Kubron port-forward are disabled. The standard Argo CD installation has cluster-admin permissions in this disposable cluster so it can deploy the GitOps example. Never install this demo configuration into a real or production cluster.
 
 ## Important security notice
 
