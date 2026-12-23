@@ -21,12 +21,12 @@ fail() {
   exit 1
 }
 
-for command in kubectl curl openssl python3 tar install; do
+for command in kubectl curl openssl python3 tar install date; do
   command -v "$command" >/dev/null 2>&1 || fail "Required command not found: $command"
 done
 
-for asset in postgres.yaml values.yaml workloads.yaml bootstrap.py; do
-  [ -s "$WORK/$asset" ] || fail "Killercoda asset is missing: $WORK/$asset"
+for asset in postgres.yaml values.yaml workloads.yaml bootstrap.py argocd-application.yaml; do
+  [ -s "$WORK/$asset" ] || fail "Killercoda asset is missing: $asset"
 done
 
 echo "Checking the Kubernetes playground..."
@@ -42,9 +42,10 @@ if ! command -v helm >/dev/null 2>&1; then
 fi
 helm version --short
 
-echo "Preparing the temporary PostgreSQL credentials..."
+echo "Preparing temporary PostgreSQL and Kubron encryption secrets..."
 kubectl create namespace kubron --dry-run=client -o yaml | kubectl apply -f -
 
+# Internal database and encryption secrets remain random and are not demo login credentials.
 PG_PASSWORD="$(openssl rand -hex 24)"
 SECRET_KEY="k1:$(openssl rand -base64 32 | tr -d '\n')"
 printf '%s' "$PG_PASSWORD" > "$WORK/postgres-password"
@@ -64,11 +65,8 @@ kubectl rollout status deployment/postgres -n kubron --timeout=180s
 
 echo "Installing Kubron Web and its readonly in-cluster identity..."
 helm upgrade --install kubron oci://ghcr.io/24dso-lab/charts/kubron \
-  --version 1.3.0 \
-  --namespace kubron \
-  --values "$WORK/values.yaml" \
-  --wait \
-  --timeout 5m
+  --version 1.3.0 --namespace kubron --values "$WORK/values.yaml" \
+  --wait --timeout 5m
 
 KUBRON_SA=system:serviceaccount:kubron:kubron
 if kubectl auth can-i get secrets --as="$KUBRON_SA" -n kubron | grep -qx yes; then
@@ -78,38 +76,72 @@ if kubectl auth can-i delete deployments --as="$KUBRON_SA" -n demo | grep -qx ye
   fail "Kubron ServiceAccount unexpectedly has permission to mutate Deployments"
 fi
 
-echo "Creating the per-session demo administrator..."
-ADMIN_PASSWORD="$(openssl rand -hex 16)"
-printf '%s' "$ADMIN_PASSWORD" > "$WORK/admin-password"
-unset ADMIN_PASSWORD
+echo "Creating the demo administrator..."
+printf '%s' 'KubronDemoAdmin2026!' > "$WORK/admin-password"
 kubectl exec -i -n kubron deployment/kubron -- \
   /kubron-server create-admin --username demo-admin < "$WORK/admin-password"
-printf 'Username: demo-admin\nPassword: %s\n' "$(cat "$WORK/admin-password")" > "$WORK/credentials"
 
-echo "Deploying a small sample workload for the cluster browser..."
+echo "Deploying a sample workload for the cluster browser..."
 kubectl apply -f "$WORK/workloads.yaml"
 kubectl rollout status deployment/web -n demo --timeout=120s
 
-echo "Opening the Killercoda traffic port..."
-nohup kubectl port-forward --address 0.0.0.0 -n kubron service/kubron 8080:80 \
-  > "$WORK/port-forward.log" 2>&1 < /dev/null &
-echo "$!" > "$WORK/port-forward.pid"
+echo "Installing Argo CD..."
+ARGOCD_VERSION=v3.5.12
+kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply --server-side --force-conflicts -n argocd \
+  -f "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
+kubectl wait --for=condition=Available deployments --all -n argocd --timeout=360s
+kubectl rollout status statefulset/argocd-application-controller -n argocd --timeout=360s
 
-ready=false
-for attempt in $(seq 1 60); do
-  if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
-    ready=true
+echo "Configuring Argo CD demo access..."
+curl --connect-timeout 15 --max-time 180 -fsSLo "$WORK/argocd" \
+  "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
+chmod 0755 "$WORK/argocd"
+ARGOCD_HASH="$(printf '%s' 'KubronArgoCD2026!' | "$WORK/argocd" account bcrypt)"
+kubectl -n argocd patch configmap argocd-cm --type merge \
+  -p '{"data":{"server.insecure":"true"}}'
+kubectl -n argocd patch secret argocd-secret --type merge \
+  -p "{\"stringData\":{\"admin.password\":\"$ARGOCD_HASH\",\"admin.passwordMtime\":\"$(date -u +%FT%T%Z)\"}}"
+unset ARGOCD_HASH
+kubectl -n argocd delete secret argocd-initial-admin-secret --ignore-not-found
+kubectl -n argocd rollout restart deployment/argocd-server
+kubectl rollout status deployment/argocd-server -n argocd --timeout=180s
+
+echo "Registering the GitOps guestbook example..."
+kubectl apply -f "$WORK/argocd-application.yaml"
+for attempt in $(seq 1 90); do
+  if kubectl get deployment guestbook-ui -n argocd-demo >/dev/null 2>&1; then
     break
-  fi
-  if ! kill -0 "$(cat "$WORK/port-forward.pid")" 2>/dev/null; then
-    cat "$WORK/port-forward.log" >&2
-    fail "kubectl port-forward stopped unexpectedly"
   fi
   sleep 2
 done
-[ "$ready" = true ] || fail "Kubron HTTP endpoint did not become ready"
+kubectl rollout status deployment/guestbook-ui -n argocd-demo --timeout=240s
+
+echo "Opening the Killercoda traffic ports..."
+nohup kubectl port-forward --address 0.0.0.0 -n kubron service/kubron 8080:80 \
+  > "$WORK/kubron-port-forward.log" 2>&1 < /dev/null &
+echo "$!" > "$WORK/kubron-port-forward.pid"
+nohup kubectl port-forward --address 0.0.0.0 -n argocd service/argocd-server 8081:80 \
+  > "$WORK/argocd-port-forward.log" 2>&1 < /dev/null &
+echo "$!" > "$WORK/argocd-port-forward.pid"
+
+kubron_ready=false
+argocd_ready=false
+for attempt in $(seq 1 60); do
+  if [ "$kubron_ready" = false ] && curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+    kubron_ready=true
+  fi
+  if [ "$argocd_ready" = false ] && curl -fsS http://127.0.0.1:8081/healthz >/dev/null 2>&1; then
+    argocd_ready=true
+  fi
+  if [ "$kubron_ready" = true ] && [ "$argocd_ready" = true ]; then
+    break
+  fi
+  sleep 2
+done
+[ "$kubron_ready" = true ] || { cat "$WORK/kubron-port-forward.log" >&2; fail "Kubron HTTP endpoint did not become ready"; }
+[ "$argocd_ready" = true ] || { cat "$WORK/argocd-port-forward.log" >&2; fail "Argo CD HTTP endpoint did not become ready"; }
 
 echo "Creating sample teams, users, and registering the live cluster..."
-python3 "$WORK/bootstrap.py" "$WORK/admin-password" "$WORK/member-credentials"
-
-echo "Kubron demo is ready."
+python3 "$WORK/bootstrap.py" "$WORK/admin-password"
+echo "Kubron and Argo CD demo are ready."
