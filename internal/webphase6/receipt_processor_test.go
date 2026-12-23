@@ -229,10 +229,10 @@ func receiptProcessorRun(t *testing.T, committed plan.Plan, owner plan.OwnerScop
 		ID: "run-1", Owner: run.OwnerScope{Kind: owner.Kind, OrganizationID: owner.OrganizationID}, PlanID: committed.ID,
 		PlanDigest: run.Digest(committed.Digest), PlanSchemaVersion: committed.Payload.CanonicalizationVersion,
 		Initiator: initiator, Trigger: triggerProvenance, RequestedBy: initiator,
-		IdempotencyKey: run.IdempotencyKey("run-key"), RequestDigest: run.Digest([]byte("request")),
+		IdempotencyKey: run.IdempotencyKey("run-key"), RequestDigest: run.Digest(plan.Digest([]byte("request"))),
 		RequestCanonicalizationVersion: run.CanonicalizationVersion, RequestDigestAlgorithm: run.DigestAlgorithm,
 		State: run.RunQueued, Version: 1, CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
-		StepIDs: []run.StepID{"step-1"}, ManifestDigest: run.Digest([]byte("manifest")),
+		StepIDs: []run.StepID{"step-1"}, ManifestDigest: run.Digest(plan.Digest([]byte("manifest"))),
 	}
 	runRecord, err := run.RestoreRun(snapshot)
 	if err != nil {
