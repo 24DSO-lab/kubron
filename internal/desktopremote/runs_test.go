@@ -15,7 +15,9 @@ func TestRunObservationUsesAuthenticatedReadOnlyRoutes(t *testing.T) {
 	h.signIn()
 	now := time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
 	h.api = func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet { t.Errorf("unexpected mutating method %s", r.Method) }
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected mutating method %s", r.Method)
+		}
 		switch r.URL.Path {
 		case pathRuns:
 			if r.URL.Query().Get("limit") != "25" || r.URL.Query().Get("state") != "running,failed" {
@@ -31,7 +33,9 @@ func TestRunObservationUsesAuthenticatedReadOnlyRoutes(t *testing.T) {
 				CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
 			})
 		case pathRuns + "/run-1/steps":
-			if r.URL.Query().Get("limit") != "50" { t.Errorf("unexpected Step query: %s", r.URL.RawQuery) }
+			if r.URL.Query().Get("limit") != "50" {
+				t.Errorf("unexpected Step query: %s", r.URL.RawQuery)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []StepView{{
 				StepID: "step-1", RunID: "run-1", Ordinal: 0, ActionID: "kubernetes.deployment.scale",
 				ActionVersion: 1, State: "pending", Version: 1, CreatedAt: now, UpdatedAt: now,
@@ -53,7 +57,9 @@ func TestRunObservationUsesAuthenticatedReadOnlyRoutes(t *testing.T) {
 	if err != nil || steps.Result != ResultOK || len(steps.Items) != 1 || steps.Items[0].StepID != "step-1" {
 		t.Fatalf("ListRunSteps = %+v, %v", steps, err)
 	}
-	if h.posts != 0 { t.Fatalf("observation issued %d POST requests", h.posts) }
+	if h.posts != 0 {
+		t.Fatalf("observation issued %d POST requests", h.posts)
+	}
 }
 
 func TestRunObservationRejectsInvalidLimitsIDsAndMalformedServerData(t *testing.T) {
