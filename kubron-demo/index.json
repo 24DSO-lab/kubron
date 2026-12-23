@@ -1,6 +1,6 @@
 {
-  "title": "Kubron — live Kubernetes and Teams demo",
-  "description": "Explore the real Kubron Web interface connected to a live Kubernetes cluster, PostgreSQL, and Teams.",
+  "title": "Kubron — live Kubernetes, Teams, and GitOps demo",
+  "description": "Explore Kubron Web, PostgreSQL, Argo CD, and a live Kubernetes cluster.",
   "details": {
     "intro": {
       "text": "intro.md",
