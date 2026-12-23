@@ -196,6 +196,10 @@ func TestPostgresAutonomousProcessingVerifierFailsClosed(t *testing.T) {
 			v.outcomes = processingOutcomeStub{outcome: audit.CriticalOutcome{EventID: "processor-audit", Result: audit.CriticalSucceeded,
 				ResourceRevision: 2, CompletedAt: time.Now().UTC()}}
 		}, want: run.ErrForbidden},
+		{name: "processor critical audit malformed", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
+			v.outcomes = processingOutcomeStub{outcome: audit.CriticalOutcome{EventID: "processor-audit", Result: audit.CriticalSucceeded,
+				ResourceRevision: 3}}
+		}, want: run.ErrForbidden},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
