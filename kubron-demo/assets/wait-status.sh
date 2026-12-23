@@ -5,13 +5,28 @@
 set -Eeuo pipefail
 
 WORK=/tmp/kubron-demo
+frames='|/-\'
+frame=0
+last_stage="Preparing demo environment"
 
 printf '\n%s\n' "Preparing your Kubron demo environment..."
-printf '%s\n' "This usually takes a few minutes. The web link will be ready when setup is complete."
+printf '%s\n\n' "Please wait. This usually takes a few minutes."
 
 while [ ! -f "$WORK/done" ]; do
-  sleep 2
+  if [ -s "$WORK/status" ]; then
+    current_stage="$(cat "$WORK/status")"
+    if [ "$current_stage" != "$last_stage" ]; then
+      last_stage="$current_stage"
+      frame=0
+    fi
+  fi
+
+  printf '\r  %s  %s...' "\${frames:frame:1}" "$last_stage"
+  frame=$(( (frame + 1) % \${#frames} ))
+  sleep 0.15
 done
+
+printf '\r\033[2K'
 
 status="$(cat "$WORK/exit-code")"
 if [ "$status" != "0" ]; then
