@@ -7,7 +7,7 @@ umask 077
 
 WORK=/tmp/kubron-demo
 mkdir -p "$WORK"
-exec > >(tee -a "$WORK/setup.log") 2>&1
+exec >> "$WORK/setup.log" 2>&1
 
 finish() {
   local status=$?
