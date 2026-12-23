@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -32,6 +33,15 @@ type processingSourceStub struct {
 
 func (s processingSourceStub) GetSourceByKeyID(context.Context, string) (trigger.Source, error) {
 	return s.source, s.err
+}
+
+type processingOutcomeStub struct {
+	outcome audit.CriticalOutcome
+	err     error
+}
+
+func (s processingOutcomeStub) GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error) {
+	return s.outcome, s.err
 }
 
 type processingIdentityStub struct {
@@ -97,7 +107,10 @@ func autonomousProcessingFixture(t *testing.T) (*PostgresAutonomousProcessingVer
 	}}
 	verifier := &PostgresAutonomousProcessingVerifier{
 		receipts: processingReceiptStub{receipt: receipt}, sources: processingSourceStub{source: source},
-		identities: identities, processorPrincipals: map[string]string{owner.OrganizationID: processorPrincipal.ID},
+		identities: identities,
+		outcomes: processingOutcomeStub{outcome: audit.CriticalOutcome{EventID: "processor-audit", Result: audit.CriticalSucceeded,
+			ResourceRevision: 3, CompletedAt: now}},
+		processorPrincipals: map[string]string{owner.OrganizationID: processorPrincipal.ID},
 	}
 	return verifier, owner
 }
@@ -157,6 +170,36 @@ func TestPostgresAutonomousProcessingVerifierFailsClosed(t *testing.T) {
 			identities.errs = map[identity.PrincipalRef]error{ref: identity.ErrUnavailable}
 			v.identities = identities
 		}, want: run.ErrUnavailable},
+		{name: "processor missing last audit event", edit: func(v *PostgresAutonomousProcessingVerifier, owner run.OwnerScope) {
+			identities := v.identities.(processingIdentityStub)
+			ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "processor-1", OrgID: owner.OrganizationID}
+			principal := identities.identities[ref]
+			principal.LastAuditEventID = ""
+			identities.identities[ref] = principal
+			v.identities = identities
+		}, want: run.ErrForbidden},
+		{name: "processor critical audit missing", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
+			v.outcomes = processingOutcomeStub{err: audit.ErrCriticalNotFound}
+		}, want: run.ErrForbidden},
+		{name: "processor critical audit failed", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
+			v.outcomes = processingOutcomeStub{outcome: audit.CriticalOutcome{EventID: "processor-audit", Result: audit.CriticalFailed,
+				ReasonCode: "denied", CompletedAt: time.Now().UTC()}}
+		}, want: run.ErrForbidden},
+		{name: "processor critical audit unavailable", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
+			v.outcomes = processingOutcomeStub{err: errors.New("audit unavailable")}
+		}, want: run.ErrUnavailable},
+		{name: "processor critical audit event mismatch", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
+			v.outcomes = processingOutcomeStub{outcome: audit.CriticalOutcome{EventID: "another-event", Result: audit.CriticalSucceeded,
+				ResourceRevision: 3, CompletedAt: time.Now().UTC()}}
+		}, want: run.ErrForbidden},
+		{name: "processor critical audit stale revision", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
+			v.outcomes = processingOutcomeStub{outcome: audit.CriticalOutcome{EventID: "processor-audit", Result: audit.CriticalSucceeded,
+				ResourceRevision: 2, CompletedAt: time.Now().UTC()}}
+		}, want: run.ErrForbidden},
+		{name: "processor critical audit malformed", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
+			v.outcomes = processingOutcomeStub{outcome: audit.CriticalOutcome{EventID: "processor-audit", Result: audit.CriticalSucceeded,
+				ResourceRevision: 3}}
+		}, want: run.ErrForbidden},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

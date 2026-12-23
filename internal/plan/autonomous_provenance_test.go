@@ -92,6 +92,9 @@ func validAutonomousPayload() Payload {
 
 func TestAutonomousPayloadValidatesAndDigestIsDeterministic(t *testing.T) {
 	p := validAutonomousPayload()
+	if p.Autonomous.Trigger.PayloadDigest == p.Autonomous.Receipt.Digest {
+		t.Fatal("payload digest and canonical receipt digest must remain independent")
+	}
 	if err := p.Validate(); err != nil {
 		t.Fatalf("valid autonomous payload rejected: %v", err)
 	}

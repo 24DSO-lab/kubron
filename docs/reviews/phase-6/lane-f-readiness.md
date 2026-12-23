@@ -596,3 +596,112 @@ Shared files requiring owner coordination, not independent F edits:
 - Test source files were read to establish their exact AST/reflect scope. No test is reported as passing.
 - No production code, contracts, migrations or Lane prompts were changed.
 - No PR was created and no merge was performed.
+
+
+## Re-audit addendum — 2026-12-23 (phase-6-lane-e-security-closure)
+
+No Lane F Desktop transport, mutation lifecycle, Run/Step observation API/UI, or protected configuration panels were implemented in this change set. The earlier discovery findings remain open blockers, not completed features. In particular, same-key readback, session-scoped pending-key invalidation, tenant-scoped Run/Step observation, and API-backed configuration still require implementation and executable tests. Lane F is NOT READY / NOT COMPLETE.
+
+The only related server-side change is the Lane E Processor preflight requirement for a successful, revision-matching Critical Audit outcome. It does not create or expose a Desktop API. No migration was added or changed. ADR-0077 remains Proposed.
+
+
+## Implementation update — restart-safe pending mutation recovery (2026-12-23)
+
+The Desktop remote transport now persists unresolved mutation idempotency metadata in the existing OS credential vault (`internal/desktopremote/vault.go`, `api.go`). The persisted record contains only the opaque idempotency key and command fingerprint; it does not contain request bodies, access tokens, or refresh tokens. Its vault account key is scoped to the local user, exact connection binding (origin/issuer/client/audience), and resource command scope.
+
+- A new mutation is not allowed unless the pending record can be read and written successfully in the OS vault before the command proceeds. Vault timeout, malformed records, and backend errors fail closed; there is no plaintext/file fallback.
+- On process/Bridge recreation, the same command recovers its original key and performs the existing readback-only flow. A different command for the same scope remains blocked while the prior outcome is unresolved.
+- A resolved record is deleted only after the vault confirms deletion; if cleanup is unavailable, the stale record remains and the next operation must reconcile it rather than silently rotate the key.
+- Unit coverage verifies recovery through a newly constructed Bridge, same-key reuse, conflicting-command blocking, and fail-closed behavior during vault outage.
+
+Local validation on the supplied Go 1.27.5 toolchain: `go test -mod=vendor -count=1 ./internal/desktopremote` passed. This is a focused package test, not platform integration evidence: real macOS Keychain, Windows Credential Manager, and Linux Secret Service behavior still requires OS-level CI/manual validation. Lane F remains NOT READY / NOT COMPLETE because secured Run/Step observation API/UI and API-backed configuration surfaces are still absent. Lane E remains NOT READY / NOT COMPLETE; Trigger ingress and Inbox worker remain disabled and the production Action allowlist remains empty.
+
+
+## Implementation update — protected Run/Step observation API (2026-12-23)
+
+A first read-only server observation slice is implemented in `internal/webphase6/http.go`.
+
+- `GET /api/runs` lists Organization-owned Runs with bounded pagination (1–100, default 50), opaque URL-safe cursors, and optional validated state filters.
+- `GET /api/runs/{runId}` returns one validated Run.
+- `GET /api/runs/{runId}/steps` returns the validated Step manifest with bounded pagination (1–200, default 100).
+- Every route passes through the existing authenticated API session/HTTPS/CSRF boundary. Read access is currently restricted to an active Organization administrator with `users.manage`; service principals and ordinary users are denied. Repository calls always use the server-configured Organization OwnerScope, never a tenant/scope supplied by the request.
+- Responses use explicit allowlisted DTOs. They omit raw snapshots, input/target/identity references and digests, cluster IDs, lease/fencing data, audit event IDs, idempotency metadata, trigger payload/provenance and credentials. Step output contains only operational summary fields.
+- Repository `GetRun` / `ListRuns` / `ListSteps` remain the integrity boundary; the HTTP layer does not query tables directly or reconstruct domain state.
+- Team-owned Run visibility is intentionally not exposed yet. It requires an approved team membership/owner-resolution contract; Organization administrators do not implicitly gain Team scope through this API.
+
+Focused tests cover DTO non-disclosure, cursor shape separation and validation, and rejection of ordinary users, cross-Organization access and non-interactive principals. The complete `internal/webphase6` package test and `go vet` pass locally with Go 1.27.5 and the supplied vendor tree. Race tests and PostgreSQL HTTP integration tests have not yet been completed. No migration was added.
+
+This is API groundwork; the Desktop view and localization have since been added as described below. Policy/Profile/Binding/Budget/Time Window server read APIs and OS-vault platform integration remain absent. Lane F remains **NOT READY / NOT COMPLETE**. Lane E remains **NOT READY / NOT COMPLETE**; Trigger ingress and Inbox worker remain disabled.
+
+
+## Implementation update — Desktop Run/Step observation (2026-12-23)
+
+The Desktop Bridge now reads the protected Run observation endpoints over the existing native HTTPS + OIDC Bearer transport:
+
+- `ListRuns`, `GetRun`, and `ListRunSteps` are read-only GET operations. They do not create local execution state or expose a mutation surface.
+- Response DTOs are independently declared on the Desktop side and validated before being returned to Wails. The Desktop package deliberately does not import the Run Engine, PostgreSQL, Kubernetes, or scheduler packages.
+- The Server view now includes a Runs panel with paginated Run and Step lists, status/outcome summaries, and English/Russian/Chinese localization.
+- The panel is mounted only after a verified signed-in server session; all requests still use the Bridge's authenticated transport.
+
+Focused local verification with Go 1.27.5 and the supplied vendor tree:
+- `go test -mod=vendor -count=1 ./internal/desktopremote ./internal/webphase6` passed.
+- `go vet -mod=vendor ./internal/desktopremote ./internal/webphase6` passed.
+- `go test -race -mod=vendor -count=1 ./internal/desktopremote` passed.
+- `npm run i18n:check` passed. Existing 21 literal-string warnings remain unchanged.
+- Frontend type-check/build and Vitest were not run because frontend dependencies are not installed in the supplied workspace (`vue-tsc` is unavailable). OS-vault platform integration and PostgreSQL HTTP integration are also outstanding.
+
+The observation view is read-only. It does not expose Team-owned Runs, and access remains limited to active Organization administrators with `users.manage`. Lane F is still **NOT READY / NOT COMPLETE** until the remaining server configuration APIs, Team authorization contract, frontend build/test CI, and OS-vault platform validation are complete. Lane E remains **NOT READY / NOT COMPLETE**; no production ReceiptProcessor is enabled.
+
+## Implementation update — tenant-scoped Autonomy configuration read API (2026-12-23)
+
+- Added `GET /api/autonomy/configuration` to the protected native Desktop/Web bearer transport.
+- The server derives Organization ownership from its configured PostgreSQL tenant; callers cannot select an Organization or Team. Access is restricted to an active Organization administrator with `users.manage`. Team-owned configuration is intentionally not returned until a Team membership/owner-resolution contract is implemented.
+- The response uses explicit lower-camel-case DTOs for Policy, Profile and Binding. Mutation actor IDs and repository/domain structs are not exposed.
+- Budget rules and Time Window rules are returned as part of the owning Policy/Profile constraints, preserving their revision/provenance relationship; legacy budget/window constraints remain represented for compatibility.
+- The endpoint is read-only. No create/update/deactivate route is added: those operations must use the existing Autonomy Service, CAS revision checks, Critical Audit intent/outcome and retry-safe idempotency before becoming remotely callable.
+- DTO tests cover stable field names, inclusion of versioned Budget/Time Window rules and omission of mutation actor identity.
+- This is an API read slice, not completion of Lane F. The desktop configuration UI, write contract, Team-scoped access and broader integration validation remain outstanding.
+
+
+## Implementation update — read-only Autonomy configuration panel (2026-12-23)
+
+The Desktop Server view now consumes the existing protected `GET /api/autonomy/configuration` contract through `internal/desktopremote.Bridge.GetAutonomyConfiguration`. The bridge uses the native authenticated HTTPS transport and validates the server projection before returning it to Wails. The UI displays Organization-owned Policies, Profiles and Bindings, including mode ceilings, risk limits, allowed/denied Actions, versioned Budget rules, Time Window rules and legacy constraints. All new labels are localized in English, Russian and Chinese.
+
+The panel is explicitly read-only: it does not evaluate policy, mutate configuration, infer Team ownership, or create a local authoritative copy. It refetches on window focus/visibility restoration. Missing capability messaging now identifies the actual gaps: configuration write operations and Team-owned configuration/Run visibility.
+
+Verification on Go 1.27.5 with the supplied vendor tree: `go test -mod=vendor -count=1 ./internal/desktopremote` passed; `go vet -mod=vendor ./internal/desktopremote` passed; `go test -race -mod=vendor -count=1 ./internal/desktopremote` passed. `npm run i18n:check` passed with the same 21 pre-existing literal-string warnings. Frontend type-check/build and component tests remain unverified because `npm ci --offline` cannot retrieve uncached `yocto-queue@0.1.0`, and the online install did not complete in the available environment.
+
+Lane F remains **NOT READY / NOT COMPLETE**: there are no protected configuration mutation endpoints in this contract, Team owner-resolution/authorization is not implemented, OS-vault platform integration still needs OS-level validation, and frontend build/unit/e2e checks remain outstanding. No migrations, shared authorization model, production Action allowlist or server-owned trust configuration were changed.
+
+### Integrated Go verification — 2026-12-23
+
+With Go 1.27.5 and the supplied vendor tree, `go test -mod=vendor ./...` passed across the repository and `go vet -mod=vendor ./...` passed. PostgreSQL-backed integration cases that require a live PostgreSQL 16 instance were skipped by the repository's documented test harness because no compatible server was available; this is not database integration evidence. The focused `internal/desktopremote` race test also passed. Frontend build/typecheck and Vitest remain unverified due unavailable npm dependencies.
+
+## Security closure follow-up — PR #415 review findings
+
+The recorded CI run for PR #415 at base HEAD `7de5bd94919cee044f14d455d11e81a458fc70f5` is [run 51310816771](https://github.com/24DSO-lab/kubron/actions/runs/51310816771). Its Go build/vet/test, Go race, golangci-lint and frontend test/type-check/build jobs all concluded successfully. Earlier notes below about frontend checks not being run describe local workstation limitations at that time, not the PR's CI result. This baseline does not verify the follow-up changes in this worktree.
+
+The later PR check at HEAD `7dc5ab10883ec22d7a2a13efedb2e985821d08a8` ([run 51319907455](https://github.com/24DSO-lab/kubron/actions/runs/51319907455)) failed Go build/vet/test and Go race because the route test expected 404 from an empty fake repository and accepted `unknown` as a valid Run state, and because `webphase6` accessed `AutonomyRepositories` directly instead of through `store.NewAutonomyService`. Frontend checks failed `i18n:check` on an internal response-limit sentinel string. The current worktree corrects these findings; this CI result predates those corrections and must not be reported as a passing verification.
+
+At HEAD `c6d71c9862b2a53d2a4e6b8be1408961c738531d`, [run 51324291399](https://github.com/24DSO-lab/kubron/actions/runs/51324291399) passed frontend checks but Go build/vet/test, race, Windows and golangci-lint failed to compile because two response-bound tests still referenced the removed error sentinel and one Run fixture assigned a string without converting it to `run.RunID`. The current worktree fixes those compile errors. CI has not yet verified the fix. Some Ubuntu package install attempts also timed out on apt mirrors; those are environment failures in the job logs.
+
+The current branch adds route-level tests around `HTTPHandler.ServeHTTP`, the production `server.Guard` Bearer/cookie boundary and `webControlsAccess`. Coverage exercises all four read routes (`GET /api/runs`, `GET /api/runs/{id}`, `GET /api/runs/{id}/steps`, and `GET /api/autonomy/configuration`) for missing/revoked Bearer credentials, inactive users, ordinary users, a ServicePrincipal identity, an active Organization Admin, and auth-store/verifier outages. It also checks fixed server tenant scope despite hostile query/header tenant values, indistinguishable 404s for unavailable Runs, cursor/filter/limit validation, allowlisted DTOs, configuration read failures, and that POST configuration has no route.
+
+The configuration read is bounded at both persistence and HTTP boundaries. PostgreSQL reads at most 501 rows per collection for the 500-object ceiling and returns no collection when the extra row proves overflow. The complete response is rejected with HTTP 503 if Policy/Profile/Binding count exceeds 500 combined or serialized JSON exceeds 1 MiB. No partial configuration is returned. `internal/pgstore` has boundary tests for exactly-at-limit and over-limit reads; `internal/webphase6` covers object-count and encoded-byte limits.
+
+Native OS vault integration coverage is opt-in and uses the real `go-keyring` backend, with no fallback. Run on a logged-in host with its native vault available:
+
+```powershell
+$env:KUBRON_TEST_OS_VAULT = '1'
+go test -count=1 -run '^TestOSCredentialVaultIntegration' ./internal/desktopremote
+```
+
+Run the same command on Windows with an interactive user profile and Credential Manager available, on macOS with the login Keychain unlocked, and on Linux with an unlocked Secret Service session and working D-Bus. A platform result is reportable only after the opt-in command actually passes. Existing deterministic package tests still cover vault failure, no plaintext refresh persistence, pending-key recovery, conflicting-mutation blocking, and omission of request/access/refresh secrets from pending metadata.
+
+OS vault integration status: Windows Credential Manager — the real integration check passed in CI for commit `23f50a7` ([job log](https://github.com/24DSO-lab/kubron/actions/runs/51336600738/job/158596989938)); macOS Keychain — integration check not yet run; Linux Secret Service — integration check not yet run. This workstation's Windows check returned `Access is denied` from Credential Manager in its current execution context. macOS requires an unlocked login Keychain and Linux requires a Secret Service session with working D-Bus; no integration jobs are configured for those platforms.
+
+The original CodeQL `Useless conditional` alert text was `This use of variable 'reset' always evaluates to true.` It covered conditions on `reset` in `loadRuns`, while the function had first-page callers and a cursor-backed continuation caller. The thread had been marked resolved by the bot, but `reset` remained in `loadRuns`, so the warning was not substantiated as fixed. `loadRuns` now always requests and replaces the first page; `loadMoreRuns` always requests the saved cursor and appends only after a successful response. Both reject overlapping requests while busy. `RunsPanel.test.ts` covers initial load, refresh replacement, page append, failed-page cursor/data retention, repeated clicks while pending, and resetting Steps and their cursor when the selected Run changes. The separate `loadSteps` pagination has no reset flag; an empty cursor replaces Steps and a non-empty cursor appends.
+
+Regular verification on this workstation: `go test -count=1 ./internal/desktopremote` and `go vet ./internal/desktopremote` passed. `go test -race` could not run because cgo is disabled and no C compiler is available. After installing the lockfile dependencies, the full frontend suite passed (105 files, 1,122 tests), `npm run build` passed, and `npm run i18n:check` passed. The full Go, race, lint and CodeQL jobs are verified by CI on the PR head.
+
+Organization-owned Runs, Steps and Policy/Profile/Binding visibility remain the only exposed scopes. Team-owned visibility is not implemented. Configuration mutation routes do not exist. Production ReceiptProcessor, Trigger ingress and Inbox worker remain disabled because no accepted background-ServicePrincipal contract satisfies `RequiredLocalPermissions: operate`; ADR-0077 remains Proposed and the production Action allowlist remains empty. No migrations were added.

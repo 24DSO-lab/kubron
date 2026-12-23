@@ -1291,3 +1291,65 @@ The resolver does not use the Processor or initiating user as an Action credenti
 - **Not wired into a production processing path:** `AutonomousWebFactsResolver`, `AutonomousTargetResolver`, `PostgresAutonomousProcessingVerifier`, `AutonomousService`, `AutonomousRunService`. There is no production `ReceiptProcessor`; `AutonomousEvidence` is nil; SecurityGate admits no other mutating Action than scale. Trigger ingress and the Inbox worker stay disabled.
 - Known gap for the future processor: the preflight verifier does not check the processor identity's Critical Audit outcome itself (the Run creation transaction does).
 - The production Action allowlist is empty. No migration was added.
+
+
+## Re-audit addendum — 2026-12-23 (phase-6-lane-e-security-closure)
+
+The current branch corrects one concrete provenance defect: TriggerProvenance.PayloadDigest continues to carry the accepted payload digest, while ReceiptProvenance.Digest is now populated from the versioned trigger.ReceiptDigest(receipt) canonical digest. A plan provenance test asserts that these two values remain independent. No digest algorithm or version was changed.
+
+The read-only PostgresAutonomousProcessingVerifier preflight now also requires the configured Processor ServicePrincipal's LastAuditEventID to resolve to a successful Critical Audit outcome for the same Organization and exact principal revision. Missing/failed outcomes deny; audit-store errors are unavailable and deny. This remains preliminary evidence only: the existing Run transaction remains the authoritative authorization/fencing gate. This preflight does not establish or replace the processing grant; that is still required by the transaction-bound path.
+
+Lane E remains NOT READY / NOT COMPLETE. There is still no production trigger.ReceiptProcessor, no complete production dependency composition for Target/Facts/Run, and AutonomousEvidence remains nil in NewRunRuntimeComposition. Trigger ingress and Inbox worker therefore remain disabled. No migrations were added or changed; 0032–0037 remain untouched. Production Action allowlist remains empty.
+
+
+## Local verification update — 2026-12-23
+
+On the local Go 1.27.5 worktree with the supplied `vendor` tree, the following uncached focused suites passed:
+
+- `go test -count=1 ./cmd/kubron-server ./internal/plan ./internal/webphase6 ./internal/trigger ./internal/run`
+- `go vet ./internal/plan ./internal/webphase6 ./internal/trigger ./internal/run ./cmd/kubron-server`
+
+Processor preflight tests now also reject a Critical Audit outcome with a mismatched EventID, stale ResourceRevision, or malformed outcome (in addition to missing, failed, and unavailable outcomes). These tests validate only the read-only preflight; they do not prove transaction-bound Plan/Run creation or authorize enabling Trigger ingress.
+
+A full `go test ./...` run did not finish within the available execution window; PostgreSQL 16 integration tests were not run because no compatible local PostgreSQL 16 server is installed. `npm ci --offline` could not complete because `yocto-queue@0.1.0` is absent from the npm cache. No frontend checks are claimed. Lane E and Lane F remain NOT READY / NOT COMPLETE; production Action allowlist remains empty, Trigger ingress and Inbox worker remain disabled, and migrations 0032–0037 remain unchanged.
+
+
+## Implementation continuation — production composition gate (2026-12-23)
+
+A fresh source-level composition review was performed after the restart-safe desktop mutation journal work.
+
+### Lane E: why a production ReceiptProcessor is still not safe to enable
+
+The existing components are now present individually:
+
+- `app.NewWebAutonomousFactsResolver` composes PostgreSQL-backed Source execution identity, credential, Grant, ownership, policy/profile/binding, Budget and Time Window facts.
+- `webphase6.AutonomousTargetResolver` composes the Source-owned immutable TargetSnapshot with a Plan-bound technical identity read and a fresh exact-GVR/name/UID Kubernetes GET.
+- `webphase6.PostgresAutonomousProcessingVerifier` performs read-only receipt/Source/processor identity and Critical Audit preflight. The Plan and Run repositories remain the transaction-bound authorities.
+- `plan.AutonomousService` and `run.AutonomousRunService` provide the domain Plan and Run creation boundaries.
+- The worker and Inbox job preserve receipt lease/fencing and do not dispatch Actions themselves.
+
+However, wiring these constructors together would not produce a valid production path today. `plan.AutonomousWebFactsResolver.ResolveAutonomousPlanFacts` rejects any Action whose catalog facts contain `RequiredLocalPermissions`. The only Plan-eligible mutating built-in Action, `kubernetes.deployment.scale`, requires local `operate`. ADR-0077 is still Proposed and defines user/session-scoped local permissions; it does not define an equivalent authorization proof for a background ServicePrincipal. The same restriction is independently enforced at Plan commit, Run creation and dispatch. An Action Grant or the reserved `phase6.autonomous/receipt.process` permission is not a substitute for local `operate`.
+
+Therefore the successful Plan → Run path is intentionally unreachable with the current built-in mutating Action set. A `ReceiptProcessor` composed now would either be permanently unable to create Plans or would require bypassing an authorization boundary. Neither is acceptable. No processor was added and `cmd/kubron-server/main.go` retains the nil processor, with Trigger ingress and Inbox job disabled.
+
+**Required decision before implementation can proceed:** ADR-0077 (or a successor accepted ADR) must define whether and how a ServicePrincipal may satisfy each `RequiredLocalPermissions` constraint, including tenant scope, revocation, audit provenance, revision binding and transaction-time revalidation. Until that is accepted and implemented at every existing enforcement boundary, keep the Action allowlist empty and deny these Actions.
+
+### Lane F: observation API boundary
+
+The PostgreSQL Run repository already exposes tenant-scoped `GetRun`, `ListRuns`, `GetStep` and `ListSteps` with integrity validation. The current `webphase6.HTTPHandler` exposes Trigger Source/Receipt status and Autonomy controls, but has no Run/Step observation routes or approved public observation DTO contract. Reusing raw domain structs as HTTP responses would risk exposing internal provenance, credential/identity metadata or mutable implementation fields. A safe next slice needs an explicit DTO allowlist, owner-resolution/authorization rules for Organization and Team scopes, bounded pagination/filter semantics, and tests for cross-tenant non-disclosure before routes are added.
+
+### Verification and state
+
+This continuation is a source/contract audit, not a claim that Lane E/F is complete. It adds no migrations and does not change runtime enablement. The previous focused desktopremote/trigger tests remain the only newly executed tests in this work segment; PostgreSQL integration and full frontend checks remain outstanding. Lane E and Lane F remain **NOT READY / NOT COMPLETE**.
+
+## Cross-lane verification update — 2026-12-23
+
+The Lane F read-only server API slice is now present in the current branch: `GET /api/runs`, `GET /api/runs/{runId}`, `GET /api/runs/{runId}/steps`, and `GET /api/autonomy/configuration`. These routes use the authenticated server session/Bearer boundary and Organization-admin authorization; ownership is derived from server configuration, pagination is bounded, and responses are explicit allowlisted DTOs. Team-owned visibility and configuration mutations remain unavailable. This closes the earlier observation-API absence noted above, but does not change the Lane E processing gate or enable Trigger ingress.
+
+Repository verification with Go 1.27.5 and the supplied vendor tree: `go test -mod=vendor ./...` passed and `go vet -mod=vendor ./...` passed. PostgreSQL integration tests requiring a live PostgreSQL 16 instance were skipped because no compatible local server was available. Frontend type-check/build and component tests remain unverified because npm dependencies could not be installed in this environment.
+
+## Security closure follow-up — PR #415 review findings
+
+The production composition gate remains unchanged: `ReceiptProcessor` is nil, so `WithTriggerIngress` and the Inbox worker are not registered. Do not infer completion from the presence of individual constructors. The only Plan-eligible mutating built-in Action currently requires local `operate`, and no accepted authorization contract proves that permission for a background ServicePrincipal. Action Grant and `phase6.autonomous/receipt.process` do not satisfy it. ADR-0077 remains Proposed; `kubernetes.deployment.scale@1` remains outside the production allowlist. No migration or CI workflow changes were made.
+
+The Lane F read routes now have HTTP-level authorization and tenant-scope tests in `internal/webphase6/observation_http_integration_test.go`. The Autonomy configuration response is bounded at the SQL read and serialized HTTP response boundaries; overflow fails the whole request with 503. Lane E and Lane F remain **NOT READY / NOT COMPLETE** until the accepted ServicePrincipal local-permission contract and platform-specific OS-vault evidence are available.

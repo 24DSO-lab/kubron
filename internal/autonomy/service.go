@@ -92,6 +92,15 @@ type Reader interface {
 	BindingLister
 }
 
+// BoundedReader is implemented by stores that can limit work before decoding
+// persisted configuration. Application reads that require strict response caps
+// must use this interface instead of loading an unbounded list first.
+type BoundedReader interface {
+	ListPoliciesBounded(context.Context, OwnerScope, bool, int) ([]Policy, bool, error)
+	ListProfilesBounded(context.Context, OwnerScope, bool, int) ([]Profile, bool, error)
+	ListBindingsBounded(context.Context, OwnerScope, bool, int) ([]Binding, bool, error)
+}
+
 type Deps struct {
 	Repos  Repos
 	Reader Reader
@@ -190,6 +199,41 @@ func (s *Service) ListBindings(ctx context.Context, owner OwnerScope, includeDea
 		return nil, ErrUnavailable
 	}
 	return s.reader.ListBindings(ctx, owner, includeDeactivated)
+}
+
+// ListPoliciesBounded returns a complete collection only when its size is within limit.
+func (s *Service) ListPoliciesBounded(ctx context.Context, owner OwnerScope, includeDeactivated bool, limit int) ([]Policy, bool, error) {
+	reader, ok := s.boundedReader(ctx, owner, limit)
+	if !ok {
+		return nil, false, ErrUnavailable
+	}
+	return reader.ListPoliciesBounded(ctx, owner, includeDeactivated, limit)
+}
+
+// ListProfilesBounded returns a complete collection only when its size is within limit.
+func (s *Service) ListProfilesBounded(ctx context.Context, owner OwnerScope, includeDeactivated bool, limit int) ([]Profile, bool, error) {
+	reader, ok := s.boundedReader(ctx, owner, limit)
+	if !ok {
+		return nil, false, ErrUnavailable
+	}
+	return reader.ListProfilesBounded(ctx, owner, includeDeactivated, limit)
+}
+
+// ListBindingsBounded returns a complete collection only when its size is within limit.
+func (s *Service) ListBindingsBounded(ctx context.Context, owner OwnerScope, includeDeactivated bool, limit int) ([]Binding, bool, error) {
+	reader, ok := s.boundedReader(ctx, owner, limit)
+	if !ok {
+		return nil, false, ErrUnavailable
+	}
+	return reader.ListBindingsBounded(ctx, owner, includeDeactivated, limit)
+}
+
+func (s *Service) boundedReader(ctx context.Context, owner OwnerScope, limit int) (BoundedReader, bool) {
+	if s == nil || s.reader == nil || ctx.Err() != nil || owner.Validate() != nil || limit < 1 {
+		return nil, false
+	}
+	reader, ok := s.reader.(BoundedReader)
+	return reader, ok
 }
 
 // ---------- Policy ----------

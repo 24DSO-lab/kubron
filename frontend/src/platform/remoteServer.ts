@@ -61,6 +61,143 @@ export interface RolloutView {
   targets: string[]
 }
 
+export interface RunView {
+  runId: string
+  planId: string
+  state: string
+  version: number
+  createdAt: string
+  updatedAt: string
+  startedAt?: string
+  finishedAt?: string
+  expiresAt: string
+  succeeded: number
+  failed: number
+  blocked: number
+  unknown: number
+  lastErrorCode?: string
+}
+
+export interface AutonomyScopeView {
+  kind: string
+  organizationId: string
+  teamId?: string
+  clusterId?: string
+  namespace?: string
+  workload?: string
+  workloadUid?: string
+  objectUid?: string
+  actionId?: string
+  actionVersion?: number
+  targetGroupId?: string
+}
+
+export interface AutonomyActionView { id: string; version: number }
+export interface AutonomyOwnerView { kind: string; organizationId: string; teamId?: string }
+export interface AutonomyBudgetWindowView { kind: string; duration: number; calendarUnit?: string; timeZone?: string }
+export interface AutonomyLegacyBudgetView { maxExecutions: number; period: number; maxConcurrent: number }
+export interface AutonomyLegacyTimeWindowView { startMinute: number; endMinute: number; days: number[] }
+export interface AutonomyBudgetRuleView {
+  schemaVersion: number
+  id: string
+  owner: AutonomyOwnerView
+  scope: AutonomyScopeView
+  dimension: string
+  limit: number
+  window: AutonomyBudgetWindowView
+  revision: number
+  policyRef?: string
+  policyRevision?: number
+  profileRef?: string
+  profileRevision?: number
+  impactActionId?: string
+  impactActionVersion?: number
+  impactContractRevision?: number
+  impactContractDigest?: string
+  impactUnit?: string
+  lifecycle: string
+}
+export interface AutonomyTimeWindowRuleView {
+  schemaVersion: number
+  id: string
+  revision: number
+  timeZone: string
+  days: number[]
+  startMinute: number
+  endMinute: number
+  crossMidnight: string
+}
+export interface AutonomyConstraintsView {
+  modeCeiling: string
+  allowedActions: AutonomyActionView[]
+  deniedActions: AutonomyActionView[]
+  maxRisk: number
+  requiredApprovals: string[]
+  budgets: AutonomyLegacyBudgetView[]
+  budgetRules: AutonomyBudgetRuleView[]
+  allowedTimeWindows: AutonomyLegacyTimeWindowView[]
+  timeWindowRules: AutonomyTimeWindowRuleView[]
+  requireVerification: boolean
+  requireRecovery: boolean
+  requireAudit: boolean
+}
+export interface AutonomyPolicyView {
+  id: string
+  owner: AutonomyOwnerView
+  scope: AutonomyScopeView
+  constraints: AutonomyConstraintsView
+  revision: number
+  lifecycle: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AutonomyProfileView {
+  id: string
+  owner: AutonomyOwnerView
+  constraints: AutonomyConstraintsView
+  revision: number
+  lifecycle: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AutonomyBindingView {
+  id: string
+  profileId: string
+  owner: AutonomyOwnerView
+  scope: AutonomyScopeView
+  revision: number
+  lifecycle: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AutonomyConfigurationReply {
+  result: ServerResult
+  policies: AutonomyPolicyView[]
+  profiles: AutonomyProfileView[]
+  bindings: AutonomyBindingView[]
+}
+
+export interface StepView {
+  stepId: string
+  runId: string
+  ordinal: number
+  actionId: string
+  actionVersion: number
+  state: string
+  version: number
+  attempt: number
+  createdAt: string
+  updatedAt: string
+  startedAt?: string
+  finishedAt?: string
+  resultCode?: string
+  dispatchCommitted: boolean
+}
+
+export interface RunListReply { result: ServerResult; items: RunView[]; nextCursor: string }
+export interface RunReply { result: ServerResult; run?: RunView }
+export interface StepListReply { result: ServerResult; items: StepView[]; nextCursor: string }
+
 interface Methods {
   Status(): ServerStatus
   CanonicalOrigin(serverUrl: string): string
@@ -77,6 +214,10 @@ interface Methods {
   GetRollout(organizationId: string, clusterId: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
   SetRolloutObserveOnly(organizationId: string, clusterId: string, revision: number, reasonCode: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
   ResolveRolloutObserveOnly(organizationId: string, clusterId: string, revision: number, reasonCode: string): { result: ServerResult; rollout?: RolloutView; observed: boolean }
+  ListRuns(limit: number, cursor: string, state: string): RunListReply
+  GetRun(runId: string): RunReply
+  ListRunSteps(runId: string, limit: number, cursor: string): StepListReply
+  GetAutonomyConfiguration(includeDeactivated: boolean): AutonomyConfigurationReply
 }
 
 export async function callServer<K extends keyof Methods>(method: K, ...args: Parameters<Methods[K]>): Promise<ReturnType<Methods[K]>> {

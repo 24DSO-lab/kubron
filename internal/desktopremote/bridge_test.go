@@ -28,18 +28,22 @@ type memVault struct {
 	mu          sync.Mutex
 	items       map[string]string
 	unavailable bool
+	failSet     bool
 }
 
 func (v *memVault) Get(k string) (string, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.unavailable {
+		return "", false
+	}
 	s, ok := v.items[k]
 	return s, ok
 }
 func (v *memVault) Set(k, s string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.unavailable {
+	if v.unavailable || v.failSet {
 		return false
 	}
 	v.items[k] = s
@@ -49,6 +53,39 @@ func (v *memVault) Delete(k string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	delete(v.items, k)
+}
+
+func (v *memVault) LoadPending(k string) (pendingCommand, bool, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.unavailable {
+		return pendingCommand{}, false, false
+	}
+	raw, ok := v.items[k]
+	if !ok {
+		return pendingCommand{}, false, true
+	}
+	var value pendingCommand
+	if json.Unmarshal([]byte(raw), &value) != nil {
+		return pendingCommand{}, false, false
+	}
+	return value, true, true
+}
+func (v *memVault) SavePending(k string, value pendingCommand) bool {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return false
+	}
+	return v.Set(k, string(data))
+}
+func (v *memVault) DeletePending(k string) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.unavailable {
+		return false
+	}
+	delete(v.items, k)
+	return true
 }
 
 // harness — тестовый IdP и сервер API на TLS. Это только тестовый двойник: продуктовый код его не содержит.
@@ -200,7 +237,7 @@ func TestNewIdempotencyKeyIsOpaqueAndUnique(t *testing.T) {
 			t.Fatalf("unexpected key length %d", len(key))
 		}
 		if _, err := hex.DecodeString(key); err != nil {
-			t.Fatalf("key is not lowercase hex: %q", key)
+			t.Fatal("idempotency key is not lowercase hex")
 		}
 		if seen[key] {
 			t.Fatal("idempotency key repeated")
@@ -251,12 +288,40 @@ func TestSignInPersistence(t *testing.T) {
 			t.Fatalf("credential written to %s", f)
 		}
 	}
-	h.vault.unavailable = true
+	h.vault.failSet = true
 	if err := h.bridge.SignIn(); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ = h.bridge.Status(); st.Persistence != PersistenceMemory || len(h.vault.items) != 0 {
 		t.Fatalf("memory-only expected: %+v, %d items", st, len(h.vault.items))
+	}
+	h.bridge.mu.Lock()
+	refresh := h.bridge.session.token.refresh
+	h.bridge.mu.Unlock()
+	if refresh != "" {
+		t.Fatal("refresh credential remained in memory after OS vault failure")
+	}
+}
+
+func TestRefreshRotationVaultFailureRequiresReauthentication(t *testing.T) {
+	h := newHarness(t)
+	h.expires = 1
+	h.api = func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode([]any{}) }
+	h.signIn()
+	h.vault.mu.Lock()
+	h.vault.failSet = true
+	h.vault.mu.Unlock()
+	if result, _ := h.bridge.ListTriggerSources(); result.Result != ResultSignInRequired {
+		t.Fatalf("vault failure during refresh rotation returned %s", result.Result)
+	}
+	if st, _ := h.bridge.Status(); st.State != StateReauthRequired {
+		t.Fatalf("status after failed refresh-token persistence = %s", st.State)
+	}
+	h.bridge.mu.Lock()
+	refresh := h.bridge.session.token.refresh
+	h.bridge.mu.Unlock()
+	if refresh != "" {
+		t.Fatal("rotated refresh credential remained in memory after OS vault failure")
 	}
 }
 
@@ -284,7 +349,7 @@ func TestRefreshRotationAndReuseFailure(t *testing.T) {
 	}
 	for _, secret := range h.vault.items {
 		if secret != "refresh-xx" {
-			t.Fatalf("rotated credential not stored: %q", secret)
+			t.Fatal("rotated credential not stored correctly")
 		}
 	}
 	h.grantErr = true
@@ -500,4 +565,51 @@ func TestResolveKillSwitchWithoutPendingNeverMutates(t *testing.T) {
 	if err != nil || result.Result != ResultUnknown || h.posts != 0 {
 		t.Fatalf("resolve without pending = %+v, %v; posts=%d", result, err, h.posts)
 	}
+}
+
+func TestPendingMutationSurvivesBridgeRestartAndVaultFailureFailsClosed(t *testing.T) {
+	h := newHarness(t)
+	h.signIn()
+	first, err := h.bridge.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, pending, blocked := h.bridge.beginCommand(first, "trigger-source:source-1", "fingerprint-1")
+	if key == "" || pending || blocked != "" {
+		t.Fatalf("begin command failed: pending=%v blocked=%q", pending, blocked)
+	}
+
+	// A fresh Bridge represents a process restart. The connection and OS vault remain.
+	opts := h.bridge.opts
+	Shutdown(h.bridge)
+	restarted := New(opts)
+	restarted.http = h.bridgeHTTPForTest()
+	restarted.vault = h.vault
+	h.bridge = restarted
+	t.Cleanup(func() { Shutdown(restarted) })
+	session, err := restarted.current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, pending, blocked := restarted.beginCommand(session, "trigger-source:source-1", "fingerprint-1")
+	if recovered != key || !pending || blocked != "" {
+		t.Fatalf("recovered command failed: pending=%v blocked=%q", pending, blocked)
+	}
+	if _, pending, blocked = restarted.beginCommand(session, "trigger-source:source-1", "different-fingerprint"); !pending || blocked != ResultUnknown {
+		t.Fatalf("different command was not blocked: pending=%v blocked=%q", pending, blocked)
+	}
+
+	h.vault.mu.Lock()
+	h.vault.unavailable = true
+	h.vault.mu.Unlock()
+	other := "trigger-source:source-2"
+	if got, pending, blocked := restarted.beginCommand(session, other, "fingerprint-2"); got != "" || pending || blocked != ResultUnavailable {
+		t.Fatalf("vault outage must fail closed: pending=%v blocked=%q", pending, blocked)
+	}
+}
+
+func (h *harness) bridgeHTTPForTest() *http.Client {
+	roots := x509.NewCertPool()
+	roots.AddCert(h.srv.Certificate())
+	return newHTTPClient(roots)
 }

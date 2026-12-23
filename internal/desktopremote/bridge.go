@@ -36,12 +36,12 @@ type Options struct {
 
 // session — всё, что относится к одному локальному пользователю и одному подключению.
 type pendingCommand struct {
-	key         string
-	fingerprint string
+	Key         string `json:"key"`
+	Fingerprint string `json:"fingerprint"`
 }
 
-// Pending mutation keys live only in this user+connection session. They are never logged or
-// written to disk; switching user/origin/issuer drops the whole pending set.
+// Pending mutation keys are persisted only in the OS credential vault, scoped to the local
+// user and exact server connection. Request bodies and credentials are never persisted here.
 type session struct {
 	owner      string
 	conn       Connection
@@ -211,8 +211,13 @@ func (b *Bridge) SignIn() error {
 	// Прежний credential этой привязки (возможно другой учётной записи) не должен пережить новый вход.
 	key := conn.bindingKey(s.owner)
 	b.vault.Delete(key)
-	if t.refresh != "" && b.vault.Set(key, t.refresh) {
-		t.refresh = ""
+	if t.refresh != "" {
+		if b.vault.Set(key, t.refresh) {
+			t.refresh = ""
+		} else {
+			// An access token may remain usable in memory, but refresh credentials never do.
+			t.refresh = ""
+		}
 	}
 	s.token, s.reauth, s.verified = t, false, false
 	return nil
@@ -277,7 +282,7 @@ func (b *Bridge) accessToken(ctx context.Context, s *session, rejected string) (
 	key := conn.bindingKey(s.owner)
 	secret, stored := b.vault.Get(key)
 	if !stored {
-		secret = t.refresh
+		secret = ""
 	}
 	if secret == "" {
 		if t.access == "" {
@@ -305,6 +310,9 @@ func (b *Bridge) accessToken(ctx context.Context, s *session, rejected string) (
 		next.refresh = ""
 	} else {
 		b.vault.Delete(key) // старый credential после rotation непригоден
+		next = token{}
+		b.requireReauth(s)
+		return "", errReauth
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()

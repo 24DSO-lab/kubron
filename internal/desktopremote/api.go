@@ -33,7 +33,7 @@ const (
 const maxResponse = 4 << 20
 
 // newIdempotencyKey creates an opaque key for one logical mutation command.
-// The key is retained in the in-memory session until same-key readback proves an outcome.
+// The key is durably retained in the OS credential vault until same-key readback proves an outcome.
 func newIdempotencyKey() (string, error) {
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -64,17 +64,35 @@ func (b *Bridge) beginCommand(s *session, scope, fingerprint string) (string, bo
 	if s.pending == nil {
 		s.pending = make(map[string]pendingCommand)
 	}
-	if pending, ok := s.pending[scope]; ok {
-		if pending.fingerprint != fingerprint {
+	vault, ok := b.vault.(pendingVault)
+	if !ok {
+		return "", false, ResultUnavailable
+	}
+	vaultKey := pendingVaultKey(s, scope)
+	pending, exists, available := vault.LoadPending(vaultKey)
+	if !available {
+		return "", false, ResultUnavailable
+	}
+	if cached, ok := s.pending[scope]; ok {
+		pending, exists = cached, true
+	}
+	if exists {
+		s.pending[scope] = pending
+		if pending.Fingerprint != fingerprint {
 			return "", true, ResultUnknown
 		}
-		return pending.key, true, ""
+		return pending.Key, true, ""
 	}
 	key, err := newIdempotencyKey()
 	if err != nil {
 		return "", false, ResultUnavailable
 	}
-	s.pending[scope] = pendingCommand{key: key, fingerprint: fingerprint}
+	pending = pendingCommand{Key: key, Fingerprint: fingerprint}
+	// Persist before any mutation can be sent. If the OS vault is unavailable, fail closed.
+	if !vault.SavePending(vaultKey, pending) {
+		return "", false, ResultUnavailable
+	}
+	s.pending[scope] = pending
 	return key, false, ""
 }
 
@@ -85,7 +103,22 @@ func (b *Bridge) pendingCommandKey(s *session, scope, fingerprint string) (strin
 		return "", false
 	}
 	pending, ok := s.pending[scope]
-	return pending.key, ok && pending.fingerprint == fingerprint
+	if !ok {
+		vault, supported := b.vault.(pendingVault)
+		if !supported {
+			return "", false
+		}
+		var available bool
+		pending, ok, available = vault.LoadPending(pendingVaultKey(s, scope))
+		if !available || !ok {
+			return "", false
+		}
+		if s.pending == nil {
+			s.pending = make(map[string]pendingCommand)
+		}
+		s.pending[scope] = pending
+	}
+	return pending.Key, ok && pending.Fingerprint == fingerprint
 }
 
 func (b *Bridge) resolveCommand(s *session, scope, key string) {
@@ -94,9 +127,17 @@ func (b *Bridge) resolveCommand(s *session, scope, key string) {
 	if b.session != s {
 		return
 	}
-	if pending, ok := s.pending[scope]; ok && pending.key == key {
+	if pending, ok := s.pending[scope]; ok && pending.Key == key {
+		vault, supported := b.vault.(pendingVault)
+		if !supported || !vault.DeletePending(pendingVaultKey(s, scope)) {
+			return // retain the durable unresolved record if cleanup cannot be confirmed
+		}
 		delete(s.pending, scope)
 	}
+}
+
+func pendingVaultKey(s *session, scope string) string {
+	return "pending:" + digest(s.owner, s.conn.bindingKey(s.owner), scope)
 }
 
 // call выполняет один запрос к документированному маршруту Lane E.

@@ -1539,5 +1539,7 @@
   "phase6ProcessorPrincipalsRequiresDistinctServicePrincipal": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 中每个 Organization 必须使用不同的 ServicePrincipal",
   "phase6ProcessorPrincipalsMaximumOrganizations": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 最多可包含 100 个 Organization",
   "phase6ProcessorPrincipalsMustMapDistinctValidIDs": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS 必须为每个 Organization 映射不同且有效的 ServicePrincipal ID",
-  "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Phase 6 处理器授权需要 PostgreSQL identity、grants 和 Critical Audit"
+  "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Phase 6 处理器授权需要 PostgreSQL identity、grants 和 Critical Audit",
+  "osCredentialVaultUnavailable": "操作系统凭据保险库不可用",
+  "invalidPageCursor": "分页游标无效"
 }
