@@ -37,7 +37,7 @@ func (s processingSourceStub) GetSourceByKeyID(context.Context, string) (trigger
 
 type processingOutcomeStub struct {
 	outcome audit.CriticalOutcome
-	err error
+	err     error
 }
 
 func (s processingOutcomeStub) GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error) {
