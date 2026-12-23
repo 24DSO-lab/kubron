@@ -63,7 +63,6 @@ func (osVault) Delete(key string) {
 	bounded(false, func() bool { return keyring.Delete(vaultService, key) == nil })
 }
 
-
 func (osVault) LoadPending(key string) (pendingCommand, bool, bool) {
 	type result struct {
 		value string
