@@ -10,7 +10,6 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"github.com/24DSO-lab/kubron/internal/identity"
 )
 
 // The configuration DTOs are an explicit read contract. They deliberately omit
@@ -136,7 +135,39 @@ func autonomyScopeView(v autonomy.ScopeRef) autonomyScopeDTO {
 	}
 }
 
-func autonomyConstraintsView(v autonomy.AutonomyConstraintsAlias) autonomyConstraintsDTO { return autonomyConstraintsDTO{} }
+func autonomyConstraintsView(v autonomy.Constraints) autonomyConstraintsDTO {
+	out := autonomyConstraintsDTO{
+		ModeCeiling: v.ModeCeiling, MaxRisk: v.MaxRisk,
+		RequiredApprovals: append([]string{}, v.RequiredApprovals...),
+		RequireVerification: v.RequireVerification, RequireRecovery: v.RequireRecovery, RequireAudit: v.RequireAudit,
+		AllowedActions: make([]autonomyActionDTO, 0, len(v.AllowedActions)),
+		DeniedActions: make([]autonomyActionDTO, 0, len(v.DeniedActions)),
+		Budgets: make([]autonomyLegacyBudgetDTO, 0, len(v.Budgets)),
+		BudgetRules: make([]autonomyBudgetRuleDTO, 0, len(v.BudgetRules)),
+		AllowedTimeWindows: make([]autonomyLegacyWindowDTO, 0, len(v.AllowedTimeWindows)),
+		TimeWindowRules: make([]autonomyTimeWindowRuleDTO, 0, len(v.TimeWindowRules)),
+	}
+	for _, a := range v.AllowedActions { out.AllowedActions = append(out.AllowedActions, autonomyActionDTO{ID: a.ID, Version: a.Version}) }
+	for _, a := range v.DeniedActions { out.DeniedActions = append(out.DeniedActions, autonomyActionDTO{ID: a.ID, Version: a.Version}) }
+	for _, b := range v.Budgets { out.Budgets = append(out.Budgets, autonomyLegacyBudgetDTO{MaxExecutions: b.MaxExecutions, Period: b.Period, MaxConcurrent: b.MaxConcurrent}) }
+	for _, b := range v.BudgetRules {
+		out.BudgetRules = append(out.BudgetRules, autonomyBudgetRuleDTO{
+			SchemaVersion: b.SchemaVersion, ID: b.ID, Scope: autonomyScopeView(b.Scope), Dimension: b.Dimension,
+			Limit: b.Limit, Window: autonomyBudgetWindowDTO{Kind: b.Window.Kind, Duration: b.Window.Duration, CalendarUnit: b.Window.CalendarUnit, TimeZone: b.Window.TimeZone},
+			Revision: b.Revision, PolicyRef: b.PolicyRef, PolicyRevision: b.PolicyRevision, ProfileRef: b.ProfileRef,
+			ProfileRevision: b.ProfileRevision, ImpactActionID: b.ImpactContract.ActionID, ImpactVersion: b.ImpactContract.ActionVersion,
+			ImpactRevision: b.ImpactContract.Revision, ImpactUnit: b.ImpactContract.Unit, Lifecycle: b.Lifecycle,
+		})
+	}
+	for _, w := range v.AllowedTimeWindows { out.AllowedTimeWindows = append(out.AllowedTimeWindows, autonomyLegacyWindowDTO{StartMinute: w.StartMinute, EndMinute: w.EndMinute, Days: append([]time.Weekday{}, w.Days...)}) }
+	for _, w := range v.TimeWindowRules {
+		out.TimeWindowRules = append(out.TimeWindowRules, autonomyTimeWindowRuleDTO{
+			SchemaVersion: w.SchemaVersion, ID: w.ID, Revision: w.Revision, TimeZone: w.TimeZone,
+			Days: append([]time.Weekday{}, w.Days...), StartMinute: w.StartMinute, EndMinute: w.EndMinute, CrossMidnight: w.CrossMidnight,
+		})
+	}
+	return out
+}
 
 func (h *HTTPHandler) getAutonomyConfiguration(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
 	if h.autonomyConfig == nil {
@@ -204,4 +235,3 @@ func writeAutonomyConfigError(w http.ResponseWriter, err error) {
 	}
 }
 
-var _ = identity.ValidID
