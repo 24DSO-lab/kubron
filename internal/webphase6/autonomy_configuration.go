@@ -4,6 +4,8 @@
 package webphase6
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -11,6 +13,33 @@ import (
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 )
+
+const (
+	maxAutonomyConfigurationObjects = 500
+	maxAutonomyConfigurationBytes   = 1 << 20
+)
+
+var errAutonomyConfigurationTooLarge = errors.New("autonomy configuration exceeds response limits")
+
+type autonomyConfigurationResponse struct {
+	Policies []autonomyPolicyDTO  `json:"policies"`
+	Profiles []autonomyProfileDTO `json:"profiles"`
+	Bindings []autonomyBindingDTO `json:"bindings"`
+}
+
+func encodeAutonomyConfiguration(response autonomyConfigurationResponse) ([]byte, error) {
+	if len(response.Policies)+len(response.Profiles)+len(response.Bindings) > maxAutonomyConfigurationObjects {
+		return nil, errAutonomyConfigurationTooLarge
+	}
+	data, err := json.Marshal(response)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxAutonomyConfigurationBytes {
+		return nil, errAutonomyConfigurationTooLarge
+	}
+	return data, nil
+}
 
 // The configuration DTOs are an explicit read contract. They deliberately omit
 // mutation provenance actor IDs and never expose repository/domain structs directly.
@@ -196,19 +225,31 @@ func (h *HTTPHandler) getAutonomyConfiguration(w http.ResponseWriter, r *http.Re
 		includeDeactivated = value
 	}
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: h.organizationID}
-	policies, err := h.autonomyService.ListPolicies(r.Context(), owner, includeDeactivated)
+	policies, morePolicies, err := h.autonomyService.ListPoliciesBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
 	if err != nil {
 		writeAutonomyConfigError(w, err)
 		return
 	}
-	profiles, err := h.autonomyService.ListProfiles(r.Context(), owner, includeDeactivated)
+	if morePolicies {
+		writeAutonomyConfigurationLimitError(w)
+		return
+	}
+	profiles, moreProfiles, err := h.autonomyService.ListProfilesBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
 	if err != nil {
 		writeAutonomyConfigError(w, err)
 		return
 	}
-	bindings, err := h.autonomyService.ListBindings(r.Context(), owner, includeDeactivated)
+	if moreProfiles {
+		writeAutonomyConfigurationLimitError(w)
+		return
+	}
+	bindings, moreBindings, err := h.autonomyService.ListBindingsBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
 	if err != nil {
 		writeAutonomyConfigError(w, err)
+		return
+	}
+	if moreBindings || len(policies)+len(profiles)+len(bindings) > maxAutonomyConfigurationObjects {
+		writeAutonomyConfigurationLimitError(w)
 		return
 	}
 	policyViews := make([]autonomyPolicyDTO, 0, len(policies))
@@ -223,11 +264,19 @@ func (h *HTTPHandler) getAutonomyConfiguration(w http.ResponseWriter, r *http.Re
 	for _, v := range bindings {
 		bindingViews = append(bindingViews, autonomyBindingDTO{ID: v.ID, ProfileID: v.ProfileID, Scope: autonomyScopeView(v.Scope), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
 	}
-	writeAPIJSON(w, http.StatusOK, struct {
-		Policies []autonomyPolicyDTO  `json:"policies"`
-		Profiles []autonomyProfileDTO `json:"profiles"`
-		Bindings []autonomyBindingDTO `json:"bindings"`
-	}{Policies: policyViews, Profiles: profileViews, Bindings: bindingViews})
+	data, err := encodeAutonomyConfiguration(autonomyConfigurationResponse{Policies: policyViews, Profiles: profileViews, Bindings: bindingViews})
+	if err != nil {
+		writeAutonomyConfigurationLimitError(w)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func writeAutonomyConfigurationLimitError(w http.ResponseWriter) {
+	writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "Autonomy configuration exceeds the supported response limit")
 }
 
 func writeAutonomyConfigError(w http.ResponseWriter, err error) {

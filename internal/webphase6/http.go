@@ -4,6 +4,7 @@
 package webphase6
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/server"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -55,8 +57,20 @@ type HTTPHandler struct {
 	auditOrganizationID string
 	triggerManager      *trigger.RegistryManager
 	triggerBackend      *pgstore.TriggerBackend
-	runs                *pgstore.RunRepository
-	autonomyService     *autonomy.Service
+	runs                runObservationReader
+	autonomyService     autonomyConfigurationReader
+}
+
+type runObservationReader interface {
+	GetRun(context.Context, runDomain.OwnerScope, runDomain.RunID) (runDomain.Run, error)
+	ListRuns(context.Context, runDomain.OwnerScope, runDomain.RunFilter, runDomain.PageCursor, int) ([]runDomain.Run, runDomain.PageCursor, error)
+	ListSteps(context.Context, runDomain.OwnerScope, runDomain.RunID, runDomain.PageCursor, int) ([]runDomain.Step, runDomain.PageCursor, error)
+}
+
+type autonomyConfigurationReader interface {
+	ListPoliciesBounded(context.Context, autonomy.OwnerScope, bool, int) ([]autonomy.Policy, bool, error)
+	ListProfilesBounded(context.Context, autonomy.OwnerScope, bool, int) ([]autonomy.Profile, bool, error)
+	ListBindingsBounded(context.Context, autonomy.OwnerScope, bool, int) ([]autonomy.Binding, bool, error)
 }
 
 func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) *HTTPHandler {
@@ -74,7 +88,7 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	h.criticalAudit = pg.CriticalRecorder()
 	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: h.criticalAudit}
 	h.repositories = pg.AutonomyControls()
-	h.autonomyService, _ = store.NewAutonomyService(store.FromPostgres(pg), store.LocalIdentity{})
+	h.autonomyService = pg.AutonomyRepositories()
 	h.runs, _ = pg.RunRepository()
 	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)
@@ -94,7 +108,8 @@ func (h *HTTPHandler) CriticalAuditJob(logf func(string, ...any)) *jobs.Job {
 }
 
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h == nil || h.guard == nil || h.access == nil || (h.controls == nil && h.triggerManager == nil) {
+	if h == nil || h.guard == nil || h.access == nil ||
+		(h.controls == nil && h.triggerManager == nil && h.runs == nil && h.autonomyService == nil) {
 		writeAPIError(w, 503, "unavailable", "Web Runtime is not configured")
 		return
 	}

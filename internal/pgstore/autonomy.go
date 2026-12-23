@@ -337,6 +337,47 @@ func pgList[T any](ctx context.Context, s *Store, ops autonomyrepo.Ops[T], kind 
 	return out, nil
 }
 
+func pgListBounded[T any](ctx context.Context, s *Store, ops autonomyrepo.Ops[T], kind autonomyKind, o autonomy.OwnerScope, includeDeactivated bool, limit int) ([]T, bool, error) {
+	if s == nil || s.pool == nil || o.Validate() != nil || limit < 1 || limit > 10000 {
+		return nil, false, autonomy.ErrInvalid
+	}
+	_, org, team := autonomyOwnerCols(o)
+	rows, err := s.pool.Query(ctx, `
+		SELECT h.id, h.revision, h.lifecycle, r.doc
+		FROM autonomy_heads h
+		LEFT JOIN autonomy_revisions r ON r.kind = h.kind AND r.owner_org_id = h.owner_org_id
+		     AND r.owner_team_id = h.owner_team_id AND r.id = h.id AND r.revision = h.revision
+		WHERE h.kind = $1 AND h.owner_org_id = $2 AND h.owner_team_id = $3 AND ($4 OR h.lifecycle = 'active')
+		ORDER BY h.id LIMIT $5`, string(kind), org, team, includeDeactivated, limit+1)
+	if err != nil {
+		return nil, false, autonomy.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]T, 0, min(limit, 64))
+	for rows.Next() {
+		if len(out) == limit {
+			return nil, true, nil
+		}
+		var (
+			id, lc string
+			rev    int64
+			doc    []byte
+		)
+		if err := rows.Scan(&id, &rev, &lc, &doc); err != nil || doc == nil {
+			return nil, false, autonomy.ErrUnavailable
+		}
+		v, err := decodeAutonomy(ops, doc, o, id, uint64(rev), lc)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, v)
+	}
+	if rows.Err() != nil {
+		return nil, false, autonomy.ErrUnavailable
+	}
+	return out, false, nil
+}
+
 // ---------- PolicyRepository ----------
 
 // CreatePolicy реализует autonomy.PolicyRepository.
@@ -367,6 +408,11 @@ func (r *AutonomyRepositories) DeactivatePolicy(ctx context.Context, o autonomy.
 // ListPolicies возвращает текущие версии Policy owner'а, упорядоченные по ID.
 func (r *AutonomyRepositories) ListPolicies(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Policy, error) {
 	return pgList(ctx, r.s, autonomyrepo.PolicyOps, kindPolicy, o, includeDeactivated)
+}
+
+// ListPoliciesBounded reads at most limit+1 rows, returning more=true and no partial collection when the limit is exceeded.
+func (r *AutonomyRepositories) ListPoliciesBounded(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool, limit int) ([]autonomy.Policy, bool, error) {
+	return pgListBounded(ctx, r.s, autonomyrepo.PolicyOps, kindPolicy, o, includeDeactivated, limit)
 }
 
 // ---------- ProfileRepository ----------
@@ -401,6 +447,11 @@ func (r *AutonomyRepositories) ListProfiles(ctx context.Context, o autonomy.Owne
 	return pgList(ctx, r.s, autonomyrepo.ProfileOps, kindProfile, o, includeDeactivated)
 }
 
+// ListProfilesBounded reads at most limit+1 rows, returning more=true and no partial collection when the limit is exceeded.
+func (r *AutonomyRepositories) ListProfilesBounded(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool, limit int) ([]autonomy.Profile, bool, error) {
+	return pgListBounded(ctx, r.s, autonomyrepo.ProfileOps, kindProfile, o, includeDeactivated, limit)
+}
+
 // ---------- BindingRepository ----------
 
 // CreateBinding реализует autonomy.BindingRepository.
@@ -431,4 +482,9 @@ func (r *AutonomyRepositories) DeactivateBinding(ctx context.Context, o autonomy
 // ListBindings возвращает текущие версии Binding owner'а, упорядоченные по ID.
 func (r *AutonomyRepositories) ListBindings(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Binding, error) {
 	return pgList(ctx, r.s, autonomyrepo.BindingOps, kindBinding, o, includeDeactivated)
+}
+
+// ListBindingsBounded reads at most limit+1 rows, returning more=true and no partial collection when the limit is exceeded.
+func (r *AutonomyRepositories) ListBindingsBounded(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool, limit int) ([]autonomy.Binding, bool, error) {
+	return pgListBounded(ctx, r.s, autonomyrepo.BindingOps, kindBinding, o, includeDeactivated, limit)
 }

@@ -5,12 +5,38 @@ package webphase6
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 )
+
+func TestAutonomyConfigurationResponseBoundsAreAllOrError(t *testing.T) {
+	within := autonomyConfigurationResponse{Policies: make([]autonomyPolicyDTO, maxAutonomyConfigurationObjects)}
+	for i := range within.Policies {
+		within.Policies[i].ID = "policy"
+	}
+	if _, err := encodeAutonomyConfiguration(within); err != nil {
+		t.Fatalf("exact object limit rejected: %v", err)
+	}
+	within.Bindings = []autonomyBindingDTO{{ID: "binding"}}
+	if data, err := encodeAutonomyConfiguration(within); len(data) != 0 || !errors.Is(err, errAutonomyConfigurationTooLarge) {
+		t.Fatalf("over object limit returned partial response (%d bytes, %v)", len(data), err)
+	}
+
+	oversized := autonomyConfigurationResponse{Profiles: []autonomyProfileDTO{{ID: strings.Repeat("x", maxAutonomyConfigurationBytes)}}}
+	if data, err := encodeAutonomyConfiguration(oversized); len(data) != 0 || !errors.Is(err, errAutonomyConfigurationTooLarge) {
+		t.Fatalf("over byte limit returned partial response (%d bytes, %v)", len(data), err)
+	}
+
+	boundary := autonomyConfigurationResponse{Profiles: []autonomyProfileDTO{{ID: "profile-1"}}}
+	data, err := encodeAutonomyConfiguration(boundary)
+	if err != nil || len(data) == 0 || len(data) > maxAutonomyConfigurationBytes {
+		t.Fatalf("valid response = %d bytes, %v", len(data), err)
+	}
+}
 
 func TestAutonomyConfigurationDTOIncludesVersionedBudgetAndTimeWindowRules(t *testing.T) {
 	value := autonomy.Constraints{

@@ -676,3 +676,22 @@ Lane F remains **NOT READY / NOT COMPLETE**: there are no protected configuratio
 ### Integrated Go verification — 2026-12-23
 
 With Go 1.27.5 and the supplied vendor tree, `go test -mod=vendor ./...` passed across the repository and `go vet -mod=vendor ./...` passed. PostgreSQL-backed integration cases that require a live PostgreSQL 16 instance were skipped by the repository's documented test harness because no compatible server was available; this is not database integration evidence. The focused `internal/desktopremote` race test also passed. Frontend build/typecheck and Vitest remain unverified due unavailable npm dependencies.
+
+## Security closure follow-up — PR #415 review findings
+
+The recorded CI run for PR #415 at base HEAD `7de5bd94919cee044f14d455d11e81a458fc70f5` is [run 51310816771](https://github.com/24DSO-lab/kubron/actions/runs/51310816771). Its Go build/vet/test, Go race, golangci-lint and frontend test/type-check/build jobs all concluded successfully. Earlier notes below about frontend checks not being run describe local workstation limitations at that time, not the PR's CI result. This baseline does not verify the follow-up changes in this worktree.
+
+The current branch adds route-level tests around `HTTPHandler.ServeHTTP`, the production `server.Guard` Bearer/cookie boundary and `webControlsAccess`. Coverage exercises all four read routes (`GET /api/runs`, `GET /api/runs/{id}`, `GET /api/runs/{id}/steps`, and `GET /api/autonomy/configuration`) for missing/revoked Bearer credentials, inactive users, ordinary users, a ServicePrincipal identity, an active Organization Admin, and auth-store/verifier outages. It also checks fixed server tenant scope despite hostile query/header tenant values, indistinguishable 404s for unavailable Runs, cursor/filter/limit validation, allowlisted DTOs, configuration read failures, and that POST configuration has no route.
+
+The configuration read is bounded at both persistence and HTTP boundaries. PostgreSQL reads at most 501 rows per collection for the 500-object ceiling and returns no collection when the extra row proves overflow. The complete response is rejected with HTTP 503 if Policy/Profile/Binding count exceeds 500 combined or serialized JSON exceeds 1 MiB. No partial configuration is returned. `internal/pgstore` has boundary tests for exactly-at-limit and over-limit reads; `internal/webphase6` covers object-count and encoded-byte limits.
+
+Native OS vault integration coverage is opt-in and uses the real `go-keyring` backend, with no fallback. Run on a logged-in host with its native vault available:
+
+```powershell
+$env:KUBRON_TEST_OS_VAULT = '1'
+go test -count=1 -run '^TestOSCredentialVaultIntegration' ./internal/desktopremote
+```
+
+Run the same command on Windows with an interactive user profile and Credential Manager available, on macOS with the login Keychain unlocked, and on Linux with an unlocked Secret Service session and working D-Bus. Headless CI must leave the variable unset; those skipped tests are not integration evidence. This workspace is Windows. A platform result is reportable only after the opt-in command actually passes. Existing deterministic package tests still cover vault failure, no plaintext refresh persistence, pending-key recovery, conflicting-mutation blocking, and omission of request/access/refresh secrets from pending metadata.
+
+Organization-owned Runs, Steps and Policy/Profile/Binding visibility remain the only exposed scopes. Team-owned visibility is not implemented. Configuration mutation routes do not exist. Production ReceiptProcessor, Trigger ingress and Inbox worker remain disabled because no accepted background-ServicePrincipal contract satisfies `RequiredLocalPermissions: operate`; ADR-0077 remains Proposed and the production Action allowlist remains empty. No migration or CI workflow changes were made.

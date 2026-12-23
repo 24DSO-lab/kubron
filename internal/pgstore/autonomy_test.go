@@ -49,7 +49,7 @@ func TestAutonomyRepositoriesContract(t *testing.T) {
 	})
 }
 
-// Данные переживают переоткрытие хранилища, включая историю и tombstone'ы.
+// Р”Р°РЅРЅС‹Рµ РїРµСЂРµР¶РёРІР°СЋС‚ РїРµСЂРµРѕС‚РєСЂС‹С‚РёРµ С…СЂР°РЅРёР»РёС‰Р°, РІРєР»СЋС‡Р°СЏ РёСЃС‚РѕСЂРёСЋ Рё tombstone'С‹.
 func TestAutonomyRepositoriesSurviveReopen(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
@@ -82,6 +82,53 @@ func TestAutonomyRepositoriesSurviveReopen(t *testing.T) {
 	rev1, err := r2.GetProfileRevision(ctx, auOrgA, "pr1", 1)
 	if err != nil || rev1.Constraints.RequireAudit || rev1.Constraints.AllowedActions == nil {
 		t.Fatalf("revision 1 after reopen: %+v, %v", rev1, err)
+	}
+}
+
+func TestAutonomyRepositoriesBoundedListsReturnCompleteCollectionsOnly(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("autonomy-bounded-list"))
+	r := s.AutonomyRepositories()
+	ctx := context.Background()
+	for i := 1; i <= 3; i++ {
+		id := "pr" + string(rune('0'+i))
+		if err := r.CreateProfile(ctx, auProfile(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 3; i++ {
+		id := "bd" + string(rune('0'+i))
+		if err := r.CreateBinding(ctx, auBinding(id, "pr1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i <= 3; i++ {
+		id := "po" + string(rune('0'+i))
+		value := autonomy.Policy{
+			ID: id, Owner: auOrgA, Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: auOrgA.OrganizationID},
+			Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe, AllowedActions: []autonomy.ActionRef{}},
+			Revision:    1, Lifecycle: autonomy.Active, Provenance: auProv(),
+		}
+		if err := r.CreatePolicy(ctx, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	profiles, moreProfiles, err := r.ListProfilesBounded(ctx, auOrgA, false, 2)
+	if err != nil || len(profiles) != 0 || !moreProfiles {
+		t.Fatalf("over-limit profiles = %d, more=%t, err=%v; partial data must be suppressed", len(profiles), moreProfiles, err)
+	}
+	profiles, moreProfiles, err = r.ListProfilesBounded(ctx, auOrgA, false, 3)
+	if err != nil || len(profiles) != 3 || moreProfiles {
+		t.Fatalf("at-limit profiles = %d, more=%t, err=%v", len(profiles), moreProfiles, err)
+	}
+	bindings, moreBindings, err := r.ListBindingsBounded(ctx, auOrgA, false, 2)
+	if err != nil || len(bindings) != 0 || !moreBindings {
+		t.Fatalf("over-limit bindings = %d, more=%t, err=%v", len(bindings), moreBindings, err)
+	}
+	policies, morePolicies, err := r.ListPoliciesBounded(ctx, auOrgA, false, 2)
+	if err != nil || len(policies) != 0 || !morePolicies {
+		t.Fatalf("over-limit policies = %d, more=%t, err=%v", len(policies), morePolicies, err)
 	}
 }
 
@@ -167,8 +214,8 @@ func TestAutonomyRepositoriesDoNotLeakDriverErrors(t *testing.T) {
 	}
 }
 
-// Создание Binding и деактивация его Profile взаимно исключаются: после коммита деактивации новый Binding на этот
-// Profile не появляется, а уже созданный остаётся читаемым и ссылается на существующий Profile.
+// РЎРѕР·РґР°РЅРёРµ Binding Рё РґРµР°РєС‚РёРІР°С†РёСЏ РµРіРѕ Profile РІР·Р°РёРјРЅРѕ РёСЃРєР»СЋС‡Р°СЋС‚СЃСЏ: РїРѕСЃР»Рµ РєРѕРјРјРёС‚Р° РґРµР°РєС‚РёРІР°С†РёРё РЅРѕРІС‹Р№ Binding РЅР° СЌС‚РѕС‚
+// Profile РЅРµ РїРѕСЏРІР»СЏРµС‚СЃСЏ, Р° СѓР¶Рµ СЃРѕР·РґР°РЅРЅС‹Р№ РѕСЃС‚Р°С‘С‚СЃСЏ С‡РёС‚Р°РµРјС‹Рј Рё СЃСЃС‹Р»Р°РµС‚СЃСЏ РЅР° СЃСѓС‰РµСЃС‚РІСѓСЋС‰РёР№ Profile.
 func TestAutonomyBindingVersusProfileDeactivation(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
@@ -203,7 +250,7 @@ func TestAutonomyBindingVersusProfileDeactivation(t *testing.T) {
 				t.Fatalf("round %d: binding %d: %v", round, i, err)
 			}
 		}
-		// После коммита деактивации новый Binding на Profile невозможен.
+		// РџРѕСЃР»Рµ РєРѕРјРјРёС‚Р° РґРµР°РєС‚РёРІР°С†РёРё РЅРѕРІС‹Р№ Binding РЅР° Profile РЅРµРІРѕР·РјРѕР¶РµРЅ.
 		if err := r.CreateBinding(ctx, auBinding("late", "pr1")); !errors.Is(err, autonomy.ErrNotFound) {
 			t.Fatalf("round %d: late binding = %v, want not_found", round, err)
 		}
