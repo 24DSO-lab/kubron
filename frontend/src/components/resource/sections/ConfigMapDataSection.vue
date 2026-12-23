@@ -31,7 +31,7 @@ import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 // Configure Monaco web workers
 if (typeof window !== 'undefined') {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any — MonacoEnvironment не типизировано в standard TS
-  ;(window as Record<string, unknown>).MonacoEnvironment = {
+  ;(window as unknown as Record<string, unknown>).MonacoEnvironment = {
     getWorker: function (_moduleId: string, _label: string) {
       return new editorWorker()
     }

@@ -1543,5 +1543,7 @@
   "osCredentialVaultUnavailable": "хранилище учётных данных операционной системы недоступно",
   "invalidPageCursor": "некорректный курсор страницы",
   "autonomousProcessingTrustedAuthUnavailable": "автономная обработка: недоступен доверенный компонент авторизации или критически важный модуль аудита",
-  "autonomousServicesTrustedDepsRequired": "автономные сервисы: требуются доверенные зависимости производства"
+  "autonomousServicesTrustedDepsRequired": "автономные сервисы: требуются доверенные зависимости производства",
+  "phase6DispatchCompositionAcceptsOneAutonomousDependencySet": "Состав фазы 6 принимает один автономный набор зависимостей",
+  "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "Состав фазы 6 требует каталог, брокер, идентификаторы выполнения и идентификатор развёртывания"
 }

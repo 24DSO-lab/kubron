@@ -12,7 +12,7 @@ export const nsCol: ColumnDef<ItemLike> = { key: 'metadata.namespace', label: 'c
 export const flatNameCol: ColumnDef<ItemLike> = { key: 'name', label: 'common.name', className: 'resource-name' }
 export const flatNsCol: ColumnDef<ItemLike> = { key: 'namespace', label: 'common.namespace', className: 'ns-label' }
 
-export const ageCol: ColumnDef<ItemLike> = { key: 'age', label: 'common.age', sortValue: r => ageToMinutes(r.age) }
+export const ageCol: ColumnDef<ItemLike> = { key: 'age', label: 'common.age', sortValue: r => ageToMinutes(r.age ?? '') }
 
 // ─── Controlled By / Managed by ───
 // Бэкенд отдаёт оба поля строкой "Kind/name" (controlledBy — владелец из ownerReferences,

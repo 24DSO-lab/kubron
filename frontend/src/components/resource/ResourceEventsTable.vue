@@ -53,7 +53,7 @@ async function load() {
   const ns = props.resource?.namespace ?? ''
   if (!ns && !props.resource?.name) return
   try {
-    const all = ((await callApp('GetEvents', ns)) as { name: string; namespace: string; involvedKind: string; involvedName: string; type?: string; reason?: string; message?: string; count?: number; age?: string }[]) ?? []
+    const all = ((await callApp('GetEvents', [ns])) as { name: string; namespace: string; involvedKind: string; involvedName: string; type?: string; reason?: string; message?: string; count?: number; age?: string }[]) ?? []
     const name = props.resource?.name ?? ''
     const kind = props.resource?._kind ?? ''
     const filtered = all.filter((e: { name: string; namespace: string; involvedKind: string; involvedName: string; type?: string; reason?: string; message?: string; count?: number; age?: string }) => {

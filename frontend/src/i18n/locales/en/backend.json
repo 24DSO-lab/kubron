@@ -1543,5 +1543,7 @@
   "osCredentialVaultUnavailable": "OS credential vault unavailable",
   "invalidPageCursor": "invalid page cursor",
   "autonomousProcessingTrustedAuthUnavailable": "autonomous processing: trusted authorization or critical audit reader unavailable",
-  "autonomousServicesTrustedDepsRequired": "autonomous services: trusted production dependencies are required"
+  "autonomousServicesTrustedDepsRequired": "autonomous services: trusted production dependencies are required",
+  "phase6DispatchCompositionAcceptsOneAutonomousDependencySet": "Phase 6 dispatch composition accepts one autonomous dependency set",
+  "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "Phase 6 evidence composition requires catalog, broker, execution identities and deployment identity"
 }

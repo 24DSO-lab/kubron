@@ -37,7 +37,7 @@ end-to-end проверки отказов по identity/target и интегр�
   E2E web / PostgreSQL teams / HA. DCO — skipped (не fork).
 - CodeQL: 51357692619 (кандидат) — success. Credential integration (Keycloak): 51355278046 (PR head) — success.
 - Логи jobs из среды приёмки недоступны: число пропущенных внутри jobs тестов не проверено.
-- Fuzz: nightly-цели есть только для `diagnose` и `baseline`; fuzz/property-целей Phase 6 не найдено.
+- Fuzz: `FuzzReceiptDigestProperties` зарегистрирован в `.github/workflows/fuzz.yml` и прошёл пользовательский 30s прогон: 1,920,256 executions, ошибок нет. Первоначальный тестовый сбой на длинном lease owner исправлен; найденный input сохранён в corpus. Nightly CI execution на candidate SHA не подтверждён.
 
 ## Локальные прогоны (вспомогательные, не evidence для SHA)
 
@@ -61,7 +61,7 @@ PostgreSQL 16 установлен из репозитория Ubuntu.
 | Пункт | Статус | Основание |
 |---|---|---|
 | 1 GuardDispatchTx в одной tx со Step marker | подтверждён (код, тест) | `pgstore/run_dispatch_boundary.go` `commitOnce`; `TestDispatchBoundaryDeniesAndRollsBackEverything` |
-| 2 порядок advisory locks, отсутствующие строки | отсутствующие строки и обе race-очередности проверены для каждого из четырёх applicable Kill Switch scopes; reverse-input combined-scope lock test добавлен и ждёт пользовательского прогона | `autonomy_controls.go`, `TestEnableRacesDispatchBoundaryInBothOrders`, `TestObserveControlsUsesCanonicalCombinedScopeLockOrder` |
+| 2 порядок advisory locks, отсутствующие строки | проверены обе race-очередности для каждого из четырёх applicable scopes, отсутствующие scope rows и reverse-input locking всех scopes на независимых connections | `autonomy_controls.go`, `TestEnableRacesDispatchBoundaryInBothOrders`, `TestObserveControlsUsesCanonicalCombinedScopeLockOrder` |
 | 3 DispatchFacts только из server records | частично; для Autonomous положительный путь не работает (B2) | `webphase6/dispatch.go`, `dispatch_trust.go` |
 | 4 audit trust из server config | подтверждён (код, тест) | `main.go`, `TestGlobalKillSwitchDisableIsBoundToTrustedAuditOrganization` |
 | 5 disable без подтверждённого audit блокирует | по тестам | `TestDispatchBoundaryRequiresConfirmedDisableAudit` |
@@ -71,7 +71,7 @@ PostgreSQL 16 установлен из репозитория Ubuntu.
 | 9 гонки Kill Switch на независимых соединениях | по тестам для всех четырёх applicable scopes в table-driven race test; deployment-wide visibility отдельно | `TestEnableRacesDispatchBoundaryInBothOrders`, `TestKillSwitchIsSharedBetweenWebRuntimeInstances` |
 | 10 preflight не bearer | подтверждён (код) | boundary повторно вызывает `GuardDispatchTx` |
 
-**Gate §2 в целом не закрыт**: пункт 2 ждёт результата combined-scope lock test, пункт 3 не закрыт из-за production Action allowlist и отсутствующего работающего Autonomous positive path.
+**Gate §2 в целом не закрыт**: пункт 3 не закрыт из-за production Action allowlist и отсутствующего работающего Autonomous positive path.
 
 Revision-fence coverage matrix (database facts only):
 
@@ -122,7 +122,7 @@ macOS/Linux OS vault не проверены; CI-доказательство е
 1. Выполнить integration/security сценарии на текущем candidate с явной конфигурацией processor principals и PostgreSQL; проверить принятие receipt, стабильный Plan/Run handoff и все отказные пути.
 2. Принять или отклонить ADR-0077 отдельным архитектурным решением.
 3. Запустить Firefox/CSP и полный CI на новом чистом candidate SHA (`workflow_dispatch`).
-4. Добавить fuzz/property-цели Phase 6 и полную матрицу writers revision vector.
+4. Выполнить Phase 6 fuzz/property-цели на CI и проверить полную матрицу writers revision vector.
 5. Обновить `vendor.tar.gz` под текущий `go.mod`.
 6. Провести независимый security review и повторить непроверенные пункты.
 
@@ -131,8 +131,12 @@ macOS/Linux OS vault не проверены; CI-доказательство е
 
 Добавлены `AutonomousReceiptProcessor` (`internal/webphase6/receipt_processor.go`) и app-композиция Plan/Run services (`internal/app/web_run_identity.go`). При явно заданном `Phase6ProcessorPrincipals` main строит plan-bound target reader/resolver и PostgreSQL processing verifier. Handoff принимает только внутренний `trigger.ProcessingContext`, сверяет tenant/source/mapping/receipt digest/fencing epoch и processor principal, затем вызывает существующие Autonomous Plan и Run services со стабильным tenant-bound idempotency key. Он не получает Runner или Action adapter и не строит facts из trigger payload.
 
+Добавлен positive orchestration test `TestAutonomousReceiptProcessorHandsVerifiedReceiptToPlanAndRun`: валидирует digest-covered Autonomous Plan fixture и проверяет передачи verified receipt, processor identity, Plan digest и tenant-scoped idempotency key между Processor/Plan/Run boundaries. Это тест orchestration с service doubles, не PostgreSQL integration test; B1 остаётся открытым до реального receipt→Plan→Run прогона на PostgreSQL.
+
 Добавлены unit tests для обязательности dependencies, отказа на пустом контексте и tenant-scoped idempotency key в `internal/webphase6/receipt_processor_test.go`. Первые прогоны выявили Windows `TempDir` cleanup из-за незакрытых File Critical Audit journal/process-lock handles. Добавлены закрытие cached File recorder в App shutdown и cleanup runtime fixtures. Итоговый пользовательский прогон `internal/app` прошёл.
 
 Добавлены `PostgresAutonomousEvidenceSource`, повторная сверка receipt/Plan/Source/target/policy/identity/budget/time-window provenance и точный read-only scale preflight. `RolloutRepository.StopState` читает revision-bound durable StopCriteria latch под rollout advisory lock. При явно настроенных `Phase6ProcessorPrincipals` `NewRunRuntimeComposition` собирает эти providers; ошибка/неполная зависимость блокирует запуск, пустая конфигурация оставляет source nil и ingress/worker выключенными. Production Action allowlist не менялась и остаётся пустой, поэтому SecurityGate не может разрешить dispatch к Runner.
 
 Пользователь подтвердил на рабочем дереве, основанном на кодовом HEAD `8665844c`: `go test ./internal/webphase6 ./internal/pgstore/... ./internal/app ./cmd/kubron-server` — все пакеты `ok` (в том запуске `pgstore` был cached). После добавления проверки отклонения устаревшей StopCriteria revision пользователь отдельно выполнил `go test ./internal/pgstore/...`; пакет прошёл (`14.221s`). Также ранее прошёл `go test ./internal/webphase6 ./internal/run ./internal/trigger ./internal/app ./cmd/kubron-server`. Эти локальные package runs не заменяют полный CI, race, отдельную concurrency-матрицу или независимый security review. На момент этой записи остаются незакоммиченные правки отчёта, acceptance tests и пользовательские frontend файлы.
+
+После этого пользователь выполнил `go test ./internal/pgstore/...` на дереве с revision-writer dispatch matrix и combined-scope lock-order test — пакет прошёл (`3.434s`). `go test ./internal/trigger` прошёл, затем `go test ./internal/trigger -fuzz FuzzReceiptDigestProperties -fuzztime=30s` прошёл с 1,920,256 executions. Эти прогоны подтверждают локальные пакеты/цель fuzz на рабочем дереве, не создают integrated candidate SHA и не закрывают CI, внешнюю Action acceptance или независимый security sign-off.

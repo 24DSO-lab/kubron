@@ -361,9 +361,9 @@ watch(() => props.items.length, n => { if (n > 0 && !fixed.value) freeze() })
 // ─── Ячейки ───
 
 function getCellValue(item: ItemLike, key: string): string {
-  let value: unknown = item
-  for (const k of key.split('.')) value = value?.[k]
-  return value ?? '—'
+  let value: Record<string, unknown> | null = item as Record<string, unknown> | null
+  for (const k of key.split('.')) value = value?.[k] as Record<string, unknown> | null
+  return value == null ? '—' : String(value)
 }
 const cellValue = (col: ColumnDef, item: ItemLike) => (col.formatter ? col.formatter(item) : getCellValue(item, col.key))
 const cellStyle = (col: ColumnDef, item: ItemLike) => (col.colorFn ? { color: col.colorFn(item) } : {})
