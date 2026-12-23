@@ -107,19 +107,36 @@ kubectl apply --server-side --force-conflicts -n argocd \
 kubectl wait --for=condition=Available deployments --all -n argocd --timeout=360s
 kubectl rollout status statefulset/argocd-application-controller -n argocd --timeout=360s
 
-echo "Configuring Argo CD demo access..."
+echo "Configuring Argo CD for Kubron..."
 curl --connect-timeout 15 --max-time 180 -fsSLo "$WORK/argocd" \
   "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
 chmod 0755 "$WORK/argocd"
-ARGOCD_HASH="$(printf '%s' 'KubronArgoCD2026!' | "$WORK/argocd" account bcrypt)"
-kubectl -n argocd patch configmap argocd-cm --type merge \
+
+# The demo password is used only when a visitor creates an Argo CD API token
+# from Kubron. Pass it as a flag: the CLI's interactive prompt can fail with
+# EOF in Killercoda's non-interactive setup process.
+ARGOCD_ADMIN_PASSWORD='KubronArgoCD2026!'
+ARGOCD_HASH="$("$WORK/argocd" account bcrypt --password "$ARGOCD_ADMIN_PASSWORD")"
+[ -n "$ARGOCD_HASH" ] || fail "Argo CD did not generate an admin password hash"
+kubectl -n argocd patch configmap argocd-cmd-params-cm --type merge \
   -p '{"data":{"server.insecure":"true"}}'
 kubectl -n argocd patch secret argocd-secret --type merge \
   -p "{\"stringData\":{\"admin.password\":\"$ARGOCD_HASH\",\"admin.passwordMtime\":\"$(date -u +%FT%T%Z)\"}}"
-unset ARGOCD_HASH
+unset ARGOCD_HASH ARGOCD_ADMIN_PASSWORD
 kubectl -n argocd delete secret argocd-initial-admin-secret --ignore-not-found
 kubectl -n argocd rollout restart deployment/argocd-server
 kubectl rollout status deployment/argocd-server -n argocd --timeout=180s
+
+# Kubron discovers argocd-server and opens its own authenticated Kubernetes
+# port-forward/proxy. Do not expose Argo CD on a separate Killercoda host port.
+ARGOCD_ENDPOINTS="$(kubectl -n argocd get endpoints argocd-server \
+  -o jsonpath='{.subsets[*].addresses[*].ip}')"
+[ -n "$ARGOCD_ENDPOINTS" ] || fail "Argo CD service has no ready endpoints"
+for permission in "get services" "list services" "get pods" "list pods" "create pods/portforward" "get configmaps"; do
+  if ! kubectl auth can-i $permission --as="$KUBRON_SA" -n argocd | grep -qx yes; then
+    fail "Kubron ServiceAccount cannot $permission in namespace argocd"
+  fi
+done
 
 echo "Registering the GitOps guestbook example..."
 kubectl apply -f "$WORK/argocd-application.yaml"
@@ -135,26 +152,15 @@ echo "Opening the Killercoda traffic ports..."
 nohup kubectl port-forward --address 0.0.0.0 -n kubron service/kubron 8080:80 \
   > "$WORK/kubron-port-forward.log" 2>&1 < /dev/null &
 echo "$!" > "$WORK/kubron-port-forward.pid"
-nohup kubectl port-forward --address 0.0.0.0 -n argocd service/argocd-server 8081:80 \
-  > "$WORK/argocd-port-forward.log" 2>&1 < /dev/null &
-echo "$!" > "$WORK/argocd-port-forward.pid"
-
 kubron_ready=false
-argocd_ready=false
 for attempt in $(seq 1 60); do
-  if [ "$kubron_ready" = false ] && curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+  if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
     kubron_ready=true
-  fi
-  if [ "$argocd_ready" = false ] && curl -fsS http://127.0.0.1:8081/healthz >/dev/null 2>&1; then
-    argocd_ready=true
-  fi
-  if [ "$kubron_ready" = true ] && [ "$argocd_ready" = true ]; then
     break
   fi
   sleep 2
 done
 [ "$kubron_ready" = true ] || { cat "$WORK/kubron-port-forward.log" >&2; fail "Kubron HTTP endpoint did not become ready"; }
-[ "$argocd_ready" = true ] || { cat "$WORK/argocd-port-forward.log" >&2; fail "Argo CD HTTP endpoint did not become ready"; }
 
 echo "Creating sample teams, users, and registering the live cluster..."
 python3 "$WORK/bootstrap.py" "$WORK/admin-password"
