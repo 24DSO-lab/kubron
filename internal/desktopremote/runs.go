@@ -74,7 +74,7 @@ func validRunView(v RunView) bool {
 		!v.CreatedAt.IsZero() && !v.UpdatedAt.IsZero() && v.Succeeded >= 0 && v.Failed >= 0 && v.Blocked >= 0 && v.Unknown >= 0
 }
 func validStepView(v StepView, runID string) bool {
-	return identity.ValidID(v.StepID) && v.RunID == runID && v.Ordinal > 0 && v.ActionID != "" && v.ActionVersion > 0 &&
+	return identity.ValidID(v.StepID) && v.RunID == runID && v.ActionID != "" && v.ActionVersion > 0 &&
 		validStepObservationState(v.State) && v.Version > 0 && !v.CreatedAt.IsZero() && !v.UpdatedAt.IsZero()
 }
 func validRunObservationState(state string) bool {
