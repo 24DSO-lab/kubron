@@ -20,6 +20,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/server"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -55,6 +57,7 @@ type HTTPHandler struct {
 	auditOrganizationID string
 	triggerManager      *trigger.RegistryManager
 	triggerBackend      *pgstore.TriggerBackend
+	runs                *pgstore.RunRepository
 }
 
 func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) *HTTPHandler {
@@ -72,6 +75,7 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	h.criticalAudit = pg.CriticalRecorder()
 	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: h.criticalAudit}
 	h.repositories = pg.AutonomyControls()
+	h.runs, _ = pg.RunRepository()
 	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)
 	}
@@ -119,6 +123,20 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: session.UserID}
 	switch {
+	case r.URL.Path == "/api/runs":
+		if mutating {
+			w.Header().Set("Allow", "GET")
+			writeAPIError(w, 405, "method_not_allowed", "method not allowed")
+		} else {
+			h.listRuns(w, r, actor)
+		}
+	case strings.HasPrefix(r.URL.Path, "/api/runs/"):
+		if mutating {
+			w.Header().Set("Allow", "GET")
+			writeAPIError(w, 405, "method_not_allowed", "method not allowed")
+		} else {
+			h.getRunResource(w, r, actor)
+		}
 	case r.URL.Path == "/api/triggers/sources":
 		if mutating {
 			h.putTriggerSource(w, r, session)
