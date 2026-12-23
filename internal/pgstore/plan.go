@@ -62,21 +62,42 @@ func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.Ow
 }
 
 // validateInitiatorAccessUnlessAutonomous applies the local-user initiator re-check to interactive
-// Plans only. An Autonomous Plan has no interactive initiator (its Initiator is the trigger
-// processor principal); its principals, execution identity and grants are verified by the vector
-// validation above and by the Autonomous SecurityGate, never by a user lookup.
+// Plans. An Autonomous Plan has no interactive initiator (its Initiator is the trigger processor
+// principal) and is never checked by a user lookup; instead its Actions must require no local
+// permission at all.
 func (r *PlanRepository) validateInitiatorAccessUnlessAutonomous(ctx context.Context, tx pgx.Tx, p plan.Plan) error {
 	if p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
-		return nil
+		return validateAutonomousLocalPermissions(p, r.actionPermissions)
 	}
 	return validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions)
+}
+
+// validateAutonomousLocalPermissions denies every Action for which the Catalog requires a local
+// permission. Local permissions are roles of local users (and their Team membership); the model has
+// no way to grant or check one for a ServicePrincipal (ADR-0077). An Action Grant is a separate
+// constraint and never satisfies it.
+func validateAutonomousLocalPermissions(p plan.Plan, perms PlanActionPermissions) error {
+	if perms == nil {
+		return plan.ErrUnavailable
+	}
+	for _, action := range p.Payload.Operation.Actions {
+		required, err := perms(p.Payload.Operation.Operation.ID, p.Payload.Operation.Operation.Version,
+			action.Action.ID, action.Action.Version)
+		if err != nil {
+			return plan.ErrUnavailable
+		}
+		if len(required) != 0 {
+			return plan.ErrForbidden
+		}
+	}
+	return nil
 }
 
 // ValidateForExecutionTx is ValidateForExecution inside a caller-owned transaction. It opens no
 // nested transaction and takes no locks of its own: the caller must already hold the
 // Organization revision fence FOR SHARE so that every fact it reads stays unchanged until commit.
 // The local-user initiator access check applies only to interactive Plans: an Autonomous Plan has
-// no interactive initiator, and its principals are verified by the Autonomous SecurityGate.
+// no interactive initiator, and is denied if any Action requires a local permission.
 func (r *PlanRepository) ValidateForExecutionTx(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
 	if r == nil || r.s == nil || tx == nil || r.catalogVersion == "" || r.actionFactsResolver == nil ||
 		owner.Validate() != nil || !p.Owner.Equal(owner) || p.Validate() != nil {
@@ -1612,6 +1633,11 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 	}
 	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return plan.CommitReceipt{}, err
+	}
+	if processing != nil {
+		if err = validateAutonomousLocalPermissions(req.Plan, r.actionPermissions); err != nil {
+			return plan.CommitReceipt{}, err
+		}
 	}
 	if err = validatePlanTargetSnapshot(ctx, tx, req.Owner, req.Plan); err != nil {
 		return plan.CommitReceipt{}, err

@@ -164,3 +164,15 @@ func TestNewWebPlanBoundRunRuntimeUsesOnlyTheTestRegistrySeam(t *testing.T) {
 		t.Fatal("test composition must not mutate the empty production registry")
 	}
 }
+
+func TestNewWebAutonomousFactsResolverComposesOnPostgres(t *testing.T) {
+	t.Parallel()
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver, err := NewWebAutonomousFactsResolver(rrPostgres(t), catalog, "deploy-1")
+	if err != nil || resolver == nil {
+		t.Fatalf("compose autonomous facts resolver: %v", err)
+	}
+}

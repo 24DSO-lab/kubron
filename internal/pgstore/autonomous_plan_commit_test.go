@@ -5,7 +5,6 @@ package pgstore
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -101,6 +100,7 @@ type autoFacts struct {
 	calls       atomic.Int32
 	uid         string
 	budgetRules []autonomy.BudgetRule
+	execution   sourceExecution
 	// tamper lets a test make the resolver return facts that do not restate the context.
 	tamper func(*plan.AutonomousPlanFacts)
 }
@@ -134,7 +134,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 	if err := f.s.pool.QueryRow(ctx, `SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, f.owner.OrganizationID).Scan(&fence); err != nil {
 		return plan.AutonomousPlanFacts{}, err
 	}
-	revisions := f.base.Revisions
+	revisions := f.execution.apply(f.base.Revisions)
 	revisions.FenceRevision = fence
 	action := f.base.Operation.Actions[0]
 	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "attempts", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: f.owner.OrganizationID},
@@ -159,12 +159,8 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 		return plan.AutonomousPlanFacts{}, err
 	}
 	target := autonomy.TargetRef{ClusterID: f.base.Identities[0].ClusterID, APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: f.uid}
-	identityRef := base64.RawStdEncoding.EncodeToString([]byte(string(r.SourcePrincipal.Kind) + "\x00" + r.SourcePrincipal.ID))
-	executionIdentity := plan.IdentityBinding{Kind: plan.IdentityBindingTechnical, PrincipalRef: identityRef,
-		PrincipalRevision: 1, CredentialBindingRef: "source-binding", CredentialBindingRevision: 1,
-		CredentialVersion: 1, ClusterID: f.base.Identities[0].ClusterID}
 	facts := plan.AutonomousPlanFacts{
-		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: f.owner, Target: f.base.Target, Identities: []plan.IdentityBinding{executionIdentity},
+		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: f.owner, Target: f.base.Target, Identities: []plan.IdentityBinding{f.execution.identity},
 			Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: req.Processor.Kind, ID: req.Processor.ID}, TriggerKind: plan.TriggerKindAutonomous, TriggerRef: r.TriggerID, CreatedAt: now},
 			Revisions:  revisions, Policy: policy, Approvals: f.base.Approvals, Expiry: f.base.Expiry,
 			Autonomous: &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,
@@ -234,7 +230,8 @@ func newAutoEnvLease(t *testing.T, id string, lease time.Duration) *autoEnv {
 		ID: base.Payload.Policy.PolicyRef, Owner: orgOwner, Scope: pgPlanActionScope(owner, "uid-plan-"+id),
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Autonomous}, Revision: 1, Lifecycle: autonomy.Active,
 		Provenance: pgPlanAutonomyProvenance(time.Now().UTC().Truncate(time.Microsecond))})
-	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-plan-" + id}
+	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-plan-" + id,
+		execution: pgSeedSourceExecution(t, s, source.Principal)}
 	svc, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{Drafts: drafts, Commits: repo, AutonomousCommits: repo,
 		Catalog: autoCatalog{version: base.Payload.CatalogVersion}, Targets: autoTargetResolver{exact: exactTarget},
 		Facts: facts, ProcessingAuthorization: allowProcessingEvaluator{},

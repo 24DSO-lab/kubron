@@ -1225,3 +1225,7 @@ Lane D0 является обязательным integration gate после п
 9. **Production safety.** Production Action allowlist остаётся пустой. D0 не включает production execution, не меняет manual Phase 5 CreateRun и не переносит SQL proposals в active migrations.
 
 D0 acceptance обязателен: Lane D implementation не начинается до merge D0, фиксации точных A/B/C interface signatures и независимого review transaction/lock ordering.
+
+## 17. Autonomous local permissions (ADR-0077, Proposed)
+
+An Action Grant never satisfies `RequiredLocalPermissions`. No ServicePrincipal local-permission model exists, so plan facts resolution, Plan commit, Run creation and dispatch all deny such Actions. Run creation must also repeat the execution-time revalidation of every fact bound to the Plan. Ingress and the Inbox worker stay disabled until a production `ReceiptProcessor` and an Autonomous evidence source exist.

@@ -1280,3 +1280,14 @@ The architect approved using the Source ServicePrincipal as the execution identi
 | Contract tests | Tests cover successful Source-principal identity/Grant/credential resolution, absent/revoked Action Grant, absent/mismatched binding or credential, Organization mismatch, Processor/Source separation, and immutable Plan identity binding. | Full PostgreSQL receipt-to-Plan-to-Run composition and HA race tests remain required before enabling ingestion. |
 
 The resolver does not use the Processor or initiating user as an Action credential fallback. It also does not treat an Action Grant as a substitute for any separate interactive local-permission requirement: such Actions remain denied until the existing authorization model can prove that constraint for a ServicePrincipal. The production Action allowlist remains empty, and no migration was added.
+
+## Audit update — local permissions and revalidation (2026-12-23)
+
+- `CommitAutonomousPlan`, Run creation and the dispatch boundary now deny Autonomous Plans whose Actions require a local permission (ADR-0077, Proposed). Before this, only the facts resolver did.
+- Run creation now repeats the execution-time revalidation (identity, Action Grant, credential, policy, target) in its own transaction.
+- The facts resolver uses `ValidateCommitAction` and reads Autonomy facts through `store.NewAutonomyService`.
+- **No Action can currently pass the resolver:** the only Plan-eligible mutating Action requires `operate`. Its success path is unreachable and therefore not covered end to end.
+- Dynamic mapping stays impossible: neither Receipt nor Envelope retains the payload.
+- **Not wired into a production processing path:** `AutonomousWebFactsResolver`, `AutonomousTargetResolver`, `PostgresAutonomousProcessingVerifier`, `AutonomousService`, `AutonomousRunService`. There is no production `ReceiptProcessor`; `AutonomousEvidence` is nil; SecurityGate admits no other mutating Action than scale. Trigger ingress and the Inbox worker stay disabled.
+- Known gap for the future processor: the preflight verifier does not check the processor identity's Critical Audit outcome itself (the Run creation transaction does).
+- The production Action allowlist is empty. No migration was added.

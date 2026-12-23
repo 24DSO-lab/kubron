@@ -116,6 +116,12 @@ func autonomousExecutionFixture(t *testing.T, grant bool, credentialMode string)
 	if credentialMode == "binding-mismatch" {
 		backend.binding.ID = "other-binding"
 	}
+	if credentialMode == "binding-other-principal" {
+		backend.binding.Principal = identity.PrincipalRef{Kind: identity.PrincipalService, ID: "processor", OrgID: "org-1"}
+	}
+	if credentialMode == "identity-disabled" {
+		backend.item.State = identity.IdentitySuspended
+	}
 	identities, err := identity.NewService(backend, autonomousAuditRecorder{}, autonomousIdentityAdminDeny{}, autonomousIdentityClusterOwner{})
 	if err != nil {
 		t.Fatal(err)
@@ -167,8 +173,8 @@ func TestAutonomousExecutionIdentityFailsClosedOnActionGrantRevocation(t *testin
 	}
 }
 
-func TestAutonomousExecutionIdentityFailsClosedWithoutExactCredentialBinding(t *testing.T) {
-	for _, mode := range []string{"missing", "mismatch", "wrong-principal", "binding-missing", "binding-mismatch"} {
+func TestAutonomousExecutionIdentityFailsClosedWithoutActiveIdentityAndExactCredentialBinding(t *testing.T) {
+	for _, mode := range []string{"missing", "mismatch", "wrong-principal", "binding-missing", "binding-mismatch", "binding-other-principal", "identity-disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			resolver, source, owner, _ := autonomousExecutionFixture(t, true, mode)
 			_, _, _, _, err := resolver.resolveSourceExecutionIdentity(context.Background(),
@@ -192,4 +198,3 @@ func TestAutonomousExecutionIdentityRejectsForeignOrganization(t *testing.T) {
 		t.Fatalf("foreign Organization must fail closed, got %v", err)
 	}
 }
-

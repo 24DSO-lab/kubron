@@ -789,6 +789,11 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 			}
 			return runDomain.CreateRunReceipt{}, runDomain.ErrPlanMismatch
 		}
+		// The Plan commit may be arbitrarily older than the Run: re-check the execution identity,
+		// Action Grant, credential and every other bound fact under the same fence.
+		if err := r.s.validateAutonomousExecutionFactsTx(ctx, tx, req.Plan); err != nil {
+			return runDomain.CreateRunReceipt{}, err
+		}
 	}
 	// Budget capacity and the Run/Step manifest share one commit boundary.
 	if err := reserveAutonomousRunBudgetTx(ctx, tx, req, r.s.BudgetRepositories()); err != nil {

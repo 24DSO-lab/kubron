@@ -133,15 +133,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 	}
 
 	actionFacts, err := r.d.Catalog.ActionFacts(operation, action)
-	if err != nil || !ActionClassAllowedInPlan(operation, action, actionFacts) ||
-		actionFacts.Execution != actioncatalog.ExecutionMutating ||
-		len(actionFacts.RequiredCapabilities) != 0 ||
-		actionFacts.Targets == nil || actionFacts.Targets.Scope != actioncatalog.ResourceScopeObject ||
-		!actionFacts.Targets.RequireUID || actionFacts.Budget == nil ||
-		(actionFacts.Targets.RequireResourceVersion && resolved.ResourceVersion == "") ||
-		!desktopActionTargetAllowed(*actionFacts.Targets, tid) {
-		// Mutating Action eligibility is still governed by the existing exact-version Plan
-		// allowlist. ServicePrincipal-specific local permissions are never inherited from a user.
+	if err != nil || actionFacts.Execution != actioncatalog.ExecutionMutating {
 		return AutonomousPlanFacts{}, ErrForbidden
 	}
 	if len(actionFacts.RequiredLocalPermissions) != 0 {
@@ -149,9 +141,6 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		// Action Grant does not silently replace that independent constraint; until the existing
 		// authorization model exposes a technical-principal equivalent, this Action is denied.
 		return AutonomousPlanFacts{}, ErrForbidden
-	}
-	if err := ValidateActionInputContract(r.d.Catalog.Catalog, operation, inputs[0], tid); err != nil {
-		return AutonomousPlanFacts{}, err
 	}
 	var inputValues map[string]any
 	if err := json.Unmarshal(inputs[0].CanonicalInputs, &inputValues); err != nil || inputValues == nil {
@@ -225,6 +214,11 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 	}
 	approvals, err := desktopApprovalRequirementsForActions([]actioncatalog.ActionFacts{actionFacts}, decision)
 	if err != nil {
+		return AutonomousPlanFacts{}, err
+	}
+	// The same Catalog contract check CommitPlan applies: Plan eligibility, target constraints,
+	// capabilities, execution budget, Approval floor and strict inputs.
+	if err := ValidateCommitAction(r.d.Catalog.Catalog, normalized, inputs[0], resolved, approvals); err != nil {
 		return AutonomousPlanFacts{}, err
 	}
 	budgets := make([]BudgetProvenance, 0, len(decision.Effective.BudgetRules))
@@ -335,4 +329,3 @@ func resolveAutonomousMapping(processing trigger.ProcessingContext) (OperationRe
 		Action: ActionRef{ID: mapping.CatalogID, Version: mapping.Version}, CanonicalInputs: inputs,
 	}}, nil
 }
-

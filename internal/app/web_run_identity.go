@@ -203,10 +203,16 @@ func NewWebAutonomousFactsResolver(pg *pgstore.Store, catalog *actioncatalog.Cat
 	if err != nil {
 		return nil, err
 	}
+	// Autonomy facts are read through the sanctioned service boundary. The zero LocalIdentity
+	// grants no interactive mutation rights to the worker.
+	autonomyFacts, err := store.NewAutonomyService(st, store.LocalIdentity{})
+	if err != nil {
+		return nil, err
+	}
 	return plan.NewAutonomousWebFactsResolver(plan.AutonomousWebFactsDeps{
 		Fence: pg.OrganizationRevision, Snapshots: webWorkerSnapshots{pg: pg}, Owners: owners,
 		Identities: identities, Credentials: pg.Credentials(), Grants: grants,
-		Autonomy: pg.AutonomyRepositories(), Outcomes: outcomes,
+		Autonomy: autonomyFacts, Outcomes: outcomes,
 		Catalog: plan.CatalogAdapter{Catalog: catalog}, DeploymentID: deploymentID, Clock: time.Now,
 	})
 }

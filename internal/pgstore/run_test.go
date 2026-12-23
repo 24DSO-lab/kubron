@@ -79,6 +79,7 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 		Provenance: pgPlanAutonomyProvenance(policyCreatedAt),
 	})
 	facts := &autoFacts{s: s, base: base.Payload, owner: owner, uid: "uid-" + id,
+		execution:   pgSeedSourceExecution(t, s, source.Principal),
 		budgetRules: append([]autonomy.BudgetRule(nil), constraints.BudgetRules...)}
 	drafts, err := s.PlanDraftRepository()
 	if err != nil {
