@@ -5,27 +5,24 @@
 set -Eeuo pipefail
 
 WORK=/tmp/kubron-demo
+
+printf '\n%s\n' "Preparing your Kubron demo environment..."
+printf '%s\n' "This usually takes a few minutes. The web link will be ready when setup is complete."
+
 while [ ! -f "$WORK/done" ]; do
   sleep 2
 done
 
 status="$(cat "$WORK/exit-code")"
 if [ "$status" != "0" ]; then
-  echo
-  echo "Kubron and Argo CD demo setup failed. Recent setup output:"
-  tail -n 160 "$WORK/setup.log" 2>/dev/null || true
+  printf '\n%s\n' "The demo environment could not be prepared."
+  printf '%s\n' "Please restart the scenario and try again."
+  printf '%s\n' "Setup diagnostics are available in $WORK/setup.log."
   exit 1
 fi
 
-echo
-echo "============================================================"
-echo "Kubron and Argo CD are ready."
-echo "Open both web interfaces using the links in the scenario."
-echo "All demo login credentials are listed in the scenario intro."
-echo "============================================================"
-echo
-echo "Useful checks:"
-echo "  kubectl get pods -n kubron"
-echo "  kubectl get pods -n argocd"
-echo "  kubectl get pods -n argocd-demo"
-echo "  kubectl get nodes"
+printf '\n%s\n' "============================================================"
+printf '%s\n' "Your Kubron demo is ready!"
+printf '%s\n' "You can now open the Kubron link."
+printf '%s\n' "Login details are available in the scenario introduction."
+printf '%s\n' "============================================================"
