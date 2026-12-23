@@ -535,7 +535,6 @@ func TestResolveKillSwitchWithoutPendingNeverMutates(t *testing.T) {
 	}
 }
 
-
 func TestPendingMutationSurvivesBridgeRestartAndVaultFailureFailsClosed(t *testing.T) {
 	h := newHarness(t)
 	h.signIn()
