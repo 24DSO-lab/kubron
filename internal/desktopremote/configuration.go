@@ -32,7 +32,7 @@ type AutonomyBudgetRuleView struct {
 	Limit     uint64 `json:"limit"`
 	Window    struct {
 		Kind     string        `json:"kind"`
-		Duration time.Duration `json:"duration"`
+		Duration int64 `json:"duration"`
 		TimeZone string        `json:"timeZone,omitempty"`
 	} `json:"window"`
 }
@@ -57,16 +57,16 @@ type AutonomyPolicyView struct {
 	Constraints AutonomyConstraintsView `json:"constraints"`
 	Revision    uint64                  `json:"revision"`
 	Lifecycle   string                  `json:"lifecycle"`
-	CreatedAt   time.Time               `json:"createdAt"`
-	UpdatedAt   time.Time               `json:"updatedAt"`
+	CreatedAt   string               `json:"createdAt"`
+	UpdatedAt   string               `json:"updatedAt"`
 }
 type AutonomyProfileView struct {
 	ID          string                  `json:"id"`
 	Constraints AutonomyConstraintsView `json:"constraints"`
 	Revision    uint64                  `json:"revision"`
 	Lifecycle   string                  `json:"lifecycle"`
-	CreatedAt   time.Time               `json:"createdAt"`
-	UpdatedAt   time.Time               `json:"updatedAt"`
+	CreatedAt   string               `json:"createdAt"`
+	UpdatedAt   string               `json:"updatedAt"`
 }
 type AutonomyBindingView struct {
 	ID        string            `json:"id"`
@@ -102,17 +102,22 @@ func validConfigConstraints(v AutonomyConstraintsView) bool {
 	}
 	return true
 }
+func validConfigTimestamp(value string) bool {
+	_, err := time.Parse(time.RFC3339Nano, value)
+	return err == nil
+}
+
 func (c AutonomyConfigurationResult) valid() bool {
 	if len(c.Policies) > 500 || len(c.Profiles) > 500 || len(c.Bindings) > 500 {
 		return false
 	}
 	for _, v := range c.Policies {
-		if !identity.ValidID(v.ID) || !validConfigScope(v.Scope) || !validConfigConstraints(v.Constraints) || v.Revision == 0 || v.CreatedAt.IsZero() || v.UpdatedAt.IsZero() {
+		if !identity.ValidID(v.ID) || !validConfigScope(v.Scope) || !validConfigConstraints(v.Constraints) || v.Revision == 0 || !validConfigTimestamp(v.CreatedAt) || !validConfigTimestamp(v.UpdatedAt) {
 			return false
 		}
 	}
 	for _, v := range c.Profiles {
-		if !identity.ValidID(v.ID) || !validConfigConstraints(v.Constraints) || v.Revision == 0 || v.CreatedAt.IsZero() || v.UpdatedAt.IsZero() {
+		if !identity.ValidID(v.ID) || !validConfigConstraints(v.Constraints) || v.Revision == 0 || !validConfigTimestamp(v.CreatedAt) || !validConfigTimestamp(v.UpdatedAt) {
 			return false
 		}
 	}
