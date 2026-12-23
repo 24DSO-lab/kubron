@@ -15,17 +15,17 @@ import (
 // The configuration DTOs are an explicit read contract. They deliberately omit
 // mutation provenance actor IDs and never expose repository/domain structs directly.
 type autonomyScopeDTO struct {
-	Kind          autonomy.ScopeKind `json:"kind"`
-	OrganizationID string            `json:"organizationId"`
-	TeamID        string             `json:"teamId,omitempty"`
-	ClusterID     string             `json:"clusterId,omitempty"`
-	Namespace     string             `json:"namespace,omitempty"`
-	Workload      string             `json:"workload,omitempty"`
-	WorkloadUID   string             `json:"workloadUid,omitempty"`
-	ObjectUID     string             `json:"objectUid,omitempty"`
-	ActionID      string             `json:"actionId,omitempty"`
-	ActionVersion uint64             `json:"actionVersion,omitempty"`
-	TargetGroupID string             `json:"targetGroupId,omitempty"`
+	Kind           autonomy.ScopeKind `json:"kind"`
+	OrganizationID string             `json:"organizationId"`
+	TeamID         string             `json:"teamId,omitempty"`
+	ClusterID      string             `json:"clusterId,omitempty"`
+	Namespace      string             `json:"namespace,omitempty"`
+	Workload       string             `json:"workload,omitempty"`
+	WorkloadUID    string             `json:"workloadUid,omitempty"`
+	ObjectUID      string             `json:"objectUid,omitempty"`
+	ActionID       string             `json:"actionId,omitempty"`
+	ActionVersion  uint64             `json:"actionVersion,omitempty"`
+	TargetGroupID  string             `json:"targetGroupId,omitempty"`
 }
 
 type autonomyActionDTO struct {
@@ -40,71 +40,71 @@ type autonomyLegacyBudgetDTO struct {
 }
 
 type autonomyLegacyWindowDTO struct {
-	StartMinute int           `json:"startMinute"`
-	EndMinute   int           `json:"endMinute"`
+	StartMinute int            `json:"startMinute"`
+	EndMinute   int            `json:"endMinute"`
 	Days        []time.Weekday `json:"days"`
 }
 
 type autonomyBudgetWindowDTO struct {
-	Kind         autonomy.BudgetWindowKind `json:"kind"`
-	Duration     time.Duration             `json:"duration"`
+	Kind         autonomy.BudgetWindowKind   `json:"kind"`
+	Duration     time.Duration               `json:"duration"`
 	CalendarUnit autonomy.BudgetCalendarUnit `json:"calendarUnit,omitempty"`
-	TimeZone     string                    `json:"timeZone,omitempty"`
+	TimeZone     string                      `json:"timeZone,omitempty"`
 }
 
 type autonomyBudgetRuleDTO struct {
-	SchemaVersion   uint16                    `json:"schemaVersion"`
-	ID              string                    `json:"id"`
-	Scope           autonomyScopeDTO          `json:"scope"`
-	Dimension       autonomy.BudgetDimension   `json:"dimension"`
-	Limit           uint64                    `json:"limit"`
-	Window          autonomyBudgetWindowDTO   `json:"window"`
-	Revision        uint64                    `json:"revision"`
-	PolicyRef       string                    `json:"policyRef,omitempty"`
-	PolicyRevision  uint64                    `json:"policyRevision,omitempty"`
-	ProfileRef      string                    `json:"profileRef,omitempty"`
-	ProfileRevision uint64                    `json:"profileRevision,omitempty"`
-	ImpactActionID  string                    `json:"impactActionId,omitempty"`
-	ImpactVersion   uint64                    `json:"impactActionVersion,omitempty"`
-	ImpactRevision  uint64                    `json:"impactContractRevision,omitempty"`
-	ImpactUnit      string                    `json:"impactUnit,omitempty"`
-	Lifecycle       autonomy.Lifecycle        `json:"lifecycle"`
+	SchemaVersion   uint16                   `json:"schemaVersion"`
+	ID              string                   `json:"id"`
+	Scope           autonomyScopeDTO         `json:"scope"`
+	Dimension       autonomy.BudgetDimension `json:"dimension"`
+	Limit           uint64                   `json:"limit"`
+	Window          autonomyBudgetWindowDTO  `json:"window"`
+	Revision        uint64                   `json:"revision"`
+	PolicyRef       string                   `json:"policyRef,omitempty"`
+	PolicyRevision  uint64                   `json:"policyRevision,omitempty"`
+	ProfileRef      string                   `json:"profileRef,omitempty"`
+	ProfileRevision uint64                   `json:"profileRevision,omitempty"`
+	ImpactActionID  string                   `json:"impactActionId,omitempty"`
+	ImpactVersion   uint64                   `json:"impactActionVersion,omitempty"`
+	ImpactRevision  uint64                   `json:"impactContractRevision,omitempty"`
+	ImpactUnit      string                   `json:"impactUnit,omitempty"`
+	Lifecycle       autonomy.Lifecycle       `json:"lifecycle"`
 }
 
 type autonomyTimeWindowRuleDTO struct {
-	SchemaVersion uint16                         `json:"schemaVersion"`
-	ID             string                         `json:"id"`
-	Revision       uint64                         `json:"revision"`
-	TimeZone       string                         `json:"timeZone"`
-	Days           []time.Weekday                 `json:"days"`
-	StartMinute    int                            `json:"startMinute"`
-	EndMinute      int                            `json:"endMinute"`
-	CrossMidnight  autonomy.CrossMidnightPolicy   `json:"crossMidnight"`
+	SchemaVersion uint16                       `json:"schemaVersion"`
+	ID            string                       `json:"id"`
+	Revision      uint64                       `json:"revision"`
+	TimeZone      string                       `json:"timeZone"`
+	Days          []time.Weekday               `json:"days"`
+	StartMinute   int                          `json:"startMinute"`
+	EndMinute     int                          `json:"endMinute"`
+	CrossMidnight autonomy.CrossMidnightPolicy `json:"crossMidnight"`
 }
 
 type autonomyConstraintsDTO struct {
-	ModeCeiling         autonomy.Mode                `json:"modeCeiling"`
-	AllowedActions      []autonomyActionDTO          `json:"allowedActions"`
-	DeniedActions       []autonomyActionDTO          `json:"deniedActions"`
-	MaxRisk             uint8                        `json:"maxRisk"`
-	RequiredApprovals   []string                     `json:"requiredApprovals"`
-	Budgets             []autonomyLegacyBudgetDTO    `json:"budgets"`
-	BudgetRules         []autonomyBudgetRuleDTO      `json:"budgetRules"`
-	AllowedTimeWindows  []autonomyLegacyWindowDTO    `json:"allowedTimeWindows"`
-	TimeWindowRules     []autonomyTimeWindowRuleDTO  `json:"timeWindowRules"`
-	RequireVerification bool                         `json:"requireVerification"`
-	RequireRecovery     bool                         `json:"requireRecovery"`
-	RequireAudit        bool                         `json:"requireAudit"`
+	ModeCeiling         autonomy.Mode               `json:"modeCeiling"`
+	AllowedActions      []autonomyActionDTO         `json:"allowedActions"`
+	DeniedActions       []autonomyActionDTO         `json:"deniedActions"`
+	MaxRisk             uint8                       `json:"maxRisk"`
+	RequiredApprovals   []string                    `json:"requiredApprovals"`
+	Budgets             []autonomyLegacyBudgetDTO   `json:"budgets"`
+	BudgetRules         []autonomyBudgetRuleDTO     `json:"budgetRules"`
+	AllowedTimeWindows  []autonomyLegacyWindowDTO   `json:"allowedTimeWindows"`
+	TimeWindowRules     []autonomyTimeWindowRuleDTO `json:"timeWindowRules"`
+	RequireVerification bool                        `json:"requireVerification"`
+	RequireRecovery     bool                        `json:"requireRecovery"`
+	RequireAudit        bool                        `json:"requireAudit"`
 }
 
 type autonomyPolicyDTO struct {
-	ID         string                `json:"id"`
-	Scope      autonomyScopeDTO      `json:"scope"`
+	ID          string                 `json:"id"`
+	Scope       autonomyScopeDTO       `json:"scope"`
 	Constraints autonomyConstraintsDTO `json:"constraints"`
-	Revision   uint64                `json:"revision"`
-	Lifecycle  autonomy.Lifecycle    `json:"lifecycle"`
-	CreatedAt  time.Time             `json:"createdAt"`
-	UpdatedAt  time.Time             `json:"updatedAt"`
+	Revision    uint64                 `json:"revision"`
+	Lifecycle   autonomy.Lifecycle     `json:"lifecycle"`
+	CreatedAt   time.Time              `json:"createdAt"`
+	UpdatedAt   time.Time              `json:"updatedAt"`
 }
 
 type autonomyProfileDTO struct {
@@ -138,18 +138,24 @@ func autonomyScopeView(v autonomy.ScopeRef) autonomyScopeDTO {
 func autonomyConstraintsView(v autonomy.Constraints) autonomyConstraintsDTO {
 	out := autonomyConstraintsDTO{
 		ModeCeiling: v.ModeCeiling, MaxRisk: v.MaxRisk,
-		RequiredApprovals: append([]string{}, v.RequiredApprovals...),
+		RequiredApprovals:   append([]string{}, v.RequiredApprovals...),
 		RequireVerification: v.RequireVerification, RequireRecovery: v.RequireRecovery, RequireAudit: v.RequireAudit,
-		AllowedActions: make([]autonomyActionDTO, 0, len(v.AllowedActions)),
-		DeniedActions: make([]autonomyActionDTO, 0, len(v.DeniedActions)),
-		Budgets: make([]autonomyLegacyBudgetDTO, 0, len(v.Budgets)),
-		BudgetRules: make([]autonomyBudgetRuleDTO, 0, len(v.BudgetRules)),
+		AllowedActions:     make([]autonomyActionDTO, 0, len(v.AllowedActions)),
+		DeniedActions:      make([]autonomyActionDTO, 0, len(v.DeniedActions)),
+		Budgets:            make([]autonomyLegacyBudgetDTO, 0, len(v.Budgets)),
+		BudgetRules:        make([]autonomyBudgetRuleDTO, 0, len(v.BudgetRules)),
 		AllowedTimeWindows: make([]autonomyLegacyWindowDTO, 0, len(v.AllowedTimeWindows)),
-		TimeWindowRules: make([]autonomyTimeWindowRuleDTO, 0, len(v.TimeWindowRules)),
+		TimeWindowRules:    make([]autonomyTimeWindowRuleDTO, 0, len(v.TimeWindowRules)),
 	}
-	for _, a := range v.AllowedActions { out.AllowedActions = append(out.AllowedActions, autonomyActionDTO{ID: a.ID, Version: a.Version}) }
-	for _, a := range v.DeniedActions { out.DeniedActions = append(out.DeniedActions, autonomyActionDTO{ID: a.ID, Version: a.Version}) }
-	for _, b := range v.Budgets { out.Budgets = append(out.Budgets, autonomyLegacyBudgetDTO{MaxExecutions: b.MaxExecutions, Period: b.Period, MaxConcurrent: b.MaxConcurrent}) }
+	for _, a := range v.AllowedActions {
+		out.AllowedActions = append(out.AllowedActions, autonomyActionDTO{ID: a.ID, Version: a.Version})
+	}
+	for _, a := range v.DeniedActions {
+		out.DeniedActions = append(out.DeniedActions, autonomyActionDTO{ID: a.ID, Version: a.Version})
+	}
+	for _, b := range v.Budgets {
+		out.Budgets = append(out.Budgets, autonomyLegacyBudgetDTO{MaxExecutions: b.MaxExecutions, Period: b.Period, MaxConcurrent: b.MaxConcurrent})
+	}
 	for _, b := range v.BudgetRules {
 		out.BudgetRules = append(out.BudgetRules, autonomyBudgetRuleDTO{
 			SchemaVersion: b.SchemaVersion, ID: b.ID, Scope: autonomyScopeView(b.Scope), Dimension: b.Dimension,
@@ -159,7 +165,9 @@ func autonomyConstraintsView(v autonomy.Constraints) autonomyConstraintsDTO {
 			ImpactRevision: b.ImpactContract.Revision, ImpactUnit: b.ImpactContract.Unit, Lifecycle: b.Lifecycle,
 		})
 	}
-	for _, w := range v.AllowedTimeWindows { out.AllowedTimeWindows = append(out.AllowedTimeWindows, autonomyLegacyWindowDTO{StartMinute: w.StartMinute, EndMinute: w.EndMinute, Days: append([]time.Weekday{}, w.Days...)}) }
+	for _, w := range v.AllowedTimeWindows {
+		out.AllowedTimeWindows = append(out.AllowedTimeWindows, autonomyLegacyWindowDTO{StartMinute: w.StartMinute, EndMinute: w.EndMinute, Days: append([]time.Weekday{}, w.Days...)})
+	}
 	for _, w := range v.TimeWindowRules {
 		out.TimeWindowRules = append(out.TimeWindowRules, autonomyTimeWindowRuleDTO{
 			SchemaVersion: w.SchemaVersion, ID: w.ID, Revision: w.Revision, TimeZone: w.TimeZone,
@@ -234,4 +242,3 @@ func writeAutonomyConfigError(w http.ResponseWriter, err error) {
 		writeAPIError(w, 503, "unavailable", "Autonomy configuration is unavailable")
 	}
 }
-
