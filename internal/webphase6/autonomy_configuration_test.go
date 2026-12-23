@@ -5,7 +5,6 @@ package webphase6
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +21,12 @@ func TestAutonomyConfigurationResponseBoundsAreAllOrError(t *testing.T) {
 		t.Fatalf("exact object limit rejected: %v", err)
 	}
 	within.Bindings = []autonomyBindingDTO{{ID: "binding"}}
-	if data, err := encodeAutonomyConfiguration(within); len(data) != 0 || !errors.Is(err, errAutonomyConfigurationTooLarge) {
+	if data, err := encodeAutonomyConfiguration(within); len(data) != 0 || err != autonomy.ErrUnavailable {
 		t.Fatalf("over object limit returned partial response (%d bytes, %v)", len(data), err)
 	}
 
 	oversized := autonomyConfigurationResponse{Profiles: []autonomyProfileDTO{{ID: strings.Repeat("x", maxAutonomyConfigurationBytes)}}}
-	if data, err := encodeAutonomyConfiguration(oversized); len(data) != 0 || !errors.Is(err, errAutonomyConfigurationTooLarge) {
+	if data, err := encodeAutonomyConfiguration(oversized); len(data) != 0 || err != autonomy.ErrUnavailable {
 		t.Fatalf("over byte limit returned partial response (%d bytes, %v)", len(data), err)
 	}
 

@@ -152,7 +152,7 @@ func observationRun(t *testing.T, id string, owner runDomain.OwnerScope) runDoma
 	digest := runDomain.Digest("sha256:" + strings.Repeat("a", 64))
 	actor := plan.ActorRef{Kind: "user", ID: "fixture-actor"}
 	value, err := runDomain.RestoreRun(runDomain.RunSnapshot{
-		ID: id, Owner: owner, PlanID: "plan-1", PlanDigest: digest, PlanSchemaVersion: 1,
+		ID: runDomain.RunID(id), Owner: owner, PlanID: "plan-1", PlanDigest: digest, PlanSchemaVersion: 1,
 		Initiator: actor, Trigger: plan.Provenance{Initiator: actor, TriggerKind: "manual", CreatedAt: now}, RequestedBy: actor,
 		IdempotencyKey: "fixture-idempotency", RequestDigest: digest, RequestCanonicalizationVersion: 1,
 		RequestDigestAlgorithm: runDomain.DigestAlgorithm, State: runDomain.RunQueued, Version: 1,
