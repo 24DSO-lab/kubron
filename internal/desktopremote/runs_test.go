@@ -33,7 +33,7 @@ func TestRunObservationUsesAuthenticatedReadOnlyRoutes(t *testing.T) {
 		case pathRuns + "/run-1/steps":
 			if r.URL.Query().Get("limit") != "50" { t.Errorf("unexpected Step query: %s", r.URL.RawQuery) }
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []StepView{{
-				StepID: "step-1", RunID: "run-1", Ordinal: 1, ActionID: "kubernetes.deployment.scale",
+				StepID: "step-1", RunID: "run-1", Ordinal: 0, ActionID: "kubernetes.deployment.scale",
 				ActionVersion: 1, State: "pending", Version: 1, CreatedAt: now, UpdatedAt: now,
 			}}})
 		default:
