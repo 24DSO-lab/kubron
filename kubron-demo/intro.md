@@ -1,10 +1,24 @@
 # Kubron live demo
 
-This scenario automatically deploys the real Kubron Web application into an isolated Kubernetes playground.
+This scenario deploys the real Kubron Web application, PostgreSQL, and Argo CD into an isolated Kubernetes playground.
 
-**[Open Kubron Web]({{TRAFFIC_HOST1_8080}})**
+Wait until setup completes in the terminal, then open the interfaces:
 
-Wait until the setup script finishes in the terminal. It prints unique credentials for the organization administrator and two sample team members. The sample members must change their password on first login.
+- **[Open Kubron Web]({{TRAFFIC_HOST1_8080}})**
+- **[Open Argo CD]({{TRAFFIC_HOST1_8081}})**
+
+## Demo login credentials
+
+These credentials are fixed public demo credentials. They work only inside this disposable scenario. Do not use them anywhere else.
+
+| Service | Username | Password |
+| --- | --- | --- |
+| Kubron organization administrator | `demo-admin` | `KubronDemoAdmin2026!` |
+| Kubron Platform operator | `demo-operator` | `KubronDemoOperator2026!` |
+| Kubron read-only team member | `demo-viewer` | `KubronDemoViewer2026!` |
+| Argo CD administrator | `admin` | `KubronArgoCD2026!` |
+
+The sample Kubron users may be asked to change their password on first login. The table above contains their initial passwords.
 
 ## What is running
 
@@ -14,11 +28,12 @@ Wait until the setup script finishes in the terminal. It prints unique credentia
 - Sample members with admin, operator, and read-only team roles.
 - The Killercoda cluster registered in the Platform team using Kubron's in-cluster ServiceAccount.
 - A small two-replica Nginx workload in the demo namespace for exploring deployments, pods, and services.
+- Argo CD with the `guestbook` example application synced from the public `argoproj/argocd-example-apps` Git repository into the `argocd-demo` namespace.
 
-The Kubron ServiceAccount is readonly: the demo can inspect cluster resources, but cannot read Kubernetes Secrets or change workloads. Exec, node shell, debug containers, and Kubron port-forward are disabled.
+The Kubron ServiceAccount is readonly: the demo can inspect cluster resources, but cannot read Kubernetes Secrets or change workloads. Exec, node shell, debug containers, and Kubron port-forward are disabled. Argo CD has its own permissions to deploy the example application in this disposable cluster.
 
 ## Important security notice
 
-This is a disposable public demo. Killercoda traffic URLs are not password-protected, and anyone who obtains the URL can access the environment's terminal as root. Never enter real credentials or production data.
+This is a disposable public demo. The credentials above are intentionally public and must never be reused. Killercoda traffic URLs are not password-protected, and anyone who obtains the URL can access the environment's terminal as root. Never enter real credentials or production data.
 
 The free session lasts up to one hour. The cluster, database, accounts, and all demo data are deleted when the session ends.
