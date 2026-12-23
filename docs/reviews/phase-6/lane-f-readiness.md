@@ -615,3 +615,20 @@ The Desktop remote transport now persists unresolved mutation idempotency metada
 - Unit coverage verifies recovery through a newly constructed Bridge, same-key reuse, conflicting-command blocking, and fail-closed behavior during vault outage.
 
 Local validation on the supplied Go 1.27.5 toolchain: `go test -mod=vendor -count=1 ./internal/desktopremote` passed. This is a focused package test, not platform integration evidence: real macOS Keychain, Windows Credential Manager, and Linux Secret Service behavior still requires OS-level CI/manual validation. Lane F remains NOT READY / NOT COMPLETE because secured Run/Step observation API/UI and API-backed configuration surfaces are still absent. Lane E remains NOT READY / NOT COMPLETE; Trigger ingress and Inbox worker remain disabled and the production Action allowlist remains empty.
+
+
+## Implementation update — protected Run/Step observation API (2026-12-23)
+
+A first read-only server observation slice is implemented in `internal/webphase6/http.go`.
+
+- `GET /api/runs` lists Organization-owned Runs with bounded pagination (1–100, default 50), opaque URL-safe cursors, and optional validated state filters.
+- `GET /api/runs/{runId}` returns one validated Run.
+- `GET /api/runs/{runId}/steps` returns the validated Step manifest with bounded pagination (1–200, default 100).
+- Every route passes through the existing authenticated API session/HTTPS/CSRF boundary. Read access is currently restricted to an active Organization administrator with `users.manage`; service principals and ordinary users are denied. Repository calls always use the server-configured Organization OwnerScope, never a tenant/scope supplied by the request.
+- Responses use explicit allowlisted DTOs. They omit raw snapshots, input/target/identity references and digests, cluster IDs, lease/fencing data, audit event IDs, idempotency metadata, trigger payload/provenance and credentials. Step output contains only operational summary fields.
+- Repository `GetRun` / `ListRuns` / `ListSteps` remain the integrity boundary; the HTTP layer does not query tables directly or reconstruct domain state.
+- Team-owned Run visibility is intentionally not exposed yet. It requires an approved team membership/owner-resolution contract; Organization administrators do not implicitly gain Team scope through this API.
+
+Focused tests cover DTO non-disclosure, cursor shape separation and validation, and rejection of ordinary users, cross-Organization access and non-interactive principals. The complete `internal/webphase6` package test and `go vet` pass locally with Go 1.27.5 and the supplied vendor tree. Race tests and PostgreSQL HTTP integration tests have not yet been completed. No migration was added.
+
+This is API groundwork only: the Desktop Run/Step observation view and localization remain absent, as do the Policy/Profile/Binding/Budget/Time Window server read APIs and OS-vault platform integration. Lane F remains **NOT READY / NOT COMPLETE**. Lane E remains **NOT READY / NOT COMPLETE**; Trigger ingress and Inbox worker remain disabled.
