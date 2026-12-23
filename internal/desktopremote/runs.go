@@ -54,7 +54,7 @@ type StepView struct {
 type RunListResult struct {
 	Result string `json:"result"`
 	Items []RunView `json:"items"`
-	NextCursor string `json:"nextCursor,omitempty"`
+	NextCursor string `json:"nextCursor"`
 }
 type RunResult struct {
 	Result string `json:"result"`
