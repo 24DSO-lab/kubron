@@ -43,7 +43,7 @@
   </section>
 </template>
 <script lang="ts" setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { errorText } from '../../composables/errorText'
 import { formatTime } from '../../i18n/format'
 import { callServer, type RunView, type ServerResult, type StepView } from '../../platform/remoteServer'
@@ -59,6 +59,8 @@ const loadedAt = ref(0)
 const nextRunsCursor = ref('')
 const nextStepsCursor = ref('')
 const selectedRun = ref('')
+
+onMounted(() => { void loadRuns(true) })
 
 async function loadRuns(reset: boolean) {
   busy.value = true
