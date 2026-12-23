@@ -596,3 +596,10 @@ Shared files requiring owner coordination, not independent F edits:
 - Test source files were read to establish their exact AST/reflect scope. No test is reported as passing.
 - No production code, contracts, migrations or Lane prompts were changed.
 - No PR was created and no merge was performed.
+
+
+## Re-audit addendum — 2026-12-23 (phase-6-lane-e-security-closure)
+
+No Lane F Desktop transport, mutation lifecycle, Run/Step observation API/UI, or protected configuration panels were implemented in this change set. The earlier discovery findings remain open blockers, not completed features. In particular, same-key readback, session-scoped pending-key invalidation, tenant-scoped Run/Step observation, and API-backed configuration still require implementation and executable tests. Lane F is NOT READY / NOT COMPLETE.
+
+The only related server-side change is the Lane E Processor preflight requirement for a successful, revision-matching Critical Audit outcome. It does not create or expose a Desktop API. No migration was added or changed. ADR-0077 remains Proposed.
