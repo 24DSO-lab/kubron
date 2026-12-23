@@ -237,7 +237,7 @@ func TestNewIdempotencyKeyIsOpaqueAndUnique(t *testing.T) {
 			t.Fatalf("unexpected key length %d", len(key))
 		}
 		if _, err := hex.DecodeString(key); err != nil {
-			t.Fatalf("key is not lowercase hex: %q", key)
+			t.Fatal("idempotency key is not lowercase hex")
 		}
 		if seen[key] {
 			t.Fatal("idempotency key repeated")
@@ -349,7 +349,7 @@ func TestRefreshRotationAndReuseFailure(t *testing.T) {
 	}
 	for _, secret := range h.vault.items {
 		if secret != "refresh-xx" {
-			t.Fatalf("rotated credential not stored: %q", secret)
+			t.Fatal("rotated credential not stored correctly")
 		}
 	}
 	h.grantErr = true
@@ -576,7 +576,7 @@ func TestPendingMutationSurvivesBridgeRestartAndVaultFailureFailsClosed(t *testi
 	}
 	key, pending, blocked := h.bridge.beginCommand(first, "trigger-source:source-1", "fingerprint-1")
 	if key == "" || pending || blocked != "" {
-		t.Fatalf("begin command = %q, %v, %q", key, pending, blocked)
+		t.Fatalf("begin command failed: pending=%v blocked=%q", pending, blocked)
 	}
 
 	// A fresh Bridge represents a process restart. The connection and OS vault remain.
@@ -593,7 +593,7 @@ func TestPendingMutationSurvivesBridgeRestartAndVaultFailureFailsClosed(t *testi
 	}
 	recovered, pending, blocked := restarted.beginCommand(session, "trigger-source:source-1", "fingerprint-1")
 	if recovered != key || !pending || blocked != "" {
-		t.Fatalf("recovered command = %q, %v, %q; want original key %q", recovered, pending, blocked, key)
+		t.Fatalf("recovered command failed: pending=%v blocked=%q", pending, blocked)
 	}
 	if _, pending, blocked = restarted.beginCommand(session, "trigger-source:source-1", "different-fingerprint"); !pending || blocked != ResultUnknown {
 		t.Fatalf("different command was not blocked: pending=%v blocked=%q", pending, blocked)
@@ -604,7 +604,7 @@ func TestPendingMutationSurvivesBridgeRestartAndVaultFailureFailsClosed(t *testi
 	h.vault.mu.Unlock()
 	other := "trigger-source:source-2"
 	if got, pending, blocked := restarted.beginCommand(session, other, "fingerprint-2"); got != "" || pending || blocked != ResultUnavailable {
-		t.Fatalf("vault outage must fail closed: key=%q pending=%v blocked=%q", got, pending, blocked)
+		t.Fatalf("vault outage must fail closed: pending=%v blocked=%q", pending, blocked)
 	}
 }
 

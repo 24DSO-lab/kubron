@@ -414,6 +414,22 @@ jobs:
       - name: Windows File Journal and Plan runtime tests
         run: go test ./internal/store/filejournal ./internal/plan/filestore ./internal/store/phase3file
 
+  os-vault-windows:
+    name: OS credential vault integration (Windows Credential Manager)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Exercise Windows Credential Manager backend
+        env:
+          KUBRON_TEST_OS_VAULT: "1"
+        run: go test -count=1 -run '^TestOSCredentialVaultIntegration' ./internal/desktopremote
+
   # Сообщает, но не блокирует: чужой CVE не должен держать релиз
   vulncheck:
     name: Vulnerabilities (govulncheck)

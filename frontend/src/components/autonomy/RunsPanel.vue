@@ -38,7 +38,7 @@
           </dl>
         </li>
       </ul>
-      <button v-if="nextStepsCursor" class="btn btn-secondary" type="button" :disabled="busy" @click="loadSteps(false)">{{ $t('remoteServer.runs.moreSteps') }}</button>
+      <button v-if="nextStepsCursor" class="btn btn-secondary" type="button" :disabled="busy" @click="loadSteps">{{ $t('remoteServer.runs.moreSteps') }}</button>
     </div>
   </section>
 </template>
@@ -99,17 +99,18 @@ async function selectRun(runId: string) {
   selectedRun.value = runId
   steps.value = undefined
   nextStepsCursor.value = ''
-  await loadSteps(true)
+  await loadSteps()
 }
-async function loadSteps(reset: boolean) {
+async function loadSteps() {
   if (!selectedRun.value) return
+  const cursor = nextStepsCursor.value
   busy.value = true
   error.value = ''
   try {
-    const reply = await callServer('ListRunSteps', selectedRun.value, 100, reset ? '' : nextStepsCursor.value)
+    const reply = await callServer('ListRunSteps', selectedRun.value, 100, cursor)
     result.value = reply.result
     if (reply.result === 'ok') {
-      steps.value = reset ? reply.items : [...(steps.value ?? []), ...reply.items]
+      steps.value = cursor ? [...(steps.value ?? []), ...reply.items] : reply.items
       nextStepsCursor.value = reply.nextCursor
       stale.value = false
       loadedAt.value = Date.now()
