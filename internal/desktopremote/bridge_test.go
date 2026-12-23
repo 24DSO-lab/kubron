@@ -28,18 +28,22 @@ type memVault struct {
 	mu          sync.Mutex
 	items       map[string]string
 	unavailable bool
+	failSet     bool
 }
 
 func (v *memVault) Get(k string) (string, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.unavailable {
+		return "", false
+	}
 	s, ok := v.items[k]
 	return s, ok
 }
 func (v *memVault) Set(k, s string) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.unavailable {
+	if v.unavailable || v.failSet {
 		return false
 	}
 	v.items[k] = s
@@ -284,12 +288,40 @@ func TestSignInPersistence(t *testing.T) {
 			t.Fatalf("credential written to %s", f)
 		}
 	}
-	h.vault.unavailable = true
+	h.vault.failSet = true
 	if err := h.bridge.SignIn(); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ = h.bridge.Status(); st.Persistence != PersistenceMemory || len(h.vault.items) != 0 {
 		t.Fatalf("memory-only expected: %+v, %d items", st, len(h.vault.items))
+	}
+	h.bridge.mu.Lock()
+	refresh := h.bridge.session.token.refresh
+	h.bridge.mu.Unlock()
+	if refresh != "" {
+		t.Fatal("refresh credential remained in memory after OS vault failure")
+	}
+}
+
+func TestRefreshRotationVaultFailureRequiresReauthentication(t *testing.T) {
+	h := newHarness(t)
+	h.expires = 1
+	h.api = func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode([]any{}) }
+	h.signIn()
+	h.vault.mu.Lock()
+	h.vault.failSet = true
+	h.vault.mu.Unlock()
+	if result, _ := h.bridge.ListTriggerSources(); result.Result != ResultSignInRequired {
+		t.Fatalf("vault failure during refresh rotation returned %s", result.Result)
+	}
+	if st, _ := h.bridge.Status(); st.State != StateReauthRequired {
+		t.Fatalf("status after failed refresh-token persistence = %s", st.State)
+	}
+	h.bridge.mu.Lock()
+	refresh := h.bridge.session.token.refresh
+	h.bridge.mu.Unlock()
+	if refresh != "" {
+		t.Fatal("rotated refresh credential remained in memory after OS vault failure")
 	}
 }
 

@@ -211,8 +211,13 @@ func (b *Bridge) SignIn() error {
 	// Прежний credential этой привязки (возможно другой учётной записи) не должен пережить новый вход.
 	key := conn.bindingKey(s.owner)
 	b.vault.Delete(key)
-	if t.refresh != "" && b.vault.Set(key, t.refresh) {
-		t.refresh = ""
+	if t.refresh != "" {
+		if b.vault.Set(key, t.refresh) {
+			t.refresh = ""
+		} else {
+			// An access token may remain usable in memory, but refresh credentials never do.
+			t.refresh = ""
+		}
 	}
 	s.token, s.reauth, s.verified = t, false, false
 	return nil
@@ -277,7 +282,7 @@ func (b *Bridge) accessToken(ctx context.Context, s *session, rejected string) (
 	key := conn.bindingKey(s.owner)
 	secret, stored := b.vault.Get(key)
 	if !stored {
-		secret = t.refresh
+		secret = ""
 	}
 	if secret == "" {
 		if t.access == "" {
@@ -305,6 +310,9 @@ func (b *Bridge) accessToken(ctx context.Context, s *session, rejected string) (
 		next.refresh = ""
 	} else {
 		b.vault.Delete(key) // старый credential после rotation непригоден
+		next = token{}
+		b.requireReauth(s)
+		return "", errReauth
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
