@@ -15,10 +15,17 @@
 import { computed, defineComponent, h, type PropType } from 'vue'
 import { t } from '../../../i18n'
 
+/** Поля приложения, которые читает этот раздел */
+interface AppResourceLike {
+  namespace?: string
+  workloads?: { kind: string; name: string }[] | null
+  resources?: { kind: string; name: string; namespace?: string }[] | null
+}
+
 /** Workload-ы и прочие ресурсы приложения (Name / Kind / Component, как в Lens) */
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: AppResourceLike }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string }): void
 }>()
 
 interface Row { kind: string; name: string; component?: string }

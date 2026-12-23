@@ -599,6 +599,59 @@ func TestEnableRacesDispatchBoundaryInBothOrders(t *testing.T) {
 	}
 }
 
+func TestObserveControlsUsesCanonicalCombinedScopeLockOrder(t *testing.T) {
+	t.Parallel()
+	s := newControlsStore(t)
+	other := openSecondStore(t, s)
+	facts := ctlFacts()
+	scopes := ctlScopes(t)
+	rollout := setCanary(t, s, facts, 0).Config.Scope
+	ctx := context.Background()
+
+	first, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := observeControlsTx(ctx, first, scopes, rollout); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := other.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Rollback(context.WithoutCancel(ctx)) }()
+	reversed := append([]autonomy.KillSwitchScope(nil), scopes...)
+	for left, right := 0, len(reversed)-1; left < right; left, right = left+1, right-1 {
+		reversed[left], reversed[right] = reversed[right], reversed[left]
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, err := observeControlsTx(ctx, second, reversed, rollout)
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		t.Fatalf("reverse-order observer should wait on the first transaction's combined scope locks, got %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if err := first.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("reverse-order observer failed after canonical locks released: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("combined scope observer remained blocked; possible lock-order inversion")
+	}
+	if err := second.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Стресс: любой dispatch, чья граница началась ПОСЛЕ возврата Apply активации, обязан быть запрещён.
 func TestNoDispatchStartsAfterActivationReturned(t *testing.T) {
 	t.Parallel()
@@ -980,6 +1033,9 @@ func TestRolloutStopCriteriaCountsOneTerminalStepAndDeniesNextDispatch(t *testin
 	initial, err := s.AutonomyControls().Rollouts.StopState(ctx, rollout.Config.Scope, rollout.Revision)
 	if err != nil || initial.Stopped || initial.RolloutRevision != rollout.Revision {
 		t.Fatalf("initial StopCriteria readback = %+v, %v; want an unstopped current revision", initial, err)
+	}
+	if _, err := s.AutonomyControls().Rollouts.StopState(ctx, rollout.Config.Scope, rollout.Revision+1); !errors.Is(err, autonomy.ErrConflict) {
+		t.Fatalf("stale StopCriteria revision must be rejected, got %v", err)
 	}
 
 	record := func(store *Store, outcome autonomy.RolloutTerminalOutcome) autonomy.RolloutStopState {

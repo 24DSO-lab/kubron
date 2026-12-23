@@ -13,8 +13,14 @@ import PodSetMetricsViewer from '../../metrics/PodSetMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
 import { applicationOwners } from '../../../resources/applications'
 
+/** Поля приложения, которые читает этот раздел */
+interface AppMetricLike {
+  namespace?: string
+  workloads?: { kind: string; name: string }[] | null
+}
+
 /** Метрики приложения: суммарно по подам всех его workload-ов */
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: AppMetricLike }>()
 
 const cluster = inject(clusterNameKey, ref<string | undefined>(undefined))
 const namespace = computed(() => String(props.resource?.namespace ?? ''))

@@ -38,15 +38,17 @@ import { callApp } from '../../../resources/wails'
 import { applicationPods } from '../../../resources/applications'
 import { badgeClass } from '../../../resources/status'
 import { useK8s } from '../../../composables/useK8s'
+import type { ItemLike } from '../../../resources/types'
+import type { PodInfo, PodMetricsInfo } from '../../../types'
 
 /** Поды приложения (по labels app.kubernetes.io/instance + name) с текущей нагрузкой */
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: ItemLike }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: ItemLike }): void
 }>()
 
 const k8s = useK8s()
-const pods = ref<any[]>([])
+const pods = ref<PodInfo[]>([])
 const loading = ref(false)
 
 async function load() {
@@ -54,7 +56,9 @@ async function load() {
   if (!app?.namespace) { pods.value = []; return }
   loading.value = true
   try {
-    const all = ((await callApp('GetPods', app.namespace)) as any[]) ?? []
+    const ns = app.namespace
+    if (!ns) { pods.value = []; return }
+    const all = ((await callApp('GetPods', [ns])) as PodInfo[]) ?? []
     pods.value = applicationPods(all, app)
   } catch {
     pods.value = []
@@ -65,8 +69,8 @@ async function load() {
 
 // Метрики по имени пода (заполняет k8s.loadPodMetrics)
 const metrics = computed(() => {
-  const map: Record<string, any> = {}
-  for (const m of k8s.podMetrics.value as any[]) map[m.name] = m
+  const map: Record<string, PodMetricsInfo> = {}
+  for (const m of k8s.podMetrics.value as PodMetricsInfo[]) map[m.name] = m
   return map
 })
 const { formatCpu, formatMemory } = k8s

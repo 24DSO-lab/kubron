@@ -17,12 +17,13 @@ import (
 
 type fenceWriter func(context.Context, pgx.Tx, *Store, plan.Plan, string) error
 
-func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *testing.T) {
-	t.Parallel()
-	writers := []struct {
-		name  string
-		write fenceWriter
-	}{
+type fenceWriterCase struct {
+	name  string
+	write fenceWriter
+}
+
+func organizationRevisionFenceWriters() []fenceWriterCase {
+	return []fenceWriterCase{
 		{"target-groups", func(ctx context.Context, tx pgx.Tx, _ *Store, p plan.Plan, _ string) error {
 			_, err := tx.Exec(ctx, `UPDATE target_groups SET revision=revision+1 WHERE id=$1`, p.Payload.Target.TargetGroupID)
 			return err
@@ -98,6 +99,11 @@ func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *
 			return err
 		}},
 	}
+}
+
+func TestOrganizationRevisionFenceSerializesPlanCommitWithEveryTriggerWriter(t *testing.T) {
+	t.Parallel()
+	writers := organizationRevisionFenceWriters()
 
 	for i, writer := range writers {
 		t.Run(writer.name, func(t *testing.T) {

@@ -11,8 +11,8 @@ import { useMonacoTheme } from '../../composables/useMonacoTheme'
 import * as monaco from 'monaco-editor/editor/editor.api'
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 
-if (typeof window !== 'undefined' && !(window as any).MonacoEnvironment) {
-  (window as any).MonacoEnvironment = { getWorker: () => new editorWorker() }
+if (typeof window !== 'undefined' && !(window as Record<string, unknown>).MonacoEnvironment) {
+  ;(window as Record<string, unknown>).MonacoEnvironment = { getWorker: () => new editorWorker() }
 }
 
 const CODICON_STYLE_ID = 'kubron-codicon-font'

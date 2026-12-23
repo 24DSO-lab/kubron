@@ -69,11 +69,12 @@ import { errorText } from '../../../composables/errorText'
 import { useDetailPanelSize } from '../../../composables/useDetailPanelSize'
 import { argoLiveTick } from '../../../composables/useArgoLive'
 import type { ArgoApplicationInfo, ArgoGraph } from '../../../types/argocd'
+import type { ItemLike } from '../../../resources/types'
 
 const props = defineProps<{ resource: Partial<ArgoApplicationInfo> }>()
 const { t } = useI18n()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: ItemLike }): void
 }>()
 
 const { expanded, toggleExpanded } = useDetailPanelSize()
@@ -98,7 +99,7 @@ async function load() {
     if (my !== seq) return // устаревший ответ (быстрая смена приложения или события)
     graph.value = g
     error.value = ''
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my !== seq) return
     error.value = errorText(e)
   } finally {

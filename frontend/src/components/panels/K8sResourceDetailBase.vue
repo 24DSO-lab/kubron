@@ -115,6 +115,7 @@ import { formatDateTime } from '../../i18n/format'
 import K8sIcon from '../icons/K8sIcon.vue'
 import { DETAIL_DEFAULT_WIDTH, useDetailPanelSize } from '../../composables/useDetailPanelSize'
 import { useSidebarWidth } from '../../composables/useSidebarWidth'
+import type { ItemLike } from '../../resources/types'
 const { t } = useI18n()
 const { width: sidebarWidth } = useSidebarWidth()
 
@@ -129,7 +130,7 @@ interface DetailTab {
 }
 
 const props = defineProps<{
-  resource: any
+  resource: ItemLike
   resourceIcon?: string
   resourceType?: string
   customTabs?: DetailTab[]

@@ -971,6 +971,14 @@ func RecordRolloutStepOutcomeTx(ctx context.Context, tx pgx.Tx, scope autonomy.R
 // или Organization оператора.
 func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, expected *autonomy.ControlsProof,
 	trust DispatchAuditTrust) (autonomy.ControlsProof, error) {
+	return guardDispatchTx(ctx, tx, f, expected, trust, true)
+}
+
+// guardDispatchTx is shared by direct guard checks and the dispatch boundary. The boundary
+// defers only StopCriteria evaluation until its Run/Step/Attempt locks are held; all controls
+// locks and Kill Switch/audit checks still happen here.
+func guardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, expected *autonomy.ControlsProof,
+	trust DispatchAuditTrust, checkStop bool) (autonomy.ControlsProof, error) {
 	scopes, err := f.KillScopes()
 	if err != nil {
 		return autonomy.ControlsProof{}, err
@@ -980,15 +988,9 @@ func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, e
 	if err != nil {
 		return autonomy.ControlsProof{}, controlErr(err)
 	}
-	if snap.Rollout.Revision > 0 {
-		var stopped bool
-		err := tx.QueryRow(ctx, `SELECT stopped FROM autonomy_rollout_stop_state WHERE scope_key=$1 AND rollout_revision=$2`,
-			snap.Rollout.Config.Scope.Key(), int64(snap.Rollout.Revision)).Scan(&stopped)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return autonomy.ControlsProof{}, autonomy.ErrUnavailable
-		}
-		if stopped {
-			return autonomy.ControlsProof{}, autonomy.ErrRolloutDenied
+	if checkStop {
+		if err := CheckRolloutStopCriteriaTx(ctx, tx, snap.Rollout.Config.Scope, snap.Rollout.Revision); err != nil {
+			return autonomy.ControlsProof{}, err
 		}
 	}
 	// Неактивный switch не считается подтверждённым, пока outcome Critical Audit не durable.
@@ -1003,6 +1005,30 @@ func GuardDispatchTx(ctx context.Context, tx pgx.Tx, f autonomy.DispatchFacts, e
 		}
 	}
 	return autonomy.EvaluateDispatchControls(f, snap, expected)
+}
+
+// CheckRolloutStopCriteriaTx reads the durable latch for an exact rollout revision.
+// Callers in a dispatch transaction must already hold that scope's rollout advisory lock.
+func CheckRolloutStopCriteriaTx(ctx context.Context, tx pgx.Tx, scope autonomy.RolloutScope, revision uint64) error {
+	if tx == nil || scope.Validate() != nil {
+		return autonomy.ErrInvalid
+	}
+	if revision == 0 {
+		return nil
+	}
+	if revision > uint64(^uint64(0)>>1) {
+		return autonomy.ErrControlsUnproven
+	}
+	var stopped bool
+	err := tx.QueryRow(ctx, `SELECT stopped FROM autonomy_rollout_stop_state WHERE scope_key=$1 AND rollout_revision=$2`,
+		scope.Key(), int64(revision)).Scan(&stopped)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return autonomy.ErrUnavailable
+	}
+	if stopped {
+		return autonomy.ErrRolloutDenied
+	}
+	return nil
 }
 
 // DispatchAuditTrust — доверенная серверная конфигурация привязки Critical Audit для dispatch boundary.

@@ -155,7 +155,7 @@
  */
 
 import ContentHeader from '../ContentHeader.vue'
-import type { ColumnDef, MenuItemDef } from '../../resources/types'
+import type { ColumnDef, ItemLike, MenuItemDef } from '../../resources/types'
 import './resource.css'
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import RollingValue from './RollingValue.vue'
@@ -167,7 +167,7 @@ import {
 } from '../../resources/columns'
 
 const props = defineProps<{
-  items: any[]
+  items: ItemLike[]
   search: string
   title: string
   /** Ключ сохранённых настроек колонок (по умолчанию title); у списков ресурсов это view */
@@ -175,8 +175,8 @@ const props = defineProps<{
   icon?: string
   emptyMessage: string
   columns: ColumnDef[]
-  menuFor: (item: any) => MenuItemDef[]
-  getItemKey?: (item: any) => string
+  menuFor: (item: ItemLike) => MenuItemDef[]
+  getItemKey?: (item: ItemLike) => string
   refreshing?: boolean
   updatedAt?: string
   /** Колонка чекбоксов + кнопка «−» */
@@ -195,12 +195,12 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'refresh'): void
   (e: 'search', val: string): void
-  (e: 'select', item: any): void
+  (e: 'select', item: ItemLike): void
   /** Переход к другому ресурсу по ссылке в ячейке */
   (e: 'open', data: { id: string; ns: string; name: string }): void
   /** arg — выбранный элемент подменю (имя контейнера) */
-  (e: 'action', action: string, item: any, arg?: string): void
-  (e: 'toggle', item: any): void
+  (e: 'action', action: string, item: ItemLike, arg?: string): void
+  (e: 'toggle', item: ItemLike): void
   (e: 'toggle-all'): void
   (e: 'delete-selected'): void
   (e: 'create'): void
@@ -248,7 +248,7 @@ function moveColumn(from: number, to: number) {
 // Сортировку оставляем: «сбросить колонки» меняет вид таблицы, а не порядок строк
 const resetColumns = () => { prefs.value = { order: [], hidden: [], sort: prefs.value.sort } }
 
-const sortValueOf = (col: ColumnDef, item: any): SortValue =>
+const sortValueOf = (col: ColumnDef, item: ItemLike): SortValue =>
   col.sortValue ? col.sortValue(item) : col.formatter ? col.formatter(item) : getCellValue(item, col.key)
 
 // Сортировка по скрытой колонке не действует, но остаётся в настройках до явного клика
@@ -360,18 +360,18 @@ watch(() => props.items.length, n => { if (n > 0 && !fixed.value) freeze() })
 
 // ─── Ячейки ───
 
-function getCellValue(item: any, key: string): string {
-  let value: any = item
+function getCellValue(item: ItemLike, key: string): string {
+  let value: unknown = item
   for (const k of key.split('.')) value = value?.[k]
   return value ?? '—'
 }
-const cellValue = (col: ColumnDef, item: any) => (col.formatter ? col.formatter(item) : getCellValue(item, col.key))
-const cellStyle = (col: ColumnDef, item: any) => (col.colorFn ? { color: col.colorFn(item) } : {})
-const itemKey = (item: any) => (props.getItemKey ? props.getItemKey(item) : `${item.namespace ?? ''}/${item.name}`)
+const cellValue = (col: ColumnDef, item: ItemLike) => (col.formatter ? col.formatter(item) : getCellValue(item, col.key))
+const cellStyle = (col: ColumnDef, item: ItemLike) => (col.colorFn ? { color: col.colorFn(item) } : {})
+const itemKey = (item: ItemLike) => (props.getItemKey ? props.getItemKey(item) : `${item.namespace ?? ''}/${item.name}`)
 
 // ─── Выбор строк ───
 
-const isSelected = (item: any) => !!props.selected?.has(itemKey(item))
+const isSelected = (item: ItemLike) => !!props.selected?.has(itemKey(item))
 const selectedCount = computed(() => props.selected?.size ?? 0)
 
 // «Выбраны некоторые»: у чекбокса нет атрибута indeterminate, только свойство
@@ -384,7 +384,7 @@ watch(
 
 // ─── Контекстное меню ───
 
-const menu = ref<{ item: any; entries: MenuItemDef[] } | null>(null)
+const menu = ref<{ item: ItemLike; entries: MenuItemDef[] } | null>(null)
 const menuStyle = ref<Record<string, string>>({})
 const openSub = ref<number | null>(null)
 let subTimer: ReturnType<typeof setTimeout> | null = null
@@ -413,7 +413,7 @@ function onLeave() {
 
 const MENU_WIDTH = 200
 
-function showMenu(item: any, x: number, y: number) {
+function showMenu(item: ItemLike, x: number, y: number) {
   const entries = props.menuFor(item)
   openSub.value = null
 
@@ -428,12 +428,12 @@ function showMenu(item: any, x: number, y: number) {
 }
 
 /** Правая кнопка мыши: меню у курсора */
-function openMenuAt(item: any, event: MouseEvent) {
+function openMenuAt(item: ItemLike, event: MouseEvent) {
   showMenu(item, event.clientX, event.clientY)
 }
 
 /** Кнопка «⋮»: меню слева от кнопки (как раньше) */
-function openMenu(item: any, event: MouseEvent) {
+function openMenu(item: ItemLike, event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const x = rect.left >= MENU_WIDTH ? rect.left - MENU_WIDTH : rect.right
   showMenu(item, x, rect.bottom)

@@ -87,6 +87,7 @@ import DebugDialog from '../panels/DebugDialog.vue'
 import { getResourceById } from '../../resources/registry'
 import { findLoaded, reloadActive } from '../../resources/store'
 import { itemName, itemNs } from '../../resources/utils'
+import type { ItemLike } from '../../resources/types'
 import { opened, pendingDelete, pendingBulkDelete, scaleTarget, debugTarget, resourceActions } from '../../resources/actions'
 import { pendingConfirm, answerConfirm } from '../../resources/confirm'
 import SyncDialog from '../panels/SyncDialog.vue'
@@ -99,7 +100,7 @@ import { pendingFluxDelete, closeFluxDelete } from '../../resources/fluxActions'
 const { t } = useI18n()
 
 const def = computed(() => (opened.value ? getResourceById(opened.value.id) : undefined))
-const detail = shallowRef<any>(null)
+const detail = shallowRef<ItemLike | null>(null)
 
 watch(
   opened,
@@ -113,7 +114,7 @@ watch(
       return
     }
     const stale = () => opened.value !== o
-    let failure: any = null
+    let failure: unknown = null
 
     // 1) сразу показываем то, что уже есть (элемент списка)
     detail.value = o.item ?? findLoaded(d.view, o.ns, o.name) ?? null
@@ -136,7 +137,7 @@ watch(
         const items = await d.api.list(d.namespaced ? [o.ns] : [])
         if (stale()) return
         detail.value =
-          items?.find((x: any) => itemName(x) === o.name && (!d.namespaced || itemNs(x) === o.ns)) ?? null
+          items?.find((x: ItemLike) => itemName(x) === o.name && (!d.namespaced || itemNs(x) === o.ns)) ?? null
       } catch (e) {
         failure = failure ?? e
       }

@@ -18,9 +18,17 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import { badgeClass } from '../../../resources/status'
+import type { ItemLike } from '../../../resources/types'
 
-const props = defineProps<{ resource: any }>()
-const conditions = computed<any[]>(() =>
+const props = defineProps<{ resource: ItemLike }>()
+interface Condition {
+  type: string
+  status: string
+  reason?: string
+  message?: string
+  lastTransitionTime?: string
+}
+const conditions = computed<Condition[]>(() =>
   Array.isArray(props.resource?.conditions) ? props.resource.conditions : [],
 )
 </script>

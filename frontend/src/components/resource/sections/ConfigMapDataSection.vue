@@ -30,7 +30,8 @@ import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 
 // Configure Monaco web workers
 if (typeof window !== 'undefined') {
-  (window as any).MonacoEnvironment = {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any — MonacoEnvironment не типизировано в standard TS
+  ;(window as Record<string, unknown>).MonacoEnvironment = {
     getWorker: function (_moduleId: string, _label: string) {
       return new editorWorker()
     }
@@ -40,9 +41,10 @@ import { callApp } from '../../../resources/wails'
 import { useNotifications } from '../../../composables/useNotifications'
 import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
+import type { ItemLike } from '../../../resources/types'
 
 const monacoTheme = useMonacoTheme(n => monaco.editor.setTheme(n))
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: ItemLike }>()
 const entries = computed(() => Object.entries(props.resource?.data ?? {}) as [string, string][])
 
 const { notifySuccess, notifyError } = useNotifications()
@@ -167,7 +169,7 @@ async function saveKey(key: string) {
       editor.setValue(newValue)
     }
     notifySuccess(t('sections.shared.keySaved', { key }))
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifyError(errorText(e) || t('sections.shared.saveFailed'))
   } finally {
     saving[key] = false

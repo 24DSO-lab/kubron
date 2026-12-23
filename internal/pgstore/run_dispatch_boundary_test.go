@@ -6,6 +6,7 @@ package pgstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -302,6 +303,76 @@ func TestDispatchBoundaryWaitsForRevisionWriterThenDeniesStaleFact(t *testing.T)
 		t.Fatalf("dispatch after a Plan-vector writer must be denied as stale, got kind=%d err=%v", o.res.Kind, o.err)
 	}
 	f.assertUndispatched(t, "stale revision")
+}
+
+func TestDispatchBoundarySerializesWithEveryRevisionFenceWriter(t *testing.T) {
+	t.Parallel()
+	for i, writer := range organizationRevisionFenceWriters() {
+		t.Run(writer.name, func(t *testing.T) {
+			f := newBoundaryFixture(t)
+			ctx := context.Background()
+			plans, err := f.s.PlanRepository()
+			if err != nil {
+				t.Fatal(err)
+			}
+			committed, err := plans.GetPlan(ctx, f.owner, f.cmd.PlanID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writerTx, err := f.s.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = writerTx.Rollback(context.WithoutCancel(ctx)) }()
+			if err := writer.write(ctx, writerTx, f.s, committed, fmt.Sprintf("dispatch-%02d", i)); err != nil {
+				t.Fatalf("revision writer %s: %v", writer.name, err)
+			}
+
+			f.boundry.cfg.LockTimeout = 10 * time.Second
+			type outcome struct {
+				res runDomain.DispatchBoundaryResult
+				err error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				res, err := f.boundry.CommitDispatchBoundary(ctx, f.cmd)
+				done <- outcome{res: res, err: err}
+			}()
+			waitDeadline := time.Now().Add(5 * time.Second)
+			waitingForFence := false
+			for time.Now().Before(waitDeadline) {
+				select {
+				case early := <-done:
+					t.Fatalf("dispatch did not wait for %s writer fence: kind=%d err=%v", writer.name, early.res.Kind, early.err)
+				default:
+				}
+				var waiters int
+				if err := f.s.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+					WHERE datname=current_database() AND wait_event_type='Lock'
+					  AND query LIKE '%organization_revision_fences%' AND pid<>pg_backend_pid()`).Scan(&waiters); err == nil && waiters > 0 {
+					waitingForFence = true
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !waitingForFence {
+				t.Fatal("dispatch never entered a PostgreSQL lock wait on the Organization fence")
+			}
+			if err := writerTx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-done:
+				if got.err == nil || got.res.AuthorizesRunner() ||
+					!errors.Is(got.err, runDomain.ErrDispatchDenied) || !errors.Is(got.err, plan.ErrConflict) {
+					t.Fatalf("dispatch after %s mutation must deny stale Plan, got kind=%d err=%v", writer.name, got.res.Kind, got.err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("dispatch did not resume after %s writer committed", writer.name)
+			}
+			f.assertUndispatched(t, "revision writer "+writer.name)
+		})
+	}
 }
 
 func TestDispatchBoundaryLockTimeoutFailsClosedAndLeavesNoState(t *testing.T) {

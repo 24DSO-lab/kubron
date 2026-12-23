@@ -122,7 +122,7 @@ import K8sResourceDetailBase from '../panels/K8sResourceDetailBase.vue'
 import K8sIcon from '../icons/K8sIcon.vue'
 import KeyValueSection from './sections/KeyValueSection.vue'
 import ResourceEventsTable from './ResourceEventsTable.vue'
-import type { ActionDef, ResourceDefinition } from '../../resources/types'
+import type { ActionDef, ItemLike, ResourceDefinition } from '../../resources/types'
 import { resourceActions } from '../../resources/actions'
 import { actionAllowed, canDelete } from '../../resources/access'
 import { containersOf, itemName, itemNs } from '../../resources/utils'
@@ -130,7 +130,7 @@ import { tl } from '../../i18n'
 
 const props = defineProps<{
   def: ResourceDefinition
-  resource: any
+  resource: ItemLike
   ns: string
   name: string
 }>()
@@ -175,7 +175,7 @@ const tabComponents = computed(() =>
 const show = (v: unknown) => (v === undefined || v === null || v === '' ? '—' : v)
 
 /** Секции и вкладки открывают другие ресурсы через событие open */
-function onOpen(p: { id: string; ns: string; name: string; item?: any }) {
+function onOpen(p: { id: string; ns: string; name: string; item?: ItemLike }) {
   resourceActions.open(p.id, p.ns, p.name, p.item)
 }
 

@@ -90,13 +90,13 @@ func (r *DispatchBoundaryRepository) denied(err error) error {
 // Lock/Check order (ADR-0074 contract for Lane D):
 //
 //	1 BEGIN + bounded lock/statement timeouts
-//	2 GuardDispatchTx            (control advisory locks Global→Org→Cluster→Action→Rollout)
+//	2 GuardDispatchTx            (control advisory locks Global→Org→Cluster→Action→Rollout, no early StopCriteria read)
 //	3 Organization fence FOR SHARE
 //	4 committed Plan + tx-bound revision vector validation
 //	5 Budget consume (caller-owned savepoint, no nested tx)
 //	6 Run → Steps → Attempt row locks, authoritative re-read and CAS checks
 //	7 clock_timestamp() after all decision locks
-//	8 Time Window at that DB instant
+//	8 final StopCriteria + Time Window evaluation at that DB instant
 //	9 Step CAS + Attempt boundary + durable receipt/evidence
 //	10 COMMIT; an unestablished commit is ErrOutcomeUnknown, never Fresh.
 func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context, cmd runDomain.DispatchBoundaryCommand) (runDomain.DispatchBoundaryResult, error) {
@@ -149,7 +149,7 @@ func (r *DispatchBoundaryRepository) commitOnce(ctx context.Context, cmd runDoma
 	}
 
 	// 2. Controls: first lock class.
-	proof, err := GuardDispatchTx(ctx, tx, cmd.Facts, cmd.ExpectedControls, r.cfg.AuditTrust)
+	proof, err := guardDispatchTx(ctx, tx, cmd.Facts, cmd.ExpectedControls, r.cfg.AuditTrust, false)
 	if err != nil {
 		return runDomain.DispatchBoundaryResult{}, r.denied(err)
 	}
@@ -203,7 +203,14 @@ func (r *DispatchBoundaryRepository) commitOnce(ctx context.Context, cmd runDoma
 		return runDomain.DispatchBoundaryResult{}, r.denied(err)
 	}
 	now = now.UTC().Round(0)
-	// 8. Time Window at the same instant (fail closed on missing facts for Autonomous).
+	// 8. Final rollout and Time Window checks happen only after controls, Organization,
+	// Plan, Budget, Run, Step and Attempt locks are held. The rollout advisory lock acquired
+	// by GuardDispatchTx keeps the observed revision and stop latch stable through commit.
+	rolloutScope := autonomy.RolloutScope{DeploymentID: cmd.Facts.DeploymentID, OrganizationID: cmd.Facts.Organization, ClusterID: cmd.Facts.Cluster}
+	if err = CheckRolloutStopCriteriaTx(ctx, tx, rolloutScope, proof.RolloutRevision); err != nil {
+		return runDomain.DispatchBoundaryResult{}, r.denied(err)
+	}
+	// Time Window at the same DB instant (fail closed on missing facts for Autonomous).
 	if err = checkPlanTimeWindows(committed, plan.ActionRef{ID: locked.step.ActionID(), Version: locked.step.ActionVersion()}, now, cmd.Autonomous); err != nil {
 		return runDomain.DispatchBoundaryResult{}, r.denied(err)
 	}

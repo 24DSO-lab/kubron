@@ -28,7 +28,7 @@
     @create="resourceActions.create(def.id)"
     @refresh="reload"
     @search="(v: string) => (search = v)"
-    @select="(item: any) => open(item)"
+    @select="(item: ItemLike) => open(item)"
     @open="onOpen"
     @action="onAction"
   />
@@ -36,7 +36,7 @@
 
 <script lang="ts" setup>
 import ResourceTable from './ResourceTable.vue'
-import type { MenuItemDef, ResourceDefinition } from '../../resources/types'
+import type { ItemLike, MenuItemDef, ResourceDefinition } from '../../resources/types'
 import { useResourceList } from '../../resources/store'
 import { resourceActions, opened, bulkDeleted } from '../../resources/actions'
 import { actionAllowed, canBulkDelete, canCreate, canDelete, canEditYaml } from '../../resources/access'
@@ -60,7 +60,7 @@ const { items, initialLoading, reload, refreshing, updatedAt, search } = useReso
  * Меню строится для конкретной строки. Действие с perContainer получает подменю контейнеров,
  * если их больше одного; с одним контейнером запускается сразу (как кнопка в панели деталей).
  */
-function menuFor(item: any): MenuItemDef[] {
+function menuFor(item: ItemLike): MenuItemDef[] {
   const containers = containersOf(item)
   return [
     { label: t('resource.menu.showDetails'), action: 'select' },
@@ -82,7 +82,7 @@ function menuFor(item: any): MenuItemDef[] {
 }
 
 // Ключ строки: у элементов с metadata.name простой item.name был бы пустым
-const itemKey = (item: any) => `${itemNs(item)}/${itemName(item)}`
+const itemKey = (item: ItemLike) => `${itemNs(item)}/${itemName(item)}`
 
 // Выбор строк для массового удаления
 const selection = useSelection(() => items.value, itemKey)
@@ -101,7 +101,7 @@ function deleteSelected() {
   )
 }
 
-function open(item: any) {
+function open(item: ItemLike) {
   resourceActions.open(props.def.id, itemNs(item), itemName(item), item)
 }
 
@@ -118,7 +118,7 @@ function onOpen(data: { id: string; ns: string; name: string }) {
   resourceActions.open(data.id, data.ns, data.name)
 }
 
-function onAction(action: string, item: any, container?: string) {
+function onAction(action: string, item: ItemLike, container?: string) {
   const ns = itemNs(item)
   const name = itemName(item)
 

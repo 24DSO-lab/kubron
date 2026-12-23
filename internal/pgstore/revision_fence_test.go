@@ -8,6 +8,66 @@ import (
 	"testing"
 )
 
+// TestOrganizationRevisionFenceSecurityWriterInventory ties the revision-vector
+// inputs used by Plan validation and dispatch to their database-enforced fence
+// triggers. Adding a new security input requires adding its table and resolver
+// function here, so an uncovered writer cannot silently rely on a coarse counter.
+func TestOrganizationRevisionFenceSecurityWriterInventory(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("k1"))
+	rows, err := s.pool.Query(context.Background(), `
+		SELECT c.relname, p.proname
+		FROM pg_trigger tr
+		JOIN pg_class c ON c.oid=tr.tgrelid
+		JOIN pg_proc p ON p.oid=tr.tgfoid
+		WHERE NOT tr.tgisinternal AND c.relnamespace=current_schema()::regnamespace
+		  AND tr.tgname LIKE '%revision_fence%'
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	installed := make(map[string]map[string]bool)
+	for rows.Next() {
+		var table, function string
+		if err := rows.Scan(&table, &function); err != nil {
+			t.Fatal(err)
+		}
+		if installed[table] == nil {
+			installed[table] = make(map[string]bool)
+		}
+		installed[table][function] = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]string{
+		"organizations":                "kubron_organization_revision_fence",
+		"teams":                        "kubron_fence_row_change",
+		"users":                        "kubron_fence_row_change",
+		"memberships":                  "kubron_fence_team_owned_row_change",
+		"group_mappings":               "kubron_fence_team_owned_row_change",
+		"helm_repositories":            "kubron_fence_team_owned_row_change",
+		"clusters":                     "kubron_fence_row_change",
+		"cluster_credentials":          "kubron_fence_row_change",
+		"argo_tokens":                  "kubron_fence_cluster_owned_row_change",
+		"autonomy_heads":               "kubron_fence_row_change",
+		"target_groups":                "kubron_fence_row_change",
+		"technical_identities":         "kubron_fence_row_change",
+		"identity_credential_bindings": "kubron_fence_row_change",
+		"principal_credentials":        "kubron_fence_cluster_owned_row_change",
+		"authorization_grants":         "kubron_fence_row_change",
+		"authorization_delegations":    "kubron_fence_row_change",
+		"trigger_sources":              "kubron_fence_row_change",
+	}
+	for table, function := range want {
+		if !installed[table][function] {
+			t.Errorf("security-relevant table %q lacks Organization fence trigger using %q; installed=%v", table, function, installed[table])
+		}
+	}
+}
+
 func readOrganizationFence(t *testing.T, s *Store) int64 {
 	t.Helper()
 	var revision int64
