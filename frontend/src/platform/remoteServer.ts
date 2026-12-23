@@ -93,16 +93,32 @@ export interface AutonomyScopeView {
 }
 
 export interface AutonomyActionView { id: string; version: number }
+export interface AutonomyOwnerView { kind: string; organizationId: string; teamId?: string }
+export interface AutonomyBudgetWindowView { kind: string; duration: number; calendarUnit?: string; timeZone?: string }
+export interface AutonomyLegacyBudgetView { maxExecutions: number; period: number; maxConcurrent: number }
+export interface AutonomyLegacyTimeWindowView { startMinute: number; endMinute: number; days: number[] }
 export interface AutonomyBudgetRuleView {
+  schemaVersion: number
   id: string
+  owner: AutonomyOwnerView
+  scope: AutonomyScopeView
   dimension: string
   limit: number
+  window: AutonomyBudgetWindowView
   revision: number
+  policyRef?: string
+  policyRevision?: number
+  profileRef?: string
+  profileRevision?: number
+  impactActionId?: string
+  impactActionVersion?: number
+  impactContractRevision?: number
+  impactContractDigest?: string
+  impactUnit?: string
   lifecycle: string
-  scope: AutonomyScopeView
-  window: { kind: string; duration: number; calendarUnit?: string; timeZone?: string }
 }
 export interface AutonomyTimeWindowRuleView {
+  schemaVersion: number
   id: string
   revision: number
   timeZone: string
@@ -117,9 +133,9 @@ export interface AutonomyConstraintsView {
   deniedActions: AutonomyActionView[]
   maxRisk: number
   requiredApprovals: string[]
-  budgets: { maxExecutions: number; period: number; maxConcurrent: number }[]
+  budgets: AutonomyLegacyBudgetView[]
   budgetRules: AutonomyBudgetRuleView[]
-  allowedTimeWindows: { startMinute: number; endMinute: number; days: number[] }[]
+  allowedTimeWindows: AutonomyLegacyTimeWindowView[]
   timeWindowRules: AutonomyTimeWindowRuleView[]
   requireVerification: boolean
   requireRecovery: boolean
@@ -127,6 +143,7 @@ export interface AutonomyConstraintsView {
 }
 export interface AutonomyPolicyView {
   id: string
+  owner: AutonomyOwnerView
   scope: AutonomyScopeView
   constraints: AutonomyConstraintsView
   revision: number
@@ -136,6 +153,7 @@ export interface AutonomyPolicyView {
 }
 export interface AutonomyProfileView {
   id: string
+  owner: AutonomyOwnerView
   constraints: AutonomyConstraintsView
   revision: number
   lifecycle: string
@@ -145,6 +163,7 @@ export interface AutonomyProfileView {
 export interface AutonomyBindingView {
   id: string
   profileId: string
+  owner: AutonomyOwnerView
   scope: AutonomyScopeView
   revision: number
   lifecycle: string

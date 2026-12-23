@@ -54,6 +54,12 @@ type autonomyScopeDTO struct {
 	TargetGroupID  string             `json:"targetGroupId,omitempty"`
 }
 
+type autonomyOwnerDTO struct {
+	Kind           autonomy.OwnerKind `json:"kind"`
+	OrganizationID string             `json:"organizationId"`
+	TeamID         string             `json:"teamId,omitempty"`
+}
+
 type autonomyActionDTO struct {
 	ID      string `json:"id"`
 	Version uint64 `json:"version"`
@@ -81,6 +87,7 @@ type autonomyBudgetWindowDTO struct {
 type autonomyBudgetRuleDTO struct {
 	SchemaVersion   uint16                   `json:"schemaVersion"`
 	ID              string                   `json:"id"`
+	Owner           autonomyOwnerDTO         `json:"owner"`
 	Scope           autonomyScopeDTO         `json:"scope"`
 	Dimension       autonomy.BudgetDimension `json:"dimension"`
 	Limit           uint64                   `json:"limit"`
@@ -93,6 +100,7 @@ type autonomyBudgetRuleDTO struct {
 	ImpactActionID  string                   `json:"impactActionId,omitempty"`
 	ImpactVersion   uint64                   `json:"impactActionVersion,omitempty"`
 	ImpactRevision  uint64                   `json:"impactContractRevision,omitempty"`
+	ImpactDigest    string                   `json:"impactContractDigest,omitempty"`
 	ImpactUnit      string                   `json:"impactUnit,omitempty"`
 	Lifecycle       autonomy.Lifecycle       `json:"lifecycle"`
 }
@@ -125,6 +133,7 @@ type autonomyConstraintsDTO struct {
 
 type autonomyPolicyDTO struct {
 	ID          string                 `json:"id"`
+	Owner       autonomyOwnerDTO       `json:"owner"`
 	Scope       autonomyScopeDTO       `json:"scope"`
 	Constraints autonomyConstraintsDTO `json:"constraints"`
 	Revision    uint64                 `json:"revision"`
@@ -135,6 +144,7 @@ type autonomyPolicyDTO struct {
 
 type autonomyProfileDTO struct {
 	ID          string                 `json:"id"`
+	Owner       autonomyOwnerDTO       `json:"owner"`
 	Constraints autonomyConstraintsDTO `json:"constraints"`
 	Revision    uint64                 `json:"revision"`
 	Lifecycle   autonomy.Lifecycle     `json:"lifecycle"`
@@ -145,11 +155,16 @@ type autonomyProfileDTO struct {
 type autonomyBindingDTO struct {
 	ID        string             `json:"id"`
 	ProfileID string             `json:"profileId"`
+	Owner     autonomyOwnerDTO   `json:"owner"`
 	Scope     autonomyScopeDTO   `json:"scope"`
 	Revision  uint64             `json:"revision"`
 	Lifecycle autonomy.Lifecycle `json:"lifecycle"`
 	CreatedAt time.Time          `json:"createdAt"`
 	UpdatedAt time.Time          `json:"updatedAt"`
+}
+
+func autonomyOwnerView(v autonomy.OwnerScope) autonomyOwnerDTO {
+	return autonomyOwnerDTO{Kind: v.Kind, OrganizationID: v.OrganizationID, TeamID: v.TeamID}
 }
 
 func autonomyScopeView(v autonomy.ScopeRef) autonomyScopeDTO {
@@ -184,11 +199,11 @@ func autonomyConstraintsView(v autonomy.Constraints) autonomyConstraintsDTO {
 	}
 	for _, b := range v.BudgetRules {
 		out.BudgetRules = append(out.BudgetRules, autonomyBudgetRuleDTO{
-			SchemaVersion: b.SchemaVersion, ID: b.ID, Scope: autonomyScopeView(b.Scope), Dimension: b.Dimension,
+			SchemaVersion: b.SchemaVersion, ID: b.ID, Owner: autonomyOwnerView(b.Owner), Scope: autonomyScopeView(b.Scope), Dimension: b.Dimension,
 			Limit: b.Limit, Window: autonomyBudgetWindowDTO{Kind: b.Window.Kind, Duration: b.Window.Duration, CalendarUnit: b.Window.CalendarUnit, TimeZone: b.Window.TimeZone},
 			Revision: b.Revision, PolicyRef: b.PolicyRef, PolicyRevision: b.PolicyRevision, ProfileRef: b.ProfileRef,
 			ProfileRevision: b.ProfileRevision, ImpactActionID: b.ImpactContract.ActionID, ImpactVersion: b.ImpactContract.ActionVersion,
-			ImpactRevision: b.ImpactContract.Revision, ImpactUnit: b.ImpactContract.Unit, Lifecycle: b.Lifecycle,
+			ImpactRevision: b.ImpactContract.Revision, ImpactDigest: b.ImpactContract.Digest, ImpactUnit: b.ImpactContract.Unit, Lifecycle: b.Lifecycle,
 		})
 	}
 	for _, w := range v.AllowedTimeWindows {
@@ -251,15 +266,15 @@ func (h *HTTPHandler) getAutonomyConfiguration(w http.ResponseWriter, r *http.Re
 	}
 	policyViews := make([]autonomyPolicyDTO, 0, len(policies))
 	for _, v := range policies {
-		policyViews = append(policyViews, autonomyPolicyDTO{ID: v.ID, Scope: autonomyScopeView(v.Scope), Constraints: autonomyConstraintsView(v.Constraints), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
+		policyViews = append(policyViews, autonomyPolicyDTO{ID: v.ID, Owner: autonomyOwnerView(v.Owner), Scope: autonomyScopeView(v.Scope), Constraints: autonomyConstraintsView(v.Constraints), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
 	}
 	profileViews := make([]autonomyProfileDTO, 0, len(profiles))
 	for _, v := range profiles {
-		profileViews = append(profileViews, autonomyProfileDTO{ID: v.ID, Constraints: autonomyConstraintsView(v.Constraints), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
+		profileViews = append(profileViews, autonomyProfileDTO{ID: v.ID, Owner: autonomyOwnerView(v.Owner), Constraints: autonomyConstraintsView(v.Constraints), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
 	}
 	bindingViews := make([]autonomyBindingDTO, 0, len(bindings))
 	for _, v := range bindings {
-		bindingViews = append(bindingViews, autonomyBindingDTO{ID: v.ID, ProfileID: v.ProfileID, Scope: autonomyScopeView(v.Scope), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
+		bindingViews = append(bindingViews, autonomyBindingDTO{ID: v.ID, ProfileID: v.ProfileID, Owner: autonomyOwnerView(v.Owner), Scope: autonomyScopeView(v.Scope), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
 	}
 	data, err := encodeAutonomyConfiguration(autonomyConfigurationResponse{Policies: policyViews, Profiles: profileViews, Bindings: bindingViews})
 	if err != nil {
