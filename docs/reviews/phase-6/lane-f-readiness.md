@@ -651,3 +651,13 @@ Focused local verification with Go 1.27.5 and the supplied vendor tree:
 - Frontend type-check/build and Vitest were not run because frontend dependencies are not installed in the supplied workspace (`vue-tsc` is unavailable). OS-vault platform integration and PostgreSQL HTTP integration are also outstanding.
 
 The observation view is read-only. It does not expose Team-owned Runs, and access remains limited to active Organization administrators with `users.manage`. Lane F is still **NOT READY / NOT COMPLETE** until the remaining server configuration APIs, Team authorization contract, frontend build/test CI, and OS-vault platform validation are complete. Lane E remains **NOT READY / NOT COMPLETE**; no production ReceiptProcessor is enabled.
+
+## Implementation update — tenant-scoped Autonomy configuration read API (2026-12-23)
+
+- Added `GET /api/autonomy/configuration` to the protected native Desktop/Web bearer transport.
+- The server derives Organization ownership from its configured PostgreSQL tenant; callers cannot select an Organization or Team. Access is restricted to an active Organization administrator with `users.manage`. Team-owned configuration is intentionally not returned until a Team membership/owner-resolution contract is implemented.
+- The response uses explicit lower-camel-case DTOs for Policy, Profile and Binding. Mutation actor IDs and repository/domain structs are not exposed.
+- Budget rules and Time Window rules are returned as part of the owning Policy/Profile constraints, preserving their revision/provenance relationship; legacy budget/window constraints remain represented for compatibility.
+- The endpoint is read-only. No create/update/deactivate route is added: those operations must use the existing Autonomy Service, CAS revision checks, Critical Audit intent/outcome and retry-safe idempotency before becoming remotely callable.
+- DTO tests cover stable field names, inclusion of versioned Budget/Time Window rules and omission of mutation actor identity.
+- This is an API read slice, not completion of Lane F. The desktop configuration UI, write contract, Team-scoped access and broader integration validation remain outstanding.
