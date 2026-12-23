@@ -88,7 +88,7 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	h.criticalAudit = pg.CriticalRecorder()
 	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: h.criticalAudit}
 	h.repositories = pg.AutonomyControls()
-	h.autonomyService = pg.AutonomyRepositories()
+	h.autonomyService, _ = store.NewAutonomyService(store.FromPostgres(pg), store.LocalIdentity{})
 	h.runs, _ = pg.RunRepository()
 	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)

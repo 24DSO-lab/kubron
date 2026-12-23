@@ -61,7 +61,10 @@ func (r *observationRuns) GetRun(_ context.Context, owner runDomain.OwnerScope, 
 	if r.getErr != nil {
 		return runDomain.Run{}, r.getErr
 	}
-	if r.run.ID() != "" && id != r.run.ID() {
+	if r.run.ID() == "" {
+		return runDomain.Run{}, runDomain.ErrNotFound
+	}
+	if id != r.run.ID() || owner != r.run.Owner() {
 		return runDomain.Run{}, runDomain.ErrNotFound
 	}
 	return r.run, nil
@@ -76,11 +79,14 @@ func (r *observationRuns) ListRuns(_ context.Context, owner runDomain.OwnerScope
 	return []runDomain.Run{r.run}, runDomain.PageCursor{CreatedAt: time.Now().UTC().Truncate(time.Microsecond), ID: "next-run"}, nil
 }
 
-func (r *observationRuns) ListSteps(_ context.Context, owner runDomain.OwnerScope, _ runDomain.RunID, cursor runDomain.PageCursor, limit int) ([]runDomain.Step, runDomain.PageCursor, error) {
+func (r *observationRuns) ListSteps(_ context.Context, owner runDomain.OwnerScope, runID runDomain.RunID, cursor runDomain.PageCursor, limit int) ([]runDomain.Step, runDomain.PageCursor, error) {
 	r.owner, r.cursor, r.limit = owner, cursor, limit
 	r.stepCalls++
 	if r.stepsErr != nil {
 		return nil, runDomain.PageCursor{}, r.stepsErr
+	}
+	if r.run.ID() == "" || runID != r.run.ID() || owner != r.run.Owner() {
+		return nil, runDomain.PageCursor{}, runDomain.ErrNotFound
 	}
 	return []runDomain.Step{r.step}, runDomain.PageCursor{ID: "next-step"}, nil
 }
@@ -140,6 +146,24 @@ func observationRequest(h *HTTPHandler, method, path, token string) *httptest.Re
 	return rec
 }
 
+func observationRun(t *testing.T, id string, owner runDomain.OwnerScope) runDomain.Run {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	digest := runDomain.Digest("sha256:" + strings.Repeat("a", 64))
+	actor := plan.ActorRef{Kind: "user", ID: "fixture-actor"}
+	value, err := runDomain.RestoreRun(runDomain.RunSnapshot{
+		ID: id, Owner: owner, PlanID: "plan-1", PlanDigest: digest, PlanSchemaVersion: 1,
+		Initiator: actor, Trigger: plan.Provenance{Initiator: actor, TriggerKind: "manual", CreatedAt: now}, RequestedBy: actor,
+		IdempotencyKey: "fixture-idempotency", RequestDigest: digest, RequestCanonicalizationVersion: 1,
+		RequestDigestAlgorithm: runDomain.DigestAlgorithm, State: runDomain.RunQueued, Version: 1,
+		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Hour), StepIDs: []runDomain.StepID{"step-1"}, ManifestDigest: digest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
 func TestObservationRoutesUseProductionAuthenticationAndAuthorizationChain(t *testing.T) {
 	runs, config := &observationRuns{}, &observationConfiguration{}
 	authenticator := observationAuthenticator{
@@ -188,7 +212,7 @@ func TestObservationRoutesUseProductionAuthenticationAndAuthorizationChain(t *te
 }
 
 func TestRunObservationRoutesKeepServerTenantAndValidatePagination(t *testing.T) {
-	runs := &observationRuns{}
+	runs := &observationRuns{run: observationRun(t, "run-1", runDomain.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"})}
 	h := observationHandler(t, runs, &observationConfiguration{}, observationUsers(), observationAuthenticator{users: map[string]string{"admin": "admin-1"}})
 	cursor, err := encodeRunPageCursor(runPageCursor{CreatedAt: time.Now().UTC().Truncate(time.Microsecond), ID: "cursor-run"})
 	if err != nil {
@@ -204,7 +228,7 @@ func TestRunObservationRoutesKeepServerTenantAndValidatePagination(t *testing.T)
 		runs.limit != 100 || len(runs.filter.States) != 2 || runs.cursor.ID != "cursor-run" || !strings.Contains(rec.Body.String(), "nextCursor") {
 		t.Fatalf("run route did not apply bounded tenant-scoped pagination: status=%d owner=%+v limit=%d filter=%+v cursor=%+v body=%s", rec.Code, runs.owner, runs.limit, runs.filter, runs.cursor, rec.Body.String())
 	}
-	for _, bad := range []string{"?cursor=not-base64", "?state=unknown"} {
+	for _, bad := range []string{"?cursor=not-base64", "?state=not-a-run-state"} {
 		if got := observationRequest(h, http.MethodGet, "/api/runs"+bad, "admin").Code; got != http.StatusBadRequest {
 			t.Errorf("invalid query %q status = %d", bad, got)
 		}
@@ -226,7 +250,9 @@ func TestRunObservationRoutesKeepServerTenantAndValidatePagination(t *testing.T)
 	if stepReq.Code != http.StatusOK || runs.owner.OrganizationID != "org-1" || runs.limit != 200 || runs.cursor.ID != "step-cursor" {
 		t.Fatalf("Step route pagination/tenant = status %d owner %+v limit %d cursor %+v", stepReq.Code, runs.owner, runs.limit, runs.cursor)
 	}
-	if got := observationRequest(h, http.MethodGet, "/api/runs/run-foreign", "admin").Code; got != http.StatusNotFound {
+	foreign := observationRuns{run: observationRun(t, "run-foreign", runDomain.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-other"})}
+	foreignHandler := observationHandler(t, &foreign, &observationConfiguration{}, observationUsers(), observationAuthenticator{users: map[string]string{"admin": "admin-1"}})
+	if got := observationRequest(foreignHandler, http.MethodGet, "/api/runs/run-foreign", "admin").Code; got != http.StatusNotFound {
 		t.Fatalf("foreign/unknown Run status = %d, want indistinguishable 404", got)
 	}
 }

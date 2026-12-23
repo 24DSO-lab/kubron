@@ -5,7 +5,6 @@ package webphase6
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -19,8 +18,6 @@ const (
 	maxAutonomyConfigurationBytes   = 1 << 20
 )
 
-var errAutonomyConfigurationTooLarge = errors.New("autonomy configuration exceeds response limits")
-
 type autonomyConfigurationResponse struct {
 	Policies []autonomyPolicyDTO  `json:"policies"`
 	Profiles []autonomyProfileDTO `json:"profiles"`
@@ -29,14 +26,14 @@ type autonomyConfigurationResponse struct {
 
 func encodeAutonomyConfiguration(response autonomyConfigurationResponse) ([]byte, error) {
 	if len(response.Policies)+len(response.Profiles)+len(response.Bindings) > maxAutonomyConfigurationObjects {
-		return nil, errAutonomyConfigurationTooLarge
+		return nil, autonomy.ErrUnavailable
 	}
 	data, err := json.Marshal(response)
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > maxAutonomyConfigurationBytes {
-		return nil, errAutonomyConfigurationTooLarge
+		return nil, autonomy.ErrUnavailable
 	}
 	return data, nil
 }
