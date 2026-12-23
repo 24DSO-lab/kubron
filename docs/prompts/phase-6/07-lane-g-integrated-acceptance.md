@@ -1,4 +1,4 @@
-# Phase 6 — Prompt 7: Lane G — Integrated Acceptance & Security Review
+# Phase 6 — Prompt 8: Lane G — Integrated Acceptance & Security Review
 
 ## Цель и независимость
 
