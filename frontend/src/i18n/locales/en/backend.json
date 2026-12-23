@@ -1541,5 +1541,7 @@
   "phase6ProcessorPrincipalsMustMapDistinctValidIDs": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS must map each Organization to a distinct valid ServicePrincipal ID",
   "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Phase 6 processor authorization: PostgreSQL identity, grants and Critical Audit are required",
   "osCredentialVaultUnavailable": "OS credential vault unavailable",
-  "invalidPageCursor": "invalid page cursor"
+  "invalidPageCursor": "invalid page cursor",
+  "autonomousProcessingTrustedAuthUnavailable": "autonomous processing: trusted authorization or critical audit reader unavailable",
+  "autonomousServicesTrustedDepsRequired": "autonomous services: trusted production dependencies are required"
 }

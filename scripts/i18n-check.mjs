@@ -39,6 +39,18 @@ const ALLOWED_LITERALS = new Set([
   // Flux CD: бренд и имена объектов (ADR-0023)
   'Flux', 'Flux CD', 'Kustomization', 'HelmRelease', 'GitRepository', 'OCIRepository', 'HelmRepository', 'HelmChart',
   'Bucket', 'Alert', 'Provider', 'Receiver', 'ImageRepository', 'ImagePolicy', 'ImageUpdateAutomation',
+  // Термины и идентификаторы Kubernetes / инфраструктуры, которые не переводятся
+  'apiVersion', 'kind', 'max', 'get', 'apiKey', 'admin', 'accounts, update',
+  'OutOfSync', 'ImagePullPolicy', 'PersistentVolumeClaim', 'NodePort',
+  'SHA256SUMS', 'kubron-metrics', 'scope', 'audience', 'resource',
+  'https', 'http',
+  // Пути, команды и примеры YAML в UI
+  '~/.kubron/users.json',
+  'argocd account generate-token --account kubron',
+  'NodePort:',
+  'https://',
+  'apiVersion: v1',
+  'kind: Config',
 ])
 
 const errors = []

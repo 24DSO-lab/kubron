@@ -1541,5 +1541,7 @@
   "phase6ProcessorPrincipalsMustMapDistinctValidIDs": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS должен сопоставлять каждую Organization с отдельным корректным ID ServicePrincipal",
   "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Авторизация процессора Phase 6 требует PostgreSQL identity, grants и Critical Audit",
   "osCredentialVaultUnavailable": "хранилище учётных данных операционной системы недоступно",
-  "invalidPageCursor": "некорректный курсор страницы"
+  "invalidPageCursor": "некорректный курсор страницы",
+  "autonomousProcessingTrustedAuthUnavailable": "автономная обработка: недоступен доверенный компонент авторизации или критически важный модуль аудита",
+  "autonomousServicesTrustedDepsRequired": "автономные сервисы: требуются доверенные зависимости производства"
 }

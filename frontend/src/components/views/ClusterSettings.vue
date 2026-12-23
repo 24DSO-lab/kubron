@@ -130,7 +130,7 @@
             </div>
             <div>
               <h2 class="settings-card-heading">{{ $t('settings.metrics.title') }}</h2>
-              <p class="settings-card-description">Prometheus + Node Exporter + Kube State Metrics</p>
+              <p class="settings-card-description">{{ $t('settings.metrics.description') }}</p>
             </div>
           </div>
           <MetricsStatusBadge v-if="status" :status="status.status" />

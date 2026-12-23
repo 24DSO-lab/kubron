@@ -115,4 +115,4 @@ macOS/Linux OS vault не проверены; CI-доказательство е
 
 Receipt processor условно собирается в `cmd/kubron-server/main.go`, но ingress и Inbox worker остаются выключенными, пока `dispatchComposition.AutonomousEvidence` не настроен. Сейчас он намеренно nil. Поэтому основной end-to-end gate остаётся незакрытым.
 
-Текущая рабочая ветка содержит локальный код и ещё не имеет нового candidate SHA. Проверки CI, race, PostgreSQL и security review после этих изменений не выполнялись.
+Пользовательский прогон на текущем рабочем дереве после изменений завершился успешно: `go test ./internal/webphase6 ./internal/run ./internal/trigger ./internal/app ./cmd/kubron-server` — все пять пакетов `ok`. Это локальная проверка этих пакетов, а не новый integrated candidate SHA и не замена CI, race, PostgreSQL concurrency или security review. Ветка содержит незакоммиченные правки, поэтому проверка относится к рабочему дереву на момент прогона.

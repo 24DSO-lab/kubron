@@ -91,7 +91,12 @@ func (v *PostgresAutonomousProcessingVerifier) VerifyProcessing(ctx context.Cont
 	}
 	if receipt.ValidateSnapshot() != nil || receipt.ID != receiptID ||
 		receipt.ID != trigger.ReceiptID(owner.OrganizationID, receipt.SourceID, receipt.TriggerID) ||
-		receipt.OrganizationID != owner.OrganizationID || receipt.State != trigger.ReceiptProcessing || receipt.FencingEpoch == 0 {
+		receipt.OrganizationID != owner.OrganizationID ||
+		(receipt.State != trigger.ReceiptProcessing && receipt.State != trigger.ReceiptCompleted) || receipt.FencingEpoch == 0 {
+		return run.AutonomousProcessingFacts{}, run.ErrForbidden
+	}
+	if receipt.State == trigger.ReceiptCompleted &&
+		(!identity.ValidID(receipt.PlanID) || receipt.PlanDigest == "" || !identity.ValidID(receipt.RunID) || !receipt.LeaseUntil.IsZero()) {
 		return run.AutonomousProcessingFacts{}, run.ErrForbidden
 	}
 	receiptDigest, err := trigger.ReceiptDigest(receipt)
@@ -166,6 +171,8 @@ func (v *PostgresAutonomousProcessingVerifier) VerifyProcessing(ctx context.Cont
 		Owner: owner, TriggerID: receipt.TriggerID, SourceID: source.ID, SourceType: source.SourceType,
 		SourceEnabled: true, SourceRevision: source.Revision, MappingDigest: mappingDigest,
 		ReceiptID: receipt.ID, ReceiptDigest: receiptDigest, ReceiptState: string(receipt.State),
+		ReceiptLeaseUntil: receipt.LeaseUntil, ReceiptPlanID: receipt.PlanID,
+		ReceiptPlanDigest: receipt.PlanDigest, ReceiptRunID: receipt.RunID,
 		FencingEpoch:        receipt.FencingEpoch,
 		Processor:           plan.PrincipalProvenance{Kind: string(processor.Ref.Kind), ID: processor.Ref.ID, Revision: processor.Revision},
 		ProcessorAuthorized: true,

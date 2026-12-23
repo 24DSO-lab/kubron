@@ -22,18 +22,22 @@ import (
 // its Source and the processor principal. It is produced by the trusted Trigger backend (Lane A)
 // by receipt ID; nothing in it comes from an event payload or a client.
 type AutonomousProcessingFacts struct {
-	Owner          OwnerScope
-	TriggerID      string
-	SourceID       string
-	SourceType     string
-	SourceEnabled  bool
-	SourceRevision uint64
-	MappingDigest  string
-	ReceiptID      string
-	ReceiptDigest  string
-	ReceiptState   string
-	FencingEpoch   uint64
-	Processor      plan.PrincipalProvenance
+	Owner             OwnerScope
+	TriggerID         string
+	SourceID          string
+	SourceType        string
+	SourceEnabled     bool
+	SourceRevision    uint64
+	MappingDigest     string
+	ReceiptID         string
+	ReceiptDigest     string
+	ReceiptState      string
+	ReceiptLeaseUntil time.Time
+	ReceiptPlanID     string
+	ReceiptPlanDigest string
+	ReceiptRunID      string
+	FencingEpoch      uint64
+	Processor         plan.PrincipalProvenance
 	// ProcessorAuthorized is only the Trigger backend's identity/audit verification. It is
 	// never sufficient authorization: AutonomousRunService independently requires the live
 	// Organization Grant and, for Team-owned targets, the exact Team Delegation.
