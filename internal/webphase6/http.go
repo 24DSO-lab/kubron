@@ -20,8 +20,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/jobs"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
-	"github.com/24DSO-lab/kubron/internal/plan"
-	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/server"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -58,7 +56,7 @@ type HTTPHandler struct {
 	triggerManager      *trigger.RegistryManager
 	triggerBackend      *pgstore.TriggerBackend
 	runs                *pgstore.RunRepository
-	autonomyConfig      *pgstore.AutonomyRepositories
+	autonomyService      *autonomy.Service
 }
 
 func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) *HTTPHandler {
@@ -76,7 +74,7 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	h.criticalAudit = pg.CriticalRecorder()
 	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: h.criticalAudit}
 	h.repositories = pg.AutonomyControls()
-	h.autonomyConfig = pg.AutonomyRepositories()
+	h.autonomyService, _ = store.NewAutonomyService(store.FromPostgres(pg), store.LocalIdentity{})
 	h.runs, _ = pg.RunRepository()
 	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)
