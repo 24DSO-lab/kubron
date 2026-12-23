@@ -31,9 +31,9 @@ type AutonomyBudgetRuleView struct {
 	Dimension string `json:"dimension"`
 	Limit     uint64 `json:"limit"`
 	Window    struct {
-		Kind     string        `json:"kind"`
-		Duration int64 `json:"duration"`
-		TimeZone string        `json:"timeZone,omitempty"`
+		Kind     string `json:"kind"`
+		Duration int64  `json:"duration"`
+		TimeZone string `json:"timeZone,omitempty"`
 	} `json:"window"`
 }
 type AutonomyTimeWindowRuleView struct {
@@ -57,16 +57,16 @@ type AutonomyPolicyView struct {
 	Constraints AutonomyConstraintsView `json:"constraints"`
 	Revision    uint64                  `json:"revision"`
 	Lifecycle   string                  `json:"lifecycle"`
-	CreatedAt   string               `json:"createdAt"`
-	UpdatedAt   string               `json:"updatedAt"`
+	CreatedAt   string                  `json:"createdAt"`
+	UpdatedAt   string                  `json:"updatedAt"`
 }
 type AutonomyProfileView struct {
 	ID          string                  `json:"id"`
 	Constraints AutonomyConstraintsView `json:"constraints"`
 	Revision    uint64                  `json:"revision"`
 	Lifecycle   string                  `json:"lifecycle"`
-	CreatedAt   string               `json:"createdAt"`
-	UpdatedAt   string               `json:"updatedAt"`
+	CreatedAt   string                  `json:"createdAt"`
+	UpdatedAt   string                  `json:"updatedAt"`
 }
 type AutonomyBindingView struct {
 	ID        string            `json:"id"`
