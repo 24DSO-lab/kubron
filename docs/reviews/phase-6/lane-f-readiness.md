@@ -661,3 +661,18 @@ The observation view is read-only. It does not expose Team-owned Runs, and acces
 - The endpoint is read-only. No create/update/deactivate route is added: those operations must use the existing Autonomy Service, CAS revision checks, Critical Audit intent/outcome and retry-safe idempotency before becoming remotely callable.
 - DTO tests cover stable field names, inclusion of versioned Budget/Time Window rules and omission of mutation actor identity.
 - This is an API read slice, not completion of Lane F. The desktop configuration UI, write contract, Team-scoped access and broader integration validation remain outstanding.
+
+
+## Implementation update — read-only Autonomy configuration panel (2026-12-23)
+
+The Desktop Server view now consumes the existing protected `GET /api/autonomy/configuration` contract through `internal/desktopremote.Bridge.GetAutonomyConfiguration`. The bridge uses the native authenticated HTTPS transport and validates the server projection before returning it to Wails. The UI displays Organization-owned Policies, Profiles and Bindings, including mode ceilings, risk limits, allowed/denied Actions, versioned Budget rules, Time Window rules and legacy constraints. All new labels are localized in English, Russian and Chinese.
+
+The panel is explicitly read-only: it does not evaluate policy, mutate configuration, infer Team ownership, or create a local authoritative copy. It refetches on window focus/visibility restoration. Missing capability messaging now identifies the actual gaps: configuration write operations and Team-owned configuration/Run visibility.
+
+Verification on Go 1.27.5 with the supplied vendor tree: `go test -mod=vendor -count=1 ./internal/desktopremote` passed; `go vet -mod=vendor ./internal/desktopremote` passed; `go test -race -mod=vendor -count=1 ./internal/desktopremote` passed. `npm run i18n:check` passed with the same 21 pre-existing literal-string warnings. Frontend type-check/build and component tests remain unverified because `npm ci --offline` cannot retrieve uncached `yocto-queue@0.1.0`, and the online install did not complete in the available environment.
+
+Lane F remains **NOT READY / NOT COMPLETE**: there are no protected configuration mutation endpoints in this contract, Team owner-resolution/authorization is not implemented, OS-vault platform integration still needs OS-level validation, and frontend build/unit/e2e checks remain outstanding. No migrations, shared authorization model, production Action allowlist or server-owned trust configuration were changed.
+
+### Integrated Go verification — 2026-12-23
+
+With Go 1.27.5 and the supplied vendor tree, `go test -mod=vendor ./...` passed across the repository and `go vet -mod=vendor ./...` passed. PostgreSQL-backed integration cases that require a live PostgreSQL 16 instance were skipped by the repository's documented test harness because no compatible server was available; this is not database integration evidence. The focused `internal/desktopremote` race test also passed. Frontend build/typecheck and Vitest remain unverified due unavailable npm dependencies.

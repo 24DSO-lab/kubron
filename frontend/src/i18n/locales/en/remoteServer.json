@@ -104,7 +104,9 @@
     "title": "Not available from the server yet",
     "policy": "Autonomous policy, profile and bindings",
     "budget": "Budgets and time windows",
-    "runs": "Autonomous runs, steps and their provenance"
+    "runs": "Autonomous runs, steps and their provenance",
+    "configurationWrites": "Policy, profile, binding, trigger and control changes are not exposed as Desktop write operations.",
+    "teamScopes": "Team-owned configuration and Team-owned Run visibility are not available until the server defines Team membership and owner resolution."
   },
   "runs": {
     "title": "Autonomous runs",
@@ -154,6 +156,54 @@
       "compensating": "Compensating",
       "compensated": "Compensated",
       "compensation_failed": "Compensation failed"
+    }
+  },
+  "configuration": {
+    "title": "Autonomy configuration",
+    "readOnly": "Read-only server configuration. Editing is not available in this Desktop client.",
+    "empty": "No active organization-owned configuration was returned.",
+    "policies": "Policies",
+    "profiles": "Profiles",
+    "bindings": "Bindings",
+    "scope": "Scope",
+    "modeCeiling": "Mode ceiling",
+    "maxRisk": "Maximum risk",
+    "allowedActions": "Allowed actions",
+    "deniedActions": "Denied actions",
+    "requirements": "Required controls",
+    "budgetRules": "Budget rules",
+    "timeWindowRules": "Time window rules",
+    "legacyBudgets": "Legacy budgets",
+    "legacyTimeWindows": "Legacy time windows",
+    "profile": "Profile",
+    "none": "None",
+    "verification": "Verification",
+    "recovery": "Recovery",
+    "audit": "Audit",
+    "lifecycle": {
+      "active": "Active",
+      "deactivated": "Deactivated"
+    },
+    "mode": {
+      "observe": "Observe",
+      "assisted": "Assisted",
+      "autonomous": "Autonomous"
+    },
+    "days": {
+      "0": "Sunday",
+      "1": "Monday",
+      "2": "Tuesday",
+      "3": "Wednesday",
+      "4": "Thursday",
+      "5": "Friday",
+      "6": "Saturday"
+    },
+    "legacyBudgetValue": "Executions: {executions}; period: {seconds}s; concurrent: {concurrent}",
+    "seconds": "{value}s",
+    "crossMidnightLabel": "Cross-midnight",
+    "crossMidnight": {
+      "none": "Not allowed",
+      "allow": "Allowed"
     }
   }
 }

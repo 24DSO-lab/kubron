@@ -1341,3 +1341,9 @@ The PostgreSQL Run repository already exposes tenant-scoped `GetRun`, `ListRuns`
 ### Verification and state
 
 This continuation is a source/contract audit, not a claim that Lane E/F is complete. It adds no migrations and does not change runtime enablement. The previous focused desktopremote/trigger tests remain the only newly executed tests in this work segment; PostgreSQL integration and full frontend checks remain outstanding. Lane E and Lane F remain **NOT READY / NOT COMPLETE**.
+
+## Cross-lane verification update — 2026-12-23
+
+The Lane F read-only server API slice is now present in the current branch: `GET /api/runs`, `GET /api/runs/{runId}`, `GET /api/runs/{runId}/steps`, and `GET /api/autonomy/configuration`. These routes use the authenticated server session/Bearer boundary and Organization-admin authorization; ownership is derived from server configuration, pagination is bounded, and responses are explicit allowlisted DTOs. Team-owned visibility and configuration mutations remain unavailable. This closes the earlier observation-API absence noted above, but does not change the Lane E processing gate or enable Trigger ingress.
+
+Repository verification with Go 1.27.5 and the supplied vendor tree: `go test -mod=vendor ./...` passed and `go vet -mod=vendor ./...` passed. PostgreSQL integration tests requiring a live PostgreSQL 16 instance were skipped because no compatible local server was available. Frontend type-check/build and component tests remain unverified because npm dependencies could not be installed in this environment.

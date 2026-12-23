@@ -51,6 +51,7 @@
       <!-- ключ: смена сервера или входа сбрасывает всё прочитанное -->
       <div :key="session">
         <SourcesPanel @changed="refresh" />
+        <ConfigurationPanel />
         <KillSwitchPanel @changed="refresh" />
         <RolloutPanel @changed="refresh" />
         <RunsPanel />
@@ -71,12 +72,13 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import KillSwitchPanel from '../autonomy/KillSwitchPanel.vue'
 import RolloutPanel from '../autonomy/RolloutPanel.vue'
 import RunsPanel from '../autonomy/RunsPanel.vue'
+import ConfigurationPanel from '../autonomy/ConfigurationPanel.vue'
 import SourcesPanel from '../autonomy/SourcesPanel.vue'
 import { errorText } from '../../composables/errorText'
 import { callServer, type Connection, type ServerStatus } from '../../platform/remoteServer'
 
 /** Нет server API (Lane D/E): показывается явно, формы-заглушки не создаются */
-const MISSING = ['policy', 'budget'] as const
+const MISSING = ['configurationWrites', 'teamScopes'] as const
 
 const status = ref<ServerStatus>()
 const form = reactive<Connection>({ serverUrl: '', issuer: '', clientId: '', audience: '', audienceParameter: 'scope', scopes: [] })

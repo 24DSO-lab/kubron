@@ -78,6 +78,86 @@ export interface RunView {
   lastErrorCode?: string
 }
 
+export interface AutonomyScopeView {
+  kind: string
+  organizationId: string
+  teamId?: string
+  clusterId?: string
+  namespace?: string
+  workload?: string
+  workloadUid?: string
+  objectUid?: string
+  actionId?: string
+  actionVersion?: number
+  targetGroupId?: string
+}
+
+export interface AutonomyActionView { id: string; version: number }
+export interface AutonomyBudgetRuleView {
+  id: string
+  dimension: string
+  limit: number
+  revision: number
+  lifecycle: string
+  scope: AutonomyScopeView
+  window: { kind: string; duration: number; calendarUnit?: string; timeZone?: string }
+}
+export interface AutonomyTimeWindowRuleView {
+  id: string
+  revision: number
+  timeZone: string
+  days: number[]
+  startMinute: number
+  endMinute: number
+  crossMidnight: string
+}
+export interface AutonomyConstraintsView {
+  modeCeiling: string
+  allowedActions: AutonomyActionView[]
+  deniedActions: AutonomyActionView[]
+  maxRisk: number
+  requiredApprovals: string[]
+  budgets: { maxExecutions: number; period: number; maxConcurrent: number }[]
+  budgetRules: AutonomyBudgetRuleView[]
+  allowedTimeWindows: { startMinute: number; endMinute: number; days: number[] }[]
+  timeWindowRules: AutonomyTimeWindowRuleView[]
+  requireVerification: boolean
+  requireRecovery: boolean
+  requireAudit: boolean
+}
+export interface AutonomyPolicyView {
+  id: string
+  scope: AutonomyScopeView
+  constraints: AutonomyConstraintsView
+  revision: number
+  lifecycle: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AutonomyProfileView {
+  id: string
+  constraints: AutonomyConstraintsView
+  revision: number
+  lifecycle: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AutonomyBindingView {
+  id: string
+  profileId: string
+  scope: AutonomyScopeView
+  revision: number
+  lifecycle: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AutonomyConfigurationReply {
+  result: ServerResult
+  policies: AutonomyPolicyView[]
+  profiles: AutonomyProfileView[]
+  bindings: AutonomyBindingView[]
+}
+
 export interface StepView {
   stepId: string
   runId: string
@@ -118,6 +198,7 @@ interface Methods {
   ListRuns(limit: number, cursor: string, state: string): RunListReply
   GetRun(runId: string): RunReply
   ListRunSteps(runId: string, limit: number, cursor: string): StepListReply
+  GetAutonomyConfiguration(includeDeactivated: boolean): AutonomyConfigurationReply
 }
 
 export async function callServer<K extends keyof Methods>(method: K, ...args: Parameters<Methods[K]>): Promise<ReturnType<Methods[K]>> {

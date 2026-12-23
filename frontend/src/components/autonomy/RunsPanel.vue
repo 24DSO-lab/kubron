@@ -43,7 +43,7 @@
   </section>
 </template>
 <script lang="ts" setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { errorText } from '../../composables/errorText'
 import { formatTime } from '../../i18n/format'
 import { callServer, type RunView, type ServerResult, type StepView } from '../../platform/remoteServer'
@@ -60,9 +60,21 @@ const nextRunsCursor = ref('')
 const nextStepsCursor = ref('')
 const selectedRun = ref('')
 
-onMounted(() => { void loadRuns(true) })
+function refreshOnFocus() {
+  if (document.visibilityState === 'visible') void loadRuns(true)
+}
+onMounted(() => {
+  void loadRuns(true)
+  window.addEventListener('focus', refreshOnFocus)
+  document.addEventListener('visibilitychange', refreshOnFocus)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', refreshOnFocus)
+  document.removeEventListener('visibilitychange', refreshOnFocus)
+})
 
 async function loadRuns(reset: boolean) {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   if (reset) {

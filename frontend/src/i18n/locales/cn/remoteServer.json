@@ -104,7 +104,9 @@
     "title": "服务器暂未提供",
     "policy": "自主 Policy、Profile 和绑定",
     "budget": "预算和时间窗口",
-    "runs": "自主 Run、步骤及其来源"
+    "runs": "自主 Run、步骤及其来源",
+    "configurationWrites": "桌面端尚未提供策略、配置档案、绑定、触发器和控制项的写入操作。",
+    "teamScopes": "在服务器定义团队成员资格和所有者解析之前，无法查看团队配置和团队运行记录。"
   },
   "runs": {
     "title": "自主运行",
@@ -154,6 +156,54 @@
       "compensating": "补偿中",
       "compensated": "已补偿",
       "compensation_failed": "补偿失败"
+    }
+  },
+  "configuration": {
+    "title": "自治配置",
+    "readOnly": "服务器配置为只读。此桌面客户端暂不支持编辑。",
+    "empty": "服务器未返回此组织的活动配置。",
+    "policies": "策略",
+    "profiles": "配置档案",
+    "bindings": "绑定",
+    "scope": "范围",
+    "modeCeiling": "模式上限",
+    "maxRisk": "最大风险",
+    "allowedActions": "允许的 Action",
+    "deniedActions": "拒绝的 Action",
+    "requirements": "必需控制",
+    "budgetRules": "预算规则",
+    "timeWindowRules": "时间窗口规则",
+    "legacyBudgets": "旧版预算",
+    "legacyTimeWindows": "旧版时间窗口",
+    "profile": "配置档案",
+    "none": "无",
+    "verification": "验证",
+    "recovery": "恢复",
+    "audit": "审计",
+    "lifecycle": {
+      "active": "活动",
+      "deactivated": "已停用"
+    },
+    "mode": {
+      "observe": "观察",
+      "assisted": "辅助",
+      "autonomous": "自主"
+    },
+    "days": {
+      "0": "星期日",
+      "1": "星期一",
+      "2": "星期二",
+      "3": "星期三",
+      "4": "星期四",
+      "5": "星期五",
+      "6": "星期六"
+    },
+    "legacyBudgetValue": "执行次数：{executions}；周期：{seconds} 秒；并发：{concurrent}",
+    "seconds": "{value} 秒",
+    "crossMidnightLabel": "跨午夜",
+    "crossMidnight": {
+      "none": "不允许",
+      "allow": "允许"
     }
   }
 }
