@@ -5,7 +5,7 @@ This scenario deploys the real Kubron Web application, PostgreSQL, and Argo CD i
 Wait until setup completes in the terminal, then open the interfaces:
 
 - **[Open Kubron Web]({{TRAFFIC_HOST1_8080}})**
-- **[Open Argo CD]({{TRAFFIC_HOST1_8081}})**
+
 
 ## Demo login credentials
 
