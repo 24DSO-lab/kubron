@@ -56,7 +56,7 @@ type HTTPHandler struct {
 	triggerManager      *trigger.RegistryManager
 	triggerBackend      *pgstore.TriggerBackend
 	runs                *pgstore.RunRepository
-	autonomyService      *autonomy.Service
+	autonomyService     *autonomy.Service
 }
 
 func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string, operatorIDs []string, guard *server.Guard) *HTTPHandler {
