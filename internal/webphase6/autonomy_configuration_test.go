@@ -14,13 +14,13 @@ import (
 
 func TestAutonomyConfigurationDTOIncludesVersionedBudgetAndTimeWindowRules(t *testing.T) {
 	value := autonomy.Constraints{
-		ModeCeiling: autonomy.Assisted,
+		ModeCeiling:    autonomy.Assisted,
 		AllowedActions: []autonomy.ActionRef{{ID: "kubernetes.deployment.scale", Version: 1}},
 		BudgetRules: []autonomy.BudgetRule{{
 			SchemaVersion: 1, ID: "budget-1",
-			Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+			Scope:     autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
 			Dimension: autonomy.BudgetRunsPerWindow, Limit: 5,
-			Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowCalendar, CalendarUnit: autonomy.BudgetCalendarDay, TimeZone: "UTC"},
+			Window:   autonomy.BudgetWindow{Kind: autonomy.BudgetWindowCalendar, CalendarUnit: autonomy.BudgetCalendarDay, TimeZone: "UTC"},
 			Revision: 2, ProfileRef: "profile-1", ProfileRevision: 3, Lifecycle: autonomy.Active,
 			Provenance: autonomy.Provenance{CreatedByKind: "user", CreatedByID: "private-user-id", UpdatedByKind: "user", UpdatedByID: "private-user-id", CreatedAt: time.Unix(1, 0), UpdatedAt: time.Unix(1, 0)},
 		}},
