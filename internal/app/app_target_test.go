@@ -87,6 +87,7 @@ func TestAFailedTargetServiceIsNeverANilServiceWithoutAnError(t *testing.T) {
 	k8s.SetKubronDir(t.TempDir())
 	t.Cleanup(func() { k8s.SetKubronDir("") })
 	a := NewApp(nil)
+	t.Cleanup(func() { a.shutdown(context.Background()) })
 	a.store = brokenStore{store.NewFile(k8s.GetKubronDir())}
 	a.initTarget()
 	svc, err := a.targetService()
