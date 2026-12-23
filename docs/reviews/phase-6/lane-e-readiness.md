@@ -1267,3 +1267,16 @@ Until this production read path and the complete Autonomous facts/Run verifier c
 - This does not enable Trigger ingress or the Inbox worker: the full production Autonomous facts resolver and
   ReceiptProcessor composition are still incomplete. Missing composition or authorization evidence remains
   fail-closed.
+
+## PR #413 implementation update — Autonomous facts and Source execution identity (2026-12-23)
+
+The architect approved using the Source ServicePrincipal as the execution identity for the one exact Action in its server-owned mapping. Autonomous provenance is version 3 to bind that Source principal to the exact Plan IdentityBinding. No separate execution-principal field or identity lifecycle is introduced. This is a narrow clarification to ADR-0072; the Processor ServicePrincipal remains distinct and is used only for receipt processing/Plan-Run handoff.
+
+| Area | Updated implementation | Remaining boundary |
+|---|---|---|
+| Autonomous Plan facts | `plan.AutonomousWebFactsResolver` now resolves the immutable Source mapping, exact TargetSnapshot, active Source ServicePrincipal, its exact active CredentialBinding/credential version, ordinary Action Grant, and Policy/Profile/Binding-derived Autonomous decision and Budget/Time Window provenance. | A missing/ambiguous identity, binding, credential, Grant, ownership fact, or revision fence fails closed. |
+| Execution identity | Plan `IdentityBinding` is populated from the Source ServicePrincipal. Autonomous provenance cross-checks its encoded principal and exact principal revision against that binding and requires a distinct Processor principal. | Existing dispatch-time identity, credential, Grant, Kubernetes Authorization API, SecurityGate, typed preflight and provenance checks remain mandatory. |
+| Production composition | `app.NewWebAutonomousFactsResolver` composes PostgreSQL identity, credentials, Grants/Delegations, ownership, Critical Audit, TargetSnapshot and autonomy repositories. | It is not yet connected to a production `ReceiptProcessor`; Trigger ingress and Inbox worker remain disabled. |
+| Contract tests | Tests cover successful Source-principal identity/Grant/credential resolution, absent/revoked Action Grant, absent/mismatched binding or credential, Organization mismatch, Processor/Source separation, and immutable Plan identity binding. | Full PostgreSQL receipt-to-Plan-to-Run composition and HA race tests remain required before enabling ingestion. |
+
+The resolver does not use the Processor or initiating user as an Action credential fallback. It also does not treat an Action Grant as a substitute for any separate interactive local-permission requirement: such Actions remain denied until the existing authorization model can prove that constraint for a ServicePrincipal. The production Action allowlist remains empty, and no migration was added.

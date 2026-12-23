@@ -5,6 +5,7 @@ package pgstore
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -158,8 +159,12 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 		return plan.AutonomousPlanFacts{}, err
 	}
 	target := autonomy.TargetRef{ClusterID: f.base.Identities[0].ClusterID, APIGroup: "apps", APIVersion: "v1", Kind: "Deployment", APIResource: "deployments", Namespace: "default", Name: "workload", UID: f.uid}
+	identityRef := base64.RawStdEncoding.EncodeToString([]byte(string(r.SourcePrincipal.Kind) + "\x00" + r.SourcePrincipal.ID))
+	executionIdentity := plan.IdentityBinding{Kind: plan.IdentityBindingTechnical, PrincipalRef: identityRef,
+		PrincipalRevision: 1, CredentialBindingRef: "source-binding", CredentialBindingRevision: 1,
+		CredentialVersion: 1, ClusterID: f.base.Identities[0].ClusterID}
 	facts := plan.AutonomousPlanFacts{
-		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: f.owner, Target: f.base.Target, Identities: f.base.Identities,
+		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: f.owner, Target: f.base.Target, Identities: []plan.IdentityBinding{executionIdentity},
 			Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: req.Processor.Kind, ID: req.Processor.ID}, TriggerKind: plan.TriggerKindAutonomous, TriggerRef: r.TriggerID, CreatedAt: now},
 			Revisions:  revisions, Policy: policy, Approvals: f.base.Approvals, Expiry: f.base.Expiry,
 			Autonomous: &plan.AutonomousProvenance{SchemaVersion: plan.AutonomousProvenanceVersion,

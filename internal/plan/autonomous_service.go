@@ -324,6 +324,7 @@ func boundToReceipt(p Plan, c AutonomousPlanCommand) bool {
 		a.Source.ID == r.SourceID && a.Source.Type == r.SourceType && a.Source.OrganizationID == r.OrganizationID &&
 		a.Source.Revision == r.SourceRevision && a.Source.MappingDigest == c.Processing.MappingDigest() &&
 		a.SourcePrincipal.ID == r.SourcePrincipal.ID && a.SourcePrincipal.Kind == string(r.SourcePrincipal.Kind) &&
+		a.SourcePrincipal.Kind == string(identity.PrincipalService) &&
 		a.ProcessorPrincipal == c.Processor &&
 		p.Payload.Provenance.Initiator == (ActorRef{Kind: c.Processor.Kind, ID: c.Processor.ID})
 }
@@ -347,7 +348,8 @@ func checkFactsAgainstProcessing(f AutonomousPlanFacts, c AutonomousPlanCommand,
 		a.Source.Revision != r.SourceRevision || a.Source.MappingDigest != c.Processing.MappingDigest() ||
 		a.Trigger.ID != r.TriggerID || a.Trigger.PayloadDigest != r.PayloadDigest || a.Trigger.CorrelationID != r.CorrelationID ||
 		a.Receipt.ID != r.ID || a.Receipt.FencingEpoch != r.FencingEpoch || a.Receipt.State != string(r.State) ||
-		a.ProcessorPrincipal != c.Processor || a.SourcePrincipal.ID != r.SourcePrincipal.ID {
+		a.ProcessorPrincipal != c.Processor || a.SourcePrincipal.ID != r.SourcePrincipal.ID ||
+		a.SourcePrincipal.Kind != string(r.SourcePrincipal.Kind) {
 		return ErrForbidden
 	}
 	return nil

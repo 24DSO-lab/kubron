@@ -29,8 +29,11 @@ func autonomousCommittedPlan(t *testing.T, owner plan.OwnerScope, withRollout bo
 	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 50, BudgetRules: []autonomy.BudgetRule{rule}}
 	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: created}
-	p.Identities = append([]plan.IdentityBinding(nil), p.Identities...)
-	p.Identities[0].CredentialVersion = 2
+	p.Identities = []plan.IdentityBinding{{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 4,
+		CredentialBindingRef: "source-binding", CredentialBindingRevision: 2,
+		CredentialVersion: 2, ClusterID: p.Identities[0].ClusterID,
+	}}
 	p.Policy = plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
 		Risk: 10, Effective: effective, Policies: []plan.PolicyFactRef{{Ref: "policy-1", Revision: 1}},
 		ActionDecisions: []plan.ActionPolicyDecision{{Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true,

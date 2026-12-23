@@ -72,7 +72,11 @@ func newAutoHarness(t *testing.T) *autoHarness {
 	pl := p.Payload
 	pl.Operation.Actions[0].Action = scaleAction
 	pl.Operation.Actions[0].CanonicalInputs = []byte(`{"expectedReplicas":2,"replicas":3}`)
-	pl.Identities[0].CredentialVersion = 1
+	pl.Identities[0] = plan.IdentityBinding{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 4,
+		CredentialBindingRef: "source-binding", CredentialBindingRevision: 2,
+		CredentialVersion: 1, ClusterID: pl.Identities[0].ClusterID,
+	}
 	pl.Approvals.RequireApproverDistinctFromInitiator = true
 	created := pl.Provenance.CreatedAt
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
@@ -119,7 +123,7 @@ func newAutoHarness(t *testing.T) *autoHarness {
 		Processor: a.ProcessorPrincipal, ProcessorAuthorized: true,
 		Target: target, TargetOwned: true, PreconditionsCheckedAt: now,
 		Budgets: append([]plan.BudgetProvenance(nil), a.Budgets...), Rollout: &securitygate.RolloutEvidence{RolloutProvenance: *a.Rollout},
-		PrincipalRef: "principal-1", PrincipalRevision: 1, CredentialBindingRef: "credential-1", CredentialBindingRevision: 1,
+		PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 4, CredentialBindingRef: "source-binding", CredentialBindingRevision: 2,
 	}}
 	approval := approvalEvent(p, "auto-approval", plan.DecisionApprove, "", p.CommittedAt.Add(time.Second))
 	approval.PolicyRef, approval.PolicyRevision = "", 0
@@ -154,7 +158,7 @@ func (h *autoHarness) request() engine.SecurityRequest {
 	return engine.SecurityRequest{Plan: h.p,
 		Run: engine.Run{ID: "run-1", Owner: owner, PlanID: h.p.ID, PlanDigest: h.p.Digest, Initiator: pr.Initiator, Trigger: pr,
 			RequestedBy: pr.Initiator, CreatedAt: h.p.CommittedAt},
-		Step:   engine.Step{ID: "step-1", RunID: "run-1", Owner: owner, Action: scaleAction, ClusterID: "cluster-1", IdentityBindingRef: "credential-1"},
+		Step:   engine.Step{ID: "step-1", RunID: "run-1", Owner: owner, Action: scaleAction, ClusterID: "cluster-1", IdentityBindingRef: "source-binding"},
 		Action: engine.ActionContract{Action: scaleAction, RequiresPreflight: true}, BeforeDispatch: true}
 }
 

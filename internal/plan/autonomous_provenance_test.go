@@ -43,7 +43,11 @@ func validAutonomousPayload() Payload {
 	action := ActionRef{ID: "act.test", Version: 1}
 	p.Provenance = Provenance{Initiator: ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: p.Provenance.CreatedAt}
-	p.Identities[0].CredentialVersion = 2
+	p.Identities[0] = IdentityBinding{
+		Kind: IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 3,
+		CredentialBindingRef: "binding-src", CredentialBindingRevision: 4,
+		CredentialVersion: 2, ClusterID: "cluster-1",
+	}
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}
 	scope := autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"}
 	created := p.Provenance.CreatedAt
@@ -169,7 +173,7 @@ func TestAutonomousProvenanceFieldsAreDigestBound(t *testing.T) {
 		"mapping digest":   func(p *Payload) { p.Autonomous.Source.MappingDigest = Digest([]byte("other")) },
 		"payload digest":   func(p *Payload) { p.Autonomous.Trigger.PayloadDigest = Digest([]byte("other")) },
 		"observed at":      func(p *Payload) { p.Autonomous.Trigger.ObservedAt = p.Autonomous.Trigger.ObservedAt.Add(time.Second) },
-		"source principal": func(p *Payload) { p.Autonomous.SourcePrincipal.Revision++ },
+		"source principal": func(p *Payload) { p.Autonomous.SourcePrincipal.Revision++; p.Identities[0].PrincipalRevision++ },
 		"processor principal": func(p *Payload) {
 			p.Autonomous.ProcessorPrincipal.Revision++
 			p.Autonomous.ProcessingAuthorization.PrincipalRevision++
@@ -268,5 +272,13 @@ func TestAutonomousProvenanceIsFailClosed(t *testing.T) {
 				t.Fatalf("%s produced a digest", name)
 			}
 		})
+	}
+}
+
+func TestAutonomousProcessorAndSourceExecutionIdentitiesMustBeDistinct(t *testing.T) {
+	p := validAutonomousPayload()
+	p.Autonomous.ProcessorPrincipal.ID = p.Autonomous.SourcePrincipal.ID
+	if err := p.Validate(); err == nil {
+		t.Fatal("processor principal must not be reused as Source execution identity")
 	}
 }

@@ -153,8 +153,11 @@ func autonomousPayload(base plan.Payload) plan.Payload {
 	effective := &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, MaxRisk: 50, BudgetRules: []autonomy.BudgetRule{rule}}
 	p.Provenance = plan.Provenance{Initiator: plan.ActorRef{Kind: "service", ID: "proc-1"}, TriggerKind: plan.TriggerKindAutonomous,
 		TriggerRef: "trg-1", CreatedAt: created}
-	p.Identities = append([]plan.IdentityBinding(nil), p.Identities...)
-	p.Identities[0].CredentialVersion = 2
+	p.Identities = []plan.IdentityBinding{{
+		Kind: plan.IdentityBindingTechnical, PrincipalRef: "c2VydmljZQBzcmMtMQ", PrincipalRevision: 1,
+		CredentialBindingRef: "source-binding", CredentialBindingRevision: 1,
+		CredentialVersion: 2, ClusterID: p.Identities[0].ClusterID,
+	}}
 	p.Policy = plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(autonomy.Autonomous), Allowed: true, MutatingAllowed: true,
 		Risk: 10, Effective: effective, Policies: []plan.PolicyFactRef{{Ref: "policy-1", Revision: 1}},
 		ActionDecisions: []plan.ActionPolicyDecision{{Action: action.Action, Decision: string(autonomy.Autonomous), Allowed: true,
@@ -192,6 +195,7 @@ func TestEngineAutonomousPlanWithoutAtomicBoundaryIsBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.repo.step.IdentityDigest = identityDigest
+	f.repo.step.IdentityBindingRef = "source-binding"
 	f.engine.deps.Plans = memoryPlans{plan: p}
 	_, err = f.engine.ExecuteNext(context.Background(), f.request)
 	if !errors.Is(err, ErrBlocked) || f.runner.invocations != 0 || f.repo.dispatches != 0 || f.repo.step.State != StepBlocked {

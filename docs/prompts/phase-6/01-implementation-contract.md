@@ -99,13 +99,15 @@ TargetReference is an opaque lookup hint only. The server resolves Organization 
 
 ### 3.2 Source principal, processor principal and Execution Identity
 
-These are separate security facts:
+The architect approved the following v1 role separation on 2026-12-23:
 
-1. Source principal — existing ServicePrincipal bound to the authenticated source registry entry. It proves which registered integration emitted the event.
-2. Trigger processor principal — existing server-owned technical principal authorized to perform trigger processing and Plan/Run creation. It is not inferred from the source record or ambient Organization Admin.
-3. Execution Identity — the exact identity/credential binding already selected by the trusted Plan resolver for the target and Actions.
+1. Source principal — the Organization-owned ServicePrincipal bound to the authenticated Source registry entry. It authenticates the Source, is used for fresh Target reads, and is also the execution identity for the single Action fixed by that Source's server-owned Action Mapping.
+2. Trigger processor principal — a separate server-configured Organization-owned ServicePrincipal authorized only for receipt processing and Plan/Run handoff. It is not inferred from the Source record or ambient Organization Admin and is never an Action credential fallback.
+3. Execution Identity — for v1, this is the Source ServicePrincipal above, pinned by the Plan's exact technical IdentityBinding, CredentialBinding revision and credential version. No separate execution-principal selector is added to Action Mapping.
 
-The source principal is never copied into Plan.IdentityBinding merely because it emitted the event. The processor principal is not a fallback execution identity. All three are independently validated, tenant-bound and auditable. If the current plan.ActorRef/Provenance representation cannot express these roles without ambiguity, add a versioned Autonomous provenance value rather than overloading the existing Initiator field.
+Source ownership or event authentication does not grant Action authority. The Source ServicePrincipal must independently be active in the same Organization and pass the ordinary exact Operation/Action/Target Grant plus every existing authorization, Policy, SecurityGate, Target ownership, Kubernetes Authorization API, typed ActionPreflight, provenance and dispatch check. Missing or ambiguous Grant, identity, credential binding or audit evidence fails closed. Initiating user and processor principal are never execution/credential fallbacks. Later Source changes cannot rebind a committed Plan; live revocation checks remain mandatory at dispatch.
+
+The processor and Source execution principal are distinct typed provenance roles. The Plan's digest-covered Autonomous provenance cross-checks the Source principal against its technical IdentityBinding. Do not introduce a second identity lifecycle or authorization model.
 
 ### 3.3 Trigger inbox and deduplication
 
@@ -550,7 +552,7 @@ A, B and C may proceed in parallel only after §3 shared contracts and ownership
 The following items must be resolved before A/B/C begin. Items 1–8 are architectural decisions requiring approval; item 9 is an immutable Phase 6 scope invariant to enforce, not a decision to reopen:
 
 1. Approve the source-authentication mechanism(s) and how a transport identity maps to exactly one registry entry.
-2. Approve the distinction and concrete representation of source principal, trigger processor principal and Execution Identity.
+2. **Approved 2026-12-23:** Source ServicePrincipal is the execution identity for its one mapped Action; the separate processor principal is processing-only. No separate Action Mapping execution-principal field.
 3. Approve the Autonomous provenance schema version and its inclusion in Plan digest/canonicalization.
 4. Approve the budget dimensions and window semantics, the unique-target accounting key, and the normative ImpactContract format and principles (required fields, measurable impact model, boundedness and fail-closed behavior). The architect approves the contract shape and rules—not a universal blast-radius unit for all Actions and not each Action's concrete ImpactContract. Each exact Action version's impact units, observations, limits and indirect effects are reviewed separately by its Action owner and security reviewer before that Action is admitted to the production allowlist.
 5. Approve timezone database pinning/version recording and the DST fold/gap rules above.

@@ -9,6 +9,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 )
 
 // TriggerKindAutonomous marks a Plan built for a trigger-driven Autonomous Run. A Plan carries
@@ -17,12 +18,13 @@ const TriggerKindAutonomous = "autonomous"
 
 // AutonomousProvenanceVersion is the explicit schema/canonicalization version of the Autonomous
 // provenance block. Legacy Plans carry no such block and keep their exact historical digest.
-const AutonomousProvenanceVersion uint32 = 2
+const AutonomousProvenanceVersion uint32 = 3
 
-// AutonomousProvenance is the immutable, digest-covered provenance of an Autonomous Plan. Source
-// Principal, Trigger Processor Principal and the per-Action Execution Identity are independent:
-// the first is provenance, the second the processing actor (and therefore the Plan Initiator),
-// the third is Payload.Identities. None of them impersonates an interactive user.
+// AutonomousProvenance is the immutable, digest-covered provenance of an Autonomous Plan. The
+// Source ServicePrincipal is both Source trust identity and the execution identity for the one
+// server-mapped Action; Payload.Identities pins its exact credential binding/version. The separate
+// processor principal is only the processing actor and Plan Initiator. Neither identity impersonates
+// an interactive user, and the processor never supplies Action credentials.
 type AutonomousProvenance struct {
 	SchemaVersion           uint32                            `json:"schema_version"`
 	Source                  SourceProvenance                  `json:"source"`
@@ -172,7 +174,8 @@ func (a AutonomousProvenance) Validate() error {
 	if err := a.SourcePrincipal.validate(); err != nil || a.SourcePrincipal.Kind != "service" {
 		return invalid("autonomous_source_principal")
 	}
-	if err := a.ProcessorPrincipal.validate(); err != nil || a.ProcessorPrincipal.Kind != "service" {
+	if err := a.ProcessorPrincipal.validate(); err != nil || a.ProcessorPrincipal.Kind != "service" ||
+		a.ProcessorPrincipal.ID == a.SourcePrincipal.ID {
 		return invalid("autonomous_processor_principal")
 	}
 	if err := a.ProcessingAuthorization.Validate(a.ProcessorPrincipal); err != nil {
@@ -239,6 +242,19 @@ func (p Payload) validateAutonomous() error {
 	}
 	if p.Identities[0].ClusterID != a.Target.ClusterID {
 		return invalid("autonomous_cluster_binding")
+	}
+	// The Source ServicePrincipal is also the immutable execution identity for the one mapped
+	// Action. It must match the exact technical IdentityBinding and its principal revision; the
+	// processor is a different identity and never supplies credentials for execution.
+	sourcePrincipalRef, err := encodeTechnicalPrincipal(identity.PrincipalRef{
+		Kind: identity.PrincipalService, ID: a.SourcePrincipal.ID, OrgID: a.Source.OrganizationID,
+	})
+	if err != nil || p.Identities[0].Kind != IdentityBindingTechnical ||
+		p.Identities[0].PrincipalRef != sourcePrincipalRef ||
+		p.Identities[0].PrincipalRevision != a.SourcePrincipal.Revision ||
+		p.Identities[0].CredentialBindingRef == "" || p.Identities[0].CredentialBindingRevision == 0 ||
+		p.Identities[0].CredentialVersion == 0 {
+		return invalid("autonomous_execution_identity")
 	}
 	decision := p.Policy.ActionDecisions[0]
 	if decision.Action != a.Action || decision.Effective == nil || decision.Effective.Mode != autonomy.Autonomous ||
