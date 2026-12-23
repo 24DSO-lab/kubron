@@ -12,9 +12,9 @@ setup:
 
 kubron:
   updateCheck: false
-  disableExec: true
-  disableNodeShell: true
-  disableDebug: true
+  disableExec: false
+  disableNodeShell: false
+  disableDebug: false
   disablePortForward: true
 
 inCluster:
