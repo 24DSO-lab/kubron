@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -90,12 +91,13 @@ type processorPlanCapture struct {
 	plan    plan.Plan
 	command plan.AutonomousPlanCommand
 	calls   int
+	err     error
 }
 
 func (s *processorPlanCapture) CreateAutonomousPlan(_ context.Context, command plan.AutonomousPlanCommand) (plan.Plan, error) {
 	s.calls++
 	s.command = command
-	return s.plan, nil
+	return s.plan, s.err
 }
 
 type processorRunCapture struct {
@@ -143,6 +145,75 @@ func TestAutonomousReceiptProcessorHandsVerifiedReceiptToPlanAndRun(t *testing.T
 		runs.command.Processor != processor || runs.command.PlanID != planRecord.ID || runs.command.PlanDigest != run.Digest(planRecord.Digest) ||
 		runs.command.IdempotencyKey != run.IdempotencyKey(autonomousRunKey(owner.OrganizationID, receipt.ID)) {
 		t.Fatalf("handoff commands lost trusted receipt facts: verifier=%+v plan=%+v run=%+v", verifier, plans.command, runs.command)
+	}
+}
+
+func TestAutonomousReceiptProcessorRejectsInvalidCommittedPlanBeforeRun(t *testing.T) {
+	processing := autonomousTargetProcessing(t, "production")
+	receipt := processing.Receipt()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
+	processor := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: "processor-1", Revision: 3}
+	facts := run.AutonomousProcessingFacts{
+		Owner:     run.OwnerScope{Kind: owner.Kind, OrganizationID: owner.OrganizationID},
+		TriggerID: receipt.TriggerID, SourceID: receipt.SourceID, SourceType: receipt.SourceType,
+		SourceEnabled: true, SourceRevision: receipt.SourceRevision, MappingDigest: processing.MappingDigest(),
+		ReceiptID: receipt.ID, ReceiptDigest: mustReceiptDigest(t, receipt), ReceiptState: string(trigger.ReceiptProcessing),
+		FencingEpoch: receipt.FencingEpoch, Processor: processor, ProcessorAuthorized: true,
+	}
+	verifier := &receiptProcessorVerifierStub{facts: facts}
+	plans := &processorPlanCapture{}
+	runs := &processorRunCapture{}
+	service, err := NewAutonomousReceiptProcessor(plans, runs, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ProcessReceipt(context.Background(), processing); err == nil {
+		t.Fatal("expected invalid committed Plan to fail closed")
+	}
+	if !verifier.called || plans.calls != 1 || runs.calls != 0 {
+		t.Fatalf("invalid Plan crossed Run boundary: verifier=%+v planCalls=%d runCalls=%d", verifier, plans.calls, runs.calls)
+	}
+}
+
+func TestAutonomousReceiptProcessorStopsWhenVerifierOrPlanFails(t *testing.T) {
+	processing := autonomousTargetProcessing(t, "production")
+	receipt := processing.Receipt()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
+	processor := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: "processor-1", Revision: 3}
+	facts := run.AutonomousProcessingFacts{
+		Owner:     run.OwnerScope{Kind: owner.Kind, OrganizationID: owner.OrganizationID},
+		TriggerID: receipt.TriggerID, SourceID: receipt.SourceID, SourceType: receipt.SourceType,
+		SourceEnabled: true, SourceRevision: receipt.SourceRevision, MappingDigest: processing.MappingDigest(),
+		ReceiptID: receipt.ID, ReceiptDigest: mustReceiptDigest(t, receipt), ReceiptState: string(trigger.ReceiptProcessing),
+		FencingEpoch: receipt.FencingEpoch, Processor: processor, ProcessorAuthorized: true,
+	}
+	validPlan := receiptProcessorPlan(t, receipt, processing.MappingDigest(), processor, owner)
+	validRun := receiptProcessorRun(t, validPlan, owner)
+	cases := []struct {
+		name          string
+		verifierError error
+		planError     error
+		wantPlanCalls int
+	}{
+		{name: "verifier failure", verifierError: errors.New("verification unavailable")},
+		{name: "plan failure", planError: errors.New("plan commit unavailable"), wantPlanCalls: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			verifier := &receiptProcessorVerifierStub{facts: facts, err: tc.verifierError}
+			plans := &processorPlanCapture{plan: validPlan, err: tc.planError}
+			runs := &processorRunCapture{receipt: validRun}
+			service, err := NewAutonomousReceiptProcessor(plans, runs, verifier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.ProcessReceipt(context.Background(), processing); err == nil {
+				t.Fatal("expected dependency failure to stop handoff")
+			}
+			if plans.calls != tc.wantPlanCalls || runs.calls != 0 {
+				t.Fatalf("dependency failure crossed a boundary: planCalls=%d runCalls=%d", plans.calls, runs.calls)
+			}
+		})
 	}
 }
 
