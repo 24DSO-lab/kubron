@@ -1,4 +1,4 @@
-# Phase 6 — Prompt 8: Lane G — Integrated Acceptance & Security Review
+# Phase 6 — Prompt 7: Lane G — Integrated Acceptance & Security Review
 
 ## Цель и независимость
 
@@ -17,6 +17,24 @@ Lane G — независимый acceptance/security gate, а не команд
 3. Подтвердить, что migration integrator E просмотрел полный набор A–D proposals и назначил непрерывные migration versions после текущей схемы. Не принимать миграции, добавленные в активную последовательность параллельными lane без координации.
 4. Production Action allowlist остаётся пустым. Никакой тестовый или integration config не должен включать Action в production composition.
 5. Проверить, что Phase 5/manual CreateRun и Run/Step contracts не ослаблены.
+6. Зафиксировать точный integrated candidate SHA. Все выводы, тесты, CI и ссылки в отчёте должны относиться к нему; при изменении SHA соответствующие проверки повторяются.
+7. Проверить фактическое состояние PR #415 и последующих интеграционных коммитов. Старые readiness snapshots, developer reports и предыдущие CI runs — только исторический контекст, не доказательство текущего состояния.
+
+### 0.1. Обязательные известные ограничения и запреты
+
+Эти пункты не разрешают считать незавершённые участки принятыми. Lane G обязан проверить их на candidate SHA и отразить в evidence matrix:
+
+- Production Action allowlist остаётся пустым. kubernetes.deployment.scale@1 не включать. Ни успешные инфраструктурные тесты, ни завершение Lane G не разрешают Autonomous Kubernetes mutation.
+- ADR-0077 остаётся Proposed, пока не принято отдельное решение. Action Grant не доказывает RequiredLocalPermissions: operate. Не создавать обход, новый параллельный permission model, admin/user/session fallback или permissive interpretation. Если доступный mutating Action требует operate, его отказ — ожидаемое fail-closed поведение.
+- Source ServicePrincipal — execution identity только для единственного Action, закреплённого server-owned Source Mapping; Processor ServicePrincipal — отдельная identity только для receipt processing/Plan-Run handoff. Не подменять их инициатором, Organization Admin, Desktop session или credentials другого principal.
+- Mapping v1 — static-only. Receipt/Envelope не содержат исходный payload для динамического mapping. Не добавлять dynamic mapping, scripts, expressions или payload-derived Action input в рамках acceptance.
+- TargetReference — opaque key, разрешаемый только через Source-owned server-side Target Binding и trusted resolver. Не трактовать его как Kubernetes name/selector или TargetGroup ID. Проверить exact immutable TargetSnapshot и UID; никакого fallback по имени.
+- ReceiptProcessor, production Autonomous facts/target/processing composition, AutonomousEvidence, Trigger ingress и Inbox worker оценивать по фактическому candidate SHA. Если хотя бы одна production dependency отсутствует или не wired, end-to-end Autonomous ingestion не принят; не включать ingress/worker и не подменять отсутствующие компоненты тестовыми или permissive adapters.
+- Для processor principal требуется отдельное явное право phase6.autonomous/receipt.process в пределах Organization. Оно не является Action Catalog entry и не даёт Kubernetes Action authority. Critical Audit не заменяет authorization.
+- Desktop использует ADR-0075: native HTTPS + OIDC Authorization Code/PKCE S256, public client, Bearer, строгая TLS/origin/redirect политика и OS vault. Не возвращать Wails remote origin, локальный Autonomous worker или daemon.
+- OS vault: считать Windows/macOS/Linux поддерживаемыми платформами, но в отчёте отдельно указывать реальные доказательства по каждой платформе. Подтверждение Windows CI не является доказательством выполнения macOS/Linux integration tests; не маркировать непроверенные платформы как протестированные.
+- Run/Step и configuration observation APIs проверять по фактическому authorization scope и DTO allowlist. Если Team-owned visibility/configuration не реализована, явно указать это как ограничение; не обобщать Organization-only тесты на Team scope.
+- Не добавлять миграции, менять ADR, включать production Actions или расширять permission model ради прохождения acceptance. Любое такое изменение требует соответствующего владельца и отдельного архитектурного основания.
 
 ## 1. End-to-end flow
 
@@ -143,7 +161,7 @@ Race detector alone is not proof of database linearizability.
 
 Только после прохождения всех exit criteria:
 
-- обновить ADR-0052 статус Phase 6 Implemented с краткой ссылкой на acceptance evidence;
+- обновить ADR-0052 до Implemented только если каждый обязательный runtime/security/operational exit criterion действительно выполнен на integrated candidate SHA. Наличие инфраструктурных компонентов при отключённых Trigger ingress/Inbox worker или отсутствующем production ReceiptProcessor не позволяет объявить Phase 6 полностью Implemented; в таком случае оставить статус незавершённым и перечислить блокирующие зависимости;
 - ADR-0072/0073 оставить Accepted и добавить только необходимые implementation notes;
 - подготовить итоговый acceptance report с traceability: invariant → implementation path → test → CI job/SHA;
 - удалить временные Phase 6 developer prompts после завершения и зафиксировать закрытие в ADR/report;
@@ -170,11 +188,7 @@ Race detector alone is not proof of database linearizability.
 
 ## 11. Commit sign-off
 
-Сохранять авторство. Для каждого нового коммита Vadim добавляет после пустой строки:
-
-`Signed-off-by: Vadim <vmilyash@mts.ru>`
-
-Для коммитов других реальных авторов сохранять их собственные sign-off; не переписывать чужую историю.
+Сохранять авторство и существующую DCO-практику проекта. Каждый автор отвечает за собственный sign-off; для чужих коммитов сохранять подпись их реального автора. Не требовать подпись Vadim для коммитов других разработчиков, не переписывать чужую историю и не менять DCO ради acceptance.
 
 Lane G не может сама объявить Phase 6 принятой без независимого security review и выполнения всех обязательных exit criteria ADR-0052.
 
@@ -183,8 +197,11 @@ Lane G не может сама объявить Phase 6 принятой без
 
 Lane G не начинает integrated acceptance, пока D0 не merged в `refactor` и не представлен dependency handoff с точными A/B/C API signatures и SHA.
 
-### 1. Source/mapping provenance
+### 1. Source/mapping/target provenance
 - SourceRevision и mapping digest/revision, на которых событие было принято, durable-bound к receipt.
+- Проверить Source-owned Target Binding: opaque Reference однозначно разрешается в server-owned SnapshotRef; изменение/удаление binding проходит CAS, Organization revision fence и Critical Audit, а не меняет задним числом уже принятый Receipt.
+- Проверить, что fresh Kubernetes read выполняется под exact Plan-bound technical identity/credential binding, а не через user-session reader, ambient kubeconfig или интерактивного администратора. Сверить полный GVR/namespace/name/UID; ResourceVersion трактуется отдельно как action-specific precondition.
+- Старый Receipt не может быть перенаправлен на новый Target Binding или mapping. При revoke/disable, stale revision, UID mismatch или ownership failure — fail closed; Kubernetes/API unavailability остаётся retryable и не переводит Receipt в Completed.
 - Изменение/revoke/disable Source или mapping после Accept запрещает processing старого receipt; новый mapping не применяется к старому событию.
 - MappingRevision отдельно существует только если mapping является independently mutable entity; иначе SourceRevision покрывает mapping, так как mapping входит в Source mutation digest.
 - Reclaim/restart не теряет source/mapping provenance или receipt fencing.
@@ -225,5 +242,11 @@ Lane G не начинает integrated acceptance, пока D0 не merged в `
 
 ### 6. Lock order and failure tests
 Проверить единый порядок: control advisory scopes → Organization fence → Budget rows → Run → Step → Attempt/receipt → DB clock/final evaluation. Добавить независимые connection tests для Kill Switch vs dispatch, rollout outcome vs dispatch, policy/security mutation vs dispatch, last-unit Budget race, cancellation and lease takeover. Любая ошибка/timeout/unknown revision должна приводить к rollback и запрету Runner.
+
+### 7. Local permission / identity negative proof
+- Доказать, что Source ServicePrincipal и его Action Grant не обходят RequiredLocalPermissions: operate.
+- Доказать, что processor principal с phase6.autonomous/receipt.process не может исполнять Action, а Source principal не может подменить processor при receipt processing.
+- При отсутствии доказательства operate Action остаётся недоступным; не создавать synthetic grant, fake local user, ambient admin, credential fallback или test-only production wiring.
+- Проверить, что AutonomousEvidence не строится из Trigger payload, HTTP request, UI state или утверждений processor. Все поля должны происходить из committed Plan и авторитетных server-side records.
 
 D0 acceptance и D/G transaction proofs являются отдельными обязательными gates. Наличие unit tests для отдельных репозиториев не заменяет доказательство атомарности общей транзакции.
