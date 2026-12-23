@@ -1312,3 +1312,32 @@ On the local Go 1.27.5 worktree with the supplied `vendor` tree, the following u
 Processor preflight tests now also reject a Critical Audit outcome with a mismatched EventID, stale ResourceRevision, or malformed outcome (in addition to missing, failed, and unavailable outcomes). These tests validate only the read-only preflight; they do not prove transaction-bound Plan/Run creation or authorize enabling Trigger ingress.
 
 A full `go test ./...` run did not finish within the available execution window; PostgreSQL 16 integration tests were not run because no compatible local PostgreSQL 16 server is installed. `npm ci --offline` could not complete because `yocto-queue@0.1.0` is absent from the npm cache. No frontend checks are claimed. Lane E and Lane F remain NOT READY / NOT COMPLETE; production Action allowlist remains empty, Trigger ingress and Inbox worker remain disabled, and migrations 0032–0037 remain unchanged.
+
+
+## Implementation continuation — production composition gate (2026-12-23)
+
+A fresh source-level composition review was performed after the restart-safe desktop mutation journal work.
+
+### Lane E: why a production ReceiptProcessor is still not safe to enable
+
+The existing components are now present individually:
+
+- `app.NewWebAutonomousFactsResolver` composes PostgreSQL-backed Source execution identity, credential, Grant, ownership, policy/profile/binding, Budget and Time Window facts.
+- `webphase6.AutonomousTargetResolver` composes the Source-owned immutable TargetSnapshot with a Plan-bound technical identity read and a fresh exact-GVR/name/UID Kubernetes GET.
+- `webphase6.PostgresAutonomousProcessingVerifier` performs read-only receipt/Source/processor identity and Critical Audit preflight. The Plan and Run repositories remain the transaction-bound authorities.
+- `plan.AutonomousService` and `run.AutonomousRunService` provide the domain Plan and Run creation boundaries.
+- The worker and Inbox job preserve receipt lease/fencing and do not dispatch Actions themselves.
+
+However, wiring these constructors together would not produce a valid production path today. `plan.AutonomousWebFactsResolver.ResolveAutonomousPlanFacts` rejects any Action whose catalog facts contain `RequiredLocalPermissions`. The only Plan-eligible mutating built-in Action, `kubernetes.deployment.scale`, requires local `operate`. ADR-0077 is still Proposed and defines user/session-scoped local permissions; it does not define an equivalent authorization proof for a background ServicePrincipal. The same restriction is independently enforced at Plan commit, Run creation and dispatch. An Action Grant or the reserved `phase6.autonomous/receipt.process` permission is not a substitute for local `operate`.
+
+Therefore the successful Plan → Run path is intentionally unreachable with the current built-in mutating Action set. A `ReceiptProcessor` composed now would either be permanently unable to create Plans or would require bypassing an authorization boundary. Neither is acceptable. No processor was added and `cmd/kubron-server/main.go` retains the nil processor, with Trigger ingress and Inbox job disabled.
+
+**Required decision before implementation can proceed:** ADR-0077 (or a successor accepted ADR) must define whether and how a ServicePrincipal may satisfy each `RequiredLocalPermissions` constraint, including tenant scope, revocation, audit provenance, revision binding and transaction-time revalidation. Until that is accepted and implemented at every existing enforcement boundary, keep the Action allowlist empty and deny these Actions.
+
+### Lane F: observation API boundary
+
+The PostgreSQL Run repository already exposes tenant-scoped `GetRun`, `ListRuns`, `GetStep` and `ListSteps` with integrity validation. The current `webphase6.HTTPHandler` exposes Trigger Source/Receipt status and Autonomy controls, but has no Run/Step observation routes or approved public observation DTO contract. Reusing raw domain structs as HTTP responses would risk exposing internal provenance, credential/identity metadata or mutable implementation fields. A safe next slice needs an explicit DTO allowlist, owner-resolution/authorization rules for Organization and Team scopes, bounded pagination/filter semantics, and tests for cross-tenant non-disclosure before routes are added.
+
+### Verification and state
+
+This continuation is a source/contract audit, not a claim that Lane E/F is complete. It adds no migrations and does not change runtime enablement. The previous focused desktopremote/trigger tests remain the only newly executed tests in this work segment; PostgreSQL integration and full frontend checks remain outstanding. Lane E and Lane F remain **NOT READY / NOT COMPLETE**.
