@@ -63,17 +63,31 @@ echo "Starting PostgreSQL..."
 kubectl apply -f "$WORK/postgres.yaml"
 kubectl rollout status deployment/postgres -n kubron --timeout=180s
 
-echo "Installing Kubron Web and its readonly in-cluster identity..."
+echo "Installing Kubron Web..."
 helm upgrade --install kubron oci://ghcr.io/24dso-lab/charts/kubron \
   --version 1.3.0 --namespace kubron --values "$WORK/values.yaml" \
   --wait --timeout 5m
 
+# Full permissions are intentional in this disposable public playground: visitors
+# should be able to install and manage Kubron resource stacks, including monitoring.
 KUBRON_SA=system:serviceaccount:kubron:kubron
-if kubectl auth can-i get secrets --as="$KUBRON_SA" -n kubron | grep -qx yes; then
-  fail "Kubron ServiceAccount unexpectedly has permission to read Secrets"
-fi
-if kubectl auth can-i delete deployments --as="$KUBRON_SA" -n demo | grep -qx yes; then
-  fail "Kubron ServiceAccount unexpectedly has permission to mutate Deployments"
+kubectl create clusterrolebinding kubron-demo-cluster-admin \
+  --clusterrole=cluster-admin \
+  --serviceaccount=kubron:kubron \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+for permission in \
+  "create namespaces" \
+  "create clusterroles.rbac.authorization.k8s.io" \
+  "create clusterrolebindings.rbac.authorization.k8s.io" \
+  "create deployments.apps" \
+  "get secrets"; do
+  if ! kubectl auth can-i $permission --as="$KUBRON_SA" | grep -qx yes; then
+    fail "Kubron ServiceAccount is missing expected demo permission: $permission"
+  fi
+done
+if ! kubectl auth can-i delete deployments.apps --as="$KUBRON_SA" -n demo | grep -qx yes; then
+  fail "Kubron ServiceAccount cannot manage demo Deployments"
 fi
 
 echo "Creating the demo administrator..."
