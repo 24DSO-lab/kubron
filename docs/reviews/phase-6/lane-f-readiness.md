@@ -631,4 +631,23 @@ A first read-only server observation slice is implemented in `internal/webphase6
 
 Focused tests cover DTO non-disclosure, cursor shape separation and validation, and rejection of ordinary users, cross-Organization access and non-interactive principals. The complete `internal/webphase6` package test and `go vet` pass locally with Go 1.27.5 and the supplied vendor tree. Race tests and PostgreSQL HTTP integration tests have not yet been completed. No migration was added.
 
-This is API groundwork only: the Desktop Run/Step observation view and localization remain absent, as do the Policy/Profile/Binding/Budget/Time Window server read APIs and OS-vault platform integration. Lane F remains **NOT READY / NOT COMPLETE**. Lane E remains **NOT READY / NOT COMPLETE**; Trigger ingress and Inbox worker remain disabled.
+This is API groundwork; the Desktop view and localization have since been added as described below. Policy/Profile/Binding/Budget/Time Window server read APIs and OS-vault platform integration remain absent. Lane F remains **NOT READY / NOT COMPLETE**. Lane E remains **NOT READY / NOT COMPLETE**; Trigger ingress and Inbox worker remain disabled.
+
+
+## Implementation update — Desktop Run/Step observation (2026-12-23)
+
+The Desktop Bridge now reads the protected Run observation endpoints over the existing native HTTPS + OIDC Bearer transport:
+
+- `ListRuns`, `GetRun`, and `ListRunSteps` are read-only GET operations. They do not create local execution state or expose a mutation surface.
+- Response DTOs are independently declared on the Desktop side and validated before being returned to Wails. The Desktop package deliberately does not import the Run Engine, PostgreSQL, Kubernetes, or scheduler packages.
+- The Server view now includes a Runs panel with paginated Run and Step lists, status/outcome summaries, and English/Russian/Chinese localization.
+- The panel is mounted only after a verified signed-in server session; all requests still use the Bridge's authenticated transport.
+
+Focused local verification with Go 1.27.5 and the supplied vendor tree:
+- `go test -mod=vendor -count=1 ./internal/desktopremote ./internal/webphase6` passed.
+- `go vet -mod=vendor ./internal/desktopremote ./internal/webphase6` passed.
+- `go test -race -mod=vendor -count=1 ./internal/desktopremote` passed.
+- `npm run i18n:check` passed. Existing 21 literal-string warnings remain unchanged.
+- Frontend type-check/build and Vitest were not run because frontend dependencies are not installed in the supplied workspace (`vue-tsc` is unavailable). OS-vault platform integration and PostgreSQL HTTP integration are also outstanding.
+
+The observation view is read-only. It does not expose Team-owned Runs, and access remains limited to active Organization administrators with `users.manage`. Lane F is still **NOT READY / NOT COMPLETE** until the remaining server configuration APIs, Team authorization contract, frontend build/test CI, and OS-vault platform validation are complete. Lane E remains **NOT READY / NOT COMPLETE**; no production ReceiptProcessor is enabled.
