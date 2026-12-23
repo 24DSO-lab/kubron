@@ -21,6 +21,7 @@ func startedDesktop(t *testing.T) *App {
 	t.Cleanup(func() { k8s.SetKubronDir("") })
 	a := NewApp(nil)
 	a.startup(t.Context())
+	t.Cleanup(func() { a.shutdown(context.Background()) })
 	if a.authErr != nil {
 		t.Fatal(a.authErr)
 	}

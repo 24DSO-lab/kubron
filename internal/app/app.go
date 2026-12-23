@@ -108,6 +108,9 @@ func (a *App) shutdown(_ context.Context) {
 			}
 		}
 	}
+	if err := store.CloseCriticalRecorder(a.store); err != nil {
+		slog.Error("critical audit: failed to close File journal", "error", err)
+	}
 	if a.fileProcessLock != nil {
 		if err := a.fileProcessLock.Close(); err != nil {
 			slog.Error("desktop: failed to release File data-root ownership", "error", err)

@@ -17,7 +17,7 @@
 
 | # | Блокер | Доказательство | Владелец |
 |---|---|---|---|
-| B1 | `ReceiptProcessor` всегда `nil`: ingress `/api/triggers` и inbox worker выключены, реализации интерфейса нет | `cmd/kubron-server/main.go` (`var receiptProcessor`), `internal/trigger/worker.go` | D / E |
+| B1 | ReceiptProcessor и Plan/Run composition реализованы и строятся при явном `Phase6ProcessorPrincipals`; ingress `/api/triggers` и inbox worker остаются выключенными, потому что `AutonomousEvidence` не wired | `cmd/kubron-server/main.go` (`var receiptProcessor`), `internal/trigger/worker.go` | D / E |
 | B2 | `AutonomousEvidence: nil`: Autonomous dispatch отказывает fail-closed, положительный путь не доказуем | `internal/webphase6/dispatch.go` | D |
 | B3 | ADR-0077 (local permissions) — Proposed; Action, требующий `operate`, недоступен | `docs/adr/0077-autonomous-local-permissions.md` | архитектура |
 | B4 | E2E Firefox/CSP на кандидате пропущен (`skipped`) | runs 51355278013 (PR), 51357693118 (push) | CI |
@@ -99,9 +99,20 @@ macOS/Linux OS vault не проверены; CI-доказательство е
 
 ## Что нужно для повторной приёмки
 
-1. Реализовать и подключить `ReceiptProcessor`, `AutonomousEvidenceSource`, facts/target composition.
+1. Собрать и доказать trusted facts/target/authorization composition; после этого подключить `AutonomousReceiptProcessor` и `AutonomousEvidenceSource` fail-closed.
 2. Принять или отклонить ADR-0077.
 3. Запустить Firefox/CSP и полный CI на новом candidate SHA (`workflow_dispatch`).
 4. Добавить fuzz/property-цели Phase 6 и матрицу writers revision vector.
 5. Обновить `vendor.tar.gz` под текущий `go.mod`.
 6. Провести независимый security review и повторить непроверенные пункты.
+
+
+## Реализация после первичного отчёта
+
+Добавлены `AutonomousReceiptProcessor` (`internal/webphase6/receipt_processor.go`) и app-композиция Plan/Run services (`internal/app/web_run_identity.go`). При явно заданном `Phase6ProcessorPrincipals` main строит plan-bound target reader/resolver и PostgreSQL processing verifier. Handoff принимает только внутренний `trigger.ProcessingContext`, сверяет tenant/source/mapping/receipt digest/fencing epoch и processor principal, затем вызывает существующие Autonomous Plan и Run services со стабильным tenant-bound idempotency key. Он не получает Runner или Action adapter и не строит facts из trigger payload.
+
+Добавлены unit tests для обязательности dependencies, отказа на пустом контексте и tenant-scoped idempotency key в `internal/webphase6/receipt_processor_test.go`. Пользовательский прогон: `internal/webphase6` и `cmd/kubron-server` прошли; `internal/app` упал на Windows `TempDir` cleanup из-за незакрытых File Critical Audit journal/process-lock handles и на PostgreSQL test без `KUBRON_TEST_DATABASE_URL`. Добавлены закрытие cached File recorder в App shutdown и cleanup fixtures; ожидается повторный прогон.
+
+Receipt processor условно собирается в `cmd/kubron-server/main.go`, но ingress и Inbox worker остаются выключенными, пока `dispatchComposition.AutonomousEvidence` не настроен. Сейчас он намеренно nil. Поэтому основной end-to-end gate остаётся незакрытым.
+
+Текущая рабочая ветка содержит локальный код и ещё не имеет нового candidate SHA. Проверки CI, race, PostgreSQL и security review после этих изменений не выполнялись.

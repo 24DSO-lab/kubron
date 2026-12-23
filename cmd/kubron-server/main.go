@@ -140,6 +140,7 @@ func main() {
 	var sessionBackend websession.Backend
 	var pgStore *pgstore.Store
 	var notifier *pgstore.Notifier
+	var dispatchComposition app.RunRuntimeComposition
 	if cfg.DatabaseURL != "" {
 		pg, err := openPostgres(ctx, cfg)
 		if err != nil {
@@ -187,7 +188,7 @@ func main() {
 	// Реплики делят общие аренды в PostgreSQL; allowlist Фазы 4 пуст, поэтому воркер простаивает.
 	// Ошибка старта — отказ запуска до приёма трафика: частично поднятого сервера не бывает.
 	if pgStore != nil {
-		dispatchComposition, err := webphase6.NewRunRuntimeComposition(pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID)
+		dispatchComposition, err = webphase6.NewRunRuntimeComposition(pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID)
 		if err != nil {
 			fatal("Phase 6 dispatch composition", err)
 		}
@@ -319,11 +320,38 @@ func main() {
 	}
 	if pgStore != nil {
 		handlerOptions = append(handlerOptions, server.WithPhase6Handler(phase6Handler))
-		// Do not accept durable Trigger receipts until the trusted AutonomousFactsResolver,
-		// Run processing verifier and same-transaction Budget reservation contract are composed.
-		// The inbox worker adapter is ready, but a nil processor must fail closed at ingress.
 		var receiptProcessor trigger.ReceiptProcessor
-		if receiptProcessor != nil {
+		if len(cfg.Phase6ProcessorPrincipals) > 0 {
+			principalTargetReader, targetErr := webphase6.NewPlanBoundPrincipalTargetReader(webphase6.PlanBoundPrincipalTargetReaderDeps{
+				Identities: executionIdentities, Credentials: broker, Broker: broker, Connections: k8s.NewManager(),
+			})
+			if targetErr != nil {
+				fatal("Phase 6 target reader", targetErr)
+			}
+			targetResolver, targetErr := webphase6.NewAutonomousTargetResolver(webphase6.AutonomousTargetResolverDeps{
+				Snapshots: pgStore, Owners: store.NewTargetOwnership(store.FromPostgres(pgStore)), Objects: principalTargetReader,
+			})
+			if targetErr != nil {
+				fatal("Phase 6 target resolver", targetErr)
+			}
+			verifier, processorErr := webphase6.NewPostgresAutonomousProcessingVerifier(pgStore, cfg.Phase6ProcessorPrincipals)
+			if processorErr != nil {
+				fatal("Phase 6 processor verifier", processorErr)
+			}
+			planService, runService, serviceErr := app.NewWebAutonomousServices(pgStore, catalog, cfg.DeploymentID,
+				cfg.Phase6ProcessorPrincipals, targetResolver, verifier)
+			if serviceErr != nil {
+				fatal("Phase 6 Plan/Run services", serviceErr)
+			}
+			receiptProcessor, processorErr = webphase6.NewAutonomousReceiptProcessor(planService, runService, verifier)
+			if processorErr != nil {
+				fatal("Phase 6 receipt processor", processorErr)
+			}
+		}
+		// Trigger acceptance remains gated on complete dispatch evidence composition as
+		// required by the integrated acceptance contract. The current composition deliberately
+		// leaves AutonomousEvidence nil, so ingress and the Inbox worker stay disabled.
+		if receiptProcessor != nil && dispatchComposition.AutonomousEvidence != nil {
 			triggerBackend := pgStore.TriggerBackend()
 			triggerIngress := &trigger.Ingress{Registry: triggerBackend, Inbox: triggerBackend}
 			handlerOptions = append(handlerOptions, server.WithTriggerIngress(triggerIngress))
