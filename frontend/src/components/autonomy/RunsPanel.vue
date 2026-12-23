@@ -4,8 +4,8 @@
   <section class="panel" aria-labelledby="server-runs">
     <h3 id="server-runs">{{ $t('remoteServer.runs.title') }}</h3>
     <div class="actions">
-      <button class="btn btn-secondary" type="button" :disabled="busy" @click="loadRuns(true)">{{ $t('remoteServer.read') }}</button>
-      <button v-if="nextRunsCursor" class="btn btn-secondary" type="button" :disabled="busy" @click="loadRuns(false)">{{ $t('remoteServer.runs.moreRuns') }}</button>
+      <button class="btn btn-secondary" type="button" :disabled="busy" @click="loadRuns">{{ $t('remoteServer.read') }}</button>
+      <button v-if="nextRunsCursor" class="btn btn-secondary" type="button" :disabled="busy" @click="loadMoreRuns">{{ $t('remoteServer.runs.moreRuns') }}</button>
     </div>
     <ResultNotice :result="result" :error="error" :stale="stale" :loaded-at="loadedAt" />
     <p v-if="runs && !runs.length" class="hint">{{ $t('remoteServer.runs.empty') }}</p>
@@ -61,10 +61,10 @@ const nextStepsCursor = ref('')
 const selectedRun = ref('')
 
 function refreshOnFocus() {
-  if (document.visibilityState === 'visible') void loadRuns(true)
+  if (document.visibilityState === 'visible') void loadRuns()
 }
 onMounted(() => {
-  void loadRuns(true)
+  void loadRuns()
   window.addEventListener('focus', refreshOnFocus)
   document.addEventListener('visibilitychange', refreshOnFocus)
 })
@@ -73,21 +73,36 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', refreshOnFocus)
 })
 
-async function loadRuns(reset: boolean) {
+async function loadRuns() {
   if (busy.value) return
   busy.value = true
   error.value = ''
-  if (reset) {
-    stale.value = !!runs.value
-    nextRunsCursor.value = ''
-    selectedRun.value = ''
-    steps.value = undefined
-  }
+  stale.value = !!runs.value
+  selectedRun.value = ''
+  steps.value = undefined
+  nextStepsCursor.value = ''
   try {
-    const reply = await callServer('ListRuns', 50, reset ? '' : nextRunsCursor.value, '')
+    const reply = await callServer('ListRuns', 50, '', '')
     result.value = reply.result
     if (reply.result === 'ok') {
-      runs.value = reset ? reply.items : [...(runs.value ?? []), ...reply.items]
+      runs.value = reply.items
+      nextRunsCursor.value = reply.nextCursor
+      stale.value = false
+      loadedAt.value = Date.now()
+    }
+  } catch (e) { error.value = errorText(e) }
+  finally { busy.value = false }
+}
+async function loadMoreRuns() {
+  const cursor = nextRunsCursor.value
+  if (busy.value || !cursor) return
+  busy.value = true
+  error.value = ''
+  try {
+    const reply = await callServer('ListRuns', 50, cursor, '')
+    result.value = reply.result
+    if (reply.result === 'ok') {
+      runs.value = [...(runs.value ?? []), ...reply.items]
       nextRunsCursor.value = reply.nextCursor
       stale.value = false
       loadedAt.value = Date.now()
