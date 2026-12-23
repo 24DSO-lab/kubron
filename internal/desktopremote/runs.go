@@ -17,53 +17,53 @@ const pathRuns = "/api/runs"
 
 // RunView mirrors the deliberately small server observation DTO.
 type RunView struct {
-	RunID string `json:"runId"`
-	PlanID string `json:"planId"`
-	State string `json:"state"`
-	Version uint64 `json:"version"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
-	StartedAt time.Time `json:"startedAt,omitempty"`
-	FinishedAt time.Time `json:"finishedAt,omitempty"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	Succeeded int `json:"succeeded"`
-	Failed int `json:"failed"`
-	Blocked int `json:"blocked"`
-	Unknown int `json:"unknown"`
-	LastErrorCode string `json:"lastErrorCode,omitempty"`
+	RunID         string    `json:"runId"`
+	PlanID        string    `json:"planId"`
+	State         string    `json:"state"`
+	Version       uint64    `json:"version"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+	StartedAt     time.Time `json:"startedAt,omitempty"`
+	FinishedAt    time.Time `json:"finishedAt,omitempty"`
+	ExpiresAt     time.Time `json:"expiresAt"`
+	Succeeded     int       `json:"succeeded"`
+	Failed        int       `json:"failed"`
+	Blocked       int       `json:"blocked"`
+	Unknown       int       `json:"unknown"`
+	LastErrorCode string    `json:"lastErrorCode,omitempty"`
 }
 
 // StepView exposes operational status only, never raw action inputs or target bindings.
 type StepView struct {
-	StepID string `json:"stepId"`
-	RunID string `json:"runId"`
-	Ordinal uint32 `json:"ordinal"`
-	ActionID string `json:"actionId"`
-	ActionVersion uint64 `json:"actionVersion"`
-	State string `json:"state"`
-	Version uint64 `json:"version"`
-	Attempt uint32 `json:"attempt"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
-	StartedAt time.Time `json:"startedAt,omitempty"`
-	FinishedAt time.Time `json:"finishedAt,omitempty"`
-	ResultCode string `json:"resultCode,omitempty"`
-	DispatchCommitted bool `json:"dispatchCommitted"`
+	StepID            string    `json:"stepId"`
+	RunID             string    `json:"runId"`
+	Ordinal           uint32    `json:"ordinal"`
+	ActionID          string    `json:"actionId"`
+	ActionVersion     uint64    `json:"actionVersion"`
+	State             string    `json:"state"`
+	Version           uint64    `json:"version"`
+	Attempt           uint32    `json:"attempt"`
+	CreatedAt         time.Time `json:"createdAt"`
+	UpdatedAt         time.Time `json:"updatedAt"`
+	StartedAt         time.Time `json:"startedAt,omitempty"`
+	FinishedAt        time.Time `json:"finishedAt,omitempty"`
+	ResultCode        string    `json:"resultCode,omitempty"`
+	DispatchCommitted bool      `json:"dispatchCommitted"`
 }
 
 type RunListResult struct {
-	Result string `json:"result"`
-	Items []RunView `json:"items"`
-	NextCursor string `json:"nextCursor"`
+	Result     string    `json:"result"`
+	Items      []RunView `json:"items"`
+	NextCursor string    `json:"nextCursor"`
 }
 type RunResult struct {
-	Result string `json:"result"`
-	Run *RunView `json:"run,omitempty"`
+	Result string   `json:"result"`
+	Run    *RunView `json:"run,omitempty"`
 }
 type StepListResult struct {
-	Result string `json:"result"`
-	Items []StepView `json:"items"`
-	NextCursor string `json:"nextCursor,omitempty"`
+	Result     string     `json:"result"`
+	Items      []StepView `json:"items"`
+	NextCursor string     `json:"nextCursor,omitempty"`
 }
 
 func validObservationCursor(cursor string) bool {
@@ -105,20 +105,30 @@ func (b *Bridge) ListRuns(limit int, cursor, state string) (RunListResult, error
 		return out, nil
 	}
 	query := url.Values{"limit": {strconv.Itoa(limit)}}
-	if cursor != "" { query.Set("cursor", cursor) }
-	if state != "" { query.Set("state", state) }
+	if cursor != "" {
+		query.Set("cursor", cursor)
+	}
+	if state != "" {
+		query.Set("state", state)
+	}
 	var response struct {
-		Items []RunView `json:"items"`
-		NextCursor string `json:"nextCursor"`
+		Items      []RunView `json:"items"`
+		NextCursor string    `json:"nextCursor"`
 	}
 	result, err := b.call(http.MethodGet, pathRuns, query, nil, &response)
-	if err != nil || result != ResultOK { out.Result = result; return out, err }
+	if err != nil || result != ResultOK {
+		out.Result = result
+		return out, err
+	}
 	if len(response.Items) > limit || !validObservationCursor(response.NextCursor) {
 		out.Result = ResultUnavailable
 		return out, nil
 	}
 	for _, item := range response.Items {
-		if !validRunView(item) { out.Result = ResultUnavailable; return out, nil }
+		if !validRunView(item) {
+			out.Result = ResultUnavailable
+			return out, nil
+		}
 	}
 	out.Result, out.Items, out.NextCursor = ResultOK, response.Items, response.NextCursor
 	return out, nil
@@ -127,11 +137,19 @@ func (b *Bridge) ListRuns(limit int, cursor, state string) (RunListResult, error
 // GetRun reads one Run by its opaque identifier.
 func (b *Bridge) GetRun(runID string) (RunResult, error) {
 	out := RunResult{Result: ResultInvalid}
-	if !identity.ValidID(runID) || strings.Contains(runID, "/") { return out, nil }
+	if !identity.ValidID(runID) || strings.Contains(runID, "/") {
+		return out, nil
+	}
 	var response RunView
 	result, err := b.call(http.MethodGet, pathRuns+"/"+url.PathEscape(runID), nil, nil, &response)
-	if err != nil || result != ResultOK { out.Result = result; return out, err }
-	if !validRunView(response) || response.RunID != runID { out.Result = ResultUnavailable; return out, nil }
+	if err != nil || result != ResultOK {
+		out.Result = result
+		return out, err
+	}
+	if !validRunView(response) || response.RunID != runID {
+		out.Result = ResultUnavailable
+		return out, nil
+	}
 	out.Result, out.Run = ResultOK, &response
 	return out, nil
 }
@@ -143,19 +161,27 @@ func (b *Bridge) ListRunSteps(runID string, limit int, cursor string) (StepListR
 		return out, nil
 	}
 	query := url.Values{"limit": {strconv.Itoa(limit)}}
-	if cursor != "" { query.Set("cursor", cursor) }
+	if cursor != "" {
+		query.Set("cursor", cursor)
+	}
 	var response struct {
-		Items []StepView `json:"items"`
-		NextCursor string `json:"nextCursor"`
+		Items      []StepView `json:"items"`
+		NextCursor string     `json:"nextCursor"`
 	}
 	result, err := b.call(http.MethodGet, pathRuns+"/"+url.PathEscape(runID)+"/steps", query, nil, &response)
-	if err != nil || result != ResultOK { out.Result = result; return out, err }
+	if err != nil || result != ResultOK {
+		out.Result = result
+		return out, err
+	}
 	if len(response.Items) > limit || !validObservationCursor(response.NextCursor) {
 		out.Result = ResultUnavailable
 		return out, nil
 	}
 	for _, item := range response.Items {
-		if !validStepView(item, runID) { out.Result = ResultUnavailable; return out, nil }
+		if !validStepView(item, runID) {
+			out.Result = ResultUnavailable
+			return out, nil
+		}
 	}
 	out.Result, out.Items, out.NextCursor = ResultOK, response.Items, response.NextCursor
 	return out, nil
