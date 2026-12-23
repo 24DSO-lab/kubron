@@ -8,6 +8,8 @@ import (
 	"errors"
 
 	"github.com/24DSO-lab/kubron/internal/app"
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -27,6 +29,10 @@ type autonomousIdentityReader interface {
 	Resolve(context.Context, identity.PrincipalRef) (identity.Identity, error)
 }
 
+type autonomousProcessingOutcomeReader interface {
+	GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
+}
+
 // PostgresAutonomousProcessingVerifier performs a fresh, read-only preflight of the
 // accepted receipt, its current Source, and the explicitly configured processor identity.
 // RunRepository repeats the security-critical checks under its Organization fence and
@@ -35,6 +41,7 @@ type PostgresAutonomousProcessingVerifier struct {
 	receipts            autonomousReceiptReader
 	sources             autonomousSourceReader
 	identities          autonomousIdentityReader
+	outcomes            autonomousProcessingOutcomeReader
 	processorPrincipals map[string]string
 }
 
@@ -44,6 +51,10 @@ func NewPostgresAutonomousProcessingVerifier(pg *pgstore.Store, mappings map[str
 	}
 	identities, err := app.NewWebExecutionIdentityService(pg)
 	if err != nil {
+		return nil, run.ErrUnavailable
+	}
+	outcomes, ok := pg.CriticalRecorder().(authorization.OutcomeReader)
+	if !ok || outcomes == nil {
 		return nil, run.ErrUnavailable
 	}
 	processorPrincipals := make(map[string]string, len(mappings))
@@ -57,12 +68,12 @@ func NewPostgresAutonomousProcessingVerifier(pg *pgstore.Store, mappings map[str
 	}
 	backend := pg.TriggerBackend()
 	return &PostgresAutonomousProcessingVerifier{
-		receipts: backend, sources: backend, identities: identities, processorPrincipals: processorPrincipals,
+		receipts: backend, sources: backend, identities: identities, outcomes: outcomes, processorPrincipals: processorPrincipals,
 	}, nil
 }
 
 func (v *PostgresAutonomousProcessingVerifier) VerifyProcessing(ctx context.Context, owner run.OwnerScope, receiptID string) (run.AutonomousProcessingFacts, error) {
-	if v == nil || v.receipts == nil || v.sources == nil || v.identities == nil || ctx == nil || ctx.Err() != nil ||
+	if v == nil || v.receipts == nil || v.sources == nil || v.identities == nil || v.outcomes == nil || ctx == nil || ctx.Err() != nil ||
 		owner.Validate() != nil || owner.Kind != plan.OwnerOrganization || !identity.ValidID(receiptID) {
 		return run.AutonomousProcessingFacts{}, run.ErrForbidden
 	}
@@ -135,7 +146,19 @@ func (v *PostgresAutonomousProcessingVerifier) VerifyProcessing(ctx context.Cont
 	}
 	if processor.Validate() != nil || processor.Ref != processorRef ||
 		processor.State != identity.IdentityActive || processor.Owner.Kind != identity.OwnerOrganization ||
-		processor.Owner.OrgID != owner.OrganizationID || processor.Owner.TeamID != "" || processor.Revision == 0 {
+		processor.Owner.OrgID != owner.OrganizationID || processor.Owner.TeamID != "" || processor.Revision == 0 ||
+		processor.LastAuditEventID == "" {
+		return run.AutonomousProcessingFacts{}, run.ErrForbidden
+	}
+	processorOutcome, err := v.outcomes.GetOutcome(ctx, owner.OrganizationID, processor.LastAuditEventID)
+	if err != nil {
+		if errors.Is(err, audit.ErrCriticalNotFound) {
+			return run.AutonomousProcessingFacts{}, run.ErrForbidden
+		}
+		return run.AutonomousProcessingFacts{}, run.ErrUnavailable
+	}
+	if processorOutcome.EventID != processor.LastAuditEventID || processorOutcome.Result != audit.CriticalSucceeded ||
+		processorOutcome.ResourceRevision != processor.Revision || processorOutcome.Validate() != nil {
 		return run.AutonomousProcessingFacts{}, run.ErrForbidden
 	}
 
