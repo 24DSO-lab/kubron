@@ -1291,3 +1291,12 @@ The resolver does not use the Processor or initiating user as an Action credenti
 - **Not wired into a production processing path:** `AutonomousWebFactsResolver`, `AutonomousTargetResolver`, `PostgresAutonomousProcessingVerifier`, `AutonomousService`, `AutonomousRunService`. There is no production `ReceiptProcessor`; `AutonomousEvidence` is nil; SecurityGate admits no other mutating Action than scale. Trigger ingress and the Inbox worker stay disabled.
 - Known gap for the future processor: the preflight verifier does not check the processor identity's Critical Audit outcome itself (the Run creation transaction does).
 - The production Action allowlist is empty. No migration was added.
+
+
+## Re-audit addendum — 2026-12-23 (phase-6-lane-e-security-closure)
+
+The current branch corrects one concrete provenance defect: TriggerProvenance.PayloadDigest continues to carry the accepted payload digest, while ReceiptProvenance.Digest is now populated from the versioned trigger.ReceiptDigest(receipt) canonical digest. A plan provenance test asserts that these two values remain independent. No digest algorithm or version was changed.
+
+The read-only PostgresAutonomousProcessingVerifier preflight now also requires the configured Processor ServicePrincipal's LastAuditEventID to resolve to a successful Critical Audit outcome for the same Organization and exact principal revision. Missing/failed outcomes deny; audit-store errors are unavailable and deny. This remains preliminary evidence only: the existing Run transaction remains the authoritative authorization/fencing gate. This preflight does not establish or replace the processing grant; that is still required by the transaction-bound path.
+
+Lane E remains NOT READY / NOT COMPLETE. There is still no production trigger.ReceiptProcessor, no complete production dependency composition for Target/Facts/Run, and AutonomousEvidence remains nil in NewRunRuntimeComposition. Trigger ingress and Inbox worker therefore remain disabled. No migrations were added or changed; 0032–0037 remain untouched. Production Action allowlist remains empty.
