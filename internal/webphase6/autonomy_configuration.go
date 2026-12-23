@@ -170,7 +170,7 @@ func autonomyConstraintsView(v autonomy.Constraints) autonomyConstraintsDTO {
 }
 
 func (h *HTTPHandler) getAutonomyConfiguration(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
-	if h.autonomyConfig == nil {
+	if h.autonomyService == nil {
 		writeAPIError(w, 503, "unavailable", "Autonomy configuration is not configured")
 		return
 	}
@@ -188,17 +188,17 @@ func (h *HTTPHandler) getAutonomyConfiguration(w http.ResponseWriter, r *http.Re
 		includeDeactivated = value
 	}
 	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: h.organizationID}
-	policies, err := h.autonomyConfig.ListPolicies(r.Context(), owner, includeDeactivated)
+	policies, err := h.autonomyService.ListPolicies(r.Context(), owner, includeDeactivated)
 	if err != nil {
 		writeAutonomyConfigError(w, err)
 		return
 	}
-	profiles, err := h.autonomyConfig.ListProfiles(r.Context(), owner, includeDeactivated)
+	profiles, err := h.autonomyService.ListProfiles(r.Context(), owner, includeDeactivated)
 	if err != nil {
 		writeAutonomyConfigError(w, err)
 		return
 	}
-	bindings, err := h.autonomyConfig.ListBindings(r.Context(), owner, includeDeactivated)
+	bindings, err := h.autonomyService.ListBindings(r.Context(), owner, includeDeactivated)
 	if err != nil {
 		writeAutonomyConfigError(w, err)
 		return
