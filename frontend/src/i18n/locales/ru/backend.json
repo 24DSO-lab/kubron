@@ -1539,5 +1539,7 @@
   "phase6ProcessorPrincipalsRequiresDistinctServicePrincipal": "Для каждой Organization в KUBRON_PHASE6_PROCESSOR_PRINCIPALS нужен отдельный ServicePrincipal",
   "phase6ProcessorPrincipalsMaximumOrganizations": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS может содержать не более 100 Organizations",
   "phase6ProcessorPrincipalsMustMapDistinctValidIDs": "KUBRON_PHASE6_PROCESSOR_PRINCIPALS должен сопоставлять каждую Organization с отдельным корректным ID ServicePrincipal",
-  "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Авторизация процессора Phase 6 требует PostgreSQL identity, grants и Critical Audit"
+  "phase6ProcessorAuthorizationRequiresPostgresIdentityGrantAndAudit": "Авторизация процессора Phase 6 требует PostgreSQL identity, grants и Critical Audit",
+  "osCredentialVaultUnavailable": "хранилище учётных данных операционной системы недоступно",
+  "invalidPageCursor": "некорректный курсор страницы"
 }
