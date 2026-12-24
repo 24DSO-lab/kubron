@@ -1,18 +1,18 @@
-# 13 — Goal Verification, Dependencies and Postconditions
+# 13 — Проверка Goal, зависимости и Postconditions
 
-Start only after ADR-0051 is accepted and #12 provides a stable Goal/Plan contract.
+Начинать только после принятия ADR-0051 и появления стабильного Goal/Plan contract в задании #12.
 
-1. Define verifiable postconditions tied to exact Targets and evidence.
-2. Goal success cannot be inferred from Planner/AI text or Parent state alone.
-3. Validate Action dependencies, ordering and conflicts before commit.
-4. Verify reachability before execution.
-5. After Actions, read current Kubernetes state and verify postconditions.
-6. Unknown is not success; partial completion remains explicit.
-7. Never perform compensating mutations unless explicitly defined by Action contract and independently authorized/verified.
-8. Preserve evidence and rationale for every verification decision.
-9. Re-run safe verification after process restart/reconciliation.
-10. Stale or missing evidence fails closed.
+1. Определить проверяемые postconditions, привязанные к точным Targets и evidence.
+2. Успех Goal нельзя выводить только из текста Planner/AI или состояния Parent.
+3. До commit проверять зависимости, порядок и конфликты Actions.
+4. До исполнения проверять достижимость цели.
+5. После Actions заново читать актуальное состояние Kubernetes и проверять postconditions.
+6. Unknown не является успехом; частичное выполнение остаётся отдельным результатом.
+7. Не выполнять compensating mutations, если они явно не определены контрактом Action и независимо не авторизованы/проверены.
+8. Сохранять evidence и обоснование каждого решения о verification.
+9. Повторно выполнять безопасную проверку после рестарта/reconciliation.
+10. Устаревшие или отсутствующие evidence должны приводить к fail-closed.
 
-Test satisfied/unsatisfied postconditions, stale evidence, missing target, partial success, Unknown Action, conflicting dependencies, external state changes between planning/execution and restart verification.
+Тесты: выполненные/невыполненные postconditions, устаревшие evidence, отсутствующий target, partial success, Unknown Action, конфликтующие dependencies, изменение внешнего состояния между planning и execution и повторная проверка после рестарта.
 
-Deliver verified Goal completion pipeline with no false-success path.
+Результат: проверяемый Goal completion pipeline без возможности ложного success.
