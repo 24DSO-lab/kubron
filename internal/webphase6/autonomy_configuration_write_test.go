@@ -63,7 +63,9 @@ func TestPrepareAutonomyCommandRejectsChangedCommandWithSameKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed, changedRevision, err := autonomyExpectedIntent(idempotencyIDs{key: "autonomy-command-key-0001"}, actor, "org-1", input, digest)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	w := httptest.NewRecorder()
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
 	if _, proceed := h.prepareAutonomyCommand(w, httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), changed, changedRevision); proceed || w.Code != 409 {
@@ -82,7 +84,7 @@ func TestPrepareAutonomyCommandRejectsEveryIntentIdentityMismatch(t *testing.T) 
 		"resource type":     func(v *audit.CriticalIntent) { v.ResourceType = "autonomy_profile" },
 		"resource id":       func(v *audit.CriticalIntent) { v.ResourceID = "policy-2" },
 		"expected revision": func(v *audit.CriticalIntent) { v.ExpectedRevision++ },
-		"request digest": func(v *audit.CriticalIntent) { v.RequestDigest = strings.Repeat("0", 64) },
+		"request digest":    func(v *audit.CriticalIntent) { v.RequestDigest = strings.Repeat("0", 64) },
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -166,7 +168,9 @@ func callAutonomyMutationHandler(t *testing.T, input autonomyMutationRequest, re
 		},
 	}
 	body, err := json.Marshal(input)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", bytes.NewReader(body))
 	r.Header.Set("Idempotency-Key", "autonomy-command-key-0001")
 	w := httptest.NewRecorder()
@@ -180,7 +184,9 @@ func TestAutonomyMutationHTTPHandlerBlocksChangedCommandBeforeService(t *testing
 	original := input
 	input.Constraints.MaxRisk++
 	digest, err := autonomyMutationDigest(original)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	intent.RequestDigest = digest
 	recorder := &fakeCriticalAPIRecorder{intent: intent, outcome: audit.CriticalOutcome{
 		EventID: intent.EventID, Result: audit.CriticalSucceeded, ResourceRevision: revision, CompletedAt: intent.OccurredAt.Add(time.Second),
@@ -194,8 +200,8 @@ func TestAutonomyMutationHTTPHandlerBlocksChangedCommandBeforeService(t *testing
 func TestAutonomyMutationHTTPHandlerDoesNotRunServiceForPendingOrUnknown(t *testing.T) {
 	_, _, input, intent, _ := autonomyReplayFixture(t)
 	for _, tc := range []struct {
-		name string
-		outcome audit.CriticalOutcome
+		name       string
+		outcome    audit.CriticalOutcome
 		outcomeErr error
 	}{
 		{name: "pending", outcomeErr: audit.ErrCriticalNotFound},
