@@ -17,11 +17,11 @@ func TestPrepareAutonomyCommandUsesStableTimeForExactReplay(t *testing.T) {
 	occurred := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	recorder := &fakeCriticalAPIRecorder{
 		intent: audit.CriticalIntent{EventID: "ev-command", OrgID: "org-1", OccurredAt: occurred},
-		outcome: audit.CriticalOutcome{Result: audit.CriticalSucceeded},
+		outcome: audit.CriticalOutcome{Result: audit.CriticalSucceeded, CompletedAt: occurred.Add(time.Second)},
 	}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
 	clock, proceed := h.prepareAutonomyCommand(httptest.NewRecorder(), httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), "ev-command")
-	if !proceed || clock == nil || !clock().Equal(occurred) || !clock().Equal(occurred) {
+	if !proceed || clock == nil || !clock().Equal(occurred) || !clock().Equal(occurred) || !clock().Equal(occurred.Add(time.Second)) {
 		t.Fatalf("confirmed command replay did not preserve original time: proceed=%v clock=%v", proceed, clock)
 	}
 }
@@ -45,9 +45,9 @@ func TestPrepareAutonomyCommandCreatesStableFirstAttemptClock(t *testing.T) {
 	if !proceed || clock == nil {
 		t.Fatalf("new command = proceed %v, clock %v", proceed, clock)
 	}
-	first, second := clock(), clock()
-	if !first.Equal(second) {
-		t.Fatalf("first attempt clock changed: %s != %s", first, second)
+	first, second, completed := clock(), clock(), clock()
+	if !first.Equal(second) || completed.Before(first) {
+		t.Fatalf("first attempt clock sequence is invalid: %s, %s, %s", first, second, completed)
 	}
 }
 
