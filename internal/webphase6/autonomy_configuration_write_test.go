@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/pkg/ext"
 )
 
@@ -23,7 +23,7 @@ func autonomyReplayFixture(t *testing.T) (idempotencyIDs, autonomy.Actor, autono
 	actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: "user-1"}
 	input := autonomyMutationRequest{
 		Operation: "update", Resource: "policy", ID: "policy-1", ExpectedRevision: 7,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Scope:       autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
 		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe, MaxRisk: 40},
 	}
 	digest, err := autonomyMutationDigest(input)
@@ -59,7 +59,9 @@ func TestPrepareAutonomyCommandRejectsChangedCommandWithSameKey(t *testing.T) {
 	}}
 	input.Constraints.MaxRisk++
 	digest, err := autonomyMutationDigest(input)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	changed, changedRevision, err := autonomyExpectedIntent(idempotencyIDs{key: "autonomy-command-key-0001"}, actor, "org-1", input, digest)
 	if err != nil { t.Fatal(err) }
 	w := httptest.NewRecorder()
@@ -72,13 +74,13 @@ func TestPrepareAutonomyCommandRejectsChangedCommandWithSameKey(t *testing.T) {
 func TestPrepareAutonomyCommandRejectsEveryIntentIdentityMismatch(t *testing.T) {
 	_, _, _, expected, revision := autonomyReplayFixture(t)
 	mutations := map[string]func(*audit.CriticalIntent){
-		"mutation id": func(v *audit.CriticalIntent) { v.MutationID += "-other" },
-		"actor kind": func(v *audit.CriticalIntent) { v.ActorKind = "service" },
-		"actor id": func(v *audit.CriticalIntent) { v.ActorID = "user-2" },
-		"organization": func(v *audit.CriticalIntent) { v.OrgID = "org-2" },
-		"action": func(v *audit.CriticalIntent) { v.Action = "autonomy-policy-deactivate" },
-		"resource type": func(v *audit.CriticalIntent) { v.ResourceType = "autonomy_profile" },
-		"resource id": func(v *audit.CriticalIntent) { v.ResourceID = "policy-2" },
+		"mutation id":       func(v *audit.CriticalIntent) { v.MutationID += "-other" },
+		"actor kind":        func(v *audit.CriticalIntent) { v.ActorKind = "service" },
+		"actor id":          func(v *audit.CriticalIntent) { v.ActorID = "user-2" },
+		"organization":      func(v *audit.CriticalIntent) { v.OrgID = "org-2" },
+		"action":            func(v *audit.CriticalIntent) { v.Action = "autonomy-policy-deactivate" },
+		"resource type":     func(v *audit.CriticalIntent) { v.ResourceType = "autonomy_profile" },
+		"resource id":       func(v *audit.CriticalIntent) { v.ResourceID = "policy-2" },
 		"expected revision": func(v *audit.CriticalIntent) { v.ExpectedRevision++ },
 		"request digest": func(v *audit.CriticalIntent) { v.RequestDigest = strings.Repeat("0", 64) },
 	}
@@ -113,8 +115,8 @@ func TestPrepareAutonomyCommandRejectsSuccessfulOutcomeRevisionMismatch(t *testi
 func TestPrepareAutonomyCommandNeverReplaysPendingOrUnknownIntent(t *testing.T) {
 	_, _, _, expected, revision := autonomyReplayFixture(t)
 	for _, tc := range []struct {
-		name string
-		outcome audit.CriticalOutcome
+		name       string
+		outcome    audit.CriticalOutcome
 		outcomeErr error
 	}{
 		{name: "pending", outcomeErr: audit.ErrCriticalNotFound},
