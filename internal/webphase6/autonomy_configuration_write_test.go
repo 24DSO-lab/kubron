@@ -28,7 +28,7 @@ func TestPrepareAutonomyCommandUsesStableTimeForExactReplay(t *testing.T) {
 
 func TestPrepareAutonomyCommandDoesNotReplayPendingIntent(t *testing.T) {
 	recorder := &fakeCriticalAPIRecorder{
-		intent: audit.CriticalIntent{EventID: "ev-command", OrgID: "org-1", OccurredAt: time.Now().UTC()},
+		intent:     audit.CriticalIntent{EventID: "ev-command", OrgID: "org-1", OccurredAt: time.Now().UTC()},
 		outcomeErr: audit.ErrCriticalNotFound,
 	}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
