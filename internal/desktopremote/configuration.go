@@ -326,7 +326,6 @@ func (b *Bridge) GetAutonomyConfiguration(includeDeactivated bool) (AutonomyConf
 	return out, nil
 }
 
-
 // AutonomyMutationInput contains only editable fields. Owner, provenance, lifecycle
 // and server revision metadata are never accepted from Desktop.
 type AutonomyMutationInput struct {
