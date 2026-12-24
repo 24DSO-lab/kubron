@@ -1,18 +1,18 @@
-# 04 — Autonomous Local Permission Contract (ADR-0077)
+# 04 — Контракт локальных разрешений для Autonomous (ADR-0077)
 
-Resolve the security blocker preventing a legitimate positive Autonomous execution path. This is a security-contract task, not permission to enable production Actions.
+Устранить архитектурную блокировку легального положительного Autonomous execution path. Это задача по security-контракту, а не разрешение включить production Actions.
 
-Current constraint: the candidate mutating Action requires `RequiredLocalPermissions: operate`; an Autonomous ServicePrincipal cannot satisfy this using the current model. Action Grant is not a substitute. Production Action allowlist remains empty.
+Текущее ограничение: рассматриваемый mutating Action требует `RequiredLocalPermissions: operate`; Autonomous ServicePrincipal не может удовлетворить этому требованию в текущей модели. Action Grant не является заменой. Production Action allowlist остаётся пустым.
 
-1. Audit every enforcement point: resolver, Plan commit, Run creation and dispatch boundary.
-2. Produce a final ADR-0077 proposal defining Organization-scoped grant of an existing `auth.Permission` to a specific ServicePrincipal, bounded by cluster/Team scope.
-3. Specify revision, expiry, revocation, Critical Audit, Organization revision fence and inclusion in Plan revision vector.
-4. Preserve interactive-user `operate` semantics. Never infer permission from Action Grant, initiator, Organization Admin, credentials or ServicePrincipal existence.
-5. If and only if the contract is accepted, implement it using existing authorization and revision-fenced persistence.
-6. Revalidate at resolve, commit, Run creation and immediately before dispatch.
-7. Revocation, expiry or scope change must invalidate stale plans/runs.
-8. Do not enable any production mutating Action in this task.
+1. Проверить каждую точку enforcement: resolver, Plan commit, Run creation и dispatch boundary.
+2. Подготовить окончательное предложение ADR-0077, определяющее выдачу существующего `auth.Permission` конкретному ServicePrincipal на уровне Organization с ограничением по cluster/Team scope.
+3. Описать revision, expiry, revocation, Critical Audit, Organization revision fence и включение разрешения в Plan revision vector.
+4. Сохранить семантику `operate` для интерактивного пользователя. Никогда не выводить это разрешение из Action Grant, инициатора, Organization Admin, credentials или самого факта существования ServicePrincipal.
+5. Реализовывать контракт с использованием существующей authorization model и revision-fenced persistence только после его принятия.
+6. Повторно проверять разрешение при resolve, commit, Run creation и непосредственно перед dispatch.
+7. Отзыв, истечение срока или изменение scope должны инвалидировать устаревшие plans/runs.
+8. Не включать production mutating Actions в рамках этой задачи.
 
-Tests: absent/expired/revoked grant; wrong principal/cluster/Team/permission; stale revision; concurrent revoke vs dispatch; Action Grant without local permission and vice versa; all enforcement points.
+Тесты: разрешение отсутствует/истекло/отозвано; неверные principal/cluster/Team/permission; устаревшая revision; конкурентный revoke во время dispatch; Action Grant без local permission и наоборот; все точки enforcement.
 
-Do not mark ADR-0077 Accepted yourself. Do not implement a security relaxation based on a Proposed ADR. Deliver the ADR proposal and evidence; implementation follows only an accepted contract.
+Не принимай ADR-0077 самостоятельно. Не реализуй ослабление security на основании Proposed ADR. Результат — предложение ADR и доказательства; реализация возможна только после принятия контракта.
