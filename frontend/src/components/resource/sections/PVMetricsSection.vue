@@ -4,8 +4,8 @@
   <MetricsBlock v-if="clusterName && resource.status === 'Bound' && resource.claimName">
     <PvcMetricsViewer
       :cluster-name="clusterName"
-      :namespace="resource.claimNamespace"
-      :claim="resource.claimName"
+      :namespace="resource.claimNamespace ?? ''"
+      :claim="resource.claimName ?? ''"
     />
   </MetricsBlock>
 </template>

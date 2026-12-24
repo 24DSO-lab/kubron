@@ -9,8 +9,8 @@
     <div v-if="open" class="rd-block-body">
       <PodMetricsViewer
         :cluster-name="clusterName"
-        :namespace="resource.namespace"
-        :pod-name="resource.name"
+        :namespace="resource.namespace ?? ''"
+        :pod-name="resource.name ?? ''"
       />
     </div>
   </div>

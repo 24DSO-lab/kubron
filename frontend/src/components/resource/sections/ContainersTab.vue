@@ -21,8 +21,8 @@
           <div v-if="metricsOpen[c.name]" class="rd-block-body">
             <PodMetricsViewer
               :cluster-name="clusterName"
-              :namespace="resource.namespace"
-              :pod-name="resource.name"
+              :namespace="resource.namespace ?? ''"
+              :pod-name="resource.name ?? ''"
               :container-name="c.name"
             />
           </div>
@@ -55,8 +55,8 @@
                 {{ p.name ? p.name + ': ' : '' }}{{ p.containerPort }}/{{ p.protocol || 'TCP' }}
               </a>
               <PortForwardControl
-                :namespace="resource.namespace"
-                :resource-name="resource.name"
+                :namespace="resource.namespace ?? ''"
+                :resource-name="resource.name ?? ''"
                 :port="p.containerPort"
                 resource-type="pod"
               />
@@ -152,11 +152,12 @@ import { can } from '../../../composables/useAuth'
 import { Perm } from '../../../types/auth'
 import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-interface Container { name: string; state?: string; ready?: boolean; isEphemeral?: boolean; resources?: { requestsCpu?: string; requestsMemory?: string; limitsCpu?: string; limitsMemory?: string }; env?: { name: string; value: string }[]; environment?: { name: string; value: string }[]; volumeMounts?: { name: string; mountPath: string }[]; mounts?: { name: string; mountPath: string }[] }
-const props = defineProps<{ resource: Record<string, unknown> }>()
+type Container = k8s.ContainerInfo
+const props = defineProps<{ resource: Partial<k8s.PodDetail> }>()
 const clusterName = inject(clusterNameKey, ref(undefined))
-const containers = computed<Container[]>(() => (props.resource?.containers as Container[] | undefined) ?? [])
+const containers = computed<Container[]>(() => props.resource.containers ?? [])
 
 // Состояния раскрытия: metrics/env свёрнуты по умолчанию, mounts раскрыт
 const collapsed = ref<Set<string>>(new Set())
@@ -175,9 +176,8 @@ function flip(rec: Record<string, boolean>, key: string) {
   rec[key] = !rec[key]
 }
 
-// Go отдаёт env и volumeMounts (а не environment / mounts)
-const envList = (c: Container): { name: string; value: string }[] => c.env ?? c.environment ?? []
-const mountList = (c: Container): { name: string; mountPath: string }[] => c.volumeMounts ?? c.mounts ?? []
+const envList = (c: Container): k8s.EnvVarInfo[] => c.env ?? []
+const mountList = (c: Container): k8s.VolumeMountInfo[] => c.volumeMounts ?? []
 
 
 /** "configmap(name/key)" -> { kind, name, key } */
@@ -210,7 +210,7 @@ async function toggleSecret(c: Container, e: { name: string; value: string }) {
   secretLoading[k] = true
   delete secretErrors[k]
   try {
-    const v = await callApp('GetSecretValue', props.resource.namespace, ref.name, ref.key)
+    const v = await callApp('GetSecretValue', props.resource.namespace ?? '', ref.name, ref.key)
     secretValues[k] = v ?? ''
   } catch (err) {
     console.error('GetSecretValue failed:', err)
@@ -233,7 +233,7 @@ async function loadConfigMaps(c: Container) {
   }
   await Promise.all([...names].map(async (name) => {
     try {
-      const cm = await callApp('GetConfigMapDetail', props.resource.namespace, name)
+      const cm = await callApp('GetConfigMapDetail', props.resource.namespace ?? '', name)
       configMapData[name] = cm?.data ?? {}
     } catch (err) {
       // нет прав / ConfigMap удалён / optional — остаёмся на отображении ссылки

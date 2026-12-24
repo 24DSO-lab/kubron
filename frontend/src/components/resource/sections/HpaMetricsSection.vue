@@ -24,10 +24,10 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
-interface HpaMetric { type: string; object?: { current: { value: string }; target?: { value: string } }; pods?: { current: { value: string }; target?: { value: string } }; resource?: { current: { value: string }; target?: { value: string } } }
-const metrics = computed<HpaMetric[]>(() => (Array.isArray(props.resource?.metrics) ? (props.resource.metrics as HpaMetric[]) : []))
+const props = defineProps<{ resource: Partial<k8s.HPAInfo> }>()
+const metrics = computed<k8s.HPAMetric[]>(() => props.resource.metrics ?? [])
 </script>
 
 <style scoped>

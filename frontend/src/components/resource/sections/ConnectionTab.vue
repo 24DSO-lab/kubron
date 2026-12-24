@@ -35,7 +35,7 @@
             <span class="rd-label">{{ $t('defs.props.loadBalancer') }}</span>
             <span class="rd-value">{{ resource.loadBalancer.join(', ') }}</span>
           </div>
-          <PortForwardControl :namespace="resource.namespace" :resource-name="resource.name" :port="p.port"
+          <PortForwardControl :namespace="resource.namespace ?? ''" :resource-name="resource.name ?? ''" :port="p.port"
             resource-type="service" />
         </div>
       </div>
@@ -46,12 +46,14 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import PortForwardControl from './PortForwardControl.vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
+const props = defineProps<{ resource: Partial<k8s.ServiceDetail> }>()
 
-const ports = computed(() => props.resource?.ports ?? [])
+const ports = computed<k8s.ServicePortInfo[]>(() => props.resource.ports ?? [])
 
-interface Port { name?: string; port: number | string; targetPort?: number | string; nodePort?: number | string; protocol?: string }
+/** Порт сервиса: targetPort приходит строкой (имя порта контейнера), поэтому допускаем оба вида */
+interface Port { name?: string; port: number; targetPort?: string | number; nodePort?: number; protocol?: string }
 function formatPort(p: Port): string {
   let s = p.name ? `${p.name}: ` : ''
   s += `${p.port}`

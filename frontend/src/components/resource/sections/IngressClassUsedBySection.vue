@@ -17,9 +17,9 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
+const props = defineProps<{ resource: Partial<k8s.IngressClassInfo> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
-interface UsedByItem { namespace: string; name: string; kind: string }
-const list = computed<UsedByItem[]>(() => (props.resource?.usedBy as UsedByItem[] | undefined) ?? [])
+const list = computed<k8s.IngressRef[]>(() => props.resource.usedBy ?? [])
 </script>

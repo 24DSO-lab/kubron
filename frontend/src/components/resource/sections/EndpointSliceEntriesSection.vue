@@ -16,7 +16,7 @@
             <td>{{ e.zone || '—' }}</td>
             <td>
               <a v-if="e.target" class="rd-link"
-                 @click="emit('open', { id: String(e.target.kind).toLowerCase(), ns: e.target.namespace || resource.namespace, name: e.target.name })">
+                 @click="emit('open', { id: String(e.target.kind).toLowerCase(), ns: e.target.namespace || resource.namespace || '', name: e.target.name })">
                 {{ e.target.kind }}/{{ e.target.name }}
               </a>
               <template v-else>—</template>
@@ -34,21 +34,11 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
+const props = defineProps<{ resource: Partial<k8s.EndpointSliceInfo> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
-/** Запись endpoint slice (k8s.SliceEndpointInfo из wailsjs/go/models.ts) */
-interface EndpointSliceEntry {
-  address: string
-  ready: boolean
-  serving: boolean
-  terminating: boolean
-  node: string
-  zone: string
-  hostname: string
-  target?: { kind: string; name: string; namespace: string }
-}
-const entries = computed<EndpointSliceEntry[]>(() => (props.resource?.entries as EndpointSliceEntry[] | undefined) ?? [])
+const entries = computed<k8s.SliceEndpointInfo[]>(() => props.resource.entries ?? [])
 </script>
 
 <style scoped>

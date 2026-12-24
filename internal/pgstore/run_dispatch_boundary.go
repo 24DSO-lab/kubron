@@ -166,6 +166,10 @@ func (r *DispatchBoundaryRepository) commitOnce(ctx context.Context, cmd runDoma
 	if err != nil {
 		return runDomain.DispatchBoundaryResult{}, r.denied(err)
 	}
+	if committed.Payload.Revisions.FenceDomain != "organization" ||
+		committed.Payload.Revisions.FenceRevision == 0 || uint64(fenceRevision) != committed.Payload.Revisions.FenceRevision {
+		return runDomain.DispatchBoundaryResult{}, r.denied(plan.ErrConflict)
+	}
 	if err = r.cfg.Plans.ValidateForExecutionTx(ctx, tx, planOwner(cmd.Owner), committed); err != nil {
 		return runDomain.DispatchBoundaryResult{}, r.denied(err)
 	}

@@ -33,7 +33,7 @@
               <td>{{ (t.hosts ?? []).join(', ') || '—' }}</td>
               <td>
                 <a v-if="t.secretName" class="rd-link"
-                   @click="emit('open', { id: 'secret', ns: resource.namespace, name: t.secretName })">{{ t.secretName }}</a>
+                   @click="emit('open', { id: 'secret', ns: resource.namespace ?? '', name: t.secretName })">{{ t.secretName }}</a>
                 <template v-else>—</template>
               </td>
             </tr>
@@ -47,21 +47,21 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import { t } from '../../../i18n'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
+const props = defineProps<{ resource: Partial<k8s.IngressInfo> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
 
-interface IngressTlsEntry { hosts: string[]; secretName: string }
-interface IngressRule { host: string; path: string; pathType: string; backend: { service: string; port: number } }
-interface IngressDefaultBackend { service: string; port: number }
-const tls = computed<IngressTlsEntry[]>(() => (props.resource?.tlsEntries as IngressTlsEntry[] | undefined) ?? [])
-const rows = computed<{ host: string; path: string; pathType: string; backend: { service: string; port: number } }[]>(() => {
-  const list = [...(props.resource?.rules as IngressRule[] | undefined) ?? []]
-  const d = props.resource?.defaultBackend as IngressDefaultBackend | undefined
+const tls = computed<k8s.IngressTLSInfo[]>(() => props.resource.tlsEntries ?? [])
+/** Строка таблицы: правило Ingress либо default backend */
+interface RuleRow { host: string; path: string; pathType: string; backend: k8s.IngressBackendInfo }
+const rows = computed<RuleRow[]>(() => {
+  const list: RuleRow[] = (props.resource.rules ?? []).map(r => ({ host: r.host, path: r.path, pathType: r.pathType, backend: r.backend }))
+  const d = props.resource.defaultBackend
   if (d) list.unshift({ host: t('sections.ingressRules.defaultBackend'), path: '—', pathType: '', backend: d })
   return list
 })
-const openService = (name: string) => emit('open', { id: 'service', ns: props.resource.namespace, name })
+const openService = (name: string) => emit('open', { id: 'service', ns: props.resource.namespace ?? '', name })
 </script>
 
 <style scoped>

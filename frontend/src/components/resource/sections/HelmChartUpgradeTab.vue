@@ -88,6 +88,7 @@ import { can } from '../../../composables/useAuth'
 import { useNotifications } from '../../../composables/useNotifications'
 import { Perm } from '../../../types/auth'
 import { errorText } from '../../../composables/errorText'
+import type { k8s } from '../../../../wailsjs/go/models'
 
 interface UpgradeVersion {
   version: string
@@ -109,7 +110,7 @@ interface UpgradePreview {
 }
 
 const { t } = useI18n()
-const props = defineProps<{ resource: Record<string, unknown> }>()
+const props = defineProps<{ resource: Partial<k8s.HelmReleaseInfo> }>()
 const notifications = useNotifications()
 
 const ns = computed(() => itemNs(props.resource))

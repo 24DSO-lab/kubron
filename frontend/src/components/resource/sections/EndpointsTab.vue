@@ -9,7 +9,7 @@
           v-for="r in rows"
           :key="r.name"
           class="rd-click"
-          @click="emit('open', { id: 'endpoint', ns: resource.namespace, name: r.name })"
+          @click="emit('open', { id: 'endpoint', ns: resource.namespace ?? '', name: r.name })"
         >
           <td>{{ r.name }}</td>
           <td class="rd-mono">{{ r.addresses.join(', ') || '—' }}</td>

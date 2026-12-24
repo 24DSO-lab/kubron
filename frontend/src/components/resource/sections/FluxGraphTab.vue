@@ -83,7 +83,7 @@ const error = ref('')
 const expandedGroups = ref<Set<string>>(new Set())
 // Registry loads resource definitions that themselves import detail tabs. Defer lookup until mount
 // to avoid an eager registry -> tab -> registry module cycle.
-const resourceLookup = shallowRef<((id: string) => { id: string; ns: string; name: string } | null) | null>(null)
+const resourceLookup = shallowRef<typeof import('../../../resources/registry').getResourceById | null>(null)
 onMounted(async () => {
   const registry = await import('../../../resources/registry')
   resourceLookup.value = registry.getResourceById
