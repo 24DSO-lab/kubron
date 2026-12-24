@@ -5,7 +5,7 @@ package webphase6
 
 import (
 	"encoding/json"
-	"net/http/httptest"
+	"net/http/httptest"\n\t"strings"
 	"testing"
 	"time"
 
@@ -13,41 +13,131 @@ import (
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 )
 
-func TestPrepareAutonomyCommandUsesStableTimeForExactReplay(t *testing.T) {
-	occurred := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+func autonomyReplayFixture(t *testing.T) (idempotencyIDs, autonomy.Actor, autonomyMutationRequest, audit.CriticalIntent, uint64) {
+	t.Helper()
+	ids := idempotencyIDs{key: "autonomy-command-key-0001"}
+	actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: "user-1"}
+	input := autonomyMutationRequest{
+		Operation: "update", Resource: "policy", ID: "policy-1", ExpectedRevision: 7,
+		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"},
+		Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe, MaxRisk: 40},
+	}
+	digest, err := autonomyMutationDigest(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, revision, err := autonomyExpectedIntent(ids, actor, "org-1", input, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent.OccurredAt = time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	return ids, actor, input, intent, revision
+}
+
+func TestPrepareAutonomyCommandAcceptsOnlyExactSuccessfulReplay(t *testing.T) {
+	_, _, _, expected, revision := autonomyReplayFixture(t)
 	recorder := &fakeCriticalAPIRecorder{
-		intent:  audit.CriticalIntent{EventID: "ev-command", OrgID: "org-1", OccurredAt: occurred},
-		outcome: audit.CriticalOutcome{Result: audit.CriticalSucceeded, CompletedAt: occurred.Add(time.Second)},
+		intent: expected,
+		outcome: audit.CriticalOutcome{EventID: expected.EventID, Result: audit.CriticalSucceeded,
+			ResourceRevision: revision, CompletedAt: expected.OccurredAt.Add(time.Second)},
 	}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
-	clock, proceed := h.prepareAutonomyCommand(httptest.NewRecorder(), httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), "ev-command")
-	if !proceed || clock == nil || !clock().Equal(occurred) || !clock().Equal(occurred) || !clock().Equal(occurred.Add(time.Second)) {
-		t.Fatalf("confirmed command replay did not preserve original time: proceed=%v clock=%v", proceed, clock)
+	clock, proceed := h.prepareAutonomyCommand(httptest.NewRecorder(), httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), expected, revision)
+	if !proceed || clock == nil || !clock().Equal(expected.OccurredAt) || !clock().Equal(expected.OccurredAt) || !clock().Equal(recorder.outcome.CompletedAt) {
+		t.Fatalf("confirmed command replay did not preserve original time: proceed=%v", proceed)
 	}
 }
 
-func TestPrepareAutonomyCommandDoesNotReplayPendingIntent(t *testing.T) {
-	recorder := &fakeCriticalAPIRecorder{
-		intent:     audit.CriticalIntent{EventID: "ev-command", OrgID: "org-1", OccurredAt: time.Now().UTC()},
-		outcomeErr: audit.ErrCriticalNotFound,
+func TestPrepareAutonomyCommandRejectsChangedCommandWithSameKey(t *testing.T) {
+	_, actor, input, original, revision := autonomyReplayFixture(t)
+	recorder := &fakeCriticalAPIRecorder{intent: original, outcome: audit.CriticalOutcome{
+		EventID: original.EventID, Result: audit.CriticalSucceeded, ResourceRevision: revision, CompletedAt: original.OccurredAt.Add(time.Second),
+	}}
+	input.Constraints.MaxRisk++
+	digest, err := autonomyMutationDigest(input)
+	if err != nil { t.Fatal(err) }
+	changed, changedRevision, err := autonomyExpectedIntent(idempotencyIDs{key: "autonomy-command-key-0001"}, actor, "org-1", input, digest)
+	if err != nil { t.Fatal(err) }
+	w := httptest.NewRecorder()
+	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
+	if _, proceed := h.prepareAutonomyCommand(w, httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), changed, changedRevision); proceed || w.Code != 409 {
+		t.Fatalf("changed command was accepted: proceed=%v status=%d", proceed, w.Code)
 	}
+}
+
+func TestPrepareAutonomyCommandRejectsEveryIntentIdentityMismatch(t *testing.T) {
+	_, _, _, expected, revision := autonomyReplayFixture(t)
+	mutations := map[string]func(*audit.CriticalIntent){
+		"mutation id": func(v *audit.CriticalIntent) { v.MutationID += "-other" },
+		"actor kind": func(v *audit.CriticalIntent) { v.ActorKind = "service" },
+		"actor id": func(v *audit.CriticalIntent) { v.ActorID = "user-2" },
+		"organization": func(v *audit.CriticalIntent) { v.OrgID = "org-2" },
+		"action": func(v *audit.CriticalIntent) { v.Action = "autonomy-policy-deactivate" },
+		"resource type": func(v *audit.CriticalIntent) { v.ResourceType = "autonomy_profile" },
+		"resource id": func(v *audit.CriticalIntent) { v.ResourceID = "policy-2" },
+		"expected revision": func(v *audit.CriticalIntent) { v.ExpectedRevision++ },
+		"request digest": func(v *audit.CriticalIntent) { v.RequestDigest = strings.Repeat("0", 64) },
+	}
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			got := expected
+			mutate(&got)
+			recorder := &fakeCriticalAPIRecorder{intent: got, outcome: audit.CriticalOutcome{
+				EventID: expected.EventID, Result: audit.CriticalSucceeded, ResourceRevision: revision, CompletedAt: expected.OccurredAt.Add(time.Second),
+			}}
+			h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
+			w := httptest.NewRecorder()
+			if _, proceed := h.prepareAutonomyCommand(w, httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), expected, revision); proceed || w.Code != 409 {
+				t.Fatalf("mismatched intent accepted: proceed=%v status=%d", proceed, w.Code)
+			}
+		})
+	}
+}
+
+func TestPrepareAutonomyCommandRejectsSuccessfulOutcomeRevisionMismatch(t *testing.T) {
+	_, _, _, expected, revision := autonomyReplayFixture(t)
+	recorder := &fakeCriticalAPIRecorder{intent: expected, outcome: audit.CriticalOutcome{
+		EventID: expected.EventID, Result: audit.CriticalSucceeded, ResourceRevision: revision + 1, CompletedAt: expected.OccurredAt.Add(time.Second),
+	}}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
 	w := httptest.NewRecorder()
-	if _, proceed := h.prepareAutonomyCommand(w, httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), "ev-command"); proceed || w.Code != 202 {
-		t.Fatalf("pending intent was replayed: proceed=%v status=%d", proceed, w.Code)
+	if _, proceed := h.prepareAutonomyCommand(w, httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), expected, revision); proceed || w.Code != 503 {
+		t.Fatalf("revision-mismatched outcome was accepted: proceed=%v status=%d", proceed, w.Code)
 	}
 }
 
-func TestPrepareAutonomyCommandCreatesStableFirstAttemptClock(t *testing.T) {
+func TestPrepareAutonomyCommandNeverReplaysPendingOrUnknownIntent(t *testing.T) {
+	_, _, _, expected, revision := autonomyReplayFixture(t)
+	for _, tc := range []struct {
+		name string
+		outcome audit.CriticalOutcome
+		outcomeErr error
+	}{
+		{name: "pending", outcomeErr: audit.ErrCriticalNotFound},
+		{name: "unknown", outcome: audit.CriticalOutcome{EventID: expected.EventID, Result: audit.CriticalUnknown, ReasonCode: "write_outcome_unknown"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &fakeCriticalAPIRecorder{intent: expected, outcome: tc.outcome, outcomeErr: tc.outcomeErr}
+			h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
+			w := httptest.NewRecorder()
+			if _, proceed := h.prepareAutonomyCommand(w, httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), expected, revision); proceed || w.Code != 202 {
+				t.Fatalf("unresolved intent was replayed: proceed=%v status=%d", proceed, w.Code)
+			}
+		})
+	}
+}
+
+func TestPrepareAutonomyCommandAllowsNewCommandWithoutIntent(t *testing.T) {
+	_, _, _, expected, revision := autonomyReplayFixture(t)
 	recorder := &fakeCriticalAPIRecorder{intentErr: audit.ErrCriticalNotFound, outcomeErr: audit.ErrCriticalNotFound}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
-	clock, proceed := h.prepareAutonomyCommand(httptest.NewRecorder(), httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), "ev-command")
+	clock, proceed := h.prepareAutonomyCommand(httptest.NewRecorder(), httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", nil), expected, revision)
 	if !proceed || clock == nil {
 		t.Fatalf("new command = proceed %v, clock %v", proceed, clock)
 	}
 	first, second, completed := clock(), clock(), clock()
 	if !first.Equal(second) || completed.Before(first) {
-		t.Fatalf("first attempt clock sequence is invalid: %s, %s, %s", first, second, completed)
+		t.Fatalf("new command clock sequence is invalid: %s, %s, %s", first, second, completed)
 	}
 }
 
