@@ -2,46 +2,38 @@
 
 ## Вердикт: НЕ ПРИНЯТО
 
-Основная CI-матрица и браузерные E2E для текущего кандидата прошли. Приёмка остаётся открытой из-за отсутствия полного production receipt → Plan → Run доказательства, неразрешённого вопроса с локальным `operate` для Autonomous Action, нового medium CodeQL alert и отсутствия независимого security review. Production Action allowlist остаётся пустым; этот отчёт не разрешает Kubernetes mutation и не является security sign-off.
+Проверки CI на текущем HEAD прошли, но Lane G остаётся открытой. Сквозной положительный PostgreSQL-сценарий Receipt → Plan → Run с production facts resolver нельзя реализовать в рамках действующего контракта Actions: production catalog содержит только planning Action `incident.open` и mutating Action `kubernetes.deployment.scale@1`; последний требует пользовательское локальное право `operate`. Production autonomous facts resolver fail-closed отклоняет Actions с любыми `RequiredLocalPermissions`, а Source Action Grant не заменяет `operate`. Изменение этого контракта или добавление тестового mutating Action нарушило бы условия задачи. Production Action allowlist остаётся пустым.
 
 ## Кандидат и CI
 
 - PR: [#416](https://github.com/24DSO-lab/kubron/pull/416), base `refactor`, head `phase-6/lane-g-acceptance`.
-- Проверенная ревизия: `a3c008df77e9fa1618f2dc57ed671d1dcee27a30`.
-- Git tree: `5ad4ce394d7c278e56473869651a282ab323da87`.
-- Локальный кодовый HEAD совпадает с PR head. Изменение в этой ревизии — только обновление acceptance report; CI evidence ниже относится к `a3c008d` до этого документационного изменения.
-- Actions runs на этой ревизии: [CI](https://github.com/24DSO-lab/kubron/actions/runs/51513157542), [Chromium/Firefox/CSP E2E](https://github.com/24DSO-lab/kubron/actions/runs/51513157511), [CodeQL](https://github.com/24DSO-lab/kubron/actions/runs/51513157513), [OIDC/Keycloak](https://github.com/24DSO-lab/kubron/actions/runs/51513157577), [container/Helm](https://github.com/24DSO-lab/kubron/actions/runs/51513157907).
-- Успешные CI jobs включают Go build/vet/test, Go race, golangci-lint, Windows Go, PostgreSQL 16 migrations, restore, frontend test/type-check/build, server build, Chromium+Firefox Playwright E2E с CSP, web/teams/HA E2E, OIDC/Keycloak, CodeQL, dependency и license checks, Helm и container install.
-- CodeQL job завершился `success`, но добавил один новый medium alert: **Log injection**, `frontend/src/platform/events.web.ts:109`, на запись в лог значения `event`. Успешный статус job не устраняет alert; его нужно разобрать и закрыть либо документированно принять.
-- В PR #416 пока нет опубликованных review-записей. Независимый security review не подтверждён.
+- Проверенная ревизия: `12c544752c51688b8568b26dd2a9bde6e5a78eff`.
+- Git tree: `5e6593e91969bf3db3e6a409384a843a00c4eb9b`.
+- Основные CI jobs на этом SHA завершились успешно: [Go, PostgreSQL, frontend, lint и container jobs](https://github.com/24DSO-lab/kubron/actions/runs/51516095784), [Chromium/Firefox E2E](https://github.com/24DSO-lab/kubron/actions/runs/51516095772), [OIDC/Keycloak](https://github.com/24DSO-lab/kubron/actions/runs/51516095732), [Helm/image install](https://github.com/24DSO-lab/kubron/actions/runs/51516095759).
+- Полный список статусов, включая Windows Go, race, PostgreSQL 16 migrations, restore, frontend test/type-check/build, golangci-lint, dependencies и licenses, доступен в [CI run](https://github.com/24DSO-lab/kubron/actions/runs/51516095784).
+- Отчёт CodeQL: [run на текущем SHA](https://github.com/24DSO-lab/kubron/runs/159208950828).
+- CodeQL job завершился `success`, но зарегистрировал новый medium alert **Log injection** в `frontend/src/platform/events.web.ts:109` («Log entry depends on a user-provided value»). Успешный job не закрывает alert; его нужно исправить или отдельно принять.
+- В PR #416 нет опубликованных review-записей; независимый security review не подтверждён.
 
 ## Оставшиеся acceptance-блокеры
 
 | Область | Актуальное состояние | Что требуется для закрытия |
 |---|---|---|
-| Production receipt → Plan → Run | Добавлен PostgreSQL handoff test с конкурентным replay и реальными durable Plan/Run/Trigger/Identity/Audit хранилищами. Отдельный PostgreSQL test подтвердил сборку production Plan/Run services, processing verifier, identity/credential services, plan-bound target reader, dispatch boundary и evidence composition. Однако handoff test использует adapters для target facts и authorization; composition test проверяет wiring, а не полный receipt flow через все production resolvers. | Один интеграционный сценарий с явно настроенными processor/source principals, source, receipt, target snapshot, credential binding и grants, который проводит receipt через production target/facts/authorization/Plan/Run boundaries и проверяет replay и отказные пути. Внешний Kubernetes GET можно оставить контролируемой test dependency. |
-| Production Action и локальный `operate` | `production.Production()` остаётся пустым. Встроенный mutating `kubernetes.deployment.scale@1` требует локальное permission `operate`; facts/Plan validation fail closed для ServicePrincipal. Action Grant не заменяет локальное permission. ADR-0077 остаётся Proposed. | Отдельное архитектурное решение по ADR-0077 и допустимому permission contract. До этого Action allowlist остаётся пустым, Runner dispatch и Autonomous Kubernetes mutation запрещены. |
-| CodeQL alert | На текущем SHA найден новый medium Log injection alert на `events.web.ts:109`. | Исправить недоверенное значение в логировании и получить чистый CodeQL результат либо представить обоснованное решение о принятии риска. |
-| Независимый security review | В PR #416 отсутствуют review-записи. | Независимая проверка Phase 6 trust boundaries, revision fences, receipt handoff и fail-closed поведения с зафиксированным результатом на актуальном SHA. |
+| PostgreSQL Receipt → Plan → Run | Существующий `TestPostgresAutonomousReceiptProcessorCreatesAndReplaysDurablePlanRunHandoff` подтверждает persistence, конкурентный replay и fencing, но использует заранее подготовленный Plan и разрешающие тестовые adapters. `TestNewWebAutonomousServicesComposesPostgresProductionBoundaries` проверяет wiring production services, но не полный handoff. Полный успешный production-сценарий блокирует существующая проверка локальных разрешений: `internal/plan/autonomous_web_facts.go` требует mutating Action без `RequiredLocalPermissions`; единственный такой встроенный mutating Action требует `operate`. | Сначала требуется отдельное архитектурное решение по локальному permission contract для ServicePrincipal и допустимым Actions. До него production verifier должен оставаться fail-closed; добавление обхода, тестового Action или ослабление `RequiredLocalPermissions` не допускается. После решения добавить end-to-end PostgreSQL тест через реальные production Plan/Run/Target/authorization services. |
+| Production Action и dispatch | `production.Production()` пуст; production Kubernetes mutation не включена. | Сохранить пустой allowlist до отдельного одобренного решения по ADR-0077 и permission contract. |
+| CodeQL | Новый medium Log injection alert на `events.web.ts:109`; статус job — success. | Исправить user-controlled logging или документированно принять alert и проверить результат CodeQL. |
+| Независимый security review | Review на проверенном SHA не подтверждён. | Провести и зафиксировать независимую проверку trust boundaries, revision fences, receipt handoff и fail-closed поведения. |
 
-Firefox/CSP больше не является открытым блокером: workflow `E2E (Chromium + Firefox, kind)` завершился успешно на текущей ревизии.
+## Доказательства и ограничения
 
-## Локальные подтверждения пользователя
+- На ветке остаются тесты состава PostgreSQL production boundaries и durable handoff. Вместе они не доказывают полный production Receipt → Plan → Run, поэтому положительный end-to-end сценарий не заявляется.
+- Точный production path: `phase6handoff.Processor.ProcessReceipt` вызывает `plan.AutonomousService.CreateAutonomousPlan`; тот вызывает target resolver и затем `AutonomousWebFactsResolver.ResolveAutonomousPlanFacts` до processing Grant и commit. В `internal/plan/autonomous_web_facts.go` resolver читает `Catalog.ActionFacts`, требует `ExecutionMutating`, затем отклоняет ненулевой `RequiredLocalPermissions` с `ErrForbidden`. До этого этапа проверяются Source principal и его exact Action Grant в `resolveSourceExecutionIdentity`; они не подменяют локальное право.
+- `internal/actioncatalog/builtin.go` задаёт `incident.open` как `ExecutionPlanning` с `read`, а `kubernetes.deployment.scale@1` как `ExecutionMutating` с `operate`. `plan.AuthorizeLocalAction` в `internal/plan/local_authorization.go` принимает только actor типа `user` и human `UserInfo`, поэтому к Source ServicePrincipal его применить нельзя. `authorization.EvaluatePhase6ProcessingGrant` отдельно проверяет processor право `phase6.autonomous/receipt.process`; оно не является Action permission.
+- `TestBuiltinCatalogHasNoCurrentlyAdmissibleAutonomousAction`, `TestAuthorizeLocalActionRequiresMatchingActiveSessionAndRBAC` и `TestAutonomousExecutionIdentityUsesSourcePrincipalGrantAndCredential` проверяют каталог, human-local authorization и Source technical identity/Grant на unit уровне. PostgreSQL integration test, который проводит действительный Receipt через production facts resolver и подтверждает отказ именно по `RequiredLocalPermissions`, не добавлен. Следовательно, PostgreSQL fail-closed поведение на этой конкретной границе пока документировано по коду, но не подтверждено интеграционным тестом.
+- Локальный PostgreSQL результат composition test ранее предоставлен пользователем: `TestNewWebAutonomousServicesComposesPostgresProductionBoundaries` — `ok`, 9.330s. CI на проверенной ревизии подтверждает автоматические Go и PostgreSQL migrations jobs, но CI-зелёный статус не заменяет отсутствующее end-to-end доказательство.
+- Отказ происходит во время разрешения Plan facts, до durable Plan commit и до вызова Run service. Существующий PostgreSQL handoff test не доказывает этот отказ, потому что использует заранее подготовленный Plan и разрешающие authorization adapters. Состояние Receipt в PostgreSQL и поведение повторного вызова на этой конкретной границе пока не проверены.
+- В этой итерации не добавлены миграции и не изменены ADR, authorization contract, CI workflows или production Action allowlist.
 
-Эти прогоны выполнены пользователем на рабочем дереве с локальной PostgreSQL:
+## Следующий шаг
 
-- `TestNewWebAutonomousServicesComposesPostgresProductionBoundaries` — `ok`, 9.330s.
-- `TestBuiltinCatalogHasNoCurrentlyAdmissibleAutonomousAction` — `ok`, 3.026s. Тест фиксирует, что встроенный planning-only Action требует `read`, а встроенный mutating Action требует `operate`.
-- `go test ./internal/pgstore/...` — `ok`, 3.757s после добавления проверки Organization fence в dispatch boundary. В CI последующая Go test/race матрица также прошла на ревизии кандидата.
-
-## Dispatch boundary и revision fence
-
-Dispatch boundary берёт Organization fence `FOR SHARE`, затем сверяет fence revision с committed Plan до проверки отдельных фактов. Изменение любого зарегистрированного security writer, завершившееся до boundary, делает Plan устаревшим и запрещает dispatch; изменение, пересекающее boundary, сериализуется тем же fence. Проверка writer inventory и race matrix присутствуют в `internal/pgstore`; пользователь подтвердил PostgreSQL package run, а CI на текущем SHA прошёл Go test и race jobs.
-
-Production Action allowlist при этом остаётся пустым, поэтому CI и dispatch-boundary tests не являются разрешением на внешнюю Autonomous Kubernetes mutation.
-
-## Прочие ограничения приёмки
-
-- Полный позитивный Autonomous dispatch до Runner не демонстрируется, пока не разрешён локальный `operate` contract и не включён отдельно одобренный Action.
-- Зелёная CI матрица подтверждает автоматические проверки на указанном SHA; она не заменяет независимый security review.
-- Выводы этого отчёта относятся только к `a3c008df77e9fa1618f2dc57ed671d1dcee27a30`. После изменения head SHA соответствующие проверки и отчёт нужно обновить.
+Для завершения Lane G требуется отдельное архитектурное решение владельцев по ServicePrincipal local `operate`, затем PostgreSQL fail-closed integration test для текущего запрета и успешный production Receipt → Plan → Run test после принятого решения. До этого сохраняются fail-closed поведение и текущий вердикт «НЕ ПРИНЯТО».
