@@ -178,6 +178,12 @@ type Facts interface {
 	ValidateExecutionFacts(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error
 }
 
+// ScheduledFacts is required for scheduler-requested Runs. It rechecks Schedule ownership
+// and the explicit technical identity binding without treating the Plan creator as authority.
+type ScheduledFacts interface {
+	ValidateScheduledExecutionFacts(ctx context.Context, owner plan.OwnerScope, p plan.Plan, run engine.Run) error
+}
+
 // FactsFunc adapts a function to Facts.
 type FactsFunc func(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error
 
@@ -369,8 +375,18 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 	}
 
 	// Identity, credential binding, grants, delegation and policy/profile/binding revisions.
-	if err := g.c.Facts.ValidateExecutionFacts(ctx, p.Owner, p); err != nil {
-		return engine.SecurityDecision{}, fmt.Errorf("%w: durable facts: %v", engine.ErrBlocked, err)
+	var factsErr error
+	if run.RequestedBy.Kind == "scheduler" {
+		scheduled, ok := g.c.Facts.(ScheduledFacts)
+		if !ok || run.CorrelationRef == "" {
+			return engine.SecurityDecision{}, fmt.Errorf("%w: scheduled facts unavailable", engine.ErrBlocked)
+		}
+		factsErr = scheduled.ValidateScheduledExecutionFacts(ctx, p.Owner, p, run)
+	} else {
+		factsErr = g.c.Facts.ValidateExecutionFacts(ctx, p.Owner, p)
+	}
+	if factsErr != nil {
+		return engine.SecurityDecision{}, fmt.Errorf("%w: durable facts: %v", engine.ErrBlocked, factsErr)
 	}
 	if ctx.Err() != nil {
 		return engine.SecurityDecision{}, engine.ErrBlocked

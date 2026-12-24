@@ -108,6 +108,20 @@ func TestGateAllowsOnlyWhenEveryCheckPasses(t *testing.T) {
 	}
 }
 
+func TestGateRequiresDedicatedFactsForScheduledRequester(t *testing.T) {
+	h := newHarness(t, 0)
+	req := h.request()
+	req.Run.RequestedBy = plan.ActorRef{Kind: "scheduler", ID: "desktop"}
+	req.Run.CorrelationRef = "schedule-1"
+	_, err := h.gate(t).Revalidate(context.Background(), req)
+	if !errors.Is(err, engine.ErrBlocked) {
+		t.Fatalf("scheduler without dedicated facts: %v", err)
+	}
+	if h.factsC != 0 {
+		t.Fatalf("ordinary fact path was called for scheduler: %d", h.factsC)
+	}
+}
+
 func TestGateFailsClosed(t *testing.T) {
 	tests := []struct {
 		name   string

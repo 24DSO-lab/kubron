@@ -28,6 +28,8 @@ type App struct {
 	fileProcessLock  interface{ Close() error }
 	fileOwnershipErr error
 	runRuntime       *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
+	scheduleCancel   context.CancelFunc
+	scheduleDone     chan struct{}
 
 	// ── Принадлежат виду: корень и каждая веб-сессия имеют свои (NewSessionView создаёт их заново) ──────────────
 	k8sMgr *k8s.Manager // активный кластер, терминалы, логи вида; пул подключений общий
@@ -100,6 +102,7 @@ func NewApp(p Platform) *App {
 func (a *App) shutdown(_ context.Context) {
 	a.CancelSSOLogin()
 	a.pfMgr.StopAll()
+	a.stopScheduleRuntime()
 	a.stopRunRuntime() // before the repositories and the data-root lock go away
 	if graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store }); ok {
 		if graph := graphStore.Phase3Graph(); graph != nil {
@@ -148,6 +151,7 @@ func (a *App) startup(ctx context.Context) {
 	if a.planCatalog != nil {
 		a.initPlan()
 		a.startRunRuntime()
+		a.startScheduleRuntime(ctx)
 	}
 	go a.runBugReportRetry(ctx) // reports that could not be delivered wait in the outbox (desktop only)
 }

@@ -69,6 +69,7 @@ type Run struct {
 	Initiator       plan.ActorRef
 	Trigger         plan.Provenance
 	RequestedBy     plan.ActorRef
+	CorrelationRef  string
 	CreatedAt       time.Time
 	State           RunState
 	Version         uint64
