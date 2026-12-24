@@ -1,18 +1,18 @@
-# 10 — Parent/Child Outcomes and Web/Desktop Observation
+# 10 — Наблюдение за Parent/Child outcomes в Web и Desktop
 
-Implement secure observation of orchestration.
+Реализовать безопасное наблюдение за orchestration.
 
-1. Display Parent Run, child Runs, cluster scope, waves and Step progress.
-2. Represent success, failure, blocked, cancelled, partial success and Unknown distinctly.
-3. Never hide per-cluster failure behind aggregate success.
-4. Provide safe links to Plan, Approval, Run and audit evidence.
-5. Authorize every child resource independently; Parent visibility does not grant child visibility.
-6. Prevent cross-Team data leaks in details, counts, filters, cursors and metadata.
-7. Bound response sizes and paginate.
-8. Server is authoritative for aggregate state; UI must not invent it.
-9. Support both Web and Desktop and localize new user-facing messages.
-10. Explain Unknown and required reconciliation clearly.
+1. Отображать Parent Run, child Runs, cluster scope, waves и прогресс Steps.
+2. Различать success, failure, blocked, cancelled, partial success и Unknown.
+3. Не скрывать ошибку отдельного кластера за агрегированным success.
+4. Предоставлять безопасные ссылки на Plan, Approval, Run и audit evidence.
+5. Авторизовать каждый child resource независимо. Видимость Parent не предоставляет доступ к child.
+6. Исключить утечки данных других Teams через details, counts, filters, cursors и metadata.
+7. Ограничивать размеры ответов и использовать pagination.
+8. Источником истины для aggregate state является сервер; UI не должен самостоятельно его придумывать.
+9. Поддержать Web и Desktop и локализовать все новые пользовательские сообщения.
+10. Понятно объяснять Unknown и необходимость reconciliation.
 
-Test mixed owner scopes, partial success, Unknown, cross-Team access, inaccessible child, pagination, stale UI state and network loss.
+Тесты: разные owner scopes, partial success, Unknown, cross-Team access, недоступный child, pagination, устаревшее состояние UI и потеря сети.
 
-Deliver secure observation APIs and Web/Desktop UI.
+Результат: безопасные observation APIs и Web/Desktop UI.
