@@ -1,16 +1,16 @@
-# 11 — Goal-based Operations Architecture (ADR-0051)
+# 11 — Архитектура Goal-based Operations (ADR-0051)
 
-ADR-0051 is Proposed. Prepare the final architecture contract; do not start Goal runtime implementation.
+ADR-0051 имеет статус Proposed. Подготовить окончательный архитектурный контракт; не начинать реализацию Goal runtime.
 
-1. Audit Action Catalog, Plan, Approval, Run, verification/recovery and Parent/Child orchestration.
-2. Define Goal lifecycle, desired outcome, scope, constraints, budgets and success criteria.
-3. Goal is not an Action, permission or Approval.
-4. Planner may select only registered, versioned Operations/Actions with typed inputs.
-5. Unsupported goals must produce an explicit refusal or read-only recommendation, not an approximate mutation.
-6. AI/Intelligence cannot issue grants, alter ownership/policy, approve, run arbitrary shell/kubectl/code or treat its own hypothesis as evidence.
-7. Define hard bounds for target/action/step count, decomposition depth, time, cost and blast radius.
-8. Goal success requires verified postconditions.
-9. Define interaction with Parent/Child Runs and permitted Observe/Assisted/Autonomous modes.
-10. No privileged Goal execution path or bypass of ordinary Plan/Approval/authorization gates.
+1. Изучить Action Catalog, Plan, Approval, Run, verification/recovery и Parent/Child orchestration.
+2. Определить Goal lifecycle, желаемый результат, scope, constraints, budgets и success criteria.
+3. Goal не является Action, permission или Approval.
+4. Planner может выбирать только зарегистрированные, версионируемые Operations/Actions с типизированными входными данными.
+5. Неподдерживаемые цели должны приводить к явному отказу или read-only рекомендации, а не к приблизительной мутации.
+6. AI/Intelligence не может выдавать grants, менять ownership/policy, подтверждать approval, выполнять произвольные shell/kubectl/code или считать собственную гипотезу доказательством.
+7. Определить жёсткие лимиты на количество targets/actions/steps, глубину decomposition, время, стоимость и blast radius.
+8. Успех Goal требует проверенных postconditions.
+9. Определить взаимодействие с Parent/Child Runs и допустимые режимы Observe/Assisted/Autonomous.
+10. Не создавать привилегированный путь исполнения Goal или обход обычных Plan/Approval/authorization gates.
 
-Deliver ADR-0051 with lifecycle, threat model, failure semantics, limits and testable acceptance criteria. Do not mark it Accepted; implementation starts only after formal acceptance.
+Результат: ADR-0051 с lifecycle, threat model, семантикой отказов, лимитами и проверяемыми acceptance criteria. Не менять статус на Accepted самостоятельно; реализация начинается только после формального принятия ADR.
