@@ -154,7 +154,7 @@ func (a *App) SetDesktopScheduleEnabled(id string, expectedRevision uint64, enab
 }
 
 func (a *App) DeleteDesktopSchedule(id string, expectedRevision uint64) error {
-	if err := a.authz(auth.PermOperate); err != nil {
+	if err := a.authz(auth.PermWrite); err != nil {
 		return err
 	}
 	g, err := a.desktopScheduleGraph()

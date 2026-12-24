@@ -1545,5 +1545,13 @@
   "autonomousProcessingTrustedAuthUnavailable": "autonomous processing: trusted authorization or critical audit reader unavailable",
   "autonomousServicesTrustedDepsRequired": "autonomous services: trusted production dependencies are required",
   "phase6DispatchCompositionAcceptsOneAutonomousDependencySet": "Phase 6 dispatch composition accepts one autonomous dependency set",
-  "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "Phase 6 evidence composition requires catalog, broker, execution identities and deployment identity"
+  "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "Phase 6 evidence composition requires catalog, broker, execution identities and deployment identity",
+  "scheduledRunsRequireTechnicalExecutionIdentity": "{p0}: scheduled runs require technical Execution Identity",
+  "scheduledFactsUnavailable": "{p0}: scheduled facts unavailable",
+  "scheduleInvalid": "schedule: invalid",
+  "scheduleNotFound": "schedule: not found",
+  "scheduleConflict": "schedule: conflict",
+  "scheduleUnavailable": "schedule: unavailable",
+  "scheduleDispatchRejected": "schedule: dispatch rejected",
+  "scheduleNoNextOccurrence": "{p0}: no next occurrence"
 }

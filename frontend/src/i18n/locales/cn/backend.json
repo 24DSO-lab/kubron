@@ -1545,5 +1545,13 @@
   "autonomousProcessingTrustedAuthUnavailable": "自主处理：不可用的受信任授权或关键审计读取器",
   "autonomousServicesTrustedDepsRequired": "自主服务：需要受信任的生产依赖项",
   "phase6DispatchCompositionAcceptsOneAutonomousDependencySet": "第 6 阶段调度组合接受一个自治依赖集",
-  "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "第 6 阶段证据组合需要目录、经纪人、执行标识和部署标识"
+  "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "第 6 阶段证据组合需要目录、经纪人、执行标识和部署标识",
+  "scheduledRunsRequireTechnicalExecutionIdentity": "{p0}: ????????????",
+  "scheduledFactsUnavailable": "{p0}: ?????????",
+  "scheduleInvalid": "????",
+  "scheduleNotFound": "?????",
+  "scheduleConflict": "????",
+  "scheduleUnavailable": "?????",
+  "scheduleDispatchRejected": "???????",
+  "scheduleNoNextOccurrence": "{p0}: ???????"
 }

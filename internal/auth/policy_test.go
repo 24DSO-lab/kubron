@@ -37,7 +37,12 @@ var publicMethods = map[string]bool{
 // Точные требования для особых методов.
 var exactPermission = map[string]Permission{
 	// CreateRun performs runtime-specific owner authorization after resolving the Plan.
-	"CreateRun": PermOperate,
+	"CreateRun":                      PermOperate,
+	"CreateDesktopSchedule":          PermOperate,
+	"ListDesktopSchedules":           PermRead,
+	"ListDesktopScheduleOccurrences": PermRead,
+	"SetDesktopScheduleEnabled":      PermOperate,
+	"DeleteDesktopSchedule":          PermWrite,
 	// Desktop Plan lifecycle: mutation requires operate; immutable reads require read.
 	"CreatePlanDraft":      PermOperate,
 	"UpdatePlanDraft":      PermOperate,
