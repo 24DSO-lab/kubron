@@ -1,19 +1,19 @@
-# 12 — Goal Planner and Typed Action Decomposition
+# 12 — Goal Planner и декомпозиция на типизированные Actions
 
-Start only after ADR-0051 is accepted.
+Начинать только после принятия ADR-0051.
 
-1. Implement Goal domain using existing Operation and Action Catalog.
-2. Decompose Goal only into registered, versioned typed Actions.
-3. Never generate arbitrary shell, scripts, kubectl commands or dynamically loaded Actions.
-4. Validate exact Action version and typed input.
-5. Bound decomposition depth, size, duration, budget and blast radius.
-6. Check reachability with available Actions before creating a Plan.
-7. Unsupported goals fail explicitly; do not approximate a mutation.
-8. Evaluate target reachability, ownership, dependencies, conflicts and preconditions.
-9. Create Plan through existing Plan service and preserve ordinary approval/authorization gates.
-10. Record Goal, planner version, evidence, chosen Actions and decision rationale as provenance.
-11. Treat planner output as untrusted input; internal origin is not authorization.
+1. Реализовать Goal domain поверх существующих Operation и Action Catalog.
+2. Декомпозировать Goal только на зарегистрированные, версионируемые типизированные Actions.
+3. Никогда не генерировать произвольные shell, scripts, kubectl commands или динамически загружаемые Actions.
+4. Проверять точную версию Action и типизированные входные данные.
+5. Ограничивать глубину и размер decomposition, длительность, budget и blast radius.
+6. До создания Plan проверять достижимость цели доступными Actions.
+7. Неподдерживаемые цели должны явно отклоняться; нельзя приблизительно выполнять мутацию.
+8. Проверять достижимость target, ownership, dependencies, conflicts и preconditions.
+9. Создавать Plan через существующий Plan service и сохранять обычные approval/authorization gates.
+10. Сохранять в provenance исходный Goal, версию planner, evidence, выбранные Actions и обоснование выбора.
+11. Считать результат Planner недоверенным вводом; внутреннее происхождение не является авторизацией.
 
-Test supported/unsupported goals, missing Actions, scope escape, limits, prompt injection in evidence, invalid typed input, unreachable targets, conflicting Actions and stale evidence.
+Тесты: поддерживаемые/неподдерживаемые цели, отсутствующие Actions, выход за scope, превышение лимитов, prompt injection в evidence, неверные typed inputs, недостижимые targets, конфликтующие Actions и устаревшие evidence.
 
-Deliver bounded typed planner, provenance and safety tests.
+Результат: ограниченный typed planner, provenance и safety tests.
