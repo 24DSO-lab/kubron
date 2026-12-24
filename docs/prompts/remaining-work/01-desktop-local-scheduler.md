@@ -1,27 +1,27 @@
-# 01 — Desktop Local Scheduler
+# 01 — Локальный планировщик Desktop
 
-Implement local schedules in Kubron Desktop, following ADR-0049.
+Реализовать локальные расписания в Kubron Desktop в соответствии с ADR-0049.
 
-## Contract
+## Контракт
 
-The scheduler runs inside the Desktop process, requires no Web Server, and must not install a daemon, Windows Service, systemd service or macOS background service. Minimize, inactive UI and OS screen lock must not stop it. Closing the app, logout, shutdown, reboot or crash ends execution. Durable state must survive; next launch reconciles unfinished occurrences. Unknown external side effects must never be blindly retried. Desktop-local schedules are distinct from Web/server schedules.
+Планировщик работает внутри процесса Desktop, не требует Web Server и не должен устанавливать daemon, Windows Service, systemd service или macOS background service. Сворачивание окна, неактивный UI и блокировка экрана ОС не должны останавливать его работу. Закрытие приложения, выход пользователя из ОС, выключение, перезагрузка или аварийное завершение процесса прекращают выполнение. Состояние должно сохраняться на диске; при следующем запуске необходимо согласовать незавершённые occurrences. Неизвестный результат внешнего side effect нельзя слепо повторять. Локальные Desktop-расписания отделены от Web/server расписаний.
 
-## Implementation
+## Реализация
 
-1. Inspect ADR-0049 and existing schedule, Run Engine, Desktop, persistence and audit code.
-2. Persist Schedule and occurrence state durably in the supported local store.
-3. Schedule ownership is Organization or Team, not creator; creator is audit provenance only.
-4. Enforce owner scope, permissions and explicit cluster Execution Identity assignment.
-5. Implement IANA timezone and UTC storage with ADR-0049 DST semantics.
-6. Generate stable occurrence keys and prevent duplicate Run creation.
-7. Execute through existing Plan → Run → Step and Run Engine; do not implement a second executor.
-8. Apply missed-occurrence behavior from ADR-0049: Observe may coalesce; Assisted/Autonomous default to Skip; catch-up requires explicit opt-in and bounded policy.
-9. On startup reconcile occurrences against durable Runs/Steps and process state.
-10. Handle credential/identity revocation, expired leases, process crash and ambiguous dispatch without unsafe retry.
-11. Keep local schedules independent of Web availability.
+1. Изучить ADR-0049 и существующий код расписаний, Run Engine, Desktop, persistence и audit.
+2. Обеспечить durable-хранение Schedule и состояния occurrences в поддерживаемом локальном хранилище.
+3. Владельцем расписания является Organization или Team, но не пользователь-создатель; создатель сохраняется только как audit provenance.
+4. Проверять owner scope, полномочия и явное назначение Execution Identity для cluster scope.
+5. Реализовать IANA time zone и хранение времени в UTC с DST-семантикой из ADR-0049.
+6. Генерировать стабильные occurrence keys и предотвращать создание дублирующих Runs.
+7. Выполнять задачи через существующую цепочку Plan → Run → Step и Run Engine. Не создавать второй исполнитель.
+8. Соблюдать правила ADR-0049 для пропущенных occurrences: в Observe допускается coalesce; в Assisted/Autonomous по умолчанию Skip; catch-up разрешён только при явном opt-in и ограниченной политике.
+9. При старте сверять occurrences с durable Runs/Steps и состоянием процесса.
+10. Безопасно обрабатывать отзыв credentials/identity, истёкшие leases, падение процесса и неоднозначный dispatch — без небезопасного повтора.
+11. Локальные расписания должны работать независимо от доступности Web.
 
-## Acceptance
+## Приёмка
 
-Test Desktop without Web Server; minimize/lock/unlock; close/reopen; process crash; sleep/hibernation; DST forward/back; duplicate ticks/delivery; identity revocation; crash before and after dispatch; Unknown outcome; idempotent occurrence-to-Run mapping. Demonstrate that no daemon/service was introduced.
+Проверить Desktop без Web Server; сворачивание/блокировку/разблокировку; закрытие и повторный запуск; падение процесса; sleep/hibernation; переходы DST вперёд и назад; повторные ticks/delivery; отзыв identity; падение до и после dispatch; Unknown outcome; идемпотентное соответствие occurrence → Run. Доказать, что daemon/system service не появился.
 
-Deliver implementation, tests and PR with platform-specific verification clearly stated.
+Предоставить реализацию, тесты и PR с явным указанием проверенных платформ.
