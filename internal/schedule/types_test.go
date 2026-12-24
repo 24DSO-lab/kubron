@@ -51,6 +51,47 @@ func TestScheduleNextUsesFirstAutumnFold(t *testing.T) {
 	}
 }
 
+func TestScheduleNextDoesNotRepeatAutumnWallClockOccurrences(t *testing.T) {
+	loc := mustLocation(t, "America/New_York")
+	start := time.Date(2026, 11, 1, 0, 59, 0, 0, loc)
+	end := time.Date(2026, 11, 1, 3, 0, 0, 0, loc)
+	for _, spec := range []string{"* * * * *", "*/5 * * * *", "30 1 * * *"} {
+		t.Run(spec, func(t *testing.T) {
+			s := testSchedule(spec)
+			seen := map[string]time.Time{}
+			cursor := start
+			for i := 0; i < 300; i++ {
+				next, err := s.Next(cursor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				local := next.In(loc)
+				if !local.Before(end) {
+					break
+				}
+				wall := local.Format("2006-01-02 15:04")
+				if first, ok := seen[wall]; ok {
+					t.Fatalf("wall-clock occurrence %s repeated at %s (first %s)", wall, next, first)
+				}
+				seen[wall] = next
+				cursor = next
+			}
+			if len(seen) == 0 {
+				t.Fatal("no occurrences generated")
+			}
+			if spec == "* * * * *" && len(seen) != 120 {
+				t.Fatalf("minute cron generated %d unique wall minutes, want 120", len(seen))
+			}
+			if spec == "*/5 * * * *" && len(seen) != 24 {
+				t.Fatalf("five-minute cron generated %d unique wall minutes, want 24", len(seen))
+			}
+			if spec == "30 1 * * *" && len(seen) != 1 {
+				t.Fatalf("daily 1:30 cron generated %d occurrences before 3:00, want 1", len(seen))
+			}
+		})
+	}
+}
+
 func TestOccurrenceKeyIsStableByUTCInstant(t *testing.T) {
 	local := time.Date(2026, 6, 1, 9, 0, 0, 0, mustLocation(t, "America/New_York"))
 	if a, b := OccurrenceKey("sched-1", local), OccurrenceKey("sched-1", local.UTC()); a != b {

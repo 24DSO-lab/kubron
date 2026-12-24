@@ -414,6 +414,32 @@ jobs:
       - name: Windows File Journal and Plan runtime tests
         run: go test ./internal/store/filejournal ./internal/plan/filestore ./internal/store/phase3file
 
+  scheduler-platforms:
+    name: Desktop scheduler profile (${{ matrix.platform }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.verified != 'true' && needs.changes.outputs.go != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows
+            os: windows-latest
+          - platform: macOS
+            os: macos-latest
+          - platform: Linux
+            os: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Run schedule, durable runtime and Plan-to-Run-to-Step tests
+        run: go test -count=1 ./internal/schedule ./internal/run
+
   os-vault-windows:
     name: OS credential vault integration (Windows Credential Manager)
     runs-on: windows-latest

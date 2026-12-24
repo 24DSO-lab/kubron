@@ -146,9 +146,20 @@ func (a *App) SetDesktopScheduleEnabled(id string, expectedRevision uint64, enab
 	if !s.Owner.Equal(plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}) || s.Revision != expectedRevision {
 		return schedule.Schedule{}, schedule.ErrConflict
 	}
+	user, err := a.auth.Current()
+	if err != nil || user == nil {
+		return schedule.Schedule{}, schedule.ErrUnavailable
+	}
 	s.Enabled, s.Revision = enabled, expectedRevision+1
 	if err := g.Schedules.Update(context.Background(), s, expectedRevision); err != nil {
 		return schedule.Schedule{}, err
+	}
+	action := "DisableDesktopSchedule"
+	if enabled {
+		action = "EnableDesktopSchedule"
+	}
+	if a.audit != nil {
+		a.audit.Record(auditEventSchedule(user.ID, action, s.ID))
 	}
 	return s, nil
 }
@@ -168,7 +179,17 @@ func (a *App) DeleteDesktopSchedule(id string, expectedRevision uint64) error {
 	if !s.Owner.Equal(plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}) {
 		return schedule.ErrNotFound
 	}
-	return g.Schedules.Delete(context.Background(), id, expectedRevision)
+	user, err := a.auth.Current()
+	if err != nil || user == nil {
+		return schedule.ErrUnavailable
+	}
+	if err := g.Schedules.Delete(context.Background(), id, expectedRevision); err != nil {
+		return err
+	}
+	if a.audit != nil {
+		a.audit.Record(auditEventSchedule(user.ID, "DeleteDesktopSchedule", s.ID))
+	}
+	return nil
 }
 
 func (a *App) startScheduleRuntime(ctx context.Context) {

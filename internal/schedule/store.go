@@ -209,7 +209,7 @@ func (f *File) Delete(ctx context.Context, id string, expected uint64) error {
 }
 
 func (f *File) ReserveOccurrence(ctx context.Context, o Occurrence) (Occurrence, bool, error) {
-	if o.Validate() != nil || o.State != OccurrencePending {
+	if o.Validate() != nil || (o.State != OccurrencePending && o.State != OccurrenceSkipped) {
 		return Occurrence{}, false, ErrInvalid
 	}
 	var result Occurrence

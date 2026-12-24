@@ -139,12 +139,16 @@ func (s Schedule) Next(after time.Time) (time.Time, error) {
 	}
 	anchor := after.In(loc)
 	nextLocal := parsed.Next(anchor)
-	// robfig/cron can return both physical instants in the autumn fold. The ADR
-	// defines one logical wall-clock occurrence, so advance past the second instant
-	// when its local calendar minute is identical to the first.
-	for i := 0; i < 2 && !nextLocal.IsZero() && nextLocal.Format("2006-01-02 15:04") == anchor.Format("2006-01-02 15:04") && nextLocal.After(anchor); i++ {
-		anchor = nextLocal
+	// The autumn fold repeats a range of wall-clock minutes. Keep the original
+	// wall-clock floor while advancing physical instants through the repeated
+	// range; comparing only equal minutes (or limiting this to two iterations)
+	// duplicates every matching minute for frequent cron expressions.
+	floor := anchor.Format("2006-01-02 15:04")
+	for !nextLocal.IsZero() && nextLocal.Format("2006-01-02 15:04") <= floor {
 		nextLocal = parsed.Next(anchor)
+		if !nextLocal.IsZero() {
+			anchor = nextLocal
+		}
 	}
 	next := nextLocal.UTC()
 	if next.IsZero() {

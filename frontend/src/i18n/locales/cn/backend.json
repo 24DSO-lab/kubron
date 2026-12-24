@@ -1546,12 +1546,12 @@
   "autonomousServicesTrustedDepsRequired": "自主服务：需要受信任的生产依赖项",
   "phase6DispatchCompositionAcceptsOneAutonomousDependencySet": "第 6 阶段调度组合接受一个自治依赖集",
   "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "第 6 阶段证据组合需要目录、经纪人、执行标识和部署标识",
-  "scheduledRunsRequireTechnicalExecutionIdentity": "{p0}: ????????????",
-  "scheduledFactsUnavailable": "{p0}: ?????????",
-  "scheduleInvalid": "????",
-  "scheduleNotFound": "?????",
-  "scheduleConflict": "????",
-  "scheduleUnavailable": "?????",
-  "scheduleDispatchRejected": "???????",
-  "scheduleNoNextOccurrence": "{p0}: ???????"
+  "scheduledRunsRequireTechnicalExecutionIdentity": "{p0}: 计划运行需要技术执行身份",
+  "scheduledFactsUnavailable": "{p0}: 计划运行事实不可用",
+  "scheduleInvalid": "计划无效",
+  "scheduleNotFound": "未找到计划",
+  "scheduleConflict": "计划冲突",
+  "scheduleUnavailable": "计划不可用",
+  "scheduleDispatchRejected": "计划调度被拒绝",
+  "scheduleNoNextOccurrence": "{p0}: 没有下一次运行"
 }
