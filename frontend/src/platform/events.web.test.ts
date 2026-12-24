@@ -7,7 +7,7 @@ import { CLOSE_SERVICE_RESTART, RECONNECTED, __resetForTests, closeEvents, conne
 class FakeWS {
   static all: FakeWS[] = []
   readyState = 1
-  sent: unknown[] = []
+  sent: Array<{ op?: string; events: string[] }> = []
   onmessage: ((e: { data: string }) => void) | null = null
   onclose: ((e: { code?: number }) => void) | null = null
   onerror: (() => void) | null = null

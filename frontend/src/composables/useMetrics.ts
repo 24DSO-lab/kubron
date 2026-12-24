@@ -122,25 +122,16 @@ export function usePodMetrics(clusterName: string, namespace: string) {
     try {
       const data = await callApp('GetPodMetrics', namespace ? [namespace] : [])
 
-      // Backend currently returns only CPU as string (TotalCPU) and uses field names
-      // that may not match PodMetricSnapshot exactly. Normalize here to avoid 0/undefined in UI.
-      if (Array.isArray(data)) {
-        metrics.value = data.map((item) => {
-          const it = item as Record<string, unknown>
-          return {
-            name: String(it.name ?? it.Name ?? ''),
-            namespace: String(it.namespace ?? it.Namespace ?? ''),
-            cpuUsage: parseFloat(String(it.cpuUsage ?? it.totalCPU ?? it.TotalCPU ?? '0')) || 0,
-            // Backend doesn't provide these yet; keep 0 so UI can still render charts (range queries)
-            cpuPercent: parseFloat(String(it.cpuPercent ?? item.CPUPercent ?? '0')) || 0,
-            memoryUsage: parseFloat(String(it.memoryUsage ?? item.MemoryUsage ?? '0')) || 0,
-            memoryPercent: parseFloat(String(it.memoryPercent ?? item.MemoryPercent ?? '0')) || 0,
-            memoryTotal: parseFloat(String(it.memoryTotal ?? item.MemoryTotal ?? '0')) || 0,
-          }
-        }) as unknown as PodMetricSnapshot[]
-      } else {
-        metrics.value = []
-      }
+      // Бэкенд отдаёт k8s.PodMetrics (wailsjs/go/models.ts): CPU — строкой totalCpu (милликоры),
+      // память — memoryBytes. Приводим к PodMetricSnapshot.
+      metrics.value = Array.isArray(data) ? data.map(item => ({
+        name: item.name,
+        namespace: item.namespace,
+        cpuUsage: parseFloat(item.totalCpu) || 0,
+        cpuPercent: item.cpuPercent || 0,
+        memoryUsage: item.memoryBytes || 0,
+        memoryPercent: item.memoryPercent || 0,
+      })) : []
     } catch (e) {
       console.error('Failed to fetch pod metrics:', e)
       metrics.value = []

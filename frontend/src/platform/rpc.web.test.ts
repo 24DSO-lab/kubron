@@ -28,7 +28,7 @@ beforeEach(() => {
   queue = []
   vi.mocked(events.connectEvents).mockClear()
   vi.mocked(events.closeEvents).mockClear()
-  globalThis.fetch = vi.fn(async (url: unknown, init?: unknown) => { calls.push({ url: String(url), init }); return reply() }) as unknown as typeof fetch
+  globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => { calls.push({ url: String(url), init }); return reply() }) as unknown as typeof fetch
   resetWebSession()
   vi.mocked(events.closeEvents).mockClear()
 })

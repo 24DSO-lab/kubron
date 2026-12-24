@@ -24,12 +24,12 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
+const props = defineProps<{ resource: Partial<k8s.PVCInfo | k8s.PDBInfo> }>()
 
-const labels = computed(() => Object.entries(props.resource?.selector?.matchLabels ?? {}) as [string, string][])
-interface MatchExpression { key: string; operator: string; values?: string[] }
-const expressions = computed<MatchExpression[]>(() => (props.resource?.selector?.matchExpressions as MatchExpression[] | undefined) ?? [])
+const labels = computed(() => Object.entries(props.resource.selector?.matchLabels ?? {}) as [string, string][])
+const expressions = computed<k8s.MatchExpression[]>(() => props.resource.selector?.matchExpressions ?? [])
 
 function format(e: { key: string; operator: string; values?: string[] }): string {
   return e.values?.length ? `${e.key} ${e.operator} (${e.values.join(', ')})` : `${e.key} ${e.operator}`

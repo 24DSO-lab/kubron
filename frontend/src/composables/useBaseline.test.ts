@@ -15,6 +15,23 @@ const baseline = (id: string, active = 'v1') => ({
   id, name: id, namespaces: ['prod'], selector: '', kinds: [], refs: [], activeVersionId: active, createdBy: 'a', createdAt: '2026-11-12T10:00:00Z',
 })
 
+const version = (id: string) => ({
+  id, baselineId: 'b1', seq: 1, rulesVersion: 1, source: 'manual', author: 'a', comment: '', createdAt: '2026-11-12T10:00:00Z', objectCount: 1,
+})
+
+const exception = (id: string) => ({
+  id, scope: 'resource' as const, ref: { version: 'v1', kind: 'ConfigMap', namespace: 'p', name: 'x' }, path: '', comment: '', createdBy: 'a', createdAt: '2026-11-12T10:00:00Z',
+})
+
+const checkResult = (id: string) => ({
+  id, baselineId: 'b1', versionId: 'v1', rulesVersion: 1, versionRulesVersion: 1, checkedAt: '2026-11-12T10:00:00Z', initiator: 'a',
+  summary: { total: 0, matched: 0, changed: 0, missing: 0, unchecked: 0, checked: 0, suppressedChanges: 0 },
+  items: [], exceptions: {},
+})
+
+/** Страница ответа бэкенда: поля Items/Next (internal/baseline/backend.go, VersionPage/ResultPage) */
+const page = <T>(items: T[] = [], next = '') => ({ Items: items, Next: next })
+
 beforeEach(() => call.mockReset())
 
 describe('чистые функции', () => {
@@ -86,10 +103,10 @@ describe('useBaseline', () => {
   it('check: результат остаётся после обновления истории', async () => {
     const s = useBaseline()
     s.selectedId.value = 'b1'
-    const res = { id: 'r1', summary: { total: 1 }, items: [] }
+    const res = { ...checkResult('r1'), summary: { total: 1, matched: 0, changed: 0, missing: 0, unchecked: 1, checked: 0, suppressedChanges: 0 } }
     call.mockImplementation(async (fn: string) => {
       if (fn === 'DriftCheck') return res
-      if (fn === 'BaselineVersions' || fn === 'DriftResults') return { items: [] }
+      if (fn === 'BaselineVersions' || fn === 'DriftResults') return page()
       return []
     })
     expect(await s.check()).toBe(true)
@@ -100,7 +117,7 @@ describe('useBaseline', () => {
   it('removeException убирает исключение из списка после успеха', async () => {
     const s = useBaseline()
     s.selectedId.value = 'b1'
-    s.exceptions.value = [{ id: 'e1' }, { id: 'e2' }]
+    s.exceptions.value = [exception('e1'), exception('e2')]
     call.mockResolvedValueOnce(undefined)
     expect(await s.removeException('e1')).toBe(true)
     expect(s.exceptions.value.map(e => e.id)).toEqual(['e2'])
@@ -110,10 +127,10 @@ describe('useBaseline', () => {
     const s = useBaseline()
     let release!: (v: unknown) => void
     call.mockImplementation((fn: string) =>
-      fn === 'BaselineVersions' ? new Promise(r => { release = r }) : Promise.resolve(fn === 'DriftResults' ? { items: [] } : []))
+      fn === 'BaselineVersions' ? new Promise(r => { release = r }) : Promise.resolve(fn === 'DriftResults' ? page() : []))
     const p = s.loadDetails('b1')
     s.selectedId.value = 'b2'
-    release({ items: [{ id: 'old' }] })
+    release(page([version('old')]))
     await p
     expect(s.versions.value).toEqual([])
   })
@@ -129,8 +146,8 @@ describe('useBaseline', () => {
       call.mockResolvedValueOnce([baseline('b1')])
       const s = useBaseline()
       await s.loadList()
-      s.versions.value = [{ id: 'v1' }]
-      s.result.value = { id: 'r1' }
+      s.versions.value = [version('v1')]
+      s.result.value = checkResult('r1')
       s.error.value = 'old'
       s.reset()
       expect(s.baselines.value).toEqual([])
@@ -173,7 +190,7 @@ describe('useBaseline', () => {
       const p = s.moreVersions()
       s.selectedId.value = 'b2'
       s.versions.value = []
-      d.resolve({ items: [{ id: 'from-b1' }], next: '' } as unknown as never)
+      d.resolve(page([version('from-b1')]))
       await p
       expect(s.versions.value).toEqual([])
     })
@@ -185,7 +202,7 @@ describe('useBaseline', () => {
       call.mockReturnValueOnce(d.promise as never)
       const p = s.check()
       s.reset()
-      d.resolve({ id: 'r1', summary: { total: 1 }, items: [] } as unknown as never)
+      d.resolve(checkResult('r1') as unknown as never)
       expect(await p).toBe(false)
       expect(s.result.value).toBeNull()
       expect(s.checking.value).toBe(false)

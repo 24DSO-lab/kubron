@@ -9,11 +9,6 @@ import type {
   BaselineResultRow, BaselineSpec, BaselineStatus, BaselineVersionSummary,
 } from '../types/baseline'
 
-interface PaginatedList {
-  items: unknown[]
-  next?: string
-}
-
 const PAGE_SIZE = 20
 
 /** Порядок статусов в таблице результата: сначала то, что требует внимания */
@@ -147,8 +142,8 @@ export function useBaseline() {
       guard(() => callApp('BaselineExceptions', id)),
     ])
     if (g !== gen || selectedId.value !== id) return // сменился кластер или пользователь выбрал другой baseline
-    if (v) { versions.value = (v as PaginatedList).items as BaselineVersionSummary[]; versionsNext.value = (v as PaginatedList).next ?? '' }
-    if (r) { results.value = (r as PaginatedList).items as BaselineResultRow[]; resultsNext.value = (r as PaginatedList).next ?? '' }
+    if (v) { versions.value = v.Items.map(x => x as BaselineVersionSummary); versionsNext.value = v.Next ?? '' }
+    if (r) { results.value = r.Items.map(x => x as BaselineResultRow); resultsNext.value = r.Next ?? '' }
     if (e) exceptions.value = e as BaselineException[]
     result.value = null
   }
@@ -159,7 +154,7 @@ export function useBaseline() {
     const id = selectedId.value
     const v = await guard(() => callApp('BaselineVersions', id, versionsNext.value, PAGE_SIZE))
     if (g !== gen || selectedId.value !== id) return
-    if (v) { versions.value.push(...(((v as PaginatedList).items ?? []) as BaselineVersionSummary[])); versionsNext.value = (v as PaginatedList).next ?? '' }
+    if (v) { versions.value.push(...v.Items.map(x => x as BaselineVersionSummary)); versionsNext.value = v.Next ?? '' }
   }
 
   async function moreResults() {
@@ -168,7 +163,7 @@ export function useBaseline() {
     const id = selectedId.value
     const r = await guard(() => callApp('DriftResults', id, resultsNext.value, PAGE_SIZE))
     if (g !== gen || selectedId.value !== id) return
-    if (r) { results.value.push(...(((r as PaginatedList).items ?? []) as BaselineResultRow[])); resultsNext.value = (r as PaginatedList).next ?? '' }
+    if (r) { results.value.push(...r.Items.map(x => x as BaselineResultRow)); resultsNext.value = r.Next ?? '' }
   }
 
   async function check(): Promise<boolean> {

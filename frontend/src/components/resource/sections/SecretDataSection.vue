@@ -51,8 +51,9 @@ import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
 import { can } from '../../../composables/useAuth'
 import { Perm } from '../../../types/auth'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
+const props = defineProps<{ resource: k8s.SecretInfo }>()
 const { notifySuccess, notifyError } = useNotifications()
 
 // btoa/atob работают только с Latin-1 и ломают UTF-8 (кириллица, эмодзи): кодируем через байты
@@ -67,7 +68,7 @@ function b64ToUtf8(b64: string): string {
   return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)))
 }
 
-const keys = computed(() => props.resource?.keys ?? [])
+const keys = computed<string[]>(() => props.resource.keys ?? [])
 
 // base64Values — оригинальные base64-значения из K8s
 const base64Values = reactive<Record<string, string>>({})
@@ -118,8 +119,8 @@ function copy(key: string) {
 }
 
 async function saveKey(key: string) {
-  const namespace = props.resource?.namespace
-  const name = props.resource?.name
+  const namespace = props.resource.namespace
+  const name = props.resource.name
   if (!namespace || !name) return
 
   saving[key] = true

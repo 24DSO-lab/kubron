@@ -22,17 +22,17 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
-interface EndpointItem { name: string; addresses: string[] }
+const props = defineProps<{ resource: Partial<k8s.ServiceDetail> }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: EndpointItem }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: k8s.EndpointInfo }): void
 }>()
 
 // Go отдаёт по записи на subset с одним и тем же именем: сводим в одну строку
 const rows = computed(() => {
   const byName = new Map<string, string[]>()
-  for (const ep of (props.resource?.endpoints ?? []) as EndpointItem[]) {
+  for (const ep of props.resource.endpoints ?? []) {
     byName.set(ep.name, [...(byName.get(ep.name) ?? []), ...(ep.addresses ?? [])])
   }
   return [...byName].map(([name, addresses]) => ({ name, addresses }))

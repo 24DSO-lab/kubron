@@ -5,6 +5,7 @@ import { ref } from 'vue'
 import { uid } from '../resources/uid'
 import { callApp } from '../platform/api'
 import { t } from '../i18n'
+import type { k8s } from '../../wailsjs/go/models'
 
 export type TabType = 'logs' | 'yaml' | 'terminal'
 
@@ -46,7 +47,7 @@ export interface TerminalTab extends BaseTab {
   type: 'terminal'
   mode: 'shell' | 'attach'
   pod: string
-  podObj: Record<string, unknown> | null
+  podObj: k8s.PodInfo | null
   container: string
   containers: Array<{ name: string }>
 }
@@ -108,13 +109,13 @@ async function openTerminalTab(
   
   // Получаем информацию о поде для списка контейнеров
   let podContainers: Array<{ name: string }> = []
-  let podObj: Record<string, unknown> | null = null
-  
+  let podObj: k8s.PodInfo | null = null
+
   try {
     const allPods = await callApp('GetPods', [namespace])
-    podObj = allPods.find((p: Record<string, unknown>) => p.name === pod)
+    podObj = allPods.find(p => p.name === pod) ?? null
     if (podObj && podObj.containers) {
-      podContainers = podObj.containers
+      podContainers = podObj.containers.map(c => ({ name: c.name }))
     } else {
       // Fallback: используем текущий контейнер
       podContainers = [{ name: container }]

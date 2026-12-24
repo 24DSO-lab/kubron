@@ -218,15 +218,15 @@ func (s *PostgresAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context
 
 func sameCurrentAutonomousPlanFacts(committed plan.Plan, current plan.AutonomousPlanFacts) bool {
 	if current.Autonomous == nil || committed.Payload.Autonomous == nil ||
-		!current.TrustedPlanFacts.Owner.Equal(committed.Owner) ||
+		!current.Owner.Equal(committed.Owner) ||
 		!reflect.DeepEqual(current.TrustedPlanFacts.Target, committed.Payload.Target) ||
-		!reflect.DeepEqual(current.TrustedPlanFacts.Identities, committed.Payload.Identities) ||
-		!reflect.DeepEqual(current.TrustedPlanFacts.Revisions, committed.Payload.Revisions) ||
-		!reflect.DeepEqual(current.TrustedPlanFacts.Policy, committed.Payload.Policy) ||
-		!reflect.DeepEqual(current.TrustedPlanFacts.Approvals, committed.Payload.Approvals) ||
-		current.TrustedPlanFacts.Provenance.Initiator != committed.Payload.Provenance.Initiator ||
-		current.TrustedPlanFacts.Provenance.TriggerKind != committed.Payload.Provenance.TriggerKind ||
-		current.TrustedPlanFacts.Provenance.TriggerRef != committed.Payload.Provenance.TriggerRef ||
+		!reflect.DeepEqual(current.Identities, committed.Payload.Identities) ||
+		!reflect.DeepEqual(current.Revisions, committed.Payload.Revisions) ||
+		!reflect.DeepEqual(current.Policy, committed.Payload.Policy) ||
+		!reflect.DeepEqual(current.Approvals, committed.Payload.Approvals) ||
+		current.Provenance.Initiator != committed.Payload.Provenance.Initiator ||
+		current.Provenance.TriggerKind != committed.Payload.Provenance.TriggerKind ||
+		current.Provenance.TriggerRef != committed.Payload.Provenance.TriggerRef ||
 		current.Operation != committed.Payload.Operation.Operation ||
 		!reflect.DeepEqual(current.Inputs, committed.Payload.Operation.Actions) ||
 		current.Target.Validate() != nil || autonomyTarget(current.Target) != committed.Payload.Autonomous.Target {

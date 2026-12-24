@@ -15,7 +15,8 @@ import { inject, ref } from 'vue'
 import MetricsBlock from './MetricsBlock.vue'
 import PvcMetricsViewer from '../../metrics/PvcMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-defineProps<{ resource: Record<string, unknown> }>()
+defineProps<{ resource: Partial<k8s.PVInfo> }>()
 const clusterName = inject(clusterNameKey, ref(undefined))
 </script>

@@ -59,7 +59,7 @@ let unmounted = false
 const containerNames = computed<string[]>(() => {
   const tab = props.tab
   if (tab.containers && tab.containers.length > 0) return tab.containers.map(c => c.name)
-  return tab.podObj?.containers?.map((c: { name: string }) => c.name) || []
+  return tab.podObj?.containers?.map(c => c.name) || []
 })
 
 function setState(s: string, isConnecting: boolean) {

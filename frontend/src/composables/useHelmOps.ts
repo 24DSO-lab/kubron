@@ -80,9 +80,13 @@ let off: (() => void) | null = null
 
 /** Идентификатор для бэкенда: [A-Za-z0-9-], 8–64 символа */
 export function newOpId(): string {
-  const c: Crypto | undefined = (globalThis as Crypto).crypto
+  const c: Crypto | undefined = globalThis.crypto
   if (c?.randomUUID) return c.randomUUID()
   return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function isHelmOpKind(v: string | undefined): v is HelmOpKind {
+  return v === 'install' || v === 'upgrade' || v === 'rollback' || v === 'uninstall'
 }
 
 function find(opId: string): HelmOp | undefined {
@@ -102,11 +106,11 @@ function onProgress(p: { opId?: string; op?: string; namespace?: string; release
   if (!o) {
     // операция запущена не из этого окна (или событие обогнало регистрацию)
     o = {
-      opId: p.opId, op: p.op, namespace: p.namespace, release: p.release, phase: '', lines: [], progressSummary: emptyHelmProgressSummary(),
+      opId: p.opId, op: isHelmOpKind(p.op) ? p.op : 'install', namespace: p.namespace ?? '', release: p.release ?? '',
+      phase: '', lines: [], progressSummary: emptyHelmProgressSummary(),
       startedAt: Date.now() - (p.elapsedMs || 0), elapsedMs: 0, cancelable: !!p.cancelable, done: false, error: '',
     }
     helmOps.value.push(o)
-    o = find(p.opId)!
   }
   if (p.phase) o.phase = p.phase
   if (Array.isArray(p.lines) && p.lines.length) {

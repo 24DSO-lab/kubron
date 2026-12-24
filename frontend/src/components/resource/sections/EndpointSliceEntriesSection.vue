@@ -37,7 +37,17 @@ import { computed } from 'vue'
 
 const props = defineProps<{ resource: Record<string, unknown> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
-interface EndpointSliceEntry { addresses: string[]; ports?: { port: number; protocol?: string; name?: string }[]; conditions?: { ready?: boolean } }
+/** Запись endpoint slice (k8s.SliceEndpointInfo из wailsjs/go/models.ts) */
+interface EndpointSliceEntry {
+  address: string
+  ready: boolean
+  serving: boolean
+  terminating: boolean
+  node: string
+  zone: string
+  hostname: string
+  target?: { kind: string; name: string; namespace: string }
+}
 const entries = computed<EndpointSliceEntry[]>(() => (props.resource?.entries as EndpointSliceEntry[] | undefined) ?? [])
 </script>
 

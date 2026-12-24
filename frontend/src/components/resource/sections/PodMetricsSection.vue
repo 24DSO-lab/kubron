@@ -20,8 +20,9 @@
 import { ref, inject } from 'vue'
 import PodMetricsViewer from '../../metrics/PodMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-defineProps<{ resource: Record<string, unknown> }>()
+defineProps<{ resource: Partial<k8s.PodInfo> }>()
 const open = ref(false)
 const clusterName = inject(clusterNameKey, ref(undefined))
 </script>

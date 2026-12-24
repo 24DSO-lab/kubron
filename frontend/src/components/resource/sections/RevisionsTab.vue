@@ -39,15 +39,15 @@ import { useNotifications } from '../../../composables/useNotifications'
 import { itemName, itemNs } from '../../../resources/utils'
 import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
+import type { k8s } from '../../../../wailsjs/go/models'
 
 const props = defineProps<{ resource: Record<string, unknown> }>()
-interface RevisionItem { revision: string; updated: string; image: string }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: RevisionItem }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: k8s.RevisionInfo }): void
 }>()
 
 const notifications = useNotifications()
-const revisions = ref<RevisionItem[]>([])
+const revisions = ref<k8s.RevisionInfo[]>([])
 const loading = ref(false)
 
 const namespace = computed(() => itemNs(props.resource))

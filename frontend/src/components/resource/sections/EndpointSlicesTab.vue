@@ -50,15 +50,15 @@ import { Perm } from '../../../types/auth'
 import { callApp } from '../../../platform/api'
 import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-interface EndpointSliceItem { namespace: string; name: string }
-const props = defineProps<{ resource: Record<string, unknown> }>()
-const endpointSlices = computed(() => props.resource?.endpointSlices ?? [])
+const props = defineProps<{ resource: Partial<k8s.ServiceDetail> }>()
+const endpointSlices = computed<k8s.EndpointSliceInfo[]>(() => props.resource.endpointSlices ?? [])
 
 const notifications = useNotifications()
 
 /* ─── Context menu ─── */
-const menu = ref<{ item: EndpointSliceItem; x: number; y: number } | null>(null)
+const menu = ref<{ item: k8s.EndpointSliceInfo; x: number; y: number } | null>(null)
 const MENU_WIDTH = 160
 
 const menuStyle = computed(() => ({
@@ -68,7 +68,7 @@ const menuStyle = computed(() => ({
   zIndex: 50,
 }))
 
-function openMenu(item: EndpointSliceItem, event: MouseEvent) {
+function openMenu(item: k8s.EndpointSliceInfo, event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const x = rect.left >= MENU_WIDTH ? rect.left - MENU_WIDTH : rect.right
   menu.value = { item, x, y: rect.bottom }
@@ -79,14 +79,14 @@ function hideMenu() {
 }
 
 /* ─── Actions ─── */
-const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: EndpointSliceItem }): void }>()
+const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: k8s.EndpointSliceInfo }): void }>()
 
-function showDetails(item: EndpointSliceItem) {
+function showDetails(item: k8s.EndpointSliceInfo) {
   hideMenu()
   emit('open', { id: 'endpointslice', ns: item.namespace, name: item.name, item })
 }
 
-async function editYaml(item: EndpointSliceItem) {
+async function editYaml(item: k8s.EndpointSliceInfo) {
   hideMenu()
   if (!can(Perm.Write)) {
     notifications.notifyError(t('sections.endpointSlices.noEditPermission'))
@@ -100,7 +100,7 @@ async function editYaml(item: EndpointSliceItem) {
   }
 }
 
-async function remove(item: EndpointSliceItem) {
+async function remove(item: k8s.EndpointSliceInfo) {
   hideMenu()
   if (!can(Perm.Write)) {
     notifications.notifyError(t('sections.endpointSlices.noDeletePermission'))

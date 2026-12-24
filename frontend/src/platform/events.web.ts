@@ -110,19 +110,21 @@ function dispatch(event: string, args: unknown[]) {
   })
 }
 
-/** Подписка на событие бэкенда (cluster:changed, logs:data:<id>, terminal:data:<id> …). */
-export function onEvent(name: string, handler: Handler): Unsubscribe {
+/** Подписка на событие бэкенда (cluster:changed, logs:data:<id>, terminal:data:<id> …).
+ * T — кортеж аргументов события; внутри обработчик хранится нетипизированным. */
+export function onEvent<T extends unknown[] = unknown[]>(name: string, handler: (...args: T) => void): Unsubscribe {
+  const h = handler as Handler
   let set = handlers.get(name)
   if (!set) {
     set = new Set()
     handlers.set(name, set)
   }
   const first = set.size === 0
-  set.add(handler)
+  set.add(h)
   if (first && send({ op: 'sub', events: [name] })) unacked++
   connect()
   return () => {
-    set!.delete(handler)
+    set!.delete(h)
     if (set!.size === 0 && handlers.get(name) === set) {
       handlers.delete(name)
       send({ op: 'unsub', events: [name] })

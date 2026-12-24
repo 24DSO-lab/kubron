@@ -32,17 +32,17 @@
 <script lang="ts" setup>
 import { computed, ref } from 'vue'
 import { statusColor } from '../../../resources/status'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
-interface ScVolume { name: string; capacity: string; status: string }
+const props = defineProps<{ resource: Partial<k8s.StorageClassInfo> }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: ScVolume }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: k8s.StorageClassVolume }): void
 }>()
 
 const asc = ref(true)
 
-const rows = computed<{ name: string; capacity: string; status: string }[]>(() => {
-  const list = [...(props.resource?.volumes ?? [])]
+const rows = computed<k8s.StorageClassVolume[]>(() => {
+  const list = [...(props.resource.volumes ?? [])]
   list.sort((a, b) => a.name.localeCompare(b.name) * (asc.value ? 1 : -1))
   return list
 })
