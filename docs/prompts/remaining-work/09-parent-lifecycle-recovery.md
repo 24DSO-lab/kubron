@@ -1,19 +1,19 @@
-# 09 — Parent Lifecycle, Cancellation and Failure Policy
+# 09 — Lifecycle, отмена и восстановление Parent Run
 
-Implement durable Parent Run lifecycle and recovery.
+Реализовать durable lifecycle и recovery для Parent Run.
 
-1. Define explicit aggregate lifecycle states and legal transitions.
-2. Cancellation prevents new child Runs and new Steps from being started.
-3. Cancellation does not claim to undo or cancel an already-sent Kubernetes request.
-4. Reconcile active and Unknown children; never blindly retry external side effects.
-5. Do not automatically roll back successful clusters when another cluster fails.
-6. Preserve partial success as an explicit observable outcome.
-7. Failure policy is immutable manifest data.
-8. Stop creation of subsequent waves after applicable cancellation/failure gates.
-9. Recover Parent state after process crash and lease takeover.
-10. Parent cannot be terminal success while any child remains unfinished or Unknown.
-11. Preserve audit and provenance links throughout lifecycle.
+1. Определить явные aggregate lifecycle states и допустимые переходы.
+2. Cancellation запрещает запуск новых child Runs и новых Steps.
+3. Cancellation не должна обещать отмену или откат уже отправленного Kubernetes request.
+4. Выполнять reconciliation активных и Unknown child; никогда не повторять внешние side effects вслепую.
+5. Не выполнять автоматический rollback успешно завершённых кластеров, если другой кластер завершился ошибкой.
+6. Сохранять partial success как отдельный наблюдаемый outcome.
+7. Failure policy является частью immutable manifest.
+8. При соответствующих cancellation/failure gates прекращать создание следующих waves.
+9. Восстанавливать Parent state после падения процесса и lease takeover.
+10. Parent не может перейти в terminal success, пока любой child не завершён или имеет Unknown outcome.
+11. Сохранять audit и provenance links на протяжении всего lifecycle.
 
-Test cancellation before/during/between child runs, mixed success/failure, Unknown, coordinator crash, restart reconciliation, repeated cancellation and terminal-state safety.
+Тесты: cancellation до/во время/между child runs, смешанные success/failure, Unknown, падение coordinator, reconciliation после рестарта, повторная cancellation и безопасность terminal state.
 
-Deliver lifecycle implementation and failure/recovery tests.
+Результат: lifecycle implementation и failure/recovery tests.
