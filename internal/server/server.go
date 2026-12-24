@@ -29,6 +29,8 @@ func NewHandler(d *Dispatcher, static fs.FS, g *Guard, opts ...HandlerOption) ht
 	}
 	if o.phase6Handler != nil {
 		mux.Handle("/api/autonomy/", o.phase6Handler)
+		mux.Handle("/api/runs", o.phase6Handler)
+		mux.Handle("/api/runs/", o.phase6Handler)
 		mux.Handle("/api/triggers/sources", o.phase6Handler)
 		mux.Handle("/api/triggers/sources/", o.phase6Handler)
 		mux.Handle("/api/triggers/receipts/", o.phase6Handler)
