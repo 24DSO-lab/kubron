@@ -741,8 +741,8 @@ jobs:
             frontend/playwright-report
             frontend/test-results
 
-  # Тесты, которым нужны настоящие Argo CD и Flux (pf-argocd.spec.ts, flux.spec.ts). Отдельный job: установка
-  # аддонов не задерживает остальные e2e. Обоим файлам нужен только сервер с прокси потоков на :8081.
+  # Тесты, которым нужны настоящие Argo CD и Flux (pf-argocd.spec.ts, flux.spec.ts), и Upgrade Readiness
+  # (readiness.spec.ts). Отдельный job: установка аддонов не задерживает остальные e2e. Этим файлам нужен только сервер с прокси потоков на :8081.
   e2e-addons:
     name: E2E (web, Argo CD + Flux)
     needs: [changes, build-web]
@@ -937,13 +937,14 @@ jobs:
           npx playwright install --with-deps chromium
         working-directory: frontend
 
-      - name: Playwright (Argo CD + Flux)
-        run: npx playwright test pf-argocd.spec.ts flux.spec.ts
+      - name: Playwright (Argo CD + Flux, Readiness)
+        run: npx playwright test pf-argocd.spec.ts flux.spec.ts readiness.spec.ts
         working-directory: frontend
         env:
           E2E_KUBECONFIG: ${{ runner.temp }}/kind.kubeconfig
           E2E_ARGO_PASSWORD_FILE: ${{ runner.temp }}/argo-password
           E2E_FLUX: "1"
+          E2E_READINESS: "1"
           E2E_FLUX_NAMESPACE: ${{ env.FLUX_E2E_NAMESPACE }}
           E2E_PF_URL: http://localhost:8081
 

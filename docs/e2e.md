@@ -93,4 +93,4 @@ PowerShell: `$env:KUBRON_DATA_DIR = New-Item -ItemType Directory -Path (Join-Pat
 ## CI
 Job `e2e` в `.github/workflows/ci.yml`: собирает веб-фронтенд и сервер, поднимает kind, запускает тесты.
 Job блокирующий (после первого зелёного прогона `continue-on-error` убран).
-Тесты с настоящими Argo CD и Flux (`pf-argocd.spec.ts`, `flux.spec.ts`) идут в отдельном job `e2e-addons`; в job `e2e` они пропускаются.
+Тесты с настоящими Argo CD и Flux (`pf-argocd.spec.ts`, `flux.spec.ts`) и проверки Upgrade Readiness (`readiness.spec.ts`, `E2E_READINESS=1`) идут в отдельном job `e2e-addons`; в job `e2e` они пропускаются.
