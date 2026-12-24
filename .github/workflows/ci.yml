@@ -378,8 +378,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      # Сервер собирается одинаково во всех job'ах, где он нужен (CGO_ENABLED=0, как в Dockerfile), поэтому
-      # они делят одну линию кэша: чей кэш сохранится, неважно
+      # Сервер без фронтенда (CGO_ENABLED=0, как в Dockerfile). build-web собирает ещё и Wails-биндинги,
+      # поэтому у него отдельная линия кэша
       - uses: ./.github/actions/go-build-cache
         with:
           scope: server
@@ -602,10 +602,11 @@ jobs:
 
       - uses: ./.github/actions/linux-build-deps
 
-      # Общая линия с restore-check: оба собирают один и тот же статический сервер
+      # Своя линия кэша: с общей (server) запись сохранял restore-check, который заканчивает раньше и не
+      # компилирует пакеты для `wails generate module`, поэтому биндинги здесь собирались почти с нуля
       - uses: ./.github/actions/go-build-cache
         with:
-          scope: server
+          scope: build-web
 
       - uses: ./.github/actions/wails-cli
 

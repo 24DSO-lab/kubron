@@ -15,7 +15,7 @@ description: >
 inputs:
   scope:
     description: >
-      Линия кэша job'а (test, race, lint, pg, server, frontend, firefox, misc). Job'ы с
+      Линия кэша job'а (test, race, lint, pg, server, build-web, frontend, firefox, misc). Job'ы с
       одинаковой сборкой (например, сервер в e2e) могут делить один scope: их
       объекты совпадают, поэтому не важно, чей кэш сохранится.
     required: true
