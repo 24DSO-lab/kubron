@@ -1,20 +1,20 @@
-# 06 — Parent Run / Child Run Domain Contract
+# 06 — Доменный контракт Parent Run / Child Run
 
-Implement durable multi-cluster orchestration using accepted ADR-0048.
+Реализовать durable orchestration для нескольких кластеров на основании принятого ADR-0048.
 
-1. Audit existing Run, Plan, Run Engine, File/PostgreSQL persistence and relevant ADRs.
-2. Parent Run is a distinct aggregate, not a normal executable Run with a fake Plan; `durable_runs.plan_id` remains mandatory for executable Runs.
-3. Parent owns immutable orchestration manifest, child-slot references and aggregate lifecycle.
-4. Manifest defines child slots, cluster scopes, waves, dependencies, gates, concurrency/blast-radius limits and failure policy.
-5. Persist parent-child links and tenant-scoped idempotency.
-6. Create Parent and manifest atomically.
-7. Parent has no Kubernetes Execution Identity and never passes credentials to children.
-8. Every child is an ordinary executable Run with its own Plan, Approval and Execution Identity.
-9. Parent owner scope does not grant visibility or authority over foreign Team-owned child resources.
-10. Implement durable coordinator lease, fencing, claim, recovery and reconciliation.
-11. Coordinator only creates/coordinates child Runs; existing Run Engine executes child Steps.
-12. No second Run Engine or parallel Action state machine.
+1. Изучить существующие Run, Plan, Run Engine, File/PostgreSQL persistence и связанные ADR.
+2. Parent Run — отдельный aggregate, а не обычный исполняемый Run с фиктивным Plan. Для исполняемых Runs поле `durable_runs.plan_id` остаётся обязательным.
+3. Parent владеет immutable orchestration manifest, ссылками на child slots и aggregate lifecycle.
+4. Manifest определяет child slots, cluster scopes, waves, dependencies, gates, concurrency/blast-radius limits и failure policy.
+5. Сохранять parent-child links и tenant-scoped idempotency.
+6. Создавать Parent и manifest атомарно.
+7. У Parent нет Kubernetes Execution Identity; он никогда не передаёт credentials дочерним Runs.
+8. Каждый child — обычный исполняемый Run со своими Plan, Approval и Execution Identity.
+9. Owner scope Parent не предоставляет видимость или полномочия на ресурсы чужой Team.
+10. Реализовать durable coordinator lease, fencing, claim, recovery и reconciliation.
+11. Coordinator только создаёт и координирует child Runs; Steps дочерних Runs исполняет существующий Run Engine.
+12. Не создавать второй Run Engine или параллельную state machine для Actions.
 
-Test idempotency, duplicate child slot, crash/restart, lease takeover, stale coordinator, child creation failure, cross-Team visibility, PostgreSQL concurrent claims and File backend recovery.
+Тесты: idempotency, дублирующий child slot, crash/restart, lease takeover, устаревший coordinator, ошибка создания child, cross-Team visibility, конкурентные PostgreSQL claims и восстановление File backend.
 
-Deliver domain contract, persistence, tests and API handoff for #07–#10.
+Результат: доменный контракт, persistence, тесты и API handoff для #07–#10.
