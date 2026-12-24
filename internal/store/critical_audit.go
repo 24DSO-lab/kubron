@@ -282,9 +282,12 @@ func autonomyIntent(o autonomy.OwnerScope, actorKind, actorID, action, resourceT
 
 func mapAutonomyAuditErr(err error) error {
 	switch {
-	case errors.Is(err, audit.ErrCriticalInvalid): return autonomy.ErrInvalid
-	case errors.Is(err, audit.ErrCriticalConflict): return autonomy.ErrConflict
-	default: return autonomy.ErrUnavailable
+	case errors.Is(err, audit.ErrCriticalInvalid):
+		return autonomy.ErrInvalid
+	case errors.Is(err, audit.ErrCriticalConflict):
+		return autonomy.ErrConflict
+	default:
+		return autonomy.ErrUnavailable
 	}
 }
 
