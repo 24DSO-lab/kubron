@@ -1,19 +1,19 @@
-# 05 — Trigger Production Activation and Acceptance
+# 05 — Production activation и приёмка Trigger
 
-Complete production readiness of the existing Trigger ingress, durable Inbox and worker. Do not rewrite them.
+Завершить production readiness уже существующих Trigger ingress, durable Inbox и worker. Не переписывать их.
 
-1. Inspect Trigger README, ingress, PostgreSQL store, worker, AutonomousService and current production composition.
-2. Verify Source registry → ingress → durable Inbox → worker → ReceiptProcessor wiring.
-3. Prove ingress and worker share the intended PostgreSQL store and transaction boundaries.
-4. Resolve Source, ServicePrincipal, Mapping and Target facts only from trusted server-side sources.
-5. Require explicit Organization-to-ServicePrincipal configuration.
-6. Worker must not possess Runner/Action-adapter capability and must not execute Kubernetes Actions itself.
-7. Plan creation must use AutonomousService and retain complete provenance, revision and fencing evidence.
-8. Verify receipt processing and Plan commit idempotency, lease/fencing and transaction semantics.
-9. Enable worker only when all required dependencies and configuration are present; missing dependencies fail closed with an observable disabled reason.
-10. Until #04 is accepted and implemented, positive mutating execution remains blocked. Keep production Action allowlist empty.
-11. Add metrics, diagnostics and safe recovery after restart.
+1. Изучить Trigger README, ingress, PostgreSQL store, worker, AutonomousService и текущую production composition.
+2. Проверить wiring Source registry → ingress → durable Inbox → worker → ReceiptProcessor.
+3. Доказать, что ingress и worker используют предусмотренный PostgreSQL store и согласованные транзакционные границы.
+4. Получать Source, ServicePrincipal, Mapping и Target facts только из доверенных серверных источников.
+5. Требовать явную Organization-to-ServicePrincipal configuration.
+6. Worker не должен иметь Runner/Action-adapter capability и не должен самостоятельно выполнять Kubernetes Actions.
+7. Создание Plan должно идти через AutonomousService и сохранять полный provenance, revision и fencing evidence.
+8. Проверить idempotency обработки receipt и Plan commit, lease/fencing и транзакционную семантику.
+9. Включать worker только при наличии всех обязательных зависимостей и конфигурации. Отсутствующие зависимости должны приводить к fail-closed с наблюдаемой причиной отключения.
+10. Пока #04 не принят и не реализован, положительное mutating execution остаётся заблокированным. Production Action allowlist оставить пустым.
+11. Добавить метрики, диагностику и безопасное восстановление после перезапуска.
 
-Tests: full ingress-to-receipt path, duplicate/conflicting digest, invalid signature, revoked Source, expiry, lease takeover, worker crash, commit ambiguity, repeated processing, missing config/facts and revocation during processing. Prove denial does not create an executable Run.
+Тесты: полный путь ingress-to-receipt, duplicate/conflicting digest, invalid signature, отозванный Source, expiry, lease takeover, падение worker, неоднозначный commit, повторная обработка, отсутствие config/facts и отзыв во время обработки. Доказать, что отказ не создаёт исполняемый Run.
 
-Deliver production-readiness evidence and fixes, distinguishing verified behavior from disabled-by-design behavior.
+Результат: evidence production readiness и необходимые исправления. Чётко разделить проверенное поведение и намеренно отключённые сценарии.
