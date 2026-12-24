@@ -357,8 +357,8 @@ func TestObservationRoutesProjectOnlyAllowlistedDTOFields(t *testing.T) {
 	if config.calls != 3 || config.owner != (autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}) {
 		t.Fatalf("configuration route made unexpected reads/scoped wrong tenant: calls=%d owner=%+v", config.calls, config.owner)
 	}
-	if got := observationRequest(h, http.MethodPost, "/api/autonomy/configuration", "admin").Code; got != http.StatusMethodNotAllowed {
-		t.Fatalf("configuration mutation route exists: POST returned %d", got)
+	if got := observationRequest(h, http.MethodPost, "/api/autonomy/configuration", "admin").Code; got != http.StatusServiceUnavailable {
+		t.Fatalf("configuration mutation fails closed without write dependencies: POST returned %d", got)
 	}
 }
 

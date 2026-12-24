@@ -180,15 +180,17 @@ func autonomyConstraintsView(v autonomy.Constraints) autonomyConstraintsDTO {
 		ModeCeiling: v.ModeCeiling, MaxRisk: v.MaxRisk,
 		RequiredApprovals:   append([]string{}, v.RequiredApprovals...),
 		RequireVerification: v.RequireVerification, RequireRecovery: v.RequireRecovery, RequireAudit: v.RequireAudit,
-		AllowedActions:     make([]autonomyActionDTO, 0, len(v.AllowedActions)),
 		DeniedActions:      make([]autonomyActionDTO, 0, len(v.DeniedActions)),
 		Budgets:            make([]autonomyLegacyBudgetDTO, 0, len(v.Budgets)),
 		BudgetRules:        make([]autonomyBudgetRuleDTO, 0, len(v.BudgetRules)),
 		AllowedTimeWindows: make([]autonomyLegacyWindowDTO, 0, len(v.AllowedTimeWindows)),
 		TimeWindowRules:    make([]autonomyTimeWindowRuleDTO, 0, len(v.TimeWindowRules)),
 	}
-	for _, a := range v.AllowedActions {
-		out.AllowedActions = append(out.AllowedActions, autonomyActionDTO{ID: a.ID, Version: a.Version})
+	if v.AllowedActions != nil {
+		out.AllowedActions = make([]autonomyActionDTO, 0, len(v.AllowedActions))
+		for _, a := range v.AllowedActions {
+			out.AllowedActions = append(out.AllowedActions, autonomyActionDTO{ID: a.ID, Version: a.Version})
+		}
 	}
 	for _, a := range v.DeniedActions {
 		out.DeniedActions = append(out.DeniedActions, autonomyActionDTO{ID: a.ID, Version: a.Version})

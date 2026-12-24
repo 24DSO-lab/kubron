@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -452,5 +453,72 @@ func TestNoBypassOfTheAutonomyService(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+type commandIDs string
+
+func (g commandIDs) NewID(prefix string) (string, error) { return prefix + string(g), nil }
+
+func TestAutonomyServiceSameKeyRetriesAreIdempotentAcrossLifecycle(t *testing.T) {
+	ctx := context.Background()
+	repos := newAutonomy(t)
+	rec := newRecorder(t)
+	at := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return at }
+	makeService := func(key commandIDs) *autonomy.Service {
+		t.Helper()
+		audited, err := newAuditedAutonomyReposWithIDsAndClock(repos, rec, key, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc, err := autonomy.NewService(autonomy.Deps{Repos: audited, Reader: repos, Access: autonomyAccess{base: webAccess()}, Clock: clock, IDs: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	actor := auUser("orgadmin")
+	input := autonomy.PolicyInput{Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: "org-1"}, Constraints: autonomy.Constraints{ModeCeiling: autonomy.Observe}}
+	create := makeService("create-command")
+	first, err := create.CreatePolicy(ctx, actor, auOrg1, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := create.CreatePolicy(ctx, actor, auOrg1, input)
+	if err != nil || replayed.ID != first.ID || replayed.Revision != first.Revision {
+		t.Fatalf("create replay = %+v, %v", replayed, err)
+	}
+	changedCreate := input
+	changedCreate.Constraints.MaxRisk = 1
+	if _, err := create.CreatePolicy(ctx, actor, auOrg1, changedCreate); !errors.Is(err, autonomy.ErrConflict) {
+		t.Fatalf("same key with changed create payload = %v, want conflict", err)
+	}
+
+	updatedInput := input
+	updatedInput.Constraints.MaxRisk = 50
+	update := makeService("update-command")
+	firstUpdate, err := update.UpdatePolicy(ctx, actor, auOrg1, first.ID, 1, updatedInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayedUpdate, err := update.UpdatePolicy(ctx, actor, auOrg1, first.ID, 1, updatedInput)
+	if err != nil || replayedUpdate.Revision != firstUpdate.Revision {
+		t.Fatalf("update replay = %+v, %v", replayedUpdate, err)
+	}
+	changedUpdate := updatedInput
+	changedUpdate.Constraints.MaxRisk = 51
+	if _, err := update.UpdatePolicy(ctx, actor, auOrg1, first.ID, 1, changedUpdate); !errors.Is(err, autonomy.ErrConflict) {
+		t.Fatalf("same key with changed update payload = %v, want conflict", err)
+	}
+
+	deactivate := makeService("deactivate-command")
+	firstDeactivation, err := deactivate.DeactivatePolicy(ctx, actor, auOrg1, first.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayedDeactivation, err := deactivate.DeactivatePolicy(ctx, actor, auOrg1, first.ID, 2)
+	if err != nil || replayedDeactivation.Revision != firstDeactivation.Revision || replayedDeactivation.Lifecycle != autonomy.Deactivated {
+		t.Fatalf("deactivate replay = %+v, %v", replayedDeactivation, err)
 	}
 }

@@ -116,6 +116,21 @@ type CriticalOutcome struct {
 	CompletedAt      time.Time
 }
 
+// criticalRequestDigestKey carries the canonical command digest across domain and repository layers.
+type criticalRequestDigestKey struct{}
+
+// WithCriticalRequestDigest binds a canonical command digest to the current mutation context.
+// The digest is stored in CriticalIntent; the command payload itself is never persisted.
+func WithCriticalRequestDigest(ctx context.Context, digest string) context.Context {
+	return context.WithValue(ctx, criticalRequestDigestKey{}, digest)
+}
+
+// CriticalRequestDigest returns the canonical command digest, when supplied by a trusted API boundary.
+func CriticalRequestDigest(ctx context.Context) (string, bool) {
+	digest, ok := ctx.Value(criticalRequestDigestKey{}).(string)
+	return digest, ok && len(digest) == 64
+}
+
 // CriticalIntentReader provides optional tenant-scoped lookup for workflows that must
 // reconcile a previously written intent before retrying a mutation.
 type CriticalIntentReader interface {

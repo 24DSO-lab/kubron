@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -81,6 +82,10 @@ func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err 
 		return nil, err
 	}
 	sum := sha256.Sum256(raw)
+	requestDigest := hex.EncodeToString(sum[:])
+	if supplied, ok := audit.CriticalRequestDigest(ctx); ok {
+		requestDigest = supplied
+	}
 	eventID, err := w.newID("ev-")
 	if err != nil {
 		return nil, err
@@ -90,7 +95,7 @@ func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err 
 		return nil, err
 	}
 	in := audit.CriticalIntent{
-		EventID: eventID, MutationID: mutationID, RequestDigest: hex.EncodeToString(sum[:]),
+		EventID: eventID, MutationID: mutationID, RequestDigest: requestDigest,
 		ActorKind: m.actorKind, ActorID: m.actorID, OrgID: m.orgID, TeamID: m.teamID,
 		Action: m.action, ResourceType: m.resourceType, ResourceID: m.resourceID,
 		ExpectedRevision: m.expected, OccurredAt: w.now(),
@@ -245,15 +250,27 @@ func mapTargetAuditErr(err error) error {
 
 type auditedAutonomy struct {
 	autonomyRepos
-	w criticalWriter
+	w          criticalWriter
+	idempotent bool
 }
 
 // newAuditedAutonomyRepos оборачивает репозитории Autonomy критичным аудитом мутаций Policy/Profile/Binding.
 func newAuditedAutonomyRepos(inner autonomyRepos, rec audit.CriticalRecorder) (autonomyRepos, error) {
+	return newAuditedAutonomyReposWithIDsAndClock(inner, rec, nil, nil)
+}
+
+func newAuditedAutonomyReposWithIDsAndClock(inner autonomyRepos, rec audit.CriticalRecorder, ids autonomy.IDGenerator, clock func() time.Time) (autonomyRepos, error) {
 	if inner == nil || rec == nil {
 		return nil, autonomy.ErrUnavailable
 	}
-	return auditedAutonomy{autonomyRepos: inner, w: newCriticalWriter(rec)}, nil
+	writer := newCriticalWriter(rec)
+	if ids != nil {
+		writer.newID = ids.NewID
+	}
+	if clock != nil {
+		writer.now = clock
+	}
+	return auditedAutonomy{autonomyRepos: inner, w: writer, idempotent: ids != nil}, nil
 }
 
 func autonomyIntent(o autonomy.OwnerScope, actorKind, actorID, action, resourceType, id string, expected uint64, request any) mutation {
@@ -264,10 +281,38 @@ func autonomyIntent(o autonomy.OwnerScope, actorKind, actorID, action, resourceT
 }
 
 func mapAutonomyAuditErr(err error) error {
-	if errors.Is(err, audit.ErrCriticalInvalid) {
+	switch {
+	case errors.Is(err, audit.ErrCriticalInvalid):
 		return autonomy.ErrInvalid
+	case errors.Is(err, audit.ErrCriticalConflict):
+		return autonomy.ErrConflict
+	default:
+		return autonomy.ErrUnavailable
 	}
-	return autonomy.ErrUnavailable
+}
+
+func normalizeAutonomyProvenance(p autonomy.Provenance) autonomy.Provenance {
+	p.CreatedAt = p.CreatedAt.UTC().Round(0)
+	p.UpdatedAt = p.UpdatedAt.UTC().Round(0)
+	return p
+}
+
+func sameAutonomyPolicy(a, b autonomy.Policy) bool {
+	a.Provenance = normalizeAutonomyProvenance(a.Provenance)
+	b.Provenance = normalizeAutonomyProvenance(b.Provenance)
+	return reflect.DeepEqual(a, b)
+}
+
+func sameAutonomyProfile(a, b autonomy.Profile) bool {
+	a.Provenance = normalizeAutonomyProvenance(a.Provenance)
+	b.Provenance = normalizeAutonomyProvenance(b.Provenance)
+	return reflect.DeepEqual(a, b)
+}
+
+func sameAutonomyBinding(a, b autonomy.Binding) bool {
+	a.Provenance = normalizeAutonomyProvenance(a.Provenance)
+	b.Provenance = normalizeAutonomyProvenance(b.Provenance)
+	return reflect.DeepEqual(a, b)
 }
 
 // Policy
@@ -278,6 +323,11 @@ func (a auditedAutonomy) CreatePolicy(ctx context.Context, v autonomy.Policy) er
 		return mapAutonomyAuditErr(err)
 	}
 	err = a.autonomyRepos.CreatePolicy(ctx, v)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetPolicy(ctx, v.Owner, v.ID); readErr == nil && sameAutonomyPolicy(current, v) {
+			err = nil
+		}
+	}
 	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
@@ -288,6 +338,11 @@ func (a auditedAutonomy) UpdatePolicy(ctx context.Context, o autonomy.OwnerScope
 		return autonomy.Policy{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.autonomyRepos.UpdatePolicy(ctx, o, id, expected, next)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetPolicy(ctx, o, id); readErr == nil && sameAutonomyPolicy(current, next) {
+			out, err = current, nil
+		}
+	}
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -297,6 +352,11 @@ func (a auditedAutonomy) DeactivatePolicy(ctx context.Context, o autonomy.OwnerS
 		return autonomy.Policy{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.autonomyRepos.DeactivatePolicy(ctx, o, id, expected, meta)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetPolicy(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
+			out, err = current, nil
+		}
+	}
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -308,6 +368,11 @@ func (a auditedAutonomy) CreateProfile(ctx context.Context, v autonomy.Profile) 
 		return mapAutonomyAuditErr(err)
 	}
 	err = a.autonomyRepos.CreateProfile(ctx, v)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetProfile(ctx, v.Owner, v.ID); readErr == nil && sameAutonomyProfile(current, v) {
+			err = nil
+		}
+	}
 	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
@@ -318,6 +383,11 @@ func (a auditedAutonomy) UpdateProfile(ctx context.Context, o autonomy.OwnerScop
 		return autonomy.Profile{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.autonomyRepos.UpdateProfile(ctx, o, id, expected, next)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetProfile(ctx, o, id); readErr == nil && sameAutonomyProfile(current, next) {
+			out, err = current, nil
+		}
+	}
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -327,6 +397,11 @@ func (a auditedAutonomy) DeactivateProfile(ctx context.Context, o autonomy.Owner
 		return autonomy.Profile{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.autonomyRepos.DeactivateProfile(ctx, o, id, expected, meta)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetProfile(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
+			out, err = current, nil
+		}
+	}
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -338,6 +413,11 @@ func (a auditedAutonomy) CreateBinding(ctx context.Context, v autonomy.Binding) 
 		return mapAutonomyAuditErr(err)
 	}
 	err = a.autonomyRepos.CreateBinding(ctx, v)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetBinding(ctx, v.Owner, v.ID); readErr == nil && sameAutonomyBinding(current, v) {
+			err = nil
+		}
+	}
 	_, err = settle(finish, struct{}{}, err, v.Revision)
 	return err
 }
@@ -348,6 +428,11 @@ func (a auditedAutonomy) UpdateBinding(ctx context.Context, o autonomy.OwnerScop
 		return autonomy.Binding{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.autonomyRepos.UpdateBinding(ctx, o, id, expected, next)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetBinding(ctx, o, id); readErr == nil && sameAutonomyBinding(current, next) {
+			out, err = current, nil
+		}
+	}
 	return settle(finish, out, err, out.Revision)
 }
 
@@ -357,5 +442,10 @@ func (a auditedAutonomy) DeactivateBinding(ctx context.Context, o autonomy.Owner
 		return autonomy.Binding{}, mapAutonomyAuditErr(err)
 	}
 	out, err := a.autonomyRepos.DeactivateBinding(ctx, o, id, expected, meta)
+	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
+		if current, readErr := a.GetBinding(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
+			out, err = current, nil
+		}
+	}
 	return settle(finish, out, err, out.Revision)
 }
