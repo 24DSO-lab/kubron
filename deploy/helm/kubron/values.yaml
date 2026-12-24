@@ -71,10 +71,10 @@ setup:
 # ── Настройки сервера (ConfigMap → переменные окружения, config.go) ──────────
 kubron:
   # Доверять X-Forwarded-Proto обратного прокси: cookie получает Secure (KUBRON_TRUST_PROXY).
-  # null — автоматически: включается, если включён ingress с TLS. true/false — явно (например,
-  # если TLS завершает балансировщик перед Service без ingress). Включайте только когда под
-  # доступен лишь через прокси (см. networkPolicy.ingress).
-  trustProxy: null
+  # По умолчанию включено для Helm-развёртываний за TLS-прокси. Выключайте (false), если запросы
+  # могут приходить к Service/Pod напрямую в обход доверенного прокси. При необходимости ограничьте
+  # входящий трафик через networkPolicy.ingress.from. null сохраняет авто-режим (Ingress с TLS).
+  trustProxy: true
   # Пауза между SIGTERM и закрытием соединений (KUBRON_DRAIN_DELAY): балансировщик успевает снять реплику.
   # Меньше terminationGracePeriodSeconds минус 10 с; "0" — без паузы.
   drainDelay: 5s
