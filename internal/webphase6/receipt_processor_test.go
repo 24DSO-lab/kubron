@@ -61,6 +61,18 @@ func TestNewAutonomousReceiptProcessorRequiresEveryService(t *testing.T) {
 			}
 		})
 	}
+	var nilPlan *processorPlanCapture
+	if _, err := NewAutonomousReceiptProcessor(nilPlan, processorRunStub{}, validVerifier); !errors.Is(err, trigger.ErrInvalid) {
+		t.Fatalf("typed-nil Plan service must be rejected, got %v", err)
+	}
+	var nilRun *processorRunCapture
+	if _, err := NewAutonomousReceiptProcessor(processorPlanStub{}, nilRun, validVerifier); !errors.Is(err, trigger.ErrInvalid) {
+		t.Fatalf("typed-nil Run service must be rejected, got %v", err)
+	}
+	var nilVerifier *receiptProcessorVerifierStub
+	if _, err := NewAutonomousReceiptProcessor(processorPlanStub{}, processorRunStub{}, nilVerifier); !errors.Is(err, trigger.ErrInvalid) {
+		t.Fatalf("typed-nil verifier must be rejected, got %v", err)
+	}
 }
 
 func TestAutonomousReceiptProcessorRejectsUntrustedEmptyContextBeforeServices(t *testing.T) {
@@ -170,6 +182,11 @@ func TestAutonomousReceiptProcessorRejectsInvalidCommittedPlanBeforeRun(t *testi
 	}
 	if _, err := service.ProcessReceipt(context.Background(), processing); err == nil {
 		t.Fatal("expected invalid committed Plan to fail closed")
+	} else {
+		var permanent *trigger.PermanentError
+		if !errors.As(err, &permanent) {
+			t.Fatalf("invalid committed Plan must reject permanently, got %v", err)
+		}
 	}
 	if !verifier.called || plans.calls != 1 || runs.calls != 0 {
 		t.Fatalf("invalid Plan crossed Run boundary: verifier=%+v planCalls=%d runCalls=%d", verifier, plans.calls, runs.calls)
@@ -200,9 +217,107 @@ func TestAutonomousReceiptProcessorRejectsPlanForDifferentReceiptBeforeRun(t *te
 	}
 	if _, err := service.ProcessReceipt(context.Background(), processing); err == nil {
 		t.Fatal("expected Plan bound to another receipt to fail closed")
+	} else {
+		var permanent *trigger.PermanentError
+		if !errors.As(err, &permanent) {
+			t.Fatalf("foreign receipt Plan must reject permanently, got %v", err)
+		}
 	}
 	if plans.calls != 1 || runs.calls != 0 {
 		t.Fatalf("foreign receipt Plan crossed Run boundary: planCalls=%d runCalls=%d", plans.calls, runs.calls)
+	}
+}
+
+func TestAutonomousReceiptProcessorRejectsMismatchedCommittedProvenanceBeforeRun(t *testing.T) {
+	processing := autonomousTargetProcessing(t, "production")
+	receipt := processing.Receipt()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
+	processor := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: "processor-1", Revision: 3}
+	facts := run.AutonomousProcessingFacts{
+		Owner:     run.OwnerScope{Kind: owner.Kind, OrganizationID: owner.OrganizationID},
+		TriggerID: receipt.TriggerID, SourceID: receipt.SourceID, SourceType: receipt.SourceType,
+		SourceEnabled: true, SourceRevision: receipt.SourceRevision, MappingDigest: processing.MappingDigest(),
+		ReceiptID: receipt.ID, ReceiptDigest: mustReceiptDigest(t, receipt), ReceiptState: string(trigger.ReceiptProcessing),
+		FencingEpoch: receipt.FencingEpoch, Processor: processor, ProcessorAuthorized: true,
+	}
+	cases := []struct {
+		name   string
+		mutate func(*plan.AutonomousProvenance)
+	}{
+		{name: "mapping digest", mutate: func(a *plan.AutonomousProvenance) { a.Source.MappingDigest = plan.Digest([]byte("other mapping")) }},
+		{name: "receipt digest", mutate: func(a *plan.AutonomousProvenance) { a.Receipt.Digest = plan.Digest([]byte("other receipt")) }},
+		{name: "fencing epoch", mutate: func(a *plan.AutonomousProvenance) { a.Receipt.FencingEpoch++ }},
+		{name: "trigger correlation", mutate: func(a *plan.AutonomousProvenance) { a.Trigger.CorrelationID = "other-correlation" }},
+		{name: "event version", mutate: func(a *plan.AutonomousProvenance) { a.Trigger.EventVersion++ }},
+		{name: "observed time", mutate: func(a *plan.AutonomousProvenance) { a.Trigger.ObservedAt = a.Trigger.ObservedAt.Add(time.Second) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			committed := receiptProcessorPlan(t, receipt, processing.MappingDigest(), processor, owner)
+			tc.mutate(committed.Payload.Autonomous)
+			digest, err := plan.PayloadDigest(committed.Payload)
+			if err != nil {
+				t.Fatalf("digest altered Plan fixture: %v", err)
+			}
+			committed.Digest = digest
+			if err := committed.Validate(); err != nil {
+				t.Fatalf("test fixture must remain a valid committed Plan: %v", err)
+			}
+			verifier := &receiptProcessorVerifierStub{facts: facts}
+			plans := &processorPlanCapture{plan: committed}
+			runs := &processorRunCapture{}
+			service, err := NewAutonomousReceiptProcessor(plans, runs, verifier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.ProcessReceipt(context.Background(), processing); err == nil {
+				t.Fatal("expected mismatched committed provenance to fail closed")
+			} else {
+				var permanent *trigger.PermanentError
+				if !errors.As(err, &permanent) {
+					t.Fatalf("mismatched committed provenance must reject permanently, got %v", err)
+				}
+			}
+			if plans.calls != 1 || runs.calls != 0 {
+				t.Fatalf("mismatched Plan provenance crossed Run boundary: planCalls=%d runCalls=%d", plans.calls, runs.calls)
+			}
+		})
+	}
+}
+
+func TestAutonomousReceiptProcessorReplaysPlanAcrossReceiptReclaim(t *testing.T) {
+	processing := autonomousTargetProcessingAtEpoch(t, "production", "trigger-1", 2)
+	receipt := processing.Receipt()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
+	processor := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: "processor-1", Revision: 3}
+	committed := receiptProcessorPlan(t, receipt, processing.MappingDigest(), processor, owner)
+	committed.Payload.Autonomous.Receipt.FencingEpoch = 1
+	digest, err := plan.PayloadDigest(committed.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed.Digest = digest
+	if err := committed.Validate(); err != nil {
+		t.Fatalf("fixture replay Plan invalid: %v", err)
+	}
+	runReceipt := receiptProcessorRun(t, committed, owner)
+	facts := run.AutonomousProcessingFacts{
+		Owner:     run.OwnerScope{Kind: owner.Kind, OrganizationID: owner.OrganizationID},
+		TriggerID: receipt.TriggerID, SourceID: receipt.SourceID, SourceType: receipt.SourceType,
+		SourceEnabled: true, SourceRevision: receipt.SourceRevision, MappingDigest: processing.MappingDigest(),
+		ReceiptID: receipt.ID, ReceiptDigest: mustReceiptDigest(t, receipt), ReceiptState: string(trigger.ReceiptProcessing),
+		FencingEpoch: receipt.FencingEpoch, Processor: processor, ProcessorAuthorized: true,
+	}
+	verifier := &receiptProcessorVerifierStub{facts: facts}
+	plans := &processorPlanCapture{plan: committed}
+	runs := &processorRunCapture{receipt: runReceipt}
+	service, err := NewAutonomousReceiptProcessor(plans, runs, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoff, err := service.ProcessReceipt(context.Background(), processing)
+	if err != nil || handoff.Validate() != nil || handoff.PlanID != committed.ID {
+		t.Fatalf("reclaimed receipt did not reuse its immutable Plan: handoff=%+v err=%v", handoff, err)
 	}
 }
 
@@ -354,6 +469,11 @@ func TestAutonomousReceiptProcessorRejectsInvalidRunReceipt(t *testing.T) {
 	}
 	if handoff, err := service.ProcessReceipt(context.Background(), processing); err == nil || handoff.Validate() == nil {
 		t.Fatalf("invalid Run receipt produced a handoff: %+v, %v", handoff, err)
+	} else {
+		var permanent *trigger.PermanentError
+		if !errors.As(err, &permanent) {
+			t.Fatalf("invalid Run receipt must reject permanently, got %v", err)
+		}
 	}
 	if plans.calls != 1 || runs.calls != 1 {
 		t.Fatalf("invalid Run receipt call counts: plan=%d run=%d", plans.calls, runs.calls)

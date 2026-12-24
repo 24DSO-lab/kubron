@@ -14,9 +14,12 @@ import { ERROR_CODES, hasErrorCode, normalizeError } from './apiError'
 
 type AppApi = typeof import('../../wailsjs/go/main/App')
 
-/** Имена методов Go-приложения, доступные из фронтенда */
+/** Имена методов Go-приложения, доступные из фронтенда.
+ * Биндинг каждой функции принимает один аргумент — массив параметров.
+ * Оставляем требование «функция → Promise», не сужаем тип результата,
+ * чтобы не выпали методы с Promise<any>/Promise<void> из фильтра. */
 export type AppMethod = {
-  [K in keyof AppApi]: AppApi[K] extends (...args: unknown[]) => Promise<unknown> ? K : never
+  [K in keyof AppApi]: AppApi[K] extends (...args: any[]) => Promise<unknown> ? K : never
 }[keyof AppApi]
 
 /** Методы, для которых «нет сессии» — штатный ответ (до входа), а не признак истёкшей сессии */
@@ -41,9 +44,12 @@ export async function setSetupToken(token: string): Promise<void> {
 
 export async function callApp<K extends AppMethod>(
   fn: K,
-  ...args: Parameters<AppApi[K]>
+  ...args: unknown[]
 ): Promise<Awaited<ReturnType<AppApi[K]>>> {
   try {
+    // Сгенерированные биндинги Wails принимают один аргумент — массив параметров
+    // (так же, как веб-транспорт шлёт JSON-массив в теле POST /api/rpc/{method}).
+    // Упаковываем отдельные аргументы в массив, чтобы не править сотни вызовов.
     return await invoke(String(fn), args) as Awaited<ReturnType<AppApi[K]>>
   } catch (e) {
     // Решения — по коду ошибки, не по тексту (ADR-0059). Десктоп: код приходит в конверте, разбираем его здесь.
@@ -63,5 +69,6 @@ async function invoke(fn: string, args: unknown[]): Promise<unknown> {
   if (typeof app[fn] !== 'function') {
     throw new Error(`${fn} is not available in the Go bindings`)
   }
-  return (app[fn] as (...args: unknown[]) => Promise<unknown>)(...args)
+  // Биндинг ожидает один аргумент — массив параметров
+  return (app[fn] as (args: unknown[]) => Promise<unknown>)(args)
 }

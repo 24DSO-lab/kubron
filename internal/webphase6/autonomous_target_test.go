@@ -120,6 +120,11 @@ func autonomousTargetProcessing(t *testing.T, reference string, triggerIDs ...st
 	if len(triggerIDs) > 0 {
 		triggerID = triggerIDs[0]
 	}
+	return autonomousTargetProcessingAtEpoch(t, reference, triggerID, 1)
+}
+
+func autonomousTargetProcessingAtEpoch(t *testing.T, reference, triggerID string, fencingEpoch uint64) trigger.ProcessingContext {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	pub, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -181,6 +186,12 @@ func autonomousTargetProcessing(t *testing.T, reference string, triggerIDs ...st
 	claimed, err := inbox.Claim(context.Background(), source.OrganizationID, source.ID, envelope.TriggerID, "worker-1", time.Minute)
 	if err != nil {
 		t.Fatalf("claim trigger: %v", err)
+	}
+	for claimed.FencingEpoch < fencingEpoch {
+		claimed, err = inbox.Claim(context.Background(), source.OrganizationID, source.ID, envelope.TriggerID, "worker-reclaimed", time.Minute)
+		if err != nil {
+			t.Fatalf("reclaim trigger at epoch %d: %v", fencingEpoch, err)
+		}
 	}
 	processing, err := ingress.ProcessingContext(context.Background(), claimed)
 	if err != nil {

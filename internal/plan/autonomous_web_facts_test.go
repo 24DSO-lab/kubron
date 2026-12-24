@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -86,6 +87,35 @@ func (autonomousIdentityClusterOwner) ResolveClusterOwner(_ context.Context, clu
 type autonomousGrantEvaluator struct {
 	granted   bool
 	principal identity.PrincipalRef
+}
+
+func TestBuiltinCatalogHasNoCurrentlyAdmissibleAutonomousAction(t *testing.T) {
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		operation  string
+		action     string
+		execution  actioncatalog.ExecutionClass
+		permission string
+	}{
+		{operation: "incident.investigate", action: "incident.open", execution: actioncatalog.ExecutionPlanning, permission: "read"},
+		{operation: "kubernetes.deployment.scale", action: "kubernetes.deployment.scale", execution: actioncatalog.ExecutionMutating, permission: "operate"},
+	}
+	for _, tc := range cases {
+		facts, err := catalog.ActionFacts(actioncatalog.Ref{ID: tc.operation, Version: 1}, actioncatalog.Ref{ID: tc.action, Version: 1})
+		if err != nil {
+			t.Fatalf("resolve built-in Action %s: %v", tc.action, err)
+		}
+		if facts.Execution != tc.execution || len(facts.RequiredLocalPermissions) != 1 || facts.RequiredLocalPermissions[0] != tc.permission {
+			t.Fatalf("built-in Action contract changed unexpectedly for %s: execution=%s localPermissions=%v",
+				tc.action, facts.Execution, facts.RequiredLocalPermissions)
+		}
+		if facts.Execution == actioncatalog.ExecutionMutating && len(facts.RequiredLocalPermissions) == 0 {
+			t.Fatalf("%s unexpectedly became eligible for autonomous facts without a reviewed local-permission contract", tc.action)
+		}
+	}
 }
 
 func (e *autonomousGrantEvaluator) EvaluateKubronGrant(_ context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {

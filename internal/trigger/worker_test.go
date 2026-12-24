@@ -60,6 +60,35 @@ func TestWorkerSeparatesShortClaimPhaseFromReceiptHandoff(t *testing.T) {
 	}
 }
 
+func TestWorkerRejectsTypedNilDependencies(t *testing.T) {
+	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
+	valid := Worker{Ingress: ingress, Pending: inbox, Processor: receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
+		return Handoff{}, nil
+	}), WorkerID: "worker-a", Lease: time.Minute, BatchSize: 1}
+	var nilInbox *testInbox
+	var nilRegistry *testRegistry
+	var nilProcessor receiptProcessorFunc
+	cases := []struct {
+		name  string
+		setup func(*Worker)
+	}{
+		{name: "inbox", setup: func(w *Worker) { w.Ingress.Inbox = nilInbox }},
+		{name: "registry", setup: func(w *Worker) { w.Ingress.Registry = nilRegistry }},
+		{name: "pending inbox", setup: func(w *Worker) { w.Pending = nilInbox }},
+		{name: "receipt processor", setup: func(w *Worker) { w.Processor = nilProcessor }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := valid
+			worker.Ingress = &Ingress{Registry: ingress.Registry, Inbox: ingress.Inbox}
+			tc.setup(&worker)
+			if err := worker.Validate(); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("typed-nil dependency validation = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
+
 func TestWorkerStaleHandoffCannotOverwriteReclaimedReceipt(t *testing.T) {
 	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
 	first := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 10,
