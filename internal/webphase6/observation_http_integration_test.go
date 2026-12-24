@@ -5,6 +5,7 @@ package webphase6
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -144,6 +145,61 @@ func observationRequest(h *HTTPHandler, method, path, token string) *httptest.Re
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestRunsRouterRegistrationThroughServerNewHandler(t *testing.T) {
+	runs := &observationRuns{run: observationRun(t, "run-1", runDomain.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"})}
+	phase6 := observationHandler(t, runs, &observationConfiguration{}, observationUsers(), observationAuthenticator{users: map[string]string{"admin": "admin-1"}})
+	dispatcher, err := server.NewDispatcher(struct{}{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.NewHandler(dispatcher, nil, nil, server.WithPhase6Handler(phase6))
+	request := func(method, path, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "https://kubron.example.test"+path, nil)
+		req.TLS = &tls.ConnectionState{}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, path := range []string{"/api/runs", "/api/runs/run-1", "/api/runs/run-1/steps"} {
+		rec := request(http.MethodGet, path, "admin")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s through NewHandler returned %d: %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if runs.runCalls != 2 || runs.stepCalls != 1 {
+		t.Fatalf("router did not reach run readers: list/get calls=%d, step calls=%d", runs.runCalls, runs.stepCalls)
+	}
+
+	before := runs.runCalls + runs.stepCalls
+	if rec := request(http.MethodGet, "/api/runs", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET returned %d, want 401", rec.Code)
+	}
+	if got := runs.runCalls + runs.stepCalls; got != before {
+		t.Fatalf("unauthenticated request reached data reader: calls changed from %d to %d", before, got)
+	}
+	for _, path := range []string{"/api/runs", "/api/runs/run-1", "/api/runs/run-1/steps"} {
+		if rec := request(http.MethodPost, path, "admin"); rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("POST %s returned %d, want 405", path, rec.Code)
+		}
+	}
+	if rec := request(http.MethodGet, "/api/unknown-endpoint", "admin"); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown API route returned %d, want 404", rec.Code)
+	}
+	withoutPhase6 := server.NewHandler(dispatcher, nil, nil)
+	for _, path := range []string{"/api/runs", "/api/runs/"} {
+		req := httptest.NewRequest(http.MethodGet, "https://kubron.example.test"+path, nil)
+		rec := httptest.NewRecorder()
+		withoutPhase6.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s without phase6 handler returned %d, want 404", path, rec.Code)
+		}
+	}
 }
 
 func observationRun(t *testing.T, id string, owner runDomain.OwnerScope) runDomain.Run {
