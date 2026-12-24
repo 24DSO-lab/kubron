@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/pkg/ext"
 )
 
 // runPermissionForAction returns the permission required for each Run RPC.
@@ -84,8 +86,8 @@ func (w webRunAuthorizer) AuthorizeCreateRun(ctx context.Context, requester plan
 	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || requester.Kind != string(identity.ActorUser) {
 		return run.ErrForbidden
 	}
-	user, err := w.app.auth.Current()
-	if err != nil || user == nil || user.ID != requester.ID || user.Disabled || user.MustChangePassword {
+	sessionUser, err := w.app.auth.Current()
+	if err != nil || sessionUser == nil || sessionUser.ID != requester.ID {
 		return run.ErrForbidden
 	}
 	required, err := runPermissionForAction("CreateRun")
@@ -96,30 +98,44 @@ func (w webRunAuthorizer) AuthorizeCreateRun(ctx context.Context, requester plan
 	if !ok || pg == nil || !webRunOwnerScopeMatches(owner, pg.OrgID()) {
 		return run.ErrForbidden
 	}
+	users, err := pg.Users().Load()
+	if err != nil || users == nil {
+		return run.ErrUnavailable
+	}
+	var current ext.UserRecord
+	found := false
+	for _, candidate := range users.Users {
+		if candidate.ID == requester.ID {
+			current, found = candidate, true
+			break
+		}
+	}
+	if !found || current.Disabled || current.MustChangePassword || !auth.Role(current.Role).Valid() {
+		return run.ErrForbidden
+	}
 	switch owner.Kind {
 	case plan.OwnerTeam:
-		member := false
-		for _, teamID := range w.app.auth.TeamsWith(required) {
-			if teamID == owner.TeamID {
-				member = true
-				break
+		members, err := pg.Directory().Members(owner.TeamID)
+		if err != nil {
+			if errors.Is(err, auth.ErrTeamNotFound) {
+				return run.ErrForbidden
+			}
+			return run.ErrUnavailable
+		}
+		for _, member := range members {
+			if member.UserID == requester.ID && member.Role.Has(required) {
+				return nil
 			}
 		}
-		if !member {
-			return run.ErrForbidden
-		}
+		return run.ErrForbidden
 	case plan.OwnerOrganization:
-		// Organization-owned Plans are visible only to Organization Admins.
-		if _, err := w.app.auth.Check(auth.PermUsersManage); err != nil {
+		if !auth.Role(current.Role).Has(auth.PermUsersManage) || owner.OrganizationID != pg.OrgID() {
 			return run.ErrForbidden
 		}
-		if owner.OrganizationID != pg.OrgID() {
-			return run.ErrForbidden
-		}
+		return nil
 	default:
 		return run.ErrForbidden
 	}
-	return nil
 }
 
 // runActionCatalogValidator checks only immutable catalog membership. It is shared by

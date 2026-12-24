@@ -17,7 +17,9 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -600,5 +602,107 @@ func TestRestartRecoversAnInterruptedRunWithoutRepeatingTheAction(t *testing.T) 
 	rrStop(t, second)
 	if n := adapter.dispatches.Load(); n != 1 {
 		t.Fatalf("recovery repeated the Action: %d dispatches", n)
+	}
+}
+
+func TestWebRunAuthorizerRechecksLiveTeamMembershipAndRole(t *testing.T) {
+	pg := rrPostgres(t)
+	a := NewApp(nil)
+	SetStore(a, store.FromPostgres(pg))
+	a.initAuthWith(store.FromPostgres(pg))
+	if a.authErr != nil || a.auth == nil {
+		t.Fatalf("initialize Web auth service: %v", a.authErr)
+	}
+	if _, err := a.auth.Setup("visibility-org-admin", lifecyclePassword); err != nil {
+		t.Fatalf("setup Organization Admin: %v", err)
+	}
+	teamAdminPassword := "visibility-team-admin-password-1"
+	teamUserPassword := "visibility-team-user-password-1"
+	if _, err := a.auth.CreateUser("visibility-team-admin", lifecyclePassword, auth.RoleUser); err != nil {
+		t.Fatalf("create Team Admin principal: %v", err)
+	}
+	if _, err := a.auth.Login(context.Background(), "visibility-team-admin", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.auth.ChangePassword(context.Background(), lifecyclePassword, teamAdminPassword); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.auth.Login(context.Background(), "visibility-org-admin", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.auth.CreateUser("visibility-team-user", lifecyclePassword, auth.RoleUser); err != nil {
+		t.Fatalf("create Team user principal: %v", err)
+	}
+	if _, err := a.auth.Login(context.Background(), "visibility-team-user", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.auth.ChangePassword(context.Background(), lifecyclePassword, teamUserPassword); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.auth.Login(context.Background(), "visibility-team-admin", teamAdminPassword); err != nil {
+		t.Fatal(err)
+	}
+	teamAdmin, err := a.auth.Current()
+	if err != nil || teamAdmin == nil {
+		t.Fatalf("resolve Team Admin: %v", err)
+	}
+	if _, err := a.auth.Login(context.Background(), "visibility-team-user", teamUserPassword); err != nil {
+		t.Fatal(err)
+	}
+	teamUser, err := a.auth.Current()
+	if err != nil || teamUser == nil {
+		t.Fatalf("resolve Team user: %v", err)
+	}
+	team, err := pg.Directory().CreateTeam("Run visibility team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Directory().SetMember(team.ID, teamAdmin.ID, auth.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Directory().SetMember(team.ID, teamUser.ID, auth.RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	owner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: pg.OrgID(), TeamID: team.ID}
+	authorizer := webRunAuthorizer{app: a}
+
+	if _, err := a.auth.Login(context.Background(), "visibility-team-admin", teamAdminPassword); err != nil {
+		t.Fatal(err)
+	}
+	requester := plan.ActorRef{Kind: string(identity.ActorUser), ID: teamAdmin.ID}
+	if err := authorizer.AuthorizeCreateRun(context.Background(), requester, owner, "plan-1"); err != nil {
+		t.Fatalf("current Team Admin membership was denied: %v", err)
+	}
+
+	if _, err := a.auth.Login(context.Background(), "visibility-team-user", teamUserPassword); err != nil {
+		t.Fatal(err)
+	}
+	requester = plan.ActorRef{Kind: string(identity.ActorUser), ID: teamUser.ID}
+	if err := authorizer.AuthorizeCreateRun(context.Background(), requester, owner, "plan-1"); !errors.Is(err, run.ErrForbidden) {
+		t.Fatalf("ordinary Team user gained Run operate permission: %v", err)
+	}
+
+	if _, err := a.auth.Login(context.Background(), "visibility-org-admin", lifecyclePassword); err != nil {
+		t.Fatal(err)
+	}
+	orgAdmin, err := a.auth.Current()
+	if err != nil || orgAdmin == nil {
+		t.Fatalf("resolve Organization Admin: %v", err)
+	}
+	if err := authorizer.AuthorizeCreateRun(context.Background(), plan.ActorRef{Kind: string(identity.ActorUser), ID: orgAdmin.ID}, owner, "plan-1"); !errors.Is(err, run.ErrForbidden) {
+		t.Fatalf("Organization Admin inherited Team Run creation: %v", err)
+	}
+
+	if err := pg.Directory().RemoveMember(team.ID, teamAdmin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.auth.Login(context.Background(), "visibility-team-admin", teamAdminPassword); err != nil {
+		t.Fatal(err)
+	}
+	if err := authorizer.AuthorizeCreateRun(context.Background(), plan.ActorRef{Kind: string(identity.ActorUser), ID: teamAdmin.ID}, owner, "plan-1"); !errors.Is(err, run.ErrForbidden) {
+		t.Fatalf("revoked Team Admin membership retained Run creation: %v", err)
+	}
+	if err := authorizer.AuthorizeCreateRun(context.Background(), plan.ActorRef{Kind: "service_principal", ID: "sp-1"}, owner, "plan-1"); !errors.Is(err, run.ErrForbidden) {
+		t.Fatalf("ServicePrincipal created a user-owned Run: %v", err)
 	}
 }

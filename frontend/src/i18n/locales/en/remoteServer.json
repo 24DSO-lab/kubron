@@ -106,11 +106,11 @@
     "budget": "Budgets and time windows",
     "runs": "Autonomous runs, steps and their provenance",
     "configurationWrites": "Policy, profile, binding, trigger and control changes are not exposed as Desktop write operations.",
-    "teamScopes": "Team-owned configuration and Team-owned Run visibility are not available until the server defines Team membership and owner resolution."
+    "teamScopes": "Team-owned Runs and configuration are shown only to active members of the owning Team. Organization administrators do not inherit Team visibility."
   },
   "runs": {
     "title": "Autonomous runs",
-    "empty": "No runs are available for this organization.",
+    "empty": "No runs are available in your accessible owner scopes.",
     "moreRuns": "Load more runs",
     "viewSteps": "View steps",
     "plan": "Plan",

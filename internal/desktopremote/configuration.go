@@ -303,7 +303,9 @@ func (c AutonomyConfigurationResult) valid() bool {
 	return true
 }
 
-// GetAutonomyConfiguration reads the authenticated Organization's server-owned configuration.
+
+// GetAutonomyConfiguration reads server-owned configuration in the authenticated user's current owner scopes; it is read-only.
+
 func (b *Bridge) GetAutonomyConfiguration(includeDeactivated bool) (AutonomyConfigurationResult, error) {
 	out := AutonomyConfigurationResult{Result: ResultInvalid, Policies: []AutonomyPolicyView{}, Profiles: []AutonomyProfileView{}, Bindings: []AutonomyBindingView{}}
 	query := make(url.Values)

@@ -80,7 +80,7 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 		!identity.ValidID(auditOrganizationID) || auditOrganizationID != pg.OrgID() {
 		return h
 	}
-	access, err := newWebControlsAccess(pg.Users(), pg.OrgID(), store.NewTargetOwnership(store.FromPostgres(pg)), operatorIDs)
+	access, err := newWebControlsAccessWithDirectory(pg.Users(), pg.OrgID(), store.NewTargetOwnership(store.FromPostgres(pg)), operatorIDs, pg.Directory())
 	if err != nil {
 		return h
 	}
@@ -550,7 +550,7 @@ func (h *HTTPHandler) getKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		writeDomainError(w, autonomy.ErrInvalid)
 		return
 	}
-	if err := h.access.AuthorizeKillSwitch(r.Context(), actor, scope, false); err != nil {
+	if err := h.access.AuthorizeKillSwitchRead(r.Context(), actor, scope); err != nil {
 		writeDomainError(w, err)
 		return
 	}
@@ -644,7 +644,7 @@ func (h *HTTPHandler) getRollout(w http.ResponseWriter, r *http.Request, actor a
 		writeDomainError(w, autonomy.ErrInvalid)
 		return
 	}
-	if err := h.access.AuthorizeRollout(r.Context(), actor, scope); err != nil {
+	if err := h.access.AuthorizeRolloutRead(r.Context(), actor, scope); err != nil {
 		writeDomainError(w, err)
 		return
 	}
