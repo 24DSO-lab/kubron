@@ -1,35 +1,35 @@
-# Kubron — unified remaining-work prompts
+# Kubron — единый набор промптов для оставшейся работы
 
-Base branch: `refactor`. These assignments are one dependency-ordered backlog, not phase-specific work.
+Базовая ветка: `refactor`. Задания образуют единый backlog с зависимостями и порядком выполнения, а не отдельные фазовые планы.
 
-## Mandatory rules for every assignment
+## Обязательные правила для каждого задания
 
-- Work in a dedicated branch from the latest `refactor`; never commit directly to `refactor`, rewrite history, or force-push.
-- Inspect current code, ADRs, migrations, tests and production composition before editing. Treat current repository state as source of truth.
-- Preserve fail-closed behavior. Missing, stale, unavailable or ambiguous evidence must deny or require reconciliation, never grant permission.
-- Reuse existing Run Engine, Plan, Authorization, Budget, Critical Audit, Kill Switch, revision-fence and persistence mechanisms. Do not create parallel engines, ledgers, journals or authorization systems.
-- Never treat Kubron local permissions as Kubernetes RBAC, Action Grant as a substitute for another permission, or initiator rights as Execution Identity.
-- Do not enable production mutating Actions or bypass `RequiredLocalPermissions: operate`. Do not change Proposed ADRs to Accepted.
-- Add migrations only when demonstrably necessary; prove upgrade compatibility with retained data.
-- Add appropriate unit, contract, PostgreSQL concurrency/recovery, security and E2E tests. Do not weaken CI.
-- Make ordinary engineering decisions independently. Stop only for a genuine unresolved security or architecture-contract conflict; document the exact conflict and safe options.
-- DCO remains unchanged. Do not rewrite another developer's sign-off.
-- PR must state exact base/head SHA, behavior, tests, migration impact, limitations and any unverified claims.
+- Работать в отдельной ветке от актуального `refactor`. Не коммитить непосредственно в `refactor`, не переписывать историю и не делать force-push.
+- До изменений изучить актуальный код, ADR, миграции, тесты и production composition. Источником истины считать текущее состояние репозитория.
+- Сохранять fail-closed поведение. Отсутствующие, устаревшие, недоступные или неоднозначные доказательства должны приводить к отказу или необходимости reconciliation, но никогда не к выдаче разрешения.
+- Повторно использовать существующие Run Engine, Plan, Authorization, Budget, Critical Audit, Kill Switch, revision fence и механизмы persistence. Не создавать параллельные движки, ledger, журналы аудита или системы авторизации.
+- Не считать локальные разрешения Kubron доказательством Kubernetes RBAC; Action Grant — заменой другого разрешения; права инициатора — Execution Identity.
+- Не включать production mutating Actions и не обходить `RequiredLocalPermissions: operate`. Не переводить Proposed ADR в Accepted.
+- Добавлять миграции только при доказанной необходимости; подтверждать совместимость обновления с сохранением существующих данных.
+- Добавлять необходимые unit, contract, PostgreSQL concurrency/recovery, security и E2E tests. Не ослаблять CI.
+- Обычные инженерные решения принимать самостоятельно. Останавливаться только при реальном неразрешённом противоречии архитектурного или security-контракта; описать точное противоречие и безопасные варианты решения.
+- DCO оставляем без изменений. Не переписывать подписи других разработчиков.
+- В PR указывать точные base/head SHA, реализованное поведение, тесты, влияние миграций, ограничения и все непроверенные утверждения.
 
-## Execution order and dependencies
+## Порядок выполнения и зависимости
 
-1. #01 Desktop Local Scheduler; #02 Desktop Configuration Write; #03 Team Ownership and Visibility may proceed in parallel only with separated ownership of overlapping files/contracts.
-2. #04 Autonomous Local Permission Contract is security-sensitive. #05 Trigger Production Activation may validate ingress/worker and fail-closed behavior in parallel, but positive mutating execution remains blocked until #04 has an accepted contract and implementation.
+1. #01 Desktop Local Scheduler, #02 Desktop Configuration Write и #03 Team Ownership and Visibility можно выполнять параллельно только при разделении ответственности за общие файлы и контракты.
+2. #04 Autonomous Local Permission Contract — security-sensitive задача. #05 Trigger Production Activation можно параллельно использовать для проверки ingress/worker и fail-closed поведения, но положительное mutating execution остаётся заблокированным до принятия контракта и реализации #04.
 3. #06 Parent/Child domain contract → #07 per-cluster Plan/Identity → #08 waves/concurrency → #09 lifecycle/recovery → #10 aggregate observation.
-4. #11 Goal architecture decision must be accepted before #12 Planner or #13 Verification implementation.
-5. #14 integrated acceptance runs after its applicable prerequisites.
+4. Архитектурное решение #11 по Goal должно быть принято до реализации Planner (#12) или Verification (#13).
+5. #14 Integrated Acceptance выполняется после соответствующих зависимых заданий.
 
-Do not hand all assignments to independent developers simultaneously. Start with #01–#03 and one separately reviewed security owner for #04.
+Не передавать все задания независимым разработчикам одновременно. Начать с #01–#03 и отдельно назначить сильного security-разработчика на #04.
 
-## Explicit non-goals
+## Явно исключено из этих заданий
 
-- No daemon or OS service for Desktop scheduling.
-- No second Run Engine or privileged Goal execution path.
-- No automatic rollback of successful clusters after partial cross-cluster failure.
-- No production mutating Action enablement as part of these assignments.
-- OS Vault is considered accepted on Windows, macOS and Linux; do not reopen without a reproducible defect.
+- Никакого daemon или системной службы для Desktop Scheduler.
+- Никакого второго Run Engine и привилегированного пути исполнения Goal.
+- Никакого автоматического rollback успешно выполненных кластеров при частичном сбое cross-cluster операции.
+- Никакого включения production mutating Actions в рамках этих заданий.
+- OS Vault считается принятым на Windows, macOS и Linux; не открывать эту работу повторно без воспроизводимого дефекта.
