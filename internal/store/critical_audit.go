@@ -255,10 +255,6 @@ func newAuditedAutonomyRepos(inner autonomyRepos, rec audit.CriticalRecorder) (a
 	return newAuditedAutonomyReposWithIDsAndClock(inner, rec, nil, nil)
 }
 
-func newAuditedAutonomyReposWithIDs(inner autonomyRepos, rec audit.CriticalRecorder, ids autonomy.IDGenerator) (autonomyRepos, error) {
-	return newAuditedAutonomyReposWithIDsAndClock(inner, rec, ids, nil)
-}
-
 func newAuditedAutonomyReposWithIDsAndClock(inner autonomyRepos, rec audit.CriticalRecorder, ids autonomy.IDGenerator, clock func() time.Time) (autonomyRepos, error) {
 	if inner == nil || rec == nil {
 		return nil, autonomy.ErrUnavailable
@@ -300,7 +296,7 @@ func (a auditedAutonomy) CreatePolicy(ctx context.Context, v autonomy.Policy) er
 	}
 	err = a.autonomyRepos.CreatePolicy(ctx, v)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetPolicy(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
+		if current, readErr := a.GetPolicy(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
 			err = nil
 		}
 	}
@@ -315,7 +311,7 @@ func (a auditedAutonomy) UpdatePolicy(ctx context.Context, o autonomy.OwnerScope
 	}
 	out, err := a.autonomyRepos.UpdatePolicy(ctx, o, id, expected, next)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetPolicy(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
+		if current, readErr := a.GetPolicy(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
 			out, err = current, nil
 		}
 	}
@@ -329,7 +325,7 @@ func (a auditedAutonomy) DeactivatePolicy(ctx context.Context, o autonomy.OwnerS
 	}
 	out, err := a.autonomyRepos.DeactivatePolicy(ctx, o, id, expected, meta)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetPolicy(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
+		if current, readErr := a.GetPolicy(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
 			out, err = current, nil
 		}
 	}
@@ -345,7 +341,7 @@ func (a auditedAutonomy) CreateProfile(ctx context.Context, v autonomy.Profile) 
 	}
 	err = a.autonomyRepos.CreateProfile(ctx, v)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetProfile(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
+		if current, readErr := a.GetProfile(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
 			err = nil
 		}
 	}
@@ -360,7 +356,7 @@ func (a auditedAutonomy) UpdateProfile(ctx context.Context, o autonomy.OwnerScop
 	}
 	out, err := a.autonomyRepos.UpdateProfile(ctx, o, id, expected, next)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetProfile(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
+		if current, readErr := a.GetProfile(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
 			out, err = current, nil
 		}
 	}
@@ -374,7 +370,7 @@ func (a auditedAutonomy) DeactivateProfile(ctx context.Context, o autonomy.Owner
 	}
 	out, err := a.autonomyRepos.DeactivateProfile(ctx, o, id, expected, meta)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetProfile(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
+		if current, readErr := a.GetProfile(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
 			out, err = current, nil
 		}
 	}
@@ -390,7 +386,7 @@ func (a auditedAutonomy) CreateBinding(ctx context.Context, v autonomy.Binding) 
 	}
 	err = a.autonomyRepos.CreateBinding(ctx, v)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetBinding(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
+		if current, readErr := a.GetBinding(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
 			err = nil
 		}
 	}
@@ -405,7 +401,7 @@ func (a auditedAutonomy) UpdateBinding(ctx context.Context, o autonomy.OwnerScop
 	}
 	out, err := a.autonomyRepos.UpdateBinding(ctx, o, id, expected, next)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetBinding(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
+		if current, readErr := a.GetBinding(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
 			out, err = current, nil
 		}
 	}
@@ -419,7 +415,7 @@ func (a auditedAutonomy) DeactivateBinding(ctx context.Context, o autonomy.Owner
 	}
 	out, err := a.autonomyRepos.DeactivateBinding(ctx, o, id, expected, meta)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.autonomyRepos.GetBinding(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
+		if current, readErr := a.GetBinding(ctx, o, id); readErr == nil && current.Revision == expected+1 && current.Lifecycle == autonomy.Deactivated && current.Provenance.UpdatedByKind == meta.ActorKind && current.Provenance.UpdatedByID == meta.ActorID && current.Provenance.UpdatedAt.Equal(meta.At) {
 			out, err = current, nil
 		}
 	}
