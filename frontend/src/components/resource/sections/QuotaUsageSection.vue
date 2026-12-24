@@ -38,7 +38,7 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
 const quotas = computed<{ name: string; hard: string; used: string; percent: number }[]>(() =>
   Array.isArray(props.resource?.quotas) ? props.resource.quotas : [],

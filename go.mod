@@ -18,16 +18,12 @@ require (
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
-
-	
+	helm.sh/helm/v4 v4.3.3
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
 	k8s.io/cli-runtime v0.37.4
 	k8s.io/client-go v0.37.4
 	k8s.io/streaming v0.37.4
-
-	helm.sh/helm/v4 v4.3.3
-
 	k8s.io/utils v0.0.0-20260626114624-be93311217bd
 	oras.land/oras-go/v2 v2.7.1
 	sigs.k8s.io/yaml v1.6.0

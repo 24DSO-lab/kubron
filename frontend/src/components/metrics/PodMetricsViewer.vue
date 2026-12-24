@@ -23,7 +23,7 @@
         :title="currentMetricConfig.title"
         :unit="currentMetricConfig.unit"
         :color="currentMetricConfig.color || '#3B82F6'"
-        :fetch-data="currentMetricConfig.fetchData as any"
+        :fetch-data="singleFetchData"
         :format-value="currentMetricConfig.formatValue"
         :refresh-interval-ms="30000"
       />
@@ -32,7 +32,7 @@
         :key="'multi-' + selectedMetric"
         :title="currentMetricConfig.title"
         :unit="currentMetricConfig.unit"
-        :fetch-data="currentMetricConfig.fetchData as any"
+        :fetch-data="currentMetricConfig.fetchData"
         :format-value="currentMetricConfig.formatValue"
         :refresh-interval-ms="30000"
       />
@@ -46,6 +46,7 @@ import { useI18n } from 'vue-i18n'
 import MetricsChart from './MetricsChart.vue'
 import MultiLineChart from './MultiLineChart.vue'
 import { usePrometheusRange } from '../../composables/useMetrics'
+import type { SeriesData } from './MultiLineChart.vue'
 
 const props = defineProps<{
   clusterName: string
@@ -190,6 +191,16 @@ async function fetchNetworkCombined(start: number, end: number, step: number) {
   ]
 }
 
+interface MetricConfig {
+  id: string
+  title: string
+  unit: string
+  color?: string
+  fetchData: (start: number, end: number, step: number) => Promise<SeriesData[]>
+  formatValue?: (v: number) => string
+  multiLine: boolean
+}
+
 // Available metrics configuration (computed: подписи следуют за языком интерфейса)
 const availableMetrics = computed(() => [
   { id: 'cpu', label: t('metrics.tabs.cpu'), title: t('metrics.cpuUsage') },
@@ -200,7 +211,7 @@ const availableMetrics = computed(() => [
 
 const selectedMetric = ref('cpu')
 
-const metricsConfig = computed<Record<string, any>>(() => ({
+const metricsConfig = computed<Record<string, MetricConfig>>(() => ({
   cpu: {
     id: 'cpu',
     title: t('metrics.cpuUsage'),
@@ -238,6 +249,8 @@ const metricsConfig = computed<Record<string, any>>(() => ({
 const currentMetricConfig = computed(() => {
   return metricsConfig.value[selectedMetric.value]
 })
+
+const singleFetchData = computed(() => currentMetricConfig.value?.fetchData as unknown as (start: number, end: number, step: number) => Promise<[number, number][]>)
 </script>
 
 <style scoped>

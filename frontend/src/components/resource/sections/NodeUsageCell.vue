@@ -14,14 +14,16 @@ import { computed } from 'vue'
 import { t, tl } from '../../../i18n'
 import { formatNumber } from '../../../i18n/format'
 
-const props = defineProps<{ item: any; col: any }>()
+interface UsageBar { pct: number; used: number; total: number }
+interface UsageRow { usage?: { cpu?: UsageBar; memory?: UsageBar; disk?: UsageBar } }
 
-interface Usage { pct: number; used: number; total: number }
+const props = defineProps<{ item: UsageRow; col: { key: string; label?: string } }>()
 
 const LABELS: Record<string, string> = { cpu: 'defs.columns.cpu', memory: 'defs.columns.memory', disk: 'defs.columns.disk' }
 
-const usage = computed<Usage | null>(() => {
-  const u = props.item?.usage?.[props.col.key]
+const usage = computed<UsageBar | null>(() => {
+  const byKey = props.item.usage
+  const u = byKey ? byKey[props.col.key as keyof typeof byKey] : undefined
   return u && u.total > 0 ? u : null
 })
 

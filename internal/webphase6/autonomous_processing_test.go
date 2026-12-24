@@ -129,6 +129,27 @@ func TestPostgresAutonomousProcessingVerifierReturnsCurrentTenantBoundFacts(t *t
 	}
 }
 
+func TestPostgresAutonomousProcessingVerifierReturnsCompletedHandoffFacts(t *testing.T) {
+	verifier, owner := autonomousProcessingFixture(t)
+	receipt := verifier.receipts.(processingReceiptStub).receipt
+	receipt.State = trigger.ReceiptCompleted
+	receipt.LeaseOwner = ""
+	receipt.LeaseUntil = time.Time{}
+	receipt.PlanID = "plan-1"
+	receipt.PlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	receipt.RunID = "run-1"
+	verifier.receipts = processingReceiptStub{receipt: receipt}
+
+	facts, err := verifier.VerifyProcessing(context.Background(), owner, receipt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.ReceiptState != string(trigger.ReceiptCompleted) || facts.ReceiptLeaseUntil != (time.Time{}) ||
+		facts.ReceiptPlanID != receipt.PlanID || facts.ReceiptPlanDigest != receipt.PlanDigest || facts.ReceiptRunID != receipt.RunID {
+		t.Fatalf("completed receipt handoff facts were lost: %+v", facts)
+	}
+}
+
 func TestPostgresAutonomousProcessingVerifierFailsClosed(t *testing.T) {
 	tests := []struct {
 		name string
@@ -151,7 +172,7 @@ func TestPostgresAutonomousProcessingVerifierFailsClosed(t *testing.T) {
 			source.Revision++
 			v.sources = processingSourceStub{source: source}
 		}, want: run.ErrForbidden},
-		{name: "receipt is no longer processing", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
+		{name: "completed receipt without handoff is invalid", edit: func(v *PostgresAutonomousProcessingVerifier, _ run.OwnerScope) {
 			receipt := v.receipts.(processingReceiptStub).receipt
 			receipt.State = trigger.ReceiptCompleted
 			v.receipts = processingReceiptStub{receipt: receipt}

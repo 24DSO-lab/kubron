@@ -178,7 +178,7 @@ async function load() {
     records.value = r ?? []
     if (openId.value && !records.value.some(x => x.id === openId.value)) openId.value = ''
     loaded.value = true
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my === seq) error.value = errorText(e)
   } finally {
     if (my === seq) loading.value = false
@@ -196,7 +196,7 @@ async function toggle(r: Rec) {
   try {
     const d = (await callApp('GetHelmOperation', r.id)) as Rec
     if (my === dseq) detail.value = d
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my === dseq) detailError.value = errorText(e)
   } finally {
     if (my === dseq) detailLoading.value = false
@@ -209,7 +209,7 @@ async function clearAll() {
     await callApp('ClearHelmOperations')
     openId.value = ''
     notifications.notifySuccess(t('helm.operations.cleared'))
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('helm.operations.clearError', { message: errorText(e) }))
   } finally {
     await load()

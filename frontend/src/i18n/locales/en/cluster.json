@@ -40,6 +40,7 @@
     "chooseOther": "Choose another…",
     "noFile": "No file selected",
     "kubeconfigText": "Kubeconfig text",
+    "kubeconfigPlaceholder": "apiVersion: v1\nkind: Config\n…",
     "textHint": "The contents will be stored in the Kubron directory, readable only by you.",
     "submit": "Add cluster",
     "uploadFromFile": "Upload from file…",

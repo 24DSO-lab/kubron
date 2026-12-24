@@ -51,6 +51,7 @@ func rrNoSession() (*auth.UserInfo, error) { return nil, auth.ErrNotAuthenticate
 // rrDesktopProcess is one application process: the data-root lock plus the File graph, opened as
 // the application does. closeProcess models the process ending.
 type rrDesktopProcess struct {
+	root  string
 	lock  *fileprocesslock.Lock
 	graph *phase3file.Store
 	deps  DesktopRunRuntimeDeps
@@ -143,7 +144,7 @@ func rrOpenDesktop(t *testing.T, root string, sealer *credential.Sealer, catalog
 	}
 	// Autonomy listers for autonomy fact revalidation.
 	autonomyLister := rrAutonomy{}
-	p := &rrDesktopProcess{lock: lock, graph: graph,
+	p := &rrDesktopProcess{root: root, lock: lock, graph: graph,
 		deps: DesktopRunRuntimeDeps{
 			Graph:       graph,
 			CurrentUser: rrNoSession,
@@ -160,6 +161,7 @@ func rrOpenDesktop(t *testing.T, root string, sealer *credential.Sealer, catalog
 
 func (p *rrDesktopProcess) closeProcess() {
 	_ = p.graph.Close()
+	_ = store.CloseCriticalRecorder(store.NewFile(p.root))
 	_ = p.lock.Close()
 }
 

@@ -22,6 +22,12 @@ import (
 )
 
 func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, withRunBudgets ...bool) (plan.Plan, plan.OwnerScope, string) {
+	committed, owner, requestDigest, _, _ := insertAutonomousRunPlanFixtureWithService(t, s, fixtureID, withRunBudgets...)
+	return committed, owner, requestDigest
+}
+
+func insertAutonomousRunPlanFixtureWithService(t *testing.T, s *Store, fixtureID string,
+	withRunBudgets ...bool) (plan.Plan, plan.OwnerScope, string, *plan.AutonomousService, trigger.ProcessingContext) {
 	t.Helper()
 	ctx := context.Background()
 	id := "plan-" + fixtureID
@@ -110,7 +116,7 @@ func insertAutonomousRunPlanFixture(t *testing.T, s *Store, fixtureID string, wi
 	if err := s.pool.QueryRow(ctx, `SELECT request_digest FROM plan_idempotency WHERE plan_id=$1`, committed.ID).Scan(&requestDigest); err != nil {
 		t.Fatalf("read autonomous run fixture request digest: %v", err)
 	}
-	return committed, owner, requestDigest
+	return committed, owner, requestDigest, svc, processing
 }
 
 func insertRunFixture(t *testing.T, s *Store) (plan.OwnerScope, runDomain.RunID, runDomain.StepID) {

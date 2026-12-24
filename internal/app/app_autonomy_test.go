@@ -149,6 +149,7 @@ func TestAFailedAutonomyServiceIsNeverANilServiceWithoutAnError(t *testing.T) {
 	k8s.SetKubronDir(t.TempDir())
 	t.Cleanup(func() { k8s.SetKubronDir("") })
 	a := NewApp(nil)
+	t.Cleanup(func() { a.shutdown(context.Background()) })
 	a.store = brokenStore{store.NewFile(k8s.GetKubronDir())}
 	a.initAutonomy()
 	svc, err := a.autonomyService()

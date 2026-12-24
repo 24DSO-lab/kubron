@@ -10,8 +10,8 @@
         <span v-if="p.name" class="svc-port-name">({{ p.name }})</span>
         <span v-if="p.nodePort" class="svc-port-nodeport">NodePort: {{ p.nodePort }}</span>
         <PortForwardControl
-          :namespace="resource.namespace"
-          :resource-name="resource.name"
+          :namespace="resource.namespace ?? ''"
+          :resource-name="resource.name ?? ''"
           :port="p.port"
           resource-type="service"
         />
@@ -24,10 +24,11 @@
 <script lang="ts" setup>
 import { ref, computed } from 'vue'
 import PortForwardControl from './PortForwardControl.vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.ServiceDetail> }>()
 const open = ref(false)
-const ports = computed(() => props.resource?.ports ?? [])
+const ports = computed<k8s.ServicePortInfo[]>(() => props.resource.ports ?? [])
 </script>
 
 <style scoped>

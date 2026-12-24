@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineResource, type Item } from '../types'
+import { defineResource, type Item, type ColumnDef } from '../types'
 import { investigateAction } from '../investigateAction'
 import type { k8s } from '../../../wailsjs/go/models'
 import { callApp } from '../wails'
@@ -42,7 +42,7 @@ export const node = defineResource<NodeRow, k8s.NodeDetail>({
   icon: 'service',
 
   columns: [
-    flatNameCol,
+    flatNameCol as unknown as ColumnDef<Item<NodeRow>>,
     { key: 'cpu', label: 'defs.columns.cpu', width: 100, component: NodeUsageCell },
     { key: 'memory', label: 'defs.columns.memory', width: 100, component: NodeUsageCell, sortValue: n => n.usage?.memory?.pct },
     { key: 'disk', label: 'defs.columns.disk', width: 100, component: NodeUsageCell, sortValue: n => n.usage?.disk?.pct },
@@ -50,7 +50,7 @@ export const node = defineResource<NodeRow, k8s.NodeDetail>({
     // kubectl показывает <none> для worker, в списке оставляем пусто
     { key: 'roles', label: 'defs.columns.roles', formatter: n => (n.roles === '<none>' ? '' : n.roles) },
     { key: 'version', label: 'defs.columns.version' },
-    ageCol,
+    ageCol as unknown as ColumnDef<Item<NodeRow>>,
     { key: 'conditions', label: 'defs.columns.conditions', colorFn: conditionsColor },
   ],
 

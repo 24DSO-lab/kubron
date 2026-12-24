@@ -24,14 +24,15 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.PVInfo> }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string }): void
 }>()
 
-const claimName = computed<string>(() => props.resource?.claimName ?? '')
-const claimNs = computed<string>(() => props.resource?.claimNamespace ?? '')
+const claimName = computed(() => props.resource.claimName ?? '')
+const claimNs = computed(() => props.resource.claimNamespace ?? '')
 </script>
 
 <style scoped>

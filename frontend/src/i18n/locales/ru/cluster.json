@@ -40,6 +40,7 @@
     "chooseOther": "Выбрать другой…",
     "noFile": "Файл не выбран",
     "kubeconfigText": "Текст kubeconfig",
+    "kubeconfigPlaceholder": "apiVersion: v1\nkind: Config\n…",
     "textHint": "Содержимое будет сохранено в каталоге Kubron, права доступа — только для вас.",
     "submit": "Добавить кластер",
     "uploadFromFile": "Загрузить из файла…",

@@ -20,6 +20,7 @@
   },
   "metrics": {
     "title": "指标组件",
+    "description": "Prometheus + Node Exporter + Kube State Metrics",
     "installHint": "安装 Kubron 指标组件以启用集群监控（CPU、内存和网络图表）。将创建 {namespace} 命名空间。",
     "components": "组件",
     "componentPrometheus": "指标采集与存储",

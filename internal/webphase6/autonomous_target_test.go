@@ -114,7 +114,16 @@ func (i *autonomousTargetInboxStub) Reject(context.Context, string, string, stri
 	return trigger.Receipt{}, trigger.ErrInvalid
 }
 
-func autonomousTargetProcessing(t *testing.T, reference string) trigger.ProcessingContext {
+func autonomousTargetProcessing(t *testing.T, reference string, triggerIDs ...string) trigger.ProcessingContext {
+	t.Helper()
+	triggerID := "trigger-1"
+	if len(triggerIDs) > 0 {
+		triggerID = triggerIDs[0]
+	}
+	return autonomousTargetProcessingAtEpoch(t, reference, triggerID, 1)
+}
+
+func autonomousTargetProcessingAtEpoch(t *testing.T, reference, triggerID string, fencingEpoch uint64) trigger.ProcessingContext {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	pub, private, err := ed25519.GenerateKey(rand.Reader)
@@ -135,7 +144,7 @@ func autonomousTargetProcessing(t *testing.T, reference string) trigger.Processi
 	ingress := &trigger.Ingress{Registry: autonomousTargetRegistryStub{source: source}, Inbox: inbox, Now: func() time.Time { return now }}
 	envelope := trigger.Envelope{
 		ProtocolVersion: trigger.ProtocolVersion, KeyID: source.KeyID, SourceID: source.ID, OrganizationID: source.OrganizationID,
-		TriggerID: "trigger-1", EventType: "deployment.changed", EventVersion: "1", ObservedAt: now.Add(-time.Second),
+		TriggerID: triggerID, EventType: "deployment.changed", EventVersion: "1", ObservedAt: now.Add(-time.Second),
 		TargetReference: trigger.TargetReference{Reference: reference}, CorrelationID: "correlation-1",
 	}
 	fields := [][]byte{
@@ -177,6 +186,12 @@ func autonomousTargetProcessing(t *testing.T, reference string) trigger.Processi
 	claimed, err := inbox.Claim(context.Background(), source.OrganizationID, source.ID, envelope.TriggerID, "worker-1", time.Minute)
 	if err != nil {
 		t.Fatalf("claim trigger: %v", err)
+	}
+	for claimed.FencingEpoch < fencingEpoch {
+		claimed, err = inbox.Claim(context.Background(), source.OrganizationID, source.ID, envelope.TriggerID, "worker-reclaimed", time.Minute)
+		if err != nil {
+			t.Fatalf("reclaim trigger at epoch %d: %v", fencingEpoch, err)
+		}
 	}
 	processing, err := ingress.ProcessingContext(context.Background(), claimed)
 	if err != nil {

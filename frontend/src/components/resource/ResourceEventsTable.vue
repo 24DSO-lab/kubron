@@ -30,9 +30,10 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { badgeClass } from '../../resources/status'
 import { callApp } from '../../platform/api'
+import type { ItemLike } from '../../resources/types'
 
-const props = defineProps<{ resource: any }>()
-defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void }>()
+const props = defineProps<{ resource: ItemLike }>()
+defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: ItemLike }): void }>()
 
 interface EventRow {
   uid: string
@@ -52,17 +53,17 @@ async function load() {
   const ns = props.resource?.namespace ?? ''
   if (!ns && !props.resource?.name) return
   try {
-    const all = ((await callApp('GetEvents', ns)) as any[]) ?? []
+    const all = ((await callApp('GetEvents', [ns])) as { name: string; namespace: string; involvedKind: string; involvedName: string; type?: string; reason?: string; message?: string; count?: number; age?: string }[]) ?? []
     const name = props.resource?.name ?? ''
     const kind = props.resource?._kind ?? ''
-    const filtered = all.filter((e: any) => {
+    const filtered = all.filter((e: { name: string; namespace: string; involvedKind: string; involvedName: string; type?: string; reason?: string; message?: string; count?: number; age?: string }) => {
       // у кластерных ресурсов (PV, Node ...) ns пустой: события лежат в default, namespace не сверяем
       if (ns && e.namespace !== ns) return false
       if (kind && e.involvedKind !== kind) return false
       if (name && e.involvedName !== name) return false
       return true
     })
-    events.value = filtered.map((e: any) => ({
+    events.value = filtered.map((e: { name: string; namespace: string; involvedKind: string; involvedName: string; type?: string; reason?: string; message?: string; count?: number; age?: string }) => ({
       uid: e.name,                 // имя события уникально в namespace
       type: e.type || 'Normal',
       reason: e.reason || '',

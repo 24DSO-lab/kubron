@@ -71,8 +71,9 @@ import type { FluxGraph, FluxObjectInfo } from '../../../types/flux'
 
 // Цепочка «источник → объект Flux → ресурсы» одного объекта (GetFluxGraph)
 const props = defineProps<{ resource: Partial<FluxObjectInfo> }>()
+interface FluxGraphItem { id: string; ns: string; name: string }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: FluxGraphItem }): void
 }>()
 const { t } = useI18n()
 
@@ -82,7 +83,7 @@ const error = ref('')
 const expandedGroups = ref<Set<string>>(new Set())
 // Registry loads resource definitions that themselves import detail tabs. Defer lookup until mount
 // to avoid an eager registry -> tab -> registry module cycle.
-const resourceLookup = shallowRef<((id: string) => any) | null>(null)
+const resourceLookup = shallowRef<typeof import('../../../resources/registry').getResourceById | null>(null)
 onMounted(async () => {
   const registry = await import('../../../resources/registry')
   resourceLookup.value = registry.getResourceById

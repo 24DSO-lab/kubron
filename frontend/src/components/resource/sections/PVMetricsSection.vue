@@ -4,8 +4,8 @@
   <MetricsBlock v-if="clusterName && resource.status === 'Bound' && resource.claimName">
     <PvcMetricsViewer
       :cluster-name="clusterName"
-      :namespace="resource.claimNamespace"
-      :claim="resource.claimName"
+      :namespace="resource.claimNamespace ?? ''"
+      :claim="resource.claimName ?? ''"
     />
   </MetricsBlock>
 </template>
@@ -15,7 +15,8 @@ import { inject, ref } from 'vue'
 import MetricsBlock from './MetricsBlock.vue'
 import PvcMetricsViewer from '../../metrics/PvcMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-defineProps<{ resource: any }>()
+defineProps<{ resource: Partial<k8s.PVInfo> }>()
 const clusterName = inject(clusterNameKey, ref(undefined))
 </script>

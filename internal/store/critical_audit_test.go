@@ -55,6 +55,27 @@ func newRecorder(t *testing.T) *flakyRecorder {
 	return &flakyRecorder{CriticalRecorder: rec}
 }
 
+func TestCloseCriticalRecorderEvictsAndReleasesFileRecorder(t *testing.T) {
+	st := NewFile(t.TempDir())
+	first, err := OpenCriticalRecorder(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CloseCriticalRecorder(st); err != nil {
+		t.Fatalf("close cached recorder: %v", err)
+	}
+	second, err := OpenCriticalRecorder(st)
+	if err != nil {
+		t.Fatalf("reopen recorder after close: %v", err)
+	}
+	if first == second {
+		t.Fatal("closed recorder remained cached")
+	}
+	if err := CloseCriticalRecorder(st); err != nil {
+		t.Fatalf("close reopened recorder: %v", err)
+	}
+}
+
 func newTargetBackend(t *testing.T) target.Backend {
 	t.Helper()
 	b, err := OpenTargetBackend(NewFile(t.TempDir()))

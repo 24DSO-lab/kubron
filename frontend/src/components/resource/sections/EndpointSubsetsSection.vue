@@ -34,14 +34,15 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.EndpointListInfo> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
 
-const subsets = computed<any[]>(() => props.resource?.subsets ?? [])
-const ports = (s: any) =>
-  (s.ports ?? []).map((p: any) => `${p.name ? p.name + ':' : ''}${p.port}/${p.protocol || 'TCP'}`).join(', ') || '—'
-const openRef = (r: any) => emit('open', { id: String(r.kind).toLowerCase(), ns: r.namespace, name: r.name })
+const subsets = computed<k8s.EndpointSubsetInfo[]>(() => props.resource.subsets ?? [])
+const ports = (s: k8s.EndpointSubsetInfo) =>
+  (s.ports ?? []).map((p) => `${p.name ? p.name + ':' : ''}${p.port}/${p.protocol || 'TCP'}`).join(', ') || '—'
+const openRef = (r: k8s.RefInfo) => emit('open', { id: String(r.kind).toLowerCase(), ns: r.namespace, name: r.name })
 </script>
 
 <style scoped>

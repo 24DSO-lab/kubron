@@ -21,11 +21,20 @@
       <!-- Вкладки остаются смонтированными (v-show): редактор, терминал и логи не теряют состояние при переключении -->
       <template v-for="tab in tabs" :key="tab.id">
         <LogsView v-if="tab.type === 'logs'" v-show="activeTabId === tab.id" :tab="tab"
-          :active="activeTabId === tab.id" />
+          :active="activeTabId === tab.id"
+          @update:selectedPodName="updateTabField(tab.id, 'selectedPodName', $event)"
+          @update:selectedContainer="updateTabField(tab.id, 'selectedContainer', $event)"
+          @update:rawLogs="updateTabField(tab.id, 'rawLogs', $event)"
+          @update:loading="updateTabField(tab.id, 'loading', $event)" />
         <YamlView v-else-if="tab.type === 'yaml'" v-show="activeTabId === tab.id" :tab="tab"
-          :active="activeTabId === tab.id" @apply="emit('apply-yaml', $event)" />
+          :active="activeTabId === tab.id"
+          @apply="emit('apply-yaml', $event)"
+          @update:content="updateTabField(tab.id, 'content', $event)"
+          @update:view="updateTabField(tab.id, 'view', $event)"
+          @update:loading="updateTabField(tab.id, 'loading', $event)" />
         <TerminalView v-else-if="tab.type === 'terminal'" v-show="activeTabId === tab.id" :tab="tab"
-          :active="activeTabId === tab.id" />
+          :active="activeTabId === tab.id"
+          @update:container="updateTabField(tab.id, 'container', $event)" />
       </template>
       <div v-if="tabs.length === 0" class="no-tabs">
         <p>{{ $t('utils.tab.noTabs') }}</p>
@@ -49,7 +58,7 @@ import TerminalView from './TerminalView.vue'
 
 // Web worker для Monaco (используется YamlView)
 if (typeof window !== 'undefined') {
-  (window as any).MonacoEnvironment = {
+  (window as { MonacoEnvironment?: { getWorker: (_moduleId: string, _label: string) => unknown } }).MonacoEnvironment = {
     getWorker: function (_moduleId: string, _label: string) {
       return new editorWorker()
     }
@@ -62,6 +71,12 @@ const tabs = computed(() => globalTabbedPanel.tabs.value)
 const activeTabId = computed({ get: () => globalTabbedPanel.activeTabId.value, set: (val) => { globalTabbedPanel.activeTabId.value = val } })
 const closeTab = (tabId: string) => globalTabbedPanel.closeTab(tabId)
 const closeAllTabs = () => globalTabbedPanel.closeAllTabs()
+
+// Найти вкладку по id и обновить её поле (избегаем прямой мутации props в дочерних компонентах)
+function updateTabField(tabId: string, field: string, value: unknown) {
+  const tab = globalTabbedPanel.tabs.value.find(t => t.id === tabId)
+  if (tab) (tab as Record<string, unknown>)[field] = value
+}
 
 // ─── Положение и размер панели ───
 const sidebarWidth = ref(200)

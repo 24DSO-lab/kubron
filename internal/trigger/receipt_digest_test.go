@@ -4,6 +4,8 @@
 package trigger
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -111,4 +113,45 @@ func TestReceiptDigestRejectsInvalidReceipt(t *testing.T) {
 	if _, err := ReceiptDigest(r); err == nil {
 		t.Fatal("ReceiptDigest accepted invalid receipt")
 	}
+}
+
+func FuzzReceiptDigestProperties(f *testing.F) {
+	f.Add([]byte("alert fired"), []byte("worker-a"), uint64(1))
+	f.Add([]byte{}, []byte{}, uint64(42))
+	f.Fuzz(func(t *testing.T, payload, leaseOwner []byte, epoch uint64) {
+		payloadSum := sha256.Sum256(payload)
+		r := receiptDigestFixture()
+		r.PayloadDigest = "sha256:" + hex.EncodeToString(payloadSum[:])
+
+		first, err := ReceiptDigest(r)
+		if err != nil {
+			t.Fatalf("valid receipt digest failed: %v", err)
+		}
+		repeated, err := ReceiptDigest(r)
+		if err != nil || repeated != first {
+			t.Fatalf("receipt digest is not deterministic: first=%q repeated=%q err=%v", first, repeated, err)
+		}
+
+		// Lease, fencing epoch and receipt update time are mutable processing state. They
+		// must not change the digest that names accepted, immutable source provenance.
+		processing := r
+		leaseSum := sha256.Sum256(leaseOwner)
+		processing.LeaseOwner = "worker-" + hex.EncodeToString(leaseSum[:])
+		processing.LeaseUntil = processing.LeaseUntil.Add(time.Duration(epoch%3600+1) * time.Second)
+		processing.FencingEpoch = epoch | 1
+		processing.UpdatedAt = processing.UpdatedAt.Add(time.Duration(epoch%3600+1) * time.Second)
+		mutableDigest, err := ReceiptDigest(processing)
+		if err != nil || mutableDigest != first {
+			t.Fatalf("mutable processing fields changed digest: base=%q changed=%q err=%v", first, mutableDigest, err)
+		}
+
+		changedPayload := append(append([]byte(nil), payload...), 0)
+		changedSum := sha256.Sum256(changedPayload)
+		changed := r
+		changed.PayloadDigest = "sha256:" + hex.EncodeToString(changedSum[:])
+		changedDigest, err := ReceiptDigest(changed)
+		if err != nil || changedDigest == first {
+			t.Fatalf("immutable payload provenance did not change digest: base=%q changed=%q err=%v", first, changedDigest, err)
+		}
+	})
 }

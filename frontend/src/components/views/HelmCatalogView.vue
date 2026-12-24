@@ -135,7 +135,7 @@ async function search() {
     items.value = res.items ?? []
     total.value = res.total ?? 0
     if (selected.value && !items.value.some(isSelected)) selected.value = null
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my === searchSeq) error.value = errorText(e)
   } finally {
     if (my === searchSeq) loaded.value = true
@@ -162,7 +162,7 @@ async function select(c: Chart) {
     if (my !== verSeq) return
     versions.value = v
     version.value = v[0]?.version ?? c.version // версии отсортированы по убыванию
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my === verSeq) pkgError.value = errorText(e)
   }
 }
@@ -177,7 +177,7 @@ watch([selected, version], async () => {
   try {
     const p = (await callApp('GetHelmChartPackage', c.repo, c.name, version.value)) as Pkg
     if (my === pkgSeq) pkg.value = p
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my === pkgSeq) { pkg.value = null; pkgError.value = errorText(e) }
   } finally {
     if (my === pkgSeq) pkgLoading.value = false
@@ -187,7 +187,7 @@ watch([selected, version], async () => {
 onMounted(async () => {
   try {
     repoNames.value = ((await callApp('ListHelmRepos')) as { name: string }[]).map(r => r.name)
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   }
   await search()

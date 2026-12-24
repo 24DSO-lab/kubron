@@ -69,6 +69,7 @@ func openProductionPlanApp(t *testing.T, root string, sealer *credential.Sealer,
 		t.Fatal("could not compose the production Phase 3 store graph")
 	}
 	a := NewApp(nil)
+	t.Cleanup(func() { a.shutdown(context.Background()) })
 	SetStore(a, st)
 	SetPlanCatalog(a, catalog)
 	a.initAuthWith(st)

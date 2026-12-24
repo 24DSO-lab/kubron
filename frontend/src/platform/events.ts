@@ -10,8 +10,9 @@ export type Unsubscribe = () => void
 /**
  * Подписка на событие бэкенда (cluster:changed, logs:data:<id>, terminal:data:<id> и т. д.).
  * Десктоп: Wails EventsOn. Веб: WebSocket /api/ws (этап 1).
+ * T — кортеж аргументов события: типизированный обработчик передаётся без `any`.
  */
-export function onEvent(name: string, handler: (...args: any[]) => void): Unsubscribe {
-  if (import.meta.env.VITE_TARGET === 'web') return onWebEvent(name, handler)
+export function onEvent<T extends unknown[] = unknown[]>(name: string, handler: (...args: T) => void): Unsubscribe {
+  if (import.meta.env.VITE_TARGET === 'web') return onWebEvent(name, handler as (...args: unknown[]) => void)
   return EventsOn(name, handler)
 }

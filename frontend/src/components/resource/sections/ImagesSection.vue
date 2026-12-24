@@ -14,7 +14,7 @@
 import { computed } from 'vue'
 import { useControlledPods } from '../../../resources/useControlledPods'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
 /** Образы из самого ресурса; если их там нет, собираем из контейнеров его подов */
 const own = computed<string[]>(() => {

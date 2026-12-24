@@ -16,7 +16,7 @@
             <td>{{ e.zone || '—' }}</td>
             <td>
               <a v-if="e.target" class="rd-link"
-                 @click="emit('open', { id: String(e.target.kind).toLowerCase(), ns: e.target.namespace || resource.namespace, name: e.target.name })">
+                 @click="emit('open', { id: String(e.target.kind).toLowerCase(), ns: e.target.namespace || resource.namespace || '', name: e.target.name })">
                 {{ e.target.kind }}/{{ e.target.name }}
               </a>
               <template v-else>—</template>
@@ -34,10 +34,11 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.EndpointSliceInfo> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
-const entries = computed<any[]>(() => props.resource?.entries ?? [])
+const entries = computed<k8s.SliceEndpointInfo[]>(() => props.resource.entries ?? [])
 </script>
 
 <style scoped>

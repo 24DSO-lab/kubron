@@ -58,10 +58,11 @@ import { onMounted, ref, onBeforeUnmount } from 'vue'
 import { resourceActions } from '../../../resources/actions'
 import K8sIcon from '../../icons/K8sIcon.vue'
 import { callApp } from '../../../platform/api'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.CronJobDetail> }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: JobRow }): void
 }>()
 
 interface JobRow {
@@ -85,8 +86,8 @@ async function load() {
 
   loading.value = true
   try {
-    const raw = (await callApp('GetCronJobJobs', ns, name)) as any[]
-    jobs.value = raw.map((j: any) => ({
+    const raw = (await callApp('GetCronJobJobs', ns, name)) as { name: string; namespace: string; duration: string; age: string; status: string }[]
+    jobs.value = raw.map((j) => ({
       name: j.name,
       namespace: j.namespace,
       duration: j.duration,

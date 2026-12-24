@@ -13,7 +13,7 @@ vi.mock('./events.web', () => ({
 
 type Call = { url: string; init?: RequestInit }
 let calls: Call[]
-let queue: Array<{ status?: number; body?: any; headers?: Record<string, string>; throws?: boolean }>
+let queue: Array<{ status?: number; body?: unknown; headers?: Record<string, string>; throws?: boolean }>
 
 function reply(): Response {
   const r = queue.shift() ?? { status: 200, body: { result: null } }
@@ -28,7 +28,7 @@ beforeEach(() => {
   queue = []
   vi.mocked(events.connectEvents).mockClear()
   vi.mocked(events.closeEvents).mockClear()
-  globalThis.fetch = vi.fn(async (url: any, init?: any) => { calls.push({ url: String(url), init }); return reply() }) as any
+  globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => { calls.push({ url: String(url), init }); return reply() }) as unknown as typeof fetch
   resetWebSession()
   vi.mocked(events.closeEvents).mockClear()
 })

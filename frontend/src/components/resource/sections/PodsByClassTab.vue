@@ -33,14 +33,16 @@ import { ref, watch } from 'vue'
 import { callApp } from '../../../resources/wails'
 import { badgeClass } from '../../../resources/status'
 import { itemName } from '../../../resources/utils'
+import type { ItemLike } from '../../../resources/types'
+import type { k8s } from '../../../../wailsjs/go/models'
 
 /** field — поле pod, по которому ищем (priorityClassName / runtimeClassName); значение сравнивается с именем ресурса */
-const props = defineProps<{ resource: any; field: 'priorityClassName' | 'runtimeClassName' }>()
+const props = defineProps<{ resource: ItemLike; field: 'priorityClassName' | 'runtimeClassName' }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: k8s.PodInfo }): void
 }>()
 
-const pods = ref<any[]>([])
+const pods = ref<k8s.PodInfo[]>([])
 const loading = ref(false)
 
 /** Поды всех namespace, у которых поле класса совпадает с именем ресурса (PriorityClass и RuntimeClass глобальные) */
@@ -49,7 +51,7 @@ async function load() {
   if (!name) { pods.value = []; return }
   loading.value = true
   try {
-    const all = ((await callApp('GetPods', [])) as any[]) ?? []
+    const all = await callApp('GetPods', [])
     // Ответ мог устареть, если за время запроса открыли другой класс
     if (name === itemName(props.resource)) pods.value = all.filter(p => p[props.field] === name)
   } catch {

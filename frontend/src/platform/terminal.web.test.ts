@@ -28,8 +28,8 @@ const params = { namespace: 'prod', pod: 'web-1', container: 'app', shell: '/bin
 
 beforeEach(() => {
   vi.mocked(callApp).mockReset()
-  ;(globalThis as any).WebSocket = FakeWS
-  ;(globalThis as any).location = { protocol: 'https:', host: 'kubron.test' }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWS
+  ;(globalThis as { location?: unknown }).location = { protocol: 'https:', host: 'kubron.test' }
 })
 
 async function open(handlers = { onData: vi.fn(), onExit: vi.fn() }) {

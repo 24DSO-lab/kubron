@@ -116,7 +116,7 @@ async function load() {
   try {
     repos.value = ((await callApp('ListHelmRepos')) as RepoInfo[]) ?? []
     loaded.value = true
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   } finally {
     loading.value = false
@@ -137,7 +137,7 @@ async function add() {
     Object.assign(form, { name: '', url: '', username: '', password: '', insecureTLS: false, charts: '' })
     showForm.value = false
     await load()
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   } finally {
     form.password = '' // пароль не держим в памяти формы дольше необходимого
@@ -158,7 +158,7 @@ async function runUpdate(name: string, key: string) {
   busy.value = key
   try {
     report(((await callApp('UpdateHelmRepos', name)) as UpdateResult[]) ?? [])
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('helm.repos.updateError', { message: errorText(e) }))
   } finally {
     busy.value = ''
@@ -175,7 +175,7 @@ async function addChart(repo: string) {
   try {
     await callApp('AddHelmOCIChart', repo, chart)
     newChart[repo] = ''
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('helm.repos.addChartError', { message: errorText(e) }))
   } finally {
     busy.value = ''
@@ -187,7 +187,7 @@ async function removeChart(repo: string, chart: string) {
   busy.value = repo
   try {
     await callApp('RemoveHelmOCIChart', repo, chart)
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('helm.repos.removeChartError', { message: errorText(e) }))
   } finally {
     busy.value = ''
@@ -201,7 +201,7 @@ async function remove(name: string) {
   try {
     await callApp('RemoveHelmRepo', name)
     notifications.notifySuccess(t('helm.repos.removed', { name }))
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('helm.repos.removeError', { message: errorText(e) }))
   } finally {
     busy.value = ''

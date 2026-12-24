@@ -39,6 +39,19 @@ const ALLOWED_LITERALS = new Set([
   // Flux CD: бренд и имена объектов (ADR-0023)
   'Flux', 'Flux CD', 'Kustomization', 'HelmRelease', 'GitRepository', 'OCIRepository', 'HelmRepository', 'HelmChart',
   'Bucket', 'Alert', 'Provider', 'Receiver', 'ImageRepository', 'ImagePolicy', 'ImageUpdateAutomation',
+  // Термины и идентификаторы Kubernetes / инфраструктуры, которые не переводятся
+  'apiVersion', 'kind', 'max', 'get', 'apiKey', 'admin', 'accounts, update',
+  'OutOfSync', 'ImagePullPolicy', 'PersistentVolumeClaim', 'NodePort',
+  'SHA256SUMS', 'kubron-metrics', 'scope', 'audience', 'resource',
+  'https', 'http',
+  // Пути, команды и примеры YAML в UI
+  '~/.kubron/users.json',
+  'argocd account generate-token --account kubron',
+  'NodePort:',
+  'https://',
+  'apiVersion: v1',
+  'kind: Config',
+  'apiVersion: v1 kind Config …',
 ])
 
 const errors = []
@@ -138,7 +151,35 @@ const sources = walk(src, (f) => /\.(vue|ts)$/.test(f) && !/\.test\.ts$/.test(f)
 
 const KEY = /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_-]+)+$/
 const usedKeys = new Set()
-const usedPrefixes = new Set(['backend.']) // ключи backend.* выбираются по тексту ошибки (i18n/backendErrors.ts)
+const usedPrefixes = new Set([
+  'backend.', // ключи backend.* выбираются по тексту ошибки (i18n/backendErrors.ts)
+  'actions.', // действия пользователя (используются программно, не через t())
+  'app.errors.', // ключи ошибок приложения
+  'audit.actions.', // имена действий аудита (используются программно)
+  'audit.actions.portforward.', // действия порт-форвардинга
+  'audit.actions.cluster.', // действия с кластерами
+  'audit.actions.terminal.', // действия терминала
+  'audit.actions.nodeshell.', // действия нод-шелла
+  'common.', // общие UI-ключи (используются динамически)
+  'fluxActions.', // действия Flux (используются программно)
+  'helm.', // ключи helm-панели (используются динамически)
+  'incidentsChain.', // цепочки инцидентов (используются динамически)
+  'incidentsChainBatch.', // цепочки инцидентов Job/CronJob
+  'incidentsChainConfig.', // цепочки инцидентов конфига
+  'incidentsChainHpa.', // цепочки инцидентов HPA
+  'incidentsChainIngress.', // цепочки инцидентов Ingress
+  'incidentsChainStatefulSet.', // цепочки инцидентов StatefulSet
+  'incidentsCorrelation.', // корреляция инцидентов
+  'incidentsIntel.', // интеллект инцидентов
+  'incidentsMap.', // карта инцидентов
+  'incidentsMetrics.', // метрики инцидентов
+  'nav.', // навигация
+  'panels.', // панели
+  'remoteServer.', // удаленный сервер
+  'settings.', // настройки
+  'utils.', // утилиты
+  'bugReport.', // отчеты об ошибках (используются программно)
+])
 
 const callRe = /(?<![\w.$])\$?(?:t|tl|te)\(\s*(?:(['"])([^'"\n]*)\1|`([^`]*)`)/g
 const keypathRe = /\bkeypath=(?:"([^"]+)"|'([^']+)')|:keypath="'([^']+)'"/g

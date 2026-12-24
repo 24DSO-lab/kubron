@@ -17,10 +17,12 @@ import (
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
+	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 type webWorkerSnapshots struct{ pg *pgstore.Store }
@@ -187,19 +189,7 @@ func NewWebAutonomousFactsResolver(pg *pgstore.Store, catalog *actioncatalog.Cat
 	}
 	st := store.FromPostgres(pg)
 	owners := store.NewTargetOwnership(st)
-	backend := pg.AuthorizationBackend()
-	outcomes, ok := pg.CriticalRecorder().(authorization.OutcomeReader)
-	if !ok || backend == nil {
-		return nil, errors.New("autonomous plan facts: trusted authorization or critical audit reader unavailable")
-	}
-	grants, err := authorization.NewEvaluator(authorization.Deps{
-		Grants: backend, Delegations: backend,
-		Owners:          webWorkerAuthorizationOwners{clusters: st.Clusters(), owners: owners},
-		Principals:      webIdentityStateReader{identities: identities},
-		PrincipalOwners: webIdentityStateReader{identities: identities},
-		Actions:         webActionFactsResolver{catalog: catalog}, Outcomes: outcomes,
-		Clock: authorization.ClockFunc(time.Now),
-	})
+	grants, outcomes, err := newWebAutonomousAuthorization(pg, catalog, identities, st, owners)
 	if err != nil {
 		return nil, err
 	}
@@ -215,4 +205,79 @@ func NewWebAutonomousFactsResolver(pg *pgstore.Store, catalog *actioncatalog.Cat
 		Autonomy: autonomyFacts, Outcomes: outcomes,
 		Catalog: plan.CatalogAdapter{Catalog: catalog}, DeploymentID: deploymentID, Clock: time.Now,
 	})
+}
+
+func newWebAutonomousAuthorization(pg *pgstore.Store, catalog *actioncatalog.Catalog, identities *identity.Service,
+	st store.Store, owners target.OwnershipResolver) (authorization.Evaluator, authorization.OutcomeReader, error) {
+	backend := pg.AuthorizationBackend()
+	outcomes, ok := pg.CriticalRecorder().(authorization.OutcomeReader)
+	if !ok || backend == nil || identities == nil || st == nil || owners == nil {
+		return nil, nil, errors.New("autonomous processing: trusted authorization or critical audit reader unavailable")
+	}
+	grants, err := authorization.NewEvaluator(authorization.Deps{
+		Grants: backend, Delegations: backend,
+		Owners:          webWorkerAuthorizationOwners{clusters: st.Clusters(), owners: owners},
+		Principals:      webIdentityStateReader{identities: identities},
+		PrincipalOwners: webIdentityStateReader{identities: identities},
+		Actions:         webActionFactsResolver{catalog: catalog}, Outcomes: outcomes,
+		Clock: authorization.ClockFunc(time.Now),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return grants, outcomes, nil
+}
+
+// NewWebAutonomousServices composes the existing Plan and Run authorization boundaries for
+// receipt processing. The caller must provide a trusted Source-owned TargetResolver and a
+// PostgreSQL-backed processor verifier; this function never manufactures either dependency.
+func NewWebAutonomousServices(pg *pgstore.Store, catalog *actioncatalog.Catalog, deploymentID string,
+	processorPrincipals map[string]string, targets trigger.TargetResolver,
+	verifier run.AutonomousProcessingVerifier) (*plan.AutonomousService, *run.AutonomousRunService, error) {
+	if pg == nil || catalog == nil || deploymentID == "" || len(processorPrincipals) == 0 || targets == nil || verifier == nil {
+		return nil, nil, errors.New("autonomous services: trusted production dependencies are required")
+	}
+	identities, err := NewWebExecutionIdentityService(pg)
+	if err != nil {
+		return nil, nil, err
+	}
+	st := store.FromPostgres(pg)
+	owners := store.NewTargetOwnership(st)
+	processingAuthorization, _, err := newWebAutonomousAuthorization(pg, catalog, identities, st, owners)
+	if err != nil {
+		return nil, nil, err
+	}
+	facts, err := NewWebAutonomousFactsResolver(pg, catalog, deploymentID)
+	if err != nil {
+		return nil, nil, err
+	}
+	plans, err := pg.PlanRepository()
+	if err != nil {
+		return nil, nil, err
+	}
+	drafts, err := pg.PlanDraftRepository()
+	if err != nil {
+		return nil, nil, err
+	}
+	runs, err := pg.RunRepository()
+	if err != nil {
+		return nil, nil, err
+	}
+	autonomousPlans, err := plan.NewAutonomousService(plan.AutonomousServiceDeps{
+		Drafts: drafts, Commits: plans, AutonomousCommits: plans,
+		Catalog: plan.CatalogAdapter{Catalog: catalog}, Targets: targets, Facts: facts,
+		ProcessingAuthorization: processingAuthorization, ProcessorPrincipals: processorPrincipals,
+		Audit: pg.CriticalRecorder(), Clock: time.Now,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	autonomousRuns, err := run.NewAutonomousRunService(run.AutonomousRunServiceDeps{
+		Plans: plans, Actions: runActionCatalogValidator{catalog: catalog}, Runs: runs, Verifier: verifier,
+		ProcessingAuthorization: processingAuthorization, ProcessorPrincipals: processorPrincipals, Clock: time.Now,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return autonomousPlans, autonomousRuns, nil
 }

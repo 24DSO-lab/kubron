@@ -50,14 +50,15 @@ import { Perm } from '../../../types/auth'
 import { callApp } from '../../../platform/api'
 import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
-const endpointSlices = computed(() => props.resource?.endpointSlices ?? [])
+const props = defineProps<{ resource: Partial<k8s.ServiceDetail> }>()
+const endpointSlices = computed<k8s.EndpointSliceInfo[]>(() => props.resource.endpointSlices ?? [])
 
 const notifications = useNotifications()
 
 /* ─── Context menu ─── */
-const menu = ref<{ item: any; x: number; y: number } | null>(null)
+const menu = ref<{ item: k8s.EndpointSliceInfo; x: number; y: number } | null>(null)
 const MENU_WIDTH = 160
 
 const menuStyle = computed(() => ({
@@ -67,7 +68,7 @@ const menuStyle = computed(() => ({
   zIndex: 50,
 }))
 
-function openMenu(item: any, event: MouseEvent) {
+function openMenu(item: k8s.EndpointSliceInfo, event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const x = rect.left >= MENU_WIDTH ? rect.left - MENU_WIDTH : rect.right
   menu.value = { item, x, y: rect.bottom }
@@ -78,14 +79,14 @@ function hideMenu() {
 }
 
 /* ─── Actions ─── */
-const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void }>()
+const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: k8s.EndpointSliceInfo }): void }>()
 
-function showDetails(item: any) {
+function showDetails(item: k8s.EndpointSliceInfo) {
   hideMenu()
   emit('open', { id: 'endpointslice', ns: item.namespace, name: item.name, item })
 }
 
-async function editYaml(item: any) {
+async function editYaml(item: k8s.EndpointSliceInfo) {
   hideMenu()
   if (!can(Perm.Write)) {
     notifications.notifyError(t('sections.endpointSlices.noEditPermission'))
@@ -94,12 +95,12 @@ async function editYaml(item: any) {
   try {
     const yaml = await callApp('GetResourceYAML', item.namespace, 'endpointslice', item.name, true)
     globalTabbedPanel.openYamlTab('endpointslice', item.name, item.namespace, yaml)
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('actions.loadYamlFailed', { error: errorText(e) }))
   }
 }
 
-async function remove(item: any) {
+async function remove(item: k8s.EndpointSliceInfo) {
   hideMenu()
   if (!can(Perm.Write)) {
     notifications.notifyError(t('sections.endpointSlices.noDeletePermission'))
@@ -109,7 +110,7 @@ async function remove(item: any) {
   try {
     await callApp('DeleteResource', 'endpointslice', item.namespace, item.name)
     notifications.notifySuccess(t('sections.endpointSlices.deleted', { name: item.name }))
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('sections.endpointSlices.deleteFailed', { error: errorText(e) }))
   }
 }

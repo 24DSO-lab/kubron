@@ -53,7 +53,7 @@
         <span class="meta-label">{{ $t('panels.detail.name') }}</span>
         <div class="name-with-copy">
           {{ resource.name }}
-          <button class="btn-copy" @click="copyToClipboard(resource.name)" :title="$t('panels.detail.copyName')">
+          <button class="btn-copy" @click="copyToClipboard(resource.name ?? '')" :title="$t('panels.detail.copyName')">
             <K8sIcon name="copy" :alt="$t('common.copy')" size="sm" />
           </button>
         </div>
@@ -68,7 +68,7 @@
         <span class="meta-label">{{ $t('panels.detail.age') }}</span>
         <div class="age-display">
           <div class="age-relative">{{ formatAgeRelative(resource.age) }}</div>
-          <div class="age-absolute">{{ formatAgeAbsolute(resource.created) }}</div>
+          <div class="age-absolute">{{ formatAgeAbsolute(resource.created ?? '') }}</div>
         </div>
       </div>
     </div>
@@ -115,6 +115,7 @@ import { formatDateTime } from '../../i18n/format'
 import K8sIcon from '../icons/K8sIcon.vue'
 import { DETAIL_DEFAULT_WIDTH, useDetailPanelSize } from '../../composables/useDetailPanelSize'
 import { useSidebarWidth } from '../../composables/useSidebarWidth'
+import type { ItemLike } from '../../resources/types'
 const { t } = useI18n()
 const { width: sidebarWidth } = useSidebarWidth()
 
@@ -129,7 +130,7 @@ interface DetailTab {
 }
 
 const props = defineProps<{
-  resource: any
+  resource: ItemLike
   resourceIcon?: string
   resourceType?: string
   customTabs?: DetailTab[]

@@ -576,6 +576,11 @@ func TestPostgresTriggerQuotaCountsOnlyNewInboxKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var acceptedWindow time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT window_start FROM trigger_source_rate_limits WHERE organization_id=$1 AND source_id=$2`,
+		s.orgID, source.ID).Scan(&acceptedWindow); err != nil {
+		t.Fatalf("read initial quota window: %v", err)
+	}
 
 	const duplicates = 8
 	var wg sync.WaitGroup
@@ -605,10 +610,27 @@ func TestPostgresTriggerQuotaCountsOnlyNewInboxKeys(t *testing.T) {
 		}
 	}
 
-	newEvent := pgTriggerEvent(source, "trigger-event-quota-2", digest)
-	if _, err := backend.Accept(ctx, newEvent); !errors.Is(err, trigger.ErrRateLimited) {
-		t.Fatalf("new event exceeded quota: %v", err)
+	// The quota uses a database fixed-minute window. If the concurrent duplicate
+	// deliveries straddle its boundary, one new key is valid in the next window;
+	// keep checking distinct keys until one is rejected in its current window.
+	for _, triggerID := range []string{"trigger-event-quota-2", "trigger-event-quota-3", "trigger-event-quota-4"} {
+		newEvent := pgTriggerEvent(source, triggerID, digest)
+		if _, err := backend.Accept(ctx, newEvent); errors.Is(err, trigger.ErrRateLimited) {
+			return
+		} else if err != nil {
+			t.Fatalf("accept distinct event %s: %v", triggerID, err)
+		}
+		var currentWindow time.Time
+		if err := s.pool.QueryRow(ctx, `SELECT window_start FROM trigger_source_rate_limits WHERE organization_id=$1 AND source_id=$2`,
+			s.orgID, source.ID).Scan(&currentWindow); err != nil {
+			t.Fatalf("read quota window after distinct event %s: %v", triggerID, err)
+		}
+		if !currentWindow.After(acceptedWindow) {
+			t.Fatalf("new event %s exceeded quota in unchanged window %s", triggerID, currentWindow)
+		}
+		acceptedWindow = currentWindow
 	}
+	t.Fatalf("new events continued to exceed quota after fixed-window rollover; last window %s", acceptedWindow)
 }
 
 func TestPostgresTriggerClaimRejectsPrincipalMutationAfterAccept(t *testing.T) {

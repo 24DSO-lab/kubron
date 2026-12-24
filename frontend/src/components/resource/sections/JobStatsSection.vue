@@ -14,7 +14,7 @@ import { computed } from 'vue'
 import { t } from '../../../i18n'
 import { podStatusSummary } from '../../../resources/utils'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
 const rows = computed(() => [
   { label: t('defs.columns.completions'), value: props.resource?.completions },

@@ -21,6 +21,7 @@ func startedDesktop(t *testing.T) *App {
 	t.Cleanup(func() { k8s.SetKubronDir("") })
 	a := NewApp(nil)
 	a.startup(t.Context())
+	t.Cleanup(func() { a.shutdown(context.Background()) })
 	if a.authErr != nil {
 		t.Fatal(a.authErr)
 	}
@@ -86,6 +87,7 @@ func TestAFailedTargetServiceIsNeverANilServiceWithoutAnError(t *testing.T) {
 	k8s.SetKubronDir(t.TempDir())
 	t.Cleanup(func() { k8s.SetKubronDir("") })
 	a := NewApp(nil)
+	t.Cleanup(func() { a.shutdown(context.Background()) })
 	a.store = brokenStore{store.NewFile(k8s.GetKubronDir())}
 	a.initTarget()
 	svc, err := a.targetService()

@@ -6,23 +6,37 @@ package webphase6
 import (
 	"context"
 	"errors"
+	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/app"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/k8s/scale"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/domainrepo"
+	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
+type AutonomousCompositionDeps struct {
+	Catalog             *actioncatalog.Catalog
+	Broker              *credential.Service
+	ExecutionIdentities *identity.Service
+	ProcessorPrincipals map[string]string
+}
+
 // NewRunRuntimeComposition wires the same PostgreSQL Store into the atomic dispatch boundary,
-// Critical Audit trust, Controls preflight and the Lane B Budget ledger. The Autonomous evidence
-// source remains deliberately unavailable until trusted trigger/target/identity facts and a
-// concrete receipt-to-Plan/Run processor are composed. Attempt charges now derive from immutable
-// Plan BudgetRules and Run-admission dimensions are transaction-bound, but this does not authorize
-// dispatch. Autonomous dispatch therefore fails closed; the production Action allowlist remains empty.
-func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganizationID string) (app.RunRuntimeComposition, error) {
+// Critical Audit trust, Controls preflight, Lane B Budget ledger and, when explicitly configured,
+// the trusted Autonomous evidence source. The Action allowlist remains independent and empty.
+func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganizationID string,
+	autonomous ...AutonomousCompositionDeps) (app.RunRuntimeComposition, error) {
 	if pg == nil {
 		return app.RunRuntimeComposition{}, errors.New("Phase 6 dispatch composition requires PostgreSQL")
 	}
@@ -52,6 +66,16 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 		return app.RunRuntimeComposition{}, err
 	}
 	autonomousTrust := dispatchTrustResolver{deploymentID: deploymentID, guard: guard}
+	if len(autonomous) > 1 {
+		return app.RunRuntimeComposition{}, errors.New("Phase 6 dispatch composition accepts one autonomous dependency set")
+	}
+	var evidence securitygate.AutonomousEvidenceSource
+	if len(autonomous) == 1 {
+		evidence, err = composeAutonomousEvidence(pg, deploymentID, autonomous[0])
+		if err != nil {
+			return app.RunRuntimeComposition{}, err
+		}
+	}
 	trustFactory := func(identities *planidentity.Resolver) engine.DispatchTrustResolver {
 		return webDispatchTrustResolver{
 			deploymentID: deploymentID, guard: guard, identities: identities, autonomous: autonomousTrust,
@@ -59,10 +83,48 @@ func NewRunRuntimeComposition(pg *pgstore.Store, deploymentID, auditOrganization
 	}
 	return app.RunRuntimeComposition{
 		Boundary: boundary, Trust: autonomousTrust, TrustFactory: trustFactory,
-		Budget: selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
-		// Nil is deliberate and fail-closed. It must not be replaced with trigger/request facts.
-		AutonomousEvidence: nil,
+		Budget:             selectiveBudgetLifecycle{inner: attemptBudget, plans: plans},
+		AutonomousEvidence: evidence,
 	}, nil
+}
+
+func composeAutonomousEvidence(pg *pgstore.Store, deploymentID string, d AutonomousCompositionDeps) (securitygate.AutonomousEvidenceSource, error) {
+	if len(d.ProcessorPrincipals) == 0 {
+		return nil, nil
+	}
+	if pg == nil || d.Catalog == nil || d.Broker == nil || d.ExecutionIdentities == nil || deploymentID == "" {
+		return nil, errors.New("Phase 6 evidence composition requires catalog, broker, execution identities and deployment identity")
+	}
+	verifier, err := NewPostgresAutonomousProcessingVerifier(pg, d.ProcessorPrincipals)
+	if err != nil {
+		return nil, err
+	}
+	manager := k8s.NewManager()
+	objects, err := NewPlanBoundPrincipalTargetReader(PlanBoundPrincipalTargetReaderDeps{
+		Identities: d.ExecutionIdentities, Credentials: d.Broker, Broker: d.Broker, Connections: manager,
+	})
+	if err != nil {
+		return nil, err
+	}
+	owners := store.NewTargetOwnership(store.FromPostgres(pg))
+	targets, err := NewAutonomousTargetResolver(AutonomousTargetResolverDeps{Snapshots: pg, Owners: owners, Objects: objects})
+	if err != nil {
+		return nil, err
+	}
+	facts, err := app.NewWebAutonomousFactsResolver(pg, d.Catalog, deploymentID)
+	if err != nil {
+		return nil, err
+	}
+	trusted := planidentity.NewTrustedResolver(d.ExecutionIdentities, d.Broker)
+	clients := planidentity.NewClientProvider(manager, d.Broker, trusted)
+	preconditions, err := NewPlanBoundActionPreconditions(scale.NewScaleAdapter(clients, pg), time.Now)
+	if err != nil {
+		return nil, err
+	}
+	return NewPostgresAutonomousEvidenceSource(PostgresAutonomousEvidenceDeps{
+		Receipts: verifier, Ingress: &trigger.Ingress{Registry: pg.TriggerBackend(), Inbox: pg.TriggerBackend()},
+		Targets: targets, Facts: facts, Preconditions: preconditions, Rollouts: pg.AutonomyControls().Rollouts, Clock: time.Now,
+	})
 }
 
 type dispatchTrustResolver struct {

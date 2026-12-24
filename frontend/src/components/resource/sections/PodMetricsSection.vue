@@ -9,8 +9,8 @@
     <div v-if="open" class="rd-block-body">
       <PodMetricsViewer
         :cluster-name="clusterName"
-        :namespace="resource.namespace"
-        :pod-name="resource.name"
+        :namespace="resource.namespace ?? ''"
+        :pod-name="resource.name ?? ''"
       />
     </div>
   </div>
@@ -20,8 +20,9 @@
 import { ref, inject } from 'vue'
 import PodMetricsViewer from '../../metrics/PodMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-defineProps<{ resource: any }>()
+defineProps<{ resource: Partial<k8s.PodInfo> }>()
 const open = ref(false)
 const clusterName = inject(clusterNameKey, ref(undefined))
 </script>

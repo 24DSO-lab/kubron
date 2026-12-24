@@ -14,11 +14,14 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/phase6handoff"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/domainrepo"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 // The end-to-end tests below drive the real Engine over real PostgreSQL repositories, the real
@@ -58,6 +61,109 @@ type pgBudgetActionCatalog struct{}
 
 func (pgBudgetActionCatalog) ValidateAction(context.Context, string, plan.OperationRef, plan.ActionRef) error {
 	return nil
+}
+
+type pgPhase6IdentityReader struct{ backend *IdentityBackend }
+
+func (r pgPhase6IdentityReader) Resolve(ctx context.Context, principal identity.PrincipalRef) (identity.Identity, error) {
+	return r.backend.Get(ctx, principal)
+}
+
+func TestPostgresAutonomousReceiptProcessorCreatesAndReplaysDurablePlanRunHandoff(t *testing.T) {
+	s := newControlsStore(t)
+	restore := setPlanFixture(s, func(o *planFixtureOptions) { o.triggerKind = plan.TriggerKindAutonomous })
+	defer restore()
+	applyBudgetProposal(t, s)
+	committed, owner, _, plans, processing := insertAutonomousRunPlanFixtureWithService(t, s, "processor-handoff")
+
+	approval := approvalFixture(committed, owner, "approval-processor-handoff", "audit-approval-processor-handoff",
+		plan.DecisionApprove, "", time.Now().UTC().Truncate(time.Microsecond))
+	approval.PolicyRef = ""
+	approval.PolicyRevision = 0
+	approval.PolicyDecisionVersion = plan.PolicyDecisionVersion
+	policyDigest, err := plan.PolicyDecisionDigest(committed.Payload.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval.PolicyDecisionDigest = policyDigest
+	approvalDigest := plan.Digest([]byte("approve-processor-handoff"))
+	appendApprovalIntent(t, s, approval, approvalDigest)
+	planRepo, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planRepo.AppendApproval(context.Background(), owner, "approval-processor-handoff-key", approvalDigest, approval); err != nil {
+		t.Fatalf("approve Plan fixture: %v", err)
+	}
+
+	auto := committed.Payload.Autonomous
+	verifier, err := phase6handoff.NewProcessingVerifier(s.TriggerBackend(), s.TriggerBackend(),
+		pgPhase6IdentityReader{backend: s.IdentityBackend()}, s.CriticalRecorder(),
+		map[string]string{owner.OrganizationID: auto.ProcessorPrincipal.ID})
+	if err != nil {
+		t.Fatalf("build PostgreSQL ProcessingVerifier: %v", err)
+	}
+	runs, err := s.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runService, err := runDomain.NewAutonomousRunService(runDomain.AutonomousRunServiceDeps{
+		Plans: planRepo, Actions: pgBudgetActionCatalog{}, Runs: runs, Verifier: verifier,
+		ProcessingAuthorization: allowProcessingEvaluator{},
+		ProcessorPrincipals:     map[string]string{owner.OrganizationID: auto.ProcessorPrincipal.ID},
+	})
+	if err != nil {
+		t.Fatalf("build PostgreSQL Autonomous Run service: %v", err)
+	}
+	processor, err := phase6handoff.New(plans, runService, verifier)
+	if err != nil {
+		t.Fatalf("build receipt processor: %v", err)
+	}
+	otherProcessor, err := phase6handoff.New(plans, runService, verifier)
+	if err != nil {
+		t.Fatalf("build second receipt processor: %v", err)
+	}
+	type handoffResult struct {
+		handoff trigger.Handoff
+		err     error
+	}
+	results := make([]handoffResult, 2)
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	for i, service := range []*phase6handoff.Processor{processor, otherProcessor} {
+		workers.Add(1)
+		go func(index int, service *phase6handoff.Processor) {
+			defer workers.Done()
+			<-start
+			results[index].handoff, results[index].err = service.ProcessReceipt(context.Background(), processing)
+		}(i, service)
+	}
+	close(start)
+	workers.Wait()
+	first := results[0].handoff
+	for i, result := range results {
+		if result.err != nil || result.handoff != first {
+			t.Fatalf("concurrent durable receipt handoff %d = %+v, %v; first=%+v", i, result.handoff, result.err, first)
+		}
+	}
+	var durableRuns int
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM durable_runs WHERE plan_id=$1`, committed.ID).Scan(&durableRuns); err != nil || durableRuns != 1 {
+		t.Fatalf("same receipt produced %d durable Runs, err=%v", durableRuns, err)
+	}
+	var durablePlans int
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM plan_idempotency WHERE plan_id=$1`, committed.ID).Scan(&durablePlans); err != nil || durablePlans != 1 {
+		t.Fatalf("same receipt produced %d durable Plan idempotency records, err=%v", durablePlans, err)
+	}
+	receipt, err := s.TriggerBackend().GetReceiptByID(context.Background(), owner.OrganizationID, auto.Receipt.ID)
+	if err != nil || receipt.State != trigger.ReceiptProcessing {
+		t.Fatalf("Run creation should leave receipt completion to the fenced worker: %+v, %v", receipt, err)
+	}
+	completed, err := s.TriggerBackend().Complete(context.Background(), owner.OrganizationID, receipt.SourceID, receipt.TriggerID,
+		receipt.LeaseOwner, receipt.FencingEpoch, first.PlanID, first.PlanDigest, first.RunID)
+	if err != nil || completed.State != trigger.ReceiptCompleted || completed.PlanID != first.PlanID ||
+		completed.PlanDigest != first.PlanDigest || completed.RunID != first.RunID {
+		t.Fatalf("fenced durable handoff completion = %+v, %v", completed, err)
+	}
 }
 
 func TestAutonomousRunCreateReservesRunBudgetsInTheCreateTransaction(t *testing.T) {

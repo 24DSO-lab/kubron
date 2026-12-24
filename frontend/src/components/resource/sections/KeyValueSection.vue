@@ -16,7 +16,7 @@
 import { ref, computed } from 'vue'
 import { tl } from '../../../i18n'
 
-const props = defineProps<{ title: string; data?: Record<string, any> | null }>()
+const props = defineProps<{ title: string; data?: Record<string, unknown> | null }>()
 const open = ref(false)
 const entries = computed(() => Object.entries(props.data ?? {}))
 </script>

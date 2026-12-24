@@ -72,7 +72,7 @@
             </div>
             <template v-else>
               <textarea v-model="text" class="cl-textarea cl-mono" spellcheck="false"
-                placeholder="apiVersion: v1&#10;kind: Config&#10;…" :aria-label="$t('cluster.dialog.kubeconfigText')"
+                :placeholder="$t('cluster.dialog.kubeconfigPlaceholder')" :aria-label="$t('cluster.dialog.kubeconfigText')"
                 @input="onTextInput"></textarea>
               <div v-if="!capabilities.fileDialog" class="cl-pick">
                 <button type="button" class="cl-btn" @click="uploadFile">{{ $t('cluster.dialog.uploadFromFile') }}</button>

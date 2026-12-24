@@ -149,6 +149,30 @@ func OpenCriticalRecorder(st Store) (audit.CriticalRecorder, error) {
 	return r, nil
 }
 
+// CloseCriticalRecorder releases the File-backed Critical Audit journal cached for st.
+// PostgreSQL owns its recorder for the database lifetime, so this is a no-op there.
+func CloseCriticalRecorder(st Store) error {
+	if st == nil {
+		return nil
+	}
+	if _, ok := st.(pgBackend); ok {
+		return nil
+	}
+	dir, ok := phase2Dir(st)
+	if !ok {
+		return nil
+	}
+	dir = filepath.Join(dir, "critical-audit")
+	fileMu.Lock()
+	recorder := fileCritical[dir]
+	delete(fileCritical, dir)
+	fileMu.Unlock()
+	if recorder == nil {
+		return nil
+	}
+	return recorder.Close()
+}
+
 // storeDirectory и storeAccess — опциональные возможности PostgreSQL-хранилища (как в app_auth.go): у File/Desktop
 // Team directory и auth.Access нет, и это штатное состояние локальной области, а не ошибка.
 func storeDirectory(st Store) auth.Directory {

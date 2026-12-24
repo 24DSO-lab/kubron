@@ -32,6 +32,8 @@ export interface K8sMeta {
  * Поля, общие для элементов списка обоих форматов: плоского (name, namespace) и k8s-подобного (metadata.*).
  * Все необязательные: общие колонки, свойства и хелперы (common.ts, utils.ts) читают только их,
  * поэтому подходит любой элемент, у которого эти поля совместимы по типу.
+ * Расширенные поля (created, containers, data, roleRef и т.п.) заполняются для детальных ресурсов
+ * (результат api.get) и могут отсутствовать у элементов списка.
  */
 export interface ItemLike {
   name?: string
@@ -43,6 +45,21 @@ export interface ItemLike {
   managedBy?: string
   ownerReferences?: OwnerRef[]
   metadata?: K8sMeta
+  /** Дата создания из api.get (duplicating metadata.creationTimestamp для удобства) */
+  created?: string
+  createdTime?: string
+  /** Внутренняя метка вида ресурса, подставляется в панели деталей */
+  _kind?: string
+  /** Контейнеры пода (для attach/shell/logs) */
+  containers?: { name: string; isInit?: boolean }[]
+  /** Данные ConfigMap/Secret */
+  data?: Record<string, string> | null
+  /** roleRef для RoleBinding/ClusterRoleBinding */
+  roleRef?: { kind: string; name: string } | null
+  /** subjects для RoleBinding/ClusterRoleBinding */
+  subjects?: { kind: string; name: string; namespace?: string }[] | null
+  /** условия ресурса (Deployments, StatefulSet, CRD и т.п.) */
+  conditions?: { type: string; status: string; reason?: string; message?: string }[] | null
 }
 
 /** Элемент списка, который вызывает диалог масштабирования (Deployment, StatefulSet, ReplicaSet) */

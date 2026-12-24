@@ -13,7 +13,7 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
 const entries = computed(() =>
   Object.entries((props.resource?.parameters ?? {}) as Record<string, string>).sort(([a], [b]) =>

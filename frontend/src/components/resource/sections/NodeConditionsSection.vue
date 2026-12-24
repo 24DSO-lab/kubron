@@ -12,15 +12,16 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import { t } from '../../../i18n'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.NodeDetail> }>()
 
 /**
  * Для узла «нормально» — Ready=True при False у остальных (MemoryPressure, DiskPressure ...).
  * Поэтому показываем Ready и только те остальные condition, которые сейчас True (проблемы).
  */
 const items = computed(() => {
-  const conds: any[] = Array.isArray(props.resource?.conditions) ? props.resource.conditions : []
+  const conds: k8s.NodeConditionInfo[] = props.resource.conditions ?? []
   const out: { label: string; cls: string; title: string }[] = []
 
   const ready = conds.find(c => c.type === 'Ready')
@@ -37,7 +38,7 @@ const items = computed(() => {
       out.push({ label: c.type, cls: 'rd-err', title: c.message || c.reason || '' })
     }
   }
-  if (props.resource?.unschedulable) {
+  if (props.resource.unschedulable) {
     out.push({ label: 'SchedulingDisabled', cls: 'rd-warn', title: t('sections.nodeConditions.cordoned') })
   }
   return out

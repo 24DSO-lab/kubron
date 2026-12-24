@@ -610,3 +610,39 @@ func TestProcessingContextBindsImmutableSourceAndMappingSnapshot(t *testing.T) {
 		t.Fatalf("changed principal provenance was rebound to accepted event: %v", err)
 	}
 }
+
+func TestEvidenceContextAcceptsCompletedReceiptWithoutChangingItsSnapshot(t *testing.T) {
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	ingress, _, _, inbox := fixture(t, now)
+	source := ingress.Registry.(testRegistry).source
+	mappingDigest, err := source.MappingDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := Receipt{ID: ReceiptID(source.OrganizationID, source.ID, "event-evidence"), OrganizationID: source.OrganizationID,
+		SourceID: source.ID, TriggerID: "event-evidence", PayloadDigest: "sha256:" + strings.Repeat("a", 64),
+		State: ReceiptCompleted, CreatedAt: now, UpdatedAt: now, FencingEpoch: 2,
+		PlanID: "plan-evidence", PlanDigest: "sha256:" + strings.Repeat("b", 64), RunID: "run-evidence",
+		SourceType: source.SourceType, KeyID: source.KeyID, SourceRevision: source.Revision, MappingDigest: mappingDigest,
+		SourcePrincipal: source.Principal, SourceMutationID: source.MutationID, SourceAuditID: source.LastAuditEventID,
+		SourcePrincipalAuditID: "principal-audit", EventType: "deployment.changed", EventVersion: "1", ObservedAt: now.Add(-time.Second),
+		TargetReference: TargetReference{Reference: "external/deployment/42"}, CorrelationID: "corr-evidence"}
+	inbox.mu.Lock()
+	inbox.rows[receipt.OrganizationID+"/"+receipt.SourceID+"/"+receipt.TriggerID] = receipt
+	inbox.mu.Unlock()
+
+	ctx, err := ingress.EvidenceContext(context.Background(), receipt)
+	if err != nil {
+		t.Fatalf("valid completed receipt evidence rejected: %v", err)
+	}
+	if ctx.Receipt().State != ReceiptCompleted || ctx.Receipt().PlanID != receipt.PlanID ||
+		ctx.Receipt().PlanDigest != receipt.PlanDigest || ctx.Receipt().RunID != receipt.RunID || ctx.FencingEpoch() != receipt.FencingEpoch {
+		t.Fatal("evidence context lost the durable completed handoff")
+	}
+
+	changed := receipt
+	changed.PlanDigest = "sha256:" + strings.Repeat("c", 64)
+	if _, err := ingress.EvidenceContext(context.Background(), changed); !errors.Is(err, ErrConflict) {
+		t.Fatalf("receipt handoff mutation was accepted as the same durable snapshot: %v", err)
+	}
+}

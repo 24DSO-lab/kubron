@@ -442,6 +442,30 @@ func (i *Ingress) ProcessingContext(ctx context.Context, receipt Receipt) (Proce
 	if !sameProcessingReceipt(stored, receipt) {
 		return ProcessingContext{}, ErrConflict
 	}
+	return i.contextForCurrentSource(ctx, stored)
+}
+
+// EvidenceContext reloads current Source/mapping/identity provenance for a durable receipt
+// while it is processing or after its Plan/Run handoff completed. It is an observation-only
+// path: it cannot claim, complete, reject or renew the receipt.
+func (i *Ingress) EvidenceContext(ctx context.Context, receipt Receipt) (ProcessingContext, error) {
+	if i == nil || i.Registry == nil || i.Inbox == nil || receipt.ValidateSnapshot() != nil ||
+		(receipt.State != ReceiptProcessing && receipt.State != ReceiptCompleted) || receipt.FencingEpoch == 0 ||
+		receipt.ID != ReceiptID(receipt.OrganizationID, receipt.SourceID, receipt.TriggerID) {
+		return ProcessingContext{}, ErrInvalid
+	}
+	stored, err := i.Inbox.Get(ctx, receipt.OrganizationID, receipt.SourceID, receipt.TriggerID)
+	if err != nil {
+		return ProcessingContext{}, err
+	}
+	if !stored.SameProcessingSnapshot(receipt) ||
+		(stored.State != ReceiptProcessing && stored.State != ReceiptCompleted) || stored.FencingEpoch == 0 {
+		return ProcessingContext{}, ErrConflict
+	}
+	return i.contextForCurrentSource(ctx, stored)
+}
+
+func (i *Ingress) contextForCurrentSource(ctx context.Context, receipt Receipt) (ProcessingContext, error) {
 	source, err := i.Registry.GetSourceByKeyID(ctx, receipt.KeyID)
 	if err != nil {
 		return ProcessingContext{}, err

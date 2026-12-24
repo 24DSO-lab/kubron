@@ -14,9 +14,12 @@ import { ERROR_CODES, hasErrorCode, normalizeError } from './apiError'
 
 type AppApi = typeof import('../../wailsjs/go/main/App')
 
-/** Имена методов Go-приложения, доступные из фронтенда */
+/** Имена методов Go-приложения, доступные из фронтенда.
+ * Оставляем требование «функция → Promise», не сужаем тип результата:
+ * `Promise<any>`/`Promise<void>` подходят, а свойства-нефункции отсекаются.
+ * `never[]` в параметрах — способ принять функции с любыми сигнатурами без `any`. */
 export type AppMethod = {
-  [K in keyof AppApi]: AppApi[K] extends (...args: any[]) => Promise<any> ? K : never
+  [K in keyof AppApi]: AppApi[K] extends (...args: never[]) => Promise<unknown> ? K : never
 }[keyof AppApi]
 
 /** Методы, для которых «нет сессии» — штатный ответ (до входа), а не признак истёкшей сессии */
@@ -59,9 +62,10 @@ async function invoke(fn: string, args: unknown[]): Promise<unknown> {
     const { rpc } = await import('./rpc.web')
     return rpc(fn, args)
   }
-  const app: any = await import('../../wailsjs/go/main/App')
+  const app: Record<string, unknown> = await import('../../wailsjs/go/main/App')
   if (typeof app[fn] !== 'function') {
     throw new Error(`${fn} is not available in the Go bindings`)
   }
-  return app[fn](...args)
+  // Сгенерированные биндинги Wails — обычные функции с отдельными аргументами
+  return (app[fn] as (...a: unknown[]) => Promise<unknown>)(...args)
 }

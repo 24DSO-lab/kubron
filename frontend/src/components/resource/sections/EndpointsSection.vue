@@ -16,10 +16,11 @@
 
 <script lang="ts" setup>
 import { ref, computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.ServiceDetail> }>()
 const open = ref(false)
-const endpoints = computed(() => props.resource?.endpoints ?? [])
+const endpoints = computed<k8s.EndpointInfo[]>(() => props.resource.endpoints ?? [])
 </script>
 
 <style scoped>

@@ -22,10 +22,11 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.ServiceDetail> }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: k8s.ServiceNetworkPolicy }): void
 }>()
-const policies = computed<any[]>(() => props.resource?.networkPolicies ?? [])
+const policies = computed<k8s.ServiceNetworkPolicy[]>(() => props.resource.networkPolicies ?? [])
 </script>

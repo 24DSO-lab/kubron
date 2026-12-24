@@ -20,6 +20,7 @@
   },
   "metrics": {
     "title": "Стек метрик",
+    "description": "Prometheus + Node Exporter + Kube State Metrics",
     "installHint": "Установите стек метрик Kubron для включения мониторинга кластера с графиками CPU, памяти и сети. Создаёт пространство имён {namespace}.",
     "components": "Компоненты",
     "componentPrometheus": "сбор и хранение метрик",

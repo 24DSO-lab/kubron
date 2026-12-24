@@ -28,12 +28,13 @@
 <script lang="ts" setup>
 import { ref, computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const open = ref(false)
 
+interface VolumeItem { name: string; type: string; details: Record<string, unknown> }
 const groups = computed(() => {
-  const vols: any[] = props.resource?.volumes ?? []
-  const byType = new Map<string, any[]>()
+  const vols: VolumeItem[] = props.resource?.volumes as VolumeItem[] | undefined ?? []
+  const byType = new Map<string, VolumeItem[]>()
   for (const v of vols) {
     const list = byType.get(v.type) ?? []
     list.push(v)

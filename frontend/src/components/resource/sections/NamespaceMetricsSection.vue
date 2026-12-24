@@ -12,7 +12,7 @@ import MetricsBlock from './MetricsBlock.vue'
 import PodSetMetricsViewer from '../../metrics/PodSetMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const clusterName = inject(clusterNameKey, ref(undefined))
 
 // Namespace — кластерный ресурс: его собственное имя и есть namespace для запросов

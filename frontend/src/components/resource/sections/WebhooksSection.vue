@@ -64,11 +64,12 @@
 <script lang="ts" setup>
 import { computed, ref } from 'vue'
 import { t } from '../../../i18n'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.WebhookConfigurationInfo> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
 
-const webhooks = computed<any[]>(() => (Array.isArray(props.resource?.webhooks) ? props.resource.webhooks : []))
+const webhooks = computed<k8s.WebhookInfo[]>(() => props.resource?.webhooks ?? [])
 
 // Первый webhook раскрыт сразу, остальные свёрнуты
 const opened = ref<Record<number, boolean>>({ 0: true })
@@ -80,7 +81,7 @@ const join = (v: unknown) => {
   return v.map(x => (x === '' ? '(core)' : x)).join(', ')
 }
 
-function fields(w: any) {
+function fields(w: k8s.WebhookInfo) {
   const rows: { label: string; value: string | number }[] = [
     { label: t('sections.webhooks.failurePolicy'), value: w.failurePolicy || '—' },
     { label: t('sections.webhooks.matchPolicy'), value: w.matchPolicy || '—' },
@@ -97,7 +98,7 @@ function fields(w: any) {
   return rows
 }
 
-function openService(w: any) {
+function openService(w: k8s.WebhookInfo) {
   emit('open', { id: 'service', ns: w.serviceNamespace, name: w.serviceName })
 }
 </script>

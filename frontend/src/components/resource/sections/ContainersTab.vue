@@ -21,8 +21,8 @@
           <div v-if="metricsOpen[c.name]" class="rd-block-body">
             <PodMetricsViewer
               :cluster-name="clusterName"
-              :namespace="resource.namespace"
-              :pod-name="resource.name"
+              :namespace="resource.namespace ?? ''"
+              :pod-name="resource.name ?? ''"
               :container-name="c.name"
             />
           </div>
@@ -55,8 +55,8 @@
                 {{ p.name ? p.name + ': ' : '' }}{{ p.containerPort }}/{{ p.protocol || 'TCP' }}
               </a>
               <PortForwardControl
-                :namespace="resource.namespace"
-                :resource-name="resource.name"
+                :namespace="resource.namespace ?? ''"
+                :resource-name="resource.name ?? ''"
                 :port="p.containerPort"
                 resource-type="pod"
               />
@@ -152,10 +152,12 @@ import { can } from '../../../composables/useAuth'
 import { Perm } from '../../../types/auth'
 import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+type Container = k8s.ContainerInfo
+const props = defineProps<{ resource: Partial<k8s.PodDetail> }>()
 const clusterName = inject(clusterNameKey, ref(undefined))
-const containers = computed<any[]>(() => props.resource?.containers ?? [])
+const containers = computed<Container[]>(() => props.resource.containers ?? [])
 
 // Состояния раскрытия: metrics/env свёрнуты по умолчанию, mounts раскрыт
 const collapsed = ref<Set<string>>(new Set())
@@ -174,9 +176,8 @@ function flip(rec: Record<string, boolean>, key: string) {
   rec[key] = !rec[key]
 }
 
-// Go отдаёт env и volumeMounts (а не environment / mounts)
-const envList = (c: any): { name: string; value: string }[] => c.env ?? c.environment ?? []
-const mountList = (c: any): any[] => c.volumeMounts ?? c.mounts ?? []
+const envList = (c: Container): k8s.EnvVarInfo[] => c.env ?? []
+const mountList = (c: Container): k8s.VolumeMountInfo[] => c.volumeMounts ?? []
 
 
 /** "configmap(name/key)" -> { kind, name, key } */
@@ -189,16 +190,16 @@ function refOf(v: string): { kind: string; name: string; key: string } | null {
     : { kind: m[1], name: m[2].slice(0, i), key: m[2].slice(i + 1) }
 }
 
-const sortedEnv = (c: any) => [...envList(c)].sort((a, b) => a.name.localeCompare(b.name))
+const sortedEnv = (c: Container) => [...envList(c)].sort((a, b) => a.name.localeCompare(b.name))
 
 const secretValues = reactive<Record<string, string>>({}) // загруженные значения
 const secretLoading = reactive<Record<string, boolean>>({})
 
-const envKey = (c: any, e: { name: string }) => `${c.name}/${e.name}`
+const envKey = (c: Container, e: { name: string }) => `${c.name}/${e.name}`
 
 const secretErrors = reactive<Record<string, string>>({})
 
-async function toggleSecret(c: any, e: { name: string; value: string }) {
+async function toggleSecret(c: Container, e: { name: string; value: string }) {
   const k = envKey(c, e)
   if (k in secretValues) { delete secretValues[k]; return } // скрыть
   if (secretLoading[k]) return
@@ -209,9 +210,9 @@ async function toggleSecret(c: any, e: { name: string; value: string }) {
   secretLoading[k] = true
   delete secretErrors[k]
   try {
-    const v = await callApp('GetSecretValue', props.resource.namespace, ref.name, ref.key)
+    const v = await callApp('GetSecretValue', props.resource.namespace ?? '', ref.name, ref.key)
     secretValues[k] = v ?? ''
-  } catch (err: any) {
+  } catch (err) {
     console.error('GetSecretValue failed:', err)
     secretErrors[k] = errorText(err)
   } finally {
@@ -224,7 +225,7 @@ async function toggleSecret(c: any, e: { name: string; value: string }) {
 // Ключ кеша — имя ConfigMap; undefined в configMapValue => показываем "name → key".
 const configMapData = reactive<Record<string, Record<string, string>>>({})
 
-async function loadConfigMaps(c: any) {
+async function loadConfigMaps(c: Container) {
   const names = new Set<string>()
   for (const e of envList(c)) {
     const r = refOf(e.value)
@@ -232,7 +233,7 @@ async function loadConfigMaps(c: any) {
   }
   await Promise.all([...names].map(async (name) => {
     try {
-      const cm = await callApp('GetConfigMapDetail', props.resource.namespace, name)
+      const cm = await callApp('GetConfigMapDetail', props.resource.namespace ?? '', name)
       configMapData[name] = cm?.data ?? {}
     } catch (err) {
       // нет прав / ConfigMap удалён / optional — остаёмся на отображении ссылки
@@ -248,7 +249,7 @@ function configMapValue(e: { value: string }): string | undefined {
   return configMapData[r.name]?.[r.key]
 }
 
-function toggleEnv(c: any) {
+function toggleEnv(c: Container) {
   flip(envOpen, c.name)
   if (envOpen[c.name]) void loadConfigMaps(c) // обновляем значения при каждом раскрытии
 }
@@ -258,23 +259,23 @@ function toggleEnv(c: any) {
 //   return m ? `secret(${m[1].split('/')[0]})` : 'secret(???)'
 // }
 
-function statusText(c: any): string {
+function statusText(c: Container): string {
   const state = c.state || t('common.unknown')
   return c.ready ? t('sections.containers.stateReady', { state }) : state
 }
-function statusClass(c: any): string {
+function statusClass(c: Container): string {
   // У ephemeral-контейнера Kubernetes не ведёт готовность: работающий отладочный считается исправным
   if (c.state === 'running' && (c.ready || c.isEphemeral)) return 'ct-ok'
   if (c.state === 'running') return 'ct-warn'
   if (['CrashLoopBackOff', 'Error', 'OOMKilled'].includes(c.state)) return 'ct-err'
   return 'ct-neutral'
 }
-function statusTextClass(c: any): string {
+function statusTextClass(c: Container): string {
   return 'ct-text-' + statusClass(c).slice(3)
 }
 
 // resources: { requestsCpu, requestsMemory, limitsCpu, limitsMemory }
-function fmtRes(c: any, kind: 'requests' | 'limits'): string {
+function fmtRes(c: Container, kind: 'requests' | 'limits'): string {
   const r = c.resources
   if (!r) return '—'
   const cpu = kind === 'requests' ? r.requestsCpu : r.limitsCpu

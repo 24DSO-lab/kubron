@@ -71,6 +71,12 @@ import { callApp } from '../../platform/api'
 import { highlightMatches } from './logHighlight'
 
 const props = defineProps<{ tab: LogsTab; active: boolean }>()
+const emit = defineEmits<{
+  (e: 'update:selectedPodName', value: string): void
+  (e: 'update:selectedContainer', value: string): void
+  (e: 'update:rawLogs', value: string): void
+  (e: 'update:loading', value: boolean): void
+}>()
 const { t } = useI18n()
 
 
@@ -83,7 +89,8 @@ const showTimestamp = ref(false)
 const wrapLines = ref(true)
 
 /** Контейнер по умолчанию: обычный (не init), иначе первый из списка */
-function defaultContainer(pod: any): string {
+interface LogsPod { name: string; containers?: { name: string }[] }
+function defaultContainer(pod: LogsPod): string {
   return containersOf(pod)[0]?.name || pod?.containers?.[0]?.name || ''
 }
 
@@ -119,31 +126,32 @@ const highlightedLogs = computed(() => highlightMatches(displayedLogs.value, sea
 async function loadResourcePods() {
   const tab = props.tab
   try {
-    tab.loading = true
+    emit('update:loading', true)
     // Поды ресурса определяются по владельцу (см. resources/workloadPods.ts)
     tab.pods = await getWorkloadPods(tab.resourceType, tab.namespace, tab.resourceName)
     if (tab.pods.length > 0 && !tab.selectedPodName) {
-      tab.selectedPodName = tab.pods[0].name
-      tab.selectedContainer = defaultContainer(tab.pods[0])
+      emit('update:selectedPodName', tab.pods[0].name)
+      emit('update:selectedContainer', defaultContainer(tab.pods[0]))
     }
     if (tab.selectedPodName || tab.pods.length > 0) await loadLogs()
-  } catch (e: any) { tab.rawLogs = t('utils.logs.error', { message: errorText(e) }) }
-  finally { tab.loading = false }
+  } catch (e: unknown) { emit('update:rawLogs', t('utils.logs.error', { message: errorText(e) })) }
+  finally { emit('update:loading', false) }
 }
 
 async function onPodChange(event: Event) {
   const tab = props.tab
-  tab.selectedPodName = (event.target as HTMLSelectElement).value
-  tab.selectedContainer = ''
-  if (tab.selectedPodName) {
-    const pod = tab.pods.find(p => p.name === tab.selectedPodName)
-    if (pod) tab.selectedContainer = defaultContainer(pod)
+  const selectedPodName = (event.target as HTMLSelectElement).value
+  emit('update:selectedPodName', selectedPodName)
+  emit('update:selectedContainer', '')
+  if (selectedPodName) {
+    const pod = tab.pods.find(p => p.name === selectedPodName)
+    if (pod) emit('update:selectedContainer', defaultContainer(pod))
   }
   await loadLogs()
 }
 
 async function onContainerChange(event: Event) {
-  props.tab.selectedContainer = (event.target as HTMLSelectElement).value
+  emit('update:selectedContainer', (event.target as HTMLSelectElement).value)
   await loadLogs()
 }
 
@@ -191,14 +199,8 @@ function dropStream(s: LiveStream) {
 }
 
 function append(text: string) {
-  let next = (props.tab.rawLogs ?? '') + text
-  if (next.length > MAX_LOG_CHARS) {
-    // ограничиваем буфер, режем по границе строки
-    const from = next.length - MAX_LOG_CHARS
-    const cut = next.indexOf('\n', from)
-    next = next.slice(cut < 0 ? from : cut + 1)
-  }
-  props.tab.rawLogs = next
+  const next = ((props.tab.rawLogs ?? '') + text).slice(0, MAX_LOG_CHARS)
+  emit('update:rawLogs', next)
 }
 
 /** Несколько подов: имя пода вставляем после timestamp, чтобы не ломать его разбор (TS_RE) */
@@ -212,7 +214,7 @@ async function loadLogs(resume = false) {
   if (resume) { // потоки потеряны вместе с репликой: подписка заново с текущего момента, прежний текст остаётся
     append(`\n${t('utils.logs.streamRestored')}\n`)
   } else {
-    tab.rawLogs = ''
+    emit('update:rawLogs', '')
     follow.value = true
   }
   const targets = tab.selectedPodName ? tab.pods.filter(p => p.name === tab.selectedPodName) : tab.pods
@@ -235,7 +237,7 @@ async function loadLogs(resume = false) {
     streams.push(s)
     try {
       await retryElsewhere(() => callApp('StartLogStream', id, tab.namespace, pod.name, container, resume ? 0 : logLines.value))
-    } catch (e: any) {
+    } catch (e: unknown) {
       if (gen === generation) append(`\n[${pod.name}: ${errorText(e)}]\n`)
       dropStream(s)
     }

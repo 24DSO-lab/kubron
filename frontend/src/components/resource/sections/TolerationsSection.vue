@@ -27,9 +27,10 @@
 <script lang="ts" setup>
 import { ref, computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const open = ref(false)
-const tolerations = computed<any[]>(() =>
-  Array.isArray(props.resource?.tolerations) ? props.resource.tolerations : [],
+interface TolerationItem { key?: string; operator?: string; value?: string; effect?: string; tolerationSeconds?: number }
+const tolerations = computed<TolerationItem[]>(() =>
+  Array.isArray(props.resource?.tolerations) ? (props.resource.tolerations as TolerationItem[]) : [],
 )
 </script>

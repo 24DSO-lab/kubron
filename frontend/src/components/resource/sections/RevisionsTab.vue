@@ -39,14 +39,15 @@ import { useNotifications } from '../../../composables/useNotifications'
 import { itemName, itemNs } from '../../../resources/utils'
 import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: k8s.RevisionInfo }): void
 }>()
 
 const notifications = useNotifications()
-const revisions = ref<any[]>([])
+const revisions = ref<k8s.RevisionInfo[]>([])
 const loading = ref(false)
 
 const namespace = computed(() => itemNs(props.resource))
@@ -60,7 +61,7 @@ async function load() {
   loading.value = true
   try {
     revisions.value = (await callApp('GetDeploymentRevisions', namespace.value, name.value)) ?? []
-  } catch (e: any) {
+  } catch (e: unknown) {
     revisions.value = []
     notifications.notifyError(t('sections.revisions.loadError', { error: errorText(e) }))
   } finally {
@@ -75,7 +76,7 @@ async function rollback(revision: string | number) {
     notifications.notifySuccess(t('sections.revisions.rollbackStarted', { name: name.value, revision }))
     await load()
     await reloadActive()
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('sections.revisions.rollbackError', { error: errorText(e) }))
   }
 }

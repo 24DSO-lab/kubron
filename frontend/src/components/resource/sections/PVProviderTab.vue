@@ -16,11 +16,10 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
-const provider = computed<{ source: string; fields: { name: string; value: string }[] } | null>(
-  () => props.resource?.provider ?? null,
-)
+const props = defineProps<{ resource: Partial<k8s.PVInfo> }>()
+const provider = computed<k8s.PVProviderInfo | null>(() => props.resource.provider ?? null)
 </script>
 
 <style scoped>

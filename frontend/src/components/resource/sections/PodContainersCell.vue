@@ -15,11 +15,14 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ item: any; col: any }>()
+interface ContainerCell { name: string; isInit?: boolean; ready?: boolean; state?: string }
+interface CellProps { item: { containers?: ContainerCell[] }; col: Record<string, unknown> }
+
+const props = defineProps<CellProps>()
 
 const containers = computed(() => {
   const list = props.item?.containers ?? []
-  return list.map((c: any) => {
+  return list.map((c: ContainerCell) => {
     let color = 'red'
     if (c.isInit) color = 'gray'
     else if (c.ready) color = 'green'

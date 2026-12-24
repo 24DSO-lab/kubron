@@ -44,17 +44,19 @@ import { statusColor } from '../../../resources/status'
 import { useK8s } from '../../../composables/useK8s'
 import { t } from '../../../i18n'
 import { formatNumber } from '../../../i18n/format'
+import type { k8s as models } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<models.NodeDetail> }>()
+
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: models.PodInfo }): void
 }>()
 
 const REFRESH_MS = 15_000
 const k8s = useK8s()
 
-const pods = ref<any[]>([])
-const metrics = ref<Record<string, any>>({})
+const pods = ref<models.PodInfo[]>([])
+const metrics = ref<Record<string, models.PodMetrics>>({})
 const loading = ref(true)
 
 const nodeName = computed(() => String(props.resource?.name ?? ''))
@@ -73,35 +75,35 @@ async function load() {
   // Метрики опциональны (стек может быть не установлен): их отказ не должен прятать список
   const [p, m] = await Promise.allSettled([callApp('GetPods', []), callApp('GetPodMetrics', [])])
   if (my !== seq) return
-  if (p.status === 'fulfilled') pods.value = ((p.value as any[]) ?? []).filter(x => x.node === name)
+  if (p.status === 'fulfilled') pods.value = (p.value ?? []).filter(x => x.node === name)
   if (m.status === 'fulfilled') {
-    const map: Record<string, any> = {}
-    for (const x of (m.value as any[]) ?? []) map[`${x.namespace}/${x.name}`] = x
+    const map: Record<string, models.PodMetrics> = {}
+    for (const x of m.value ?? []) map[`${x.namespace}/${x.name}`] = x
     metrics.value = map
   }
   loading.value = false
 }
 
 // ─── Использование ───
-const keyOf = (p: any) => `${p.namespace}/${p.name}`
+const keyOf = (p: models.PodInfo) => `${p.namespace}/${p.name}`
 const clamp = (v: number) => Math.min(Math.max(v, 0), 100)
 
 /** CPU пода в милликорах (GetPodMetrics отдаёт rate * 1000) */
-function cpuUsed(p: any): number | null {
+function cpuUsed(p: models.PodInfo): number | null {
   const v = parseFloat(metrics.value[keyOf(p)]?.totalCpu)
   return isNaN(v) ? null : v
 }
 /** Память пода в байтах */
-function memUsed(p: any): number | null {
+function memUsed(p: models.PodInfo): number | null {
   const v = parseFloat(metrics.value[keyOf(p)]?.totalMem)
   return isNaN(v) ? null : v
 }
 
-function cpuPct(p: any): number {
+function cpuPct(p: models.PodInfo): number {
   const u = cpuUsed(p)
   return u === null || !nodeCores.value ? 0 : clamp((u / (nodeCores.value * 1000)) * 100)
 }
-function memPct(p: any): number {
+function memPct(p: models.PodInfo): number {
   const u = memUsed(p)
   return u === null || !nodeMemory.value ? 0 : clamp((u / nodeMemory.value) * 100)
 }
@@ -109,12 +111,12 @@ function memPct(p: any): number {
 const pct2 = (v: number) => formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 // Тулчейн: значение и доля от ёмкости узла
-function cpuTip(p: any): string {
+function cpuTip(p: models.PodInfo): string {
   const u = cpuUsed(p)
   return u === null ? t('sections.nodePods.cpuNoMetrics') : t('sections.nodePods.cpuTip', { value: k8s.formatCpu(String(u)), pct: pct2(cpuPct(p)) })
 }
-function memTip(p: any): string {
-  const u = memUsed(p)
+function memTip(p: models.PodInfo): string {
+  const u = cpuUsed(p)
   return u === null ? t('sections.nodePods.memNoMetrics') : t('sections.nodePods.memTip', { value: k8s.formatMemory(String(u)), pct: pct2(memPct(p)) })
 }
 

@@ -49,12 +49,13 @@ import { computed, ref, watch } from 'vue'
 import { badgeClass } from '../../../resources/status'
 import { getResourceById } from '../../../resources/registry'
 import type { ArgoApplicationInfo, ArgoResourceRef } from '../../../types/argocd'
+import type { ItemLike } from '../../../resources/types'
 
 const PAGE = 200
 
 const props = defineProps<{ resource: Partial<ArgoApplicationInfo> }>()
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: ItemLike }): void
 }>()
 
 const search = ref('')

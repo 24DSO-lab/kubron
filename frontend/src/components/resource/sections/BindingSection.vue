@@ -24,13 +24,16 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { ItemLike } from '../../../resources/types'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: ItemLike }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
 
 const ns = computed<string>(() => props.resource?.namespace ?? props.resource?.metadata?.namespace ?? '')
 const roleRef = computed(() => props.resource?.roleRef ?? null)
-const subjects = computed<any[]>(() => (Array.isArray(props.resource?.subjects) ? props.resource.subjects : []))
+const subjects = computed<{ kind: string; name: string; namespace?: string }[]>(() =>
+  Array.isArray(props.resource?.subjects) ? props.resource.subjects : [],
+)
 
 function openRole() {
   const r = roleRef.value
@@ -39,7 +42,7 @@ function openRole() {
   else emit('open', { id: 'role', ns: ns.value, name: r.name })
 }
 
-function openSubject(s: any) {
+function openSubject(s: { kind: string; name: string; namespace?: string }) {
   emit('open', { id: 'serviceaccount', ns: s.namespace || ns.value, name: s.name })
 }
 </script>

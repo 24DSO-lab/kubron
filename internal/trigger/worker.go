@@ -6,6 +6,7 @@ package trigger
 import (
 	"context"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -75,12 +76,25 @@ type ClaimBatch struct {
 
 // Validate reports whether the worker has all dependencies and bounded settings required to claim and process receipts.
 func (w *Worker) Validate() error {
-	if w == nil || w.Ingress == nil || w.Ingress.Inbox == nil || w.Ingress.Registry == nil ||
-		w.Pending == nil || w.Processor == nil || !identity.ValidID(w.WorkerID) ||
+	if w == nil || w.Ingress == nil || nilWorkerDependency(w.Ingress.Inbox) || nilWorkerDependency(w.Ingress.Registry) ||
+		nilWorkerDependency(w.Pending) || nilWorkerDependency(w.Processor) || !identity.ValidID(w.WorkerID) ||
 		w.Lease <= 0 || w.Lease > 5*time.Minute || w.BatchSize < 1 || w.BatchSize > 100 {
 		return ErrInvalid
 	}
 	return nil
+}
+
+func nilWorkerDependency(dependency any) bool {
+	if dependency == nil {
+		return true
+	}
+	value := reflect.ValueOf(dependency)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
 }
 
 // ClaimPending performs only bounded database work: list candidates, claim one

@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Состояние вынесено в hoisted-контекст: фабрики vi.mock выполняются до импорта модулей.
 const mockState = vi.hoisted(() => ({
-  objects: null as any[] | null,
+  objects: null as unknown[] | null,
   loading: false,
   error: '',
   state: 'ok' as 'ok' | 'unsupportedVersion' | '',

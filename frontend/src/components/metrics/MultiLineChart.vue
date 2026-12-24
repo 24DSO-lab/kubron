@@ -72,11 +72,12 @@ import {
   Tooltip,
   Legend,
   Filler,
+  TooltipItem,
 } from 'chart.js'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler)
 
-interface SeriesData {
+export interface SeriesData {
   label: string
   data: [number, number][]
 }
@@ -171,7 +172,7 @@ const chartOptions = computed(() => ({
       borderWidth: 1,
       padding: 8,
       callbacks: {
-        label: (context: any) => {
+        label: (context: TooltipItem<'line'>) => {
           const val = context.parsed.y
           if (val === null) return ''
           const formatted = props.formatValue ? props.formatValue(val) : val.toFixed(2)

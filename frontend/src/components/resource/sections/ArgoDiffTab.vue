@@ -164,7 +164,7 @@ async function loadStatus() {
     const st = (await callApp('GetArgoAPIStatus')) as ArgoAPIStatus
     configured.value = !!st?.configured
     statusError.value = ''
-  } catch (e: any) {
+  } catch (e: unknown) {
     statusError.value = errorText(e)
   }
 }
@@ -177,7 +177,7 @@ async function saveToken() {
   try {
     await callApp('SetArgoAPIToken', token)
     configured.value = true
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   } finally {
     tokenInput.value = '' // токен не остаётся в состоянии компонента ни при успехе, ни при ошибке
@@ -192,7 +192,7 @@ async function generateToken() {
   try {
     await callApp('GenerateArgoAPIToken', genAccount.value.trim(), genUser.value.trim(), password, genDays.value)
     configured.value = true
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   } finally {
     genPassword.value = '' // пароль не остаётся в состоянии компонента ни при успехе, ни при ошибке
@@ -207,7 +207,7 @@ async function removeToken() {
     await callApp('DeleteArgoAPIToken')
     configured.value = false
     diff.value = null
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   }
 }
@@ -225,7 +225,7 @@ async function load() {
     if (my !== seq) return
     diff.value = d
     open.value = new Set()
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my !== seq) return
     // ErrArgoTokenNotSet распознаётся по коду: так вкладка возвращается к форме, если токен удалили снаружи
     if (hasErrorCode(e, ERROR_CODES.argoTokenNotSet)) configured.value = false

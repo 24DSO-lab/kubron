@@ -6,6 +6,7 @@
 
 <script lang="ts" setup>
 import NodeResourcesTable from './NodeResourcesTable.vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-defineProps<{ resource: any }>()
+defineProps<{ resource: Partial<k8s.NodeDetail> }>()
 </script>

@@ -30,9 +30,10 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any }>()
-const limits = computed<any[]>(() => (Array.isArray(props.resource?.limits) ? props.resource.limits : []))
+const props = defineProps<{ resource: Partial<k8s.LimitRangeInfo> }>()
+const limits = computed<k8s.LimitRangeLimit[]>(() => props.resource.limits ?? [])
 const dash = (v?: string) => (v ? v : '—')
 </script>
 

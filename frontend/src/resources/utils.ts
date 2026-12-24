@@ -28,7 +28,7 @@ export function formatMap(m?: Record<string, string> | null): string {
 }
 
 /** Обычные (не init) контейнеры пода: их предлагаем в attach/shell/logs */
-export function containersOf(item?: { containers?: { name: string; isInit?: boolean }[] } | null): { name: string }[] {
+export function containersOf(item?: ItemLike | null): { name: string }[] {
   return (item?.containers ?? []).filter(c => !c.isInit)
 }
 

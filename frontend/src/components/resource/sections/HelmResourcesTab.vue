@@ -24,21 +24,20 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import { getResourceById } from '../../../resources/registry'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-interface Ref { group: string; kind: string; namespace: string; name: string }
-
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.HelmReleaseDetail> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
-const rows = computed<Ref[]>(() => props.resource?.resources ?? [])
+const rows = computed<k8s.HelmResourceRef[]>(() => props.resource.resources ?? [])
 
 /** Открываем только типы, которые приложение умеет показывать */
-function target(r: Ref): { id: string; ns: string; name: string } | null {
+function target(r: k8s.HelmResourceRef): { id: string; ns: string; name: string } | null {
   const def = getResourceById(r.kind)
   if (!def || !r.name) return null
   if (def.namespaced && !r.namespace) return null
   return { id: def.id, ns: def.namespaced ? r.namespace : '', name: r.name }
 }
-function openRef(r: Ref) {
+function openRef(r: k8s.HelmResourceRef) {
   const t = target(r)
   if (t) emit('open', t)
 }

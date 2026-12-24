@@ -61,11 +61,21 @@ import { Perm } from '../../../types/auth'
 import type { k8s } from '../../../../wailsjs/go/models'
 import { errorText } from '../../../composables/errorText'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Partial<k8s.HelmReleaseDetail & k8s.HelmReleaseInfo> }>()
 const { t } = useI18n()
 const notifications = useNotifications()
 
-const history = computed<any[]>(() => props.resource?.history ?? [])
+interface HelmHistoryItem {
+  revision: number
+  status: string
+  chart: string
+  chartVersion: string
+  appVersion: string
+  updated: string
+  updatedAt: string
+  description: string
+}
+const history = computed<HelmHistoryItem[]>(() => (props.resource?.history as HelmHistoryItem[] | undefined) ?? [])
 const current = computed(() => Number(props.resource?.revision) || 0)
 const ns = computed(() => itemNs(props.resource))
 const name = computed(() => itemName(props.resource))
@@ -81,7 +91,7 @@ async function rollback(revision: number) {
       callApp('RollbackHelmRelease', ns.value, name.value, revision, id))
     notifications.notifySuccess(t('helm.history.rolledBack', { name: name.value, revision }))
     await reloadActive()
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('helm.history.rollbackError', { message: errorText(e) }))
   } finally {
     busy.value = false
@@ -106,7 +116,7 @@ async function showDiff(revision: number) {
     const d = await callApp('GetHelmRevisionDiff', ns.value, name.value, revision, current.value)
     if (my !== seq) return
     diff.value = d
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my !== seq) return
     diffError.value = errorText(e)
   } finally {
