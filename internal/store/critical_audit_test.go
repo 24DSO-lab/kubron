@@ -427,3 +427,15 @@ func TestClassifyOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestAutonomyReplayComparisonIgnoresDatabaseTimestampRepresentation(t *testing.T) {
+	created := time.Now().UTC()
+	updated := created.Add(time.Second)
+	original := autonomy.Policy{ID: "policy-1", Provenance: autonomy.Provenance{CreatedAt: created, UpdatedAt: updated}}
+	persisted := original
+	persisted.Provenance.CreatedAt = persisted.Provenance.CreatedAt.UTC().Round(0)
+	persisted.Provenance.UpdatedAt = persisted.Provenance.UpdatedAt.UTC().Round(0)
+	if !sameAutonomyPolicy(original, persisted) {
+		t.Fatal("same policy must compare equal after database timestamp normalization")
+	}
+}
