@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Desktop: connection to Kubron Server (Phase 6, ADR-0075).** A native HTTPS client with browser sign-in (OIDC with PKCE), the refresh credential in the OS keyring only, and views for Trigger Sources, the Kill Switch and Rollout. The server accepts Desktop Bearer access tokens when its OIDC API audience, token mode, client allowlist and scopes are configured; mutations use required Idempotency-Key headers and revision fencing. The Server view also reads Organization-owned Policies, Profiles, Bindings, Budget rules and Time Window rules through the protected read-only configuration API; no local policy evaluation or configuration mutation is introduced.
+- **Team-owned Runs and configuration visibility (ADR-0079).** Active Team members can list and inspect Runs/Steps and read Team-owned Autonomy policy configuration; the server resolves owner scopes from live membership and binds pagination cursors to the caller's current scope set. Organization Admin does not inherit Team visibility. Team members can inspect Team-owned Cluster KillSwitch/Rollout state, while Team Admin is required to change it; Organization-owned behavior remains unchanged. Desktop shows the persisted owner scope. Technical-principal Grants and Cross-Team Delegation remain independently enforced by the execution authorization pipeline.
 
 ### Security
 

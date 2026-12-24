@@ -4,22 +4,30 @@
 package webphase6
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
 
+type ownerScopeView struct {
+	Kind           string `json:"kind"`
+	OrganizationID string `json:"organizationId"`
+	TeamID         string `json:"teamId,omitempty"`
+}
+
 type runStatus struct {
+	Owner         ownerScopeView     `json:"owner"`
 	RunID         string             `json:"runId"`
 	PlanID        string             `json:"planId"`
 	State         runDomain.RunState `json:"state"`
@@ -54,30 +62,25 @@ type stepStatus struct {
 }
 
 type runPageCursor struct {
-	CreatedAt time.Time `json:"createdAt,omitempty"`
-	ID        string    `json:"id"`
-}
-
-func (h *HTTPHandler) authorizeRunRead(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) bool {
-	if h.runs == nil {
-		writeAPIError(w, 503, "unavailable", "Run observation is not configured")
-		return false
-	}
-	if err := h.access.tenantAdmin(r.Context(), actor, h.organizationID, auth.PermUsersManage); err != nil {
-		writeDomainError(w, err)
-		return false
-	}
-	return true
+	CreatedAt   time.Time `json:"createdAt,omitempty"`
+	ID          string    `json:"id"`
+	ScopeDigest string    `json:"scopeDigest,omitempty"`
 }
 
 func (h *HTTPHandler) listRuns(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
-	if !h.authorizeRunRead(w, r, actor) {
+	if h.runs == nil {
+		writeAPIError(w, 503, "unavailable", "Run observation is not configured")
+		return
+	}
+	owners, err := h.access.visibleRunOwners(r.Context(), actor)
+	if err != nil {
+		writeDomainError(w, err)
 		return
 	}
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 100 {
+		n, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || n < 1 || n > 100 {
 			writeAPIError(w, 400, "bad_request", "invalid Run list limit")
 			return
 		}
@@ -85,8 +88,12 @@ func (h *HTTPHandler) listRuns(w http.ResponseWriter, r *http.Request, actor aut
 	}
 	var cursor runDomain.PageCursor
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
-		value, err := decodeRunPageCursor(raw, true)
-		if err != nil {
+		value, parseErr := decodeRunPageCursor(raw, true)
+		if parseErr != nil {
+			writeAPIError(w, 400, "bad_request", "invalid Run page cursor")
+			return
+		}
+		if value.ScopeDigest != runOwnerScopeDigest(owners) {
 			writeAPIError(w, 400, "bad_request", "invalid Run page cursor")
 			return
 		}
@@ -107,28 +114,71 @@ func (h *HTTPHandler) listRuns(w http.ResponseWriter, r *http.Request, actor aut
 			}
 		}
 	}
-	owner := runDomain.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: h.organizationID}
-	runs, next, err := h.runs.ListRuns(r.Context(), owner, filter, cursor, limit)
-	if err != nil {
-		writeRunError(w, err)
-		return
+	all := make([]runDomain.Run, 0, limit*len(owners))
+	type ownerPage struct {
+		last    runDomain.Run
+		hasMore bool
 	}
-	items := make([]runStatus, 0, len(runs))
-	for _, value := range runs {
+	pages := make([]ownerPage, 0, len(owners))
+	for _, owner := range owners {
+		if authErr := h.access.authorizeRunOwner(r.Context(), actor, owner); authErr != nil {
+			writeDomainError(w, authErr)
+			return
+		}
+		page, next, listErr := h.runs.ListRuns(r.Context(), owner, filter, cursor, limit)
+		if listErr != nil {
+			writeRunError(w, listErr)
+			return
+		}
+		all = append(all, page...)
+		if len(page) > 0 {
+			pages = append(pages, ownerPage{last: page[len(page)-1], hasMore: next.ID != ""})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].CreatedAt().Equal(all[j].CreatedAt()) {
+			return all[i].ID() > all[j].ID()
+		}
+		return all[i].CreatedAt().After(all[j].CreatedAt())
+	})
+	hasMore := len(all) > limit
+	if hasMore {
+		all = all[:limit]
+	}
+	if len(all) > 0 && !hasMore {
+		last := all[len(all)-1]
+		for _, page := range pages {
+			if page.hasMore && (page.last.CreatedAt().After(last.CreatedAt()) ||
+				(page.last.CreatedAt().Equal(last.CreatedAt()) && page.last.ID() >= last.ID())) {
+				hasMore = true
+				break
+			}
+		}
+	}
+	for _, owner := range owners {
+		if authErr := h.access.authorizeRunOwner(r.Context(), actor, owner); authErr != nil {
+			writeDomainError(w, authErr)
+			return
+		}
+	}
+	items := make([]runStatus, 0, len(all))
+	for _, value := range all {
 		items = append(items, projectRunStatus(value))
 	}
 	response := struct {
 		Items      []runStatus `json:"items"`
 		NextCursor string      `json:"nextCursor,omitempty"`
 	}{Items: items}
-	if next.ID != "" {
-		response.NextCursor, _ = encodeRunPageCursor(runPageCursor{CreatedAt: next.CreatedAt, ID: next.ID})
+	if hasMore && len(all) > 0 {
+		last := all[len(all)-1]
+		response.NextCursor, _ = encodeRunPageCursor(runPageCursor{CreatedAt: last.CreatedAt(), ID: string(last.ID()), ScopeDigest: runOwnerScopeDigest(owners)})
 	}
 	writeAPIJSON(w, 200, response)
 }
 
 func (h *HTTPHandler) getRunResource(w http.ResponseWriter, r *http.Request, actor autonomy.Actor) {
-	if !h.authorizeRunRead(w, r, actor) {
+	if h.runs == nil {
+		writeAPIError(w, 503, "unavailable", "Run observation is not configured")
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/runs/"), "/")
@@ -140,21 +190,57 @@ func (h *HTTPHandler) getRunResource(w http.ResponseWriter, r *http.Request, act
 		writeAPIError(w, 404, "not_found", "resource not found")
 		return
 	}
-	owner := runDomain.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: h.organizationID}
+	owners, err := h.access.visibleRunOwners(r.Context(), actor)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
 	runID := runDomain.RunID(parts[0])
-	if len(parts) == 1 {
-		value, err := h.runs.GetRun(r.Context(), owner, runID)
-		if err != nil {
-			writeRunError(w, err)
+	var value runDomain.Run
+	var owner runDomain.OwnerScope
+	found := false
+	for _, candidate := range owners {
+		if authErr := h.access.authorizeRunOwner(r.Context(), actor, candidate); authErr != nil {
+			if errors.Is(authErr, autonomy.ErrUnavailable) {
+				writeDomainError(w, authErr)
+				return
+			}
+			continue
+		}
+		current, getErr := h.runs.GetRun(r.Context(), candidate, runID)
+		if errors.Is(getErr, runDomain.ErrNotFound) {
+			continue
+		}
+		if getErr != nil {
+			writeRunError(w, getErr)
 			return
 		}
+		if found { // duplicate opaque IDs across owner scopes are ambiguous; fail closed.
+			writeRunError(w, runDomain.ErrNotFound)
+			return
+		}
+		value, owner, found = current, candidate, true
+	}
+	if !found || value.Owner() != owner {
+		writeRunError(w, runDomain.ErrNotFound)
+		return
+	}
+	if authErr := h.access.authorizeRunOwner(r.Context(), actor, owner); authErr != nil {
+		if errors.Is(authErr, autonomy.ErrUnavailable) {
+			writeDomainError(w, authErr)
+			return
+		}
+		writeRunError(w, runDomain.ErrNotFound)
+		return
+	}
+	if len(parts) == 1 {
 		writeAPIJSON(w, 200, projectRunStatus(value))
 		return
 	}
 	limit := 100
 	if raw := r.URL.Query().Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 200 {
+		n, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || n < 1 || n > 200 {
 			writeAPIError(w, 400, "bad_request", "invalid Step list limit")
 			return
 		}
@@ -162,21 +248,37 @@ func (h *HTTPHandler) getRunResource(w http.ResponseWriter, r *http.Request, act
 	}
 	var cursor runDomain.PageCursor
 	if raw := r.URL.Query().Get("cursor"); raw != "" {
-		value, err := decodeRunPageCursor(raw, false)
-		if err != nil {
+		value, parseErr := decodeRunPageCursor(raw, false)
+		if parseErr != nil {
 			writeAPIError(w, 400, "bad_request", "invalid Step page cursor")
 			return
 		}
 		cursor.ID = value.ID
+	}
+	if authErr := h.access.authorizeRunOwner(r.Context(), actor, owner); authErr != nil {
+		if errors.Is(authErr, autonomy.ErrUnavailable) {
+			writeDomainError(w, authErr)
+			return
+		}
+		writeRunError(w, runDomain.ErrNotFound)
+		return
 	}
 	steps, next, err := h.runs.ListSteps(r.Context(), owner, runID, cursor, limit)
 	if err != nil {
 		writeRunError(w, err)
 		return
 	}
+	if authErr := h.access.authorizeRunOwner(r.Context(), actor, owner); authErr != nil {
+		if errors.Is(authErr, autonomy.ErrUnavailable) {
+			writeDomainError(w, authErr)
+			return
+		}
+		writeRunError(w, runDomain.ErrNotFound)
+		return
+	}
 	items := make([]stepStatus, 0, len(steps))
-	for _, value := range steps {
-		items = append(items, projectStepStatus(value))
+	for _, step := range steps {
+		items = append(items, projectStepStatus(step))
 	}
 	response := struct {
 		Items      []stepStatus `json:"items"`
@@ -200,10 +302,14 @@ func validRunObservationState(state runDomain.RunState) bool {
 	}
 }
 
+func ownerScopeDTO(owner runDomain.OwnerScope) ownerScopeView {
+	return ownerScopeView{Kind: string(owner.Kind), OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}
+}
+
 func projectRunStatus(value runDomain.Run) runStatus {
 	outcome := value.Outcome()
 	return runStatus{
-		RunID: string(value.ID()), PlanID: value.PlanID(), State: value.State(), Version: value.Version(),
+		Owner: ownerScopeDTO(value.Owner()), RunID: string(value.ID()), PlanID: value.PlanID(), State: value.State(), Version: value.Version(),
 		CreatedAt: value.CreatedAt(), UpdatedAt: value.UpdatedAt(), StartedAt: value.StartedAt(),
 		FinishedAt: value.FinishedAt(), ExpiresAt: value.ExpiresAt(), Succeeded: outcome.Succeeded(),
 		Failed: outcome.Failed(), Blocked: outcome.Blocked(), Unknown: outcome.Unknown(), LastErrorCode: value.LastErrorCode(),
@@ -228,11 +334,36 @@ func encodeRunPageCursor(value runPageCursor) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(encoded), nil
 }
 
+func validScopeDigest(value string) bool {
+	if len(value) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
+}
+
+func runOwnerScopeDigest(owners []runDomain.OwnerScope) string {
+	ordered := append([]runDomain.OwnerScope(nil), owners...)
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Kind != ordered[j].Kind {
+			return ordered[i].Kind < ordered[j].Kind
+		}
+		if ordered[i].OrganizationID != ordered[j].OrganizationID {
+			return ordered[i].OrganizationID < ordered[j].OrganizationID
+		}
+		return ordered[i].TeamID < ordered[j].TeamID
+	})
+	encoded, _ := json.Marshal(ordered)
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:])
+}
+
 func decodeRunPageCursor(raw string, requireTimestamp bool) (runPageCursor, error) {
 	var value runPageCursor
 	decoded, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil || json.Unmarshal(decoded, &value) != nil || !identity.ValidID(value.ID) ||
-		(requireTimestamp && value.CreatedAt.IsZero()) || (!requireTimestamp && !value.CreatedAt.IsZero()) {
+		(requireTimestamp && (value.CreatedAt.IsZero() || !validScopeDigest(value.ScopeDigest))) ||
+		(!requireTimestamp && (!value.CreatedAt.IsZero() || value.ScopeDigest != "")) {
 		return runPageCursor{}, errors.New("invalid page cursor")
 	}
 	return value, nil

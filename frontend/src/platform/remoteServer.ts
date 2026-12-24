@@ -62,6 +62,7 @@ export interface RolloutView {
 }
 
 export interface RunView {
+  owner: AutonomyOwnerView
   runId: string
   planId: string
   state: string
