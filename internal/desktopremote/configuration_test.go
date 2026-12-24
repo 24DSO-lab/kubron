@@ -127,7 +127,6 @@ func TestAutonomyConfigurationRejectsMalformedProjection(t *testing.T) {
 	}
 }
 
-
 func TestAutonomyMutationRetainsSameKeyUntilUnknownOutcomeIsResolved(t *testing.T) {
 	h := newHarness(t)
 	h.signIn()
