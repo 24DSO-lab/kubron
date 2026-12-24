@@ -4,13 +4,13 @@
 package webphase6
 
 import (
-	"encoding/json"
+	"bytes"\n\t"encoding/json"
 	"net/http/httptest"\n\t"strings"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/autonomy"\n\t"github.com/24DSO-lab/kubron/internal/auth"\n\t"github.com/24DSO-lab/kubron/pkg/ext"
 )
 
 func autonomyReplayFixture(t *testing.T) (idempotencyIDs, autonomy.Actor, autonomyMutationRequest, audit.CriticalIntent, uint64) {
@@ -138,6 +138,81 @@ func TestPrepareAutonomyCommandAllowsNewCommandWithoutIntent(t *testing.T) {
 	first, second, completed := clock(), clock(), clock()
 	if !first.Equal(second) || completed.Before(first) {
 		t.Fatalf("new command clock sequence is invalid: %s, %s, %s", first, second, completed)
+	}
+}
+
+type autonomyReplayUsers struct{}
+
+func (autonomyReplayUsers) Load() (*ext.UserData, error) {
+	return &ext.UserData{Users: []ext.UserRecord{{ID: "user-1", Role: string(auth.RoleAdmin)}}}, nil
+}
+func (autonomyReplayUsers) Save(*ext.UserData) error { return nil }
+
+func callAutonomyMutationHandler(t *testing.T, input autonomyMutationRequest, recorder *fakeCriticalAPIRecorder) (int, bool) {
+	t.Helper()
+	called := false
+	h := &HTTPHandler{
+		organizationID: "org-1", auditOrganizationID: "org-1", criticalAudit: recorder,
+		access: &webControlsAccess{users: autonomyReplayUsers{}, orgID: "org-1"},
+		autonomyServiceFactory: func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.Service, error) {
+			called = true
+			return nil, autonomy.ErrUnavailable
+		},
+	}
+	body, err := json.Marshal(input)
+	if err != nil { t.Fatal(err) }
+	r := httptest.NewRequest("POST", "https://kubron.example.test/api/autonomy/configuration", bytes.NewReader(body))
+	r.Header.Set("Idempotency-Key", "autonomy-command-key-0001")
+	w := httptest.NewRecorder()
+	h.mutateAutonomyConfiguration(w, r, autonomy.Actor{Kind: autonomy.ActorUser, ID: "user-1"})
+	return w.Code, called
+}
+
+func TestAutonomyMutationHTTPHandlerBlocksChangedCommandBeforeService(t *testing.T) {
+	_, actor, input, intent, revision := autonomyReplayFixture(t)
+	_ = actor
+	original := input
+	input.Constraints.MaxRisk++
+	digest, err := autonomyMutationDigest(original)
+	if err != nil { t.Fatal(err) }
+	intent.RequestDigest = digest
+	recorder := &fakeCriticalAPIRecorder{intent: intent, outcome: audit.CriticalOutcome{
+		EventID: intent.EventID, Result: audit.CriticalSucceeded, ResourceRevision: revision, CompletedAt: intent.OccurredAt.Add(time.Second),
+	}}
+	status, called := callAutonomyMutationHandler(t, input, recorder)
+	if status != 409 || called {
+		t.Fatalf("changed command handler result: status=%d serviceCalled=%v, want conflict before service", status, called)
+	}
+}
+
+func TestAutonomyMutationHTTPHandlerDoesNotRunServiceForPendingOrUnknown(t *testing.T) {
+	_, _, input, intent, _ := autonomyReplayFixture(t)
+	for _, tc := range []struct {
+		name string
+		outcome audit.CriticalOutcome
+		outcomeErr error
+	}{
+		{name: "pending", outcomeErr: audit.ErrCriticalNotFound},
+		{name: "unknown", outcome: audit.CriticalOutcome{EventID: intent.EventID, Result: audit.CriticalUnknown, ReasonCode: "write_outcome_unknown"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &fakeCriticalAPIRecorder{intent: intent, outcome: tc.outcome, outcomeErr: tc.outcomeErr}
+			status, called := callAutonomyMutationHandler(t, input, recorder)
+			if status != 202 || called {
+				t.Fatalf("unresolved command handler result: status=%d serviceCalled=%v", status, called)
+			}
+		})
+	}
+}
+
+func TestAutonomyMutationHTTPHandlerAllowsExactSuccessfulReplayToDomainService(t *testing.T) {
+	_, _, input, intent, revision := autonomyReplayFixture(t)
+	recorder := &fakeCriticalAPIRecorder{intent: intent, outcome: audit.CriticalOutcome{
+		EventID: intent.EventID, Result: audit.CriticalSucceeded, ResourceRevision: revision, CompletedAt: intent.OccurredAt.Add(time.Second),
+	}}
+	status, called := callAutonomyMutationHandler(t, input, recorder)
+	if status != 503 || !called {
+		t.Fatalf("exact replay did not pass the audit gate: status=%d serviceCalled=%v", status, called)
 	}
 }
 
