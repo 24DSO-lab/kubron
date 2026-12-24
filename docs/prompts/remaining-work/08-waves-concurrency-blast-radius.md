@@ -1,15 +1,15 @@
-# 08 — Execution Waves, Dependencies and Blast Radius
+# 08 — Волны исполнения, зависимости и Blast Radius
 
-Implement scheduling of child Runs from the immutable Parent manifest (#06).
+Реализовать планирование child Runs на основании immutable Parent manifest из задания #06.
 
-1. Waves, dependencies and gate conditions are fixed before execution.
-2. A later wave cannot start until its gate conditions are authoritatively satisfied.
-3. Enforce maximum concurrent child Runs and blast-radius limits by cluster/Team/target scope.
-4. Runtime cannot mutate the manifest; changed execution topology requires a new Parent Run.
-5. Failed, blocked, cancelled and Unknown outcomes must be distinct; Unknown is never success.
-6. Limits fail closed; never bypass a limit to make progress.
-7. Preserve idempotency and fencing across multiple coordinator instances.
+1. Waves, dependencies и gate conditions фиксируются до начала исполнения.
+2. Следующая wave не может стартовать, пока gate conditions не подтверждены авторитетным источником.
+3. Обеспечить лимит максимального числа одновременно выполняемых child Runs и ограничения blast radius по cluster/Team/target scope.
+4. Runtime не может изменять manifest; изменение топологии исполнения требует нового Parent Run.
+5. Failed, blocked, cancelled и Unknown outcomes должны различаться. Unknown никогда не считается успехом.
+6. При превышении лимитов fail-closed; нельзя обходить ограничения ради продолжения работы.
+7. Сохранять idempotency и fencing при работе нескольких coordinator instances.
 
-Test dependency failure, false/unknown gate, concurrency and blast-radius limits, coordinator crash between waves, competing coordinators and premature next-wave prevention.
+Тесты: ошибка dependency, false/unknown gate, concurrency и blast-radius limits, падение coordinator между waves, конкурирующие coordinators и предотвращение преждевременного запуска следующей wave.
 
-Deliver coordinator implementation and PostgreSQL race/concurrency tests.
+Результат: coordinator и PostgreSQL race/concurrency tests.
