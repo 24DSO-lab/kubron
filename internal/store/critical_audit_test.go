@@ -55,6 +55,28 @@ func newRecorder(t *testing.T) *flakyRecorder {
 	return &flakyRecorder{CriticalRecorder: rec}
 }
 
+func TestCriticalWriterUsesCanonicalCommandDigestFromContext(t *testing.T) {
+	rec := newRecorder(t)
+	digest := strings.Repeat("a", 64)
+	ctx := audit.WithCriticalRequestDigest(context.Background(), digest)
+	writer := newCriticalWriter(rec)
+	finish, err := writer.begin(ctx, mutation{
+		actorKind: "user", actorID: "u1", orgID: "org-a", action: "autonomy-policy-update",
+		resourceType: "autonomy_policy", resourceID: "policy-1", expected: 4,
+		request: struct { Value string `json:\"value\"` }{Value: "domain aggregate"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	intents := pending(t, rec, "org-a")
+	if len(intents) != 1 || intents[0].RequestDigest != digest {
+		t.Fatalf("critical intent digest = %+v, want canonical command digest %s", intents, digest)
+	}
+	if err := finish(nil, 5); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCloseCriticalRecorderEvictsAndReleasesFileRecorder(t *testing.T) {
 	st := NewFile(t.TempDir())
 	first, err := OpenCriticalRecorder(st)
