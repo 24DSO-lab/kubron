@@ -243,6 +243,9 @@ func (h *HTTPHandler) prepareAutonomyCommand(w http.ResponseWriter, r *http.Requ
 	if outcomeErr != nil {
 		return unknown()
 	}
+	if outcome.EventID != expected.EventID {
+		return unknown()
+	}
 	intent, intentErr := reader.GetIntent(r.Context(), h.auditOrganizationID, expected.EventID)
 	if intentErr != nil {
 		return unknown()
