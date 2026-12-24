@@ -159,10 +159,16 @@ helm install kubron deploy/helm/kubron -n kubron \
 
 ### Ingress и WebSocket
 
-Чарту нужен ingress с TLS, а при включённом ingress с TLS чарт сам ставит `KUBRON_TRUST_PROXY=1`.
-Это значит, что сервер верит заголовку `X-Forwarded-Proto` и помечает cookie как `Secure`.
-Включайте доверие к прокси, только если под доступен лишь через прокси (NetworkPolicy чарта это
-обеспечивает при заданном `networkPolicy.ingress.from`).
+Helm-чарт по умолчанию ставит `KUBRON_TRUST_PROXY=1` независимо от способа публикации
+(значение можно явно переопределить через `kubron.trustProxy: false`). Это позволяет работать
+за TLS-балансировщиком или внешним прокси, в том числе без Ingress: сервер использует
+`X-Forwarded-Proto` для определения внешней схемы и выставляет cookie `Secure`.
+
+**Важно:** включайте доверие к прокси только если запросы к Service/Pod не могут обходить
+доверенный прокси. Иначе клиент сможет подделать `X-Forwarded-Proto` (а также повлиять на
+определение клиентского IP). Ограничьте входящий трафик с помощью
+`networkPolicy.enabled=true` и `networkPolicy.ingress.from`, либо другим сетевым контролем.
+Для отключения задайте `kubron.trustProxy: false`.
 
 События и терминал идут по WebSocket (`/api/ws`, `/api/terminal/*`). Для ingress-nginx нужны
 большие таймауты, иначе соединения рвутся через 60 секунд; готовый набор аннотаций, включая
@@ -204,10 +210,11 @@ kubectl -n <namespace> exec -i deploy/<release> -- /kubron-server create-admin -
   значениями заголовка `Host`: так нельзя подменить адрес в ссылках, cookie и кэше прокси. Если доступ идёт без Ingress
   (через Service или LoadBalancer), перечислите свой адрес в `kubron.allowedHosts`, иначе список останется пустым (чарт
   предупредит в `NOTES.txt`).
-- **Доверие к прокси.** `KUBRON_TRUST_PROXY=1` чарт включает сам при Ingress с TLS (`kubron.trustProxy` задаёт значение
-  явно). Включайте только когда под достижим лишь через прокси: иначе клиент подделает `X-Forwarded-Proto` и адрес для
-  ограничения попыток входа. Число доверенных прокси — `KUBRON_TRUSTED_PROXY_HOPS` или `KUBRON_TRUSTED_PROXIES`
-  (`kubron.extraEnv`; `docs/http-security.md`).
+- **Доверие к прокси.** Helm-чарт по умолчанию включает `KUBRON_TRUST_PROXY=1` (`kubron.trustProxy: false`
+  отключает его). Включайте только когда Pod достижим лишь через доверенный прокси: иначе клиент может подделать
+  `X-Forwarded-Proto` и адрес для ограничения попыток входа. При необходимости ограничьте вход через
+  `networkPolicy.ingress.from`. Число доверенных прокси — `KUBRON_TRUSTED_PROXY_HOPS` или
+  `KUBRON_TRUSTED_PROXIES` (`kubron.extraEnv`; `docs/http-security.md`).
 - **Привязка по cookie на Ingress** (`nginx.ingress.kubernetes.io/affinity: cookie`, пример в `ci/ingress-values.yaml`)
   рекомендуется для обоих хостов: основного и `*.pf.<baseDomain>`. Любая реплика обслуживает любой запрос, но терминалы,
   логи и потоки port-forward живут на реплике, которая их открыла: запрос к чужой реплике получает `409 stream_elsewhere`
