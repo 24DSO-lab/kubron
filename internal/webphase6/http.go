@@ -46,18 +46,18 @@ type triggerReceiptStatus struct {
 }
 
 type HTTPHandler struct {
-	controls            *autonomy.ControlsService
-	controlsFactory     func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.ControlsService, error)
-	repositories        *pgstore.AutonomyControls
-	criticalAudit       audit.CriticalRecorder
-	access              *webControlsAccess
-	guard               *server.Guard
-	deploymentID        string
-	organizationID      string
-	auditOrganizationID string
-	triggerManager      *trigger.RegistryManager
-	triggerBackend      *pgstore.TriggerBackend
-	runs                runObservationReader
+	controls               *autonomy.ControlsService
+	controlsFactory        func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.ControlsService, error)
+	repositories           *pgstore.AutonomyControls
+	criticalAudit          audit.CriticalRecorder
+	access                 *webControlsAccess
+	guard                  *server.Guard
+	deploymentID           string
+	organizationID         string
+	auditOrganizationID    string
+	triggerManager         *trigger.RegistryManager
+	triggerBackend         *pgstore.TriggerBackend
+	runs                   runObservationReader
 	autonomyService        autonomyConfigurationReader
 	autonomyServiceFactory func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.Service, error)
 }
