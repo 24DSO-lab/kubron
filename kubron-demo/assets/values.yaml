@@ -1,7 +1,7 @@
 replicaCount: 1
 
 image:
-  tag: "0.0.0-dev.2f08b39"
+  tag: "0.0.0-dev.d955a55"
   pullPolicy: IfNotPresent
 
 secrets:
