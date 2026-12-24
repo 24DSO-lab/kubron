@@ -679,34 +679,12 @@ jobs:
           kubectl wait --for=condition=Ready pod/e2e-http --timeout=120s
 
       # Настоящий Argo CD для теста прокси потоков (pf-argocd.spec.ts): UI, API, вход и SSE через origin потока
-      - name: Argo CD
+      # Только apply: готовности ждём после установки Flux, чтобы образы обоих скачивались одновременно
+      - name: Argo CD (apply)
         run: |
           kubectl create namespace argocd
           kubectl apply --server-side --force-conflicts -n argocd \
             -f https://raw.githubusercontent.com/argoproj/argo-cd/v2.13.3/manifests/install.yaml
-          kubectl -n argocd rollout status deploy/argocd-server --timeout=300s
-          for i in $(seq 1 60); do
-            kubectl -n argocd get secret argocd-initial-admin-secret >/dev/null 2>&1 && break
-            sleep 2
-          done
-          kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d > "$RUNNER_TEMP/argo-password"
-          # Приложение нужно потоку событий: Argo CD отдаёт события (и заголовки SSE) только когда есть приложения
-          kubectl apply -f - <<'EOF'
-          apiVersion: argoproj.io/v1alpha1
-          kind: Application
-          metadata:
-            name: e2e-guestbook
-            namespace: argocd
-          spec:
-            project: default
-            source:
-              repoURL: https://github.com/argoproj/argocd-example-apps.git
-              path: guestbook
-              targetRevision: HEAD
-            destination:
-              server: https://kubernetes.default.svc
-              namespace: default
-          EOF
 
       # Настоящий Flux для flux.spec.ts (ADR-0023, раздел 10; E2E_FLUX=1). Версия и sha256 install.yaml закреплены
       # в env workflow (FLUX_VERSION, FLUX_INSTALL_SHA256): при обновлении меняются вместе, сумма считается по файлу
@@ -811,6 +789,32 @@ jobs:
             wait "$pid" || echo "::warning::Flux: объект не достиг Ready за 120 с (сеть источника?), e2e проверяет списки и действия"
           done
           echo "Flux: установка и тестовые объекты заняли ${SECONDS} с" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Argo CD (wait)
+        run: |
+          kubectl -n argocd rollout status deploy/argocd-server --timeout=300s
+          for i in $(seq 1 60); do
+            kubectl -n argocd get secret argocd-initial-admin-secret >/dev/null 2>&1 && break
+            sleep 2
+          done
+          kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d > "$RUNNER_TEMP/argo-password"
+          # Приложение нужно потоку событий: Argo CD отдаёт события (и заголовки SSE) только когда есть приложения
+          kubectl apply -f - <<'EOF'
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: e2e-guestbook
+            namespace: argocd
+          spec:
+            project: default
+            source:
+              repoURL: https://github.com/argoproj/argocd-example-apps.git
+              path: guestbook
+              targetRevision: HEAD
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: default
+          EOF
 
       - name: Export kubeconfig
         run: kind export kubeconfig --name kubron-e2e --kubeconfig "$RUNNER_TEMP/kind.kubeconfig"
