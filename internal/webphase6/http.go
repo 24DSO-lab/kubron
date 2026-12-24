@@ -58,7 +58,8 @@ type HTTPHandler struct {
 	triggerManager      *trigger.RegistryManager
 	triggerBackend      *pgstore.TriggerBackend
 	runs                runObservationReader
-	autonomyService     autonomyConfigurationReader
+	autonomyService        autonomyConfigurationReader
+	autonomyServiceFactory func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.Service, error)
 }
 
 type runObservationReader interface {
@@ -89,6 +90,9 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: h.criticalAudit}
 	h.repositories = pg.AutonomyControls()
 	h.autonomyService, _ = store.NewAutonomyService(store.FromPostgres(pg), store.LocalIdentity{})
+	h.autonomyServiceFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.Service, error) {
+		return store.NewAutonomyServiceWithIDsAndClock(store.FromPostgres(pg), store.LocalIdentity{}, ids, clock)
+	}
 	h.runs, _ = pg.RunRepository()
 	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)
@@ -154,8 +158,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.URL.Path == "/api/autonomy/configuration":
 		if mutating {
-			w.Header().Set("Allow", "GET")
-			writeAPIError(w, 405, "method_not_allowed", "method not allowed")
+			h.mutateAutonomyConfiguration(w, r, actor)
 		} else {
 			h.getAutonomyConfiguration(w, r, actor)
 		}

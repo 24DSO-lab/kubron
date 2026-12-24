@@ -17,6 +17,15 @@ import (
 // наружу не отдаются (см. TestNoBypassOfTheAutonomyService), поэтому записать их в обход проверки владельца
 // нельзя. Сервис проверяет доступ до чтения агрегата и до записи audit intent.
 func NewAutonomyService(st Store, local LocalIdentity) (*autonomy.Service, error) {
+	return NewAutonomyServiceWithIDsAndClock(st, local, nil, nil)
+}
+
+func NewAutonomyServiceWithIDs(st Store, local LocalIdentity, ids autonomy.IDGenerator) (*autonomy.Service, error) {
+	return NewAutonomyServiceWithIDsAndClock(st, local, ids, nil)
+}
+
+// NewAutonomyServiceWithIDsAndClock constructs the audited service with request-scoped retry identity.
+func NewAutonomyServiceWithIDsAndClock(st Store, local LocalIdentity, ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.Service, error) {
 	repos, err := openAutonomyRepos(st)
 	if err != nil {
 		return nil, autonomy.ErrUnavailable
@@ -25,11 +34,11 @@ func NewAutonomyService(st Store, local LocalIdentity) (*autonomy.Service, error
 	if err != nil {
 		return nil, autonomy.ErrUnavailable
 	}
-	audited, err := newAuditedAutonomyRepos(repos, rec)
+	audited, err := newAuditedAutonomyReposWithIDsAndClock(repos, rec, ids, clock)
 	if err != nil {
 		return nil, err
 	}
-	return autonomy.NewService(autonomy.Deps{Repos: audited, Reader: repos, Access: NewAutonomyAccess(st, local)})
+	return autonomy.NewService(autonomy.Deps{Repos: audited, Reader: repos, Access: NewAutonomyAccess(st, local), IDs: ids, Clock: clock})
 }
 
 // autonomyAccess — autonomy.Access поверх той же модели авторизации, что и у групп Target (ADR-0053): правило

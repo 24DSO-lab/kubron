@@ -129,7 +129,7 @@ export interface AutonomyTimeWindowRuleView {
 }
 export interface AutonomyConstraintsView {
   modeCeiling: string
-  allowedActions: AutonomyActionView[]
+  allowedActions: AutonomyActionView[] | null
   deniedActions: AutonomyActionView[]
   maxRisk: number
   requiredApprovals: string[]
@@ -170,6 +170,17 @@ export interface AutonomyBindingView {
   createdAt: string
   updatedAt: string
 }
+export interface AutonomyMutationInput {
+  operation: 'create' | 'update' | 'deactivate'
+  resource: 'policy' | 'profile' | 'binding'
+  id?: string
+  expectedRevision?: number
+  scope?: AutonomyScopeView
+  constraints?: AutonomyConstraintsView
+  profileId?: string
+}
+export interface AutonomyMutationReply { result: ServerResult; resource: string; id: string; revision: number }
+
 export interface AutonomyConfigurationReply {
   result: ServerResult
   policies: AutonomyPolicyView[]
@@ -218,6 +229,7 @@ interface Methods {
   GetRun(runId: string): RunReply
   ListRunSteps(runId: string, limit: number, cursor: string): StepListReply
   GetAutonomyConfiguration(includeDeactivated: boolean): AutonomyConfigurationReply
+  MutateAutonomyConfiguration(input: AutonomyMutationInput): AutonomyMutationReply
 }
 
 export async function callServer<K extends keyof Methods>(method: K, ...args: Parameters<Methods[K]>): Promise<ReturnType<Methods[K]>> {

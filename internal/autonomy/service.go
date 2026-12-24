@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -270,6 +271,9 @@ func (s *Service) UpdatePolicy(ctx context.Context, actor Actor, owner OwnerScop
 	if err != nil {
 		return Policy{}, normalize(err)
 	}
+	if cur.Revision == expected+1 && cur.Lifecycle == Active && cur.Scope == in.Scope && reflect.DeepEqual(cur.Constraints, in.Constraints) && sameMutationActor(cur.Provenance, actor, s.clock()) {
+		return cur, nil // exact same-key retry after a confirmed update
+	}
 	next := cur
 	next.Scope, next.Constraints = in.Scope, in.Constraints
 	upd, err := ApplyPolicyUpdate(cur, next, s.meta(actor, expected))
@@ -292,6 +296,9 @@ func (s *Service) DeactivatePolicy(ctx context.Context, actor Actor, owner Owner
 	cur, err := s.repos.GetPolicy(ctx, owner, id)
 	if err != nil {
 		return Policy{}, normalize(err)
+	}
+	if cur.Revision == expected+1 && cur.Lifecycle == Deactivated && sameMutationMeta(cur.Provenance, meta) {
+		return cur, nil // exact same-key retry after a confirmed deactivation
 	}
 	if _, err := DeactivatePolicy(cur, meta); err != nil {
 		return Policy{}, normalize(err)
@@ -337,6 +344,9 @@ func (s *Service) UpdateProfile(ctx context.Context, actor Actor, owner OwnerSco
 	if err != nil {
 		return Profile{}, normalize(err)
 	}
+	if cur.Revision == expected+1 && cur.Lifecycle == Active && reflect.DeepEqual(cur.Constraints, in.Constraints) && sameMutationActor(cur.Provenance, actor, s.clock()) {
+		return cur, nil
+	}
 	next := cur
 	next.Constraints = in.Constraints
 	upd, err := ApplyProfileUpdate(cur, next, s.meta(actor, expected))
@@ -359,6 +369,9 @@ func (s *Service) DeactivateProfile(ctx context.Context, actor Actor, owner Owne
 	cur, err := s.repos.GetProfile(ctx, owner, id)
 	if err != nil {
 		return Profile{}, normalize(err)
+	}
+	if cur.Revision == expected+1 && cur.Lifecycle == Deactivated && sameMutationMeta(cur.Provenance, meta) {
+		return cur, nil
 	}
 	if _, err := DeactivateProfile(cur, meta); err != nil {
 		return Profile{}, normalize(err)
@@ -404,6 +417,9 @@ func (s *Service) UpdateBinding(ctx context.Context, actor Actor, owner OwnerSco
 	if err != nil {
 		return Binding{}, normalize(err)
 	}
+	if cur.Revision == expected+1 && cur.Lifecycle == Active && cur.ProfileID == in.ProfileID && cur.Scope == in.Scope && sameMutationActor(cur.Provenance, actor, s.clock()) {
+		return cur, nil
+	}
 	next := cur
 	next.ProfileID, next.Scope = in.ProfileID, in.Scope
 	upd, err := ApplyBindingUpdate(cur, next, s.meta(actor, expected))
@@ -427,6 +443,9 @@ func (s *Service) DeactivateBinding(ctx context.Context, actor Actor, owner Owne
 	if err != nil {
 		return Binding{}, normalize(err)
 	}
+	if cur.Revision == expected+1 && cur.Lifecycle == Deactivated && sameMutationMeta(cur.Provenance, meta) {
+		return cur, nil
+	}
 	if _, err := DeactivateBinding(cur, meta); err != nil {
 		return Binding{}, normalize(err)
 	}
@@ -435,6 +454,15 @@ func (s *Service) DeactivateBinding(ctx context.Context, actor Actor, owner Owne
 		return Binding{}, normalize(err)
 	}
 	return out, nil
+}
+
+// sameMutationActor and sameMutationMeta recognize only the exact command replay.
+func sameMutationActor(p Provenance, actor Actor, at time.Time) bool {
+	return p.UpdatedByKind == actor.Kind && p.UpdatedByID == actor.ID && p.UpdatedAt.Equal(at.UTC().Round(0))
+}
+
+func sameMutationMeta(p Provenance, meta MutationMeta) bool {
+	return p.UpdatedByKind == meta.ActorKind && p.UpdatedByID == meta.ActorID && p.UpdatedAt.Equal(meta.At.UTC().Round(0))
 }
 
 // ---------- ошибки ----------

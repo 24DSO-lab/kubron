@@ -125,3 +125,14 @@ func TestAutonomyScopeDTOUsesStableLowerCamelCase(t *testing.T) {
 		t.Fatalf("owner DTO lost fields: %s (%v)", owner, err)
 	}
 }
+
+func TestAutonomyConfigurationPreservesNilAllowedActionsSemantics(t *testing.T) {
+	unrestricted := autonomyConstraintsView(autonomy.Constraints{ModeCeiling: autonomy.Observe})
+	if unrestricted.AllowedActions != nil {
+		t.Fatalf("nil AllowedActions must remain nil (unrestricted), got %#v", unrestricted.AllowedActions)
+	}
+	restrictive := autonomyConstraintsView(autonomy.Constraints{ModeCeiling: autonomy.Observe, AllowedActions: []autonomy.ActionRef{}})
+	if restrictive.AllowedActions == nil || len(restrictive.AllowedActions) != 0 {
+		t.Fatalf("explicit empty allow-list must remain empty (restrictive), got %#v", restrictive.AllowedActions)
+	}
+}

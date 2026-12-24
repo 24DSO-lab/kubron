@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add audited, revision-checked Desktop editing for Organization-owned Autonomy policies, profiles and bindings.
+
 ### Added
 
-- **Desktop: connection to Kubron Server (Phase 6, ADR-0075).** A native HTTPS client with browser sign-in (OIDC with PKCE), the refresh credential in the OS keyring only, and views for Trigger Sources, the Kill Switch and Rollout. The server accepts Desktop Bearer access tokens when its OIDC API audience, token mode, client allowlist and scopes are configured; mutations use required Idempotency-Key headers and revision fencing. The Server view also reads Organization-owned Policies, Profiles, Bindings, Budget rules and Time Window rules through the protected read-only configuration API; no local policy evaluation or configuration mutation is introduced.
+- **Desktop: connection to Kubron Server (Phase 6, ADR-0075).** A native HTTPS client with browser sign-in (OIDC with PKCE), the refresh credential in the OS keyring only, and views for Trigger Sources, the Kill Switch and Rollout. The server accepts Desktop Bearer access tokens when its OIDC API audience, token mode, client allowlist and scopes are configured; mutations use required Idempotency-Key headers and revision fencing. The Server view reads Organization-owned Policies, Profiles, Bindings, Budget rules and Time Window rules, and supports audited create/update/deactivate operations for Policies, Profiles and Bindings with revision checks; no local policy evaluation or configuration copy is introduced.
 
 ### Security
 

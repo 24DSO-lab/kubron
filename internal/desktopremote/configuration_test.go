@@ -101,6 +101,20 @@ func TestAutonomyConfigurationRejectsInvalidConstraintValues(t *testing.T) {
 	}
 }
 
+func TestAutonomyConfigurationPreservesUnrestrictedNilAllowList(t *testing.T) {
+	h := newHarness(t)
+	h.signIn()
+	value := fullAutonomyConfiguration(time.Now().UTC())
+	value.Policies[0].Constraints.AllowedActions = nil
+	h.api = func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(value)
+	}
+	got, err := h.bridge.GetAutonomyConfiguration(false)
+	if err != nil || got.Result != ResultOK || got.Policies[0].Constraints.AllowedActions != nil {
+		t.Fatalf("nil allow-list semantics were not preserved: %+v, %v", got, err)
+	}
+}
+
 func TestAutonomyConfigurationRejectsMalformedProjection(t *testing.T) {
 	h := newHarness(t)
 	h.signIn()
@@ -110,5 +124,54 @@ func TestAutonomyConfigurationRejectsMalformedProjection(t *testing.T) {
 	got, err := h.bridge.GetAutonomyConfiguration(false)
 	if err != nil || got.Result != ResultUnavailable || len(got.Policies) != 0 {
 		t.Fatalf("malformed response accepted: %+v, %v", got, err)
+	}
+}
+
+
+func TestAutonomyMutationRetainsSameKeyUntilUnknownOutcomeIsResolved(t *testing.T) {
+	h := newHarness(t)
+	h.signIn()
+	input := AutonomyMutationInput{
+		Operation: "update", Resource: "policy", ID: "policy-1", ExpectedRevision: 7,
+		Scope: AutonomyScopeView{Kind: "organization", OrganizationID: "org-1"},
+		Constraints: AutonomyConstraintsView{
+			ModeCeiling: "observe", AllowedActions: []AutonomyActionView{}, DeniedActions: []AutonomyActionView{},
+			RequiredApprovals: []string{}, Budgets: []AutonomyLegacyBudgetView{}, BudgetRules: []AutonomyBudgetRuleView{},
+			AllowedTimeWindows: []AutonomyLegacyTimeWindowView{}, TimeWindowRules: []AutonomyTimeWindowRuleView{},
+		},
+	}
+	attempt := 0
+	h.api = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(AutonomyConfigurationResult{Policies: []AutonomyPolicyView{}, Profiles: []AutonomyProfileView{}, Bindings: []AutonomyBindingView{}})
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != pathAutonomyConfiguration || r.Header.Get("Idempotency-Key") == "" {
+			t.Errorf("unexpected mutation request: %s %s", r.Method, r.URL.String())
+		}
+		attempt++
+		if attempt == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(AutonomyMutationResult{Result: ResultOK, Resource: "policy", ID: "policy-1", Revision: 8})
+	}
+	if got, err := h.bridge.GetAutonomyConfiguration(false); err != nil || got.Result != ResultOK {
+		t.Fatalf("initial configuration read = %+v, %v", got, err)
+	}
+	first, err := h.bridge.MutateAutonomyConfiguration(input)
+	if err != nil || first.Result != ResultUnknown || h.lastIdempotencyKey == "" {
+		t.Fatalf("first mutation = %+v, %v", first, err)
+	}
+	firstKey := h.lastIdempotencyKey
+	changed := input
+	changed.ExpectedRevision++
+	blocked, err := h.bridge.MutateAutonomyConfiguration(changed)
+	if err != nil || blocked.Result != ResultUnknown || h.posts != 1 {
+		t.Fatalf("different command bypassed unresolved key: %+v, %v; posts=%d", blocked, err, h.posts)
+	}
+	second, err := h.bridge.MutateAutonomyConfiguration(input)
+	if err != nil || second.Result != ResultOK || h.lastIdempotencyKey != firstKey || h.posts != 2 {
+		t.Fatalf("retry = %+v, %v; key %q != %q; posts=%d", second, err, h.lastIdempotencyKey, firstKey, h.posts)
 	}
 }
