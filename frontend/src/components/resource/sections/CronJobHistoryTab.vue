@@ -58,8 +58,9 @@ import { onMounted, ref, onBeforeUnmount } from 'vue'
 import { resourceActions } from '../../../resources/actions'
 import K8sIcon from '../../icons/K8sIcon.vue'
 import { callApp } from '../../../platform/api'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
+const props = defineProps<{ resource: Partial<k8s.CronJobDetail> }>()
 const emit = defineEmits<{
   (e: 'open', p: { id: string; ns: string; name: string; item?: JobRow }): void
 }>()

@@ -30,13 +30,14 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import { t } from '../../../i18n'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
-const types = computed<string[]>(() => props.resource?.policyTypes ?? [])
+const props = defineProps<{ resource: Partial<k8s.NetworkPolicyInfo> }>()
+const types = computed<string[]>(() => props.resource.policyTypes ?? [])
 
 const dirs = computed(() => [
-  { key: 'ingress', title: t('defs.props.ingressRules'), peerLabel: t('sections.networkPolicyRules.from'), denied: t('sections.networkPolicyRules.deniedIngress'), active: types.value.includes('Ingress'), rules: props.resource?.ingress ?? [] },
-  { key: 'egress', title: t('defs.props.egressRules'), peerLabel: t('sections.networkPolicyRules.to'), denied: t('sections.networkPolicyRules.deniedEgress'), active: types.value.includes('Egress'), rules: props.resource?.egress ?? [] },
+  { key: 'ingress', title: t('defs.props.ingressRules'), peerLabel: t('sections.networkPolicyRules.from'), denied: t('sections.networkPolicyRules.deniedIngress'), active: types.value.includes('Ingress'), rules: props.resource.ingress ?? [] },
+  { key: 'egress', title: t('defs.props.egressRules'), peerLabel: t('sections.networkPolicyRules.to'), denied: t('sections.networkPolicyRules.deniedEgress'), active: types.value.includes('Egress'), rules: props.resource.egress ?? [] },
 ])
 </script>
 

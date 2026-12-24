@@ -8,7 +8,8 @@
 import { computed } from 'vue'
 import CodeBlockSection from './CodeBlockSection.vue'
 import { buildPodAntiAffinityYaml } from '../../../resources/yaml'
+import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: Record<string, unknown> }>()
-const lines = computed(() => buildPodAntiAffinityYaml(props.resource?.podAntiAffinity))
+const props = defineProps<{ resource: Partial<k8s.DeploymentInfo | k8s.StatefulSetInfo> }>()
+const lines = computed(() => buildPodAntiAffinityYaml(props.resource.podAntiAffinity))
 </script>

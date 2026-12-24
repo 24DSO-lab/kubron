@@ -46,7 +46,7 @@ func TestSameCurrentAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenance(t *t
 	tests := map[string]func(*plan.AutonomousPlanFacts){
 		"source revision": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
 		"target uid":      func(f *plan.AutonomousPlanFacts) { f.Target.UID = "uid-2" },
-		"policy":          func(f *plan.AutonomousPlanFacts) { f.TrustedPlanFacts.Policy.Decision = "autonomous" },
+		"policy":          func(f *plan.AutonomousPlanFacts) { f.Policy.Decision = "autonomous" },
 		"operation action": func(f *plan.AutonomousPlanFacts) {
 			f.Inputs = []plan.ActionInput{{Action: ref, SchemaVersion: 1, CanonicalInputs: []byte("{}"), InputDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 		},
