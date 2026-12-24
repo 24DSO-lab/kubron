@@ -1,18 +1,18 @@
-# 07 — Per-Cluster Child Plan and Execution Identity
+# 07 — Child Plan и Execution Identity для каждого кластера
 
-Build each child Run as an independently authorized, single-cluster execution.
+Реализовать для каждого child Run независимое исполнение в пределах одного кластера с отдельной авторизацией.
 
-1. Each child Run targets exactly one cluster.
-2. Resolve Target, ownership, grants, delegation, credentials, policy and authorization independently for each child.
-3. Assign Execution Identity explicitly to that child; never inherit Parent or sibling identity.
-4. Bind CredentialBinding into that child's immutable Plan and Approval.
-5. Changes to identity, credentials, delegation, Target Snapshot or policy do not mutate a committed Plan.
-6. Cross-Team targets require explicit valid delegation for the exact ServicePrincipal and scope.
-7. Parent ownership never substitutes for child Team ownership.
-8. Reject multi-cluster target sets in a child Plan.
-9. Validate cluster uniqueness and exact target identity server-side.
-10. Preserve canonical Plan digest, revision vector and all existing security gates.
+1. Каждый child Run должен относиться ровно к одному cluster scope.
+2. Независимо разрешать Target, ownership, grants, delegation, credentials, policy и authorization для каждого child.
+3. Явно назначать Execution Identity конкретному child. Не наследовать identity Parent или соседнего child.
+4. Включать CredentialBinding в immutable Plan и Approval этого child.
+5. Изменения identity, credentials, delegation, Target Snapshot или policy не должны менять уже committed Plan.
+6. Для Cross-Team targets требовать явную действующую delegation для конкретного ServicePrincipal и scope.
+7. Владение Parent не заменяет владение Team дочернего ресурса.
+8. Отклонять наборы targets из нескольких кластеров внутри одного child Plan.
+9. Проверять cluster uniqueness и точную target identity на серверной стороне.
+10. Сохранять canonical Plan digest, revision vector и все существующие security gates.
 
-Test distinct identities across clusters, attempted identity inheritance, forged ClusterID, changed credentials, revoked delegation, different Team owners, stale target/policy and multi-cluster child rejection.
+Тесты: разные identities на разных кластерах, попытка наследования identity, подмена ClusterID, изменение credentials, отзыв delegation, разные Team owners, устаревшие target/policy и отклонение multi-cluster child.
 
-Deliver per-cluster Plan/Identity pipeline and isolation tests.
+Результат: per-cluster Plan/Identity pipeline и тесты изоляции.
