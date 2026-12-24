@@ -61,6 +61,7 @@ workflow'ов запускается только по путям файлов: 
 | --- | --- | --- |
 | `go`, `go-race`, `windows`, `lint`, `frontend`, `build-web`, `licenses`, `headers` | `ci.yml` | основные проверки кода |
 | `e2e` (Playwright + kind) | `ci.yml` | веб-режим на файловом хранилище |
+| `e2e-addons` | `ci.yml` | веб-режим с настоящими Argo CD и Flux |
 | `e2e-pg` | `ci.yml` | веб-режим на PostgreSQL, команды |
 | `e2e-ha` | `ci.yml` | две реплики на одной PostgreSQL, потеря реплики |
 | `migrations` | `ci.yml` | миграции вперёд и назад на PostgreSQL 16 |

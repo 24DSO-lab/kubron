@@ -30,7 +30,7 @@
 
 ### Argo CD за прокси потоков (`pf-argocd.spec.ts`)
 Нужен кластер с Argo CD в namespace `argocd`, `E2E_PF_URL` и `E2E_ARGO_PASSWORD` (или `E2E_ARGO_PASSWORD_FILE`; пароль admin из
-`argocd-initial-admin-secret`). В CI Argo CD v2.13.3 ставится шагом «Argo CD». Файл идёт до `pf-terminals.spec.ts` и сам создаёт
+`argocd-initial-admin-secret`). В CI Argo CD v2.13.3 ставится в job `e2e-addons`. Файл идёт до `pf-terminals.spec.ts` и сам создаёт
 администратора и кластер. Проверяется: `OpenArgoUI` в режиме proxy (`mode=proxy`, `localPort=0`, сервис `argocd-server`), UI на
 origin потока открывается по https с самоподписанным сертификатом пода, `/api/version`, вход `admin` (`/api/v1/session`), список
 приложений с токеном, поток событий `/api/v1/stream/applications` отдаётся как `text/event-stream` и приносит первое событие (CI создаёт приложение `e2e-guestbook`), остановка потока его владельцем закрывает доступ.
@@ -93,3 +93,4 @@ PowerShell: `$env:KUBRON_DATA_DIR = New-Item -ItemType Directory -Path (Join-Pat
 ## CI
 Job `e2e` в `.github/workflows/ci.yml`: собирает веб-фронтенд и сервер, поднимает kind, запускает тесты.
 Job блокирующий (после первого зелёного прогона `continue-on-error` убран).
+Тесты с настоящими Argo CD и Flux (`pf-argocd.spec.ts`, `flux.spec.ts`) идут в отдельном job `e2e-addons`; в job `e2e` они пропускаются.

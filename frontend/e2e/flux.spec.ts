@@ -7,7 +7,7 @@ import { expect, test, type APIResponse, type Browser, type BrowserContext, type
 // Flux CD (ADR-0023, раздел 10): настоящий Flux в kind. Нужны E2E_FLUX=1, E2E_KUBECONFIG кластера с Flux и тестовыми
 // объектами и E2E_PF_URL (отдельный сервер с пустым каталогом данных, как у pf-argocd.spec.ts: основной сервер на :8080
 // принадлежит smoke.spec.ts, который идёт позже по алфавиту и сам создаёт администратора). Без них набор пропускается.
-// В CI объекты создаёт шаг «Flux» (ci.yml), namespace — E2E_FLUX_NAMESPACE (по умолчанию flux-e2e):
+// В CI объекты создаёт шаг «Flux» (ci.yml, job e2e-addons), namespace — E2E_FLUX_NAMESPACE (по умолчанию flux-e2e):
 //   Kustomization и HelmRelease e2e-podinfo; приостановленная Kustomization e2e-delete — только для теста удаления
 //   (после него объекта нет, повторный локальный прогон требует пересоздать его).
 // Администратор и роль «operator» создаются здесь; pf-argocd и pf-terminals позже входят под тем же администратором.
