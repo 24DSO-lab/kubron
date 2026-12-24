@@ -193,7 +193,7 @@ async function submitMutation(input: AutonomyMutationInput) {
     else if (reply.result === 'conflict') { mutationMessage.value = t('remoteServer.configuration.conflict'); refresh = true }
     else if (reply.result === 'unknown' || reply.result === 'unavailable') mutationMessage.value = t('remoteServer.configuration.unknownOutcome')
     else mutationMessage.value = t('remoteServer.configuration.saveFailed')
-  } catch (e) { mutationMessage.value = errorText(e) } finally { busy.value = false }
+  } catch (e) { mutationMessage.value = t('remoteServer.configuration.unknownOutcome') + ' ' + errorText(e) } finally { busy.value = false }
   if (refresh) { await load(); result.value = finalResult }
 }
 async function saveDraft() {
