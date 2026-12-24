@@ -101,8 +101,13 @@ test('экспорт JSON и Markdown содержит раздел coverage', a
 
 test('интерфейс: coverage идёт раньше находок', async () => {
   await page.goto('/')
+  // Подключение по RPC не выбирает кластер в интерфейсе: делаем это как пользователь
+  await page.getByRole('button', { name: 'readiness-kind', exact: true }).click()
+  // Экран входит в группу audit-compliance (resources/screens.ts); isVisible() не ждёт, поэтому сначала ждём меню
+  const group = page.getByTestId('nav-group-audit-compliance')
+  await expect(group).toBeVisible()
   const item = page.getByTestId('nav-item-readiness')
-  if (!(await item.isVisible())) await page.getByTestId('nav-group-config').click()
+  if (!(await item.isVisible())) await group.click()
   await item.click()
   await page.getByTestId('readiness-run').click()
   const coverage = page.getByTestId('readiness-coverage')
