@@ -112,7 +112,11 @@ test('интерфейс: coverage идёт раньше находок', async 
   await page.getByTestId('readiness-run').click()
   const coverage = page.getByTestId('readiness-coverage')
   await expect(coverage).toBeVisible()
-  await expect(page.getByTestId('readiness-notchecked')).toBeVisible()
+  // Непроверенные источники названы внутри coverage. Блок readiness-notchecked есть только при findings
+  // со статусом not_checked, а на исправном kind их может не быть
+  for (const kind of ['gitops_manifests', 'local_files']) {
+    await expect(coverage.getByTestId(`readiness-source-${kind}`)).toBeVisible()
+  }
   const first = await page.locator('[data-testid="readiness-coverage"], [data-testid^="readiness-group-"]').first().getAttribute('data-testid')
   expect(first).toBe('readiness-coverage')
 })
