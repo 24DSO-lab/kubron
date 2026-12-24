@@ -287,6 +287,30 @@ func mapAutonomyAuditErr(err error) error {
 	}
 }
 
+func normalizeAutonomyProvenance(p autonomy.Provenance) autonomy.Provenance {
+	p.CreatedAt = p.CreatedAt.UTC().Round(0)
+	p.UpdatedAt = p.UpdatedAt.UTC().Round(0)
+	return p
+}
+
+func sameAutonomyPolicy(a, b autonomy.Policy) bool {
+	a.Provenance = normalizeAutonomyProvenance(a.Provenance)
+	b.Provenance = normalizeAutonomyProvenance(b.Provenance)
+	return reflect.DeepEqual(a, b)
+}
+
+func sameAutonomyProfile(a, b autonomy.Profile) bool {
+	a.Provenance = normalizeAutonomyProvenance(a.Provenance)
+	b.Provenance = normalizeAutonomyProvenance(b.Provenance)
+	return reflect.DeepEqual(a, b)
+}
+
+func sameAutonomyBinding(a, b autonomy.Binding) bool {
+	a.Provenance = normalizeAutonomyProvenance(a.Provenance)
+	b.Provenance = normalizeAutonomyProvenance(b.Provenance)
+	return reflect.DeepEqual(a, b)
+}
+
 // Policy
 
 func (a auditedAutonomy) CreatePolicy(ctx context.Context, v autonomy.Policy) error {
@@ -296,7 +320,7 @@ func (a auditedAutonomy) CreatePolicy(ctx context.Context, v autonomy.Policy) er
 	}
 	err = a.autonomyRepos.CreatePolicy(ctx, v)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.GetPolicy(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
+		if current, readErr := a.GetPolicy(ctx, v.Owner, v.ID); readErr == nil && sameAutonomyPolicy(current, v) {
 			err = nil
 		}
 	}
@@ -311,7 +335,7 @@ func (a auditedAutonomy) UpdatePolicy(ctx context.Context, o autonomy.OwnerScope
 	}
 	out, err := a.autonomyRepos.UpdatePolicy(ctx, o, id, expected, next)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.GetPolicy(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
+		if current, readErr := a.GetPolicy(ctx, o, id); readErr == nil && sameAutonomyPolicy(current, next) {
 			out, err = current, nil
 		}
 	}
@@ -341,7 +365,7 @@ func (a auditedAutonomy) CreateProfile(ctx context.Context, v autonomy.Profile) 
 	}
 	err = a.autonomyRepos.CreateProfile(ctx, v)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.GetProfile(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
+		if current, readErr := a.GetProfile(ctx, v.Owner, v.ID); readErr == nil && sameAutonomyProfile(current, v) {
 			err = nil
 		}
 	}
@@ -356,7 +380,7 @@ func (a auditedAutonomy) UpdateProfile(ctx context.Context, o autonomy.OwnerScop
 	}
 	out, err := a.autonomyRepos.UpdateProfile(ctx, o, id, expected, next)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.GetProfile(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
+		if current, readErr := a.GetProfile(ctx, o, id); readErr == nil && sameAutonomyProfile(current, next) {
 			out, err = current, nil
 		}
 	}
@@ -386,7 +410,7 @@ func (a auditedAutonomy) CreateBinding(ctx context.Context, v autonomy.Binding) 
 	}
 	err = a.autonomyRepos.CreateBinding(ctx, v)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.GetBinding(ctx, v.Owner, v.ID); readErr == nil && reflect.DeepEqual(current, v) {
+		if current, readErr := a.GetBinding(ctx, v.Owner, v.ID); readErr == nil && sameAutonomyBinding(current, v) {
 			err = nil
 		}
 	}
@@ -401,7 +425,7 @@ func (a auditedAutonomy) UpdateBinding(ctx context.Context, o autonomy.OwnerScop
 	}
 	out, err := a.autonomyRepos.UpdateBinding(ctx, o, id, expected, next)
 	if a.idempotent && errors.Is(err, autonomy.ErrConflict) {
-		if current, readErr := a.GetBinding(ctx, o, id); readErr == nil && reflect.DeepEqual(current, next) {
+		if current, readErr := a.GetBinding(ctx, o, id); readErr == nil && sameAutonomyBinding(current, next) {
 			out, err = current, nil
 		}
 	}
