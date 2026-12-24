@@ -157,8 +157,7 @@ func (h *HTTPHandler) prepareAutonomyCommand(w http.ResponseWriter, r *http.Requ
 	if errors.Is(outcomeErr, audit.ErrCriticalNotFound) {
 		_, intentErr := reader.GetIntent(r.Context(), h.auditOrganizationID, eventID)
 		if errors.Is(intentErr, audit.ErrCriticalNotFound) {
-			occurred := time.Now().UTC()
-			return func() time.Time { return occurred }, true
+			return autonomyCommandClock(time.Now().UTC(), time.Time{}), true
 		}
 		if intentErr == nil {
 			writeAPIJSON(w, 202, commandStatus{CommandID: eventID, State: "unknown"})
@@ -189,5 +188,21 @@ func (h *HTTPHandler) prepareAutonomyCommand(w http.ResponseWriter, r *http.Requ
 		return nil, false
 	}
 	occurred := intent.OccurredAt.UTC()
-	return func() time.Time { return occurred }, true
+	return autonomyCommandClock(occurred, outcome.CompletedAt.UTC()), true
+}
+
+// The domain service consumes the command time before the audit writer records the intent.
+// The third clock read is the audit completion time and is replayed verbatim on same-key retries.
+func autonomyCommandClock(occurred, completed time.Time) autonomy.Clock {
+	calls := 0
+	return func() time.Time {
+		calls++
+		if calls <= 2 {
+			return occurred
+		}
+		if completed.IsZero() {
+			completed = time.Now().UTC()
+		}
+		return completed
+	}
 }
