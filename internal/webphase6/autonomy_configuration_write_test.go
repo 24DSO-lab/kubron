@@ -16,7 +16,7 @@ import (
 func TestPrepareAutonomyCommandUsesStableTimeForExactReplay(t *testing.T) {
 	occurred := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	recorder := &fakeCriticalAPIRecorder{
-		intent: audit.CriticalIntent{EventID: "ev-command", OrgID: "org-1", OccurredAt: occurred},
+		intent:  audit.CriticalIntent{EventID: "ev-command", OrgID: "org-1", OccurredAt: occurred},
 		outcome: audit.CriticalOutcome{Result: audit.CriticalSucceeded, CompletedAt: occurred.Add(time.Second)},
 	}
 	h := &HTTPHandler{criticalAudit: recorder, auditOrganizationID: "org-1"}
