@@ -82,6 +82,10 @@ func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err 
 		return nil, err
 	}
 	sum := sha256.Sum256(raw)
+	requestDigest := hex.EncodeToString(sum[:])
+	if supplied, ok := audit.CriticalRequestDigest(ctx); ok {
+		requestDigest = supplied
+	}
 	eventID, err := w.newID("ev-")
 	if err != nil {
 		return nil, err
@@ -91,7 +95,7 @@ func (w criticalWriter) begin(ctx context.Context, m mutation) (finish func(err 
 		return nil, err
 	}
 	in := audit.CriticalIntent{
-		EventID: eventID, MutationID: mutationID, RequestDigest: hex.EncodeToString(sum[:]),
+		EventID: eventID, MutationID: mutationID, RequestDigest: requestDigest,
 		ActorKind: m.actorKind, ActorID: m.actorID, OrgID: m.orgID, TeamID: m.teamID,
 		Action: m.action, ResourceType: m.resourceType, ResourceID: m.resourceID,
 		ExpectedRevision: m.expected, OccurredAt: w.now(),
