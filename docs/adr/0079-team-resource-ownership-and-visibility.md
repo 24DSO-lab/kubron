@@ -1,6 +1,6 @@
 # ADR-0079: Team Resource Ownership and Visibility
 
-- Status: In Progress
+- Status: Accepted
 - Date: 2026-12-24
 - Related: ADR-0012, ADR-0037, ADR-0040, ADR-0046, ADR-0049, ADR-0053, ADR-0071
 
