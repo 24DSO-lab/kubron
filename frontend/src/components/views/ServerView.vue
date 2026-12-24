@@ -78,7 +78,7 @@ import { errorText } from '../../composables/errorText'
 import { callServer, type Connection, type ServerStatus } from '../../platform/remoteServer'
 
 /** Нет server API (Lane D/E): показывается явно, формы-заглушки не создаются */
-const MISSING = ['configurationWrites', 'teamScopes'] as const
+const MISSING = ['configurationWrites'] as const
 
 const status = ref<ServerStatus>()
 const form = reactive<Connection>({ serverUrl: '', issuer: '', clientId: '', audience: '', audienceParameter: 'scope', scopes: [] })

@@ -140,6 +140,35 @@ func (d directory) DeleteTeam(id string) error {
 	return nil
 }
 
+// MembershipsForUser resolves the user's current Team memberships in one database read.
+// Unlike the cached cluster-access snapshot, this is queried live for each owner-scope request.
+func (d directory) MembershipsForUser(userID string) ([]auth.TeamMembership, error) {
+	if err := d.s.ready(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := opCtx()
+	defer cancel()
+	rows, err := d.s.pool.Query(ctx, `
+		SELECT m.team_id, m.role
+		FROM memberships m
+		JOIN teams t ON t.id = m.team_id AND t.org_id = $1
+		WHERE m.user_id = $2
+		ORDER BY m.team_id`, d.s.orgID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []auth.TeamMembership
+	for rows.Next() {
+		var membership auth.TeamMembership
+		if err := rows.Scan(&membership.TeamID, &membership.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, membership)
+	}
+	return out, rows.Err()
+}
+
 func (d directory) Members(teamID string) ([]auth.Member, error) {
 	ctx, cancel := opCtx()
 	defer cancel()
