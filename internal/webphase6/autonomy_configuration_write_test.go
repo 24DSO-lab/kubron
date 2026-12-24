@@ -4,13 +4,17 @@
 package webphase6
 
 import (
-	"bytes"\n\t"encoding/json"
-	"net/http/httptest"\n\t"strings"
+	"bytes"
+\t"encoding/json"
+	"net/http/httptest"
+\t"strings"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
-	"github.com/24DSO-lab/kubron/internal/autonomy"\n\t"github.com/24DSO-lab/kubron/internal/auth"\n\t"github.com/24DSO-lab/kubron/pkg/ext"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+\t"github.com/24DSO-lab/kubron/internal/auth"
+\t"github.com/24DSO-lab/kubron/pkg/ext"
 )
 
 func autonomyReplayFixture(t *testing.T) (idempotencyIDs, autonomy.Actor, autonomyMutationRequest, audit.CriticalIntent, uint64) {
