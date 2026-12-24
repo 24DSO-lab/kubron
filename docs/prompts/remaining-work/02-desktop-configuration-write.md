@@ -1,20 +1,20 @@
-# 02 — Desktop Autonomy Configuration Write
+# 02 — Запись Autonomy configuration из Desktop
 
-Implement protected Desktop mutation of the Organization-owned Autonomy configuration supported by the existing domain model.
+Реализовать защищённое изменение из Desktop тех Organization-owned Autonomy configuration, которые поддерживаются существующей доменной моделью.
 
-1. Audit `internal/autonomy`, authorization, audit, desktop remote APIs and Web handlers before design.
-2. Add create/update/deactivate operations only for Policy, Profile and Binding types whose existing domain services support them.
-3. Route mutations through existing domain services, never direct repository calls from handlers.
-4. Use revision/CAS semantics; stale writes return conflict and never overwrite newer state.
-5. Every mutation has retry-safe idempotency and Critical Audit intent/outcome.
-6. Authorize on the server for every operation and enforce owner scope; UI state is not authorization.
-7. Do not expose generic endpoints for Source trust, Execution Identity, credentials or server-owned security controls.
-8. DTOs must not expose credentials, tokens, internal repository structs or unnecessary actor identifiers.
-9. Do not create a local configuration copy or alternate source of truth.
-10. Define safe behavior for lost connection before/after commit and ambiguous responses.
-11. Add Desktop editing UI with current revision, explicit save confirmation, conflict handling and refresh after success.
-12. Hide/disable unavailable capabilities, but retain server-side enforcement.
+1. До проектирования изучить `internal/autonomy`, authorization, audit, Desktop remote APIs и Web handlers.
+2. Добавить операции создания, изменения и деактивации только для тех типов Policy, Profile и Binding, для которых существующие domain services поддерживают эти операции.
+3. Направлять изменения через существующие domain services; не вызывать repository напрямую из handlers.
+4. Использовать revision/CAS semantics. Запись по устаревшей ревизии должна возвращать conflict и не перезаписывать более новое состояние.
+5. Каждая mutation должна иметь retry-safe idempotency и Critical Audit intent/outcome.
+6. Проверять полномочия на сервере для каждой операции и обеспечивать owner scope. Состояние UI не является авторизацией.
+7. Не создавать универсальные endpoints для изменения Source trust, Execution Identity, credentials или server-owned security controls.
+8. DTO не должны раскрывать credentials, tokens, внутренние repository structs или ненужные actor identifiers.
+9. Не создавать локальную копию конфигурации или альтернативный источник истины.
+10. Определить безопасное поведение при потере соединения до/после commit и неоднозначном ответе.
+11. Добавить Desktop UI редактирования с отображением текущей ревизии, явным подтверждением сохранения, обработкой конфликтов и обновлением после успеха.
+12. Недоступные возможности скрывать или отключать в UI, но серверная проверка полномочий обязательна всегда.
 
-Tests: authorization matrix, stale revision, idempotent retry, audit failure, network loss around commit, cross-Organization access, prohibited entity mutation, and proof that unauthorized writes leave state unchanged.
+Тесты: матрица авторизации, устаревшая ревизия, идемпотентный повтор, сбой audit, потеря сети вокруг commit, доступ из другой Organization, попытка изменения запрещённой сущности и доказательство, что неавторизованная запись не меняет состояние.
 
-Do not include Team-owned configuration in this assignment; that is #03. Deliver API, UI, tests and PR.
+Team-owned configuration в это задание не включать — это #03. Результат: API, UI, тесты и PR.
