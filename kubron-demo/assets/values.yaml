@@ -12,6 +12,9 @@ setup:
 
 kubron:
   updateCheck: false
+  # Killercoda terminates public HTTPS before the host-side port-forward reaches the Pod over HTTP.
+  # This is intentionally enabled only for this disposable public demo scenario.
+  trustProxy: true
   disableExec: false
   disableNodeShell: false
   disableDebug: false
