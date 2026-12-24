@@ -35,12 +35,13 @@ import { badgeClass } from '../../../resources/status'
 import { itemName } from '../../../resources/utils'
 
 /** field — поле pod, по которому ищем (priorityClassName / runtimeClassName); значение сравнивается с именем ресурса */
-const props = defineProps<{ resource: any; field: 'priorityClassName' | 'runtimeClassName' }>()
+const props = defineProps<{ resource: Record<string, unknown>; field: 'priorityClassName' | 'runtimeClassName' }>()
+interface ClassPod { namespace: string; name: string; node: string; controlledBy: string; ready: string; status: string }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: ClassPod }): void
 }>()
 
-const pods = ref<any[]>([])
+const pods = ref<ClassPod[]>([])
 const loading = ref(false)
 
 /** Поды всех namespace, у которых поле класса совпадает с именем ресурса (PriorityClass и RuntimeClass глобальные) */
@@ -49,7 +50,7 @@ async function load() {
   if (!name) { pods.value = []; return }
   loading.value = true
   try {
-    const all = ((await callApp('GetPods', [])) as any[]) ?? []
+    const all = ((await callApp('GetPods', [])) as ClassPod[]) ?? []
     // Ответ мог устареть, если за время запроса открыли другой класс
     if (name === itemName(props.resource)) pods.value = all.filter(p => p[props.field] === name)
   } catch {

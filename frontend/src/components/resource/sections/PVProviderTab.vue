@@ -17,7 +17,7 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const provider = computed<{ source: string; fields: { name: string; value: string }[] } | null>(
   () => props.resource?.provider ?? null,
 )

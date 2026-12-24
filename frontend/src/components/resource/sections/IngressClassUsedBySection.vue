@@ -18,7 +18,8 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
-const list = computed<any[]>(() => props.resource?.usedBy ?? [])
+interface UsedByItem { namespace: string; name: string; kind: string }
+const list = computed<UsedByItem[]>(() => (props.resource?.usedBy as UsedByItem[] | undefined) ?? [])
 </script>

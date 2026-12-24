@@ -17,7 +17,7 @@
 import { withBuild } from './build'
 
 export type Unsubscribe = () => void
-type Handler = (...args: any[]) => void
+type Handler = (...args: unknown[]) => void
 
 /** Псевдособытие: соединение восстановлено после разрыва, состояние стоит перечитать. */
 export const RECONNECTED = 'platform:reconnected'
@@ -62,9 +62,9 @@ function connect() {
   const sock = new WebSocket(wsUrl())
   ws = sock
   sock.onmessage = ev => {
-    let msg: any
-    try { msg = JSON.parse(String(ev.data)) } catch { return }
-    if (msg.op === 'ready') {
+    let msg: { op?: string; replica?: unknown; event?: string; data?: unknown } | null = null
+    try { msg = JSON.parse(String(ev.data)) as { op?: string; replica?: unknown; event?: string; data?: unknown } } catch { return }
+    if (msg?.op === 'ready') {
       ready = true
       replica = typeof msg.replica === 'string' ? msg.replica : ''
       attempt = 0
@@ -72,7 +72,7 @@ function connect() {
       if (names.length && send({ op: 'sub', events: names })) unacked++
       if (hadConnection) dispatch(RECONNECTED, [])
       hadConnection = true
-    } else if (msg.op === 'sub_ok') {
+    } else if (msg?.op === 'sub_ok') {
       unacked = Math.max(0, unacked - 1)
       settle()
     } else if (typeof msg.event === 'string') {
@@ -104,7 +104,7 @@ function scheduleReconnect(restart = false) {
   timer = setTimeout(connect, base * (0.5 + Math.random() / 2))
 }
 
-function dispatch(event: string, args: any[]) {
+function dispatch(event: string, args: unknown[]) {
   handlers.get(event)?.forEach(h => {
     try { h(...args) } catch (e) { console.error('event handler', event, e) }
   })

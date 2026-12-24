@@ -21,10 +21,11 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
-const rules = computed<any[]>(() =>
-  Array.isArray(props.resource?.rules) ? props.resource.rules : [],
+interface RuleItem { apiGroups: string[]; resources?: string[]; nonResourceURLs?: string[]; verbs: string[] }
+const rules = computed<RuleItem[]>(() =>
+  Array.isArray(props.resource?.rules) ? (props.resource.rules as RuleItem[]) : [],
 )
 
 function join(v: unknown, empty = '—'): string {

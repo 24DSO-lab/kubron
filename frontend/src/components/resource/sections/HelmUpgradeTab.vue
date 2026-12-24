@@ -56,7 +56,7 @@ import { Perm } from '../../../types/auth'
 import { errorText } from '../../../composables/errorText'
 
 const { t } = useI18n()
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const notifications = useNotifications()
 
 const ns = computed(() => itemNs(props.resource))
@@ -91,7 +91,7 @@ async function load() {
     edited.value = original.value
     baseRevision.value = props.resource?.revision
     loaded.value = true
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my === seq) error.value = errorText(e)
   }
 }
@@ -112,7 +112,7 @@ async function preview() {
     manifestOld.value = p.currentManifest
     manifestNew.value = p.newManifest
     step.value = 'preview'
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   } finally {
     busy.value = false
@@ -132,7 +132,7 @@ async function apply() {
     await load()
     baseRevision.value = rev // собственная ревизия не считается чужим изменением
     stale.value = false
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   } finally {
     busy.value = false

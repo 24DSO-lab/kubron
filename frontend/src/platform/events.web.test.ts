@@ -7,7 +7,7 @@ import { CLOSE_SERVICE_RESTART, RECONNECTED, __resetForTests, closeEvents, conne
 class FakeWS {
   static all: FakeWS[] = []
   readyState = 1
-  sent: any[] = []
+  sent: unknown[] = []
   onmessage: ((e: { data: string }) => void) | null = null
   onclose: ((e: { code?: number }) => void) | null = null
   onerror: (() => void) | null = null
@@ -23,8 +23,8 @@ const last = () => FakeWS.all[FakeWS.all.length - 1]
 beforeEach(() => {
   vi.useFakeTimers()
   FakeWS.all = []
-  ;(globalThis as any).WebSocket = FakeWS
-  ;(globalThis as any).location = { protocol: 'http:', host: 'kubron.test' }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWS
+  ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'kubron.test' }
   __resetForTests()
 })
 afterEach(() => { __resetForTests(); vi.useRealTimers() })
@@ -32,7 +32,7 @@ afterEach(() => { __resetForTests(); vi.useRealTimers() })
 describe('events.web', () => {
   it('подключается лениться по первой подписке и шлёт sub после ready', () => {
     expect(FakeWS.all).toHaveLength(0)
-    const got: any[] = []
+    const got: unknown[] = []
     onEvent('cluster:changed', (...a) => got.push(a))
     expect(FakeWS.all).toHaveLength(1)
     expect(last().url).toBe('ws://kubron.test/api/ws')
@@ -43,7 +43,7 @@ describe('events.web', () => {
   })
 
   it('https → wss', () => {
-    ;(globalThis as any).location = { protocol: 'https:', host: 'k.example' }
+    ;(globalThis as { location?: unknown }).location = { protocol: 'https:', host: 'k.example' }
     onEvent('a', () => {})
     expect(last().url).toBe('wss://k.example/api/ws')
   })

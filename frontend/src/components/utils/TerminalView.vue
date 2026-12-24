@@ -32,6 +32,7 @@ import { useTheme } from '../../composables/useTheme'
 import { terminalPalette } from '../../composables/themePalettes'
 
 const props = defineProps<{ tab: TerminalTab; active: boolean }>()
+const emit = defineEmits<{ (e: 'update:container', value: string): void }>()
 const { resolved: appTheme } = useTheme()
 
 const DEFAULT_COLS = 80
@@ -58,7 +59,7 @@ let unmounted = false
 const containerNames = computed<string[]>(() => {
   const tab = props.tab
   if (tab.containers && tab.containers.length > 0) return tab.containers.map(c => c.name)
-  return tab.podObj?.containers?.map((c: any) => c.name) || []
+  return tab.podObj?.containers?.map((c: { name: string }) => c.name) || []
 })
 
 function setState(s: string, isConnecting: boolean) {
@@ -218,7 +219,7 @@ async function reconnect() {
 }
 
 function onContainerChange(event: Event) {
-  props.tab.container = (event.target as HTMLSelectElement).value
+  emit('update:container', (event.target as HTMLSelectElement).value)
   reconnect()
 }
 

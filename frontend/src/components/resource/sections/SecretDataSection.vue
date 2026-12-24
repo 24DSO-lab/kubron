@@ -52,7 +52,7 @@ import { errorText } from '../../../composables/errorText'
 import { can } from '../../../composables/useAuth'
 import { Perm } from '../../../types/auth'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const { notifySuccess, notifyError } = useNotifications()
 
 // btoa/atob работают только с Latin-1 и ломают UTF-8 (кириллица, эмодзи): кодируем через байты
@@ -157,7 +157,7 @@ async function saveKey(key: string) {
 
     dirty[key] = false
     notifySuccess(t('sections.shared.keySaved', { key }))
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifyError(errorText(e) || t('sections.shared.saveFailed'))
   } finally {
     saving[key] = false

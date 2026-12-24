@@ -23,9 +23,10 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
+interface NetPolItem { namespace: string; name: string; policyTypes: string[] }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: NetPolItem }): void
 }>()
-const policies = computed<any[]>(() => props.resource?.networkPolicies ?? [])
+const policies = computed<NetPolItem[]>(() => (props.resource?.networkPolicies as NetPolItem[] | undefined) ?? [])
 </script>

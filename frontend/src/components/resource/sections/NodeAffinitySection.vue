@@ -9,6 +9,6 @@ import { computed } from 'vue'
 import CodeBlockSection from './CodeBlockSection.vue'
 import { buildNodeAffinityYaml } from '../../../resources/yaml'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const lines = computed(() => buildNodeAffinityYaml(props.resource?.affinity))
 </script>

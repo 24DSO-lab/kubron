@@ -51,7 +51,7 @@ async function loadCsrf(): Promise<void> {
   }
 }
 
-interface Reply { status: number; body: any; csrf: string | null }
+interface Reply { status: number; body: unknown; csrf: string | null }
 
 async function post(method: string, args: unknown[]): Promise<Reply> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', [BUILD_HEADER]: BUILD_ID }
@@ -65,7 +65,7 @@ async function post(method: string, args: unknown[]): Promise<Reply> {
   } catch {
     throw new RpcError(t('platform.noConnection'), 'network', 0)
   }
-  let body: any = null
+  let body: unknown = null
   try { body = await res.json() } catch { /* не JSON: прокси, 502 */ }
   if (method === 'SetupAdmin' && res.ok) setupToken = '' // токен нужен один раз
   return { status: res.status, body, csrf: res.headers.get(CSRF_HEADER) }
@@ -76,22 +76,24 @@ export async function rpc(method: string, args: unknown[]): Promise<unknown> {
   if (!csrf && !PUBLIC_METHODS.has(method)) await loadCsrf()
 
   let reply = await post(method, args)
-  if (reply.status === 403 && reply.body?.error?.code === 'csrf') {
+  let body = reply.body as { error?: { code?: string; message?: string }; result?: unknown } | null
+  if (reply.status === 403 && body?.error?.code === 'csrf') {
     await loadCsrf() // страница могла потерять токен (перезагрузка, вход в другой вкладке)
     reply = await post(method, args)
+    body = reply.body as { error?: { code?: string; message?: string }; result?: unknown } | null
   }
 
-  if (reply.status >= 200 && reply.status < 300 && !reply.body?.error) {
+  if (reply.status >= 200 && reply.status < 300 && !body?.error) {
     if ((method === 'Login' || method === 'SetupAdmin') && reply.csrf) {
       csrf = reply.csrf
       connectEvents()
     } else if (method === 'Logout') {
       resetWebSession()
     }
-    return reply.body?.result ?? null
+    return body?.result ?? null
   }
 
-  const err = reply.body?.error
+  const err = body?.error
   if (err?.code === 'contract_mismatch') {
     // Страница и сервер разных версий: свежая страница подтянет совместимый набор методов
     reloadForNewBuild()

@@ -35,13 +35,15 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
 
-const subsets = computed<any[]>(() => props.resource?.subsets ?? [])
-const ports = (s: any) =>
-  (s.ports ?? []).map((p: any) => `${p.name ? p.name + ':' : ''}${p.port}/${p.protocol || 'TCP'}`).join(', ') || '—'
-const openRef = (r: any) => emit('open', { id: String(r.kind).toLowerCase(), ns: r.namespace, name: r.name })
+interface EndpointSubset { ports?: { name?: string; port: number; protocol?: string }[] }
+interface EndpointRef { kind: string; namespace: string; name: string }
+const subsets = computed<EndpointSubset[]>(() => (props.resource?.subsets as EndpointSubset[] | undefined) ?? [])
+const ports = (s: EndpointSubset) =>
+  (s.ports ?? []).map((p) => `${p.name ? p.name + ':' : ''}${p.port}/${p.protocol || 'TCP'}`).join(', ') || '—'
+const openRef = (r: EndpointRef) => emit('open', { id: String(r.kind).toLowerCase(), ns: r.namespace, name: r.name })
 </script>
 
 <style scoped>

@@ -12,7 +12,7 @@ import MetricsBlock from './MetricsBlock.vue'
 import NodeMetricsViewer from '../../metrics/NodeMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
 const clusterName = inject(clusterNameKey, ref(undefined))
 const nodeName = computed(() => props.resource?.name || '')

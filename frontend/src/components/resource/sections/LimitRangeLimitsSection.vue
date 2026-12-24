@@ -31,8 +31,9 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
-const limits = computed<any[]>(() => (Array.isArray(props.resource?.limits) ? props.resource.limits : []))
+const props = defineProps<{ resource: Record<string, unknown> }>()
+interface LimitRangeLimit { type: string; min?: { cpu: string; memory: string }; max?: { cpu: string; memory: string }; default?: { cpu: string; memory: string }; defaultRequest?: { cpu: string; memory: string }; maxLimitRequestRatio?: { cpu: string; memory: string } }
+const limits = computed<LimitRangeLimit[]>(() => (Array.isArray(props.resource?.limits) ? (props.resource.limits as LimitRangeLimit[]) : []))
 const dash = (v?: string) => (v ? v : '—')
 </script>
 

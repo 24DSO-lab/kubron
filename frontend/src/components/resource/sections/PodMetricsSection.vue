@@ -21,7 +21,7 @@ import { ref, inject } from 'vue'
 import PodMetricsViewer from '../../metrics/PodMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
 
-defineProps<{ resource: any }>()
+defineProps<{ resource: Record<string, unknown> }>()
 const open = ref(false)
 const clusterName = inject(clusterNameKey, ref(undefined))
 </script>

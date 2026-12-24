@@ -25,10 +25,11 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
 const labels = computed(() => Object.entries(props.resource?.selector?.matchLabels ?? {}) as [string, string][])
-const expressions = computed<any[]>(() => props.resource?.selector?.matchExpressions ?? [])
+interface MatchExpression { key: string; operator: string; values?: string[] }
+const expressions = computed<MatchExpression[]>(() => (props.resource?.selector?.matchExpressions as MatchExpression[] | undefined) ?? [])
 
 function format(e: { key: string; operator: string; values?: string[] }): string {
   return e.values?.length ? `${e.key} ${e.operator} (${e.values.join(', ')})` : `${e.key} ${e.operator}`

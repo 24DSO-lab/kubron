@@ -17,7 +17,7 @@
 <script lang="ts" setup>
 import { ref, computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const open = ref(false)
 const endpoints = computed(() => props.resource?.endpoints ?? [])
 </script>

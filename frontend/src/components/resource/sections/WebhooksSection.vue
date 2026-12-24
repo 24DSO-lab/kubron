@@ -65,10 +65,17 @@
 import { computed, ref } from 'vue'
 import { t } from '../../../i18n'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
 
-const webhooks = computed<any[]>(() => (Array.isArray(props.resource?.webhooks) ? props.resource.webhooks : []))
+interface WebhookRule { operations: string[]; apiGroups: string[]; apiVersions: string[]; resources: string[]; scope?: string }
+interface WebhookItem {
+  failurePolicy: string; matchPolicy: string; sideEffects: string; timeoutSeconds?: number;
+  reinvocationPolicy?: string; admissionReviewVersions: string[]; namespaceSelector?: unknown;
+  objectSelector?: unknown; hasCaBundle: boolean; serviceNamespace: string; serviceName: string;
+  matchConditions?: string[]; rules?: WebhookRule[];
+}
+const webhooks = computed<WebhookItem[]>(() => (Array.isArray(props.resource?.webhooks) ? (props.resource.webhooks as WebhookItem[]) : []))
 
 // Первый webhook раскрыт сразу, остальные свёрнуты
 const opened = ref<Record<number, boolean>>({ 0: true })
@@ -80,7 +87,7 @@ const join = (v: unknown) => {
   return v.map(x => (x === '' ? '(core)' : x)).join(', ')
 }
 
-function fields(w: any) {
+function fields(w: WebhookItem) {
   const rows: { label: string; value: string | number }[] = [
     { label: t('sections.webhooks.failurePolicy'), value: w.failurePolicy || '—' },
     { label: t('sections.webhooks.matchPolicy'), value: w.matchPolicy || '—' },
@@ -97,7 +104,7 @@ function fields(w: any) {
   return rows
 }
 
-function openService(w: any) {
+function openService(w: WebhookItem) {
   emit('open', { id: 'service', ns: w.serviceNamespace, name: w.serviceName })
 }
 </script>

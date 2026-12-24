@@ -114,8 +114,12 @@ func (i *autonomousTargetInboxStub) Reject(context.Context, string, string, stri
 	return trigger.Receipt{}, trigger.ErrInvalid
 }
 
-func autonomousTargetProcessing(t *testing.T, reference string) trigger.ProcessingContext {
+func autonomousTargetProcessing(t *testing.T, reference string, triggerIDs ...string) trigger.ProcessingContext {
 	t.Helper()
+	triggerID := "trigger-1"
+	if len(triggerIDs) > 0 {
+		triggerID = triggerIDs[0]
+	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	pub, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -135,7 +139,7 @@ func autonomousTargetProcessing(t *testing.T, reference string) trigger.Processi
 	ingress := &trigger.Ingress{Registry: autonomousTargetRegistryStub{source: source}, Inbox: inbox, Now: func() time.Time { return now }}
 	envelope := trigger.Envelope{
 		ProtocolVersion: trigger.ProtocolVersion, KeyID: source.KeyID, SourceID: source.ID, OrganizationID: source.OrganizationID,
-		TriggerID: "trigger-1", EventType: "deployment.changed", EventVersion: "1", ObservedAt: now.Add(-time.Second),
+		TriggerID: triggerID, EventType: "deployment.changed", EventVersion: "1", ObservedAt: now.Add(-time.Second),
 		TargetReference: trigger.TargetReference{Reference: reference}, CorrelationID: "correlation-1",
 	}
 	fields := [][]byte{

@@ -138,8 +138,9 @@ const PAGE = 200
 
 // Ресурсы объекта берутся из графа цепочки (GetFluxGraph): один источник правды с вкладкой «Граф»
 const props = defineProps<{ resource: Partial<FluxObjectInfo> }>()
+interface FluxInvItem { id: string; ns: string; name: string }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: FluxInvItem }): void
 }>()
 
 const graph = ref<FluxGraph | null>(null)

@@ -16,6 +16,6 @@ import MetricsBlock from './MetricsBlock.vue'
 import IngressMetricsViewer from '../../metrics/IngressMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
 
-defineProps<{ resource: any }>()
+defineProps<{ resource: Record<string, unknown> }>()
 const clusterName = inject(clusterNameKey, ref(undefined))
 </script>

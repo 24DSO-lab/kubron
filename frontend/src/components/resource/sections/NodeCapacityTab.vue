@@ -7,5 +7,5 @@
 <script lang="ts" setup>
 import NodeResourcesTable from './NodeResourcesTable.vue'
 
-defineProps<{ resource: any }>()
+defineProps<{ resource: Record<string, unknown> }>()
 </script>

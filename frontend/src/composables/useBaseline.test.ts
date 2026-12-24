@@ -100,7 +100,7 @@ describe('useBaseline', () => {
   it('removeException убирает исключение из списка после успеха', async () => {
     const s = useBaseline()
     s.selectedId.value = 'b1'
-    s.exceptions.value = [{ id: 'e1' } as any, { id: 'e2' } as any]
+    s.exceptions.value = [{ id: 'e1' }, { id: 'e2' }]
     call.mockResolvedValueOnce(undefined)
     expect(await s.removeException('e1')).toBe(true)
     expect(s.exceptions.value.map(e => e.id)).toEqual(['e2'])
@@ -129,8 +129,8 @@ describe('useBaseline', () => {
       call.mockResolvedValueOnce([baseline('b1')])
       const s = useBaseline()
       await s.loadList()
-      s.versions.value = [{ id: 'v1' } as any]
-      s.result.value = { id: 'r1' } as any
+      s.versions.value = [{ id: 'v1' }]
+      s.result.value = { id: 'r1' }
       s.error.value = 'old'
       s.reset()
       expect(s.baselines.value).toEqual([])
@@ -146,7 +146,7 @@ describe('useBaseline', () => {
       const s = useBaseline()
       const p = s.loadList()
       s.reset()
-      d.resolve([baseline('old-cluster')])
+      d.resolve([baseline('old-cluster')] as unknown as never)
       await p
       expect(s.baselines.value).toEqual([])
       expect(s.selectedId.value).toBe('')
@@ -173,7 +173,7 @@ describe('useBaseline', () => {
       const p = s.moreVersions()
       s.selectedId.value = 'b2'
       s.versions.value = []
-      d.resolve({ items: [{ id: 'from-b1' }], next: '' })
+      d.resolve({ items: [{ id: 'from-b1' }], next: '' } as unknown as never)
       await p
       expect(s.versions.value).toEqual([])
     })
@@ -185,7 +185,7 @@ describe('useBaseline', () => {
       call.mockReturnValueOnce(d.promise as never)
       const p = s.check()
       s.reset()
-      d.resolve({ id: 'r1', summary: { total: 1 }, items: [] })
+      d.resolve({ id: 'r1', summary: { total: 1 }, items: [] } as unknown as never)
       expect(await p).toBe(false)
       expect(s.result.value).toBeNull()
       expect(s.checking.value).toBe(false)

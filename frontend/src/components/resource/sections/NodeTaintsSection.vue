@@ -14,13 +14,14 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
-const taints = computed<any[]>(() =>
-  Array.isArray(props.resource?.taints) ? props.resource.taints : [],
+interface Taint { key: string; value?: string; effect: string }
+const taints = computed<Taint[]>(() =>
+  Array.isArray(props.resource?.taints) ? (props.resource.taints as Taint[]) : [],
 )
 
-function taintText(t: any): string {
+function taintText(t: Taint): string {
   const kv = t.value ? `${t.key}=${t.value}` : t.key
   return `${kv}:${t.effect}`
 }

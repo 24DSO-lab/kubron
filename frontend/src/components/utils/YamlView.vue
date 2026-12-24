@@ -62,7 +62,12 @@ import { callApp } from '../../platform/api'
 
 const monacoTheme = useMonacoTheme(n => monaco.editor.setTheme(n))
 const props = defineProps<{ tab: YamlTab; active: boolean }>()
-const emit = defineEmits<{ (e: 'apply', tabId: string): void }>()
+const emit = defineEmits<{
+  (e: 'apply', tabId: string): void
+  (e: 'update:content', value: string): void
+  (e: 'update:view', value: string): void
+  (e: 'update:loading', value: boolean): void
+}>()
 
 const { t } = useI18n()
 const notifications = useNotifications()
@@ -103,7 +108,7 @@ function createEditor() {
     readOnly: !canEdit.value,
   })
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => reviewChanges())
-  editor.onDidChangeModelContent(() => { props.tab.content = editor!.getValue() })
+  editor.onDidChangeModelContent(() => { emit('update:content', editor!.getValue()) })
 }
 
 /** Diff «в кластере сейчас» (слева) ↔ «ваша версия» (справа); только просмотр */
@@ -166,14 +171,14 @@ watch(() => props.active, async active => {
 
 // Изменения применены (или откачены): смотреть в diff больше нечего
 watch(isDirty, dirty => {
-  if (!dirty && props.tab.view === 'diff') props.tab.view = 'edit'
+  if (!dirty && props.tab.view === 'diff') emit('update:view', 'edit')
 })
 
 /** Сохранение начинается с просмотра изменений (Save / Ctrl+S) */
 function reviewChanges() {
   if (isCreate.value) return applyChanges()
   if (!canEdit.value || props.tab.saving || !isDirty.value) return
-  props.tab.view = 'diff'
+  emit('update:view', 'diff')
 }
 
 /** Применить в кластере (кнопка Apply в режиме diff); результат обрабатывает App.vue */
@@ -184,7 +189,7 @@ function applyChanges() {
 }
 
 function backToEdit() {
-  props.tab.view = 'edit'
+  emit('update:view', 'edit')
   nextTick(() => {
     editor?.layout()
     editor?.focus()
@@ -196,16 +201,15 @@ async function reloadYaml() {
   const tab = props.tab
   if (tab.loading || tab.saving) return
   if (isDirty.value && !(await askConfirm(t('utils.yaml.discardConfirm')))) return
-  tab.loading = true
+  emit('update:loading', true)
   try {
     const fresh = await callApp('GetResourceYAML', tab.namespace, tab.resourceType, tab.resourceName, true)
-    tab.originalContent = fresh
-    tab.content = fresh
-    tab.view = 'edit'
-  } catch (e: any) {
+    emit('update:content', fresh)
+    emit('update:view', 'edit')
+  } catch (e: unknown) {
     notifications.notifyError(t('utils.yaml.reloadError', { message: errorText(e) }))
   } finally {
-    tab.loading = false
+    emit('update:loading', false)
   }
 }
 </script>

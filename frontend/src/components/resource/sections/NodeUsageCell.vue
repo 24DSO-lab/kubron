@@ -14,7 +14,7 @@ import { computed } from 'vue'
 import { t, tl } from '../../../i18n'
 import { formatNumber } from '../../../i18n/format'
 
-const props = defineProps<{ item: any; col: any }>()
+const props = defineProps<{ item: Record<string, unknown>; col: Record<string, unknown> }>()
 
 interface Usage { pct: number; used: number; total: number }
 

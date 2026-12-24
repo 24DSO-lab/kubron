@@ -80,7 +80,7 @@ let off: (() => void) | null = null
 
 /** Идентификатор для бэкенда: [A-Za-z0-9-], 8–64 символа */
 export function newOpId(): string {
-  const c: Crypto | undefined = (globalThis as any).crypto
+  const c: Crypto | undefined = (globalThis as Crypto).crypto
   if (c?.randomUUID) return c.randomUUID()
   return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
@@ -96,7 +96,7 @@ function scheduleDismiss(opId: string) {
   }, AUTO_DISMISS_MS)
 }
 
-function onProgress(p: any) {
+function onProgress(p: { opId?: string; op?: string; namespace?: string; release?: string; phase?: string; lines?: string[]; elapsedMs?: number; cancelable?: boolean; done?: boolean; error?: string }) {
   if (!p?.opId) return
   let o = find(p.opId)
   if (!o) {
@@ -169,7 +169,7 @@ export async function runHelmOp<T>(meta: RunMeta, fn: (opId: string) => Promise<
     if (o && !o.done) { o.done = true; scheduleDismiss(opId) }
     helmJournalTick.value++
     return r
-  } catch (e: any) {
+  } catch (e: unknown) {
     const o = find(opId)
     if (o && !o.done) { o.done = true; o.error = errorText(e) }
     helmJournalTick.value++

@@ -51,13 +51,14 @@ import { callApp } from '../../../platform/api'
 import { t } from '../../../i18n'
 import { errorText } from '../../../composables/errorText'
 
-const props = defineProps<{ resource: any }>()
+interface EndpointSliceItem { namespace: string; name: string }
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const endpointSlices = computed(() => props.resource?.endpointSlices ?? [])
 
 const notifications = useNotifications()
 
 /* ─── Context menu ─── */
-const menu = ref<{ item: any; x: number; y: number } | null>(null)
+const menu = ref<{ item: EndpointSliceItem; x: number; y: number } | null>(null)
 const MENU_WIDTH = 160
 
 const menuStyle = computed(() => ({
@@ -67,7 +68,7 @@ const menuStyle = computed(() => ({
   zIndex: 50,
 }))
 
-function openMenu(item: any, event: MouseEvent) {
+function openMenu(item: EndpointSliceItem, event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const x = rect.left >= MENU_WIDTH ? rect.left - MENU_WIDTH : rect.right
   menu.value = { item, x, y: rect.bottom }
@@ -78,14 +79,14 @@ function hideMenu() {
 }
 
 /* ─── Actions ─── */
-const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void }>()
+const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string; item?: EndpointSliceItem }): void }>()
 
-function showDetails(item: any) {
+function showDetails(item: EndpointSliceItem) {
   hideMenu()
   emit('open', { id: 'endpointslice', ns: item.namespace, name: item.name, item })
 }
 
-async function editYaml(item: any) {
+async function editYaml(item: EndpointSliceItem) {
   hideMenu()
   if (!can(Perm.Write)) {
     notifications.notifyError(t('sections.endpointSlices.noEditPermission'))
@@ -94,12 +95,12 @@ async function editYaml(item: any) {
   try {
     const yaml = await callApp('GetResourceYAML', item.namespace, 'endpointslice', item.name, true)
     globalTabbedPanel.openYamlTab('endpointslice', item.name, item.namespace, yaml)
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('actions.loadYamlFailed', { error: errorText(e) }))
   }
 }
 
-async function remove(item: any) {
+async function remove(item: EndpointSliceItem) {
   hideMenu()
   if (!can(Perm.Write)) {
     notifications.notifyError(t('sections.endpointSlices.noDeletePermission'))
@@ -109,7 +110,7 @@ async function remove(item: any) {
   try {
     await callApp('DeleteResource', 'endpointslice', item.namespace, item.name)
     notifications.notifySuccess(t('sections.endpointSlices.deleted', { name: item.name }))
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('sections.endpointSlices.deleteFailed', { error: errorText(e) }))
   }
 }

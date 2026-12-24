@@ -32,7 +32,7 @@ import { errorText } from '../../../composables/errorText'
 import { itemName, itemNs } from '../../../resources/utils'
 import type { k8s } from '../../../../wailsjs/go/models'
 
-const props = defineProps<{ resource: any; kind: 'values' | 'notes' | 'manifest' }>()
+const props = defineProps<{ resource: Record<string, unknown>; kind: 'values' | 'notes' | 'manifest' }>()
 const { t } = useI18n()
 
 const ns = computed(() => itemNs(props.resource))
@@ -58,7 +58,7 @@ async function load() {
     const c = await loadHelmContent(ns.value, name.value, revision.value)
     if (my !== seq) return
     content.value = c
-  } catch (e: any) {
+  } catch (e: unknown) {
     if (my !== seq) return
     content.value = null
     error.value = errorText(e)

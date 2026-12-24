@@ -13,14 +13,15 @@
 import { computed } from 'vue'
 import { t } from '../../../i18n'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
 /**
  * Для узла «нормально» — Ready=True при False у остальных (MemoryPressure, DiskPressure ...).
  * Поэтому показываем Ready и только те остальные condition, которые сейчас True (проблемы).
  */
+interface NodeCondition { type: string; status: string }
 const items = computed(() => {
-  const conds: any[] = Array.isArray(props.resource?.conditions) ? props.resource.conditions : []
+  const conds: NodeCondition[] = Array.isArray(props.resource?.conditions) ? (props.resource.conditions as NodeCondition[]) : []
   const out: { label: string; cls: string; title: string }[] = []
 
   const ready = conds.find(c => c.type === 'Ready')

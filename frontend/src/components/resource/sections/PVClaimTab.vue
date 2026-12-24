@@ -25,9 +25,10 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
+interface PvcItem { id: string; ns: string; name: string }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: PvcItem }): void
 }>()
 
 const claimName = computed<string>(() => props.resource?.claimName ?? '')

@@ -16,6 +16,6 @@ import MetricsBlock from './MetricsBlock.vue'
 import PvcMetricsViewer from '../../metrics/PvcMetricsViewer.vue'
 import { clusterNameKey } from '../../../resources/context'
 
-defineProps<{ resource: any }>()
+defineProps<{ resource: Record<string, unknown> }>()
 const clusterName = inject(clusterNameKey, ref(undefined))
 </script>

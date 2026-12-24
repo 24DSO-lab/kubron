@@ -47,11 +47,12 @@
 import { computed } from 'vue'
 import PortForwardControl from './PortForwardControl.vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 
 const ports = computed(() => props.resource?.ports ?? [])
 
-function formatPort(p: any): string {
+interface Port { name?: string; port: number | string; targetPort?: number | string; nodePort?: number | string; protocol?: string }
+function formatPort(p: Port): string {
   let s = p.name ? `${p.name}: ` : ''
   s += `${p.port}`
   if (p.targetPort && String(p.targetPort) !== String(p.port)) s += `→${p.targetPort}`

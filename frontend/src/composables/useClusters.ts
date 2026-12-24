@@ -19,7 +19,7 @@ const clusterError = ref('')
 async function loadClusters() {
   try {
     clusters.value = ((await callApp('GetClusterStatuses')) as ClusterStatus[]) || []
-  } catch (e: any) {
+  } catch (e: unknown) {
     clusters.value = []
   }
 }
@@ -35,7 +35,7 @@ async function connectToCluster(id: string) {
     await openConnection(id)
     activeClusterId.value = id
     await loadClusters()
-  } catch (e: any) {
+  } catch (e: unknown) {
     // Отмена входа пользователем — не ошибка
     if (!(e instanceof AuthCancelledError)) clusterError.value = t('cluster.errorPrefix', { message: errorText(e) })
     throw e
@@ -45,7 +45,7 @@ async function connectToCluster(id: string) {
 async function pickKubeconfigFile(): Promise<string> {
   try {
     return (await callApp('PickKubeconfigFile', t('cluster.pickKubeconfigTitle'))) || ''
-  } catch (e: any) {
+  } catch (e: unknown) {
     clusterError.value = errorText(e)
     return ''
   }

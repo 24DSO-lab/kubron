@@ -79,8 +79,9 @@ const openInBrowser = ref(true)
 const loading = ref(false)
 const proxy = computed(() => isProxyForward())
 
+interface PortForwardState { namespace: string; service?: string; servicePort?: number; pod?: string; podPort?: number }
 const active = computed(() => {
-  return k8s.portForwards.value.find((s: any) => {
+  return k8s.portForwards.value.find((s: PortForwardState) => {
     if (s.namespace !== props.namespace) return false
     if (props.resourceType === 'service') {
       return s.service === props.resourceName && s.servicePort === props.port
@@ -134,7 +135,7 @@ async function start() {
       : t('sections.portForward.started', { port: session?.localPort ?? localPort, target }))
 
     if (openInBrowser.value) openUrl(await getPortForwardUrl(session.id, useHttps.value))
-  } catch (e: any) {
+  } catch (e: unknown) {
     // Окно остаётся открытым: порт можно поправить и нажать Start ещё раз
     notifications.notifyError(t('sections.portForward.startError', { error: errorText(e) }))
   } finally {
@@ -148,7 +149,7 @@ async function stop() {
     await stopPortForward(active.value.id)
     await k8s.refreshPortForwards()
     notifications.notifySuccess(t('sections.portForward.stopped'))
-  } catch (e: any) {
+  } catch (e: unknown) {
     notifications.notifyError(t('sections.portForward.stopError', { error: errorText(e) }))
   }
 }

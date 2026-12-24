@@ -23,15 +23,16 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
+interface EndpointItem { name: string; addresses: string[] }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: EndpointItem }): void
 }>()
 
 // Go отдаёт по записи на subset с одним и тем же именем: сводим в одну строку
 const rows = computed(() => {
   const byName = new Map<string, string[]>()
-  for (const ep of (props.resource?.endpoints ?? []) as any[]) {
+  for (const ep of (props.resource?.endpoints ?? []) as EndpointItem[]) {
     byName.set(ep.name, [...(byName.get(ep.name) ?? []), ...(ep.addresses ?? [])])
   }
   return [...byName].map(([name, addresses]) => ({ name, addresses }))

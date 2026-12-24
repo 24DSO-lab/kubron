@@ -31,7 +31,7 @@
 import { computed } from 'vue'
 import { t } from '../../../i18n'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const types = computed<string[]>(() => props.resource?.policyTypes ?? [])
 
 const dirs = computed(() => [

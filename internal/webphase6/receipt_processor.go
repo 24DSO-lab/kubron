@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -57,19 +58,21 @@ func (p *AutonomousReceiptProcessor) ProcessReceipt(ctx context.Context, process
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
 	facts, err := p.verifier.VerifyProcessing(ctx, owner, receipt.ID)
 	if err != nil {
-		return trigger.Handoff{}, trigger.ErrUnavailable
+		return trigger.Handoff{}, classifyReceiptProcessingError(err)
+	}
+	if facts.FencingEpoch != receipt.FencingEpoch || facts.ReceiptState != string(trigger.ReceiptProcessing) {
+		return trigger.Handoff{}, trigger.ErrConflict
 	}
 	if !facts.Owner.Equal(owner) || facts.ReceiptID != receipt.ID || facts.TriggerID != receipt.TriggerID ||
 		facts.SourceID != receipt.SourceID || facts.SourceType != receipt.SourceType || !facts.SourceEnabled ||
 		facts.SourceRevision != receipt.SourceRevision || facts.MappingDigest != processing.MappingDigest() ||
-		facts.ReceiptDigest == "" || facts.ReceiptState != string(trigger.ReceiptProcessing) ||
-		facts.FencingEpoch != receipt.FencingEpoch || !facts.ProcessorAuthorized ||
+		facts.ReceiptDigest == "" || !facts.ProcessorAuthorized ||
 		facts.Processor.Kind != string(identity.PrincipalService) || facts.Processor.ID == "" || facts.Processor.Revision == 0 {
-		return trigger.Handoff{}, trigger.ErrConflict
+		return trigger.Handoff{}, &trigger.PermanentError{ReasonCode: "autonomous_handoff_rejected", Cause: trigger.ErrConflict}
 	}
 	receiptDigest, err := trigger.ReceiptDigest(receipt)
 	if err != nil || facts.ReceiptDigest != receiptDigest {
-		return trigger.Handoff{}, trigger.ErrConflict
+		return trigger.Handoff{}, &trigger.PermanentError{ReasonCode: "autonomous_handoff_rejected", Cause: trigger.ErrConflict}
 	}
 
 	processor := plan.PrincipalProvenance{Kind: facts.Processor.Kind, ID: facts.Processor.ID, Revision: facts.Processor.Revision}
@@ -77,7 +80,7 @@ func (p *AutonomousReceiptProcessor) ProcessReceipt(ctx context.Context, process
 		Owner: owner, Processing: processing, Processor: processor,
 	})
 	if err != nil {
-		return trigger.Handoff{}, err
+		return trigger.Handoff{}, classifyReceiptProcessingError(err)
 	}
 	if committed.Validate() != nil || !committed.Owner.Equal(owner) || committed.Payload.Autonomous == nil ||
 		committed.Payload.Autonomous.Receipt.ID != receipt.ID || committed.Payload.Autonomous.ProcessorPrincipal != processor {
@@ -91,7 +94,7 @@ func (p *AutonomousReceiptProcessor) ProcessReceipt(ctx context.Context, process
 		IdempotencyKey: run.IdempotencyKey(key),
 	})
 	if err != nil {
-		return trigger.Handoff{}, err
+		return trigger.Handoff{}, classifyReceiptProcessingError(err)
 	}
 	runID := string(runReceipt.Run().ID())
 	handoff := trigger.Handoff{PlanID: committed.ID, PlanDigest: committed.Digest, RunID: runID}
@@ -99,6 +102,23 @@ func (p *AutonomousReceiptProcessor) ProcessReceipt(ctx context.Context, process
 		return trigger.Handoff{}, trigger.ErrUnavailable
 	}
 	return handoff, nil
+}
+
+func classifyReceiptProcessingError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, trigger.ErrConflict) || errors.Is(err, trigger.ErrUnavailable) ||
+		errors.Is(err, plan.ErrUnavailable) || errors.Is(err, run.ErrUnavailable) ||
+		errors.Is(err, run.ErrAuditUnavailable) {
+		return err
+	}
+	if errors.Is(err, plan.ErrForbidden) || errors.Is(err, plan.ErrInvalid) || errors.Is(err, plan.ErrNotFound) ||
+		errors.Is(err, run.ErrForbidden) || errors.Is(err, run.ErrInvalid) ||
+		errors.Is(err, run.ErrPlanMismatch) || errors.Is(err, run.ErrIdempotencyConflict) {
+		return &trigger.PermanentError{ReasonCode: "autonomous_handoff_rejected", Cause: err}
+	}
+	return err
 }
 
 func autonomousRunKey(organizationID, receiptID string) string {

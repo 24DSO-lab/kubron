@@ -25,8 +25,9 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
-const metrics = computed<any[]>(() => (Array.isArray(props.resource?.metrics) ? props.resource.metrics : []))
+const props = defineProps<{ resource: Record<string, unknown> }>()
+interface HpaMetric { type: string; object?: { current: { value: string }; target?: { value: string } }; pods?: { current: { value: string }; target?: { value: string } }; resource?: { current: { value: string }; target?: { value: string } } }
+const metrics = computed<HpaMetric[]>(() => (Array.isArray(props.resource?.metrics) ? (props.resource.metrics as HpaMetric[]) : []))
 </script>
 
 <style scoped>

@@ -4,9 +4,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
-const handlers = new Map<string, (...a: any[]) => void>()
+const handlers = new Map<string, (...a: unknown[]) => void>()
 vi.mock('../platform/events', () => ({
-  onEvent: vi.fn((name: string, h: (...a: any[]) => void) => { handlers.set(name, h); return () => handlers.delete(name) }),
+  onEvent: vi.fn((name: string, h: (...a: unknown[]) => void) => { handlers.set(name, h); return () => handlers.delete(name) }),
 }))
 
 import {

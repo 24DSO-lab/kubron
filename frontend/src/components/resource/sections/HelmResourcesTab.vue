@@ -27,7 +27,7 @@ import { getResourceById } from '../../../resources/registry'
 
 interface Ref { group: string; kind: string; namespace: string; name: string }
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
 const rows = computed<Ref[]>(() => props.resource?.resources ?? [])
 

@@ -35,9 +35,10 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
-const entries = computed<any[]>(() => props.resource?.entries ?? [])
+interface EndpointSliceEntry { addresses: string[]; ports?: { port: number; protocol?: string; name?: string }[]; conditions?: { ready?: boolean } }
+const entries = computed<EndpointSliceEntry[]>(() => (props.resource?.entries as EndpointSliceEntry[] | undefined) ?? [])
 </script>
 
 <style scoped>

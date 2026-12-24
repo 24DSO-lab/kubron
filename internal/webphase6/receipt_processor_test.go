@@ -104,12 +104,13 @@ type processorRunCapture struct {
 	receipt run.CreateRunReceipt
 	command run.AutonomousRunCommand
 	calls   int
+	err     error
 }
 
 func (s *processorRunCapture) CreateAutonomousRun(_ context.Context, command run.AutonomousRunCommand) (run.CreateRunReceipt, error) {
 	s.calls++
 	s.command = command
-	return s.receipt, nil
+	return s.receipt, s.err
 }
 
 func TestAutonomousReceiptProcessorHandsVerifiedReceiptToPlanAndRun(t *testing.T) {
@@ -175,6 +176,36 @@ func TestAutonomousReceiptProcessorRejectsInvalidCommittedPlanBeforeRun(t *testi
 	}
 }
 
+func TestAutonomousReceiptProcessorRejectsPlanForDifferentReceiptBeforeRun(t *testing.T) {
+	processing := autonomousTargetProcessing(t, "production")
+	receipt := processing.Receipt()
+	otherProcessing := autonomousTargetProcessing(t, "production", "trigger-2")
+	otherReceipt := otherProcessing.Receipt()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
+	processor := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: "processor-1", Revision: 3}
+	otherPlan := receiptProcessorPlan(t, otherReceipt, otherProcessing.MappingDigest(), processor, owner)
+	facts := run.AutonomousProcessingFacts{
+		Owner:     run.OwnerScope{Kind: owner.Kind, OrganizationID: owner.OrganizationID},
+		TriggerID: receipt.TriggerID, SourceID: receipt.SourceID, SourceType: receipt.SourceType,
+		SourceEnabled: true, SourceRevision: receipt.SourceRevision, MappingDigest: processing.MappingDigest(),
+		ReceiptID: receipt.ID, ReceiptDigest: mustReceiptDigest(t, receipt), ReceiptState: string(trigger.ReceiptProcessing),
+		FencingEpoch: receipt.FencingEpoch, Processor: processor, ProcessorAuthorized: true,
+	}
+	verifier := &receiptProcessorVerifierStub{facts: facts}
+	plans := &processorPlanCapture{plan: otherPlan}
+	runs := &processorRunCapture{}
+	service, err := NewAutonomousReceiptProcessor(plans, runs, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ProcessReceipt(context.Background(), processing); err == nil {
+		t.Fatal("expected Plan bound to another receipt to fail closed")
+	}
+	if plans.calls != 1 || runs.calls != 0 {
+		t.Fatalf("foreign receipt Plan crossed Run boundary: planCalls=%d runCalls=%d", plans.calls, runs.calls)
+	}
+}
+
 func TestAutonomousReceiptProcessorStopsWhenVerifierOrPlanFails(t *testing.T) {
 	processing := autonomousTargetProcessing(t, "production")
 	receipt := processing.Receipt()
@@ -193,16 +224,19 @@ func TestAutonomousReceiptProcessorStopsWhenVerifierOrPlanFails(t *testing.T) {
 		name          string
 		verifierError error
 		planError     error
+		runError      error
 		wantPlanCalls int
+		wantRunCalls  int
 	}{
 		{name: "verifier failure", verifierError: errors.New("verification unavailable")},
 		{name: "plan failure", planError: errors.New("plan commit unavailable"), wantPlanCalls: 1},
+		{name: "run failure", runError: errors.New("run commit unavailable"), wantPlanCalls: 1, wantRunCalls: 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			verifier := &receiptProcessorVerifierStub{facts: facts, err: tc.verifierError}
 			plans := &processorPlanCapture{plan: validPlan, err: tc.planError}
-			runs := &processorRunCapture{receipt: validRun}
+			runs := &processorRunCapture{receipt: validRun, err: tc.runError}
 			service, err := NewAutonomousReceiptProcessor(plans, runs, verifier)
 			if err != nil {
 				t.Fatal(err)
@@ -210,10 +244,119 @@ func TestAutonomousReceiptProcessorStopsWhenVerifierOrPlanFails(t *testing.T) {
 			if _, err := service.ProcessReceipt(context.Background(), processing); err == nil {
 				t.Fatal("expected dependency failure to stop handoff")
 			}
-			if plans.calls != tc.wantPlanCalls || runs.calls != 0 {
+			if plans.calls != tc.wantPlanCalls || runs.calls != tc.wantRunCalls {
 				t.Fatalf("dependency failure crossed a boundary: planCalls=%d runCalls=%d", plans.calls, runs.calls)
 			}
 		})
+	}
+}
+
+func TestClassifyReceiptProcessingErrorSeparatesPermanentDenialsFromRetryableFailures(t *testing.T) {
+	cases := []struct {
+		name          string
+		err           error
+		wantPermanent bool
+		wantPreserved error
+	}{
+		{name: "verifier denial", err: run.ErrForbidden, wantPermanent: true},
+		{name: "plan rejection", err: plan.ErrInvalid, wantPermanent: true},
+		{name: "run mismatch", err: run.ErrPlanMismatch, wantPermanent: true},
+		{name: "dependency outage", err: run.ErrUnavailable, wantPreserved: run.ErrUnavailable},
+		{name: "receipt fencing conflict", err: trigger.ErrConflict, wantPreserved: trigger.ErrConflict},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classifyReceiptProcessingError(tc.err)
+			var permanent *trigger.PermanentError
+			if tc.wantPermanent {
+				if !errors.As(got, &permanent) || permanent.ReasonCode != "autonomous_handoff_rejected" || !errors.Is(got, tc.err) {
+					t.Fatalf("error classification = %v, want safe permanent rejection wrapping %v", got, tc.err)
+				}
+				return
+			}
+			if errors.As(got, &permanent) || !errors.Is(got, tc.wantPreserved) {
+				t.Fatalf("error classification = %v, want retryable %v", got, tc.wantPreserved)
+			}
+		})
+	}
+}
+
+func TestAutonomousReceiptProcessorRejectsMismatchedVerifierFactsBeforePlan(t *testing.T) {
+	processing := autonomousTargetProcessing(t, "production")
+	receipt := processing.Receipt()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
+	baseFacts := run.AutonomousProcessingFacts{
+		Owner:     run.OwnerScope{Kind: owner.Kind, OrganizationID: owner.OrganizationID},
+		TriggerID: receipt.TriggerID, SourceID: receipt.SourceID, SourceType: receipt.SourceType,
+		SourceEnabled: true, SourceRevision: receipt.SourceRevision, MappingDigest: processing.MappingDigest(),
+		ReceiptID: receipt.ID, ReceiptDigest: mustReceiptDigest(t, receipt), ReceiptState: string(trigger.ReceiptProcessing),
+		FencingEpoch: receipt.FencingEpoch,
+		Processor:    plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: "processor-1", Revision: 3}, ProcessorAuthorized: true,
+	}
+	cases := []struct {
+		name          string
+		mutate        func(*run.AutonomousProcessingFacts)
+		wantPermanent bool
+	}{
+		{name: "stale source revision", mutate: func(f *run.AutonomousProcessingFacts) { f.SourceRevision++ }, wantPermanent: true},
+		{name: "wrong receipt digest", mutate: func(f *run.AutonomousProcessingFacts) {
+			f.ReceiptDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		}, wantPermanent: true},
+		{name: "wrong fencing epoch", mutate: func(f *run.AutonomousProcessingFacts) { f.FencingEpoch++ }},
+		{name: "receipt completed by another worker", mutate: func(f *run.AutonomousProcessingFacts) { f.ReceiptState = string(trigger.ReceiptCompleted) }},
+		{name: "processor unauthorized", mutate: func(f *run.AutonomousProcessingFacts) { f.ProcessorAuthorized = false }, wantPermanent: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := baseFacts
+			tc.mutate(&facts)
+			verifier := &receiptProcessorVerifierStub{facts: facts}
+			plans := &processorPlanCapture{}
+			runs := &processorRunCapture{}
+			service, err := NewAutonomousReceiptProcessor(plans, runs, verifier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.ProcessReceipt(context.Background(), processing); err == nil {
+				t.Fatal("expected mismatched verifier facts to fail closed")
+			} else {
+				var permanent *trigger.PermanentError
+				if gotPermanent := errors.As(err, &permanent); gotPermanent != tc.wantPermanent {
+					t.Fatalf("permanent rejection = %v, want %v (err=%v)", gotPermanent, tc.wantPermanent, err)
+				}
+			}
+			if !verifier.called || plans.calls != 0 || runs.calls != 0 {
+				t.Fatalf("mismatched verifier facts crossed a service boundary: verifier=%+v planCalls=%d runCalls=%d", verifier, plans.calls, runs.calls)
+			}
+		})
+	}
+}
+
+func TestAutonomousReceiptProcessorRejectsInvalidRunReceipt(t *testing.T) {
+	processing := autonomousTargetProcessing(t, "production")
+	receipt := processing.Receipt()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
+	processor := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: "processor-1", Revision: 3}
+	committed := receiptProcessorPlan(t, receipt, processing.MappingDigest(), processor, owner)
+	facts := run.AutonomousProcessingFacts{
+		Owner:     run.OwnerScope{Kind: owner.Kind, OrganizationID: owner.OrganizationID},
+		TriggerID: receipt.TriggerID, SourceID: receipt.SourceID, SourceType: receipt.SourceType,
+		SourceEnabled: true, SourceRevision: receipt.SourceRevision, MappingDigest: processing.MappingDigest(),
+		ReceiptID: receipt.ID, ReceiptDigest: mustReceiptDigest(t, receipt), ReceiptState: string(trigger.ReceiptProcessing),
+		FencingEpoch: receipt.FencingEpoch, Processor: processor, ProcessorAuthorized: true,
+	}
+	verifier := &receiptProcessorVerifierStub{facts: facts}
+	plans := &processorPlanCapture{plan: committed}
+	runs := &processorRunCapture{}
+	service, err := NewAutonomousReceiptProcessor(plans, runs, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handoff, err := service.ProcessReceipt(context.Background(), processing); err == nil || handoff.Validate() == nil {
+		t.Fatalf("invalid Run receipt produced a handoff: %+v, %v", handoff, err)
+	}
+	if plans.calls != 1 || runs.calls != 1 {
+		t.Fatalf("invalid Run receipt call counts: plan=%d run=%d", plans.calls, runs.calls)
 	}
 }
 

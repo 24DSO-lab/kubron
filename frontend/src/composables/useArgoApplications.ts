@@ -63,7 +63,7 @@ export function useArgoApplications(clusterName: Ref<string>) {
       apps.value = next
       updatedAt.value = new Date()
       error.value = ''
-    } catch (e: any) {
+    } catch (e: unknown) {
       if (mySeq !== seq) return
       error.value = errorText(e)
     } finally {

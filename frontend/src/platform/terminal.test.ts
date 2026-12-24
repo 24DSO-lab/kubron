@@ -14,14 +14,14 @@ vi.mock('../resources/uid', () => ({ uid: () => 'u1' }))
 const params = { namespace: 'ns', pod: 'p', container: 'c', shell: '', cols: 80, rows: 24 }
 const handlers = () => ({ onData: vi.fn(), onExit: vi.fn() })
 
-let listeners: Record<string, (...a: any[]) => void>
+let listeners: Record<string, (...a: unknown[]) => void>
 let offs: Array<ReturnType<typeof vi.fn>>
 
 beforeEach(() => {
   vi.mocked(callApp).mockReset().mockResolvedValue(undefined as never)
   listeners = {}
   offs = []
-  vi.mocked(onEvent).mockReset().mockImplementation(((name: string, fn: (...a: any[]) => void) => {
+  vi.mocked(onEvent).mockReset().mockImplementation(((name: string, fn: (...a: unknown[]) => void) => {
     listeners[name] = fn
     const off = vi.fn()
     offs.push(off)

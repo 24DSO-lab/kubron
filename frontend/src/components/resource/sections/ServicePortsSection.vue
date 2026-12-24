@@ -25,7 +25,7 @@
 import { ref, computed } from 'vue'
 import PortForwardControl from './PortForwardControl.vue'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const open = ref(false)
 const ports = computed(() => props.resource?.ports ?? [])
 </script>

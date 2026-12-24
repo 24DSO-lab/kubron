@@ -48,13 +48,16 @@
 import { computed } from 'vue'
 import { t } from '../../../i18n'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
 const emit = defineEmits<{ (e: 'open', p: { id: string; ns: string; name: string }): void }>()
 
-const tls = computed<any[]>(() => props.resource?.tlsEntries ?? [])
-const rows = computed<any[]>(() => {
-  const list = [...(props.resource?.rules ?? [])]
-  const d = props.resource?.defaultBackend
+interface IngressTlsEntry { hosts: string[]; secretName: string }
+interface IngressRule { host: string; path: string; pathType: string; backend: { service: string; port: number } }
+interface IngressDefaultBackend { service: string; port: number }
+const tls = computed<IngressTlsEntry[]>(() => (props.resource?.tlsEntries as IngressTlsEntry[] | undefined) ?? [])
+const rows = computed<{ host: string; path: string; pathType: string; backend: { service: string; port: number } }[]>(() => {
+  const list = [...(props.resource?.rules as IngressRule[] | undefined) ?? []]
+  const d = props.resource?.defaultBackend as IngressDefaultBackend | undefined
   if (d) list.unshift({ host: t('sections.ingressRules.defaultBackend'), path: '—', pathType: '', backend: d })
   return list
 })

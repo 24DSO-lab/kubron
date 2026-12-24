@@ -92,17 +92,17 @@ export function useNodeMetrics(_clusterName: string) {
     try {
       const data = await callApp('GetNodeMetrics')
       if (Array.isArray(data)) {
-        metrics.value = (data as any[]).map((item: any) => ({
-          name: item.name || '',
-          cpuPercent: item.cpuPercent || 0,
-          cpuUsage: item.cpuUsedCores || 0,
-          cpuCapacity: item.cpuCores || 0,
-          memoryPercent: item.memoryPercent || 0,
-          memoryUsage: item.memoryUsedBytes || 0,
-          memoryCapacity: item.memoryTotalBytes || 0,
-          diskPercent: item.diskPercent || 0,
-          diskUsage: item.diskUsedBytes || 0,
-          diskCapacity: item.diskTotalBytes || 0,
+        metrics.value = data.map((item) => ({
+          name: (item as { name?: string }).name || '',
+          cpuPercent: (item as { cpuPercent?: number }).cpuPercent || 0,
+          cpuUsage: (item as { cpuUsedCores?: number }).cpuUsedCores || 0,
+          cpuCapacity: (item as { cpuCores?: number }).cpuCores || 0,
+          memoryPercent: (item as { memoryPercent?: number }).memoryPercent || 0,
+          memoryUsage: (item as { memoryUsedBytes?: number }).memoryUsedBytes || 0,
+          memoryCapacity: (item as { memoryTotalBytes?: number }).memoryTotalBytes || 0,
+          diskPercent: (item as { diskPercent?: number }).diskPercent || 0,
+          diskUsage: (item as { diskUsedBytes?: number }).diskUsedBytes || 0,
+          diskCapacity: (item as { diskTotalBytes?: number }).diskTotalBytes || 0,
         }))
       }
     } catch (e) {
@@ -125,16 +125,19 @@ export function usePodMetrics(clusterName: string, namespace: string) {
       // Backend currently returns only CPU as string (TotalCPU) and uses field names
       // that may not match PodMetricSnapshot exactly. Normalize here to avoid 0/undefined in UI.
       if (Array.isArray(data)) {
-        metrics.value = (data as any[]).map((item: any) => ({
-          name: item.name ?? item.Name ?? '',
-          namespace: item.namespace ?? item.Namespace ?? '',
-          cpuUsage: parseFloat(item.cpuUsage ?? item.totalCPU ?? item.TotalCPU ?? '0') || 0,
-          // Backend doesn't provide these yet; keep 0 so UI can still render charts (range queries)
-          cpuPercent: parseFloat(item.cpuPercent ?? item.CPUPercent ?? '0') || 0,
-          memoryUsage: parseFloat(item.memoryUsage ?? item.MemoryUsage ?? '0') || 0,
-          memoryPercent: parseFloat(item.memoryPercent ?? item.MemoryPercent ?? '0') || 0,
-          memoryTotal: parseFloat(item.memoryTotal ?? item.MemoryTotal ?? '0') || 0,
-        })) as unknown as PodMetricSnapshot[]
+        metrics.value = data.map((item) => {
+          const it = item as Record<string, unknown>
+          return {
+            name: String(it.name ?? it.Name ?? ''),
+            namespace: String(it.namespace ?? it.Namespace ?? ''),
+            cpuUsage: parseFloat(String(it.cpuUsage ?? it.totalCPU ?? it.TotalCPU ?? '0')) || 0,
+            // Backend doesn't provide these yet; keep 0 so UI can still render charts (range queries)
+            cpuPercent: parseFloat(String(it.cpuPercent ?? item.CPUPercent ?? '0')) || 0,
+            memoryUsage: parseFloat(String(it.memoryUsage ?? item.MemoryUsage ?? '0')) || 0,
+            memoryPercent: parseFloat(String(it.memoryPercent ?? item.MemoryPercent ?? '0')) || 0,
+            memoryTotal: parseFloat(String(it.memoryTotal ?? item.MemoryTotal ?? '0')) || 0,
+          }
+        }) as unknown as PodMetricSnapshot[]
       } else {
         metrics.value = []
       }
@@ -164,8 +167,8 @@ export function usePrometheusRange(_clusterName: string) {
       }
 
       // Parse Prometheus range query result
-      const data = result.data as any
-      if (!data.result || !Array.isArray(data.result) || data.result.length === 0) {
+      const data = result.data as { result?: unknown } | null
+      if (!data?.result || !Array.isArray(data.result) || data.result.length === 0) {
         return []
       }
 

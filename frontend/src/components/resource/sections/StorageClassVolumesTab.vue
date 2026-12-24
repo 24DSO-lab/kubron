@@ -33,9 +33,10 @@
 import { computed, ref } from 'vue'
 import { statusColor } from '../../../resources/status'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
+interface ScVolume { name: string; capacity: string; status: string }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: ScVolume }): void
 }>()
 
 const asc = ref(true)

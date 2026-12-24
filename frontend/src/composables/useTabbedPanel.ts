@@ -46,7 +46,7 @@ export interface TerminalTab extends BaseTab {
   type: 'terminal'
   mode: 'shell' | 'attach'
   pod: string
-  podObj: any | null
+  podObj: Record<string, unknown> | null
   container: string
   containers: Array<{ name: string }>
 }
@@ -108,11 +108,11 @@ async function openTerminalTab(
   
   // Получаем информацию о поде для списка контейнеров
   let podContainers: Array<{ name: string }> = []
-  let podObj: any = null
+  let podObj: Record<string, unknown> | null = null
   
   try {
     const allPods = await callApp('GetPods', [namespace])
-    podObj = allPods.find((p: any) => p.name === pod)
+    podObj = allPods.find((p: Record<string, unknown>) => p.name === pod)
     if (podObj && podObj.containers) {
       podContainers = podObj.containers
     } else {

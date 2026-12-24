@@ -453,7 +453,7 @@ export interface ConfigMapInfo {
   namespace: string
   dataCount: number
   age: string
-  labels: any
+  labels: Record<string, string>
   annotations: Record<string, string>
   data: Record<string, string>
 }

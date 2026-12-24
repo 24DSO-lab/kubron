@@ -200,7 +200,7 @@ async function doPreview() {
     preview.value = (await callApp('PreviewHelmInstall', request())) as InstallResult
     previewTab.value = 'manifest'
     step.value = 'preview'
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
   } finally {
     busy.value = false
@@ -219,7 +219,7 @@ async function doInstall() {
     notifications.notifySuccess(t('helm.catalog.installed', { name: r.releaseName, ns: r.namespace, rev: r.revision }))
     emit('installed', r)
     emit('close')
-  } catch (e: any) {
+  } catch (e: unknown) {
     error.value = errorText(e)
     step.value = 'form' // можно поправить имя или values и повторить
   } finally {

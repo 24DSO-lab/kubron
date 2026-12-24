@@ -35,9 +35,10 @@ import { onMounted } from 'vue'
 import { useControlledPods } from '../../../resources/useControlledPods'
 import { badgeClass } from '../../../resources/status'
 
-const props = defineProps<{ resource: any }>()
+const props = defineProps<{ resource: Record<string, unknown> }>()
+interface PodTabItem { namespace: string; name: string; node: string; controlledBy: string; ready: string; status: string }
 const emit = defineEmits<{
-  (e: 'open', p: { id: string; ns: string; name: string; item?: any }): void
+  (e: 'open', p: { id: string; ns: string; name: string; item?: PodTabItem }): void
 }>()
 
 const { pods, loading, metrics, formatCpu, formatMemory, loadMetrics } = useControlledPods(() => props.resource)
