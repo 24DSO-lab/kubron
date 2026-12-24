@@ -1,19 +1,19 @@
-# 03 — Team Ownership, Authorization and Visibility
+# 03 — Владение Team, авторизация и видимость
 
-Implement Team-scoped visibility and management for Runs, Steps and supported Autonomy configuration.
+Реализовать видимость и управление Runs, Steps и поддерживаемой Autonomy configuration в пределах Team.
 
-1. Audit relevant ownership/delegation ADRs and existing Run/config APIs.
-2. Define one server-side owner-resolution contract for Organization- and Team-owned resources.
-3. Never trust OrganizationID/TeamID supplied by client query/header as proof of access.
-4. Enforce Team membership, role, grants and delegation independently for every resource and operation.
-5. Organization Admin receives only explicitly defined Organization-level rights; do not infer cross-Team access.
-6. Parent Run ownership must not grant access to another Team's child Runs.
-7. Cross-Team access requires the existing explicit delegation model.
-8. Prevent existence leaks through errors, counts, pagination cursors, metadata or distinguishable response behavior.
-9. Cover list, detail, Steps, pagination, filtering, configuration read/write and related endpoints.
-10. Preserve Organization-owned behavior and compatibility.
-11. Desktop must render real owner scopes; client-side filtering is not an authorization boundary.
+1. Изучить относящиеся к задаче ADR по ownership/delegation и существующие Run/config APIs.
+2. Определить единый серверный owner-resolution contract для Organization-owned и Team-owned ресурсов.
+3. Никогда не считать OrganizationID/TeamID из клиентского query/header доказательством доступа.
+4. Независимо проверять Team membership, роль, grants и delegation для каждого ресурса и каждой операции.
+5. Organization Admin получает только явно определённые полномочия Organization-уровня. Не выводить из них автоматический доступ ко всем Teams.
+6. Владение Parent Run не должно давать доступ к child Runs другой Team.
+7. Межкомандный доступ требует существующей явной delegation model.
+8. Не допускать утечки самого факта существования ресурса через ошибки, counts, pagination cursors, metadata или различимое поведение ответов.
+9. Охватить list, detail, Steps, pagination, filtering, чтение/запись конфигурации и связанные endpoints.
+10. Сохранить поведение и совместимость Organization-owned ресурсов.
+11. Desktop должен отображать реальные owner scopes. Фильтрация на клиенте не является границей авторизации.
 
-Tests must cover two Teams in one Organization, Team Admin, Organization Admin, ordinary user, ServicePrincipal, revoked membership/delegation, forged IDs, guessed Run IDs and pagination isolation.
+Тесты должны охватывать две Teams в одной Organization, Team Admin, Organization Admin, обычного пользователя, ServicePrincipal, отозванные membership/delegation, поддельные IDs, угадывание Run ID и изоляцию pagination.
 
-Deliver owner-resolution/authorization contract, APIs, Desktop UI and security tests.
+Результат: owner-resolution/authorization contract, API, Desktop UI и security tests.
