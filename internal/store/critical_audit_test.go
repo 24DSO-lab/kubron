@@ -64,7 +64,7 @@ func TestCriticalWriterUsesCanonicalCommandDigestFromContext(t *testing.T) {
 		actorKind: "user", actorID: "u1", orgID: "org-a", action: "autonomy-policy-update",
 		resourceType: "autonomy_policy", resourceID: "policy-1", expected: 4,
 		request: struct {
-			Value string `json:\"value\"`
+			Value string `json:"value"`
 		}{Value: "domain aggregate"},
 	})
 	if err != nil {
