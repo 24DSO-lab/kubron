@@ -78,6 +78,58 @@ func TestDesktopRuntimeDoesNotRepeatUnknownDispatchWithoutSameKeyResolution(t *t
 	}
 }
 
+func TestDesktopRuntimeRequeuesAfterConfirmedAbsenceAndDispatchesSameKey(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	at := time.Date(2026, 1, 2, 3, 4, 1, 0, time.UTC)
+	repo, err := OpenFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := integrationSchedule(at)
+	if err := repo.Create(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	dispatch := &integrationDispatcher{runs: map[string]string{}, createErr: errors.New("dispatch result unknown")}
+	now := at.Add(69 * time.Second)
+	rt, err := NewRuntime(repo, dispatch, 15*time.Second, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	items, err := repo.ListOccurrences(ctx, s.ID)
+	if err != nil || len(items) != 1 || items[0].State != OccurrenceUnknown {
+		t.Fatalf("first ambiguous dispatch = %+v, %v; want Unknown", items, err)
+	}
+	occurrenceKey := items[0].Key
+	unsupported := items[0]
+	unsupported.State = OccurrencePending
+	unsupported.Revision++
+	unsupported.UpdatedAt = now.UTC()
+	if err := repo.UpdateOccurrence(ctx, unsupported, items[0].Revision); !errors.Is(err, ErrConflict) {
+		t.Fatalf("generic UpdateOccurrence allowed Unknown -> Pending without Resolve proof: %v", err)
+	}
+
+	// Resolve now proves that the Run does not exist. Runtime may requeue only this
+	// same occurrence and retries Create with the original idempotency key.
+	dispatch.createErr = nil
+	if err := rt.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	items, err = repo.ListOccurrences(ctx, s.ID)
+	if err != nil || len(items) != 1 || items[0].State != OccurrenceDispatched || items[0].Key != occurrenceKey {
+		t.Fatalf("confirmed-absent retry = %+v, %v; want Dispatched with original key", items, err)
+	}
+	if dispatch.creates != 2 || len(dispatch.keys) != 3 || dispatch.keys[0] != occurrenceKey || dispatch.keys[1] != occurrenceKey || dispatch.keys[2] != occurrenceKey {
+		t.Fatalf("Create/Resolve keys = %v, creates=%d; all calls must use original key %q", dispatch.keys, dispatch.creates, occurrenceKey)
+	}
+	if items[0].RunID == "" {
+		t.Fatal("confirmed retry did not persist the created Run ID")
+	}
+}
+
 func integrationSchedule(at time.Time) Schedule {
 	s := testSchedule("* * * * *")
 	s.TimeZone = "UTC"

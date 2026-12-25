@@ -138,12 +138,13 @@ func (r *Runtime) reconcile(ctx context.Context, s Schedule) error {
 			}
 			continue
 		}
-		// Resolve returning (false, nil) proves absence; lookup errors leave Unknown untouched.
+		// Resolve returning (false, nil) proves absence for this exact occurrence key.
+		// Only this path may requeue Unknown for a same-key idempotent Create retry.
 		next := o
 		next.State = OccurrencePending
 		next.Revision++
 		next.UpdatedAt = r.now().UTC()
-		if err := r.repo.UpdateOccurrence(ctx, next, o.Revision); err != nil {
+		if err := r.repo.requeueOccurrenceAfterAbsent(ctx, next, o.Revision); err != nil {
 			return err
 		}
 	}

@@ -23,6 +23,7 @@ type Repository interface {
 	Delete(context.Context, string, uint64) error
 	ReserveOccurrence(context.Context, Occurrence) (Occurrence, bool, error)
 	UpdateOccurrence(context.Context, Occurrence, uint64) error
+	requeueOccurrenceAfterAbsent(context.Context, Occurrence, uint64) error
 	GetOccurrence(context.Context, string, string) (Occurrence, error)
 	ListOccurrences(context.Context, string) ([]Occurrence, error)
 }
@@ -254,6 +255,27 @@ func (f *File) UpdateOccurrence(ctx context.Context, o Occurrence, expected uint
 				d.Occurrences[i] = o
 				return nil
 			}
+		}
+		return ErrNotFound
+	})
+}
+
+// requeueOccurrenceAfterAbsent is intentionally separate from UpdateOccurrence:
+// Unknown -> Pending is valid only after Runtime.Resolve proves this exact key absent.
+func (f *File) requeueOccurrenceAfterAbsent(ctx context.Context, next Occurrence, expected uint64) error {
+	if next.Validate() != nil || next.State != OccurrencePending || expected == 0 || next.Revision != expected+1 {
+		return ErrInvalid
+	}
+	return f.withDoc(ctx, func(d *fileDoc) error {
+		for i, old := range d.Occurrences {
+			if old.ScheduleID != next.ScheduleID || old.Key != next.Key {
+				continue
+			}
+			if old.Revision != expected || old.State != OccurrenceUnknown || !old.Scheduled.Equal(next.Scheduled) || next.RunID != "" {
+				return ErrConflict
+			}
+			d.Occurrences[i] = next
+			return nil
 		}
 		return ErrNotFound
 	})
