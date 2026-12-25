@@ -108,6 +108,7 @@ func newTechRig(t *testing.T) *techRig {
 		t.Fatal(err)
 	}
 	tr.rec = &flakyRec{CriticalRecorder: jr}
+	t.Cleanup(func() { _ = jr.Close() })
 	be, err := identity.OpenFile(tr.idDir, identity.WithFileClock(r.clk.Now))
 	if err != nil {
 		t.Fatal(err)

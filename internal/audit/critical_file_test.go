@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -763,6 +764,9 @@ func TestCritical_OpenFailures(t *testing.T) {
 		}
 	})
 	t.Run("real read-only directory", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("chmod mode bits do not enforce ACL write denial on Windows")
+		}
 		if os.Geteuid() == 0 {
 			t.Skip("root ignores directory permissions")
 		}
@@ -771,11 +775,18 @@ func TestCritical_OpenFailures(t *testing.T) {
 			t.Skip(err)
 		}
 		t.Cleanup(func() { os.Chmod(d, 0o700) })
-		if _, err := OpenCriticalFile(filepath.Join(d, "sub")); err == nil {
+		r, err := OpenCriticalFile(filepath.Join(d, "sub"))
+		if err == nil {
+			if r != nil {
+				_ = r.Close()
+			}
 			t.Fatal("must fail")
 		}
 	})
 	t.Run("journal file mode", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("FileInfo.Mode permissions do not describe Windows ACLs")
+		}
 		d := t.TempDir()
 		mustOpen(t, d)
 		st, err := os.Stat(journalPath(d))
