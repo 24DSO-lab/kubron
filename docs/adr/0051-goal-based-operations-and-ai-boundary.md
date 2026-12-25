@@ -58,6 +58,8 @@ Goal не является Action, Operation, permission, grant, delegation, cre
 | Planner compute/wall time | 30 секунд на один planning attempt |
 | Goal wall-clock deadline | 15 минут от начала первого Run; не продлевается автоматически |
 | Cost budget | 100 catalog-defined cost units суммарно; неизвестная стоимость запрещает mutating proposal |
+
+Cost unit — безразмерная, положительная целочисленная оценка, объявляемая immutable Operation/Action definition для одного invocation и суммируемая backend без округления вниз. Это не деньги и не runtime permission. Catalog revision фиксирует значение; отсутствие значения, overflow или невозможность достоверного суммирования запрещают mutating proposal. Реальный runtime/ресурсный budget Action (timeout, API calls, объём данных и т. п.) остаётся отдельным и не может быть увеличен Goal.
 | Per-Action deadline | не выше Action definition; Goal не может увеличить его |
 | Retries | только по Action-specific retry contract ADR-0047; Goal не задаёт retry и не увеличивает число Attempts |
 
@@ -93,6 +95,32 @@ Goal не является Action, Operation, permission, grant, delegation, cre
 Допустимые переходы определяются backend state machine; клиент и Planner не могут устанавливать состояние напрямую. **unsupported** и **rejected** terminal для данной версии Goal. Исправление содержания, scope, budget или criteria создаёт новую версию/новый Goal и новый Proposal. После перехода из draft нормализованное содержимое Goal immutable; изменение security-relevant facts требует повторной проверки, нового обычного Plan и Approval.
 
 **unknown** не является синонимом **failed**, **cancelled** или **partially_succeeded**. Goal не может стать **succeeded**, пока unresolved child/step outcomes или обязательные непроверенные criteria существуют. Истечение deadline и cancellation запрещают новые dispatch, но не превращают уже отправленный запрос в отменённый и не освобождают budget до reconciliation.
+
+Допустимые переходы (все переходы — атомарные backend-команды с expected version; неуказанные переходы запрещены):
+
+| From | To | Условие |
+|---|---|---|
+| draft | validating | authenticated submit; идемпотентный запрос |
+| validating | planning | schema, owner, scope и budgets валидны |
+| validating | unsupported / rejected | цель невыразима либо нарушает контракт |
+| planning | proposed | proposal полностью типизирован, ограничен и прошёл проверку |
+| planning | unsupported / rejected | нет подходящего Action либо нарушено ограничение |
+| proposed | awaiting_approval | committed Plan требует Approval |
+| proposed | ready | все Plans committed и Approval не требуется |
+| awaiting_approval | ready | все точные Plan approvals действительны |
+| awaiting_approval | blocked / expired | отказ, отзыв, истечение или security fact mismatch |
+| ready | executing | явный разрешённый launch request либо допустимый trusted trigger |
+| executing | verifying | новых dispatch не будет; все child outcomes определены |
+| executing | blocked / cancel_requested / unknown / expired | соответствующее durable событие/условие |
+| verifying | succeeded / partially_succeeded / failed | все внешние outcomes определены и criteria оценены |
+| verifying | unknown | хотя бы один side effect остаётся неопределённым |
+| blocked | ready | только после устранения причины, повторной проверки и создания новых Plan/Approval при изменении security facts |
+| cancel_requested | cancelled / partially_succeeded / failed | все in-flight effects reconciled; агрегат соответствует доказанным результатам |
+| cancel_requested | unknown | хотя бы один in-flight effect не разрешён |
+| unknown | verifying | только после action-specific reconciliation всех unknown outcomes |
+| любой нетерминальный state | expired | deadline достигнут; in-flight effects остаются на reconciliation |
+
+**succeeded**, **partially_succeeded**, **failed**, **cancelled**, **expired**, **unsupported** и **rejected** — terminal для данной версии Goal. Повторный запуск после terminal outcome создаёт новый Goal и не сбрасывает аудит/расходы предыдущего.
 
 ### 4. Planner и строгая граница Action Catalog
 
