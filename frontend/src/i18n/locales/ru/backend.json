@@ -1553,5 +1553,9 @@
   "scheduleConflict": "расписание: конфликт версии",
   "scheduleUnavailable": "расписание: недоступно",
   "scheduleDispatchRejected": "расписание: запуск отклонён",
-  "scheduleNoNextOccurrence": "{p0}: нет следующего запуска"
+  "scheduleNoNextOccurrence": "{p0}: нет следующего запуска",
+  "orchestrationInvalid": "недопустимый контракт оркестрации",
+  "orchestrationIdempotencyConflict": "конфликт идемпотентности оркестрации",
+  "orchestrationLeaseFenced": "аренда координатора утратила силу",
+  "orchestrationChildPlanNotPrepared": "дочерний план ещё не подготовлен"
 }

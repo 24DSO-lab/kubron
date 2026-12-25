@@ -126,6 +126,25 @@ func (s *CreateRunService) CreateRun(ctx context.Context, command CreateRunComma
 	return s.runs.CreateRun(ctx, request)
 }
 
+// FindCreatedRun resolves the same authorized request used by CreateRun after a lost response.
+// A caller must supply the original command, including the immutable Plan and requester.
+func (s *CreateRunService) FindCreatedRun(ctx context.Context, command CreateRunCommand) (CreateRunReceipt, error) {
+	if s == nil || command.Validate() != nil {
+		return CreateRunReceipt{}, ErrInvalid
+	}
+	if err := s.authorizer.AuthorizeCreateRun(ctx, command.RequestedBy, command.Owner, command.PlanID); err != nil {
+		if errors.Is(err, ErrForbidden) || errors.Is(err, plan.ErrForbidden) {
+			return CreateRunReceipt{}, ErrForbidden
+		}
+		return CreateRunReceipt{}, ErrUnavailable
+	}
+	digest, err := createRunRequestDigest(command)
+	if err != nil {
+		return CreateRunReceipt{}, err
+	}
+	return s.runs.ResolveCreateRunIdempotency(ctx, command.Owner, command.IdempotencyKey, digest)
+}
+
 // buildRunManifest is the single Run/Step factory shared by the manual and the Autonomous Run
 // creation services: Run, complete ordered Step manifest and manifest digest from a committed Plan.
 func buildRunManifest(p plan.Plan, now time.Time, newID IDGenerator, requestedBy plan.ActorRef, correlationRef string,

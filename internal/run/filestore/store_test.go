@@ -144,8 +144,75 @@ func (p planReader) ListApprovals(context.Context, run.OwnerScope, string) ([]pl
 
 type allowAuthorizer struct{}
 
+type configurableRunAuthorizer struct{ err error }
+
+func (a *configurableRunAuthorizer) AuthorizeCreateRun(context.Context, plan.ActorRef, run.OwnerScope, string) error {
+	return a.err
+}
+
 func (allowAuthorizer) AuthorizeCreateRun(context.Context, plan.ActorRef, run.OwnerScope, string) error {
 	return nil
+}
+
+func TestFindCreatedRunRecoversAfterFileReopen(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	coord, err := revisioncoord.OpenFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "runs")
+	store, err := Open(path, coord, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	p := committedPlan(t, owner)
+	auth := &configurableRunAuthorizer{}
+	clock := func() time.Time { return p.CommittedAt.Add(time.Second) }
+	newService := func(repo *Store) *run.CreateRunService {
+		t.Helper()
+		svc, e := run.NewCreateRunService(run.CreateRunServiceDeps{Plans: planReader{p}, Authorizer: auth, Actions: allowActions{}, Runs: repo, Clock: clock})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return svc
+	}
+	cmd := run.CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Provenance: p.Payload.Provenance, RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "find-launch"}
+	svc := newService(store)
+	if _, err = svc.FindCreatedRun(ctx, cmd); !errors.Is(err, run.ErrNotFound) {
+		t.Fatalf("missing run: %v", err)
+	}
+	created, err := svc.CreateRun(ctx, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(path, coord, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	svc = newService(store)
+	recovered, err := svc.FindCreatedRun(ctx, cmd)
+	if err != nil || !recovered.Replayed() || recovered.Run().ID() != created.Run().ID() || recovered.Steps()[0].ID() != created.Steps()[0].ID() {
+		t.Fatalf("recovery: %v", err)
+	}
+	changed := cmd
+	changed.PlanDigest = run.Digest(plan.Digest([]byte("different")))
+	if _, err = svc.FindCreatedRun(ctx, changed); !errors.Is(err, run.ErrIdempotencyConflict) {
+		t.Fatalf("digest conflict: %v", err)
+	}
+	auth.err = run.ErrForbidden
+	if _, err = svc.FindCreatedRun(ctx, cmd); !errors.Is(err, run.ErrForbidden) {
+		t.Fatalf("unauthorized lookup: %v", err)
+	}
+	auth.err = errors.New("authorization unavailable")
+	if _, err = svc.FindCreatedRun(ctx, cmd); !errors.Is(err, run.ErrUnavailable) {
+		t.Fatalf("unavailable authorization: %v", err)
+	}
 }
 
 type allowActions struct{}

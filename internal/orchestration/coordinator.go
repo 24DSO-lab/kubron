@@ -1,0 +1,255 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package orchestration
+
+import (
+	"context"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/run"
+)
+
+// GateVerifier supplies durable evidence for a named manifest gate. An unavailable or
+// unrecognized gate must return an error or false.
+type GateVerifier interface {
+	Allows(context.Context, ParentSnapshot, Slot) (bool, error)
+}
+
+// Coordinator advances at most one new child per pass. The ordinary Run Engine owns
+// execution of every child. Repeating a pass recovers a lost create response by key.
+type Coordinator struct {
+	Parents       Repository
+	Children      ChildRunCreator
+	Runs          run.RunReader
+	Gates         GateVerifier
+	Clock         func() time.Time
+	Worker        string
+	LeaseDuration time.Duration
+}
+
+func (c *Coordinator) Reconcile(ctx context.Context, owner run.OwnerScope, id ParentID) error {
+	if c == nil || c.Parents == nil || c.Children == nil || c.Runs == nil || c.Clock == nil || c.Worker == "" {
+		return ErrInvalid
+	}
+	lease, err := c.Parents.Claim(ctx, owner, id, c.Worker, c.Clock().UTC(), c.LeaseDuration)
+	if err != nil {
+		return err
+	}
+	p, err := c.Parents.Get(ctx, owner, id)
+	if err != nil {
+		return err
+	}
+	if p.Validate() != nil {
+		return run.ErrUnavailable
+	}
+	// Refresh only through the child owner scope in the immutable manifest.
+	for _, link := range p.Links {
+		var slot Slot
+		for _, s := range p.Manifest.Slots {
+			if s.ID == link.SlotID {
+				slot = s
+				break
+			}
+		}
+		r, readErr := c.Runs.GetRun(ctx, slot.Owner, link.RunID)
+		if readErr != nil {
+			return readErr
+		}
+		if !matchesChild(p, slot, r) {
+			return run.ErrPlanMismatch
+		}
+		state := childState(r.State())
+		if state == "" {
+			return run.ErrUnavailable
+		}
+		if state != link.State {
+			p, err = c.Parents.UpdateChild(ctx, owner, id, slot.ID, lease, link.RunID, state, c.Clock().UTC())
+			if err != nil {
+				return err
+			}
+		}
+	}
+	// Recover a create that committed before its response or link was persisted, even
+	// if a gate has since closed. The existing child must remain observable.
+	for _, intent := range p.Intents {
+		var slot Slot
+		for _, s := range p.Manifest.Slots {
+			if s.ID == intent.SlotID {
+				slot = s
+				break
+			}
+		}
+		linked := false
+		for _, l := range p.Links {
+			if l.SlotID == slot.ID {
+				linked = true
+				break
+			}
+		}
+		if linked {
+			continue
+		}
+		child, found, findErr := c.Children.FindChildRun(ctx, ChildRunRequest{ParentID: p.ID, ParentOwner: p.Owner, ManifestDigest: p.ManifestDigest, Slot: slot, IdempotencyKey: intent.Key})
+		if findErr != nil {
+			return findErr
+		}
+		if !found {
+			continue
+		}
+		return c.bind(ctx, p, slot, lease, child)
+	}
+	if p.State == CancelRequested || p.State == Cancelled || p.State == Succeeded || p.State == Failed || p.State == PartiallySucceeded {
+		return nil
+	}
+	for _, slot := range p.Manifest.Slots {
+		if !eligible(p, slot) {
+			continue
+		}
+		if slot.Gate != "" {
+			if c.Gates == nil {
+				continue
+			}
+			allowed, gateErr := c.Gates.Allows(ctx, p, slot)
+			if gateErr != nil {
+				return gateErr
+			}
+			if !allowed {
+				continue
+			}
+		}
+		key, err := ChildIdempotencyKey(p.Owner, p.ID, p.ManifestDigest, slot.ID)
+		if err != nil {
+			return err
+		}
+		request := ChildRunRequest{ParentID: p.ID, ParentOwner: p.Owner, ManifestDigest: p.ManifestDigest, Slot: slot, IdempotencyKey: key, Lease: lease}
+		// Persist the launch decision under the current fence before creating a Run.
+		if _, err = c.Parents.ReserveChild(ctx, owner, id, slot.ID, lease, c.Clock().UTC()); err != nil {
+			return err
+		}
+		child, found, err := c.Children.FindChildRun(ctx, request)
+		if err != nil {
+			return err
+		}
+		if !found {
+			// Check the lease immediately before invoking the idempotent creation boundary.
+			current, readErr := c.Parents.Get(ctx, owner, id)
+			if readErr != nil {
+				return readErr
+			}
+			if current.Lease != lease || !c.Clock().Before(lease.ExpiresAt) || current.State == CancelRequested {
+				return ErrFenced
+			}
+			child, err = c.Children.CreateChildRun(ctx, request)
+			if err != nil {
+				return err
+			}
+		}
+		return c.bind(ctx, p, slot, lease, child)
+	}
+	return nil
+}
+
+func (c *Coordinator) bind(ctx context.Context, p ParentSnapshot, slot Slot, lease Lease, child run.RunID) error {
+	if child == "" {
+		return run.ErrUnavailable
+	}
+	r, err := c.Runs.GetRun(ctx, slot.Owner, child)
+	if err != nil {
+		return err
+	}
+	if !matchesChild(p, slot, r) {
+		return run.ErrPlanMismatch
+	}
+	state := childState(r.State())
+	if state == "" {
+		return run.ErrUnavailable
+	}
+	_, err = c.Parents.BindChild(ctx, p.Owner, p.ID, slot.ID, lease, child, state, c.Clock().UTC())
+	return err
+}
+
+func matchesChild(p ParentSnapshot, slot Slot, child run.Run) bool {
+	key, err := ChildIdempotencyKey(p.Owner, p.ID, p.ManifestDigest, slot.ID)
+	return err == nil && child.Owner().Equal(slot.Owner) && child.IdempotencyKey() == run.IdempotencyKey(key)
+}
+
+func childState(s run.RunState) State {
+	switch s {
+	case run.RunDraft, run.RunPlanned, run.RunAwaitingApproval, run.RunApproved, run.RunQueued:
+		return Ready
+	case run.RunRunning, run.RunVerifying:
+		return Running
+	case run.RunSucceeded:
+		return Succeeded
+	case run.RunPartiallySucceeded:
+		return PartiallySucceeded
+	case run.RunFailed, run.RunExpired:
+		return Failed
+	case run.RunBlocked:
+		return Blocked
+	case run.RunInterrupted, run.RunUnknown:
+		return Unknown
+	case run.RunCancelRequested:
+		return CancelRequested
+	case run.RunCancelled:
+		return Cancelled
+	}
+	return ""
+}
+
+// eligible enforces conservative manifest ordering while the full wave policy is supplied by #08.
+func eligible(p ParentSnapshot, slot Slot) bool {
+	links := make(map[SlotID]ChildLink, len(p.Links))
+	active, teamActive := 0, 0
+	for _, l := range p.Links {
+		links[l.SlotID] = l
+		if l.State == Unknown {
+			return false
+		}
+		if l.State == Ready || l.State == Running || l.State == Pending || l.State == CancelRequested {
+			active++
+			for _, s := range p.Manifest.Slots {
+				if s.ID == l.SlotID && s.Owner.Equal(slot.Owner) {
+					teamActive++
+					break
+				}
+			}
+		}
+		if p.Manifest.FailurePolicy == StopScheduling && (l.State == Failed || l.State == Blocked || l.State == PartiallySucceeded || l.State == Unknown) {
+			return false
+		}
+	}
+	for _, intent := range p.Intents {
+		if intent.SlotID == slot.ID {
+			continue
+		}
+		if _, linked := links[intent.SlotID]; linked {
+			continue
+		}
+		active++
+		for _, s := range p.Manifest.Slots {
+			if s.ID == intent.SlotID && s.Owner.Equal(slot.Owner) {
+				teamActive++
+				break
+			}
+		}
+	}
+	if _, exists := links[slot.ID]; exists || active >= int(p.Manifest.MaxConcurrency) || teamActive >= int(p.Manifest.MaxConcurrentPerTeam) {
+		return false
+	}
+	for _, dep := range slot.DependsOn {
+		if l, ok := links[dep]; !ok || l.State != Succeeded {
+			return false
+		}
+	}
+	for _, earlier := range p.Manifest.Slots {
+		if earlier.Wave < slot.Wave {
+			l, ok := links[earlier.ID]
+			if !ok || (l.State != Succeeded && l.State != Failed && l.State != Blocked && l.State != Cancelled && l.State != PartiallySucceeded) {
+				return false
+			}
+		}
+	}
+	return true
+}

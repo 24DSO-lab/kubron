@@ -1,0 +1,83 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package pgstore
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/orchestration"
+	"github.com/24DSO-lab/kubron/internal/run"
+)
+
+func TestParentRunRepositoryIdempotencyAndLeaseFencing(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("parent-key"))
+	repo, err := s.ParentRunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	childOwner, childID, _ := insertRunFixture(t, s)
+	parent := testParentSnapshot(t, childOwner)
+	created, replay, err := repo.Create(ctx, orchestration.CreateCommand{Parent: parent})
+	if err != nil || replay {
+		t.Fatalf("create replay=%v err=%v", replay, err)
+	}
+	again, replay, err := repo.Create(ctx, orchestration.CreateCommand{Parent: parent})
+	if err != nil || !replay || again.ID != created.ID {
+		t.Fatalf("idempotent create replay=%v err=%v", replay, err)
+	}
+	now := time.Now().UTC()
+	lease, err := repo.Claim(ctx, parent.Owner, parent.ID, "worker-a", now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.Claim(ctx, parent.Owner, parent.ID, "worker-b", now.Add(time.Second), time.Minute); err != orchestration.ErrFenced {
+		t.Fatalf("concurrent live claim was not fenced: %v", err)
+	}
+	if _, err = repo.ReserveChild(ctx, parent.Owner, parent.ID, "slot-a", lease, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.BindChild(ctx, parent.Owner, parent.ID, "slot-a", lease, childID, orchestration.Ready, now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.BindChild(ctx, parent.Owner, parent.ID, "slot-a", lease, "child-b", orchestration.Ready, now.Add(3*time.Second)); err != orchestration.ErrConflict {
+		t.Fatalf("duplicate slot accepted: %v", err)
+	}
+	got, err := repo.Get(ctx, parent.Owner, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Links) != 1 || got.Links[0].RunID != childID {
+		t.Fatalf("unexpected persisted links: %#v", got.Links)
+	}
+	if _, err = s.pool.Exec(ctx, `TRUNCATE durable_parent_runs CASCADE`); pgCode(err) != "23514" {
+		t.Fatalf("parent evidence must survive truncate: %v", err)
+	}
+	// Independent transactions contend on the expired lease row.
+	results := make(chan error, 2)
+	for _, worker := range []string{"worker-b", "worker-c"} {
+		go func(w string) {
+			_, e := repo.Claim(ctx, parent.Owner, parent.ID, w, now.Add(time.Minute), time.Minute)
+			results <- e
+		}(worker)
+	}
+	first, second := <-results, <-results
+	if !((first == nil && second == orchestration.ErrFenced) || (second == nil && first == orchestration.ErrFenced)) {
+		t.Fatalf("claims did not serialize: %v, %v", first, second)
+	}
+}
+
+func testParentSnapshot(t *testing.T, team run.OwnerScope) orchestration.ParentSnapshot {
+	t.Helper()
+	owner := run.OwnerScope{Kind: "organization", OrganizationID: team.OrganizationID}
+	m := orchestration.Manifest{Version: 1, MaxConcurrency: 2, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.ContinueIndependent, Slots: []orchestration.Slot{{ID: "slot-a", Owner: team, ClusterID: "cluster-a", Wave: 1}, {ID: "slot-b", Owner: team, ClusterID: "cluster-b", Wave: 2, DependsOn: []orchestration.SlotID{"slot-a"}}}}
+	p, err := orchestration.NewParent("parent-test", owner, "parent-test-key", m, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}

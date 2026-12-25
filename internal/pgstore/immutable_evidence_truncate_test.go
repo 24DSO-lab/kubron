@@ -332,6 +332,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	s := newTestStore(t, keyString("ownership"))
 	ctx := context.Background()
 	m32, m33, m34, m35, m36, m37 := migrationByVersion(t, 32), migrationByVersion(t, 33), migrationByVersion(t, 34), migrationByVersion(t, 35), migrationByVersion(t, 36), migrationByVersion(t, 37)
+	m38 := migrationByVersion(t, 38)
 	if m34.Name != "immutable_rollout_binding" {
 		t.Fatalf("0034 = %q", m34.Name)
 	}
@@ -345,6 +346,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 		}
 	}
 	// newTestStore applied everything; peel it back in reverse dependency order.
+	exec("down parent runs", m38.Down)
 	exec("down controls", m37.Down)
 	exec("down budget", m36.Down)
 	exec("down ingress", m35.Down)
@@ -397,6 +399,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	exec("re-up budget", m36.Up)
 	exec("re-up controls", m37.Up)
 	assertObjects(t, s, "after re-apply", all, allFunctions)
+	exec("re-up parent runs", m38.Up)
 }
 
 // 0033 rolls back to an unprotected state (documented) and re-applies cleanly.

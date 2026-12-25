@@ -1553,5 +1553,9 @@
   "scheduleConflict": "计划冲突",
   "scheduleUnavailable": "计划不可用",
   "scheduleDispatchRejected": "计划调度被拒绝",
-  "scheduleNoNextOccurrence": "{p0}: 没有下一次运行"
+  "scheduleNoNextOccurrence": "{p0}: 没有下一次运行",
+  "orchestrationInvalid": "编排契约无效",
+  "orchestrationIdempotencyConflict": "编排幂等性冲突",
+  "orchestrationLeaseFenced": "协调器租约已失效",
+  "orchestrationChildPlanNotPrepared": "子计划尚未准备好"
 }
