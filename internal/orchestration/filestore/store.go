@@ -49,6 +49,26 @@ func OpenWithLock(root string, coord *revisioncoord.Coordinator, lock *fileproce
 var _ orchestration.Repository = (*Store)(nil)
 var _ orchestration.LifecycleRepository = (*Store)(nil)
 var _ orchestration.RecoverySource = (*Store)(nil)
+var _ orchestration.ObservationRepository = (*Store)(nil)
+
+func (s *Store) ListParents(ctx context.Context, owner run.OwnerScope, after orchestration.ParentID, limit int) (out []orchestration.ParentSnapshot, err error) {
+	if owner.Validate() != nil || limit < 1 || limit > 101 {
+		return nil, orchestration.ErrInvalid
+	}
+	err = s.read(ctx, func(d document) error {
+		for _, p := range d.Parents {
+			if p.Owner == owner && p.ID > after {
+				out = append(out, p)
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+		if len(out) > limit {
+			out = out[:limit]
+		}
+		return nil
+	})
+	return
+}
 
 func (s *Store) ListParentWork(ctx context.Context, after orchestration.ParentID, limit int) (out []orchestration.ParentWork, err error) {
 	if limit < 1 || limit > 1000 {

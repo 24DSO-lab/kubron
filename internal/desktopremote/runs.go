@@ -31,6 +31,7 @@ type RunView struct {
 	Failed        int               `json:"failed"`
 	Blocked       int               `json:"blocked"`
 	Unknown       int               `json:"unknown"`
+	TotalSteps    int               `json:"totalSteps"`
 	LastErrorCode string            `json:"lastErrorCode,omitempty"`
 }
 

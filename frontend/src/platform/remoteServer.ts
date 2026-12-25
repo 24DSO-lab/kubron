@@ -76,6 +76,7 @@ export interface RunView {
   failed: number
   blocked: number
   unknown: number
+  totalSteps?: number
   lastErrorCode?: string
 }
 
@@ -210,6 +211,27 @@ export interface RunListReply { result: ServerResult; items: RunView[]; nextCurs
 export interface RunReply { result: ServerResult; run?: RunView }
 export interface StepListReply { result: ServerResult; items: StepView[]; nextCursor: string }
 
+export interface ParentView { parentId: string; owner: AutonomyOwnerView; state?: string }
+export interface ChildView {
+  slotId: string
+  clusterId: string
+  wave: number
+  owner: AutonomyOwnerView
+  state: string
+  run?: RunView
+}
+export interface ParentEvidence {
+  planId: string
+  runId: string
+  planAuditId: string
+  approvals: { id: string; decision: string; auditId: string; occurredAt: string }[]
+  stepAuditIds: string[]
+  nextAuditCursor?: string
+}
+export interface ParentListReply { result: ServerResult; items: ParentView[]; nextCursor?: string }
+export interface ChildListReply { result: ServerResult; items: ChildView[]; nextCursor?: string }
+export interface ParentEvidenceReply { result: ServerResult; evidence?: ParentEvidence }
+
 interface Methods {
   Status(): ServerStatus
   CanonicalOrigin(serverUrl: string): string
@@ -229,6 +251,9 @@ interface Methods {
   ListRuns(limit: number, cursor: string, state: string): RunListReply
   GetRun(runId: string): RunReply
   ListRunSteps(runId: string, limit: number, cursor: string): StepListReply
+  ListParents(limit: number, cursor: string): ParentListReply
+  ListParentChildren(parentId: string, limit: number, cursor: string): ChildListReply
+  GetParentEvidence(parentId: string, slot: string, cursor: string): ParentEvidenceReply
   GetAutonomyConfiguration(includeDeactivated: boolean): AutonomyConfigurationReply
   MutateAutonomyConfiguration(input: AutonomyMutationInput): AutonomyMutationReply
 }

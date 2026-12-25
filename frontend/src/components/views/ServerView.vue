@@ -55,6 +55,7 @@
         <KillSwitchPanel @changed="refresh" />
         <RolloutPanel @changed="refresh" />
         <RunsPanel />
+        <ParentObservationPanel />
       </div>
     </template>
 
@@ -72,6 +73,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import KillSwitchPanel from '../autonomy/KillSwitchPanel.vue'
 import RolloutPanel from '../autonomy/RolloutPanel.vue'
 import RunsPanel from '../autonomy/RunsPanel.vue'
+import ParentObservationPanel from '../autonomy/ParentObservationPanel.vue'
 import ConfigurationPanel from '../autonomy/ConfigurationPanel.vue'
 import SourcesPanel from '../autonomy/SourcesPanel.vue'
 import { errorText } from '../../composables/errorText'

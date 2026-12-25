@@ -90,6 +90,11 @@ export const screens: ScreenDefinition[] = [
     component: defineAsyncComponent(() => import('../components/views/ServerView.vue')),
     sidebar: { slot: 'bottom' as const, label: 'nav.server', testid: 'nav-server' },
   }]),
+  ...(import.meta.env.VITE_TARGET === 'web' ? [{
+    view: 'parent-observation',
+    component: defineAsyncComponent(() => import('../components/views/ParentObservationView.vue')),
+    sidebar: { slot: 'bottom' as const, label: 'parentObservation.title', testid: 'nav-parent-observation' },
+  }] : []),
   {
     view: 'users',
     component: defineAsyncComponent(() => import('../components/views/UsersView.vue')),

@@ -58,6 +58,8 @@ type HTTPHandler struct {
 	triggerManager         *trigger.RegistryManager
 	triggerBackend         *pgstore.TriggerBackend
 	runs                   runObservationReader
+	parents                parentObservationRepository
+	plans                  parentEvidenceReader
 	autonomyService        autonomyConfigurationReader
 	autonomyServiceFactory func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.Service, error)
 }
@@ -94,6 +96,8 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 		return store.NewAutonomyServiceWithIDsAndClock(store.FromPostgres(pg), store.LocalIdentity{}, ids, clock)
 	}
 	h.runs, _ = pg.RunRepository()
+	h.parents, _ = pg.ParentRunRepository()
+	h.plans, _ = pg.PlanRepository()
 	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)
 	}
@@ -142,6 +146,13 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: session.UserID}
 	switch {
+	case r.URL.Path == "/api/parents" || strings.HasPrefix(r.URL.Path, "/api/parents/"):
+		if mutating {
+			w.Header().Set("Allow", "GET")
+			writeAPIError(w, 405, "method_not_allowed", "method not allowed")
+		} else {
+			h.observeParents(w, r, actor)
+		}
 	case r.URL.Path == "/api/runs":
 		if mutating {
 			w.Header().Set("Allow", "GET")
