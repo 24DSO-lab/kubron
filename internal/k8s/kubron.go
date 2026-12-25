@@ -103,9 +103,19 @@ func InitKubronDir() error {
 	return nil
 }
 
+// configMu сериализует чтение и read-modify-write config.json внутри процесса.
+var configMu sync.Mutex
+
 // LoadKubronConfig читает config.json. Нет файла — пустая настройка без ошибки; нечитаемый или повреждённый
 // файл — ошибка, чтобы вызывающий не принял значения по умолчанию за сохранённые.
 func LoadKubronConfig() (*KubronConfig, error) {
+	configMu.Lock()
+	defer configMu.Unlock()
+	return loadKubronConfig()
+}
+
+// loadKubronConfig выполняет чтение, пока вызывающий владеет configMu.
+func loadKubronConfig() (*KubronConfig, error) {
 	data, err := os.ReadFile(getConfigPath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return &KubronConfig{}, nil
@@ -120,16 +130,13 @@ func LoadKubronConfig() (*KubronConfig, error) {
 	return &config, nil
 }
 
-// configMu сериализует чтение-изменение-запись config.json внутри процесса.
-var configMu sync.Mutex
-
 // SetLastActiveCluster запоминает последний подключённый кластер (только десктоп; в вебе он у каждой сессии свой).
 // Запись атомарная: при сбое остаётся прежний файл, а не наполовину записанный. Повреждённый файл заменяется:
 // в нём нет ничего, кроме этой настройки.
 func SetLastActiveCluster(clusterID string) error {
 	configMu.Lock()
 	defer configMu.Unlock()
-	config, err := LoadKubronConfig()
+	config, err := loadKubronConfig()
 	if err != nil {
 		slog.Warn("settings: the saved settings could not be read and will be replaced", "error", err)
 		config = &KubronConfig{}
