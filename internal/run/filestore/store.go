@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/24DSO-lab/kubron/internal/parentfence"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	run "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
@@ -586,6 +587,9 @@ func (s *Store) CreateRun(ctx context.Context, req run.CreateRunRequest) (run.Cr
 				return run.CreateRunReceipt{}, false, run.ErrIdempotencyConflict
 			}
 		}
+		if err := parentfence.CheckFileCreation(ctx, s.root, req.Run.Owner(), req.IdempotencyKey, s.now().UTC()); err != nil {
+			return run.CreateRunReceipt{}, false, err
+		}
 		for _, st := range req.Steps {
 			for _, snap := range d.Steps {
 				if snap.ID == st.ID() {
@@ -971,6 +975,11 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 			}
 			if parent.State() != run.RunQueued && parent.State() != run.RunRunning {
 				return run.TransitionStepReceipt{}, false, run.ErrRunNotDispatchable
+			}
+			if parentfence.IsChild(parent.IdempotencyKey()) {
+				if err := parentfence.CheckFile(s.root, parent.Owner(), parent.IdempotencyKey()); err != nil {
+					return run.TransitionStepReceipt{}, false, err
+				}
 			}
 		}
 		if c.WorkerID != "" {

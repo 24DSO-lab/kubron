@@ -8,12 +8,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/parentfence"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	planfile "github.com/24DSO-lab/kubron/internal/plan/filestore"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
@@ -263,6 +265,17 @@ func TestChildPrepareAndRunLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := ReserveIntent(&parents.parent, slot.ID, parents.parent.Lease, now); err != nil {
+				t.Fatal(err)
+			}
+			// The Run store checks the parent fence under the shared revision lock.
+			parentDocument, err := json.Marshal(struct {
+				Version int              `json:"version"`
+				Parents []ParentSnapshot `json:"parents"`
+			}{1, []ParentSnapshot{parents.parent}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "runs", parentfence.FileName), parentDocument, 0600); err != nil {
 				t.Fatal(err)
 			}
 			req.Lease = parents.parent.Lease

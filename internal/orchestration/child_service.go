@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/parentfence"
 	"github.com/24DSO-lab/kubron/internal/run"
 )
 
@@ -97,7 +98,8 @@ func (s *ChildService) CreateChildRun(ctx context.Context, req ChildRunRequest) 
 		current.State == CancelRequested || current.State == Cancelled {
 		return "", ErrFenced
 	}
-	receipt, err := s.Runs.CreateRun(ctx, cmd)
+	fenced := parentfence.WithLease(ctx, parentfence.Lease{Owner: req.Lease.Owner, ExpiresAt: req.Lease.ExpiresAt, Fencing: req.Lease.Fencing, Revision: req.Lease.Revision})
+	receipt, err := s.Runs.CreateRun(fenced, cmd)
 	if err != nil {
 		return "", err
 	}

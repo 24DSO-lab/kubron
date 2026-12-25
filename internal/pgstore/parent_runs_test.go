@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/orchestration"
+	"github.com/24DSO-lab/kubron/internal/parentfence"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 )
 
@@ -80,4 +82,79 @@ func testParentSnapshot(t *testing.T, team run.OwnerScope) orchestration.ParentS
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestParentCancellationSerializesWithChildFence(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("parent-fence-key"))
+	repo, err := s.ParentRunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	team, _, _ := insertRunFixture(t, s)
+	p := testParentSnapshot(t, team)
+	if _, _, err = repo.Create(ctx, orchestration.CreateCommand{Parent: p}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	lease, err := repo.Claim(ctx, p.Owner, p.ID, "worker", now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.ReserveChild(ctx, p.Owner, p.ID, "slot-a", lease, now); err != nil {
+		t.Fatal(err)
+	}
+	key, err := orchestration.ChildIdempotencyKey(p.Owner, p.ID, p.ManifestDigest, "slot-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err = lockParentChildFence(ctx, tx, team, run.IdempotencyKey(key)); err != nil {
+		t.Fatal(err)
+	}
+	proof := parentfence.WithLease(ctx, parentfence.Lease{Owner: lease.Owner, ExpiresAt: lease.ExpiresAt, Fencing: lease.Fencing, Revision: lease.Revision})
+	if err = lockParentChildCreationFence(proof, tx, team, run.IdempotencyKey(key)); err != nil {
+		t.Fatal(err)
+	}
+	if err = lockParentChildCreationFence(ctx, tx, team, run.IdempotencyKey(key)); err == nil {
+		t.Fatal("creation without lease")
+	}
+	cancel := orchestration.Cancellation{Actor: plan.ActorRef{Kind: "user", ID: "alice"}, AuditEventID: "audit-1", Reason: "user_requested", RequestedAt: now}
+	blocked, stop := context.WithTimeout(ctx, 150*time.Millisecond)
+	_, err = repo.RequestCancellation(blocked, p.Owner, p.ID, cancel, now)
+	stop()
+	if err == nil {
+		t.Fatal("cancellation crossed a held dispatch fence")
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.RequestCancellation(ctx, p.Owner, p.ID, cancel, now)
+	if err != nil || got.State != orchestration.CancelRequested {
+		t.Fatalf("cancel: %s %v", got.State, err)
+	}
+	tx, err = s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err = lockParentChildFence(ctx, tx, team, run.IdempotencyKey(key)); err == nil {
+		t.Fatal("dispatch after cancellation")
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.AbandonIntent(ctx, p.Owner, p.ID, "slot-a", lease, now); err == nil {
+		got, err = repo.Get(ctx, p.Owner, p.ID)
+		if err != nil || got.State != orchestration.Cancelled {
+			t.Fatalf("recovery: %s %v", got.State, err)
+		}
+	} else {
+		t.Fatal(err)
+	}
 }

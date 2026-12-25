@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 )
 
@@ -131,109 +132,16 @@ type ChildIntent struct {
 	SlotID     SlotID         `json:"slot_id"`
 	Key        IdempotencyKey `json:"key"`
 	ReservedAt time.Time      `json:"reserved_at"`
+	Abandoned  bool           `json:"abandoned,omitempty"`
 }
 
-// AggregateState preserves unknown outcomes and partial completion. It never interprets
-// cancellation as proof that an already dispatched child stopped executing.
-func AggregateState(links []ChildLink, slotCount int, cancelRequested bool) (State, error) {
-	if slotCount < 1 || len(links) > slotCount {
-		return "", ErrInvalid
-	}
-	if cancelRequested {
-		for _, l := range links {
-			if l.State == Running || l.State == Unknown || l.State == CancelRequested {
-				return CancelRequested, nil
-			}
-		}
-		if len(links) == slotCount {
-			return Cancelled, nil
-		}
-		return CancelRequested, nil
-	}
-	if len(links) == 0 {
-		return Pending, nil
-	}
-	var succeeded, partial, failed, blocked, unknown, active int
-	for _, l := range links {
-		switch l.State {
-		case Succeeded:
-			succeeded++
-		case PartiallySucceeded:
-			partial++
-		case Failed:
-			failed++
-		case Blocked:
-			blocked++
-		case Unknown:
-			unknown++
-		case Pending, Ready, Running, CancelRequested:
-			active++
-		case Cancelled:
-			blocked++
-		default:
-			return "", ErrInvalid
-		}
-	}
-	if unknown > 0 {
-		return Unknown, nil
-	}
-	if active > 0 || len(links) < slotCount {
-		return Running, nil
-	}
-	if partial > 0 || (failed+blocked > 0 && succeeded > 0) {
-		return PartiallySucceeded, nil
-	}
-	if failed+blocked > 0 {
-		return Failed, nil
-	}
-	return Succeeded, nil
-}
-
-// RecomputeAggregateState updates only the parent summary from durable child links.
-func RecomputeAggregateState(p *ParentSnapshot) error {
-	if p == nil {
-		return ErrInvalid
-	}
-	links := append([]ChildLink(nil), p.Links...)
-	states := make(map[SlotID]State, len(links))
-	stop := false
-	for _, l := range links {
-		states[l.SlotID] = l.State
-		if l.State == Failed || l.State == Blocked || l.State == PartiallySucceeded || l.State == Cancelled {
-			stop = true
-		}
-	}
-	slots := append([]Slot(nil), p.Manifest.Slots...)
-	sort.Slice(slots, func(i, j int) bool { return slots[i].Wave < slots[j].Wave })
-	for _, slot := range slots {
-		if _, exists := states[slot.ID]; exists {
-			continue
-		}
-		blocked := stop && p.Manifest.FailurePolicy == StopScheduling
-		for _, dep := range slot.DependsOn {
-			s := states[dep]
-			if s == Failed || s == Blocked || s == PartiallySucceeded || s == Cancelled {
-				blocked = true
-			}
-		}
-		if blocked {
-			states[slot.ID] = Blocked
-			links = append(links, ChildLink{SlotID: slot.ID, State: Blocked})
-		}
-	}
-	state, err := AggregateState(links, len(p.Manifest.Slots), p.State == CancelRequested)
-	if err != nil {
-		return err
-	}
-	// A blocked child can still resume. Keep it observable until the Run is resolved.
-	for _, l := range p.Links {
-		if l.State == Blocked && state != Unknown && p.State != CancelRequested {
-			state = Blocked
-			break
-		}
-	}
-	p.State = state
-	return nil
+// Cancellation remains recorded even after the aggregate reaches a terminal state.
+type Cancellation struct {
+	Actor          plan.ActorRef `json:"actor"`
+	AuditEventID   string        `json:"audit_event_id"`
+	Reason         string        `json:"reason"`
+	RequestedAt    time.Time     `json:"requested_at"`
+	AuditConfirmed bool          `json:"audit_confirmed,omitempty"`
 }
 
 // ParentSnapshot is persisted independently from executable Run snapshots.
@@ -248,6 +156,7 @@ type ParentSnapshot struct {
 	Version        uint64         `json:"version"`
 	Links          []ChildLink    `json:"child_links"`
 	Intents        []ChildIntent  `json:"child_intents,omitempty"`
+	Cancellation   *Cancellation  `json:"cancellation,omitempty"`
 	Lease          Lease          `json:"coordinator_lease"`
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
@@ -346,6 +255,10 @@ func (p ParentSnapshot) Validate() error {
 		}
 		seen[intent.SlotID] = true
 	}
+	if p.Cancellation != nil && (p.Cancellation.Actor.Validate() != nil || !opaque(p.Cancellation.AuditEventID) ||
+		!opaque(p.Cancellation.Reason) || p.Cancellation.RequestedAt.IsZero()) {
+		return ErrInvalid
+	}
 	reserved := seen
 	seen = map[SlotID]bool{}
 	runs := map[run.RunID]bool{}
@@ -355,6 +268,17 @@ func (p ParentSnapshot) Validate() error {
 		}
 		seen[l.SlotID] = true
 		runs[l.RunID] = true
+		for _, intent := range p.Intents {
+			if intent.SlotID == l.SlotID && intent.Abandoned {
+				return ErrInvalid
+			}
+		}
+	}
+	if terminal(p.State) {
+		derived := p
+		if RecomputeAggregateState(&derived) != nil || derived.State != p.State {
+			return ErrInvalid
+		}
 	}
 	if p.Lease.Owner == "" {
 		if !p.Lease.ExpiresAt.IsZero() || p.Lease.Fencing != 0 || p.Lease.Revision != 0 {
@@ -435,7 +359,7 @@ func ReserveIntent(p *ParentSnapshot, slot SlotID, lease Lease, now time.Time) (
 	if p == nil || !LeaseValid(p.Lease, lease, now) {
 		return false, ErrFenced
 	}
-	if p.State == CancelRequested || p.State == Cancelled || p.State == Succeeded || p.State == Failed || p.State == PartiallySucceeded {
+	if p.Cancellation != nil || p.State == CancelRequested || terminal(p.State) {
 		return false, ErrFenced
 	}
 	if !opaque(string(slot)) {
@@ -464,6 +388,9 @@ func ReserveIntent(p *ParentSnapshot, slot SlotID, lease Lease, now time.Time) (
 		return false, err
 	}
 	p.Intents = append(p.Intents, ChildIntent{SlotID: slot, Key: key, ReservedAt: now.UTC()})
+	if err := RecomputeAggregateState(p); err != nil {
+		return false, err
+	}
 	p.Version++
 	p.UpdatedAt = now.UTC()
 	return true, nil

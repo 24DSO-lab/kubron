@@ -19,10 +19,12 @@ type ParentAuthorizer interface {
 }
 
 type ParentService struct {
-	Parents       Repository
-	Authorization ParentAuthorizer
-	Clock         func() time.Time
-	NewID         run.IDGenerator
+	Parents             Repository
+	Authorization       ParentAuthorizer
+	CancelAuthorization CancellationAuthorizer
+	Audit               LifecycleAudit
+	Clock               func() time.Time
+	NewID               run.IDGenerator
 }
 
 // Create accepts an owner resolved by the application boundary and authorizes every

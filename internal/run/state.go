@@ -12,7 +12,7 @@ var runTransitions = map[RunState]map[RunState]bool{
 	RunQueued:          {RunRunning: true, RunBlocked: true, RunExpired: true, RunCancelRequested: true},
 	RunRunning:         {RunVerifying: true, RunBlocked: true, RunCancelRequested: true, RunInterrupted: true, RunUnknown: true},
 	RunVerifying:       {RunSucceeded: true, RunPartiallySucceeded: true, RunFailed: true, RunUnknown: true, RunCancelRequested: true},
-	RunBlocked:         {RunQueued: true},
+	RunBlocked:         {RunQueued: true, RunCancelRequested: true},
 	RunInterrupted:     {RunQueued: true, RunUnknown: true},
 	RunUnknown:         {RunQueued: true, RunVerifying: true},
 	RunCancelRequested: {RunCancelled: true, RunPartiallySucceeded: true, RunUnknown: true, RunVerifying: true, RunFailed: true},

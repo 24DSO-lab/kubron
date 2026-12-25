@@ -38,3 +38,13 @@
 - Parent Run сохраняет только orchestration context и ссылки на child outcomes.
 - Требуются contract tests на изоляцию identity, delegation и tenant scope между кластерами.
 - UI и audit показывают per-cluster progress, partial success и unknown outcomes.
+
+## Parent lifecycle and recovery
+
+- The Parent persists its manifest, launch reservations, child references, coordinator lease and cancellation audit reference. The manifest's failure policy remains immutable.
+- Pending and running Parents can become blocked or unknown while child evidence is unresolved. Terminal outcomes are succeeded, partially_succeeded, failed and cancelled. Terminal outcomes cannot be rewritten.
+- Cancellation is recorded under the parent lock. Child creation and the durable Step dispatch boundary take the same lock and check the parent fence. A dispatch committed before cancellation may already have reached Kubernetes and must be reconciled.
+- The coordinator requests cooperative cancellation through the ordinary Run Engine. It never invokes compensation. Unknown and interrupted children remain unresolved until the ordinary recovery path establishes their outcome.
+- A lost create response is resolved by the original idempotency key. A reservation can be abandoned only after an authoritative lookup and a permanent cancellation or failure gate.
+- Recovery scans nonterminal Parents and terminal Parents with an unconfirmed cancellation audit outcome. The owning application runtime can run Coordinator.RunRecovery with the same repositories, shared revision coordinator and Run Engine. File-backed Parent and Run stores must share the same data root and revision coordinator.
+- The PostgreSQL implementation serializes the fence and cancellation using row locks. The file implementation uses the shared revision lock. No schema migration is required.

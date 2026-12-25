@@ -5,6 +5,8 @@ package orchestration
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/run"
@@ -23,6 +25,8 @@ type Coordinator struct {
 	Children      ChildRunCreator
 	Runs          run.RunReader
 	Gates         GateVerifier
+	Canceller     ChildCanceller
+	Audit         LifecycleAudit
 	Clock         func() time.Time
 	Worker        string
 	LeaseDuration time.Duration
@@ -43,7 +47,18 @@ func (c *Coordinator) Reconcile(ctx context.Context, owner run.OwnerScope, id Pa
 	if p.Validate() != nil {
 		return run.ErrUnavailable
 	}
+	if p.Cancellation != nil && !p.Cancellation.AuditConfirmed {
+		repo, ok := c.Parents.(LifecycleRepository)
+		if !ok {
+			return run.ErrUnavailable
+		}
+		p, err = confirmCancellationAudit(ctx, repo, c.Audit, p, c.Clock)
+		if err != nil {
+			return err
+		}
+	}
 	// Refresh only through the child owner scope in the immutable manifest.
+	var failures []error
 	for _, link := range p.Links {
 		var slot Slot
 		for _, s := range p.Manifest.Slots {
@@ -54,25 +69,57 @@ func (c *Coordinator) Reconcile(ctx context.Context, owner run.OwnerScope, id Pa
 		}
 		r, readErr := c.Runs.GetRun(ctx, slot.Owner, link.RunID)
 		if readErr != nil {
-			return readErr
+			failures = append(failures, fmt.Errorf("read child %s: %w", link.RunID, readErr))
+			continue
 		}
 		if !matchesChild(p, slot, r) {
-			return run.ErrPlanMismatch
+			failures = append(failures, run.ErrPlanMismatch)
+			continue
+		}
+		if p.Cancellation != nil && r.CancelRequestedAt().IsZero() && !r.State().Terminal() &&
+			r.State() != run.RunUnknown && r.State() != run.RunInterrupted {
+			if c.Canceller == nil {
+				failures = append(failures, run.ErrUnavailable)
+				continue
+			}
+			if err := c.Canceller.CancelChild(ctx, r, *p.Cancellation); err != nil {
+				failures = append(failures, fmt.Errorf("cancel child %s: %w", link.RunID, err))
+				continue
+			}
+			r, readErr = c.Runs.GetRun(ctx, slot.Owner, link.RunID)
+			if readErr != nil {
+				failures = append(failures, readErr)
+				continue
+			}
+			if !matchesChild(p, slot, r) {
+				failures = append(failures, run.ErrPlanMismatch)
+				continue
+			}
 		}
 		state := childState(r.State())
 		if state == "" {
-			return run.ErrUnavailable
+			failures = append(failures, run.ErrUnavailable)
+			continue
 		}
 		if state != link.State {
-			p, err = c.Parents.UpdateChild(ctx, owner, id, slot.ID, lease, link.RunID, state, c.Clock().UTC())
+			next, updateErr := c.Parents.UpdateChild(ctx, owner, id, slot.ID, lease, link.RunID, state, c.Clock().UTC())
+			err = updateErr
 			if err != nil {
-				return err
+				failures = append(failures, err)
+				continue
 			}
+			p = next
 		}
+	}
+	if len(failures) > 0 {
+		return errors.Join(failures...)
 	}
 	// Recover a create that committed before its response or link was persisted, even
 	// if a gate has since closed. The existing child must remain observable.
 	for _, intent := range p.Intents {
+		if intent.Abandoned {
+			continue
+		}
 		var slot Slot
 		for _, s := range p.Manifest.Slots {
 			if s.ID == intent.SlotID {
@@ -95,11 +142,19 @@ func (c *Coordinator) Reconcile(ctx context.Context, owner run.OwnerScope, id Pa
 			return findErr
 		}
 		if !found {
+			if p.Cancellation != nil || PermanentlyStopped(p, slot.ID) {
+				repo, ok := c.Parents.(LifecycleRepository)
+				if !ok {
+					return run.ErrUnavailable
+				}
+				_, err = repo.AbandonIntent(ctx, owner, id, slot.ID, lease, c.Clock().UTC())
+				return err
+			}
 			continue
 		}
 		return c.bind(ctx, p, slot, lease, child)
 	}
-	if p.State == CancelRequested || p.State == Cancelled || p.State == Succeeded || p.State == Failed || p.State == PartiallySucceeded {
+	if p.Cancellation != nil || p.State == CancelRequested || terminal(p.State) {
 		return nil
 	}
 	for _, slot := range p.Manifest.Slots {
@@ -221,6 +276,9 @@ func eligible(p ParentSnapshot, slot Slot) bool {
 		}
 	}
 	for _, intent := range p.Intents {
+		if intent.Abandoned {
+			continue
+		}
 		if intent.SlotID == slot.ID {
 			continue
 		}
@@ -243,10 +301,14 @@ func eligible(p ParentSnapshot, slot Slot) bool {
 			return false
 		}
 	}
+	effective := map[SlotID]State{}
+	for _, l := range effectiveLinks(p) {
+		effective[l.SlotID] = l.State
+	}
 	for _, earlier := range p.Manifest.Slots {
 		if earlier.Wave < slot.Wave {
-			l, ok := links[earlier.ID]
-			if !ok || (l.State != Succeeded && l.State != Failed && l.State != Blocked && l.State != Cancelled && l.State != PartiallySucceeded) {
+			state := effective[earlier.ID]
+			if state != Succeeded && state != Failed && state != Blocked && state != Cancelled && state != PartiallySucceeded {
 				return false
 			}
 		}

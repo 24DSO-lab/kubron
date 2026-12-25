@@ -136,6 +136,7 @@ The vocabulary in the original decision is preserved. draft, planned, awaiting_a
 | verifying | unknown | Engine/recovery; any Step outcome unresolved | nonterminal; reconciliation required |
 | verifying | cancel_requested | Authorized caller; CAS | durable cancellation request |
 | blocked | queued | Authorized resume after fresh validation; no side-effect uncertainty | increment version; retain history |
+| blocked | cancel_requested | Authorized cooperative cancellation; used also for a blocked child of a cancelled Parent | record cancellation; retain all Step and Attempt evidence |
 | interrupted | queued | Reconciler; all dispatched Steps proven not sent or safely reconciled | increment version; retain attempts |
 | interrupted | unknown | Reconciler; dispatched side effect cannot be proven absent | increment version |
 | unknown | queued | Reconciler; unknown Steps resolved and remaining work retry-safe | increment version; retain Attempts |
