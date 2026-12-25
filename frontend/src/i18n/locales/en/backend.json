@@ -1553,5 +1553,9 @@
   "scheduleConflict": "schedule: conflict",
   "scheduleUnavailable": "schedule: unavailable",
   "scheduleDispatchRejected": "schedule: dispatch rejected",
-  "scheduleNoNextOccurrence": "{p0}: no next occurrence"
+  "scheduleNoNextOccurrence": "{p0}: no next occurrence",
+  "orchestrationInvalid": "invalid orchestration contract",
+  "orchestrationIdempotencyConflict": "orchestration idempotency conflict",
+  "orchestrationLeaseFenced": "coordinator lease fenced",
+  "orchestrationChildPlanNotPrepared": "child plan has not been prepared"
 }
