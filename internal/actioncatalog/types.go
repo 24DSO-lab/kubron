@@ -191,6 +191,9 @@ type ActionFacts struct {
 	Audit                    *AuditRequirements
 }
 type ActionDefinition struct {
+	// CostUnits is the immutable per-invocation catalog cost. Zero means unknown,
+	// including for legacy definitions, and cannot be used for Goal planning.
+	CostUnits       uint64                     `json:"costUnits,omitempty"`
 	ID              string                     `json:"id"`
 	Version         uint64                     `json:"version"`
 	Execution       ExecutionClass             `json:"executionClass"`
@@ -212,6 +215,9 @@ type ActionDefinition struct {
 }
 
 type OperationDefinition struct {
+	// CostUnits is the per-invocation operation overhead, excluding its Actions.
+	// Zero means the catalog has not established a cost.
+	CostUnits  uint64 `json:"costUnits,omitempty"`
 	ID         string `json:"id"`
 	Version    uint64 `json:"version"`
 	ActionRefs []Ref  `json:"actions"`
