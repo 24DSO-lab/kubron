@@ -415,8 +415,8 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 39 || migrations[len(migrations)-1].Version != 39 || migrations[len(migrations)-1].Name != "goals" {
-		t.Fatalf("expected active migrations 0001..0039 ending in goals, got %d migrations", len(migrations))
+	if len(migrations) != 41 || migrations[len(migrations)-1].Version != 41 || migrations[len(migrations)-1].Name != "goal_verification_document" {
+		t.Fatalf("expected active migrations 0001..0041 ending in goal verification document, got %d migrations", len(migrations))
 	}
 	var runName, runUp, runDown string
 	var organizationClusterName, organizationClusterUp, organizationClusterDown string

@@ -334,6 +334,8 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	m32, m33, m34, m35, m36, m37 := migrationByVersion(t, 32), migrationByVersion(t, 33), migrationByVersion(t, 34), migrationByVersion(t, 35), migrationByVersion(t, 36), migrationByVersion(t, 37)
 	m38 := migrationByVersion(t, 38)
 	m39 := migrationByVersion(t, 39)
+	m40 := migrationByVersion(t, 40)
+	m41 := migrationByVersion(t, 41)
 	if m34.Name != "immutable_rollout_binding" {
 		t.Fatalf("0034 = %q", m34.Name)
 	}
@@ -347,6 +349,8 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 		}
 	}
 	// newTestStore applied everything; peel it back in reverse dependency order.
+	exec("down goal verification document", m41.Down)
+	exec("down goal verification", m40.Down)
 	exec("down goals", m39.Down)
 	exec("down parent runs", m38.Down)
 	exec("down controls", m37.Down)
@@ -403,6 +407,8 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	assertObjects(t, s, "after re-apply", all, allFunctions)
 	exec("re-up parent runs", m38.Up)
 	exec("re-up goals", m39.Up)
+	exec("re-up goal verification", m40.Up)
+	exec("re-up goal verification document", m41.Up)
 	assertObjects(t, s, "after re-apply goals", sortedUnion(all, []string{
 		"durable_parent_run_no_truncate", "durable_parent_link_no_truncate", "goal_planning_records_no_truncate",
 	}), allFunctions)
