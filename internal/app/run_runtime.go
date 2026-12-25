@@ -348,11 +348,8 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 	// fence is held (it is what gives the check one consistent snapshot, like the Web read-only
 	// RepeatableRead transaction). The gate is called by workers outside any fence, so the whole fact
 	// check runs under the exclusive fence; without it every Desktop revalidation fails closed.
-	facts := securitygate.FactsFunc(func(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
-		return g.Coord.WithExclusive(ctx, func(locked context.Context) error {
-			return inner.ValidateExecutionFacts(locked, owner, p)
-		})
-	})
+	facts := desktopExecutionFacts{graph: g, normal: inner, revalidator: revalidator,
+		scheduledAuthorizer: desktopScheduleRunAuthorizer{repo: g.Schedules, plans: g.Plans}}
 	return runRuntimeParts{
 		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, KubernetesRBAC: d.KubernetesRBAC, Audit: d.Recorder, Catalog: d.Catalog,
 	}, nil

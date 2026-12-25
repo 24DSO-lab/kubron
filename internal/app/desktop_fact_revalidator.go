@@ -394,7 +394,7 @@ func autonomyLocalOwner() autonomy.OwnerScope {
 
 // expectedRevisions derives, from the stored Plan alone, exactly which revision items a complete
 // Desktop vector must contain and with which value. The local-user-rbac item carries its digest in Ref.
-func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]uint64, string, string, error) {
+func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool) (map[string]uint64, string, string, error) {
 	exp := map[string]uint64{}
 	add := func(domain, ref string, value uint64) error {
 		if domain == "" || ref == "" || value == 0 {
@@ -440,6 +440,9 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]ui
 		clusters[ident.ClusterID] = struct{}{}
 		switch ident.Kind {
 		case plan.IdentityBindingLocalUser:
+			if scheduled {
+				return nil, "", "", fmt.Errorf("%w: scheduled runs require technical Execution Identity", plan.ErrForbidden)
+			}
 			if technical || (userID != "" && userID != ident.LocalUserID) {
 				return nil, "", "", stale("mixed or multiple local-user identities")
 			}
@@ -482,25 +485,27 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]ui
 			return nil, "", "", err
 		}
 	} else {
-		initiator := p.Payload.Provenance.Initiator
-		if initiator.Kind != "user" || initiator.Validate() != nil {
-			return nil, "", "", stale("technical Plan has no valid local initiator")
-		}
-		userID = initiator.ID
-		if err := add("local-user", userID, 1); err != nil {
-			return nil, "", "", err
-		}
-		for _, item := range rv.Items {
-			if item.Domain != "local-user-rbac" {
-				continue
+		if !scheduled {
+			initiator := p.Payload.Provenance.Initiator
+			if initiator.Kind != "user" || initiator.Validate() != nil {
+				return nil, "", "", stale("technical Plan has no valid local initiator")
 			}
-			if rbac != "" || item.Value != 1 {
-				return nil, "", "", stale("ambiguous initiator RBAC revision")
+			userID = initiator.ID
+			if err := add("local-user", userID, 1); err != nil {
+				return nil, "", "", err
 			}
-			rbac = item.Ref
-		}
-		if err := add("local-user-rbac", rbac, 1); err != nil {
-			return nil, "", "", err
+			for _, item := range rv.Items {
+				if item.Domain != "local-user-rbac" {
+					continue
+				}
+				if rbac != "" || item.Value != 1 {
+					return nil, "", "", stale("ambiguous initiator RBAC revision")
+				}
+				rbac = item.Ref
+			}
+			if err := add("local-user-rbac", rbac, 1); err != nil {
+				return nil, "", "", err
+			}
 		}
 		grantCount := 0
 		for _, item := range rv.Items {
@@ -518,7 +523,7 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]ui
 			return nil, "", "", unavailable("technical Plan has no grant revisions")
 		}
 	}
-	if userID == "" || rbac == "" {
+	if !scheduled && (userID == "" || rbac == "") {
 		return nil, "", "", unavailable("Plan has no initiator RBAC binding")
 	}
 	pol := p.Payload.Policy
@@ -565,6 +570,18 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string) (map[string]ui
 // the stored Plan's owner must all be the local tenant; the Plan is re-read from the trusted repository and
 // must be the same Plan (ID and digest). Every domain is then proven against its own source.
 func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
+	return r.validateForExecution(ctx, owner, p, false)
+}
+
+// ValidateScheduledForExecution revalidates the same technical identity, credential, policy,
+// grant, delegation, target and catalog facts while omitting only the creator's local-user/RBAC
+// revisions. The Schedule owner and Plan binding are checked by the caller; this method checks
+// the unchanged Plan fence and every remaining security fact against its trusted source.
+func (r *DesktopFactRevalidator) ValidateScheduledForExecution(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
+	return r.validateForExecution(ctx, owner, p, true)
+}
+
+func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner plan.OwnerScope, p plan.Plan, scheduled bool) error {
 	if ctx.Err() != nil {
 		return unavailable("context done")
 	}
@@ -586,16 +603,24 @@ func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner
 		return err
 	}
 
-	exp, userID, rbacDigest, err := expectedDesktopRevisions(p, r.catalogVersion)
+	exp, userID, rbacDigest, err := expectedDesktopRevisions(p, r.catalogVersion, scheduled)
 	if err != nil {
 		return err
 	}
-	if err := r.fenceValidator.ValidateRevisionVector(ctx, owner, p.Payload.Revisions); err != nil {
+	if scheduled {
+		current, fenceErr := r.graph.Coord.Current(ctx)
+		if fenceErr != nil || current != p.Payload.Revisions.FenceRevision {
+			return stale("scheduled Plan revision fence changed")
+		}
+	} else if err := r.fenceValidator.ValidateRevisionVector(ctx, owner, p.Payload.Revisions); err != nil {
 		return err
 	}
 
 	seen := make(map[string]bool, len(exp))
 	for _, item := range p.Payload.Revisions.Items {
+		if scheduled && (item.Domain == "local-user" || item.Domain == "local-user-rbac") {
+			continue
+		}
 		key := item.Domain + "/" + item.Ref
 		want, ok := exp[key]
 		if !ok {
@@ -642,7 +667,7 @@ func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner
 			return unavailable("required revision item %s is missing", key)
 		}
 	}
-	if userID == "" || rbacDigest == "" {
+	if !scheduled && (userID == "" || rbacDigest == "") {
 		return unavailable("missing RBAC digest")
 	}
 	// Local-user credentials are checked here. Technical identity, credential, grants and

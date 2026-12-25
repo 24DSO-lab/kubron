@@ -14,7 +14,8 @@ func ValidateAssistedRun(run Run, p plan.Plan) error {
 		run.PlanID != p.ID || run.PlanDigest != p.Digest || run.CreatedAt.IsZero() ||
 		run.Trigger.Validate() != nil || run.Trigger != p.Payload.Provenance ||
 		run.Initiator != p.Payload.Provenance.Initiator || run.RequestedBy.Validate() != nil ||
-		run.RequestedBy != run.Initiator || run.Trigger.CreatedAt.After(run.CreatedAt) {
+		(run.RequestedBy != run.Initiator && (run.RequestedBy.Kind != "scheduler" || run.CorrelationRef == "")) ||
+		run.Trigger.CreatedAt.After(run.CreatedAt) {
 		return ErrBlocked
 	}
 	switch run.Trigger.TriggerKind {

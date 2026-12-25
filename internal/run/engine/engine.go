@@ -592,6 +592,9 @@ func stableID(parts ...string) string {
 }
 func makeAuditIntent(c Claim, s Step, a Attempt, eventID, decisionRef string) (audit.CriticalIntent, error) {
 	actor := c.Plan.Payload.Provenance.Initiator
+	if c.Run.RequestedBy.Kind == "scheduler" && c.Run.CorrelationRef != "" {
+		actor = c.Run.RequestedBy
+	}
 	digest, err := executionRequestDigest(c, s, decisionRef)
 	if err != nil {
 		return audit.CriticalIntent{}, err

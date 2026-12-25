@@ -436,7 +436,7 @@ func (unknownFact) Key() string                 { return "mystery" }
 func TestDesktopExpectedRevisionDerivationFailsClosed(t *testing.T) {
 	f := newRevalFixture(t)
 	version, _ := f.catalog.Version()
-	if _, _, _, err := expectedDesktopRevisions(f.plan, version); err != nil {
+	if _, _, _, err := expectedDesktopRevisions(f.plan, version, false); err != nil {
 		t.Fatalf("the real Plan must derive a complete set: %v", err)
 	}
 	clone := func() plan.Plan {
@@ -479,7 +479,7 @@ func TestDesktopExpectedRevisionDerivationFailsClosed(t *testing.T) {
 	for name, mutate := range cases {
 		p := clone()
 		mutate(&p)
-		if _, _, _, err := expectedDesktopRevisions(p, version); err == nil {
+		if _, _, _, err := expectedDesktopRevisions(p, version, false); err == nil {
 			t.Errorf("%s: an incomplete or contradictory Plan produced an expected-revision set", name)
 		}
 	}
@@ -515,12 +515,19 @@ func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *test
 			},
 		},
 	}}
-	expected, userID, rbacDigest, err := expectedDesktopRevisions(p, "catalog-1")
+	expected, userID, rbacDigest, err := expectedDesktopRevisions(p, "catalog-1", false)
 	if err != nil {
 		t.Fatalf("expectedDesktopRevisions: %v", err)
 	}
 	if userID != "user-1" || rbacDigest != "rbac-digest" {
 		t.Fatalf("technical Plan lost initiator RBAC facts: user=%q rbac=%q", userID, rbacDigest)
+	}
+	scheduled, scheduledUser, scheduledRBAC, err := expectedDesktopRevisions(p, "catalog-1", true)
+	if err != nil {
+		t.Fatalf("scheduled technical Plan: %v", err)
+	}
+	if scheduledUser != "" || scheduledRBAC != "" || scheduled["local-user/user-1"] != 0 || scheduled["local-user-rbac/rbac-digest"] != 0 || scheduled["grant/grant-1"] != 9 {
+		t.Fatalf("scheduled revisions retained creator authority or lost grant checks: user=%q rbac=%q facts=%v", scheduledUser, scheduledRBAC, scheduled)
 	}
 	for key, want := range map[string]uint64{
 		"local-user/user-1":                           1,
@@ -540,7 +547,7 @@ func TestExpectedDesktopRevisionsAcceptsTechnicalIdentityAndGrantBinding(t *test
 		{Domain: "local-user-rbac", Ref: "rbac-digest", Value: 1},
 		{Domain: "delegation", Ref: "delegation-1", Value: 10},
 	}
-	if _, _, _, err := expectedDesktopRevisions(p, "catalog-1"); err == nil {
+	if _, _, _, err := expectedDesktopRevisions(p, "catalog-1", false); err == nil {
 		t.Fatal("technical Plan without a grant revision was accepted")
 	}
 }

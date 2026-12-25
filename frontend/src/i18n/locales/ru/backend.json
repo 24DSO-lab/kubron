@@ -1545,5 +1545,13 @@
   "autonomousProcessingTrustedAuthUnavailable": "автономная обработка: недоступен доверенный компонент авторизации или критически важный модуль аудита",
   "autonomousServicesTrustedDepsRequired": "автономные сервисы: требуются доверенные зависимости производства",
   "phase6DispatchCompositionAcceptsOneAutonomousDependencySet": "Состав фазы 6 принимает один автономный набор зависимостей",
-  "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "Состав фазы 6 требует каталог, брокер, идентификаторы выполнения и идентификатор развёртывания"
+  "phase6EvidenceCompositionRequiresCatalogBrokerExecutionIdentitiesAndDeploymentIdentity": "Состав фазы 6 требует каталог, брокер, идентификаторы выполнения и идентификатор развёртывания",
+  "scheduledRunsRequireTechnicalExecutionIdentity": "{p0}: для запланированных запусков требуется техническая Execution Identity",
+  "scheduledFactsUnavailable": "{p0}: данные запланированного запуска недоступны",
+  "scheduleInvalid": "расписание: недопустимое значение",
+  "scheduleNotFound": "расписание: не найдено",
+  "scheduleConflict": "расписание: конфликт версии",
+  "scheduleUnavailable": "расписание: недоступно",
+  "scheduleDispatchRejected": "расписание: запуск отклонён",
+  "scheduleNoNextOccurrence": "{p0}: нет следующего запуска"
 }
