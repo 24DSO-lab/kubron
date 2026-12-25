@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"time"
 
@@ -214,12 +215,22 @@ func validLimits(l Limits, positive bool) bool {
 	}
 	for _, d := range dimensions {
 		v, ok := l[d]
-		if !ok || (positive && v == 0) {
+		if !ok || !validDimensionValue(d, v) || (positive && v == 0) {
 			return false
 		}
 	}
 	return true
 }
+
+// Wall times must fit in time.Duration. Other dimensions are unsigned counts
+// or catalog cost units, and zero explicitly disables the corresponding capacity.
+func validDimensionValue(d Dimension, value uint64) bool {
+	if d == PlannerMillis || d == DeadlineMillis {
+		return value > 0 && value <= uint64(math.MaxInt64/int64(time.Millisecond))
+	}
+	return true
+}
+
 func (p CapacityProfile) limits(owner plan.OwnerScope, backend string, now time.Time) (Limits, error) {
 	if p.SchemaVersion != 1 || !p.Validated || p.Owner != owner || p.BackendVersion != backend ||
 		!validID(p.ID) || !validID(p.Version) || !validID(backend) || !validID(p.ValidationRef) ||
@@ -229,7 +240,7 @@ func (p CapacityProfile) limits(owner plan.OwnerScope, backend string, now time.
 	out := make(Limits, len(dimensions))
 	for _, d := range dimensions {
 		m, ok := p.Measurements[d]
-		if !ok || m.Value == 0 || !validID(m.SourceRef) || !validID(m.SourceVersion) ||
+		if !ok || !validDimensionValue(d, m.Value) || !validID(m.SourceRef) || !validID(m.SourceVersion) ||
 			m.ValidatedAt.IsZero() || m.ValidatedAt.After(now) {
 			return nil, dependency("capacity_measurement_invalid")
 		}

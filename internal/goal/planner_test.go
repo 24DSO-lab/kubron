@@ -408,6 +408,32 @@ func TestCapacityBoundary(t *testing.T) {
 	}
 }
 
+func TestZeroProfileCapacityDoesNotGrantPlanning(t *testing.T) {
+	for _, d := range []goal.Dimension{goal.Targets, goal.Clusters, goal.Operations, goal.Actions, goal.Steps, goal.Depth, goal.ConcurrentSteps, goal.Cost} {
+		t.Run(string(d), func(t *testing.T) {
+			f, g := setup(t, true)
+			m := f.profile.Measurements[d]
+			m.Value = 0
+			f.profile.Measurements[d] = m
+			count := &countedPlans{PlanService: f.service.Plans}
+			f.service.Plans = count
+			r, err := f.service.PlanGoal(context.Background(), f.actor, g, f.principal)
+			if !errors.Is(err, goal.ErrRejected) || r.State != goal.Rejected || count.drafts != 0 || count.commits != 0 {
+				t.Fatalf("zero %s progressed: state=%s err=%v", d, r.State, err)
+			}
+		})
+	}
+	f, g := setup(t, true)
+	for _, d := range []goal.Dimension{goal.Teams, goal.Parents, goal.Children, goal.ConcurrentChildren} {
+		m := f.profile.Measurements[d]
+		m.Value = 0
+		f.profile.Measurements[d] = m
+	}
+	if _, err := f.service.PlanGoal(context.Background(), f.actor, g, f.principal); err != nil {
+		t.Fatalf("unused capacity blocked planning: %v", err)
+	}
+}
+
 func TestEvidenceReferencesNeverDrivePlanning(t *testing.T) {
 	f, g := setup(t, true)
 	ctx := context.Background()
