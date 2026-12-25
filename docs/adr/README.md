@@ -95,7 +95,7 @@
 | [0074](0074-phase6-lane-d0-cross-lane-transaction-contracts.md) | Межслойные provenance, budget и rollout transaction contracts для Phase 6 Lane D0 |
 | [0075](0075-native-desktop-server-transport.md) | Native Desktop-to-Server transport: OIDC PKCE и защищённый API-клиент |
 | [0076](0076-canonical-autonomous-receipt-digest.md) | Канонический digest принятого Trigger receipt |
-| [0077](0077-autonomous-local-permissions.md) | Local permissions для Autonomous Execution: fail-closed (Proposed) |
+| [0077](0077-autonomous-local-permissions.md) | Local permissions для Autonomous Execution: контракт выдачи, до принятия fail-closed (Proposed) |
 | [0078](0078-helm-proxy-trust-default.md) | Helm: доверять внешнему TLS-прокси по умолчанию |
 
 | [0079](0079-desktop-organization-autonomy-configuration-write.md) | Запись Organization-owned Autonomy configuration из Desktop |

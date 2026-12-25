@@ -101,3 +101,34 @@ Run и Step новых состояний не получают: отклонё�
 ### 8. Аудит
 
 `local-permission.create` и `local-permission.revoke` идут через `Service.protect`: intent до записи, outcome после. Запись без `succeeded` непригодна.
+
+## Что этот контракт не открывает
+
+Принятие ADR не включает production mutating Actions и не меняет пустой allowlist. Для положительного сценария Receipt → Plan → Run его недостаточно:
+
+1. **Одобрение.** `kubernetes.deployment.scale@1` требует одобрения отдельным человеком, а `phase6handoff.Processor` создаёт Run сразу после commit Plan. Без одобрения `CreateAutonomousRun` возвращает `ErrPlanMismatch`, и receipt отклоняется окончательно (`TestAutonomousHandoffCreatesNoRunWithoutApproval`). ADR-0072 §6.5 ожидает, что Run будет ждать approval. Сквозной тест `TestPostgresAutonomousReceiptProcessorCreatesAndReplaysDurablePlanRunHandoff` проходит, потому что фикстура заранее коммитит и одобряет Plan. Нужно отдельное решение, где ждать одобрения.
+2. **Выдача Grants.** `authorization.NewService` и реализации `AdminAuthorizer` есть только в тестах: в production нечем выдать Action Grant, processing Grant и Delegation. Реализация этого ADR должна включать административный путь и для них либо опираться на отдельную задачу.
+3. **Allowlist.** Production Action allowlist пуст и открывается только отдельным review (ADR-0073 §5).
+
+## Найдено при анализе: срок Grant в dispatch boundary
+
+Сроки Grant и Delegation проверяются при валидации revision vector, в начале транзакции boundary. После ожидания блокировок Budget, Run, Step и Attempt они не перепроверяются. Проверено временным тестом: Grant истёк, пока boundary ждал блокировку строки Run, и dispatch всё равно разрешён (`AuthorizesRunner() == true`). Окно ограничено `lock_timeout`/`statement_timeout`, при пустом allowlist не эксплуатируется. Исправление только ужесточает проверку и не зависит от принятия этого ADR; его следует сделать отдельным изменением, а §5 требует того же для local permission.
+
+## Отклонено
+
+- Считать Action Grant local permission или добавить поле permission в `Grant`: два независимых ограничения слились бы в одно.
+- Наследовать права инициатора, выдавшего или Organization Admin.
+- Scope «все кластеры Organization/Team»: новые кластеры получали бы право без отдельного решения.
+- Членство ServicePrincipal в Team с ролью `operator`: роль даёт больше одного permission, без срока и привязки к кластеру.
+- Отдельный сервис, ledger или система авторизации.
+
+## Решить архитектору
+
+1. Team Admin как выдающий для Team-owned Cluster (предложено) или Organization Admin.
+2. Один кластер на запись (предложено) или весь набор кластеров Team.
+3. Максимальный срок: предложено 90 дней.
+4. Должна ли потеря роли выдавшим прекращать действие записи (предложено: нет).
+
+## Тесты, обязательные при реализации
+
+Permission отсутствует, истёк, отозван; чужие principal, Organization, cluster, Team и permission; смена владельца кластера; устаревшая revision identity и записи; отсутствует Critical Audit outcome; Action Grant без local permission и local permission без Action Grant; лишний и недостающий элемент vector; конкурентный отзыв во время dispatch в обоих порядках; истечение во время ожидания блокировки; каждая из точек §6 на PostgreSQL; новая таблица в `organizationRevisionFenceWriters`; недопустимый выдающий для каждого типа владельца; интерактивный `operate` не изменился. Тесты действующего fail-closed поведения заменяются положительными только вместе с реализацией.
