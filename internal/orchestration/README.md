@@ -31,7 +31,11 @@ must match the original operation, actor, snapshot and principal selector. Appro
 the resulting Plan through the ordinary approval service. The coordinator can
 create the child only after the Run service accepts its effective approval.
 
-The supported target snapshot has exactly one cluster and one target. Its group
+The supported Scale snapshot has exactly one cluster and one target. The existing
+Scale contract enforces this in `internal/plan/web_facts.go`,
+`internal/planidentity/resolver.go`, `internal/run/engine/preflight.go` and
+`internal/k8s/scale/scale_adapter.go`. The target domain itself permits multiple
+objects. Its group
 owner must match the independently resolved cluster owner so that the Plan's
 owner-scoped policy evaluation covers the target Team. A ServicePrincipal acting
 on a Team-owned cluster requires a current delegation from that Team. A Parent

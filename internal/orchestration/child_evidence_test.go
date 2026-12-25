@@ -159,6 +159,14 @@ func TestChildEvidenceIsolation(t *testing.T) {
 func TestChildEvidenceKeepsClusterIdentitiesIndependent(t *testing.T) {
 	a, ra, ownerA, pa, _, _, _, _ := childEvidenceFixture(t)
 	b, rb, ownerB, pb, fb, ib, gb, tb := childEvidenceFixture(t)
+	ownerB.TeamID = "team-c"
+	rb.Slot.Owner = ownerB
+	fb.facts.Owner = ownerB
+	tb.snapshot.Owner = target.TeamOwner("org", "team-c")
+	tb.snapshot.Owners[0].Owner = tb.snapshot.Owner
+	b.Owners = &childTestOwners{target.ClusterOwner{OrgID: "org", TeamID: "team-c"}}
+	gb.decision.DelegationID = "delegation-c"
+	pb.Revisions.Items[1].Ref = "delegation-c"
 	rb.Slot.ClusterID = "cluster-b"
 	tb.snapshot.Owners[0].ClusterID = "cluster-b"
 	tb.snapshot.Coverage[0].ClusterID = "cluster-b"
@@ -189,6 +197,26 @@ func TestChildEvidenceKeepsClusterIdentitiesIndependent(t *testing.T) {
 	inherited.Identities[0] = pa.Identities[0]
 	if err := b.validatePayload(context.Background(), rb, ownerB, inherited); err == nil {
 		t.Fatal("identity inherited from another cluster")
+	}
+}
+
+func TestChildScaleRejectsMultipleObjectsInOneCluster(t *testing.T) {
+	s, req, owner, payload, _, _, _, targets := childEvidenceFixture(t)
+	second := targets.snapshot.Targets[0]
+	second.Identity.Name = "other"
+	second.Identity.UID = "uid-other"
+	targets.snapshot.Targets = append(targets.snapshot.Targets, second)
+	targets.snapshot.Coverage[0].Targets = 2
+	if err := targets.snapshot.Validate(); err != nil {
+		t.Fatalf("multi-object snapshot should be valid in the target domain: %v", err)
+	}
+	raw, err := json.Marshal(targets.snapshot.Canonical())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload.Target.SnapshotDigest = plan.Digest(raw)
+	if err := s.validateBindings(context.Background(), req, owner, payload); err == nil {
+		t.Fatal("Scale accepted multiple objects")
 	}
 }
 

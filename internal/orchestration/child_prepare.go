@@ -6,6 +6,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -68,7 +69,7 @@ func (s *ChildPlanPreparer) Prepare(ctx context.Context, actor plan.ActorRef, in
 	}
 	op, catalogVersion, err := s.Catalog.NormalizeOperation(ctx, in.Operation.Operation, in.Operation.Actions)
 	if err != nil {
-		return plan.Plan{}, err
+		return plan.Plan{}, fmt.Errorf("normalize child operation: %w", err)
 	}
 	req := ChildRunRequest{ParentOwner: in.ParentOwner, ParentID: in.ParentID, ManifestDigest: parent.ManifestDigest, Slot: slot, IdempotencyKey: key}
 	draftID := "child-draft-" + string(key)
@@ -123,20 +124,20 @@ func (s *ChildPlanPreparer) Prepare(ctx context.Context, actor plan.ActorRef, in
 		}
 	}
 	if err != nil {
-		return plan.Plan{}, err
+		return plan.Plan{}, fmt.Errorf("prepare child draft: %w", err)
 	}
 	if !matches(draft.Payload) {
 		return plan.Plan{}, plan.ErrConflict
 	}
 	if err := s.Evidence.validatePayload(ctx, req, slot.Owner, draft.Payload); err != nil {
-		return plan.Plan{}, err
+		return plan.Plan{}, fmt.Errorf("validate child draft: %w", err)
 	}
 	p, err := s.Plans.CommitDraft(ctx, actor, slot.Owner, draft.ID, draft.Revision, string(key))
 	if err != nil {
-		return plan.Plan{}, err
+		return plan.Plan{}, fmt.Errorf("commit child draft: %w", err)
 	}
 	if err := s.Evidence.validatePrepared(ctx, req, p); err != nil {
-		return plan.Plan{}, err
+		return plan.Plan{}, fmt.Errorf("validate committed child: %w", err)
 	}
 	return p, nil
 }

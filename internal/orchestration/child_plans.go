@@ -173,10 +173,30 @@ func (s *CommittedChildPlans) validatePayload(ctx context.Context, req ChildRunR
 	newPolicy, e2 := plan.PolicyDecisionDigest(facts.Policy)
 	if e1 != nil || e2 != nil || oldPolicy != newPolicy || facts.Owner != owner ||
 		facts.Target != payload.Target || !reflect.DeepEqual(facts.Identities, payload.Identities) ||
-		!reflect.DeepEqual(facts.Revisions, payload.Revisions) || !reflect.DeepEqual(facts.Approvals, payload.Approvals) {
+		!sameChildRevisions(facts.Revisions, payload.Revisions) || !reflect.DeepEqual(facts.Approvals, payload.Approvals) {
 		return run.ErrPlanMismatch
 	}
 	return nil
+}
+
+// Plan persistence canonicalizes revision order. Compare the validated vector
+// as a set of domain/ref pairs while retaining the fence and every value.
+func sameChildRevisions(a, b plan.RevisionVector) bool {
+	if a.Validate() != nil || b.Validate() != nil || a.FenceDomain != b.FenceDomain ||
+		a.FenceRevision != b.FenceRevision || len(a.Items) != len(b.Items) {
+		return false
+	}
+	type key struct{ domain, ref string }
+	values := make(map[key]uint64, len(a.Items))
+	for _, item := range a.Items {
+		values[key{item.Domain, item.Ref}] = item.Value
+	}
+	for _, item := range b.Items {
+		if values[key{item.Domain, item.Ref}] != item.Value {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *CommittedChildPlans) validateBindings(ctx context.Context, req ChildRunRequest, owner plan.OwnerScope, payload plan.Payload) error {
