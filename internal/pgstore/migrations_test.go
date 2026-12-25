@@ -33,10 +33,10 @@ func TestPhase6MigrationsAreActiveAndContiguous(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 37 || active[len(active)-1].Version != 37 || active[len(active)-1].Name != "autonomy_controls" {
-		t.Fatalf("expected active migrations 0001..0037 ending in autonomy_controls, got %d", len(active))
+	if len(active) != 38 || active[len(active)-1].Version != 38 || active[len(active)-1].Name != "parent_runs" {
+		t.Fatalf("expected active migrations 0001..0038 ending in parent_runs, got %d", len(active))
 	}
-	want := map[int]string{35: "trigger_ingress", 36: "budget_ledger", 37: "autonomy_controls"}
+	want := map[int]string{35: "trigger_ingress", 36: "budget_ledger", 37: "autonomy_controls", 38: "parent_runs"}
 	for version, name := range want {
 		m := active[version-1]
 		if m.Name != name || strings.TrimSpace(m.Up) == "" || strings.TrimSpace(m.Down) == "" {
