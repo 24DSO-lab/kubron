@@ -101,7 +101,7 @@ func childEvidenceFixture(t *testing.T) (*CommittedChildPlans, ChildRunRequest, 
 	grants := &childTestGrants{decision: authorization.GrantDecision{Granted: true, PrincipalRevision: 2, GrantIDs: []string{"grant-a"}, GrantRevisions: []uint64{2}, DelegationID: "delegation-b", DelegationRevision: 3}}
 	targets := &childTestTargets{snap}
 	service := &CommittedChildPlans{Targets: targets, Owners: &childTestOwners{target.ClusterOwner{OrgID: "org", TeamID: "team-b"}}, Identities: ids, Grants: grants, Facts: facts}
-	return service, ChildRunRequest{Slot: Slot{ClusterID: "cluster-a", Owner: owner}}, owner, payload, facts, ids, grants, targets
+	return service, ChildRunRequest{Slot: Slot{ClusterID: "cluster-a", Owner: owner, Target: &snap.Targets[0].Identity}}, owner, payload, facts, ids, grants, targets
 }
 
 func TestChildEvidenceIsolation(t *testing.T) {
@@ -110,6 +110,11 @@ func TestChildEvidenceIsolation(t *testing.T) {
 		t.Fatalf("valid cross-team evidence: %v", err)
 	}
 	cases := map[string]func(*ChildRunRequest, *plan.Payload, *childTestFacts, *childTestIdentity, *childTestGrants, *childTestTargets){
+		"target substitution": func(r *ChildRunRequest, _ *plan.Payload, _ *childTestFacts, _ *childTestIdentity, _ *childTestGrants, _ *childTestTargets) {
+			other := *r.Slot.Target
+			other.UID = "other-uid"
+			r.Slot.Target = &other
+		},
 		"cluster substitution": func(r *ChildRunRequest, _ *plan.Payload, _ *childTestFacts, _ *childTestIdentity, _ *childTestGrants, _ *childTestTargets) {
 			r.Slot.ClusterID = "cluster-b"
 		},

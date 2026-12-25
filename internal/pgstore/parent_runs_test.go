@@ -5,12 +5,67 @@ package pgstore
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/orchestration"
 	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
+
+func TestParentWaveConcurrentReservationsAndTakeover(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("parent-wave-key"))
+	repo, err := s.ParentRunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, _, _ := insertRunFixture(t, s)
+	base := testParentSnapshot(t, team)
+	m := base.Manifest
+	m.MaxConcurrency = 1
+	m.Slots[1].Wave = 1
+	m.Slots[1].DependsOn = nil
+	now := time.Now().UTC()
+	p, err := orchestration.NewParent("parent-wave", base.Owner, "wave-key", m, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, _, err = repo.Create(ctx, orchestration.CreateCommand{Parent: p}); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := repo.Claim(ctx, p.Owner, p.ID, "coordinator-a", now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	start := make(chan struct{})
+	for _, slot := range []orchestration.SlotID{"slot-a", "slot-b"} {
+		go func(slot orchestration.SlotID) {
+			<-start
+			_, e := repo.ReserveChild(ctx, p.Owner, p.ID, slot, lease, now.Add(time.Second))
+			results <- e
+		}(slot)
+	}
+	close(start)
+	a, b := <-results, <-results
+	if !((a == nil && errors.Is(b, orchestration.ErrFenced)) || (b == nil && errors.Is(a, orchestration.ErrFenced))) {
+		t.Fatalf("concurrent reservations: %v, %v", a, b)
+	}
+	takeover, err := repo.Claim(ctx, p.Owner, p.ID, "coordinator-b", now.Add(time.Minute), time.Minute)
+	if err != nil || takeover.Fencing <= lease.Fencing {
+		t.Fatalf("takeover: %#v, %v", takeover, err)
+	}
+	if _, err = repo.ReserveChild(ctx, p.Owner, p.ID, "slot-a", lease, now.Add(time.Minute)); !errors.Is(err, orchestration.ErrFenced) {
+		t.Fatalf("stale coordinator: %v", err)
+	}
+	got, err := repo.Get(ctx, p.Owner, p.ID)
+	if err != nil || len(got.Intents) != 1 {
+		t.Fatalf("reservation survived takeover: %#v, %v", got.Intents, err)
+	}
+}
 
 func TestParentRunRepositoryIdempotencyAndLeaseFencing(t *testing.T) {
 	t.Parallel()
@@ -74,7 +129,12 @@ func TestParentRunRepositoryIdempotencyAndLeaseFencing(t *testing.T) {
 func testParentSnapshot(t *testing.T, team run.OwnerScope) orchestration.ParentSnapshot {
 	t.Helper()
 	owner := run.OwnerScope{Kind: "organization", OrganizationID: team.OrganizationID}
-	m := orchestration.Manifest{Version: 1, MaxConcurrency: 2, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.ContinueIndependent, Slots: []orchestration.Slot{{ID: "slot-a", Owner: team, ClusterID: "cluster-a", Wave: 1}, {ID: "slot-b", Owner: team, ClusterID: "cluster-b", Wave: 2, DependsOn: []orchestration.SlotID{"slot-a"}}}}
+	m := orchestration.Manifest{Version: 2, MaxConcurrency: 2, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.ContinueIndependent,
+		BlastRadius: &orchestration.BlastRadiusLimits{MaxClusters: 2, MaxTeams: 1, MaxTargets: 2, MaxTargetsPerTeam: 2},
+		Slots: []orchestration.Slot{
+			{ID: "slot-a", Owner: team, ClusterID: "cluster-a", Wave: 1, Target: &target.TargetIdentity{ClusterID: "cluster-a", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "web", UID: "uid-a"}},
+			{ID: "slot-b", Owner: team, ClusterID: "cluster-b", Wave: 2, DependsOn: []orchestration.SlotID{"slot-a"}, Target: &target.TargetIdentity{ClusterID: "cluster-b", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "web", UID: "uid-b"}},
+		}}
 	p, err := orchestration.NewParent("parent-test", owner, "parent-test-key", m, time.Now())
 	if err != nil {
 		t.Fatal(err)

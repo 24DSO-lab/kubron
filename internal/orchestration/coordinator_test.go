@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 type lostCreate struct {
@@ -48,7 +49,9 @@ func TestCoordinatorRecoversLostChildResponse(t *testing.T) {
 	now := time.Now().UTC()
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-a"}
 	team := run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-a", TeamID: "team-a"}
-	m := orchestration.Manifest{Version: 1, MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.StopScheduling, Slots: []orchestration.Slot{{ID: "slot-a", Owner: team, ClusterID: "cluster-a", Wave: 1}}}
+	m := orchestration.Manifest{Version: 2, MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.StopScheduling,
+		BlastRadius: &orchestration.BlastRadiusLimits{MaxClusters: 1, MaxTeams: 1, MaxTargets: 1, MaxTargetsPerTeam: 1},
+		Slots:       []orchestration.Slot{{ID: "slot-a", Owner: team, ClusterID: "cluster-a", Wave: 1, Target: &target.TargetIdentity{ClusterID: "cluster-a", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "web", UID: "uid-a"}}}}
 	p, err := orchestration.NewParent("parent-a", owner, "key-a", m, now)
 	if err != nil {
 		t.Fatal(err)
