@@ -434,6 +434,35 @@ func TestZeroProfileCapacityDoesNotGrantPlanning(t *testing.T) {
 	}
 }
 
+func TestZeroWallTimesRejectBeforePlanCreation(t *testing.T) {
+	for _, d := range []goal.Dimension{goal.PlannerMillis, goal.DeadlineMillis} {
+		t.Run(string(d), func(t *testing.T) {
+			for _, source := range []string{"profile", "goal"} {
+				t.Run(source, func(t *testing.T) {
+					f, g := setup(t, true)
+					want, code := goal.ErrDependency, "capacity_measurement_invalid"
+					if source == "profile" {
+						m := f.profile.Measurements[d]
+						m.Value = 0
+						f.profile.Measurements[d] = m
+					} else {
+						g.Budget[d] = 0
+						want, code = goal.ErrRejected, "goal_schema"
+					}
+					count := &countedPlans{PlanService: f.service.Plans}
+					f.service.Plans = count
+					r, err := f.service.PlanGoal(context.Background(), f.actor, g, f.principal)
+					var failure *goal.Failure
+					if !errors.Is(err, want) || !errors.As(err, &failure) || failure.Code != code ||
+						r.State != goal.Rejected || count.drafts != 0 || count.commits != 0 || f.commits != 0 {
+						t.Fatalf("state=%s error=%v drafts=%d commits=%d", r.State, err, count.drafts, count.commits)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestEvidenceReferencesNeverDrivePlanning(t *testing.T) {
 	f, g := setup(t, true)
 	ctx := context.Background()
