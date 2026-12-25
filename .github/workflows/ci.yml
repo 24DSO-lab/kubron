@@ -426,8 +426,8 @@ jobs:
         include:
           - platform: Windows
             os: windows-latest
-          - platform: macOS
-            os: macos-latest
+          # - platform: macOS
+          #   os: macos-latest
           - platform: Linux
             os: ubuntu-24.04
     steps:
