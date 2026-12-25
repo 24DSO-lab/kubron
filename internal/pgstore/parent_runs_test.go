@@ -43,8 +43,10 @@ func TestParentObservationListScopedPagination(t *testing.T) {
 	if err != nil || len(page) != 1 || page[0].ID != "parent-b" {
 		t.Fatalf("second: %+v %v", page, err)
 	}
-	other := base.Owner
-	other.TeamID = "other-team"
+	other := run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: base.Owner.OrganizationID, TeamID: "other-team"}
+	if err := other.Validate(); err != nil {
+		t.Fatalf("invalid other owner fixture: %v", err)
+	}
 	page, err = repo.ListParents(ctx, other, "", 2)
 	if err != nil || len(page) != 0 {
 		t.Fatalf("other owner: %+v %v", page, err)

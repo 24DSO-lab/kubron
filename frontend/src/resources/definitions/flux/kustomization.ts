@@ -8,7 +8,7 @@ import { callApp } from '../../wails'
 import { badgeClass, statusColor } from '../../status'
 import { flatNameCol, flatNsCol, ageCol } from '../common'
 import { fluxStateRank, shortRevision, sourceRefLabel } from '../../flux'
-import { reconcileFlux, requestFluxDelete, setFluxSuspended } from '../../fluxActions'
+import { fluxActionTick, reconcileFlux, requestFluxDelete, setFluxSuspended } from '../../fluxActions'
 import { useFlux } from '../../../composables/useFlux'
 import { fluxLiveTick } from '../../../composables/useFluxLive'
 import { Perm } from '../../../types/auth'
@@ -49,9 +49,9 @@ export const fluxKustomization = defineResource<FluxKustomizationInfo>({
   // Удаление Flux — только по одному объекту и с подтверждением (ADR-0023, раздел 6)
   bulkDelete: false,
   autoRefresh: true,
-  // Список и открытая панель обновляются по событию flux:changed; таймер остаётся страховкой
+  // Действия обновляют панель даже при недоступном informer
   liveDetail: true,
-  refreshOn: () => fluxLiveTick.value,
+  refreshOn: () => fluxLiveTick.value + fluxActionTick.value,
 
   columns: [
     flatNameCol,
