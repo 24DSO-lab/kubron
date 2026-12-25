@@ -6,17 +6,28 @@ The production server composes the signed ingress and Inbox worker only when Pos
 
 The ingress endpoint only authenticates and durably accepts a receipt. The worker claims a receipt with PostgreSQL lease fencing, reloads authoritative processing context, and delegates to the receipt processor. The processor calls the Autonomous Plan/Run services. The worker does not receive a Runner or Action adapter. Plan persistence performs a transaction-bound check of the current Source, ServicePrincipal, mapping, receipt snapshot, lease and fencing epoch while holding the relevant PostgreSQL locks.
 
-Production Action allowlist remains empty. The integrated acceptance test `TestPostgresAutonomousReceiptRejectsRequiredLocalOperate` exercises the production receipt-to-Plan path with the current permission contract and checks that the `operate` denial leaves no Plan, Draft or Run and rejects the receipt. Positive mutating execution is intentionally unavailable until remaining-work item #04 is accepted and implemented.
+Production Action allowlist remains empty. The integrated acceptance test `TestPostgresAutonomousReceiptRejectsRequiredLocalOperate` exercises the production receipt-to-Plan path with the current permission contract and checks that the `operate` denial leaves no Plan, Draft or Run and rejects the receipt. Task #04 produced Proposed ADR-0077; positive mutating execution remains unavailable pending separate adoption of ADR-0077 and implementation of the `LocalPermissionGrant` mechanism.
 
 ## Test evidence for this checkout
 
-Ran:
+Ran against the user-provided local PostgreSQL service. `KUBRON_TEST_DATABASE_URL` was set for the test process and is omitted here so credentials are not stored in the repository:
 
 ```text
-go test ./internal/trigger ./internal/server ./internal/webphase6 ./internal/pgstore
+go test ./internal/pgstore ./internal/webphase6 \
+  -run '^(TestPostgresTrigger.*|TestPostgresAutonomousReceiptProcessorCreatesAndReplaysDurablePlanRunHandoff|TestPostgresAutonomousReceiptRejectsRequiredLocalOperate|TestRepositoryCommitAutonomousPlan.*|TestRepositoryReplay.*)$' \
+  -count=1
 ```
 
-All four packages passed. `KUBRON_TEST_DATABASE_URL` was unset, so PostgreSQL-backed tests in these packages skipped; this run is unit/contract evidence and is not PostgreSQL integration evidence. The PostgreSQL cases present in the repository include duplicate and conflicting receipt digests, invalid signatures, source and principal revocation, lease takeover and stale fencing, restart/replay idempotency, ambiguous handoff recovery, transaction-bound Plan provenance, and denial before executable Run creation. They require a configured test database and were not claimed as executed here.
+Both packages passed with PostgreSQL-backed tests enabled: `internal/pgstore` in 26.866s and `internal/webphase6` in 16.675s. The selected tests cover:
+
+- identical duplicate receipt and conflicting digest, including concurrent insert idempotency;
+- disabled/revoked Source and changed/revoked Source ServicePrincipal after acceptance;
+- lease expiry, takeover, fencing epoch advance and stale worker rejection;
+- transaction-bound Plan provenance, current receipt fencing and same-context replay;
+- durable receipt-to-Plan/Run replay with stable idempotency;
+- `RequiredLocalPermissions: operate` rejection, with no persisted Plan, Draft or Run.
+
+The first run exposed a test fixture issue: the fake Kubernetes connection still used the default desktop `PlanForPrincipalVersion` builder, which looked for a user-local cluster file. The PostgreSQL acceptance fixture now injects the existing `BuildPlan` test seam; the production composition was not changed. The isolated denial test passed after this correction, followed by the complete selected integration set above.
 
 Also ran the focused production allowlist and Web dispatch checks:
 
