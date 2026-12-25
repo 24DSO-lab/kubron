@@ -15,3 +15,31 @@ The coordinator must use the following flow:
 5. Update per-child outcomes and derive aggregate state. `unknown` stays visible and cancellation never claims an already dispatched child stopped.
 
 #07 supplies per-cluster Plan and Execution Identity binding. #08 supplies wave/concurrency policy enforcement. #09 supplies coordinator recovery and reconciliation loops. #10 supplies aggregate read models. None may make Parent an executable Run or pass credentials through it.
+
+## Per-cluster Plan handoff
+
+Construct a CommittedChildPlans with the existing commit repository, target service,
+cluster ownership resolver, trusted identity resolver, grant evaluator, critical audit outcome reader, execution fact validator and trusted
+Plan facts resolver. Supply it as ChildService.Plans. Use the existing PostgreSQL PlanRepository.ValidateForExecution or the Desktop fact revalidator for the execution fact validator. The ordinary Run service and
+SecurityGate remain responsible for approval and execution checks.
+
+ChildPlanPreparer accepts an authenticated actor, parent and slot identifiers, an
+exact snapshot reference, an explicit technical principal selector and an operation.
+It authorizes the parent and slot, creates a draft through Plan Service, verifies
+current evidence and commits with the deterministic child key. Repeated requests
+must match the original operation, actor, snapshot and principal selector. Approve
+the resulting Plan through the ordinary approval service. The coordinator can
+create the child only after the Run service accepts its effective approval.
+
+The supported target snapshot has exactly one cluster and one target. Its group
+owner must match the independently resolved cluster owner so that the Plan's
+owner-scoped policy evaluation covers the target Team. A ServicePrincipal acting
+on a Team-owned cluster requires a current delegation from that Team. A Parent
+owner has no implicit child permissions. A change to credentials, identity,
+delegation, target or policy requires a new Plan and approval. The immutable
+Plan digest binds the credential version and binding in every approval.
+
+The current manifest fixes one Plan per slot. If a committed Plan becomes stale,
+it remains immutable. Prepare and approve a new Parent/slot for a replacement
+Plan. In-place replacement requires a separately designed lifecycle contract.
+Technical selection currently follows the existing Scale Plan contract.

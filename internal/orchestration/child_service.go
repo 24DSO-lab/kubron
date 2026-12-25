@@ -18,6 +18,7 @@ import (
 // The per-cluster Plan and identity pipeline implements this port.
 type ChildPlanResolver interface {
 	ResolveChildPlan(context.Context, ChildRunRequest) (run.CreateRunCommand, error)
+	ValidateChildPlan(context.Context, ChildRunRequest, run.CreateRunCommand) error
 }
 
 // ChildService delegates execution creation and replay to the existing Run service.
@@ -83,6 +84,17 @@ func (s *ChildService) CreateChildRun(ctx context.Context, req ChildRunRequest) 
 		}
 	}
 	if !reserved || !matches {
+		return "", ErrFenced
+	}
+	if err := s.Plans.ValidateChildPlan(ctx, req, cmd); err != nil {
+		return "", err
+	}
+	current, err := s.Parents.Get(ctx, req.ParentOwner, req.ParentID)
+	if err != nil {
+		return "", err
+	}
+	if current.ManifestDigest != req.ManifestDigest || !LeaseValid(current.Lease, req.Lease, s.Clock()) ||
+		current.State == CancelRequested || current.State == Cancelled {
 		return "", ErrFenced
 	}
 	receipt, err := s.Runs.CreateRun(ctx, cmd)
