@@ -317,8 +317,27 @@ func (h *HTTPHandler) parentChildren(w http.ResponseWriter, r *http.Request, act
 	for _, link := range p.Links {
 		links[link.SlotID] = link
 	}
+	visible := make(map[run.OwnerScope]bool, len(owners))
+	for _, owner := range owners {
+		visible[owner] = true
+	}
+	// Effective states can depend on any slot under StopScheduling. Do not
+	// expose those results when any contributing owner is outside the scope.
+	allVisible := true
+	for _, slot := range slots {
+		if !visible[slot.Owner] {
+			allVisible = false
+			break
+		}
+	}
+	states := orchestration.ObservedSlotStates(p)
 	items := make([]childView, 0, limit)
 	var used []run.OwnerScope
+	if allVisible {
+		for _, slot := range slots {
+			used = append(used, slot.Owner)
+		}
+	}
 	next := ""
 	for _, slot := range slots {
 		if string(slot.ID) <= after {
@@ -337,12 +356,9 @@ func (h *HTTPHandler) parentChildren(w http.ResponseWriter, r *http.Request, act
 			break
 		}
 		v := childView{SlotID: string(slot.ID), ClusterID: slot.ClusterID, Wave: slot.Wave,
-			Owner: ownerScopeDTO(slot.Owner), State: orchestration.Pending}
-		for _, intent := range p.Intents {
-			if intent.SlotID == slot.ID && !intent.Abandoned {
-				// A reserved launch without a link may have succeeded before an acknowledgement was lost.
-				v.State = orchestration.Unknown
-			}
+			Owner: ownerScopeDTO(slot.Owner), State: orchestration.Unknown}
+		if allVisible {
+			v.State = states[slot.ID]
 		}
 		if link, exists := links[slot.ID]; exists {
 			v.State = orchestration.Unknown

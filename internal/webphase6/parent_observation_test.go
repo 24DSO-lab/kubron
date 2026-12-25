@@ -147,3 +147,146 @@ func TestParentObservationFiltersChildrenAndAggregateByCurrentOwnership(t *testi
 		t.Fatalf("revoked page: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestParentObservationEffectiveSlotStates(t *testing.T) {
+	owner := run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-a"}
+	for _, tc := range []struct {
+		name       string
+		policy     orchestration.FailurePolicy
+		dependency bool
+		failed     bool
+		intent     bool
+		linked     bool
+		runMode    string
+		want       orchestration.State
+	}{
+		{name: "waiting", policy: orchestration.ContinueIndependent, want: orchestration.Pending},
+		{name: "failed dependency", policy: orchestration.ContinueIndependent, dependency: true, failed: true, want: orchestration.Blocked},
+		{name: "stop scheduling", policy: orchestration.StopScheduling, failed: true, want: orchestration.Blocked},
+		{name: "unresolved intent", policy: orchestration.ContinueIndependent, intent: true, want: orchestration.Unknown},
+		{name: "intent overrides synthetic block", policy: orchestration.StopScheduling, failed: true, intent: true, want: orchestration.Unknown},
+		{name: "confirmed run", policy: orchestration.ContinueIndependent, linked: true, runMode: "matching", want: orchestration.Ready},
+		{name: "unavailable run", policy: orchestration.ContinueIndependent, linked: true, want: orchestration.Unknown},
+		{name: "mismatched run", policy: orchestration.ContinueIndependent, linked: true, runMode: "mismatch", want: orchestration.Unknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			m := orchestration.Manifest{Version: 1, MaxConcurrency: 2, MaxConcurrentPerTeam: 2, FailurePolicy: tc.policy,
+				Slots: []orchestration.Slot{{ID: "slot-a", Owner: owner, ClusterID: "cluster-a", Wave: 1},
+					{ID: "slot-b", Owner: owner, ClusterID: "cluster-b", Wave: 2}}}
+			if tc.dependency {
+				m.Slots[1].DependsOn = []orchestration.SlotID{"slot-a"}
+			}
+			p, err := orchestration.NewParent("parent-a", owner, "key", m, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reserve := func(slot orchestration.SlotID) {
+				key, err := orchestration.ChildIdempotencyKey(owner, p.ID, p.ManifestDigest, slot)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Intents = append(p.Intents, orchestration.ChildIntent{SlotID: slot, Key: key, ReservedAt: now})
+			}
+			if tc.failed {
+				reserve("slot-a")
+				p.Links = append(p.Links, orchestration.ChildLink{SlotID: "slot-a", RunID: "run-a", State: orchestration.Failed, UpdatedAt: now})
+			}
+			runs := &scopedObservationRuns{byOwner: map[run.OwnerScope][]run.Run{}}
+			if tc.intent || tc.linked {
+				reserve("slot-b")
+			}
+			if tc.linked {
+				p.Links = append(p.Links, orchestration.ChildLink{SlotID: "slot-b", RunID: "run-b", State: orchestration.Failed, UpdatedAt: now})
+				if tc.runMode != "" {
+					snapshot := observationRun(t, "run-b", owner).Snapshot()
+					if tc.runMode == "matching" {
+						snapshot.IdempotencyKey = run.IdempotencyKey(p.Intents[len(p.Intents)-1].Key)
+					}
+					child, err := run.RestoreRun(snapshot)
+					if err != nil {
+						t.Fatal(err)
+					}
+					runs.byOwner[owner] = []run.Run{child}
+				}
+			}
+			if err := p.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.failed && !tc.intent && !tc.linked {
+				aggregate := p
+				if err := orchestration.RecomputeAggregateState(&aggregate); err != nil || aggregate.State == orchestration.Succeeded {
+					t.Fatalf("blocked aggregate: %s %v", aggregate.State, err)
+				}
+			}
+			directory := &teamDirectoryStub{teams: []auth.Team{{ID: "team-a"}}, members: map[string][]auth.Member{
+				"team-a": {{UserID: "team-user", Role: auth.RoleUser}},
+			}}
+			users := controlsUsers{data: &ext.UserData{Users: []ext.UserRecord{{ID: "team-user", Role: string(auth.RoleUser)}}}}
+			h := teamObservationHandler(t, directory, users, runs, &observationConfiguration{}, observationAuthenticator{users: map[string]string{"user": "team-user"}})
+			h.parents = &parentObservationFixture{values: []orchestration.ParentSnapshot{p}}
+			rec := observationRequest(h, http.MethodGet, "/api/parents/parent-a/children", "user")
+			var page struct {
+				Items []childView `json:"items"`
+			}
+			if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page.Items) != 2 {
+				t.Fatalf("children: %d %s", rec.Code, rec.Body.String())
+			}
+			got := page.Items[1]
+			if got.SlotID != "slot-b" || got.State != tc.want || (got.Run != nil) != (tc.runMode == "matching") {
+				t.Fatalf("child: %+v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParentObservationDoesNotRevealHiddenDependencyOutcomes(t *testing.T) {
+	a := run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-a"}
+	b := run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-1", TeamID: "team-secret"}
+	now := time.Now().UTC()
+	m := orchestration.Manifest{Version: 1, MaxConcurrency: 2, MaxConcurrentPerTeam: 2,
+		FailurePolicy: orchestration.StopScheduling, Slots: []orchestration.Slot{
+			{ID: "slot-a", Owner: a, ClusterID: "cluster-a", Wave: 2, DependsOn: []orchestration.SlotID{"slot-secret"}},
+			{ID: "slot-secret", Owner: b, ClusterID: "cluster-secret", Wave: 1},
+		}}
+	p, err := orchestration.NewParent("parent-a", a, "key", m, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := orchestration.ChildIdempotencyKey(a, p.ID, p.ManifestDigest, "slot-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Intents = []orchestration.ChildIntent{{SlotID: "slot-secret", Key: key, ReservedAt: now}}
+	p.Links = []orchestration.ChildLink{{SlotID: "slot-secret", RunID: "run-secret", State: orchestration.Failed, UpdatedAt: now}}
+	fixture := &parentObservationFixture{values: []orchestration.ParentSnapshot{p}}
+	runs := &scopedObservationRuns{byOwner: map[run.OwnerScope][]run.Run{}}
+	directory := &teamDirectoryStub{teams: []auth.Team{{ID: "team-a"}, {ID: "team-secret"}}, members: map[string][]auth.Member{
+		"team-a":      {{UserID: "team-user", Role: auth.RoleUser}},
+		"team-secret": {{UserID: "other-user", Role: auth.RoleUser}},
+	}}
+	users := controlsUsers{data: &ext.UserData{Users: []ext.UserRecord{{ID: "team-user", Role: string(auth.RoleUser)}}}}
+	h := teamObservationHandler(t, directory, users, runs, &observationConfiguration{}, observationAuthenticator{users: map[string]string{"user": "team-user"}})
+	h.parents = fixture
+	var previous string
+	for _, state := range []orchestration.State{orchestration.Failed, orchestration.Succeeded} {
+		fixture.values[0].Links[0].State = state
+		rec := observationRequest(h, http.MethodGet, "/api/parents/parent-a/children", "user")
+		body := rec.Body.String()
+		if rec.Code != 200 || !strings.Contains(body, `"state":"unknown"`) {
+			t.Fatalf("children: %d %s", rec.Code, body)
+		}
+		for _, secret := range []string{"team-secret", "slot-secret", "cluster-secret", "run-secret"} {
+			if strings.Contains(body, secret) {
+				t.Fatalf("leaked %s: %s", secret, body)
+			}
+		}
+		if previous != "" && previous != body {
+			t.Fatalf("hidden outcome changed response: %s vs %s", previous, body)
+		}
+		previous = body
+	}
+	if len(runs.getCalls) != 0 {
+		t.Fatalf("unauthorized run lookup: %+v", runs.getCalls)
+	}
+}
