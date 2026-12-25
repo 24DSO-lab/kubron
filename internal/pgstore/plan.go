@@ -47,35 +47,53 @@ func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.Ow
 		owner.Validate() != nil || !p.Owner.Equal(owner) || p.Validate() != nil {
 		return plan.ErrUnavailable
 	}
-	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return plan.ErrUnavailable
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	before, err := readOrganizationFenceRevision(ctx, tx, owner.OrganizationID)
+	if err != nil || before != p.Payload.Revisions.FenceRevision {
+		return plan.ErrConflict
+	}
 	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return err
 	}
 	if err := r.validateInitiatorAccessUnlessAutonomous(ctx, tx, p); err != nil {
 		return err
 	}
-	return validatePlanTargetSnapshot(ctx, tx, owner, p)
+	if err := validatePlanTargetSnapshot(ctx, tx, owner, p); err != nil {
+		return err
+	}
+	after, err := readOrganizationFenceRevision(ctx, tx, owner.OrganizationID)
+	if err != nil || after != before {
+		return plan.ErrConflict
+	}
+	return nil
+}
+
+func readOrganizationFenceRevision(ctx context.Context, tx pgx.Tx, orgID string) (uint64, error) {
+	var revision uint64
+	if tx == nil || !identity.ValidID(orgID) || tx.QueryRow(ctx,
+		`SELECT revision FROM organization_revision_fences WHERE organization_id=$1`, orgID).Scan(&revision) != nil || revision == 0 {
+		return 0, plan.ErrUnavailable
+	}
+	return revision, nil
 }
 
 // validateInitiatorAccessUnlessAutonomous applies the local-user initiator re-check to interactive
 // Plans. An Autonomous Plan has no interactive initiator (its Initiator is the trigger processor
-// principal) and is never checked by a user lookup; instead its Actions must require no local
-// permission at all.
+// principal) and is never checked by a user lookup; instead its local permissions are bound to
+// the exact execution principal and Plan revision vector.
 func (r *PlanRepository) validateInitiatorAccessUnlessAutonomous(ctx context.Context, tx pgx.Tx, p plan.Plan) error {
 	if p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
-		return validateAutonomousLocalPermissions(p, r.actionPermissions)
+		return r.validateAutonomousLocalPermissionsTx(ctx, tx, p.Owner, p)
 	}
 	return validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions)
 }
 
-// validateAutonomousLocalPermissions denies every Action for which the Catalog requires a local
-// permission. Local permissions are roles of local users (and their Team membership); the model has
-// no way to grant or check one for a ServicePrincipal (ADR-0077). An Action Grant is a separate
-// constraint and never satisfies it.
+// validateAutonomousLocalPermissions is a legacy fail-closed helper retained for negative tests.
+// Production execution paths use validateAutonomousLocalPermissionsTx.
 func validateAutonomousLocalPermissions(p plan.Plan, perms PlanActionPermissions) error {
 	if perms == nil {
 		return plan.ErrUnavailable
@@ -103,6 +121,10 @@ func (r *PlanRepository) ValidateForExecutionTx(ctx context.Context, tx pgx.Tx, 
 		owner.Validate() != nil || !p.Owner.Equal(owner) || p.Validate() != nil {
 		return plan.ErrUnavailable
 	}
+	fence, err := readOrganizationFenceRevision(ctx, tx, owner.OrganizationID)
+	if err != nil || fence != p.Payload.Revisions.FenceRevision {
+		return plan.ErrConflict
+	}
 	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
 		return err
 	}
@@ -110,6 +132,144 @@ func (r *PlanRepository) ValidateForExecutionTx(ctx context.Context, tx pgx.Tx, 
 		return err
 	}
 	return validatePlanTargetSnapshot(ctx, tx, owner, p)
+}
+
+// RevalidateTimeBoundAuthorizationTx applies one authoritative PostgreSQL instant to every
+// time-dependent authorization fact after dispatch has acquired all Run/Step/Attempt locks.
+func (r *PlanRepository) RevalidateTimeBoundAuthorizationTx(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, now time.Time) error {
+	if r == nil || tx == nil || owner.Validate() != nil || !p.Owner.Equal(owner) || now.IsZero() {
+		return plan.ErrUnavailable
+	}
+	for _, item := range p.Payload.Revisions.Items {
+		var query string
+		switch item.Domain {
+		case "grant", "authorization-grant":
+			query = `SELECT state='active' AND (document->>'ExpiresAt')::timestamptz > $2::timestamptz AND
+				(document #>> '{Constraints,NotBefore}' IS NULL OR (document #>> '{Constraints,NotBefore}')::timestamptz <= $2::timestamptz)
+				FROM authorization_grants WHERE grant_id=$1 AND org_id=$3`
+		case "delegation", "authorization-delegation":
+			query = `SELECT state='active' AND (document->>'ExpiresAt')::timestamptz > $2::timestamptz AND
+				(document #>> '{Constraints,NotBefore}' IS NULL OR (document #>> '{Constraints,NotBefore}')::timestamptz <= $2::timestamptz)
+				FROM authorization_delegations WHERE delegation_id=$1 AND org_id=$3`
+		case "local-permission":
+			query = `SELECT state='active' AND permission='operate' AND (document->>'ExpiresAt')::timestamptz > $2::timestamptz
+				FROM local_permission_grants WHERE grant_id=$1 AND org_id=$3`
+		case "credential":
+			query = `SELECT expires_at IS NULL OR expires_at > $2::timestamptz
+				FROM principal_credentials WHERE binding_id=$1 AND org_id=$3`
+		default:
+			continue
+		}
+		var valid bool
+		if err := tx.QueryRow(ctx, query, item.Ref, now.UTC().Round(0), owner.OrganizationID).Scan(&valid); errors.Is(err, pgx.ErrNoRows) {
+			return plan.ErrConflict
+		} else if err != nil {
+			return plan.ErrUnavailable
+		} else if !valid {
+			return plan.ErrConflict
+		}
+	}
+	if !p.Payload.Expiry.ApprovalExpiresAt.IsZero() && !now.Before(p.Payload.Expiry.ApprovalExpiresAt) {
+		return plan.ErrConflict
+	}
+	return nil
+}
+
+func (r *PlanRepository) validateAutonomousLocalPermissionsTx(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
+	if r.actionPermissions == nil || tx == nil {
+		return plan.ErrUnavailable
+	}
+	localVector := make(map[string]uint64)
+	for _, item := range p.Payload.Revisions.Items {
+		if item.Domain != "local-permission" {
+			continue
+		}
+		if _, duplicate := localVector[item.Ref]; duplicate {
+			return plan.ErrConflict
+		}
+		localVector[item.Ref] = item.Value
+	}
+	var principalBinding *plan.IdentityBinding
+	for i := range p.Payload.Identities {
+		binding := &p.Payload.Identities[i]
+		if binding.Kind == plan.IdentityBindingTechnical {
+			if principalBinding != nil {
+				return plan.ErrConflict
+			}
+			principalBinding = binding
+		}
+	}
+	required := make(map[string]bool)
+	for _, action := range p.Payload.Operation.Actions {
+		permissions, err := r.actionPermissions(p.Payload.Operation.Operation.ID, p.Payload.Operation.Operation.Version,
+			action.Action.ID, action.Action.Version)
+		if err != nil {
+			return plan.ErrUnavailable
+		}
+		for _, permission := range permissions {
+			if permission != string(auth.PermOperate) || principalBinding == nil {
+				return plan.ErrForbidden
+			}
+			required[permission+"/"+principalBinding.ClusterID] = true
+		}
+	}
+	if len(localVector) != len(required) {
+		return plan.ErrConflict
+	}
+	if len(required) == 0 {
+		return nil
+	}
+	if principalBinding == nil || principalBinding.ClusterID == "" {
+		return plan.ErrForbidden
+	}
+	principal, err := resolvePlanPrincipalRef(ctx, tx, principalBinding.PrincipalRef, owner, principalBinding.PrincipalRevision)
+	if err != nil || principal.Kind != identity.PrincipalService || principal.TeamID != "" {
+		return plan.ErrConflict
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return plan.ErrUnavailable
+	}
+	for id, revision := range localVector {
+		var current uint64
+		var state, principalKind, principalID, orgID, principalTeamID, permission, clusterID, teamID, auditEventID string
+		var principalRevision uint64
+		var expiresAt time.Time
+		var principalState string
+		var currentPrincipalRevision uint64
+		var clusterOrgID, clusterTeamID string
+		err := tx.QueryRow(ctx, `SELECT l.revision,l.state,l.principal_kind,l.principal_id,l.org_id,l.principal_team_id,
+			l.principal_revision,l.permission,l.cluster_id,l.team_id,(l.document->>'ExpiresAt')::timestamptz,
+			l.document->>'LastAuditEventID',ti.state,ti.revision,c.org_id,COALESCE(c.team_id,'')
+			FROM local_permission_grants l
+			JOIN technical_identities ti ON ti.principal_kind=l.principal_kind AND ti.principal_id=l.principal_id
+			JOIN clusters c ON c.id=l.cluster_id
+			WHERE l.grant_id=$1 AND l.org_id=$2`, id, owner.OrganizationID).Scan(
+			&current, &state, &principalKind, &principalID, &orgID, &principalTeamID, &principalRevision,
+			&permission, &clusterID, &teamID, &expiresAt, &auditEventID, &principalState,
+			&currentPrincipalRevision, &clusterOrgID, &clusterTeamID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return plan.ErrConflict
+		}
+		if err != nil {
+			return plan.ErrUnavailable
+		}
+		if current != revision || state != string(authorization.LocalPermissionActive) ||
+			principalKind != string(principal.Kind) || principalID != principal.ID || orgID != principal.OrgID || principalTeamID != "" ||
+			principalRevision != principalBinding.PrincipalRevision || principalState != string(identity.IdentityActive) || currentPrincipalRevision != principalRevision ||
+			permission != string(auth.PermOperate) || clusterID != principalBinding.ClusterID || teamID != clusterTeamID || clusterOrgID != owner.OrganizationID ||
+			!expiresAt.After(now) || !required[permission+"/"+clusterID] {
+			return plan.ErrConflict
+		}
+		succeeded, auditErr := criticalOutcomeSucceededAtRevision(ctx, tx, owner.OrganizationID, auditEventID, revision)
+		if auditErr != nil {
+			return plan.ErrUnavailable
+		}
+		if !succeeded {
+			return plan.ErrConflict
+		}
+	}
+	return nil
 }
 
 // validatePlanInitiatorAccess re-checks, at execution time and from durable state only, that the
@@ -396,7 +556,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	}
 	for _, item := range p.Payload.Revisions.Items {
 		switch item.Domain {
-		case "grant", "authorization-grant", "delegation", "authorization-delegation":
+		case "grant", "authorization-grant", "delegation", "authorization-delegation", "local-permission":
 			expected[item.Domain+"/"+item.Ref] = item.Value
 		}
 	}
@@ -1222,6 +1382,19 @@ func criticalOutcomeSucceeded(ctx context.Context, tx pgx.Tx, orgID, eventID str
 	return succeeded, nil
 }
 
+func criticalOutcomeSucceededAtRevision(ctx context.Context, tx pgx.Tx, orgID, eventID string, revision uint64) (bool, error) {
+	if eventID == "" || revision == 0 {
+		return false, nil
+	}
+	var succeeded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM critical_outcomes o JOIN critical_intents i ON i.event_id=o.event_id
+		WHERE o.event_id=$1 AND i.org_id=$2 AND o.result='succeeded' AND o.resource_revision=$3)`, eventID, orgID, revision).Scan(&succeeded); err != nil {
+		return false, err
+	}
+	return succeeded, nil
+}
+
 // validatePlanTargetSnapshot resolves the immutable snapshot row and verifies its canonical content digest.
 // A caller-supplied snapshot reference is never accepted as proof that the referenced bytes exist or match.
 func validatePlanTargetSnapshot(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan) error {
@@ -1635,7 +1808,7 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 		return plan.CommitReceipt{}, err
 	}
 	if processing != nil {
-		if err = validateAutonomousLocalPermissions(req.Plan, r.actionPermissions); err != nil {
+		if err = r.validateAutonomousLocalPermissionsTx(ctx, tx, req.Owner, req.Plan); err != nil {
 			return plan.CommitReceipt{}, err
 		}
 	}

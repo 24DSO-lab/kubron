@@ -1,6 +1,6 @@
 # ADR-0077: Local permissions для Autonomous Execution
 
-- Статус: Proposed
+- Статус: In Progress
 - Дата: 2026-12-23, редакция 2026-12-25
 - Связано: ADR-0037, ADR-0038, ADR-0045, ADR-0047, ADR-0063, ADR-0071, ADR-0072, ADR-0073, ADR-0079 (Team ownership)
 

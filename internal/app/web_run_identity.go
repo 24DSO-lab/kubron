@@ -201,7 +201,7 @@ func NewWebAutonomousFactsResolver(pg *pgstore.Store, catalog *actioncatalog.Cat
 	}
 	return plan.NewAutonomousWebFactsResolver(plan.AutonomousWebFactsDeps{
 		Fence: pg.OrganizationRevision, Snapshots: webWorkerSnapshots{pg: pg}, Owners: owners,
-		Identities: identities, Credentials: pg.Credentials(), Grants: grants,
+		Identities: identities, Credentials: pg.Credentials(), Grants: grants, LocalPermissions: pg.AuthorizationBackend(),
 		Autonomy: autonomyFacts, Outcomes: outcomes,
 		Catalog: plan.CatalogAdapter{Catalog: catalog}, DeploymentID: deploymentID, Clock: time.Now,
 	})

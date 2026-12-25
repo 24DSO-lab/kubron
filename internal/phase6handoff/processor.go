@@ -130,7 +130,7 @@ func ClassifyError(err error) error {
 	}
 	if errors.Is(err, trigger.ErrConflict) || errors.Is(err, trigger.ErrUnavailable) ||
 		errors.Is(err, plan.ErrUnavailable) || errors.Is(err, run.ErrUnavailable) ||
-		errors.Is(err, run.ErrAuditUnavailable) {
+		errors.Is(err, run.ErrAuditUnavailable) || errors.Is(err, run.ErrApprovalPending) {
 		return err
 	}
 	if errors.Is(err, plan.ErrForbidden) || errors.Is(err, plan.ErrInvalid) || errors.Is(err, plan.ErrNotFound) ||

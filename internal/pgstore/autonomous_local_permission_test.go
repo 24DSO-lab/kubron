@@ -3,8 +3,7 @@
 
 package pgstore
 
-// Evidence for ADR-0077: what each Autonomous enforcement point does today. These tests pin the
-// fail-closed behaviour; none of them models a way to satisfy a local permission.
+// PostgreSQL evidence for ADR-0077 Autonomous local-permission enforcement and approval handoff.
 
 import (
 	"context"
@@ -13,6 +12,9 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/phase6handoff"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
@@ -25,6 +27,68 @@ type autonomousHandoffEnv struct {
 	owner      plan.OwnerScope
 	processing trigger.ProcessingContext
 	processor  *phase6handoff.Processor
+}
+
+func TestPostgresLocalPermissionGrantLifecycleAndScopeUniqueness(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := newTestStore(t, keyString("local-permission-backend"))
+	p, owner, _ := pgPlanFixture(t, s, "local-permission-backend", "audit-plan-local-permission-backend")
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal, err := resolvePlanPrincipalRef(ctx, tx, p.Payload.Identities[0].PrincipalRef, owner, p.Payload.Identities[0].PrincipalRevision)
+	_ = tx.Rollback(ctx)
+	if err != nil || principal.Kind != identity.PrincipalService {
+		t.Fatalf("fixture principal: %+v %v", principal, err)
+	}
+	var teamID string
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(team_id,'') FROM clusters WHERE id='cluster-1'`).Scan(&teamID); err != nil {
+		t.Fatal(err)
+	}
+	mutationID, eventID := "local-mutation-"+p.ID, "audit-local-"+p.ID
+	digest := plan.Digest([]byte(mutationID))
+	if err := s.CriticalRecorder().AppendIntent(ctx, audit.CriticalIntent{EventID: eventID, MutationID: mutationID, RequestDigest: digest,
+		ActorKind: string(identity.ActorUser), ActorID: "initiator", PrincipalKind: string(principal.Kind), PrincipalID: principal.ID,
+		OrgID: owner.OrganizationID, TeamID: teamID, ClusterID: "cluster-1", Action: "local-permission.create",
+		ResourceType: "local-permission-grant", ResourceID: "local-permission-" + p.ID, OccurredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{EventID: eventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	grant := authorization.LocalPermissionGrant{ID: "local-permission-" + p.ID, Principal: principal, PrincipalRevision: p.Payload.Identities[0].PrincipalRevision,
+		Permission: auth.PermOperate, ClusterID: "cluster-1", TeamID: teamID, State: authorization.LocalPermissionActive,
+		ExpiresAt: time.Now().UTC().Add(24 * time.Hour), CreatedBy: identity.ActorRef{Kind: identity.ActorUser, ID: "initiator"}, LastMutationID: mutationID, LastAuditEventID: eventID}
+	backend := s.AuthorizationBackend()
+	created, err := backend.CreateLocalPermissionGrant(ctx, grant)
+	if err != nil || created.Revision != 1 {
+		t.Fatalf("create LocalPermissionGrant: %+v %v", created, err)
+	}
+	if replay, err := backend.CreateLocalPermissionGrant(ctx, grant); err != nil || replay.ID != created.ID || replay.Revision != created.Revision {
+		t.Fatalf("same MutationID replay was not idempotent: %+v %v", replay, err)
+	}
+	duplicate := grant
+	duplicate.ID, duplicate.LastMutationID, duplicate.LastAuditEventID = "local-permission-duplicate-"+p.ID, "local-duplicate-"+p.ID, "audit-duplicate-"+p.ID
+	if _, err := backend.CreateLocalPermissionGrant(ctx, duplicate); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("second active grant for one principal/permission/cluster = %v", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM local_permission_grants WHERE grant_id=$1`, grant.ID); pgCode(err) != "23514" {
+		t.Fatalf("physical delete should be rejected, got %v", err)
+	}
+	listed, err := backend.ListLocalPermissionGrants(ctx, principal)
+	if err != nil || len(listed) != 1 || listed[0].ID != grant.ID {
+		t.Fatalf("list LocalPermissionGrant: %+v %v", listed, err)
+	}
+	revoked, err := backend.RevokeLocalPermissionGrant(ctx, grant.ID, 1, "local-revoke-"+p.ID, "audit-revoke-"+p.ID)
+	if err != nil || revoked.State != authorization.LocalPermissionRevoked || revoked.Revision != 2 {
+		t.Fatalf("revoke LocalPermissionGrant: %+v %v", revoked, err)
+	}
+	got, err := backend.GetLocalPermissionGrant(ctx, grant.ID)
+	if err != nil || got.State != authorization.LocalPermissionRevoked {
+		t.Fatalf("read revoked LocalPermissionGrant: %+v %v", got, err)
+	}
 }
 
 // newAutonomousHandoffEnv composes the real receipt processor and Run service over PostgreSQL.
@@ -111,10 +175,9 @@ func TestAutonomousRunCreationDeniesLocalPermissionDespiteActionGrant(t *testing
 	}
 }
 
-// A mutating Action needs a distinct human approval, but the processor creates the Run right after
-// committing the Plan and classifies the missing approval as permanent. ADR-0077 records this as a
-// second, independent blocker of the positive path (ADR-0072 §6.5 expects a blocked Run).
-func TestAutonomousHandoffCreatesNoRunWithoutApproval(t *testing.T) {
+// Pending approval leaves the durable Plan available for retry on the same receipt. Once approved,
+// the same immutable Plan creates one idempotent Run.
+func TestAutonomousHandoffRetriesPendingApprovalAndReplaysSameRun(t *testing.T) {
 	t.Parallel()
 	e := newAutonomousHandoffEnv(t, "handoff-unapproved")
 	if e.committed.Payload.Approvals.Quorum == 0 {
@@ -122,10 +185,23 @@ func TestAutonomousHandoffCreatesNoRunWithoutApproval(t *testing.T) {
 	}
 	_, err := e.processor.ProcessReceipt(context.Background(), e.processing)
 	var permanent *trigger.PermanentError
-	if !errors.Is(err, runDomain.ErrPlanMismatch) || !errors.As(err, &permanent) {
-		t.Fatalf("unapproved Plan: want a permanent ErrPlanMismatch rejection, got %v", err)
+	if !errors.Is(err, runDomain.ErrApprovalPending) || errors.As(err, &permanent) {
+		t.Fatalf("unapproved Plan: want retryable pending approval, got %v", err)
 	}
 	e.assertNoRunRows(t)
+	e.approve(t, "handoff-unapproved")
+	first, err := e.processor.ProcessReceipt(context.Background(), e.processing)
+	if err != nil || first.PlanID != e.committed.ID || first.PlanDigest != e.committed.Digest || first.RunID == "" {
+		t.Fatalf("approved replay did not use the committed Plan: handoff=%+v err=%v", first, err)
+	}
+	second, err := e.processor.ProcessReceipt(context.Background(), e.processing)
+	if err != nil || second != first {
+		t.Fatalf("repeat handoff did not return the same Run: first=%+v second=%+v err=%v", first, second, err)
+	}
+	var runs int
+	if err := e.s.pool.QueryRow(context.Background(), `SELECT count(*) FROM durable_runs`).Scan(&runs); err != nil || runs != 1 {
+		t.Fatalf("expected exactly one Run after approved replay, got %d err=%v", runs, err)
+	}
 }
 
 // The dispatch boundary denies the same requirement inside its own transaction.

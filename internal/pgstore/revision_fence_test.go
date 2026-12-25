@@ -59,6 +59,7 @@ func TestOrganizationRevisionFenceSecurityWriterInventory(t *testing.T) {
 		"principal_credentials":        "kubron_fence_cluster_owned_row_change",
 		"authorization_grants":         "kubron_fence_row_change",
 		"authorization_delegations":    "kubron_fence_row_change",
+		"local_permission_grants":      "kubron_fence_row_change",
 		"trigger_sources":              "kubron_fence_row_change",
 	}
 	for table, function := range want {
