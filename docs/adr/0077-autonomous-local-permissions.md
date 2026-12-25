@@ -1,27 +1,25 @@
 # ADR-0077: Local permissions для Autonomous Execution
 
 - Статус: Proposed
-- Дата: 2026-12-23
-- Связано: ADR-0037, ADR-0047, ADR-0072 (не изменяется)
+- Дата: 2026-12-23, редакция 2026-12-25
+- Связано: ADR-0037, ADR-0038, ADR-0045, ADR-0047, ADR-0063, ADR-0071, ADR-0072, ADR-0073, ADR-0079 (Team ownership)
 
 ## Контекст
 
-Action Grant даёт право ServicePrincipal на точные Operation/Action/Target. `RequiredLocalPermissions` — независимое ограничение. Его проверяют `plan.AuthorizeLocalAction` (только `user` с сессией) и `pgstore.validatePlanInitiatorAccess` (таблица `users` и членство в Team). Выдать или проверить local permission для ServicePrincipal в модели нечем. Для Autonomous Plan проверка при commit и dispatch просто пропускалась: запрет держался только на facts resolver.
+Action Grant даёт ServicePrincipal право на точные Operation/Action/Target. `RequiredLocalPermissions` из Action Catalog — независимое ограничение. Выразить его для ServicePrincipal нечем: `plan.AuthorizeLocalAction` принимает только `user` с сессией, а `pgstore.validatePlanInitiatorAccess` читает `users` и `memberships`.
 
-## Решение
+`ActionClassAllowedInPlan` пропускает из mutating Actions только `kubernetes.deployment.scale@1`, а он требует `operate`. Поэтому сейчас ни один mutating Action не проходит Autonomous facts resolver.
 
-Fail-closed на всех уровнях: resolver, `CommitAutonomousPlan`, создание Run и dispatch boundary отклоняют Autonomous Plan, Action которого требует хоть одно local permission. Без источника требований Catalog проверка возвращает «недоступно». Action Grant это требование не удовлетворяет. Создание Run дополнительно повторяет execution-time проверку всех привязанных фактов (identity, Grant, credential, policy, target).
+## Действующее поведение (fail-closed)
 
-## Следствие
+До принятия этого ADR все точки отклоняют Autonomous Plan, Action которого требует хоть одно local permission. Без источника требований Catalog ответ — «недоступно». Action Grant требование не удовлетворяет.
 
-`ActionClassAllowedInPlan` допускает из mutating Actions только `kubernetes.deployment.scale@1`, а он требует `operate`. Значит, сейчас **ни один Action** не проходит Autonomous facts resolver, и его успешный путь недостижим. Это остаётся так до отдельного решения.
+| Точка | Реализация | Доказательство (PostgreSQL, если не указано иное) |
+| --- | --- | --- |
+| Resolve | `AutonomousWebFactsResolver` | `TestPostgresAutonomousReceiptRejectsRequiredLocalOperate` |
+| Plan commit | `validateAutonomousLocalPermissions` | `TestAutonomousPlanCommitDeniesLocalPermissionDespiteActionGrant`, `TestAutonomousPlanCommitFailsClosedWithoutLocalPermissionSource` |
+| Создание Run | `CreateRun` → `ValidateForExecutionTx` | `TestAutonomousRunCreationDeniesLocalPermissionDespiteActionGrant` |
+| SecurityGate | `ValidateForExecution` | `TestAutonomousExecutionRevalidationRefusesLaterChanges` |
+| Dispatch boundary | `CommitDispatchBoundary` → `ValidateForExecutionTx` | `TestDispatchBoundaryDeniesAutonomousLocalPermissionDespiteActionGrant` |
 
-## Минимальный контракт будущего расширения (не реализован)
-
-- Организационно-ограниченная выдача существующего `auth.Permission` (семантика `operate` не меняется) конкретному ServicePrincipal со scope по cluster/Team, revision, сроком, отзывом и Critical Audit.
-- Изменения идут через тот же Organization revision fence; revision фиксируется в revision vector Plan.
-- Проверка при resolve, commit, создании Run и dispatch. Никакого вывода из Grants, активности identity, пользователя или сессии.
-
-## Отклонено
-
-Считать Action Grant local permission; наследовать права initiating user или администратора; заводить параллельную authorization-схему в рамках этой задачи.
+Повтор Plan commit и повтор создания Run возвращают уже записанный результат без новой проверки. Это не разрешение: исполнение проходит SecurityGate и dispatch boundary заново.
