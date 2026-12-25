@@ -1990,6 +1990,54 @@ func (r *PlanRepository) AppendApproval(ctx context.Context, owner plan.OwnerSco
 	return plan.ApprovalReceipt{Event: event, RequestDigest: digest}, nil
 }
 
+// ListApprovalsPage returns a bounded page in durable append order. The cursor
+// is an event ID within the exact owner and Plan scope.
+func (r *PlanRepository) ListApprovalsPage(ctx context.Context, owner plan.OwnerScope, planID, after string, limit int) ([]plan.ApprovalEvent, string, error) {
+	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil || owner.OrganizationID != r.s.orgID ||
+		planID == "" || limit < 1 || limit > 100 {
+		return nil, "", plan.ErrInvalid
+	}
+	kind, org, team := ownerArgs(owner)
+	rows, err := r.s.pool.Query(ctx, `SELECT sequence_no, document FROM plan_approval_events
+		WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4
+		AND ($5='' OR sequence_no > (SELECT sequence_no FROM plan_approval_events
+		  WHERE organization_id=$1 AND owner_kind=$2 AND team_id=$3 AND plan_id=$4 AND event_id=$5))
+		ORDER BY sequence_no ASC LIMIT $6`, org, kind, team, planID, after, limit+1)
+	if err != nil {
+		return nil, "", plan.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]plan.ApprovalEvent, 0, limit)
+	var last int64
+	var lastID string
+	var more bool
+	for rows.Next() {
+		var sequence int64
+		var raw []byte
+		if rows.Scan(&sequence, &raw) != nil {
+			return nil, "", plan.ErrUnavailable
+		}
+		if len(out) == limit {
+			more = true
+			break
+		}
+		event, err := decodeApproval(raw)
+		if err != nil || event.Owner != owner || event.PlanID != planID || sequence <= last {
+			return nil, "", plan.ErrUnavailable
+		}
+		out = append(out, event)
+		last = sequence
+		lastID = event.ID
+	}
+	if rows.Err() != nil {
+		return nil, "", plan.ErrUnavailable
+	}
+	if more {
+		return out, lastID, nil
+	}
+	return out, "", nil
+}
+
 // ListApprovals returns a validated snapshot in durable append order (oldest first).
 func (r *PlanRepository) ListApprovals(ctx context.Context, owner plan.OwnerScope, planID string) ([]plan.ApprovalEvent, error) {
 	if r == nil || r.s == nil || r.s.pool == nil || owner.Validate() != nil || planID == "" {

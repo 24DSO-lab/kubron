@@ -224,6 +224,14 @@ func matchesChild(p ParentSnapshot, slot Slot, child run.Run) bool {
 	return err == nil && child.Owner().Equal(slot.Owner) && child.IdempotencyKey() == run.IdempotencyKey(key)
 }
 
+// MatchesChild verifies the durable per-slot identity before exposing a linked Run.
+func MatchesChild(p ParentSnapshot, slot Slot, child run.Run) bool {
+	return matchesChild(p, slot, child)
+}
+
+// ObservedChildState applies the same success evidence checks as the coordinator.
+func ObservedChildState(child run.Run) State { return observedChildState(child) }
+
 func childState(s run.RunState) State {
 	switch s {
 	case run.RunDraft, run.RunPlanned, run.RunAwaitingApproval, run.RunApproved, run.RunQueued:

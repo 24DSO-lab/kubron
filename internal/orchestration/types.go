@@ -390,6 +390,13 @@ type Repository interface {
 	UpdateChild(context.Context, run.OwnerScope, ParentID, SlotID, Lease, run.RunID, State, time.Time) (ParentSnapshot, error)
 }
 
+// ObservationRepository lists snapshots within one independently authorized owner scope.
+// IDs are ordered lexicographically and after is exclusive.
+type ObservationRepository interface {
+	Get(context.Context, run.OwnerScope, ParentID) (ParentSnapshot, error)
+	ListParents(context.Context, run.OwnerScope, ParentID, int) ([]ParentSnapshot, error)
+}
+
 // ReserveIntent applies the shared fenced reservation rules inside a repository transaction.
 func ReserveIntent(p *ParentSnapshot, slot SlotID, lease Lease, now time.Time) (bool, error) {
 	if p == nil || !LeaseValid(p.Lease, lease, now) {

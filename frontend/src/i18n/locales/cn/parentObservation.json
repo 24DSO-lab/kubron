@@ -1,0 +1,25 @@
+{
+  "title": "父运行和子运行",
+  "refresh": "刷新",
+  "unavailable": "无法获取运行状态。请刷新以获取最新数据。",
+  "empty": "您可访问的范围内没有父运行。",
+  "children": "查看子运行",
+  "more": "加载更多",
+  "parent": "父运行",
+  "wave": "批次",
+  "run": "运行",
+  "steps": "查看步骤",
+  "evidence": "查看计划和审批证据",
+  "plan": "计划",
+  "approval": "审批",
+  "audit": "审计记录",
+  "progress": "成功步骤：{done}/{total}，失败：{failed}，阻止：{blocked}，未知：{unknown}",
+  "unknownHelp": "未知表示无法确定结果。使用结果前需要进行核对。",
+  "state": {
+    "pending": "等待中", "ready": "就绪", "running": "运行中", "succeeded": "成功",
+    "partially_succeeded": "部分成功", "failed": "失败", "blocked": "已阻止",
+    "unknown": "未知", "cancel_requested": "已请求取消", "cancelled": "已取消",
+    "restricted": "汇总结果不可用"
+  },
+  "decision": { "approve": "已批准", "reject": "已拒绝", "revoke": "已撤销", "expire": "已过期" }
+}

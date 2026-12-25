@@ -127,6 +127,17 @@ test('подготовка: администратор, кластер с Flux �
   }
   await connect(admin, 'flux-kind')
 
+  // Повтор serial-набора может начаться после Suspend в предыдущей попытке.
+  const fixture = findObject(await kustomizations(admin), 'e2e-podinfo')
+  expect(fixture, 'тестовая Kustomization должна существовать').toBeTruthy()
+  if (fixture?.suspended) {
+    const ref = { kind: fixture.kind, namespace: fixture.namespace, name: fixture.name }
+    const results = await result<{ error: string }[]>(admin, 'ResumeFlux', [[ref]])
+    expect(results).toHaveLength(1)
+    expect(results[0].error).toBeFalsy()
+    await expect.poll(async () => findObject(await kustomizations(admin), 'e2e-podinfo')?.suspended).toBe(false)
+  }
+
   // Роль operator: reconcile (operate) есть, suspend/resume/delete (write) нет
   const users = await result<{ username: string }[]>(admin, 'ListUsers')
   if (!users.some(u => u.username === OPERATOR.name)) {

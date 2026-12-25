@@ -120,6 +120,29 @@ func effectiveLinks(p ParentSnapshot) []ChildLink {
 	return links
 }
 
+// ObservedSlotStates projects the coordinator's effective links onto every slot.
+// An unresolved launch may already have created a Run, so it remains unknown
+// until a link is persisted. Callers must verify linked Runs before exposing them.
+func ObservedSlotStates(p ParentSnapshot) map[SlotID]State {
+	states := make(map[SlotID]State, len(p.Manifest.Slots))
+	for _, slot := range p.Manifest.Slots {
+		states[slot.ID] = Pending
+	}
+	linked := make(map[SlotID]bool, len(p.Links))
+	for _, link := range p.Links {
+		linked[link.SlotID] = true
+	}
+	for _, link := range effectiveLinks(p) {
+		states[link.SlotID] = link.State
+	}
+	for _, intent := range p.Intents {
+		if !intent.Abandoned && !linked[intent.SlotID] {
+			states[intent.SlotID] = Unknown
+		}
+	}
+	return states
+}
+
 func RecomputeAggregateState(p *ParentSnapshot) error {
 	if p == nil {
 		return ErrInvalid

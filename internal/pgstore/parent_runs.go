@@ -21,6 +21,33 @@ type ParentRunRepository struct{ s *Store }
 var _ orchestration.Repository = (*ParentRunRepository)(nil)
 var _ orchestration.LifecycleRepository = (*ParentRunRepository)(nil)
 var _ orchestration.RecoverySource = (*ParentRunRepository)(nil)
+var _ orchestration.ObservationRepository = (*ParentRunRepository)(nil)
+
+func (r *ParentRunRepository) ListParents(ctx context.Context, owner run.OwnerScope, after orchestration.ParentID, limit int) ([]orchestration.ParentSnapshot, error) {
+	if owner.Validate() != nil || limit < 1 || limit > 101 {
+		return nil, orchestration.ErrInvalid
+	}
+	rows, err := r.s.pool.Query(ctx, `SELECT snapshot FROM durable_parent_runs
+		WHERE owner_scope_key=$1 AND parent_id COLLATE "C" > $2 COLLATE "C"
+		ORDER BY parent_id COLLATE "C" LIMIT $3`, parentOwnerKey(owner), string(after), limit)
+	if err != nil {
+		return nil, run.ErrUnavailable
+	}
+	defer rows.Close()
+	var out []orchestration.ParentSnapshot
+	for rows.Next() {
+		var raw []byte
+		var p orchestration.ParentSnapshot
+		if rows.Scan(&raw) != nil || json.Unmarshal(raw, &p) != nil || p.Validate() != nil || p.Owner != owner {
+			return nil, run.ErrUnavailable
+		}
+		out = append(out, p)
+	}
+	if rows.Err() != nil {
+		return nil, run.ErrUnavailable
+	}
+	return out, nil
+}
 
 func (r *ParentRunRepository) ListParentWork(ctx context.Context, after orchestration.ParentID, limit int) ([]orchestration.ParentWork, error) {
 	if limit < 1 || limit > 1000 {

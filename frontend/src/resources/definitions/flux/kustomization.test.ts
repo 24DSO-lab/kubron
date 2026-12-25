@@ -26,7 +26,8 @@ vi.mock('../../wails', async (importOriginal) => ({
 }))
 
 import { callApp } from '../../wails'
-import { reconcileFlux, requestFluxDelete, setFluxSuspended } from '../../fluxActions'
+import { fluxActionTick, reconcileFlux, requestFluxDelete, setFluxSuspended } from '../../fluxActions'
+import { fluxLiveTick } from '../../../composables/useFluxLive'
 import { Perm } from '../../../types/auth'
 import type { FluxKustomizationInfo } from '../../../types/flux'
 import { fluxKustomization as def } from './kustomization'
@@ -67,6 +68,18 @@ describe('определение flux-kustomization', () => {
   it('автообновление по flux:changed подключено', () => {
     expect(def.autoRefresh).toBe(true)
     expect(typeof def.refreshOn).toBe('function')
+  })
+
+  it('обновляет открытую панель после события и действия', () => {
+    expect(def.liveDetail).toBe(true)
+    const initial = def.refreshOn!()
+    fluxLiveTick.value++
+    const afterEvent = def.refreshOn!()
+    expect(afterEvent).not.toBe(initial)
+    fluxActionTick.value++
+    expect(def.refreshOn!()).not.toBe(afterEvent)
+    fluxLiveTick.value--
+    fluxActionTick.value--
   })
 
   it('массовое удаление выключено: удаление по одному с подтверждением', () => {

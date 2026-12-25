@@ -41,6 +41,7 @@ type runStatus struct {
 	Failed        int                `json:"failed"`
 	Blocked       int                `json:"blocked"`
 	Unknown       int                `json:"unknown"`
+	TotalSteps    int                `json:"totalSteps"`
 	LastErrorCode string             `json:"lastErrorCode,omitempty"`
 }
 
@@ -313,6 +314,7 @@ func projectRunStatus(value runDomain.Run) runStatus {
 		CreatedAt: value.CreatedAt(), UpdatedAt: value.UpdatedAt(), StartedAt: value.StartedAt(),
 		FinishedAt: value.FinishedAt(), ExpiresAt: value.ExpiresAt(), Succeeded: outcome.Succeeded(),
 		Failed: outcome.Failed(), Blocked: outcome.Blocked(), Unknown: outcome.Unknown(), LastErrorCode: value.LastErrorCode(),
+		TotalSteps: len(value.StepIDs()),
 	}
 }
 

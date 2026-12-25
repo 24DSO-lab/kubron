@@ -258,6 +258,7 @@ function onNsChange(ns: string[]) {
 const { capabilities: caps } = useCapabilities()
 const mgmtViews = computed(() => managementViews({
   teams: caps.value.teams, users: can(Perm.UsersManage), audit: can(Perm.AuditRead),
+  parentObservation: import.meta.env.VITE_TARGET === 'web',
 }))
 const managementOpen = computed(() =>
   !activeClusterId.value && isManagementView(currentView.value) && mgmtViews.value.some(m => m.view === currentView.value))

@@ -1,0 +1,25 @@
+{
+  "title": "Parent and child runs",
+  "refresh": "Refresh",
+  "unavailable": "Observation is unavailable. Refresh to load current data.",
+  "empty": "No parent runs in your accessible scopes.",
+  "children": "View children",
+  "more": "Load more",
+  "parent": "Parent",
+  "wave": "Wave",
+  "run": "Run",
+  "steps": "View steps",
+  "evidence": "View plan and approval evidence",
+  "plan": "Plan",
+  "approval": "Approval",
+  "audit": "Audit evidence",
+  "progress": "Steps succeeded: {done}/{total}, failed: {failed}, blocked: {blocked}, unknown: {unknown}",
+  "unknownHelp": "Unknown means the outcome could not be established. Reconciliation is required before relying on the result.",
+  "state": {
+    "pending": "Pending", "ready": "Ready", "running": "Running", "succeeded": "Succeeded",
+    "partially_succeeded": "Partially succeeded", "failed": "Failed", "blocked": "Blocked",
+    "unknown": "Unknown", "cancel_requested": "Cancellation requested", "cancelled": "Cancelled",
+    "restricted": "Aggregate unavailable"
+  },
+  "decision": { "approve": "Approved", "reject": "Rejected", "revoke": "Revoked", "expire": "Expired" }
+}

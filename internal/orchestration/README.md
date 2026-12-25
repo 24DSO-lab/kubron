@@ -1,5 +1,24 @@
 # Parent/Child orchestration handoff
 
+## Observation
+
+The authenticated Web API exposes read-only `GET /api/parents`,
+`GET /api/parents/{id}`, `GET /api/parents/{id}/children` and
+`GET /api/parents/{id}/evidence?slot={slotId}`. Parent and child lists use
+bounded `limit` and opaque `cursor` parameters. Evidence accepts a cursor
+for additional approval and Step audit references. Existing Run Step endpoints provide
+Step details.
+
+Parent access is checked against its persisted owner. Each slot and linked
+Run is independently authorized against the slot owner. Inaccessible slots
+are omitted, including from pagination. The aggregate state is withheld
+when the caller cannot read every slot. A missing, mismatched or unavailable
+linked Run is shown as Unknown and requires reconciliation. Evidence includes
+scoped identifiers only, without credentials or raw Plan payloads.
+
+Web and Desktop share the observation panel. Desktop reads through the
+authenticated server bridge. These endpoints require no schema migration.
+
 `ParentSnapshot` is a distinct aggregate. It has no `run.Run`, Plan, Steps, credential binding, or Kubernetes execution identity. `Manifest` is immutable after `Repository.Create`; the digest is canonical over slot/dependency order.
 
 `Repository` is the durability boundary used by `Coordinator.Reconcile`. File uses the existing process lock and shared revision fence. PostgreSQL uses owner-scoped rows, `FOR UPDATE` coordinator claims, and uniqueness constraints for parent idempotency and child links. PostgreSQL also checks that the linked Run belongs to the slot owner. The caller must pass the trusted owner scope resolved at the application boundary. Repository snapshots are internal and must not be returned directly to an API caller without separately filtering child visibility.
