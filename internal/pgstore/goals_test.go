@@ -97,6 +97,9 @@ func TestGoalRepositoryConcurrentCASAndImmutableInput(t *testing.T) {
 	if _, err := s.pool.Exec(ctx, `DELETE FROM goal_planning_records WHERE organization_id=$1`, owner.OrganizationID); err == nil {
 		t.Fatal("database deleted Goal evidence")
 	}
+	if _, err := s.pool.Exec(ctx, `TRUNCATE goal_planning_records`); pgCode(err) != "23514" {
+		t.Fatal("database truncated Goal evidence", err)
+	}
 	foreign := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "other-org"}
 	if _, err := b.Get(ctx, foreign, input.ID); !errors.Is(err, goal.ErrNotFound) {
 		t.Fatal(err)

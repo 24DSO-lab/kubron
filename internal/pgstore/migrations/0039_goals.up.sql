@@ -80,7 +80,12 @@ CREATE TRIGGER goal_planning_guard BEFORE INSERT OR UPDATE OR DELETE ON goal_pla
     FOR EACH ROW EXECUTE FUNCTION kubron_goal_planning_guard();
 CREATE FUNCTION kubron_goal_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    RAISE EXCEPTION 'goal planning evidence cannot be truncated' USING ERRCODE='23514';
+    -- Tenant TRUNCATE ... CASCADE may reach an empty Goal table. Preserve
+    -- existing evidence while allowing the same empty-table behavior as parent runs.
+    IF EXISTS (SELECT 1 FROM goal_planning_records) THEN
+        RAISE EXCEPTION 'goal planning evidence cannot be truncated' USING ERRCODE='23514';
+    END IF;
+    RETURN NULL;
 END $$;
-CREATE TRIGGER goal_no_truncate BEFORE TRUNCATE ON goal_planning_records
+CREATE TRIGGER goal_planning_records_no_truncate BEFORE TRUNCATE ON goal_planning_records
     FOR EACH STATEMENT EXECUTE FUNCTION kubron_goal_no_truncate();
