@@ -8,7 +8,7 @@
 
 Goal-based Operations — декларативный способ попросить Kubron привести ограниченный набор ресурсов к проверяемому желаемому состоянию. Это слой намерения и координации над существующей Operations Platform, а не новый исполнительный механизм.
 
-Архитектурные контракты Action Catalog (ADR-0043), immutable Plan и Approval (ADR-0044/0045), Durable Run/Step (ADR-0046), verification/recovery/cancellation (ADR-0047), Parent/Child orchestration (ADR-0048), Target resolution и policy (ADR-0041/0042/0053…0057/0062/0068/0071) определяют границы, которые Goal не вправе ослаблять. Catalog membership не является разрешением на исполнение; Phase 5 завершена с пустым production write allowlist. Принятие этого ADR само по себе не регистрирует Action, не включает adapter/allowlist и не разрешает мутации.
+Архитектурные контракты [Action Catalog (ADR-0043)](0043-typed-action-catalog-and-risk-model.md), [immutable Plan и Approval (ADR-0044/0045)](0044-immutable-plans-and-approval-binding.md), [Durable Run/Step (ADR-0046)](0046-durable-run-step-execution-and-concurrency.md), [verification/recovery/cancellation (ADR-0047)](0047-verification-recovery-and-cancellation.md), [Parent/Child orchestration (ADR-0048)](0048-cross-cluster-orchestration.md), [Target resolution и policy (ADR-0041/0042/0053…0057/0062/0068/0071)](0041-target-groups-and-scope-resolution.md) определяют границы, которые Goal не вправе ослаблять. Durable budget reservation/settlement следует [ADR-0073](0073-autonomous-execution-guardrails.md) и текущему cross-lane contract [ADR-0074](0074-phase6-lane-d0-cross-lane-transaction-contracts.md); ADR-0074 имеет статус In Progress, поэтому его незавершённые требования не считаются принятыми возможностями Goal. Catalog membership не является разрешением на исполнение; Phase 5 завершена с пустым production write allowlist. Принятие этого ADR само по себе не регистрирует Action, не включает adapter/allowlist и не разрешает мутации.
 
 AI/Intelligence работает с недоверенным текстом и evidence, может ошибаться, быть атакован prompt injection и предлагать неподдерживаемые либо чрезмерно широкие планы. Поэтому конечный исполняемый набор формируется и проверяется доверенными backend-доменами, а не исполняется из ответа модели.
 
@@ -40,87 +40,106 @@ Goal не является Action, Operation, permission, grant, delegation, cre
 
 ### 2. Жёсткие системные лимиты
 
-Следующие значения — hard ceilings первой версии контракта, а не рекомендуемые цели. Backend проверяет их до сохранения proposal, при Plan Commit и при запуске orchestration. Action/Operation/policy могут задавать только более строгие пределы. Пользователь и AI не могут повышать значения.
+Таблица задаёт **предлагаемые системные ceilings для первой версии Goal**, а не подтверждённую пропускную способность существующего Run Engine. Значения являются архитектурными ограничениями-кандидатами: до перевода ADR в Accepted необходимо подтвердить их измерениями, конфигурацией и contract tests по acceptance criteria 4–5. До такого подтверждения Goal не может использовать эти значения как основание для dispatch или трактовать их как доступную ёмкость.
 
-| Измерение | Жёсткий максимум на один Goal |
-|---|---:|
-| Organization scope | 1 Organization |
-| Teams | 3 Teams, каждая с отдельно проверенным ownership/delegation |
-| Clusters | 3 clusters |
-| Immutable targets | 20 targets суммарно |
-| Parent/Child Runs | 1 Parent Run и не более 3 cluster-scoped Child Runs; не более 1 Child Run на cluster в одной wave |
-| Operations | 8 Operation invocations |
-| Actions | 20 Action invocations |
-| Steps | 40 Steps суммарно во всех Plans/Child Runs |
-| Decomposition depth | 3 уровня ниже корневого Goal (root depth = 0) |
-| Concurrent Child Runs | 2 |
-| Concurrent Steps | не более 4 суммарно, дополнительно ограничено Run Engine |
-| Planner compute/wall time | 30 секунд на один planning attempt |
-| Goal wall-clock deadline | 15 минут от начала первого Run; не продлевается автоматически |
-| Cost budget | 100 catalog-defined cost units суммарно; неизвестная стоимость запрещает mutating proposal |
+Backend проверяет ceilings при нормализации Proposal, до каждого обычного Plan Commit и перед каждой reservation/dispatch. Это верхние границы Goal, а не разрешения. Для каждого измерения действует наиболее строгий предел из Goal ceiling, Organization/Team/Cluster policy, Target Group, Operation/Action definition, Run Engine и production allowlist. Объединение scope — пересечение; числовые лимиты — минимум применимых значений. Отсутствующий, неизвестный или неподдерживаемый предел означает fail closed. Ни Goal, ни пользователь, ни Planner/AI не могут менять системные ceilings или поднимать более строгий предел.
 
-Cost unit — безразмерная, положительная целочисленная оценка, объявляемая immutable Operation/Action definition для одного invocation и суммируемая backend без округления вниз. Это не деньги и не runtime permission. Catalog revision фиксирует значение; отсутствие значения, overflow или невозможность достоверного суммирования запрещают mutating proposal. Реальный runtime/ресурсный budget Action (timeout, API calls, объём данных и т. п.) остаётся отдельным и не может быть увеличен Goal.
-| Per-Action deadline | не выше Action definition; Goal не может увеличить его |
-| Retries | только по Action-specific retry contract ADR-0047; Goal не задаёт retry и не увеличивает число Attempts |
+| Измерение | Предлагаемый ceiling на один Goal | Основание и статус |
+|---|---:|---|
+| Organization scope | 1 Organization | Жёсткая tenant boundary; cross-organization execution не допускается. Согласуется с независимым owner scope Parent/Child в ADR-0048 и authorization model ADR-0071. |
+| Teams | 3 Teams | Предварительно: ограничивает число независимых ownership/delegation решений; ADR-0037/0048 не задают числовой максимум. Подтвердить сценариями cross-Team. |
+| Clusters | 3 clusters | Предварительно: ограничивает cross-cluster blast radius; ADR-0048 требует отдельный child/Plan/identity на cluster, но не задаёт максимальное число clusters. |
+| Immutable targets | 20 targets суммарно | Предварительно: ограничивает совокупный объектный blast radius; точные UID snapshots и Target Group constraints остаются обязательными по ADR-0041/0055/0066/0067. |
+| Parent/Child Runs | 1 Parent Run и не более 3 cluster-scoped Child Runs; не более 1 Child Run на cluster в одной wave | Соответствует форме ADR-0048 (один coordinator Parent, отдельный cluster-scoped child); числовой предел 3 — предварительный и не следует из существующего Parent/Child contract. |
+| Operations | 8 Operation invocations | Предварительно: ограничивает ширину декомпозиции; ADR-0043 фиксирует versioned Operations, но не задаёт лимит invocations. |
+| Actions | 20 Action invocations | Предварительно: ограничивает число независимых side-effect contracts; Action ID/version, risk и postconditions обязательны по ADR-0043. |
+| Steps | 40 Steps суммарно во всех Plans/Child Runs | Предварительно: ограничивает durable manifest и recovery workload; ADR-0046 не подтверждает это значение как предел Run Engine или repository. |
+| Decomposition depth | 3 уровня ниже корневого Goal (root depth = 0) | Предварительно: ограничивает рекурсивную декомпозицию и предотвращает неограниченный рост графа; не меняет неизменяемый dependency/wave manifest ADR-0048. |
+| Concurrent Child Runs | 2 | Предварительно: Goal-level cap; фактический Parent Coordinator/worker capacity и cluster policy могут разрешать меньше. ADR-0048 не гарантирует ёмкость 2. |
+| Concurrent Steps | не более 4 суммарно | Предварительно: Goal-level cap; всегда дополнительно ограничено реальной конфигурацией Run Engine, per-Run/per-Action concurrency и leases/fencing ADR-0046. |
+| Planner compute/wall time | 30 секунд на один planning attempt | Предварительный UX/DoS ceiling; не является Run deadline и требует измерений на поддерживаемых размерах каталога/target set. |
+| Goal wall-clock deadline | 15 минут от начала первого Run; не продлевается автоматически | Предварительный operational ceiling; не переопределяет Plan expiry, Action timeout или Run Engine lease. После deadline разрешена только read-only verification/reconciliation уже отправленного. |
+| Cost budget | 100 catalog-defined cost units суммарно | Предварительный ceiling без калиброванной связи с деньгами/ресурсами; требует подтверждения распределения unit-cost для зарегистрированных Operations/Actions до Accepted. |
+| Per-Action deadline | не выше timeout/deadline в точной версии Action definition; Goal не может увеличить его | Наследует action-specific timeout ADR-0043/0047; системный Goal deadline может завершить dispatch раньше. Числовое значение задаёт только Action contract. |
+| Retries / Attempts | только по retry classification и лимиту точной версии Action definition; Goal не задаёт retry и не увеличивает Attempts | Согласуется с ADR-0047: retry только после reconciliation и доказательства безопасности; blind retry запрещён. Каждая Attempt учитывается в соответствующих Run/budget counters ADR-0073/0074. |
 
-Лимиты считаются после нормализации и дедупликации, но до любых side effects. Счётчики не сбрасываются при перепланировании, retry, создании новой wave или повторном запросе. Повторный запрос с тем же idempotency key возвращает исходный результат; новый Goal — отдельное намерение и не может использоваться для обхода budget/rate limits. Если backend не может достоверно учесть расход, создание/продолжение mutating execution блокируется.
+Cost unit — безразмерная положительная целочисленная оценка одного invocation, объявленная в immutable versioned Operation/Action definition. Это не деньги, не единица времени и не runtime permission. Для invocation с несколькими Actions backend суммирует их catalog-defined costs без округления вниз; стоимость не может быть придумана Planner. Неизвестная стоимость, overflow, несогласованная версия или невозможность достоверного суммирования запрещают mutating Proposal. Указанное значение 100 — предварительный потолок, а не подтверждённый бюджет производительности; до Accepted нужны catalog calibration и тесты граничных значений.
 
-**Blast radius** ограничен одновременно всеми измерениями таблицы, Action-specific risk metadata, Target Group/ownership/delegation, policy, approval requirements и exact production allowlist. Ни одно числовое значение не является самостоятельным разрешением на мутацию. Действие, превышающее хотя бы один лимит, отклоняется целиком до dispatch; автоматическое усечение targets/actions запрещено, так как оно меняет смысл Goal.
+Лимиты считаются после нормализации и дедупликации, но до side effects; повторные Plan/Run/Attempt не обнуляют уже учтённые invocations. Один и тот же idempotency key возвращает исходный результат и не создаёт вторую execution. Новые ключи не могут обходить Goal budget, Parent reservations или tenant-scoped rate limits. Расход/резерв неопределённой внешней операции не освобождается до reconciliation: ADR-0073/0074 сохраняют held/consumed semantics для unknown outcome. Reconciliation не возвращает уже потреблённую Attempt quota и не создаёт право на retry.
 
-### 3. Goal lifecycle и неизменяемость
+До Accepted должны быть подтверждены: (a) Parent/Child count и wave capacity относительно coordinator contract ADR-0048; (b) максимальный Step manifest и concurrency относительно реальных File/PostgreSQL Run Engine возможностей ADR-0046; (c) targets/clusters/Teams относительно Target Group, ownership/delegation и blast-radius contracts; (d) Operation/Action counts и retry/timeouts относительно immutable Catalog definitions ADR-0043/0047; (e) cost calibration относительно durable budget ledger ADR-0073/0074. Пока подтверждение отсутствует, соответствующее значение остаётся предварительным и не должно трактоваться как доказанная runtime capacity.
+
+**Blast radius** ограничен одновременно всеми измерениями таблицы, Action-specific risk metadata, Target Group/ownership/delegation, policy, Approval requirements и exact production allowlist. Более строгий Action/Operation/policy/Run Engine предел всегда побеждает. Превышение хотя бы одного лимита отклоняет весь mutating Proposal до dispatch; автоматическое усечение targets/actions запрещено, поскольку меняет смысл Goal.
+
+### 3. Goal lifecycle, state machine и неизменяемость
 
 Нормативные состояния Goal:
 
 | Состояние | Семантика |
 |---|---|
 | draft | Локально формируемое намерение; не является durable execution input |
-| validating | Backend проверяет структуру, owner, scope, criteria и hard budgets |
+| validating | Backend проверяет структуру, owner, scope, criteria и hard ceilings |
 | planning | Строится ограниченный Goal Plan Proposal; side effects запрещены |
-| unsupported | Каталог не может выразить цель; допускается только read-only рекомендация или отказ |
-| rejected | Goal нарушает schema, scope, constraints, budgets или security policy |
+| unsupported | Каталог не может выразить цель; допускается только read-only рекомендация или отказ; terminal до создания Plan/dispatch |
+| rejected | Goal нарушает schema, scope, constraints, budgets или security policy; terminal до создания Plan/dispatch |
 | proposed | Proposal сформирован и доступен для проверки; ещё не committed и не исполняется |
 | awaiting_approval | Обычные Plans committed, но обязательные Approval решения отсутствуют/неполны |
 | ready | Все обычные Plans committed и все обязательные Approval решения действительны; Run ещё не запущен |
-| executing | Есть активные Parent/Child Runs или обычные Runs |
-| verifying | Исполнение завершено/остановлено; проверяются все Goal-level success criteria |
-| succeeded | Все обязательные criteria доказаны свежими допустимыми evidence; нет unresolved/unknown child outcomes |
-| partially_succeeded | Доказана только часть результата либо часть scope terminally failed/blocked/cancelled; unknown outcomes отсутствуют |
-| failed | Все обязательные действия/критерии окончательно не выполнены, нет unresolved outcome |
-| blocked | Продолжение запрещено текущим authorization/policy/approval/budget/catalog/target состоянием |
-| cancel_requested | Записан durable запрос кооперативной отмены |
-| cancelled | Новые dispatch запрещены, in-flight outcomes reconciled, неизвестных side effects не осталось |
-| unknown | Как минимум один side effect мог произойти, но его результат не установлен |
-| expired | Deadline истёк до завершения; уже отправленные side effects всё равно требуют verification/reconciliation |
+| executing | Есть активные Parent/Child Runs или обычные Runs; dispatch разрешён только обычными gates |
+| verifying | Новых dispatch нет; backend проверяет Goal-level criteria и агрегирует уже reconciled outcomes |
+| succeeded | Все обязательные criteria доказаны свежими допустимыми evidence; все side effects reconciled; нет unresolved outcomes |
+| partially_succeeded | Часть результата доказана, но Goal целиком не достигнут; все side effects reconciled и неизвестных outcomes нет |
+| failed | Ни один обязательный результат не достигнут либо все обязательные действия окончательно не выполнены; все side effects reconciled и неизвестных outcomes нет |
+| blocked | Продолжение dispatch запрещено текущим authorization/policy/approval/budget/catalog/target/gate состоянием; read-only reconciliation остаётся допустимой |
+| cancel_requested | Backend durably принял кооперативную отмену; новые dispatch запрещены, ранее отправленные запросы ещё могут выполняться |
+| cancelled | Новые dispatch запрещены, все ранее отправленные side effects reconciled; ни один обязательный результат не был достигнут |
+| unknown | Как минимум один side effect мог произойти, но достоверный результат не установлен; только reconciliation, без dispatch/retry |
+| expired | Goal deadline истёк; состояние nonterminal, dispatch навсегда запрещён для этой версии Goal, разрешены только read-only verification/reconciliation |
 
-Допустимые переходы определяются backend state machine; клиент и Planner не могут устанавливать состояние напрямую. **unsupported** и **rejected** terminal для данной версии Goal. Исправление содержания, scope, budget или criteria создаёт новую версию/новый Goal и новый Proposal. После перехода из draft нормализованное содержимое Goal immutable; изменение security-relevant facts требует повторной проверки, нового обычного Plan и Approval.
+Все переходы являются атомарными backend-командами с expected version, command idempotency и проверкой владельца/актора. Состояние нельзя устанавливать прямым CRUD, клиентом, Planner, AI, callback или записью из UI. Domain service проверяет предусловия; durable repository выполняет CAS/transaction. Конкурирующая команда получает version conflict и должна перечитать состояние, а не повторять переход с новым expected version без повторной авторизации.
 
-**unknown** не является синонимом **failed**, **cancelled** или **partially_succeeded**. Goal не может стать **succeeded**, пока unresolved child/step outcomes или обязательные непроверенные criteria существуют. Истечение deadline и cancellation запрещают новые dispatch, но не превращают уже отправленный запрос в отменённый и не освобождают budget до reconciliation.
+**blocked и возобновление.** blocked — recoverable state, но не разрешение на ожидание или автоматическое продолжение. Возврат blocked → ready возможен только по отдельной аутентифицированной backend-команде resume с expected version после устранения конкретной причины, свежей проверки owner/scope/target UID/catalog/policy/authorization/identity/credentials/budgets/leases и подтверждения, что все ранее отправленные side effects имеют определённый outcome. Ни клиент, ни Planner не выбирают переход и не могут объявить причину устранённой.
 
-Допустимые переходы (все переходы — атомарные backend-команды с expected version; неуказанные переходы запрещены):
+Если изменился любой Plan-bound security fact, target snapshot/UID, Action/Operation version, canonical input, risk, policy, identity, grant/delegation или иное поле committed Plan, старый Plan не переиспользуется: обычный Plan domain создаёт новый Plan через ADR-0045 и для него требуются новые обычные Approval decisions по ADR-0044. Истёкший/отозванный Approval нельзя оживить; если сам Plan и все его security facts неизменны, допускается только новое append-only Approval decision для того же точного Plan digest после повторной обычной проверки. Изменение desired outcome, scope, constraints или success criteria требует нового Goal, а не resume.
+
+Если blocked Goal больше не должен продолжаться (окончательный отказ пользователя, постоянная невозможность или исчерпание допустимого пути), backend атомарно фиксирует запрет дальнейшего dispatch и может перевести его в verifying только после того, как все отправленные side effects определены. Если side effect остаётся неопределённым, переход в окончательное состояние запрещён: Goal остаётся blocked до reconciliation либо переходит в unknown; после разрешения неопределённости backend возвращает его в verifying или blocked согласно зафиксированному решению о продолжении. В verifying критерии оцениваются по evidence; итогом становится succeeded, partially_succeeded или failed по фактическим postconditions, а не по тексту отказа.
+
+**expired и deadline.** Goal deadline — запрет на новые dispatch, а не timeout отмены внешнего запроса. При достижении deadline backend фиксирует deadline_exceeded и атомарно закрывает возможность новых reservations/claims/dispatch для данной версии Goal. Уже отправленные запросы не отзываются и не считаются cancelled/failed; их Step/Child Run проходят обычные ADR-0046/0047/0048 reconciliation. expired остаётся nonterminal, пока существует in-flight или unresolved side effect. Если обнаружен неопределённый результат, Goal может перейти expired → unknown с сохранением deadline_exceeded; если все результаты определены, он переходит expired → verifying. После deadline запрещены resume, retry, новые Plans и любые новые dispatch для этой версии Goal. Reconciliation может только установить outcome и проверить postconditions. Unknown reservations/capacity удерживаются до settlement по ADR-0073/0074; неопределённый расход не освобождается и не возвращается в budget.
+
+unknown не является синонимом failed, cancelled или partially_succeeded. Оно не может автоматически разрешаться таймаутом, истечением lease, HTTP status, отсутствием объекта в кэше или выводом модели. Только action-specific fresh observation/reconciliation по ADR-0047 может установить succeeded/failed/absence или retry safety. В контексте Goal неизвестный side effect должен быть разрешён до любого terminal outcome; после deadline retry запрещён даже если Action contract обычно допускает его.
+
+Допустимые переходы (неуказанные переходы запрещены):
 
 | From | To | Условие |
 |---|---|---|
-| draft | validating | authenticated submit; идемпотентный запрос |
+| draft | validating | authenticated submit; идемпотентная backend-команда |
 | validating | planning | schema, owner, scope и budgets валидны |
-| validating | unsupported / rejected | цель невыразима либо нарушает контракт |
-| planning | proposed | proposal полностью типизирован, ограничен и прошёл проверку |
-| planning | unsupported / rejected | нет подходящего Action либо нарушено ограничение |
-| proposed | awaiting_approval | committed Plan требует Approval |
-| proposed | ready | все Plans committed и Approval не требуется |
+| validating | unsupported / rejected | цель невыразима либо нарушает контракт; side effects отсутствуют |
+| planning | proposed | proposal полностью типизирован, ограничен и прошёл backend validation |
+| planning | unsupported / rejected | нет подходящего Action либо нарушено ограничение; side effects отсутствуют |
+| proposed | awaiting_approval | обычные Plans committed и требуют Approval |
+| proposed | ready | все обычные Plans committed и Approval не требуется |
 | awaiting_approval | ready | все точные Plan approvals действительны |
-| awaiting_approval | blocked / expired | отказ, отзыв, истечение или security fact mismatch |
-| ready | executing | явный разрешённый launch request либо допустимый trusted trigger |
-| executing | verifying | новых dispatch не будет; все child outcomes определены |
-| executing | blocked / cancel_requested / unknown / expired | соответствующее durable событие/условие |
-| verifying | succeeded / partially_succeeded / failed | все внешние outcomes определены и criteria оценены |
-| verifying | unknown | хотя бы один side effect остаётся неопределённым |
-| blocked | ready | только после устранения причины, повторной проверки и создания новых Plan/Approval при изменении security facts |
-| cancel_requested | cancelled / partially_succeeded / failed | все in-flight effects reconciled; агрегат соответствует доказанным результатам |
-| cancel_requested | unknown | хотя бы один in-flight effect не разрешён |
-| unknown | verifying | только после action-specific reconciliation всех unknown outcomes |
-| любой нетерминальный state | expired | deadline достигнут; in-flight effects остаются на reconciliation |
+| awaiting_approval | blocked | отказ/отзыв/expiry Approval, security fact mismatch или недоступность обязательного gate |
+| ready | executing | явный разрешённый launch request либо допустимый trusted trigger; все обычные gates перепроверены |
+| ready | blocked | перед launch обнаружен stale/denied/unavailable обязательный gate; dispatch не начат |
+| executing | verifying | новые dispatch закрыты; все child/step outcomes определены |
+| executing | blocked / cancel_requested / unknown / expired | соответствующее durable событие; уже отправленные side effects сохраняются |
+| blocked | ready | причина устранена; все ранее отправленные outcomes определены; свежая проверка и действительные Plan/Approval; при изменении Plan-bound facts — новые обычные Plan/Approval |
+| blocked | unknown | обнаружен хотя бы один unresolved side effect; dispatch запрещён, требуется reconciliation |
+| blocked | verifying | backend зафиксировал окончательный отказ от продолжения; все ранее отправленные side effects reconciled, дальнейший dispatch закрыт |
+| cancel_requested | verifying | все in-flight effects reconciled; новые dispatch запрещены |
+| cancel_requested | unknown | хотя бы один in-flight effect остаётся неопределённым |
+| unknown | blocked | reconciliation разрешила все unknown outcomes, но продолжение всё ещё запрещено; dispatch не возобновляется |
+| unknown | verifying | reconciliation разрешила все unknown outcomes и дальнейший dispatch не требуется/не разрешён |
+| expired | unknown | deadline уже закрыт; обнаружен unresolved side effect; reconciliation only |
+| expired | verifying | все отправленные side effects reconciled; deadline остаётся зафиксированным, dispatch запрещён |
+| verifying | succeeded / partially_succeeded / failed / cancelled | все side effects reconciled, обязательные criteria имеют окончательную оценку; агрегат соответствует доказанным результатам |
+| verifying | unknown | хотя бы один side effect outcome снова стал неопределённым при reconciliation |
 
-**succeeded**, **partially_succeeded**, **failed**, **cancelled**, **expired**, **unsupported** и **rejected** — terminal для данной версии Goal. Повторный запуск после terminal outcome создаёт новый Goal и не сбрасывает аудит/расходы предыдущего.
+succeeded, partially_succeeded, failed, cancelled, unsupported и rejected — terminal для данной версии Goal. blocked, cancel_requested, unknown и expired — nonterminal. expired означает закрытый dispatch с продолжающейся reconciliation, а не окончательный outcome. Terminal transition запрещён при любом unresolved/in-flight side effect; unresolved обязательный verifier/criterion также не может быть объявлен failed или succeeded и оставляет Goal в verifying. Повторный запуск после terminal outcome создаёт новый Goal и не сбрасывает аудит/расходы предыдущего.
+
+Состояние Goal expired не меняет семантику Run expired из ADR-0046: Run expiry до dispatch остаётся Run-level terminal outcome по действующему контракту; уже отправленный Step/Run следует существующим unknown/reconciliation transitions. Goal-level deadline никогда не переписывает Run/Step state и не отменяет dispatch, уже прошедший durable boundary.
 
 ### 4. Planner и строгая граница Action Catalog
 
@@ -196,26 +215,30 @@ AI/Intelligence не может:
 
 Backend не доверяет AI-выходу как authority: он повторно валидирует каждый ID/version, input, target, owner, budget и security fact. Секреты и credential material не передаются модели и не сохраняются в Goal/Proposal/Plan/Run/Evidence/Audit.
 
-### 9. Семантика отказов и остановки
+### 9. Семантика отказов, deadline и reconciliation
 
 | Условие | Обязательное поведение |
 |---|---|
-| Goal не выражается зарегистрированным Catalog | unsupported + объяснимый отказ или read-only рекомендация |
+| Goal не выражается зарегистрированным Catalog | unsupported + объяснимый отказ или read-only рекомендация; без Plan/dispatch |
 | Неоднозначный/неразрешимый target, ownership или tenant | отказ; никаких догадок и расширения scope |
-| Неизвестная Operation/Action/version/schema | reject proposal |
-| Input не проходит strict typed validation | reject proposal; не исправлять молча |
-| Превышен любой hard budget/blast-radius limit | reject до dispatch; не обрезать список |
-| Policy/authorization/grant/delegation/identity/credential/Approval отсутствуют, stale или недоступны | blocked/denied; fail closed |
+| Неизвестная Operation/Action/version/schema | reject Proposal до Plan Commit |
+| Input не проходит strict typed validation | reject Proposal; не исправлять молча |
+| Превышен любой hard ceiling/blast-radius limit | reject до dispatch; не обрезать список и не повышать лимит |
+| Policy/authorization/grant/delegation/identity/credential/Approval отсутствуют, stale или недоступны | blocked/denied; fail closed; resume только backend-командой после свежей проверки |
 | Production allowlist/adapter отсутствует | Step blocked обычным Engine до adapter invocation |
-| Planner timeout или cost неизвестен | proposal не принимается; mutating execution запрещён |
+| Planner timeout или cost неизвестен | Proposal не принимается; mutating execution запрещён |
 | Dependency gate не выполнен или child outcome unknown | следующие зависимые waves не запускаются |
-| Timeout/lost response/crash после возможного dispatch | unknown + action-specific reconciliation; не blind retry |
-| Verification не доказала postcondition | criterion unresolved; Goal не succeeded |
-| Cancellation/deadline | остановить новые dispatch; уже отправленное reconciled |
-| Partial completion | partially_succeeded только после разрешения всех unknown outcomes |
-| Prompt injection или попытка privilege/scope escalation | считать недоверенными данными, продолжить только при валидном исходном контракте; иначе отказ |
+| Timeout/lost response/crash после возможного dispatch | unknown + action-specific reconciliation; не blind retry и не failed/cancelled по таймауту |
+| Verification не доказала postcondition | criterion остаётся unresolved; Goal не succeeded и не failed до окончательной оценки |
+| Окончательный отказ продолжать из blocked | backend закрывает дальнейший dispatch; verifying/terminal outcome допустим только после reconciliation всех ранее отправленных side effects |
+| Deadline достигнут | атомарно закрыть новые reservations/claims/dispatch; сохранить deadline flag; in-flight side effects не отменять, не переименовывать в failed/cancelled |
+| Deadline + unresolved side effect | expired/unknown остаётся nonterminal; reconciliation only; неизвестные reservations/budgets удерживаются |
+| Deadline + все side effects reconciled | expired → verifying; оценить criteria; итог succeeded/partially_succeeded/failed только по evidence |
+| Cancellation | запретить новые dispatch; уже отправленные requests reconciled; cancelled/partial/failure только без unresolved outcomes |
+| Partial completion | partially_succeeded только после разрешения всех unknown outcomes и окончательной оценки обязательных criteria |
+| Prompt injection или попытка privilege/scope escalation | считать недоверенными данными; никаких permission/policy/approval/dispatch изменений; продолжать только по исходному валидному контракту, иначе отказ |
 
-Отказ должен иметь стабильный machine-readable reason code и безопасные диагностические references. Клиент не принимает решения по тексту ошибки. Никакая ошибка Planner не должна переводить Goal в состояние, допускающее side effect.
+Отказ содержит стабильный machine-readable reason code и безопасные diagnostic references. Клиент не принимает решений по тексту ошибки. Любая команда изменения Goal state — backend-owned, атомарная и version-checked; ошибки Planner или клиента не могут перевести Goal в состояние, допускающее side effect. Deadline/cancellation меняют право на будущий dispatch, но не утверждают, что внешний запрос остановлен.
 
 ### 10. Совместимость и не-цели
 
@@ -244,22 +267,26 @@ Backend не доверяет AI-выходу как authority: он повто�
 ADR может быть переведён из Proposed в Accepted только после review и подтверждения всех пунктов:
 
 1. **Domain separation:** на архитектурной схеме и в API contracts Goal, Proposal, Catalog, Plan, Approval, Run и Parent/Child Run имеют раздельные роли; Goal ID не принимается ни одним authorization/dispatch API как разрешение.
-2. **Typed catalog only:** любой proposal содержит только зарегистрированные immutable Operation/Action ID/version; strict schema и canonical input validation обязательны; неизвестный Action/version и arbitrary payload всегда отклоняются.
+2. **Typed catalog only:** любой Proposal содержит только зарегистрированные immutable Operation/Action ID/version; strict schema и canonical input validation обязательны; неизвестный Action/version и arbitrary payload всегда отклоняются.
 3. **Immutable result/scope:** desired outcome, target snapshot, constraints, budgets и success criteria нормализованы и фиксируются; изменения требуют нового Goal/Proposal/Plan/Approval.
-4. **Hard budgets:** все ceilings из §2 enforced backend-ом до commit и повторно перед dispatch; есть тесты ровно на границе и на превышение каждого лимита, включая nested/decomposed и cross-cluster aggregation.
-5. **Blast radius:** target/cluster/team/risk/cost constraints пересекаются по наиболее строгому правилу; невозможно расширить scope через selector, child, retry, replan, duplicate request или parent delegation.
-6. **No privileged path:** все mutating child Plans проходят обычные Plan Commit, revision consistency, Approval, actor permission, grants/delegations, ownership, identity, Kubernetes RBAC, policy, allowlist, Critical Audit и Engine SecurityGate.
-7. **AI boundary:** threat-model tests подтверждают, что prompt injection из Goal, annotations, logs, evidence и tool output не выдаёт grants, не меняет policy/ownership/risk, не подтверждает Approval и не вызывает arbitrary execution.
-8. **Unsupported goals:** неподдерживаемые, неоднозначные и неполные цели возвращают explicit unsupported/rejected outcome или read-only recommendation; не создаётся mutating proposal.
-9. **Parent/Child isolation:** cross-cluster tests подтверждают отдельные Plans/Approvals/identities/credentials/delegations, parent fence/cancellation ordering, idempotent child reservations и per-child partial/unknown aggregation.
-10. **Verification semantics:** для каждого обязательного criterion существует versioned verifier/postcondition mapping; stale/cache/model-generated evidence не может привести к succeeded.
-11. **Failure/recovery:** failure-injection tests охватывают budget exhaustion, planner crash, ambiguous CreateRun, lost dispatch response, process restart, lease expiry, cancellation race, unavailable verifier и audit ambiguity; нет blind retry/automatic compensation.
-12. **Mode enforcement:** Observe не dispatch-ит mutations; Assisted требует явного user request и обычных approvals; Autonomous требует всех отдельно принятых trigger/policy/budget/kill-switch/action gates и не может быть выбран AI.
-13. **Empty allowlist preservation:** принятие ADR и наличие proposal не изменяют production allowlist; пока конкретный Action не прошёл отдельный action-specific review, production adapter invocation невозможен.
-14. **Operational evidence:** audit, logs и user-visible outcome показывают goal/plan/run correlation, safe reason codes, per-target/per-child result и evidence references без credentials/secrets.
-15. **No implementation by ADR acceptance:** до отдельного решения о начале реализации отсутствуют Goal runtime, Goal RPC, persistence, scheduler, adapters и production registrations.
+4. **Ceilings evidence:** для каждого предварительного числового значения §2 представлен источник подтверждения: существующий ADR/конфигурация Run Engine, измерение supported File/PostgreSQL backend, coordinator capacity или воспроизводимый benchmark. Проверены граничное значение и значение +1. Для Teams/Clusters/targets/Parent/Child доказано, что лимит не конфликтует с ownership/delegation, cross-cluster isolation, wave gates и blast-radius policy. Для Operation/Action/Step/depth/concurrency — с durable manifest, repository capacity, leases/fencing и worker limits. Для planner/deadline/cost — с измерениями, timeout semantics и калиброванными catalog costs. Неподтверждённое значение блокирует Accepted; Goal не может сам менять его.
+5. **Limit intersection:** backend применяет минимум системного ceiling и каждого более строгого Action/Operation/Org/Team/Cluster/Target Group/policy/Run Engine limit; scope вычисляется как пересечение. Никакой actor/AI/Plan/Goal не может расширить лимит. Невозможность проверить предел блокирует dispatch.
+6. **Blast radius:** невозможно расширить scope через selector, child, retry, replan, duplicate request или parent delegation; все targets зафиксированы exact UID snapshot.
+7. **No privileged path:** все mutating child Plans проходят обычные Plan Commit, revision consistency, Approval, actor permission, grants/delegations, ownership, identity, Kubernetes RBAC, policy, allowlist, Critical Audit и Engine SecurityGate.
+8. **AI boundary:** threat-model tests подтверждают, что prompt injection из Goal, annotations, logs, evidence и tool output не выдаёт grants, не меняет policy/ownership/risk, не подтверждает Approval и не вызывает arbitrary execution.
+9. **Unsupported goals:** неподдерживаемые, неоднозначные и неполные цели возвращают explicit unsupported/rejected outcome или read-only recommendation; не создаётся mutating Proposal.
+10. **Parent/Child isolation:** cross-cluster tests подтверждают отдельные Plans/Approvals/identities/credentials/delegations, parent fence/cancellation ordering, idempotent child reservations и per-child partial/unknown aggregation; подтверждён proposed child cap.
+11. **Blocked state machine:** tests проверяют resume только backend-командой с expected version; stale/duplicate/conflicting commands отклоняются; неизменённый Plan сохраняет только действительные approvals, изменённые Plan-bound facts требуют нового Plan и Approval; отказ продолжать закрывает dispatch и не создаёт terminal state при unresolved side effects.
+12. **Deadline/expired:** tests покрывают deadline до dispatch, гонку deadline с reservation/claim/dispatch, deadline после durable dispatch boundary, потерю ответа, restart и повторное reconciliation. Deadline запрещает новые dispatch, не отменяет in-flight requests, не превращает unknown в failed/cancelled, не освобождает held/unknown budget и не разрешает retry. expired остаётся nonterminal до reconciliation; после неё terminal outcome вычисляется по fresh evidence.
+13. **Verification semantics:** для каждого обязательного criterion существует versioned verifier/postcondition mapping; stale/cache/model-generated evidence не может привести к succeeded; unresolved verifier не превращается в failed.
+14. **Terminal-state safety:** для всех переходов к succeeded/partially_succeeded/failed/cancelled проверяется отсутствие in-flight/unresolved side effects; unknown не может маскироваться под terminal outcome.
+15. **Failure/recovery:** failure-injection tests охватывают budget exhaustion, planner crash, ambiguous CreateRun, lost dispatch response, process restart, lease expiry, cancellation race, unavailable verifier и audit ambiguity; нет blind retry/automatic compensation.
+16. **Mode enforcement:** Observe не dispatch-ит mutations; Assisted требует явного user request и обычных approvals; Autonomous требует всех отдельно принятых trigger/policy/budget/kill-switch/action gates и не может быть выбран AI.
+17. **Empty allowlist preservation:** принятие ADR и наличие Proposal не изменяют production allowlist; пока конкретный Action не прошёл отдельный action-specific review, production adapter invocation невозможен.
+18. **Operational evidence:** audit, logs и user-visible outcome показывают goal/plan/run correlation, safe reason codes, per-target/per-child result и evidence references без credentials/secrets.
+19. **No implementation by ADR acceptance:** до отдельного решения о начале реализации отсутствуют Goal runtime, Goal RPC, persistence, scheduler, adapters и production registrations.
 
-Каждый acceptance criterion должен иметь ссылку на архитектурный review artifact или тестовый план; при будущей реализации — на точный commit и проверку. Документационное принятие само по себе не считается реализацией.
+Каждый acceptance criterion должен иметь ссылку на архитектурный review artifact или тестовый план; при будущей реализации — на точный commit и проверку. Пункты 4–5 являются блокирующими для Accepted: числовые ceilings не считаются подтверждёнными только потому, что они записаны в таблице. Документационное принятие само по себе не считается реализацией.
 
 ## Последствия
 
