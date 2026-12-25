@@ -1,6 +1,6 @@
 # ADR-0051: Goal-based Operations и границы AI/Intelligence
 
-- Статус: Proposed
+- Статус: Accepted
 - Дата: 2026-12-25
 - Связано: ADR-0024, ADR-0025, ADR-0031…0034, ADR-0039…0048, ADR-0052…0057, ADR-0062, ADR-0068, ADR-0071…0074; Kubron Platform Architecture Roadmap
 
@@ -332,4 +332,4 @@ Runtime tests, benchmark results и implementation evidence привязываю
 - Требуются backend-owned validation/budget enforcement, versioned criterion-to-postcondition mapping, отдельная Goal state machine и threat-model/failure-injection tests до запуска реализации.
 - Unsupported goals становятся нормальным ожидаемым исходом, а не поводом для генерации приблизительной мутации.
 - Goal success становится доказуемым агрегатом verified postconditions, а не оценкой AI.
-- Этот ADR остаётся Proposed до формального архитектурного review. Он не разрешает реализацию Goal runtime и не меняет статус других ADR.
+- Этот ADR принят после формального архитектурного review. Принятие фиксирует архитектурные границы Goal-based Operations, но не разрешает реализацию Goal runtime, не меняет статус других ADR и не включает production execution.
