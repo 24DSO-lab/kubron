@@ -43,12 +43,12 @@ type ApprovalEvidence struct {
 	OccurredAt time.Time `json:"occurredAt"`
 }
 type ParentEvidence struct {
-	PlanID      string             `json:"planId"`
-	RunID       string             `json:"runId"`
-	PlanAuditID string             `json:"planAuditId"`
-	Approvals   []ApprovalEvidence `json:"approvals"`
-	StepAuditIDs []string `json:"stepAuditIds"`
-	NextAuditCursor string `json:"nextAuditCursor,omitempty"`
+	PlanID          string             `json:"planId"`
+	RunID           string             `json:"runId"`
+	PlanAuditID     string             `json:"planAuditId"`
+	Approvals       []ApprovalEvidence `json:"approvals"`
+	StepAuditIDs    []string           `json:"stepAuditIds"`
+	NextAuditCursor string             `json:"nextAuditCursor,omitempty"`
 }
 type ParentEvidenceResult struct {
 	Result   string          `json:"result"`
@@ -146,7 +146,10 @@ func (b *Bridge) GetParentEvidence(parentID, slot, cursor string) (ParentEvidenc
 		}
 	}
 	for _, id := range reply.StepAuditIDs {
-		if !validParentID(id) { out.Result = ResultUnavailable; return out, nil }
+		if !validParentID(id) {
+			out.Result = ResultUnavailable
+			return out, nil
+		}
 	}
 	return ParentEvidenceResult{Result: ResultOK, Evidence: &reply}, nil
 }

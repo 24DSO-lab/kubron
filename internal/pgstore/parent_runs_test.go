@@ -16,6 +16,41 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
+func TestParentObservationListScopedPagination(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("parent-list-key"))
+	repo, err := s.ParentRunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, _, _ := insertRunFixture(t, s)
+	base := testParentSnapshot(t, team)
+	ctx := context.Background()
+	for _, id := range []orchestration.ParentID{"parent-a", "parent-b"} {
+		p, err := orchestration.NewParent(id, base.Owner, orchestration.IdempotencyKey(id), base.Manifest, base.CreatedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = repo.Create(ctx, orchestration.CreateCommand{Parent: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := repo.ListParents(ctx, base.Owner, "", 1)
+	if err != nil || len(page) != 1 || page[0].ID != "parent-a" {
+		t.Fatalf("first: %+v %v", page, err)
+	}
+	page, err = repo.ListParents(ctx, base.Owner, "parent-a", 2)
+	if err != nil || len(page) != 1 || page[0].ID != "parent-b" {
+		t.Fatalf("second: %+v %v", page, err)
+	}
+	other := base.Owner
+	other.TeamID = "other-team"
+	page, err = repo.ListParents(ctx, other, "", 2)
+	if err != nil || len(page) != 0 {
+		t.Fatalf("other owner: %+v %v", page, err)
+	}
+}
+
 func TestParentWaveConcurrentReservationsAndTakeover(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("parent-wave-key"))

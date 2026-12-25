@@ -96,6 +96,59 @@ func TestDurableCreateIdempotencyAndFencedChildBind(t *testing.T) {
 	}
 }
 
+func TestListParentsIsOwnerScopedAndPaginated(t *testing.T) {
+	root := t.TempDir()
+	lock, err := fileprocesslock.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	coord, err := revisioncoord.OpenFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWithLock(root, coord, lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := parent(t)
+	ctx := context.Background()
+	other := base.Owner
+	other.TeamID = "other-team"
+	// The fixture uses an organization scope. A second organization remains isolated.
+	if other.Validate() != nil {
+		other = base.Owner
+		other.OrganizationID = "other-org"
+	}
+	for _, item := range []struct {
+		id    orchestration.ParentID
+		owner run.OwnerScope
+	}{
+		{"parent-a", base.Owner}, {"parent-b", base.Owner}, {"parent-secret", other},
+	} {
+		manifest := base.Manifest
+		manifest.Slots = append([]orchestration.Slot(nil), manifest.Slots...)
+		for i := range manifest.Slots {
+			manifest.Slots[i].Owner = item.owner
+		}
+		p, err := orchestration.NewParent(item.id, item.owner, orchestration.IdempotencyKey(item.id), manifest, base.CreatedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = s.Create(ctx, orchestration.CreateCommand{Parent: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := s.ListParents(ctx, base.Owner, "", 1)
+	if err != nil || len(first) != 1 || first[0].ID != "parent-a" {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	second, err := s.ListParents(ctx, base.Owner, first[0].ID, 2)
+	if err != nil || len(second) != 1 || second[0].ID != "parent-b" {
+		t.Fatalf("second: %+v %v", second, err)
+	}
+}
+
 func parent(t *testing.T) orchestration.ParentSnapshot {
 	t.Helper()
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-a"}

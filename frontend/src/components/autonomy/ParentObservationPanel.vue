@@ -43,7 +43,7 @@
       <h4>{{ $t('parentObservation.steps') }} · {{ stepRun }}</h4>
       <ul class="rows">
         <li v-for="s in steps" :key="s.stepId">
-          #{{ s.ordinal }} {{ s.actionId }} · {{ $t('remoteServer.runs.stepState.' + s.state) }}
+          #{{ s.ordinal }} {{ s.actionId }} · {{ $t(`remoteServer.runs.stepState.${s.state}`) }}
         </li>
       </ul>
       <button v-if="stepCursor" class="btn btn-secondary" :disabled="busy" @click="showSteps(stepRun, stepCursor)">
@@ -64,7 +64,7 @@
       </dl>
       <ul id="parent-approvals" class="rows">
         <li v-for="a in evidence.approvals" :key="a.id">
-          {{ $t('parentObservation.approval') }} {{ a.id }} · {{ $t('parentObservation.decision.' + a.decision) }}
+          {{ $t('parentObservation.approval') }} {{ a.id }} · {{ $t(`parentObservation.decision.${a.decision}`) }}
           <p><a href="#parent-audit">{{ $t('parentObservation.audit') }} {{ a.auditId }}</a></p>
         </li>
       </ul>
@@ -103,7 +103,7 @@ const failed = ref(false)
 let alive = true
 
 function stateText(state?: string) {
-  return t('parentObservation.state.' + (state || 'restricted'))
+  return t(`parentObservation.state.${state || 'restricted'}`)
 }
 function clearSelection() {
   selectedParent.value = ''
@@ -168,7 +168,8 @@ function showEvidence(slot: string, cursor = '') {
     const r = await parentObservation.evidence(selectedParent.value, slot, cursor)
     if (!alive || r.result !== 'ok' || !r.evidence) throw new Error()
     evidence.value = cursor && evidence.value
-      ? { ...r.evidence, stepAuditIds: [...evidence.value.stepAuditIds, ...r.evidence.stepAuditIds] }
+      ? { ...r.evidence, approvals: [...evidence.value.approvals, ...r.evidence.approvals],
+          stepAuditIds: [...evidence.value.stepAuditIds, ...r.evidence.stepAuditIds] }
       : r.evidence
     evidenceSlot.value = slot
     stepRun.value = ''

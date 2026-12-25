@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Разделы управления, которые не зависят от кластера: открываются и без подключения к нему. */
-export type ManagementViewId = 'teams' | 'users' | 'audit'
+export type ManagementViewId = 'teams' | 'users' | 'audit' | 'parent-observation'
 
 export interface ManagementView {
   view: ManagementViewId
@@ -15,14 +15,15 @@ export interface ManagementView {
  * Нужен экрану без кластеров: новый администратор организации должен суметь создать команду и добавить
  * кластер, а боковое меню появляется только после подключения к кластеру.
  */
-export function managementViews(access: { teams: boolean; users: boolean; audit: boolean }): ManagementView[] {
+export function managementViews(access: { teams: boolean; users: boolean; audit: boolean; parentObservation?: boolean }): ManagementView[] {
   const out: ManagementView[] = []
   if (access.teams) out.push({ view: 'teams', labelKey: 'nav.teams' })
   if (access.users) out.push({ view: 'users', labelKey: 'nav.users' })
   if (access.audit) out.push({ view: 'audit', labelKey: 'nav.audit' })
+  if (access.parentObservation) out.push({ view: 'parent-observation', labelKey: 'parentObservation.title' })
   return out
 }
 
 export function isManagementView(view: string): view is ManagementViewId {
-  return view === 'teams' || view === 'users' || view === 'audit'
+  return view === 'teams' || view === 'users' || view === 'audit' || view === 'parent-observation'
 }

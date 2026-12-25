@@ -27,7 +27,7 @@ type parentObservationRepository interface {
 
 type parentEvidenceReader interface {
 	GetPlan(context.Context, plan.OwnerScope, string) (plan.Plan, error)
-	ListApprovals(context.Context, plan.OwnerScope, string) ([]plan.ApprovalEvent, error)
+	ListApprovalsPage(context.Context, plan.OwnerScope, string, string, int) ([]plan.ApprovalEvent, string, error)
 }
 
 type parentView struct {
@@ -295,7 +295,12 @@ func (h *HTTPHandler) listParents(w http.ResponseWriter, r *http.Request, actor 
 
 func (h *HTTPHandler) parentChildren(w http.ResponseWriter, r *http.Request, actor autonomy.Actor, p orchestration.ParentSnapshot) {
 	limit, raw, ok := parseParentPage(r, 100)
-	scope := "children:" + string(p.ID) + ":" + runOwnerScopeDigest([]run.OwnerScope{p.Owner})
+	owners, err := h.access.visibleRunOwners(r.Context(), actor)
+	if err != nil {
+		writeParentError(w, err)
+		return
+	}
+	scope := "children:" + string(p.ID) + ":" + runOwnerScopeDigest([]run.OwnerScope{p.Owner}) + ":" + runOwnerScopeDigest(owners)
 	after := ""
 	if ok && raw != "" {
 		c, valid := decodeParentCursor(raw, scope)
@@ -386,6 +391,14 @@ type evidenceView struct {
 	StepAuditIDs    []string           `json:"stepAuditIds"`
 	NextAuditCursor string             `json:"nextAuditCursor,omitempty"`
 }
+
+type evidenceCursor struct {
+	Scope         string `json:"scope"`
+	ApprovalAfter string `json:"approvalAfter"`
+	StepAfter     string `json:"stepAfter"`
+	ApprovalsDone bool   `json:"approvalsDone"`
+	StepsDone     bool   `json:"stepsDone"`
+}
 type approvalEvidence struct {
 	ID         string                `json:"id"`
 	Decision   plan.ApprovalDecision `json:"decision"`
@@ -422,8 +435,27 @@ func (h *HTTPHandler) parentEvidence(w http.ResponseWriter, r *http.Request, act
 				writeParentError(w, run.ErrUnavailable)
 				return
 			}
-			approvals, err := h.plans.ListApprovals(r.Context(), slot.Owner, pl.ID)
-			if err != nil || len(approvals) > 100 {
+			scope := string(p.ID) + ":" + string(slot.ID) + ":" + string(child.ID()) + ":" + runOwnerScopeDigest([]run.OwnerScope{slot.Owner})
+			page := evidenceCursor{Scope: scope}
+			if raw := r.URL.Query().Get("cursor"); raw != "" {
+				if len(raw) > 1024 {
+					writeAPIError(w, 400, "bad_request", "Invalid page")
+					return
+				}
+				b, err := base64.RawURLEncoding.DecodeString(raw)
+				if err != nil || json.Unmarshal(b, &page) != nil || page.Scope != scope ||
+					(page.ApprovalAfter != "" && !identity.ValidID(page.ApprovalAfter)) ||
+					(page.StepAfter != "" && !identity.ValidID(page.StepAfter)) {
+					writeAPIError(w, 400, "bad_request", "Invalid page")
+					return
+				}
+			}
+			var approvals []plan.ApprovalEvent
+			var approvalNext string
+			if !page.ApprovalsDone {
+				approvals, approvalNext, err = h.plans.ListApprovalsPage(r.Context(), slot.Owner, pl.ID, page.ApprovalAfter, 50)
+			}
+			if err != nil || len(approvals) > 50 {
 				writeParentError(w, run.ErrUnavailable)
 				return
 			}
@@ -435,20 +467,11 @@ func (h *HTTPHandler) parentEvidence(w http.ResponseWriter, r *http.Request, act
 				}
 				out.Approvals = append(out.Approvals, approvalEvidence{a.ID, a.Decision, a.AuditEventID, a.OccurredAt})
 			}
-			var cursor run.PageCursor
-			if raw := r.URL.Query().Get("cursor"); raw != "" {
-				if len(raw) > 1024 {
-					writeAPIError(w, 400, "bad_request", "Invalid page")
-					return
-				}
-				c, err := decodeRunPageCursor(raw, false)
-				if err != nil {
-					writeAPIError(w, 400, "bad_request", "Invalid page")
-					return
-				}
-				cursor.ID = c.ID
+			var steps []run.Step
+			var next run.PageCursor
+			if !page.StepsDone {
+				steps, next, err = h.runs.ListSteps(r.Context(), slot.Owner, child.ID(), run.PageCursor{ID: page.StepAfter}, 50)
 			}
-			steps, next, err := h.runs.ListSteps(r.Context(), slot.Owner, child.ID(), cursor, 50)
 			if err != nil {
 				writeParentError(w, run.ErrUnavailable)
 				return
@@ -466,8 +489,13 @@ func (h *HTTPHandler) parentEvidence(w http.ResponseWriter, r *http.Request, act
 					out.StepAuditIDs = append(out.StepAuditIDs, id)
 				}
 			}
-			if next.ID != "" {
-				out.NextAuditCursor, _ = encodeRunPageCursor(runPageCursor{ID: next.ID})
+			if approvalNext != "" || next.ID != "" {
+				page.ApprovalsDone = approvalNext == ""
+				page.ApprovalAfter = approvalNext
+				page.StepsDone = next.ID == ""
+				page.StepAfter = next.ID
+				b, _ := json.Marshal(page)
+				out.NextAuditCursor = base64.RawURLEncoding.EncodeToString(b)
 			}
 			if !h.recheckParentAccess(r.Context(), actor, p.Owner, []run.OwnerScope{slot.Owner}) {
 				writeParentError(w, run.ErrNotFound)

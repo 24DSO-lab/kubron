@@ -64,7 +64,7 @@ describe('parent observation', () => {
     expect(wrapper.text()).toContain('audit-step')
     api.steps.mockResolvedValueOnce({ result: 'ok', items: [{ stepId: 's', ordinal: 1, actionId: 'scale', state: 'failed' }] })
     await click('run-a')
-    expect(api.steps).toHaveBeenCalledWith('run-a')
+    expect(api.steps).toHaveBeenCalledWith('run-a', '')
     expect(wrapper.text()).toContain('scale')
   })
 })
