@@ -33,3 +33,6 @@ immutable. Verification never invokes an adapter or performs compensation.
 PostgreSQL migration 0040 extends the existing Goal record guards and preserves
 prior records. Its down migration refuses rollback once verification history
 exists. The file store uses the same compare-and-swap boundary as planning.
+Migration 0041 checks the appended verification document and its outcome
+against the Goal state at the PostgreSQL boundary. The repository also
+validates the decision and evidence digests on reads and writes.
