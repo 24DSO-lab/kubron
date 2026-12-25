@@ -68,3 +68,36 @@ Permission никогда не выводится из Action Grant, Delegation,
 Любое невыполненное условие — отказ, ошибка чтения — «недоступно».
 
 Семантика `operate` для интерактивного пользователя не меняется: `AuthorizeLocalAction` и `validatePlanInitiatorAccess` остаются как есть, пользователь и `TeamPrincipal` субъектом записи быть не могут.
+
+### 4. Привязка к Plan
+
+Каждая использованная запись входит в `RevisionVector`: `{Domain: "local-permission", Ref: ID, Value: Revision}`. Набор таких элементов должен в точности покрывать требуемые пары (permission, cluster): недостающий или лишний элемент — отказ.
+
+Старые бинарные файлы безопасны при rolling upgrade: неизвестный домен vector они отклоняют, а Action с local permission отклоняют и без него. Digest существующих Plans не меняется; старый Plan без такого элемента не получает разрешение задним числом.
+
+### 5. Отзыв, срок и изменение scope
+
+Любая запись в таблицу продвигает Organization Revision Fence (row- и TRUNCATE-триггеры), поэтому выдача и отзыв делают устаревшими все Plans этой Organization — так же, как изменение Grant. Смена владельца кластера, удаление Team и изменение identity уже продвигают тот же fence.
+
+Линейная точка — dispatch boundary, который держит fence `FOR SHARE`. Отзыв, зафиксированный раньше, даёт отказ; отзыв, начатый позже, ждёт commit boundary и уже отправленный side effect не останавливает (та же семантика, что у Kill Switch в ADR-0073 §4).
+
+Истечение срока ничего не пишет и fence не двигает. Поэтому boundary обязан повторно проверить `ExpiresAt` по тому же `clock_timestamp()`, что и Time Window, то есть после всех ожиданий блокировок.
+
+Run и Step новых состояний не получают: отклонённый dispatch остаётся отказом, как при отзыве Grant.
+
+### 6. Изменения в точках enforcement
+
+| Точка | Изменение |
+| --- | --- |
+| Resolve | вместо безусловного отказа — проверка §3; найденные записи добавляются в vector между двумя чтениями fence |
+| Plan commit | проверка §3 и §4 в транзакции commit вместо `validateAutonomousLocalPermissions` |
+| Создание Run, SecurityGate, dispatch boundary | та же проверка внутри общих `ValidateForExecution` / `ValidateForExecutionTx` |
+| Конец dispatch boundary | новая проверка срока (§5) |
+
+### 7. Миграция
+
+Только добавление таблицы `local_permission_grants`: FK на `technical_identities`, уникальный индекс активной записи, CHECK согласованности документа, fence-триггеры. Существующие данные не переписываются. Down удаляет таблицу; после отката такие Plans не исполняются (§4).
+
+### 8. Аудит
+
+`local-permission.create` и `local-permission.revoke` идут через `Service.protect`: intent до записи, outcome после. Запись без `succeeded` непригодна.
