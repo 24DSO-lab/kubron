@@ -54,6 +54,9 @@ func TestParentRunRepositoryIdempotencyAndLeaseFencing(t *testing.T) {
 	if len(got.Links) != 1 || got.Links[0].RunID != childID {
 		t.Fatalf("unexpected persisted links: %#v", got.Links)
 	}
+	if _, err = s.pool.Exec(ctx, `TRUNCATE durable_parent_runs CASCADE`); pgCode(err) != "23514" {
+		t.Fatalf("parent evidence must survive truncate: %v", err)
+	}
 	// Independent transactions contend on the expired lease row.
 	results := make(chan error, 2)
 	for _, worker := range []string{"worker-b", "worker-c"} {

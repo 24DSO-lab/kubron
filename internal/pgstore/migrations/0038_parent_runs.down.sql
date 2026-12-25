@@ -7,3 +7,4 @@ DROP TABLE durable_parent_child_links;
 DROP TABLE durable_parent_runs;
 DROP FUNCTION kubron_parent_link_guard();
 DROP FUNCTION kubron_parent_run_guard();
+DROP FUNCTION kubron_parent_no_truncate();

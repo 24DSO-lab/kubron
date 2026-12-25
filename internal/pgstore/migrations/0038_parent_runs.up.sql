@@ -76,7 +76,18 @@ CREATE TRIGGER durable_parent_run_guard BEFORE UPDATE OR DELETE ON durable_paren
     FOR EACH ROW EXECUTE FUNCTION kubron_parent_run_guard();
 CREATE TRIGGER durable_parent_link_guard BEFORE UPDATE OR DELETE ON durable_parent_child_links
     FOR EACH ROW EXECUTE FUNCTION kubron_parent_link_guard();
+-- Empty tables may be reached by TRUNCATE ... CASCADE on a referenced tenant table.
+-- PostgreSQL holds an exclusive table lock while this trigger checks for evidence.
+CREATE FUNCTION kubron_parent_no_truncate() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE has_rows boolean;
+BEGIN
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I)', TG_TABLE_SCHEMA, TG_TABLE_NAME) INTO has_rows;
+    IF has_rows THEN
+        RAISE EXCEPTION 'TRUNCATE of parent evidence table % is forbidden', TG_TABLE_NAME USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END $$;
 CREATE TRIGGER durable_parent_run_no_truncate BEFORE TRUNCATE ON durable_parent_runs
-    FOR EACH STATEMENT EXECUTE FUNCTION kubron_forbid_truncate_evidence();
+    FOR EACH STATEMENT EXECUTE FUNCTION kubron_parent_no_truncate();
 CREATE TRIGGER durable_parent_link_no_truncate BEFORE TRUNCATE ON durable_parent_child_links
-    FOR EACH STATEMENT EXECUTE FUNCTION kubron_forbid_truncate_evidence();
+    FOR EACH STATEMENT EXECUTE FUNCTION kubron_parent_no_truncate();

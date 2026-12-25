@@ -42,7 +42,7 @@ func (r *ParentRunRepository) Create(ctx context.Context, c orchestration.Create
 	if err != nil {
 		return out, false, run.ErrUnavailable
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO durable_parent_runs(parent_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,idempotency_key,request_digest,manifest_digest,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12::jsonb) ON CONFLICT DO NOTHING`, string(p.ID), kind, org, team, key, string(p.RequestDigest), string(p.ManifestDigest), p.Version, p.CreatedAt, p.UpdatedAt, raw)
+	tag, err := tx.Exec(ctx, `INSERT INTO durable_parent_runs(parent_id,owner_kind,owner_org_id,owner_team_id,owner_scope_key,idempotency_key,request_digest,manifest_digest,version,created_at,updated_at,snapshot) VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12::jsonb) ON CONFLICT DO NOTHING`, string(p.ID), kind, org, team, key, string(p.IdempotencyKey), string(p.RequestDigest), string(p.ManifestDigest), p.Version, p.CreatedAt, p.UpdatedAt, raw)
 	if err != nil {
 		return out, false, run.ErrUnavailable
 	}
