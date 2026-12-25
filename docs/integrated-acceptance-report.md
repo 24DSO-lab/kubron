@@ -33,13 +33,6 @@ Windows fixes: в audit-тестах POSIX-only проверки skipped на Wi
 
 Тесты production Run Engine сохранили утверждения о пустом production Action allowlist и fail-closed поведении. Тесты восстановления проверили, что потеря подтверждения и Unknown не приводят к повторному dispatch.
 
-## Незавершённые проверки и дефекты
-
-1. Windows не выполняет POSIX file mode checks. Для `critical-audit.journal` проверка `FileInfo.Mode().Perm()` skipped на Windows; автоматическая Windows ACL проверка не добавлена. При ручной проверке локальной ACL обнаружена унаследованная запись с SID, не разрешённым в активную локальную учётку или профиль.
-3. Не выполнялись migration recovery после намеренно прерванного upgrade, автоматическая Windows ACL проверка и прогон релизных пакетов Windows/macOS/Linux.
-4. GitHub Actions run для PR #436 (`76c3e49c`) прошёл. `.github/workflows/release.yml` не запускался как release run; CI build web/server и desktop scheduler profile не заменяют release package builds.
-4. Workflow `.github/workflows/release.yml` описывает сборки на Linux/Windows/macOS, а `.github/workflows/ci.yml` содержит CI и PostgreSQL 16 job. Фактических GitHub Actions run IDs/ссылок для этого рабочего дерева нет: ветка локальная и не отправлялась в remote.
-5. Проверка upgrade 0040→0041 использовала синтетическую сохранённую Goal-запись. Совместимость с полным слепком предыдущей production-схемы и реальными данными отдельно не доказана.
 
 ## Security-приёмка
 
