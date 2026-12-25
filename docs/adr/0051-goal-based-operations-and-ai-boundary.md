@@ -101,7 +101,7 @@ ADR-0073 остаётся источником принятых общих budge
 | Состояние | Семантика |
 |---|---|
 | draft | Локально формируемое намерение; не является durable execution input |
-| validating | Backend проверяет структуру, owner, scope, criteria и hard ceilings |
+| validating | Backend проверяет структуру, owner, scope, criteria и применимый validated Capacity Profile |
 | planning | Строится ограниченный Goal Plan Proposal; side effects запрещены |
 | unsupported | Каталог не может выразить цель; допускается только read-only рекомендация или отказ; terminal до создания Plan/dispatch |
 | rejected | Goal нарушает schema, scope, constraints, budgets или security policy; terminal до создания Plan/dispatch |
@@ -246,7 +246,7 @@ Backend не доверяет AI-выходу как authority: он повто�
 | Неоднозначный/неразрешимый target, ownership или tenant | отказ; никаких догадок и расширения scope |
 | Неизвестная Operation/Action/version/schema | reject Proposal до Plan Commit |
 | Input не проходит strict typed validation | reject Proposal; не исправлять молча |
-| Превышен любой hard ceiling/blast-radius limit | reject до dispatch; не обрезать список и не повышать лимит |
+| Превышен любой предел Capacity Profile/blast-radius limit | reject до dispatch; не обрезать список и не повышать лимит |
 | Policy/authorization/grant/delegation/identity/credential/Approval отсутствуют, stale или недоступны | blocked/denied; fail closed; resume только backend-командой после свежей проверки |
 | Production allowlist/adapter отсутствует | Step blocked обычным Engine до adapter invocation |
 | Planner timeout или cost неизвестен | Proposal не принимается; mutating execution запрещён |
