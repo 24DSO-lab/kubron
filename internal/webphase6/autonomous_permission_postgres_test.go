@@ -247,6 +247,9 @@ func TestPostgresAutonomousReceiptRejectsRequiredLocalOperate(t *testing.T) {
 	connections := &autonomousPermissionConnections{connection: &k8s.ClusterConnection{DynamicClient: kube}}
 	objectReader, err := NewPlanBoundPrincipalTargetReader(PlanBoundPrincipalTargetReaderDeps{
 		Identities: identities, Credentials: broker, Broker: broker, Connections: connections,
+		BuildPlan: func(context.Context, credential.Broker, identity.PrincipalRef, string, string, uint64) (k8s.ConnPlan, error) {
+			return k8s.ConnPlan{}, nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("compose production Plan-bound target reader: %v", err)
@@ -323,7 +326,6 @@ func TestPostgresAutonomousReceiptRejectsRequiredLocalOperate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build verified ProcessingContext from PostgreSQL Receipt: %v", err)
 	}
-
 	var permanent *trigger.PermanentError
 	for attempt := 1; attempt <= 2; attempt++ {
 		handoff, processErr := processor.ProcessReceipt(ctx, processing)

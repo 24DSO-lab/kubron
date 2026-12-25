@@ -23,11 +23,14 @@ Lane E provides a bounded pending-receipt scanner and a fenced Worker loop. List
 
 Server-side Action candidates are selected only from the registered SourceType + EventType + EventVersion mapping. The mapping does not bypass the Action Catalog or Policy gates.
 
-## Remaining integration requirements
+## Production integration status
 
-- The caller that mutates a source must authorize a human administrator, append the matching Critical Audit intent, invoke the revision-fenced repository mutation, then append the outcome. The PostgreSQL method verifies the exact audit intent before changing source trust.
-- Lane E must register the handler only on the Web server and wire the same PostgreSQL Store's TriggerBackend as Registry and Inbox. A missing registry/inbox dependency must keep the endpoint unavailable.
-- Trigger Ingress schema is active as migration `0035_trigger_ingress`; its rollback refuses to remove provisioned sources or receipts.
-- The Lane E Worker is a scheduling/lease boundary only. The production `ReceiptProcessor` is not enabled until the frozen Autonomous Plan/Run composition and trusted target/facts resolvers are available.
-- The processor must call `ValidateProcessingContextTx` in the same transaction that persists the Plan, after Lane C advisory locks and before releasing the Organization fence/receipt locks.
-- A trusted owner/catalog and fresh Kubernetes target resolver are required. Lane A deliberately does not create Kubernetes clients or dispatch Actions. Events are signals, not desired-state documents: an older in-window event may only trigger a fresh target read and must never restore historical state.
+The Web server composes Trigger Ingress and the Inbox worker from one `pgstore.Store.TriggerBackend()` instance. The backend is passed as source Registry, durable Inbox and pending-receipt scanner. `/api/triggers` is registered only when PostgreSQL is configured and the complete autonomous processor plus dispatch evidence composition exists. The worker is added to the existing leader-locked jobs runner only under that same gate. An incomplete composition logs an observable disabled reason and leaves both ingress and processing disabled.
+
+The explicit `KUBRON_PHASE6_PROCESSOR_PRINCIPALS` Organization-to-ServicePrincipal map is required to build the processor. Source, principal, mapping, target ownership and current target facts are resolved from server-side PostgreSQL, identity, catalog and Kubernetes-backed services. Processing revalidates the immutable receipt context in the Plan commit transaction while holding the Organization revision fence and receipt/source/principal locks. The worker only requests the Plan/Run handoff through `AutonomousService`; it has no Runner or Action adapter capability.
+
+Migration `0035_trigger_ingress` is active, and rollback refuses to remove provisioned sources or receipts. The production Action allowlist remains empty. Under the current local permission contract, `kubernetes.deployment.scale@1` requires `operate`, so autonomous Plan creation rejects it before Plan, Draft or Run persistence. This is an intentional fail-closed gate pending separate adoption of ADR-0077 and implementation of the `LocalPermissionGrant` mechanism.
+
+Integration coverage includes signed ingress and validation failures, durable duplicate/conflicting receipt handling, source/principal revocation, expired lease takeover and stale fencing, processor replay/idempotency, Plan provenance checks, and the PostgreSQL end-to-end permission rejection. The acceptance report records which PostgreSQL tests were actually run for a given revision; a package pass without `KUBRON_TEST_DATABASE_URL` does not count as PostgreSQL integration evidence.
+
+Events remain signals, not desired-state documents: processing must resolve fresh current target facts and must never restore historical state from an event payload.
