@@ -102,6 +102,9 @@ func (s *CommittedChildPlans) checkScope(ctx context.Context, req ChildRunReques
 	if err != nil {
 		return err
 	}
+	// The currently supported Scale contract requires one object as well as one
+	// cluster. The same restriction is enforced by planidentity.Resolver,
+	// engine Kubernetes RBAC preflight and scale.Adapter.
 	if snap.Validate() != nil || snap.ID != p.Payload.Target.SnapshotRef ||
 		snap.GroupID != p.Payload.Target.TargetGroupID || snap.GroupRevision != p.Payload.Target.TargetGroupRevision ||
 		len(snap.Coverage) != 1 || len(snap.Owners) != 1 || len(snap.Targets) != 1 ||
@@ -139,6 +142,18 @@ func (s *CommittedChildPlans) ValidateChildPlan(ctx context.Context, req ChildRu
 		return run.ErrPlanMismatch
 	}
 	if err := s.validateBindings(ctx, req, p.Owner, p.Payload); err != nil {
+		return err
+	}
+	return s.Validator.ValidateForExecution(ctx, p.Owner, p)
+}
+
+// validatePrepared applies the same live checks to a newly committed Plan and
+// an idempotent preparation replay. It never updates the committed Plan.
+func (s *CommittedChildPlans) validatePrepared(ctx context.Context, req ChildRunRequest, p plan.Plan) error {
+	if err := s.checkScope(ctx, req, p); err != nil {
+		return err
+	}
+	if err := s.validatePayload(ctx, req, p.Owner, p.Payload); err != nil {
 		return err
 	}
 	return s.Validator.ValidateForExecution(ctx, p.Owner, p)

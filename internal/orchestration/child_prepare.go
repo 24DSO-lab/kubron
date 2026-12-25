@@ -71,6 +71,7 @@ func (s *ChildPlanPreparer) Prepare(ctx context.Context, actor plan.ActorRef, in
 		return plan.Plan{}, err
 	}
 	req := ChildRunRequest{ParentOwner: in.ParentOwner, ParentID: in.ParentID, ManifestDigest: parent.ManifestDigest, Slot: slot, IdempotencyKey: key}
+	draftID := "child-draft-" + string(key)
 	matches := func(payload plan.Payload) bool {
 		return payload.Provenance.Initiator == actor && payload.Target.SnapshotRef == in.SnapshotRef &&
 			payload.CatalogVersion == catalogVersion && reflect.DeepEqual(payload.Operation, op) &&
@@ -87,7 +88,23 @@ func (s *ChildPlanPreparer) Prepare(ctx context.Context, actor plan.ActorRef, in
 		if !matches(p.Payload) {
 			return plan.Plan{}, plan.ErrConflict
 		}
-		if err := s.Evidence.checkScope(ctx, req, p); err != nil {
+		// CommitDraft's replay path verifies the original audit intent and
+		// reconciles a missing outcome after a lost commit response.
+		draft, err := s.Plans.GetDraft(ctx, actor, slot.Owner, draftID)
+		if err != nil {
+			return plan.Plan{}, err
+		}
+		if !matches(draft.Payload) {
+			return plan.Plan{}, plan.ErrConflict
+		}
+		replayed, err := s.Plans.CommitDraft(ctx, actor, slot.Owner, draft.ID, draft.Revision, string(key))
+		if err != nil {
+			return plan.Plan{}, err
+		}
+		if replayed.ID != p.ID || replayed.Digest != p.Digest {
+			return plan.Plan{}, plan.ErrConflict
+		}
+		if err := s.Evidence.validatePrepared(ctx, req, p); err != nil {
 			return plan.Plan{}, err
 		}
 		return p, nil
@@ -95,7 +112,6 @@ func (s *ChildPlanPreparer) Prepare(ctx context.Context, actor plan.ActorRef, in
 	if !errors.Is(err, plan.ErrNotFound) {
 		return plan.Plan{}, err
 	}
-	draftID := "child-draft-" + string(key)
 	draft, err := s.Plans.GetDraft(ctx, actor, slot.Owner, draftID)
 	if errors.Is(err, plan.ErrNotFound) {
 		draft, err = s.Plans.CreateDraft(ctx, actor, slot.Owner, draftID, plan.Payload{
@@ -119,7 +135,7 @@ func (s *ChildPlanPreparer) Prepare(ctx context.Context, actor plan.ActorRef, in
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	if err := s.Evidence.checkScope(ctx, req, p); err != nil {
+	if err := s.Evidence.validatePrepared(ctx, req, p); err != nil {
 		return plan.Plan{}, err
 	}
 	return p, nil
