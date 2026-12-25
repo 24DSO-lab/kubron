@@ -106,11 +106,11 @@
     "budget": "预算和时间窗口",
     "runs": "自主 Run、步骤及其来源",
     "configurationWrites": "桌面端尚未提供策略、配置档案、绑定、触发器和控制项的写入操作。",
-    "teamScopes": "在服务器定义团队成员资格和所有者解析之前，无法查看团队配置和团队运行记录。"
+    "teamScopes": "团队运行记录和配置仅对该团队的有效成员可见。组织管理员不会自动继承团队可见权限。"
   },
   "runs": {
     "title": "自主运行",
-    "empty": "此组织暂无运行记录。",
+    "empty": "您有权访问的所有者范围内均没有运行记录。",
     "moreRuns": "加载更多运行",
     "viewSteps": "查看步骤",
     "plan": "计划",
@@ -189,18 +189,62 @@
     "periodNanoseconds": "周期（纳秒）",
     "impactContract": "影响契约",
     "fields": {
-      "kind": "类型", "organizationId": "组织 ID", "teamId": "团队 ID", "clusterId": "集群 ID",
-      "namespace": "命名空间", "workload": "工作负载", "workloadUid": "工作负载 UID", "objectUid": "对象 UID",
-      "actionId": "Action ID", "actionVersion": "Action 版本", "targetGroupId": "目标组 ID",
-      "id": "ID", "schemaVersion": "架构版本", "dimension": "维度", "limit": "限制", "window": "窗口",
-      "durationNanoseconds": "持续时间（纳秒）", "calendarUnit": "日历单位", "timeZone": "时区",
-      "policyReference": "Policy 引用", "profileReference": "Profile 引用", "days": "日期", "createdAt": "创建时间", "updatedAt": "更新时间"
+      "kind": "类型",
+      "organizationId": "组织 ID",
+      "teamId": "团队 ID",
+      "clusterId": "集群 ID",
+      "namespace": "命名空间",
+      "workload": "工作负载",
+      "workloadUid": "工作负载 UID",
+      "objectUid": "对象 UID",
+      "actionId": "Action ID",
+      "actionVersion": "Action 版本",
+      "targetGroupId": "目标组 ID",
+      "id": "ID",
+      "schemaVersion": "架构版本",
+      "dimension": "维度",
+      "limit": "限制",
+      "window": "窗口",
+      "durationNanoseconds": "持续时间（纳秒）",
+      "calendarUnit": "日历单位",
+      "timeZone": "时区",
+      "policyReference": "Policy 引用",
+      "profileReference": "Profile 引用",
+      "days": "日期",
+      "createdAt": "创建时间",
+      "updatedAt": "更新时间"
     },
-    "scopeKind": { "organization": "组织", "cluster": "集群", "namespace": "命名空间", "workload": "工作负载", "object": "对象", "action": "Action", "target_group": "目标组" },
-    "ownerKind": { "organization": "组织所有者", "team": "团队所有者" },
-    "budgetDimension": { "runs_per_window": "窗口内运行数", "action_attempts_per_window": "窗口内 Action 尝试数", "concurrent_runs": "并发运行数", "unique_targets_per_window": "窗口内唯一目标数", "blast_radius": "影响范围", "minimum_interval": "最小间隔" },
-    "budgetWindow": { "none": "无窗口", "fixed": "固定时长", "calendar": "日历窗口" },
-    "calendarUnit": { "day": "日", "week": "周", "month": "月" },
+    "scopeKind": {
+      "organization": "组织",
+      "cluster": "集群",
+      "namespace": "命名空间",
+      "workload": "工作负载",
+      "object": "对象",
+      "action": "Action",
+      "target_group": "目标组"
+    },
+    "ownerKind": {
+      "organization": "组织所有者",
+      "team": "团队所有者"
+    },
+    "budgetDimension": {
+      "runs_per_window": "窗口内运行数",
+      "action_attempts_per_window": "窗口内 Action 尝试数",
+      "concurrent_runs": "并发运行数",
+      "unique_targets_per_window": "窗口内唯一目标数",
+      "blast_radius": "影响范围",
+      "minimum_interval": "最小间隔"
+    },
+    "budgetWindow": {
+      "none": "无窗口",
+      "fixed": "固定时长",
+      "calendar": "日历窗口"
+    },
+    "calendarUnit": {
+      "day": "日",
+      "week": "周",
+      "month": "月"
+    },
     "lifecycle": {
       "active": "活动",
       "deactivated": "已停用"
@@ -225,6 +269,24 @@
     "crossMidnight": {
       "none": "不允许",
       "allow": "允许"
-    }
+    },
+    "writeNotice": "可以编辑组织拥有的策略、配置档案和绑定。每次更改均由服务器检查权限和版本。",
+    "createPolicy": "新建策略",
+    "createProfile": "新建配置档案",
+    "createBinding": "新建绑定",
+    "edit": "编辑",
+    "deactivate": "停用",
+    "editTitle": "编辑{resource}",
+    "createTitle": "创建{resource}",
+    "editorHelp": "仅编辑显示的字段。请输入有效 JSON；所有者、生命周期、来源和版本由服务器控制。",
+    "editorLabel": "配置 JSON",
+    "save": "保存更改",
+    "cancel": "取消",
+    "conflict": "服务器上的配置已更改。请重新加载最新版本并重新应用更改。",
+    "unknownOutcome": "保存结果未知。请重试完全相同的命令；解决前不要创建新命令。",
+    "saveFailed": "服务器拒绝了更改。请检查配置和权限。",
+    "invalidJson": "编辑器中的 JSON 无效。",
+    "confirmDeactivate": "确定停用此配置项吗？此更改无法自动撤销。",
+    "unrestricted": "未设置额外允许列表"
   }
 }

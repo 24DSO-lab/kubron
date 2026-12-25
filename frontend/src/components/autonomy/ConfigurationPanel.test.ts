@@ -60,4 +60,35 @@ describe('ConfigurationPanel', () => {
     expect(callServer).toHaveBeenCalledWith('GetAutonomyConfiguration', false)
     wrapper.unmount()
   })
+  it('creates an Organization-owned Policy through the authenticated bridge', async () => {
+    callServer.mockImplementation((method: string) => Promise.resolve(method === 'GetAutonomyConfiguration' ? config : { result: 'ok', resource: 'policy', id: 'policy-new', revision: 1 }))
+    const wrapper = mount(ConfigurationPanel, { global: { mocks: { $t: (key: string) => key } } })
+    await flushPromises()
+    const create = wrapper.findAll('button').find(button => button.text() === 'remoteServer.configuration.createPolicy')
+    expect(create).toBeDefined()
+    await create!.trigger('click')
+    await wrapper.find('textarea').setValue(JSON.stringify({
+      scope: { kind: 'organization', organizationId: 'org-1' },
+      constraints: { modeCeiling: 'observe', allowedActions: null, deniedActions: [], maxRisk: 100, requiredApprovals: [], budgets: [], budgetRules: [], allowedTimeWindows: [], timeWindowRules: [], requireVerification: false, requireRecovery: false, requireAudit: false },
+    }))
+    const save = wrapper.findAll('button').find(button => button.text() === 'remoteServer.configuration.save')
+    await save!.trigger('click')
+    await flushPromises()
+    expect(callServer).toHaveBeenCalledWith('MutateAutonomyConfiguration', expect.objectContaining({ operation: 'create', resource: 'policy', scope: expect.objectContaining({ organizationId: 'org-1' }) }))
+    wrapper.unmount()
+  })
+
+  it('updates a Policy using the displayed revision', async () => {
+    callServer.mockImplementation((method: string) => Promise.resolve(method === 'GetAutonomyConfiguration' ? config : { result: 'ok', resource: 'policy', id: 'policy-1', revision: 28 }))
+    const wrapper = mount(ConfigurationPanel, { global: { mocks: { $t: (key: string) => key } } })
+    await flushPromises()
+    const edit = wrapper.findAll('button').find(button => button.text() === 'remoteServer.configuration.edit')
+    await edit!.trigger('click')
+    const save = wrapper.findAll('button').find(button => button.text() === 'remoteServer.configuration.save')
+    await save!.trigger('click')
+    await flushPromises()
+    expect(callServer).toHaveBeenCalledWith('MutateAutonomyConfiguration', expect.objectContaining({ operation: 'update', resource: 'policy', id: 'policy-1', expectedRevision: 27 }))
+    wrapper.unmount()
+  })
+
 })

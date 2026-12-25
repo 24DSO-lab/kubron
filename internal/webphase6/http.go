@@ -46,19 +46,20 @@ type triggerReceiptStatus struct {
 }
 
 type HTTPHandler struct {
-	controls            *autonomy.ControlsService
-	controlsFactory     func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.ControlsService, error)
-	repositories        *pgstore.AutonomyControls
-	criticalAudit       audit.CriticalRecorder
-	access              *webControlsAccess
-	guard               *server.Guard
-	deploymentID        string
-	organizationID      string
-	auditOrganizationID string
-	triggerManager      *trigger.RegistryManager
-	triggerBackend      *pgstore.TriggerBackend
-	runs                runObservationReader
-	autonomyService     autonomyConfigurationReader
+	controls               *autonomy.ControlsService
+	controlsFactory        func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.ControlsService, error)
+	repositories           *pgstore.AutonomyControls
+	criticalAudit          audit.CriticalRecorder
+	access                 *webControlsAccess
+	guard                  *server.Guard
+	deploymentID           string
+	organizationID         string
+	auditOrganizationID    string
+	triggerManager         *trigger.RegistryManager
+	triggerBackend         *pgstore.TriggerBackend
+	runs                   runObservationReader
+	autonomyService        autonomyConfigurationReader
+	autonomyServiceFactory func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.Service, error)
 }
 
 type runObservationReader interface {
@@ -79,7 +80,7 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 		!identity.ValidID(auditOrganizationID) || auditOrganizationID != pg.OrgID() {
 		return h
 	}
-	access, err := newWebControlsAccess(pg.Users(), pg.OrgID(), store.NewTargetOwnership(store.FromPostgres(pg)), operatorIDs)
+	access, err := newWebControlsAccessWithDirectory(pg.Users(), pg.OrgID(), store.NewTargetOwnership(store.FromPostgres(pg)), operatorIDs, pg.Directory())
 	if err != nil {
 		return h
 	}
@@ -89,6 +90,9 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	h.triggerManager = &trigger.RegistryManager{Authorizer: access, Repository: backend, Audit: h.criticalAudit}
 	h.repositories = pg.AutonomyControls()
 	h.autonomyService, _ = store.NewAutonomyService(store.FromPostgres(pg), store.LocalIdentity{})
+	h.autonomyServiceFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.Service, error) {
+		return store.NewAutonomyServiceWithIDsAndClock(store.FromPostgres(pg), store.LocalIdentity{}, ids, clock)
+	}
 	h.runs, _ = pg.RunRepository()
 	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)
@@ -154,8 +158,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.URL.Path == "/api/autonomy/configuration":
 		if mutating {
-			w.Header().Set("Allow", "GET")
-			writeAPIError(w, 405, "method_not_allowed", "method not allowed")
+			h.mutateAutonomyConfiguration(w, r, actor)
 		} else {
 			h.getAutonomyConfiguration(w, r, actor)
 		}
@@ -547,7 +550,7 @@ func (h *HTTPHandler) getKillSwitch(w http.ResponseWriter, r *http.Request, acto
 		writeDomainError(w, autonomy.ErrInvalid)
 		return
 	}
-	if err := h.access.AuthorizeKillSwitch(r.Context(), actor, scope, false); err != nil {
+	if err := h.access.AuthorizeKillSwitchRead(r.Context(), actor, scope); err != nil {
 		writeDomainError(w, err)
 		return
 	}
@@ -641,7 +644,7 @@ func (h *HTTPHandler) getRollout(w http.ResponseWriter, r *http.Request, actor a
 		writeDomainError(w, autonomy.ErrInvalid)
 		return
 	}
-	if err := h.access.AuthorizeRollout(r.Context(), actor, scope); err != nil {
+	if err := h.access.AuthorizeRolloutRead(r.Context(), actor, scope); err != nil {
 		writeDomainError(w, err)
 		return
 	}

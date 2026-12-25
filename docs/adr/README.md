@@ -97,3 +97,8 @@
 | [0076](0076-canonical-autonomous-receipt-digest.md) | Канонический digest принятого Trigger receipt |
 | [0077](0077-autonomous-local-permissions.md) | Local permissions для Autonomous Execution: fail-closed (Proposed) |
 | [0078](0078-helm-proxy-trust-default.md) | Helm: доверять внешнему TLS-прокси по умолчанию |
+
+| [0079](0079-desktop-organization-autonomy-configuration-write.md) | Запись Organization-owned Autonomy configuration из Desktop |
+
+| [0079](0079-team-resource-ownership-and-visibility.md) | Team ownership и видимость Runs, Steps и Autonomy configuration |
+

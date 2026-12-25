@@ -106,11 +106,11 @@
     "budget": "Budgets and time windows",
     "runs": "Autonomous runs, steps and their provenance",
     "configurationWrites": "Policy, profile, binding, trigger and control changes are not exposed as Desktop write operations.",
-    "teamScopes": "Team-owned configuration and Team-owned Run visibility are not available until the server defines Team membership and owner resolution."
+    "teamScopes": "Team-owned Runs and configuration are shown only to active members of the owning Team. Organization administrators do not inherit Team visibility."
   },
   "runs": {
     "title": "Autonomous runs",
-    "empty": "No runs are available for this organization.",
+    "empty": "No runs are available in your accessible owner scopes.",
     "moreRuns": "Load more runs",
     "viewSteps": "View steps",
     "plan": "Plan",
@@ -189,18 +189,62 @@
     "periodNanoseconds": "Period in nanoseconds",
     "impactContract": "Impact contract",
     "fields": {
-      "kind": "Kind", "organizationId": "Organization ID", "teamId": "Team ID", "clusterId": "Cluster ID",
-      "namespace": "Namespace", "workload": "Workload", "workloadUid": "Workload UID", "objectUid": "Object UID",
-      "actionId": "Action ID", "actionVersion": "Action version", "targetGroupId": "Target group ID",
-      "id": "ID", "schemaVersion": "Schema version", "dimension": "Dimension", "limit": "Limit", "window": "Window",
-      "durationNanoseconds": "Duration in nanoseconds", "calendarUnit": "Calendar unit", "timeZone": "Time zone",
-      "policyReference": "Policy reference", "profileReference": "Profile reference", "days": "Days", "createdAt": "Created at", "updatedAt": "Updated at"
+      "kind": "Kind",
+      "organizationId": "Organization ID",
+      "teamId": "Team ID",
+      "clusterId": "Cluster ID",
+      "namespace": "Namespace",
+      "workload": "Workload",
+      "workloadUid": "Workload UID",
+      "objectUid": "Object UID",
+      "actionId": "Action ID",
+      "actionVersion": "Action version",
+      "targetGroupId": "Target group ID",
+      "id": "ID",
+      "schemaVersion": "Schema version",
+      "dimension": "Dimension",
+      "limit": "Limit",
+      "window": "Window",
+      "durationNanoseconds": "Duration in nanoseconds",
+      "calendarUnit": "Calendar unit",
+      "timeZone": "Time zone",
+      "policyReference": "Policy reference",
+      "profileReference": "Profile reference",
+      "days": "Days",
+      "createdAt": "Created at",
+      "updatedAt": "Updated at"
     },
-    "scopeKind": { "organization": "Organization", "cluster": "Cluster", "namespace": "Namespace", "workload": "Workload", "object": "Object", "action": "Action", "target_group": "Target group" },
-    "ownerKind": { "organization": "Organization owner", "team": "Team owner" },
-    "budgetDimension": { "runs_per_window": "Runs per window", "action_attempts_per_window": "Action attempts per window", "concurrent_runs": "Concurrent runs", "unique_targets_per_window": "Unique targets per window", "blast_radius": "Blast radius", "minimum_interval": "Minimum interval" },
-    "budgetWindow": { "none": "No window", "fixed": "Fixed duration", "calendar": "Calendar" },
-    "calendarUnit": { "day": "Day", "week": "Week", "month": "Month" },
+    "scopeKind": {
+      "organization": "Organization",
+      "cluster": "Cluster",
+      "namespace": "Namespace",
+      "workload": "Workload",
+      "object": "Object",
+      "action": "Action",
+      "target_group": "Target group"
+    },
+    "ownerKind": {
+      "organization": "Organization owner",
+      "team": "Team owner"
+    },
+    "budgetDimension": {
+      "runs_per_window": "Runs per window",
+      "action_attempts_per_window": "Action attempts per window",
+      "concurrent_runs": "Concurrent runs",
+      "unique_targets_per_window": "Unique targets per window",
+      "blast_radius": "Blast radius",
+      "minimum_interval": "Minimum interval"
+    },
+    "budgetWindow": {
+      "none": "No window",
+      "fixed": "Fixed duration",
+      "calendar": "Calendar"
+    },
+    "calendarUnit": {
+      "day": "Day",
+      "week": "Week",
+      "month": "Month"
+    },
     "lifecycle": {
       "active": "Active",
       "deactivated": "Deactivated"
@@ -225,6 +269,24 @@
     "crossMidnight": {
       "none": "Not allowed",
       "allow": "Allowed"
-    }
+    },
+    "writeNotice": "Organization-owned policies, profiles and bindings can be edited. The server checks permissions and revisions on every change.",
+    "createPolicy": "New policy",
+    "createProfile": "New profile",
+    "createBinding": "New binding",
+    "edit": "Edit",
+    "deactivate": "Deactivate",
+    "editTitle": "Edit {resource}",
+    "createTitle": "Create {resource}",
+    "editorHelp": "Edit only the fields shown. Use valid JSON; owner, lifecycle, provenance and revision are controlled by the server.",
+    "editorLabel": "Configuration JSON",
+    "save": "Save changes",
+    "cancel": "Cancel",
+    "conflict": "The configuration changed on the server. Reload the latest revision and reapply your changes.",
+    "unknownOutcome": "The save outcome is unknown. Retry the exact same command; do not create a new command until it is resolved.",
+    "saveFailed": "The server rejected the change. Review the configuration and your permissions.",
+    "invalidJson": "The editor does not contain valid JSON.",
+    "confirmDeactivate": "Deactivate this configuration item? This change cannot be automatically undone.",
+    "unrestricted": "No additional allow-list"
   }
 }

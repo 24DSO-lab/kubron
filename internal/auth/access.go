@@ -188,6 +188,18 @@ type Member struct {
 	Role     Role   `json:"role"`
 }
 
+// TeamMembership is the minimal current membership record needed for owner-scope resolution.
+type TeamMembership struct {
+	TeamID string
+	Role   Role
+}
+
+// TeamMembershipReader is an optional efficient extension implemented by service directories.
+// Callers must still validate the user and authorize the returned role for the requested action.
+type TeamMembershipReader interface {
+	MembershipsForUser(userID string) ([]TeamMembership, error)
+}
+
 // Directory — управление командами и их составом (задача 3.3). Права проверяет вызывающий (App); реализация
 // только хранит. Есть только в сервисном режиме.
 type Directory interface {

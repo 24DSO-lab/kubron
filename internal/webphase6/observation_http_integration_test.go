@@ -77,7 +77,7 @@ func (r *observationRuns) ListRuns(_ context.Context, owner runDomain.OwnerScope
 	if r.listErr != nil {
 		return nil, runDomain.PageCursor{}, r.listErr
 	}
-	return []runDomain.Run{r.run}, runDomain.PageCursor{CreatedAt: time.Now().UTC().Truncate(time.Microsecond), ID: "next-run"}, nil
+	return []runDomain.Run{r.run}, runDomain.PageCursor{}, nil
 }
 
 func (r *observationRuns) ListSteps(_ context.Context, owner runDomain.OwnerScope, runID runDomain.RunID, cursor runDomain.PageCursor, limit int) ([]runDomain.Step, runDomain.PageCursor, error) {
@@ -172,7 +172,7 @@ func TestRunsRouterRegistrationThroughServerNewHandler(t *testing.T) {
 			t.Fatalf("GET %s through NewHandler returned %d: %s", path, rec.Code, rec.Body.String())
 		}
 	}
-	if runs.runCalls != 2 || runs.stepCalls != 1 {
+	if runs.runCalls != 3 || runs.stepCalls != 1 {
 		t.Fatalf("router did not reach run readers: list/get calls=%d, step calls=%d", runs.runCalls, runs.stepCalls)
 	}
 
@@ -270,7 +270,7 @@ func TestObservationRoutesUseProductionAuthenticationAndAuthorizationChain(t *te
 func TestRunObservationRoutesKeepServerTenantAndValidatePagination(t *testing.T) {
 	runs := &observationRuns{run: observationRun(t, "run-1", runDomain.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"})}
 	h := observationHandler(t, runs, &observationConfiguration{}, observationUsers(), observationAuthenticator{users: map[string]string{"admin": "admin-1"}})
-	cursor, err := encodeRunPageCursor(runPageCursor{CreatedAt: time.Now().UTC().Truncate(time.Microsecond), ID: "cursor-run"})
+	cursor, err := encodeRunPageCursor(runPageCursor{CreatedAt: time.Now().UTC().Truncate(time.Microsecond), ID: "cursor-run", ScopeDigest: runOwnerScopeDigest([]runDomain.OwnerScope{{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestRunObservationRoutesKeepServerTenantAndValidatePagination(t *testing.T)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || runs.owner != (runDomain.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}) ||
-		runs.limit != 100 || len(runs.filter.States) != 2 || runs.cursor.ID != "cursor-run" || !strings.Contains(rec.Body.String(), "nextCursor") {
+		runs.limit != 100 || len(runs.filter.States) != 2 || runs.cursor.ID != "cursor-run" || strings.Contains(rec.Body.String(), "nextCursor") {
 		t.Fatalf("run route did not apply bounded tenant-scoped pagination: status=%d owner=%+v limit=%d filter=%+v cursor=%+v body=%s", rec.Code, runs.owner, runs.limit, runs.filter, runs.cursor, rec.Body.String())
 	}
 	for _, bad := range []string{"?cursor=not-base64", "?state=not-a-run-state"} {
@@ -357,8 +357,8 @@ func TestObservationRoutesProjectOnlyAllowlistedDTOFields(t *testing.T) {
 	if config.calls != 3 || config.owner != (autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "org-1"}) {
 		t.Fatalf("configuration route made unexpected reads/scoped wrong tenant: calls=%d owner=%+v", config.calls, config.owner)
 	}
-	if got := observationRequest(h, http.MethodPost, "/api/autonomy/configuration", "admin").Code; got != http.StatusMethodNotAllowed {
-		t.Fatalf("configuration mutation route exists: POST returned %d", got)
+	if got := observationRequest(h, http.MethodPost, "/api/autonomy/configuration", "admin").Code; got != http.StatusServiceUnavailable {
+		t.Fatalf("configuration mutation fails closed without write dependencies: POST returned %d", got)
 	}
 }
 

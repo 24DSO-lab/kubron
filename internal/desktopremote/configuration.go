@@ -220,7 +220,7 @@ func validConfigBudgetRule(v AutonomyBudgetRuleView) bool {
 }
 
 func validConfigConstraints(v AutonomyConstraintsView) bool {
-	if v.AllowedActions == nil || v.DeniedActions == nil || v.RequiredApprovals == nil || v.Budgets == nil || v.BudgetRules == nil || v.AllowedTimeWindows == nil || v.TimeWindowRules == nil ||
+	if v.DeniedActions == nil || v.RequiredApprovals == nil || v.Budgets == nil || v.BudgetRules == nil || v.AllowedTimeWindows == nil || v.TimeWindowRules == nil ||
 		(v.ModeCeiling != "observe" && v.ModeCeiling != "assisted" && v.ModeCeiling != "autonomous") || v.MaxRisk > 100 || len(v.AllowedActions) > 256 || len(v.DeniedActions) > 256 || len(v.RequiredApprovals) > 256 || len(v.Budgets) > 256 || len(v.BudgetRules) > 256 || len(v.AllowedTimeWindows) > 256 || len(v.TimeWindowRules) > 256 {
 		return false
 	}
@@ -303,7 +303,8 @@ func (c AutonomyConfigurationResult) valid() bool {
 	return true
 }
 
-// GetAutonomyConfiguration reads the authenticated Organization's server-owned configuration; it is read-only.
+// GetAutonomyConfiguration reads server-owned configuration in the authenticated user's current owner scopes; it is read-only.
+
 func (b *Bridge) GetAutonomyConfiguration(includeDeactivated bool) (AutonomyConfigurationResult, error) {
 	out := AutonomyConfigurationResult{Result: ResultInvalid, Policies: []AutonomyPolicyView{}, Profiles: []AutonomyProfileView{}, Bindings: []AutonomyBindingView{}}
 	query := make(url.Values)
@@ -323,5 +324,61 @@ func (b *Bridge) GetAutonomyConfiguration(includeDeactivated bool) (AutonomyConf
 		return out, nil
 	}
 	out.Result = ResultOK
+	return out, nil
+}
+
+// AutonomyMutationInput contains only editable fields. Owner, provenance, lifecycle
+// and server revision metadata are never accepted from Desktop.
+type AutonomyMutationInput struct {
+	Operation        string                  `json:"operation"`
+	Resource         string                  `json:"resource"`
+	ID               string                  `json:"id,omitempty"`
+	ExpectedRevision uint64                  `json:"expectedRevision,omitempty"`
+	Scope            AutonomyScopeView       `json:"scope,omitempty"`
+	Constraints      AutonomyConstraintsView `json:"constraints,omitempty"`
+	ProfileID        string                  `json:"profileId,omitempty"`
+}
+
+type AutonomyMutationResult struct {
+	Result   string `json:"result"`
+	Resource string `json:"resource"`
+	ID       string `json:"id"`
+	Revision uint64 `json:"revision"`
+}
+
+// MutateAutonomyConfiguration sends one logical command with a vault-persisted
+// idempotency key. Unknown outcomes keep the key so the exact command can be retried.
+func (b *Bridge) MutateAutonomyConfiguration(input AutonomyMutationInput) (AutonomyMutationResult, error) {
+	out := AutonomyMutationResult{Result: ResultInvalid}
+	if (input.Operation != "create" && input.Operation != "update" && input.Operation != "deactivate") ||
+		(input.Resource != "policy" && input.Resource != "profile" && input.Resource != "binding") ||
+		(input.Operation == "create" && (input.ID != "" || input.ExpectedRevision != 0)) ||
+		(input.Operation != "create" && (!identity.ValidID(input.ID) || input.ExpectedRevision == 0)) {
+		return out, nil
+	}
+	s, err := b.current()
+	if err != nil {
+		return out, err
+	}
+	fingerprint := commandFingerprint(input)
+	if fingerprint == "" {
+		return out, nil
+	}
+	scope := "autonomy:" + input.Resource + ":" + input.ID
+	key, _, result := b.beginCommand(s, scope, fingerprint)
+	if result != "" {
+		out.Result = result
+		return out, nil
+	}
+	result, err = b.callWithKey(http.MethodPost, pathAutonomyConfiguration, nil, input, &out, key)
+	if err != nil {
+		out.Result = ResultUnknown
+		return out, err
+	}
+	out.Result = result
+	switch result {
+	case ResultOK, ResultForbidden, ResultInvalid, ResultConflict, ResultNotFound, ResultRateLimited, ResultRejected, ResultSignInRequired:
+		b.resolveCommand(s, scope, key)
+	}
 	return out, nil
 }

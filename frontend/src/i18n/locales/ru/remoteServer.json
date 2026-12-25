@@ -106,11 +106,11 @@
     "budget": "Бюджеты и временные окна",
     "runs": "Автономные Runs, шаги и их происхождение",
     "configurationWrites": "Изменение Policy, Profile, привязок, триггеров и управляющих параметров через Desktop API пока не предоставлено.",
-    "teamScopes": "Конфигурация и Runs команды недоступны, пока сервер не определит проверку членства и разрешение владельца Team."
+    "teamScopes": "Runs и конфигурация Team отображаются только действующим участникам этой команды. Администратор организации не получает доступ к Team автоматически."
   },
   "runs": {
     "title": "Автономные запуски",
-    "empty": "Для этой организации запусков нет.",
+    "empty": "В доступных вам областях владения запусков нет.",
     "moreRuns": "Загрузить ещё",
     "viewSteps": "Шаги",
     "plan": "План",
@@ -189,18 +189,62 @@
     "periodNanoseconds": "Период в наносекундах",
     "impactContract": "Контракт влияния",
     "fields": {
-      "kind": "Тип", "organizationId": "ID организации", "teamId": "ID команды", "clusterId": "ID кластера",
-      "namespace": "Пространство имён", "workload": "Нагрузка", "workloadUid": "UID нагрузки", "objectUid": "UID объекта",
-      "actionId": "ID Action", "actionVersion": "Версия Action", "targetGroupId": "ID группы целей",
-      "id": "ID", "schemaVersion": "Версия схемы", "dimension": "Измерение", "limit": "Лимит", "window": "Окно",
-      "durationNanoseconds": "Длительность в наносекундах", "calendarUnit": "Единица календаря", "timeZone": "Часовой пояс",
-      "policyReference": "Ссылка на Policy", "profileReference": "Ссылка на Profile", "days": "Дни", "createdAt": "Создано", "updatedAt": "Обновлено"
+      "kind": "Тип",
+      "organizationId": "ID организации",
+      "teamId": "ID команды",
+      "clusterId": "ID кластера",
+      "namespace": "Пространство имён",
+      "workload": "Нагрузка",
+      "workloadUid": "UID нагрузки",
+      "objectUid": "UID объекта",
+      "actionId": "ID Action",
+      "actionVersion": "Версия Action",
+      "targetGroupId": "ID группы целей",
+      "id": "ID",
+      "schemaVersion": "Версия схемы",
+      "dimension": "Измерение",
+      "limit": "Лимит",
+      "window": "Окно",
+      "durationNanoseconds": "Длительность в наносекундах",
+      "calendarUnit": "Единица календаря",
+      "timeZone": "Часовой пояс",
+      "policyReference": "Ссылка на Policy",
+      "profileReference": "Ссылка на Profile",
+      "days": "Дни",
+      "createdAt": "Создано",
+      "updatedAt": "Обновлено"
     },
-    "scopeKind": { "organization": "Организация", "cluster": "Кластер", "namespace": "Пространство имён", "workload": "Нагрузка", "object": "Объект", "action": "Action", "target_group": "Группа целей" },
-    "ownerKind": { "organization": "Владелец: организация", "team": "Владелец: команда" },
-    "budgetDimension": { "runs_per_window": "Запуски за окно", "action_attempts_per_window": "Попытки Action за окно", "concurrent_runs": "Одновременные запуски", "unique_targets_per_window": "Уникальные цели за окно", "blast_radius": "Масштаб воздействия", "minimum_interval": "Минимальный интервал" },
-    "budgetWindow": { "none": "Без окна", "fixed": "Фиксированная длительность", "calendar": "Календарное окно" },
-    "calendarUnit": { "day": "День", "week": "Неделя", "month": "Месяц" },
+    "scopeKind": {
+      "organization": "Организация",
+      "cluster": "Кластер",
+      "namespace": "Пространство имён",
+      "workload": "Нагрузка",
+      "object": "Объект",
+      "action": "Action",
+      "target_group": "Группа целей"
+    },
+    "ownerKind": {
+      "organization": "Владелец: организация",
+      "team": "Владелец: команда"
+    },
+    "budgetDimension": {
+      "runs_per_window": "Запуски за окно",
+      "action_attempts_per_window": "Попытки Action за окно",
+      "concurrent_runs": "Одновременные запуски",
+      "unique_targets_per_window": "Уникальные цели за окно",
+      "blast_radius": "Масштаб воздействия",
+      "minimum_interval": "Минимальный интервал"
+    },
+    "budgetWindow": {
+      "none": "Без окна",
+      "fixed": "Фиксированная длительность",
+      "calendar": "Календарное окно"
+    },
+    "calendarUnit": {
+      "day": "День",
+      "week": "Неделя",
+      "month": "Месяц"
+    },
     "lifecycle": {
       "active": "Активна",
       "deactivated": "Деактивирована"
@@ -225,6 +269,24 @@
     "crossMidnight": {
       "none": "Запрещён",
       "allow": "Разрешён"
-    }
+    },
+    "writeNotice": "Можно изменять политики, профили и привязки организации. Сервер проверяет права и ревизии при каждой операции.",
+    "createPolicy": "Создать политику",
+    "createProfile": "Создать профиль",
+    "createBinding": "Создать привязку",
+    "edit": "Изменить",
+    "deactivate": "Деактивировать",
+    "editTitle": "Изменение: {resource}",
+    "createTitle": "Создание: {resource}",
+    "editorHelp": "Изменяйте только указанные поля. Используйте корректный JSON; владелец, состояние, происхождение и ревизия контролируются сервером.",
+    "editorLabel": "JSON конфигурации",
+    "save": "Сохранить",
+    "cancel": "Отмена",
+    "conflict": "Конфигурация на сервере изменилась. Загрузите актуальную ревизию и повторите изменения.",
+    "unknownOutcome": "Результат сохранения неизвестен. Повторите ту же команду; не создавайте новую, пока исходная не разрешена.",
+    "saveFailed": "Сервер отклонил изменение. Проверьте конфигурацию и полномочия.",
+    "invalidJson": "В редакторе некорректный JSON.",
+    "confirmDeactivate": "Деактивировать этот элемент конфигурации? Это изменение нельзя автоматически отменить.",
+    "unrestricted": "Дополнительный список разрешённых Actions не задан"
   }
 }

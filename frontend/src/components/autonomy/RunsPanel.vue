@@ -17,6 +17,7 @@
           <button class="btn btn-sm btn-secondary" type="button" :disabled="busy" @click="selectRun(run.runId)">{{ $t('remoteServer.runs.viewSteps') }}</button>
         </div>
         <dl>
+          <dt>{{ $t('remoteServer.configuration.owner') }}</dt><dd>{{ ownerText(run.owner) }}</dd>
           <dt>{{ $t('remoteServer.runs.plan') }}</dt><dd>{{ run.planId }}</dd>
           <dt>{{ $t('remoteServer.runs.updated') }}</dt><dd>{{ formatTime(run.updatedAt) }}</dd>
           <dt>{{ $t('remoteServer.runs.outcome') }}</dt>
@@ -46,9 +47,11 @@
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { errorText } from '../../composables/errorText'
 import { formatTime } from '../../i18n/format'
+import { useI18n } from 'vue-i18n'
 import { callServer, type RunView, type ServerResult, type StepView } from '../../platform/remoteServer'
 import ResultNotice from './ResultNotice.vue'
 
+const { t } = useI18n()
 const runs = ref<RunView[]>()
 const steps = ref<StepView[]>()
 const result = ref<ServerResult>()
@@ -59,6 +62,11 @@ const loadedAt = ref(0)
 const nextRunsCursor = ref('')
 const nextStepsCursor = ref('')
 const selectedRun = ref('')
+
+function ownerText(owner: RunView['owner']): string {
+  const kind = owner.kind || 'organization' // Legacy servers returned only Organization-owned Runs.
+  return [t(`remoteServer.configuration.ownerKind.${kind}`), owner.organizationId, owner.teamId].filter(Boolean).join(' | ')
+}
 
 function refreshOnFocus() {
   if (document.visibilityState === 'visible') void loadRuns()

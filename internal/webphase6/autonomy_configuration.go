@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 )
 
@@ -181,15 +180,17 @@ func autonomyConstraintsView(v autonomy.Constraints) autonomyConstraintsDTO {
 		ModeCeiling: v.ModeCeiling, MaxRisk: v.MaxRisk,
 		RequiredApprovals:   append([]string{}, v.RequiredApprovals...),
 		RequireVerification: v.RequireVerification, RequireRecovery: v.RequireRecovery, RequireAudit: v.RequireAudit,
-		AllowedActions:     make([]autonomyActionDTO, 0, len(v.AllowedActions)),
 		DeniedActions:      make([]autonomyActionDTO, 0, len(v.DeniedActions)),
 		Budgets:            make([]autonomyLegacyBudgetDTO, 0, len(v.Budgets)),
 		BudgetRules:        make([]autonomyBudgetRuleDTO, 0, len(v.BudgetRules)),
 		AllowedTimeWindows: make([]autonomyLegacyWindowDTO, 0, len(v.AllowedTimeWindows)),
 		TimeWindowRules:    make([]autonomyTimeWindowRuleDTO, 0, len(v.TimeWindowRules)),
 	}
-	for _, a := range v.AllowedActions {
-		out.AllowedActions = append(out.AllowedActions, autonomyActionDTO{ID: a.ID, Version: a.Version})
+	if v.AllowedActions != nil {
+		out.AllowedActions = make([]autonomyActionDTO, 0, len(v.AllowedActions))
+		for _, a := range v.AllowedActions {
+			out.AllowedActions = append(out.AllowedActions, autonomyActionDTO{ID: a.ID, Version: a.Version})
+		}
 	}
 	for _, a := range v.DeniedActions {
 		out.DeniedActions = append(out.DeniedActions, autonomyActionDTO{ID: a.ID, Version: a.Version})
@@ -223,58 +224,71 @@ func (h *HTTPHandler) getAutonomyConfiguration(w http.ResponseWriter, r *http.Re
 		writeAPIError(w, 503, "unavailable", "Autonomy configuration is not configured")
 		return
 	}
-	if err := h.access.tenantAdmin(r.Context(), actor, h.organizationID, auth.PermUsersManage); err != nil {
+	owners, err := h.access.visibleRunOwners(r.Context(), actor)
+	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
 	includeDeactivated := false
 	if raw := r.URL.Query().Get("includeDeactivated"); raw != "" {
-		value, err := strconv.ParseBool(raw)
-		if err != nil {
+		value, parseErr := strconv.ParseBool(raw)
+		if parseErr != nil {
 			writeAPIError(w, 400, "bad_request", "invalid includeDeactivated parameter")
 			return
 		}
 		includeDeactivated = value
 	}
-	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: h.organizationID}
-	policies, morePolicies, err := h.autonomyService.ListPoliciesBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
-	if err != nil {
-		writeAutonomyConfigError(w, err)
-		return
+	policyViews := make([]autonomyPolicyDTO, 0)
+	profileViews := make([]autonomyProfileDTO, 0)
+	bindingViews := make([]autonomyBindingDTO, 0)
+	for _, runOwner := range owners {
+		if authErr := h.access.authorizeRunOwner(r.Context(), actor, runOwner); authErr != nil {
+			writeDomainError(w, authErr)
+			return
+		}
+		owner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(runOwner.Kind), OrganizationID: runOwner.OrganizationID, TeamID: runOwner.TeamID}
+		policies, morePolicies, listErr := h.autonomyService.ListPoliciesBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
+		if listErr != nil {
+			writeAutonomyConfigError(w, listErr)
+			return
+		}
+		if morePolicies || len(policyViews)+len(policies) > maxAutonomyConfigurationObjects {
+			writeAutonomyConfigurationLimitError(w)
+			return
+		}
+		for _, v := range policies {
+			policyViews = append(policyViews, autonomyPolicyDTO{ID: v.ID, Owner: autonomyOwnerView(v.Owner), Scope: autonomyScopeView(v.Scope), Constraints: autonomyConstraintsView(v.Constraints), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
+		}
+		profiles, moreProfiles, listErr := h.autonomyService.ListProfilesBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
+		if listErr != nil {
+			writeAutonomyConfigError(w, listErr)
+			return
+		}
+		if moreProfiles || len(profileViews)+len(profiles) > maxAutonomyConfigurationObjects {
+			writeAutonomyConfigurationLimitError(w)
+			return
+		}
+		for _, v := range profiles {
+			profileViews = append(profileViews, autonomyProfileDTO{ID: v.ID, Owner: autonomyOwnerView(v.Owner), Constraints: autonomyConstraintsView(v.Constraints), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
+		}
+		bindings, moreBindings, listErr := h.autonomyService.ListBindingsBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
+		if listErr != nil {
+			writeAutonomyConfigError(w, listErr)
+			return
+		}
+		if moreBindings || len(bindingViews)+len(bindings) > maxAutonomyConfigurationObjects {
+			writeAutonomyConfigurationLimitError(w)
+			return
+		}
+		for _, v := range bindings {
+			bindingViews = append(bindingViews, autonomyBindingDTO{ID: v.ID, ProfileID: v.ProfileID, Owner: autonomyOwnerView(v.Owner), Scope: autonomyScopeView(v.Scope), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
+		}
 	}
-	if morePolicies {
-		writeAutonomyConfigurationLimitError(w)
-		return
-	}
-	profiles, moreProfiles, err := h.autonomyService.ListProfilesBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
-	if err != nil {
-		writeAutonomyConfigError(w, err)
-		return
-	}
-	if moreProfiles {
-		writeAutonomyConfigurationLimitError(w)
-		return
-	}
-	bindings, moreBindings, err := h.autonomyService.ListBindingsBounded(r.Context(), owner, includeDeactivated, maxAutonomyConfigurationObjects)
-	if err != nil {
-		writeAutonomyConfigError(w, err)
-		return
-	}
-	if moreBindings || len(policies)+len(profiles)+len(bindings) > maxAutonomyConfigurationObjects {
-		writeAutonomyConfigurationLimitError(w)
-		return
-	}
-	policyViews := make([]autonomyPolicyDTO, 0, len(policies))
-	for _, v := range policies {
-		policyViews = append(policyViews, autonomyPolicyDTO{ID: v.ID, Owner: autonomyOwnerView(v.Owner), Scope: autonomyScopeView(v.Scope), Constraints: autonomyConstraintsView(v.Constraints), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
-	}
-	profileViews := make([]autonomyProfileDTO, 0, len(profiles))
-	for _, v := range profiles {
-		profileViews = append(profileViews, autonomyProfileDTO{ID: v.ID, Owner: autonomyOwnerView(v.Owner), Constraints: autonomyConstraintsView(v.Constraints), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
-	}
-	bindingViews := make([]autonomyBindingDTO, 0, len(bindings))
-	for _, v := range bindings {
-		bindingViews = append(bindingViews, autonomyBindingDTO{ID: v.ID, ProfileID: v.ProfileID, Owner: autonomyOwnerView(v.Owner), Scope: autonomyScopeView(v.Scope), Revision: v.Revision, Lifecycle: v.Lifecycle, CreatedAt: v.Provenance.CreatedAt, UpdatedAt: v.Provenance.UpdatedAt})
+	for _, owner := range owners {
+		if authErr := h.access.authorizeRunOwner(r.Context(), actor, owner); authErr != nil {
+			writeDomainError(w, authErr)
+			return
+		}
 	}
 	data, err := encodeAutonomyConfiguration(autonomyConfigurationResponse{Policies: policyViews, Profiles: profileViews, Bindings: bindingViews})
 	if err != nil {

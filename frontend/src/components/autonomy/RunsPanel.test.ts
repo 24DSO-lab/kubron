@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
 
 const { callServer } = vi.hoisted(() => ({ callServer: vi.fn() }))
 vi.mock('../../platform/remoteServer', () => ({ callServer }))
@@ -12,6 +13,7 @@ vi.mock('./ResultNotice.vue', () => ({ default: { template: '<div />' } }))
 import RunsPanel from './RunsPanel.vue'
 
 const run = (runId: string) => ({
+  owner: { kind: 'team', organizationId: 'org-1', teamId: 'team-a' },
   runId, planId: 'plan', state: 'succeeded', version: 1, createdAt: '', updatedAt: '',
   expiresAt: '', succeeded: 1, failed: 0, blocked: 0, unknown: 0,
 })
@@ -29,7 +31,7 @@ describe('RunsPanel pagination', () => {
   beforeEach(() => {
     callServer.mockReset()
     callServer.mockResolvedValue(list([run('run-1')], 'runs-page-2'))
-    wrapper = mount(RunsPanel, { global: { mocks: { $t: (key: string) => key } } })
+    wrapper = mount(RunsPanel, { global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} } })], mocks: { $t: (key: string) => key } } })
   })
   afterEach(() => { wrapper?.unmount() })
 
@@ -37,6 +39,7 @@ describe('RunsPanel pagination', () => {
     await settle()
     expect(callServer).toHaveBeenNthCalledWith(1, 'ListRuns', 50, '', '')
     expect(wrapper!.text()).toContain('run-1')
+    expect(wrapper!.text()).toContain('remoteServer.configuration.ownerKind.team')
 
     callServer.mockResolvedValueOnce(list([run('run-new')]))
     await button('remoteServer.read').trigger('click')

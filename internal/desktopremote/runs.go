@@ -17,20 +17,21 @@ const pathRuns = "/api/runs"
 
 // RunView mirrors the deliberately small server observation DTO.
 type RunView struct {
-	RunID         string    `json:"runId"`
-	PlanID        string    `json:"planId"`
-	State         string    `json:"state"`
-	Version       uint64    `json:"version"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
-	StartedAt     time.Time `json:"startedAt,omitempty"`
-	FinishedAt    time.Time `json:"finishedAt,omitempty"`
-	ExpiresAt     time.Time `json:"expiresAt"`
-	Succeeded     int       `json:"succeeded"`
-	Failed        int       `json:"failed"`
-	Blocked       int       `json:"blocked"`
-	Unknown       int       `json:"unknown"`
-	LastErrorCode string    `json:"lastErrorCode,omitempty"`
+	Owner         AutonomyOwnerView `json:"owner"`
+	RunID         string            `json:"runId"`
+	PlanID        string            `json:"planId"`
+	State         string            `json:"state"`
+	Version       uint64            `json:"version"`
+	CreatedAt     time.Time         `json:"createdAt"`
+	UpdatedAt     time.Time         `json:"updatedAt"`
+	StartedAt     time.Time         `json:"startedAt,omitempty"`
+	FinishedAt    time.Time         `json:"finishedAt,omitempty"`
+	ExpiresAt     time.Time         `json:"expiresAt"`
+	Succeeded     int               `json:"succeeded"`
+	Failed        int               `json:"failed"`
+	Blocked       int               `json:"blocked"`
+	Unknown       int               `json:"unknown"`
+	LastErrorCode string            `json:"lastErrorCode,omitempty"`
 }
 
 // StepView exposes operational status only, never raw action inputs or target bindings.
@@ -69,8 +70,25 @@ type StepListResult struct {
 func validObservationCursor(cursor string) bool {
 	return len(cursor) <= 1024 && !strings.ContainsAny(cursor, " \r\n\t")
 }
+func validAutonomyOwner(owner AutonomyOwnerView) bool {
+	if !identity.ValidID(owner.OrganizationID) {
+		return false
+	}
+	switch owner.Kind {
+	case "organization":
+		return owner.TeamID == ""
+	case "team":
+		return identity.ValidID(owner.TeamID)
+	default:
+		return false
+	}
+}
+
 func validRunView(v RunView) bool {
-	return identity.ValidID(v.RunID) && v.PlanID != "" && validRunObservationState(v.State) && v.Version > 0 &&
+	// Older servers exposed only Organization-owned Runs and did not include owner metadata.
+	// Keep those responses readable; current servers always return the canonical persisted scope.
+	legacyOrganizationOwner := v.Owner == (AutonomyOwnerView{})
+	return (legacyOrganizationOwner || validAutonomyOwner(v.Owner)) && identity.ValidID(v.RunID) && v.PlanID != "" && validRunObservationState(v.State) && v.Version > 0 &&
 		!v.CreatedAt.IsZero() && !v.UpdatedAt.IsZero() && v.Succeeded >= 0 && v.Failed >= 0 && v.Blocked >= 0 && v.Unknown >= 0
 }
 func validStepView(v StepView, runID string) bool {
@@ -98,7 +116,7 @@ func validStepObservationState(state string) bool {
 	}
 }
 
-// ListRuns reads a bounded page of the authenticated Organization's Runs.
+// ListRuns reads a bounded page from the authenticated user's current owner scopes.
 func (b *Bridge) ListRuns(limit int, cursor, state string) (RunListResult, error) {
 	out := RunListResult{Result: ResultInvalid, Items: []RunView{}}
 	if limit < 1 || limit > 100 || !validObservationCursor(cursor) || len(state) > 512 {
