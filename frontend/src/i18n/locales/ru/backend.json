@@ -1,4 +1,7 @@
 {
+  "readChildRunError": "прочитать дочерний запуск {p0}: {p1}",
+  "cancelChildRunError": "отменить дочерний запуск {p0}: {p1}",
+  "recoverParentRunError": "восстановить родительский запуск {p0}: {p1}",
   "directKubernetesScalingIsDisabled": "прямое масштабирование Kubernetes отключено; используйте утверждённый план Run Engine",
   "pathToKubeconfig": "путь к kubeconfig",
   "kubeconfigContextDefaultsToTheCurrent": "контекст kubeconfig (по умолчанию текущий)",

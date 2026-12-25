@@ -177,7 +177,7 @@ func check(raw []byte, owner run.OwnerScope, key run.IdempotencyKey, creating bo
 
 // CheckFile must run inside the shared revision coordinator's exclusive section.
 func CheckFile(root string, owner run.OwnerScope, key run.IdempotencyKey) error {
-	return checkFile(nil, root, owner, key, false, time.Time{})
+	return checkFile(context.Background(), root, owner, key, false, time.Time{})
 }
 
 func CheckFileCreation(ctx context.Context, root string, owner run.OwnerScope, key run.IdempotencyKey, now time.Time) error {
