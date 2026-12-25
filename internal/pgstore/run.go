@@ -724,6 +724,9 @@ func (r *RunRepository) CreateRun(ctx context.Context, req runDomain.CreateRunRe
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
+	if err := lockParentChildCreationFence(ctx, tx, o, req.IdempotencyKey); err != nil {
+		return runDomain.CreateRunReceipt{}, err
+	}
 	if req.Autonomous != nil {
 		// Serialize processor authorization with Grant/Delegation revocation and expiry checks.
 		// All Organization authorization mutations take this same fence before changing rows.
@@ -1982,8 +1985,12 @@ type lockedStepTransition struct {
 // cancellation, domain CAS, rollout outcome, Step and Attempt persistence.
 func (r *RunRepository) applyLockedStepTransitionTx(ctx context.Context, tx pgx.Tx, in lockedStepTransition) (runDomain.Step, error) {
 	binding, step, parentRun, tr := in.Binding, in.Step, in.Run, in.Transition
-	_ = parentRun
 	var e error
+	if tr.Target() == runDomain.StepExecuting {
+		if err := lockParentChildFence(ctx, tx, parentRun.Owner(), parentRun.IdempotencyKey()); err != nil {
+			return runDomain.Step{}, err
+		}
+	}
 	// A rollout-bound Run cannot cross the dispatch boundary through this repository
 	// API: this layer has no DispatchFacts/ControlsProof/AuditTrust with which to run
 	// GuardDispatchTx. Lane D must provide that same-tx guard boundary; D0 refuses

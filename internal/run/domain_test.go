@@ -23,7 +23,7 @@ func TestRunTransitionTableMatchesADR0046(t *testing.T) {
 		{RunQueued, RunRunning}: true, {RunQueued, RunBlocked}: true, {RunQueued, RunExpired}: true, {RunQueued, RunCancelRequested}: true,
 		{RunRunning, RunVerifying}: true, {RunRunning, RunBlocked}: true, {RunRunning, RunCancelRequested}: true, {RunRunning, RunInterrupted}: true, {RunRunning, RunUnknown}: true,
 		{RunVerifying, RunSucceeded}: true, {RunVerifying, RunPartiallySucceeded}: true, {RunVerifying, RunFailed}: true, {RunVerifying, RunUnknown}: true, {RunVerifying, RunCancelRequested}: true,
-		{RunBlocked, RunQueued}: true, {RunInterrupted, RunQueued}: true, {RunInterrupted, RunUnknown}: true,
+		{RunBlocked, RunQueued}: true, {RunBlocked, RunCancelRequested}: true, {RunInterrupted, RunQueued}: true, {RunInterrupted, RunUnknown}: true,
 		{RunUnknown, RunQueued}: true, {RunUnknown, RunVerifying}: true,
 		{RunCancelRequested, RunCancelled}: true, {RunCancelRequested, RunPartiallySucceeded}: true, {RunCancelRequested, RunUnknown}: true,
 		{RunCancelRequested, RunVerifying}: true, {RunCancelRequested, RunFailed}: true,

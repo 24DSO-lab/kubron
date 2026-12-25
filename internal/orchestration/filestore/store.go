@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -46,6 +47,79 @@ func OpenWithLock(root string, coord *revisioncoord.Coordinator, lock *fileproce
 }
 
 var _ orchestration.Repository = (*Store)(nil)
+var _ orchestration.LifecycleRepository = (*Store)(nil)
+var _ orchestration.RecoverySource = (*Store)(nil)
+
+func (s *Store) ListParentWork(ctx context.Context, after orchestration.ParentID, limit int) (out []orchestration.ParentWork, err error) {
+	if limit < 1 || limit > 1000 {
+		return nil, orchestration.ErrInvalid
+	}
+	err = s.read(ctx, func(d document) error {
+		for _, p := range d.Parents {
+			if p.ID <= after {
+				continue
+			}
+			switch p.State {
+			case orchestration.Succeeded, orchestration.PartiallySucceeded, orchestration.Failed, orchestration.Cancelled:
+				if p.Cancellation == nil || p.Cancellation.AuditConfirmed {
+					continue
+				}
+			}
+			out = append(out, orchestration.ParentWork{Owner: p.Owner, ID: p.ID})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+		if len(out) > limit {
+			out = out[:limit]
+		}
+		return nil
+	})
+	return
+}
+
+func (s *Store) ConfirmCancellationAudit(ctx context.Context, owner run.OwnerScope, id orchestration.ParentID, eventID string, now time.Time) (out orchestration.ParentSnapshot, err error) {
+	err = s.mutate(ctx, func(d *document) error {
+		p, i, e := find(d, owner, id)
+		if e != nil {
+			return e
+		}
+		if _, e = orchestration.ConfirmCancellationAudit(&p, eventID, now); e != nil {
+			return e
+		}
+		d.Parents[i], out = p, p
+		return nil
+	})
+	return
+}
+
+func (s *Store) RequestCancellation(ctx context.Context, owner run.OwnerScope, id orchestration.ParentID, c orchestration.Cancellation, now time.Time) (out orchestration.ParentSnapshot, err error) {
+	err = s.mutate(ctx, func(d *document) error {
+		p, i, e := find(d, owner, id)
+		if e != nil {
+			return e
+		}
+		if _, e = orchestration.RequestCancellation(&p, c, now); e != nil {
+			return e
+		}
+		d.Parents[i], out = p, p
+		return nil
+	})
+	return
+}
+
+func (s *Store) AbandonIntent(ctx context.Context, owner run.OwnerScope, id orchestration.ParentID, slot orchestration.SlotID, lease orchestration.Lease, now time.Time) (out orchestration.ParentSnapshot, err error) {
+	err = s.mutate(ctx, func(d *document) error {
+		p, i, e := find(d, owner, id)
+		if e != nil {
+			return e
+		}
+		if _, e = orchestration.AbandonIntent(&p, slot, lease, now); e != nil {
+			return e
+		}
+		d.Parents[i], out = p, p
+		return nil
+	})
+	return
+}
 
 func (s *Store) Create(ctx context.Context, c orchestration.CreateCommand) (out orchestration.ParentSnapshot, replay bool, err error) {
 	if c.Validate() != nil {
@@ -136,7 +210,7 @@ func (s *Store) BindChild(ctx context.Context, owner run.OwnerScope, id orchestr
 		}
 		reserved := false
 		for _, intent := range p.Intents {
-			if intent.SlotID == slot {
+			if intent.SlotID == slot && !intent.Abandoned {
 				reserved = true
 				break
 			}
@@ -205,21 +279,11 @@ func (s *Store) UpdateChild(ctx context.Context, owner run.OwnerScope, id orches
 		if !orchestration.LeaseValid(p.Lease, lease, now) {
 			return orchestration.ErrFenced
 		}
-		for j, l := range p.Links {
-			if l.SlotID == slot && l.RunID == child {
-				p.Links[j].State = state
-				p.Links[j].UpdatedAt = now.UTC()
-				if orchestration.RecomputeAggregateState(&p) != nil {
-					return orchestration.ErrInvalid
-				}
-				p.Version++
-				p.UpdatedAt = now.UTC()
-				d.Parents[i] = p
-				out = p
-				return nil
-			}
+		if _, e = orchestration.SetChildState(&p, slot, child, state, now); e != nil {
+			return e
 		}
-		return run.ErrNotFound
+		d.Parents[i], out = p, p
+		return nil
 	})
 	return
 }

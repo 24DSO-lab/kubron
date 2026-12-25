@@ -1,4 +1,7 @@
 {
+  "readChildRunError": "read child {p0}: {p1}",
+  "cancelChildRunError": "cancel child {p0}: {p1}",
+  "recoverParentRunError": "recover parent {p0}: {p1}",
   "directKubernetesScalingIsDisabled": "direct Kubernetes scaling is disabled; use an approved Run Engine plan",
   "pathToKubeconfig": "path to kubeconfig",
   "kubeconfigContextDefaultsToTheCurrent": "kubeconfig context (defaults to the current one)",

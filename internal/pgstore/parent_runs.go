@@ -19,6 +19,81 @@ import (
 type ParentRunRepository struct{ s *Store }
 
 var _ orchestration.Repository = (*ParentRunRepository)(nil)
+var _ orchestration.LifecycleRepository = (*ParentRunRepository)(nil)
+var _ orchestration.RecoverySource = (*ParentRunRepository)(nil)
+
+func (r *ParentRunRepository) ListParentWork(ctx context.Context, after orchestration.ParentID, limit int) ([]orchestration.ParentWork, error) {
+	if limit < 1 || limit > 1000 {
+		return nil, orchestration.ErrInvalid
+	}
+	rows, err := r.s.pool.Query(ctx, `SELECT snapshot FROM durable_parent_runs
+		WHERE parent_id COLLATE "C" > $1 COLLATE "C"
+		AND (snapshot->>'state' NOT IN ('succeeded','partially_succeeded','failed','cancelled')
+		     OR (snapshot->'cancellation' IS NOT NULL AND COALESCE(snapshot->'cancellation'->>'audit_confirmed','false') <> 'true'))
+		ORDER BY parent_id COLLATE "C" LIMIT $2`, string(after), limit)
+	if err != nil {
+		return nil, run.ErrUnavailable
+	}
+	defer rows.Close()
+	var out []orchestration.ParentWork
+	for rows.Next() {
+		var raw []byte
+		var p orchestration.ParentSnapshot
+		if rows.Scan(&raw) != nil || json.Unmarshal(raw, &p) != nil || p.Validate() != nil {
+			return nil, run.ErrUnavailable
+		}
+		out = append(out, orchestration.ParentWork{Owner: p.Owner, ID: p.ID})
+	}
+	if rows.Err() != nil {
+		return nil, run.ErrUnavailable
+	}
+	return out, nil
+}
+
+func (r *ParentRunRepository) ConfirmCancellationAudit(ctx context.Context, owner run.OwnerScope, id orchestration.ParentID, eventID string, now time.Time) (out orchestration.ParentSnapshot, err error) {
+	err = r.withParent(ctx, owner, id, func(tx pgx.Tx, p *orchestration.ParentSnapshot) error {
+		changed, e := orchestration.ConfirmCancellationAudit(p, eventID, now)
+		if e != nil {
+			return e
+		}
+		out = *p
+		if !changed {
+			return nil
+		}
+		return saveParent(ctx, tx, *p)
+	})
+	return
+}
+
+func (r *ParentRunRepository) RequestCancellation(ctx context.Context, owner run.OwnerScope, id orchestration.ParentID, c orchestration.Cancellation, now time.Time) (out orchestration.ParentSnapshot, err error) {
+	err = r.withParent(ctx, owner, id, func(tx pgx.Tx, p *orchestration.ParentSnapshot) error {
+		changed, e := orchestration.RequestCancellation(p, c, now)
+		if e != nil {
+			return e
+		}
+		out = *p
+		if !changed {
+			return nil
+		}
+		return saveParent(ctx, tx, *p)
+	})
+	return
+}
+
+func (r *ParentRunRepository) AbandonIntent(ctx context.Context, owner run.OwnerScope, id orchestration.ParentID, slot orchestration.SlotID, lease orchestration.Lease, now time.Time) (out orchestration.ParentSnapshot, err error) {
+	err = r.withParent(ctx, owner, id, func(tx pgx.Tx, p *orchestration.ParentSnapshot) error {
+		changed, e := orchestration.AbandonIntent(p, slot, lease, now)
+		if e != nil {
+			return e
+		}
+		out = *p
+		if !changed {
+			return nil
+		}
+		return saveParent(ctx, tx, *p)
+	})
+	return
+}
 
 func (s *Store) ParentRunRepository() (*ParentRunRepository, error) {
 	if s == nil || s.pool == nil {
@@ -129,7 +204,7 @@ func (r *ParentRunRepository) BindChild(ctx context.Context, owner run.OwnerScop
 		}
 		reserved := false
 		for _, intent := range p.Intents {
-			if intent.SlotID == slot {
+			if intent.SlotID == slot && !intent.Abandoned {
 				reserved = true
 				break
 			}
@@ -185,27 +260,18 @@ func (r *ParentRunRepository) UpdateChild(ctx context.Context, owner run.OwnerSc
 		if !orchestration.LeaseValid(p.Lease, lease, now) {
 			return orchestration.ErrFenced
 		}
-		found := false
-		for i, l := range p.Links {
-			if l.SlotID == slot && l.RunID == child {
-				p.Links[i].State = state
-				p.Links[i].UpdatedAt = now.UTC()
-				found = true
-				break
-			}
+		changed, e := orchestration.SetChildState(p, slot, child, state, now)
+		if e != nil {
+			return e
 		}
-		if !found {
-			return run.ErrNotFound
-		}
-		if orchestration.RecomputeAggregateState(p) != nil {
-			return orchestration.ErrInvalid
+		out = *p
+		if !changed {
+			return nil
 		}
 		tag, e := tx.Exec(ctx, `UPDATE durable_parent_child_links SET child_state=$4,updated_at=$5 WHERE owner_scope_key=$1 AND parent_id=$2 AND slot_id=$3 AND child_run_id=$6`, parentOwnerKey(owner), string(id), string(slot), string(state), now.UTC(), string(child))
 		if e != nil || tag.RowsAffected() != 1 {
 			return run.ErrUnavailable
 		}
-		p.Version++
-		p.UpdatedAt = now.UTC()
 		out = *p
 		return saveParent(ctx, tx, *p)
 	})

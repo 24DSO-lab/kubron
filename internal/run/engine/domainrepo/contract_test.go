@@ -191,6 +191,7 @@ func fileBackend(t *testing.T) backend {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = rec.Close() })
 	return backend{name: "file", owner: run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}, runs: store, steps: store, recovery: store, audit: rec}
 }
 

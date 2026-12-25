@@ -1,4 +1,7 @@
 {
+  "readChildRunError": "读取子运行 {p0}：{p1}",
+  "cancelChildRunError": "取消子运行 {p0}：{p1}",
+  "recoverParentRunError": "恢复父运行 {p0}：{p1}",
   "directKubernetesScalingIsDisabled": "直接 Kubernetes 缩放已禁用；请使用已批准的 Run Engine 计划",
   "pathToKubeconfig": "kubeconfig 路径",
   "kubeconfigContextDefaultsToTheCurrent": "kubeconfig 上下文（默认为当前）",
