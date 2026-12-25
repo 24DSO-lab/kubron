@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 func TestDurableCreateIdempotencyAndFencedChildBind(t *testing.T) {
@@ -99,7 +100,12 @@ func parent(t *testing.T) orchestration.ParentSnapshot {
 	t.Helper()
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-a"}
 	team := run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org-a", TeamID: "team-a"}
-	m := orchestration.Manifest{Version: 1, MaxConcurrency: 2, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.ContinueIndependent, Slots: []orchestration.Slot{{ID: "slot-a", Owner: team, ClusterID: "cluster-a", Wave: 1}, {ID: "slot-b", Owner: team, ClusterID: "cluster-b", Wave: 2, DependsOn: []orchestration.SlotID{"slot-a"}}}}
+	m := orchestration.Manifest{Version: 2, MaxConcurrency: 2, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.ContinueIndependent,
+		BlastRadius: &orchestration.BlastRadiusLimits{MaxClusters: 2, MaxTeams: 1, MaxTargets: 2, MaxTargetsPerTeam: 2},
+		Slots: []orchestration.Slot{
+			{ID: "slot-a", Owner: team, ClusterID: "cluster-a", Wave: 1, Target: &target.TargetIdentity{ClusterID: "cluster-a", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "web", UID: "uid-a"}},
+			{ID: "slot-b", Owner: team, ClusterID: "cluster-b", Wave: 2, DependsOn: []orchestration.SlotID{"slot-a"}, Target: &target.TargetIdentity{ClusterID: "cluster-b", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "web", UID: "uid-b"}},
+		}}
 	p, err := orchestration.NewParent("parent-1", owner, "key-1", m, time.Unix(1, 0))
 	if err != nil {
 		t.Fatal(err)

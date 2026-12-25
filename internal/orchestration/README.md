@@ -16,6 +16,34 @@ The coordinator must use the following flow:
 
 #07 supplies per-cluster Plan and Execution Identity binding. #08 supplies wave/concurrency policy enforcement. #09 supplies coordinator recovery and reconciliation loops. #10 supplies aggregate read models. None may make Parent an executable Run or pass credentials through it.
 
+## Waves and blast radius
+
+New parents use manifest version 2. Each slot fixes an exact Kubernetes target
+identity, including UID, and a cluster and owner scope. The manifest bounds the
+total number of clusters, Teams and targets, and targets per Team. The current
+child contract permits one target per cluster. These limits cover the entire
+manifest, including completed slots. Changing any scope, gate, dependency or
+limit requires a new parent. Version 1 remains readable for recovery of existing
+links and intents, but cannot authorize new launches.
+
+The repository checks capacity and dependencies while holding its write lock.
+Unlinked launch intents and blocked Runs retain capacity. Unknown outcomes
+prevent further launches. A wave waits for all earlier waves to reach definitive
+outcomes, and each dependency must have succeeded. The failure policy controls
+whether independent slots may continue after a definitive failure.
+
+The built-in `verified` gate requires a successful durable Run and complete
+successful outcome counts for every earlier-wave slot. Missing, mismatched,
+unknown or unavailable evidence never opens it. Other named gates require a
+trusted GateVerifier. Configure the same verifier on Coordinator and ChildService,
+and supply ChildService.RunReader for built-in gates. ChildService rechecks the
+gate, reservation and lease before creating an ordinary Run. Existing Run
+idempotency keys protect retries after a lost response.
+
+The version 2 target is checked against the independently resolved snapshot
+during Plan preparation and again before child creation. Existing persistence
+tables and JSON snapshots support these fields without a database migration.
+
 ## Per-cluster Plan handoff
 
 Construct a CommittedChildPlans with the existing commit repository, target service,

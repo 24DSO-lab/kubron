@@ -23,7 +23,7 @@ func TestEligibleFailurePolicies(t *testing.T) {
 			t.Run(string(policy)+"/"+string(state), func(t *testing.T) {
 				p := ParentSnapshot{Manifest: Manifest{Version: 1, Slots: slots, MaxConcurrency: 2, MaxConcurrentPerTeam: 1, FailurePolicy: policy},
 					Links: []ChildLink{{SlotID: "a", State: state}}}
-				allow := policy == ContinueIndependent && state != Unknown
+				allow := policy == ContinueIndependent && state != Unknown && state != Blocked
 				if got := eligible(p, slots[1]); got != allow {
 					t.Fatalf("same wave independent: got %v want %v", got, allow)
 				}

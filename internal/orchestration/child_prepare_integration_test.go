@@ -88,7 +88,7 @@ func TestChildPrepareAndRunLifecycle(t *testing.T) {
 			ctx := context.Background()
 			now := time.Now().UTC().Truncate(time.Second)
 			clock := func() time.Time { return now }
-			evidence, _, owner, payload, facts, ids, grants, _ := childEvidenceFixture(t)
+			evidence, _, owner, payload, facts, ids, grants, targets := childEvidenceFixture(t)
 			selector := base64.RawURLEncoding.EncodeToString([]byte("service\x00svc"))
 			ids.binding.PrincipalRef = selector
 			facts.facts.Identities[0] = ids.binding
@@ -128,9 +128,10 @@ func TestChildPrepareAndRunLifecycle(t *testing.T) {
 			validator := &childLifecycleValidator{}
 			evidence.Commits, evidence.Outcomes, evidence.Validator = plans, recorder, validator
 			parentOwner := plan.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org", TeamID: "team-a"}
-			slot := Slot{ID: "slot-b", Owner: owner, ClusterID: "cluster-a", Wave: 1}
-			parent, err := NewParent("parent-a", parentOwner, "parent-key", Manifest{Version: 1, Slots: []Slot{slot},
-				MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: StopScheduling}, now)
+			slot := Slot{ID: "slot-b", Owner: owner, ClusterID: "cluster-a", Wave: 1, Target: &targets.snapshot.Targets[0].Identity}
+			parent, err := NewParent("parent-a", parentOwner, "parent-key", Manifest{Version: 2, Slots: []Slot{slot},
+				MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: StopScheduling,
+				BlastRadius: &BlastRadiusLimits{MaxClusters: 1, MaxTeams: 1, MaxTargets: 1, MaxTargetsPerTeam: 1}}, now)
 			if err != nil {
 				t.Fatal(err)
 			}

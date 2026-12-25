@@ -56,10 +56,10 @@ func (c *Coordinator) Reconcile(ctx context.Context, owner run.OwnerScope, id Pa
 		if readErr != nil {
 			return readErr
 		}
-		if !matchesChild(p, slot, r) {
+		if r.ID() != link.RunID || !matchesChild(p, slot, r) {
 			return run.ErrPlanMismatch
 		}
-		state := childState(r.State())
+		state := observedChildState(r)
 		if state == "" {
 			return run.ErrUnavailable
 		}
@@ -106,17 +106,12 @@ func (c *Coordinator) Reconcile(ctx context.Context, owner run.OwnerScope, id Pa
 		if !eligible(p, slot) {
 			continue
 		}
-		if slot.Gate != "" {
-			if c.Gates == nil {
-				continue
-			}
-			allowed, gateErr := c.Gates.Allows(ctx, p, slot)
-			if gateErr != nil {
-				return gateErr
-			}
-			if !allowed {
-				continue
-			}
+		allowed, gateErr := checkGate(ctx, c.Gates, c.Runs, p, slot)
+		if gateErr != nil {
+			return gateErr
+		}
+		if !allowed {
+			continue
 		}
 		key, err := ChildIdempotencyKey(p.Owner, p.ID, p.ManifestDigest, slot.ID)
 		if err != nil {
@@ -161,7 +156,7 @@ func (c *Coordinator) bind(ctx context.Context, p ParentSnapshot, slot Slot, lea
 	if !matchesChild(p, slot, r) {
 		return run.ErrPlanMismatch
 	}
-	state := childState(r.State())
+	state := observedChildState(r)
 	if state == "" {
 		return run.ErrUnavailable
 	}
@@ -198,7 +193,23 @@ func childState(s run.RunState) State {
 	return ""
 }
 
-// eligible enforces conservative manifest ordering while the full wave policy is supplied by #08.
+// A damaged or incomplete success snapshot cannot release a dependency.
+func observedChildState(child run.Run) State {
+	if child.State() == run.RunSucceeded && !verifiedSuccess(child) {
+		return Unknown
+	}
+	return childState(child.State())
+}
+
+func verifiedSuccess(child run.Run) bool {
+	outcome := child.Outcome()
+	return child.State() == run.RunSucceeded && len(child.StepIDs()) > 0 &&
+		outcome.Succeeded() == len(child.StepIDs()) && outcome.Failed() == 0 &&
+		outcome.Blocked() == 0 && !outcome.HasUnknownOutcome()
+}
+
+// eligible checks durable reservations, outcomes, dependencies and wave barriers.
+// The repository repeats this check while holding its write lock.
 func eligible(p ParentSnapshot, slot Slot) bool {
 	links := make(map[SlotID]ChildLink, len(p.Links))
 	active, teamActive := 0, 0
@@ -207,7 +218,7 @@ func eligible(p ParentSnapshot, slot Slot) bool {
 		if l.State == Unknown {
 			return false
 		}
-		if l.State == Ready || l.State == Running || l.State == Pending || l.State == CancelRequested {
+		if l.State == Ready || l.State == Running || l.State == Pending || l.State == Blocked || l.State == CancelRequested {
 			active++
 			for _, s := range p.Manifest.Slots {
 				if s.ID == l.SlotID && s.Owner.Equal(slot.Owner) {
@@ -216,7 +227,7 @@ func eligible(p ParentSnapshot, slot Slot) bool {
 				}
 			}
 		}
-		if p.Manifest.FailurePolicy == StopScheduling && (l.State == Failed || l.State == Blocked || l.State == PartiallySucceeded || l.State == Unknown) {
+		if p.Manifest.FailurePolicy == StopScheduling && (l.State == Failed || l.State == Blocked || l.State == Cancelled || l.State == PartiallySucceeded || l.State == Unknown) {
 			return false
 		}
 	}
@@ -246,7 +257,7 @@ func eligible(p ParentSnapshot, slot Slot) bool {
 	for _, earlier := range p.Manifest.Slots {
 		if earlier.Wave < slot.Wave {
 			l, ok := links[earlier.ID]
-			if !ok || (l.State != Succeeded && l.State != Failed && l.State != Blocked && l.State != Cancelled && l.State != PartiallySucceeded) {
+			if !ok || (l.State != Succeeded && l.State != Failed && l.State != Cancelled && l.State != PartiallySucceeded) {
 				return false
 			}
 		}
