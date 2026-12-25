@@ -204,7 +204,7 @@ func eligible(p ParentSnapshot, slot Slot) bool {
 	active, teamActive := 0, 0
 	for _, l := range p.Links {
 		links[l.SlotID] = l
-		if l.State == Unknown || l.State == Blocked {
+		if l.State == Unknown {
 			return false
 		}
 		if l.State == Ready || l.State == Running || l.State == Pending || l.State == CancelRequested {

@@ -453,6 +453,12 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 
 type pgRunTestAuthorizer struct{}
 
+type pgRunDenyAuthorizer struct{}
+
+func (pgRunDenyAuthorizer) AuthorizeCreateRun(context.Context, plan.ActorRef, plan.OwnerScope, string) error {
+	return runDomain.ErrForbidden
+}
+
 func (pgRunTestAuthorizer) AuthorizeCreateRun(context.Context, plan.ActorRef, plan.OwnerScope, string) error {
 	return nil
 }
@@ -482,6 +488,45 @@ func createPGRunService(t *testing.T, s *Store) (*runDomain.CreateRunService, pl
 		t.Fatal(err)
 	}
 	return service, p, owner
+}
+
+func TestPostgresFindCreatedRunRecoversAuthorizedReceipt(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("find-created-run"))
+	svc, p, owner := createPGRunService(t, s)
+	ctx := context.Background()
+	cmd := runDomain.CreateRunCommand{Owner: owner, PlanID: p.ID, PlanDigest: runDomain.Digest(p.Digest), Provenance: p.Payload.Provenance, RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "find-created"}
+	if _, err := svc.FindCreatedRun(ctx, cmd); !errors.Is(err, runDomain.ErrNotFound) {
+		t.Fatalf("missing run: %v", err)
+	}
+	created, err := svc.CreateRun(ctx, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := svc.FindCreatedRun(ctx, cmd)
+	if err != nil || !recovered.Replayed() || recovered.Run().ID() != created.Run().ID() || recovered.Steps()[0].ID() != created.Steps()[0].ID() {
+		t.Fatalf("recovery: %v", err)
+	}
+	changed := cmd
+	changed.PlanDigest = runDomain.Digest(plan.Digest([]byte("different")))
+	if _, err = svc.FindCreatedRun(ctx, changed); !errors.Is(err, runDomain.ErrIdempotencyConflict) {
+		t.Fatalf("digest conflict: %v", err)
+	}
+	plans, err := s.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := s.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied, err := runDomain.NewCreateRunService(runDomain.CreateRunServiceDeps{Plans: plans, Authorizer: pgRunDenyAuthorizer{}, Actions: pgRunTestActionValidator{}, Runs: runs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = denied.FindCreatedRun(ctx, cmd); !errors.Is(err, runDomain.ErrForbidden) {
+		t.Fatalf("unauthorized lookup: %v", err)
+	}
 }
 
 func TestPostgresCreateRunIdempotencyIsAtomicAcrossConnections(t *testing.T) {
