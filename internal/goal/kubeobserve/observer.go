@@ -96,6 +96,12 @@ func (o *Observer) ObserveScale(ctx context.Context, owner plan.OwnerScope, acto
 	if err != nil || client == nil || client.AppsV1() == nil || client.AutoscalingV1() == nil {
 		return fail()
 	}
+	now := time.Now
+	if o.Clock != nil {
+		now = o.Clock
+	}
+	// Timestamp the start of the read so a slow request cannot appear fresh.
+	observedAt := now().UTC()
 	scale, err := client.AppsV1().Deployments(id.Namespace).GetScale(ctx, id.Name, metav1.GetOptions{})
 	if err != nil || scale == nil || string(scale.UID) != id.UID || scale.ResourceVersion == "" {
 		return fail()
@@ -115,12 +121,8 @@ func (o *Observer) ObserveScale(ctx context.Context, owner plan.OwnerScope, acto
 	if err != nil {
 		return fail()
 	}
-	now := time.Now
-	if o.Clock != nil {
-		now = o.Clock
-	}
 	return goal.ScaleObservation{SnapshotRef: snap.ID, SnapshotDigest: plan.Digest(raw), Target: id,
 		ResourceVersion: scale.ResourceVersion, Replicas: scale.Spec.Replicas, Deleting: scale.DeletionTimestamp != nil,
-		HPAListComplete: true, MatchingHPA: matching, ObservedAt: now().UTC(),
+		HPAListComplete: true, MatchingHPA: matching, ObservedAt: observedAt,
 		SourceRef: "kubernetes-deployment-scale", SourceVersion: "1"}, nil
 }

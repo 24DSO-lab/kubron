@@ -44,13 +44,17 @@ const ScalePostcondition = "deployment.replicas-verified"
 type State string
 
 const (
-	Validating       State = "validating"
-	Planning         State = "planning"
-	Unsupported      State = "unsupported"
-	Rejected         State = "rejected"
-	Proposed         State = "proposed"
-	AwaitingApproval State = "awaiting_approval"
-	Ready            State = "ready"
+	Validating         State = "validating"
+	Planning           State = "planning"
+	Unsupported        State = "unsupported"
+	Rejected           State = "rejected"
+	Proposed           State = "proposed"
+	AwaitingApproval   State = "awaiting_approval"
+	Ready              State = "ready"
+	Verifying          State = "verifying"
+	Succeeded          State = "succeeded"
+	PartiallySucceeded State = "partially_succeeded"
+	Failed             State = "failed"
 )
 
 type Mode string
@@ -187,6 +191,7 @@ type Record struct {
 	PlanID, PlanDigest string
 	Actor              plan.ActorRef
 	PrincipalSelector  string
+	Verification       []VerificationDecision `json:",omitempty"`
 }
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@+=/-]{0,127}$`)

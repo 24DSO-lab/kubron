@@ -33,10 +33,11 @@ type CommitLookup interface {
 }
 
 type Service struct {
-	Planner *Planner
-	Records Repository
-	Plans   PlanService
-	Commits CommitLookup
+	Planner          *Planner
+	Records          Repository
+	Plans            PlanService
+	Commits          CommitLookup
+	VerificationRuns VerificationRuns
 }
 
 func (s *Service) authorize(ctx context.Context, actor plan.ActorRef, owner plan.OwnerScope, action string) error {
@@ -122,6 +123,9 @@ func (s *Service) PlanGoal(ctx context.Context, actor plan.ActorRef, input GoalI
 	}
 	if r.State == Planning {
 		proposal, err := s.Planner.Propose(ctx, actor, r.Input, principal, nil)
+		if err == nil {
+			err = validateGraph(r.Input, proposal)
+		}
 		if err != nil {
 			state := Rejected
 			if errors.Is(err, ErrUnsupported) {
@@ -174,7 +178,7 @@ func matchesPayload(r Record, owner plan.OwnerScope, payload plan.Payload) bool 
 }
 
 func (s *Service) revalidate(ctx context.Context, r Record) error {
-	if r.Proposal == nil {
+	if r.Proposal == nil || validateGraph(r.Input, *r.Proposal) != nil {
 		return reject("proposal_missing")
 	}
 	fresh, err := s.Planner.Propose(ctx, r.Actor, r.Input, r.PrincipalSelector, &r.Proposal.Candidate)

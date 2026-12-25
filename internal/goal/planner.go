@@ -227,7 +227,7 @@ func (p *Planner) Propose(ctx context.Context, actor plan.ActorRef, g GoalInput,
 	}
 	now := p.now()
 	// The existing Scale preflight contract limits observation age to 30s.
-	maxAge := 30 * time.Second
+	maxAge := scaleObservationMaxAge
 	if criterion.MaxAgeMillis < uint64(maxAge/time.Millisecond) {
 		maxAge = time.Duration(criterion.MaxAgeMillis) * time.Millisecond
 	}
