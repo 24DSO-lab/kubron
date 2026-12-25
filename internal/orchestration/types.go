@@ -17,6 +17,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 var (
@@ -55,33 +56,68 @@ const (
 // Manifest is immutable after Create. Slot IDs and dependencies form the durable orchestration plan.
 // A child’s Owner is independently authorized and never inferred from Parent.Owner.
 type Manifest struct {
-	Version              uint32        `json:"version"`
-	Slots                []Slot        `json:"slots"`
-	MaxConcurrency       uint32        `json:"max_concurrency"`
-	MaxConcurrentPerTeam uint32        `json:"max_concurrent_per_team"`
-	FailurePolicy        FailurePolicy `json:"failure_policy"`
+	Version              uint32             `json:"version"`
+	Slots                []Slot             `json:"slots"`
+	MaxConcurrency       uint32             `json:"max_concurrency"`
+	MaxConcurrentPerTeam uint32             `json:"max_concurrent_per_team"`
+	FailurePolicy        FailurePolicy      `json:"failure_policy"`
+	BlastRadius          *BlastRadiusLimits `json:"blast_radius,omitempty"`
+}
+
+// BlastRadiusLimits bounds the complete planned impact, including completed slots.
+// Each child currently covers exactly one target in one cluster.
+type BlastRadiusLimits struct {
+	MaxClusters       uint32 `json:"max_clusters"`
+	MaxTeams          uint32 `json:"max_teams"`
+	MaxTargets        uint32 `json:"max_targets"`
+	MaxTargetsPerTeam uint32 `json:"max_targets_per_team"`
 }
 
 type Slot struct {
-	ID        SlotID         `json:"id"`
-	Owner     run.OwnerScope `json:"owner"`
-	ClusterID string         `json:"cluster_id"`
-	Wave      uint32         `json:"wave"`
-	DependsOn []SlotID       `json:"depends_on,omitempty"`
-	Gate      string         `json:"gate,omitempty"`
+	ID        SlotID                 `json:"id"`
+	Owner     run.OwnerScope         `json:"owner"`
+	ClusterID string                 `json:"cluster_id"`
+	Wave      uint32                 `json:"wave"`
+	DependsOn []SlotID               `json:"depends_on,omitempty"`
+	Gate      string                 `json:"gate,omitempty"`
+	Target    *target.TargetIdentity `json:"target,omitempty"`
 }
 
 func (m Manifest) Validate(parentOwner run.OwnerScope) error {
-	if parentOwner.Validate() != nil || m.Version != 1 || len(m.Slots) == 0 || m.MaxConcurrency == 0 || m.MaxConcurrentPerTeam == 0 || m.MaxConcurrentPerTeam > m.MaxConcurrency || (m.FailurePolicy != StopScheduling && m.FailurePolicy != ContinueIndependent) {
+	if parentOwner.Validate() != nil || (m.Version != 1 && m.Version != 2) || len(m.Slots) == 0 || m.MaxConcurrency == 0 || m.MaxConcurrentPerTeam == 0 || m.MaxConcurrentPerTeam > m.MaxConcurrency || (m.FailurePolicy != StopScheduling && m.FailurePolicy != ContinueIndependent) {
+		return ErrInvalid
+	}
+	if (m.Version == 1 && m.BlastRadius != nil) || (m.Version == 2 && (m.BlastRadius == nil ||
+		m.BlastRadius.MaxClusters == 0 || m.BlastRadius.MaxTeams == 0 ||
+		m.BlastRadius.MaxTargets == 0 || m.BlastRadius.MaxTargetsPerTeam == 0)) {
 		return ErrInvalid
 	}
 	byID := make(map[SlotID]Slot, len(m.Slots))
 	clusters := map[string]bool{}
+	teams := map[run.OwnerScope]uint32{}
 	for _, s := range m.Slots {
 		if !opaque(string(s.ID)) || s.Owner.Validate() != nil || s.Owner.OrganizationID != parentOwner.OrganizationID || !opaque(s.ClusterID) || s.Wave == 0 || clusters[s.ClusterID] {
 			return ErrInvalid
 		}
 		clusters[s.ClusterID] = true
+		if m.Version == 1 && s.Target != nil {
+			return ErrInvalid
+		}
+		if m.Version == 2 {
+			if s.Target == nil || s.Target.Validate() != nil ||
+				s.Target.Resource == "" || s.Target.ClusterID != s.ClusterID {
+				return ErrInvalid
+			}
+			if s.Owner.Kind == "team" {
+				teams[s.Owner]++
+			}
+			if uint64(len(clusters)) > uint64(m.BlastRadius.MaxClusters) ||
+				uint64(len(teams)) > uint64(m.BlastRadius.MaxTeams) ||
+				uint64(len(byID))+1 > uint64(m.BlastRadius.MaxTargets) ||
+				teams[s.Owner] > m.BlastRadius.MaxTargetsPerTeam {
+				return ErrInvalid
+			}
+		}
 		if s.Gate != "" && !opaque(s.Gate) {
 			return ErrInvalid
 		}
@@ -360,6 +396,11 @@ func ReserveIntent(p *ParentSnapshot, slot SlotID, lease Lease, now time.Time) (
 		return false, ErrFenced
 	}
 	if p.Cancellation != nil || p.State == CancelRequested || terminal(p.State) {
+		return false, ErrFenced
+	}
+	// Legacy manifests remain readable for recovery, but cannot authorize new launches
+	// without an immutable target scope and explicit impact limits.
+	if p.Manifest.Version != 2 || p.Manifest.Validate(p.Owner) != nil {
 		return false, ErrFenced
 	}
 	if !opaque(string(slot)) {

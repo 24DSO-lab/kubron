@@ -109,7 +109,8 @@ func (s *CommittedChildPlans) checkScope(ctx context.Context, req ChildRunReques
 		snap.GroupID != p.Payload.Target.TargetGroupID || snap.GroupRevision != p.Payload.Target.TargetGroupRevision ||
 		len(snap.Coverage) != 1 || len(snap.Owners) != 1 || len(snap.Targets) != 1 ||
 		snap.Coverage[0].ClusterID != req.Slot.ClusterID || snap.Owners[0].ClusterID != req.Slot.ClusterID ||
-		snap.Targets[0].Identity.ClusterID != req.Slot.ClusterID {
+		snap.Targets[0].Identity.ClusterID != req.Slot.ClusterID ||
+		(req.Slot.Target != nil && !matchesTarget(req.Slot, snap.Targets[0].Identity)) {
 		return run.ErrPlanMismatch
 	}
 	if snap.Owner.OrgID != p.Owner.OrganizationID ||
@@ -212,7 +213,7 @@ func (s *CommittedChildPlans) validateBindings(ctx context.Context, req ChildRun
 	}
 	snap, err := s.Targets.GetSnapshot(ctx, target.Actor{Kind: target.ActorUser, ID: payload.Provenance.Initiator.ID}, payload.Target.SnapshotRef)
 	if err != nil || snap.Validate() != nil || len(snap.Targets) != 1 || len(snap.Owners) != 1 || len(snap.Coverage) != 1 ||
-		snap.Targets[0].Identity.ClusterID != req.Slot.ClusterID || snap.Owners[0].ClusterID != req.Slot.ClusterID ||
+		snap.Targets[0].Identity.ClusterID != req.Slot.ClusterID || !matchesTarget(req.Slot, snap.Targets[0].Identity) || snap.Owners[0].ClusterID != req.Slot.ClusterID ||
 		snap.Coverage[0].ClusterID != req.Slot.ClusterID || snap.ID != payload.Target.SnapshotRef ||
 		snap.GroupID != payload.Target.TargetGroupID || snap.GroupRevision != payload.Target.TargetGroupRevision ||
 		snap.Owner.OrgID != owner.OrganizationID ||

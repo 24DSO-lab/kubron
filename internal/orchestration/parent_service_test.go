@@ -35,7 +35,7 @@ func TestParentServiceRequiresIndependentSlotVisibility(t *testing.T) {
 	auth := &denySlot{}
 	repo := &createSpy{}
 	s := ParentService{Parents: repo, Authorization: auth, Clock: time.Now, NewID: func() (string, error) { return "parent-a", nil }}
-	_, _, err := s.Create(context.Background(), plan.ActorRef{Kind: "user", ID: "user-a"}, parentOwner(), "key-a", validManifest())
+	_, _, err := s.Create(context.Background(), plan.ActorRef{Kind: "user", ID: "user-a"}, parentOwner(), "key-a", scopedManifest())
 	if !errors.Is(err, run.ErrForbidden) || auth.checked != 1 || repo.called {
 		t.Fatalf("authorization bypass: err=%v checks=%d persisted=%v", err, auth.checked, repo.called)
 	}

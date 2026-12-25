@@ -30,7 +30,7 @@ type ParentService struct {
 // Create accepts an owner resolved by the application boundary and authorizes every
 // reference before persisting the immutable manifest.
 func (s *ParentService) Create(ctx context.Context, actor plan.ActorRef, owner run.OwnerScope, key IdempotencyKey, manifest Manifest) (ParentSnapshot, bool, error) {
-	if s == nil || s.Parents == nil || s.Authorization == nil || s.Clock == nil || s.NewID == nil || actor.Validate() != nil || manifest.Validate(owner) != nil {
+	if s == nil || s.Parents == nil || s.Authorization == nil || s.Clock == nil || s.NewID == nil || actor.Validate() != nil || manifest.Version != 2 || manifest.Validate(owner) != nil {
 		return ParentSnapshot{}, false, ErrInvalid
 	}
 	if err := s.Authorization.AuthorizeParent(ctx, actor, owner); err != nil {

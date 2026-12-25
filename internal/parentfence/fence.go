@@ -68,6 +68,7 @@ func check(raw []byte, owner run.OwnerScope, key run.IdempotencyKey, creating bo
 		State          string          `json:"state"`
 		Cancellation   json.RawMessage `json:"cancellation"`
 		Manifest       struct {
+			Version       uint32 `json:"version"`
 			FailurePolicy string `json:"failure_policy"`
 			Slots         []struct {
 				ID        string         `json:"id"`
@@ -88,6 +89,9 @@ func check(raw []byte, owner run.OwnerScope, key run.IdempotencyKey, creating bo
 	}
 	if !IsChild(key) || json.Unmarshal(raw, &p) != nil || p.Owner.Validate() != nil ||
 		len(p.ManifestDigest) != 64 || p.ID == "" || (len(p.Cancellation) > 0 && string(p.Cancellation) != "null") {
+		return run.ErrRunNotDispatchable
+	}
+	if creating && p.Manifest.Version != 2 {
 		return run.ErrRunNotDispatchable
 	}
 	switch p.State {
@@ -146,6 +150,13 @@ func check(raw []byte, owner run.OwnerScope, key run.IdempotencyKey, creating bo
 					for _, earlier := range p.Manifest.Slots {
 						if earlier.Wave >= s.Wave {
 							continue
+						}
+						if states[earlier.ID] == "blocked" {
+							for _, link := range p.Links {
+								if link.SlotID == earlier.ID {
+									return run.ErrRunNotDispatchable
+								}
+							}
 						}
 						switch states[earlier.ID] {
 						case "succeeded", "failed", "blocked", "cancelled", "partially_succeeded":

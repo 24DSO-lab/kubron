@@ -18,6 +18,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 type cancelAccess struct{ denied bool }
@@ -53,7 +54,7 @@ func TestFileCancellationFenceAndAudit(t *testing.T) {
 	now := time.Now().UTC()
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org"}
 	childOwner := run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org", TeamID: "team"}
-	m := orchestration.Manifest{Version: 1, MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.StopScheduling, Slots: []orchestration.Slot{{ID: "slot", Owner: childOwner, ClusterID: "cluster", Wave: 1}}}
+	m := orchestration.Manifest{Version: 2, BlastRadius: &orchestration.BlastRadiusLimits{MaxClusters: 1, MaxTeams: 1, MaxTargets: 1, MaxTargetsPerTeam: 1}, MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.StopScheduling, Slots: []orchestration.Slot{{ID: "slot", Owner: childOwner, ClusterID: "cluster", Wave: 1, Target: &target.TargetIdentity{ClusterID: "cluster", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "web", UID: "uid"}}}}
 	p, err := orchestration.NewParent("parent", owner, "key", m, now)
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +176,7 @@ func TestCancellationAuditRecoveredAfterRestart(t *testing.T) {
 	failing := &failCancelOutcome{FileCriticalRecorder: aud, fail: true}
 	now := time.Now().UTC()
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org"}
-	m := orchestration.Manifest{Version: 1, MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.StopScheduling, Slots: []orchestration.Slot{{ID: "slot", Owner: owner, ClusterID: "cluster", Wave: 1}}}
+	m := orchestration.Manifest{Version: 2, BlastRadius: &orchestration.BlastRadiusLimits{MaxClusters: 1, MaxTeams: 1, MaxTargets: 1, MaxTargetsPerTeam: 1}, MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.StopScheduling, Slots: []orchestration.Slot{{ID: "slot", Owner: owner, ClusterID: "cluster", Wave: 1, Target: &target.TargetIdentity{ClusterID: "cluster", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "web", UID: "uid"}}}}
 	p, err := orchestration.NewParent("parent", owner, "key", m, now)
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +265,7 @@ func TestCancellationRecoversLostChildBeforePropagating(t *testing.T) {
 	now := time.Now().UTC()
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org"}
 	team := run.OwnerScope{Kind: plan.OwnerTeam, OrganizationID: "org", TeamID: "team"}
-	m := orchestration.Manifest{Version: 1, MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.StopScheduling, Slots: []orchestration.Slot{{ID: "slot", Owner: team, ClusterID: "cluster", Wave: 1}}}
+	m := orchestration.Manifest{Version: 2, BlastRadius: &orchestration.BlastRadiusLimits{MaxClusters: 1, MaxTeams: 1, MaxTargets: 1, MaxTargetsPerTeam: 1}, MaxConcurrency: 1, MaxConcurrentPerTeam: 1, FailurePolicy: orchestration.StopScheduling, Slots: []orchestration.Slot{{ID: "slot", Owner: team, ClusterID: "cluster", Wave: 1, Target: &target.TargetIdentity{ClusterID: "cluster", Group: "apps", Version: "v1", Kind: "Deployment", Resource: "deployments", Namespace: "default", Name: "web", UID: "uid"}}}}
 	p, err := orchestration.NewParent("parent", owner, "key", m, now)
 	if err != nil {
 		t.Fatal(err)

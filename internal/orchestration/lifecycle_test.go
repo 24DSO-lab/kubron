@@ -13,7 +13,7 @@ import (
 
 func TestLifecycleCancellationAndRecovery(t *testing.T) {
 	now := time.Now().UTC()
-	p, err := NewParent("parent", parentOwner(), "key", validManifest(), now)
+	p, err := NewParent("parent", parentOwner(), "key", scopedManifest(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestLifecycleCancellationAndRecovery(t *testing.T) {
 
 func TestLifecycleUnknownAndPartialNeverBecomeSuccess(t *testing.T) {
 	now := time.Now().UTC()
-	p, err := NewParent("parent", parentOwner(), "key", validManifest(), now)
+	p, err := NewParent("parent", parentOwner(), "key", scopedManifest(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestLifecycleUnknownAndPartialNeverBecomeSuccess(t *testing.T) {
 
 func TestLifecycleFailureGatesAndTransitions(t *testing.T) {
 	now := time.Now().UTC()
-	p, err := NewParent("parent", parentOwner(), "key", validManifest(), now)
+	p, err := NewParent("parent", parentOwner(), "key", scopedManifest(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestLifecycleFailureGatesAndTransitions(t *testing.T) {
 
 func TestSnapshotRejectsPrematureTerminalSuccess(t *testing.T) {
 	now := time.Now().UTC()
-	p, err := NewParent("parent", parentOwner(), "key", validManifest(), now)
+	p, err := NewParent("parent", parentOwner(), "key", scopedManifest(), now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,7 +47,7 @@ func (s *ChildPlanPreparer) Prepare(ctx context.Context, actor plan.ActorRef, in
 	if err != nil {
 		return plan.Plan{}, err
 	}
-	if parent.Validate() != nil || parent.State == CancelRequested || parent.State == Cancelled {
+	if parent.Validate() != nil || parent.Manifest.Version != 2 || parent.State == CancelRequested || parent.State == Cancelled {
 		return plan.Plan{}, ErrFenced
 	}
 	var slot Slot

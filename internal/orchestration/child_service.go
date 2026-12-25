@@ -24,11 +24,13 @@ type ChildPlanResolver interface {
 
 // ChildService delegates execution creation and replay to the existing Run service.
 type ChildService struct {
-	Plans   ChildPlanResolver
-	Reader  run.PlanReader
-	Runs    *run.CreateRunService
-	Parents Repository
-	Clock   func() time.Time
+	Plans     ChildPlanResolver
+	Reader    run.PlanReader
+	Runs      *run.CreateRunService
+	Parents   Repository
+	RunReader run.RunReader
+	Gates     GateVerifier
+	Clock     func() time.Time
 }
 
 var _ ChildRunCreator = (*ChildService)(nil)
@@ -70,7 +72,7 @@ func (s *ChildService) CreateChildRun(ctx context.Context, req ChildRunRequest) 
 	if err != nil {
 		return "", err
 	}
-	if p.ManifestDigest != req.ManifestDigest || !LeaseValid(p.Lease, req.Lease, s.Clock()) || p.State == CancelRequested || p.State == Cancelled {
+	if p.Manifest.Version != 2 || p.ManifestDigest != req.ManifestDigest || !LeaseValid(p.Lease, req.Lease, s.Clock()) || p.State == CancelRequested || p.State == Cancelled {
 		return "", ErrFenced
 	}
 	reserved, matches := false, false
@@ -87,6 +89,13 @@ func (s *ChildService) CreateChildRun(ctx context.Context, req ChildRunRequest) 
 	if !reserved || !matches {
 		return "", ErrFenced
 	}
+	allowed, err := checkGate(ctx, s.Gates, s.RunReader, p, req.Slot)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
+		return "", ErrFenced
+	}
 	if err := s.Plans.ValidateChildPlan(ctx, req, cmd); err != nil {
 		return "", err
 	}
@@ -95,7 +104,14 @@ func (s *ChildService) CreateChildRun(ctx context.Context, req ChildRunRequest) 
 		return "", err
 	}
 	if current.ManifestDigest != req.ManifestDigest || !LeaseValid(current.Lease, req.Lease, s.Clock()) ||
-		current.State == CancelRequested || current.State == Cancelled {
+		current.State == CancelRequested || current.State == Cancelled || !eligible(current, req.Slot) {
+		return "", ErrFenced
+	}
+	allowed, err = checkGate(ctx, s.Gates, s.RunReader, current, req.Slot)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
 		return "", ErrFenced
 	}
 	fenced := parentfence.WithLease(ctx, parentfence.Lease{Owner: req.Lease.Owner, ExpiresAt: req.Lease.ExpiresAt, Fencing: req.Lease.Fencing, Revision: req.Lease.Revision})
