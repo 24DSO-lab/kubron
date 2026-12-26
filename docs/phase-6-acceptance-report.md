@@ -1,3 +1,5 @@
+> **Historical snapshot.** This report records the Lane G acceptance state before PR #456. It is not the current production activation status. On 2026-12-26, PR #456 enabled the single Web Plan-bound production Action kubernetes.deployment.scale@1 under the explicit Medium-risk canary exception in ADR-0073. Desktop production Autonomous remains disabled pending the File-backed parity work in ADR-0072.
+
 # Phase 6 — отчёт интегрированной приёмки (Lane G)
 
 ## Phase 6 infrastructure: COMPLETE
