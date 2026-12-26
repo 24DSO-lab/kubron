@@ -38,6 +38,7 @@ type TechnicalIdentityBindingView struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// TechnicalIdentityPrincipalView identifies the principal attached to a cluster binding.
 type TechnicalIdentityPrincipalView struct {
 	Kind   string `json:"kind"`
 	ID     string `json:"id"`
@@ -104,6 +105,7 @@ func (a *App) authorizeTechnicalIdentityRead(ctx context.Context, actor identity
 }
 
 
+// TechnicalIdentityOwnerView is an owner scope the authenticated user may administer.
 type TechnicalIdentityOwnerView struct {
 	Kind   string `json:"kind"`
 	OrgID  string `json:"orgId"`
@@ -225,18 +227,21 @@ func (a *App) transitionTechnicalIdentity(ref identity.PrincipalRef, expectedRev
 	return technicalIdentityView(item), nil
 }
 
+// SuspendTechnicalIdentity suspends a principal using revision-checked, audited state transition.
 func (a *App) SuspendTechnicalIdentity(ref identity.PrincipalRef, expectedRevision uint64, mutationID string) (TechnicalIdentityView, error) {
 	return a.transitionTechnicalIdentity(ref, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.TransitionRequest) (identity.Identity, error) {
 		return svc.Suspend(ctx, req)
 	})
 }
 
+// ResumeTechnicalIdentity resumes a suspended principal using revision-checked, audited state transition.
 func (a *App) ResumeTechnicalIdentity(ref identity.PrincipalRef, expectedRevision uint64, mutationID string) (TechnicalIdentityView, error) {
 	return a.transitionTechnicalIdentity(ref, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.TransitionRequest) (identity.Identity, error) {
 		return svc.Resume(ctx, req)
 	})
 }
 
+// RevokeTechnicalIdentity permanently revokes a principal using revision-checked, audited state transition.
 func (a *App) RevokeTechnicalIdentity(ref identity.PrincipalRef, expectedRevision uint64, mutationID string) (TechnicalIdentityView, error) {
 	return a.transitionTechnicalIdentity(ref, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.TransitionRequest) (identity.Identity, error) {
 		return svc.Revoke(ctx, req)
@@ -265,6 +270,7 @@ func (a *App) ListTechnicalIdentityBindings(ref identity.PrincipalRef) ([]Techni
 	return out, nil
 }
 
+// AssignTechnicalIdentityCredentialBinding creates a pending principal-to-cluster assignment without storing credentials.
 func (a *App) AssignTechnicalIdentityCredentialBinding(ref identity.PrincipalRef, clusterID, mutationID string) (TechnicalIdentityBindingView, error) {
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
@@ -295,12 +301,14 @@ func (a *App) transitionTechnicalIdentityBinding(ref identity.PrincipalRef, clus
 	return technicalIdentityBindingView(item), nil
 }
 
+// ActivateTechnicalIdentityCredentialBinding activates an existing assignment after its credential is provisioned.
 func (a *App) ActivateTechnicalIdentityCredentialBinding(ref identity.PrincipalRef, clusterID string, expectedRevision uint64, mutationID string) (TechnicalIdentityBindingView, error) {
 	return a.transitionTechnicalIdentityBinding(ref, clusterID, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.BindingTransitionRequest) (identity.CredentialBinding, error) {
 		return svc.ActivateBinding(ctx, req)
 	})
 }
 
+// RevokeTechnicalIdentityCredentialBinding permanently revokes a principal-to-cluster assignment.
 func (a *App) RevokeTechnicalIdentityCredentialBinding(ref identity.PrincipalRef, clusterID string, expectedRevision uint64, mutationID string) (TechnicalIdentityBindingView, error) {
 	return a.transitionTechnicalIdentityBinding(ref, clusterID, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.BindingTransitionRequest) (identity.CredentialBinding, error) {
 		return svc.RevokeBinding(ctx, req)
