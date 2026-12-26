@@ -20,7 +20,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/parentfence"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	run "github.com/24DSO-lab/kubron/internal/run"
@@ -53,7 +52,8 @@ type Store struct {
 	closed        bool
 	mu            sync.Mutex
 	poisoned      bool
-	rollouts      autonomy.RolloutStore
+	outcomeHook   run.StepOutcomeHook
+	stopReader    run.StopStateReader
 }
 
 type stateDoc struct {
@@ -63,8 +63,6 @@ type stateDoc struct {
 	Attempts        []run.AttemptSnapshot       `json:"attempts"`
 	Creates         []createRecord              `json:"creates"`
 	Commands        []commandRecord             `json:"commands"`
-	RolloutOutcomes []rolloutOutcome            `json:"rollout_outcomes"`
-	RolloutStops    []autonomy.RolloutStopState `json:"rollout_stops"`
 }
 type createRecord struct {
 	Owner  run.OwnerScope     `json:"owner"`
@@ -82,17 +80,6 @@ type commandRecord struct {
 	Step     *run.StepSnapshot       `json:"step,omitempty"`
 	Lease    *run.LeaseSnapshot      `json:"lease,omitempty"`
 	Dispatch *dispatchBoundaryRecord `json:"dispatch,omitempty"`
-}
-
-type rolloutOutcome struct {
-	Scope       autonomy.RolloutScope           `json:"scope"`
-	Revision    uint64                          `json:"revision"`
-	RunID       string                          `json:"run_id"`
-	StepID      string                          `json:"step_id"`
-	StepVersion uint64                          `json:"step_version"`
-	PlanDigest  string                          `json:"plan_digest"`
-	Outcome     autonomy.RolloutTerminalOutcome `json:"outcome"`
-	RecordedAt  time.Time                       `json:"recorded_at"`
 }
 
 var _ run.RunRepository = (*Store)(nil)
@@ -166,7 +153,7 @@ func openWithLock(abs string, coordinator *revisioncoord.Coordinator, options Op
 		path := s.path(stateFile)
 		info, e := os.Lstat(path)
 		if errors.Is(e, os.ErrNotExist) {
-			doc := stateDoc{Version: formatVersion, Runs: []run.RunSnapshot{}, Steps: []run.StepSnapshot{}, Attempts: []run.AttemptSnapshot{}, Creates: []createRecord{}, Commands: []commandRecord{}, RolloutOutcomes: []rolloutOutcome{}, RolloutStops: []autonomy.RolloutStopState{}}
+			doc := stateDoc{Version: formatVersion, Runs: []run.RunSnapshot{}, Steps: []run.StepSnapshot{}, Attempts: []run.AttemptSnapshot{}, Creates: []createRecord{}, Commands: []commandRecord{}}
 			return s.writeInitial(doc)
 		}
 		if e != nil || !info.Mode().IsRegular() {
@@ -187,9 +174,9 @@ func openWithLock(abs string, coordinator *revisioncoord.Coordinator, options Op
 
 // Close releases the OS-backed data-root ownership after the runtime has stopped
 // all repository users. It is safe to call more than once.
-// SetRolloutStore connects the File Run ledger to the shared-fence rollout history.
-func (s *Store) SetRolloutStore(rollouts autonomy.RolloutStore) error {
-	if s == nil || rollouts == nil {
+// SetStepOutcomeHook adds an atomic companion write for terminal Step outcomes.
+func (s *Store) SetStepOutcomeHook(hook run.StepOutcomeHook) error {
+	if s == nil || hook == nil {
 		return run.ErrUnavailable
 	}
 	s.mu.Lock()
@@ -197,7 +184,21 @@ func (s *Store) SetRolloutStore(rollouts autonomy.RolloutStore) error {
 	if s.closed {
 		return run.ErrUnavailable
 	}
-	s.rollouts = rollouts
+	s.outcomeHook = hook
+	return nil
+}
+
+// SetStopStateReader binds the revision-fenced stop-state check used at dispatch.
+func (s *Store) SetStopStateReader(reader run.StopStateReader) error {
+	if s == nil || reader == nil {
+		return run.ErrUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return run.ErrUnavailable
+	}
+	s.stopReader = reader
 	return nil
 }
 
@@ -231,13 +232,6 @@ func (s *Store) read() (stateDoc, error) {
 	raw, err := (atomicfile.OS{}).ReadFile(s.path(stateFile), maxStateSize)
 	if err != nil || !atomicfile.DecodeStrict(raw, &doc) {
 		return stateDoc{}, run.ErrUnavailable
-	}
-	// Older File Run ledgers predate the optional rollout stop-state collections.
-	if doc.RolloutOutcomes == nil {
-		doc.RolloutOutcomes = []rolloutOutcome{}
-	}
-	if doc.RolloutStops == nil {
-		doc.RolloutStops = []autonomy.RolloutStopState{}
 	}
 	return doc, nil
 }
@@ -474,68 +468,7 @@ func validateDoc(d stateDoc) error {
 		}
 		commandKeys[key] = true
 	}
-	if d.RolloutOutcomes == nil || d.RolloutStops == nil {
-		return run.ErrUnavailable
-	}
-	rolloutOutcomeKeys := make(map[string]bool, len(d.RolloutOutcomes))
-	rolloutLatest := make(map[string]rolloutOutcome, len(d.RolloutOutcomes))
-	for _, outcome := range d.RolloutOutcomes {
-		if outcome.Scope.Validate() != nil || outcome.Revision == 0 || !validID(outcome.RunID) ||
-			!validID(outcome.StepID) || outcome.StepVersion == 0 || !validDigest(run.Digest(outcome.PlanDigest)) ||
-			outcome.RecordedAt.IsZero() ||
-			(outcome.Outcome != autonomy.RolloutStepFailed && outcome.Outcome != autonomy.RolloutStepUnknown &&
-				outcome.Outcome != autonomy.RolloutStepResolved) {
-			return run.ErrUnavailable
-		}
-		key := outcome.Scope.Key() + "\x00" + strconv.FormatUint(outcome.Revision, 10) + "\x00" + outcome.StepID
-		versionKey := key + "\x00" + strconv.FormatUint(outcome.StepVersion, 10)
-		if rolloutOutcomeKeys[versionKey] {
-			return run.ErrUnavailable
-		}
-		rolloutOutcomeKeys[versionKey] = true
-		if previous, ok := rolloutLatest[key]; ok {
-			if previous.RunID != outcome.RunID || previous.PlanDigest != outcome.PlanDigest ||
-				previous.StepVersion >= outcome.StepVersion {
-				return run.ErrUnavailable
-			}
-		}
-		rolloutLatest[key] = outcome
-		st, ok := steps[run.StepID(outcome.StepID)]
-		if !ok {
-			return run.ErrUnavailable
-		}
-		binding, hasBinding := st.RolloutBinding()
-		parent, parentExists := runs[st.RunID()]
-		if !hasBinding || !parentExists || binding.Scope != outcome.Scope || binding.Revision != outcome.Revision ||
-			binding.PlanDigest != outcome.PlanDigest || parent.PlanDigest() != run.Digest(outcome.PlanDigest) ||
-			string(st.RunID()) != outcome.RunID || !st.Owner().Equal(parent.Owner()) {
-			return run.ErrUnavailable
-		}
-	}
-	rolloutStopKeys := make(map[string]bool, len(d.RolloutStops))
-	for _, stop := range d.RolloutStops {
-		if stop.Scope.Validate() != nil || stop.RolloutRevision == 0 || !stop.Stopped ||
-			!autonomy.ValidReasonCode(stop.ReasonCode) || stop.At.IsZero() ||
-			(stop.FailedSteps == 0 && stop.UnknownOutcomes == 0) {
-			return run.ErrUnavailable
-		}
-		key := stop.Scope.Key() + "\x00" + strconv.FormatUint(stop.RolloutRevision, 10)
-		if rolloutStopKeys[key] {
-			return run.ErrUnavailable
-		}
-		rolloutStopKeys[key] = true
-		prefix := key + "\x00"
-		hasOutcome := false
-		for outcomeKey := range rolloutLatest {
-			if strings.HasPrefix(outcomeKey, prefix) {
-				hasOutcome = true
-				break
-			}
-		}
-		if !hasOutcome {
-			return run.ErrUnavailable
-		}
-	}
+
 	return nil
 }
 
@@ -1141,183 +1074,6 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "transition_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
 		out, e := run.NewTransitionStepReceipt(next, c.CommandID, false)
 		return out, true, e
-	})
-}
-
-func rolloutOutcomeForStep(state run.StepState) (autonomy.RolloutTerminalOutcome, bool) {
-	switch state {
-	case run.StepFailed:
-		return autonomy.RolloutStepFailed, true
-	case run.StepUnknown:
-		return autonomy.RolloutStepUnknown, true
-	case run.StepSucceeded, run.StepBlocked:
-		return autonomy.RolloutStepResolved, true
-	default:
-		return "", false
-	}
-}
-
-// recordRolloutOutcome serializes a terminal Step version into the same Run journal commit.
-// The shared revision fence is already held, so rollout mutations and dispatch cannot interleave.
-func (s *Store) recordRolloutOutcome(ctx context.Context, doc *stateDoc, step run.Step) error {
-	binding, ok := step.RolloutBinding()
-	if !ok {
-		return nil
-	}
-	outcome, terminal := rolloutOutcomeForStep(step.State())
-	if !terminal {
-		return nil
-	}
-	if s == nil || doc == nil || s.rollouts == nil || s.coord.RequireHeld(ctx) != nil ||
-		binding.Validate() != nil || binding.StepID != string(step.ID()) ||
-		binding.Action.ID != step.ActionID() || binding.Action.Version != step.ActionVersion() ||
-		binding.Scope.OrganizationID != step.Owner().OrganizationID || step.RunID() == "" {
-		return run.ErrUnavailable
-	}
-	_, parent, parentErr := findRun(doc, step.Owner(), step.RunID())
-	if parentErr != nil || parent.PlanDigest() != run.Digest(binding.PlanDigest) {
-		return run.ErrUnavailable
-	}
-	history, err := s.rollouts.History(ctx, binding.Scope, binding.Revision-1, 1)
-	if err != nil || len(history) != 1 || history[0].Revision != binding.Revision ||
-		history[0].Config.Validate() != nil || history[0].Config.Stage == autonomy.RolloutObserveOnly {
-		return run.ErrUnavailable
-	}
-	config := history[0].Config
-	actionAllowed, targetAllowed := false, false
-	for _, action := range config.Actions {
-		if action == binding.Action {
-			actionAllowed = true
-			break
-		}
-	}
-	for _, target := range config.Targets {
-		if target == binding.Target {
-			targetAllowed = true
-			break
-		}
-	}
-	if !actionAllowed || !targetAllowed {
-		return run.ErrUnavailable
-	}
-	now := s.now().UTC().Round(0)
-	if now.IsZero() {
-		return run.ErrUnavailable
-	}
-	for _, previous := range doc.RolloutOutcomes {
-		if previous.Scope == binding.Scope && previous.Revision == binding.Revision && now.Before(previous.RecordedAt) {
-			return run.ErrUnavailable
-		}
-	}
-	record := rolloutOutcome{
-		Scope: binding.Scope, Revision: binding.Revision, RunID: string(step.RunID()),
-		StepID: string(step.ID()), StepVersion: step.Version(), PlanDigest: binding.PlanDigest,
-		Outcome: outcome, RecordedAt: now,
-	}
-	key := record.Scope.Key() + "\x00" + strconv.FormatUint(record.Revision, 10) + "\x00" + record.StepID
-	for _, previous := range doc.RolloutOutcomes {
-		prevKey := previous.Scope.Key() + "\x00" + strconv.FormatUint(previous.Revision, 10) + "\x00" + previous.StepID
-		if prevKey != key {
-			continue
-		}
-		if previous.RunID != record.RunID || previous.PlanDigest != record.PlanDigest ||
-			previous.StepVersion > record.StepVersion {
-			return run.ErrVersionConflict
-		}
-		if previous.StepVersion == record.StepVersion {
-			if previous.Outcome != record.Outcome {
-				return run.ErrVersionConflict
-			}
-			return nil
-		}
-	}
-	doc.RolloutOutcomes = append(doc.RolloutOutcomes, record)
-	return updateRolloutStopState(doc, config, record)
-}
-
-func updateRolloutStopState(doc *stateDoc, config autonomy.RolloutConfig, latest rolloutOutcome) error {
-	var existing *autonomy.RolloutStopState
-	for i := range doc.RolloutStops {
-		state := &doc.RolloutStops[i]
-		if state.Scope == latest.Scope && state.RolloutRevision == latest.Revision {
-			existing = state
-			break
-		}
-	}
-	if existing != nil && existing.Stopped {
-		return nil
-	}
-	byStep := make(map[string]rolloutOutcome)
-	for _, outcome := range doc.RolloutOutcomes {
-		if outcome.Scope != latest.Scope || outcome.Revision != latest.Revision {
-			continue
-		}
-		previous, ok := byStep[outcome.StepID]
-		if !ok || outcome.StepVersion > previous.StepVersion {
-			byStep[outcome.StepID] = outcome
-		}
-	}
-	window := time.Duration(config.Stop.WindowSeconds) * time.Second
-	cutoff := latest.RecordedAt.Add(-window)
-	var failed, unknown uint64
-	for _, outcome := range byStep {
-		if !outcome.RecordedAt.After(cutoff) || outcome.RecordedAt.After(latest.RecordedAt) {
-			continue
-		}
-		switch outcome.Outcome {
-		case autonomy.RolloutStepFailed:
-			failed++
-		case autonomy.RolloutStepUnknown:
-			unknown++
-		}
-	}
-	stopped := failed >= uint64(config.Stop.MaxFailedSteps) || unknown >= uint64(config.Stop.MaxUnknownOutcomes)
-	if !stopped {
-		return nil
-	}
-	reason := "max_failed_steps"
-	if unknown >= uint64(config.Stop.MaxUnknownOutcomes) {
-		reason = "max_unknown_outcomes"
-	}
-	state := autonomy.RolloutStopState{
-		Scope: latest.Scope, RolloutRevision: latest.Revision, Stopped: true,
-		ReasonCode: reason, FailedSteps: failed, UnknownOutcomes: unknown, At: latest.RecordedAt,
-	}
-	if existing != nil {
-		*existing = state
-	} else {
-		doc.RolloutStops = append(doc.RolloutStops, state)
-	}
-	return nil
-}
-
-// StopState reads the durable monotonic stop latch for one exact rollout revision.
-func (s *Store) rolloutStopState(ctx context.Context, doc *stateDoc, scope autonomy.RolloutScope, revision uint64) (autonomy.RolloutStopState, error) {
-	if s == nil || doc == nil || s.rollouts == nil || s.coord.RequireHeld(ctx) != nil ||
-		scope.Validate() != nil || revision == 0 || revision > uint64(^uint64(0)>>1) {
-		return autonomy.RolloutStopState{}, autonomy.ErrInvalid
-	}
-	history, err := s.rollouts.History(ctx, scope, revision-1, 1)
-	if err != nil || len(history) != 1 || history[0].Revision != revision || history[0].Config.Validate() != nil {
-		return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
-	}
-	out := autonomy.RolloutStopState{Scope: scope, RolloutRevision: revision}
-	for _, state := range doc.RolloutStops {
-		if state.Scope == scope && state.RolloutRevision == revision {
-			out = state
-			break
-		}
-	}
-	return out, nil
-}
-
-func (s *Store) StopState(ctx context.Context, scope autonomy.RolloutScope, revision uint64) (autonomy.RolloutStopState, error) {
-	if s == nil || scope.Validate() != nil || revision == 0 || revision > uint64(^uint64(0)>>1) || s.rollouts == nil {
-		return autonomy.RolloutStopState{}, autonomy.ErrInvalid
-	}
-	return transactWithContext(s, ctx, func(locked context.Context, doc *stateDoc) (autonomy.RolloutStopState, bool, error) {
-		out, err := s.rolloutStopState(locked, doc, scope, revision)
-		return out, false, err
 	})
 }
 
