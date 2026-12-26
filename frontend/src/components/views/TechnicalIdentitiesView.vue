@@ -149,10 +149,10 @@ interface TechnicalIdentity {
   revision: number
 }
 interface TechnicalIdentityRef {
-  kind: string
-  id: string
-  orgId: string
-  teamId?: string
+  Kind: string
+  ID: string
+  OrgID: string
+  TeamID: string
 }
 interface Binding {
   id: string
@@ -222,8 +222,11 @@ function bindingStateLabel(state: string) {
   }
 }
 function stateClass(state: string) { return state === 'active' ? 'badge-ok' : state === 'revoked' ? 'badge-off' : 'badge-warn' }
+function ownerArg(owner: OwnerScope) {
+  return { Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '' }
+}
 function identityRef(item: TechnicalIdentity): TechnicalIdentityRef {
-  return { kind: item.kind, id: item.id, orgId: item.orgId, teamId: item.teamId }
+  return { Kind: item.kind, ID: item.id, OrgID: item.orgId, TeamID: item.teamId ?? '' }
 }
 function clusterName(id: string) { return clusters.value.find(c => c.id === id)?.displayName ?? id }
 
@@ -252,7 +255,7 @@ async function loadIdentities() {
   const owner = selectedOwner.value
   if (!owner) { identities.value = []; return }
   try {
-    identities.value = (await callApp('ListTechnicalIdentities', owner) ?? []) as TechnicalIdentity[]
+    identities.value = (await callApp('ListTechnicalIdentities', ownerArg(owner)) ?? []) as TechnicalIdentity[]
     if (selected.value) {
       selected.value = identities.value.find(x => x.id === selected.value?.id) ?? null
       if (selected.value) await loadBindings()
