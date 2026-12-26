@@ -34,7 +34,7 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 		t.Fatal(err)
 	}
 	base := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return base.Add(4 * time.Second) }
+	clock := func() time.Time { return base }
 	runs, err := Open(root, coord, Options{Clock: clock})
 	if err != nil {
 		t.Fatal(err)
