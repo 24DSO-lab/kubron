@@ -5,7 +5,7 @@ package target
 
 import "time"
 
-// Limits — серверные пределы (ADR-0055 п.10). Клиент не может их повысить: ResolveOptions только сужает их, а
+// Limits — серверные пределы (ADR-0040 п.10). Клиент не может их повысить: ResolveOptions только сужает их, а
 // сама конфигурация не может превышать жёсткие потолки DefaultLimits (Validate).
 type Limits struct {
 	MaxMembers              int           // явных ссылок в selector

@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package target — доменный пакет Target Foundation (Phase 2, Lane A; ADR-0053, ADR-0054, ADR-0055).
+// Package target — доменный пакет Target Foundation (Phase 2, Lane A; ADR-0053, ADR-0054, ADR-0040).
 //
 // Пакет владеет:
 //   - OwnerScope (ровно Organization либо Team) и Actor/Viewer — owner.go;

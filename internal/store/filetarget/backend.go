@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-// Package filetarget — File (Desktop) реализация target.Backend (ADR-0054 п.9, ADR-0055).
+// Package filetarget — File (Desktop) реализация target.Backend (ADR-0054 п.9, ADR-0040).
 //
 // Гарантии:
 //   - read-modify-write и проверка revision при публикации snapshot'а выполняются под одним мьютексом процесса;

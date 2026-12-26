@@ -45,7 +45,7 @@ type App struct {
 	base   context.Context
 	cancel context.CancelFunc
 
-	// target — Target Service вида (ADR-0053…0055, ADR-0058); targetErr — почему он не собран. Принадлежит виду:
+	// target — Target Service вида (ADR-0053…0040, ADR-0058); targetErr — почему он не собран. Принадлежит виду:
 	// читатель кластеров вызывает beginOp именно этого вида. См. initTarget.
 	target    *target.Service
 	targetErr error

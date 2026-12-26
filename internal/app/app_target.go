@@ -12,7 +12,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
-// Target Service (ADR-0053…0055, ADR-0058): группы целей, доверенное разрешение владельца, неизменяемые snapshot'ы
+// Target Service (ADR-0053…0040, ADR-0058): группы целей, доверенное разрешение владельца, неизменяемые snapshot'ы
 // и безопасный read-only preview. Здесь только сборка уже существующих частей, без нового пути к кластеру:
 //
 //   - хранилище и критичный аудит — store.NewTargetService (File в десктопе и без PostgreSQL, PostgreSQL в сервисном

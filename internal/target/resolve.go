@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// ResolveRequest — явный вход resolution (ADR-0055 п.1): ID группы + ExpectedRevision + доверенный requester +
+// ResolveRequest — явный вход resolution (ADR-0040 п.1): ID группы + ExpectedRevision + доверенный requester +
 // ограниченные options. Revision закрепляется запросом; 0 не wildcard.
 type ResolveRequest struct {
 	Actor            Actor
@@ -19,7 +19,7 @@ type ResolveRequest struct {
 	Options          ResolveOptions
 }
 
-// PreviewResolution — read-only preview (ADR-0055 п.8): разрешает группу и возвращает диагностический report
+// PreviewResolution — read-only preview (ADR-0040 п.8): разрешает группу и возвращает диагностический report
 // (возможно partial). Ничего не публикует и не создаёт Plan/Approval/Run; Kubernetes только читается.
 func (s *Service) PreviewResolution(ctx context.Context, req ResolveRequest) (ResolutionReport, error) {
 	_, rep, err := s.run(ctx, req, false)
@@ -181,7 +181,7 @@ func (s *Service) run(parent context.Context, req ResolveRequest, publish bool) 
 		cs.dropAmbiguous()
 	}
 
-	// Ownership мог измениться во время resolution: перечитываем доверенный каталог (ADR-0055).
+	// Ownership мог измениться во время resolution: перечитываем доверенный каталог (ADR-0040).
 	for _, cs := range states {
 		if !cs.ok {
 			continue

@@ -16,7 +16,7 @@ import (
 )
 
 // targetBackend — PostgreSQL-реализация target.Backend (таблицы target_groups и target_snapshots, миграция 0017;
-// ADR-0054 п.9, ADR-0055). Семантика совпадает с файловой (internal/store/filetarget): обе проходят targettest.Run.
+// ADR-0054 п.9, ADR-0040). Семантика совпадает с файловой (internal/store/filetarget): обе проходят targettest.Run.
 //
 //   - Переходы состояния выполняют только чистые функции домена (Created, ApplyUpdate, ApplyDeactivate,
 //     CheckSnapshotPublishable) над строкой, заблокированной в той же транзакции; условный UPDATE по revision —

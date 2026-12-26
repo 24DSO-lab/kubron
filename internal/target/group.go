@@ -263,7 +263,7 @@ func (g Group) ApplyDeactivate(req DeactivateGroupRequest) (Group, error) {
 
 // CheckSnapshotPublishable проверяет, что snapshot можно опубликовать против ТЕКУЩЕГО состояния группы.
 // Backend вызывает её в той же consistency boundary, что и запись snapshot (File — под одной блокировкой,
-// PostgreSQL — в одной транзакции); повторного чтения revision до/после записи недостаточно (ADR-0055).
+// PostgreSQL — в одной транзакции); повторного чтения revision до/после записи недостаточно (ADR-0040).
 func (g Group) CheckSnapshotPublishable(s TargetSnapshot) error {
 	if err := s.Validate(); err != nil {
 		return err

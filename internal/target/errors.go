@@ -81,7 +81,7 @@ var (
 	ErrAlreadyExists = &Error{Kind: KindConflict, Reason: ReasonAlreadyExists}
 	// ErrDeactivated — группа деактивирована (tombstone), изменения запрещены.
 	ErrDeactivated = &Error{Kind: KindConflict, Reason: ReasonDeactivated}
-	// ErrGroupRevisionChanged — revision группы изменилась во время resolution (ADR-0055).
+	// ErrGroupRevisionChanged — revision группы изменилась во время resolution (ADR-0040).
 	ErrGroupRevisionChanged = &Error{Kind: KindConflict, Reason: string(ReasonGroupRevisionChanged)}
 )
 
