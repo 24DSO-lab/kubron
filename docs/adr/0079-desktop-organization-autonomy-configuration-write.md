@@ -1,6 +1,6 @@
 # ADR-0079: Desktop writes for Organization-owned Autonomy configuration
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-26; Organization-owned Autonomy writes through service, revision CAS and Critical Audit)
 - Дата: 2026-12-24
 - Область: Desktop remote configuration, Web API, Autonomy domain and Critical Audit
 - Связано: ADR-0038, ADR-0053, ADR-0056, ADR-0057, ADR-0059, ADR-0075
