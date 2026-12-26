@@ -81,6 +81,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		}
 	}
 	deps := DesktopRunRuntimeDeps{
+		productionRegistry: desktopRegistry,
 		Graph: graph, CurrentUser: a.auth.Current, UserStore: a.auth,
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
 		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
@@ -88,13 +89,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	tuning := RunRuntimeTuning{}
 	if len(testOptions) == 1 {
 		tuning = testOptions[0].tuning
-		if testOptions[0].registry != nil {
-			deps.testRegistry = testOptions[0].registry
-		} else {
-			deps.testRegistry = desktopRegistry
-		}
-	} else {
-		deps.testRegistry = desktopRegistry
+		deps.testRegistry = testOptions[0].registry
 	}
 	rt, err := NewDesktopRunRuntime(deps, tuning)
 	if err != nil {
