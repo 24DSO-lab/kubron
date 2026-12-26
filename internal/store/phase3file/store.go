@@ -182,7 +182,11 @@ func (s *Store) OpenTriggers(outcomes interface {
 	if s == nil || s.root == "" || s.Coord == nil || s.Identity == nil || s.Triggers != nil || outcomes == nil {
 		return trigger.ErrUnavailable
 	}
-	triggers, err := triggerfile.Open(filepath.Join(s.root, "triggers"), s.root, s.Coord, s.Identity, outcomes)
+	intents, ok := outcomes.(audit.CriticalIntentReader)
+	if !ok {
+		return trigger.ErrUnavailable
+	}
+	triggers, err := triggerfile.Open(filepath.Join(s.root, "triggers"), s.root, s.Coord, s.Identity, outcomes, intents)
 	if err != nil {
 		return err
 	}
