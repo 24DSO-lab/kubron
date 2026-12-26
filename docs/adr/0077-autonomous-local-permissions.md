@@ -1,6 +1,6 @@
 # ADR-0077: Local permissions для Autonomous Execution
 
-- Статус: In Progress
+- Статус: Implemented
 - Статус решения: Accepted
 - Принятие: 2026-12-26; архитектор подтвердил архитектурное решение после завершения реализации и проверки PostgreSQL integration tests и CI
 - Дата: 2026-12-23, редакция 2026-12-26
