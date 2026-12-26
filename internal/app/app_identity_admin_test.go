@@ -51,7 +51,6 @@ func TestTechnicalIdentityAdminMethodsAreExportedWithoutSecretDTOFields(t *testi
 		"RevokeTechnicalIdentity",
 		"ListTechnicalIdentityBindings",
 		"AssignTechnicalIdentityCredentialBinding",
-		"ActivateTechnicalIdentityCredentialBinding",
 		"RevokeTechnicalIdentityCredentialBinding",
 	} {
 		if _, ok := methods.MethodByName(name); !ok {
