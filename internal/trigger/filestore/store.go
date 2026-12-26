@@ -57,10 +57,10 @@ type rateWindow struct {
 }
 
 type document struct {
-	Version  int                    `json:"version"`
-	Sources  []trigger.Source       `json:"sources"`
-	Receipts []receiptEntry         `json:"receipts"`
-	Rates    []rateWindow           `json:"rates"`
+	Version  int              `json:"version"`
+	Sources  []trigger.Source `json:"sources"`
+	Receipts []receiptEntry   `json:"receipts"`
+	Rates    []rateWindow     `json:"rates"`
 }
 
 type Store struct {
@@ -81,9 +81,9 @@ type Store struct {
 }
 
 var (
-	_ trigger.Registry                   = (*Store)(nil)
-	_ trigger.Inbox                      = (*Store)(nil)
-	_ trigger.PendingInbox               = (*Store)(nil)
+	_ trigger.Registry                    = (*Store)(nil)
+	_ trigger.Inbox                       = (*Store)(nil)
+	_ trigger.PendingInbox                = (*Store)(nil)
 	_ trigger.ReceiptReaderByID           = (*Store)(nil)
 	_ trigger.PrincipalProvenanceRegistry = (*Store)(nil)
 	_ trigger.SourceMutationRepository    = (*Store)(nil)
@@ -599,7 +599,7 @@ func (s *Store) Accept(ctx context.Context, event trigger.Trigger) (out trigger.
 			return s.persist(locked)
 		}
 		out = trigger.Receipt{
-			ID: trigger.ReceiptID(event.OrganizationID, event.SourceID, event.TriggerID),
+			ID:             trigger.ReceiptID(event.OrganizationID, event.SourceID, event.TriggerID),
 			OrganizationID: event.OrganizationID, SourceID: event.SourceID, TriggerID: event.TriggerID,
 			PayloadDigest: event.PayloadDigest, State: trigger.ReceiptAccepted,
 			CreatedAt: event.AuthenticatedAt.UTC(), UpdatedAt: event.AuthenticatedAt.UTC(),
