@@ -2,7 +2,7 @@
 
 Документ фиксирует то, что реально реализовано в ветке `refactor` для Lane D, точные изменения
 публичных интерфейсов, последовательность транзакции dispatch boundary с картой доказательств и
-state machine replay/ambiguous outcome. Нереализованное перечислено отдельно в разделе «Не закрыто».
+state machine replay/ambiguous outcome. Актуальный статус прежних gaps приведён в §9.
 Ничего здесь не заявляет exactly-once внешнего выполнения: гарантия — at-least-once доставка
 триггера, durable idempotency и fail-closed dispatch recovery.
 
