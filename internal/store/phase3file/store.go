@@ -117,6 +117,10 @@ func openRepositories(root string, sealer *credential.Sealer, processLock *filep
 		_ = runs.Close()
 		return nil, err
 	}
+	if err := runs.SetRolloutStore(controls.RolloutStore()); err != nil {
+		_ = runs.Close()
+		return nil, err
+	}
 	schedules, err := schedule.OpenFile(filepath.Join(root, "schedule"))
 	if err != nil {
 		_ = runs.Close()
