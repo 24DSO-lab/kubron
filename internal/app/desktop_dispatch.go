@@ -71,10 +71,6 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 			Kind: targetID.Kind, APIResource: targetID.Resource, Namespace: targetID.Namespace, Name: targetID.Name, UID: targetID.UID},
 		ProfileID: profileID, ProfileRevision: profileRevision,
 	}
-	proof, err := r.guard.Check(ctx, trusted)
-	if err != nil {
-		return engine.DispatchTrust{}, err
-	}
 	facts := autonomy.DispatchFacts{
 		DeploymentID: r.deploymentID, Organization: trusted.Organization, Cluster: trusted.Cluster,
 		ActionID: trusted.ActionID, ActionVersion: trusted.ActionVersion, Target: trusted.Target,
@@ -83,12 +79,19 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if err := facts.Validate(); err != nil {
 		return engine.DispatchTrust{}, errors.Join(autonomy.ErrUnavailable, err)
 	}
-	if r.rolloutStops == nil {
+	if _, hasBinding := step.RolloutBinding(); !hasBinding {
+		return engine.DispatchTrust{Facts: facts}, nil
+	}
+	if r.guard == nil || r.rolloutStops == nil {
 		return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
+	}
+	proof, err := r.guard.Check(ctx, trusted)
+	if err != nil {
+		return engine.DispatchTrust{}, err
 	}
 	rolloutScope := autonomy.RolloutScope{DeploymentID: r.deploymentID, OrganizationID: facts.Organization, ClusterID: facts.Cluster}
 	stop, err := r.rolloutStops.StopState(ctx, rolloutScope, proof.RolloutRevision)
-	if err != nil || stop.Stopped {
+	if err != nil || stop.Stopped || stop.RolloutRevision != proof.RolloutRevision || stop.Scope != rolloutScope {
 		return engine.DispatchTrust{}, autonomy.ErrRolloutDenied
 	}
 	return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof}, nil
@@ -104,8 +107,8 @@ type desktopDispatchBoundaryTrust struct {
 
 var _ runfile.DispatchTrust = desktopDispatchBoundaryTrust{}
 
-func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, _ time.Time, stopState autonomy.RolloutStopState) (runDomain.DispatchEvidence, error) {
-	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil || r.graph.Runs == nil || r.revalidator == nil ||
+func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, _ time.Time, stopped bool) (runDomain.DispatchEvidence, error) {
+	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil || r.revalidator == nil ||
 		r.identities == nil || r.guard == nil || !r.graph.Coord.Held(ctx) || ctx.Err() != nil ||
 		cmd.Autonomous || cmd.Facts.DeploymentID != r.deploymentID {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
@@ -155,15 +158,20 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
 	rolloutScope := autonomy.RolloutScope{DeploymentID: r.deploymentID, OrganizationID: owner.OrganizationID, ClusterID: cmd.Facts.Cluster}
-	snapshot, err := r.graph.Controls.ControlsReader().Observe(ctx, scopes, rolloutScope)
-	if err != nil {
+	var proof autonomy.ControlsProof
+	if cmd.ExpectedControls != nil {
+		snapshot, observeErr := r.graph.Controls.ControlsReader().Observe(ctx, scopes, rolloutScope)
+		if observeErr != nil {
+			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		}
+		proof, err = autonomy.EvaluateDispatchControls(cmd.Facts, snapshot, cmd.ExpectedControls)
+		if err != nil {
+			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
+		}
+	} else if cmd.Autonomous {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
-	proof, err := autonomy.EvaluateDispatchControls(cmd.Facts, snapshot, cmd.ExpectedControls)
-	if err != nil {
-		return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
-	}
-	if stopState.Scope != rolloutScope || stopState.RolloutRevision != proof.RolloutRevision || stopState.Stopped {
+	if stopped {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
 	fence, err := r.graph.Coord.Current(ctx)
