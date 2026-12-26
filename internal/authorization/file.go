@@ -656,7 +656,7 @@ func (s *snapshot) listLocalPermissions(principal identity.PrincipalRef) ([]Loca
 }
 
 func (s *snapshot) revokeLocalPermission(id string, expected uint64, mutationID, eventID string) (LocalPermissionGrant, bool, error) {
-	if !validID(id) || expected == 0 || !validID(mutationID) || !validID(eventID) {
+	if !validID(id) || expected == 0 || expected == ^uint64(0) || !validID(mutationID) || !validID(eventID) {
 		return LocalPermissionGrant{}, false, invalid("RevokeLocalPermissionGrant arguments")
 	}
 	cur, ok := s.localPermissions[id]
