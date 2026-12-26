@@ -1,6 +1,6 @@
 {
   "title": "Technical identities",
-  "subtitle": "Manage organization and team principals and their cluster assignments. Credentials and action grants are managed separately.",
+  "subtitle": "Manage organization and team principals and their cluster assignments. This screen does not store credentials or grant permissions.",
   "create": "Create identity",
   "createTitle": "Create technical identity",
   "renameTitle": "Rename technical identity",
