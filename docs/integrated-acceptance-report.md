@@ -1,3 +1,5 @@
+> **Historical snapshot (2026-12-25).** This report predates PR #456. Its statements that the production Action allowlist is empty and that no mutating production Action is enabled were accurate for that checkout but are no longer current. The current Web Scale activation and remaining Desktop parity gap are documented in [trigger-production-readiness.md](trigger-production-readiness.md) and ADR-0072.
+
 # Интегрированная приёмка и готовность к выпуску
 
 Дата проверки: 2026-12-25
