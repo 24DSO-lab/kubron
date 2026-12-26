@@ -1,6 +1,6 @@
 # ADR-0052: Поэтапная реализация и gates для Kubernetes write actions
 
-- Статус: принято; Phase 4 — **Implemented**; Phase 5 — **Implemented** (Restricted Assisted Write infrastructure; production Scale **not** enabled); Phase 6 — **Architecture Proposed** (см. ADR-0072/0073); независимый Security Review Phase 4 — **Accepted**.
+- Статус: принято; Phase 4 — **Implemented**; Phase 5 — **Implemented** (Restricted Assisted Write infrastructure; production Scale **not** enabled); Phase 6 — **Infrastructure Implemented** (Lanes A–G complete; no production Autonomous mutating Action enabled); независимый Security Review Phase 4 — **Accepted**.
 - Дата: 2026-11-28
 - Связано: ADR-0035…0051, ADR-0071…0073
 
@@ -350,3 +350,13 @@ Phase 6 is complete only when all applicable evidence is present:
 - Lane G — Integrated acceptance, failure injection and security review.
 
 A/B/C may proceed in parallel only after shared semantic and persistence contracts are accepted. D depends on A/B/C. E/F depend on D's frozen interfaces. G integrates all lanes. Exact package/file ownership must be recorded before parallel implementation.
+
+## Phase 6 implementation status — 2026-12-26
+
+**Phase 6 infrastructure: Implemented.** Lanes A–G are complete in the current `refactor` tree: trusted Trigger/Receipt provenance, durable Budget and Time Window, Kill Switch/Rollout, atomic dispatch contracts, Web composition, Desktop remote observation/configuration parity, Team ownership/visibility, and integrated PostgreSQL/concurrency/recovery tests.
+
+**Production Autonomous mutating Actions: none enabled.** This is intentional and does not change the Phase 5 or Phase 6 security gates. `production.Production()` remains empty. The `kubernetes.deployment.scale@1` candidate is medium-risk and remains a future Restricted Assisted candidate, not an automatically eligible Phase 6 low-risk Autonomous Action.
+
+Before any live Action activation, the project still needs an exact action-specific decision, product-facing ServicePrincipal/CredentialBinding/Grant/Delegation administration, exact Plan-bound Kubernetes RBAC review and typed preflight, Critical Audit/dispatch/verification/reconciliation evidence, a positive Engine → Runner → Kubernetes API integration test, and independent action-specific security review. No allowlist-only change can satisfy these requirements.
+
+This status supersedes the earlier `Phase 6 — Architecture Proposed` summary at the top of this ADR. The accepted semantic contracts in ADR-0072/0073 remain unchanged.
