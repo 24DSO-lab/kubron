@@ -126,11 +126,14 @@ func (a *App) ListTechnicalIdentityOwnerScopes() ([]TechnicalIdentityOwnerView, 
 		return nil, identity.ErrForbidden
 	}
 	out := make([]TechnicalIdentityOwnerView, 0)
-	if _, err := a.auth.Check(auth.PermUsersManage); err == nil {
+	_, orgAdminErr := a.auth.Check(auth.PermUsersManage)
+	if orgAdminErr == nil {
 		out = append(out, TechnicalIdentityOwnerView{Kind: string(identity.OwnerOrganization), OrgID: pg.OrgID()})
-	}
-	for _, teamID := range a.auth.TeamsWith(auth.PermClusterManage) {
-		out = append(out, TechnicalIdentityOwnerView{Kind: string(identity.OwnerTeam), OrgID: pg.OrgID(), TeamID: teamID})
+	} else {
+		// Organization administrators cannot administer Team-owned principals or delegations on behalf of a Team.
+		for _, teamID := range a.auth.TeamsWith(auth.PermClusterManage) {
+			out = append(out, TechnicalIdentityOwnerView{Kind: string(identity.OwnerTeam), OrgID: pg.OrgID(), TeamID: teamID})
+		}
 	}
 	return out, nil
 }
