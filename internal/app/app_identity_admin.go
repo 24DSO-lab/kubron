@@ -29,13 +29,13 @@ type TechnicalIdentityView struct {
 // TechnicalIdentityBindingView describes the logical principal-to-cluster assignment.
 // It never contains a credential, token, kubeconfig or secret reference.
 type TechnicalIdentityBindingView struct {
-	ID        string    `json:"id"`
+	ID        string                         `json:"id"`
 	Principal TechnicalIdentityPrincipalView `json:"principal"`
-	ClusterID string    `json:"clusterId"`
-	State     string    `json:"state"`
-	Revision  uint64    `json:"revision"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ClusterID string                         `json:"clusterId"`
+	State     string                         `json:"state"`
+	Revision  uint64                         `json:"revision"`
+	CreatedAt time.Time                      `json:"createdAt"`
+	UpdatedAt time.Time                      `json:"updatedAt"`
 }
 
 // TechnicalIdentityPrincipalView identifies the principal attached to a cluster binding.
@@ -103,7 +103,6 @@ func (a *App) authorizeTechnicalIdentityRead(ctx context.Context, actor identity
 	}
 	return nil
 }
-
 
 // TechnicalIdentityOwnerView is an owner scope the authenticated user may administer.
 type TechnicalIdentityOwnerView struct {
