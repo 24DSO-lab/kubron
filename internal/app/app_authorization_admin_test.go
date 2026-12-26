@@ -71,3 +71,24 @@ func TestAuthorizationExpiryUsesRFC3339Strings(t *testing.T) {
 		t.Fatal("invalid expiry must be rejected")
 	}
 }
+
+func TestAuthorizationConstraintsUseRFC3339Strings(t *testing.T) {
+	input := AuthorizationConstraintView{
+		AllowedEnvironments: []string{"production"},
+		DenyDestructive:     true,
+		NotBefore:           "2026-12-26T12:30:00+02:00",
+	}
+	parsed, err := parseAuthorizationConstraints(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.NotBefore == nil || parsed.NotBefore.UTC().Format(time.RFC3339Nano) != "2026-12-26T10:30:00Z" {
+		t.Fatalf("parsed NotBefore = %v", parsed.NotBefore)
+	}
+	if got := authorizationConstraintsView(parsed); got.NotBefore != "2026-12-26T10:30:00Z" || !got.DenyDestructive {
+		t.Fatalf("serialized constraints = %#v", got)
+	}
+	if _, err := parseAuthorizationConstraints(AuthorizationConstraintView{NotBefore: "not-a-timestamp"}); err == nil {
+		t.Fatal("invalid NotBefore must be rejected")
+	}
+}
