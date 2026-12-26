@@ -960,7 +960,7 @@ func decodeSnapshot(data []byte) (*snapshot, error) {
 		g := Grant{
 			ID: d.ID, Principal: fromPrincipalDTO(d.Principal), Actions: fromActionsDTO(d.Actions),
 			Targets: fromScopeDTO(d.Targets), Constraints: c, State: GrantState(d.State), Revision: d.Revision,
-			ExpiresAt: d.ExpiresAt, CreatedBy:      identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
+			ExpiresAt: d.ExpiresAt, CreatedBy: identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
 			LastMutationID: d.LastMutationID, LastAuditEventID: d.LastAuditEventID,
 		}.Canonical()
 		if err := g.Validate(); err != nil {
@@ -996,7 +996,7 @@ func decodeSnapshot(data []byte) (*snapshot, error) {
 			ID: d.ID, Revision: d.Revision, Principal: fromPrincipalDTO(d.Principal), PrincipalRevision: d.PrincipalRevision,
 			Permission: auth.Permission(d.Permission), ClusterID: d.ClusterID, TeamID: d.TeamID,
 			State: LocalPermissionGrantState(d.State), ExpiresAt: d.ExpiresAt,
-			CreatedBy: identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
+			CreatedBy:      identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
 			LastMutationID: d.LastMutationID, LastAuditEventID: d.LastAuditEventID,
 		}.Canonical()
 		if err := g.Validate(); err != nil {
