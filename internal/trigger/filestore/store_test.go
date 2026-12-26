@@ -54,6 +54,14 @@ func (a *testAudit) AppendOutcome(_ context.Context, out audit.CriticalOutcome) 
 	return nil
 }
 
+func (a *testAudit) GetIntent(_ context.Context, orgID, eventID string) (audit.CriticalIntent, error) {
+	intent, ok := a.intents[eventID]
+	if !ok || intent.OrgID != orgID {
+		return audit.CriticalIntent{}, audit.ErrCriticalNotFound
+	}
+	return intent, nil
+}
+
 func (a *testAudit) GetOutcome(_ context.Context, orgID, eventID string) (audit.CriticalOutcome, error) {
 	if _, ok := a.intents[eventID]; !ok {
 		return audit.CriticalOutcome{}, audit.ErrCriticalNotFound
@@ -109,7 +117,7 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 		EventID: "evt-principal", Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: now.Add(-time.Hour),
 	}
 	principals := testPrincipalReader{value: principal}
-	store, err := Open(root, root, coord, principals, auditLog)
+	store, err := Open(root, root, coord, principals, auditLog, auditLog)
 	if err != nil {
 		t.Fatal(err)
 	}
