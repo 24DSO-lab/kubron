@@ -128,9 +128,9 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if (parts.Boundary == nil) != (parts.Trust == nil) || (parts.Boundary == nil) != (parts.Budget == nil) {
 		return nil, errors.New("run engine runtime: atomic boundary, dispatch trust and budget lifecycle must be configured together")
 	}
-	// The production execution allowlist stays empty in Phase 5 (ADR-0052):
-	// kubernetes.deployment.scale@1 remains planning-only until a dedicated
-	// action-specific security review approves it.
+	// The production allowlist is built by the backend-specific Plan-bound composition.
+	// Desktop and Web expose only kubernetes.deployment.scale@1; every other Action remains
+	// absent, and Autonomous execution additionally requires the complete trust/evidence gates.
 	resolver, err := engine.NewCatalogResolver(parts.Catalog)
 	if err != nil {
 		return nil, fmt.Errorf("run engine runtime: %w", err)
