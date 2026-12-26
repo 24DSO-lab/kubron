@@ -157,6 +157,7 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 		WorkerID: "worker-1", FencingToken: claimed.Lease().FencingToken(), LeaseRevision: claimed.Lease().Revision(),
 		ExpectedStepVersion: intentReceipt.Step().Version(), CommandID: "atomic-dispatch-command",
 		PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Facts: facts, IntentAuditEventID: "audit-atomic-intent",
+		ExpectedControls: &autonomy.ControlsProof{Switches: []autonomy.ObservedRevision{{Key: "deployment/global", Revision: 0}}, RolloutRevision: 1},
 		BudgetKeys: []guardrails.ReservationKey{reserved.Reservations[0].Key}, RequireBudget: true,
 	}
 	first, err := boundary.CommitDispatchBoundary(context.Background(), command)
