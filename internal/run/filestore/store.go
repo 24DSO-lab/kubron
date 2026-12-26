@@ -505,9 +505,10 @@ func validateDoc(d stateDoc) error {
 			return run.ErrUnavailable
 		}
 		binding, hasBinding := st.RolloutBinding()
-		if !hasBinding || binding.Scope != outcome.Scope || binding.Revision != outcome.Revision ||
-			binding.PlanDigest != outcome.PlanDigest || string(st.RunID()) != outcome.RunID ||
-			!st.Owner().Equal(runs[st.RunID()].Owner()) {
+		parent, parentExists := runs[st.RunID()]
+		if !hasBinding || !parentExists || binding.Scope != outcome.Scope || binding.Revision != outcome.Revision ||
+			binding.PlanDigest != outcome.PlanDigest || parent.PlanDigest() != run.Digest(outcome.PlanDigest) ||
+			string(st.RunID()) != outcome.RunID || !st.Owner().Equal(parent.Owner()) {
 			return run.ErrUnavailable
 		}
 	}
@@ -1171,6 +1172,10 @@ func (s *Store) recordRolloutOutcome(ctx context.Context, doc *stateDoc, step ru
 		binding.Validate() != nil || binding.StepID != string(step.ID()) ||
 		binding.Action.ID != step.ActionID() || binding.Action.Version != step.ActionVersion() ||
 		binding.Scope.OrganizationID != step.Owner().OrganizationID || step.RunID() == "" {
+		return run.ErrUnavailable
+	}
+	_, parent, parentErr := findRun(doc, step.Owner(), step.RunID())
+	if parentErr != nil || parent.PlanDigest() != run.Digest(binding.PlanDigest) {
 		return run.ErrUnavailable
 	}
 	history, err := s.rollouts.History(ctx, binding.Scope, binding.Revision-1, 1)
