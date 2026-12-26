@@ -28,7 +28,7 @@ type desktopDispatchTrustResolver struct {
 var _ engine.DispatchTrustResolver = desktopDispatchTrustResolver{}
 
 func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim engine.Claim, step engine.Step, _ engine.Attempt) (engine.DispatchTrust, error) {
-	if r.guard == nil || r.identities == nil || r.deploymentID == "" || ctx.Err() != nil {
+	if r.identities == nil || r.deploymentID == "" || ctx == nil || ctx.Err() != nil {
 		return engine.DispatchTrust{}, autonomy.ErrUnavailable
 	}
 	// The Desktop trigger inbox/evidence verifier is deliberately not substituted with a
