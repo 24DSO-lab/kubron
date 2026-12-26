@@ -1,7 +1,7 @@
 <!-- Copyright 2026 The Kubron Authors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <template>
-  <div class="ov">
+  <div class="ov" @dragstart="onCardDragStart" @dragover.prevent @drop="onCardDrop">
     <header class="ov-header">
       <h1>{{ $t('overview.title') }}</h1>
       <div class="ov-header-right">
@@ -36,42 +36,64 @@
       </div>
 
       <div class="ov-row ov-row-3">
-        <ResourceUsageCard :cluster-name="clusterName" :requests="data.requests" @open-settings="emit('navigate', 'settings')" />
-        <TopPodsCard :data="hot" :state="hotState" @open="openHotPod" />
-        <StorageCard :data="hot" :state="hotState" />
+        <div class="ov-draggable" data-overview-group="top" data-overview-card="resource-usage" draggable="true" tabindex="0" :style="{ order: cardOrder('top', 'resource-usage') }" @keydown="onCardKeydown($event, 'top', 'resource-usage')">
+          <ResourceUsageCard :cluster-name="clusterName" :requests="data.requests" @open-settings="emit('navigate', 'settings')" />
+        </div>
+        <div class="ov-draggable" data-overview-group="top" data-overview-card="top-pods" draggable="true" tabindex="0" :style="{ order: cardOrder('top', 'top-pods') }" @keydown="onCardKeydown($event, 'top', 'top-pods')">
+          <TopPodsCard :data="hot" :state="hotState" @open="openHotPod" />
+        </div>
+        <div class="ov-draggable" data-overview-group="top" data-overview-card="storage" draggable="true" tabindex="0" :style="{ order: cardOrder('top', 'storage') }" @keydown="onCardKeydown($event, 'top', 'storage')">
+          <StorageCard :data="hot" :state="hotState" />
+        </div>
       </div>
 
       <div class="ov-row ov-row-main">
-        <WorkloadsCard :workloads="data.workloads" @open="openWorkload" />
-        <div class="side">
-          <ProblemPodsCard
-            :pods="data.problemPods ?? []"
-            :total="data.problemPodsTotal"
-            @open="openPod"
-            @view-all="emit('navigate', 'pods')"
-          />
-          <WarningsCard :reasons="data.warningReasons ?? []" @view-all="emit('navigate', 'events')" />
+        <div class="ov-draggable" data-overview-group="main" data-overview-card="workloads" draggable="true" tabindex="0" :style="{ order: cardOrder('main', 'workloads') }" @keydown="onCardKeydown($event, 'main', 'workloads')">
+          <WorkloadsCard :workloads="data.workloads" @open="openWorkload" />
+        </div>
+        <div class="side ov-draggable" data-overview-group="main" data-overview-card="side" draggable="true" tabindex="0" :style="{ order: cardOrder('main', 'side') }" @keydown="onCardKeydown($event, 'main', 'side')">
+          <div class="ov-draggable" data-overview-group="side" data-overview-card="problem-pods" draggable="true" tabindex="0" :style="{ order: cardOrder('side', 'problem-pods') }" @keydown="onCardKeydown($event, 'side', 'problem-pods')">
+            <ProblemPodsCard
+              :pods="data.problemPods ?? []"
+              :total="data.problemPodsTotal"
+              @open="openPod"
+              @view-all="emit('navigate', 'pods')"
+            />
+          </div>
+          <div class="ov-draggable" data-overview-group="side" data-overview-card="warnings" draggable="true" tabindex="0" :style="{ order: cardOrder('side', 'warnings') }" @keydown="onCardKeydown($event, 'side', 'warnings')">
+            <WarningsCard :reasons="data.warningReasons ?? []" @view-all="emit('navigate', 'events')" />
+          </div>
         </div>
       </div>
 
       <div class="ov-row ov-row-auto">
-        <RecentChangesCard
-          :changes="changes"
-          :window-minutes="windowMinutes"
-          @update:window-minutes="windowMinutes = $event"
-          @open="openChange"
-        />
-        <CapacityCard :nodes="risks?.nodes ?? null" />
-        <BlockersCard :risks="risks" />
-        <ExpiringCertsCard v-if="can(Perm.SecretsRead)" :scan="certs" />
-        <HelmCard @navigate="emit('navigate', $event)" />
+        <div class="ov-draggable" data-overview-group="bottom" data-overview-card="recent-changes" draggable="true" tabindex="0" :style="{ order: cardOrder('bottom', 'recent-changes') }" @keydown="onCardKeydown($event, 'bottom', 'recent-changes')">
+          <RecentChangesCard
+            :changes="changes"
+            :window-minutes="windowMinutes"
+            @update:window-minutes="windowMinutes = $event"
+            @open="openChange"
+          />
+        </div>
+        <div class="ov-draggable" data-overview-group="bottom" data-overview-card="capacity" draggable="true" tabindex="0" :style="{ order: cardOrder('bottom', 'capacity') }" @keydown="onCardKeydown($event, 'bottom', 'capacity')">
+          <CapacityCard :nodes="risks?.nodes ?? null" />
+        </div>
+        <div class="ov-draggable" data-overview-group="bottom" data-overview-card="blockers" draggable="true" tabindex="0" :style="{ order: cardOrder('bottom', 'blockers') }" @keydown="onCardKeydown($event, 'bottom', 'blockers')">
+          <BlockersCard :risks="risks" />
+        </div>
+        <div v-if="can(Perm.SecretsRead)" class="ov-draggable" data-overview-group="bottom" data-overview-card="expiring-certs" draggable="true" tabindex="0" :style="{ order: cardOrder('bottom', 'expiring-certs') }" @keydown="onCardKeydown($event, 'bottom', 'expiring-certs')">
+          <ExpiringCertsCard :scan="certs" />
+        </div>
+        <div class="ov-draggable" data-overview-group="bottom" data-overview-card="helm" draggable="true" tabindex="0" :style="{ order: cardOrder('bottom', 'helm') }" @keydown="onCardKeydown($event, 'bottom', 'helm')">
+          <HelmCard @navigate="emit('navigate', $event)" />
+        </div>
       </div>
     </template>
   </div>
 </template>
 
 <script lang="ts" setup>
-import { computed, toRef } from 'vue'
+import { computed, onMounted, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatTime } from '../../i18n/format'
 import StatCard from '../overview/StatCard.vue'
@@ -97,6 +119,7 @@ import { resourceActions } from '../../resources/actions'
 import type { ProblemPod, WorkloadSummary } from '../../types/overview'
 import type { HotPod } from '../../types/hotspots'
 import type { ChangeEvent } from '../../types/insights'
+import { moveOverviewCard, normalizeOverviewCardOrders, readOverviewCardOrders, writeOverviewCardOrders, type OverviewCardGroup, type OverviewCardOrders } from '../../composables/overviewCardOrder'
 import '../overview/overview.css'
 
 const props = withDefaults(defineProps<{ clusterName?: string }>(), { clusterName: '' })
@@ -110,6 +133,54 @@ const { risks, changes, certs, windowMinutes } = useInsights(clusterRef)
 
 // Alt+P / D / N / E / S: раньше их регистрировала карточка Shortcuts
 useViewHotkeys(view => emit('navigate', view))
+
+const cardOrders = ref<OverviewCardOrders>(normalizeOverviewCardOrders(null))
+onMounted(() => { cardOrders.value = readOverviewCardOrders() })
+watch(cardOrders, value => writeOverviewCardOrders(value), { deep: true })
+
+function cardOrder(group: OverviewCardGroup, id: string): number {
+  return cardOrders.value[group].indexOf(id)
+}
+
+function reorderCard(group: OverviewCardGroup, from: string, to: string) {
+  const next = { ...cardOrders.value }
+  next[group] = moveOverviewCard(next[group], from, to)
+  cardOrders.value = next
+}
+
+function onCardDragStart(event: DragEvent) {
+  const element = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-overview-card]')
+  if (!element || !event.dataTransfer) return
+  const group = element.dataset.overviewGroup as OverviewCardGroup | undefined
+  const id = element.dataset.overviewCard
+  if (!group || !id || !cardOrders.value[group]?.includes(id)) return
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('text/plain', JSON.stringify({ group, id }))
+}
+
+function onCardDrop(event: DragEvent) {
+  const element = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-overview-card]')
+  if (!element || !event.dataTransfer) return
+  try {
+    const source = JSON.parse(event.dataTransfer.getData('text/plain')) as { group?: OverviewCardGroup; id?: string }
+    const group = element.dataset.overviewGroup as OverviewCardGroup | undefined
+    const target = element.dataset.overviewCard
+    if (source.group && source.id && group === source.group && target) reorderCard(group, source.id, target)
+  } catch {
+    // Ignore malformed drag payloads; they never alter the saved layout.
+  }
+}
+
+function onCardKeydown(event: KeyboardEvent, group: OverviewCardGroup, id: string) {
+  const order = cardOrders.value[group]
+  const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0
+  if (!delta) return
+  const index = order.indexOf(id)
+  const target = order[index + delta]
+  if (!target) return
+  event.preventDefault()
+  reorderCard(group, id, target)
+}
 
 type Tone = 'ok' | 'warn' | 'danger'
 
@@ -175,6 +246,9 @@ function openChange(c: ChangeEvent) {
 .ov-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .ov-row-main { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
 .ov-row-auto { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); margin-bottom: 0; }
+.ov-draggable { min-width: 0; cursor: grab; }
+.ov-draggable:active { cursor: grabbing; }
+.ov-draggable:focus-visible { outline: 2px solid var(--ov-accent); outline-offset: 3px; border-radius: 12px; }
 .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
 @container (max-width: 900px) {
