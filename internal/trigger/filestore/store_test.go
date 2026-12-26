@@ -21,7 +21,7 @@ type testPrincipalReader struct{ value identity.Identity }
 
 func (r testPrincipalReader) Get(_ context.Context, ref identity.PrincipalRef) (identity.Identity, error) {
 	if r.value.Ref != ref {
-		return identity.Identity{}, identity.ErrNotFound
+		return identity.Identity{}, errors.New("identity not found")
 	}
 	return r.value, nil
 }
