@@ -1353,3 +1353,35 @@ Repository verification with Go 1.27.5 and the supplied vendor tree: `go test -m
 The production composition gate remains unchanged: `ReceiptProcessor` is nil, so `WithTriggerIngress` and the Inbox worker are not registered. Do not infer completion from the presence of individual constructors. The only Plan-eligible mutating built-in Action currently requires local `operate`, and no accepted authorization contract proves that permission for a background ServicePrincipal. Action Grant and `phase6.autonomous/receipt.process` do not satisfy it. ADR-0077 remains Proposed; `kubernetes.deployment.scale@1` remains outside the production allowlist. No migration or CI workflow changes were made.
 
 The Lane F read routes now have HTTP-level authorization and tenant-scope tests in `internal/webphase6/observation_http_integration_test.go`. The Autonomy configuration response is bounded at the SQL read and serialized HTTP response boundaries; overflow fails the whole request with 503. Lane E and Lane F remain **NOT READY / NOT COMPLETE** until the accepted ServicePrincipal local-permission contract and platform-specific OS-vault evidence are available.
+
+## Актуальный повторный аудит по refactor после PR #437 — 2026-12-26
+
+Этот addendum supersedes все более ранние status snapshots в этом историческом readiness-документе, которые утверждают, что production resolver/processor/evidence отсутствуют или что LocalPermissionGrant не существует.
+
+### Что уже реализовано
+
+- `app.NewWebAutonomousFactsResolver` — production composition facts resolver; LocalPermissionGrant включён в facts/revision vector и проверяется на resolve/Plan commit/Run creation/dispatch.
+- `webphase6.AutonomousTargetResolver` — exact TargetSnapshot ownership, Plan-bound principal и fresh exact-GVR/name/UID read.
+- `webphase6.PostgresAutonomousProcessingVerifier` и `phase6handoff.Processor` — processing preflight и Receipt → Plan → Run handoff.
+- `webphase6.NewAutonomousReceiptProcessor` — production wrapper над handoff processor.
+- `webphase6.NewRunRuntimeComposition` — PostgreSQL boundary, Lane B Budget lifecycle и условная AutonomousEvidence composition.
+- `cmd/kubron-server/main.go` — создаёт ReceiptProcessor и регистрирует Trigger ingress + Inbox worker, когда заданы `Phase6ProcessorPrincipals` и evidence composition успешно собрана. Иначе оставляет их отключёнными fail-closed.
+- `RunRepository.CreateRun` — Run-level Budget reservation в одной транзакции с Run/Steps.
+- Migration chain включает 0035 Trigger ingress, 0036 Budget ledger, 0037 Autonomy controls и 0042 LocalPermissionGrant.
+- Lane F read-only Run/Step APIs и explicit DTOs уже присутствуют; старое утверждение об отсутствии этих маршрутов устарело.
+
+### Что доказывает PR #437 — и чего не доказывает
+
+`TestPostgresAutonomousLocalPermissionDispatchEndToEnd` доказывает положительный PostgreSQL путь: accepted receipt → Plan facts → LocalPermissionGrant revision → Plan commit/approval → Run creation → durable Attempt/Budget reservation → fresh `CommitDispatchBoundary` → `AuthorizesRunner`. Отдельный expiry-race test доказывает отказ при истечении LocalPermissionGrant во время ожидания Run row lock.
+
+Но тест самостоятельно подготавливает Step/Attempt/Budget reservation и вызывает repository boundary. Он не запускает полноценный production Engine с production Action adapter и не выполняет Kubernetes mutation.
+
+### Текущий статус
+
+Lane E больше нельзя считать заблокированной отсутствием production ReceiptProcessor или LocalPermissionGrant: эти утверждения опровергнуты текущим кодом и PR #437. Runtime включение Trigger ingress остаётся конфигурационно условным и fail-closed.
+
+Phase 6 overall acceptance всё ещё не закрыта для live Autonomous Kubernetes execution: `production.Production()` возвращает пустой allowlist, поэтому production Runner не имеет разрешённого Action adapter. Это осознанный activation gate; не следует обходить его через `ScaleRegistry` или расширять allowlist в рамках документационного исправления.
+
+Полный CI для PR #437 (head `fb755d55de34281508b315149066132d8d7cb999`) завершился успешно: Go build/vet/test, Windows Go, PostgreSQL 16 migrations, Go race, frontend test/type-check/build, lint, HA two-replica E2E, web/PostgreSQL Teams E2E, Playwright/kind и Argo CD/Flux E2E. Отдельные CodeQL и Firefox CSP workflows также завершились успешно. DCO job был skipped; DCO policy не менялась.
+
+**Вывод:** исторические блокеры production composition, Run-level Budget, migrations, LocalPermissionGrant и Run/Step observation API закрыты. Оставшаяся граница — не готовность Lane E, а отсутствие отдельного разрешённого production Action adapter и live Runner/Kubernetes mutation acceptance.
