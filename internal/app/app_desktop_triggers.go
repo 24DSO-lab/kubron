@@ -7,8 +7,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"strconv"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -192,8 +192,8 @@ func (a *App) SetTriggerSource(ctx context.Context, input DesktopTriggerSource,
 		ID: input.ID, OrganizationID: target.LocalOrgID, SourceType: input.SourceType,
 		Principal: input.Principal, KeyID: input.KeyID, PublicKey: append([]byte(nil), input.PublicKey...),
 		AllowedEvents: append([]trigger.EventVersion(nil), input.AllowedEvents...),
-		Mappings: input.Mappings, TargetBindings: input.TargetBindings,
-		MaxEventAge: time.Duration(input.MaxEventAgeSeconds) * time.Second,
+		Mappings:      input.Mappings, TargetBindings: input.TargetBindings,
+		MaxEventAge:   time.Duration(input.MaxEventAgeSeconds) * time.Second,
 		RateLimitPerMinute: input.RateLimitPerMinute, State: input.State,
 		Revision: expectedRevision + 1, CreatedAt: createdAt, UpdatedAt: now,
 		MutationID: mutationID, LastAuditEventID: auditEventID,
