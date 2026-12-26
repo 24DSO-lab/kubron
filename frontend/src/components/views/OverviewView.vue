@@ -244,7 +244,7 @@ function openChange(c: ChangeEvent) {
 .ov-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-bottom: 14px; }
 .ov-row { display: grid; gap: 14px; margin-bottom: 14px; }
 .ov-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.ov-row-main { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+.ov-row-main { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .ov-row-auto { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); margin-bottom: 0; }
 .ov-draggable { min-width: 0; cursor: grab; }
 .ov-draggable:active { cursor: grabbing; }
@@ -253,7 +253,6 @@ function openChange(c: ChangeEvent) {
 
 @container (max-width: 900px) {
   .ov-row-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ov-row-3 > :last-child { grid-column: 1 / -1; }
 }
 @container (max-width: 700px) {
   .ov-row-3, .ov-row-main { grid-template-columns: minmax(0, 1fr); }
