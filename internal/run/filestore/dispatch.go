@@ -253,7 +253,7 @@ func (r *DispatchBoundaryRepository) ReadDispatchBoundary(ctx context.Context, o
 	}
 	var out run.DispatchBoundaryResult
 	found := false
-	err := transact(r.runs, ctx, func(doc *stateDoc) (struct{}, bool, error) {
+	_, err := transact(r.runs, ctx, func(doc *stateDoc) (struct{}, bool, error) {
 		rec := findCommand(doc, owner, "dispatch_boundary", id)
 		if rec == nil {
 			return struct{}{}, false, nil
