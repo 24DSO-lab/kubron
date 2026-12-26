@@ -41,6 +41,10 @@ type outcomeReader interface {
 	GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
 }
 
+type intentReader interface {
+	GetIntent(context.Context, string, string) (audit.CriticalIntent, error)
+}
+
 type receiptEntry struct {
 	Trigger trigger.Trigger `json:"trigger"`
 	Receipt trigger.Receipt `json:"receipt"`
@@ -69,6 +73,7 @@ type Store struct {
 	fs          atomicfile.FS
 	principals  principalReader
 	outcomes    outcomeReader
+	intents     intentReader
 	clock       func() time.Time
 	doc         document
 	closed      bool
@@ -88,8 +93,8 @@ var (
 // must be the same authoritative File identity and Critical Audit readers used by the
 // rest of the Phase 3 graph; missing readers make the store unusable.
 func Open(root, journalRoot string, coord *revisioncoord.Coordinator,
-	principals principalReader, outcomes outcomeReader) (*Store, error) {
-	if root == "" || journalRoot == "" || coord == nil || principals == nil || outcomes == nil {
+	principals principalReader, outcomes outcomeReader, intents intentReader) (*Store, error) {
+	if root == "" || journalRoot == "" || coord == nil || principals == nil || outcomes == nil || intents == nil {
 		return nil, trigger.ErrUnavailable
 	}
 	absRoot, err := filepath.Abs(root)
@@ -110,7 +115,7 @@ func Open(root, journalRoot string, coord *revisioncoord.Coordinator,
 	}
 	s := &Store{
 		coord: coord, path: path, journalPath: filepath.ToSlash(rel), root: absJournalRoot,
-		fs: atomicfile.OS{}, principals: principals, outcomes: outcomes, clock: time.Now,
+		fs: atomicfile.OS{}, principals: principals, outcomes: outcomes, intents: intents, clock: time.Now,
 		doc: document{Version: fileVersion, Sources: []trigger.Source{}, Receipts: []receiptEntry{}, Rates: []rateWindow{}},
 	}
 	err = coord.WithExclusive(context.Background(), func(ctx context.Context) error {
@@ -432,6 +437,15 @@ func (s *Store) PutSource(ctx context.Context, source trigger.Source, expectedRe
 			expectedRevision == ^uint64(0) || source.Revision != expectedRevision+1 ||
 			!source.CreatedAt.Equal(current.CreatedAt) {
 			return trigger.ErrConflict
+		}
+		digest, digestErr := trigger.MutationDigest(source)
+		intent, intentErr := s.intents.GetIntent(locked, source.OrganizationID, auditEventID)
+		if digestErr != nil || intentErr != nil || intent.EventID != auditEventID ||
+			intent.MutationID != mutationID || intent.RequestDigest != digest ||
+			intent.ActorKind != string(actor.Kind) || intent.ActorID != actor.ID ||
+			intent.Action != "trigger.source.put" || intent.ResourceType != "trigger_source" ||
+			intent.ResourceID != source.ID || intent.ExpectedRevision != expectedRevision {
+			return trigger.ErrInvalid
 		}
 		if source.State == trigger.SourceEnabled {
 			principal, principalErr := s.GetPrincipalProvenance(locked, source.Principal)
