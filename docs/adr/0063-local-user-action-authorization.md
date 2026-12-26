@@ -1,6 +1,6 @@
 # ADR-0063: Явные Kubron RBAC требования для локального пользователя в Action Catalog
 
-- Статус: In Progress (2026-12-04)
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-12-04
 - Область: Phase 3 — Trusted Plan Facts
 - Связано: ADR-0035, ADR-0037, ADR-0043, ADR-0044, ADR-0062
@@ -32,3 +32,8 @@ Action Catalog описывал capability requirements и технически�
 - Action Catalog contract version повышается; новые definitions обязаны явно указать локальные permissions.
 - ActionFacts предоставляет локальные permissions как immutable trusted facts.
 - Следующий этап resolver должен проверить их через серверный локальный principal context и отдельно сохранить/проверить технические Grants для Team/Service principals.
+
+
+## Статус реализации (2026-12-26)
+
+Решение реализовано в Action Catalog и Plan resolver. `RequiredLocalPermissions` входит в trusted Action facts; `plan.AuthorizeLocalAction` проверяет совпадение actor с активной текущей сессией, известность каждого permission и наличие требуемых прав. Desktop trusted-facts resolution использует этот путь, а локальный RBAC digest участвует в revision validation. Регрессии покрыты `local_authorization_test.go`, `desktop_facts_test.go` и Phase 3 Plan lifecycle tests. Реализация вошла в Phase 3/5 интеграцию; CI на принятом Phase 5 HEAD PR #385 прошёл, включая Go, PostgreSQL, frontend, race и E2E jobs. ServicePrincipal local grants из ADR-0077 — отдельный дополнительный механизм и не заменяют этот user-session contract.
