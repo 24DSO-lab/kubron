@@ -45,7 +45,7 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	}
 	created, err := svc.CreateRun(context.Background(), run.CreateRunCommand{
 		Owner: owner, PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Provenance: p.Payload.Provenance,
-		RequestedBy: plan.ActorRef{Kind: "user", ID: "operator"}, IdempotencyKey: "atomic-dispatch",
+		RequestedBy: plan.ActorRef{Kind: "user", ID: "creator"}, IdempotencyKey: "atomic-dispatch",
 	})
 	if err != nil {
 		t.Fatal(err)
