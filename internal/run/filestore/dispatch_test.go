@@ -11,10 +11,10 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	run "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	budgetfile "github.com/24DSO-lab/kubron/internal/run/guardrails/filestore"
-	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
 
 type allowFileDispatchTrust struct{}
@@ -23,7 +23,7 @@ func (allowFileDispatchTrust) ValidateDispatch(_ context.Context, _ run.Dispatch
 	return run.DispatchEvidence{
 		OrganizationFence: 1,
 		ControlsProof: autonomy.ControlsProof{
-			Switches: []autonomy.ObservedRevision{{Key: "deployment/global", Revision: 0}},
+			Switches:        []autonomy.ObservedRevision{{Key: "deployment/global", Revision: 0}},
 			RolloutRevision: 1,
 		},
 	}, nil
@@ -124,9 +124,9 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 		UpdatedByID: "user-1", CreatedAt: base, UpdatedAt: base}
 	rule := autonomy.BudgetRule{
 		SchemaVersion: 1, ID: "budget-attempts", Owner: budgetOwner,
-		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID},
+		Scope:     autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID},
 		Dimension: autonomy.BudgetActionAttempts, Limit: 1,
-		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
+		Window:   autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
 		Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
 	}
 	window, err := guardrails.ResolveBudgetWindow(rule, base)
@@ -137,7 +137,7 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 		KeyBase: guardrails.ReservationKey{
 			OrganizationID: owner.OrganizationID, Owner: budgetOwner,
 			RunOwner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID},
-			Action: autonomy.ActionRef{ID: step.ActionID(), Version: step.ActionVersion()}, TargetDigest: targetDigest,
+			Action:   autonomy.ActionRef{ID: step.ActionID(), Version: step.ActionVersion()}, TargetDigest: targetDigest,
 			PlanID: p.ID, PlanDigest: p.Digest, RunID: string(created.Run().ID()), StepID: string(step.ID()), AttemptID: string(attempt.ID()),
 		},
 		PlanDigest: p.Digest, Action: autonomy.ActionRef{ID: step.ActionID(), Version: step.ActionVersion()},
@@ -183,7 +183,7 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	reopenedBudgets, err := budgetfile.Open(root+"/budgets", coord, budgetfile.Options{JournalRoot: root})
+	reopenedBudgets, err := budgetfile.Open(filepath.Join(root, "budgets"), coord, budgetfile.Options{JournalRoot: root})
 	if err != nil {
 		t.Fatal(err)
 	}
