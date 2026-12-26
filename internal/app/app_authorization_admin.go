@@ -15,6 +15,13 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store"
 )
 
+// AuthorizationConstraintView keeps time values string-based across the Wails boundary.
+type AuthorizationConstraintView struct {
+	AllowedEnvironments []string `json:"allowedEnvironments"`
+	DenyDestructive     bool     `json:"denyDestructive"`
+	NotBefore           string   `json:"notBefore"`
+}
+
 // AuthorizationGrantView intentionally omits mutation and Critical Audit event identifiers.
 type AuthorizationGrantView struct {
 	ID                string                          `json:"id"`
@@ -22,7 +29,7 @@ type AuthorizationGrantView struct {
 	PrincipalRevision uint64                          `json:"principalRevision"`
 	Actions           []authorization.OperationAction `json:"actions"`
 	Targets           authorization.TargetScope       `json:"targets"`
-	Constraints       authorization.ConstraintSet     `json:"constraints"`
+	Constraints       AuthorizationConstraintView     `json:"constraints"`
 	State             string                          `json:"state"`
 	Revision          uint64                          `json:"revision"`
 	ExpiresAt         string                          `json:"expiresAt"`
@@ -38,7 +45,7 @@ type AuthorizationDelegationView struct {
 	PrincipalRevision uint64                          `json:"principalRevision"`
 	Actions           []authorization.OperationAction `json:"actions"`
 	Targets           authorization.TargetScope       `json:"targets"`
-	Constraints       authorization.ConstraintSet     `json:"constraints"`
+	Constraints       AuthorizationConstraintView     `json:"constraints"`
 	State             string                          `json:"state"`
 	Revision          uint64                          `json:"revision"`
 	ExpiresAt         string                          `json:"expiresAt"`
@@ -48,7 +55,7 @@ type AuthorizationDelegationView struct {
 func authorizationGrantView(g authorization.Grant) AuthorizationGrantView {
 	return AuthorizationGrantView{
 		ID: g.ID, Principal: g.Principal, PrincipalRevision: g.PrincipalRevision,
-		Actions: g.Canonical().Actions, Targets: g.Canonical().Targets, Constraints: g.Canonical().Constraints,
+		Actions: g.Canonical().Actions, Targets: g.Canonical().Targets, Constraints: authorizationConstraintsView(g.Canonical().Constraints),
 		State: string(g.State), Revision: g.Revision, ExpiresAt: authorizationExpiryView(g.ExpiresAt), CreatedBy: g.CreatedBy,
 	}
 }
@@ -57,7 +64,7 @@ func authorizationDelegationView(d authorization.Delegation) AuthorizationDelega
 	c := d.Canonical()
 	return AuthorizationDelegationView{
 		ID: d.ID, OrgID: d.OrgID, OwnerTeamID: d.OwnerTeamID, ServicePrincipal: d.ServicePrincipal,
-		PrincipalRevision: d.PrincipalRevision, Actions: c.Actions, Targets: c.Targets, Constraints: c.Constraints,
+		PrincipalRevision: d.PrincipalRevision, Actions: c.Actions, Targets: c.Targets, Constraints: authorizationConstraintsView(c.Constraints),
 		State: string(d.State), Revision: d.Revision, ExpiresAt: authorizationExpiryView(d.ExpiresAt), CreatedBy: d.CreatedBy,
 	}
 }
@@ -79,6 +86,35 @@ func parseAuthorizationExpiry(raw string) (time.Time, error) {
 		return time.Time{}, errors.New("expiresAt must be an RFC3339 timestamp or empty")
 	}
 	return value.UTC(), nil
+}
+
+func authorizationConstraintsView(value authorization.ConstraintSet) AuthorizationConstraintView {
+	out := AuthorizationConstraintView{
+		AllowedEnvironments: append([]string(nil), value.AllowedEnvironments...),
+		DenyDestructive:     value.DenyDestructive,
+	}
+	if value.NotBefore != nil {
+		out.NotBefore = authorizationExpiryView(*value.NotBefore)
+	}
+	return out
+}
+
+func parseAuthorizationConstraints(value AuthorizationConstraintView) (authorization.ConstraintSet, error) {
+	out := authorization.ConstraintSet{
+		AllowedEnvironments: append([]string(nil), value.AllowedEnvironments...),
+		DenyDestructive:     value.DenyDestructive,
+	}
+	notBefore := strings.TrimSpace(value.NotBefore)
+	if notBefore == "" {
+		return out, nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, notBefore)
+	if err != nil {
+		return authorization.ConstraintSet{}, errors.New("constraints.notBefore must be an RFC3339 timestamp or empty")
+	}
+	parsed = parsed.UTC()
+	out.NotBefore = &parsed
+	return out, nil
 }
 
 func (a *App) authorizationAdmin(ctx context.Context) (*authorization.Service, identity.ActorRef, string, error) {
@@ -145,11 +181,15 @@ func (a *App) ListTechnicalIdentityGrants(ref identity.PrincipalRef) ([]Authoriz
 }
 
 // CreateTechnicalIdentityGrant creates an exact Operation/Action grant; Kubernetes RBAC remains independent.
-func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt string, mutationID string) (AuthorizationGrantView, error) {
+func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []authorization.OperationAction, targets authorization.TargetScope, constraints AuthorizationConstraintView, expiresAt string, mutationID string) (AuthorizationGrantView, error) {
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	constraintsValue, err := parseAuthorizationConstraints(constraints)
 	if err != nil {
 		return AuthorizationGrantView{}, err
 	}
@@ -160,7 +200,7 @@ func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []
 		return AuthorizationGrantView{}, err
 	}
 	item, err := svc.CreateGrant(ctx, authorization.CreateGrantRequest{
-		Actor: actor, Principal: ref, Actions: actions, Targets: targets, Constraints: constraints,
+		Actor: actor, Principal: ref, Actions: actions, Targets: targets, Constraints: constraintsValue,
 		ExpiresAt: expires, MutationID: mutationID,
 	})
 	if err != nil {
@@ -170,11 +210,15 @@ func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []
 }
 
 // UpdateTechnicalIdentityGrant replaces the exact grant scope using revision CAS and Critical Audit.
-func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt string, mutationID string) (AuthorizationGrantView, error) {
+func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints AuthorizationConstraintView, expiresAt string, mutationID string) (AuthorizationGrantView, error) {
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	constraintsValue, err := parseAuthorizationConstraints(constraints)
 	if err != nil {
 		return AuthorizationGrantView{}, err
 	}
@@ -186,7 +230,7 @@ func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, a
 	}
 	item, err := svc.UpdateGrant(ctx, authorization.UpdateGrantRequest{
 		Actor: actor, ID: id, ExpectedRevision: expectedRevision, Actions: actions, Targets: targets,
-		Constraints: constraints, ExpiresAt: expires, MutationID: mutationID,
+		Constraints: constraintsValue, ExpiresAt: expires, MutationID: mutationID,
 	})
 	if err != nil {
 		return AuthorizationGrantView{}, err
@@ -241,11 +285,15 @@ func (a *App) ListTechnicalIdentityDelegations(service identity.PrincipalRef, ow
 }
 
 // CreateTechnicalIdentityDelegation grants a Team-owned scope to a ServicePrincipal in the same Organization.
-func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service identity.PrincipalRef, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt string, mutationID string) (AuthorizationDelegationView, error) {
+func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service identity.PrincipalRef, actions []authorization.OperationAction, targets authorization.TargetScope, constraints AuthorizationConstraintView, expiresAt string, mutationID string) (AuthorizationDelegationView, error) {
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	constraintsValue, err := parseAuthorizationConstraints(constraints)
 	if err != nil {
 		return AuthorizationDelegationView{}, err
 	}
@@ -257,7 +305,7 @@ func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service iden
 	}
 	item, err := svc.CreateDelegation(ctx, authorization.CreateDelegationRequest{
 		Actor: actor, OrgID: orgID, OwnerTeamID: ownerTeamID, ServicePrincipal: service,
-		Actions: actions, Targets: targets, Constraints: constraints, ExpiresAt: expires, MutationID: mutationID,
+		Actions: actions, Targets: targets, Constraints: constraintsValue, ExpiresAt: expires, MutationID: mutationID,
 	})
 	if err != nil {
 		return AuthorizationDelegationView{}, err
@@ -266,11 +314,15 @@ func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service iden
 }
 
 // UpdateTechnicalIdentityDelegation replaces the delegation scope using revision CAS and Critical Audit.
-func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt string, mutationID string) (AuthorizationDelegationView, error) {
+func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints AuthorizationConstraintView, expiresAt string, mutationID string) (AuthorizationDelegationView, error) {
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	constraintsValue, err := parseAuthorizationConstraints(constraints)
 	if err != nil {
 		return AuthorizationDelegationView{}, err
 	}
@@ -282,7 +334,7 @@ func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint
 	}
 	item, err := svc.UpdateDelegation(ctx, authorization.UpdateDelegationRequest{
 		Actor: actor, ID: id, ExpectedRevision: expectedRevision, Actions: actions, Targets: targets,
-		Constraints: constraints, ExpiresAt: expires, MutationID: mutationID,
+		Constraints: constraintsValue, ExpiresAt: expires, MutationID: mutationID,
 	})
 	if err != nil {
 		return AuthorizationDelegationView{}, err
