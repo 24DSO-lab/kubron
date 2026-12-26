@@ -1,10 +1,10 @@
 # ADR-0074: Phase 6 Lane D0 — межслойные provenance, budget и rollout transaction contracts
 
-- Статус: In Progress (G-1, G-2 и immutable Rollout Binding закрыты активными миграциями 0032–0034; replay regressions добавлены, финальная acceptance зависит от CI/PostgreSQL/E2E)
+- Статус: In Progress — D0 fence, immutable Rollout Binding, budget identity и atomic dispatch boundary реализованы; интегрированная acceptance ещё не закрыта.
 - Дата: 2026-12-16
 - Область: Phase 6 — Lane D0 cross-lane corrections
 - Связано: ADR-0045, ADR-0046, ADR-0047, ADR-0050, ADR-0072, ADR-0073
-- Реализация: Draft PR #393; требуется архитектурная проверка и PostgreSQL integration run до принятия.
+- Реализация: PR #393 (D0) и PR #404 (Lane D integration) merged. Production Autonomous dispatch не включён.
 
 ## Контекст
 
@@ -188,3 +188,8 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 - Lane D обязан вызвать `ReadDatabaseTimeTx` после advisory locks, revision fence, budget locks и Run/Step/Attempt locks, затем выполнить последнюю TimeWindow/StopCriteria проверку непосредственно перед fenced CAS/evidence write.
 - Trigger-to-Plan orchestration пока не существует в текущем runtime; Lane D должен вызвать `ValidateProcessingContext` непосредственно перед Plan creation.
 - Перед принятием ADR обязательны PostgreSQL integration tests на независимых connections, concurrency/deadlock tests и полная CI validation.
+
+
+## Актуальный статус реализации (2026-12-26)
+
+Основной D0 контракт реализован: миграции 0032–0034 активны; Plan revision fence, immutable Rollout Binding, authoritative Run/Step/Attempt identity, budget consume и `CommitDispatchBoundary` используют согласованный PostgreSQL transaction boundary. PR #393 и Lane D integration PR #404 слиты. Однако этот ADR оставлен In Progress: `docs/reviews/phase-6/lane-d-integration.md` §9 по-прежнему фиксирует незакрытые production composition/Run-level reservation и deadlock-regression gaps; текущий Lane G report имеет вердикт «НЕ ПРИНЯТО», а production Action allowlist и Trigger ingress остаются выключенными. PR #437 добавляет PostgreSQL end-to-end coverage для LocalPermissionGrant, но его CI на текущем HEAD ещё выполняется. Это не разрешает включать Kubernetes side effects.
