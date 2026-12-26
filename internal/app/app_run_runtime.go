@@ -15,6 +15,7 @@ import (
 	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 // desktopRunStopTimeout bounds how long process shutdown waits for in-flight Run Engine items;
@@ -50,6 +51,19 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			return
 		}
 		a.criticalAudit = recorder
+	}
+	if graph.Controls != nil {
+		controls, controlsErr := autonomy.NewControlsService(autonomy.ControlsDeps{
+			KillSwitches: graph.Controls.KillSwitchStore(), Rollouts: graph.Controls.RolloutStore(),
+			Access: desktopControlsAccess{app: a}, Audit: recorder,
+			DeploymentID: desktopDeploymentID, DeploymentAuditOrganizationID: target.LocalOrgID,
+		})
+		if controlsErr != nil {
+			a.controls = nil
+			slog.Warn("run engine: Desktop control administration is unavailable; controls remain deny-only", "error", controlsErr)
+		} else {
+			a.controls = controls
+		}
 	}
 	var reviewer engineReviewer
 	var reviewerErr error
