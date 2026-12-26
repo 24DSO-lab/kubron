@@ -50,25 +50,71 @@ func (f *Facade) SetReleaseGuard(ctx context.Context, actor autonomy.Actor, conf
 }
 
 func (f *Facade) ReadSafetySwitch(ctx context.Context, actor autonomy.Actor,
-	scope autonomy.KillSwitchScope) (autonomy.KillSwitchRecord, error) {
+	scope autonomy.KillSwitchScope) (out autonomy.KillSwitchRecord, err error) {
 	if f == nil || f.store == nil || f.access == nil || scope.Validate() != nil ||
 		scope.DeploymentID != f.deploymentID {
-		return autonomy.KillSwitchRecord{}, autonomy.ErrForbidden
+		return out, autonomy.ErrForbidden
 	}
 	if err := f.access.AuthorizeKillSwitch(ctx, actor, scope, false); err != nil {
-		return autonomy.KillSwitchRecord{}, autonomy.ErrForbidden
+		return out, autonomy.ErrForbidden
 	}
-	return f.store.KillSwitchStore().Read(ctx, scope)
+	err = f.store.with(ctx, func(locked context.Context) error {
+		out = autonomy.KillSwitchRecord{Scope: scope}
+		for _, record := range f.store.doc.KillSwitches {
+			if record.Scope == scope {
+				out = record
+				break
+			}
+		}
+		if out.Revision == 0 {
+			return nil
+		}
+		auditOrg := scope.OrganizationID
+		if auditOrg == "" {
+			auditOrg = f.store.fallbackAuditOrg
+		}
+		if f.store.outcomes == nil {
+			return autonomy.ErrUnavailable
+		}
+		outcome, auditErr := f.store.outcomes.GetOutcome(locked, auditOrg, out.AuditEventID)
+		if auditErr != nil || outcome.Result != audit.CriticalSucceeded ||
+			outcome.ResourceRevision != out.Revision || outcome.EventID != out.AuditEventID {
+			return autonomy.ErrUnavailable
+		}
+		return nil
+	})
+	return out, err
 }
 
 func (f *Facade) ReadReleaseGuard(ctx context.Context, actor autonomy.Actor,
-	scope autonomy.RolloutScope) (autonomy.RolloutRecord, error) {
+	scope autonomy.RolloutScope) (out autonomy.RolloutRecord, err error) {
 	if f == nil || f.store == nil || f.access == nil || scope.Validate() != nil ||
 		scope.DeploymentID != f.deploymentID {
-		return autonomy.RolloutRecord{}, autonomy.ErrForbidden
+		return out, autonomy.ErrForbidden
 	}
 	if err := f.access.AuthorizeRollout(ctx, actor, scope); err != nil {
-		return autonomy.RolloutRecord{}, autonomy.ErrForbidden
+		return out, autonomy.ErrForbidden
 	}
-	return f.store.RolloutStore().Read(ctx, scope)
+	err = f.store.with(ctx, func(locked context.Context) error {
+		out = autonomy.RolloutRecord{Config: autonomy.RolloutConfig{Scope: scope}}
+		for _, record := range f.store.doc.Rollouts {
+			if record.Config.Scope == scope {
+				out = record
+				break
+			}
+		}
+		if out.Revision == 0 {
+			return nil
+		}
+		if f.store.outcomes == nil {
+			return autonomy.ErrUnavailable
+		}
+		outcome, auditErr := f.store.outcomes.GetOutcome(locked, scope.OrganizationID, out.AuditEventID)
+		if auditErr != nil || outcome.Result != audit.CriticalSucceeded ||
+			outcome.ResourceRevision != out.Revision || outcome.EventID != out.AuditEventID {
+			return autonomy.ErrUnavailable
+		}
+		return nil
+	})
+	return out, err
 }
