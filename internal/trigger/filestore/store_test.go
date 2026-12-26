@@ -185,6 +185,19 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	if _, err := store.Claim(ctx, event.OrganizationID, event.SourceID, event.TriggerID, "other-worker", time.Minute); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("completed receipt must not be reclaimed: %v", err)
 	}
+	source.State, source.Revision = trigger.SourceRevoked, 2
+	source.UpdatedAt, source.MutationID, source.LastAuditEventID = now.Add(time.Second), "mut-source-revoke", "evt-source-revoke"
+	if _, err := manager.Put(ctx, source, 1, actor, source.MutationID, source.LastAuditEventID); err != nil {
+		t.Fatalf("revoke source: %v", err)
+	}
+	if _, err := store.GetSourceByKeyID(ctx, source.KeyID); !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("revoked source must not authenticate new events: %v", err)
+	}
+	source.State, source.Revision = trigger.SourceEnabled, 3
+	source.UpdatedAt, source.MutationID, source.LastAuditEventID = now.Add(2*time.Second), "mut-source-restore", "evt-source-restore"
+	if _, err := manager.Put(ctx, source, 2, actor, source.MutationID, source.LastAuditEventID); !errors.Is(err, trigger.ErrConflict) {
+		t.Fatalf("source revocation must be terminal: %v", err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
