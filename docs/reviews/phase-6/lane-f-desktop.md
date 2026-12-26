@@ -73,3 +73,22 @@ Validation performed on the implementation worktree:
 - `npm run i18n:check`: passed (21 existing literal/unused-key warnings; no new `resolveUnknown` key warning).
 
 Not run / blocked: frontend Vitest and production build because `npm ci --offline` cannot retrieve uncached `yocto-queue` and the available Node `v22.16.0` is below the lockfile toolchain requirement; Wails build is blocked by the missing `frontend/dist`. PostgreSQL integration and HA tests were not run because `KUBRON_TEST_DATABASE_URL` is unset and no runnable PostgreSQL server is available. The uploaded Ubuntu PostgreSQL package also has an unresolved `libicu74` dependency in this container.
+
+## Current implementation re-audit — 2026-12-26
+
+The implementation-status statements above are historical snapshots and are superseded by this addendum.
+
+**Lane F Desktop result: Implemented for the accepted server-owned scope.**
+
+- Native Desktop transport uses the protected authenticated server API and the server's owner/authorization decisions.
+- Run and Step list/detail observation is implemented with bounded DTOs, server-side owner scoping, pagination and authorization rechecks.
+- Parent/child observation is implemented. A child Run is authorized by its own persisted owner, not by the Parent owner; inaccessible child scopes do not contribute IDs, cluster metadata, aggregate states or evidence.
+- Team-owned Run visibility is available only to current Team members. Organization Admin does not automatically inherit Team-owned data. Team membership/role revocation is checked live.
+- Autonomy configuration reads are owner-scoped. Existing Organization-owned writes remain supported under ADR-0079; Team-owned writes are intentionally not introduced by ADR-0080.
+- Cluster Kill Switch and Rollout controls use the persisted Cluster owner and Team role contract. No Desktop-local control authority is introduced.
+- Desktop displays owner metadata returned by the server; UI filtering is not a security boundary.
+- No Desktop daemon, local Autonomous trigger worker or Desktop-local server-owned Run execution is introduced.
+
+Evidence: PR #422 full CI run [51639211672](https://github.com/24DSO-lab/kubron/actions/runs/51639211672); PostgreSQL Team visibility test `TestPostgresTeamRunVisibilityReadsMembershipLiveAndKeepsOrganizationAdminScoped`; live Run creation authorization test `TestWebRunAuthorizerRechecksLiveTeamMembershipAndRole`; Team control tests in `TestControlsAccessRequiresTenantAdminAndAuthoritativeClusterOwner`; Team visibility review recorded in ADR-0080.
+
+**Remaining product boundary:** no production Autonomous mutating Action is enabled. This is not a Desktop parity defect. The production Action allowlist and action-specific activation remain separately gated by ADR-0052.
