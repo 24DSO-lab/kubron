@@ -1,6 +1,6 @@
 # ADR-0072: Доверенные события и происхождение Autonomous Runs
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-26; trusted Trigger/Receipt infrastructure; production ingress remains explicitly configured and fail-closed)
 - Принятие: 2026-12-14; архитектор утвердил семантический контракт Phase 6 в рамках PR #388. Конкретные transport/storage/package choices остаются за соответствующими implementation lanes и не могут ослаблять гарантии ADR.
 - Дата: 2026-12-14
 - Область: Phase 6 — Policy-based Autonomy
