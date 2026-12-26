@@ -1,6 +1,8 @@
 # Phase 6 — отчёт интегрированной приёмки (Lane G)
 
-## Вердикт: НЕ ПРИНЯТО для live Autonomous Kubernetes execution
+## Phase 6 infrastructure: COMPLETE
+
+## Live Autonomous Kubernetes execution: НЕ ПРИНЯТО / DISABLED
 
 Проверка актуального `refactor` после merge PR #437 (merge commit `d67baa4f5ad4a795d362b91b2b0722061267389b`) устранила ряд прежних оснований для отказа. Положительный PostgreSQL путь Receipt → Plan → Run с LocalPermissionGrant теперь реализован и проверен. Однако это ещё не доказывает фактический production Runner invocation или Kubernetes mutation: production Action allowlist остаётся намеренно пустым.
 
@@ -40,4 +42,16 @@ PR #437 merged в `refactor`; head `fb755d55de34281508b315149066132d8d7cb999`, m
 - ADR-0074 — Implemented: cross-lane transaction contracts, Run-level Budget lifecycle, atomic dispatch boundary и targeted concurrency tests реализованы.
 - ADR-0076 — Implemented: canonical digest, Plan provenance binding и transaction-bound recomputation реализованы.
 - ADR-0077 — Implemented / Accepted: LocalPermissionGrant implemented и покрыт PR #437.
-- Phase 6 overall — Not Accepted для live Autonomous Kubernetes execution до отдельного production Action activation и сквозного Runner/Kubernetes mutation acceptance.
+- Phase 6 infrastructure lanes A–G — Complete. Live Autonomous Kubernetes mutation — Not Accepted/Disabled до отдельного Action Activation, product-facing identity/grant administration и сквозного Runner/Kubernetes mutation acceptance.
+
+## Дополнительные prerequisites для production Action activation
+
+Помимо пустого production allowlist, аудит текущего `refactor` выявил ещё один реальный product-level prerequisite, который не относится к закрытым Lane D/E/F implementation gaps:
+
+1. **Identity/credential/authorization administration is not exposed.** `identity.Service` and `authorization.Service` plus PostgreSQL backends provide domain operations, but the reviewed production Web/Desktop composition does not expose the required administrator CRUD endpoints/UI for ServicePrincipals, CredentialBindings, Action Grants and Delegations. `NewWebExecutionIdentityService` denies administrative mutations; Plan/Run composition uses trusted readers/evaluators. Therefore operators do not yet have a supported product path to provision and maintain the Source/Processor identities and exact grants/delegations required by live execution.
+2. **The available Scale candidate is not approved for Phase 6 Autonomous execution.** `kubernetes.deployment.scale@1` is described by ADR-0043/0052 as a medium-risk future Restricted Assisted candidate. Phase 5 is Assisted-only; Phase 6 permits only separately reviewed low-risk Actions. `ScaleRegistry` is not production composition and must not be enabled by changing the allowlist alone.
+3. **No production Engine → Runner → Kubernetes API E2E exists.** The current LocalPermissionGrant PostgreSQL test ends at `AuthorizesRunner`, manually preparing durable Step/Attempt/Budget state; it does not invoke `Runner.Invoke` or mutate Kubernetes.
+
+Thus the implementation lanes A–G are complete, but live execution requires a separate exact Action Activation decision, supported identity/credential/grant/delegation administration, action-specific RBAC/preflight/audit/budget/recovery evidence, a real Kubernetes integration test and independent security review. Do not bypass local permission or use the interactive user session as Kubernetes RBAC proof.
+
+ADR-0059 is a separate release check: its only remaining acceptance item is a manual Wails error-envelope smoke test in both a packaged Desktop app and `wails dev`; source inspection and unit tests cannot substitute for observing the actual IPC round-trip.
