@@ -298,3 +298,41 @@ func TestNoLocalAuthorityOrBypassForAutonomyControls(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDesktopSafetySwitchFacadeIsSessionBoundAndAudited(t *testing.T) {
+	ctx := context.Background()
+	a := startedDesktop(t)
+	admin, err := a.auth.Setup("admin", testPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := autonomy.KillSwitchScope{Kind: autonomy.KillScopeGlobal, DeploymentID: desktopDeploymentID}
+	created, err := a.SetSafetySwitch(ctx, scope, true, 0, "incident.test")
+	if err != nil || !created.Active || created.Revision != 1 {
+		t.Fatalf("session-bound Desktop safety switch: %+v %v", created, err)
+	}
+	read, err := a.ReadSafetySwitch(ctx, scope)
+	if err != nil || !read.Active || read.Revision != created.Revision {
+		t.Fatalf("read Desktop safety switch: %+v %v", read, err)
+	}
+	recorder := a.criticalAudit
+	if recorder == nil {
+		t.Fatal("Desktop controls facade must bind the Critical Audit recorder")
+	}
+	pending, err := recorder.ListPending(ctx, target.LocalOrgID, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("safety switch mutation must have a confirmed Critical Audit outcome: %+v %v", pending, err)
+	}
+	if err := a.auth.Logout(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SetSafetySwitch(ctx, scope, false, created.Revision, "incident.resolved"); !errors.Is(err, autonomy.ErrForbidden) {
+		t.Fatalf("a logged-out Desktop session must not mutate controls: %v", err)
+	}
+	if _, err := a.ReadSafetySwitch(ctx, scope); !errors.Is(err, autonomy.ErrForbidden) {
+		t.Fatalf("a logged-out Desktop session must not read protected controls: %v", err)
+	}
+	if admin.ID == "" {
+		t.Fatal("expected a valid session user")
+	}
+}
