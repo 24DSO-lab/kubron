@@ -4,10 +4,9 @@
 // Package production defines the Phase 4 execution allowlist and the fail-closed Action
 // boundary used by the production Run Engine composition.
 //
-// Phase 4 intentionally has NO executable production Actions (ADR-0052, ADR-0065). Durable
-// Run creation is independent from this registry: a worker may discover a catalog-known Action,
-// but the SecurityGate blocks its Step and the empty Runner cannot dispatch it. This is a deliberate
-// restriction, not an unfinished integration. Executable Actions require a later reviewed change.
+// The default registry template is empty. The Web Plan-bound production composition builds the
+// reviewed Scale entry only after resolving the trusted execution identity, credential provider and
+// immutable Target Snapshot resolver. Desktop and every other composition remain fail-closed.
 package production
 
 import (
@@ -32,22 +31,13 @@ type Registry struct {
 	entries map[plan.ActionRef]engine.ActionAdapter
 }
 
-// Production returns the Phase 4 execution allowlist. It is empty by design; this does not
-// prevent durable Run creation, but it prevents every Step from reaching an Action adapter.
+// Production returns an empty registry template. Web production must use ScaleRegistry with
+// dependencies derived from the committed Plan; callers without those dependencies stay fail-closed.
 func Production() *Registry { return &Registry{entries: map[plan.ActionRef]engine.ActionAdapter{}} }
 
-// ScaleRegistry returns the production allowlist with kubernetes.deployment.scale@1 enabled.
-// It is used when the execution contract for the scale Action is reviewed and approved;
-// until then, Production() remains empty and the Action stays planning-only.
-// The connector must be a PlanBoundK8sClientGetter: the Kubernetes client is bound to the
-// exact Plan-bound Execution Identity, not to an interactive cluster connection.
-// ScaleRegistry returns the production allowlist with kubernetes.deployment.scale@1 enabled.
-// It is used when the execution contract for the scale Action is reviewed and approved;
-// until then, Production() remains empty and the Action stays planning-only.
-// The connector must be a PlanBoundK8sClientGetter: the Kubernetes client is bound to the
-// exact Plan-bound Execution Identity, not to an interactive cluster connection.
-// Both dependencies are mandatory: ScaleRegistry fails closed instead of building a
-// partially usable Registry.
+// ScaleRegistry builds the Web production allowlist with exactly kubernetes.deployment.scale@1.
+// It must receive a PlanBoundK8sClientGetter and immutable Target Snapshot resolver from the
+// trusted Web composition. Both dependencies are mandatory; missing dependencies fail closed.
 func ScaleRegistry(connector scale.PlanBoundK8sClientGetter, snapshots scale.SnapshotResolver) (*Registry, error) {
 	if connector == nil {
 		return nil, errors.New("run engine production registry: nil PlanBoundK8sClientGetter")
