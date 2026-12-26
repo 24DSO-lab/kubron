@@ -214,6 +214,17 @@ var exactPermission = map[string]Permission{
 	"ReadinessGet":     PermRead,
 	"ReadinessCompare": PermRead,
 	"ReadinessExport":  PermRead,
+	// Technical authorization administration: owner-scoped checks are enforced by the service authorizer.
+	"ListTechnicalIdentityGrants":          PermUsersManage,
+	"CreateTechnicalIdentityGrant":         PermUsersManage,
+	"UpdateTechnicalIdentityGrant":         PermUsersManage,
+	"RevokeTechnicalIdentityGrant":         PermUsersManage,
+	"ListTechnicalIdentityDelegations":     PermUsersManage,
+	"CreateTechnicalIdentityDelegation":    PermUsersManage,
+	"UpdateTechnicalIdentityDelegation":    PermUsersManage,
+	"SuspendTechnicalIdentityDelegation":   PermUsersManage,
+	"ResumeTechnicalIdentityDelegation":    PermUsersManage,
+	"RevokeTechnicalIdentityDelegation":    PermUsersManage,
 }
 
 // Глаголы, по которым метод считается изменяющим: слабое право чтения для них недопустимо.
