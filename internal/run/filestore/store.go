@@ -1135,6 +1135,167 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 	})
 }
 
+func rolloutOutcomeForStep(state run.StepState) (autonomy.RolloutTerminalOutcome, bool) {
+	switch state {
+	case run.StepFailed, run.StepCompensationFailed:
+		return autonomy.RolloutStepFailed, true
+	case run.StepUnknown:
+		return autonomy.RolloutStepUnknown, true
+	case run.StepSucceeded, run.StepBlocked, run.StepCompensated:
+		return autonomy.RolloutStepResolved, true
+	default:
+		return "", false
+	}
+}
+
+// recordRolloutOutcome serializes a terminal Step version into the same Run journal commit.
+// The shared revision fence is already held, so rollout mutations and dispatch cannot interleave.
+func (s *Store) recordRolloutOutcome(ctx context.Context, doc *stateDoc, step run.Step) error {
+	binding, ok := step.RolloutBinding()
+	if !ok {
+		return nil
+	}
+	outcome, terminal := rolloutOutcomeForStep(step.State())
+	if !terminal {
+		return nil
+	}
+	if s == nil || doc == nil || s.rollouts == nil || s.coord.RequireHeld(ctx) != nil ||
+		binding.Validate() != nil || binding.StepID != string(step.ID()) ||
+		binding.Action.ID != step.ActionID() || binding.Action.Version != step.ActionVersion() ||
+		binding.Scope.OrganizationID != step.Owner().OrganizationID || step.RunID() == "" {
+		return run.ErrUnavailable
+	}
+	history, err := s.rollouts.History(ctx, binding.Scope, binding.Revision-1, 1)
+	if err != nil || len(history) != 1 || history[0].Revision != binding.Revision ||
+		history[0].Config.Validate() != nil || history[0].Config.Stage == autonomy.RolloutObserveOnly {
+		return run.ErrUnavailable
+	}
+	config := history[0].Config
+	actionAllowed, targetAllowed := false, false
+	for _, action := range config.Actions {
+		if action == binding.Action {
+			actionAllowed = true
+			break
+		}
+	}
+	for _, target := range config.Targets {
+		if target == binding.Target {
+			targetAllowed = true
+			break
+		}
+	}
+	if !actionAllowed || !targetAllowed {
+		return run.ErrUnavailable
+	}
+	now := s.now().UTC().Round(0)
+	if now.IsZero() {
+		return run.ErrUnavailable
+	}
+	record := rolloutOutcome{
+		Scope: binding.Scope, Revision: binding.Revision, RunID: string(step.RunID()),
+		StepID: string(step.ID()), StepVersion: step.Version(), PlanDigest: binding.PlanDigest,
+		Outcome: outcome, RecordedAt: now,
+	}
+	key := record.Scope.Key() + "\x00" + strconv.FormatUint(record.Revision, 10) + "\x00" + record.StepID
+	for _, previous := range doc.RolloutOutcomes {
+		prevKey := previous.Scope.Key() + "\x00" + strconv.FormatUint(previous.Revision, 10) + "\x00" + previous.StepID
+		if prevKey != key {
+			continue
+		}
+		if previous.RunID != record.RunID || previous.PlanDigest != record.PlanDigest ||
+			previous.StepVersion > record.StepVersion {
+			return run.ErrVersionConflict
+		}
+		if previous.StepVersion == record.StepVersion {
+			if previous.Outcome != record.Outcome {
+				return run.ErrConflict
+			}
+			return nil
+		}
+	}
+	doc.RolloutOutcomes = append(doc.RolloutOutcomes, record)
+	return updateRolloutStopState(doc, config, record)
+}
+
+func updateRolloutStopState(doc *stateDoc, config autonomy.RolloutConfig, latest rolloutOutcome) error {
+	key := latest.Scope.Key() + "\x00" + strconv.FormatUint(latest.Revision, 10)
+	var existing *autonomy.RolloutStopState
+	for i := range doc.RolloutStops {
+		state := &doc.RolloutStops[i]
+		if state.Scope == latest.Scope && state.RolloutRevision == latest.Revision {
+			existing = state
+			break
+		}
+	}
+	if existing != nil && existing.Stopped {
+		return nil
+	}
+	byStep := make(map[string]rolloutOutcome)
+	for _, outcome := range doc.RolloutOutcomes {
+		if outcome.Scope != latest.Scope || outcome.Revision != latest.Revision {
+			continue
+		}
+		previous, ok := byStep[outcome.StepID]
+		if !ok || outcome.StepVersion > previous.StepVersion {
+			byStep[outcome.StepID] = outcome
+		}
+	}
+	window := time.Duration(config.Stop.WindowSeconds) * time.Second
+	cutoff := latest.RecordedAt.Add(-window)
+	var failed, unknown uint64
+	for _, outcome := range byStep {
+		if !outcome.RecordedAt.After(cutoff) || outcome.RecordedAt.After(latest.RecordedAt) {
+			continue
+		}
+		switch outcome.Outcome {
+		case autonomy.RolloutStepFailed:
+			failed++
+		case autonomy.RolloutStepUnknown:
+			unknown++
+		}
+	}
+	stopped := failed >= uint64(config.Stop.MaxFailedSteps) || unknown >= uint64(config.Stop.MaxUnknownOutcomes)
+	if !stopped {
+		return nil
+	}
+	reason := "max_failed_steps"
+	if unknown >= uint64(config.Stop.MaxUnknownOutcomes) {
+		reason = "max_unknown_outcomes"
+	}
+	state := autonomy.RolloutStopState{
+		Scope: latest.Scope, RolloutRevision: latest.Revision, Stopped: true,
+		ReasonCode: reason, FailedSteps: failed, UnknownOutcomes: unknown, At: latest.RecordedAt,
+	}
+	if existing != nil {
+		*existing = state
+	} else {
+		doc.RolloutStops = append(doc.RolloutStops, state)
+	}
+	_ = key
+	return nil
+}
+
+// StopState reads the durable monotonic stop latch for one exact rollout revision.
+func (s *Store) StopState(ctx context.Context, scope autonomy.RolloutScope, revision uint64) (autonomy.RolloutStopState, error) {
+	if s == nil || scope.Validate() != nil || revision == 0 || revision > uint64(^uint64(0)>>1) || s.rollouts == nil {
+		return autonomy.RolloutStopState{}, autonomy.ErrInvalid
+	}
+	return transactWithContext(s, ctx, func(locked context.Context, doc *stateDoc) (autonomy.RolloutStopState, bool, error) {
+		history, err := s.rollouts.History(locked, scope, revision-1, 1)
+		if err != nil || len(history) != 1 || history[0].Revision != revision || history[0].Config.Validate() != nil {
+			return autonomy.RolloutStopState{}, false, autonomy.ErrUnavailable
+		}
+		out := autonomy.RolloutStopState{Scope: scope, RolloutRevision: revision}
+		for _, state := range doc.RolloutStops {
+			if state.Scope == scope && state.RolloutRevision == revision {
+				out = state
+				break
+			}
+		}
+		return out, false, nil
+	})
+}
+
 func (s *Store) UpdateOutcomeSummary(ctx context.Context, c run.UpdateOutcomeSummaryCommand) (run.TransitionRunReceipt, error) {
 	if err := c.Validate(); err != nil {
 		return run.TransitionRunReceipt{}, err
