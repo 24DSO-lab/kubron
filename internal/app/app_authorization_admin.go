@@ -5,7 +5,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -83,7 +82,7 @@ func parseAuthorizationExpiry(raw string) (time.Time, error) {
 	}
 	value, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
-		return time.Time{}, errors.New("expiresAt must be an RFC3339 timestamp or empty")
+		return time.Time{}, authorization.ErrInvalid
 	}
 	return value.UTC(), nil
 }
@@ -110,7 +109,7 @@ func parseAuthorizationConstraints(value AuthorizationConstraintView) (authoriza
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, notBefore)
 	if err != nil {
-		return authorization.ConstraintSet{}, errors.New("constraints.notBefore must be an RFC3339 timestamp or empty")
+		return authorization.ConstraintSet{}, authorization.ErrInvalid
 	}
 	parsed = parsed.UTC()
 	out.NotBefore = &parsed
