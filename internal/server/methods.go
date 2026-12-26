@@ -69,7 +69,6 @@ var allowedMethods = []string{
 	"RevokeTechnicalIdentity",
 	"ListTechnicalIdentityBindings",
 	"AssignTechnicalIdentityCredentialBinding",
-	"ActivateTechnicalIdentityCredentialBinding",
 	"RevokeTechnicalIdentityCredentialBinding",
 	"MoveCluster",
 	"RemoveTeamMember",
