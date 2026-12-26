@@ -215,17 +215,17 @@ var exactPermission = map[string]Permission{
 	"ReadinessCompare": PermRead,
 	"ReadinessExport":  PermRead,
 	// Technical identity administration uses a session-scoped owner check after this coarse permission gate.
-	"ListTechnicalIdentityOwnerScopes":          PermUsersManage,
-	"ListTechnicalIdentities":                   PermUsersManage,
-	"GetTechnicalIdentity":                      PermUsersManage,
-	"CreateTechnicalIdentity":                   PermUsersManage,
-	"UpdateTechnicalIdentityDisplayName":        PermUsersManage,
-	"SuspendTechnicalIdentity":                  PermUsersManage,
-	"ResumeTechnicalIdentity":                   PermUsersManage,
-	"RevokeTechnicalIdentity":                   PermUsersManage,
-	"ListTechnicalIdentityBindings":             PermUsersManage,
-	"AssignTechnicalIdentityCredentialBinding":  PermUsersManage,
-	"RevokeTechnicalIdentityCredentialBinding":  PermUsersManage,
+	"ListTechnicalIdentityOwnerScopes":         PermUsersManage,
+	"ListTechnicalIdentities":                  PermUsersManage,
+	"GetTechnicalIdentity":                     PermUsersManage,
+	"CreateTechnicalIdentity":                  PermUsersManage,
+	"UpdateTechnicalIdentityDisplayName":       PermUsersManage,
+	"SuspendTechnicalIdentity":                 PermUsersManage,
+	"ResumeTechnicalIdentity":                  PermUsersManage,
+	"RevokeTechnicalIdentity":                  PermUsersManage,
+	"ListTechnicalIdentityBindings":            PermUsersManage,
+	"AssignTechnicalIdentityCredentialBinding": PermUsersManage,
+	"RevokeTechnicalIdentityCredentialBinding": PermUsersManage,
 }
 
 // Глаголы, по которым метод считается изменяющим: слабое право чтения для них недопустимо.
