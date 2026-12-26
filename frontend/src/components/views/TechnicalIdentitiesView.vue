@@ -305,7 +305,8 @@ async function transition(item: TechnicalIdentity, action: 'suspend' | 'resume' 
   try {
     const method = action === 'suspend' ? 'SuspendTechnicalIdentity' : action === 'resume' ? 'ResumeTechnicalIdentity' : 'RevokeTechnicalIdentity'
     await callApp(method, identityRef(item), item.revision, crypto.randomUUID())
-    notifications.notifySuccess(t(`technicalIdentities.toast.${action}d`))
+    const toastKey = action === 'suspend' ? 'suspended' : action === 'resume' ? 'resumed' : 'revoked'
+    notifications.notifySuccess(t(`technicalIdentities.toast.${toastKey}`))
     await loadIdentities()
   } catch (e) {
     notifications.notifyError(errorText(e))
