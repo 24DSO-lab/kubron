@@ -1005,33 +1005,33 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 	if err := c.Validate(); err != nil {
 		return run.TransitionStepReceipt{}, err
 	}
-	return transactWithContext(s, ctx, func(locked context.Context, d *stateDoc) (run.TransitionStepReceipt, bool, error) {
+	return transactWithChanges(s, ctx, func(locked context.Context, d *stateDoc) (run.TransitionStepReceipt, bool, []filejournal.Change, error) {
 		if rec := findCommand(d, c.Owner, "transition_step", c.CommandID); rec != nil {
 			if e := replayCheck(rec, c.CommandDigest); e != nil {
-				return run.TransitionStepReceipt{}, false, e
+				return run.TransitionStepReceipt{}, false, nil, e
 			}
 			st, e := run.RestoreStep(*rec.Step)
 			if e != nil {
-				return run.TransitionStepReceipt{}, false, run.ErrUnavailable
+				return run.TransitionStepReceipt{}, false, nil, run.ErrUnavailable
 			}
 			out, e := run.NewTransitionStepReceipt(st, c.CommandID, true)
-			return out, false, e
+			return out, false, nil, e
 		}
 		i, st, e := findStep(d, c.Owner, c.StepID)
 		if e != nil {
-			return run.TransitionStepReceipt{}, false, e
+			return run.TransitionStepReceipt{}, false, nil, e
 		}
 		if c.Transition.Target() == run.StepExecuting {
 			_, parent, parentErr := findRun(d, c.Owner, st.RunID())
 			if parentErr != nil {
-				return run.TransitionStepReceipt{}, false, parentErr
+				return run.TransitionStepReceipt{}, false, nil, parentErr
 			}
 			if parent.State() != run.RunQueued && parent.State() != run.RunRunning {
-				return run.TransitionStepReceipt{}, false, run.ErrRunNotDispatchable
+				return run.TransitionStepReceipt{}, false, nil, run.ErrRunNotDispatchable
 			}
 			if parentfence.IsChild(parent.IdempotencyKey()) {
 				if err := parentfence.CheckFile(s.root, parent.Owner(), parent.IdempotencyKey()); err != nil {
-					return run.TransitionStepReceipt{}, false, err
+					return run.TransitionStepReceipt{}, false, nil, err
 				}
 			}
 		}
@@ -1042,20 +1042,30 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 				var le error
 				l, le = run.NewLease(recovery.Owner, recovery.ExpiresAt, recovery.FencingToken, recovery.Revision, recovery.Purpose)
 				if le != nil {
-					return run.TransitionStepReceipt{}, false, run.ErrInvalid
+					return run.TransitionStepReceipt{}, false, nil, run.ErrInvalid
 				}
 			}
 			if l.Empty() || l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision || !s.now().UTC().Before(l.ExpiresAt()) {
-				return run.TransitionStepReceipt{}, false, run.ErrLeaseLost
+				return run.TransitionStepReceipt{}, false, nil, run.ErrLeaseLost
 			}
 		}
 		next, e := st.Transition(c.ExpectedVersion, c.Transition)
 		if e != nil {
-			return run.TransitionStepReceipt{}, false, e
+			return run.TransitionStepReceipt{}, false, nil, e
 		}
 		storeStep(d, i, next)
-		if err := s.recordRolloutOutcome(locked, d, next); err != nil {
-			return run.TransitionStepReceipt{}, false, err
+		var extra []filejournal.Change
+		if _, hasBinding := next.RolloutBinding(); hasBinding {
+			if s.outcomeHook == nil {
+				return run.TransitionStepReceipt{}, false, nil, run.ErrUnavailable
+			}
+			change, changed, hookErr := s.outcomeHook.PrepareStepOutcome(locked, next, s.now().UTC())
+			if hookErr != nil {
+				return run.TransitionStepReceipt{}, false, nil, hookErr
+			}
+			if changed {
+				extra = append(extra, change)
+			}
 		}
 		if a, ok := c.Transition.Attempt(); ok {
 			updated := false
@@ -1067,13 +1077,13 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 				}
 			}
 			if !updated {
-				return run.TransitionStepReceipt{}, false, run.ErrInvalid
+				return run.TransitionStepReceipt{}, false, nil, run.ErrInvalid
 			}
 		}
 		snap := next.Snapshot()
 		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "transition_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
 		out, e := run.NewTransitionStepReceipt(next, c.CommandID, false)
-		return out, true, e
+		return out, true, extra, e
 	})
 }
 
