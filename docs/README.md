@@ -34,7 +34,7 @@
 | [i18n.md](i18n.md) | Правила локализации |
 | [intelligence-contracts.md](intelligence-contracts.md), [intelligence-operations.md](intelligence-operations.md) | Контракты и эксплуатация Intelligence |
 | [intelligence-rule-improvement.md](intelligence-rule-improvement.md) | Улучшение диагностических правил |
-| [integrated-acceptance-report.md](integrated-acceptance-report.md), [phase-6-acceptance-report.md](phase-6-acceptance-report.md) | Исторические отчёты acceptance |
+| [integrated-acceptance-report.md](integrated-acceptance-report.md) | Интегрированная приёмка |
 | [e2e.md](e2e.md) | Smoke E2E |
 | [releasing.md](releasing.md) | Процесс выпуска релиза |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Вклад, DCO и требования к изменениям |
