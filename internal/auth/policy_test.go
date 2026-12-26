@@ -226,6 +226,17 @@ var exactPermission = map[string]Permission{
 	"ListTechnicalIdentityBindings":            PermClusterManage,
 	"AssignTechnicalIdentityCredentialBinding": PermClusterManage,
 	"RevokeTechnicalIdentityCredentialBinding": PermClusterManage,
+	// Grant and delegation methods require a Team or Organization admin gate; service authorizers narrow the owner scope.
+	"ListTechnicalIdentityGrants":        PermClusterManage,
+	"CreateTechnicalIdentityGrant":       PermClusterManage,
+	"UpdateTechnicalIdentityGrant":       PermClusterManage,
+	"RevokeTechnicalIdentityGrant":       PermClusterManage,
+	"ListTechnicalIdentityDelegations":   PermClusterManage,
+	"CreateTechnicalIdentityDelegation":  PermClusterManage,
+	"UpdateTechnicalIdentityDelegation":  PermClusterManage,
+	"SuspendTechnicalIdentityDelegation": PermClusterManage,
+	"ResumeTechnicalIdentityDelegation":  PermClusterManage,
+	"RevokeTechnicalIdentityDelegation":  PermClusterManage,
 }
 
 // Глаголы, по которым метод считается изменяющим: слабое право чтения для них недопустимо.
