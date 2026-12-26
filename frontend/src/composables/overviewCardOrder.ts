@@ -38,9 +38,12 @@ export function moveOverviewCard(order: readonly string[], from: string, to: str
   return next
 }
 
-export function readOverviewCardOrders(storage: Pick<Storage, 'getItem'> = localStorage): OverviewCardOrders {
+export function readOverviewCardOrders(storage?: Pick<Storage, 'getItem'>): OverviewCardOrders {
   try {
-    const raw = storage.getItem(STORAGE_KEY)
+    // Resolve browser storage inside the guarded block: its getter can throw in
+    // privacy-restricted contexts, and SSR has no localStorage global.
+    const target = storage ?? globalThis.localStorage
+    const raw = target.getItem(STORAGE_KEY)
     return normalizeOverviewCardOrders(raw ? JSON.parse(raw) : null)
   } catch {
     return normalizeOverviewCardOrders(null)
@@ -49,10 +52,11 @@ export function readOverviewCardOrders(storage: Pick<Storage, 'getItem'> = local
 
 export function writeOverviewCardOrders(
   orders: OverviewCardOrders,
-  storage: Pick<Storage, 'setItem'> = localStorage,
+  storage?: Pick<Storage, 'setItem'>,
 ): void {
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(normalizeOverviewCardOrders(orders)))
+    const target = storage ?? globalThis.localStorage
+    target.setItem(STORAGE_KEY, JSON.stringify(normalizeOverviewCardOrders(orders)))
   } catch {
     // Layout preferences are best-effort; storage restrictions must not break Overview.
   }
