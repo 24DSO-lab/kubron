@@ -50,8 +50,8 @@ func TestFileBackend_LocalPermissionGrantLifecycleAndV1Upgrade(t *testing.T) {
 	grant := authorization.LocalPermissionGrant{
 		ID: "local-permission-1", Principal: principal, PrincipalRevision: 1,
 		Permission: auth.PermOperate, ClusterID: "cluster-1", State: authorization.LocalPermissionActive,
-		ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
-		CreatedBy: identity.ActorRef{Kind: identity.ActorUser, ID: "admin-1"},
+		ExpiresAt:      time.Now().UTC().Add(24 * time.Hour),
+		CreatedBy:      identity.ActorRef{Kind: identity.ActorUser, ID: "admin-1"},
 		LastMutationID: "mutation-create-1", LastAuditEventID: "event-create-1",
 	}
 	created, err := backend.CreateLocalPermissionGrant(context.Background(), grant)
