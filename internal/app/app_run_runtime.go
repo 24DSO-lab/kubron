@@ -136,7 +136,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 				boundary, boundaryErr := runfile.NewDispatchBoundaryRepository(graph.Runs, graph.Budgets, boundaryTrust)
 				if boundaryErr == nil {
 					deps.Boundary = boundary
-					deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, guard: guard, identities: identities}
+					deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, guard: guard, identities: identities, rolloutStops: graph.Runs}
 					deps.Budget = desktopManualBudget{}
 				} else {
 					slog.Warn("run engine: Desktop atomic dispatch boundary unavailable; dispatch remains fail-closed", "error", boundaryErr)
