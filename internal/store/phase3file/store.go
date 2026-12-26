@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy/controlfile"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/credential/filestore"
@@ -29,8 +29,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 	"github.com/24DSO-lab/kubron/internal/store/filetarget"
 	"github.com/24DSO-lab/kubron/internal/target"
-	triggerfile "github.com/24DSO-lab/kubron/internal/trigger/filestore"
 	"github.com/24DSO-lab/kubron/internal/trigger"
+	triggerfile "github.com/24DSO-lab/kubron/internal/trigger/filestore"
 )
 
 // Store is the single-process Phase 3 File persistence graph. All components below
