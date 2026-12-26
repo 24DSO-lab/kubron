@@ -1,6 +1,6 @@
 # ADR-0069: Origin check compares scheme and authority behind an explicit proxy trust boundary
 
-- Status: Accepted
+- Status: Implemented (2026-12-26)
 - Date: 2026-12-12
 - Scope: Web server — HTTP/WebSocket request origin check
 - Related: ADR-0020, ADR-0016
