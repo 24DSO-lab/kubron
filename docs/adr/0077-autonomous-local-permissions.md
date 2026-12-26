@@ -1,7 +1,8 @@
 # ADR-0077: Local permissions для Autonomous Execution
 
 - Статус: In Progress
-- Статус решения: Proposed; формальное принятие не подтверждено
+- Статус решения: Accepted
+- Принятие: 2026-12-26; архитектор подтвердил архитектурное решение после завершения реализации и проверки PostgreSQL integration tests и CI
 - Дата: 2026-12-23, редакция 2026-12-25
 - Связано: ADR-0037, ADR-0038, ADR-0045, ADR-0047, ADR-0063, ADR-0071, ADR-0072, ADR-0073, ADR-0079 (Team ownership)
 
@@ -25,7 +26,7 @@ Action Grant даёт ServicePrincipal право на точные Operation/Ac
 
 Повтор Plan commit и повтор создания Run возвращают уже записанный результат без новой проверки. Это не разрешение: исполнение проходит SecurityGate и dispatch boundary заново.
 
-## Решение (предлагается; формально не принято)
+## Решение
 
 ### 1. Запись `LocalPermissionGrant`
 
@@ -108,7 +109,7 @@ Run и Step новых состояний не получают: отклонё�
 Формальное принятие ADR не включает production mutating Actions и не меняет пустой allowlist. Для положительного сценария Receipt → Plan → Run:
 
 1. **Одобрение.** `kubernetes.deployment.scale@1` требует одобрения отдельным человеком. `CreateAutonomousRun` возвращает `ErrApprovalPending`, пока одобрение не добавлено через существующий Plan approval service. Сквозной тест `TestPostgresAutonomousLocalPermissionDispatchEndToEnd` использует этот production approval path и повторяет handoff; отдельная очередь ожидания approval в эту работу не входит.
-2. **Выдача Grants.** `authorization.NewService` и реализации `AdminAuthorizer` есть только в тестах: в production нечем выдать Action Grant, processing Grant и Delegation. Реализация этого ADR должна включать административный путь и для них либо опираться на отдельную задачу.
+2. **Выдача Action Grants и Delegations.** Их production administrative path не входит в этот ADR и остаётся отдельной prerequisite-задачей. LocalPermissionGrant не заменяет Action Grant, processing Grant или Delegation; до появления соответствующего production пути их отсутствие продолжает закрывать автономное исполнение.
 3. **Allowlist.** Production Action allowlist пуст и открывается только отдельным review (ADR-0073 §5).
 
 ## Временная проверка Authorization в dispatch boundary
@@ -125,9 +126,9 @@ Run и Step новых состояний не получают: отклонё�
 - Членство ServicePrincipal в Team с ролью `operator`: роль даёт больше одного permission, без срока и привязки к кластеру.
 - Отдельный сервис, ledger или система авторизации.
 
-## Рекомендуемые решения для принятия ADR
+## Принятие решения
 
-Решение остаётся **Proposed**: формальное принятие не подтверждено. Статус ADR **In Progress** отражает начатую реализацию и не означает принятия архитектурного решения.
+Архитектурное решение принято 2026-12-26. В первой версии зафиксированы следующие ограничения:
 
 1. **Выдающий:** для Organization-owned Cluster — Organization Admin; для Team-owned Cluster — Team Admin именно команды-владельца. Это сохраняет совпадение полномочий выдающего с действующим `auth.Service.CheckCluster(PermOperate, clusterID)` и не превращает Organization Admin в обладателя доступа к данным Team.
 2. **Scope:** одна запись покрывает ровно один кластер, один ServicePrincipal и одно permission. Team-wide и Organization-wide wildcard запрещены, чтобы новый кластер или смена владельца не получали право неявно.
@@ -136,6 +137,6 @@ Run и Step новых состояний не получают: отклонё�
 5. **Атомарность отзыва:** Organization Revision Fence — линейная точка относительно dispatch. Если revoke commit получает fence первым, dispatch отказывает; если dispatch boundary получил `FOR SHARE` первым, revoke ждёт завершения этого boundary. Уже начатый внешний Kubernetes side effect отменить этим механизмом нельзя.
 6. **Состав разрешений:** первая версия разрешает только существующий `auth.PermOperate`. Расширение списка требует отдельного пересмотра scope и тестовой матрицы; новые permission не допускаются автоматически.
 
-## Тесты, обязательные при реализации
+## Требуемое тестовое покрытие
 
 Permission отсутствует, истёк, отозван; чужие principal, Organization, cluster, Team и permission; смена владельца кластера; устаревшая revision identity и записи; отсутствует Critical Audit outcome; Action Grant без local permission и local permission без Action Grant; лишний и недостающий элемент vector; конкурентный отзыв во время dispatch в обоих порядках; истечение во время ожидания блокировки; каждая из точек §6 на PostgreSQL; новая таблица в `organizationRevisionFenceWriters`; недопустимый выдающий для каждого типа владельца; интерактивный `operate` не изменился. Тесты действующего fail-closed поведения заменяются положительными только вместе с реализацией.
