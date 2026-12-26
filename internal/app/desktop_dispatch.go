@@ -27,6 +27,7 @@ type desktopDispatchTrustResolver struct {
 		EvaluateKillSwitchControls(context.Context, autonomy.DispatchFacts, *autonomy.ControlsProof) (autonomy.ControlsProof, error)
 	}
 }
+
 var _ engine.DispatchTrustResolver = desktopDispatchTrustResolver{}
 
 func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim engine.Claim, step engine.Step, _ engine.Attempt) (engine.DispatchTrust, error) {
