@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/credential/filestore"
+	"github.com/24DSO-lab/kubron/internal/autonomy/controlfile"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	planfile "github.com/24DSO-lab/kubron/internal/plan/filestore"
@@ -42,6 +43,7 @@ type Store struct {
 	Plans         *planfile.Store
 	Runs          *runfile.Store
 	Budgets       *budgetfile.Store
+	Controls      *controlfile.Store
 	Schedules     *schedule.File
 	processLock   *fileprocesslock.Lock
 	closeMu       sync.Mutex
@@ -110,6 +112,11 @@ func openRepositories(root string, sealer *credential.Sealer, processLock *filep
 		_ = runs.Close()
 		return nil, err
 	}
+	controls, err := controlfile.Open(filepath.Join(root, "autonomy-controls"), coord)
+	if err != nil {
+		_ = runs.Close()
+		return nil, err
+	}
 	schedules, err := schedule.OpenFile(filepath.Join(root, "schedule"))
 	if err != nil {
 		_ = runs.Close()
@@ -117,7 +124,7 @@ func openRepositories(root string, sealer *credential.Sealer, processLock *filep
 	}
 	cleanup = false
 	return &Store{
-		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Runs: runs, Budgets: budgets, Schedules: schedules,
+		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Runs: runs, Budgets: budgets, Controls: controls, Schedules: schedules,
 		processLock: func() *fileprocesslock.Lock {
 			if ownLock {
 				return processLock
