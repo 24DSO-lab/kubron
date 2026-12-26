@@ -176,11 +176,12 @@ func (a *App) RevokeTechnicalIdentityGrant(id string, expectedRevision uint64, m
 func (a *App) ListTechnicalIdentityDelegations(service identity.PrincipalRef, ownerTeamID string) ([]AuthorizationDelegationView, error) {
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
-	svc, actor, _, err := a.authorizationAdmin(ctx)
+	svc, actor, orgID, err := a.authorizationAdmin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if (webIdentityAdminAuthorizer{app: a}).authorizeDelegationOwner(ctx, actor, ownerTeamID) != nil {
+	if service.Kind != identity.PrincipalService || service.OrgID != orgID ||
+		(webIdentityAdminAuthorizer{app: a}).authorizeDelegationOwner(ctx, actor, ownerTeamID) != nil {
 		return nil, authorization.ErrForbidden
 	}
 	items, err := svc.ListDelegations(ctx, service, ownerTeamID)
