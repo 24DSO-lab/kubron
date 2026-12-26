@@ -119,9 +119,8 @@ func (r *RunRuntime) releaseOnce() error {
 	return r.relErr
 }
 
-// buildRunRuntime composes the shared Engine for any backend. registry is the execution
-// allowlist: production callers pass production.Production() (empty in Phase 4); only tests in
-// this package pass another registry.
+// buildRunRuntime composes the shared Engine for any backend. registry is the immutable,
+// backend-specific execution allowlist, built only from trusted Plan-bound dependencies.
 func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if parts.Runs == nil || parts.Plans == nil || parts.Facts == nil || parts.Audit == nil || parts.Catalog == nil || registry == nil {
 		return nil, errors.New("run engine runtime: a required production dependency is missing")
@@ -263,7 +262,10 @@ func newWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, registr
 
 // DesktopRunRuntimeDeps are the already-open Desktop components the runtime is built on.
 type DesktopRunRuntimeDeps struct {
-	// testRegistry is an unexported integration-test seam. Production composition always uses Production().
+	// productionRegistry is composed by the application from the trusted Plan-bound identity,
+	// client provider and immutable target snapshot resolver. Nil means the allowlist stays empty.
+	productionRegistry *production.Registry
+	// testRegistry is an unexported integration-test seam and overrides productionRegistry.
 	testRegistry *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
 	// application process and is released by the application only after Stop has returned.
@@ -292,7 +294,10 @@ type DesktopRunRuntimeDeps struct {
 // process ends; at the next launch the first sweep recovers whatever was interrupted. The
 // execution allowlist is the production one, which is empty in Phase 4.
 func NewDesktopRunRuntime(d DesktopRunRuntimeDeps, tuning RunRuntimeTuning) (*RunRuntime, error) {
-	registry := production.Production()
+	registry := d.productionRegistry
+	if registry == nil {
+		registry = production.Production()
+	}
 	if d.testRegistry != nil {
 		registry = d.testRegistry
 	}
