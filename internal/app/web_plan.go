@@ -41,6 +41,10 @@ func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, 
 	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || actor.Kind != identity.ActorUser {
 		return identity.ErrForbidden
 	}
+	pg, ok := w.app.postgresStore()
+	if !ok || owner.OrgID != pg.OrgID() {
+		return identity.ErrForbidden
+	}
 	user, err := w.app.auth.Current()
 	if err != nil || user == nil || user.ID != actor.ID || user.Disabled || user.MustChangePassword {
 		return identity.ErrForbidden
