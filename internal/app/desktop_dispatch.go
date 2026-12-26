@@ -133,18 +133,9 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	if err != nil || wantTarget != cmd.Facts.Target || profileID != cmd.Facts.ProfileID || profileRevision != cmd.Facts.ProfileRevision {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
-	scopes, err := cmd.Facts.KillScopes()
-	if err != nil {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
-	}
-	rolloutScope := autonomy.RolloutScope{DeploymentID: r.deploymentID, OrganizationID: owner.OrganizationID, ClusterID: cmd.Facts.Cluster}
 	var proof autonomy.ControlsProof
 	if cmd.ExpectedControls != nil {
-		snapshot, observeErr := r.graph.Controls.ControlsReader().Observe(ctx, scopes, rolloutScope)
-		if observeErr != nil {
-			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
-		}
-		proof, err = autonomy.EvaluateDispatchControls(cmd.Facts, snapshot, cmd.ExpectedControls)
+		proof, err = r.graph.Controls.EvaluateDispatchControls(ctx, cmd.Facts, cmd.ExpectedControls)
 		if err != nil {
 			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
 		}
