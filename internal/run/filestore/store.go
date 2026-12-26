@@ -84,6 +84,17 @@ type commandRecord struct {
 	Dispatch *dispatchBoundaryRecord `json:"dispatch,omitempty"`
 }
 
+type rolloutOutcome struct {
+	Scope       autonomy.RolloutScope         `json:"scope"`
+	Revision    uint64                        `json:"revision"`
+	RunID       string                        `json:"run_id"`
+	StepID      string                        `json:"step_id"`
+	StepVersion uint64                        `json:"step_version"`
+	PlanDigest  string                        `json:"plan_digest"`
+	Outcome     autonomy.RolloutTerminalOutcome `json:"outcome"`
+	RecordedAt  time.Time                     `json:"recorded_at"`
+}
+
 var _ run.RunRepository = (*Store)(nil)
 var _ run.StepRepository = (*Store)(nil)
 var _ run.RecoveryRepository = (*Store)(nil)
@@ -456,6 +467,59 @@ func validateDoc(d stateDoc) error {
 			return run.ErrUnavailable
 		}
 		commandKeys[key] = true
+	}
+	if d.RolloutOutcomes == nil || d.RolloutStops == nil {
+		return run.ErrUnavailable
+	}
+	rolloutOutcomeKeys := make(map[string]bool, len(d.RolloutOutcomes))
+	rolloutLatest := make(map[string]rolloutOutcome, len(d.RolloutOutcomes))
+	for _, outcome := range d.RolloutOutcomes {
+		if outcome.Scope.Validate() != nil || outcome.Revision == 0 || !validID(outcome.RunID) ||
+			!validID(outcome.StepID) || outcome.StepVersion == 0 || !validDigest(outcome.PlanDigest) ||
+			outcome.RecordedAt.IsZero() ||
+			(outcome.Outcome != autonomy.RolloutStepFailed && outcome.Outcome != autonomy.RolloutStepUnknown &&
+				outcome.Outcome != autonomy.RolloutStepResolved) {
+			return run.ErrUnavailable
+		}
+		key := outcome.Scope.Key() + "\x00" + strconv.FormatUint(outcome.Revision, 10) + "\x00" + outcome.StepID
+		versionKey := key + "\x00" + strconv.FormatUint(outcome.StepVersion, 10)
+		if rolloutOutcomeKeys[versionKey] {
+			return run.ErrUnavailable
+		}
+		rolloutOutcomeKeys[versionKey] = true
+		if previous, ok := rolloutLatest[key]; ok {
+			if previous.RunID != outcome.RunID || previous.PlanDigest != outcome.PlanDigest ||
+				previous.StepVersion >= outcome.StepVersion {
+				return run.ErrUnavailable
+			}
+		}
+		rolloutLatest[key] = outcome
+		st, ok := steps[run.StepID(outcome.StepID)]
+		if !ok {
+			return run.ErrUnavailable
+		}
+		binding, hasBinding := st.RolloutBinding()
+		if !hasBinding || binding.Scope != outcome.Scope || binding.Revision != outcome.Revision ||
+			binding.PlanDigest != outcome.PlanDigest || string(st.RunID()) != outcome.RunID ||
+			!st.Owner().Equal(runs[st.RunID()].Owner()) {
+			return run.ErrUnavailable
+		}
+	}
+	rolloutStopKeys := make(map[string]bool, len(d.RolloutStops))
+	for _, stop := range d.RolloutStops {
+		if stop.Scope.Validate() != nil || stop.RolloutRevision == 0 || !stop.Stopped ||
+			!autonomy.ValidReasonCode(stop.ReasonCode) || stop.At.IsZero() ||
+			(stop.FailedSteps == 0 && stop.UnknownOutcomes == 0) {
+			return run.ErrUnavailable
+		}
+		key := stop.Scope.Key() + "\x00" + strconv.FormatUint(stop.RolloutRevision, 10)
+		if rolloutStopKeys[key] {
+			return run.ErrUnavailable
+		}
+		rolloutStopKeys[key] = true
+		if len(rolloutLatest) == 0 {
+			return run.ErrUnavailable
+		}
 	}
 	return nil
 }
