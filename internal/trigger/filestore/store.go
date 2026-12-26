@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,7 +69,7 @@ type Store struct {
 	fs          atomicfile.FS
 	principals  principalReader
 	outcomes    outcomeReader
-	now         func() time.Time
+	clock       func() time.Time
 	doc         document
 	closed      bool
 	poisoned    bool
@@ -104,13 +105,12 @@ func Open(root, journalRoot string, coord *revisioncoord.Coordinator,
 	}
 	path := filepath.Join(absRoot, fileName)
 	rel, err := filepath.Rel(absJournalRoot, path)
-	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." ||
-		len(rel) > 0 && rel[:1] == "." && (rel == ".." || len(rel) > 2 && rel[:2] == "..") {
+	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, trigger.ErrUnavailable
 	}
 	s := &Store{
 		coord: coord, path: path, journalPath: filepath.ToSlash(rel), root: absJournalRoot,
-		fs: atomicfile.OS{}, principals: principals, outcomes: outcomes, now: time.Now,
+		fs: atomicfile.OS{}, principals: principals, outcomes: outcomes, clock: time.Now,
 		doc: document{Version: fileVersion, Sources: []trigger.Source{}, Receipts: []receiptEntry{}, Rates: []rateWindow{}},
 	}
 	err = coord.WithExclusive(context.Background(), func(ctx context.Context) error {
@@ -416,12 +416,12 @@ func (s *Store) PutSource(ctx context.Context, source trigger.Source, expectedRe
 		index := -1
 		var current trigger.Source
 		for i, stored := range s.doc.Sources {
+			if stored.KeyID == source.KeyID &&
+				(stored.ID != source.ID || stored.OrganizationID != source.OrganizationID) {
+				return trigger.ErrConflict
+			}
 			if stored.ID == source.ID && stored.OrganizationID == source.OrganizationID {
 				index, current = i, stored
-				break
-			}
-			if stored.KeyID == source.KeyID {
-				return trigger.ErrConflict
 			}
 		}
 		if expectedRevision == 0 {
@@ -768,8 +768,8 @@ func validateReceiptState(r trigger.Receipt) error {
 }
 
 func (s *Store) now() time.Time {
-	if s != nil && s.now != nil {
-		return s.now().UTC()
+	if s != nil && s.clock != nil {
+		return s.clock().UTC()
 	}
 	return time.Now().UTC()
 }
