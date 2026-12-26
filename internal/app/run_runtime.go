@@ -265,6 +265,9 @@ type DesktopRunRuntimeDeps struct {
 	// productionRegistry is composed by the application from the trusted Plan-bound identity,
 	// client provider and immutable target snapshot resolver. Nil means the allowlist stays empty.
 	productionRegistry *production.Registry
+	Boundary           run.AtomicDispatchBoundaryRepository
+	Trust              engine.DispatchTrustResolver
+	Budget             engine.BudgetLifecycle
 	// testRegistry is an unexported integration-test seam and overrides productionRegistry.
 	testRegistry *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
@@ -357,5 +360,6 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		scheduledAuthorizer: desktopScheduleRunAuthorizer{repo: g.Schedules, plans: g.Plans}}
 	return runRuntimeParts{
 		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, KubernetesRBAC: d.KubernetesRBAC, Audit: d.Recorder, Catalog: d.Catalog,
+		Boundary: d.Boundary, Trust: d.Trust, Budget: d.Budget,
 	}, nil
 }
