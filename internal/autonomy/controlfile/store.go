@@ -200,17 +200,11 @@ func (s *Store) EvaluateKillSwitchControls(ctx context.Context, facts autonomy.D
 	}
 	rolloutScope := autonomy.RolloutScope{DeploymentID: facts.DeploymentID,
 		OrganizationID: facts.Organization, ClusterID: facts.Cluster}
-	var proof autonomy.ControlsProof
-	err = s.with(ctx, func(locked context.Context) error {
-		snapshot, observeErr := (&Observer{store: s}).Observe(locked, scopes, rolloutScope)
-		if observeErr != nil {
-			return observeErr
-		}
-		var evalErr error
-		proof, evalErr = autonomy.EvaluateKillSwitchControls(facts, snapshot, expected)
-		return evalErr
-	})
-	return proof, err
+	snapshot, err := (&Observer{store: s}).Observe(ctx, scopes, rolloutScope)
+	if err != nil {
+		return autonomy.ControlsProof{}, err
+	}
+	return autonomy.EvaluateKillSwitchControls(facts, snapshot, expected)
 }
 
 func (s *Store) ControlsReader() autonomy.ControlsReader {
