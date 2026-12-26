@@ -23,8 +23,10 @@ const desktopDeploymentID = "desktop-local"
 type desktopDispatchTrustResolver struct {
 	deploymentID string
 	identities   *planidentity.Resolver
+	controls interface {
+		EvaluateKillSwitchControls(context.Context, autonomy.DispatchFacts, *autonomy.ControlsProof) (autonomy.ControlsProof, error)
+	}
 }
-
 var _ engine.DispatchTrustResolver = desktopDispatchTrustResolver{}
 
 func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, claim engine.Claim, step engine.Step, _ engine.Attempt) (engine.DispatchTrust, error) {
@@ -75,7 +77,14 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if err := facts.Validate(); err != nil {
 		return engine.DispatchTrust{}, errors.Join(autonomy.ErrUnavailable, err)
 	}
-	return engine.DispatchTrust{Facts: facts}, nil
+	if r.controls == nil {
+		return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
+	}
+	proof, err := r.controls.EvaluateKillSwitchControls(ctx, facts, nil)
+	if err != nil {
+		return engine.DispatchTrust{}, err
+	}
+	return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof}, nil
 }
 
 type desktopDispatchBoundaryTrust struct {
@@ -135,7 +144,7 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	}
 	var proof autonomy.ControlsProof
 	if cmd.ExpectedControls != nil {
-		proof, err = r.graph.Controls.EvaluateDispatchControls(ctx, cmd.Facts, cmd.ExpectedControls)
+		proof, err = r.graph.Controls.EvaluateKillSwitchControls(ctx, cmd.Facts, cmd.ExpectedControls)
 		if err != nil {
 			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
 		}
