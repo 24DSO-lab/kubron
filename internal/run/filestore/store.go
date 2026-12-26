@@ -70,13 +70,13 @@ type createRecord struct {
 	Steps  []run.StepSnapshot `json:"steps"`
 }
 type commandRecord struct {
-	Owner  run.OwnerScope     `json:"owner"`
-	Kind   string             `json:"kind"`
-	ID     run.CommandID      `json:"id"`
-	Digest run.Digest         `json:"digest"`
-	Run    *run.RunSnapshot   `json:"run,omitempty"`
-	Step   *run.StepSnapshot  `json:"step,omitempty"`
-	Lease  *run.LeaseSnapshot `json:"lease,omitempty"`
+	Owner    run.OwnerScope          `json:"owner"`
+	Kind     string                  `json:"kind"`
+	ID       run.CommandID           `json:"id"`
+	Digest   run.Digest              `json:"digest"`
+	Run      *run.RunSnapshot        `json:"run,omitempty"`
+	Step     *run.StepSnapshot       `json:"step,omitempty"`
+	Lease    *run.LeaseSnapshot      `json:"lease,omitempty"`
 	Dispatch *dispatchBoundaryRecord `json:"dispatch,omitempty"`
 }
 
