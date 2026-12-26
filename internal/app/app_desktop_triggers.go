@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"strconv"
 	"errors"
 	"time"
 
@@ -170,6 +171,10 @@ func (a *App) SetTriggerSource(ctx context.Context, input DesktopTriggerSource,
 		return DesktopTriggerSource{}, trigger.ErrInvalid
 	}
 	for _, event := range input.AllowedEvents {
+		version, parseErr := strconv.ParseUint(event.Version, 10, 32)
+		if parseErr != nil || version == 0 {
+			return DesktopTriggerSource{}, trigger.ErrInvalid
+		}
 		candidates := input.Mappings[event.Type+"@"+event.Version]
 		if len(candidates) != 1 || !candidates[0].HasStaticPlanMapping() {
 			return DesktopTriggerSource{}, trigger.ErrInvalid
