@@ -24,6 +24,10 @@ func (r controlTestOutcomeReader) GetOutcome(_ context.Context, _, eventID strin
 	return outcome, nil
 }
 
+func (controlTestOutcomeReader) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
+	return nil, nil
+}
+
 func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	root := t.TempDir()
 	coord, err := revisioncoord.OpenFile(root)
