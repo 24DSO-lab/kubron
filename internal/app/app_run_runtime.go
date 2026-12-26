@@ -53,6 +53,9 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		a.criticalAudit = recorder
 	}
 	if graph.Controls != nil {
+		if auditErr := graph.Controls.SetAuditReader(recorder, target.LocalOrgID); auditErr != nil {
+			slog.Warn("run engine: Desktop control audit reader is unavailable; dispatch remains fail-closed", "error", auditErr)
+		}
 		controls, controlsErr := autonomy.NewControlsService(autonomy.ControlsDeps{
 			KillSwitches: graph.Controls.KillSwitchStore(), Rollouts: graph.Controls.RolloutStore(),
 			Access: desktopControlsAccess{app: a}, Audit: recorder,
@@ -63,6 +66,12 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			slog.Warn("run engine: Desktop control administration is unavailable; controls remain deny-only", "error", controlsErr)
 		} else {
 			a.controls = controls
+			if _, reconcileErr := controls.ReconcilePendingKillSwitchDisables(context.Background(), 100); reconcileErr != nil {
+				slog.Warn("run engine: pending Desktop Kill Switch audit outcomes require recovery", "error", reconcileErr)
+			}
+			if _, reconcileErr := controls.ReconcilePendingRollouts(context.Background(), 100); reconcileErr != nil {
+				slog.Warn("run engine: pending Desktop rollout audit outcomes require recovery", "error", reconcileErr)
+			}
 		}
 	}
 	var reviewer engineReviewer
