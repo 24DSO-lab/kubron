@@ -114,7 +114,7 @@ type ListObjectsResult struct {
 	Truncated bool
 }
 
-// ClusterReader — узкий read-only порт Kubernetes (ADR-0055). Домен НЕ создаёт Kubernetes-клиентов, НЕ читает
+// ClusterReader — узкий read-only порт Kubernetes (ADR-0040). Домен НЕ создаёт Kubernetes-клиентов, НЕ читает
 // kubeconfig и НЕ строит rest.Config: Lane C реализует порт поверх существующих Broker/PlanFor/ConfigFor
 // (subject-aware credential path). Только чтение (get/list); мутаций нет.
 //

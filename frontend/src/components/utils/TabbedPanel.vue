@@ -48,22 +48,12 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, onMounted } from 'vue'
-import editorWorker from 'monaco-editor/editor/editor.worker?worker'
+import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
 import { globalTabbedPanel } from '../../composables/useTabbedPanel'
 import { PANEL_MIN_SIZE, RESIZE_EDGES, resizeRect, type PanelRect, type ResizeEdge } from '../../composables/panelGeometry'
 import LogsView from './LogsView.vue'
-import YamlView from './YamlView.vue'
-import TerminalView from './TerminalView.vue'
-
-// Web worker для Monaco (используется YamlView)
-if (typeof window !== 'undefined') {
-  (window as { MonacoEnvironment?: { getWorker: (_moduleId: string, _label: string) => unknown } }).MonacoEnvironment = {
-    getWorker: function (_moduleId: string, _label: string) {
-      return new editorWorker()
-    }
-  }
-}
+const YamlView = defineAsyncComponent(() => import('./YamlView.vue'))
+const TerminalView = defineAsyncComponent(() => import('./TerminalView.vue'))
 
 const emit = defineEmits<{ (e: 'close'): void; (e: 'apply-yaml', tabId: string): void }>()
 

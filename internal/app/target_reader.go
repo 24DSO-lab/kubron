@@ -20,7 +20,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
-// targetClusterReader — реализация target.ClusterReader (ADR-0055) поверх платформенного пути чтения.
+// targetClusterReader — реализация target.ClusterReader (ADR-0040) поверх платформенного пути чтения.
 //
 // Это не новый путь к кластеру: каждое чтение — обычная операция платформы (beginOp → opsplatform.Provider.Begin),
 // а значит проходит те же проверки, что и остальные модули: право auth.PermRead, принадлежность кластера команде

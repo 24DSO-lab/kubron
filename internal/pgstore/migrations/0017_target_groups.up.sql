@@ -1,4 +1,4 @@
--- Target Groups (ADR-0054, ADR-0055): the aggregate and its immutable snapshots. The owner scope (organization, or
+-- Target Groups (ADR-0054, ADR-0040): the aggregate and its immutable snapshots. The owner scope (organization, or
 -- organization plus team) is stored in columns; the whole aggregate is one jsonb document that is changed as a whole.
 -- Group ids are unique globally, a different owner cannot take a used id. There are no foreign keys to organizations
 -- and teams: the Backend does not authorize and does not resolve ownership, that is the job of Access (ADR-0053).

@@ -41,9 +41,9 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
-import MonacoDiff from '../MonacoDiff.vue'
+const MonacoDiff = defineAsyncComponent(() => import('../MonacoDiff.vue'))
 import { callApp } from '../../../resources/wails'
 import { runHelmOp } from '../../../composables/useHelmOps'
 import { askConfirm } from '../../../resources/confirm'

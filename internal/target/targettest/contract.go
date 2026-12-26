@@ -51,7 +51,7 @@ func ok(t *testing.T, err error) {
 	}
 }
 
-// Run — контрактный набор target.Backend (ADR-0054, ADR-0055). Каждый подтест получает чистый backend.
+// Run — контрактный набор target.Backend (ADR-0054, ADR-0040). Каждый подтест получает чистый backend.
 // File и PostgreSQL реализации Lane C обязаны проходить его целиком.
 func Run(t *testing.T, newBackend func(t *testing.T) target.Backend) {
 	ctx := context.Background()

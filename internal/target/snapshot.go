@@ -90,7 +90,7 @@ type OwnerObservation struct {
 	Owner     OwnerScope
 }
 
-// Outcome — исход resolution (ADR-0055). Ошибки, при которых безопасный report сформировать нельзя
+// Outcome — исход resolution (ADR-0040). Ошибки, при которых безопасный report сформировать нельзя
 // (invalid request, сбой хранилища), возвращаются как доменные ошибки, а не как Outcome.
 type Outcome string
 
@@ -155,7 +155,7 @@ func (r ResolutionReport) IsComplete() bool {
 	return true
 }
 
-// TargetSnapshot — immutable результат ПОЛНОГО успешного resolution (ADR-0055): у каждого target есть UID,
+// TargetSnapshot — immutable результат ПОЛНОГО успешного resolution (ADR-0040): у каждого target есть UID,
 // все обязательные источники покрыты. Snapshot — не authorization: ownership, grants, delegation, credentials и
 // Kubernetes RBAC перепроверяются будущими слоями. После публикации не изменяется.
 type TargetSnapshot struct {

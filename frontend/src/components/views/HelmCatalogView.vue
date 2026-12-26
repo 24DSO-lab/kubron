@@ -83,8 +83,8 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import MonacoReadonly from '../resource/MonacoReadonly.vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, defineAsyncComponent } from 'vue'
+const MonacoReadonly = defineAsyncComponent(() => import('../resource/MonacoReadonly.vue'))
 import HelmInstallDialog from './HelmInstallDialog.vue'
 import { callApp } from '../../resources/wails'
 import { can } from '../../composables/useAuth'
