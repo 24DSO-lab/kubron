@@ -12,8 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/autonomy"
-	run "github.com/24DSO-lab/kubron/internal/run"
+		run "github.com/24DSO-lab/kubron/internal/run"
 	budgetfile "github.com/24DSO-lab/kubron/internal/run/guardrails/filestore"
 	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
@@ -22,7 +21,7 @@ import (
 // target identity, rollout stop criteria and time-window evidence from trusted local sources.
 // A missing implementation is a hard deny; callers must never construct one from RPC facts.
 type DispatchTrust interface {
-	ValidateDispatch(context.Context, run.DispatchBoundaryCommand, time.Time, autonomy.RolloutStopState) (run.DispatchEvidence, error)
+	ValidateDispatch(context.Context, run.DispatchBoundaryCommand, time.Time, bool) (run.DispatchEvidence, error)
 }
 
 type dispatchBoundaryRecord struct {
@@ -159,29 +158,38 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 		if !now.Before(lease.ExpiresAt()) {
 			return run.ErrLeaseLost
 		}
-		if cmd.ExpectedControls == nil || cmd.ExpectedControls.RolloutRevision == 0 {
+		stopped := false
+		if binding, hasBinding := step.RolloutBinding(); hasBinding {
+			if cmd.ExpectedControls == nil || cmd.ExpectedControls.RolloutRevision != binding.Revision || s.stopReader == nil {
+				return run.ErrDispatchDenied
+			}
+			var stopErr error
+			stopped, stopErr = s.stopReader.IsStopped(locked, binding.Scope.DeploymentID,
+				binding.Scope.OrganizationID, binding.Scope.ClusterID, binding.Revision)
+			if stopErr != nil || stopped {
+				return run.ErrDispatchDenied
+			}
+		} else if cmd.Autonomous {
 			return run.ErrDispatchDenied
 		}
-		rolloutScope := autonomy.RolloutScope{DeploymentID: cmd.Facts.DeploymentID,
-			OrganizationID: cmd.Facts.Organization, ClusterID: cmd.Facts.Cluster}
-		stopState, stopErr := s.rolloutStopState(locked, &doc, rolloutScope, cmd.ExpectedControls.RolloutRevision)
-		if stopErr != nil || stopState.Stopped {
-			return run.ErrDispatchDenied
-		}
-		evidence, err := r.trust.ValidateDispatch(locked, cmd, now, stopState)
+		evidence, err := r.trust.ValidateDispatch(locked, cmd, now, stopped)
 		if err != nil {
 			return errors.Join(run.ErrDispatchDenied, err)
 		}
-		if evidence.OrganizationFence == 0 || evidence.ControlsProof.RolloutRevision == 0 ||
-			len(evidence.ControlsProof.Switches) == 0 {
+		if evidence.OrganizationFence == 0 {
 			return run.ErrDispatchDenied
 		}
-		seenControlScopes := make(map[string]bool, len(evidence.ControlsProof.Switches))
-		for _, observed := range evidence.ControlsProof.Switches {
-			if observed.Key == "" || seenControlScopes[observed.Key] {
+		if cmd.ExpectedControls != nil {
+			if evidence.ControlsProof.RolloutRevision == 0 || len(evidence.ControlsProof.Switches) == 0 {
 				return run.ErrDispatchDenied
 			}
-			seenControlScopes[observed.Key] = true
+			seenControlScopes := make(map[string]bool, len(evidence.ControlsProof.Switches))
+			for _, observed := range evidence.ControlsProof.Switches {
+				if observed.Key == "" || seenControlScopes[observed.Key] {
+					return run.ErrDispatchDenied
+				}
+				seenControlScopes[observed.Key] = true
+			}
 		}
 		transition, err := run.NewStepTransition(run.StepExecuting, "", now)
 		if err != nil {
