@@ -36,6 +36,9 @@ func (a *App) desktopControlsFacade() (*controlfile.Facade, error) {
 		}
 		a.criticalAudit = recorder
 	}
+	if err := graph.Controls.SetAuditReader(recorder, target.LocalOrgID); err != nil {
+		return nil, autonomy.ErrUnavailable
+	}
 	return graph.Controls.NewFacade(desktopControlsAccess{app: a}, recorder, desktopDeploymentID, target.LocalOrgID)
 }
 
