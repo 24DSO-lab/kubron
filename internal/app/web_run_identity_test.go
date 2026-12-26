@@ -41,7 +41,7 @@ func webRuntimeBroker(t *testing.T, pgStore *pgstore.Store, identities *identity
 	return broker
 }
 
-func TestNewWebPlanBoundRunRuntimeComposesProductionDependenciesAndKeepsScaleDisabled(t *testing.T) {
+func TestNewWebPlanBoundRunRuntimeComposesProductionScaleAllowlist(t *testing.T) {
 	t.Parallel()
 	pgStore := rrPostgres(t)
 	catalog, err := actioncatalog.NewBuiltinCatalog()
@@ -59,13 +59,13 @@ func TestNewWebPlanBoundRunRuntimeComposesProductionDependenciesAndKeepsScaleDis
 	if err != nil {
 		t.Fatalf("NewWebPlanBoundRunRuntime: %v", err)
 	}
-	if runtime.AllowedActions() != 0 || production.Production().Len() != 0 {
-		t.Fatalf("Web production execution allowlist must remain empty: runtime=%d production=%d",
+	if runtime.AllowedActions() != 1 || production.Production().Len() != 0 {
+		t.Fatalf("Web runtime must build exactly one dependency-bound Scale entry without mutating the empty registry template: runtime=%d template=%d",
 			runtime.AllowedActions(), production.Production().Len())
 	}
 	scale := plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1}
-	if runtime.registry.Allowed(scale) {
-		t.Fatal("Scale must remain absent from the Web production registry")
+	if !runtime.registry.Allowed(scale) || runtime.registry.Preflight() == nil {
+		t.Fatal("Web production runtime must allow only the Plan-bound Scale adapter and expose its typed preflight")
 	}
 	if err := runtime.Start(context.Background()); err != nil {
 		t.Fatalf("start composed Web runtime: %v", err)
@@ -136,7 +136,7 @@ func TestWebCredentialProvisioningAndRotationRemainUnavailableWithoutProvisionin
 
 // TestNewWebPlanBoundRunRuntimeUsesOnlyTheTestRegistrySeam exercises the complete Web
 // Plan-bound dependency composition with an isolated registry. Production constructors above
-// continue to use production.Production(); the seam is package-private and test-only.
+// build the explicit Scale allowlist from the trusted Plan-bound client provider; this seam remains test-only.
 func TestNewWebPlanBoundRunRuntimeUsesOnlyTheTestRegistrySeam(t *testing.T) {
 	pgStore := rrPostgres(t)
 	catalog := rrCatalog(t)
