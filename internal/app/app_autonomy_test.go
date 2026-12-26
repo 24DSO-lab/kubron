@@ -222,7 +222,7 @@ func TestBoundAppMethodsDoNotExposeTimeTime(t *testing.T) {
 	}
 }
 
-// ---- Kill Switch и rollout не принадлежат App/Desktop (ADR-0073 §7) ---------------------------------------------
+// ---- Desktop exposes only a session-bound facade; durable control authority remains in Autonomy. -------------------
 
 func controlsNameForbidden(name string) bool {
 	n := strings.ToLower(name)
@@ -230,8 +230,8 @@ func controlsNameForbidden(name string) bool {
 		strings.Contains(n, "autonomycontrols")
 }
 
-// Desktop и вид веб-сессии не владеют authoritative состоянием и не решают его локально: ни метода, ни поля App,
-// ни зависимости типа из пакета autonomy, относящейся к control-состоянию.
+// App не владеет control state и не хранит authority object. Узкие Wails facade methods are session-bound;
+// the File control store, CAS, Critical Audit and dispatch enforcement remain inside internal/autonomy.
 func TestDesktopAndSessionViewsAreNotAuthorityForAutonomyControls(t *testing.T) {
 	typ := reflect.TypeOf(&App{})
 	for i := 0; i < typ.NumMethod(); i++ {
