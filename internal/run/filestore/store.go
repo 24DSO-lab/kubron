@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/parentfence"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	run "github.com/24DSO-lab/kubron/internal/run"
@@ -61,6 +62,8 @@ type stateDoc struct {
 	Attempts []run.AttemptSnapshot `json:"attempts"`
 	Creates  []createRecord        `json:"creates"`
 	Commands []commandRecord       `json:"commands"`
+	RolloutOutcomes []rolloutOutcome `json:"rollout_outcomes"`
+	RolloutStops []autonomy.RolloutStopState `json:"rollout_stops"`
 }
 type createRecord struct {
 	Owner  run.OwnerScope     `json:"owner"`
@@ -151,7 +154,7 @@ func openWithLock(abs string, coordinator *revisioncoord.Coordinator, options Op
 		path := s.path(stateFile)
 		info, e := os.Lstat(path)
 		if errors.Is(e, os.ErrNotExist) {
-			doc := stateDoc{Version: formatVersion, Runs: []run.RunSnapshot{}, Steps: []run.StepSnapshot{}, Attempts: []run.AttemptSnapshot{}, Creates: []createRecord{}, Commands: []commandRecord{}}
+			doc := stateDoc{Version: formatVersion, Runs: []run.RunSnapshot{}, Steps: []run.StepSnapshot{}, Attempts: []run.AttemptSnapshot{}, Creates: []createRecord{}, Commands: []commandRecord{}, RolloutOutcomes: []rolloutOutcome{}, RolloutStops: []autonomy.RolloutStopState{}}
 			return s.writeInitial(doc)
 		}
 		if e != nil || !info.Mode().IsRegular() {
@@ -172,6 +175,20 @@ func openWithLock(abs string, coordinator *revisioncoord.Coordinator, options Op
 
 // Close releases the OS-backed data-root ownership after the runtime has stopped
 // all repository users. It is safe to call more than once.
+// SetRolloutStore connects the File Run ledger to the shared-fence rollout history.
+func (s *Store) SetRolloutStore(rollouts autonomy.RolloutStore) error {
+	if s == nil || rollouts == nil {
+		return run.ErrUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return run.ErrUnavailable
+	}
+	s.rollouts = rollouts
+	return nil
+}
+
 func (s *Store) Close() error {
 	if s == nil {
 		return nil
@@ -202,6 +219,13 @@ func (s *Store) read() (stateDoc, error) {
 	raw, err := (atomicfile.OS{}).ReadFile(s.path(stateFile), maxStateSize)
 	if err != nil || !atomicfile.DecodeStrict(raw, &doc) {
 		return stateDoc{}, run.ErrUnavailable
+	}
+	// Older File Run ledgers predate the optional rollout stop-state collections.
+	if doc.RolloutOutcomes == nil {
+		doc.RolloutOutcomes = []rolloutOutcome{}
+	}
+	if doc.RolloutStops == nil {
+		doc.RolloutStops = []autonomy.RolloutStopState{}
 	}
 	return doc, nil
 }
