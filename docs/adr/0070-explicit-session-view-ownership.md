@@ -1,6 +1,6 @@
 # ADR-0070: Explicit ownership of dependencies in web session views
 
-- Status: Accepted
+- Status: Implemented (2026-12-26)
 - Date: 2026-12-12
 - Scope: Core (`internal/app`) — creation of the per-session `App` view
 - Related: ADR-0016, ADR-0020
