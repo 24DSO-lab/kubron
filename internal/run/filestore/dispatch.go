@@ -160,7 +160,12 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 		}
 		stopped := false
 		if binding, hasBinding := step.RolloutBinding(); hasBinding {
-			if cmd.ExpectedControls == nil || cmd.ExpectedControls.RolloutRevision != binding.Revision || s.stopReader == nil {
+			if binding.Validate() != nil || binding.Scope.DeploymentID != cmd.Facts.DeploymentID ||
+				binding.Scope.OrganizationID != cmd.Facts.Organization || binding.Scope.ClusterID != cmd.Facts.Cluster ||
+				binding.Action.ID != cmd.Facts.ActionID || binding.Action.Version != cmd.Facts.ActionVersion ||
+				binding.Target != cmd.Facts.Target || binding.PlanDigest != string(cmd.PlanDigest) ||
+				binding.StepID != string(step.ID()) || cmd.ExpectedControls == nil ||
+				cmd.ExpectedControls.RolloutRevision != binding.Revision || s.stopReader == nil {
 				return run.ErrDispatchDenied
 			}
 			var stopErr error
