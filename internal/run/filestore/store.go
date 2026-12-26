@@ -1282,23 +1282,32 @@ func updateRolloutStopState(doc *stateDoc, config autonomy.RolloutConfig, latest
 }
 
 // StopState reads the durable monotonic stop latch for one exact rollout revision.
+func (s *Store) rolloutStopState(ctx context.Context, doc *stateDoc, scope autonomy.RolloutScope, revision uint64) (autonomy.RolloutStopState, error) {
+	if s == nil || doc == nil || s.rollouts == nil || s.coord.RequireHeld(ctx) != nil ||
+		scope.Validate() != nil || revision == 0 || revision > uint64(^uint64(0)>>1) {
+		return autonomy.RolloutStopState{}, autonomy.ErrInvalid
+	}
+	history, err := s.rollouts.History(ctx, scope, revision-1, 1)
+	if err != nil || len(history) != 1 || history[0].Revision != revision || history[0].Config.Validate() != nil {
+		return autonomy.RolloutStopState{}, autonomy.ErrUnavailable
+	}
+	out := autonomy.RolloutStopState{Scope: scope, RolloutRevision: revision}
+	for _, state := range doc.RolloutStops {
+		if state.Scope == scope && state.RolloutRevision == revision {
+			out = state
+			break
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) StopState(ctx context.Context, scope autonomy.RolloutScope, revision uint64) (autonomy.RolloutStopState, error) {
 	if s == nil || scope.Validate() != nil || revision == 0 || revision > uint64(^uint64(0)>>1) || s.rollouts == nil {
 		return autonomy.RolloutStopState{}, autonomy.ErrInvalid
 	}
 	return transactWithContext(s, ctx, func(locked context.Context, doc *stateDoc) (autonomy.RolloutStopState, bool, error) {
-		history, err := s.rollouts.History(locked, scope, revision-1, 1)
-		if err != nil || len(history) != 1 || history[0].Revision != revision || history[0].Config.Validate() != nil {
-			return autonomy.RolloutStopState{}, false, autonomy.ErrUnavailable
-		}
-		out := autonomy.RolloutStopState{Scope: scope, RolloutRevision: revision}
-		for _, state := range doc.RolloutStops {
-			if state.Scope == scope && state.RolloutRevision == revision {
-				out = state
-				break
-			}
-		}
-		return out, false, nil
+		out, err := s.rolloutStopState(locked, doc, scope, revision)
+		return out, false, err
 	})
 }
 
