@@ -1106,6 +1106,9 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 			return run.TransitionStepReceipt{}, false, e
 		}
 		storeStep(d, i, next)
+		if err := s.recordRolloutOutcome(lockContextFromCommand(ctx), d, next); err != nil {
+			return run.TransitionStepReceipt{}, false, err
+		}
 		if a, ok := c.Transition.Attempt(); ok {
 			updated := false
 			for j, old := range d.Attempts {
@@ -1306,6 +1309,9 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			}
 		}
 		storeStep(d, si, next)
+		if err := s.recordRolloutOutcome(ctx, d, next); err != nil {
+			return run.ReconcileReceipt{}, false, err
+		}
 		_ = ri
 		snap := next.Snapshot()
 		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "reconcile_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
