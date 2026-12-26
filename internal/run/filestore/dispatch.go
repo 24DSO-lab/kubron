@@ -185,7 +185,8 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 			return run.ErrDispatchDenied
 		}
 		if cmd.ExpectedControls != nil {
-			if evidence.ControlsProof.RolloutRevision == 0 || len(evidence.ControlsProof.Switches) == 0 {
+			if (cmd.Autonomous && evidence.ControlsProof.RolloutRevision == 0) ||
+			(!cmd.Autonomous && evidence.ControlsProof.RolloutRevision != 0) || len(evidence.ControlsProof.Switches) == 0 {
 				return run.ErrDispatchDenied
 			}
 			seenControlScopes := make(map[string]bool, len(evidence.ControlsProof.Switches))
