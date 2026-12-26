@@ -1,6 +1,6 @@
 {
   "title": "Технические identity",
-  "subtitle": "Управление principals организации и команд и их привязками к кластерам. Credentials и action grants управляются отдельно.",
+  "subtitle": "Управление principals организации и команд и их привязками к кластерам. Этот экран не хранит credentials и не выдаёт grants.",
   "create": "Создать identity",
   "createTitle": "Создание технической identity",
   "renameTitle": "Переименование технической identity",
