@@ -93,7 +93,7 @@ func TestPostgresLocalPermissionGrantLifecycleAndScopeUniqueness(t *testing.T) {
 
 func TestAutonomousPlanRevisionVectorAcceptsAuditedLocalPermission(t *testing.T) {
 	t.Parallel()
-	e := newAutoEnv(t, "revision-vector-local-permission")
+	e := newAutoEnv(t, "local-perm-vector")
 	ctx := context.Background()
 	if err := e.s.SetPlanActionPermissions(requireOperate); err != nil {
 		t.Fatal(err)
