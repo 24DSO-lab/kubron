@@ -300,13 +300,6 @@ func (a *App) transitionTechnicalIdentityBinding(ref identity.PrincipalRef, clus
 	return technicalIdentityBindingView(item), nil
 }
 
-// ActivateTechnicalIdentityCredentialBinding activates an existing assignment after its credential is provisioned.
-func (a *App) ActivateTechnicalIdentityCredentialBinding(ref identity.PrincipalRef, clusterID string, expectedRevision uint64, mutationID string) (TechnicalIdentityBindingView, error) {
-	return a.transitionTechnicalIdentityBinding(ref, clusterID, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.BindingTransitionRequest) (identity.CredentialBinding, error) {
-		return svc.ActivateBinding(ctx, req)
-	})
-}
-
 // RevokeTechnicalIdentityCredentialBinding permanently revokes a principal-to-cluster assignment.
 func (a *App) RevokeTechnicalIdentityCredentialBinding(ref identity.PrincipalRef, clusterID string, expectedRevision uint64, mutationID string) (TechnicalIdentityBindingView, error) {
 	return a.transitionTechnicalIdentityBinding(ref, clusterID, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.BindingTransitionRequest) (identity.CredentialBinding, error) {
