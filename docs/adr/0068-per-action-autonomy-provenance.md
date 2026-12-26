@@ -1,6 +1,6 @@
 # ADR-0068: Per-action autonomy provenance and restrictive Plan composition
 
-- Status: Accepted
+- Status: Implemented (2026-12-26)
 - Date: 2026-12-04
 - Scope: Phase 3 — Trusted Plan Facts
 - Related: ADR-0062, ADR-0056, ADR-0057
