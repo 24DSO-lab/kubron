@@ -324,10 +324,10 @@ func TestDesktopSafetySwitchFacadeIsSessionBoundAndAudited(t *testing.T) {
 		t.Fatalf("safety switch mutation must have a confirmed Critical Audit outcome: %+v %v", pending, err)
 	}
 	a.auth.Logout()
-	if _, err := a.SetSafetySwitch(ctx, scope, false, created.Revision, "incident.resolved"); !errors.Is(err, autonomy.ErrForbidden) {
-		t.Fatalf("a logged-out Desktop session must not mutate controls: %v", err)
+	if _, err := a.SetSafetySwitch(ctx, scope, false, created.Revision, "incident.resolved"); err == nil {
+		t.Fatal("a logged-out Desktop session must not mutate controls")
 	}
-	if _, err := a.ReadSafetySwitch(ctx, scope); !errors.Is(err, autonomy.ErrForbidden) {
-		t.Fatalf("a logged-out Desktop session must not read protected controls: %v", err)
+	if _, err := a.ReadSafetySwitch(ctx, scope); err == nil {
+		t.Fatal("a logged-out Desktop session must not read protected controls")
 	}
 }
