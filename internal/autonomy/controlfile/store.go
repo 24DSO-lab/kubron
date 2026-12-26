@@ -41,7 +41,10 @@ type Store struct {
 	fs       atomicfile.FS
 	doc      document
 	poisoned bool
-	outcomes interface { GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error) }
+	outcomes interface {
+		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
+		ListPending(context.Context, string, int) ([]audit.CriticalIntent, error)
+	}
 	fallbackAuditOrg string
 }
 
@@ -117,6 +120,7 @@ func (s *Store) ControlsReader() autonomy.ControlsReader {
 // A control record without a confirmed succeeded outcome is never included in a trusted snapshot.
 func (s *Store) SetAuditReader(reader interface {
 	GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
+	ListPending(context.Context, string, int) ([]audit.CriticalIntent, error)
 }, fallbackOrganizationID string) error {
 	if s == nil || reader == nil || fallbackOrganizationID == "" {
 		return autonomy.ErrUnavailable
@@ -477,6 +481,15 @@ func (o *Observer) Observe(ctx context.Context, scopes []autonomy.KillSwitchScop
 		}
 		if o.store.outcomes == nil {
 			return autonomy.ErrUnavailable
+		}
+		pending, pendingErr := o.store.outcomes.ListPending(ctx, o.store.fallbackAuditOrg, audit.CriticalMaxPending)
+		if pendingErr != nil || len(pending) >= audit.CriticalMaxPending {
+			return autonomy.ErrUnavailable
+		}
+		for _, intent := range pending {
+			if intent.ResourceType == "autonomy_kill_switch" || intent.ResourceType == "autonomy_rollout" {
+				return autonomy.ErrUnavailable
+			}
 		}
 		for _, record := range out.Switches {
 			if record.Revision == 0 {
