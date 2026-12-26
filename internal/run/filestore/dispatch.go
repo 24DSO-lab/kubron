@@ -12,7 +12,8 @@ import (
 	"path/filepath"
 	"time"
 
-	run "github.com/24DSO-lab/kubron/internal/run"
+	run "github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/run"
 	budgetfile "github.com/24DSO-lab/kubron/internal/run/guardrails/filestore"
 	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
@@ -21,7 +22,7 @@ import (
 // target identity, rollout stop criteria and time-window evidence from trusted local sources.
 // A missing implementation is a hard deny; callers must never construct one from RPC facts.
 type DispatchTrust interface {
-	ValidateDispatch(context.Context, run.DispatchBoundaryCommand, time.Time) (run.DispatchEvidence, error)
+	ValidateDispatch(context.Context, run.DispatchBoundaryCommand, time.Time, autonomy.RolloutStopState) (run.DispatchEvidence, error)
 }
 
 type dispatchBoundaryRecord struct {
@@ -154,7 +155,16 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 		if !now.Before(lease.ExpiresAt()) {
 			return run.ErrLeaseLost
 		}
-		evidence, err := r.trust.ValidateDispatch(locked, cmd, now)
+		if cmd.ExpectedControls == nil || cmd.ExpectedControls.RolloutRevision == 0 {
+			return run.ErrDispatchDenied
+		}
+		rolloutScope := autonomy.RolloutScope{DeploymentID: cmd.Facts.DeploymentID,
+			OrganizationID: cmd.Facts.Organization, ClusterID: cmd.Facts.Cluster}
+		stopState, stopErr := s.rolloutStopState(locked, &doc, rolloutScope, cmd.ExpectedControls.RolloutRevision)
+		if stopErr != nil || stopState.Stopped {
+			return run.ErrDispatchDenied
+		}
+		evidence, err := r.trust.ValidateDispatch(locked, cmd, now, stopState)
 		if err != nil {
 			return errors.Join(run.ErrDispatchDenied, err)
 		}
