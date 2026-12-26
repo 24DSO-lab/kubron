@@ -106,6 +106,7 @@ function screenVisible(s: ScreenDefinition): boolean {
     case 'teams': return capabilities.value.teams
     case 'users.manage': return can(Perm.UsersManage)
     case 'audit.read': return can(Perm.AuditRead)
+    case 'identity.admin': return capabilities.value.teams && (can(Perm.UsersManage) || can(Perm.ClusterManage))
     default: return true
   }
 }
