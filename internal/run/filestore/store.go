@@ -523,7 +523,15 @@ func validateDoc(d stateDoc) error {
 			return run.ErrUnavailable
 		}
 		rolloutStopKeys[key] = true
-		if len(rolloutLatest) == 0 {
+		prefix := key + "\x00"
+		hasOutcome := false
+		for outcomeKey := range rolloutLatest {
+			if strings.HasPrefix(outcomeKey, prefix) {
+				hasOutcome = true
+				break
+			}
+		}
+		if !hasOutcome {
 			return run.ErrUnavailable
 		}
 	}
@@ -1218,7 +1226,6 @@ func (s *Store) recordRolloutOutcome(ctx context.Context, doc *stateDoc, step ru
 }
 
 func updateRolloutStopState(doc *stateDoc, config autonomy.RolloutConfig, latest rolloutOutcome) error {
-	key := latest.Scope.Key() + "\x00" + strconv.FormatUint(latest.Revision, 10)
 	var existing *autonomy.RolloutStopState
 	for i := range doc.RolloutStops {
 		state := &doc.RolloutStops[i]
@@ -1271,7 +1278,6 @@ func updateRolloutStopState(doc *stateDoc, config autonomy.RolloutConfig, latest
 	} else {
 		doc.RolloutStops = append(doc.RolloutStops, state)
 	}
-	_ = key
 	return nil
 }
 
