@@ -57,12 +57,12 @@ type Store struct {
 }
 
 type stateDoc struct {
-	Version         int                         `json:"version"`
-	Runs            []run.RunSnapshot           `json:"runs"`
-	Steps           []run.StepSnapshot          `json:"steps"`
-	Attempts        []run.AttemptSnapshot       `json:"attempts"`
-	Creates         []createRecord              `json:"creates"`
-	Commands        []commandRecord             `json:"commands"`
+	Version  int                   `json:"version"`
+	Runs     []run.RunSnapshot     `json:"runs"`
+	Steps    []run.StepSnapshot    `json:"steps"`
+	Attempts []run.AttemptSnapshot `json:"attempts"`
+	Creates  []createRecord        `json:"creates"`
+	Commands []commandRecord      `json:"commands"`
 }
 type createRecord struct {
 	Owner  run.OwnerScope     `json:"owner"`
