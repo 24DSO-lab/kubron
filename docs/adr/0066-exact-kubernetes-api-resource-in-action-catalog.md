@@ -1,6 +1,6 @@
 # ADR-0066: Точный Kubernetes API Resource в Action target constraints
 
-**Статус:** In Progress  
+- Статус: Implemented (2026-12-26)  
 **Дата:** 2026-12-04  
 **Связано:** ADR-0040, ADR-0043, ADR-0053, ADR-0055, ADR-0065
 
@@ -21,3 +21,8 @@ Kubernetes Kind не является достаточным идентифик�
 - Все новые Action definitions обязаны указывать точное API Resource.
 - Тесты каталога проверяют отказ при пропущенном Resource.
 - Неподдерживаемые и исторические definitions остаются fail-closed.
+
+
+## Статус реализации (2026-12-26)
+
+`ResourceKind.Resource` стал обязательным полем текущего Action contract (версия 4), входит в trusted catalog definition и проверяется при валидации. Built-in Actions указывают точный Kubernetes API resource; resolver сравнивает его с Target Snapshot без pluralization по Kind. Регрессия `TestCurrentActionContractRequiresExactTargetResourceName` проверяет отказ при отсутствии Resource. Полный CI Phase 5 PR #385 прошёл.
