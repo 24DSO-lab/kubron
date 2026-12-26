@@ -27,3 +27,17 @@ Target — точная Kubernetes resource identity, а Target Group — пол
 ### Persistence
 
 Target Group — versioned aggregate с immutable OwnerScope, monotonic Revision, CAS/ExpectedRevision и Critical Audit. File/Desktop использует общий Revision Coordinator и atomic durable replacement; Web/PostgreSQL — transaction/CAS. Отсутствие доказательства ownership или revision consistency означает deny.
+
+### Стабильные коды причин resolution
+
+Отчёт resolution использует следующие публичные машинные коды. Они не содержат текстов Kubernetes API, имён ресурсов или данных tenant'ов; значения стабильны и не переиспользуются:
+
+- `cluster_unavailable`
+- `cluster_not_visible`
+- `selector_invalid`
+- `selector_limit_exceeded`
+- `target_not_found`
+- `target_identity_incomplete`
+- `ownership_unresolved`
+- `group_revision_changed`
+- `resolution_timeout`
