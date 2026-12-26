@@ -40,6 +40,10 @@ type Options struct {
 	RecoveryLeaseDuration time.Duration
 }
 
+type stepOutcomeHook interface {
+	PrepareStepOutcome(context.Context, run.Step, time.Time) (filejournal.Change, bool, error)
+}
+
 type Store struct {
 	root          string
 	coord         *revisioncoord.Coordinator
@@ -52,7 +56,7 @@ type Store struct {
 	closed        bool
 	mu            sync.Mutex
 	poisoned      bool
-	outcomeHook   run.StepOutcomeHook
+	outcomeHook   stepOutcomeHook
 	stopReader    run.StopStateReader
 }
 
@@ -175,7 +179,7 @@ func openWithLock(abs string, coordinator *revisioncoord.Coordinator, options Op
 // Close releases the OS-backed data-root ownership after the runtime has stopped
 // all repository users. It is safe to call more than once.
 // SetStepOutcomeHook adds an atomic companion write for terminal Step outcomes.
-func (s *Store) SetStepOutcomeHook(hook run.StepOutcomeHook) error {
+func (s *Store) SetStepOutcomeHook(hook stepOutcomeHook) error {
 	if s == nil || hook == nil {
 		return run.ErrUnavailable
 	}
