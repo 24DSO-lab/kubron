@@ -22,7 +22,6 @@ const desktopDeploymentID = "desktop-local"
 
 type desktopDispatchTrustResolver struct {
 	deploymentID string
-	guard        *autonomy.DispatchGuard
 	identities   *planidentity.Resolver
 	rolloutStops interface {
 		StopState(context.Context, autonomy.RolloutScope, uint64) (autonomy.RolloutStopState, error)
@@ -109,7 +108,7 @@ var _ runfile.DispatchTrust = desktopDispatchBoundaryTrust{}
 
 func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, _ time.Time, stopped bool) (runDomain.DispatchEvidence, error) {
 	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil || r.revalidator == nil ||
-		r.identities == nil || r.guard == nil || !r.graph.Coord.Held(ctx) || ctx.Err() != nil ||
+		r.identities == nil || !r.graph.Coord.Held(ctx) || ctx.Err() != nil ||
 		cmd.Autonomous || cmd.Facts.DeploymentID != r.deploymentID {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
