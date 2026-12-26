@@ -1,6 +1,6 @@
 # ADR-0052: Поэтапная реализация и gates для Kubernetes write actions
 
-- Статус: принято; Phase 4 — **Implemented**; Phase 5 — **Implemented** (Restricted Assisted Write infrastructure; production Scale **not** enabled); Phase 6 — **Infrastructure Implemented** (Lanes A–G complete; no production Autonomous mutating Action enabled); независимый Security Review Phase 4 — **Accepted**.
+- Статус: принято; Phase 4 — **Implemented**; Phase 5 — **Implemented** (Restricted Assisted Write infrastructure); Phase 6 — **Implemented** (Lanes A–G complete; first Web production Scale Action enabled under the ADR-0073 canary exception); независимый Security Review Phase 4 — **Accepted**.
 - Дата: 2026-11-28
 - Связано: ADR-0035…0051, ADR-0071…0073
 
@@ -360,3 +360,10 @@ A/B/C may proceed in parallel only after shared semantic and persistence contrac
 Before any live Action activation, the project still needs an exact action-specific decision, product-facing ServicePrincipal/CredentialBinding/Grant/Delegation administration, exact Plan-bound Kubernetes RBAC review and typed preflight, Critical Audit/dispatch/verification/reconciliation evidence, a positive Engine → Runner → Kubernetes API integration test, and independent action-specific security review. No allowlist-only change can satisfy these requirements.
 
 This status supersedes the earlier `Phase 6 — Architecture Proposed` summary at the top of this ADR. The accepted semantic contracts in ADR-0072/0073 remain unchanged.
+
+
+## Phase 6 production activation — 2026-12-26
+
+The project owner authorizes and enables `kubernetes.deployment.scale@1` as the first Web production mutating Action and Autonomous canary. The immutable allowlist is built only inside the Web Plan-bound runtime from the trusted execution identity, credential-bound Kubernetes client provider and committed Target Snapshot resolver. It does not expose a generic registry constructor or a Desktop mutating path.
+
+This activation is the explicit one-Action Medium-risk canary exception recorded in ADR-0073 and ADR-0043. The Action remains Medium risk. Production Autonomous dispatch still requires every Phase 6 gate: trigger/source provenance, immutable committed Plan, per-Action Autonomous policy, exact Grants/Delegations, technical identity, independent Kubernetes RBAC, approval, durable budget, time window, Kill Switch, rollout StopCriteria, fresh SecurityGate evidence, atomic dispatch boundary and Critical Audit. Missing or stale evidence blocks dispatch. CI must pass before this activation is merged.
