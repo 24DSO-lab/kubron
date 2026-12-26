@@ -70,7 +70,13 @@ func Open(root string, coord *revisioncoord.Coordinator) (*Store, error) {
 	err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		raw, err := s.fs.ReadFile(s.path, maxFileSize)
 		if errors.Is(err, os.ErrNotExist) {
-			return s.persist(ctx)
+			// Materializing the empty default is not a control mutation and must not
+			// advance the Plan revision fence.
+			initial, marshalErr := json.Marshal(s.doc)
+			if marshalErr != nil || len(initial) > maxFileSize || !s.fs.Replace(s.path, initial) {
+				return autonomy.ErrUnavailable
+			}
+			return nil
 		}
 		if err != nil || !atomicfile.DecodeStrict(raw, &s.doc) || s.validate() != nil {
 			return autonomy.ErrUnavailable
