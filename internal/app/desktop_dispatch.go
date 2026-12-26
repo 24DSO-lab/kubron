@@ -6,15 +6,15 @@ package app
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
-	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
+	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
-	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 const desktopDeploymentID = "desktop-local"
@@ -85,7 +85,7 @@ type desktopDispatchBoundaryTrust struct {
 var _ runDomain.DispatchTrust = desktopDispatchBoundaryTrust{}
 
 func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, _ time.Time) (runDomain.DispatchEvidence, error) {
-	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.revalidator == nil ||
+	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil || r.revalidator == nil ||
 		r.identities == nil || r.guard == nil || !r.graph.Coord.Held(ctx) || ctx.Err() != nil ||
 		cmd.Autonomous || cmd.Facts.DeploymentID != r.deploymentID {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
@@ -203,5 +203,3 @@ func (desktopManualBudget) SettleAttempt(context.Context, engine.AttemptBudgetSe
 	return nil
 }
 
-var _ = target.LocalOrgID
-var _ securitygate.AutonomousEvidenceSource
