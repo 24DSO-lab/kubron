@@ -31,10 +31,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/revisioncoord"
-
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
 
 const (
