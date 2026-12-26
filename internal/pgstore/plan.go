@@ -56,7 +56,7 @@ func (r *PlanRepository) ValidateForExecution(ctx context.Context, owner plan.Ow
 	if err != nil || before != p.Payload.Revisions.FenceRevision {
 		return plan.ErrConflict
 	}
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator, r.validateAutonomousLocalPermissionsTx); err != nil {
 		return err
 	}
 	if err := r.validateInitiatorAccessUnlessAutonomous(ctx, tx, p); err != nil {
@@ -87,7 +87,7 @@ func readOrganizationFenceRevision(ctx context.Context, tx pgx.Tx, orgID string)
 // the exact execution principal and Plan revision vector.
 func (r *PlanRepository) validateInitiatorAccessUnlessAutonomous(ctx context.Context, tx pgx.Tx, p plan.Plan) error {
 	if p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
-		return r.validateAutonomousLocalPermissionsTx(ctx, tx, p.Owner, p)
+		return nil
 	}
 	return validatePlanInitiatorAccess(ctx, tx, p, r.actionPermissions)
 }
@@ -125,7 +125,7 @@ func (r *PlanRepository) ValidateForExecutionTx(ctx context.Context, tx pgx.Tx, 
 	if err != nil || fence != p.Payload.Revisions.FenceRevision {
 		return plan.ErrConflict
 	}
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, r.catalogVersion, r.actionFactsResolver, r.actionValidator, r.validateAutonomousLocalPermissionsTx); err != nil {
 		return err
 	}
 	if err := r.validateInitiatorAccessUnlessAutonomous(ctx, tx, p); err != nil {
@@ -481,7 +481,8 @@ func readPlanAutonomyHead(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope,
 	return revision, lifecycle, ownerKind, ownerTeamID, nil
 }
 
-func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, catalogVersion string, actionFactsResolver func(string, string) (bool, error), actionValidator PlanActionValidator) error {
+func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.OwnerScope, p plan.Plan, catalogVersion string, actionFactsResolver func(string, string) (bool, error), actionValidator PlanActionValidator,
+	localPermissionValidator func(context.Context, pgx.Tx, plan.OwnerScope, plan.Plan) error) error {
 	targetID := p.Payload.Target.TargetGroupID
 	targetRevision := p.Payload.Target.TargetGroupRevision
 	if targetID == "" || targetRevision == 0 {
@@ -566,6 +567,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	seen := make(map[string]bool, len(expected))
 	var validGrants []authorization.Grant
 	var validDelegations []authorization.Delegation
+	localPermissionsValidated := false
 	for _, item := range p.Payload.Revisions.Items {
 		key := item.Domain + "/" + item.Ref
 		want, required := expected[key]
@@ -827,10 +829,32 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return fmt.Errorf("%w: invalid authorization Delegation document %q", plan.ErrUnavailable, item.Ref)
 			}
 			validDelegations = append(validDelegations, delegation)
+		case "local-permission":
+			if p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous || localPermissionValidator == nil {
+				return plan.ErrConflict
+			}
+			if !localPermissionsValidated {
+				if err := localPermissionValidator(ctx, tx, owner, p); err != nil {
+					return err
+				}
+				localPermissionsValidated = true
+			}
 		default:
 			return fmt.Errorf("%w: unsupported Plan revision domain %q", plan.ErrUnavailable, item.Domain)
 		}
 		seen[key] = true
+	}
+	// Run the same in-transaction validation when the Plan has no local-permission
+	// revision item. This proves that the Catalog requires no missing grant and keeps
+	// every Autonomous Plan on the same production validator path.
+	if p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous && !localPermissionsValidated {
+		if localPermissionValidator == nil {
+			return plan.ErrUnavailable
+
+		}
+		if err := localPermissionValidator(ctx, tx, owner, p); err != nil {
+			return err
+		}
 	}
 	if len(seen) != len(expected) {
 		return fmt.Errorf("%w: revision vector incomplete: seen=%d expected=%d", plan.ErrUnavailable, len(seen), len(expected))
@@ -1807,13 +1831,8 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 			return plan.CommitReceipt{}, err
 		}
 	}
-	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver, r.actionValidator); err != nil {
+	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver, r.actionValidator, r.validateAutonomousLocalPermissionsTx); err != nil {
 		return plan.CommitReceipt{}, err
-	}
-	if processing != nil {
-		if err = r.validateAutonomousLocalPermissionsTx(ctx, tx, req.Owner, req.Plan); err != nil {
-			return plan.CommitReceipt{}, err
-		}
 	}
 	if err = validatePlanTargetSnapshot(ctx, tx, req.Owner, req.Plan); err != nil {
 		return plan.CommitReceipt{}, err

@@ -91,6 +91,66 @@ func TestPostgresLocalPermissionGrantLifecycleAndScopeUniqueness(t *testing.T) {
 	}
 }
 
+func TestAutonomousPlanRevisionVectorAcceptsAuditedLocalPermission(t *testing.T) {
+	t.Parallel()
+	e := newAutoEnv(t, "revision-vector-local-permission")
+	ctx := context.Background()
+	if err := e.s.SetPlanActionPermissions(requireOperate); err != nil {
+		t.Fatal(err)
+	}
+	e.repo.actionPermissions = requireOperate
+
+	principal := e.source.Principal
+	var teamID string
+	if err := e.s.pool.QueryRow(ctx, `SELECT COALESCE(team_id,'') FROM clusters WHERE id='cluster-1'`).Scan(&teamID); err != nil {
+		t.Fatal(err)
+	}
+	grantID := "local-permission-revision-vector"
+	eventID := "audit-local-permission-revision-vector"
+	mutationID := "mutation-local-permission-revision-vector"
+	if err := e.s.CriticalRecorder().AppendIntent(ctx, audit.CriticalIntent{
+		EventID: eventID, MutationID: mutationID, RequestDigest: plan.Digest([]byte(mutationID)),
+		ActorKind: string(identity.ActorUser), ActorID: "local-permission-admin", OrgID: e.owner.OrganizationID,
+		TeamID: teamID, ClusterID: "cluster-1", Action: "local-permission.create",
+		ResourceType: "local-permission-grant", ResourceID: grantID, OccurredAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.CriticalRecorder().AppendOutcome(ctx, audit.CriticalOutcome{
+		EventID: eventID, Result: audit.CriticalSucceeded, ResourceRevision: 1, CompletedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := e.s.AuthorizationBackend().CreateLocalPermissionGrant(ctx, authorization.LocalPermissionGrant{
+		ID: grantID, Principal: principal, PrincipalRevision: 1, Permission: auth.PermOperate, ClusterID: "cluster-1", TeamID: teamID,
+		State: authorization.LocalPermissionActive, ExpiresAt: time.Now().UTC().Add(time.Hour),
+		CreatedBy:      identity.ActorRef{Kind: identity.ActorUser, ID: "local-permission-admin"},
+		LastMutationID: mutationID, LastAuditEventID: eventID,
+	})
+	if err != nil {
+		t.Fatalf("create LocalPermissionGrant through PostgreSQL backend: %v", err)
+	}
+	e.facts.base.Revisions.Items = append(e.facts.base.Revisions.Items,
+		plan.Revision{Domain: "local-permission", Ref: grant.ID, Value: grant.Revision})
+
+	committed, err := e.svc.CreateAutonomousPlan(ctx, e.command)
+	if err != nil {
+		t.Fatalf("commit Autonomous Plan with audited local permission: %v", err)
+	}
+	if err := e.repo.ValidateForExecution(ctx, e.owner, committed); err != nil {
+		t.Fatalf("production Plan revision validator rejected the exact local permission vector: %v", err)
+	}
+	found := false
+	for _, revision := range committed.Payload.Revisions.Items {
+		if revision.Domain == "local-permission" && revision.Ref == grant.ID && revision.Value == grant.Revision {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("committed Plan did not pin LocalPermissionGrant revision %d", grant.Revision)
+	}
+}
+
 // newAutonomousHandoffEnv composes the real receipt processor and Run service over PostgreSQL.
 // The fixture Plan is already committed, so ProcessReceipt obtains it as an idempotent replay.
 func newAutonomousHandoffEnv(t *testing.T, id string) autonomousHandoffEnv {
