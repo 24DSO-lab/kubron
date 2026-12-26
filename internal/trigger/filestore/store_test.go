@@ -126,7 +126,7 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	source := trigger.Source{
 		ID: "source-1", OrganizationID: "org-1", SourceType: "kubernetes", Principal: principalRef,
 		KeyID: "key-1", PublicKey: make([]byte, ed25519.PublicKeySize),
-		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "v1"}},
+		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
 		Mappings: map[string][]trigger.ActionCandidate{}, TargetBindings: map[string]trigger.TargetBinding{},
 		MaxEventAge: time.Hour, RateLimitPerMinute: 10, State: trigger.SourceEnabled, Revision: 1,
 		CreatedAt: now.Add(-time.Minute), UpdatedAt: now,
@@ -143,7 +143,7 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 
 	event := trigger.Trigger{
 		SourceID: source.ID, SourceType: source.SourceType, OrganizationID: source.OrganizationID,
-		TriggerID: "trigger-1", EventType: "deployment.changed", EventVersion: "v1",
+		TriggerID: "trigger-1", EventType: "deployment.changed", EventVersion: "1",
 		ObservedAt: now.Add(-time.Second).UTC(), TargetReference: trigger.TargetReference{Reference: "target-ref"},
 		CorrelationID: "correlation-1", PayloadDigest: "sha256:" + strings.Repeat("a", 64),
 		SourceRevision: source.Revision, KeyID: source.KeyID, AuthenticatedAt: now,
