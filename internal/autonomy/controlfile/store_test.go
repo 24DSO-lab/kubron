@@ -14,18 +14,21 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
 
-type controlTestOutcomeReader map[string]audit.CriticalOutcome
+type controlTestOutcomeReader struct {
+	outcomes map[string]audit.CriticalOutcome
+	pending []audit.CriticalIntent
+}
 
 func (r controlTestOutcomeReader) GetOutcome(_ context.Context, _, eventID string) (audit.CriticalOutcome, error) {
-	outcome, ok := r[eventID]
+	outcome, ok := r.outcomes[eventID]
 	if !ok {
 		return audit.CriticalOutcome{}, audit.ErrCriticalNotFound
 	}
 	return outcome, nil
 }
 
-func (controlTestOutcomeReader) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
-	return nil, nil
+func (r controlTestOutcomeReader) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
+	return r.pending, nil
 }
 
 func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
@@ -39,7 +42,7 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := store.ControlsReader()
-	outcomes := controlTestOutcomeReader{}
+	outcomes := controlTestOutcomeReader{outcomes: map[string]audit.CriticalOutcome{}}
 	if err := store.SetAuditReader(outcomes, "org-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +75,7 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	if _, err := reader.Observe(context.Background(), scopes, rolloutScope); !errors.Is(err, autonomy.ErrUnavailable) {
 		t.Fatalf("control without a confirmed Critical Audit outcome must be unavailable: %v", err)
 	}
-	outcomes[active.AuditEventID] = audit.CriticalOutcome{EventID: active.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: active.Revision}
+	outcomes.outcomes[active.AuditEventID] = audit.CriticalOutcome{EventID: active.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: active.Revision}
 	observed, err := reader.Observe(context.Background(), scopes, rolloutScope)
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +92,7 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outcomes[disabled.AuditEventID] = audit.CriticalOutcome{EventID: disabled.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: disabled.Revision}
+	outcomes.outcomes[disabled.AuditEventID] = audit.CriticalOutcome{EventID: disabled.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: disabled.Revision}
 	target := facts.Target
 	config := autonomy.RolloutConfig{
 		Scope: rolloutScope, Stage: autonomy.RolloutCanary,
@@ -103,7 +106,12 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	if err != nil || rollout.Revision != 1 {
 		t.Fatalf("write rollout: %+v %v", rollout, err)
 	}
-	outcomes[rollout.AuditEventID] = audit.CriticalOutcome{EventID: rollout.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: rollout.Revision}
+	outcomes.outcomes[rollout.AuditEventID] = audit.CriticalOutcome{EventID: rollout.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: rollout.Revision}
+	outcomes.pending = []audit.CriticalIntent{{ResourceType: "autonomy_rollout"}}
+	if _, err := reader.Observe(context.Background(), scopes, rolloutScope); !errors.Is(err, autonomy.ErrUnavailable) {
+		t.Fatalf("unresolved control Critical Audit intent must block dispatch: %v", err)
+	}
+	outcomes.pending = nil
 	observed, err = reader.Observe(context.Background(), scopes, rolloutScope)
 	if err != nil {
 		t.Fatal(err)
