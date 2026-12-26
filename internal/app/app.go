@@ -54,7 +54,6 @@ type App struct {
 	// собран. Принадлежит виду по той же причине, что и target. См. initAutonomy.
 	autonomy    *autonomy.Service
 	autonomyErr error
-	controls    *autonomy.ControlsService
 
 	// planService is the Desktop/File immutable planning service. It remains unavailable unless
 	// the shared Phase 3 graph, built-in catalog, local session and trusted facts resolver are ready.
