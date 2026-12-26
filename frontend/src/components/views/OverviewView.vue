@@ -1,7 +1,7 @@
 <!-- Copyright 2026 The Kubron Authors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <template>
-  <div class="ov" @dragstart="onCardDragStart" @dragover.prevent @drop="onCardDrop">
+  <div class="ov" @dragstart="onCardDragStart" @dragover="onCardDragOver" @drop="onCardDrop">
     <header class="ov-header">
       <h1>{{ $t('overview.title') }}</h1>
       <div class="ov-header-right">
@@ -158,9 +158,15 @@ function onCardDragStart(event: DragEvent) {
   event.dataTransfer.setData('text/plain', JSON.stringify({ group, id }))
 }
 
+function onCardDragOver(event: DragEvent) {
+  const element = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-overview-card]')
+  if (element) event.preventDefault()
+}
+
 function onCardDrop(event: DragEvent) {
   const element = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-overview-card]')
   if (!element || !event.dataTransfer) return
+  event.preventDefault()
   try {
     const source = JSON.parse(event.dataTransfer.getData('text/plain')) as { group?: OverviewCardGroup; id?: string }
     const group = element.dataset.overviewGroup as OverviewCardGroup | undefined
