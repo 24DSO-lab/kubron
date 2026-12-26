@@ -5,6 +5,7 @@ package authorization_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
