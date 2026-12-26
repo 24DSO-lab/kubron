@@ -230,7 +230,7 @@ var exactPermission = map[string]Permission{
 	"ListTechnicalIdentityGrants":        PermClusterManage,
 	"CreateTechnicalIdentityGrant":       PermClusterManage,
 	"UpdateTechnicalIdentityGrant":       PermClusterManage,
-	"RevokeTechnicalIdentityGrant":        PermClusterManage,
+	"RevokeTechnicalIdentityGrant":       PermClusterManage,
 	"ListTechnicalIdentityDelegations":   PermClusterManage,
 	"CreateTechnicalIdentityDelegation":  PermClusterManage,
 	"UpdateTechnicalIdentityDelegation":  PermClusterManage,
