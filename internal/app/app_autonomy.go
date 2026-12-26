@@ -20,9 +20,10 @@ import (
 //     сверяет его с той же сессией, поэтому actor чужой сессии или корня полномочий не получает;
 //   - Kubernetes-мутаций, Plan/Approval/Run, leases и планировщика здесь нет: Phase 2 остаётся read-only относительно
 //     кластера. Kill Switch и rollout (ADR-0073 Lane C) здесь НЕ принадлежат App и виду сессии: authoritative
-//     состояние общее для всех сессий и реплик и живёт в PostgreSQL (internal/pgstore/autonomy_controls.go).
-//     Ни десктоп, ни вид сессии не хранят и не решают его локально; методов App для него нет, пока не готовы
-//     durable-хранилище и enforcement на границе dispatch (Lane D/E).
+//     в Web живёт в PostgreSQL, а standalone Desktop использует отдельный File-backed controlfile
+//     под тем же Revision Coordinator и recoverable journal, что Run/Step/Budget. App предоставляет только
+//     session-bound Wails facade: actor выводится из текущей сессии, а авторизация, Critical Audit, CAS,
+//     durable state и enforcement остаются внутри internal/autonomy/controlfile. App не хранит authority state.
 //
 // Сервис принадлежит виду так же, как Target Service: корневой экземпляр (десктоп и общий процесс сервера) и каждый
 // вид веб-сессии собирают свой сервис; это лёгкие обёртки над общими хранилищами.
