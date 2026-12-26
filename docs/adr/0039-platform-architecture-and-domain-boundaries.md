@@ -49,3 +49,10 @@ ADR остаётся In Progress до завершения parity по ADR-0072.
 ## Историческая трассировка
 
 Архитектурные детали прежних ADR-0001…0014, 0026, 0059, 0061 и 0070 сведены сюда. Текущие продуктовые исключения и пробелы перечислены явно; старые формулировки больше не являются независимыми нормативными решениями.
+
+### RPC, events и localization contract
+
+- Web RPC использует единый endpoint POST /api/rpc/{method} с типизированным allowlist экспортируемых методов; события и streaming идут через WebSocket. Wails bindings и Web RPC вызывают один Application Core contract.
+- Event delivery адресуется владельцу: session, cluster или resource owner. Stream/terminal/log IDs создаёт доверенный backend; client-supplied ID не даёт права читать чужой поток. События — уведомления, после reconnect клиент перечитывает durable state с повторной авторизацией.
+- Английский — базовый язык/fallback; frontend локализует все пользовательские строки через единый i18n layer. Go backend возвращает английские ошибки и стабильные machine-readable error codes; frontend принимает решения по code, никогда по тексту ошибки. Нельзя hardcode user-facing text в компонентах или backend domain.
+- Personal UI preferences (locale, theme, density и подобные настройки) принадлежат конкретному user/browser view и не становятся Organization policy или shared application state.
