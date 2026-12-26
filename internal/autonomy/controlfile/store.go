@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
@@ -40,6 +41,8 @@ type Store struct {
 	fs       atomicfile.FS
 	doc      document
 	poisoned bool
+	outcomes interface { GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error) }
+	fallbackAuditOrg string
 }
 
 type KillSwitches struct{ store *Store }
@@ -108,6 +111,21 @@ func (s *Store) ControlsReader() autonomy.ControlsReader {
 		return nil
 	}
 	return &Observer{store: s}
+}
+
+// SetAuditReader binds the Critical Audit outcome source before dispatch workers start.
+// A control record without a confirmed succeeded outcome is never included in a trusted snapshot.
+func (s *Store) SetAuditReader(reader interface {
+	GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
+}, fallbackOrganizationID string) error {
+	if s == nil || reader == nil || fallbackOrganizationID == "" {
+		return autonomy.ErrUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outcomes = reader
+	s.fallbackAuditOrg = fallbackOrganizationID
+	return nil
 }
 
 func (s *Store) validate() error {
@@ -283,6 +301,24 @@ func (r *KillSwitches) ByEvent(ctx context.Context, scope autonomy.KillSwitchSco
 	return
 }
 
+// ScopeByAuditEvent is the recovery lookup used by ControlsService after a crash between
+// the durable control mutation and its Critical Audit outcome.
+func (r *KillSwitches) ScopeByAuditEvent(ctx context.Context, eventID string) (out autonomy.KillSwitchScope, err error) {
+	if r == nil || r.store == nil || eventID == "" {
+		return out, autonomy.ErrInvalid
+	}
+	err = r.store.with(ctx, func(context.Context) error {
+		for _, record := range r.store.doc.KillHistory {
+			if record.AuditEventID == eventID {
+				out = record.Scope
+				return nil
+			}
+		}
+		return autonomy.ErrNotFound
+	})
+	return
+}
+
 func (r *KillSwitches) History(ctx context.Context, scope autonomy.KillSwitchScope, after uint64, limit int) (out []autonomy.KillSwitchRecord, err error) {
 	if r == nil || r.store == nil || scope.Validate() != nil || limit < 1 || limit > 500 {
 		return nil, autonomy.ErrInvalid
@@ -376,6 +412,23 @@ func (r *Rollouts) ByEvent(ctx context.Context, scope autonomy.RolloutScope, id 
 	return
 }
 
+// ScopeByAuditEvent is the recovery lookup used by the rollout Critical Audit reconciler.
+func (r *Rollouts) ScopeByAuditEvent(ctx context.Context, eventID string) (out autonomy.RolloutScope, err error) {
+	if r == nil || r.store == nil || eventID == "" {
+		return out, autonomy.ErrInvalid
+	}
+	err = r.store.with(ctx, func(context.Context) error {
+		for _, record := range r.store.doc.RolloutHistory {
+			if record.AuditEventID == eventID {
+				out = record.Config.Scope
+				return nil
+			}
+		}
+		return autonomy.ErrNotFound
+	})
+	return
+}
+
 func (r *Rollouts) History(ctx context.Context, scope autonomy.RolloutScope, after uint64, limit int) (out []autonomy.RolloutRecord, err error) {
 	if r == nil || r.store == nil || scope.Validate() != nil || limit < 1 || limit > 500 {
 		return nil, autonomy.ErrInvalid
@@ -420,6 +473,30 @@ func (o *Observer) Observe(ctx context.Context, scopes []autonomy.KillSwitchScop
 			if stored.Config.Scope == rollout {
 				out.Rollout = stored
 				break
+			}
+		}
+		if o.store.outcomes == nil {
+			return autonomy.ErrUnavailable
+		}
+		for _, record := range out.Switches {
+			if record.Revision == 0 {
+				continue
+			}
+			orgID := record.Scope.OrganizationID
+			if orgID == "" {
+				orgID = o.store.fallbackAuditOrg
+			}
+			outcome, auditErr := o.store.outcomes.GetOutcome(ctx, orgID, record.AuditEventID)
+			if auditErr != nil || outcome.EventID != record.AuditEventID ||
+				outcome.Result != audit.CriticalSucceeded || outcome.ResourceRevision != record.Revision {
+				return autonomy.ErrUnavailable
+			}
+		}
+		if out.Rollout.Revision > 0 {
+			outcome, auditErr := o.store.outcomes.GetOutcome(ctx, out.Rollout.Config.Scope.OrganizationID, out.Rollout.AuditEventID)
+			if auditErr != nil || outcome.EventID != out.Rollout.AuditEventID ||
+				outcome.Result != audit.CriticalSucceeded || outcome.ResourceRevision != out.Rollout.Revision {
+				return autonomy.ErrUnavailable
 			}
 		}
 		return nil
