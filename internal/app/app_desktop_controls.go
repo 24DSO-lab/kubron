@@ -122,11 +122,11 @@ func (a *App) SetReleaseGuard(ctx context.Context, config autonomy.RolloutConfig
 func (a *App) ReadSafetySwitch(ctx context.Context, scope autonomy.KillSwitchScope) (DesktopSafetySwitch, error) {
 	actor, err := a.autonomyActor()
 	if err != nil {
-		return autonomy.KillSwitchRecord{}, err
+		return DesktopSafetySwitch{}, err
 	}
 	facade, err := a.desktopControlsFacade()
 	if err != nil {
-		return autonomy.KillSwitchRecord{}, err
+		return DesktopSafetySwitch{}, err
 	}
 	record, err := facade.ReadSafetySwitch(ctx, actor, scope)
 	if err != nil {
@@ -138,11 +138,11 @@ func (a *App) ReadSafetySwitch(ctx context.Context, scope autonomy.KillSwitchSco
 func (a *App) ReadReleaseGuard(ctx context.Context, scope autonomy.RolloutScope) (DesktopReleaseGuard, error) {
 	actor, err := a.autonomyActor()
 	if err != nil {
-		return autonomy.RolloutRecord{}, err
+		return DesktopReleaseGuard{}, err
 	}
 	facade, err := a.desktopControlsFacade()
 	if err != nil {
-		return autonomy.RolloutRecord{}, err
+		return DesktopReleaseGuard{}, err
 	}
 	record, err := facade.ReadReleaseGuard(ctx, actor, scope)
 	if err != nil {
