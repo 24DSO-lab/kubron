@@ -110,7 +110,7 @@
         <h3>{{ dialog === 'create' ? t('technicalIdentities.createTitle') : t('technicalIdentities.renameTitle') }}</h3>
         <label class="auth-field">
           <span>{{ t('technicalIdentities.columns.name') }}</span>
-          <input ref="firstInput" v-model="displayName" maxlength="128" :disabled="saving" required />
+          <input ref="firstInput" v-model="displayName" maxlength="128" :disabled="saving" required @input="pendingDialogMutationID = ''" />
         </label>
         <p v-if="dialogError" class="auth-error" role="alert">{{ dialogError }}</p>
         <div class="auth-actions">
@@ -181,6 +181,21 @@ const target = ref<TechnicalIdentity | null>(null)
 const saving = ref(false)
 const dialogError = ref('')
 const firstInput = ref<HTMLInputElement | null>(null)
+const pendingDialogMutationID = ref('')
+const pendingMutationIDs = new Map<string, string>()
+
+function mutationID(key: string): string {
+  let id = pendingMutationIDs.get(key)
+  if (!id) {
+    id = crypto.randomUUID()
+    pendingMutationIDs.set(key, id)
+  }
+  return id
+}
+
+function clearMutationID(key: string) {
+  pendingMutationIDs.delete(key)
+}
 
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
 const eligibleClusters = computed(() => {
@@ -256,6 +271,7 @@ async function openCreate() {
   target.value = null
   displayName.value = ''
   dialogError.value = ''
+  pendingDialogMutationID.value = ''
   await nextTick()
   firstInput.value?.focus()
 }
@@ -265,6 +281,7 @@ async function openRename(item: TechnicalIdentity) {
   target.value = item
   displayName.value = item.displayName
   dialogError.value = ''
+  pendingDialogMutationID.value = ''
   await nextTick()
   firstInput.value?.focus()
 }
@@ -281,15 +298,17 @@ async function submitDialog() {
   saving.value = true
   dialogError.value = ''
   try {
-    const mutationID = crypto.randomUUID()
+    const key = dialog.value === 'create' ? `create:${ownerKey(owner)}` : `rename:${target.value?.id ?? ''}`
+    const mutation = pendingDialogMutationID.value || (pendingDialogMutationID.value = crypto.randomUUID())
     if (dialog.value === 'create') {
       const kind = owner.kind === 'team' ? 'team' : 'service'
-      await callApp('CreateTechnicalIdentity', kind, owner.orgId, owner.teamId ?? '', displayName.value.trim(), mutationID)
+      await callApp('CreateTechnicalIdentity', kind, owner.orgId, owner.teamId ?? '', displayName.value.trim(), mutation)
       notifications.notifySuccess(t('technicalIdentities.toast.created'))
     } else if (target.value) {
-      await callApp('UpdateTechnicalIdentityDisplayName', identityRef(target.value), target.value.revision, displayName.value.trim(), mutationID)
+      await callApp('UpdateTechnicalIdentityDisplayName', identityRef(target.value), target.value.revision, displayName.value.trim(), mutation)
       notifications.notifySuccess(t('technicalIdentities.toast.updated'))
     }
+    pendingDialogMutationID.value = ''
     closeDialog()
     await loadIdentities()
   } catch (e) {
@@ -304,7 +323,9 @@ async function transition(item: TechnicalIdentity, action: 'suspend' | 'resume' 
   busyId.value = item.id
   try {
     const method = action === 'suspend' ? 'SuspendTechnicalIdentity' : action === 'resume' ? 'ResumeTechnicalIdentity' : 'RevokeTechnicalIdentity'
-    await callApp(method, identityRef(item), item.revision, crypto.randomUUID())
+    const key = `identity:${item.kind}:${item.id}:${action}:${item.revision}`
+    await callApp(method, identityRef(item), item.revision, mutationID(key))
+    clearMutationID(key)
     const toastKey = action === 'suspend' ? 'suspended' : action === 'resume' ? 'resumed' : 'revoked'
     notifications.notifySuccess(t(`technicalIdentities.toast.${toastKey}`))
     await loadIdentities()
@@ -319,7 +340,9 @@ async function assignCluster() {
   if (!selected.value || !clusterToAssign.value) return
   assigning.value = true
   try {
-    await callApp('AssignTechnicalIdentityCredentialBinding', identityRef(selected.value), clusterToAssign.value, crypto.randomUUID())
+    const key = `binding-assign:${selected.value.kind}:${selected.value.id}:${clusterToAssign.value}`
+    await callApp('AssignTechnicalIdentityCredentialBinding', identityRef(selected.value), clusterToAssign.value, mutationID(key))
+    clearMutationID(key)
     notifications.notifySuccess(t('technicalIdentities.toast.assigned'))
     clusterToAssign.value = ''
     await loadBindings()
@@ -334,7 +357,9 @@ async function revokeBinding(binding: Binding) {
   if (!selected.value || !(await askConfirm(t('technicalIdentities.confirmRevokeBinding', { cluster: clusterName(binding.clusterId) })))) return
   busyId.value = binding.id
   try {
-    await callApp('RevokeTechnicalIdentityCredentialBinding', identityRef(selected.value), binding.clusterId, binding.revision, crypto.randomUUID())
+    const key = `binding-revoke:${selected.value.kind}:${selected.value.id}:${binding.clusterId}:${binding.revision}`
+    await callApp('RevokeTechnicalIdentityCredentialBinding', identityRef(selected.value), binding.clusterId, binding.revision, mutationID(key))
+    clearMutationID(key)
     notifications.notifySuccess(t('technicalIdentities.toast.bindingRevoked'))
     await loadBindings()
   } catch (e) {
