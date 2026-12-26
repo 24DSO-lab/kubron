@@ -68,13 +68,17 @@ render -f "$chart/ci/minimal-values.yaml" --set secrets.keys.dbListenUrl=KUBRON_
 render -f "$chart/ci/minimal-values.yaml" --set kubron.auditRetention=2160h | grep -q 'KUBRON_AUDIT_RETENTION: "2160h"' \
   || fail "kubron.auditRetention must set KUBRON_AUDIT_RETENTION"
 ! grep -q 'НЕ поддерживаются' "$chart/templates/NOTES.txt" || fail "NOTES.txt must not warn that several replicas are unsupported"
-# Ingress только по флагу; TLS ingress включает доверие к прокси автоматически
+# Ingress только по флагу; proxy trust включён по умолчанию (ADR-0078), null возвращает auto-режим
 hasnt "$min" '^kind: Ingress$' "Ingress rendered by default"
 has   "$ing" '^kind: Ingress$' "Ingress missing when enabled"
-has   "$min" 'KUBRON_TRUST_PROXY: "0"' "trustProxy must be off without ingress TLS"
+has   "$min" 'KUBRON_TRUST_PROXY: "1"' "trustProxy must be on by default for external TLS proxies"
 has   "$ing" 'KUBRON_TRUST_PROXY: "1"' "trustProxy must be on with ingress TLS"
-render -f "$chart/ci/ingress-values.yaml" --set kubron.trustProxy=false | grep -q 'KUBRON_TRUST_PROXY: "0"' \
-  || fail "explicit kubron.trustProxy=false must win over auto"
+render -f "$chart/ci/minimal-values.yaml" --set kubron.trustProxy=false | grep -q 'KUBRON_TRUST_PROXY: "0"' \
+  || fail "explicit kubron.trustProxy=false must disable proxy trust"
+render -f "$chart/ci/minimal-values.yaml" --set kubron.trustProxy=null | grep -q 'KUBRON_TRUST_PROXY: "0"' \
+  || fail "explicit kubron.trustProxy=null must restore auto mode without TLS ingress"
+render -f "$chart/ci/ingress-values.yaml" --set kubron.trustProxy=null | grep -q 'KUBRON_TRUST_PROXY: "1"' \
+  || fail "explicit kubron.trustProxy=null must restore auto mode with TLS ingress"
 # Port-forward в браузере (ADR-0017): без домена потоков нет ни переменной, ни wildcard-хоста
 pfv="$tmp/portforward-values.yaml"
 hasnt "$min" 'KUBRON_PF_BASE_DOMAIN' "the port-forward domain must be unset by default"
