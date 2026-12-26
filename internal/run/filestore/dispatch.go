@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"time"
 
-	run "github.com/24DSO-lab/kubron/internal/autonomy"
-	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	run "github.com/24DSO-lab/kubron/internal/run"
 	budgetfile "github.com/24DSO-lab/kubron/internal/run/guardrails/filestore"
 	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
