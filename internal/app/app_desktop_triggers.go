@@ -162,7 +162,7 @@ func (a *App) SetTriggerSource(ctx context.Context, input DesktopTriggerSource,
 		createdAt = current.CreatedAt
 	}
 	if expectedRevision == ^uint64(0) || input.MaxEventAgeSeconds <= 0 ||
-		time.Duration(input.MaxEventAgeSeconds)*time.Second > trigger.MaxEventAge {
+		input.MaxEventAgeSeconds > int64(trigger.MaxEventAge/time.Second) || len(input.TargetBindings) == 0 {
 		return DesktopTriggerSource{}, trigger.ErrInvalid
 	}
 	for _, event := range input.AllowedEvents {
