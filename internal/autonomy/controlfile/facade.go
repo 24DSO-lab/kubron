@@ -23,8 +23,7 @@ type Facade struct {
 // NewFacade binds the current caller's access policy to the shared controls store.
 func (s *Store) NewFacade(access autonomy.ControlsAccess, recorder audit.CriticalRecorder,
 	deploymentID, auditOrganizationID string) (*Facade, error) {
-	if s == nil || access == nil || recorder == nil || !autonomy.ValidReasonCode("controls.ready") ||
-		deploymentID == "" {
+	if s == nil || access == nil || recorder == nil || deploymentID == "" {
 		return nil, autonomy.ErrUnavailable
 	}
 	service, err := s.Service(access, recorder, deploymentID, auditOrganizationID)
