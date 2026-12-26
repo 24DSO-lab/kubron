@@ -302,7 +302,7 @@ func TestNoLocalAuthorityOrBypassForAutonomyControls(t *testing.T) {
 func TestDesktopSafetySwitchFacadeIsSessionBoundAndAudited(t *testing.T) {
 	ctx := context.Background()
 	a := startedDesktop(t)
-	admin, err := a.auth.Setup("admin", testPass)
+	_, err := a.auth.Setup("admin", testPass)
 	if err != nil {
 		t.Fatal(err)
 	}
