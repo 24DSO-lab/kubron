@@ -1199,6 +1199,11 @@ func (s *Store) recordRolloutOutcome(ctx context.Context, doc *stateDoc, step ru
 	if now.IsZero() {
 		return run.ErrUnavailable
 	}
+	for _, previous := range doc.RolloutOutcomes {
+		if previous.Scope == binding.Scope && previous.Revision == binding.Revision && now.Before(previous.RecordedAt) {
+			return run.ErrUnavailable
+		}
+	}
 	record := rolloutOutcome{
 		Scope: binding.Scope, Revision: binding.Revision, RunID: string(step.RunID()),
 		StepID: string(step.ID()), StepVersion: step.Version(), PlanDigest: binding.PlanDigest,
