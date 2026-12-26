@@ -1,7 +1,7 @@
 <!-- Copyright 2026 The Kubron Authors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <template>
-  <div class="identity-admin">
+  <div class="identity-admin" :aria-busy="loading">
     <header class="identity-head">
       <div>
         <h2>{{ t('technicalIdentities.title') }}</h2>
