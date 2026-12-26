@@ -19,6 +19,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
+	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
 
 const (
@@ -28,14 +29,18 @@ const (
 )
 
 type Options struct {
-	Clock func() time.Time
-	FS    atomicfile.FS
+	Clock       func() time.Time
+	FS          atomicfile.FS
+	JournalRoot string // when set, use the data-root journal shared with Run persistence
 }
 type Store struct {
-	path   string
-	coord  *revisioncoord.Coordinator
-	fs     atomicfile.FS
-	writer atomicfile.Writer
+	path        string
+	journalPath string
+	coord       *revisioncoord.Coordinator
+	fs          atomicfile.FS
+	writer      atomicfile.Writer
+	journal     *filejournal.Journal
+	poisoned    bool
 }
 
 type frequencyRecord struct {
@@ -68,7 +73,19 @@ func Open(dir string, coord *revisioncoord.Coordinator, options Options) (*Store
 	}
 	_ = now // injected clock is carried by commands; the adapter never samples wall time itself.
 	s := &Store{path: filepath.Join(dir, fileName), coord: coord, fs: fs, writer: atomicfile.Writer{FS: fs}}
-	atomicfile.CleanTemps(fs, dir)
+	if options.JournalRoot != "" {
+		journal, err := filejournal.Open(options.JournalRoot)
+		if err != nil {
+			return nil, guardrails.ErrUnavailable
+		}
+		rel, err := filepath.Rel(options.JournalRoot, s.path)
+		if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, guardrails.ErrUnavailable
+		}
+		s.journal, s.journalPath = journal, filepath.ToSlash(rel)
+	} else {
+		atomicfile.CleanTemps(fs, dir)
+	}
 	err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		_, err := fs.ReadFile(s.path, maxFileSize)
 		if errors.Is(err, os.ErrNotExist) {
@@ -374,7 +391,7 @@ func newID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 func (s *Store) read() (document, error) {
-	if s.writer.Poisoned() {
+	if s.poisoned || (s.journal == nil && s.writer.Poisoned()) {
 		return document{}, guardrails.ErrUnavailable
 	}
 	raw, err := s.fs.ReadFile(s.path, maxFileSize)
@@ -389,7 +406,17 @@ func (s *Store) read() (document, error) {
 }
 func (s *Store) write(d document) error {
 	raw, err := json.Marshal(d)
-	if err != nil || !s.writer.Replace(s.path, raw) {
+	if err != nil {
+		return guardrails.ErrUnavailable
+	}
+	if s.journal != nil {
+		if err := s.journal.Apply([]filejournal.Change{{Path: s.journalPath, Data: raw, Mode: 0o600}}); err != nil {
+			s.poisoned = true
+			return guardrails.ErrUnavailable
+		}
+		return nil
+	}
+	if !s.writer.Replace(s.path, raw) {
 		return guardrails.ErrUnavailable
 	}
 	return nil
