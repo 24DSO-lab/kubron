@@ -12,6 +12,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	run "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	budgetfile "github.com/24DSO-lab/kubron/internal/run/guardrails/filestore"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
@@ -105,21 +106,58 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	boundary, err := NewDispatchBoundaryRepository(runs, budgets, allowFileDispatchTrust{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	facts := autonomy.DispatchFacts{
 		DeploymentID: "deployment-1", Organization: owner.OrganizationID, Cluster: "cluster-1",
 		ActionID: step.ActionID(), ActionVersion: step.ActionVersion(), ProfileID: "profile-1", ProfileRevision: 1,
 		Target: autonomy.TargetRef{ClusterID: "cluster-1", APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
 			APIResource: "deployments", Namespace: "default", Name: "app", UID: "target-uid"},
 	}
+	targetIdentity := guardrails.TargetIdentity{ClusterID: facts.Target.ClusterID, APIGroup: facts.Target.APIGroup,
+		APIVersion: facts.Target.APIVersion, Kind: facts.Target.Kind, APIResource: facts.Target.APIResource,
+		Namespace: facts.Target.Namespace, Name: facts.Target.Name, UID: facts.Target.UID}
+	targetDigest, err := targetIdentity.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	budgetOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID}
+	provenance := autonomy.Provenance{CreatedByKind: "user", CreatedByID: "user-1", UpdatedByKind: "user",
+		UpdatedByID: "user-1", CreatedAt: base, UpdatedAt: base}
+	rule := autonomy.BudgetRule{
+		SchemaVersion: 1, ID: "budget-attempts", Owner: budgetOwner,
+		Scope: autonomy.ScopeRef{Kind: autonomy.ScopeOrganization, OrganizationID: owner.OrganizationID},
+		Dimension: autonomy.BudgetActionAttempts, Limit: 1,
+		Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
+		Revision: 1, PolicyRef: "policy-1", PolicyRevision: 1, Lifecycle: autonomy.Active, Provenance: provenance,
+	}
+	window, err := guardrails.ResolveBudgetWindow(rule, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservationCommand := guardrails.ReservationCommand{
+		KeyBase: guardrails.ReservationKey{
+			OrganizationID: owner.OrganizationID, Owner: budgetOwner,
+			RunOwner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: owner.OrganizationID},
+			Action: autonomy.ActionRef{ID: step.ActionID(), Version: step.ActionVersion()}, TargetDigest: targetDigest,
+			PlanID: p.ID, PlanDigest: p.Digest, RunID: string(created.Run().ID()), StepID: string(step.ID()), AttemptID: string(attempt.ID()),
+		},
+		PlanDigest: p.Digest, Action: autonomy.ActionRef{ID: step.ActionID(), Version: step.ActionVersion()},
+		Target: targetIdentity, PolicyRevision: 1, At: base,
+		Charges: []guardrails.BudgetCharge{{Rule: rule, Amount: 1, Window: window}}, AuditRef: "audit-budget-reservation",
+	}
+	reserved, err := budgets.Reserve(context.Background(), reservationCommand)
+	if err != nil || len(reserved.Reservations) != 1 {
+		t.Fatalf("reserve Budget attempt: %+v %v", reserved, err)
+	}
+	boundary, err := NewDispatchBoundaryRepository(runs, budgets, allowFileDispatchTrust{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	command := run.DispatchBoundaryCommand{
 		Owner: owner, RunID: created.Run().ID(), StepID: step.ID(), AttemptID: attempt.ID(),
 		WorkerID: "worker-1", FencingToken: claimed.Lease().FencingToken(), LeaseRevision: claimed.Lease().Revision(),
 		ExpectedStepVersion: intentReceipt.Step().Version(), CommandID: "atomic-dispatch-command",
 		PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Facts: facts, IntentAuditEventID: "audit-atomic-intent",
+		BudgetKeys: []guardrails.ReservationKey{reserved.Reservations[0].Key}, RequireBudget: true,
 	}
 	first, err := boundary.CommitDispatchBoundary(context.Background(), command)
 	if err != nil || first.Kind != run.DispatchBoundaryFresh || first.Step.State() != run.StepExecuting || !first.Step.DispatchCommitted() {
@@ -128,6 +166,10 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	storedAttempt, err := runs.GetAttempt(context.Background(), owner, step.ID(), attempt.ID())
 	if err != nil || storedAttempt.DispatchCommittedAt().IsZero() {
 		t.Fatalf("Attempt dispatch marker not committed: %+v %v", storedAttempt, err)
+	}
+	charged, err := budgets.Get(context.Background(), []guardrails.ReservationKey{reserved.Reservations[0].Key})
+	if err != nil || len(charged.Reservations) != 1 || charged.Reservations[0].State != guardrails.ReservationConsumed || !charged.Reservations[0].Charged {
+		t.Fatalf("Budget was not consumed in the dispatch boundary: %+v %v", charged, err)
 	}
 	replay, err := boundary.CommitDispatchBoundary(context.Background(), command)
 	if err != nil || replay.Kind != run.DispatchBoundaryReplay || replay.Evidence.CommandID != command.CommandID {
