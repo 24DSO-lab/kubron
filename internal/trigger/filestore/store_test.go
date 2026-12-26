@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +128,8 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 		ID: "source-1", OrganizationID: "org-1", SourceType: "kubernetes", Principal: principalRef,
 		KeyID: "key-1", PublicKey: make([]byte, ed25519.PublicKeySize),
 		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
-		Mappings: map[string][]trigger.ActionCandidate{}, TargetBindings: map[string]trigger.TargetBinding{},
+		Mappings: map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "kubernetes.deployment.scale", Version: 1, OperationID: "kubernetes.deployment.scale", OperationVersion: 1, InputTemplate: json.RawMessage(`{}`)}}},
+		TargetBindings: map[string]trigger.TargetBinding{"target-ref": {SnapshotRef: "snapshot-1"}},
 		MaxEventAge: time.Hour, RateLimitPerMinute: 10, State: trigger.SourceEnabled, Revision: 1,
 		CreatedAt: now.Add(-time.Minute), UpdatedAt: now,
 		MutationID: "mut-source", LastAuditEventID: "evt-source",
