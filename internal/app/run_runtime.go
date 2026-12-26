@@ -24,6 +24,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/run/worker"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	triggerfile "github.com/24DSO-lab/kubron/internal/trigger/filestore"
 )
 
 // RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
@@ -272,7 +273,8 @@ type DesktopRunRuntimeDeps struct {
 	testRegistry *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
 	// application process and is released by the application only after Stop has returned.
-	Graph *phase3file.Store
+	Graph        *phase3file.Store
+	TriggerStore *triggerfile.Store
 	// CurrentUser is the local sign-in state used only to recheck the Plan's local-user binding.
 	CurrentUser func() (*auth.UserInfo, error)
 	// UserStore provides session-independent access to local-user info for background fact revalidation.
