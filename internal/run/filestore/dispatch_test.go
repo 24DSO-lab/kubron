@@ -19,14 +19,8 @@ import (
 
 type allowFileDispatchTrust struct{}
 
-func (allowFileDispatchTrust) ValidateDispatch(_ context.Context, _ run.DispatchBoundaryCommand, _ time.Time, _ autonomy.RolloutStopState) (run.DispatchEvidence, error) {
-	return run.DispatchEvidence{
-		OrganizationFence: 1,
-		ControlsProof: autonomy.ControlsProof{
-			Switches:        []autonomy.ObservedRevision{{Key: "deployment/global", Revision: 0}},
-			RolloutRevision: 1,
-		},
-	}, nil
+func (allowFileDispatchTrust) ValidateDispatch(_ context.Context, _ run.DispatchBoundaryCommand, _ time.Time, _ bool) (run.DispatchEvidence, error) {
+	return run.DispatchEvidence{OrganizationFence: 1}, nil
 }
 
 func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *testing.T) {
