@@ -17,6 +17,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
 )
 
@@ -32,21 +34,35 @@ type document struct {
 	KillHistory    []autonomy.KillSwitchRecord `json:"kill_history"`
 	Rollouts       []autonomy.RolloutRecord    `json:"rollouts"`
 	RolloutHistory []autonomy.RolloutRecord    `json:"rollout_history"`
+	RolloutOutcomes []rolloutOutcome            `json:"rollout_outcomes"`
+	RolloutStops    []autonomy.RolloutStopState `json:"rollout_stops"`
 }
 
 type Store struct {
-	mu       sync.Mutex
-	coord    *revisioncoord.Coordinator
-	path     string
-	fs       atomicfile.FS
-	writer   atomicfile.Writer
-	doc      document
-	poisoned bool
+	mu          sync.Mutex
+	coord       *revisioncoord.Coordinator
+	path        string
+	journalPath string
+	journal     *filejournal.Journal
+	fs          atomicfile.FS
+	doc         document
+	poisoned    bool
 	outcomes interface {
 		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
 		ListPending(context.Context, string, int) ([]audit.CriticalIntent, error)
 	}
 	fallbackAuditOrg string
+}
+
+type rolloutOutcome struct {
+	Scope       autonomy.RolloutScope           `json:"scope"`
+	Revision    uint64                          `json:"revision"`
+	RunID       string                          `json:"run_id"`
+	StepID      string                          `json:"step_id"`
+	StepVersion uint64                          `json:"step_version"`
+	PlanDigest  string                          `json:"plan_digest"`
+	Outcome     autonomy.RolloutTerminalOutcome `json:"outcome"`
+	RecordedAt  time.Time                       `json:"recorded_at"`
 }
 
 type KillSwitches struct{ store *Store }
@@ -60,34 +76,58 @@ var (
 )
 
 func Open(root string, coord *revisioncoord.Coordinator) (*Store, error) {
-	if root == "" || coord == nil {
+	return OpenWithJournal(root, root, coord)
+}
+
+// OpenWithJournal places Desktop controls under the shared data-root filejournal.
+// The controls document can then participate in the same recoverable commit as Run/Step/Attempt.
+func OpenWithJournal(root, journalRoot string, coord *revisioncoord.Coordinator) (*Store, error) {
+	if root == "" || journalRoot == "" || coord == nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	absJournalRoot, err := filepath.Abs(journalRoot)
+	if err != nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	if err := os.MkdirAll(absRoot, 0o700); err != nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	rel, err := filepath.Rel(absJournalRoot, filepath.Join(absRoot, fileName))
+	if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return nil, autonomy.ErrUnavailable
 	}
 	fs := atomicfile.OS{}
-	if err := fs.MkdirAll(root); err != nil {
-		return nil, autonomy.ErrUnavailable
-	}
 	s := &Store{
-		coord: coord, path: filepath.Join(root, fileName), fs: fs, writer: atomicfile.Writer{FS: fs},
-		doc: document{
+		coord: coord, path: filepath.Join(absRoot, fileName), journalPath: filepath.ToSlash(rel),
+		fs: fs, doc: document{
 			Version: fileVersion, KillSwitches: []autonomy.KillSwitchRecord{},
 			KillHistory: []autonomy.KillSwitchRecord{}, Rollouts: []autonomy.RolloutRecord{},
-			RolloutHistory: []autonomy.RolloutRecord{},
+			RolloutHistory: []autonomy.RolloutRecord{}, RolloutOutcomes: []rolloutOutcome{},
+			RolloutStops: []autonomy.RolloutStopState{},
 		},
 	}
-	atomicfile.CleanTemps(fs, root)
-	err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
-		raw, err := s.fs.ReadFile(s.path, maxFileSize)
-		if errors.Is(err, os.ErrNotExist) {
-			// Materializing the empty default is not a control mutation and must not
-			// advance the Plan revision fence.
+	err = coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		journal, err := filejournal.Open(absJournalRoot)
+		if err != nil {
+			return autonomy.ErrUnavailable
+		}
+		s.journal = journal
+		raw, readErr := s.fs.ReadFile(s.path, maxFileSize)
+		if errors.Is(readErr, os.ErrNotExist) {
 			initial, marshalErr := json.Marshal(s.doc)
-			if marshalErr != nil || len(initial) > maxFileSize || !s.writer.Replace(s.path, initial) {
+			if marshalErr != nil || len(initial) > maxFileSize {
+				return autonomy.ErrUnavailable
+			}
+			if err := s.journal.Apply([]filejournal.Change{{Path: s.journalPath, Data: initial, Mode: 0o600}}); err != nil {
 				return autonomy.ErrUnavailable
 			}
 			return nil
 		}
-		if err != nil || !atomicfile.DecodeStrict(raw, &s.doc) || s.validate() != nil {
+		if readErr != nil || !atomicfile.DecodeStrict(raw, &s.doc) || s.normalize() != nil || s.validate() != nil {
 			return autonomy.ErrUnavailable
 		}
 		return nil
@@ -97,6 +137,7 @@ func Open(root string, coord *revisioncoord.Coordinator) (*Store, error) {
 	}
 	return s, nil
 }
+
 
 func (s *Store) KillSwitchStore() autonomy.KillSwitchStore {
 	if s == nil {
