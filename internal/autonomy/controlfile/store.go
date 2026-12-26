@@ -586,7 +586,7 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 	}
 	err := s.coord.WithExclusive(ctx, run)
 	if err != nil {
-		if errors.Is(err, autonomy.ErrInvalid) || errors.Is(err, autonomy.ErrInvalid) ||
+		if errors.Is(err, autonomy.ErrInvalid) || errors.Is(err, autonomy.ErrConflict) ||
 			errors.Is(err, autonomy.ErrNotFound) || errors.Is(err, autonomy.ErrForbidden) {
 			return err
 		}
