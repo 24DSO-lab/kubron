@@ -15,8 +15,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
-	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
+	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
 
 func TestConcurrentReservationsNeverExceedLimit(t *testing.T) {
@@ -450,7 +450,6 @@ func TestTargetGroupBudgetRequiresTrustedEvidence(t *testing.T) {
 	}
 }
 
-
 func TestSharedDataRootJournalPersistsBudgetLedger(t *testing.T) {
 	root := t.TempDir()
 	coord, err := revisioncoord.OpenFile(root)
@@ -478,7 +477,6 @@ func TestSharedDataRootJournalPersistsBudgetLedger(t *testing.T) {
 		t.Fatalf("shared-journal state did not survive reopen: %+v %v", got, err)
 	}
 }
-
 
 func TestPrepareDispatchConsumeIsCallerOwnedAndJournalRecoverable(t *testing.T) {
 	root := t.TempDir()
