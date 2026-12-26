@@ -1,8 +1,7 @@
 # Report a problem
 
 The **Report a problem** button in the header of the desktop app and of the web interface sends a bug report to the
-developers. Decisions and alternatives: [ADR-0029](adr/0029-bug-report.md) and
-[ADR-0030](adr/0030-bug-report-receiver.md).
+developers. Architecture contract: [ADR-0023](adr/0023-kubernetes-integrations-and-application-capabilities.md).
 
 ## What the user does
 
