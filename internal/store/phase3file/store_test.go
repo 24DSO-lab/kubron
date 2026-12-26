@@ -159,6 +159,7 @@ func TestOpenInjectsOneCoordinatorIntoEveryRepository(t *testing.T) {
 		{name: "Plans", value: store.Plans},
 		{name: "Runs", value: store.Runs},
 		{name: "Budgets", value: store.Budgets},
+		{name: "Controls", value: store.Controls},
 	}
 	for _, component := range components {
 		field := reflect.ValueOf(component.value).Elem().FieldByName("coord")
