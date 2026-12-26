@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -176,6 +177,31 @@ func (s *Store) SetAuditReader(reader interface {
 	return nil
 }
 
+func (s *Store) normalize() error {
+	if s == nil || s.doc.Version != fileVersion {
+		return autonomy.ErrUnavailable
+	}
+	if s.doc.KillSwitches == nil {
+		s.doc.KillSwitches = []autonomy.KillSwitchRecord{}
+	}
+	if s.doc.KillHistory == nil {
+		s.doc.KillHistory = []autonomy.KillSwitchRecord{}
+	}
+	if s.doc.Rollouts == nil {
+		s.doc.Rollouts = []autonomy.RolloutRecord{}
+	}
+	if s.doc.RolloutHistory == nil {
+		s.doc.RolloutHistory = []autonomy.RolloutRecord{}
+	}
+	if s.doc.RolloutOutcomes == nil {
+		s.doc.RolloutOutcomes = []rolloutOutcome{}
+	}
+	if s.doc.RolloutStops == nil {
+		s.doc.RolloutStops = []autonomy.RolloutStopState{}
+	}
+	return nil
+}
+
 func (s *Store) validate() error {
 	if s == nil || s.doc.Version != fileVersion || s.doc.KillSwitches == nil ||
 		s.doc.KillHistory == nil || s.doc.Rollouts == nil || s.doc.RolloutHistory == nil {
@@ -230,7 +256,11 @@ func (s *Store) validate() error {
 }
 
 func (s *Store) persist(ctx context.Context) error {
-	if s == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil || s.poisoned {
+	if s == nil || s.coord == nil || s.journal == nil || s.coord.RequireHeld(ctx) != nil || s.poisoned {
+		return autonomy.ErrUnavailable
+	}
+	if err := s.normalize(); err != nil || s.validate() != nil {
+		s.poisoned = true
 		return autonomy.ErrUnavailable
 	}
 	raw, err := json.Marshal(s.doc)
@@ -242,7 +272,7 @@ func (s *Store) persist(ctx context.Context) error {
 		s.poisoned = true
 		return autonomy.ErrUnavailable
 	}
-	if !s.writer.Replace(s.path, raw) {
+	if err := s.journal.Apply([]filejournal.Change{{Path: s.journalPath, Data: raw, Mode: 0o600}}); err != nil {
 		s.poisoned = true
 		return autonomy.ErrUnavailable
 	}
@@ -256,7 +286,12 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 	run := func(locked context.Context) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.poisoned || s.validate() != nil {
+		if s.poisoned {
+			return autonomy.ErrUnavailable
+		}
+		raw, readErr := s.fs.ReadFile(s.path, maxFileSize)
+		if readErr != nil || !atomicfile.DecodeStrict(raw, &s.doc) || s.normalize() != nil || s.validate() != nil {
+			s.poisoned = true
 			return autonomy.ErrUnavailable
 		}
 		return fn(locked)
