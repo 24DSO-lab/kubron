@@ -23,7 +23,7 @@ const desktopDeploymentID = "desktop-local"
 type desktopDispatchTrustResolver struct {
 	deploymentID string
 	identities   *planidentity.Resolver
-	controls interface {
+	controls     interface {
 		EvaluateKillSwitchControls(context.Context, autonomy.DispatchFacts, *autonomy.ControlsProof) (autonomy.ControlsProof, error)
 	}
 }
