@@ -22,23 +22,23 @@ import (
 const (
 	fileVersion = 1
 	maxFileSize = 32 << 20
-	fileName = "controls.json"
+	fileName    = "controls.json"
 )
 
 type document struct {
-	Version int `json:"version"`
-	KillSwitches []autonomy.KillSwitchRecord `json:"kill_switches"`
-	KillHistory []autonomy.KillSwitchRecord `json:"kill_history"`
-	Rollouts []autonomy.RolloutRecord `json:"rollouts"`
-	RolloutHistory []autonomy.RolloutRecord `json:"rollout_history"`
+	Version        int                         \`json:"version"\`
+	KillSwitches   []autonomy.KillSwitchRecord \`json:"kill_switches"\`
+	KillHistory    []autonomy.KillSwitchRecord \`json:"kill_history"\`
+	Rollouts       []autonomy.RolloutRecord    \`json:"rollouts"\`
+	RolloutHistory []autonomy.RolloutRecord    \`json:"rollout_history"\`
 }
 
 type Store struct {
-	mu sync.Mutex
-	coord *revisioncoord.Coordinator
-	path string
-	fs atomicfile.FS
-	doc document
+	mu       sync.Mutex
+	coord    *revisioncoord.Coordinator
+	path     string
+	fs       atomicfile.FS
+	doc      document
 	poisoned bool
 }
 
@@ -48,150 +48,406 @@ type Observer struct{ store *Store }
 
 var (
 	_ autonomy.KillSwitchStore = (*KillSwitches)(nil)
-	_ autonomy.RolloutStore = (*Rollouts)(nil)
-	_ autonomy.ControlsReader = (*Observer)(nil)
+	_ autonomy.RolloutStore    = (*Rollouts)(nil)
+	_ autonomy.ControlsReader  = (*Observer)(nil)
 )
 
 func Open(root string, coord *revisioncoord.Coordinator) (*Store, error) {
-	if root == "" || coord == nil { return nil, autonomy.ErrUnavailable }
-	if err := os.MkdirAll(root, 0o700); err != nil { return nil, autonomy.ErrUnavailable }
-	s := &Store{coord:coord, path:filepath.Join(root,fileName), fs:atomicfile.OS{},
-		doc:document{Version:fileVersion, KillSwitches:[]autonomy.KillSwitchRecord{}, KillHistory:[]autonomy.KillSwitchRecord{}, Rollouts:[]autonomy.RolloutRecord{}, RolloutHistory:[]autonomy.RolloutRecord{}}}
+	if root == "" || coord == nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	s := &Store{
+		coord: coord, path: filepath.Join(root, fileName), fs: atomicfile.OS{},
+		doc: document{
+			Version: fileVersion, KillSwitches: []autonomy.KillSwitchRecord{},
+			KillHistory: []autonomy.KillSwitchRecord{}, Rollouts: []autonomy.RolloutRecord{},
+			RolloutHistory: []autonomy.RolloutRecord{},
+		},
+	}
 	err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
-		raw, err := s.fs.ReadFile(s.path,maxFileSize)
-		if errors.Is(err,os.ErrNotExist) { return s.persist(ctx) }
-		if err != nil || !atomicfile.DecodeStrict(raw,&s.doc) || s.validate()!=nil { return autonomy.ErrUnavailable }
+		raw, err := s.fs.ReadFile(s.path, maxFileSize)
+		if errors.Is(err, os.ErrNotExist) {
+			return s.persist(ctx)
+		}
+		if err != nil || !atomicfile.DecodeStrict(raw, &s.doc) || s.validate() != nil {
+			return autonomy.ErrUnavailable
+		}
 		return nil
 	})
-	if err != nil { return nil,autonomy.ErrUnavailable }
-	return s,nil
+	if err != nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	return s, nil
 }
 
-func (s *Store) KillSwitchStore() autonomy.KillSwitchStore { if s==nil{return nil}; return &KillSwitches{store:s} }
-func (s *Store) RolloutStore() autonomy.RolloutStore { if s==nil{return nil}; return &Rollouts{store:s} }
-func (s *Store) ControlsReader() autonomy.ControlsReader { if s==nil{return nil}; return &Observer{store:s} }
+func (s *Store) KillSwitchStore() autonomy.KillSwitchStore {
+	if s == nil {
+		return nil
+	}
+	return &KillSwitches{store: s}
+}
+
+func (s *Store) RolloutStore() autonomy.RolloutStore {
+	if s == nil {
+		return nil
+	}
+	return &Rollouts{store: s}
+}
+
+func (s *Store) ControlsReader() autonomy.ControlsReader {
+	if s == nil {
+		return nil
+	}
+	return &Observer{store: s}
+}
 
 func (s *Store) validate() error {
-	if s==nil || s.doc.Version!=fileVersion || s.doc.KillSwitches==nil || s.doc.KillHistory==nil || s.doc.Rollouts==nil || s.doc.RolloutHistory==nil { return autonomy.ErrUnavailable }
-	killHeads:=map[string]autonomy.KillSwitchRecord{}
-	rolloutHeads:=map[string]autonomy.RolloutRecord{}
-	events:=map[string]bool{}
-	for _,r:=range s.doc.KillHistory {
-		if r.Validate()!=nil || r.Revision==0 || events[r.AuditEventID] { return autonomy.ErrUnavailable }
-		events[r.AuditEventID]=true
-		key:=r.Scope.Key(); prev,ok:=killHeads[key]
-		if (!ok && r.Revision!=1)||(ok&&r.Revision!=prev.Revision+1) { return autonomy.ErrUnavailable }
-		killHeads[key]=r
+	if s == nil || s.doc.Version != fileVersion || s.doc.KillSwitches == nil ||
+		s.doc.KillHistory == nil || s.doc.Rollouts == nil || s.doc.RolloutHistory == nil {
+		return autonomy.ErrUnavailable
 	}
-	if len(killHeads)!=len(s.doc.KillSwitches) { return autonomy.ErrUnavailable }
-	for _,r:=range s.doc.KillSwitches { head,ok:=killHeads[r.Scope.Key()]; if r.Validate()!=nil||r.Revision==0||!ok||head!=r { return autonomy.ErrUnavailable } }
-	for _,r:=range s.doc.RolloutHistory {
-		if r.Validate()!=nil||r.Revision==0||events[r.AuditEventID] { return autonomy.ErrUnavailable }
-		events[r.AuditEventID]=true
-		key:=r.Config.Scope.Key(); prev,ok:=rolloutHeads[key]
-		if (!ok&&r.Revision!=1)||(ok&&r.Revision!=prev.Revision+1) { return autonomy.ErrUnavailable }
-		rolloutHeads[key]=r
+	killHeads := map[string]autonomy.KillSwitchRecord{}
+	rolloutHeads := map[string]autonomy.RolloutRecord{}
+	events := map[string]bool{}
+	for _, rec := range s.doc.KillHistory {
+		if rec.Validate() != nil || rec.Revision == 0 || events[rec.AuditEventID] {
+			return autonomy.ErrUnavailable
+		}
+		events[rec.AuditEventID] = true
+		key := rec.Scope.Key()
+		prev, ok := killHeads[key]
+		if (!ok && rec.Revision != 1) || (ok && rec.Revision != prev.Revision+1) {
+			return autonomy.ErrUnavailable
+		}
+		killHeads[key] = rec
 	}
-	if len(rolloutHeads)!=len(s.doc.Rollouts) { return autonomy.ErrUnavailable }
-	for _,r:=range s.doc.Rollouts { head,ok:=rolloutHeads[r.Config.Scope.Key()]; if r.Validate()!=nil||r.Revision==0||!ok||!sameRollout(head,r) { return autonomy.ErrUnavailable } }
+	if len(killHeads) != len(s.doc.KillSwitches) {
+		return autonomy.ErrUnavailable
+	}
+	for _, rec := range s.doc.KillSwitches {
+		head, ok := killHeads[rec.Scope.Key()]
+		if rec.Validate() != nil || rec.Revision == 0 || !ok || head != rec {
+			return autonomy.ErrUnavailable
+		}
+	}
+	for _, rec := range s.doc.RolloutHistory {
+		if rec.Validate() != nil || rec.Revision == 0 || events[rec.AuditEventID] {
+			return autonomy.ErrUnavailable
+		}
+		events[rec.AuditEventID] = true
+		key := rec.Config.Scope.Key()
+		prev, ok := rolloutHeads[key]
+		if (!ok && rec.Revision != 1) || (ok && rec.Revision != prev.Revision+1) {
+			return autonomy.ErrUnavailable
+		}
+		rolloutHeads[key] = rec
+	}
+	if len(rolloutHeads) != len(s.doc.Rollouts) {
+		return autonomy.ErrUnavailable
+	}
+	for _, rec := range s.doc.Rollouts {
+		head, ok := rolloutHeads[rec.Config.Scope.Key()]
+		if rec.Validate() != nil || rec.Revision == 0 || !ok || !sameRollout(head, rec) {
+			return autonomy.ErrUnavailable
+		}
+	}
 	return nil
 }
 
 func (s *Store) persist(ctx context.Context) error {
-	if s==nil||s.coord==nil||s.coord.RequireHeld(ctx)!=nil||s.poisoned { return autonomy.ErrUnavailable }
-	raw,err:=json.Marshal(s.doc)
-	if err!=nil||len(raw)>maxFileSize { s.poisoned=true; return autonomy.ErrUnavailable }
-	if _,err:=s.coord.Advance(ctx);err!=nil { s.poisoned=true; return autonomy.ErrUnavailable }
-	if !s.fs.Replace(s.path,raw) { s.poisoned=true; return autonomy.ErrUnavailable }
-	return nil
-}
-
-func (s *Store) with(ctx context.Context,fn func(context.Context)error) error {
-	if s==nil||s.coord==nil||ctx==nil||ctx.Err()!=nil { return autonomy.ErrUnavailable }
-	run:=func(locked context.Context)error {
-		s.mu.Lock(); defer s.mu.Unlock()
-		if s.poisoned||s.validate()!=nil { return autonomy.ErrUnavailable }
-		return fn(locked)
+	if s == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil || s.poisoned {
+		return autonomy.ErrUnavailable
 	}
-	if s.coord.Held(ctx) { return run(ctx) }
-	err:=s.coord.WithExclusive(ctx,run)
-	if err!=nil {
-		if errors.Is(err,autonomy.ErrInvalid)||errors.Is(err,autonomy.ErrConflict)||errors.Is(err,autonomy.ErrNotFound)||errors.Is(err,autonomy.ErrForbidden) { return err }
+	raw, err := json.Marshal(s.doc)
+	if err != nil || len(raw) > maxFileSize {
+		s.poisoned = true
+		return autonomy.ErrUnavailable
+	}
+	if _, err := s.coord.Advance(ctx); err != nil {
+		s.poisoned = true
+		return autonomy.ErrUnavailable
+	}
+	if !s.fs.Replace(s.path, raw) {
+		s.poisoned = true
 		return autonomy.ErrUnavailable
 	}
 	return nil
 }
 
-func (r *KillSwitches) Apply(ctx context.Context,cmd autonomy.KillSwitchCommand)(out autonomy.KillSwitchRecord,err error) {
-	if r==nil||r.store==nil||cmd.Validate()!=nil{return out,autonomy.ErrInvalid}
-	s:=r.store
-	err=s.with(ctx,func(locked context.Context)error{
-		for _,p:=range s.doc.KillHistory { if p.AuditEventID==cmd.EventID { if p.Scope!=cmd.Scope||p.Active!=cmd.Active||p.Actor!=cmd.Actor||p.ReasonCode!=cmd.ReasonCode{return autonomy.ErrConflict};out=p;return nil } }
-		for _,p:=range s.doc.RolloutHistory { if p.AuditEventID==cmd.EventID{return autonomy.ErrConflict} }
-		cur:=autonomy.KillSwitchRecord{Scope:cmd.Scope};for _,p:=range s.doc.KillSwitches{if p.Scope==cmd.Scope{cur=p;break}}
-		if cur.Revision!=cmd.ExpectedRevision||cur.Active==cmd.Active||cur.Revision==^uint64(0){return autonomy.ErrConflict}
-		out=autonomy.KillSwitchRecord{Scope:cmd.Scope,Active:cmd.Active,Revision:cur.Revision+1,Actor:cmd.Actor,At:time.Now().UTC(),ReasonCode:cmd.ReasonCode,AuditEventID:cmd.EventID}
-		s.doc.KillHistory=append(s.doc.KillHistory,out);s.doc.KillSwitches=upsertKill(s.doc.KillSwitches,out)
+func (s *Store) with(ctx context.Context, fn func(context.Context) error) error {
+	if s == nil || s.coord == nil || ctx == nil || ctx.Err() != nil {
+		return autonomy.ErrUnavailable
+	}
+	run := func(locked context.Context) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.poisoned || s.validate() != nil {
+			return autonomy.ErrUnavailable
+		}
+		return fn(locked)
+	}
+	if s.coord.Held(ctx) {
+		return run(ctx)
+	}
+	err := s.coord.WithExclusive(ctx, run)
+	if err != nil {
+		if errors.Is(err, autonomy.ErrInvalid) || errors.Is(err, autonomy.ErrConflict) ||
+			errors.Is(err, autonomy.ErrNotFound) || errors.Is(err, autonomy.ErrForbidden) {
+			return err
+		}
+		return autonomy.ErrUnavailable
+	}
+	return nil
+}
+
+func (r *KillSwitches) Apply(ctx context.Context, cmd autonomy.KillSwitchCommand) (out autonomy.KillSwitchRecord, err error) {
+	if r == nil || r.store == nil || cmd.Validate() != nil {
+		return out, autonomy.ErrInvalid
+	}
+	s := r.store
+	err = s.with(ctx, func(locked context.Context) error {
+		for _, prev := range s.doc.KillHistory {
+			if prev.AuditEventID == cmd.EventID {
+				if prev.Scope != cmd.Scope || prev.Active != cmd.Active || prev.Actor != cmd.Actor || prev.ReasonCode != cmd.ReasonCode {
+					return autonomy.ErrConflict
+				}
+				out = prev
+				return nil
+			}
+		}
+		for _, prev := range s.doc.RolloutHistory {
+			if prev.AuditEventID == cmd.EventID {
+				return autonomy.ErrConflict
+			}
+		}
+		cur := autonomy.KillSwitchRecord{Scope: cmd.Scope}
+		for _, prev := range s.doc.KillSwitches {
+			if prev.Scope == cmd.Scope {
+				cur = prev
+				break
+			}
+		}
+		if cur.Revision != cmd.ExpectedRevision || cur.Active == cmd.Active || cur.Revision == ^uint64(0) {
+			return autonomy.ErrConflict
+		}
+		out = autonomy.KillSwitchRecord{
+			Scope: cmd.Scope, Active: cmd.Active, Revision: cur.Revision + 1, Actor: cmd.Actor,
+			At: time.Now().UTC(), ReasonCode: cmd.ReasonCode, AuditEventID: cmd.EventID,
+		}
+		s.doc.KillHistory = append(s.doc.KillHistory, out)
+		s.doc.KillSwitches = upsertKill(s.doc.KillSwitches, out)
 		return s.persist(locked)
 	})
-	return out,err
+	return out, err
 }
 
-func (r *KillSwitches) Read(ctx context.Context,scope autonomy.KillSwitchScope)(out autonomy.KillSwitchRecord,err error){
-	if r==nil||r.store==nil||scope.Validate()!=nil{return out,autonomy.ErrInvalid}
-	err=r.store.with(ctx,func(context.Context)error{out=autonomy.KillSwitchRecord{Scope:scope};for _,p:=range r.store.doc.KillSwitches{if p.Scope==scope{out=p;break}};return nil});return
-}
-func (r *KillSwitches) ByEvent(ctx context.Context,scope autonomy.KillSwitchScope,id string)(out autonomy.KillSwitchRecord,err error){
-	if r==nil||r.store==nil||scope.Validate()!=nil||id==""{return out,autonomy.ErrInvalid}
-	err=r.store.with(ctx,func(context.Context)error{for _,p:=range r.store.doc.KillHistory{if p.Scope==scope&&p.AuditEventID==id{out=p;return nil}};return autonomy.ErrNotFound});return
-}
-func (r *KillSwitches) History(ctx context.Context,scope autonomy.KillSwitchScope,after uint64,limit int)(out []autonomy.KillSwitchRecord,err error){
-	if r==nil||r.store==nil||scope.Validate()!=nil||limit<1||limit>500{return nil,autonomy.ErrInvalid}
-	err=r.store.with(ctx,func(context.Context)error{for _,p:=range r.store.doc.KillHistory{if p.Scope==scope&&p.Revision>after{out=append(out,p);if len(out)==limit{break}}};return nil});return
-}
-
-func (r *Rollouts) Apply(ctx context.Context,cmd autonomy.RolloutCommand)(out autonomy.RolloutRecord,err error){
-	if r==nil||r.store==nil||cmd.Validate()!=nil{return out,autonomy.ErrInvalid}
-	s:=r.store
-	err=s.with(ctx,func(locked context.Context)error{
-		for _,p:=range s.doc.RolloutHistory{if p.AuditEventID==cmd.EventID{if p.Config.Scope!=cmd.Config.Scope||!sameConfig(p.Config,cmd.Config.Canonical())||p.Actor!=cmd.Actor||p.ReasonCode!=cmd.ReasonCode{return autonomy.ErrConflict};out=p;return nil}}
-		for _,p:=range s.doc.KillHistory{if p.AuditEventID==cmd.EventID{return autonomy.ErrConflict}}
-		cur:=autonomy.RolloutRecord{Config:autonomy.RolloutConfig{Scope:cmd.Config.Scope}};for _,p:=range s.doc.Rollouts{if p.Config.Scope==cmd.Config.Scope{cur=p;break}}
-		if cur.Revision!=cmd.ExpectedRevision||cur.Revision==^uint64(0){return autonomy.ErrConflict}
-		out=autonomy.RolloutRecord{Config:cmd.Config.Canonical(),Revision:cur.Revision+1,Actor:cmd.Actor,At:time.Now().UTC(),ReasonCode:cmd.ReasonCode,AuditEventID:cmd.EventID}
-		s.doc.RolloutHistory=append(s.doc.RolloutHistory,out);s.doc.Rollouts=upsertRollout(s.doc.Rollouts,out)
-		return s.persist(locked)
-	})
-	return out,err
-}
-func (r *Rollouts) Read(ctx context.Context,scope autonomy.RolloutScope)(out autonomy.RolloutRecord,err error){
-	if r==nil||r.store==nil||scope.Validate()!=nil{return out,autonomy.ErrInvalid}
-	err=r.store.with(ctx,func(context.Context)error{out=autonomy.RolloutRecord{Config:autonomy.RolloutConfig{Scope:scope}};for _,p:=range r.store.doc.Rollouts{if p.Config.Scope==scope{out=p;break}};return nil});return
-}
-func (r *Rollouts) ByEvent(ctx context.Context,scope autonomy.RolloutScope,id string)(out autonomy.RolloutRecord,err error){
-	if r==nil||r.store==nil||scope.Validate()!=nil||id==""{return out,autonomy.ErrInvalid}
-	err=r.store.with(ctx,func(context.Context)error{for _,p:=range r.store.doc.RolloutHistory{if p.Config.Scope==scope&&p.AuditEventID==id{out=p;return nil}};return autonomy.ErrNotFound});return
-}
-func (r *Rollouts) History(ctx context.Context,scope autonomy.RolloutScope,after uint64,limit int)(out []autonomy.RolloutRecord,err error){
-	if r==nil||r.store==nil||scope.Validate()!=nil||limit<1||limit>500{return nil,autonomy.ErrInvalid}
-	err=r.store.with(ctx,func(context.Context)error{for _,p:=range r.store.doc.RolloutHistory{if p.Config.Scope==scope&&p.Revision>after{out=append(out,p);if len(out)==limit{break}}};return nil});return
-}
-
-func (o *Observer) Observe(ctx context.Context,scopes []autonomy.KillSwitchScope,rollout autonomy.RolloutScope)(out autonomy.ControlsSnapshot,err error){
-	if o==nil||o.store==nil||len(scopes)==0||rollout.Validate()!=nil{return out,autonomy.ErrInvalid}
-	err=o.store.with(ctx,func(context.Context)error{
-		out.Switches=make([]autonomy.KillSwitchRecord,0,len(scopes))
-		seen:=map[string]bool{}
-		for _,scope:=range scopes{if scope.Validate()!=nil||seen[scope.Key()]{return autonomy.ErrInvalid};seen[scope.Key()]=true
-			rec:=autonomy.KillSwitchRecord{Scope:scope};for _,p:=range o.store.doc.KillSwitches{if p.Scope==scope{rec=p;break}};out.Switches=append(out.Switches,rec)}
-		out.Rollout=autonomy.RolloutRecord{Config:autonomy.RolloutConfig{Scope:rollout}}
-		for _,p:=range o.store.doc.Rollouts{if p.Config.Scope==rollout{out.Rollout=p;break}}
+func (r *KillSwitches) Read(ctx context.Context, scope autonomy.KillSwitchScope) (out autonomy.KillSwitchRecord, err error) {
+	if r == nil || r.store == nil || scope.Validate() != nil {
+		return out, autonomy.ErrInvalid
+	}
+	err = r.store.with(ctx, func(context.Context) error {
+		out = autonomy.KillSwitchRecord{Scope: scope}
+		for _, prev := range r.store.doc.KillSwitches {
+			if prev.Scope == scope {
+				out = prev
+				break
+			}
+		}
 		return nil
 	})
-	return out,err
+	return
 }
 
-func upsertKill(all []autonomy.KillSwitchRecord,next autonomy.KillSwitchRecord)[]autonomy.KillSwitchRecord{for i:=range all{if all[i].Scope==next.Scope{all[i]=next;return all}};return append(all,next)}
-func upsertRollout(all []autonomy.RolloutRecord,next autonomy.RolloutRecord)[]autonomy.RolloutRecord{for i:=range all{if all[i].Config.Scope==next.Config.Scope{all[i]=next;return all}};return append(all,next)}
-func sameRollout(a,b autonomy.RolloutRecord)bool{return sameConfig(a.Config,b.Config)&&a.Revision==b.Revision&&a.Actor==b.Actor&&a.At.Equal(b.At)&&a.ReasonCode==b.ReasonCode&&a.AuditEventID==b.AuditEventID}
-func sameConfig(a,b autonomy.RolloutConfig)bool{x,e1:=json.Marshal(a.Canonical());y,e2:=json.Marshal(b.Canonical());return e1==nil&&e2==nil&&string(x)==string(y)}
+func (r *KillSwitches) ByEvent(ctx context.Context, scope autonomy.KillSwitchScope, id string) (out autonomy.KillSwitchRecord, err error) {
+	if r == nil || r.store == nil || scope.Validate() != nil || id == "" {
+		return out, autonomy.ErrInvalid
+	}
+	err = r.store.with(ctx, func(context.Context) error {
+		for _, prev := range r.store.doc.KillHistory {
+			if prev.Scope == scope && prev.AuditEventID == id {
+				out = prev
+				return nil
+			}
+		}
+		return autonomy.ErrNotFound
+	})
+	return
+}
+
+func (r *KillSwitches) History(ctx context.Context, scope autonomy.KillSwitchScope, after uint64, limit int) (out []autonomy.KillSwitchRecord, err error) {
+	if r == nil || r.store == nil || scope.Validate() != nil || limit < 1 || limit > 500 {
+		return nil, autonomy.ErrInvalid
+	}
+	err = r.store.with(ctx, func(context.Context) error {
+		for _, prev := range r.store.doc.KillHistory {
+			if prev.Scope == scope && prev.Revision > after {
+				out = append(out, prev)
+				if len(out) == limit {
+					break
+				}
+			}
+		}
+		return nil
+	})
+	return
+}
+
+func (r *Rollouts) Apply(ctx context.Context, cmd autonomy.RolloutCommand) (out autonomy.RolloutRecord, err error) {
+	if r == nil || r.store == nil || cmd.Validate() != nil {
+		return out, autonomy.ErrInvalid
+	}
+	s := r.store
+	err = s.with(ctx, func(locked context.Context) error {
+		for _, prev := range s.doc.RolloutHistory {
+			if prev.AuditEventID == cmd.EventID {
+				if prev.Config.Scope != cmd.Config.Scope || !sameConfig(prev.Config, cmd.Config.Canonical()) ||
+					prev.Actor != cmd.Actor || prev.ReasonCode != cmd.ReasonCode {
+					return autonomy.ErrConflict
+				}
+				out = prev
+				return nil
+			}
+		}
+		for _, prev := range s.doc.KillHistory {
+			if prev.AuditEventID == cmd.EventID {
+				return autonomy.ErrConflict
+			}
+		}
+		cur := autonomy.RolloutRecord{Config: autonomy.RolloutConfig{Scope: cmd.Config.Scope}}
+		for _, prev := range s.doc.Rollouts {
+			if prev.Config.Scope == cmd.Config.Scope {
+				cur = prev
+				break
+			}
+		}
+		if cur.Revision != cmd.ExpectedRevision || cur.Revision == ^uint64(0) {
+			return autonomy.ErrConflict
+		}
+		out = autonomy.RolloutRecord{
+			Config: cmd.Config.Canonical(), Revision: cur.Revision + 1, Actor: cmd.Actor,
+			At: time.Now().UTC(), ReasonCode: cmd.ReasonCode, AuditEventID: cmd.EventID,
+		}
+		s.doc.RolloutHistory = append(s.doc.RolloutHistory, out)
+		s.doc.Rollouts = upsertRollout(s.doc.Rollouts, out)
+		return s.persist(locked)
+	})
+	return out, err
+}
+
+func (r *Rollouts) Read(ctx context.Context, scope autonomy.RolloutScope) (out autonomy.RolloutRecord, err error) {
+	if r == nil || r.store == nil || scope.Validate() != nil {
+		return out, autonomy.ErrInvalid
+	}
+	err = r.store.with(ctx, func(context.Context) error {
+		out = autonomy.RolloutRecord{Config: autonomy.RolloutConfig{Scope: scope}}
+		for _, prev := range r.store.doc.Rollouts {
+			if prev.Config.Scope == scope {
+				out = prev
+				break
+			}
+		}
+		return nil
+	})
+	return
+}
+
+func (r *Rollouts) ByEvent(ctx context.Context, scope autonomy.RolloutScope, id string) (out autonomy.RolloutRecord, err error) {
+	if r == nil || r.store == nil || scope.Validate() != nil || id == "" {
+		return out, autonomy.ErrInvalid
+	}
+	err = r.store.with(ctx, func(context.Context) error {
+		for _, prev := range r.store.doc.RolloutHistory {
+			if prev.Config.Scope == scope && prev.AuditEventID == id {
+				out = prev
+				return nil
+			}
+		}
+		return autonomy.ErrNotFound
+	})
+	return
+}
+
+func (r *Rollouts) History(ctx context.Context, scope autonomy.RolloutScope, after uint64, limit int) (out []autonomy.RolloutRecord, err error) {
+	if r == nil || r.store == nil || scope.Validate() != nil || limit < 1 || limit > 500 {
+		return nil, autonomy.ErrInvalid
+	}
+	err = r.store.with(ctx, func(context.Context) error {
+		for _, prev := range r.store.doc.RolloutHistory {
+			if prev.Config.Scope == scope && prev.Revision > after {
+				out = append(out, prev)
+				if len(out) == limit {
+					break
+				}
+			}
+		}
+		return nil
+	})
+	return
+}
+
+func (o *Observer) Observe(ctx context.Context, scopes []autonomy.KillSwitchScope, rollout autonomy.RolloutScope) (out autonomy.ControlsSnapshot, err error) {
+	if o == nil || o.store == nil || len(scopes) == 0 || rollout.Validate() != nil {
+		return out, autonomy.ErrInvalid
+	}
+	err = o.store.with(ctx, func(context.Context) error {
+		out.Switches = make([]autonomy.KillSwitchRecord, 0, len(scopes))
+		seen := map[string]bool{}
+		for _, scope := range scopes {
+			if scope.Validate() != nil || seen[scope.Key()] {
+				return autonomy.ErrInvalid
+			}
+			seen[scope.Key()] = true
+			rec := autonomy.KillSwitchRecord{Scope: scope}
+			for _, stored := range o.store.doc.KillSwitches {
+				if stored.Scope == scope {
+					rec = stored
+					break
+				}
+			}
+			out.Switches = append(out.Switches, rec)
+		}
+		out.Rollout = autonomy.RolloutRecord{Config: autonomy.RolloutConfig{Scope: rollout}}
+		for _, stored := range o.store.doc.Rollouts {
+			if stored.Config.Scope == rollout {
+				out.Rollout = stored
+				break
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+func upsertKill(all []autonomy.KillSwitchRecord, next autonomy.KillSwitchRecord) []autonomy.KillSwitchRecord {
+	for i := range all {
+		if all[i].Scope == next.Scope {
+			all[i] = next
+			return all
+		}
+	}
+	return append(all, next)
+}
+
+func upsertRollout(all []autonomy.RolloutRecord, next autonomy.RolloutRecord) []autonomy.RolloutRecord {
+	for i := range all {
+		if all[i].Config.Scope == next.Config.Scope {
+			all[i] = next
+			return all
+		}
+	}
+	return append(all, next)
+}
+
+func sameRollout(a, b autonomy.RolloutRecord) bool {
+	return sameConfig(a.Config, b.Config) && a.Revision == b.Revision && a.Actor == b.Actor &&
+		a.At.Equal(b.At) && a.ReasonCode == b.ReasonCode && a.AuditEventID == b.AuditEventID
+}
+
+func sameConfig(a, b autonomy.RolloutConfig) bool {
+	x, errX := json.Marshal(a.Canonical())
+	y, errY := json.Marshal(b.Canonical())
+	return errX == nil && errY == nil && string(x) == string(y)
+}
