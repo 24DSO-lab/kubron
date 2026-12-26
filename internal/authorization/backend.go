@@ -74,6 +74,14 @@ type DelegationReader interface {
 	ListDelegations(ctx context.Context, service identity.PrincipalRef, ownerTeamID string) ([]Delegation, error)
 }
 
+// LocalPermissionGrantBackend is the PostgreSQL-only durable contract for local permissions.
+type LocalPermissionGrantBackend interface {
+	CreateLocalPermissionGrant(ctx context.Context, grant LocalPermissionGrant) (LocalPermissionGrant, error)
+	GetLocalPermissionGrant(ctx context.Context, id string) (LocalPermissionGrant, error)
+	ListLocalPermissionGrants(ctx context.Context, principal identity.PrincipalRef) ([]LocalPermissionGrant, error)
+	RevokeLocalPermissionGrant(ctx context.Context, id string, expectedRevision uint64, mutationID, auditEventID string) (LocalPermissionGrant, error)
+}
+
 // TargetFacts — доверенные факты о цели из серверного каталога (ADR-0012). Не принимаются от клиента.
 // TeamID пуст только для конкретного Organization-owned Cluster; это не wildcard и не отсутствие owner.
 type TargetFacts struct {

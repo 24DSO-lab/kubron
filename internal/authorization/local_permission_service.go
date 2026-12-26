@@ -1,0 +1,156 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package authorization
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/identity"
+)
+
+type LocalPermissionAdminAction string
+
+const (
+	LocalPermissionCreate LocalPermissionAdminAction = "create"
+	LocalPermissionRevoke LocalPermissionAdminAction = "revoke"
+	LocalPermissionRead   LocalPermissionAdminAction = "read"
+)
+
+// LocalPermissionAdminAuthorizer checks the actor's current access to the exact cluster.
+// ownerTeamID is resolved from the trusted owner catalog, never from a request DTO.
+type LocalPermissionAdminAuthorizer interface {
+	AuthorizeLocalPermissionGrant(context.Context, identity.ActorRef, identity.PrincipalRef, string, string, LocalPermissionAdminAction, identity.ActorRef) error
+}
+
+type CreateLocalPermissionGrantRequest struct {
+	Actor      identity.ActorRef
+	Principal  identity.PrincipalRef
+	ClusterID  string
+	ExpiresAt  time.Time
+	MutationID string
+}
+
+type RevokeLocalPermissionGrantRequest struct {
+	Actor            identity.ActorRef
+	ID               string
+	ExpectedRevision uint64
+	MutationID       string
+}
+
+func (s *Service) CreateLocalPermissionGrant(ctx context.Context, req CreateLocalPermissionGrantRequest) (LocalPermissionGrant, error) {
+	if s == nil || s.localPermissions == nil || s.localAdmin == nil {
+		return LocalPermissionGrant{}, unavailable("local permission service")
+	}
+	if !validID(req.MutationID) || req.Principal.Validate() != nil || req.Principal.Kind != identity.PrincipalService || req.Principal.TeamID != "" || !validID(req.ClusterID) {
+		return LocalPermissionGrant{}, invalid("LocalPermissionGrant request")
+	}
+	if err := s.authorizeActor(req.Actor); err != nil {
+		return LocalPermissionGrant{}, err
+	}
+	facts, err := s.owners.ResolveTargetFacts(ctx, TargetRef{ClusterID: req.ClusterID})
+	if err != nil || facts.OrgID != req.Principal.OrgID ||
+		(facts.OwnerKind != identity.OwnerOrganization && facts.OwnerKind != identity.OwnerTeam) ||
+		(facts.OwnerKind == identity.OwnerOrganization && facts.TeamID != "") ||
+		(facts.OwnerKind == identity.OwnerTeam && !validID(facts.TeamID)) {
+		return LocalPermissionGrant{}, ErrForbidden
+	}
+	if err := s.localAdmin.AuthorizeLocalPermissionGrant(ctx, req.Actor, req.Principal, req.ClusterID, facts.TeamID, LocalPermissionCreate, identity.ActorRef{}); err != nil {
+		return LocalPermissionGrant{}, s.mapAuthz(err)
+	}
+	state, err := s.principals.GetPrincipalState(ctx, req.Principal)
+	if err != nil || state != identity.IdentityActive {
+		return LocalPermissionGrant{}, ErrForbidden
+	}
+	revision, err := s.principalRevision(ctx, req.Principal)
+	if err != nil {
+		return LocalPermissionGrant{}, err
+	}
+	if !req.ExpiresAt.After(s.clock.Now()) || req.ExpiresAt.After(s.clock.Now().Add(90*24*time.Hour)) {
+		return LocalPermissionGrant{}, invalid("ExpiresAt")
+	}
+	g := LocalPermissionGrant{ID: derivedID("lpg-", req.Principal.ID, req.ClusterID, req.MutationID), Principal: req.Principal,
+		PrincipalRevision: revision, Permission: auth.PermOperate, ClusterID: req.ClusterID, TeamID: facts.TeamID,
+		State: LocalPermissionActive, ExpiresAt: req.ExpiresAt, CreatedBy: req.Actor,
+		LastMutationID: req.MutationID, LastAuditEventID: pendingEventID}.Canonical()
+	if err := g.validate(false); err != nil {
+		return LocalPermissionGrant{}, err
+	}
+	if current, getErr := s.localPermissions.GetLocalPermissionGrant(ctx, g.ID); getErr == nil {
+		if current.Revision == 1 && current.LastMutationID == req.MutationID && reflect.DeepEqual(normalizedLocalPermissionGrant(current), normalizedLocalPermissionGrant(g)) {
+			if err := s.confirm(ctx, current.Principal.OrgID, current.LastAuditEventID, current.Revision); err != nil {
+				return LocalPermissionGrant{}, err
+			}
+			return current, nil
+		}
+		return LocalPermissionGrant{}, conflict("mutation id reused")
+	} else if !errors.Is(getErr, ErrNotFound) {
+		return LocalPermissionGrant{}, normalize(getErr)
+	}
+	var out LocalPermissionGrant
+	err = s.protect(ctx, protected{actor: req.Actor, action: "local-permission.create", resourceType: "local-permission-grant",
+		resourceID: g.ID, principal: req.Principal, orgID: req.Principal.OrgID, teamID: facts.TeamID,
+		mutationID: req.MutationID, digest: requestDigest("local-permission.create", g.ID, req.Actor.ID, req.Principal.ID,
+			req.ClusterID, facts.TeamID, fmt.Sprint(revision), req.ExpiresAt.UTC().Format(time.RFC3339Nano), req.MutationID)},
+		func(eventID string) (uint64, string, error) {
+			g.LastAuditEventID = eventID
+			got, err := s.localPermissions.CreateLocalPermissionGrant(ctx, g)
+			if err != nil {
+				return 0, "", err
+			}
+			out = got
+			return got.Revision, got.LastAuditEventID, nil
+		})
+	if err != nil {
+		return LocalPermissionGrant{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) RevokeLocalPermissionGrant(ctx context.Context, req RevokeLocalPermissionGrantRequest) (LocalPermissionGrant, error) {
+	if s == nil || s.localPermissions == nil || s.localAdmin == nil || !validID(req.ID) || req.ExpectedRevision == 0 || !validID(req.MutationID) {
+		return LocalPermissionGrant{}, invalid("RevokeLocalPermissionGrant request")
+	}
+	cur, err := s.localPermissions.GetLocalPermissionGrant(ctx, req.ID)
+	if err != nil {
+		return LocalPermissionGrant{}, normalize(err)
+	}
+	facts, err := s.owners.ResolveTargetFacts(ctx, TargetRef{ClusterID: cur.ClusterID})
+	if err != nil || facts.OrgID != cur.Principal.OrgID {
+		return LocalPermissionGrant{}, ErrForbidden
+	}
+	if err := s.localAdmin.AuthorizeLocalPermissionGrant(ctx, req.Actor, cur.Principal, cur.ClusterID, facts.TeamID, LocalPermissionRevoke, cur.CreatedBy); err != nil {
+		return LocalPermissionGrant{}, s.mapAuthz(err)
+	}
+	if cur.LastMutationID == req.MutationID {
+		if cur.State == LocalPermissionRevoked && cur.Revision == req.ExpectedRevision+1 {
+			if err := s.confirm(ctx, cur.Principal.OrgID, cur.LastAuditEventID, cur.Revision); err != nil {
+				return LocalPermissionGrant{}, err
+			}
+			return cur, nil
+		}
+		return LocalPermissionGrant{}, conflict("mutation id reused")
+	}
+	var out LocalPermissionGrant
+	err = s.protect(ctx, protected{actor: req.Actor, action: "local-permission.revoke", resourceType: "local-permission-grant",
+		resourceID: cur.ID, principal: cur.Principal, orgID: cur.Principal.OrgID, teamID: cur.TeamID,
+		mutationID: req.MutationID, expectedRev: req.ExpectedRevision,
+		digest: requestDigest("local-permission.revoke", cur.ID, fmt.Sprint(req.ExpectedRevision), req.Actor.ID, req.MutationID)},
+		func(eventID string) (uint64, string, error) {
+			got, err := s.localPermissions.RevokeLocalPermissionGrant(ctx, cur.ID, req.ExpectedRevision, req.MutationID, eventID)
+			if err != nil {
+				return 0, "", err
+			}
+			out = got
+			return got.Revision, got.LastAuditEventID, nil
+		})
+	if err != nil {
+		return LocalPermissionGrant{}, err
+	}
+	return out, nil
+}

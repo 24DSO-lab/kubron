@@ -1,6 +1,6 @@
-# ADR-0079: Team Resource Ownership and Visibility
+# ADR-0080: Team Resource Ownership and Visibility
 
-- Status: Accepted
+- Status: In Progress
 - Date: 2026-12-24
 - Related: ADR-0012, ADR-0037, ADR-0040, ADR-0046, ADR-0049, ADR-0053, ADR-0071
 
@@ -36,3 +36,8 @@ Durable Runs and Autonomy configuration already carry an explicit Organization o
 ## Implementation status
 
 The initial Web observation and Desktop owner-display implementation is in progress. The status must not move to Implemented until full CI, PostgreSQL-backed membership/revocation coverage, and independent security review are complete.
+
+
+## Implementation status — 2026-12-26
+
+The implementation was merged in PR #422, including live Team-membership resolution, owner-scoped Run/Step and Autonomy reads, Team-scoped Cluster controls, owner display in Desktop, and PostgreSQL membership-revocation coverage. However, the check runs on the merge commit skipped the Go build/test, PostgreSQL migration, PostgreSQL Teams E2E, Go race, and frontend test/type-check/build jobs; only selected static-analysis and browser E2E jobs completed successfully. No independent security review is recorded. Keep In Progress until those required checks run successfully and the security review is recorded. The test `TestPostgresTeamRunVisibilityReadsMembershipLiveAndKeepsOrganizationAdminScoped` exists but its PostgreSQL CI job was skipped on that merge commit.

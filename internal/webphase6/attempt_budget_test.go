@@ -32,6 +32,25 @@ func TestPlanAttemptChargeResolverUsesOnlyCommittedActionAttemptRules(t *testing
 	}
 }
 
+func TestPlanAttemptChargeResolverUsesExactActionDecisionRules(t *testing.T) {
+	rule := testAttemptBudgetRule("attempt-budget", autonomy.BudgetActionAttempts, 1)
+	req := testAttemptBudgetRequest(rule)
+	req.Plan.Payload.Policy.Version = plan.PolicyDecisionVersion
+	req.Plan.Payload.Policy.Effective = &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous}
+	req.Plan.Payload.Policy.ActionDecisions = []plan.ActionPolicyDecision{{
+		Action: req.Step.Action, Decision: string(autonomy.Autonomous),
+		Effective: &autonomy.EffectiveConstraints{Mode: autonomy.Autonomous, BudgetRules: []autonomy.BudgetRule{rule}},
+	}}
+
+	cmd, err := (planAttemptChargeResolver{}).ResolveAttemptReservation(context.Background(), req)
+	if err != nil {
+		t.Fatalf("ResolveAttemptReservation: %v", err)
+	}
+	if len(cmd.Charges) != 1 || cmd.Charges[0].Rule.ID != rule.ID {
+		t.Fatalf("resolver did not charge the exact Step Action's committed rule: %+v", cmd.Charges)
+	}
+}
+
 func TestPlanAttemptChargeResolverFailsClosedForMixedSourceRevisions(t *testing.T) {
 	policyRule := testAttemptBudgetRule("attempt-policy", autonomy.BudgetActionAttempts, 1)
 	profileRule := testAttemptBudgetRule("attempt-profile", autonomy.BudgetActionAttempts, 2)

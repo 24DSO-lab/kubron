@@ -5,11 +5,15 @@ package pgstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -92,6 +96,30 @@ func organizationRevisionFenceWriters() []fenceWriterCase {
 		}},
 		{"authorization-delegations", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {
 			_, err := tx.Exec(ctx, `UPDATE authorization_delegations SET revision=revision+1,document=jsonb_set(document,'{Revision}',to_jsonb(revision+1)) WHERE delegation_id=(SELECT delegation_id FROM authorization_delegations ORDER BY delegation_id LIMIT 1)`)
+			return err
+		}},
+		{"local-permission-grants", func(ctx context.Context, tx pgx.Tx, _ *Store, p plan.Plan, suffix string) error {
+			binding := p.Payload.Identities[0]
+			principal, err := resolvePlanPrincipalRef(ctx, tx, binding.PrincipalRef, p.Owner, binding.PrincipalRevision)
+			if err != nil || principal.Kind != identity.PrincipalService {
+				return fmt.Errorf("resolve ServicePrincipal for local permission fixture: %w", err)
+			}
+			var teamID string
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(team_id,'') FROM clusters WHERE id=$1`, binding.ClusterID).Scan(&teamID); err != nil {
+				return err
+			}
+			grant := authorization.LocalPermissionGrant{ID: "local-fence-" + suffix, Revision: 1, Principal: principal,
+				PrincipalRevision: binding.PrincipalRevision, Permission: auth.PermOperate, ClusterID: binding.ClusterID, TeamID: teamID,
+				State: authorization.LocalPermissionActive, ExpiresAt: time.Now().UTC().Add(time.Hour),
+				CreatedBy: identity.ActorRef{Kind: identity.ActorUser, ID: "initiator"}, LastMutationID: "mut-" + suffix, LastAuditEventID: "audit-" + suffix}
+			doc, err := json.Marshal(grant)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(ctx, `INSERT INTO local_permission_grants
+				(grant_id,principal_kind,principal_id,org_id,principal_team_id,principal_revision,permission,cluster_id,team_id,state,revision,document)
+				VALUES ($1,'service',$2,$3,'',$4,'operate',$5,$6,'active',1,$7::jsonb)`, grant.ID, principal.ID, principal.OrgID,
+				grant.PrincipalRevision, grant.ClusterID, grant.TeamID, string(doc))
 			return err
 		}},
 		{"principal-credentials", func(ctx context.Context, tx pgx.Tx, _ *Store, _ plan.Plan, _ string) error {

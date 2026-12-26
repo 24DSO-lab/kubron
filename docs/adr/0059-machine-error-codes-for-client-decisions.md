@@ -71,3 +71,8 @@
   покажет конверт как текст (ADR-0010 такие вызовы и так запрещает вне `src/platform/`).
 - Не проверено вне CI: разбор конверта в запущенном десктопном приложении и в `wails dev` (там другой IPC).
   Нужна ручная проверка перед релизом.
+
+
+## Implementation status (2026-12-26)
+
+The shared machine-code path is implemented: `internal/apierr` defines the stable code set and Wails envelope; `server.MapError` emits matching Web codes; the frontend normalizes Desktop envelopes and makes decisions by code. Go contract tests cover sentinel/code parity and foreign-text isolation, and frontend tests cover normalization. The remaining check is a manual smoke test in a running packaged Desktop application and `wails dev`, whose IPC path differs from the unit-test boundary. Keep this ADR In Progress until that release-level check is recorded.

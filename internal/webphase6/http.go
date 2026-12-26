@@ -17,6 +17,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/jobs"
@@ -62,6 +63,8 @@ type HTTPHandler struct {
 	plans                  parentEvidenceReader
 	autonomyService        autonomyConfigurationReader
 	autonomyServiceFactory func(autonomy.IDGenerator, autonomy.Clock) (*autonomy.Service, error)
+	localPermissionService *authorization.Service
+	localPermissionBackend authorization.LocalPermissionGrantBackend
 }
 
 type runObservationReader interface {
@@ -98,6 +101,15 @@ func NewHTTPHandler(pg *pgstore.Store, deploymentID, auditOrganizationID string,
 	h.runs, _ = pg.RunRepository()
 	h.parents, _ = pg.ParentRunRepository()
 	h.plans, _ = pg.PlanRepository()
+	localBackend := pg.AuthorizationBackend()
+	localAdmin := webLocalPermissionAdmin{access: access}
+	localService, localErr := authorization.NewService(localBackend, localBackend, pg.CriticalRecorder(), localAdmin,
+		processorTargetFactsReader{clusters: store.FromPostgres(pg).Clusters(), owners: store.NewTargetOwnership(store.FromPostgres(pg))},
+		localPermissionIdentityReader{backend: pg.IdentityBackend(), outcomes: pg.CriticalRecorder()},
+		authorization.WithLocalPermissionBackend(localBackend), authorization.WithLocalPermissionAdminAuthorizer(localAdmin))
+	if localErr == nil {
+		h.localPermissionService, h.localPermissionBackend = localService, localBackend
+	}
 	h.controlsFactory = func(ids autonomy.IDGenerator, clock autonomy.Clock) (*autonomy.ControlsService, error) {
 		return NewControlsServiceWithIDs(pg, deploymentID, auditOrganizationID, operatorIDs, ids, clock)
 	}
@@ -117,7 +129,7 @@ func (h *HTTPHandler) CriticalAuditJob(logf func(string, ...any)) *jobs.Job {
 
 func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.guard == nil || h.access == nil ||
-		(h.controls == nil && h.triggerManager == nil && h.runs == nil && h.autonomyService == nil) {
+		(h.controls == nil && h.triggerManager == nil && h.runs == nil && h.autonomyService == nil && h.localPermissionService == nil) {
 		writeAPIError(w, 503, "unavailable", "Web Runtime is not configured")
 		return
 	}
@@ -172,6 +184,14 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.mutateAutonomyConfiguration(w, r, actor)
 		} else {
 			h.getAutonomyConfiguration(w, r, actor)
+		}
+	case r.URL.Path == "/api/local-permissions" || strings.HasPrefix(r.URL.Path, "/api/local-permissions/"):
+		if h.localPermissionService == nil || h.localPermissionBackend == nil {
+			writeAPIError(w, 503, "unavailable", "local permission management is not configured")
+		} else if mutating {
+			h.mutateLocalPermission(w, r, session)
+		} else {
+			h.readLocalPermission(w, r, session)
 		}
 	case r.URL.Path == "/api/triggers/sources":
 		if mutating {

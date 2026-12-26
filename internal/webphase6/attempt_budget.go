@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 )
@@ -25,12 +26,26 @@ func (planAttemptChargeResolver) ResolveAttemptReservation(ctx context.Context, 
 	if auto == nil || p.Payload.Policy.Effective == nil || len(p.Payload.Operation.Actions) != 1 {
 		return guardrails.ReservationCommand{}, autonomy.ErrUnavailable
 	}
+	plannedAction := p.Payload.Operation.Actions[0]
+	effective := p.Payload.Policy.Effective
+	if p.Payload.Policy.Version == plan.PolicyDecisionVersion {
+		matched := false
+		for _, actionDecision := range p.Payload.Policy.ActionDecisions {
+			if actionDecision.Action == plannedAction.Action {
+				effective = actionDecision.Effective
+				matched = true
+				break
+			}
+		}
+		if !matched || effective == nil {
+			return guardrails.ReservationCommand{}, autonomy.ErrUnavailable
+		}
+	}
 	if req.Owner != p.Owner || req.Run.Owner != p.Owner || req.Run.PlanID != p.ID || req.Run.PlanDigest != p.Digest ||
 		req.Step.Owner != p.Owner || req.Step.RunID != req.Run.ID || req.Attempt.StepID != req.Step.ID ||
 		req.Step.Ordinal != 0 || req.Attempt.ID == "" {
 		return guardrails.ReservationCommand{}, autonomy.ErrInvalid
 	}
-	plannedAction := p.Payload.Operation.Actions[0]
 	if req.Step.Action != plannedAction.Action || req.Attempt.Action != plannedAction.Action ||
 		req.Step.InputDigest != plannedAction.InputDigest || req.Attempt.InputDigest != req.Step.InputDigest {
 		return guardrails.ReservationCommand{}, autonomy.ErrInvalid
@@ -53,7 +68,7 @@ func (planAttemptChargeResolver) ResolveAttemptReservation(ctx context.Context, 
 	}
 	var sourceRevision uint64
 	charges := make([]guardrails.BudgetCharge, 0)
-	for _, rule := range p.Payload.Policy.Effective.BudgetRules {
+	for _, rule := range effective.BudgetRules {
 		if rule.Dimension != autonomy.BudgetActionAttempts {
 			continue
 		}

@@ -245,7 +245,7 @@ func TestOrganizationRevisionFenceMaintenanceRekey(t *testing.T) {
 var fencedTruncateTables = []string{
 	"target_groups", "autonomy_heads", "clusters", "users", "teams", "memberships", "group_mappings",
 	"helm_repositories", "cluster_credentials", "argo_tokens", "principal_credentials", "technical_identities",
-	"identity_credential_bindings", "authorization_grants", "authorization_delegations", "trigger_sources",
+	"identity_credential_bindings", "authorization_grants", "authorization_delegations", "local_permission_grants", "trigger_sources",
 }
 
 func TestOrganizationRevisionFenceTruncateInventory(t *testing.T) {

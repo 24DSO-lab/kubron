@@ -1,6 +1,6 @@
 # ADR-0065: Начальный встроенный каталог диагностических Actions для Phase 3
 
-**Статус:** In Progress  
+- Статус: Implemented (2026-12-26)  
 **Дата:** 2026-12-04
 
 ## Контекст
@@ -40,3 +40,8 @@ Phase 3 Plan не может принимать Action definitions от клие
 - Каталог version digest включает все определения и их ограничения.
 - До реализации и подключения полного `TrustedPlanFactsResolver` создание Plan остаётся недоступным; этот ADR сам по себе не объявляет Phase 3 завершённой.
 - Новые actions добавляются только отдельными reviewed changes.
+
+
+## Статус реализации (2026-12-26)
+
+Production bootstrap встроенного каталога реализован через `actioncatalog.NewBuiltinCatalog()`; определения валидируются, канонизируются и покрыты `builtin_test.go`. Диагностический `incident.open@1` остаётся planning-only и не получает execution adapter. Позднее каталог дополнен кандидатом `kubernetes.deployment.scale@1` для Phase 5, но его отсутствие production adapter и пустой production allowlist сохранены; это не меняет первоначальную Phase 3 границу данного ADR. Встроенный каталог используется production composition; интегрированные Go/PostgreSQL/frontend проверки Phase 5 PR #385 прошли.

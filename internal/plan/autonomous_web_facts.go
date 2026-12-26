@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -29,17 +31,18 @@ type AutonomousSnapshotReader interface {
 // with no CurrentUser or session authorization dependency. The Action Grant is evaluated against
 // the Source ServicePrincipal itself; all credentials are resolved for that exact principal.
 type AutonomousWebFactsDeps struct {
-	Fence        func(context.Context, string) (uint64, error)
-	Snapshots    AutonomousSnapshotReader
-	Owners       target.OwnershipResolver
-	Identities   *identity.Service
-	Credentials  credential.PrincipalStore
-	Grants       authorization.Evaluator
-	Autonomy     WebPlanAutonomy
-	Outcomes     authorization.OutcomeReader
-	Catalog      CatalogAdapter
-	DeploymentID string
-	Clock        func() time.Time
+	Fence            func(context.Context, string) (uint64, error)
+	Snapshots        AutonomousSnapshotReader
+	Owners           target.OwnershipResolver
+	Identities       *identity.Service
+	Credentials      credential.PrincipalStore
+	Grants           authorization.Evaluator
+	LocalPermissions authorization.LocalPermissionGrantBackend
+	Autonomy         WebPlanAutonomy
+	Outcomes         authorization.OutcomeReader
+	Catalog          CatalogAdapter
+	DeploymentID     string
+	Clock            func() time.Time
 }
 
 // AutonomousWebFactsResolver resolves one exact Action for one Source ServicePrincipal. The
@@ -136,11 +139,10 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 	if err != nil || actionFacts.Execution != actioncatalog.ExecutionMutating {
 		return AutonomousPlanFacts{}, ErrForbidden
 	}
-	if len(actionFacts.RequiredLocalPermissions) != 0 {
-		// The current local-permission evaluator is session/user scoped. A ServicePrincipal
-		// Action Grant does not silently replace that independent constraint; until the existing
-		// authorization model exposes a technical-principal equivalent, this Action is denied.
-		return AutonomousPlanFacts{}, ErrForbidden
+	localPermissionRevisions, err := r.resolveLocalPermissions(ctx, executionPrincipal, identityBinding.PrincipalRevision,
+		req.Owner.OrganizationID, tid.ClusterID, clusterOwnerScope.TeamID, actionFacts.RequiredLocalPermissions, now)
+	if err != nil {
+		return AutonomousPlanFacts{}, err
 	}
 	var inputValues map[string]any
 	if err := json.Unmarshal(inputs[0].CanonicalInputs, &inputValues); err != nil || inputValues == nil {
@@ -186,6 +188,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 	}
 
 	revisions := append([]Revision(nil), identityRevisions...)
+	revisions = append(revisions, localPermissionRevisions...)
 	for i, id := range grant.GrantIDs {
 		revisions = append(revisions, Revision{Domain: "grant", Ref: id, Value: grant.GrantRevisions[i]})
 	}
@@ -318,6 +321,52 @@ func (r *AutonomousWebFactsResolver) resolveSourceExecutionIdentity(ctx context.
 		return IdentityBinding{}, identity.PrincipalRef{}, nil, authorization.GrantDecision{}, ErrForbidden
 	}
 	return binding, principal, revisions, decision, nil
+}
+
+func (r *AutonomousWebFactsResolver) resolveLocalPermissions(ctx context.Context, principal identity.PrincipalRef,
+	principalRevision uint64, orgID, clusterID, teamID string, required []string, now time.Time) ([]Revision, error) {
+	if len(required) == 0 {
+		return nil, nil
+	}
+	if r.d.LocalPermissions == nil || principal.Validate() != nil || principal.Kind != identity.PrincipalService ||
+		principal.OrgID != orgID || principal.TeamID != "" || principalRevision == 0 || !validID(clusterID) {
+		return nil, ErrForbidden
+	}
+	seen := make(map[string]bool, len(required))
+	for _, value := range required {
+		permission := auth.Permission(value)
+		if permission != auth.PermOperate || seen[value] {
+			return nil, ErrForbidden
+		}
+		seen[value] = true
+	}
+	grants, err := r.d.LocalPermissions.ListLocalPermissionGrants(ctx, principal)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	var selected []authorization.LocalPermissionGrant
+	for _, grant := range grants {
+		if grant.Permission == auth.PermOperate && grant.ClusterID == clusterID && grant.State == authorization.LocalPermissionActive {
+			selected = append(selected, grant)
+		}
+	}
+	if len(selected) != len(required) {
+		return nil, ErrForbidden
+	}
+	revisions := make([]Revision, 0, len(selected))
+	for _, grant := range selected {
+		if grant.Validate() != nil || grant.Principal != principal || grant.PrincipalRevision != principalRevision ||
+			grant.Principal.OrgID != orgID || grant.Permission != auth.PermOperate || grant.ClusterID != clusterID ||
+			grant.TeamID != teamID || grant.State != authorization.LocalPermissionActive || !grant.ExpiresAt.After(now) {
+			return nil, ErrForbidden
+		}
+		outcome, err := r.d.Outcomes.GetOutcome(ctx, orgID, grant.LastAuditEventID)
+		if err != nil || outcome.EventID != grant.LastAuditEventID || outcome.Result != audit.CriticalSucceeded || outcome.ResourceRevision != grant.Revision {
+			return nil, ErrForbidden
+		}
+		revisions = append(revisions, Revision{Domain: "local-permission", Ref: grant.ID, Value: grant.Revision})
+	}
+	return revisions, nil
 }
 
 func resolveAutonomousMapping(processing trigger.ProcessingContext) (OperationRef, []ActionInput, error) {

@@ -256,7 +256,13 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 		return CreateRunReceipt{}, mapPlanError(err)
 	}
 	effective, err := plan.EffectiveApproval(p, approvals, now)
-	if err != nil || (effective.State != plan.ApprovalNotRequired && effective.State != plan.ApprovalApproved) {
+	if err != nil {
+		return CreateRunReceipt{}, ErrUnavailable
+	}
+	if effective.State == plan.ApprovalPending {
+		return CreateRunReceipt{}, ErrApprovalPending
+	}
+	if effective.State != plan.ApprovalNotRequired && effective.State != plan.ApprovalApproved {
 		return CreateRunReceipt{}, ErrPlanMismatch
 	}
 	for _, action := range p.Payload.Operation.Actions {

@@ -1,4 +1,6 @@
 {
+  "approvalPending": "plan: approval pending",
+  "extraBodyValue": "extra body value",
   "readChildRunError": "прочитать дочерний запуск {p0}: {p1}",
   "cancelChildRunError": "отменить дочерний запуск {p0}: {p1}",
   "recoverParentRunError": "восстановить родительский запуск {p0}: {p1}",

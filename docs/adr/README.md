@@ -7,7 +7,7 @@
 - **Proposed** — предложено, не согласовано.
 - **Accepted** — архитектурно принято, реализация не начата.
 - **In Progress** — реализация начата.
-- **Implemented** — реализация завершена, проверена и интегрирована.
+- **Implemented** — реализация завершена и проверена. Если изменения входят в согласованный интеграционный PR, архитектор может отметить ADR как Implemented до merge этого PR.
 - **Rejected** — отклонено.
 - **Superseded** — заменено другим ADR (указать заменяющий ADR).
 
@@ -78,7 +78,7 @@
 | [0057](0057-autonomy-profile-versioning-and-binding.md) | Версионирование Autonomy Profiles и правила binding |
 | [0058](0058-phase-2-scope-and-exit-gates.md) | Границы Phase 2 и критерии завершения |
 | [0059](0059-machine-error-codes-for-client-decisions.md) | Машинные коды ошибок для решений клиента |
-| [0060](0059-oidc-sign-in.md) | Универсальный OIDC-вход и ядро SSO |
+| [0060](0060-oidc-sign-in.md) | Универсальный OIDC-вход и ядро SSO |
 | [0061](0061-personal-ui-settings-in-the-browser.md) | Личные настройки интерфейса хранятся в браузере |
 | [0062](0062-complete-autonomy-decision-in-plan.md) | Полный снимок Autonomy Decision в immutable Plan |
 | [0063](0063-local-user-action-authorization.md) | Явные Kubron RBAC требования для локального пользователя в Action Catalog |
@@ -95,10 +95,10 @@
 | [0074](0074-phase6-lane-d0-cross-lane-transaction-contracts.md) | Межслойные provenance, budget и rollout transaction contracts для Phase 6 Lane D0 |
 | [0075](0075-native-desktop-server-transport.md) | Native Desktop-to-Server transport: OIDC PKCE и защищённый API-клиент |
 | [0076](0076-canonical-autonomous-receipt-digest.md) | Канонический digest принятого Trigger receipt |
-| [0077](0077-autonomous-local-permissions.md) | Local permissions для Autonomous Execution: контракт выдачи, до принятия fail-closed (Proposed) |
+| [0077](0077-autonomous-local-permissions.md) | Local permissions для Autonomous Execution: Accepted, реализация Implemented |
 | [0078](0078-helm-proxy-trust-default.md) | Helm: доверять внешнему TLS-прокси по умолчанию |
 
 | [0079](0079-desktop-organization-autonomy-configuration-write.md) | Запись Organization-owned Autonomy configuration из Desktop |
 
-| [0079](0079-team-resource-ownership-and-visibility.md) | Team ownership и видимость Runs, Steps и Autonomy configuration |
+| [0080](0080-team-resource-ownership-and-visibility.md) | Team ownership и видимость Runs, Steps и Autonomy configuration |
 

@@ -1171,7 +1171,7 @@ func TestPostgresPlanCommitValidatesOwnerScopeAtPersistenceBoundary(t *testing.T
 	}
 	if err := validatePlanRevisionVector(ctx, diagnosticTx, teamOwner, p, p.Payload.CatalogVersion, func(string, string) (bool, error) {
 		return false, nil
-	}, legacyDiagnosticPlanActionValidator); err != nil {
+	}, legacyDiagnosticPlanActionValidator, nil); err != nil {
 		t.Fatalf("Team revision vector validation: %v", err)
 	}
 	_ = diagnosticTx.Rollback(ctx)
@@ -1704,7 +1704,7 @@ func TestPlanRevisionVectorRejectsUnrelatedTeamDelegationForOrganizationOwnerTar
 		t.Fatal(err)
 	}
 	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion,
-		func(string, string) (bool, error) { return false, nil }, legacyDiagnosticPlanActionValidator); !errors.Is(err, plan.ErrConflict) {
+		func(string, string) (bool, error) { return false, nil }, legacyDiagnosticPlanActionValidator, nil); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("Plan accepted unrelated Team delegation provenance: got %v, want conflict", err)
 	}
 }
@@ -1943,7 +1943,7 @@ func TestPostgresTeamPlanRevisionVectorAcceptsOrganizationAndTeamAutonomyFacts(t
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator); !errors.Is(err, plan.ErrConflict) {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator, nil); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("stale Team Policy revision after successful commit = %v, want conflict", err)
 	}
 }
@@ -2124,7 +2124,7 @@ func TestPostgresTeamPlanRevisionVectorRejectsAutonomyFactOwnedByAnotherTeam(t *
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator); !errors.Is(err, plan.ErrConflict) {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator, nil); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("foreign Team autonomy fact was accepted for Team Plan: %v", err)
 	}
 }
@@ -2146,7 +2146,7 @@ func TestPostgresTeamPlanRevisionVectorRejectsAmbiguousAutonomyFactOwner(t *test
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator); !errors.Is(err, plan.ErrConflict) {
+	if err := validatePlanRevisionVector(ctx, tx, owner, p, p.Payload.CatalogVersion, s.planActionFactsResolver, s.planActionValidator, nil); !errors.Is(err, plan.ErrConflict) {
 		t.Fatalf("ambiguous Organization/Team autonomy ID was accepted: %v", err)
 	}
 }

@@ -207,6 +207,9 @@ func (r *DispatchBoundaryRepository) commitOnce(ctx context.Context, cmd runDoma
 		return runDomain.DispatchBoundaryResult{}, r.denied(err)
 	}
 	now = now.UTC().Round(0)
+	if err = r.cfg.Plans.RevalidateTimeBoundAuthorizationTx(ctx, tx, planOwner(cmd.Owner), committed, now); err != nil {
+		return runDomain.DispatchBoundaryResult{}, r.denied(err)
+	}
 	// 8. Final rollout and Time Window checks happen only after controls, Organization,
 	// Plan, Budget, Run, Step and Attempt locks are held. The rollout advisory lock acquired
 	// by GuardDispatchTx keeps the observed revision and stop latch stable through commit.

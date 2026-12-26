@@ -1,4 +1,6 @@
 {
+  "approvalPending": "plan: approval pending",
+  "extraBodyValue": "extra body value",
   "readChildRunError": "read child {p0}: {p1}",
   "cancelChildRunError": "cancel child {p0}: {p1}",
   "recoverParentRunError": "recover parent {p0}: {p1}",

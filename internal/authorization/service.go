@@ -65,14 +65,26 @@ func WithEventIDs(gen func() (string, error)) Option {
 
 // Service — use cases grants и delegation.
 type Service struct {
-	grants     GrantBackend
-	delegs     DelegationBackend
-	rec        audit.CriticalRecorder
-	authz      AdminAuthorizer
-	owners     OwnershipResolver
-	principals IdentityStateReader
-	clock      Clock
-	newEventID func() (string, error)
+	grants           GrantBackend
+	delegs           DelegationBackend
+	rec              audit.CriticalRecorder
+	authz            AdminAuthorizer
+	owners           OwnershipResolver
+	principals       IdentityStateReader
+	clock            Clock
+	newEventID       func() (string, error)
+	localPermissions LocalPermissionGrantBackend
+	localAdmin       LocalPermissionAdminAuthorizer
+}
+
+// WithLocalPermissionBackend opts the existing authorization service into the PostgreSQL-only
+// LocalPermissionGrant contract. The file authorization backend is intentionally not changed.
+func WithLocalPermissionBackend(backend LocalPermissionGrantBackend) Option {
+	return func(s *Service) { s.localPermissions = backend }
+}
+
+func WithLocalPermissionAdminAuthorizer(authorizer LocalPermissionAdminAuthorizer) Option {
+	return func(s *Service) { s.localAdmin = authorizer }
 }
 
 // NewService собирает Service. Любая nil-зависимость — ошибка (fail closed).

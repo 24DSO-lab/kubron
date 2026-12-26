@@ -132,7 +132,6 @@ func TestPostgresTriggerKeyLookupIsTenantScoped(t *testing.T) {
 }
 
 func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *testing.T) {
-	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
 	ctx := context.Background()
 	source, actor := pgTriggerSource(t, s, "trigger-source-pending-scan", 10)
@@ -154,7 +153,7 @@ func TestPostgresTriggerPendingScannerReturnsAcceptedAndExpiredLeasesOnly(t *tes
 	if err != nil || len(pending) != 1 || pending[0].State != trigger.ReceiptAccepted {
 		t.Fatalf("accepted pending scan: %+v %v", pending, err)
 	}
-	claimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-a", 25*time.Millisecond)
+	claimed, err := backend.Claim(ctx, source.OrganizationID, source.ID, event.TriggerID, "worker-a", 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

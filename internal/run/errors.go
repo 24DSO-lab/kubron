@@ -25,4 +25,5 @@ var (
 	ErrUnavailable         = errors.New("plan: dependency unavailable")
 	ErrAuditUnavailable    = errors.New("the critical audit is unavailable")
 	ErrPlanMismatch        = errors.New("plan: invalid")
+	ErrApprovalPending     = errors.New("plan: approval pending")
 )
