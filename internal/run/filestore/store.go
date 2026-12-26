@@ -62,7 +62,7 @@ type stateDoc struct {
 	Steps    []run.StepSnapshot    `json:"steps"`
 	Attempts []run.AttemptSnapshot `json:"attempts"`
 	Creates  []createRecord        `json:"creates"`
-	Commands []commandRecord      `json:"commands"`
+	Commands []commandRecord       `json:"commands"`
 }
 type createRecord struct {
 	Owner  run.OwnerScope     `json:"owner"`
