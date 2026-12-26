@@ -1,6 +1,6 @@
 # ADR-0073: Ограничители Autonomous Execution — бюджеты, время, Kill Switch и rollout
 
-- Статус: Implemented (2026-12-26; durable Budget/Time Window/Kill Switch/Rollout infrastructure; production mutating Actions remain disabled)
+- Статус: Implemented (2026-12-26; durable Budget/Time Window/Kill Switch/Rollout infrastructure; first Web production Action `kubernetes.deployment.scale@1` enabled under the explicit canary exception below)
 - Принятие: 2026-12-14; архитектор утвердил guardrails Phase 6 в рамках PR #388. Конкретные migration/runtime choices остаются за соответствующими implementation lanes и не могут ослаблять гарантии ADR.
 - Дата: 2026-12-14
 - Область: Phase 6 — Policy-based Autonomy
@@ -22,7 +22,7 @@ Autonomous dispatch разрешён только при одновременн�
 2. Новый committed immutable Plan с точным digest и полным revision vector.
 3. Явное per-Action Autonomous decision для точных Action ID/version и target; отсутствие Policy или неизвестный факт означает Observe/deny.
 4. Действующие Kubron Grants/Delegations, tenant ownership, Execution Identity и Kubernetes RBAC.
-5. Action version включён в отдельный reviewed production execution allowlist и имеет low-risk classification, bounded target contract, preconditions, verification и recovery contract.
+5. Action version включён в отдельный reviewed production execution allowlist и имеет low-risk classification либо является единственным явно одобренным medium-risk исключением `kubernetes.deployment.scale@1` по решению ниже; в обоих случаях обязательны bounded target contract, preconditions, verification и recovery contract.
 6. Все approval requirements выполнены; Autonomous не отменяет обязательные approvals.
 7. Бюджет атомарно зарезервирован, временное окно открыто, Kill Switch не активирован.
 8. Перед dispatch SecurityGate повторно подтверждает все security-critical facts, revisions, target UID, lease/fencing и ограничения.
@@ -73,7 +73,7 @@ Autonomous dispatch разрешён только при одновременн�
 ### 5. Staged rollout
 
 1. **Observe-only:** Policy evaluator считает и сохраняет потенциальное решение/причины; Autonomous dispatch выключен. Метрики и audit не содержат секретов.
-2. **Canary:** Autonomous разрешён только для явно перечисленных exact Targets и выбранных low-risk Action versions с минимальными budgets, короткими окнами и включённым Kill Switch.
+2. **Canary:** Autonomous разрешён только для явно перечисленных exact Targets и выбранных low-risk Action versions; единственное первоначальное исключение — явно одобренный `kubernetes.deployment.scale@1` с неизменной medium-risk classification, точным Deployment UID, минимальными budgets, короткими окнами и включённым Kill Switch.
 3. **Controlled expansion:** расширение выполняется отдельной ревизией Policy/Profile и явным обновлением target allowlist/бюджетов. Каждый этап имеет измеримые критерии остановки и rollback только конфигурации, не автоматическую компенсацию Kubernetes side effects.
 4. Первая версия не использует случайное процентное распределение targets. Canary targets перечисляются явно и разрешаются в immutable target identities.
 5. Ни один этап rollout не меняет Action production allowlist автоматически. Action-specific gate остаётся отдельным обязательным решением.
@@ -106,4 +106,13 @@ Autonomous dispatch разрешён только при одновременн�
 - Потребуется authoritative versioned Kill Switch store и явная dispatch linearization boundary.
 - Потребуются deterministic time-window tests, включая DST gap/fold.
 - Конкретные SQL migrations, file persistence, indexes и retention не определяются этим ADR; их можно проектировать только после принятия semantic contract и выбора consistency boundary.
-- Любая production Action требует собственного risk/verification/recovery review; Phase 6 не разрешает kubernetes.deployment.scale@1 автоматически.
+- Любая production Action требует собственного risk/verification/recovery review; Phase 6 не включает Actions автоматически.
+
+
+### Phase 6 first production canary decision — 2026-12-26
+
+The project owner explicitly approves `kubernetes.deployment.scale@1` as the first Web production Autonomous canary and authorizes its inclusion in the immutable production allowlist. This is a narrow exception to the low-risk-only default in §1.5 and §5.2; it does **not** reclassify the Action: the catalog risk remains Medium (score 40).
+
+The exception is limited to the existing typed contract: exactly one namespace-scoped Deployment identified by the committed immutable Target Snapshot and UID; integer replica bounds 1–10; absolute delta at most 3; mandatory exact Plan approval with proposer/approver separation; exact technical Grant/Delegation and independent Kubernetes RBAC; Plan-bound execution identity and credential binding; fresh preflight; independent fresh-read verification; Critical Audit before dispatch; durable attempt budget, time window, Kill Switch and rollout/StopCriteria evidence; and no blind retry after an ambiguous outcome.
+
+The HPA check retains the point-in-time semantics documented in ADR-0043: this Action does not promise persistent replica count, rollout completion or Pod readiness, and it never disables or modifies an HPA. The canary is Web-only. Autonomous dispatch remains denied unless the complete trigger, receipt, provenance, policy, budget, controls, RBAC and atomic dispatch evidence is present and fresh. No other Medium- or High-risk Action is approved by this exception.
