@@ -1,6 +1,6 @@
 # ADR-0064: Явная модель локальной user identity в Plan
 
-- Статус: In Progress (2026-12-04; Phase 5 Lane D3 уточнение 2026-12-12)
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-12-04
 - Область: Phase 3 — Trusted Plan Facts; Phase 5 Lane D3 — Desktop technical execution identity
 - Связано: ADR-0035, ADR-0036, ADR-0037, ADR-0043, ADR-0062, ADR-0063
@@ -49,3 +49,8 @@ Phase 5 Lane D3 требует для Kubernetes mutating Action двух нез
 - Resolver и RevisionValidator обязаны отдельно проверять initiator auth/RBAC, technical principal/binding, grants/delegation и точную credential version.
 - D1 остаётся единственным источником Plan-bound Kubernetes identity и version-aware connection enforcement.
 - Этот ADR не включает Kubernetes execution adapters в production allowlist и не расширяет разрешённые mutating execution paths.
+
+
+## Статус реализации (2026-12-26)
+
+Tagged union `IdentityBinding` с вариантами `technical` и `local-user`, точная user-scoped credential version и fail-closed resolver реализованы. Phase 5 Lane D3 добавил независимые initiator и technical execution identities, opaque principal selector и общий Plan-bound resolver/client path; отдельная техническая identity не выводится из пользователя и его credentials. Реализация принята в PR #382 и интегрированной Phase 5 приёмке PR #385; полный CI на проверенном HEAD PR #385 прошёл. Пустой Desktop production execution allowlist — намеренная граница ADR-0052, а не незавершённость identity model.
