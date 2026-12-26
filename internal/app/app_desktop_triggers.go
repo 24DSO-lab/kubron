@@ -5,14 +5,13 @@ package app
 
 import (
 	"context"
-
-	"github.com/24DSO-lab/kubron/internal/auth"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"strconv"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/identity"
