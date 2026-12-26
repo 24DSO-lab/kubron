@@ -7,6 +7,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/store"
 )
@@ -100,6 +101,38 @@ func (a *App) authorizeTechnicalIdentityRead(ctx context.Context, actor identity
 		return identity.ErrForbidden
 	}
 	return nil
+}
+
+
+type TechnicalIdentityOwnerView struct {
+	Kind   string `json:"kind"`
+	OrgID  string `json:"orgId"`
+	TeamID string `json:"teamId,omitempty"`
+}
+
+// ListTechnicalIdentityOwnerScopes returns only the owner scopes the current session may administer.
+func (a *App) ListTechnicalIdentityOwnerScopes() ([]TechnicalIdentityOwnerView, error) {
+	ctx, cancel := a.planOpCtx(10 * time.Second)
+	defer cancel()
+	if a == nil || !a.sessionView || a.auth == nil || ctx.Err() != nil {
+		return nil, identity.ErrUnavailable
+	}
+	pg, ok := a.postgresStore()
+	if !ok {
+		return nil, identity.ErrUnavailable
+	}
+	user, err := a.auth.Current()
+	if err != nil || user == nil || user.Disabled || user.MustChangePassword {
+		return nil, identity.ErrForbidden
+	}
+	out := make([]TechnicalIdentityOwnerView, 0)
+	if _, err := a.auth.Check(auth.PermUsersManage); err == nil {
+		out = append(out, TechnicalIdentityOwnerView{Kind: string(identity.OwnerOrganization), OrgID: pg.OrgID()})
+	}
+	for _, teamID := range a.auth.TeamsWith(auth.PermClusterManage) {
+		out = append(out, TechnicalIdentityOwnerView{Kind: string(identity.OwnerTeam), OrgID: pg.OrgID(), TeamID: teamID})
+	}
+	return out, nil
 }
 
 // ListTechnicalIdentities lists technical principals only within the explicitly requested owner scope.
