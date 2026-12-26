@@ -84,9 +84,9 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 
 	// Desktop registers the same exact Scale Action as Web, but only after its own trusted
 	// Plan-bound client provider and immutable File-backed snapshot resolver are available.
-	// This enables the reviewed adapter without bypassing the Engine SecurityGate: autonomous
-	// Plans still require the atomic dispatch/trust/budget boundary, which Desktop does not yet
-	// compose and therefore remain durably blocked.
+	// Manual dispatch uses the File-backed controls guard and atomic Run/Budget/receipt boundary.
+	// Autonomous Plans remain blocked until the local trigger/receipt processor and complete
+	// AutonomousEvidence source are composed.
 	var desktopRegistry *production.Registry
 	if reviewer != nil {
 		clients, err := a.newDesktopPlanBoundClientProvider(graph, a.k8sMgr)
