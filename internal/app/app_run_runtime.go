@@ -55,7 +55,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		if auditErr := graph.Controls.SetAuditReader(recorder, target.LocalOrgID); auditErr != nil {
 			slog.Warn("run engine: Desktop control audit reader is unavailable; dispatch remains fail-closed", "error", auditErr)
 		}
-		controls, controlsErr := graph.Controls.NewControlsService(
+		controls, controlsErr := graph.Controls.Service(
 			desktopControlsAccess{app: a}, recorder, desktopDeploymentID, target.LocalOrgID)
 		if controlsErr != nil {
 			slog.Warn("run engine: Desktop control administration is unavailable; controls remain deny-only", "error", controlsErr)
