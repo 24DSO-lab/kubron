@@ -12,6 +12,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
+	"github.com/24DSO-lab/kubron/internal/autonomy/controlfile"
 	run "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	budgetfile "github.com/24DSO-lab/kubron/internal/run/guardrails/filestore"
@@ -106,6 +107,10 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	controls, err := controlfile.Open(filepath.Join(root, "autonomy-controls"), coord)
+	if err != nil {
+		t.Fatal(err)
+	}
 	facts := autonomy.DispatchFacts{
 		DeploymentID: "deployment-1", Organization: owner.OrganizationID, Cluster: "cluster-1",
 		ActionID: step.ActionID(), ActionVersion: step.ActionVersion(), ProfileID: "profile-1", ProfileRevision: 1,
@@ -147,6 +152,22 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	reserved, err := budgets.Reserve(context.Background(), reservationCommand)
 	if err != nil || len(reserved.Reservations) != 1 {
 		t.Fatalf("reserve Budget attempt: %+v %v", reserved, err)
+	}
+	rolloutScope := autonomy.RolloutScope{DeploymentID: facts.DeploymentID, OrganizationID: owner.OrganizationID, ClusterID: facts.Cluster}
+	rolloutConfig := autonomy.RolloutConfig{
+		Scope: rolloutScope, Stage: autonomy.RolloutCanary,
+		Actions: []autonomy.ActionRef{{ID: facts.ActionID, Version: facts.ActionVersion}},
+		Targets: []autonomy.TargetRef{facts.Target},
+		Stop: autonomy.StopCriteria{MaxFailedSteps: 1, MaxUnknownOutcomes: 1, WindowSeconds: 60},
+	}
+	if _, err := controls.RolloutStore().Apply(context.Background(), autonomy.RolloutCommand{
+		Config: rolloutConfig, ExpectedRevision: 0, Actor: autonomy.Actor{Kind: autonomy.ActorUser, ID: "operator"},
+		ReasonCode: "canary.approved", EventID: "rollout-dispatch-test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.SetRolloutStore(controls.RolloutStore()); err != nil {
+		t.Fatal(err)
 	}
 	boundary, err := NewDispatchBoundaryRepository(runs, budgets, allowFileDispatchTrust{})
 	if err != nil {
