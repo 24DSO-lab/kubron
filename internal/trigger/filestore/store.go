@@ -464,6 +464,9 @@ func (s *Store) PutSource(ctx context.Context, source trigger.Source, expectedRe
 			!source.CreatedAt.Equal(current.CreatedAt) {
 			return trigger.ErrConflict
 		}
+		if index >= 0 && current.State == trigger.SourceRevoked && source.State != trigger.SourceRevoked {
+			return trigger.ErrConflict
+		}
 		digest, digestErr := trigger.MutationDigest(source)
 		intent, intentErr := s.intents.GetIntent(locked, source.OrganizationID, auditEventID)
 		if digestErr != nil || intentErr != nil || intent.EventID != auditEventID ||
