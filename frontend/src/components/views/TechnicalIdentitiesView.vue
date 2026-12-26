@@ -39,7 +39,7 @@
         <tr v-for="item in identities" :key="item.id" :class="{ selected: selected?.id === item.id }">
           <td><button class="identity-name" type="button" @click="selectIdentity(item)">{{ item.displayName }}</button></td>
           <td>{{ kindLabel(item.kind) }}</td>
-          <td><span class="badge" :class="stateClass(item.state)">{{ t('technicalIdentities.state.' + item.state) }}</span></td>
+          <td><span class="badge" :class="stateClass(item.state)">{{ stateLabel(item.state) }}</span></td>
           <td>{{ item.revision }}</td>
           <td class="col-actions">
             <button class="btn btn-sm btn-secondary" type="button" :disabled="busyId === item.id" @click="openRename(item)">
@@ -91,7 +91,7 @@
         <tbody>
           <tr v-for="binding in bindings" :key="binding.id">
             <td>{{ clusterName(binding.clusterId) }}</td>
-            <td><span class="badge" :class="stateClass(binding.state)">{{ t('technicalIdentities.bindingState.' + binding.state) }}</span></td>
+            <td><span class="badge" :class="stateClass(binding.state)">{{ bindingStateLabel(binding.state) }}</span></td>
             <td>{{ binding.revision }}</td>
             <td class="col-actions">
               <button v-if="binding.state !== 'revoked'" class="btn btn-sm btn-danger" type="button"
@@ -206,7 +206,21 @@ const eligibleClusters = computed(() => {
 
 function ownerKey(owner: OwnerScope) { return owner.kind === 'team' ? `team:${owner.teamId}` : `organization:${owner.orgId}` }
 function ownerLabel(owner: OwnerScope) { return owner.kind === 'team' ? t('technicalIdentities.teamScope', { id: owner.teamId }) : t('technicalIdentities.organizationScope') }
-function kindLabel(kind: string) { return t(`technicalIdentities.kind.${kind}`) }
+function kindLabel(kind: string) { return kind === 'team' ? t('technicalIdentities.kind.team') : t('technicalIdentities.kind.service') }
+function stateLabel(state: string) {
+  switch (state) {
+    case 'active': return t('technicalIdentities.state.active')
+    case 'suspended': return t('technicalIdentities.state.suspended')
+    default: return t('technicalIdentities.state.revoked')
+  }
+}
+function bindingStateLabel(state: string) {
+  switch (state) {
+    case 'pending': return t('technicalIdentities.bindingState.pending')
+    case 'active': return t('technicalIdentities.bindingState.active')
+    default: return t('technicalIdentities.bindingState.revoked')
+  }
+}
 function stateClass(state: string) { return state === 'active' ? 'badge-ok' : state === 'revoked' ? 'badge-off' : 'badge-warn' }
 function identityRef(item: TechnicalIdentity): TechnicalIdentityRef {
   return { kind: item.kind, id: item.id, orgId: item.orgId, teamId: item.teamId }
