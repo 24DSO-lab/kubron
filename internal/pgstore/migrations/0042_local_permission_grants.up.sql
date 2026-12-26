@@ -57,7 +57,7 @@ CREATE TRIGGER local_permission_grants_revoke_only
 CREATE TRIGGER local_permission_grants_revision_fence
     AFTER INSERT OR UPDATE OR DELETE ON local_permission_grants FOR EACH ROW
     EXECUTE FUNCTION kubron_fence_row_change();
-CREATE TRIGGER local_permission_grants_truncate_fence
+CREATE TRIGGER local_permission_grants_revision_fence_truncate
     BEFORE TRUNCATE ON local_permission_grants FOR EACH STATEMENT
     EXECUTE FUNCTION kubron_fence_truncate();
 
