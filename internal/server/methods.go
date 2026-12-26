@@ -9,6 +9,16 @@ package server
 // или в deniedMethods (см. TestEveryAppMethodIsClassified). Каждый метод по-прежнему сам
 // проверяет права через authz.
 var allowedMethods = []string{
+	"ListTechnicalIdentityGrants",
+	"CreateTechnicalIdentityGrant",
+	"UpdateTechnicalIdentityGrant",
+	"RevokeTechnicalIdentityGrant",
+	"ListTechnicalIdentityDelegations",
+	"CreateTechnicalIdentityDelegation",
+	"UpdateTechnicalIdentityDelegation",
+	"SuspendTechnicalIdentityDelegation",
+	"ResumeTechnicalIdentityDelegation",
+	"RevokeTechnicalIdentityDelegation",
 	"IncidentOpen",
 	"IncidentRefresh",
 	"IncidentCorrelationRecompute",
