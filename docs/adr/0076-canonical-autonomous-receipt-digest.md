@@ -1,6 +1,6 @@
 # ADR-0076: Канонический digest принятого Trigger receipt
 
-- Статус: In Progress
+- Статус: Implemented
 - Дата: 2026-12-21
 - Область: Phase 6 — Trigger Ingress, Autonomous Plan и Run provenance
 - Связано: ADR-0072, ADR-0074
@@ -36,4 +36,12 @@ Digest должен быть одинаковым при повторной до
 
 ## Статус реализации (2026-12-26)
 
-Каноническая `trigger.ReceiptDigest` реализована в `internal/trigger/canonical.go`; production facts resolver записывает её в `ReceiptProvenance.Digest`. PR #415 добавил привязку digest к Plan provenance и preflight checks, PR #416 — проверки отказа при несовпадающих verifier facts и committed provenance. ADR остаётся In Progress: Lane E readiness/Phase 6 acceptance по-прежнему не закрыты, production ReceiptProcessor и Trigger ingress не включены, а окончательная transaction-bound повторная проверка authoritative receipt должна быть доказана в production composition до активации.
+**Статус: Implemented.** Канонический digest и обе authoritative verification boundaries реализованы:
+
+- `internal/trigger/canonical.go`: `trigger.ReceiptDigest` реализует domain-separated SHA-256 по принятому immutable provenance snapshot.
+- `internal/plan/autonomous_web_facts.go`: production facts resolver помещает canonical digest в `ReceiptProvenance.Digest`; Plan provenance тесты проверяют независимость ReceiptDigest от PayloadDigest.
+- `internal/pgstore/trigger.go`: `TriggerBackend.ValidateProcessingContextTx` держит Organization fence, Source/principal/receipt locks и проверяет immutable processing snapshot, mapping, fencing epoch и lease при Plan commit.
+- `internal/pgstore/autonomous_run_receipt.go`: `validateAutonomousRunReceiptTx` перечитывает authoritative receipt под `FOR SHARE`, проверяет полный source/processor provenance и повторно вычисляет `trigger.ReceiptDigest(receipt)` в той же транзакции, что Run/Step/Budget commit.
+- `internal/phase6handoff/processor.go`: проверяет digest перед handoff и связывает его с committed Plan и Run binding.
+
+Отсутствие production Action в allowlist не отменяет реализацию ADR-0076: digest — контракт provenance и integrity, а не разрешение на выполнение действия. Phase 6 live mutation acceptance остаётся отдельным gate.

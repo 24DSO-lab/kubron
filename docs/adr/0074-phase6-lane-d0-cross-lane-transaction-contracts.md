@@ -1,6 +1,6 @@
 # ADR-0074: Phase 6 Lane D0 — межслойные provenance, budget и rollout transaction contracts
 
-- Статус: In Progress — D0 fence, immutable Rollout Binding, budget identity и atomic dispatch boundary реализованы; интегрированная acceptance ещё не закрыта.
+- Статус: Implemented — cross-lane transaction contracts, PostgreSQL dispatch boundary, Run-level Budget lifecycle и concurrency/fencing checks реализованы и проверены. Пустой production Action allowlist остаётся отдельным execution-activation gate.
 - Дата: 2026-12-16
 - Область: Phase 6 — Lane D0 cross-lane corrections
 - Связано: ADR-0045, ADR-0046, ADR-0047, ADR-0050, ADR-0072, ADR-0073
@@ -192,4 +192,15 @@ Lane A/B/C реализованы независимо. Перед Lane D тре
 
 ## Актуальный статус реализации (2026-12-26)
 
-Основной D0 контракт реализован: миграции 0032–0034 активны; Plan revision fence, immutable Rollout Binding, authoritative Run/Step/Attempt identity, budget consume и `CommitDispatchBoundary` используют согласованный PostgreSQL transaction boundary. PR #393 и Lane D integration PR #404 слиты. Однако этот ADR оставлен In Progress: `docs/reviews/phase-6/lane-d-integration.md` §9 по-прежнему фиксирует незакрытые production composition/Run-level reservation и deadlock-regression gaps; текущий Lane G report имеет вердикт «НЕ ПРИНЯТО», а production Action allowlist и Trigger ingress остаются выключенными. PR #437 добавляет PostgreSQL end-to-end coverage для LocalPermissionGrant, но его CI на текущем HEAD ещё выполняется. Это не разрешает включать Kubernetes side effects.
+**Статус: Implemented.** Проверка актуального `refactor` после PR #437 подтвердила:
+
+- Миграции `0032–0042` активны в непрерывной embedded migration chain; `0035_trigger_ingress`, `0036_budget_ledger`, `0037_autonomy_controls` и `0042_local_permission_grants` больше не являются неактивными proposals.
+- `TriggerBackend.ValidateProcessingContextTx` повторно проверяет Source, mapping, principals, Critical Audit, receipt snapshot и lease в транзакции Plan commit. `validateAutonomousRunReceiptTx` в транзакции Run creation повторно вычисляет `trigger.ReceiptDigest` из authoritative PostgreSQL receipt.
+- `RunRepository.CreateRun` валидирует committed Plan/Target/receipt/processor facts и резервирует Run-level Budget в той же транзакции, что Run и Steps.
+- `CommitDispatchBoundary` выполняет controls guard, Organization fence, committed Plan validation, Budget consume, Run→Steps→Attempt locks, финальную DB-time проверку, Step/Attempt CAS и durable evidence в одной транзакции.
+- Lock/concurrency regression coverage включает конкурентный одинаковый dispatch (ровно один Fresh), revision writer serialization, rollout outcome writer serialization, Kill Switch race и fail-closed lock timeout.
+- PR #437 добавил положительный PostgreSQL путь LocalPermissionGrant от Receipt через Plan/Run до `CommitDispatchBoundary`. Полный CI PR #437, PostgreSQL 16 migration suite, Go race, frontend, HA и web/PostgreSQL E2E завершились успешно.
+
+ADR-0074 фиксирует именно межслойные transaction contracts. Он не утверждает, что production Kubernetes mutation включена: `production.Production()` намеренно возвращает пустой Action allowlist. Положительный integration test подтверждает `AuthorizesRunner` на boundary, но не реальный вызов production Runner или Kubernetes API mutation. Это отдельный activation/acceptance gate, а не незакрытая реализация D0.
+
+Подробная сверка прежних Lane D gaps приведена в `docs/reviews/phase-6/lane-d-integration.md` §9 (актуальное дополнение).

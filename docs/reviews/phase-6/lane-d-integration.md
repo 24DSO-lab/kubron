@@ -2,7 +2,7 @@
 
 Документ фиксирует то, что реально реализовано в ветке `refactor` для Lane D, точные изменения
 публичных интерфейсов, последовательность транзакции dispatch boundary с картой доказательств и
-state machine replay/ambiguous outcome. Нереализованное перечислено отдельно в разделе «Не закрыто».
+state machine replay/ambiguous outcome. Актуальный статус прежних gaps приведён в §9.
 Ничего здесь не заявляет exactly-once внешнего выполнения: гарантия — at-least-once доставка
 триггера, durable idempotency и fail-closed dispatch recovery.
 
@@ -144,21 +144,22 @@ reliable reconciliation: Step Succeeded, Run Succeeded, attempt Consumed, сло
 Run становится terminal в `AdvanceRun`; (3) Run не выходил из `unknown` после разрешения Step — добавлен предусмотренный доменом
 аудируемый recovery-переход `unknown → verifying` (только при определённых исходах всех Step).
 
-## 9. Не закрыто (честный остаток)
+## 9. Результат повторного аудита актуального refactor (2026-12-26)
 
-1. **Реальные реализации** `AutonomousFactsResolver`, `AttemptChargeResolver`, `AutonomousProcessingVerifier`, `AutonomousEvidenceSource`,
-   `DispatchTrustResolver` принадлежат Lane A/E; здесь только порты, проверки привязки и fail-closed поведение. Production Action
-   allowlist по-прежнему пуст.
-2. **Run-level reservation при создании Run** (concurrent-runs и т.п.) создаёт composition (Lane E) в транзакции создания Run; Engine
-   лишь освобождает/удерживает уже существующие. В e2e слот создаётся тестом.
-3. **e2e использует Assisted-фикстуру Plan** (seed `pgPlanFixture`) c rollout-binding: Autonomous controls boundary (Kill Switch, Rollout,
-   StopCriteria, Time Window) покрыты существующими `TestDispatchBoundary*` и не дублируются. Связка Autonomous Plan → Run через PostgreSQL
-   (`AutonomousRunService → CreateRun`) отдельным интеграционным тестом не покрыта.
-4. **Миграции:** активные 0032–0034 не менялись; proposals (Budget ledger, controls, `0035_trigger_ingress`) не активировались и не
-   перенумеровывались — тесты применяют их как и раньше. Интеграция миграций — Lane E.
-5. **Deadlock-регрессии** помимо lock timeout отдельно не исследовались; порядок блокировок следует D0.
-6. **Известная нестабильность (существует на base):** `TestContractCancelDispatchRaceIsLinear/postgres` иногда падает с
-   `seed audit intent: critical record conflict` (воспроизведено на `f54487c` без изменений этой ветки, 1 из 6 запусков).
-7. **CI evidence:** локально (Go 1.27.5, PostgreSQL 16) пройдены `go test` всех пакетов (кроме корневого Wails-пакета и `frontend`, которым нужны
-   GTK/webkit и сборка фронтенда), все 289 тестов `pgstore` с `KUBRON_REQUIRE_POSTGRES=1`, `-race` для затронутых пакетов и подмножества `pgstore`.
-   Полный `-race ./...` и CI-job'ы репозитория не запускались.
+Старый список незакрытых пунктов выше был корректен для предыдущей ревизии, но больше не описывает текущий код. После PR #437 и миграций 0035–0042:
+
+| Старый gap | Фактическое состояние в текущем коде | Проверяемое доказательство |
+|---|---|---|
+| Production Autonomous Facts/Target/Processing verifier/ReceiptProcessor/Evidence отсутствуют | Реализованы. `main.go` создаёт Plan/Run services и ReceiptProcessor при настроенных processor principals; `NewRunRuntimeComposition` собирает AutonomousEvidence при тех же доверенных зависимостях. | `cmd/kubron-server/main.go`, `internal/webphase6/dispatch.go`, `internal/webphase6/receipt_processor.go`, `internal/phase6handoff/processor.go` |
+| Run-level Budget reservation отсутствует | Резервация `runs_per_window`, `concurrent_runs`, `unique_targets`, `minimum_interval` выполняется внутри `RunRepository.CreateRun` в транзакции Run/Steps. | `internal/pgstore/run.go`, `internal/pgstore/run_budget_lifecycle.go`, `run_budget_lifecycle_test.go` |
+| Autonomous Plan → Run PostgreSQL integration отсутствует | Положительный путь с реальным Trigger receipt, production Plan/Run services, approval, LocalPermissionGrant и PostgreSQL storage покрыт. | `TestPostgresAutonomousLocalPermissionDispatchEndToEnd` |
+| Миграции Lane E не интегрированы | Миграции 0035 Trigger ingress, 0036 Budget ledger, 0037 Autonomy controls и 0042 LocalPermissionGrant входят в активную непрерывную цепочку. | `internal/pgstore/migrations/`, `internal/pgstore/migrations.go`; CI PostgreSQL 16 migration job |
+| Deadlock/concurrency regression не исследованы | Целевые race/serialization проверки добавлены: одинаковые dispatch commands, revision writers, rollout outcome writer, Kill Switch race; lock timeout fail-closed. Это покрывает зафиксированный lock order, хотя не является неограниченным randomized stress-тестом всех возможных комбинаций. | `run_dispatch_boundary_test.go`: `TestDispatchBoundaryConcurrentIdenticalCommandsYieldExactlyOneFresh`, `TestDispatchBoundarySerializesWithEveryRevisionFenceWriter`, `TestDispatchBoundarySerializesWithRolloutOutcomeWriter`, `TestDispatchBoundaryKillSwitchRaceIsConsistent`, `TestDispatchBoundaryLockTimeoutFailsClosedAndLeavesNoState` |
+
+### Оставшаяся граница
+
+Production Action allowlist намеренно пуст (`internal/run/engine/production/registry.go: Production`). Поэтому current acceptance доказывает разрешение fresh dispatch boundary (`AuthorizesRunner`), но не вызов production `Runner.Invoke` и не Kubernetes API mutation. Положительный тест вручную готовит durable Step/Attempt/Budget reservation и вызывает `CommitDispatchBoundary`; он не должен называться live mutation E2E.
+
+Trigger ingress и Inbox worker не включены безусловно: `cmd/kubron-server/main.go` регистрирует их только при настроенных processor principals и полной `AutonomousEvidence` composition. При отсутствующей конфигурации путь остаётся fail-closed и выключенным.
+
+**Вывод по Lane D:** transaction-bound contracts и Budget lifecycle реализованы; старые пункты 1–4 закрыты. Пункт о concurrency/deadlock теперь имеет целевые regression tests, но не заявляется как exhaustive stress proof. Оставшаяся production Action activation не принадлежит Lane D transaction contract и не должна удерживать ADR-0074 в `In Progress`.
