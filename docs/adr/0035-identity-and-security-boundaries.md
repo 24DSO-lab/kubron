@@ -45,3 +45,15 @@
 ## Текущее состояние
 
 Identity, credential broker, grants/delegations, Critical Audit, Organization-owned execution authorization и PostgreSQL LocalPermissionGrant реализованы. Desktop File-backed LocalPermissionGrant parity — незакрытая часть Autonomous parity (ADR-0072). Никакое отсутствие File adapter не разрешает fallback к локальному operate, пользовательским credentials или фиктивной Team/Organization.
+
+## Нормативный контракт LocalPermissionGrant
+
+LocalPermissionGrant — отдельное, независимо выдаваемое разрешение для технического execution principal; оно не является Action Grant и не выводится из роли, credentials, delegation или Kubernetes RBAC.
+
+- Первая версия: только Organization-owned ServicePrincipal, одно существующее permission operate и ровно один ClusterID. Wildcard на Team/Organization запрещён.
+- Запись фиксирует PrincipalRevision, точный owner TeamID кластера (пусто только для подтверждённого Organization-owned cluster), state, actor/audit provenance и обязательный ExpiresAt не более чем через 90 дней.
+- Допустимые transitions: create и terminal revoke. Продление — revoke + новая запись с новым ID/revision/audit; автоматического продления нет.
+- Выдаёт Organization Admin для Organization-owned cluster или Team Admin точной owner Team для Team-owned cluster. Уполномоченный issuer может revoke; Organization Admin может revoke как сужающую операцию, но не выдавать разрешение вместо Team Admin.
+- Для каждой требуемой permission/action проверяются активная identity и точная PrincipalRevision, Organization, owner cluster/Team, active state, expiry по authoritative DB time и успешный Critical Audit outcome.
+- Каждая использованная запись входит в Plan revision vector. Отзыв/изменение ownership продвигает Organization Revision Fence; dispatch и revoke имеют линейную точку относительно одного fence.
+- Эта семантика реализована в PostgreSQL/Web. Эквивалентный File/Desktop adapter ещё отсутствует; до него Desktop Autonomous dispatch fail-closed. Нельзя заменять его local operate, UserPrincipal или фиктивной Team.
