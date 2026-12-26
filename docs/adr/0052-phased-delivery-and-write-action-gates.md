@@ -367,3 +367,8 @@ This status supersedes the earlier `Phase 6 — Architecture Proposed` summary a
 The project owner authorizes and enables `kubernetes.deployment.scale@1` as the first Web production mutating Action and Autonomous canary. The immutable allowlist is built only inside the Web Plan-bound runtime from the trusted execution identity, credential-bound Kubernetes client provider and committed Target Snapshot resolver. It does not expose a generic registry constructor or a Desktop mutating path.
 
 This activation is the explicit one-Action Medium-risk canary exception recorded in ADR-0073 and ADR-0043. The Action remains Medium risk. Production Autonomous dispatch still requires every Phase 6 gate: trigger/source provenance, immutable committed Plan, per-Action Autonomous policy, exact Grants/Delegations, technical identity, independent Kubernetes RBAC, approval, durable budget, time window, Kill Switch, rollout StopCriteria, fresh SecurityGate evidence, atomic dispatch boundary and Critical Audit. Missing or stale evidence blocks dispatch. CI must pass before this activation is merged.
+
+
+## Desktop/Web product parity clarification — 2026-12-26
+
+The Phase 6 activation in PR #456 enabled the first production Scale Action only in the Web Plan-bound runtime. That was an incomplete runtime rollout, not a product decision to make Autonomous Web-only. ADR-0081 restores the original product contract: all supported features except commands must work in both Desktop and Web. Desktop must receive its own Plan-bound Scale composition only after its File-backed Phase 6 evidence and atomic dispatch boundary satisfy the same enforcement contract. The Web activation is not evidence that Desktop is ready, and Desktop must not be enabled by bypassing any gate.
