@@ -62,10 +62,8 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			DeploymentID: desktopDeploymentID, DeploymentAuditOrganizationID: target.LocalOrgID,
 		})
 		if controlsErr != nil {
-			a.controls = nil
 			slog.Warn("run engine: Desktop control administration is unavailable; controls remain deny-only", "error", controlsErr)
 		} else {
-			a.controls = controls
 			if _, reconcileErr := controls.ReconcilePendingKillSwitchDisables(context.Background(), 100); reconcileErr != nil {
 				slog.Warn("run engine: pending Desktop Kill Switch audit outcomes require recovery", "error", reconcileErr)
 			}
