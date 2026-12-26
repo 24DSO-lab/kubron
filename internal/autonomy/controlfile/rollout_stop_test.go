@@ -1,7 +1,7 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
-package filestore
+package controlfile
 
 import (
 	"testing"
@@ -20,14 +20,12 @@ func TestRolloutStopCriteriaLatchesByExactRevisionAndRollingWindow(t *testing.T)
 		Stop: autonomy.StopCriteria{MaxFailedSteps: 2, MaxUnknownOutcomes: 2, WindowSeconds: 60},
 	}
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-	doc := stateDoc{RolloutOutcomes: []rolloutOutcome{}, RolloutStops: []autonomy.RolloutStopState{}}
+	doc := document{Version: fileVersion, KillSwitches: []autonomy.KillSwitchRecord{}, KillHistory: []autonomy.KillSwitchRecord{}, Rollouts: []autonomy.RolloutRecord{}, RolloutHistory: []autonomy.RolloutRecord{}, RolloutOutcomes: []rolloutOutcome{}, RolloutStops: []autonomy.RolloutStopState{}}
 	first := rolloutOutcome{Scope: scope, Revision: 7, RunID: "run-1", StepID: "step-1", StepVersion: 4,
 		PlanDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		Outcome:    autonomy.RolloutStepFailed, RecordedAt: now.Add(-30 * time.Second)}
 	doc.RolloutOutcomes = append(doc.RolloutOutcomes, first)
-	if err := updateRolloutStopState(&doc, config, first); err != nil {
-		t.Fatal(err)
-	}
+	updateRolloutStopState(&doc, config, first)
 	if len(doc.RolloutStops) != 0 {
 		t.Fatalf("one failed step must not trip a two-step threshold: %+v", doc.RolloutStops)
 	}
@@ -35,9 +33,7 @@ func TestRolloutStopCriteriaLatchesByExactRevisionAndRollingWindow(t *testing.T)
 		PlanDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		Outcome:    autonomy.RolloutStepFailed, RecordedAt: now}
 	doc.RolloutOutcomes = append(doc.RolloutOutcomes, second)
-	if err := updateRolloutStopState(&doc, config, second); err != nil {
-		t.Fatal(err)
-	}
+	updateRolloutStopState(&doc, config, second)
 	if len(doc.RolloutStops) != 1 || !doc.RolloutStops[0].Stopped ||
 		doc.RolloutStops[0].ReasonCode != "max_failed_steps" || doc.RolloutStops[0].FailedSteps != 2 {
 		t.Fatalf("threshold should latch the exact rollout revision: %+v", doc.RolloutStops)
@@ -48,9 +44,7 @@ func TestRolloutStopCriteriaLatchesByExactRevisionAndRollingWindow(t *testing.T)
 	resolved.Outcome = autonomy.RolloutStepResolved
 	resolved.RecordedAt = now.Add(time.Second)
 	doc.RolloutOutcomes = append(doc.RolloutOutcomes, resolved)
-	if err := updateRolloutStopState(&doc, config, resolved); err != nil {
-		t.Fatal(err)
-	}
+	updateRolloutStopState(&doc, config, resolved)
 	if len(doc.RolloutStops) != 1 || !doc.RolloutStops[0].Stopped ||
 		doc.RolloutStops[0].ReasonCode != "max_failed_steps" || !doc.RolloutStops[0].At.Equal(latchedAt) {
 		t.Fatalf("later resolution must not clear a tripped stop latch: %+v", doc.RolloutStops)
@@ -76,10 +70,8 @@ func TestRolloutStopCriteriaUsesLatestStepOutcomeWithinWindow(t *testing.T) {
 	newer.RecordedAt = now.Add(-5 * time.Second)
 	current := rolloutOutcome{Scope: scope, Revision: 3, RunID: "run-2", StepID: "step-2", StepVersion: 1,
 		PlanDigest: digest, Outcome: autonomy.RolloutStepUnknown, RecordedAt: now}
-	doc := stateDoc{RolloutOutcomes: []rolloutOutcome{old, newer, current}, RolloutStops: []autonomy.RolloutStopState{}}
-	if err := updateRolloutStopState(&doc, config, current); err != nil {
-		t.Fatal(err)
-	}
+	doc := document{Version: fileVersion, KillSwitches: []autonomy.KillSwitchRecord{}, KillHistory: []autonomy.KillSwitchRecord{}, Rollouts: []autonomy.RolloutRecord{}, RolloutHistory: []autonomy.RolloutRecord{}, RolloutOutcomes: []rolloutOutcome{old, newer, current}, RolloutStops: []autonomy.RolloutStopState{}}
+	updateRolloutStopState(&doc, config, current)
 	if len(doc.RolloutStops) != 1 || doc.RolloutStops[0].ReasonCode != "max_unknown_outcomes" ||
 		doc.RolloutStops[0].FailedSteps != 0 || doc.RolloutStops[0].UnknownOutcomes != 1 {
 		t.Fatalf("only the latest outcome per Step inside the window should count: %+v", doc.RolloutStops)
