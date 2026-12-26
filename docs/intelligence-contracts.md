@@ -69,7 +69,7 @@ type SnapshotNode struct { Group, Kind, Namespace, Name string; Health string; R
 type SnapshotEdge struct { From, To string; Type, State, Reason string }                                               // From/To — Ref.Key()
 
 type Limits struct{ MaxNodes, MaxEdges, MaxDepth, MaxReads int }
-var DefaultLimits = Limits{MaxNodes: 200, MaxEdges: 600, MaxDepth: 4, MaxReads: 40} // ADR-0031 §3
+var DefaultLimits = Limits{MaxNodes: 200, MaxEdges: 600, MaxDepth: 4, MaxReads: 40} // ADR-0024 §3
 type Options struct { Limits Limits; ExpandIngress, ExpandHPA, ExpandConfigMapRefs bool } // этап 1: все флаги false
 func Build(ctx context.Context, r Reader, seed Ref, o Options) (*Graph, error) // ошибка — только программная; всё остальное в Unknown/Warnings
 ```
@@ -173,7 +173,7 @@ type TargetCollector func(ctx context.Context, r Reader, t Target, o CollectOpti
 func RegisterTarget(kind string, c TargetCollector)
 ```
 
-`runRule` запоминает текущее правило в `builder`; `builder.hypothesis` и `builder.recommend` сами проставляют `RuleID` и `RuleEpoch` (ADR-0034 §3). Хуки (D1) живут в пакете `diagnose` и могут пользоваться неэкспортируемым `builder`.
+`runRule` запоминает текущее правило в `builder`; `builder.hypothesis` и `builder.recommend` сами проставляют `RuleID` и `RuleEpoch` (ADR-0024 §3). Хуки (D1) живут в пакете `diagnose` и могут пользоваться неэкспортируемым `builder`.
 
 Коды MissingContext (D1): `metrics.unavailable` (`Params.reason`), `metrics.signal_unavailable` (`Params.signal`, `Params.reason`). Факты метрик: код `metric.<signal>`, `Source{Kind: SourceMetric, Signal: <signal>, Resource: <Pod/Node>}`, `Params`: `value`, `unit`, `window`, `agg`, при необходимости `limit` (числа — строками с фиксированной точностью).
 
@@ -271,7 +271,7 @@ type ProblemBackend interface {
 // service: AttachToProblem, DetachFromProblem, MergeProblems, CreateProblem, GetProblem, ListProblems
 ```
 
-Пределы: окно проблемы 6 ч, участников до 100, просматривается до 100 открытых проблем, автоприсоединение при уверенности кандидата `medium` и выше (ADR-0033 §6).
+Пределы: окно проблемы 6 ч, участников до 100, просматривается до 100 открытых проблем, автоприсоединение при уверенности кандидата `medium` и выше (ADR-0024 §6).
 
 ## 6. `internal/feedback` (D6) [Фаза 0]
 
@@ -290,7 +290,7 @@ type HypothesisStat struct { Ref; Confirmed, Rejected int; Precision *float64; S
 type RecommendationStat struct { Ref; Helpful, Useless int; Ratio *float64; Sample int; Trusted, PreviouslyUnhelpful bool }
 type SymptomStat struct { Code string; Closed, WithConfirmed int; Coverage *float64 }
 type CorrelationStat struct { Kind, Confidence string; Confirmed, Rejected int; Precision *float64 }
-// Добавлено D6 (ADR-0034 §5, §8; аддитивно): точность гипотез в расследованиях с источником (graph, metrics, correlation) и без него.
+// Добавлено D6 (ADR-0024 §5, §8; аддитивно): точность гипотез в расследованиях с источником (graph, metrics, correlation) и без него.
 type FeatureCounts struct { Records, Confirmed, Rejected int; Precision *float64 }
 type FeatureStat struct { Feature string; With, Without FeatureCounts }
 type Stats struct {
@@ -344,7 +344,7 @@ func (s *Service) ExportRuleStats(ctx context.Context, scope tenant.Scope) ([]by
 
 `affectedTotal` в строке списка — оценка по самому новому участнику проблемы (список не читает все расследования); в `ProblemDetailDTO` оно точное по всем участникам.
 
-Событие `problem:changed` — адресное, данные — только ID проблемы (ADR-0009: имена событий с двоеточием, как `incident:updated`; в первой версии контракта было `problem.changed`). Подробности клиент загружает RPC с повторной проверкой прав. Присоединение уведомляет новую и прежнюю проблему расследования, объединение — обе проблемы, отсоединение и создание — проблему результата; проблемы, из которых расследования вышли при создании, не уведомляются, поэтому клиент перечитывает список по событию.
+Событие `problem:changed` — адресное, данные — только ID проблемы (ADR-0039: имена событий с двоеточием, как `incident:updated`; в первой версии контракта было `problem.changed`). Подробности клиент загружает RPC с повторной проверкой прав. Присоединение уведомляет новую и прежнюю проблему расследования, объединение — обе проблемы, отсоединение и создание — проблему результата; проблемы, из которых расследования вышли при создании, не уведомляются, поэтому клиент перечитывает список по событию.
 
 ## 8. Фронтенд (D8) [Фаза 0]
 
