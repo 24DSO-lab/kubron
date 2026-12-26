@@ -412,6 +412,9 @@ func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Durati
 			t.Fatalf("seed PostgreSQL Autonomous Policy/Profile Binding: %v", err)
 		}
 	}
+	if _, err := app.NewWebRunRuntime(pg, catalog, app.RunRuntimeTuning{}); err != nil {
+		t.Fatalf("bind production Action Catalog through Web Run runtime: %v", err)
+	}
 	composition, err := NewRunRuntimeComposition(pg, "lane-g-deployment", pg.OrgID(), AutonomousCompositionDeps{
 		Catalog: catalog, Broker: broker, ExecutionIdentities: identities, ProcessorPrincipals: processorPrincipals,
 	})
@@ -717,6 +720,28 @@ func prepareAutonomousDispatch(t *testing.T, fx *autonomousPermissionFixture, ha
 		step: step, attempt: attempt, command: command, reservation: reserved.Reservations[0].Key}
 }
 
+func enableAutonomousPermissionCanary(t *testing.T, fx *autonomousPermissionFixture, committed plan.Plan) {
+	t.Helper()
+	auto := committed.Payload.Autonomous
+	if auto == nil || len(committed.Payload.Policy.Profiles) != 1 || len(committed.Payload.Operation.Actions) != 1 {
+		t.Fatal("cannot seed exact production Autonomous canary from committed Plan")
+	}
+	scope := autonomy.RolloutScope{DeploymentID: auto.DeploymentID, OrganizationID: fx.owner.OrganizationID, ClusterID: auto.Target.ClusterID}
+	config := autonomy.RolloutConfig{
+		Scope: scope, Stage: autonomy.RolloutCanary,
+		Actions: []autonomy.ActionRef{{ID: committed.Payload.Operation.Actions[0].Action.ID, Version: committed.Payload.Operation.Actions[0].Action.Version}},
+		Targets: []autonomy.TargetRef{{ClusterID: auto.Target.ClusterID, APIGroup: auto.Target.APIGroup, APIVersion: auto.Target.APIVersion,
+			Kind: auto.Target.Kind, APIResource: auto.Target.APIResource, Namespace: auto.Target.Namespace, Name: auto.Target.Name, UID: auto.Target.UID}},
+		Stop: autonomy.StopCriteria{MaxFailedSteps: 1, MaxUnknownOutcomes: 1, WindowSeconds: 600},
+	}
+	if _, err := fx.pg.AutonomyControls().Rollouts.Apply(context.Background(), autonomy.RolloutCommand{
+		Config: config, ExpectedRevision: 0, Actor: autonomy.Actor{Kind: autonomy.ActorUser, ID: "lane-g-admin"},
+		ReasonCode: "integration", EventID: "lane-g-rollout-" + committed.ID,
+	}); err != nil {
+		t.Fatalf("enable exact PostgreSQL Autonomous canary through rollout repository: %v", err)
+	}
+}
+
 func TestPostgresAutonomousLocalPermissionDispatchEndToEnd(t *testing.T) {
 	fx := newAutonomousPermissionFixture(t, time.Minute)
 	assertAutonomousFactsDiscoverLocalPermission(t, fx)
@@ -749,10 +774,14 @@ func TestPostgresAutonomousLocalPermissionDispatchEndToEnd(t *testing.T) {
 	if !foundLocalPermissionRevision {
 		t.Fatalf("committed Plan did not carry resolver-produced LocalPermission revision: %+v", committed.Payload.Revisions.Items)
 	}
+	enableAutonomousPermissionCanary(t, fx, committed)
 	setup := prepareAutonomousDispatch(t, fx, handoff)
 	before, err := fx.runRepo.GetStep(context.Background(), setup.step.Owner(), setup.stepID)
 	if err != nil || before.State() != run.StepPreconditionCheck {
 		t.Fatalf("Step must remain precondition_check until boundary commits: state=%s err=%v", before.State(), err)
+	}
+	if err := commits.ValidateForExecution(context.Background(), setup.command.Owner, setup.plan); err != nil {
+		t.Fatalf("production Plan execution revalidation before boundary: %v", err)
 	}
 	result, err := fx.boundary.CommitDispatchBoundary(context.Background(), setup.command)
 	if err != nil || !result.AuthorizesRunner() || result.Step.State() != run.StepExecuting {
@@ -765,7 +794,8 @@ func TestPostgresAutonomousLocalPermissionDispatchEndToEnd(t *testing.T) {
 			step.State(), attempt, err, attemptErr)
 	}
 	receipt, found, err := fx.boundary.ReadDispatchBoundary(context.Background(), setup.command.Owner, setup.command.CommandID)
-	if err != nil || !found || !receipt.AuthorizesRunner() || receipt.Evidence.CommandID != setup.command.CommandID {
+	if err != nil || !found || receipt.Kind != run.DispatchBoundaryReplay || receipt.Evidence.CommandID != setup.command.CommandID ||
+		receipt.Step.State() != run.StepExecuting || receipt.Evidence.BudgetOutcome != "consumed" {
 		t.Fatalf("successful Dispatch receipt missing: receipt=%+v found=%v err=%v", receipt, found, err)
 	}
 	replayedHandoff, err := fx.processor.ProcessReceipt(context.Background(), fx.processing)
@@ -834,6 +864,7 @@ func TestPostgresAutonomousLocalPermissionExpiryWhileDispatchWaitsForRunLock(t *
 	assertAutonomousFactsDiscoverLocalPermission(t, fx)
 	handoff := processAutonomousPermissionHandoff(t, fx)
 	setup := prepareAutonomousDispatch(t, fx, handoff)
+	enableAutonomousPermissionCanary(t, fx, setup.plan)
 	if !fx.localPermission.ExpiresAt.After(time.Now().UTC()) {
 		t.Fatal("LocalPermissionGrant expired before the dispatch lock race was prepared")
 	}
