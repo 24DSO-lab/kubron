@@ -332,6 +332,18 @@ func (s *Store) GetPrincipalProvenance(ctx context.Context, ref identity.Princip
 	return trigger.PrincipalProvenance{State: principal.State, AuditEventID: principal.LastAuditEventID}, nil
 }
 
+func (s *Store) verifySourceAudit(ctx context.Context, source trigger.Source) error {
+	if s == nil || s.outcomes == nil || source.Validate() != nil {
+		return trigger.ErrUnavailable
+	}
+	outcome, err := s.outcomes.GetOutcome(ctx, source.OrganizationID, source.LastAuditEventID)
+	if err != nil || outcome.EventID != source.LastAuditEventID ||
+		outcome.Result != audit.CriticalSucceeded || outcome.ResourceRevision != source.Revision {
+		return trigger.ErrUnavailable
+	}
+	return nil
+}
+
 func (s *Store) sourceByKeyLocked(ctx context.Context, keyID string) (trigger.Source, error) {
 	for _, source := range s.doc.Sources {
 		if source.KeyID != keyID {
@@ -343,9 +355,7 @@ func (s *Store) sourceByKeyLocked(ctx context.Context, keyID string) (trigger.So
 		if source.State != trigger.SourceEnabled {
 			return trigger.Source{}, trigger.ErrSourceDisabled
 		}
-		outcome, err := s.outcomes.GetOutcome(ctx, source.OrganizationID, source.LastAuditEventID)
-		if err != nil || outcome.EventID != source.LastAuditEventID ||
-			outcome.Result != audit.CriticalSucceeded || outcome.ResourceRevision != source.Revision {
+		if err := s.verifySourceAudit(ctx, source); err != nil {
 			return trigger.Source{}, trigger.ErrSourceDisabled
 		}
 		principal, err := s.GetPrincipalProvenance(ctx, source.Principal)
@@ -376,7 +386,7 @@ func (s *Store) GetSourceForManagement(ctx context.Context, orgID, sourceID stri
 	err = s.with(ctx, func(locked context.Context) error {
 		for _, source := range s.doc.Sources {
 			if source.OrganizationID == orgID && source.ID == sourceID {
-				if source.Validate() != nil {
+				if err := s.verifySourceAudit(locked, source); err != nil {
 					return trigger.ErrUnavailable
 				}
 				out, err = cloneSource(source)
@@ -397,6 +407,9 @@ func (s *Store) ListSources(ctx context.Context, orgID string) (out []trigger.So
 		for _, source := range s.doc.Sources {
 			if source.OrganizationID != orgID {
 				continue
+			}
+			if err := s.verifySourceAudit(ctx, source); err != nil {
+				return trigger.ErrUnavailable
 			}
 			cloned, cloneErr := cloneSource(source)
 			if cloneErr != nil {
@@ -446,6 +459,11 @@ func (s *Store) PutSource(ctx context.Context, source trigger.Source, expectedRe
 			intent.Action != "trigger.source.put" || intent.ResourceType != "trigger_source" ||
 			intent.ResourceID != source.ID || intent.ExpectedRevision != expectedRevision {
 			return trigger.ErrInvalid
+		}
+		if index >= 0 {
+			if err := s.verifySourceAudit(locked, current); err != nil {
+				return trigger.ErrUnavailable
+			}
 		}
 		if source.State == trigger.SourceEnabled {
 			principal, principalErr := s.GetPrincipalProvenance(locked, source.Principal)
