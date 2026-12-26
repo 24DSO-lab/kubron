@@ -19,7 +19,7 @@ type controlTestOutcomeReader struct {
 	pending []audit.CriticalIntent
 }
 
-func (r controlTestOutcomeReader) GetOutcome(_ context.Context, _, eventID string) (audit.CriticalOutcome, error) {
+func (r *controlTestOutcomeReader) GetOutcome(_ context.Context, _, eventID string) (audit.CriticalOutcome, error) {
 	outcome, ok := r.outcomes[eventID]
 	if !ok {
 		return audit.CriticalOutcome{}, audit.ErrCriticalNotFound
@@ -27,7 +27,7 @@ func (r controlTestOutcomeReader) GetOutcome(_ context.Context, _, eventID strin
 	return outcome, nil
 }
 
-func (r controlTestOutcomeReader) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
+func (r *controlTestOutcomeReader) ListPending(context.Context, string, int) ([]audit.CriticalIntent, error) {
 	return r.pending, nil
 }
 
@@ -42,7 +42,7 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := store.ControlsReader()
-	outcomes := controlTestOutcomeReader{outcomes: map[string]audit.CriticalOutcome{}}
+	outcomes := &controlTestOutcomeReader{outcomes: map[string]audit.CriticalOutcome{}}
 	if err := store.SetAuditReader(outcomes, "org-1"); err != nil {
 		t.Fatal(err)
 	}
