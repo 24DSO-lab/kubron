@@ -112,12 +112,16 @@ func openRepositories(root string, sealer *credential.Sealer, processLock *filep
 		_ = runs.Close()
 		return nil, err
 	}
-	controls, err := controlfile.Open(filepath.Join(root, "autonomy-controls"), coord)
+	controls, err := controlfile.OpenWithJournal(filepath.Join(root, "autonomy-controls"), root, coord)
 	if err != nil {
 		_ = runs.Close()
 		return nil, err
 	}
-	if err := runs.SetRolloutStore(controls.RolloutStore()); err != nil {
+	if err := runs.SetStepOutcomeHook(controls); err != nil {
+		_ = runs.Close()
+		return nil, err
+	}
+	if err := runs.SetStopStateReader(controls); err != nil {
 		_ = runs.Close()
 		return nil, err
 	}
