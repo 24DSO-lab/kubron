@@ -15,24 +15,24 @@ import (
 
 // AuthorizationGrantView intentionally omits mutation and Critical Audit event identifiers.
 type AuthorizationGrantView struct {
-	ID                string                       `json:"id"`
-	Principal         identity.PrincipalRef        `json:"principal"`
-	PrincipalRevision uint64                       `json:"principalRevision"`
+	ID                string                          `json:"id"`
+	Principal         identity.PrincipalRef           `json:"principal"`
+	PrincipalRevision uint64                          `json:"principalRevision"`
 	Actions           []authorization.OperationAction `json:"actions"`
-	Targets           authorization.TargetScope   `json:"targets"`
-	Constraints       authorization.ConstraintSet `json:"constraints"`
-	State             string                       `json:"state"`
-	Revision          uint64                       `json:"revision"`
-	ExpiresAt         time.Time                    `json:"expiresAt"`
-	CreatedBy         identity.ActorRef            `json:"createdBy"`
+	Targets           authorization.TargetScope       `json:"targets"`
+	Constraints       authorization.ConstraintSet     `json:"constraints"`
+	State             string                          `json:"state"`
+	Revision          uint64                          `json:"revision"`
+	ExpiresAt         time.Time                       `json:"expiresAt"`
+	CreatedBy         identity.ActorRef               `json:"createdBy"`
 }
 
 // AuthorizationDelegationView intentionally omits mutation and Critical Audit event identifiers.
 type AuthorizationDelegationView struct {
 	ID                string                       `json:"id"`
-	OrgID             string                       `json:"orgId"`
-	OwnerTeamID       string                       `json:"ownerTeamId"`
-	ServicePrincipal  identity.PrincipalRef        `json:"servicePrincipal"`
+	OrgID             string                          `json:"orgId"`
+	OwnerTeamID       string                          `json:"ownerTeamId"`
+	ServicePrincipal  identity.PrincipalRef           `json:"servicePrincipal"`
 	PrincipalRevision uint64                       `json:"principalRevision"`
 	Actions           []authorization.OperationAction `json:"actions"`
 	Targets           authorization.TargetScope   `json:"targets"`
