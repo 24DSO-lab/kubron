@@ -159,7 +159,8 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 			return run.ErrLeaseLost
 		}
 		stopped := false
-		if binding, hasBinding := step.RolloutBinding(); hasBinding {
+		binding, hasRolloutBinding := step.RolloutBinding()
+		if hasRolloutBinding {
 			if binding.Validate() != nil || binding.Scope.DeploymentID != cmd.Facts.DeploymentID ||
 				binding.Scope.OrganizationID != cmd.Facts.Organization || binding.Scope.ClusterID != cmd.Facts.Cluster ||
 				binding.Action.ID != cmd.Facts.ActionID || binding.Action.Version != cmd.Facts.ActionVersion ||
@@ -174,8 +175,6 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 			if stopErr != nil || stopped {
 				return run.ErrDispatchDenied
 			}
-		} else if cmd.Autonomous {
-			return run.ErrDispatchDenied
 		}
 		evidence, err := r.trust.ValidateDispatch(locked, cmd, now, stopped)
 		if err != nil {
@@ -185,8 +184,9 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 			return run.ErrDispatchDenied
 		}
 		if cmd.ExpectedControls != nil {
-			if (cmd.Autonomous && evidence.ControlsProof.RolloutRevision == 0) ||
-			(!cmd.Autonomous && evidence.ControlsProof.RolloutRevision != 0) || len(evidence.ControlsProof.Switches) == 0 {
+			if len(evidence.ControlsProof.Switches) == 0 ||
+				(hasRolloutBinding && evidence.ControlsProof.RolloutRevision != binding.Revision) ||
+				(!hasRolloutBinding && evidence.ControlsProof.RolloutRevision != 0) {
 				return run.ErrDispatchDenied
 			}
 			seenControlScopes := make(map[string]bool, len(evidence.ControlsProof.Switches))
