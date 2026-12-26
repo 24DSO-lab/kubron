@@ -398,12 +398,12 @@ func validateDoc(d stateDoc) error {
 			return run.ErrUnavailable
 		}
 		switch {
-		case rec.Run != nil && rec.Step == nil && rec.Lease == nil:
+		case rec.Run != nil && rec.Step == nil && rec.Lease == nil && rec.Dispatch == nil:
 			r, err := run.RestoreRun(*rec.Run)
 			if err != nil || !r.Owner().Equal(rec.Owner) {
 				return run.ErrUnavailable
 			}
-		case rec.Step != nil && rec.Run == nil && rec.Lease == nil:
+		case rec.Step != nil && rec.Run == nil && rec.Lease == nil && rec.Dispatch == nil:
 			st, err := run.RestoreStep(*rec.Step)
 			if err != nil || !st.Owner().Equal(rec.Owner) {
 				return run.ErrUnavailable
