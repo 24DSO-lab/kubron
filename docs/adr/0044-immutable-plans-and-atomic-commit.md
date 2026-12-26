@@ -29,3 +29,12 @@ Approval привязывается к точному Plan digest, Target Snapsh
 ## Совместимость
 
 Старые immutable Plans могут читаться по своей schema/digest version. Они не получают новые permissions или новые способы исполнения только за счёт обновления приложения.
+
+## Revision Fence coverage and locking
+
+Revision vector records the exact revisions for Target Group, Action Catalog, Autonomy Policy/Profile/Binding, Identity, CredentialBinding, Credential, Grant and Delegation. Other facts that affect evaluation — Organization/Team/User/Membership/group mapping and Cluster ownership — are covered by the owner domain's common fence. A missing source or a writer that cannot prove fence participation blocks Plan Commit.
+
+- Web/PostgreSQL: every relevant writer acquires the Organization fence for update and changes the domain record plus fence in the same transaction. Database row triggers provide a second line of defence for direct SQL and maintenance paths; statement-level TRUNCATE guards prevent bypassing row triggers. CommitPlan acquires the Organization fence FOR UPDATE, validates the complete vector and immutable target snapshot, then writes Plan and idempotency receipt in the same transaction. Final execution dispatch acquires the fence in share mode and retains it through the boundary commit.
+- Desktop/File: all relevant domain writers and Plan Commit use the same per-store Revision Coordinator under the exclusive process lock. Durable journal/atomic replacement is the linearization boundary. A separately created coordinator or uncoordinated writer invalidates the guarantee and must fail closed.
+- The fence is intentionally coarse-grained. It may reject unrelated concurrent commits within one Organization, but it prevents phantom changes and TOCTOU. It is not a substitute for individual domain revisions or per-side-effect revalidation.
+- PostgreSQL and File guarantees are intentionally different: PostgreSQL supports HA transactions; File supports one process only. Neither backend creates a distributed transaction with Kubernetes.
