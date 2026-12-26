@@ -113,7 +113,7 @@ func (w webIdentityAdminAuthorizer) authorizeDelegationOwner(ctx context.Context
 
 func (w webIdentityAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context, actor identity.ActorRef, ownerTeamID string, action authorization.AdminAction) error {
 	switch action {
-	case authorization.AdminDelegationCreate, authorization.AdminDelegationUpdate, authorization.AdminDelegationSuspend, authorization.AdminDelegationRevoke:
+	case authorization.AdminDelegationCreate, authorization.AdminDelegationUpdate, authorization.AdminDelegationSuspend, authorization.AdminDelegationResume, authorization.AdminDelegationRevoke:
 	default:
 		return identity.ErrForbidden
 	}
