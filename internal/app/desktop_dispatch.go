@@ -14,6 +14,7 @@ import (
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
 
@@ -90,7 +91,7 @@ type desktopDispatchBoundaryTrust struct {
 	deploymentID string
 }
 
-var _ runDomain.DispatchTrust = desktopDispatchBoundaryTrust{}
+var _ runfile.DispatchTrust = desktopDispatchBoundaryTrust{}
 
 func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, _ time.Time, stopState autonomy.RolloutStopState) (runDomain.DispatchEvidence, error) {
 	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil || r.graph.Runs == nil || r.revalidator == nil ||
