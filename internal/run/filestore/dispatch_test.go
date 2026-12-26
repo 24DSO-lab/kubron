@@ -5,6 +5,7 @@ package filestore
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -100,7 +101,7 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	budgets, err := budgetfile.Open(root+"/budgets", coord, budgetfile.Options{JournalRoot: root})
+	budgets, err := budgetfile.Open(filepath.Join(root, "budgets"), coord, budgetfile.Options{JournalRoot: root})
 	if err != nil {
 		t.Fatal(err)
 	}
