@@ -94,19 +94,7 @@ export default defineConfig(({ mode }) => {
     // Разработка веб-версии: `npm run dev:web` + запущенный kubron-server на 127.0.0.1:8080.
     // Host и Origin остаются адресом dev-сервера, поэтому проверка Origin на бэкенде проходит.
     server: isWeb ? { proxy: { '/api': { target: 'http://127.0.0.1:8080', ws: true } } } : undefined,
-    optimizeDeps: {
-      include: ['monaco-editor'],
-    },
     build: {
-      rollupOptions: {
-        output: {
-          manualChunks(id: string) {
-            if (id.includes('monaco-editor')) {
-              return 'monaco';
-            }
-          },
-        },
-      },
       assetsInlineLimit: 0,
     },
   }

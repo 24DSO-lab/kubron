@@ -51,6 +51,7 @@ import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import 'monaco-editor'
 import { useMonacoTheme } from '../../composables/useMonacoTheme'
 import * as monaco from 'monaco-editor/editor/editor.api'
+import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 import { useI18n } from 'vue-i18n'
 import { errorText } from '../../composables/errorText'
 import { useNotifications } from '../../composables/useNotifications'
@@ -59,6 +60,10 @@ import { Perm } from '../../types/auth'
 import { askConfirm } from '../../resources/confirm'
 import type { YamlTab } from '../../composables/useTabbedPanel'
 import { callApp } from '../../platform/api'
+
+if (typeof window !== 'undefined' && !(window as unknown as Record<string, unknown>).MonacoEnvironment) {
+  ;(window as unknown as Record<string, unknown>).MonacoEnvironment = { getWorker: () => new editorWorker() }
+}
 
 const monacoTheme = useMonacoTheme(n => monaco.editor.setTheme(n))
 const props = defineProps<{ tab: YamlTab; active: boolean }>()

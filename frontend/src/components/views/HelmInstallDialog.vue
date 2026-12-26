@@ -137,10 +137,10 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
-import MonacoEditor from '../resource/MonacoEditor.vue'
-import MonacoReadonly from '../resource/MonacoReadonly.vue'
+const MonacoEditor = defineAsyncComponent(() => import('../resource/MonacoEditor.vue'))
+const MonacoReadonly = defineAsyncComponent(() => import('../resource/MonacoReadonly.vue'))
 import { callApp } from '../../resources/wails'
 import { cancelHelmOp, emptyHelmProgressSummary, helmOps, helmPhaseLabel, runHelmOp } from '../../composables/useHelmOps'
 import { useK8s } from '../../composables/useK8s'

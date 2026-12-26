@@ -24,9 +24,9 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
-import MonacoReadonly from '../MonacoReadonly.vue'
+const MonacoReadonly = defineAsyncComponent(() => import('../MonacoReadonly.vue'))
 import { loadHelmContent } from '../../../resources/helmContent'
 import { errorText } from '../../../composables/errorText'
 import { itemName, itemNs } from '../../../resources/utils'

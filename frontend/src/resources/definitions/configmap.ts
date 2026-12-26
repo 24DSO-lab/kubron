@@ -1,11 +1,12 @@
 // Copyright 2026 The Kubron Authors
 // SPDX-License-Identifier: Apache-2.0
 
+import { defineAsyncComponent } from 'vue'
 import { defineResource } from '../types'
 import type { k8s } from '../../../wailsjs/go/models'
 import { callApp } from '../wails'
 import { flatNameCol, flatNsCol, ageCol, controlledByProp, managedByProp } from './common'
-import ConfigMapDataSection from '../../components/resource/sections/ConfigMapDataSection.vue'
+const ConfigMapDataSection = defineAsyncComponent(() => import('../../components/resource/sections/ConfigMapDataSection.vue'))
 
 export const configMap = defineResource<k8s.ConfigMapInfo, k8s.ConfigMapInfo>({
   id: 'configmap',
