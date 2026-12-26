@@ -214,6 +214,18 @@ var exactPermission = map[string]Permission{
 	"ReadinessGet":     PermRead,
 	"ReadinessCompare": PermRead,
 	"ReadinessExport":  PermRead,
+	// Technical identity administration uses a session-scoped owner check after this coarse permission gate.
+	"ListTechnicalIdentityOwnerScopes":         PermClusterManage,
+	"ListTechnicalIdentities":                  PermClusterManage,
+	"GetTechnicalIdentity":                     PermClusterManage,
+	"CreateTechnicalIdentity":                  PermClusterManage,
+	"UpdateTechnicalIdentityDisplayName":       PermClusterManage,
+	"SuspendTechnicalIdentity":                 PermClusterManage,
+	"ResumeTechnicalIdentity":                  PermClusterManage,
+	"RevokeTechnicalIdentity":                  PermClusterManage,
+	"ListTechnicalIdentityBindings":            PermClusterManage,
+	"AssignTechnicalIdentityCredentialBinding": PermClusterManage,
+	"RevokeTechnicalIdentityCredentialBinding": PermClusterManage,
 }
 
 // Глаголы, по которым метод считается изменяющим: слабое право чтения для них недопустимо.

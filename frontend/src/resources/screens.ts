@@ -101,6 +101,11 @@ export const screens: ScreenDefinition[] = [
     sidebar: { slot: 'bottom', label: 'nav.users', requires: 'users.manage' },
   },
   {
+    view: 'technical-identities',
+    component: defineAsyncComponent(() => import('../components/views/TechnicalIdentitiesView.vue')),
+    sidebar: { slot: 'bottom', label: 'nav.technicalIdentities', requires: 'identity.admin' },
+  },
+  {
     view: 'audit',
     component: defineAsyncComponent(() => import('../components/views/AuditView.vue')),
     sidebar: { slot: 'bottom', label: 'nav.audit', requires: 'audit.read' },

@@ -152,7 +152,7 @@ export interface ScreenDefinition {
     label: string
     icon?: string
     testid?: string
-    requires?: 'teams' | 'users.manage' | 'audit.read'
+    requires?: 'teams' | 'users.manage' | 'audit.read' | 'identity.admin'
   }
 }
 

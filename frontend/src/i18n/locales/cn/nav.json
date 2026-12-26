@@ -34,6 +34,7 @@
     "baseline": "配置基线"
   },
   "teams": "团队",
+  "technicalIdentities": "技术身份",
   "incidents": "事件",
   "server": "Kubron Server"
 }

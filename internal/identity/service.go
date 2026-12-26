@@ -43,6 +43,7 @@ import (
 type AdminAction string
 
 const (
+	AdminRead             AdminAction = "read"
 	AdminCreate           AdminAction = "create"
 	AdminUpdate           AdminAction = "update"
 	AdminSuspend          AdminAction = "suspend"
