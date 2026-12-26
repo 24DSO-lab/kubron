@@ -253,10 +253,6 @@ func (s *Store) writeInitial(doc stateDoc) error {
 	return nil
 }
 
-func (s *Store) write(ctx context.Context, doc stateDoc) error {
-	return s.writeWithChanges(ctx, doc, nil)
-}
-
 func (s *Store) writeWithChanges(ctx context.Context, doc stateDoc, extra []filejournal.Change) error {
 	if s == nil || s.journal == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil {
 		return run.ErrUnavailable
