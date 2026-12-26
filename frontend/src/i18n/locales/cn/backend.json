@@ -1,4 +1,6 @@
 {
+  "approvalPending": "plan: approval pending",
+  "extraBodyValue": "extra body value",
   "readChildRunError": "读取子运行 {p0}：{p1}",
   "cancelChildRunError": "取消子运行 {p0}：{p1}",
   "recoverParentRunError": "恢复父运行 {p0}：{p1}",

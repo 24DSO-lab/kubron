@@ -58,7 +58,9 @@ func (b *AuthorizationBackend) CreateLocalPermissionGrant(ctx context.Context, i
 	var expiryValid bool
 	if err := tx.QueryRow(ctx, `SELECT $1::timestamptz > clock_timestamp() AND $1::timestamptz <= clock_timestamp() + interval '90 days'`, in.ExpiresAt).Scan(&expiryValid); err != nil || !expiryValid {
 		_ = tx.Rollback(context.Background())
-		if err != nil { return authorization.LocalPermissionGrant{}, authorization.ErrUnavailable }
+		if err != nil {
+			return authorization.LocalPermissionGrant{}, authorization.ErrUnavailable
+		}
 		return authorization.LocalPermissionGrant{}, authorization.ErrInvalid
 	}
 	var valid bool

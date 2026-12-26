@@ -214,6 +214,9 @@ func (r *PlanRepository) validateAutonomousLocalPermissionsTx(ctx context.Contex
 		}
 	}
 	if len(localVector) != len(required) {
+		if len(localVector) < len(required) {
+			return plan.ErrForbidden
+		}
 		return plan.ErrConflict
 	}
 	if len(required) == 0 {
