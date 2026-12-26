@@ -16,7 +16,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
-	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
 
 func TestConcurrentReservationsNeverExceedLimit(t *testing.T) {
@@ -505,11 +504,7 @@ func TestPrepareDispatchConsumeIsCallerOwnedAndJournalRecoverable(t *testing.T) 
 		if prepareErr != nil {
 			return prepareErr
 		}
-		journal, openErr := filejournal.Open(root)
-		if openErr != nil {
-			return openErr
-		}
-		return journal.Apply([]filejournal.Change{change})
+		return store.journal.Apply([]filejournal.Change{change})
 	})
 	if err != nil || len(refs) != 1 {
 		t.Fatalf("atomic preparation: refs=%v err=%v", refs, err)
