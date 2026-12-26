@@ -65,6 +65,7 @@ describe('navigation: пункты меню и реестр', () => {
       ['incidents', null],
       ['server', null],
       ['users', 'users.manage'],
+      ['technical-identities', 'identity.admin'],
       ['audit', 'audit.read'],
     ])
     expect(screens.find(s => s.view === 'incidents')?.sidebar?.testid).toBe('nav-incidents')
