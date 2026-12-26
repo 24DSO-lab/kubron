@@ -24,6 +24,9 @@ type desktopDispatchTrustResolver struct {
 	deploymentID string
 	guard        *autonomy.DispatchGuard
 	identities   *planidentity.Resolver
+	rolloutStops interface {
+		StopState(context.Context, autonomy.RolloutScope, uint64) (autonomy.RolloutStopState, error)
+	}
 }
 
 var _ engine.DispatchTrustResolver = desktopDispatchTrustResolver{}
