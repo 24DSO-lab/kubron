@@ -5,6 +5,8 @@ package app
 
 import (
 	"context"
+
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -47,7 +49,7 @@ func (a desktopTriggerSourceAccess) AuthorizeTriggerSourceMutation(ctx context.C
 	if a.app == nil || actor.Kind != identity.ActorUser || organizationID != target.LocalOrgID {
 		return autonomy.ErrForbidden
 	}
-	return (desktopControlsAccess{app: a.app}).authorize(ctx, autonomy.Actor{Kind: autonomy.ActorUser, ID: actor.ID})
+	return desktopControlsAccess(a).authorize(ctx, autonomy.Actor{Kind: autonomy.ActorUser, ID: actor.ID})
 }
 
 func (a *App) desktopTriggerStore() (*triggerfile.Store, audit.CriticalRecorder, error) {
@@ -99,6 +101,9 @@ func desktopTriggerSourceView(source trigger.Source) DesktopTriggerSource {
 }
 
 func (a *App) ListTriggerSources(ctx context.Context) ([]DesktopTriggerSource, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return nil, err
+	}
 	actor, err := a.autonomyActor()
 	if err != nil {
 		return nil, trigger.ErrUnauthenticated
@@ -122,6 +127,9 @@ func (a *App) ListTriggerSources(ctx context.Context) ([]DesktopTriggerSource, e
 }
 
 func (a *App) ReadTriggerSource(ctx context.Context, sourceID string) (DesktopTriggerSource, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopTriggerSource{}, err
+	}
 	actor, err := a.autonomyActor()
 	if err != nil {
 		return DesktopTriggerSource{}, trigger.ErrUnauthenticated
@@ -145,6 +153,9 @@ func (a *App) ReadTriggerSource(ctx context.Context, sourceID string) (DesktopTr
 // mutation IDs, audit IDs, revision and timestamps are generated here.
 func (a *App) SetTriggerSource(ctx context.Context, input DesktopTriggerSource,
 	expectedRevision uint64) (DesktopTriggerSource, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopTriggerSource{}, err
+	}
 	actor, err := a.autonomyActor()
 	if err != nil {
 		return DesktopTriggerSource{}, trigger.ErrUnauthenticated
