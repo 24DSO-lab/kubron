@@ -5,6 +5,8 @@ package app
 
 import (
 	"context"
+
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -86,6 +88,9 @@ func (a *App) desktopControlsFacade() (*controlfile.Facade, error) {
 // The actor is always derived from the active Desktop session, never from the request.
 func (a *App) SetSafetySwitch(ctx context.Context, scope autonomy.KillSwitchScope, active bool,
 	expectedRevision uint64, reasonCode string) (DesktopSafetySwitch, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopSafetySwitch{}, err
+	}
 	actor, err := a.autonomyActor()
 	if err != nil {
 		return DesktopSafetySwitch{}, err
@@ -104,6 +109,9 @@ func (a *App) SetSafetySwitch(ctx context.Context, scope autonomy.KillSwitchScop
 // SetReleaseGuard changes the exact local Rollout configuration through Critical Audit and CAS.
 func (a *App) SetReleaseGuard(ctx context.Context, config autonomy.RolloutConfig,
 	expectedRevision uint64, reasonCode string) (DesktopReleaseGuard, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopReleaseGuard{}, err
+	}
 	actor, err := a.autonomyActor()
 	if err != nil {
 		return DesktopReleaseGuard{}, err
@@ -120,6 +128,9 @@ func (a *App) SetReleaseGuard(ctx context.Context, config autonomy.RolloutConfig
 }
 
 func (a *App) ReadSafetySwitch(ctx context.Context, scope autonomy.KillSwitchScope) (DesktopSafetySwitch, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopSafetySwitch{}, err
+	}
 	actor, err := a.autonomyActor()
 	if err != nil {
 		return DesktopSafetySwitch{}, err
@@ -136,6 +147,9 @@ func (a *App) ReadSafetySwitch(ctx context.Context, scope autonomy.KillSwitchSco
 }
 
 func (a *App) ReadReleaseGuard(ctx context.Context, scope autonomy.RolloutScope) (DesktopReleaseGuard, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopReleaseGuard{}, err
+	}
 	actor, err := a.autonomyActor()
 	if err != nil {
 		return DesktopReleaseGuard{}, err
