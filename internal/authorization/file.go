@@ -68,8 +68,8 @@ type FileBackend struct {
 }
 
 var (
-	_ GrantBackend      = (*FileBackend)(nil)
-	_ DelegationBackend = (*FileBackend)(nil)
+	_ GrantBackend                = (*FileBackend)(nil)
+	_ DelegationBackend           = (*FileBackend)(nil)
 	_ LocalPermissionGrantBackend = (*FileBackend)(nil)
 )
 
@@ -960,7 +960,7 @@ func decodeSnapshot(data []byte) (*snapshot, error) {
 		g := Grant{
 			ID: d.ID, Principal: fromPrincipalDTO(d.Principal), Actions: fromActionsDTO(d.Actions),
 			Targets: fromScopeDTO(d.Targets), Constraints: c, State: GrantState(d.State), Revision: d.Revision,
-			ExpiresAt: d.ExpiresAt, CreatedBy: identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
+			ExpiresAt: d.ExpiresAt, CreatedBy:      identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
 			LastMutationID: d.LastMutationID, LastAuditEventID: d.LastAuditEventID,
 		}.Canonical()
 		if err := g.Validate(); err != nil {
