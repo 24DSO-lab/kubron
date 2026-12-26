@@ -138,3 +138,8 @@ The architect approved a narrowly scoped clarification to §§2 and 6 for v1:
 8. The strengthened cross-check between Source principal provenance and the exact Plan IdentityBinding is encoded in Autonomous provenance schema version 3. A Plan using the earlier version is not accepted under this clarified execution-identity contract.
 
 This clarification supersedes the earlier blanket statement in §2.4 and §6.4 that the Source principal cannot be the Execution Identity. It does not change the independent Processor role or any dispatch-time gate.
+
+
+## Desktop parity decision — 2026-12-26
+
+ADR-0081 supersedes §1.1–1.2 and §8 only to the extent those clauses exclude Desktop-local trusted triggers and Desktop-local Autonomous execution. The server-side trigger authentication, receipt semantics, Plan provenance, deduplication, replay protection, Action mapping restrictions and fail-closed requirements in this ADR remain mandatory for Web. Desktop implements the same semantic contract using its local trusted source boundary and durable File graph; it does not forward local events to a Kubron Server and does not create a second Run Engine. Desktop-local event sources remain restricted to registered, typed sources and cannot use arbitrary scripts, commands, credentials or Action selection.
