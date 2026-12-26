@@ -187,7 +187,7 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopened, err := Open(root, root, coord, principals, auditLog)
+	reopened, err := Open(root, root, coord, principals, auditLog, auditLog)
 	if err != nil {
 		t.Fatalf("reopen trigger File store: %v", err)
 	}
