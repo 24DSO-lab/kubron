@@ -126,21 +126,16 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			})
 			identities := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
 				store.NewTargetOwnership(a.store), a.planGrantEvaluator)
-			guard, guardErr := autonomy.NewDispatchGuard(desktopDeploymentID, graph.Controls.ControlsReader())
-			if guardErr == nil {
-				boundaryTrust := desktopDispatchBoundaryTrust{
-					graph: graph, revalidator: revalidator, identities: identities, guard: guard, deploymentID: desktopDeploymentID,
-				}
-				boundary, boundaryErr := runfile.NewDispatchBoundaryRepository(graph.Runs, graph.Budgets, boundaryTrust)
-				if boundaryErr == nil {
-					deps.Boundary = boundary
-					deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, identities: identities}
-					deps.Budget = desktopManualBudget{}
-				} else {
-					slog.Warn("run engine: Desktop atomic dispatch boundary unavailable; dispatch remains fail-closed", "error", boundaryErr)
-				}
+			boundaryTrust := desktopDispatchBoundaryTrust{
+				graph: graph, revalidator: revalidator, identities: identities, deploymentID: desktopDeploymentID,
+			}
+			boundary, boundaryErr := runfile.NewDispatchBoundaryRepository(graph.Runs, graph.Budgets, boundaryTrust)
+			if boundaryErr == nil {
+				deps.Boundary = boundary
+				deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, identities: identities}
+				deps.Budget = desktopManualBudget{}
 			} else {
-				slog.Warn("run engine: Desktop controls guard unavailable; dispatch remains fail-closed", "error", guardErr)
+				slog.Warn("run engine: Desktop atomic dispatch boundary unavailable; dispatch remains fail-closed", "error", boundaryErr)
 			}
 		} else {
 			slog.Warn("run engine: Desktop catalog version unavailable for dispatch trust; dispatch remains fail-closed", "error", catalogErr)
