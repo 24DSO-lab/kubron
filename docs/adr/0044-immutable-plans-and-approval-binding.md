@@ -1,6 +1,6 @@
 # ADR-0044: Immutable Plans и привязка Approval
 
-- Статус: принято (ретроспективная фиксация согласованной модели)
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-11-28
 - Связано: ADR-0035…0038, ADR-0040…0043; Execution Identity & Durable Operations Design; Executable Platform Architecture Specification
 

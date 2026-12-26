@@ -1,6 +1,6 @@
 # ADR-0042: Autonomy Policy, иерархия ограничений и Profiles
 
-- Статус: принято (ретроспективная фиксация ранее согласованной модели)
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-11-28
 - Связано: ADR-0012, ADR-0035, ADR-0037, ADR-0039…0041; Kubron Platform Architecture Roadmap; Executable Platform Architecture Specification
 

@@ -1,6 +1,6 @@
 # ADR-0049: Ownership и runtime semantics расписаний
 
-- Статус: принято (ретроспективная фиксация явно согласованных решений)
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-11-28
 - Связано: ADR-0012, ADR-0016, ADR-0026, ADR-0035…0038, ADR-0040, ADR-0046…0048; Execution Identity & Durable Operations Design
 

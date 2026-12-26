@@ -1,6 +1,6 @@
 # ADR-0020: Защита HTTP-слоя kubron-server
 
-- Статус: принято
+- Статус: реализовано (2026-12-26)
 - Дата: 2026-11-05 (оформлен ретроспективно; заголовки, token bucket и ограничение попыток — 0.4.0; allowlist Host — не позднее 1.0.0, см. CHANGELOG.md)
 - Связано: ADR-0004, ADR-0016, `docs/http-security.md`, `docs/security-review.md`, `frontend/e2e/web-csp.spec.ts`
 

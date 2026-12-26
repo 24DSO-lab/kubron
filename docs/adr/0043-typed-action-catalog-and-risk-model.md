@@ -1,6 +1,6 @@
 # ADR-0043: Typed Operation/Action Catalog и модель риска
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-11-28
 - Связано: ADR-0024…0027, ADR-0039…0042; Kubron Platform Architecture Roadmap; Executable Platform Architecture Specification
 
