@@ -1071,7 +1071,7 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 	if err := c.Validate(); err != nil {
 		return run.TransitionStepReceipt{}, err
 	}
-	return transact(s, ctx, func(d *stateDoc) (run.TransitionStepReceipt, bool, error) {
+	return transactWithContext(s, ctx, func(locked context.Context, d *stateDoc) (run.TransitionStepReceipt, bool, error) {
 		if rec := findCommand(d, c.Owner, "transition_step", c.CommandID); rec != nil {
 			if e := replayCheck(rec, c.CommandDigest); e != nil {
 				return run.TransitionStepReceipt{}, false, e
