@@ -191,4 +191,8 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	if err != nil || !found || recovered.Kind != run.DispatchBoundaryReplay || recovered.Step.State() != run.StepExecuting {
 		t.Fatalf("receipt recovery after reopen: result=%+v found=%v err=%v", recovered, found, err)
 	}
+	recoveredBudget, err := reopenedBudgets.Get(context.Background(), []guardrails.ReservationKey{reserved.Reservations[0].Key})
+	if err != nil || len(recoveredBudget.Reservations) != 1 || recoveredBudget.Reservations[0].State != guardrails.ReservationConsumed || !recoveredBudget.Reservations[0].Charged {
+		t.Fatalf("Budget recovery after reopen: %+v %v", recoveredBudget, err)
+	}
 }
