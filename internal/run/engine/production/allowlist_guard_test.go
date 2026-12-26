@@ -11,15 +11,15 @@ import (
 	"testing"
 )
 
-// Phase 5 keeps production Scale disabled: the production allowlist is empty and the only
-// constructor that can enable Scale is never referenced by non-test code outside this package.
+// The bare registry template remains empty. The only production call site allowed to build the
+// Scale entry is the Web Plan-bound runtime, after trusted identity/client composition.
 func TestProductionAllowlistStaysEmpty(t *testing.T) {
 	if n := Production().Len(); n != 0 {
 		t.Fatalf("production allowlist has %d entries, want 0", n)
 	}
 }
 
-func TestScaleRegistryIsReferencedOnlyByTests(t *testing.T) {
+func TestScaleRegistryIsReferencedOnlyByWebPlanBoundComposition(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	var offenders []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -41,7 +41,8 @@ func TestScaleRegistryIsReferencedOnlyByTests(t *testing.T) {
 		if readErr != nil {
 			return readErr
 		}
-		if strings.Contains(string(raw), "ScaleRegistry(") {
+		if strings.Contains(string(raw), "ScaleRegistry(") &&
+			!strings.HasSuffix(filepath.ToSlash(path), "/internal/app/web_run_identity.go") {
 			offenders = append(offenders, path)
 		}
 		return nil

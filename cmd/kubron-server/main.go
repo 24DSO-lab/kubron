@@ -185,7 +185,8 @@ func main() {
 	app.StartUserRefresh(ctx, core, userRefreshEvery) // другие реплики меняют пользователей и роли
 	defer app.OnShutdown(core)(context.Background())
 	// Durable Run Engine (ADR-0046/0047): воркеры принадлежат процессу, не HTTP-запросу и не сессии.
-	// Реплики делят общие аренды в PostgreSQL; allowlist Фазы 4 пуст, поэтому воркер простаивает.
+	// Реплики делят общие аренды в PostgreSQL. Web runtime строит точный Scale allowlist из
+	// Plan-bound identity/client dependencies; Autonomous дополнительно требует Phase 6 evidence.
 	// Ошибка старта — отказ запуска до приёма трафика: частично поднятого сервера не бывает.
 	if pgStore != nil {
 		dispatchComposition, err = webphase6.NewRunRuntimeComposition(pgStore, cfg.DeploymentID, cfg.DeploymentAuditOrganizationID,

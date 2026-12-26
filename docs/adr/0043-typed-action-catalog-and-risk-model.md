@@ -150,3 +150,10 @@ The candidate is narrowly scoped and has a measurable postcondition, which makes
 ### 5. Registry invariant
 
 The production registry and SecurityGate must both fail closed. An Action absent from the explicit allowlist, an unknown version, a catalog-known Action without an adapter, or an adapter whose contract does not match the Plan is denied before dispatch. Test-only registry constructors and adapters must not be reachable from production composition. No dynamic plugin loading or runtime registration path is introduced.
+
+
+## Phase 6 production allowlist decision — 2026-12-26
+
+The project owner approves `kubernetes.deployment.scale@1` as the first Web production execution Action and the first Autonomous canary, subject to the narrow exception and all enforcement gates recorded in ADR-0073. Its catalog classification remains **Medium** (score 40); the risk is not relabeled to Low. The Phase 5 freeze above remains historically accurate: it did not approve this Action for Phase 5. This Phase 6 decision authorizes only the existing exact typed contract and does not approve restart, rollback, eviction, generic apply/patch/delete, additional targets or other Actions.
+
+Production registration is constructed only by the Web Plan-bound runtime after it has created the trusted Plan identity resolver, credential-bound client provider and immutable Target Snapshot resolver. Desktop and non-Plan-bound runtime compositions remain without mutating Actions. The existing HPA point-in-time limitation, exact UID verification, bounded replica inputs, approval, RBAC, Critical Audit, Unknown/no-blind-retry semantics and all ADR-0073 Phase 6 gates remain mandatory.

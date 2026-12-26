@@ -70,7 +70,8 @@ func (r webWorkerAuthorizationOwners) ResolveTargetFacts(ctx context.Context, re
 }
 
 // NewWebPlanBoundRunRuntime composes the production Web Worker with the same trusted identity
-// and credential services used by the broker. The production execution allowlist remains empty.
+// and credential services used by the broker. Web production composition enables the exact
+// Plan-bound Scale adapter; Autonomous dispatch still requires the complete Phase 6 evidence gates.
 func NewWebPlanBoundRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, broker *credential.Service,
 	identities *identity.Service, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	return NewWebPlanBoundRunRuntimeWithComposition(pg, catalog, broker, identities, tuning, RunRuntimeComposition{})
@@ -83,7 +84,7 @@ func NewWebPlanBoundRunRuntimeWithComposition(pg *pgstore.Store, catalog *action
 	if pg == nil || catalog == nil || broker == nil || identities == nil {
 		return nil, errors.New("run engine runtime: PostgreSQL, catalog, credential broker and identity service are required")
 	}
-	return newWebPlanBoundRunRuntimeWithComposition(pg, catalog, broker, identities, production.Production(), tuning, composition)
+	return newWebPlanBoundRunRuntimeWithComposition(pg, catalog, broker, identities, nil, tuning, composition)
 }
 
 type webPlanBoundCredentialBroker interface {
@@ -121,7 +122,7 @@ func newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg *pgstore.Store, 
 	broker webPlanBoundCredentialBroker, identities *identity.Service, registry *production.Registry,
 	manager planidentity.PlanConnectionManager, recorder audit.CriticalRecorder,
 	wrapReviewer func(engineReviewer) engineReviewer, tuning RunRuntimeTuning, composition RunRuntimeComposition) (*RunRuntime, error) {
-	if pg == nil || catalog == nil || broker == nil || identities == nil || registry == nil || manager == nil || recorder == nil {
+	if pg == nil || catalog == nil || broker == nil || identities == nil || manager == nil || recorder == nil {
 		return nil, errors.New("run engine runtime: a required production dependency is missing")
 	}
 	if err := bindPostgresPlanCatalog(pg, catalog); err != nil {
@@ -165,6 +166,15 @@ func newWebPlanBoundRunRuntimeWithCompositionAndDependencies(pg *pgstore.Store, 
 		dispatchTrust = composition.TrustFactory(resolver)
 	}
 	clients := planidentity.NewClientProvider(manager, broker, trusted)
+	// A nil registry is reserved for the exported production composition. Build the immutable
+	// allowlist only after the trusted Plan-bound client provider and snapshot resolver exist.
+	// Package-private tests may still inject an isolated registry explicitly.
+	if registry == nil {
+		registry, err = production.ScaleRegistry(clients, webWorkerSnapshots{pg: pg})
+		if err != nil {
+			return nil, err
+		}
+	}
 	reviewer := engineReviewer(planidentity.NewRBACReviewer(committedPlans{plans: plans}, resolver, clients))
 	if wrapReviewer != nil {
 		reviewer = wrapReviewer(reviewer)

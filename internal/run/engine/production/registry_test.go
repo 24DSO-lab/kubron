@@ -52,7 +52,7 @@ func (okCatalog) Resolve(_ context.Context, ref plan.ActionRef) (engine.ActionCo
 func TestProductionRegistryIsEmptyAndFailsClosed(t *testing.T) {
 	r := production.Production()
 	if r.Len() != 0 {
-		t.Fatalf("Phase 4 production allowlist must be empty, has %d entries", r.Len())
+		t.Fatalf("empty registry template must have no entries, has %d", r.Len())
 	}
 	ref := plan.ActionRef{ID: "pod.list", Version: 1}
 	if r.Allowed(ref) {
@@ -125,10 +125,9 @@ func TestRegistryHasNoMutators(t *testing.T) {
 	}
 }
 
-// TestNewRegistryIsNotUsedByProductionCode proves that no non-test file in the module can
-// build a non-empty registry, i.e. a test adapter or Scale enablement constructor cannot be
-// reached from production composition or configuration. Only package production itself and
-// _test.go files may call NewRegistry, use Entry, or call ScaleRegistry.
+// TestNewRegistryIsNotUsedByProductionCode proves that no non-test file can construct arbitrary
+// registries or inject test adapters. The sole exception is ScaleRegistry in the Web Plan-bound
+// runtime, where its dependencies are built from the trusted resolver and immutable snapshots.
 func TestNewRegistryIsNotUsedByProductionCode(t *testing.T) {
 	root := moduleRoot(t)
 	fset := token.NewFileSet()
@@ -165,8 +164,11 @@ func TestNewRegistryIsNotUsedByProductionCode(t *testing.T) {
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == importName && (sel.Sel.Name == "NewRegistry" || sel.Sel.Name == "Entry" || sel.Sel.Name == "ScaleRegistry") {
-					t.Errorf("%s uses production.%s: production code may only use production.Production()", path, sel.Sel.Name)
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == importName {
+					if sel.Sel.Name == "NewRegistry" || sel.Sel.Name == "Entry" ||
+						(sel.Sel.Name == "ScaleRegistry" && !strings.HasSuffix(filepath.ToSlash(path), "/internal/app/web_run_identity.go")) {
+						t.Errorf("%s uses production.%s outside the approved Web Plan-bound composition", path, sel.Sel.Name)
+					}
 				}
 			}
 			return true
@@ -243,13 +245,13 @@ func TestScaleRegistryCreatesWithValidDependencies(t *testing.T) {
 	}
 }
 
-func TestProductionAllowlistRemainsEmptyAndExcludesScale(t *testing.T) {
+func TestEmptyRegistryTemplateRemainsFailClosed(t *testing.T) {
 	r := production.Production()
 	if r.Len() != 0 {
-		t.Fatalf("Phase 4 production allowlist must be empty, has %d entries", r.Len())
+		t.Fatalf("empty registry template must have no entries, has %d", r.Len())
 	}
 	if r.Allowed(plan.ActionRef{ID: "kubernetes.deployment.scale", Version: 1}) {
-		t.Fatal("kubernetes.deployment.scale@1 must not be in the production allowlist")
+		t.Fatal("bare registry template must not allow Scale without Plan-bound dependencies")
 	}
 }
 
