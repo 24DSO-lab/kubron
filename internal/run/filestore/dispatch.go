@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	run "github.com/24DSO-lab/kubron/internal/run"
@@ -41,7 +42,8 @@ type DispatchBoundaryRepository struct {
 var _ run.AtomicDispatchBoundaryRepository = (*DispatchBoundaryRepository)(nil)
 
 func NewDispatchBoundaryRepository(runs *Store, budgets *budgetfile.Store, trust DispatchTrust) (*DispatchBoundaryRepository, error) {
-	if runs == nil || runs.coord == nil || runs.journal == nil || budgets == nil || trust == nil {
+	if runs == nil || runs.coord == nil || runs.journal == nil || budgets == nil || trust == nil ||
+		filepath.Clean(budgets.JournalRoot()) != filepath.Clean(runs.root) {
 		return nil, run.ErrUnavailable
 	}
 	return &DispatchBoundaryRepository{runs: runs, budgets: budgets, trust: trust}, nil
