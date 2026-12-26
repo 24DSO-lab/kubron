@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -445,5 +446,34 @@ func TestTargetGroupBudgetRequiresTrustedEvidence(t *testing.T) {
 	// Denied attempts consumed nothing: the second slot is still free.
 	if _, err := store.Reserve(context.Background(), groupScopedCommand(t, "run-second")); err != nil {
 		t.Fatalf("budget was charged by a denied command: %v", err)
+	}
+}
+
+
+func TestSharedDataRootJournalPersistsBudgetLedger(t *testing.T) {
+	root := t.TempDir()
+	coord, err := revisioncoord.OpenFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "budgets")
+	opts := Options{JournalRoot: root}
+	store, err := Open(dir, coord, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := command(t, "run-shared-journal", autonomy.BudgetActionAttempts, 1, autonomy.BudgetWindowFixed, time.Now().UTC())
+	cmd.KeyBase.StepID, cmd.KeyBase.AttemptID = "step-shared", "attempt-shared"
+	receipt, err := store.Reserve(context.Background(), cmd)
+	if err != nil || len(receipt.Reservations) != 1 {
+		t.Fatalf("reserve through shared journal: %+v %v", receipt, err)
+	}
+	reopened, err := Open(dir, coord, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reopened.Get(context.Background(), []guardrails.ReservationKey{receipt.Reservations[0].Key})
+	if err != nil || len(got.Reservations) != 1 || got.Reservations[0].ID != receipt.Reservations[0].ID {
+		t.Fatalf("shared-journal state did not survive reopen: %+v %v", got, err)
 	}
 }
