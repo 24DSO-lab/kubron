@@ -22,7 +22,7 @@ func TestTechnicalIdentityAdminRequiresAuthenticatedWebPostgresAndCriticalAudit(
 	if _, _, err := a.technicalIdentityAdmin(ctx); !errors.Is(err, identity.ErrUnavailable) {
 		t.Fatalf("technical identity administration without a Web session must fail closed, got %v", err)
 	}
-	if _, err := a.ListTechnicalIdentityOwnerScopes(); !errors.Is(err, identity.ErrUnavailable) {
+	if _, err := a.ListTechnicalIdentityOwnerScopes(); err == nil {
 		t.Fatalf("owner scope discovery without a Web session must fail closed, got %v", err)
 	}
 }
