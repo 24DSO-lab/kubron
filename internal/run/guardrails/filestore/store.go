@@ -74,11 +74,19 @@ func Open(dir string, coord *revisioncoord.Coordinator, options Options) (*Store
 	_ = now // injected clock is carried by commands; the adapter never samples wall time itself.
 	s := &Store{path: filepath.Join(dir, fileName), coord: coord, fs: fs, writer: atomicfile.Writer{FS: fs}}
 	if options.JournalRoot != "" {
-		journal, err := filejournal.Open(options.JournalRoot)
+		journalRoot, err := filepath.Abs(options.JournalRoot)
 		if err != nil {
 			return nil, guardrails.ErrUnavailable
 		}
-		rel, err := filepath.Rel(options.JournalRoot, s.path)
+		statePath, err := filepath.Abs(s.path)
+		if err != nil {
+			return nil, guardrails.ErrUnavailable
+		}
+		journal, err := filejournal.Open(journalRoot)
+		if err != nil {
+			return nil, guardrails.ErrUnavailable
+		}
+		rel, err := filepath.Rel(journalRoot, statePath)
 		if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return nil, guardrails.ErrUnavailable
 		}
