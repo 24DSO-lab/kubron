@@ -831,7 +831,7 @@ type fileDoc struct {
 	Version          int                  `json:"version"`
 	Grants           []grantDTO           `json:"grants"`
 	Delegations      []delegationDTO      `json:"delegations"`
-	LocalPermissions []localPermissionDTO `json:"local_permissions,omitempty"`
+	LocalPermissions []localPermissionDTO `json:"local_permissions"`
 }
 
 func toPrincipalDTO(r identity.PrincipalRef) principalDTO {
