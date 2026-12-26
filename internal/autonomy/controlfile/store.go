@@ -154,6 +154,39 @@ func (s *Store) RolloutStore() autonomy.RolloutStore {
 	return &Rollouts{store: s}
 }
 
+// NewControlsService keeps the concrete File stores behind the Autonomy package boundary.
+// Callers supply only the session-bound access policy and Critical Audit recorder.
+func (s *Store) NewControlsService(access autonomy.ControlsAccess, recorder audit.CriticalRecorder,
+	deploymentID, auditOrganizationID string) (*autonomy.ControlsService, error) {
+	if s == nil || access == nil || recorder == nil {
+		return nil, autonomy.ErrUnavailable
+	}
+	return autonomy.NewControlsService(autonomy.ControlsDeps{
+		KillSwitches: s.KillSwitchStore(), Rollouts: s.RolloutStore(), Access: access, Audit: recorder,
+		DeploymentID: deploymentID, DeploymentAuditOrganizationID: auditOrganizationID,
+	})
+}
+
+// EvaluateDispatchControls resolves the complete local controls snapshot and evaluates it
+// against the expected proof. The caller must hold the shared revision fence.
+func (s *Store) EvaluateDispatchControls(ctx context.Context, facts autonomy.DispatchFacts,
+	expected *autonomy.ControlsProof) (autonomy.ControlsProof, error) {
+	if s == nil || s.coord == nil || !s.coord.Held(ctx) {
+		return autonomy.ControlsProof{}, autonomy.ErrUnavailable
+	}
+	scopes, err := facts.KillScopes()
+	if err != nil {
+		return autonomy.ControlsProof{}, err
+	}
+	rolloutScope := autonomy.RolloutScope{DeploymentID: facts.DeploymentID,
+		OrganizationID: facts.Organization, ClusterID: facts.Cluster}
+	snapshot, err := s.ControlsReader().Observe(ctx, scopes, rolloutScope)
+	if err != nil {
+		return autonomy.ControlsProof{}, err
+	}
+	return autonomy.EvaluateDispatchControls(facts, snapshot, expected)
+}
+
 func (s *Store) ControlsReader() autonomy.ControlsReader {
 	if s == nil {
 		return nil
@@ -701,7 +734,7 @@ func (r *Rollouts) Apply(ctx context.Context, cmd autonomy.RolloutCommand) (out 
 			}
 		}
 		if cur.Revision != cmd.ExpectedRevision || cur.Revision == ^uint64(0) {
-			return autonomy.ErrInvalid
+			return autonomy.ErrConflict
 		}
 		out = autonomy.RolloutRecord{
 			Config: cmd.Config.Canonical(), Revision: cur.Revision + 1, Actor: cmd.Actor,
