@@ -53,6 +53,7 @@ type Store struct {
 	closed        bool
 	mu            sync.Mutex
 	poisoned      bool
+	rollouts      autonomy.RolloutStore
 }
 
 type stateDoc struct {
