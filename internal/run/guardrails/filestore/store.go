@@ -204,7 +204,7 @@ func (s *Store) Reserve(ctx context.Context, cmd guardrails.ReservationCommand) 
 // returned change in the same filejournal.Apply as the Run/Step/Attempt and receipt changes.
 // This method never writes independently; a crash is recovered by the shared data-root journal.
 func (s *Store) PrepareDispatchConsume(ctx context.Context, keys []guardrails.ReservationKey, at time.Time, evidenceRef string) (filejournal.Change, []string, error) {
-	if s == nil || ctx == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil ||
+	if s == nil || ctx == nil || s.coord == nil || s.journal == nil || s.journalPath == "" || s.coord.RequireHeld(ctx) != nil ||
 		len(keys) == 0 || at.IsZero() || evidenceRef == "" {
 		return filejournal.Change{}, nil, guardrails.ErrInvalid
 	}
