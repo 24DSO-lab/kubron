@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
+
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/store"
 )
@@ -113,6 +115,9 @@ type TechnicalIdentityOwnerView struct {
 
 // ListTechnicalIdentityOwnerScopes returns only the owner scopes the current session may administer.
 func (a *App) ListTechnicalIdentityOwnerScopes() ([]TechnicalIdentityOwnerView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return nil, err
+	}
 	ctx, cancel := a.planOpCtx(10 * time.Second)
 	defer cancel()
 	if a == nil || !a.sessionView || a.auth == nil || ctx.Err() != nil {
@@ -141,6 +146,9 @@ func (a *App) ListTechnicalIdentityOwnerScopes() ([]TechnicalIdentityOwnerView, 
 
 // ListTechnicalIdentities lists technical principals only within the explicitly requested owner scope.
 func (a *App) ListTechnicalIdentities(owner identity.OwnerScope) ([]TechnicalIdentityView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return nil, err
+	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
@@ -163,6 +171,9 @@ func (a *App) ListTechnicalIdentities(owner identity.OwnerScope) ([]TechnicalIde
 
 // GetTechnicalIdentity resolves one principal after deriving and authorizing its owner from the reference.
 func (a *App) GetTechnicalIdentity(ref identity.PrincipalRef) (TechnicalIdentityView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return TechnicalIdentityView{}, err
+	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
@@ -181,6 +192,9 @@ func (a *App) GetTechnicalIdentity(ref identity.PrincipalRef) (TechnicalIdentity
 
 // CreateTechnicalIdentity creates a TeamPrincipal or ServicePrincipal. It does not create credentials or grants.
 func (a *App) CreateTechnicalIdentity(kind, orgID, teamID, displayName, mutationID string) (TechnicalIdentityView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return TechnicalIdentityView{}, err
+	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
@@ -199,6 +213,9 @@ func (a *App) CreateTechnicalIdentity(kind, orgID, teamID, displayName, mutation
 
 // UpdateTechnicalIdentityDisplayName uses the expected revision and mutation ID for an audited CAS update.
 func (a *App) UpdateTechnicalIdentityDisplayName(ref identity.PrincipalRef, expectedRevision uint64, displayName, mutationID string) (TechnicalIdentityView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return TechnicalIdentityView{}, err
+	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
@@ -228,6 +245,9 @@ func (a *App) transitionTechnicalIdentity(ref identity.PrincipalRef, expectedRev
 
 // SuspendTechnicalIdentity suspends a principal using revision-checked, audited state transition.
 func (a *App) SuspendTechnicalIdentity(ref identity.PrincipalRef, expectedRevision uint64, mutationID string) (TechnicalIdentityView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return TechnicalIdentityView{}, err
+	}
 	return a.transitionTechnicalIdentity(ref, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.TransitionRequest) (identity.Identity, error) {
 		return svc.Suspend(ctx, req)
 	})
@@ -235,6 +255,9 @@ func (a *App) SuspendTechnicalIdentity(ref identity.PrincipalRef, expectedRevisi
 
 // ResumeTechnicalIdentity resumes a suspended principal using revision-checked, audited state transition.
 func (a *App) ResumeTechnicalIdentity(ref identity.PrincipalRef, expectedRevision uint64, mutationID string) (TechnicalIdentityView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return TechnicalIdentityView{}, err
+	}
 	return a.transitionTechnicalIdentity(ref, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.TransitionRequest) (identity.Identity, error) {
 		return svc.Resume(ctx, req)
 	})
@@ -242,6 +265,9 @@ func (a *App) ResumeTechnicalIdentity(ref identity.PrincipalRef, expectedRevisio
 
 // RevokeTechnicalIdentity permanently revokes a principal using revision-checked, audited state transition.
 func (a *App) RevokeTechnicalIdentity(ref identity.PrincipalRef, expectedRevision uint64, mutationID string) (TechnicalIdentityView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return TechnicalIdentityView{}, err
+	}
 	return a.transitionTechnicalIdentity(ref, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.TransitionRequest) (identity.Identity, error) {
 		return svc.Revoke(ctx, req)
 	})
@@ -249,6 +275,9 @@ func (a *App) RevokeTechnicalIdentity(ref identity.PrincipalRef, expectedRevisio
 
 // ListTechnicalIdentityBindings lists logical cluster assignments; it never exposes credential material.
 func (a *App) ListTechnicalIdentityBindings(ref identity.PrincipalRef) ([]TechnicalIdentityBindingView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return nil, err
+	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
@@ -271,6 +300,9 @@ func (a *App) ListTechnicalIdentityBindings(ref identity.PrincipalRef) ([]Techni
 
 // AssignTechnicalIdentityCredentialBinding creates a pending principal-to-cluster assignment without storing credentials.
 func (a *App) AssignTechnicalIdentityCredentialBinding(ref identity.PrincipalRef, clusterID, mutationID string) (TechnicalIdentityBindingView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return TechnicalIdentityBindingView{}, err
+	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
@@ -302,6 +334,9 @@ func (a *App) transitionTechnicalIdentityBinding(ref identity.PrincipalRef, clus
 
 // RevokeTechnicalIdentityCredentialBinding permanently revokes a principal-to-cluster assignment.
 func (a *App) RevokeTechnicalIdentityCredentialBinding(ref identity.PrincipalRef, clusterID string, expectedRevision uint64, mutationID string) (TechnicalIdentityBindingView, error) {
+	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+		return TechnicalIdentityBindingView{}, err
+	}
 	return a.transitionTechnicalIdentityBinding(ref, clusterID, expectedRevision, mutationID, func(ctx context.Context, svc *identity.Service, req identity.BindingTransitionRequest) (identity.CredentialBinding, error) {
 		return svc.RevokeBinding(ctx, req)
 	})
