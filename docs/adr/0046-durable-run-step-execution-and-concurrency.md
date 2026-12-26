@@ -1,6 +1,6 @@
 # ADR-0046: Durable Run/Step Execution, leases и fencing
 
-- Статус: принято; Phase 4 — Implemented (PR #368 merged; см. ADR-0052); Phase 5 — architecture frozen
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-11-28
 - Связано: ADR-0007, ADR-0016, ADR-0026, ADR-0038, ADR-0039, ADR-0043…0045; Execution Identity & Durable Operations Design
 
