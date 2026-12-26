@@ -3,7 +3,7 @@
 
 export const OVERVIEW_CARD_GROUPS = {
   top: ['resource-usage', 'top-pods', 'storage'],
-  main: ['workloads'],
+  main: ['workloads', 'side'],
   side: ['problem-pods', 'warnings'],
   bottom: ['recent-changes', 'capacity', 'blockers', 'expiring-certs', 'helm'],
 } as const
