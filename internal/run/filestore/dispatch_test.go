@@ -19,7 +19,7 @@ import (
 
 type allowFileDispatchTrust struct{}
 
-func (allowFileDispatchTrust) ValidateDispatch(_ context.Context, _ run.DispatchBoundaryCommand, _ run.Run, _ run.Step, _ run.Attempt, _ time.Time) (run.DispatchEvidence, error) {
+func (allowFileDispatchTrust) ValidateDispatch(_ context.Context, _ run.DispatchBoundaryCommand, _ time.Time) (run.DispatchEvidence, error) {
 	return run.DispatchEvidence{
 		OrganizationFence: 1,
 		ControlsProof: autonomy.ControlsProof{
