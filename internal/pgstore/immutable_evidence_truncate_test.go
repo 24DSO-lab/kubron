@@ -245,7 +245,7 @@ var (
 func fenceTriggerNames() []string {
 	var names []string
 	for _, table := range fencedTruncateTables {
-		if table != "trigger_sources" { // owned by active migration 0035
+		if table != "trigger_sources" && table != "local_permission_grants" { // owned by active migrations 0035 and 0042
 			names = append(names, table+"_revision_fence_truncate")
 		}
 	}
@@ -414,6 +414,7 @@ func TestMigrationOwnershipOf0032Through0037(t *testing.T) {
 	exec("re-up local permission grants", m42.Up)
 	assertObjects(t, s, "after re-apply goals", sortedUnion(all, []string{
 		"durable_parent_run_no_truncate", "durable_parent_link_no_truncate", "goal_planning_records_no_truncate",
+		"local_permission_grants_revision_fence_truncate",
 	}), allFunctions)
 }
 
