@@ -1,6 +1,6 @@
 # ADR-0047: Verification, Recovery и безопасная отмена операций
 
-- Статус: принято; Phase 4 — Implemented (PR #368 merged; см. ADR-0052); Phase 5 — architecture frozen
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-11-28
 - Связано: ADR-0038, ADR-0043…0046; Execution Identity & Durable Operations Design; Executable Platform Architecture Specification
 
