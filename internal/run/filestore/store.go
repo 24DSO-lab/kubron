@@ -77,6 +77,7 @@ type commandRecord struct {
 	Run    *run.RunSnapshot   `json:"run,omitempty"`
 	Step   *run.StepSnapshot  `json:"step,omitempty"`
 	Lease  *run.LeaseSnapshot `json:"lease,omitempty"`
+	Dispatch *dispatchBoundaryRecord `json:"dispatch,omitempty"`
 }
 
 var _ run.RunRepository = (*Store)(nil)
@@ -407,8 +408,18 @@ func validateDoc(d stateDoc) error {
 			if err != nil || !st.Owner().Equal(rec.Owner) {
 				return run.ErrUnavailable
 			}
-		case rec.Lease != nil && rec.Run == nil && rec.Step == nil:
+		case rec.Lease != nil && rec.Run == nil && rec.Step == nil && rec.Dispatch == nil:
 			if _, err := run.NewLease(rec.Lease.Owner, rec.Lease.ExpiresAt, rec.Lease.FencingToken, rec.Lease.Revision, rec.Lease.Purpose); err != nil {
+				return run.ErrUnavailable
+			}
+		case rec.Dispatch != nil && rec.Run == nil && rec.Step == nil && rec.Lease == nil:
+			if rec.Dispatch.Evidence.CommandID != rec.ID || rec.Dispatch.Evidence.AttemptID == "" ||
+				rec.Dispatch.Evidence.RunID == "" || rec.Dispatch.Evidence.StepID == "" ||
+				rec.Dispatch.Evidence.PlanID == "" || rec.Dispatch.Evidence.PlanDigest == "" ||
+				rec.Dispatch.Evidence.IntentAuditEventID == "" || rec.Dispatch.Evidence.BoundaryAt.IsZero() {
+				return run.ErrUnavailable
+			}
+			if _, err := run.RestoreStep(rec.Dispatch.Step); err != nil {
 				return run.ErrUnavailable
 			}
 		default:
