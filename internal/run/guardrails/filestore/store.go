@@ -199,6 +199,58 @@ func (s *Store) Reserve(ctx context.Context, cmd guardrails.ReservationCommand) 
 	return receipt, nil
 }
 
+// PrepareDispatchConsume builds the Budget ledger replacement for an atomic dispatch.
+// The caller MUST hold this store's shared Revision Coordinator exclusively and include the
+// returned change in the same filejournal.Apply as the Run/Step/Attempt and receipt changes.
+// This method never writes independently; a crash is recovered by the shared data-root journal.
+func (s *Store) PrepareDispatchConsume(ctx context.Context, keys []guardrails.ReservationKey, at time.Time, evidenceRef string) (filejournal.Change, []string, error) {
+	if s == nil || ctx == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil ||
+		len(keys) == 0 || at.IsZero() || evidenceRef == "" {
+		return filejournal.Change{}, nil, guardrails.ErrInvalid
+	}
+	doc, err := s.read()
+	if err != nil {
+		return filejournal.Change{}, nil, err
+	}
+	seen := make(map[string]bool, len(keys))
+	indices := make([]int, 0, len(keys))
+	refs := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key.Validate() != nil || key.Dimension != autonomy.BudgetActionAttempts || seen[key.Digest()] {
+			return filejournal.Change{}, nil, guardrails.ErrInvalid
+		}
+		seen[key.Digest()] = true
+		i := find(doc.Reservations, key)
+		if i < 0 {
+			return filejournal.Change{}, nil, guardrails.ErrNotFound
+		}
+		reservation := doc.Reservations[i]
+		if reservation.State != guardrails.ReservationReserved || reservation.Charged || at.Before(reservation.UpdatedAt) {
+			return filejournal.Change{}, nil, guardrails.ErrConflict
+		}
+		indices = append(indices, i)
+		refs = append(refs, reservation.ID)
+	}
+	for _, i := range indices {
+		reservation := doc.Reservations[i]
+		doc.Reservations[i].State = guardrails.ReservationConsumed
+		doc.Reservations[i].Charged = true
+		doc.Reservations[i].UpdatedAt = at.UTC()
+		doc.Transitions = append(doc.Transitions, guardrails.ReservationTransition{
+			ReservationID: reservation.ID, From: reservation.State, To: guardrails.ReservationConsumed,
+			At: at.UTC(), EvidenceRef: evidenceRef, ReasonCode: "dispatch_boundary_committed",
+		})
+	}
+	if err := validateDocument(doc); err != nil {
+		return filejournal.Change{}, nil, guardrails.ErrUnavailable
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return filejournal.Change{}, nil, guardrails.ErrUnavailable
+	}
+	return filejournal.Change{Path: s.journalPath, Data: raw, Mode: 0o600}, refs, nil
+}
+
 func (s *Store) Get(ctx context.Context, keys []guardrails.ReservationKey) (guardrails.ReservationReceipt, error) {
 	if s == nil || len(keys) == 0 {
 		return guardrails.ReservationReceipt{}, guardrails.ErrInvalid
