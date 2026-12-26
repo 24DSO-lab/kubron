@@ -298,7 +298,6 @@ async function submitDialog() {
   saving.value = true
   dialogError.value = ''
   try {
-    const key = dialog.value === 'create' ? `create:${ownerKey(owner)}` : `rename:${target.value?.id ?? ''}`
     const mutation = pendingDialogMutationID.value || (pendingDialogMutationID.value = crypto.randomUUID())
     if (dialog.value === 'create') {
       const kind = owner.kind === 'team' ? 'team' : 'service'
@@ -309,7 +308,8 @@ async function submitDialog() {
       notifications.notifySuccess(t('technicalIdentities.toast.updated'))
     }
     pendingDialogMutationID.value = ''
-    closeDialog()
+    dialog.value = ''
+    target.value = null
     await loadIdentities()
   } catch (e) {
     dialogError.value = errorText(e)
