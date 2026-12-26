@@ -51,6 +51,11 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		}
 		a.criticalAudit = recorder
 	}
+	if graph.Triggers == nil {
+		if triggerErr := graph.OpenTriggers(recorder); triggerErr != nil {
+			slog.Warn("run engine: Desktop Trigger inbox is unavailable; Autonomous processing remains disabled", "error", triggerErr)
+		}
+	}
 	if graph.Controls != nil {
 		if auditErr := graph.Controls.SetAuditReader(recorder, target.LocalOrgID); auditErr != nil {
 			slog.Warn("run engine: Desktop control audit reader is unavailable; dispatch remains fail-closed", "error", auditErr)
@@ -102,7 +107,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	}
 	deps := DesktopRunRuntimeDeps{
 		productionRegistry: desktopRegistry,
-		Graph:              graph, CurrentUser: a.auth.Current, UserStore: a.auth,
+		Graph:              graph, TriggerStore: graph.Triggers, CurrentUser: a.auth.Current, UserStore: a.auth,
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
 		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
 	}
