@@ -29,7 +29,7 @@ database guards.
 
 The shipped catalog has no calibrated cost units and the repository has no
 validated Capacity Profile source. No profile or cost is synthesized from the
-candidate numbers in ADR-0051. A deployment must supply a trusted, applicable
+candidate numbers in ADR-0043. A deployment must supply a trusted, applicable
 and revocation-aware profile source, a read-only observer with cluster
 authorization, and catalog definitions with reviewed cost units. Until then,
 mutating planning fails closed. Legacy catalog definitions keep their existing
