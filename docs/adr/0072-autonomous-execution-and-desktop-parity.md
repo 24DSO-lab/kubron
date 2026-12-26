@@ -56,3 +56,33 @@ Desktop уже имеет process-scoped Run Engine, File graph, Target/Autonomy
 ## Текущая allowlist
 
 kubernetes.deployment.scale@1 — единственная включённая mutating production Action, и пока только в Web Plan-bound runtime. Medium risk не снижается. Остальные mutating Actions не разрешены автоматически.
+
+## Нормативные contracts Budget, Time Window, Kill Switch и Rollout
+
+### Budget
+
+Durable Budget поддерживает отдельные измерения: Runs per window, Action dispatch/attempts per window, concurrent Runs, unique targets/objects, Action/scope blast-radius limit, launch frequency и minimum interval. Каждый лимит имеет owner scope, revision, provenance, окно/период и timezone для календарных окон. Неизвестный тип лимита блокирует dispatch.
+
+Reservation связывается с owner scope, Plan ID+digest, Run ID, Step ID, Attempt ID и точной Action version. Reservation/consume выполняется атомарно до side effect. Replay того же Attempt не списывает повторно; новые Attempts учитываются согласно dimension. Unknown outcome не возвращает бюджет до reconciliation. Storage error/timeout — deny. Родительские и дочерние ограничения объединяются наиболее строгим образом.
+
+### Time Window
+
+Разрешённые окна задаются декларативно с IANA timezone. Timestamps сохраняются как UTC instants. Проверка обязательна при trigger processing, Plan/Run creation и непосредственно перед каждым side effect. DST gap не расширяет разрешённое окно; при DST fold окно считается разрешённым только если обе интерпретации попадают в разрешённый интервал. Неизвестные часы, timezone или вычисление окна блокируют dispatch.
+
+### Kill Switch
+
+Kill Switch — deny-only control со scope global, Organization, Cluster и exact Action ID+version. Несколько scopes объединяются OR: любой активный switch запрещает dispatch. Изменение versioned, auditable и имеет monotonic revision. Authoritative state перечитывается непосредственно перед каждым side effect. Недоступность или stale revision означает deny. Switch не отменяет уже отправленный Kubernetes request.
+
+### Rollout и StopCriteria
+
+- Observe-only не dispatch-ит Actions.
+- Canary использует явный список exact Target identities, а не случайный процент. Единственное текущее Medium-risk исключение — kubernetes.deployment.scale@1; risk classification не снижается.
+- Expansion требует отдельной Policy/Profile/target/budget revision и проверяемых критериев продолжения/остановки.
+- Rollout outcomes append-only и связаны с Run/Step. Failed и Unknown участвуют в StopCriteria; resolved может supersede конкретный outcome для текущего расчёта, но не снимает уже сработавший stop latch.
+- Rollout stop, Kill Switch и budget decisions участвуют в той же финальной dispatch consistency boundary.
+
+### Atomic dispatch boundary
+
+Web/PostgreSQL boundary проверяет revision fence, committed Plan, authoritative trigger/source/processor receipt, controls, budget, Run → Step → Attempt state, lease/fencing/cancel и DB time после получения всех decision-relevant locks; затем атомарно фиксирует budget consume/hold, Step/Attempt CAS, evidence и receipt. Runner/Kubernetes call выполняется только после commit. File/Desktop должен реализовать эквивалентную линейную consistency section поверх общего Revision Coordinator и durable File graph; пока её нет, Desktop dispatch запрещён.
+
+Canonical Trigger Receipt digest связывает immutable accepted provenance, включая source revision, mapping digest, principal, event identity, payload digest и target reference; mutable lease/state/processing fields в digest не входят. Facts resolver и Run verifier перечитывают authoritative receipt и пересчитывают digest на своих transaction boundaries.
