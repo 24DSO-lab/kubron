@@ -22,6 +22,7 @@ const desktopDeploymentID = "desktop-local"
 
 type desktopDispatchTrustResolver struct {
 	deploymentID string
+	guard        *autonomy.DispatchGuard
 	identities   *planidentity.Resolver
 	rolloutStops interface {
 		StopState(context.Context, autonomy.RolloutScope, uint64) (autonomy.RolloutStopState, error)
@@ -100,7 +101,6 @@ type desktopDispatchBoundaryTrust struct {
 	graph        *phase3file.Store
 	revalidator  *DesktopFactRevalidator
 	identities   *planidentity.Resolver
-	guard        *autonomy.DispatchGuard
 	deploymentID string
 }
 
