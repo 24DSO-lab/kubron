@@ -77,14 +77,14 @@
 | [0056](0056-deterministic-autonomy-policy-evaluation.md) | Детерминированная оценка Autonomy Policy |
 | [0057](0057-autonomy-profile-versioning-and-binding.md) | Версионирование Autonomy Profiles и правила binding |
 | [0058](0058-phase-2-scope-and-exit-gates.md) | Границы Phase 2 и критерии завершения |
-| [0059](0059-machine-error-codes-for-client-decisions.md) | Машинные коды ошибок для решений клиента | In Progress |
+| [0059](0059-machine-error-codes-for-client-decisions.md) | Машинные коды ошибок для решений клиента |
 | [0060](0060-oidc-sign-in.md) | Универсальный OIDC-вход и ядро SSO |
 | [0061](0061-personal-ui-settings-in-the-browser.md) | Личные настройки интерфейса хранятся в браузере |
 | [0062](0062-complete-autonomy-decision-in-plan.md) | Полный снимок Autonomy Decision в immutable Plan |
-| [0063](0063-local-user-action-authorization.md) | Явные Kubron RBAC требования для локального пользователя в Action Catalog | Implemented |
-| [0064](0064-local-user-plan-identity.md) | Явная модель локальной user identity в Plan | Implemented |
-| [0065](0065-phase3-builtin-diagnostic-catalog.md) | Начальный встроенный каталог диагностических Actions для Phase 3 | Implemented |
-| [0066](0066-exact-kubernetes-api-resource-in-action-catalog.md) | Точный Kubernetes API Resource в Action target constraints | Implemented |
+| [0063](0063-local-user-action-authorization.md) | Явные Kubron RBAC требования для локального пользователя в Action Catalog |
+| [0064](0064-local-user-plan-identity.md) | Явная модель локальной user identity в Plan |
+| [0065](0065-phase3-builtin-diagnostic-catalog.md) | Начальный встроенный каталог диагностических Actions для Phase 3 |
+| [0066](0066-exact-kubernetes-api-resource-in-action-catalog.md) | Точный Kubernetes API Resource в Action target constraints |
 | [0067](0067-exact-workload-scope-and-owner-chain.md) | Exact workload scope and trusted Kubernetes owner chain |
 | [0068](0068-per-action-autonomy-provenance.md) | Per-action autonomy provenance and restrictive Plan composition |
 | [0069](0069-origin-scheme-and-trusted-proxy.md) | Origin check compares scheme and authority behind an explicit proxy trust boundary |
@@ -92,13 +92,13 @@
 | [0071](0071-organization-owned-execution-authorization.md) | Organization-owned execution authorization через explicit Organization Grants и Team delegation |
 | [0072](0072-trusted-autonomous-triggers.md) | Доверенные события и provenance Autonomous Runs |
 | [0073](0073-autonomous-execution-guardrails.md) | Бюджеты, временные окна, Kill Switch и staged rollout для Autonomous Execution |
-| [0074](0074-phase6-lane-d0-cross-lane-transaction-contracts.md) | Межслойные provenance, budget и rollout transaction contracts для Phase 6 Lane D0 | In Progress |
+| [0074](0074-phase6-lane-d0-cross-lane-transaction-contracts.md) | Межслойные provenance, budget и rollout transaction contracts для Phase 6 Lane D0 |
 | [0075](0075-native-desktop-server-transport.md) | Native Desktop-to-Server transport: OIDC PKCE и защищённый API-клиент |
-| [0076](0076-canonical-autonomous-receipt-digest.md) | Канонический digest принятого Trigger receipt | In Progress |
+| [0076](0076-canonical-autonomous-receipt-digest.md) | Канонический digest принятого Trigger receipt |
 | [0077](0077-autonomous-local-permissions.md) | Local permissions для Autonomous Execution: Accepted, реализация Implemented |
 | [0078](0078-helm-proxy-trust-default.md) | Helm: доверять внешнему TLS-прокси по умолчанию |
 
 | [0079](0079-desktop-organization-autonomy-configuration-write.md) | Запись Organization-owned Autonomy configuration из Desktop |
 
-| [0080](0080-team-resource-ownership-and-visibility.md) | Team ownership и видимость Runs, Steps и Autonomy configuration | In Progress |
+| [0080](0080-team-resource-ownership-and-visibility.md) | Team ownership и видимость Runs, Steps и Autonomy configuration |
 
