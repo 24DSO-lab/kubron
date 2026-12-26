@@ -73,4 +73,3 @@ func (a desktopControlsAccess) AuthorizeRollout(ctx context.Context, actor auton
 	}
 	return a.ownsCluster(ctx, scope.OrganizationID, scope.ClusterID)
 }
-

@@ -12,8 +12,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,8 +21,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run"
-	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
+	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
 
 const (
@@ -32,11 +32,11 @@ const (
 )
 
 type document struct {
-	Version        int                         `json:"version"`
-	KillSwitches   []autonomy.KillSwitchRecord `json:"kill_switches"`
-	KillHistory    []autonomy.KillSwitchRecord `json:"kill_history"`
-	Rollouts       []autonomy.RolloutRecord    `json:"rollouts"`
-	RolloutHistory []autonomy.RolloutRecord    `json:"rollout_history"`
+	Version         int                         `json:"version"`
+	KillSwitches    []autonomy.KillSwitchRecord `json:"kill_switches"`
+	KillHistory     []autonomy.KillSwitchRecord `json:"kill_history"`
+	Rollouts        []autonomy.RolloutRecord    `json:"rollouts"`
+	RolloutHistory  []autonomy.RolloutRecord    `json:"rollout_history"`
 	RolloutOutcomes []rolloutOutcome            `json:"rollout_outcomes"`
 	RolloutStops    []autonomy.RolloutStopState `json:"rollout_stops"`
 }
@@ -50,7 +50,7 @@ type Store struct {
 	fs          atomicfile.FS
 	doc         document
 	poisoned    bool
-	outcomes interface {
+	outcomes    interface {
 		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
 		ListPending(context.Context, string, int) ([]audit.CriticalIntent, error)
 	}
@@ -140,8 +140,6 @@ func OpenWithJournal(root, journalRoot string, coord *revisioncoord.Coordinator)
 	}
 	return s, nil
 }
-
-
 func (s *Store) KillSwitchStore() autonomy.KillSwitchStore {
 	if s == nil {
 		return nil
