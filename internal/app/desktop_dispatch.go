@@ -46,7 +46,7 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if action.Action != step.Action {
 		return engine.DispatchTrust{}, engine.ErrIntegrity
 	}
-	identity, err := desktopIdentityForStep(p, step.ClusterID, "")
+	identity, err := desktopIdentityForStep(p, step.ClusterID, step.IdentityBindingRef)
 	if err != nil {
 		return engine.DispatchTrust{}, err
 	}
