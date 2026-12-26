@@ -105,7 +105,7 @@ func openRepositories(root string, sealer *credential.Sealer, processLock *filep
 	if err != nil {
 		return nil, err
 	}
-	budgets, err := budgetfile.Open(filepath.Join(root, "budgets"), coord, budgetfile.Options{})
+	budgets, err := budgetfile.Open(filepath.Join(root, "budgets"), coord, budgetfile.Options{JournalRoot: root})
 	if err != nil {
 		_ = runs.Close()
 		return nil, err
