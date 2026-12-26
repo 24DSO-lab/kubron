@@ -457,6 +457,17 @@ func (s *Store) validate() error {
 				outcome.Outcome != autonomy.RolloutStepResolved) {
 			return autonomy.ErrUnavailable
 		}
+		historyFound := false
+		for _, record := range s.doc.RolloutHistory {
+			if record.Config.Scope == outcome.Scope && record.Revision == outcome.Revision &&
+				record.Config.Validate() == nil && record.Config.Stage != autonomy.RolloutObserveOnly {
+				historyFound = true
+				break
+			}
+		}
+		if !historyFound {
+			return autonomy.ErrUnavailable
+		}
 		key := outcome.Scope.Key() + "\x00" + strconv.FormatUint(outcome.Revision, 10) + "\x00" + outcome.StepID
 		versionKey := key + "\x00" + strconv.FormatUint(outcome.StepVersion, 10)
 		if outcomeVersions[versionKey] {
