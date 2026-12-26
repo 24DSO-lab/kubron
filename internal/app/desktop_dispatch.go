@@ -71,6 +71,14 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if err != nil {
 		return engine.DispatchTrust{}, err
 	}
+	if r.rolloutStops == nil {
+		return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
+	}
+	rolloutScope := autonomy.RolloutScope{DeploymentID: r.deploymentID, OrganizationID: facts.Organization, ClusterID: facts.Cluster}
+	stop, err := r.rolloutStops.StopState(ctx, rolloutScope, proof.RolloutRevision)
+	if err != nil || stop.Stopped {
+		return engine.DispatchTrust{}, autonomy.ErrRolloutDenied
+	}
 	return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof}, nil
 }
 
@@ -142,6 +150,10 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	proof, err := autonomy.EvaluateDispatchControls(cmd.Facts, snapshot, cmd.ExpectedControls)
 	if err != nil {
 		return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
+	}
+	stop, err := r.graph.Runs.StopState(ctx, rolloutScope, proof.RolloutRevision)
+	if err != nil || stop.Stopped {
+		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
 	fence, err := r.graph.Coord.Current(ctx)
 	if err != nil || fence == 0 {
