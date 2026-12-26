@@ -253,6 +253,9 @@ func (s *Store) PrepareStepOutcome(ctx context.Context, step run.Step, at time.T
 		}
 		s.doc.RolloutOutcomes = append(s.doc.RolloutOutcomes, record)
 		updateRolloutStopState(&s.doc, *config, record)
+		if s.normalize() != nil || s.validate() != nil {
+			return autonomy.ErrUnavailable
+		}
 		raw, marshalErr := json.Marshal(s.doc)
 		if marshalErr != nil || len(raw) > maxFileSize {
 			return autonomy.ErrUnavailable
