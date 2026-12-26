@@ -83,12 +83,7 @@ func (w webIdentityAdminAuthorizer) AuthorizeGrantAdmin(ctx context.Context, act
 	return w.authorizeOwner(ctx, actor, owner)
 }
 
-func (w webIdentityAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context, actor identity.ActorRef, ownerTeamID string, action authorization.AdminAction) error {
-	switch action {
-	case authorization.AdminDelegationCreate, authorization.AdminDelegationUpdate, authorization.AdminDelegationSuspend, authorization.AdminDelegationRevoke:
-	default:
-		return identity.ErrForbidden
-	}
+func (w webIdentityAdminAuthorizer) authorizeDelegationOwner(ctx context.Context, actor identity.ActorRef, ownerTeamID string) error {
 	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || actor.Kind != identity.ActorUser || !identity.ValidID(ownerTeamID) {
 		return identity.ErrForbidden
 	}
@@ -114,6 +109,15 @@ func (w webIdentityAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context
 		return identity.ErrForbidden
 	}
 	return nil
+}
+
+func (w webIdentityAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context, actor identity.ActorRef, ownerTeamID string, action authorization.AdminAction) error {
+	switch action {
+	case authorization.AdminDelegationCreate, authorization.AdminDelegationUpdate, authorization.AdminDelegationSuspend, authorization.AdminDelegationRevoke:
+	default:
+		return identity.ErrForbidden
+	}
+	return w.authorizeDelegationOwner(ctx, actor, ownerTeamID)
 }
 
 type webIdentityClusterOwner struct{ owners target.OwnershipResolver }
