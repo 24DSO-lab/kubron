@@ -8,8 +8,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"github.com/24DSO-lab/kubron/internal/plan"
+		"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
@@ -56,11 +55,8 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		if auditErr := graph.Controls.SetAuditReader(recorder, target.LocalOrgID); auditErr != nil {
 			slog.Warn("run engine: Desktop control audit reader is unavailable; dispatch remains fail-closed", "error", auditErr)
 		}
-		controls, controlsErr := autonomy.NewControlsService(autonomy.ControlsDeps{
-			KillSwitches: graph.Controls.KillSwitchStore(), Rollouts: graph.Controls.RolloutStore(),
-			Access: desktopControlsAccess{app: a}, Audit: recorder,
-			DeploymentID: desktopDeploymentID, DeploymentAuditOrganizationID: target.LocalOrgID,
-		})
+		controls, controlsErr := graph.Controls.NewControlsService(
+			desktopControlsAccess{app: a}, recorder, desktopDeploymentID, target.LocalOrgID)
 		if controlsErr != nil {
 			slog.Warn("run engine: Desktop control administration is unavailable; controls remain deny-only", "error", controlsErr)
 		} else {
