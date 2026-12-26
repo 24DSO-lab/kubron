@@ -1,6 +1,6 @@
 # ADR-0048: Cross-cluster Orchestration и независимые sub-runs
 
-- Статус: принято (ретроспективная фиксация согласованной модели)
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-11-28
 - Связано: ADR-0035, ADR-0037, ADR-0040…0047; Execution Identity & Durable Operations Design
 
