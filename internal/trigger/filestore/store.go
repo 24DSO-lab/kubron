@@ -344,6 +344,19 @@ func (s *Store) verifySourceAudit(ctx context.Context, source trigger.Source) er
 	return nil
 }
 
+func sourceAutonomousReady(source trigger.Source) bool {
+	if len(source.TargetBindings) == 0 {
+		return false
+	}
+	for _, event := range source.AllowedEvents {
+		candidates := source.Mappings[event.Type+"@"+event.Version]
+		if len(candidates) != 1 || !candidates[0].HasStaticPlanMapping() {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Store) sourceByKeyLocked(ctx context.Context, keyID string) (trigger.Source, error) {
 	for _, source := range s.doc.Sources {
 		if source.KeyID != keyID {
@@ -352,7 +365,7 @@ func (s *Store) sourceByKeyLocked(ctx context.Context, keyID string) (trigger.So
 		if source.Validate() != nil {
 			return trigger.Source{}, trigger.ErrUnavailable
 		}
-		if source.State != trigger.SourceEnabled {
+		if source.State != trigger.SourceEnabled || !sourceAutonomousReady(source) {
 			return trigger.Source{}, trigger.ErrSourceDisabled
 		}
 		if err := s.verifySourceAudit(ctx, source); err != nil {
@@ -466,6 +479,9 @@ func (s *Store) PutSource(ctx context.Context, source trigger.Source, expectedRe
 			}
 		}
 		if source.State == trigger.SourceEnabled {
+			if !sourceAutonomousReady(source) {
+				return trigger.ErrInvalid
+			}
 			principal, principalErr := s.GetPrincipalProvenance(locked, source.Principal)
 			if principalErr != nil || principal.State != identity.IdentityActive {
 				return trigger.ErrInvalid
