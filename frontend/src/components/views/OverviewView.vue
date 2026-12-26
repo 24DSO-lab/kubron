@@ -165,13 +165,14 @@ function onCardDrop(event: DragEvent) {
     const source = JSON.parse(event.dataTransfer.getData('text/plain')) as { group?: OverviewCardGroup; id?: string }
     const group = element.dataset.overviewGroup as OverviewCardGroup | undefined
     const target = element.dataset.overviewCard
-    if (source.group && source.id && group === source.group && target) reorderCard(group, source.id, target)
+    if (source.group && source.id && group === source.group && target && cardOrders.value[group]?.includes(source.id) && cardOrders.value[group]?.includes(target)) reorderCard(group, source.id, target)
   } catch {
     // Ignore malformed drag payloads; they never alter the saved layout.
   }
 }
 
 function onCardKeydown(event: KeyboardEvent, group: OverviewCardGroup, id: string) {
+  if (event.target !== event.currentTarget) return
   const order = cardOrders.value[group]
   const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0
   if (!delta) return
