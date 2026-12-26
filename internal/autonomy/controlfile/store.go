@@ -163,6 +163,189 @@ func (s *Store) ControlsReader() autonomy.ControlsReader {
 	return &Observer{store: s}
 }
 
+func rolloutOutcomeForStep(state run.StepState) (autonomy.RolloutTerminalOutcome, bool) {
+	switch state {
+	case run.StepFailed:
+		return autonomy.RolloutStepFailed, true
+	case run.StepUnknown:
+		return autonomy.RolloutStepUnknown, true
+	case run.StepSucceeded, run.StepBlocked:
+		return autonomy.RolloutStepResolved, true
+	default:
+		return "", false
+	}
+}
+
+// PrepareStepOutcome returns the controls-document replacement for the same filejournal
+// transaction that commits the terminal Run Step. It does not persist independently.
+func (s *Store) PrepareStepOutcome(ctx context.Context, step run.Step, at time.Time) (change filejournal.Change, changed bool, err error) {
+	binding, hasBinding := step.RolloutBinding()
+	if !hasBinding {
+		return change, false, nil
+	}
+	outcome, terminal := rolloutOutcomeForStep(step.State())
+	if !terminal {
+		return change, false, nil
+	}
+	if s == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil || binding.Validate() != nil ||
+		binding.StepID != string(step.ID()) || binding.Action.ID != step.ActionID() ||
+		binding.Action.Version != step.ActionVersion() || binding.Scope.OrganizationID != step.Owner().OrganizationID ||
+		step.RunID() == "" || !validPlanDigest(binding.PlanDigest) || at.IsZero() {
+		return change, false, autonomy.ErrUnavailable
+	}
+	at = at.UTC().Round(0)
+	err = s.with(ctx, func(context.Context) error {
+		var config *autonomy.RolloutConfig
+		for i := range s.doc.RolloutHistory {
+			record := &s.doc.RolloutHistory[i]
+			if record.Config.Scope == binding.Scope && record.Revision == binding.Revision {
+				config = &record.Config
+				break
+			}
+		}
+		if config == nil || config.Validate() != nil || config.Stage == autonomy.RolloutObserveOnly {
+			return autonomy.ErrUnavailable
+		}
+		actionAllowed, targetAllowed := false, false
+		for _, action := range config.Actions {
+			if action == binding.Action {
+				actionAllowed = true
+				break
+			}
+		}
+		for _, target := range config.Targets {
+			if target == binding.Target {
+				targetAllowed = true
+				break
+			}
+		}
+		if !actionAllowed || !targetAllowed {
+			return autonomy.ErrUnavailable
+		}
+		for _, previous := range s.doc.RolloutOutcomes {
+			if previous.Scope == binding.Scope && previous.Revision == binding.Revision {
+				if at.Before(previous.RecordedAt) {
+					return autonomy.ErrUnavailable
+				}
+			}
+		}
+		record := rolloutOutcome{
+			Scope: binding.Scope, Revision: binding.Revision, RunID: string(step.RunID()),
+			StepID: string(step.ID()), StepVersion: step.Version(), PlanDigest: binding.PlanDigest,
+			Outcome: outcome, RecordedAt: at,
+		}
+		key := record.Scope.Key() + "\x00" + strconv.FormatUint(record.Revision, 10) + "\x00" + record.StepID
+		for _, previous := range s.doc.RolloutOutcomes {
+			previousKey := previous.Scope.Key() + "\x00" + strconv.FormatUint(previous.Revision, 10) + "\x00" + previous.StepID
+			if previousKey != key {
+				continue
+			}
+			if previous.RunID != record.RunID || previous.PlanDigest != record.PlanDigest ||
+				previous.StepVersion > record.StepVersion {
+				return autonomy.ErrConflict
+			}
+			if previous.StepVersion == record.StepVersion {
+				if previous.Outcome != record.Outcome {
+					return autonomy.ErrConflict
+				}
+				return nil
+			}
+		}
+		s.doc.RolloutOutcomes = append(s.doc.RolloutOutcomes, record)
+		updateRolloutStopState(&s.doc, *config, record)
+		raw, marshalErr := json.Marshal(s.doc)
+		if marshalErr != nil || len(raw) > maxFileSize {
+			return autonomy.ErrUnavailable
+		}
+		change = filejournal.Change{Path: s.journalPath, Data: raw, Mode: 0o600}
+		changed = true
+		return nil
+	})
+	return change, changed, err
+}
+
+func updateRolloutStopState(doc *document, config autonomy.RolloutConfig, latest rolloutOutcome) {
+	for _, existing := range doc.RolloutStops {
+		if existing.Scope == latest.Scope && existing.RolloutRevision == latest.Revision && existing.Stopped {
+			return
+		}
+	}
+	byStep := make(map[string]rolloutOutcome)
+	for _, outcome := range doc.RolloutOutcomes {
+		if outcome.Scope != latest.Scope || outcome.Revision != latest.Revision {
+			continue
+		}
+		previous, ok := byStep[outcome.StepID]
+		if !ok || outcome.StepVersion > previous.StepVersion {
+			byStep[outcome.StepID] = outcome
+		}
+	}
+	window := time.Duration(config.Stop.WindowSeconds) * time.Second
+	cutoff := latest.RecordedAt.Add(-window)
+	var failed, unknown uint64
+	for _, outcome := range byStep {
+		if !outcome.RecordedAt.After(cutoff) || outcome.RecordedAt.After(latest.RecordedAt) {
+			continue
+		}
+		switch outcome.Outcome {
+		case autonomy.RolloutStepFailed:
+			failed++
+		case autonomy.RolloutStepUnknown:
+			unknown++
+		}
+	}
+	if failed < uint64(config.Stop.MaxFailedSteps) && unknown < uint64(config.Stop.MaxUnknownOutcomes) {
+		return
+	}
+	reason := "max_failed_steps"
+	if unknown >= uint64(config.Stop.MaxUnknownOutcomes) {
+		reason = "max_unknown_outcomes"
+	}
+	doc.RolloutStops = append(doc.RolloutStops, autonomy.RolloutStopState{
+		Scope: latest.Scope, RolloutRevision: latest.Revision, Stopped: true,
+		ReasonCode: reason, FailedSteps: failed, UnknownOutcomes: unknown, At: latest.RecordedAt,
+	})
+}
+
+// StopState returns the durable latch for an exact rollout revision.
+func (s *Store) StopState(ctx context.Context, scope autonomy.RolloutScope, revision uint64) (out autonomy.RolloutStopState, err error) {
+	if s == nil || scope.Validate() != nil || revision == 0 {
+		return out, autonomy.ErrInvalid
+	}
+	err = s.with(ctx, func(context.Context) error {
+		found := false
+		for _, record := range s.doc.RolloutHistory {
+			if record.Config.Scope == scope && record.Revision == revision {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return autonomy.ErrUnavailable
+		}
+		out = autonomy.RolloutStopState{Scope: scope, RolloutRevision: revision}
+		for _, stop := range s.doc.RolloutStops {
+			if stop.Scope == scope && stop.RolloutRevision == revision {
+				out = stop
+				break
+			}
+		}
+		return nil
+	})
+	return
+}
+
+// IsStopped implements the Run dispatch boundary's revision-fenced stop-state reader.
+func (s *Store) IsStopped(ctx context.Context, deploymentID, organizationID, clusterID string, revision uint64) (bool, error) {
+	state, err := s.StopState(ctx, autonomy.RolloutScope{
+		DeploymentID: deploymentID, OrganizationID: organizationID, ClusterID: clusterID,
+	}, revision)
+	if err != nil {
+		return false, err
+	}
+	return state.Stopped, nil
+}
+
 // SetAuditReader binds the Critical Audit outcome source before dispatch workers start.
 // A control record without a confirmed succeeded outcome is never included in a trusted snapshot.
 func (s *Store) SetAuditReader(reader interface {
