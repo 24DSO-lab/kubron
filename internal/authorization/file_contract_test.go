@@ -77,6 +77,9 @@ func TestFileBackend_LocalPermissionGrantLifecycleAndV1Upgrade(t *testing.T) {
 	if _, err := backend.RevokeLocalPermissionGrant(context.Background(), grant.ID, 1, "mutation-revoke-1", "event-revoke-1"); err != nil {
 		t.Fatalf("idempotent revoke replay: %v", err)
 	}
+	if _, err := backend.RevokeLocalPermissionGrant(context.Background(), grant.ID, ^uint64(0), "mutation-overflow", "event-overflow"); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("overflowing expected revision must be rejected: %v", err)
+	}
 	reopened, err := authorization.OpenFile(dir)
 	if err != nil {
 		t.Fatalf("reopen upgraded file: %v", err)
