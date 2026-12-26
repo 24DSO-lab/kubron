@@ -60,6 +60,10 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	if err != nil || len(initial.Switches) != len(scopes) || initial.Rollout.Revision != 0 {
 		t.Fatalf("initial complete controls snapshot: %+v %v", initial, err)
 	}
+	manualProof, err := store.EvaluateKillSwitchControls(context.Background(), facts, nil)
+	if err != nil || manualProof.RolloutRevision != 0 || len(manualProof.Switches) != len(scopes) {
+		t.Fatalf("manual dispatch must obtain a complete Kill Switch proof without a Rollout: %+v %v", manualProof, err)
+	}
 	proof, err := autonomy.EvaluateDispatchControls(facts, initial, nil)
 	if !errors.Is(err, autonomy.ErrRolloutDenied) || proof.RolloutRevision != 0 {
 		t.Fatalf("missing rollout must deny: %+v %v", proof, err)
@@ -93,6 +97,9 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	outcomes.outcomes[disabled.AuditEventID] = audit.CriticalOutcome{EventID: disabled.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: disabled.Revision}
+	if _, err := store.EvaluateKillSwitchControls(context.Background(), facts, &manualProof); !errors.Is(err, autonomy.ErrKillSwitchStale) {
+		t.Fatalf("manual dispatch must reject a stale Kill Switch proof after a switch revision changes: %v", err)
+	}
 	target := facts.Target
 	config := autonomy.RolloutConfig{
 		Scope: rolloutScope, Stage: autonomy.RolloutCanary,
