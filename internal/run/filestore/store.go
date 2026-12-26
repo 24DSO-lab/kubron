@@ -284,6 +284,12 @@ func (s *Store) write(ctx context.Context, doc stateDoc) error {
 // transact runs a read-modify-write operation under the shared per-store fence.
 // A replay/read-only result does not advance the revision or touch the journal.
 func transact[T any](s *Store, ctx context.Context, fn func(*stateDoc) (T, bool, error)) (T, error) {
+	return transactWithContext(s, ctx, func(_ context.Context, doc *stateDoc) (T, bool, error) {
+		return fn(doc)
+	})
+}
+
+func transactWithContext[T any](s *Store, ctx context.Context, fn func(context.Context, *stateDoc) (T, bool, error)) (T, error) {
 	var zero T
 	if s == nil || s.coord == nil || ctx == nil {
 		return zero, run.ErrUnavailable
@@ -306,7 +312,7 @@ func transact[T any](s *Store, ctx context.Context, fn func(*stateDoc) (T, bool,
 		if err != nil || validateDoc(doc) != nil {
 			return run.ErrUnavailable
 		}
-		value, changed, err := fn(&doc)
+		value, changed, err := fn(lockCtx, &doc)
 		if err != nil {
 			return err
 		}
@@ -1014,7 +1020,7 @@ func (s *Store) RecordStepIntent(ctx context.Context, c run.RecordStepIntentComm
 	if err := c.Validate(); err != nil {
 		return run.TransitionStepReceipt{}, err
 	}
-	return transact(s, ctx, func(d *stateDoc) (run.TransitionStepReceipt, bool, error) {
+	return transactWithContext(s, ctx, func(locked context.Context, d *stateDoc) (run.TransitionStepReceipt, bool, error) {
 		if rec := findCommand(d, c.Owner, "record_step_intent", c.CommandID); rec != nil {
 			if e := replayCheck(rec, c.CommandDigest); e != nil {
 				return run.TransitionStepReceipt{}, false, e
@@ -1106,7 +1112,7 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 			return run.TransitionStepReceipt{}, false, e
 		}
 		storeStep(d, i, next)
-		if err := s.recordRolloutOutcome(lockContextFromCommand(ctx), d, next); err != nil {
+		if err := s.recordRolloutOutcome(locked, d, next); err != nil {
 			return run.TransitionStepReceipt{}, false, err
 		}
 		if a, ok := c.Transition.Attempt(); ok {
@@ -1192,7 +1198,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 	if err := c.Validate(); err != nil {
 		return run.ReconcileReceipt{}, err
 	}
-	return transact(s, ctx, func(d *stateDoc) (run.ReconcileReceipt, bool, error) {
+	return transactWithContext(s, ctx, func(locked context.Context, d *stateDoc) (run.ReconcileReceipt, bool, error) {
 		if rec := findCommand(d, c.Owner, "reconcile_step", c.CommandID); rec != nil {
 			if e := replayCheck(rec, c.CommandDigest); e != nil {
 				return run.ReconcileReceipt{}, false, e
@@ -1309,7 +1315,7 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			}
 		}
 		storeStep(d, si, next)
-		if err := s.recordRolloutOutcome(ctx, d, next); err != nil {
+		if err := s.recordRolloutOutcome(locked, d, next); err != nil {
 			return run.ReconcileReceipt{}, false, err
 		}
 		_ = ri
