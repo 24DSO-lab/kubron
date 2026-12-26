@@ -148,6 +148,10 @@ func (a *App) SetTriggerSource(ctx context.Context, input DesktopTriggerSource,
 	if err != nil {
 		return DesktopTriggerSource{}, trigger.ErrUnauthenticated
 	}
+	if err := (desktopTriggerSourceAccess{app: a}).AuthorizeTriggerSourceMutation(ctx,
+		identity.ActorRef{Kind: identity.ActorUser, ID: actor.ID}, target.LocalOrgID, input.ID); err != nil {
+		return DesktopTriggerSource{}, trigger.ErrUnauthenticated
+	}
 	sources, recorder, err := a.desktopTriggerStore()
 	if err != nil {
 		return DesktopTriggerSource{}, err
