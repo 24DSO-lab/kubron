@@ -828,3 +828,24 @@ func TestAuditMetadataCarriesNoSecretsOrFreeText(t *testing.T) {
 		t.Fatal("reason code charset")
 	}
 }
+
+func TestKillSwitchOnlyProofDoesNotRequireRollout(t *testing.T) {
+	f := testFacts()
+	snap := snapshot(t, f, [4]bool{}, RolloutRecord{})
+	proof, err := EvaluateKillSwitchControls(f, snap, nil)
+	if err != nil {
+		t.Fatalf("manual dispatch must be allowed when all switches are inactive and no Rollout exists: %v", err)
+	}
+	if proof.RolloutRevision != 0 || len(proof.Switches) != 4 {
+		t.Fatalf("Kill Switch-only proof must contain every scope and no Rollout revision: %+v", proof)
+	}
+	if _, err := EvaluateKillSwitchControls(f, snapshot(t, f, [4]bool{false, true}, RolloutRecord{}), nil); !errors.Is(err, ErrKillSwitchActive) {
+		t.Fatalf("an active parent switch must block manual dispatch: %v", err)
+	}
+	stale := proof
+	stale.Switches = append([]ObservedRevision(nil), proof.Switches...)
+	stale.Switches[0].Revision++
+	if _, err := EvaluateKillSwitchControls(f, snap, &stale); !errors.Is(err, ErrKillSwitchStale) {
+		t.Fatalf("a stale Kill Switch proof must block dispatch: %v", err)
+	}
+}
