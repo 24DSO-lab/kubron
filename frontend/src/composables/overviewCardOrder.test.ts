@@ -31,6 +31,17 @@ describe('overview card order', () => {
     expect(moveOverviewCard(['a', 'b'], 'missing', 'b')).toEqual(['a', 'b'])
   })
 
+  it('persists and restores a validated layout', () => {
+    let saved = ''
+    const storage = {
+      getItem: () => saved,
+      setItem: (_key: string, value: string) => { saved = value },
+    }
+    const orders = normalizeOverviewCardOrders({ top: ['storage', 'top-pods'] })
+    writeOverviewCardOrders(orders, storage)
+    expect(readOverviewCardOrders(storage).top).toEqual(['storage', 'top-pods', 'resource-usage'])
+  })
+
   it('handles unavailable or malformed browser storage safely', () => {
     const broken = { getItem: () => '{not json', setItem: () => { throw new Error('blocked') } }
     const orders = readOverviewCardOrders(broken)
