@@ -39,6 +39,7 @@ type Store struct {
 	coord    *revisioncoord.Coordinator
 	path     string
 	fs       atomicfile.FS
+	writer   atomicfile.Writer
 	doc      document
 	poisoned bool
 	outcomes interface {
@@ -62,24 +63,26 @@ func Open(root string, coord *revisioncoord.Coordinator) (*Store, error) {
 	if root == "" || coord == nil {
 		return nil, autonomy.ErrUnavailable
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	fs := atomicfile.OS{}
+	if err := fs.MkdirAll(root); err != nil {
 		return nil, autonomy.ErrUnavailable
 	}
 	s := &Store{
-		coord: coord, path: filepath.Join(root, fileName), fs: atomicfile.OS{},
+		coord: coord, path: filepath.Join(root, fileName), fs: fs, writer: atomicfile.Writer{FS: fs},
 		doc: document{
 			Version: fileVersion, KillSwitches: []autonomy.KillSwitchRecord{},
 			KillHistory: []autonomy.KillSwitchRecord{}, Rollouts: []autonomy.RolloutRecord{},
 			RolloutHistory: []autonomy.RolloutRecord{},
 		},
 	}
+	atomicfile.CleanTemps(fs, root)
 	err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		raw, err := s.fs.ReadFile(s.path, maxFileSize)
 		if errors.Is(err, os.ErrNotExist) {
 			// Materializing the empty default is not a control mutation and must not
 			// advance the Plan revision fence.
 			initial, marshalErr := json.Marshal(s.doc)
-			if marshalErr != nil || len(initial) > maxFileSize || !s.fs.Replace(s.path, initial) {
+			if marshalErr != nil || len(initial) > maxFileSize || !s.writer.Replace(s.path, initial) {
 				return autonomy.ErrUnavailable
 			}
 			return nil
@@ -198,7 +201,7 @@ func (s *Store) persist(ctx context.Context) error {
 		s.poisoned = true
 		return autonomy.ErrUnavailable
 	}
-	if !s.fs.Replace(s.path, raw) {
+	if !s.writer.Replace(s.path, raw) {
 		s.poisoned = true
 		return autonomy.ErrUnavailable
 	}
