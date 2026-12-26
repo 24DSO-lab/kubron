@@ -41,7 +41,7 @@ type AuthorizationDelegationView struct {
 	Constraints       authorization.ConstraintSet     `json:"constraints"`
 	State             string                          `json:"state"`
 	Revision          uint64                          `json:"revision"`
-	ExpiresAt         time.Time                       `json:"expiresAt"`
+	ExpiresAt         string                          `json:"expiresAt"`
 	CreatedBy         identity.ActorRef               `json:"createdBy"`
 }
 
