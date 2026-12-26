@@ -22,11 +22,7 @@ const desktopDeploymentID = "desktop-local"
 
 type desktopDispatchTrustResolver struct {
 	deploymentID string
-	guard        *autonomy.DispatchGuard
 	identities   *planidentity.Resolver
-	rolloutStops interface {
-		StopState(context.Context, autonomy.RolloutScope, uint64) (autonomy.RolloutStopState, error)
-	}
 }
 
 var _ engine.DispatchTrustResolver = desktopDispatchTrustResolver{}
@@ -79,27 +75,7 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if err := facts.Validate(); err != nil {
 		return engine.DispatchTrust{}, errors.Join(autonomy.ErrUnavailable, err)
 	}
-	binding, hasBinding := step.RolloutBinding()
-	if !hasBinding {
-		return engine.DispatchTrust{Facts: facts}, nil
-	}
-	rolloutScope := autonomy.RolloutScope{DeploymentID: r.deploymentID, OrganizationID: facts.Organization, ClusterID: facts.Cluster}
-	if binding.Validate() != nil || binding.Scope != rolloutScope || binding.Action != (autonomy.ActionRef{ID: facts.ActionID, Version: facts.ActionVersion}) ||
-		binding.Target != facts.Target || binding.PlanDigest != p.Digest || binding.StepID != string(step.ID()) {
-		return engine.DispatchTrust{}, autonomy.ErrRolloutDenied
-	}
-	if r.guard == nil || r.rolloutStops == nil {
-		return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
-	}
-	proof, err := r.guard.Check(ctx, trusted)
-	if err != nil {
-		return engine.DispatchTrust{}, err
-	}
-	stop, err := r.rolloutStops.StopState(ctx, rolloutScope, proof.RolloutRevision)
-	if err != nil || stop.Stopped || stop.RolloutRevision != proof.RolloutRevision || stop.Scope != rolloutScope {
-		return engine.DispatchTrust{}, autonomy.ErrRolloutDenied
-	}
-	return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof}, nil
+	return engine.DispatchTrust{Facts: facts}, nil
 }
 
 type desktopDispatchBoundaryTrust struct {
