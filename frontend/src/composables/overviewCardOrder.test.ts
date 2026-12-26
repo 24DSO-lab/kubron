@@ -42,6 +42,21 @@ describe('overview card order', () => {
     expect(readOverviewCardOrders(storage).top).toEqual(['storage', 'top-pods', 'resource-usage'])
   })
 
+  it('handles a browser storage getter that throws', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    try {
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        get: () => { throw new Error('storage blocked') },
+      })
+      expect(readOverviewCardOrders().top).toEqual(['resource-usage', 'top-pods', 'storage'])
+      expect(() => writeOverviewCardOrders(normalizeOverviewCardOrders(null))).not.toThrow()
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+      else Reflect.deleteProperty(globalThis, 'localStorage')
+    }
+  })
+
   it('handles unavailable or malformed browser storage safely', () => {
     const broken = { getItem: () => '{not json', setItem: () => { throw new Error('blocked') } }
     const orders = readOverviewCardOrders(broken)
