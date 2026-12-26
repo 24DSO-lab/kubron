@@ -32,3 +32,8 @@ Digest должен быть одинаковым при повторной до
 - Digest остаётся стабильным при lease takeover и replay, но меняется при изменении любого immutable accepted-provenance поля.
 - Facts resolver и Run verifier используют одну функцию Lane A; второй независимый алгоритм digest запрещён.
 - Реализация полного verifier и его transaction-bound повторная проверка остаются обязательными до включения Trigger ingress.
+
+
+## Статус реализации (2026-12-26)
+
+Каноническая `trigger.ReceiptDigest` реализована в `internal/trigger/canonical.go`; production facts resolver записывает её в `ReceiptProvenance.Digest`. PR #415 добавил привязку digest к Plan provenance и preflight checks, PR #416 — проверки отказа при несовпадающих verifier facts и committed provenance. ADR остаётся In Progress: Lane E readiness/Phase 6 acceptance по-прежнему не закрыты, production ReceiptProcessor и Trigger ingress не включены, а окончательная transaction-bound повторная проверка authoritative receipt должна быть доказана в production composition до активации.
