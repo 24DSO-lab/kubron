@@ -92,7 +92,7 @@ func (a *App) SetSafetySwitch(ctx context.Context, scope autonomy.KillSwitchScop
 	}
 	facade, err := a.desktopControlsFacade()
 	if err != nil {
-		return autonomy.KillSwitchRecord{}, err
+		return DesktopSafetySwitch{}, err
 	}
 	record, err := facade.SetSafetySwitch(ctx, actor, scope, active, expectedRevision, reasonCode)
 	if err != nil {
@@ -110,7 +110,7 @@ func (a *App) SetReleaseGuard(ctx context.Context, config autonomy.RolloutConfig
 	}
 	facade, err := a.desktopControlsFacade()
 	if err != nil {
-		return autonomy.RolloutRecord{}, err
+		return DesktopReleaseGuard{}, err
 	}
 	record, err := facade.SetReleaseGuard(ctx, actor, config, expectedRevision, reasonCode)
 	if err != nil {
