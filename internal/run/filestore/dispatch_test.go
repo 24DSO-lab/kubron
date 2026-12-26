@@ -209,7 +209,11 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	recovered, found, err := NewDispatchBoundaryRepository(reopened, reopenedBudgets, allowFileDispatchTrust{}).ReadDispatchBoundary(context.Background(), owner, command.CommandID)
+	recoveredBoundary, err := NewDispatchBoundaryRepository(reopened, reopenedBudgets, allowFileDispatchTrust{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, found, err := recoveredBoundary.ReadDispatchBoundary(context.Background(), owner, command.CommandID)
 	if err != nil || !found || recovered.Kind != run.DispatchBoundaryReplay || recovered.Step.State() != run.StepExecuting {
 		t.Fatalf("receipt recovery after reopen: result=%+v found=%v err=%v", recovered, found, err)
 	}
