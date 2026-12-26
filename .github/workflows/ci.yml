@@ -323,6 +323,7 @@ jobs:
           mkdir -p frontend/dist && touch frontend/dist/.keep
           scripts/go-test.sh -race -count=1 ./internal/pgstore/ ./internal/migrate/ ./internal/secretbox/ ./internal/run/engine/domainrepo/
           scripts/go-test.sh -race -count=1 -run 'TestWebPostgresPlan(ServicesAreSessionBoundInProductionApp|LifecycleThroughProductionSessionsAndStores)' ./internal/app/
+          scripts/go-test.sh -race -count=1 -v -run 'TestPostgresAutonomousLocalPermission(DispatchEndToEnd|ExpiryWhileDispatchWaitsForRunLock)$' ./internal/webphase6/
       # Run Engine на PostgreSQL 16 (Phase 4): рабочий runtime Web, production allowlist, две реплики, восстановление
       # после рестарта и потеря соединения с БД. Тесты Run Engine сами вызывают t.Skip без БД, поэтому шаг
       # требует базу (KUBRON_REQUIRE_POSTGRES) и дополнительно падает, если хоть один тест пропущен или

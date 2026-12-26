@@ -1,34 +1,35 @@
 # ADR-0077: Local permissions для Autonomous Execution
 
 - Статус: In Progress
+- Статус решения: Proposed; формальное принятие не подтверждено
 - Дата: 2026-12-23, редакция 2026-12-25
 - Связано: ADR-0037, ADR-0038, ADR-0045, ADR-0047, ADR-0063, ADR-0071, ADR-0072, ADR-0073, ADR-0079 (Team ownership)
 
 ## Контекст
 
-Action Grant даёт ServicePrincipal право на точные Operation/Action/Target. `RequiredLocalPermissions` из Action Catalog — независимое ограничение. Выразить его для ServicePrincipal нечем: `plan.AuthorizeLocalAction` принимает только `user` с сессией, а `pgstore.validatePlanInitiatorAccess` читает `users` и `memberships`.
+Action Grant даёт ServicePrincipal право на точные Operation/Action/Target. `RequiredLocalPermissions` из Action Catalog — независимое ограничение. До реализации этого ADR выразить его для ServicePrincipal было нечем: `plan.AuthorizeLocalAction` принимал только `user` с сессией, а `pgstore.validatePlanInitiatorAccess` читал `users` и `memberships`.
 
-`ActionClassAllowedInPlan` пропускает из mutating Actions только `kubernetes.deployment.scale@1`, а он требует `operate`. Поэтому сейчас ни один mutating Action не проходит Autonomous facts resolver.
+`ActionClassAllowedInPlan` пропускает из mutating Actions только `kubernetes.deployment.scale@1`, а он требует `operate`. Теперь Autonomous facts resolver принимает этот Action только при наличии подходящего проверенного `LocalPermissionGrant`; пустой production Action allowlist по-прежнему не разрешает Kubernetes side effect.
 
-## Действующее поведение (fail-closed)
+## Реализованное поведение и оставшиеся gates
 
-До принятия этого ADR все точки отклоняют Autonomous Plan, Action которого требует хоть одно local permission. Без источника требований Catalog ответ — «недоступно». Action Grant требование не удовлетворяет.
+`LocalPermissionGrant` реализован как отдельное ограниченное разрешение. Production Facts Resolver находит и проверяет его, добавляет revision в Plan, а PostgreSQL Plan commit, Run creation и Dispatch boundary повторно валидируют привязку. Action Grant сам по себе local permission не заменяет. Production Action allowlist остаётся пустым, поэтому эти интеграционные доказательства не разрешают запуск Kubernetes side effect.
 
 | Точка | Реализация | Доказательство (PostgreSQL, если не указано иное) |
 | --- | --- | --- |
-| Resolve | `AutonomousWebFactsResolver` | `TestPostgresAutonomousReceiptRejectsRequiredLocalOperate` |
-| Plan commit | `validateAutonomousLocalPermissions` | `TestAutonomousPlanCommitDeniesLocalPermissionDespiteActionGrant`, `TestAutonomousPlanCommitFailsClosedWithoutLocalPermissionSource` |
-| Создание Run | `CreateRun` → `ValidateForExecutionTx` | `TestAutonomousRunCreationDeniesLocalPermissionDespiteActionGrant` |
+| Resolve | `AutonomousWebFactsResolver` | `TestPostgresAutonomousLocalPermissionDispatchEndToEnd`, `TestPostgresAutonomousReceiptRejectsRequiredLocalOperate` |
+| Plan commit | `CommitAutonomousPlan` → transaction-bound revision vector validation | `TestPostgresAutonomousLocalPermissionDispatchEndToEnd` |
+| Создание Run | `AutonomousRunService` через `phase6handoff.Processor` | `TestPostgresAutonomousLocalPermissionDispatchEndToEnd` |
 | SecurityGate | `ValidateForExecution` | `TestAutonomousExecutionRevalidationRefusesLaterChanges` |
-| Dispatch boundary | `CommitDispatchBoundary` → `ValidateForExecutionTx` | `TestDispatchBoundaryDeniesAutonomousLocalPermissionDespiteActionGrant` |
+| Dispatch boundary | `CommitDispatchBoundary` → revision validation и post-lock time revalidation | `TestPostgresAutonomousLocalPermissionDispatchEndToEnd`, `TestPostgresAutonomousLocalPermissionExpiryWhileDispatchWaitsForRunLock` |
 
 Повтор Plan commit и повтор создания Run возвращают уже записанный результат без новой проверки. Это не разрешение: исполнение проходит SecurityGate и dispatch boundary заново.
 
-## Решение (предлагается)
+## Решение (предлагается; формально не принято)
 
 ### 1. Запись `LocalPermissionGrant`
 
-Новый тип записи в существующем `internal/authorization`: тот же Service, CAS backend, Critical Audit intent/outcome и Organization Revision Fence. Это не поле `Grant`: Action Grant и local permission выдаются, отзываются и проверяются независимо.
+Тип записи в существующем `internal/authorization` реализован через тот же Service, CAS backend, Critical Audit intent/outcome и Organization Revision Fence. Это не поле `Grant`: Action Grant и local permission выдаются, отзываются и проверяются независимо.
 
 | Поле | Правило |
 | --- | --- |
@@ -92,7 +93,7 @@ Run и Step новых состояний не получают: отклонё�
 | Resolve | вместо безусловного отказа — проверка §3; найденные записи добавляются в vector между двумя чтениями fence |
 | Plan commit | проверка §3 и §4 в транзакции commit вместо `validateAutonomousLocalPermissions` |
 | Создание Run, SecurityGate, dispatch boundary | та же проверка внутри общих `ValidateForExecution` / `ValidateForExecutionTx` |
-| Конец dispatch boundary | новая проверка срока (§5) |
+| После получения всех decision-relevant locks | `clock_timestamp()` и повторная проверка срока Grant, Delegation, LocalPermissionGrant и Credential в `RevalidateTimeBoundAuthorizationTx` |
 
 ### 7. Миграция
 
@@ -104,15 +105,17 @@ Run и Step новых состояний не получают: отклонё�
 
 ## Что этот контракт не открывает
 
-Принятие ADR не включает production mutating Actions и не меняет пустой allowlist. Для положительного сценария Receipt → Plan → Run его недостаточно:
+Формальное принятие ADR не включает production mutating Actions и не меняет пустой allowlist. Для положительного сценария Receipt → Plan → Run:
 
-1. **Одобрение.** `kubernetes.deployment.scale@1` требует одобрения отдельным человеком, а `phase6handoff.Processor` создаёт Run сразу после commit Plan. Без одобрения `CreateAutonomousRun` возвращает `ErrPlanMismatch`, и receipt отклоняется окончательно (`TestAutonomousHandoffCreatesNoRunWithoutApproval`). ADR-0072 §6.5 ожидает, что Run будет ждать approval. Сквозной тест `TestPostgresAutonomousReceiptProcessorCreatesAndReplaysDurablePlanRunHandoff` проходит, потому что фикстура заранее коммитит и одобряет Plan. Нужно отдельное решение, где ждать одобрения.
+1. **Одобрение.** `kubernetes.deployment.scale@1` требует одобрения отдельным человеком. `CreateAutonomousRun` возвращает `ErrApprovalPending`, пока одобрение не добавлено через существующий Plan approval service. Сквозной тест `TestPostgresAutonomousLocalPermissionDispatchEndToEnd` использует этот production approval path и повторяет handoff; отдельная очередь ожидания approval в эту работу не входит.
 2. **Выдача Grants.** `authorization.NewService` и реализации `AdminAuthorizer` есть только в тестах: в production нечем выдать Action Grant, processing Grant и Delegation. Реализация этого ADR должна включать административный путь и для них либо опираться на отдельную задачу.
 3. **Allowlist.** Production Action allowlist пуст и открывается только отдельным review (ADR-0073 §5).
 
-## Найдено при анализе: срок Grant в dispatch boundary
+## Временная проверка Authorization в dispatch boundary
 
-Сроки Grant и Delegation проверяются при валидации revision vector, в начале транзакции boundary. После ожидания блокировок Budget, Run, Step и Attempt они не перепроверяются: в `internal/pgstore/run_dispatch_boundary.go` валидация Plan выполняется до `lockAndVerifyTx`, а финальное чтение `clock_timestamp()` и Time Window check идут после этих блокировок. Следовательно, истечение Grant во время ожидания может остаться незамеченным на этом boundary. Это статический вывод из текущего порядка вызовов; отдельный воспроизводимый regression test в репозитории не найден. При пустом production allowlist положительный путь остаётся закрыт. Общую проверку сроков Grant/Delegation следует ужесточить отдельно; §5 требует такой же финальной временной проверки для local permission.
+`CommitDispatchBoundary` сначала проверяет Plan revision vector, затем получает Budget, Run, Step и Attempt locks. После всех decision-relevant locks он читает PostgreSQL `clock_timestamp()` и вызывает `PlanRepository.RevalidateTimeBoundAuthorizationTx`. Одна DB time проверяет expiry Authorization Grant, Delegation, LocalPermissionGrant и Credential; затем на том же timestamp проверяется Time Window. Истечение во время ожидания больше не проходит boundary.
+
+`TestPostgresAutonomousLocalPermissionExpiryWhileDispatchWaitsForRunLock` держит реальный durable Run row lock до времени истечения Grant, проверяет блокировку через `pg_blocking_pids`, затем подтверждает отказ и отсутствие частичного commit.
 
 ## Отклонено
 
@@ -124,7 +127,7 @@ Run и Step новых состояний не получают: отклонё�
 
 ## Рекомендуемые решения для принятия ADR
 
-Это итоговые рекомендации контракта; статус документа остаётся **Proposed**, и этот документ не меняет поведение продукта до отдельного принятия ADR.
+Решение остаётся **Proposed**: формальное принятие не подтверждено. Статус ADR **In Progress** отражает начатую реализацию и не означает принятия архитектурного решения.
 
 1. **Выдающий:** для Organization-owned Cluster — Organization Admin; для Team-owned Cluster — Team Admin именно команды-владельца. Это сохраняет совпадение полномочий выдающего с действующим `auth.Service.CheckCluster(PermOperate, clusterID)` и не превращает Organization Admin в обладателя доступа к данным Team.
 2. **Scope:** одна запись покрывает ровно один кластер, один ServicePrincipal и одно permission. Team-wide и Organization-wide wildcard запрещены, чтобы новый кластер или смена владельца не получали право неявно.

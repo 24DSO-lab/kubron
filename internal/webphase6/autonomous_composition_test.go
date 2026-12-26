@@ -22,9 +22,17 @@ import (
 )
 
 func autonomousCompositionPostgres(t *testing.T) (*pgstore.Store, *secretbox.Keyring) {
+	pg, keys, _ := autonomousCompositionPostgresWithDSN(t)
+	return pg, keys
+}
+
+func autonomousCompositionPostgresWithDSN(t *testing.T) (*pgstore.Store, *secretbox.Keyring, string) {
 	t.Helper()
 	baseURL := os.Getenv("KUBRON_TEST_DATABASE_URL")
 	if baseURL == "" {
+		if os.Getenv("KUBRON_REQUIRE_POSTGRES") != "" {
+			t.Fatal("KUBRON_TEST_DATABASE_URL is required when KUBRON_REQUIRE_POSTGRES is set")
+		}
 		t.Skip("KUBRON_TEST_DATABASE_URL is not set")
 	}
 	if !strings.Contains(baseURL[strings.LastIndex(baseURL, "/"):], "test") {
@@ -55,7 +63,7 @@ func autonomousCompositionPostgres(t *testing.T) (*pgstore.Store, *secretbox.Key
 	if err := pg.Init(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return pg, keys
+	return pg, keys, databaseURL
 }
 
 func TestNewWebAutonomousServicesComposesPostgresProductionBoundaries(t *testing.T) {
