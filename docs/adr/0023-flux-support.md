@@ -1,6 +1,6 @@
 # ADR-0023: Поддержка Flux CD рядом с Argo CD
 
-- Статус: принято
+- Статус: реализовано (2026-12-26)
 - Дата: 2026-11-06 (предложено), 2026-11-07 (принято: Vadim)
 - Связано: ADR-0005, 0006, 0009, 0010, 0014, 0021, 0022; код Argo CD — `internal/k8s/argocd_*.go`,
   `internal/app/app_gitops.go`, `frontend/src/resources/argocd.ts`, `docs-site/features/gitops.md`
