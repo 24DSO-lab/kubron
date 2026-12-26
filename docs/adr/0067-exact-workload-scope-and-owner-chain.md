@@ -1,6 +1,6 @@
 # ADR-0067: Exact workload scope and trusted Kubernetes owner chain
 
-- Status: Accepted
+- Status: Implemented (2026-12-26)
 - Date: 2026-12-04
 - Scope: Phase 3 — Target and Trusted Plan Facts
 - Related: ADR-0053, ADR-0055, ADR-0056, ADR-0062

@@ -1,6 +1,6 @@
 # ADR-0078: Helm trusts the external proxy by default
 
-- Status: Accepted
+- Status: Implemented (2026-12-26; Helm chart proxy-trust defaults and explicit override)
 - Date: 2026-12-24
 - Scope: Helm chart defaults for the web server proxy boundary
 - Related: ADR-0069
