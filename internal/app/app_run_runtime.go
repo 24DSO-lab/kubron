@@ -8,8 +8,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
+	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
@@ -85,6 +88,42 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		Graph:              graph, CurrentUser: a.auth.Current, UserStore: a.auth,
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
 		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
+	}
+	// The Desktop control store and Run/Budget repositories share one durable revision
+	// coordinator. Dispatch re-resolves the committed Plan and D1 identity while that
+	// fence is held, then commits the Run/Budget/receipt journal as one operation.
+	if reviewer != nil && graph.Controls != nil && a.planTrustedIdentity != nil && a.planGrantEvaluator != nil && a.store != nil {
+		catalogVersion, catalogErr := a.planCatalog.Version()
+		if catalogErr == nil {
+			fenceValidator := plan.SharedFenceRevisionValidator{
+				Coordinator: graph.Coord, CurrentUser: a.auth.Current, RequireLocalUser: true,
+				CatalogVersion: func() (string, error) { return catalogVersion, nil }, SkipFenceRevision: true,
+			}
+			revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
+				Graph: graph, UserStore: a.auth, CatalogVersion: catalogVersion, FenceValidator: fenceValidator,
+				Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
+			})
+			identities := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
+				store.NewTargetOwnership(a.store), a.planGrantEvaluator)
+			guard, guardErr := autonomy.NewDispatchGuard(desktopDeploymentID, graph.Controls.ControlsReader())
+			if guardErr == nil {
+				boundaryTrust := desktopDispatchBoundaryTrust{
+					graph: graph, revalidator: revalidator, identities: identities, guard: guard, deploymentID: desktopDeploymentID,
+				}
+				boundary, boundaryErr := runfile.NewDispatchBoundaryRepository(graph.Runs, graph.Budgets, boundaryTrust)
+				if boundaryErr == nil {
+					deps.Boundary = boundary
+					deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, guard: guard, identities: identities}
+					deps.Budget = desktopManualBudget{}
+				} else {
+					slog.Warn("run engine: Desktop atomic dispatch boundary unavailable; dispatch remains fail-closed", "error", boundaryErr)
+				}
+			} else {
+				slog.Warn("run engine: Desktop controls guard unavailable; dispatch remains fail-closed", "error", guardErr)
+			}
+		} else {
+			slog.Warn("run engine: Desktop catalog version unavailable for dispatch trust; dispatch remains fail-closed", "error", catalogErr)
+		}
 	}
 	tuning := RunRuntimeTuning{}
 	if len(testOptions) == 1 {
