@@ -1,6 +1,6 @@
 # ADR-0041: Target Groups и безопасное разрешение scope
 
-- Статус: принято (ретроспективная фиксация ранее согласованной модели)
+- Статус: Implemented (2026-12-26)
 - Дата: 2026-11-28
 - Связано: ADR-0012, ADR-0026, ADR-0037, ADR-0040; Executable Platform Architecture Specification; Cross-Team Delegation and Target Group Governance decision
 
