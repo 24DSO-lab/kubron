@@ -156,7 +156,7 @@ func (s *Store) RolloutStore() autonomy.RolloutStore {
 
 // NewControlsService keeps the concrete File stores behind the Autonomy package boundary.
 // Callers supply only the session-bound access policy and Critical Audit recorder.
-func (s *Store) NewControlsService(access autonomy.ControlsAccess, recorder audit.CriticalRecorder,
+func (s *Store) Service(access autonomy.ControlsAccess, recorder audit.CriticalRecorder,
 	deploymentID, auditOrganizationID string) (*autonomy.ControlsService, error) {
 	if s == nil || access == nil || recorder == nil {
 		return nil, autonomy.ErrUnavailable
