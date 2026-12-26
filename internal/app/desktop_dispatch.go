@@ -92,7 +92,7 @@ type desktopDispatchBoundaryTrust struct {
 
 var _ runDomain.DispatchTrust = desktopDispatchBoundaryTrust{}
 
-func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, _ time.Time) (runDomain.DispatchEvidence, error) {
+func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, _ time.Time, stopState autonomy.RolloutStopState) (runDomain.DispatchEvidence, error) {
 	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil || r.graph.Runs == nil || r.revalidator == nil ||
 		r.identities == nil || r.guard == nil || !r.graph.Coord.Held(ctx) || ctx.Err() != nil ||
 		cmd.Autonomous || cmd.Facts.DeploymentID != r.deploymentID {
@@ -151,8 +151,7 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	if err != nil {
 		return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
 	}
-	stop, err := r.graph.Runs.StopState(ctx, rolloutScope, proof.RolloutRevision)
-	if err != nil || stop.Stopped {
+	if stopState.Scope != rolloutScope || stopState.RolloutRevision != proof.RolloutRevision || stopState.Stopped {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
 	fence, err := r.graph.Coord.Current(ctx)
