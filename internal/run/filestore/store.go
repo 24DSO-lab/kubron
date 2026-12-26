@@ -1146,11 +1146,11 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 
 func rolloutOutcomeForStep(state run.StepState) (autonomy.RolloutTerminalOutcome, bool) {
 	switch state {
-	case run.StepFailed, run.StepCompensationFailed:
+	case run.StepFailed:
 		return autonomy.RolloutStepFailed, true
 	case run.StepUnknown:
 		return autonomy.RolloutStepUnknown, true
-	case run.StepSucceeded, run.StepBlocked, run.StepCompensated:
+	case run.StepSucceeded, run.StepBlocked:
 		return autonomy.RolloutStepResolved, true
 	default:
 		return "", false
