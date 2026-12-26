@@ -126,8 +126,8 @@ func TestRegistryHasNoMutators(t *testing.T) {
 }
 
 // TestNewRegistryIsNotUsedByProductionCode proves that no non-test file can construct arbitrary
-// registries or inject test adapters. The sole exception is ScaleRegistry in the Web Plan-bound
-// runtime, where its dependencies are built from the trusted resolver and immutable snapshots.
+// registries or inject test adapters. The only exceptions are the Web and Desktop Plan-bound
+// runtimes, where dependencies are built from trusted resolvers and immutable snapshots.
 func TestNewRegistryIsNotUsedByProductionCode(t *testing.T) {
 	root := moduleRoot(t)
 	fset := token.NewFileSet()
@@ -166,7 +166,9 @@ func TestNewRegistryIsNotUsedByProductionCode(t *testing.T) {
 			if sel, ok := n.(*ast.SelectorExpr); ok {
 				if id, ok := sel.X.(*ast.Ident); ok && id.Name == importName {
 					if sel.Sel.Name == "NewRegistry" || sel.Sel.Name == "Entry" ||
-						(sel.Sel.Name == "ScaleRegistry" && !strings.HasSuffix(filepath.ToSlash(path), "/internal/app/web_run_identity.go")) {
+						(sel.Sel.Name == "ScaleRegistry" &&
+							!strings.HasSuffix(filepath.ToSlash(path), "/internal/app/web_run_identity.go") &&
+							!strings.HasSuffix(filepath.ToSlash(path), "/internal/app/app_run_runtime.go")) {
 						t.Errorf("%s uses production.%s outside the approved Web Plan-bound composition", path, sel.Sel.Name)
 					}
 				}

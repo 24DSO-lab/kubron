@@ -59,14 +59,30 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		reviewer = testOptions[0].wrapReviewer(reviewer)
 	}
 	if reviewerErr != nil {
-		// Non-Scale workers may start without the D1 path. The Security Gate rejects
-		// Scale whenever the reviewer is nil, so missing identity/grant/credential
-		// dependencies can never fall back to the local-user execution identity.
+		// Missing identity/grant/credential dependencies never fall back to the local-user
+		// execution identity. Keep the registry empty until the trusted Plan-bound path exists.
 		slog.Warn("run engine: D1 Plan-bound reviewer is unavailable; Scale remains denied", "error", reviewerErr)
 		reviewer = nil
 	}
+
+	// Desktop registers the same exact Scale Action as Web, but only after its own trusted
+	// Plan-bound client provider and immutable File-backed snapshot resolver are available.
+	// This enables the reviewed adapter without bypassing the Engine SecurityGate: autonomous
+	// Plans still require the atomic dispatch/trust/budget boundary, which Desktop does not yet
+	// compose and therefore remain durably blocked.
+	var desktopRegistry *production.Registry
+	if reviewer != nil {
+		clients, err := a.newDesktopPlanBoundClientProvider(graph, a.k8sMgr)
+		if err == nil {
+			desktopRegistry, err = production.ScaleRegistry(clients, desktopPlanSnapshotResolver{graph: graph})
+		}
+		if err != nil {
+			slog.Warn("run engine: Desktop Scale allowlist unavailable; execution remains fail-closed", "error", err)
+		}
+	}
 	deps := DesktopRunRuntimeDeps{
-		Graph: graph, CurrentUser: a.auth.Current, UserStore: a.auth,
+		productionRegistry: desktopRegistry,
+		Graph:              graph, CurrentUser: a.auth.Current, UserStore: a.auth,
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
 		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
 	}

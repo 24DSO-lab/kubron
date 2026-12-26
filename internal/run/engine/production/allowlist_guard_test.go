@@ -11,8 +11,8 @@ import (
 	"testing"
 )
 
-// The bare registry template remains empty. The only production call site allowed to build the
-// Scale entry is the Web Plan-bound runtime, after trusted identity/client composition.
+// The bare registry template remains empty. Web and Desktop may build the Scale entry only
+// inside their Plan-bound runtimes, after trusted identity/client composition.
 func TestProductionAllowlistStaysEmpty(t *testing.T) {
 	if n := Production().Len(); n != 0 {
 		t.Fatalf("production allowlist has %d entries, want 0", n)
@@ -42,7 +42,8 @@ func TestScaleRegistryIsReferencedOnlyByWebPlanBoundComposition(t *testing.T) {
 			return readErr
 		}
 		if strings.Contains(string(raw), "ScaleRegistry(") &&
-			!strings.HasSuffix(filepath.ToSlash(path), "/internal/app/web_run_identity.go") {
+			!strings.HasSuffix(filepath.ToSlash(path), "/internal/app/web_run_identity.go") &&
+			!strings.HasSuffix(filepath.ToSlash(path), "/internal/app/app_run_runtime.go") {
 			offenders = append(offenders, path)
 		}
 		return nil

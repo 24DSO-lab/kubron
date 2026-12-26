@@ -77,8 +77,8 @@ type Service struct {
 	localAdmin       LocalPermissionAdminAuthorizer
 }
 
-// WithLocalPermissionBackend opts the existing authorization service into the PostgreSQL-only
-// LocalPermissionGrant contract. The file authorization backend is intentionally not changed.
+// WithLocalPermissionBackend opts the existing authorization service into the backend-neutral
+// LocalPermissionGrant contract. The backend must provide durable CAS and audit provenance.
 func WithLocalPermissionBackend(backend LocalPermissionGrantBackend) Option {
 	return func(s *Service) { s.localPermissions = backend }
 }

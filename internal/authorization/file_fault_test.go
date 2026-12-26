@@ -258,7 +258,7 @@ func TestFile_CorruptStateFailsClosed(t *testing.T) {
 		"garbage":                  []byte("not json"),
 		"truncated":                good[:len(good)/2],
 		"trailing data":            append(append([]byte{}, good...), []byte(`{"x":1}`)...),
-		"wrong file version":       rep(`"version": 1,`+"\n"+`  "grants"`, `"version": 2,`+"\n"+`  "grants"`),
+		"wrong file version":       rep(`"version": 2,`+"\n"+`  "grants"`, `"version": 3,`+"\n"+`  "grants"`),
 		"unknown top field":        rep(`"grants"`, `"extra": 1, "grants"`),
 		"unknown record field":     rep(`"state": "active"`, `"state": "active", "bonus": true`),
 		"unknown constraint field": rep(`"deny_destructive": true`, `"deny_destructive": true, "max_concurrency": 3`),

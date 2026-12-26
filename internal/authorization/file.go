@@ -31,16 +31,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/revisioncoord"
-
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
 
 const (
 	authFileName     = "authorization.json"
 	tempPrefix       = ".authorization-"
 	tempSuffix       = ".tmp"
-	fileVersion      = 1
+	fileVersion      = 2
 	maxStateFileSize = 64 << 20
 )
 
@@ -68,8 +68,9 @@ type FileBackend struct {
 }
 
 var (
-	_ GrantBackend      = (*FileBackend)(nil)
-	_ DelegationBackend = (*FileBackend)(nil)
+	_ GrantBackend                = (*FileBackend)(nil)
+	_ DelegationBackend           = (*FileBackend)(nil)
+	_ LocalPermissionGrantBackend = (*FileBackend)(nil)
 )
 
 // OpenFile открывает (или создаёт пустое) хранилище в каталоге dir.
@@ -124,24 +125,29 @@ func (b *FileBackend) load() (*snapshot, error) {
 // ---------- снимок состояния ----------
 
 type snapshot struct {
-	grants      map[string]Grant
-	delegations map[string]Delegation
+	grants           map[string]Grant
+	delegations      map[string]Delegation
+	localPermissions map[string]LocalPermissionGrant
 }
 
 func newSnapshot() *snapshot {
-	return &snapshot{grants: map[string]Grant{}, delegations: map[string]Delegation{}}
+	return &snapshot{grants: map[string]Grant{}, delegations: map[string]Delegation{}, localPermissions: map[string]LocalPermissionGrant{}}
 }
 
 func (s *snapshot) clone() *snapshot {
 	c := &snapshot{
-		grants:      make(map[string]Grant, len(s.grants)),
-		delegations: make(map[string]Delegation, len(s.delegations)),
+		grants:           make(map[string]Grant, len(s.grants)),
+		delegations:      make(map[string]Delegation, len(s.delegations)),
+		localPermissions: make(map[string]LocalPermissionGrant, len(s.localPermissions)),
 	}
 	for k, v := range s.grants {
 		c.grants[k] = v // значения в снимке канонические и никогда не изменяются на месте
 	}
 	for k, v := range s.delegations {
 		c.delegations[k] = v
+	}
+	for k, v := range s.localPermissions {
+		c.localPermissions[k] = v
 	}
 	return c
 }
@@ -596,6 +602,135 @@ func (b *FileBackend) RevokeDelegation(ctx context.Context, id string, expectedR
 	return out, nil
 }
 
+func (s *snapshot) createLocalPermission(in LocalPermissionGrant) (LocalPermissionGrant, bool, error) {
+	in = in.Canonical()
+	if in.ValidateNew() != nil {
+		return LocalPermissionGrant{}, false, invalid("LocalPermissionGrant")
+	}
+	if cur, ok := s.localPermissions[in.ID]; ok {
+		if cur.Revision == 1 && cur.LastMutationID == in.LastMutationID &&
+			cur.LastAuditEventID == in.LastAuditEventID && cur.CreatedBy == in.CreatedBy &&
+			normalizedLocalPermissionGrant(cur) == normalizedLocalPermissionGrant(in) {
+			return cur.Canonical(), false, nil
+		}
+		return LocalPermissionGrant{}, false, conflict("local permission exists")
+	}
+	for _, cur := range s.localPermissions {
+		if cur.State == LocalPermissionActive && cur.Principal == in.Principal &&
+			cur.Permission == in.Permission && cur.ClusterID == in.ClusterID {
+			return LocalPermissionGrant{}, false, conflict("active local permission already exists")
+		}
+	}
+	in.Revision = 1
+	in.State = LocalPermissionActive
+	s.localPermissions[in.ID] = in
+	return in.Canonical(), true, nil
+}
+
+func (s *snapshot) localPermission(id string) (LocalPermissionGrant, error) {
+	if !validID(id) {
+		return LocalPermissionGrant{}, invalid("LocalPermissionGrant.ID")
+	}
+	g, ok := s.localPermissions[id]
+	if !ok {
+		return LocalPermissionGrant{}, ErrNotFound
+	}
+	if g.Validate() != nil {
+		return LocalPermissionGrant{}, ErrUnavailable
+	}
+	return g.Canonical(), nil
+}
+
+func (s *snapshot) listLocalPermissions(principal identity.PrincipalRef) ([]LocalPermissionGrant, error) {
+	if principal.Validate() != nil || principal.Kind != identity.PrincipalService || principal.TeamID != "" {
+		return nil, invalid("LocalPermissionGrant principal")
+	}
+	out := []LocalPermissionGrant{}
+	for _, g := range s.localPermissions {
+		if g.Principal == principal {
+			out = append(out, g.Canonical())
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (s *snapshot) revokeLocalPermission(id string, expected uint64, mutationID, eventID string) (LocalPermissionGrant, bool, error) {
+	if !validID(id) || expected == 0 || expected == ^uint64(0) || !validID(mutationID) || !validID(eventID) {
+		return LocalPermissionGrant{}, false, invalid("RevokeLocalPermissionGrant arguments")
+	}
+	cur, ok := s.localPermissions[id]
+	if !ok {
+		return LocalPermissionGrant{}, false, ErrNotFound
+	}
+	if cur.LastMutationID == mutationID {
+		if cur.State == LocalPermissionRevoked && cur.Revision == expected+1 && cur.LastAuditEventID == eventID {
+			return cur.Canonical(), false, nil
+		}
+		return LocalPermissionGrant{}, false, conflict("mutation id reused")
+	}
+	if cur.Revision != expected || cur.State != LocalPermissionActive {
+		return LocalPermissionGrant{}, false, conflict("stale or revoked local permission")
+	}
+	cur.Revision++
+	cur.State = LocalPermissionRevoked
+	cur.LastMutationID, cur.LastAuditEventID = mutationID, eventID
+	s.localPermissions[id] = cur
+	return cur.Canonical(), true, nil
+}
+
+func (b *FileBackend) CreateLocalPermissionGrant(ctx context.Context, in LocalPermissionGrant) (LocalPermissionGrant, error) {
+	var out LocalPermissionGrant
+	err := b.mutate(ctx, func(s *snapshot) (bool, error) {
+		got, changed, err := s.createLocalPermission(in)
+		out = got
+		return changed, err
+	})
+	if err != nil {
+		return LocalPermissionGrant{}, err
+	}
+	return out, nil
+}
+
+func (b *FileBackend) GetLocalPermissionGrant(ctx context.Context, id string) (LocalPermissionGrant, error) {
+	var out LocalPermissionGrant
+	err := b.read(ctx, func(s *snapshot) error {
+		got, err := s.localPermission(id)
+		out = got
+		return err
+	})
+	if err != nil {
+		return LocalPermissionGrant{}, err
+	}
+	return out, nil
+}
+
+func (b *FileBackend) ListLocalPermissionGrants(ctx context.Context, principal identity.PrincipalRef) ([]LocalPermissionGrant, error) {
+	var out []LocalPermissionGrant
+	err := b.read(ctx, func(s *snapshot) error {
+		got, err := s.listLocalPermissions(principal)
+		out = got
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (b *FileBackend) RevokeLocalPermissionGrant(ctx context.Context, id string, expected uint64, mutationID, eventID string) (LocalPermissionGrant, error) {
+	var out LocalPermissionGrant
+	err := b.mutate(ctx, func(s *snapshot) (bool, error) {
+		got, changed, err := s.revokeLocalPermission(id, expected, mutationID, eventID)
+		out = got
+		return changed, err
+	})
+	if err != nil {
+		return LocalPermissionGrant{}, err
+	}
+	return out, nil
+}
+
 // ---------- сериализация ----------
 
 type principalDTO struct {
@@ -677,10 +812,26 @@ type delegationDTO struct {
 	LastAuditEventID string         `json:"last_audit_event_id"`
 }
 
+type localPermissionDTO struct {
+	ID                string       `json:"id"`
+	Revision          uint64       `json:"revision"`
+	Principal         principalDTO `json:"principal"`
+	PrincipalRevision uint64       `json:"principal_revision"`
+	Permission        string       `json:"permission"`
+	ClusterID         string       `json:"cluster_id"`
+	TeamID            string       `json:"team_id,omitempty"`
+	State             string       `json:"state"`
+	ExpiresAt         time.Time    `json:"expires_at"`
+	CreatedBy         actorDTO     `json:"created_by"`
+	LastMutationID    string       `json:"last_mutation_id"`
+	LastAuditEventID  string       `json:"last_audit_event_id"`
+}
+
 type fileDoc struct {
-	Version     int             `json:"version"`
-	Grants      []grantDTO      `json:"grants"`
-	Delegations []delegationDTO `json:"delegations"`
+	Version          int                  `json:"version"`
+	Grants           []grantDTO           `json:"grants"`
+	Delegations      []delegationDTO      `json:"delegations"`
+	LocalPermissions []localPermissionDTO `json:"local_permissions"`
 }
 
 func toPrincipalDTO(r identity.PrincipalRef) principalDTO {
@@ -743,7 +894,7 @@ func fromConstraintsDTO(d constraintsDTO) (ConstraintSet, error) {
 
 // encodeSnapshot сериализует снимок детерминированно (записи по ID, списки в каноническом порядке).
 func encodeSnapshot(s *snapshot) ([]byte, error) {
-	doc := fileDoc{Version: fileVersion, Grants: []grantDTO{}, Delegations: []delegationDTO{}}
+	doc := fileDoc{Version: fileVersion, Grants: []grantDTO{}, Delegations: []delegationDTO{}, LocalPermissions: []localPermissionDTO{}}
 	for _, g := range s.grants {
 		g = g.Canonical()
 		doc.Grants = append(doc.Grants, grantDTO{
@@ -766,6 +917,16 @@ func encodeSnapshot(s *snapshot) ([]byte, error) {
 	}
 	sort.Slice(doc.Grants, func(i, j int) bool { return doc.Grants[i].ID < doc.Grants[j].ID })
 	sort.Slice(doc.Delegations, func(i, j int) bool { return doc.Delegations[i].ID < doc.Delegations[j].ID })
+	for _, g := range s.localPermissions {
+		g = g.Canonical()
+		doc.LocalPermissions = append(doc.LocalPermissions, localPermissionDTO{
+			ID: g.ID, Revision: g.Revision, Principal: toPrincipalDTO(g.Principal), PrincipalRevision: g.PrincipalRevision,
+			Permission: string(g.Permission), ClusterID: g.ClusterID, TeamID: g.TeamID, State: string(g.State),
+			ExpiresAt: g.ExpiresAt, CreatedBy: actorDTO{Kind: string(g.CreatedBy.Kind), ID: g.CreatedBy.ID},
+			LastMutationID: g.LastMutationID, LastAuditEventID: g.LastAuditEventID,
+		})
+	}
+	sort.Slice(doc.LocalPermissions, func(i, j int) bool { return doc.LocalPermissions[i].ID < doc.LocalPermissions[j].ID })
 	return json.MarshalIndent(doc, "", "  ")
 }
 
@@ -784,8 +945,11 @@ func decodeSnapshot(data []byte) (*snapshot, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, corrupt("trailing data")
 	}
-	if doc.Version != fileVersion {
+	if doc.Version != 1 && doc.Version != fileVersion {
 		return nil, corrupt("version")
+	}
+	if doc.Version == fileVersion && doc.LocalPermissions == nil {
+		return nil, corrupt("missing local permissions collection")
 	}
 	s := newSnapshot()
 	for _, d := range doc.Grants {
@@ -826,6 +990,28 @@ func decodeSnapshot(data []byte) (*snapshot, error) {
 			return nil, corrupt("duplicate delegation")
 		}
 		s.delegations[dl.ID] = dl
+	}
+	for _, d := range doc.LocalPermissions {
+		g := LocalPermissionGrant{
+			ID: d.ID, Revision: d.Revision, Principal: fromPrincipalDTO(d.Principal), PrincipalRevision: d.PrincipalRevision,
+			Permission: auth.Permission(d.Permission), ClusterID: d.ClusterID, TeamID: d.TeamID,
+			State: LocalPermissionGrantState(d.State), ExpiresAt: d.ExpiresAt,
+			CreatedBy:      identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
+			LastMutationID: d.LastMutationID, LastAuditEventID: d.LastAuditEventID,
+		}.Canonical()
+		if err := g.Validate(); err != nil {
+			return nil, corrupt("local permission record")
+		}
+		if _, dup := s.localPermissions[g.ID]; dup {
+			return nil, corrupt("duplicate local permission")
+		}
+		for _, prior := range s.localPermissions {
+			if prior.State == LocalPermissionActive && g.State == LocalPermissionActive &&
+				prior.Principal == g.Principal && prior.Permission == g.Permission && prior.ClusterID == g.ClusterID {
+				return nil, corrupt("duplicate active local permission")
+			}
+		}
+		s.localPermissions[g.ID] = g
 	}
 	return s, nil
 }
