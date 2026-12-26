@@ -7,11 +7,13 @@ package controlfile
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"strconv"
 	"sync"
 	"time"
 
@@ -177,6 +179,14 @@ func (s *Store) SetAuditReader(reader interface {
 	return nil
 }
 
+func validPlanDigest(value string) bool {
+	if !strings.HasPrefix(value, "sha256:") || len(value) != len("sha256:")+64 {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(value, "sha256:"))
+	return err == nil
+}
+
 func (s *Store) normalize() error {
 	if s == nil || s.doc.Version != fileVersion {
 		return autonomy.ErrUnavailable
@@ -249,6 +259,53 @@ func (s *Store) validate() error {
 	for _, rec := range s.doc.Rollouts {
 		head, ok := rolloutHeads[rec.Config.Scope.Key()]
 		if rec.Validate() != nil || rec.Revision == 0 || !ok || !sameRollout(head, rec) {
+			return autonomy.ErrUnavailable
+		}
+	}
+	outcomeVersions := make(map[string]bool, len(s.doc.RolloutOutcomes))
+	outcomeLatest := make(map[string]rolloutOutcome, len(s.doc.RolloutOutcomes))
+	for _, outcome := range s.doc.RolloutOutcomes {
+		if outcome.Scope.Validate() != nil || outcome.Revision == 0 || outcome.RunID == "" || outcome.StepID == "" ||
+			outcome.StepVersion == 0 || !validPlanDigest(outcome.PlanDigest) || outcome.RecordedAt.IsZero() ||
+			(outcome.Outcome != autonomy.RolloutStepFailed && outcome.Outcome != autonomy.RolloutStepUnknown &&
+				outcome.Outcome != autonomy.RolloutStepResolved) {
+			return autonomy.ErrUnavailable
+		}
+		key := outcome.Scope.Key() + "\x00" + strconv.FormatUint(outcome.Revision, 10) + "\x00" + outcome.StepID
+		versionKey := key + "\x00" + strconv.FormatUint(outcome.StepVersion, 10)
+		if outcomeVersions[versionKey] {
+			return autonomy.ErrUnavailable
+		}
+		outcomeVersions[versionKey] = true
+		if previous, ok := outcomeLatest[key]; ok {
+			if previous.RunID != outcome.RunID || previous.PlanDigest != outcome.PlanDigest ||
+				previous.StepVersion >= outcome.StepVersion {
+				return autonomy.ErrUnavailable
+			}
+		}
+		outcomeLatest[key] = outcome
+	}
+	stopKeys := make(map[string]bool, len(s.doc.RolloutStops))
+	for _, stop := range s.doc.RolloutStops {
+		if stop.Scope.Validate() != nil || stop.RolloutRevision == 0 || !stop.Stopped ||
+			!autonomy.ValidReasonCode(stop.ReasonCode) || stop.At.IsZero() ||
+			(stop.FailedSteps == 0 && stop.UnknownOutcomes == 0) {
+			return autonomy.ErrUnavailable
+		}
+		key := stop.Scope.Key() + "\x00" + strconv.FormatUint(stop.RolloutRevision, 10)
+		if stopKeys[key] {
+			return autonomy.ErrUnavailable
+		}
+		stopKeys[key] = true
+		prefix := key + "\x00"
+		found := false
+		for outcomeKey := range outcomeLatest {
+			if strings.HasPrefix(outcomeKey, prefix) {
+				found = true
+				break
+			}
+		}
+		if !found {
 			return autonomy.ErrUnavailable
 		}
 	}
