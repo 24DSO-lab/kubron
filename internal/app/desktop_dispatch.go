@@ -61,16 +61,24 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 		return engine.DispatchTrust{}, err
 	}
 	targetID := resolved.Identity
-	facts := autonomy.DispatchFacts{
-		DeploymentID: r.deploymentID, Organization: p.Owner.OrganizationID, Cluster: targetID.ClusterID,
+	trusted := autonomy.TrustedDispatch{
+		Organization: p.Owner.OrganizationID, Cluster: targetID.ClusterID,
 		ActionID: step.Action.ID, ActionVersion: step.Action.Version,
 		Target: autonomy.TargetRef{ClusterID: targetID.ClusterID, APIGroup: targetID.Group, APIVersion: targetID.Version,
 			Kind: targetID.Kind, APIResource: targetID.Resource, Namespace: targetID.Namespace, Name: targetID.Name, UID: targetID.UID},
 		ProfileID: profileID, ProfileRevision: profileRevision,
 	}
-	proof, err := r.guard.Check(ctx, facts)
+	proof, err := r.guard.Check(ctx, trusted)
 	if err != nil {
 		return engine.DispatchTrust{}, err
+	}
+	facts := autonomy.DispatchFacts{
+		DeploymentID: r.deploymentID, Organization: trusted.Organization, Cluster: trusted.Cluster,
+		ActionID: trusted.ActionID, ActionVersion: trusted.ActionVersion, Target: trusted.Target,
+		ProfileID: trusted.ProfileID, ProfileRevision: trusted.ProfileRevision,
+	}
+	if err := facts.Validate(); err != nil {
+		return engine.DispatchTrust{}, errors.Join(autonomy.ErrUnavailable, err)
 	}
 	if r.rolloutStops == nil {
 		return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
