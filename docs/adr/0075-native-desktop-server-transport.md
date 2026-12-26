@@ -1,6 +1,6 @@
 # ADR-0075: Native Desktop-to-Server transport
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-26; native authenticated Desktop-to-Server transport and protected remote observation/configuration)
 - Дата: 2026-12-21
 - Область: Phase 6 — Desktop remote configuration and observation
 - Связано: ADR-0002, ADR-0003, ADR-0011, ADR-0018, ADR-0059, ADR-0072, ADR-0073
