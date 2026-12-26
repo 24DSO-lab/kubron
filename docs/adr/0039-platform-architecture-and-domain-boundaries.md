@@ -1,50 +1,58 @@
-# ADR-0039: Целевая архитектура Kubron и границы доменов
+# ADR-0039: Единая архитектура Kubron и Desktop/Web parity
 
-- Статус: принято (ретроспективная фиксация согласованной целевой архитектуры)
-- Дата: 2026-11-28
-- Область: развитие после выпуска v1.3.0
-- Связано: ADR-0001, ADR-0002, ADR-0007, ADR-0010, ADR-0012, ADR-0016, ADR-0024…0026, ADR-0035…0038; Kubron Platform Architecture Roadmap; Executable Platform Architecture Specification
-
-## Контекст
-
-После v1.3.0 Kubron развивается от набора инструментов управления и диагностики Kubernetes к единой платформе управления операциями и понимания инфраструктуры. Развитие включает Control Plane, Operations Platform, Intelligence Platform и слой Autonomy. При этом репозиторий уже содержит Go application core, Desktop на Wails, Web на HTTP/RPC и общие frontend/domain seams.
-
-Необходимо закрепить целевую архитектуру, чтобы новые возможности не создавали параллельные платформы, дублирующие модели доступа или отдельные execution paths.
+- Статус: In Progress
+- Дата актуализации: 2026-12-26
+- Объединяет: ADR-0001…0014, 0026, 0039, 0059, 0061, 0070
 
 ## Решение
 
-1. Продукт развивается как единая платформа **Kubron — Kubernetes Operations & Intelligence Platform** со следующими логическими слоями:
-   - **Foundation:** tenancy, identity, credentials, authorization, storage, audit, events и platform capabilities.
-   - **Control Plane:** каталог кластеров, владельцы, scope, target groups и координация.
-   - **Operations Platform:** типизированные операции, планы, approvals, исполнение, verification и recovery.
-   - **Intelligence Platform:** сбор и корреляция evidence, диагностика, объяснения, рекомендации и обратная связь.
-   - **Autonomy Layer:** policy evaluation и управление допустимым уровнем автоматизации поверх Operations.
-2. Это логические доменные границы, а не требование развернуть отдельные микросервисы. Основной deployment и Go application core остаются едиными, пока отдельное архитектурное решение не докажет необходимость декомпозиции.
-3. Desktop и Web — два полноценных клиента общей платформы:
-   - Desktop использует Wails и локальный Go runtime.
-   - Web использует HTTP/RPC и серверный Go runtime.
-   - Domain services, security semantics, state machines и application use cases общие.
-   - Различия локальной среды выражаются через существующие Platform interfaces/capabilities и adapters.
-4. Backend является единственным источником истины для identity, authorization, policy, approvals, Plans, Runs и их состояний. UI, WebSocket и локальное состояние frontend не принимают решений о полномочиях и не являются источником истины.
-5. Существующие seams расширяются, а не обходятся: `internal/app`, `pkg/ext.Platform`, `Capabilities`, `frontend/src/platform/`, `internal/platform/wails`, `internal/platform/web`, существующий credential Broker/Provider и `ConfigFor`.
-6. Новые домены владеют собственными типами и узкими Backend interfaces. Предпочтительные границы включают identity, credential, authorization, target, autonomy, operation, scheduler, audit и evidence. Domain packages не импортируют transport, Wails, Vue или конкретный PostgreSQL adapter.
-7. Сохраняются общие семантики Desktop/Web при разных runtime owners и persistence adapters. Локальные capabilities Desktop не дают дополнительных Kubron permissions.
-8. Не вводятся как обязательные архитектурные предпосылки: микросервисная декомпозиция, отдельный control-plane deployment, обязательный агент/CRD/operator в каждом кластере, обязательный message broker, отдельный Desktop daemon или универсальный workflow engine.
-9. Интеллектуальные функции могут предоставлять evidence, hypotheses и recommendations, но не становятся источником прав, tenant ownership, policy decisions или единственным доказательством причины.
+Kubron — единый Kubernetes Operations & Intelligence продукт с двумя полноценными оболочками: Desktop (Wails + локальный Go runtime) и Web (браузер + HTTP/RPC + серверный Go runtime). **Вся поддерживаемая функциональность и её семантика доступны в обеих оболочках; единственное продуктовое исключение — интерактивные команды/терминалы и другие функции, прямо зависящие от локального shell/TTY.** Различия окружения реализуются адаптерами и capabilities, а не разными продуктовыми правилами или урезанными доменами.
 
-## Альтернативы
+### Архитектура и зависимости
 
-- Разделить Control Plane, Operations и Intelligence на независимые микросервисы немедленно.
-- Создать параллельный execution framework вне существующего application core.
-- Реализовать разные security и state semantics для Desktop и Web.
-- Сделать UI или WebSocket источником состояния операций.
+- Один общий Go Application Core и одна frontend codebase. Desktop и Web — оболочки, а не отдельные продукты и не параллельные реализации.
+- Domain services не зависят от Wails, HTTP, Vue или конкретного persistence adapter. Платформенные возможности доступны через Platform/capabilities и frontend platform layer.
+- Web использует HTTP RPC и WebSocket для событий/потоков; Desktop использует Wails bindings. Transport не является источником полномочий.
+- Web session views имеют явное владение зависимостями; process-owned worker, file lock и process lifecycle не копируются в пользовательские views.
+- Один общий Cluster Manager и connection pool; сессионные views изолируют active cluster и принадлежащие сессии ресурсы.
+- UI хранит только персональные настройки представления локально. Авторизация, policy, approvals, Plan/Run и состояние операций определяются backend.
 
-Эти варианты отклонены из-за избыточной распределённой сложности, дублирования логики и риска расхождения гарантий безопасности.
+### Persistence и runtime ownership
 
-## Последствия
+- Desktop standalone работает без Kubron Server: локальные данные и доменные repositories используют File backend, общий Revision Coordinator и process lock. Гарантия File backend — один процесс Desktop, не HA и не несколько процессов.
+- Web использует PostgreSQL для tenant-owned state, durable Runs, sessions и межрепличной согласованности. PostgreSQL — обязательный backend для Web HA.
+- Это разные persistence adapters общих доменных контрактов. File и PostgreSQL не обязаны иметь одинаковый внутренний механизм блокировок, но обязаны обеспечивать одинаковые authorization и business semantics.
+- Desktop фоновые задачи принадлежат процессу приложения: работают при свёрнутом окне и заблокированной ОС, прекращаются при завершении процесса; после следующего запуска требуется recovery/reconciliation. Не создавать Windows Service, systemd service, launch daemon или другой постоянно работающий Desktop daemon.
+- Web workers принадлежат серверному runtime и не зависят от browser tab, HTTP request или Desktop.
 
-- Новые возможности проектируются как домены единой платформы с явными владельцами типов и зависимостей.
-- Каждая функция обязана описывать общие domain contracts, Desktop/Web adapters, persistence и platform-specific limitations.
-- Cross-platform contract tests обязательны для критичных сценариев.
-- Runtime и persistence могут различаться, но security decisions и terminal states должны иметь одинаковый смысл.
-- Этот ADR фиксирует целевую архитектуру и не означает, что все перечисленные слои уже реализованы.
+### Продуктовые границы
+
+- Desktop-only standalone — полноценный режим, а не demo/client mode. Kubron Server не является обязательной зависимостью для локальных кластеров и поддерживаемых локальных сценариев.
+- Desktop Server mode — дополнительная возможность управлять server-owned ресурсами и Runs; она не заменяет и не отключает Desktop-local функциональность.
+- Синхронизация локальных Desktop schedules/data с Web не предполагается автоматически. Это отдельный контракт, если он понадобится.
+- Лицензия проекта — Apache-2.0; DCO остаётся действующим процессом вклада.
+
+## Текущее состояние и разрыв
+
+Общий Application Core, Desktop File graph, Web PostgreSQL runtime, Desktop process-scoped Run Engine и native Desktop-to-Server transport существуют. Однако Autonomous parity пока не достигнут: production Scale allowlist подключён в Web Plan-bound runtime (PR #456), тогда как Desktop runtime создаётся с пустым production registry и не получает Phase 6 atomic boundary, dispatch trust, Budget lifecycle и Autonomous evidence. Это дефект полноты реализации, а не принятое ограничение Desktop продукта.
+
+ADR остаётся In Progress до завершения parity по ADR-0072. До этого Desktop не должен показывать/исполнять неподдерживаемые Autonomous Actions; fail-closed поведение обязательно.
+
+## Запрещено
+
+- Требовать Kubron Server или Web UI для Desktop-only сценариев.
+- Создавать второй domain core, второй Run Engine или постоянно работающий Desktop daemon.
+- Убирать функцию из Desktop только потому, что её первая реализация появилась в Web.
+- Считать UI capability flag или скрытие кнопки доказательством авторизации.
+- Подменять недостающую File реализацию серверным вызовом без явного server-owned workflow.
+
+## Историческая трассировка
+
+Архитектурные детали прежних ADR-0001…0014, 0026, 0059, 0061 и 0070 сведены сюда. Текущие продуктовые исключения и пробелы перечислены явно; старые формулировки больше не являются независимыми нормативными решениями.
+
+### RPC, events и localization contract
+
+- Web RPC использует единый endpoint POST /api/rpc/{method} с типизированным allowlist экспортируемых методов; события и streaming идут через WebSocket. Wails bindings и Web RPC вызывают один Application Core contract.
+- Event delivery адресуется владельцу: session, cluster или resource owner. Stream/terminal/log IDs создаёт доверенный backend; client-supplied ID не даёт права читать чужой поток. События — уведомления, после reconnect клиент перечитывает durable state с повторной авторизацией.
+- Английский — базовый язык/fallback; frontend локализует все пользовательские строки через единый i18n layer. Go backend возвращает английские ошибки и стабильные machine-readable error codes; frontend принимает решения по code, никогда по тексту ошибки. Нельзя hardcode user-facing text в компонентах или backend domain.
+- Personal UI preferences (locale, theme, density и подобные настройки) принадлежат конкретному user/browser view и не становятся Organization policy или shared application state.

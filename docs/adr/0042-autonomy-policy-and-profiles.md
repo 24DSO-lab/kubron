@@ -1,52 +1,29 @@
-# ADR-0042: Autonomy Policy, иерархия ограничений и Profiles
+# ADR-0042: Autonomy Policy, Profiles и restrictive evaluation
 
-- Статус: Implemented (2026-12-26)
-- Дата: 2026-11-28
-- Связано: ADR-0012, ADR-0035, ADR-0037, ADR-0039…0041; Kubron Platform Architecture Roadmap; Executable Platform Architecture Specification
+- Статус: Implemented
+- Дата актуализации: 2026-12-26
+- Объединяет: ADR-0042, 0056, 0057, 0062, 0067, 0068
 
-## Контекст
+## Режимы
 
-Kubron должен поддерживать постепенный переход от наблюдения к контролируемому и затем ограниченному автономному исполнению. Единый глобальный флаг Autonomous не учитывает tenant boundaries, риск действий и локальные ограничения. Нужна модель, в которой политики можно применять как к иерархии Kubernetes, так и к произвольным группам объектов.
+- **Observe** — сбор evidence, анализ и планирование без side effects.
+- **Assisted** — side effects только через явный разрешённый workflow и необходимые approvals.
+- **Autonomous** — только заранее разрешённые typed Actions при соблюдении всех ограничений.
+- Default — Observe. Нет Policy, неизвестен scope, неполон revision vector, недоступен policy store или evaluation не может дать детерминированный ответ — Observe/deny, не allow.
 
-## Решение
+## Иерархия и композиция
 
-1. Autonomy имеет три режима:
-   - **Observe:** сбор данных, анализ и планирование без side effects;
-   - **Assisted:** side effects допустимы только в рамках явного workflow и необходимых approvals;
-   - **Autonomous:** заранее разрешённые действия могут исполняться без подтверждения каждого запуска при соблюдении всех ограничений.
-2. Режим по умолчанию — Observe. Отсутствие политики, неоднозначное сопоставление, недоступность policy store или ошибка evaluation означают Observe и запрет mutating actions.
-3. Базовая иерархия политик: Organization → Cluster → Namespace → Workload → Object → Action. Политики верхнего уровня задают верхнюю границу полномочий и ограничений.
-4. Нижележащая политика может только сузить родительский набор разрешённых действий и условий. Она не может расширить разрешения, снизить risk classification, отменить обязательный approval или ослабить guardrail родителя.
-5. Помимо иерархии допускаются произвольные пользовательские группы targets, включая cross-cluster группы. Их policy binding является дополнительным ограничением и никогда не расширяет иерархическую effective policy.
-6. Effective Policy вычисляется как пересечение всех применимых ограничений. При конфликте, неопределённости или недоступности любого обязательного источника выбирается более ограничительный результат; отсутствие достоверного решения означает Observe/deny.
-7. Вводятся переиспользуемые Autonomy Profiles. Profile задаёт mode, allowlist/denylist typed actions, risk limits, approval requirements, budgets, time/frequency constraints, verification requirements, retry/recovery bounds и audit requirements.
-8. Profile не выдаёт Kubron grants, Kubernetes permissions, credentials или delegation. Он только ограничивает допустимый способ использования уже авторизованных действий.
-9. Policy evaluation выполняется отдельно для каждого target/action и учитывает tenant ownership, principal grants, delegation, Kubernetes RBAC, credential validity, target preconditions и operation/action risk.
-10. Режимы и механизмы approval — независимые измерения. Например, Assisted не означает обязательное подтверждение каждого read-only шага, а Autonomous не отменяет обязательный per-action approval, заданный более высокой политикой.
-11. Все решения должны быть объяснимыми: effective mode, matched policy/profile revisions, reason codes и ограничения фиксируются в контексте Plan/Run и audit.
+- Policy scopes: Organization → Cluster → Namespace → Workload (точный UID) → Object → Action; дополнительно поддерживаются Target Groups, включая cross-cluster.
+- Нижний scope может только ограничивать родительский. Effective Policy — пересечение применимых ограничений; дочерняя policy не повышает mode, не снижает risk, не снимает approval и не расширяет action/scope.
+- Несколько Policy/Profile/Binding применяются детерминированно. Конфликт или неизвестный факт выбирает более ограничительный результат; отсутствие достоверного результата блокирует mutation.
+- Profile — переиспользуемый versioned набор ограничений, не identity, grant, credential или permission. Binding — отдельное versioned назначение. Ни Profile, ни Binding не выдают доступ к target.
+- Policy/Profile/Binding имеют owner scope, opaque ID, monotonic revision, CAS и audit provenance. Sharing не расширяет owner scope.
+- Каждый Action оценивается независимо. Operation composition restrictive: deny любого Action запрещает Operation; mode/risk/approval/budget/time-window объединяются наиболее строгим образом.
 
-## Альтернативы
+## Полный decision snapshot
 
-- Один глобальный Autonomous toggle.
-- Наследование политик по принципу «последняя дочерняя политика побеждает».
-- Автоматическое разрешение Autonomous при отсутствии policy.
-- Считать Profile источником прав вместо grants и tenant authorization.
+Immutable Plan хранит полный отсортированный набор Policy/Profile/Binding references + revisions, effective constraints, per-Action decisions, mode, risk, approvals, unknown inputs и reason codes. NoApplicablePolicy представляется явно и означает Observe. Нельзя синтезировать ID/revision или подменять отсутствующие факты.
 
-Эти варианты отклонены, поскольку позволяют дочерним областям расширять полномочия и делают поведение неоднозначным.
+## Enforcement
 
-## Последствия
-
-- Нужен отдельный autonomy domain с версионируемыми Policy/Profile и детерминированным evaluator.
-- Policy revisions входят в immutable Plan и approval binding.
-- Любое изменение policy требует повторной проверки перед новым side effect; изменение, несовместимое с Plan, блокирует продолжение.
-- Runtime write actions не разрешаются одним фактом реализации policy engine: нужны typed actions, Plans, approvals, critical audit, verification и recovery.
-
-
-## Phase 6 — Autonomous trigger boundary (proposed 2026-12-14)
-
-1. Autonomous означает отсутствие подтверждения каждого отдельного запуска, но не отсутствие явного policy authorization. Для первой версии Phase 6 новый Autonomous Run инициируется только доверенным серверным событием по ADR-0072.
-2. Trigger не является Policy, Grant, Delegation, Approval, credential или Execution Identity. Он не может расширять scope, выбирать произвольный Action или обходить существующие authorization checks.
-3. Для каждого точного Action ID/version и target требуется явное effective Autonomous decision. Observe, Assisted, отсутствующая Policy, неполные facts или неизвестная revision не дают права на Autonomous dispatch.
-4. Approval и mode остаются независимыми. Обязательный approval сохраняется и в Autonomous mode; отсутствие действующего approval блокирует соответствующий Action.
-5. Budget, time window, rollout stage и Kill Switch являются дополнительными ограничителями, а не источниками разрешения. Их эффективное действие только сужает итоговый допуск.
-6. Все ограничения и provenance фиксируются в immutable Plan и повторно проверяются перед каждым side effect. Реализация и trigger semantics определены ADR-0072/0073.
+Policy — только один gate. Она не заменяет grants/delegation, Kubernetes RBAC, credentials, approvals, Action allowlist, budget, Kill Switch, rollout guardrails, fresh SecurityGate или atomic dispatch boundary. Policy changes после Plan commit обнаруживаются повторной проверкой и могут заблокировать дальнейшее исполнение.

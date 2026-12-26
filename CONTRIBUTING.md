@@ -35,7 +35,7 @@ Add automatically: `python3 scripts/license-headers.py --fix`. CI fails without 
 
 Kubron is multilingual: the app speaks English, and the frontend translates to the selected language.
 Full rules and common mistakes are in [docs/i18n.md](docs/i18n.md), architectural decision —
-[ADR-0014](docs/adr/0014-i18n.md). Short checklist for every change:
+[ADR-0039](docs/adr/0039-platform-architecture-and-domain-boundaries.md). Short checklist for every change:
 
 1. **Never hardcode user-facing text.** Not in `<template>`, `.ts`, toasts or
    `confirm`: use a key in `frontend/src/i18n/locales/en/<section>.json` and call `t('section.key')`.
@@ -102,8 +102,11 @@ Write a short ADR in [`docs/adr/`](docs/adr/README.md) before or together with t
 3. involves a real choice between options that someone may question later;
 4. changes or replaces an earlier ADR.
 
-An ADR is a few lines: context, the choice, and what was rejected and why. Do not edit an accepted ADR; write a new
-one that supersedes it. Smaller implementation choices go to the pull request description.
+Keep the ADR set compact (see the 12 canonical decisions in docs/adr/README.md). Update the relevant canonical ADR
+when the accepted product decision or the verified implementation state changes; do not create a new ADR for every
+phase, lane, implementation detail or follow-up. Create a new ADR only for a durable decision that cannot reasonably
+be incorporated into an existing contract. Record meaningful supersession in the canonical ADR and its history map.
+Small implementation choices and temporary handoffs belong in the pull request, not in an ADR.
 
 ## Releases
 
