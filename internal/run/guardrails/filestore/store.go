@@ -91,6 +91,7 @@ func Open(dir string, coord *revisioncoord.Coordinator, options Options) (*Store
 			return nil, guardrails.ErrUnavailable
 		}
 		s.journalPath = filepath.ToSlash(rel)
+		s.journalRoot = journalRoot
 	} else {
 		atomicfile.CleanTemps(fs, dir)
 	}
@@ -120,7 +121,9 @@ func Open(dir string, coord *revisioncoord.Coordinator, options Options) (*Store
 
 // JournalRoot reports the canonical root used for shared multi-file transactions.
 func (s *Store) JournalRoot() string {
-	if s == nil { return "" }
+	if s == nil {
+		return ""
+	}
 	return s.journalRoot
 }
 
