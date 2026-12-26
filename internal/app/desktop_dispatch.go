@@ -79,8 +79,14 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if err := facts.Validate(); err != nil {
 		return engine.DispatchTrust{}, errors.Join(autonomy.ErrUnavailable, err)
 	}
-	if _, hasBinding := step.RolloutBinding(); !hasBinding {
+	binding, hasBinding := step.RolloutBinding()
+	if !hasBinding {
 		return engine.DispatchTrust{Facts: facts}, nil
+	}
+	rolloutScope := autonomy.RolloutScope{DeploymentID: r.deploymentID, OrganizationID: facts.Organization, ClusterID: facts.Cluster}
+	if binding.Validate() != nil || binding.Scope != rolloutScope || binding.Action != (autonomy.ActionRef{ID: facts.ActionID, Version: facts.ActionVersion}) ||
+		binding.Target != facts.Target || binding.PlanDigest != p.Digest || binding.StepID != string(step.ID()) {
+		return engine.DispatchTrust{}, autonomy.ErrRolloutDenied
 	}
 	if r.guard == nil || r.rolloutStops == nil {
 		return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
@@ -89,7 +95,6 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if err != nil {
 		return engine.DispatchTrust{}, err
 	}
-	rolloutScope := autonomy.RolloutScope{DeploymentID: r.deploymentID, OrganizationID: facts.Organization, ClusterID: facts.Cluster}
 	stop, err := r.rolloutStops.StopState(ctx, rolloutScope, proof.RolloutRevision)
 	if err != nil || stop.Stopped || stop.RolloutRevision != proof.RolloutRevision || stop.Scope != rolloutScope {
 		return engine.DispatchTrust{}, autonomy.ErrRolloutDenied
