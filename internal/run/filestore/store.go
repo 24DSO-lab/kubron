@@ -481,7 +481,7 @@ func validateDoc(d stateDoc) error {
 	rolloutLatest := make(map[string]rolloutOutcome, len(d.RolloutOutcomes))
 	for _, outcome := range d.RolloutOutcomes {
 		if outcome.Scope.Validate() != nil || outcome.Revision == 0 || !validID(outcome.RunID) ||
-			!validID(outcome.StepID) || outcome.StepVersion == 0 || !validDigest(outcome.PlanDigest) ||
+			!validID(outcome.StepID) || outcome.StepVersion == 0 || !validDigest(run.Digest(outcome.PlanDigest)) ||
 			outcome.RecordedAt.IsZero() ||
 			(outcome.Outcome != autonomy.RolloutStepFailed && outcome.Outcome != autonomy.RolloutStepUnknown &&
 				outcome.Outcome != autonomy.RolloutStepResolved) {
@@ -1226,7 +1226,7 @@ func (s *Store) recordRolloutOutcome(ctx context.Context, doc *stateDoc, step ru
 		}
 		if previous.StepVersion == record.StepVersion {
 			if previous.Outcome != record.Outcome {
-				return run.ErrConflict
+				return run.ErrVersionConflict
 			}
 			return nil
 		}
