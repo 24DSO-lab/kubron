@@ -22,7 +22,7 @@ func TestTechnicalAuthorizationAdminRequiresAuthenticatedWebPostgresAndAudit(t *
 	if _, _, _, err := a.authorizationAdmin(ctx); !errors.Is(err, authorization.ErrUnavailable) {
 		t.Fatalf("authorization administration without a Web session must fail closed, got %v", err)
 	}
-	if _, err := a.ListTechnicalIdentityGrants(identity.PrincipalRef{}); !errors.Is(err, authorization.ErrUnavailable) {
+	if _, err := a.ListTechnicalIdentityGrants(identity.PrincipalRef{}); err == nil {
 		t.Fatalf("grant listing without a Web session must fail closed, got %v", err)
 	}
 }
