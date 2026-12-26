@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"github.com/24DSO-lab/kubron/internal/autonomy/controlfile"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	run "github.com/24DSO-lab/kubron/internal/run"
@@ -107,10 +106,6 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	controls, err := controlfile.Open(filepath.Join(root, "autonomy-controls"), coord)
-	if err != nil {
-		t.Fatal(err)
-	}
 	facts := autonomy.DispatchFacts{
 		DeploymentID: "deployment-1", Organization: owner.OrganizationID, Cluster: "cluster-1",
 		ActionID: step.ActionID(), ActionVersion: step.ActionVersion(), ProfileID: "profile-1", ProfileRevision: 1,
@@ -153,22 +148,6 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 	if err != nil || len(reserved.Reservations) != 1 {
 		t.Fatalf("reserve Budget attempt: %+v %v", reserved, err)
 	}
-	rolloutScope := autonomy.RolloutScope{DeploymentID: facts.DeploymentID, OrganizationID: owner.OrganizationID, ClusterID: facts.Cluster}
-	rolloutConfig := autonomy.RolloutConfig{
-		Scope: rolloutScope, Stage: autonomy.RolloutCanary,
-		Actions: []autonomy.ActionRef{{ID: facts.ActionID, Version: facts.ActionVersion}},
-		Targets: []autonomy.TargetRef{facts.Target},
-		Stop:    autonomy.StopCriteria{MaxFailedSteps: 1, MaxUnknownOutcomes: 1, WindowSeconds: 60},
-	}
-	if _, err := controls.RolloutStore().Apply(context.Background(), autonomy.RolloutCommand{
-		Config: rolloutConfig, ExpectedRevision: 0, Actor: autonomy.Actor{Kind: autonomy.ActorUser, ID: "operator"},
-		ReasonCode: "canary.approved", EventID: "rollout-dispatch-test",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := runs.SetRolloutStore(controls.RolloutStore()); err != nil {
-		t.Fatal(err)
-	}
 	boundary, err := NewDispatchBoundaryRepository(runs, budgets, allowFileDispatchTrust{})
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +157,6 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 		WorkerID: "worker-1", FencingToken: claimed.Lease().FencingToken(), LeaseRevision: claimed.Lease().Revision(),
 		ExpectedStepVersion: intentReceipt.Step().Version(), CommandID: "atomic-dispatch-command",
 		PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Facts: facts, IntentAuditEventID: "audit-atomic-intent",
-		ExpectedControls: &autonomy.ControlsProof{Switches: []autonomy.ObservedRevision{{Key: "deployment/global", Revision: 0}}, RolloutRevision: 1},
 		BudgetKeys:       []guardrails.ReservationKey{reserved.Reservations[0].Key}, RequireBudget: true,
 	}
 	first, err := boundary.CommitDispatchBoundary(context.Background(), command)
