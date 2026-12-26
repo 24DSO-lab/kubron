@@ -290,13 +290,13 @@ var allowedMethods = []string{
 
 // deniedMethods — методы, которые в веб-режиме недоступны намеренно.
 var deniedMethods = map[string]string{
-	"SetSafetySwitch":     "standalone Desktop local safety controls are not exposed through Web RPC",
-	"SetReleaseGuard":     "standalone Desktop local release controls are not exposed through Web RPC",
-	"ReadSafetySwitch":    "standalone Desktop local safety controls are not exposed through Web RPC",
-	"ReadReleaseGuard":    "standalone Desktop local release controls are not exposed through Web RPC",
-	"ListTriggerSources":  "standalone Desktop local Trigger sources are not exposed through Web RPC",
-	"ReadTriggerSource":   "standalone Desktop local Trigger sources are not exposed through Web RPC",
-	"SetTriggerSource":    "standalone Desktop local Trigger sources are not exposed through Web RPC",
+	"SetSafetySwitch":                "standalone Desktop local safety controls are not exposed through Web RPC",
+	"SetReleaseGuard":                "standalone Desktop local release controls are not exposed through Web RPC",
+	"ReadSafetySwitch":               "standalone Desktop local safety controls are not exposed through Web RPC",
+	"ReadReleaseGuard":               "standalone Desktop local release controls are not exposed through Web RPC",
+	"ListTriggerSources":             "standalone Desktop local Trigger sources are not exposed through Web RPC",
+	"ReadTriggerSource":              "standalone Desktop local Trigger sources are not exposed through Web RPC",
+	"SetTriggerSource":               "standalone Desktop local Trigger sources are not exposed through Web RPC",
 	"CreateDesktopSchedule":          "desktop-local schedules are available only in the desktop application",
 	"ListDesktopSchedules":           "desktop-local schedules are available only in the desktop application",
 	"ListDesktopScheduleOccurrences": "desktop-local schedules are available only in the desktop application",
