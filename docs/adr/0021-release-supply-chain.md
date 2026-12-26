@@ -1,6 +1,6 @@
 # ADR-0021: Выпуск и цепочка поставки: один тег, подписанные образ и чарт, сканеры в CI
 
-- Статус: принято
+- Статус: реализовано (2026-12-26)
 - Дата: 2026-11-05 (оформлен ретроспективно; публикация образа и чарта появилась в 0.5.0, подпись, SBOM и ворота Trivy описаны в CHANGELOG для 1.0.0, вызов `publish.yml` из `release.yml` — там же)
 - Связано: ADR-0016 (откат и совместимость схемы); `docs/releasing.md`, `docs/deploy.md` («Проверка образа и чарта»), `docs/security-review.md`, `.github/workflows/release.yml`, `publish.yml`, `ci.yml`, `deploy.yml`, `scheduled-scan.yml`
 
