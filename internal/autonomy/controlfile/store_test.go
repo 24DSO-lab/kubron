@@ -9,9 +9,20 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 )
+
+type controlTestOutcomeReader map[string]audit.CriticalOutcome
+
+func (r controlTestOutcomeReader) GetOutcome(_ context.Context, _, eventID string) (audit.CriticalOutcome, error) {
+	outcome, ok := r[eventID]
+	if !ok {
+		return audit.CriticalOutcome{}, audit.ErrCriticalNotFound
+	}
+	return outcome, nil
+}
 
 func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	root := t.TempDir()
@@ -24,6 +35,10 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := store.ControlsReader()
+	outcomes := controlTestOutcomeReader{}
+	if err := store.SetAuditReader(outcomes, "org-1"); err != nil {
+		t.Fatal(err)
+	}
 	facts := autonomy.DispatchFacts{
 		DeploymentID: "desktop-deployment", Organization: "org-1", Cluster: "cluster-1",
 		ActionID: "kubernetes.deployment.scale", ActionVersion: 1, ProfileID: "profile-1", ProfileRevision: 1,
@@ -50,6 +65,7 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	if err != nil || active.Revision != 1 || !active.Active {
 		t.Fatalf("activate global switch: %+v %v", active, err)
 	}
+	outcomes[active.AuditEventID] = audit.CriticalOutcome{EventID: active.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: active.Revision}
 	observed, err := reader.Observe(context.Background(), scopes, rolloutScope)
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +78,11 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	disabled, err := store.KillSwitchStore().Read(context.Background(), global)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes[disabled.AuditEventID] = audit.CriticalOutcome{EventID: disabled.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: disabled.Revision}
 	target := facts.Target
 	config := autonomy.RolloutConfig{
 		Scope: rolloutScope, Stage: autonomy.RolloutCanary,
@@ -75,6 +96,7 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	if err != nil || rollout.Revision != 1 {
 		t.Fatalf("write rollout: %+v %v", rollout, err)
 	}
+	outcomes[rollout.AuditEventID] = audit.CriticalOutcome{EventID: rollout.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: rollout.Revision}
 	observed, err = reader.Observe(context.Background(), scopes, rolloutScope)
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +112,9 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	}
 	reopened, err := Open(filepath.Join(root, "controls"), coord)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SetAuditReader(outcomes, "org-1"); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := reopened.ControlsReader().Observe(context.Background(), scopes, rolloutScope)
