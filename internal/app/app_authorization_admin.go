@@ -1,0 +1,268 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/store"
+)
+
+// AuthorizationGrantView intentionally omits mutation and Critical Audit event identifiers.
+type AuthorizationGrantView struct {
+	ID                string                       `json:"id"`
+	Principal         identity.PrincipalRef        `json:"principal"`
+	PrincipalRevision uint64                       `json:"principalRevision"`
+	Actions           []authorization.OperationAction `json:"actions"`
+	Targets           authorization.TargetScope   `json:"targets"`
+	Constraints       authorization.ConstraintSet `json:"constraints"`
+	State             string                       `json:"state"`
+	Revision          uint64                       `json:"revision"`
+	ExpiresAt         time.Time                    `json:"expiresAt"`
+	CreatedBy         identity.ActorRef            `json:"createdBy"`
+}
+
+// AuthorizationDelegationView intentionally omits mutation and Critical Audit event identifiers.
+type AuthorizationDelegationView struct {
+	ID                string                       `json:"id"`
+	OrgID             string                       `json:"orgId"`
+	OwnerTeamID       string                       `json:"ownerTeamId"`
+	ServicePrincipal  identity.PrincipalRef        `json:"servicePrincipal"`
+	PrincipalRevision uint64                       `json:"principalRevision"`
+	Actions           []authorization.OperationAction `json:"actions"`
+	Targets           authorization.TargetScope   `json:"targets"`
+	Constraints       authorization.ConstraintSet `json:"constraints"`
+	State             string                       `json:"state"`
+	Revision          uint64                       `json:"revision"`
+	ExpiresAt         time.Time                    `json:"expiresAt"`
+	CreatedBy         identity.ActorRef            `json:"createdBy"`
+}
+
+func authorizationGrantView(g authorization.Grant) AuthorizationGrantView {
+	return AuthorizationGrantView{
+		ID: g.ID, Principal: g.Principal, PrincipalRevision: g.PrincipalRevision,
+		Actions: g.Canonical().Actions, Targets: g.Canonical().Targets, Constraints: g.Canonical().Constraints,
+		State: string(g.State), Revision: g.Revision, ExpiresAt: g.ExpiresAt, CreatedBy: g.CreatedBy,
+	}
+}
+
+func authorizationDelegationView(d authorization.Delegation) AuthorizationDelegationView {
+	c := d.Canonical()
+	return AuthorizationDelegationView{
+		ID: d.ID, OrgID: d.OrgID, OwnerTeamID: d.OwnerTeamID, ServicePrincipal: d.ServicePrincipal,
+		PrincipalRevision: d.PrincipalRevision, Actions: c.Actions, Targets: c.Targets, Constraints: c.Constraints,
+		State: string(d.State), Revision: d.Revision, ExpiresAt: d.ExpiresAt, CreatedBy: d.CreatedBy,
+	}
+}
+
+func (a *App) authorizationAdmin(ctx context.Context) (*authorization.Service, identity.ActorRef, string, error) {
+	if a == nil || ctx == nil || ctx.Err() != nil || !a.sessionView || a.auth == nil || a.criticalAudit == nil {
+		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
+	}
+	pg, ok := a.postgresStore()
+	if !ok {
+		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
+	}
+	user, err := a.auth.Current()
+	if err != nil || user == nil || user.Disabled || user.MustChangePassword {
+		return nil, identity.ActorRef{}, "", authorization.ErrForbidden
+	}
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
+	if actor.Validate() != nil {
+		return nil, identity.ActorRef{}, "", authorization.ErrForbidden
+	}
+	owners := store.NewTargetOwnership(a.store)
+	admin := webIdentityAdminAuthorizer{app: a}
+	identityService, err := identity.NewService(pg.IdentityBackend(), a.criticalAudit, admin, webIdentityClusterOwner{owners: owners})
+	if err != nil {
+		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
+	}
+	backend := pg.AuthorizationBackend()
+	if backend == nil {
+		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
+	}
+	svc, err := authorization.NewService(
+		backend, backend, a.criticalAudit, admin,
+		webAuthorizationOwners{app: a, owners: owners},
+		webIdentityStateReader{identities: identityService},
+	)
+	if err != nil {
+		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
+	}
+	return svc, actor, pg.OrgID(), nil
+}
+
+// ListTechnicalIdentityGrants returns grants only when the current actor may administer the principal owner.
+func (a *App) ListTechnicalIdentityGrants(ref identity.PrincipalRef) ([]AuthorizationGrantView, error) {
+	ctx, cancel := a.planOpCtx(15 * time.Second)
+	defer cancel()
+	svc, actor, _, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owner, err := ref.Owner()
+	if err != nil || (webIdentityAdminAuthorizer{app: a}).authorizeOwner(ctx, actor, owner) != nil {
+		return nil, authorization.ErrForbidden
+	}
+	items, err := svc.ListGrants(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AuthorizationGrantView, 0, len(items))
+	for _, item := range items {
+		out = append(out, authorizationGrantView(item))
+	}
+	return out, nil
+}
+
+// CreateTechnicalIdentityGrant creates an exact Operation/Action grant; Kubernetes RBAC remains independent.
+func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt time.Time, mutationID string) (AuthorizationGrantView, error) {
+	ctx, cancel := a.planOpCtx(20 * time.Second)
+	defer cancel()
+	svc, actor, _, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	item, err := svc.CreateGrant(ctx, authorization.CreateGrantRequest{
+		Actor: actor, Principal: ref, Actions: actions, Targets: targets, Constraints: constraints,
+		ExpiresAt: expiresAt, MutationID: mutationID,
+	})
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	return authorizationGrantView(item), nil
+}
+
+// UpdateTechnicalIdentityGrant replaces the exact grant scope using revision CAS and Critical Audit.
+func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt time.Time, mutationID string) (AuthorizationGrantView, error) {
+	ctx, cancel := a.planOpCtx(20 * time.Second)
+	defer cancel()
+	svc, actor, _, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	item, err := svc.UpdateGrant(ctx, authorization.UpdateGrantRequest{
+		Actor: actor, ID: id, ExpectedRevision: expectedRevision, Actions: actions, Targets: targets,
+		Constraints: constraints, ExpiresAt: expiresAt, MutationID: mutationID,
+	})
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	return authorizationGrantView(item), nil
+}
+
+// RevokeTechnicalIdentityGrant revokes a grant permanently using revision CAS and Critical Audit.
+func (a *App) RevokeTechnicalIdentityGrant(id string, expectedRevision uint64, mutationID string) (AuthorizationGrantView, error) {
+	ctx, cancel := a.planOpCtx(20 * time.Second)
+	defer cancel()
+	svc, actor, _, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	item, err := svc.RevokeGrant(ctx, authorization.RevokeGrantRequest{
+		Actor: actor, ID: id, ExpectedRevision: expectedRevision, MutationID: mutationID,
+	})
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	return authorizationGrantView(item), nil
+}
+
+// ListTechnicalIdentityDelegations returns only delegations owned by a Team the current actor administers.
+func (a *App) ListTechnicalIdentityDelegations(service identity.PrincipalRef, ownerTeamID string) ([]AuthorizationDelegationView, error) {
+	ctx, cancel := a.planOpCtx(15 * time.Second)
+	defer cancel()
+	svc, actor, _, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if (webIdentityAdminAuthorizer{app: a}).authorizeDelegationOwner(ctx, actor, ownerTeamID) != nil {
+		return nil, authorization.ErrForbidden
+	}
+	items, err := svc.ListDelegations(ctx, service, ownerTeamID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AuthorizationDelegationView, 0, len(items))
+	for _, item := range items {
+		out = append(out, authorizationDelegationView(item))
+	}
+	return out, nil
+}
+
+// CreateTechnicalIdentityDelegation grants a Team-owned scope to a ServicePrincipal in the same Organization.
+func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service identity.PrincipalRef, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt time.Time, mutationID string) (AuthorizationDelegationView, error) {
+	ctx, cancel := a.planOpCtx(20 * time.Second)
+	defer cancel()
+	svc, actor, orgID, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	item, err := svc.CreateDelegation(ctx, authorization.CreateDelegationRequest{
+		Actor: actor, OrgID: orgID, OwnerTeamID: ownerTeamID, ServicePrincipal: service,
+		Actions: actions, Targets: targets, Constraints: constraints, ExpiresAt: expiresAt, MutationID: mutationID,
+	})
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	return authorizationDelegationView(item), nil
+}
+
+// UpdateTechnicalIdentityDelegation replaces the delegation scope using revision CAS and Critical Audit.
+func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt time.Time, mutationID string) (AuthorizationDelegationView, error) {
+	ctx, cancel := a.planOpCtx(20 * time.Second)
+	defer cancel()
+	svc, actor, _, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	item, err := svc.UpdateDelegation(ctx, authorization.UpdateDelegationRequest{
+		Actor: actor, ID: id, ExpectedRevision: expectedRevision, Actions: actions, Targets: targets,
+		Constraints: constraints, ExpiresAt: expiresAt, MutationID: mutationID,
+	})
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	return authorizationDelegationView(item), nil
+}
+
+func (a *App) transitionTechnicalIdentityDelegation(id string, expectedRevision uint64, mutationID string, transition func(context.Context, *authorization.Service, authorization.DelegationTransitionRequest) (authorization.Delegation, error)) (AuthorizationDelegationView, error) {
+	ctx, cancel := a.planOpCtx(20 * time.Second)
+	defer cancel()
+	svc, actor, _, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	item, err := transition(ctx, svc, authorization.DelegationTransitionRequest{
+		Actor: actor, ID: id, ExpectedRevision: expectedRevision, MutationID: mutationID,
+	})
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	return authorizationDelegationView(item), nil
+}
+
+// SuspendTechnicalIdentityDelegation suspends a delegation; it does not change the principal or credential.
+func (a *App) SuspendTechnicalIdentityDelegation(id string, expectedRevision uint64, mutationID string) (AuthorizationDelegationView, error) {
+	return a.transitionTechnicalIdentityDelegation(id, expectedRevision, mutationID, func(ctx context.Context, svc *authorization.Service, req authorization.DelegationTransitionRequest) (authorization.Delegation, error) {
+		return svc.SuspendDelegation(ctx, req)
+	})
+}
+
+// ResumeTechnicalIdentityDelegation resumes a delegation using fresh Team-owner authorization.
+func (a *App) ResumeTechnicalIdentityDelegation(id string, expectedRevision uint64, mutationID string) (AuthorizationDelegationView, error) {
+	return a.transitionTechnicalIdentityDelegation(id, expectedRevision, mutationID, func(ctx context.Context, svc *authorization.Service, req authorization.DelegationTransitionRequest) (authorization.Delegation, error) {
+		return svc.ResumeDelegation(ctx, req)
+	})
+}
+
+// RevokeTechnicalIdentityDelegation permanently revokes a delegation.
+func (a *App) RevokeTechnicalIdentityDelegation(id string, expectedRevision uint64, mutationID string) (AuthorizationDelegationView, error) {
+	return a.transitionTechnicalIdentityDelegation(id, expectedRevision, mutationID, func(ctx context.Context, svc *authorization.Service, req authorization.DelegationTransitionRequest) (authorization.Delegation, error) {
+		return svc.RevokeDelegation(ctx, req)
+	})
+}
