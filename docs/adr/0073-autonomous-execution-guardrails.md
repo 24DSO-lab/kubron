@@ -1,6 +1,6 @@
 # ADR-0073: Ограничители Autonomous Execution — бюджеты, время, Kill Switch и rollout
 
-- Статус: Accepted
+- Статус: Implemented (2026-12-26; durable Budget/Time Window/Kill Switch/Rollout infrastructure; production mutating Actions remain disabled)
 - Принятие: 2026-12-14; архитектор утвердил guardrails Phase 6 в рамках PR #388. Конкретные migration/runtime choices остаются за соответствующими implementation lanes и не могут ослаблять гарантии ADR.
 - Дата: 2026-12-14
 - Область: Phase 6 — Policy-based Autonomy
