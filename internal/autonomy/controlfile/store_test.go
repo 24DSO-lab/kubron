@@ -65,6 +65,9 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 	if err != nil || active.Revision != 1 || !active.Active {
 		t.Fatalf("activate global switch: %+v %v", active, err)
 	}
+	if _, err := reader.Observe(context.Background(), scopes, rolloutScope); !errors.Is(err, autonomy.ErrUnavailable) {
+		t.Fatalf("control without a confirmed Critical Audit outcome must be unavailable: %v", err)
+	}
 	outcomes[active.AuditEventID] = audit.CriticalOutcome{EventID: active.AuditEventID, Result: audit.CriticalSucceeded, ResourceRevision: active.Revision}
 	observed, err := reader.Observe(context.Background(), scopes, rolloutScope)
 	if err != nil {
