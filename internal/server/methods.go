@@ -59,6 +59,7 @@ var allowedMethods = []string{
 	"ListTeamMembers",
 	"ListTeamUsers",
 	"ListTeams",
+	"ListTechnicalIdentityOwnerScopes",
 	"ListTechnicalIdentities",
 	"GetTechnicalIdentity",
 	"CreateTechnicalIdentity",
