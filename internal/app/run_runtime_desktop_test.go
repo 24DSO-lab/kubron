@@ -437,8 +437,8 @@ func TestDesktopAppStartupAndShutdownDriveTheRunEngineWorkers(t *testing.T) {
 	}
 	a.startRunRuntime()
 	rt := a.runRuntime
-	if rt == nil || rt.AllowedActions() != 1 {
-		t.Fatalf("startup must start the workers with the Plan-bound Desktop Scale allowlist: %+v", rt)
+	if rt == nil || rt.AllowedActions() != 0 {
+		t.Fatalf("startup without trusted Plan-bound identity/client dependencies must keep Scale denied: %+v", rt)
 	}
 	a.startRunRuntime() // idempotent: no second worker set
 	if a.runRuntime != rt {
