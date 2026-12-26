@@ -33,3 +33,22 @@ Schedule принадлежит Organization или Team, не creator. Creator 
 ## Retention и evidence
 
 Run/Step history, Evidence и Critical Audit — разные потоки с разными access/retention rules. Active/unknown Runs, незавершённые side effects, approvals и records нужные для recovery не удаляются обычной retention cleanup. Удаление Run/Evidence не удаляет обязательный Critical Audit. Payloads минимизируются; secrets и полные чувствительные Kubernetes objects не сохраняются без явной необходимости и redaction.
+
+## Нормативные state и concurrency contracts
+
+Run states: draft, planned, awaiting_approval, approved, queued, running, verifying, succeeded, partially_succeeded, failed, blocked, cancel_requested, cancelled, interrupted, unknown, expired.
+
+Step states: pending, claimed, precondition_check, executing, verification_pending, succeeded, failed, blocked, retry_wait, cancel_requested, interrupted, unknown, compensating, compensated, compensation_failed. State changes происходят только через typed transitions с expected state/version; универсальный CRUD не является execution API.
+
+- Run создаётся только из committed immutable Plan, сохраняет точный Plan ID/digest, owner scope и provenance. Approval не является capability и повторно проверяется перед каждым Step/side effect.
+- CreateRun idempotency key tenant-scoped. Same owner+key+same canonical request digest возвращает исходные Run/Step IDs; тот же key с другим digest — conflict; другой key для того же Plan — отдельный намеренный запуск. Run, ordered Step manifest и idempotency record фиксируются одной durable операцией.
+- Claim — атомарная операция. Lease содержит worker-process owner, expiry и строго монотонный fencing token. Каждая worker-owned mutation проверяет owner, token, expected version и срок lease по authoritative persistence time. Устаревший worker не может обновить Step, создать Attempt или начать следующий Step.
+- PostgreSQL использует DB time, conditional updates/transactions и глобальный lock order Run → Step → Attempt. Desktop File использует существующий process lock и общий Revision Coordinator; это single-process ownership, не distributed lease/HA. Второй процесс с тем же data root должен быть отвергнут.
+- Lease expiry означает только возможность recovery/takeover, но не доказывает, что внешний Kubernetes side effect не произошёл. Executing/verification-pending после expiry переходит в reconciliation, не в обычное повторное исполнение.
+- Внешний side effect не может иметь exactly-once гарантию. Система обеспечивает durable at-least-once attempts с action-specific idempotency, preconditions, fresh reads и reconciliation; Unknown не превращается в failed/succeeded автоматически.
+
+## Schedule semantics
+
+- Desktop schedule: local process-owned; закрытие процесса прекращает выполнение, restart reconciles occurrences. Web schedule: server-owned и HA-safe.
+- IANA timezone хранится явно; event timestamps — UTC. Весенний DST gap пропускается; осенний fold создаёт один occurrence по первому наступлению. Occurrence key стабилен и уникален.
+- Missed Observe occurrences могут coalesce до одного актуального observation. Missed Assisted/Autonomous occurrences по умолчанию Skip; catch-up — только явный opt-in с лимитами количества/возраста/blast radius и повторной policy/authorization evaluation.
