@@ -99,7 +99,7 @@ func (a *App) authorizationAdmin(ctx context.Context) (*authorization.Service, i
 
 // ListTechnicalIdentityGrants returns grants only when the current actor may administer the principal owner.
 func (a *App) ListTechnicalIdentityGrants(ref identity.PrincipalRef) ([]AuthorizationGrantView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return nil, err
 	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
@@ -125,7 +125,7 @@ func (a *App) ListTechnicalIdentityGrants(ref identity.PrincipalRef) ([]Authoriz
 
 // CreateTechnicalIdentityGrant creates an exact Operation/Action grant; Kubernetes RBAC remains independent.
 func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt time.Time, mutationID string) (AuthorizationGrantView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	ctx, cancel := a.planOpCtx(20 * time.Second)
@@ -146,7 +146,7 @@ func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []
 
 // UpdateTechnicalIdentityGrant replaces the exact grant scope using revision CAS and Critical Audit.
 func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt time.Time, mutationID string) (AuthorizationGrantView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	ctx, cancel := a.planOpCtx(20 * time.Second)
@@ -167,7 +167,7 @@ func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, a
 
 // RevokeTechnicalIdentityGrant revokes a grant permanently using revision CAS and Critical Audit.
 func (a *App) RevokeTechnicalIdentityGrant(id string, expectedRevision uint64, mutationID string) (AuthorizationGrantView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	ctx, cancel := a.planOpCtx(20 * time.Second)
@@ -187,7 +187,7 @@ func (a *App) RevokeTechnicalIdentityGrant(id string, expectedRevision uint64, m
 
 // ListTechnicalIdentityDelegations returns only delegations owned by a Team the current actor administers.
 func (a *App) ListTechnicalIdentityDelegations(service identity.PrincipalRef, ownerTeamID string) ([]AuthorizationDelegationView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return nil, err
 	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
@@ -213,7 +213,7 @@ func (a *App) ListTechnicalIdentityDelegations(service identity.PrincipalRef, ow
 
 // CreateTechnicalIdentityDelegation grants a Team-owned scope to a ServicePrincipal in the same Organization.
 func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service identity.PrincipalRef, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt time.Time, mutationID string) (AuthorizationDelegationView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	ctx, cancel := a.planOpCtx(20 * time.Second)
@@ -234,7 +234,7 @@ func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service iden
 
 // UpdateTechnicalIdentityDelegation replaces the delegation scope using revision CAS and Critical Audit.
 func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints authorization.ConstraintSet, expiresAt time.Time, mutationID string) (AuthorizationDelegationView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	ctx, cancel := a.planOpCtx(20 * time.Second)
@@ -271,7 +271,7 @@ func (a *App) transitionTechnicalIdentityDelegation(id string, expectedRevision 
 
 // SuspendTechnicalIdentityDelegation suspends a delegation; it does not change the principal or credential.
 func (a *App) SuspendTechnicalIdentityDelegation(id string, expectedRevision uint64, mutationID string) (AuthorizationDelegationView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	return a.transitionTechnicalIdentityDelegation(id, expectedRevision, mutationID, func(ctx context.Context, svc *authorization.Service, req authorization.DelegationTransitionRequest) (authorization.Delegation, error) {
@@ -281,7 +281,7 @@ func (a *App) SuspendTechnicalIdentityDelegation(id string, expectedRevision uin
 
 // ResumeTechnicalIdentityDelegation resumes a delegation using fresh Team-owner authorization.
 func (a *App) ResumeTechnicalIdentityDelegation(id string, expectedRevision uint64, mutationID string) (AuthorizationDelegationView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	return a.transitionTechnicalIdentityDelegation(id, expectedRevision, mutationID, func(ctx context.Context, svc *authorization.Service, req authorization.DelegationTransitionRequest) (authorization.Delegation, error) {
@@ -291,7 +291,7 @@ func (a *App) ResumeTechnicalIdentityDelegation(id string, expectedRevision uint
 
 // RevokeTechnicalIdentityDelegation permanently revokes a delegation.
 func (a *App) RevokeTechnicalIdentityDelegation(id string, expectedRevision uint64, mutationID string) (AuthorizationDelegationView, error) {
-	if err := a.authzAny(auth.PermUsersManage, auth.PermClusterManage); err != nil {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	return a.transitionTechnicalIdentityDelegation(id, expectedRevision, mutationID, func(ctx context.Context, svc *authorization.Service, req authorization.DelegationTransitionRequest) (authorization.Delegation, error) {
