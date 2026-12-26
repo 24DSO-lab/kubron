@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/autonomy/controlfile"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
-	"github.com/24DSO-lab/kubron/internal/autonomy/controlfile"
 	run "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	budgetfile "github.com/24DSO-lab/kubron/internal/run/guardrails/filestore"
@@ -158,7 +158,7 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 		Scope: rolloutScope, Stage: autonomy.RolloutCanary,
 		Actions: []autonomy.ActionRef{{ID: facts.ActionID, Version: facts.ActionVersion}},
 		Targets: []autonomy.TargetRef{facts.Target},
-		Stop: autonomy.StopCriteria{MaxFailedSteps: 1, MaxUnknownOutcomes: 1, WindowSeconds: 60},
+		Stop:    autonomy.StopCriteria{MaxFailedSteps: 1, MaxUnknownOutcomes: 1, WindowSeconds: 60},
 	}
 	if _, err := controls.RolloutStore().Apply(context.Background(), autonomy.RolloutCommand{
 		Config: rolloutConfig, ExpectedRevision: 0, Actor: autonomy.Actor{Kind: autonomy.ActorUser, ID: "operator"},
@@ -179,7 +179,7 @@ func TestAtomicDispatchBoundaryPersistsRunAttemptBudgetReceiptAndReplays(t *test
 		ExpectedStepVersion: intentReceipt.Step().Version(), CommandID: "atomic-dispatch-command",
 		PlanID: p.ID, PlanDigest: run.Digest(p.Digest), Facts: facts, IntentAuditEventID: "audit-atomic-intent",
 		ExpectedControls: &autonomy.ControlsProof{Switches: []autonomy.ObservedRevision{{Key: "deployment/global", Revision: 0}}, RolloutRevision: 1},
-		BudgetKeys: []guardrails.ReservationKey{reserved.Reservations[0].Key}, RequireBudget: true,
+		BudgetKeys:       []guardrails.ReservationKey{reserved.Reservations[0].Key}, RequireBudget: true,
 	}
 	first, err := boundary.CommitDispatchBoundary(context.Background(), command)
 	if err != nil || first.Kind != run.DispatchBoundaryFresh || first.Step.State() != run.StepExecuting || !first.Step.DispatchCommitted() {

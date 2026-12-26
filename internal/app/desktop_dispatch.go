@@ -13,8 +13,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
-	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
+	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
 
@@ -22,8 +22,8 @@ const desktopDeploymentID = "desktop-local"
 
 type desktopDispatchTrustResolver struct {
 	deploymentID string
-	guard *autonomy.DispatchGuard
-	identities *planidentity.Resolver
+	guard        *autonomy.DispatchGuard
+	identities   *planidentity.Resolver
 }
 
 var _ engine.DispatchTrustResolver = desktopDispatchTrustResolver{}
@@ -92,10 +92,10 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 }
 
 type desktopDispatchBoundaryTrust struct {
-	graph *phase3file.Store
-	revalidator *DesktopFactRevalidator
-	identities *planidentity.Resolver
-	guard *autonomy.DispatchGuard
+	graph        *phase3file.Store
+	revalidator  *DesktopFactRevalidator
+	identities   *planidentity.Resolver
+	guard        *autonomy.DispatchGuard
 	deploymentID string
 }
 
@@ -222,4 +222,3 @@ func (desktopManualBudget) ReserveAttempt(context.Context, engine.AttemptBudgetR
 func (desktopManualBudget) SettleAttempt(context.Context, engine.AttemptBudgetSettlement) error {
 	return nil
 }
-

@@ -16,7 +16,7 @@ import (
 
 type controlTestOutcomeReader struct {
 	outcomes map[string]audit.CriticalOutcome
-	pending []audit.CriticalIntent
+	pending  []audit.CriticalIntent
 }
 
 func (r *controlTestOutcomeReader) GetOutcome(_ context.Context, _, eventID string) (audit.CriticalOutcome, error) {

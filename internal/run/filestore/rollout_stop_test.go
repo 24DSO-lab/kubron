@@ -23,7 +23,7 @@ func TestRolloutStopCriteriaLatchesByExactRevisionAndRollingWindow(t *testing.T)
 	doc := stateDoc{RolloutOutcomes: []rolloutOutcome{}, RolloutStops: []autonomy.RolloutStopState{}}
 	first := rolloutOutcome{Scope: scope, Revision: 7, RunID: "run-1", StepID: "step-1", StepVersion: 4,
 		PlanDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		Outcome: autonomy.RolloutStepFailed, RecordedAt: now.Add(-30 * time.Second)}
+		Outcome:    autonomy.RolloutStepFailed, RecordedAt: now.Add(-30 * time.Second)}
 	doc.RolloutOutcomes = append(doc.RolloutOutcomes, first)
 	if err := updateRolloutStopState(&doc, config, first); err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestRolloutStopCriteriaLatchesByExactRevisionAndRollingWindow(t *testing.T)
 	}
 	second := rolloutOutcome{Scope: scope, Revision: 7, RunID: "run-2", StepID: "step-2", StepVersion: 3,
 		PlanDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-		Outcome: autonomy.RolloutStepFailed, RecordedAt: now}
+		Outcome:    autonomy.RolloutStepFailed, RecordedAt: now}
 	doc.RolloutOutcomes = append(doc.RolloutOutcomes, second)
 	if err := updateRolloutStopState(&doc, config, second); err != nil {
 		t.Fatal(err)

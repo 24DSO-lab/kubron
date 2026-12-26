@@ -57,14 +57,14 @@ type Store struct {
 }
 
 type stateDoc struct {
-	Version  int                   `json:"version"`
-	Runs     []run.RunSnapshot     `json:"runs"`
-	Steps    []run.StepSnapshot    `json:"steps"`
-	Attempts []run.AttemptSnapshot `json:"attempts"`
-	Creates  []createRecord        `json:"creates"`
-	Commands []commandRecord       `json:"commands"`
-	RolloutOutcomes []rolloutOutcome `json:"rollout_outcomes"`
-	RolloutStops []autonomy.RolloutStopState `json:"rollout_stops"`
+	Version         int                         `json:"version"`
+	Runs            []run.RunSnapshot           `json:"runs"`
+	Steps           []run.StepSnapshot          `json:"steps"`
+	Attempts        []run.AttemptSnapshot       `json:"attempts"`
+	Creates         []createRecord              `json:"creates"`
+	Commands        []commandRecord             `json:"commands"`
+	RolloutOutcomes []rolloutOutcome            `json:"rollout_outcomes"`
+	RolloutStops    []autonomy.RolloutStopState `json:"rollout_stops"`
 }
 type createRecord struct {
 	Owner  run.OwnerScope     `json:"owner"`
@@ -85,14 +85,14 @@ type commandRecord struct {
 }
 
 type rolloutOutcome struct {
-	Scope       autonomy.RolloutScope         `json:"scope"`
-	Revision    uint64                        `json:"revision"`
-	RunID       string                        `json:"run_id"`
-	StepID      string                        `json:"step_id"`
-	StepVersion uint64                        `json:"step_version"`
-	PlanDigest  string                        `json:"plan_digest"`
+	Scope       autonomy.RolloutScope           `json:"scope"`
+	Revision    uint64                          `json:"revision"`
+	RunID       string                          `json:"run_id"`
+	StepID      string                          `json:"step_id"`
+	StepVersion uint64                          `json:"step_version"`
+	PlanDigest  string                          `json:"plan_digest"`
 	Outcome     autonomy.RolloutTerminalOutcome `json:"outcome"`
-	RecordedAt  time.Time                     `json:"recorded_at"`
+	RecordedAt  time.Time                       `json:"recorded_at"`
 }
 
 var _ run.RunRepository = (*Store)(nil)
