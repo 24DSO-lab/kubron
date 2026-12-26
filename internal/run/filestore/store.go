@@ -1150,31 +1150,31 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 	if err := c.Validate(); err != nil {
 		return run.ReconcileReceipt{}, err
 	}
-	return transactWithContext(s, ctx, func(locked context.Context, d *stateDoc) (run.ReconcileReceipt, bool, error) {
+	return transactWithChanges(s, ctx, func(locked context.Context, d *stateDoc) (run.ReconcileReceipt, bool, []filejournal.Change, error) {
 		if rec := findCommand(d, c.Owner, "reconcile_step", c.CommandID); rec != nil {
 			if e := replayCheck(rec, c.CommandDigest); e != nil {
-				return run.ReconcileReceipt{}, false, e
+				return run.ReconcileReceipt{}, false, nil, e
 			}
 			st, e := run.RestoreStep(*rec.Step)
 			if e != nil {
-				return run.ReconcileReceipt{}, false, run.ErrUnavailable
+				return run.ReconcileReceipt{}, false, nil, run.ErrUnavailable
 			}
 			out, e := run.NewReconcileReceipt(st, c.CommandID, true)
-			return out, false, e
+			return out, false, nil, e
 		}
 		ri, r, e := findRun(d, c.Owner, c.RunID)
 		if e != nil {
-			return run.ReconcileReceipt{}, false, e
+			return run.ReconcileReceipt{}, false, nil, e
 		}
 		if r.Version() != c.ExpectedRunVersion {
-			return run.ReconcileReceipt{}, false, run.ErrVersionConflict
+			return run.ReconcileReceipt{}, false, nil, run.ErrVersionConflict
 		}
 		si, st, e := findStep(d, c.Owner, c.StepID)
 		if e != nil {
-			return run.ReconcileReceipt{}, false, e
+			return run.ReconcileReceipt{}, false, nil, e
 		}
 		if st.RunID() != c.RunID || st.Version() != c.ExpectedStepVersion {
-			return run.ReconcileReceipt{}, false, run.ErrVersionConflict
+			return run.ReconcileReceipt{}, false, nil, run.ErrVersionConflict
 		}
 		now := c.ReconciledAt.UTC()
 		leaseUntil := c.LeaseUntil
@@ -1186,57 +1186,57 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 		// perform a second fenced reconciliation to settle interrupted as pending or unknown.
 		if st.State() != run.StepInterrupted && st.State() != run.StepUnknown {
 			if c.Outcome != run.StepInterrupted {
-				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+				return run.ReconcileReceipt{}, false, nil, run.ErrInvalidTransition
 			}
 			old := st.Lease()
 			if old.Empty() || old.Purpose() != run.LeaseExecution || now.Before(old.ExpiresAt()) {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			lease, le := run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			tr, te := run.NewStepTransition(run.StepInterrupted, c.ReasonCode, now)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID).WithRecoveryLease(lease)
 			next, te = st.Transition(c.ExpectedStepVersion, tr)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 		} else if st.State() == run.StepInterrupted {
 			l := st.Lease()
 			if l.Empty() || l.Purpose() != run.LeaseReconciliation {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			takeover := !now.Before(l.ExpiresAt())
 			if !takeover {
 				if l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision {
-					return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+					return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 				}
 			} else if c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			if (st.DispatchCommitted() && c.Outcome != run.StepUnknown) ||
 				(!st.DispatchCommitted() && c.Outcome != run.StepPending) {
-				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+				return run.ReconcileReceipt{}, false, nil, run.ErrInvalidTransition
 			}
 			tr, te := run.NewStepTransition(c.Outcome, c.ReasonCode, now)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
 			if takeover {
 				recoveryLease, leaseErr := run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 				if leaseErr != nil {
-					return run.ReconcileReceipt{}, false, leaseErr
+					return run.ReconcileReceipt{}, false, nil, leaseErr
 				}
 				tr = tr.WithRecoveryLease(recoveryLease)
 			}
 			next, te = st.Transition(c.ExpectedStepVersion, tr)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 		} else {
 			var (
@@ -1245,36 +1245,46 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			)
 			l, le = run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			if c.Outcome != run.StepBlocked && c.Outcome != run.StepSucceeded && c.Outcome != run.StepFailed {
-				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+				return run.ReconcileReceipt{}, false, nil, run.ErrInvalidTransition
 			}
 			tr, te := run.NewStepTransition(c.Outcome, c.ReasonCode, now)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID).WithRecoveryLease(l)
 			if c.Outcome == run.StepSucceeded || c.Outcome == run.StepFailed {
 				tr, te = attachAttemptEvidence(d, st, tr, c.EvidenceRef, c.ReasonCode)
 				if te != nil {
-					return run.ReconcileReceipt{}, false, te
+					return run.ReconcileReceipt{}, false, nil, te
 				}
 			}
 			next, te = st.Transition(c.ExpectedStepVersion, tr)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 		}
 		storeStep(d, si, next)
-		if err := s.recordRolloutOutcome(locked, d, next); err != nil {
-			return run.ReconcileReceipt{}, false, err
+		var extra []filejournal.Change
+		if _, hasBinding := next.RolloutBinding(); hasBinding {
+			if s.outcomeHook == nil {
+				return run.ReconcileReceipt{}, false, nil, run.ErrUnavailable
+			}
+			change, changed, hookErr := s.outcomeHook.PrepareStepOutcome(locked, next, s.now().UTC())
+			if hookErr != nil {
+				return run.ReconcileReceipt{}, false, nil, hookErr
+			}
+			if changed {
+				extra = append(extra, change)
+			}
 		}
 		_ = ri
 		snap := next.Snapshot()
 		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "reconcile_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
 		out, e := run.NewReconcileReceipt(next, c.CommandID, false)
-		return out, true, e
+		return out, true, extra, e
 	})
 }
 
