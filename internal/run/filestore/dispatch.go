@@ -159,8 +159,16 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 		if err != nil {
 			return fmt.Errorf("%w: %w", run.ErrDispatchDenied, err)
 		}
-		if evidence.OrganizationFence == 0 {
-			return fmt.Errorf("%w: missing local revision-fence evidence", run.ErrDispatchDenied)
+		if evidence.OrganizationFence == 0 || evidence.ControlsProof.RolloutRevision == 0 ||
+			len(evidence.ControlsProof.Switches) == 0 {
+			return fmt.Errorf("%w: incomplete local revision-fence or ControlsProof evidence", run.ErrDispatchDenied)
+		}
+		seenControlScopes := make(map[string]bool, len(evidence.ControlsProof.Switches))
+		for _, observed := range evidence.ControlsProof.Switches {
+			if observed.Key == "" || seenControlScopes[observed.Key] {
+				return fmt.Errorf("%w: ambiguous ControlsProof scope evidence", run.ErrDispatchDenied)
+			}
+			seenControlScopes[observed.Key] = true
 		}
 		transition, err := run.NewStepTransition(run.StepExecuting, "", now)
 		if err != nil {
