@@ -413,13 +413,17 @@ func validateDoc(d stateDoc) error {
 				return run.ErrUnavailable
 			}
 		case rec.Dispatch != nil && rec.Run == nil && rec.Step == nil && rec.Lease == nil:
-			if rec.Dispatch.Evidence.CommandID != rec.ID || rec.Dispatch.Evidence.AttemptID == "" ||
-				rec.Dispatch.Evidence.RunID == "" || rec.Dispatch.Evidence.StepID == "" ||
-				rec.Dispatch.Evidence.PlanID == "" || rec.Dispatch.Evidence.PlanDigest == "" ||
-				rec.Dispatch.Evidence.IntentAuditEventID == "" || rec.Dispatch.Evidence.BoundaryAt.IsZero() {
-				return run.ErrUnavailable
-			}
-			if _, err := run.RestoreStep(rec.Dispatch.Step); err != nil {
+			e := rec.Dispatch.Evidence
+			st, err := run.RestoreStep(rec.Dispatch.Step)
+			if err != nil || e.CommandID != rec.ID || e.AttemptID == "" || e.RunID == "" ||
+				e.StepID == "" || e.PlanID == "" || !validDigest(e.PlanDigest) ||
+				!validID(e.ActionID) || e.ActionVersion == 0 || e.IntentAuditEventID == "" ||
+				e.BoundaryAt.IsZero() || e.OrganizationFence == 0 || e.WorkerID == "" ||
+				e.FencingToken == 0 || e.StepVersion == 0 || !st.Owner().Equal(rec.Owner) ||
+				st.ID() != e.StepID || st.RunID() != e.RunID || st.LastAttemptID() != e.AttemptID ||
+				st.State() != run.StepExecuting || !st.DispatchCommitted() || st.Version() != e.StepVersion ||
+				st.ActionID() != e.ActionID || st.ActionVersion() != e.ActionVersion ||
+				st.IntentAuditEventID() != e.IntentAuditEventID {
 				return run.ErrUnavailable
 			}
 		default:
