@@ -43,7 +43,7 @@
           <td>{{ item.revision }}</td>
           <td class="col-actions">
             <button class="btn btn-sm btn-secondary" type="button" :disabled="busyId === item.id" @click="openRename(item)">
-              {{ t('common.rename') }}
+              {{ t('common.edit') }}
             </button>
             <button v-if="item.state === 'active'" class="btn btn-sm btn-secondary" type="button"
               :disabled="busyId === item.id" @click="transition(item, 'suspend')">
