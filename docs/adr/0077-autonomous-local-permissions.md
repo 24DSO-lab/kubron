@@ -140,3 +140,8 @@ Run и Step новых состояний не получают: отклонё�
 ## Требуемое тестовое покрытие
 
 Permission отсутствует, истёк, отозван; чужие principal, Organization, cluster, Team и permission; смена владельца кластера; устаревшая revision identity и записи; отсутствует Critical Audit outcome; Action Grant без local permission и local permission без Action Grant; лишний и недостающий элемент vector; конкурентный отзыв во время dispatch в обоих порядках; истечение во время ожидания блокировки; каждая из точек §6 на PostgreSQL; новая таблица в `organizationRevisionFenceWriters`; недопустимый выдающий для каждого типа владельца; интерактивный `operate` не изменился. Тесты действующего fail-closed поведения заменяются положительными только вместе с реализацией.
+
+
+## Desktop File backend parity decision — 2026-12-26
+
+ADR-0081 extends this LocalPermissionGrant contract to the standalone Desktop File backend. The PostgreSQL implementation and its existing integration evidence remain unchanged. Desktop must provide a File adapter using the same domain service semantics, exact principal/permission/cluster/owner scope, mandatory expiry, CAS revision, Critical Audit intent/outcome, revoke behavior and revision-fence invalidation. The File adapter is single-process under the existing process lock and shared Revision Coordinator; it is not an independent permission model or a PostgreSQL/HA substitute. Until that adapter and its security tests are implemented, Desktop Autonomous Actions requiring LocalPermissionGrant remain fail-closed.
