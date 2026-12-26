@@ -44,7 +44,7 @@ func TestDesktopStartupWiresAnAutonomyServiceInTheLocalScopeForTheSessionUser(t 
 		t.Fatalf("actor without a session = %v, want forbidden", err)
 	}
 
-	_, err := a.auth.Setup("admin", testPass)
+	admin, err := a.auth.Setup("admin", testPass)
 	if err != nil {
 		t.Fatal(err)
 	}
