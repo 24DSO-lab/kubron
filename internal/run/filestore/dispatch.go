@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"time"
 
@@ -157,16 +156,16 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 		}
 		evidence, err := r.trust.ValidateDispatch(locked, cmd, parent, step, attempt, now)
 		if err != nil {
-			return fmt.Errorf("%w: %w", run.ErrDispatchDenied, err)
+			return errors.Join(run.ErrDispatchDenied, err)
 		}
 		if evidence.OrganizationFence == 0 || evidence.ControlsProof.RolloutRevision == 0 ||
 			len(evidence.ControlsProof.Switches) == 0 {
-			return fmt.Errorf("%w: incomplete local revision-fence or ControlsProof evidence", run.ErrDispatchDenied)
+			return run.ErrDispatchDenied
 		}
 		seenControlScopes := make(map[string]bool, len(evidence.ControlsProof.Switches))
 		for _, observed := range evidence.ControlsProof.Switches {
 			if observed.Key == "" || seenControlScopes[observed.Key] {
-				return fmt.Errorf("%w: ambiguous ControlsProof scope evidence", run.ErrDispatchDenied)
+				return run.ErrDispatchDenied
 			}
 			seenControlScopes[observed.Key] = true
 		}
@@ -190,16 +189,16 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 		budgetRefs := []string(nil)
 		if len(cmd.BudgetKeys) > 0 {
 			if r.budgets == nil {
-				return fmt.Errorf("%w: missing local Budget repository", run.ErrDispatchDenied)
+				return run.ErrDispatchDenied
 			}
 			budgetChange, refs, prepareErr := r.budgets.PrepareDispatchConsume(locked, cmd.BudgetKeys, now, string(cmd.CommandID))
 			if prepareErr != nil {
-				return fmt.Errorf("%w: %w", run.ErrDispatchDenied, prepareErr)
+				return errors.Join(run.ErrDispatchDenied, prepareErr)
 			}
 			changes = append(changes, budgetChange)
 			budgetRefs = refs
 		} else if cmd.Autonomous || cmd.RequireBudget {
-			return fmt.Errorf("%w: Autonomous dispatch requires Budget reservations", run.ErrDispatchDenied)
+			return run.ErrDispatchDenied
 		}
 		evidence.CommandID = cmd.CommandID
 		evidence.AttemptID = cmd.AttemptID
