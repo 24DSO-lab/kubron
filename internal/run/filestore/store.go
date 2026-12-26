@@ -347,6 +347,11 @@ func cmdKey(o run.OwnerScope, kind string, id run.CommandID) string {
 	return ownerKey(o) + "\x00" + kind + "\x00" + string(id)
 }
 
+func stepHasRolloutBinding(step run.Step) bool {
+	_, ok := step.RolloutBinding()
+	return ok
+}
+
 func validateDoc(d stateDoc) error {
 	if d.Version != formatVersion {
 		return run.ErrUnavailable
@@ -468,8 +473,8 @@ func validateDoc(d stateDoc) error {
 				e.StepID == "" || e.PlanID == "" || !validDigest(e.PlanDigest) ||
 				!validID(e.ActionID) || e.ActionVersion == 0 || e.IntentAuditEventID == "" ||
 				e.BoundaryAt.IsZero() || e.OrganizationFence == 0 ||
-				(e.ControlsProof.RolloutRevision == 0 && len(e.ControlsProof.Switches) != 0) ||
-				(e.ControlsProof.RolloutRevision != 0 && len(e.ControlsProof.Switches) == 0) || e.WorkerID == "" ||
+				(stepHasRolloutBinding(st) && (e.ControlsProof.RolloutRevision == 0 || len(e.ControlsProof.Switches) == 0)) ||
+				(!stepHasRolloutBinding(st) && e.ControlsProof.RolloutRevision != 0) || e.WorkerID == "" ||
 				e.FencingToken == 0 || e.StepVersion == 0 || !st.Owner().Equal(rec.Owner) ||
 				st.ID() != e.StepID || st.RunID() != e.RunID || st.LastAttemptID() != e.AttemptID ||
 				st.State() != run.StepExecuting || !st.DispatchCommitted() || st.Version() != e.StepVersion ||
