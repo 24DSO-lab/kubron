@@ -8,7 +8,6 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
@@ -77,8 +76,7 @@ func TestDesktopControlsPersistHistoryAndObserveUnderSharedFence(t *testing.T) {
 		t.Fatalf("reopened control state should preserve proof revisions: %v",err)
 	}
 	history,err:=reopened.KillSwitchStore().History(context.Background(),global,0,10)
-	if err!=nil||len(history)!=2||history[0].Active||!history[1].Active{
+	if err!=nil||len(history)!=2||!history[0].Active||history[1].Active{
 		t.Fatalf("kill switch history should be append-only and ordered: %+v %v",history,err)
 	}
-	_ = time.Second
 }
