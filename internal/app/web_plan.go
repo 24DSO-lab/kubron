@@ -92,8 +92,7 @@ func (w webIdentityAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context
 	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || actor.Kind != identity.ActorUser || !identity.ValidID(ownerTeamID) {
 		return identity.ErrForbidden
 	}
-	pg, ok := w.app.postgresStore()
-	if !ok {
+	if _, ok := w.app.postgresStore(); !ok {
 		return identity.ErrForbidden
 	}
 	user, err := w.app.auth.Current()
@@ -104,10 +103,16 @@ func (w webIdentityAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context
 	if _, orgAdmin := w.app.auth.Check(auth.PermUsersManage); orgAdmin == nil {
 		return identity.ErrForbidden
 	}
-	if err := w.app.auth.AuthorizeTeam(auth.PermClusterManage, ownerTeamID); err != nil {
+	allowed := false
+	for _, teamID := range w.app.auth.TeamsWith(auth.PermClusterManage) {
+		if teamID == ownerTeamID {
+			allowed = true
+			break
+		}
+	}
+	if !allowed || w.app.auth.AuthorizeTeam(auth.PermClusterManage, ownerTeamID) != nil {
 		return identity.ErrForbidden
 	}
-	_ = pg // confirms the active Web session is backed by the organization PostgreSQL store.
 	return nil
 }
 
