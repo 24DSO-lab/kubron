@@ -78,7 +78,7 @@
 | [0057](0057-autonomy-profile-versioning-and-binding.md) | Версионирование Autonomy Profiles и правила binding |
 | [0058](0058-phase-2-scope-and-exit-gates.md) | Границы Phase 2 и критерии завершения |
 | [0059](0059-machine-error-codes-for-client-decisions.md) | Машинные коды ошибок для решений клиента |
-| [0060](0059-oidc-sign-in.md) | Универсальный OIDC-вход и ядро SSO |
+| [0060](0060-oidc-sign-in.md) | Универсальный OIDC-вход и ядро SSO |
 | [0061](0061-personal-ui-settings-in-the-browser.md) | Личные настройки интерфейса хранятся в браузере |
 | [0062](0062-complete-autonomy-decision-in-plan.md) | Полный снимок Autonomy Decision в immutable Plan |
 | [0063](0063-local-user-action-authorization.md) | Явные Kubron RBAC требования для локального пользователя в Action Catalog |
@@ -100,5 +100,5 @@
 
 | [0079](0079-desktop-organization-autonomy-configuration-write.md) | Запись Organization-owned Autonomy configuration из Desktop |
 
-| [0079](0079-team-resource-ownership-and-visibility.md) | Team ownership и видимость Runs, Steps и Autonomy configuration |
+| [0080](0080-team-resource-ownership-and-visibility.md) | Team ownership и видимость Runs, Steps и Autonomy configuration |
 
