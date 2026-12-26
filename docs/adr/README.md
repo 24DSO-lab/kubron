@@ -101,4 +101,5 @@
 | [0079](0079-desktop-organization-autonomy-configuration-write.md) | Запись Organization-owned Autonomy configuration из Desktop |
 
 | [0080](0080-team-resource-ownership-and-visibility.md) | Team ownership и видимость Runs, Steps и Autonomy configuration |
+| [0081](0081-desktop-autonomous-execution-parity.md) | Полноценное Autonomous Execution в Desktop без Kubron Server |
 
