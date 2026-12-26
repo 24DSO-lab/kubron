@@ -68,7 +68,7 @@ describe('registry: раздел Argo CD и отбор по namespace', () => {
 // view, которые до миграции были в composables/useViewRegistry.ts (viewRegistry): потерять экран при переносе нельзя
 const LEGACY_SCREEN_VIEWS = [
   'overview', 'argo-dashboard', 'flux-dashboard', 'readiness', 'helm-repos', 'helm-catalog',
-  'helm-ops', 'baseline', 'settings', 'users', 'teams', 'incidents', 'server', 'audit',
+  'helm-ops', 'baseline', 'settings', 'users', 'teams', 'incidents', 'server', 'audit', 'technical-identities',
 ]
 
 describe('registry: экраны', () => {
