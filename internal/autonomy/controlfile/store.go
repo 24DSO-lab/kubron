@@ -187,6 +187,32 @@ func (s *Store) EvaluateDispatchControls(ctx context.Context, facts autonomy.Dis
 	return autonomy.EvaluateDispatchControls(facts, snapshot, expected)
 }
 
+// EvaluateKillSwitchControls resolves the complete local Kill Switch snapshot under
+// the shared revision fence. It is the preflight/boundary path for non-Autonomous dispatch.
+func (s *Store) EvaluateKillSwitchControls(ctx context.Context, facts autonomy.DispatchFacts,
+	expected *autonomy.ControlsProof) (autonomy.ControlsProof, error) {
+	if s == nil || s.coord == nil {
+		return autonomy.ControlsProof{}, autonomy.ErrUnavailable
+	}
+	scopes, err := facts.KillScopes()
+	if err != nil {
+		return autonomy.ControlsProof{}, err
+	}
+	rolloutScope := autonomy.RolloutScope{DeploymentID: facts.DeploymentID,
+		OrganizationID: facts.Organization, ClusterID: facts.Cluster}
+	var proof autonomy.ControlsProof
+	err = s.with(ctx, func(locked context.Context) error {
+		snapshot, observeErr := (&Observer{store: s}).Observe(locked, scopes, rolloutScope)
+		if observeErr != nil {
+			return observeErr
+		}
+		var evalErr error
+		proof, evalErr = autonomy.EvaluateKillSwitchControls(facts, snapshot, expected)
+		return evalErr
+	})
+	return proof, err
+}
+
 func (s *Store) ControlsReader() autonomy.ControlsReader {
 	if s == nil {
 		return nil
