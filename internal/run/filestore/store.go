@@ -254,6 +254,10 @@ func (s *Store) writeInitial(doc stateDoc) error {
 }
 
 func (s *Store) write(ctx context.Context, doc stateDoc) error {
+	return s.writeWithChanges(ctx, doc, nil)
+}
+
+func (s *Store) writeWithChanges(ctx context.Context, doc stateDoc, extra []filejournal.Change) error {
 	if s == nil || s.journal == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil {
 		return run.ErrUnavailable
 	}
@@ -268,7 +272,9 @@ func (s *Store) write(ctx context.Context, doc stateDoc) error {
 		s.poisoned = true
 		return run.ErrUnavailable
 	}
-	if err := s.journal.Apply([]filejournal.Change{{Path: stateFile, Data: raw, Mode: 0o600}}); err != nil {
+	changes := append([]filejournal.Change(nil), extra...)
+	changes = append(changes, filejournal.Change{Path: stateFile, Data: raw, Mode: 0o600})
+	if err := s.journal.Apply(changes); err != nil {
 		s.poisoned = true
 		return run.ErrUnavailable
 	}
@@ -284,6 +290,13 @@ func transact[T any](s *Store, ctx context.Context, fn func(*stateDoc) (T, bool,
 }
 
 func transactWithContext[T any](s *Store, ctx context.Context, fn func(context.Context, *stateDoc) (T, bool, error)) (T, error) {
+	return transactWithChanges(s, ctx, func(lockCtx context.Context, doc *stateDoc) (T, bool, []filejournal.Change, error) {
+		result, changed, err := fn(lockCtx, doc)
+		return result, changed, nil, err
+	})
+}
+
+func transactWithChanges[T any](s *Store, ctx context.Context, fn func(context.Context, *stateDoc) (T, bool, []filejournal.Change, error)) (T, error) {
 	var zero T
 	if s == nil || s.coord == nil || ctx == nil {
 		return zero, run.ErrUnavailable
@@ -306,12 +319,12 @@ func transactWithContext[T any](s *Store, ctx context.Context, fn func(context.C
 		if err != nil || validateDoc(doc) != nil {
 			return run.ErrUnavailable
 		}
-		value, changed, err := fn(lockCtx, &doc)
+		value, changed, extra, err := fn(lockCtx, &doc)
 		if err != nil {
 			return err
 		}
 		if changed {
-			if err := s.write(lockCtx, doc); err != nil {
+			if err := s.writeWithChanges(lockCtx, doc, extra); err != nil {
 				return err
 			}
 		}
