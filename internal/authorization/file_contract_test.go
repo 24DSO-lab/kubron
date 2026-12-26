@@ -12,10 +12,9 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
-	"github.com/24DSO-lab/kubron/internal/identity"
-
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/authorization/authorizationtest"
+	"github.com/24DSO-lab/kubron/internal/identity"
 )
 
 func TestFileBackend_Contract(t *testing.T) {
