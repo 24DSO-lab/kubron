@@ -242,11 +242,11 @@ func (s *Store) PrepareStepOutcome(ctx context.Context, step run.Step, at time.T
 			}
 			if previous.RunID != record.RunID || previous.PlanDigest != record.PlanDigest ||
 				previous.StepVersion > record.StepVersion {
-				return autonomy.ErrConflict
+				return autonomy.ErrInvalid
 			}
 			if previous.StepVersion == record.StepVersion {
 				if previous.Outcome != record.Outcome {
-					return autonomy.ErrConflict
+					return autonomy.ErrInvalid
 				}
 				return nil
 			}
@@ -541,7 +541,7 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 	}
 	err := s.coord.WithExclusive(ctx, run)
 	if err != nil {
-		if errors.Is(err, autonomy.ErrInvalid) || errors.Is(err, autonomy.ErrConflict) ||
+		if errors.Is(err, autonomy.ErrInvalid) || errors.Is(err, autonomy.ErrInvalid) ||
 			errors.Is(err, autonomy.ErrNotFound) || errors.Is(err, autonomy.ErrForbidden) {
 			return err
 		}
@@ -559,7 +559,7 @@ func (r *KillSwitches) Apply(ctx context.Context, cmd autonomy.KillSwitchCommand
 		for _, prev := range s.doc.KillHistory {
 			if prev.AuditEventID == cmd.EventID {
 				if prev.Scope != cmd.Scope || prev.Active != cmd.Active || prev.Actor != cmd.Actor || prev.ReasonCode != cmd.ReasonCode {
-					return autonomy.ErrConflict
+					return autonomy.ErrInvalid
 				}
 				out = prev
 				return nil
@@ -567,7 +567,7 @@ func (r *KillSwitches) Apply(ctx context.Context, cmd autonomy.KillSwitchCommand
 		}
 		for _, prev := range s.doc.RolloutHistory {
 			if prev.AuditEventID == cmd.EventID {
-				return autonomy.ErrConflict
+				return autonomy.ErrInvalid
 			}
 		}
 		cur := autonomy.KillSwitchRecord{Scope: cmd.Scope}
@@ -578,7 +578,7 @@ func (r *KillSwitches) Apply(ctx context.Context, cmd autonomy.KillSwitchCommand
 			}
 		}
 		if cur.Revision != cmd.ExpectedRevision || cur.Active == cmd.Active || cur.Revision == ^uint64(0) {
-			return autonomy.ErrConflict
+			return autonomy.ErrInvalid
 		}
 		out = autonomy.KillSwitchRecord{
 			Scope: cmd.Scope, Active: cmd.Active, Revision: cur.Revision + 1, Actor: cmd.Actor,
@@ -670,7 +670,7 @@ func (r *Rollouts) Apply(ctx context.Context, cmd autonomy.RolloutCommand) (out 
 			if prev.AuditEventID == cmd.EventID {
 				if prev.Config.Scope != cmd.Config.Scope || !sameConfig(prev.Config, cmd.Config.Canonical()) ||
 					prev.Actor != cmd.Actor || prev.ReasonCode != cmd.ReasonCode {
-					return autonomy.ErrConflict
+					return autonomy.ErrInvalid
 				}
 				out = prev
 				return nil
@@ -678,7 +678,7 @@ func (r *Rollouts) Apply(ctx context.Context, cmd autonomy.RolloutCommand) (out 
 		}
 		for _, prev := range s.doc.KillHistory {
 			if prev.AuditEventID == cmd.EventID {
-				return autonomy.ErrConflict
+				return autonomy.ErrInvalid
 			}
 		}
 		cur := autonomy.RolloutRecord{Config: autonomy.RolloutConfig{Scope: cmd.Config.Scope}}
@@ -689,7 +689,7 @@ func (r *Rollouts) Apply(ctx context.Context, cmd autonomy.RolloutCommand) (out 
 			}
 		}
 		if cur.Revision != cmd.ExpectedRevision || cur.Revision == ^uint64(0) {
-			return autonomy.ErrConflict
+			return autonomy.ErrInvalid
 		}
 		out = autonomy.RolloutRecord{
 			Config: cmd.Config.Canonical(), Revision: cur.Revision + 1, Actor: cmd.Actor,
