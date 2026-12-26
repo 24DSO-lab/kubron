@@ -198,7 +198,7 @@ func (a *App) ListTechnicalIdentityDelegations(service identity.PrincipalRef, ow
 		return nil, err
 	}
 	if service.Kind != identity.PrincipalService || service.OrgID != orgID ||
-		(webIdentityAdminAuthorizer{app: a}).authorizeDelegationOwner(ctx, actor, ownerTeamID) != nil) {
+		(webIdentityAdminAuthorizer{app: a}).authorizeDelegationOwner(ctx, actor, ownerTeamID) != nil {
 		return nil, authorization.ErrForbidden
 	}
 	items, err := svc.ListDelegations(ctx, service, ownerTeamID)
