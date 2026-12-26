@@ -91,7 +91,7 @@ Per-Action deadline не может превышать timeout/deadline точн
 
 **Blast radius** одновременно ограничен Capacity Profile, Action-specific risk metadata, Target Group/ownership/delegation, policy, Approval requirements, Run Engine capacity и exact production allowlist. Превышение любого применимого предела отклоняет весь mutating Proposal до dispatch; автоматическое усечение targets/actions запрещено, поскольку меняет смысл Goal.
 
-ADR-0073 остаётся источником принятых общих budget guardrails. ADR-0074 реализован и задаёт действующие cross-lane transaction/dispatch contracts. Goal обязан соответствовать этим budget/dispatch controls. Production mutating Actions остаются выключенными до отдельной action-specific активации и security review. Принятие ADR-0051 не меняет статус ADR-0074 и не доказывает наличие его runtime guarantees.
+ADR-0073 остаётся источником принятых общих budget guardrails. ADR-0074 реализован и задаёт действующие cross-lane transaction/dispatch contracts. Goal обязан соответствовать этим budget/dispatch controls. Production mutating Actions остаются выключенными до отдельной action-specific активации и security review. ADR-0074 реализован; это не является разрешением на production mutation и не заменяет action-specific activation gates.
 
 
 ### 3. Goal lifecycle, state machine и неизменяемость
