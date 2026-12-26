@@ -27,11 +27,11 @@ const (
 )
 
 type document struct {
-	Version        int                         \`json:"version"\`
-	KillSwitches   []autonomy.KillSwitchRecord \`json:"kill_switches"\`
-	KillHistory    []autonomy.KillSwitchRecord \`json:"kill_history"\`
-	Rollouts       []autonomy.RolloutRecord    \`json:"rollouts"\`
-	RolloutHistory []autonomy.RolloutRecord    \`json:"rollout_history"\`
+	Version        int                         `json:"version"`
+	KillSwitches   []autonomy.KillSwitchRecord `json:"kill_switches"`
+	KillHistory    []autonomy.KillSwitchRecord `json:"kill_history"`
+	Rollouts       []autonomy.RolloutRecord    `json:"rollouts"`
+	RolloutHistory []autonomy.RolloutRecord    `json:"rollout_history"`
 }
 
 type Store struct {
