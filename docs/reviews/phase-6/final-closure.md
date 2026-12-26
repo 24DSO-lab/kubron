@@ -1,81 +1,71 @@
-# Phase 6 — Final Closure
+# Phase 6 — Final Closure and Production Activation Boundary
 
-**Status: COMPLETED**  
-**Audit date:** 2026-12-24  
-**Audited branch:** `refactor`  
-**Audited HEAD:** `9c3ea6b048d4d2c2188f66b96562656f532c7673`  
-**Phase 6 integration PR:** [#416](https://github.com/24DSO-lab/kubron/pull/416), merged as `f8ac27389e8fbf8146c6aa589d77734bd76cd76e`.
+**Infrastructure status: COMPLETE**  
+**Live Autonomous Kubernetes mutation: NOT ACCEPTED / NOT ENABLED**  
+**Current audited branch:** `refactor`  
+**Audited HEAD:** `6b2e66b660d4826e71d72a92bd69585c3e3ea0cc` (2026-12-26)
 
-This closure records the final bounded Phase 6 state. It does not authorize production Autonomous Actions or change any accepted security boundary.
+This document supersedes the earlier closure snapshot at `9c3ea6b048d4d2c2188f66b96562656f532c7673`. It distinguishes completion of the Phase 6 infrastructure and implementation lanes from approval of any production mutating Action. Completing the infrastructure does not authorize Kubernetes writes.
 
 ## 1. Audit basis
 
-- PR #416 is merged into `refactor`.
-- The current branch HEAD was resolved directly from GitHub. It is eight commits ahead of the #416 merge commit; those commits touch CI/build reliability, E2E assertions and related documentation, not Phase 6 domain code or PostgreSQL migrations.
-- The supplied archive identifies `6a7cab8afd25e6865234b08cc444a974d44b9f7e`, which predates PR #416 and is not treated as the final source snapshot.
-- Current source files, Phase 6 composition, production registry, ADR-0077 and migration definitions were checked on `refactor`.
-- No local test result is claimed for the exact audited HEAD. Verification evidence below is from GitHub Actions on that exact SHA.
+- Current `refactor` source, runtime composition, migrations, tests and ADRs were checked after PR #437, PR #445 and PR #446.
+- PR #437 closes the LocalPermissionGrant implementation and adds the positive PostgreSQL Receipt → Plan → Run → dispatch-boundary path.
+- PR #445 reconciles ADR-0074/0076, Lane D/E and the integrated acceptance report with the current code.
+- PR #446 marks ADR-0080 Implemented after source/test security review and removes the completed remaining-work prompt/index.
+- The exact CI evidence is linked below. No local test run is claimed for this audit.
 
-## 2. Lane A–G result
+## 2. Lane A–G implementation result
 
-| Lane | Final result |
+| Lane | Current result |
 |---|---|
-| **A — Trigger ingress** | Trusted Source registry, signed ingress, durable inbox/receipt, deduplication, fencing and receipt processing are implemented. Production wiring is conditional on explicit processor-principal configuration and complete evidence composition; otherwise ingress and Inbox worker stay disabled. |
-| **B — Budget / Time Window** | Versioned Budget and Time Window evaluation is integrated with the existing autonomy evaluator and dispatch lifecycle. Durable reservation, consumption, release and unknown-outcome handling use the shared PostgreSQL ledger. |
-| **C — Kill Switch / Rollout** | Durable deny-only Kill Switch, rollout stages and StopCriteria are connected to the existing dispatch boundary. Missing, stale or unavailable control evidence denies dispatch. |
-| **D — Plan provenance / Run handoff** | Autonomous Source, Trigger, Receipt, Mapping, Target and processor provenance is bound through the existing Plan and Run services. Receipt handoff reuses the existing Run Engine; it does not create another engine. |
-| **E — Web runtime** | PostgreSQL-backed composition, startup gates, protected API and Inbox job integration are present. Processor/ingress activation requires explicit trusted configuration and complete evidence dependencies. |
-| **F — Desktop** | Native authenticated remote transport, protected Organization configuration reads and Run/Step observation are implemented. The UI remains read-only for configuration and exposes only the currently authorized Organization scope. No Desktop-local Autonomous worker is introduced. |
-| **G — Integrated acceptance** | Integrated unit, PostgreSQL, concurrency, recovery, authorization and fail-closed coverage is present. The real-PostgreSQL negative case verifies rejection when the Action requires local `operate`, with no durable Plan/Draft/Run created. |
+| **A — Trigger ingress** | Implemented. Trusted Source registry, signed ingress, durable inbox/receipt, deduplication, fencing and receipt processing are composed. Ingress/worker activation is conditional on explicit processor-principal configuration and complete evidence composition; otherwise it remains disabled fail-closed. |
+| **B — Budget / Time Window** | Implemented. Versioned Budget and Time Window evaluation, durable Run-level reservation, consumption, release and Unknown handling use the shared PostgreSQL ledger and Run lifecycle. |
+| **C — Kill Switch / Rollout** | Implemented. Durable deny-only Kill Switch, rollout stages and StopCriteria are connected to the existing dispatch boundary. Missing, stale or unavailable control evidence denies dispatch. |
+| **D — Plan provenance / Run handoff** | Implemented. Source, Trigger, Receipt, Mapping, Target and processor provenance are bound through the existing Plan/Run services; canonical receipt digest and transaction-bound verification are present. Atomic dispatch and targeted concurrency/fencing tests are present. |
+| **E — Web runtime** | Implemented. Production facts/target/processing composition, ReceiptProcessor, PostgreSQL Run/Budget path, protected APIs and conditional Inbox worker wiring are present. |
+| **F — Desktop** | Implemented for the accepted boundary. Native protected remote transport, Organization configuration writes, owner-scoped configuration reads, Run/Step observation, Team visibility and server-owned control access are present. No Desktop-local Autonomous worker or daemon is introduced. |
+| **G — Integrated infrastructure acceptance** | Implemented. PostgreSQL positive/negative paths, concurrency, revocation/expiry, recovery, authorization, tenant isolation and fail-closed tests are present. This does not constitute a live Kubernetes mutation E2E. |
 
-The historical Lane readiness and acceptance reports remain as evidence of intermediate states. Their earlier “NOT READY” / “NOT ACCEPTED” snapshots are not the current branch status; this document is the final closure record.
+## 3. Current implementation evidence
 
-## 3. CI and verification
+- Active PostgreSQL migrations `0032–0042` are in the embedded migration chain, including revision-fence protection, immutable evidence, Rollout Binding, Trigger ingress, Budget ledger, Autonomy controls and LocalPermissionGrant.
+- `RunRepository.CreateRun` validates committed Plan/Target/receipt/processor facts and reserves Run-level Budget in the same transaction as Run/Steps.
+- `TriggerBackend.ValidateProcessingContextTx` and `validateAutonomousRunReceiptTx` perform transaction-bound authoritative receipt/source/processor validation; the latter recomputes the canonical receipt digest from the stored receipt.
+- `CommitDispatchBoundary` performs the fresh security/controls checks, budget consumption, Run/Step/Attempt locking and CAS, and durable dispatch evidence in one PostgreSQL transaction.
+- `TestPostgresAutonomousLocalPermissionDispatchEndToEnd` proves the positive LocalPermissionGrant path through the dispatch boundary and `AuthorizesRunner`. It manually prepares durable Step/Attempt/Budget state and does not invoke the production Runner or Kubernetes API.
+- ADR-0074, ADR-0076, ADR-0077 and ADR-0080 are Implemented. ADR-0072/0073 remain accepted architecture contracts.
+- Team Run/Step and Parent/child visibility use current membership and exact Team roles. Organization Admin does not inherit Team visibility. Directory outage fails closed. The security review is recorded in ADR-0080.
+- Organization-owned Autonomy configuration writes remain governed by ADR-0079. Team-owned configuration reads are scoped; Team-owned writes are not added.
+- The user-approved OS-vault platform support scope includes Windows Credential Manager, macOS Keychain and Linux Secret Service. Recorded automated live-vault CI evidence is Windows; this is not a claim that macOS/Linux live-vault integration jobs ran.
 
-All listed runs target audited HEAD `9c3ea6b048d4d2c2188f66b96562656f532c7673`.
+## 4. CI evidence
 
-- [CI run 51537738816](https://github.com/24DSO-lab/kubron/actions/runs/51537738816) — all 19 executed jobs passed: Go build/vet/test, Go race, Go Windows, golangci-lint, web/server build, frontend tests/type-check/build, PostgreSQL 16 migrations, PostgreSQL restore, dependency licenses/audits, govulncheck, HA PostgreSQL E2E, web E2E, PostgreSQL Teams E2E, Argo CD + Flux E2E and Windows credential-vault integration. DCO was skipped by the workflow condition for a same-repository push; the DCO policy was not changed.
-- [CodeQL run 51537739207](https://github.com/24DSO-lab/kubron/actions/runs/51537739207) — Go, JavaScript/TypeScript and Actions analyses passed.
-- [Firefox E2E run 51537738849](https://github.com/24DSO-lab/kubron/actions/runs/51537738849) — change detection and Chromium/Firefox kind E2E passed.
+- PR #437 full CI: [run 51916646784](https://github.com/24DSO-lab/kubron/actions/runs/51916646784); CodeQL [51916646797](https://github.com/24DSO-lab/kubron/actions/runs/51916646797), Firefox CSP [51916646796](https://github.com/24DSO-lab/kubron/actions/runs/51916646796), and Keycloak [51916646799](https://github.com/24DSO-lab/kubron/actions/runs/51916646799) succeeded.
+- PR #422 full CI on its head: [run 51639211672](https://github.com/24DSO-lab/kubron/actions/runs/51639211672); CodeQL [51639211649](https://github.com/24DSO-lab/kubron/actions/runs/51639211649), Firefox CSP [51639211615](https://github.com/24DSO-lab/kubron/actions/runs/51639211615), and Keycloak [51639211663](https://github.com/24DSO-lab/kubron/actions/runs/51639211663) succeeded.
+- PR #445 documentation reconciliation merged. PR #446 Team ownership/visibility closure merged as `6b2e66b660d4826e71d72a92bd69585c3e3ea0cc`.
+- DCO was skipped in the cited PR workflows; DCO policy and signatures were not changed.
 
-The merge-commit CodeQL Go job was cancelled on a superseded run; the complete CodeQL run on the audited branch HEAD passed. This is not an outstanding CI failure.
+## 5. Production Autonomous mutation — deliberately not accepted
 
-No new local test run is claimed in this audit. The supplied archive is older than the audited HEAD; the exact-HEAD CI runs above are the verification evidence.
+The implementation lanes are complete, but live production mutating execution remains disabled. This is an explicit architecture/security boundary, not a missing `ScaleRegistry()` call.
 
-## 4. PostgreSQL migrations
+1. **Production Action allowlist is empty.** `production.Production()` returns an empty registry. SecurityGate and the production Runner independently deny any Action not explicitly registered and allowlisted.
+2. **The available Scale candidate is not an Autonomous low-risk Action.** `kubernetes.deployment.scale@1` is the medium-risk candidate described by ADR-0043/0052 for a future Restricted Assisted review. Phase 5 remains Assisted-only; ADR-0052 does not approve Scale for production, and Phase 6 does not automatically inherit that candidate. Its adapter/`ScaleRegistry` must not be enabled as a shortcut.
+3. **Production identity/authorization administration is not exposed through Web/Desktop product surfaces.** Domain services and PostgreSQL backends for technical identities, credential bindings, Action Grants and Delegations exist, but the reviewed production composition does not expose the required administrator CRUD endpoints/UI. `NewWebExecutionIdentityService` explicitly denies administrative mutation; the Plan path composes trusted readers/evaluators, not an administrative management surface. Without this path, operators cannot provision and maintain the Source/Processor ServicePrincipals, credentials, exact Action Grants and Delegations required for a live Autonomous Action.
+4. **No positive production Engine → Runner → Kubernetes API E2E exists.** The current positive PostgreSQL test ends at `AuthorizesRunner`; it does not call `Runner.Invoke` or mutate a Kubernetes object.
+5. **Trigger ingress remains conditional.** It is enabled only with explicit `Phase6ProcessorPrincipals` and complete `AutonomousEvidence` composition. Missing configuration leaves it off fail-closed.
 
-- Active migration pairs are sequential from `0001` through `0037`.
-- Phase 6 active migrations include `0032` revision-fence truncation, `0033` immutable evidence protection, `0034` rollout binding, `0035` Trigger ingress, `0036` Budget ledger and `0037` autonomy controls.
-- The PostgreSQL 16 migration job passed on the audited HEAD.
-- No migration was added or changed by PR #416 or the eight commits after it.
-- Obsolete, unnumbered Budget-ledger proposal copies were removed; active migrations `0035`–`0037` were not changed.
+These gates must be addressed by a separate Action Activation decision and implementation: choose an exact Action whose risk is eligible for Autonomous mode; expose audited identity/credential/grant/delegation administration; satisfy exact Plan-bound identity, independent Kubernetes Authorization API evidence, typed ActionPreflight, Critical Audit, Budget, fencing, fresh verification, Unknown/reconciliation and Web runtime requirements; then run a live integration test and independent action-specific security review. Do not weaken local permissions, use the interactive `operate` session as Kubernetes RBAC proof, or enable the Scale candidate by changing the allowlist alone.
 
-## 5. Security invariants retained
+## 6. Separate remaining release check
 
-- Fail-closed behavior remains in force at resolution, commit, Run creation and dispatch.
-- `production.Production()` remains an empty Action registry.
-- `kubernetes.deployment.scale@1` is not enabled for production execution.
-- `RequiredLocalPermissions: operate` is not bypassed or inferred from an Action Grant.
-- A ServicePrincipal is not substituted with an interactive user, initiating user or administrator.
-- ADR-0077 remains **Proposed**, unchanged.
-- The existing Run Engine, Budget ledger, Critical Audit journal and Kill Switch repository are reused.
-- No security policy or production Action allowlist file was changed in the #416 merge or the eight subsequent commits. CI reliability/cache/E2E changes do not disable the security jobs; the audited-head security jobs passed.
+ADR-0059 remains In Progress only for its explicitly required manual Wails smoke test in both a packaged Desktop application and `wails dev`. The code, shared error-code contract tests, frontend normalization and CI are implemented; the actual Wails IPC round-trip has not been observed in a running Desktop process in this audit. This check cannot be truthfully marked complete from source inspection alone.
 
-## 6. Known limitations and deliberately deferred scope
+## 7. Closure decision
 
-1. **Successful mutating Autonomous Receipt → Plan → Run remains unavailable** when the Action requires local `operate`. The built-in mutating candidate `kubernetes.deployment.scale@1` has that requirement. The existing model does not authorize a background ServicePrincipal to satisfy it. This is an accepted architectural restriction for this closure, not a defect to work around.
-2. Trigger ingress and Inbox processing are **off by default**. They require explicit Organization-to-ServicePrincipal configuration and complete evidence composition. Enabling that wiring does not bypass local permission checks.
-3. Desktop configuration is read-only. Configuration mutation APIs and Team-owned Run/configuration visibility are not part of this completed slice; current observation/configuration access remains Organization-scoped and administrator-authorized.
-4. The real OS credential-vault integration job passed on Windows. macOS Keychain and Linux Secret Service platform integration were not established by this CI run.
+**Phase 6 infrastructure and implementation lanes A–G are closed.** The old gaps about missing ReceiptProcessor, Run-level Budget, migrations, LocalPermissionGrant, Team visibility and Run/Step APIs are stale and must not be reopened.
 
-These limitations do not require a change to the accepted Phase 6 security contract and do not block closure under the stated scope.
+**Live Autonomous Kubernetes mutation is not accepted and remains disabled** until the separate Action Activation gates in §5 are satisfied. This report does not call that live execution complete, and it does not authorize any production write Action.
 
-## 7. Documentation cleanup
-
-Removed completed-work prompts and handoff material that explicitly described themselves as temporary developer tasks, plus the superseded Budget-ledger proposal copies. Retained the accepted `01-implementation-contract.md`, all ADRs, and the historical Lane review/acceptance evidence. The historical Lane G report is retained; this document supersedes its interim acceptance verdict.
-
-## 8. Closure decision
-
-**Phase 6 is closed.** No critical unresolved defect blocking the completed, fail-closed Phase 6 scope was found in the audited branch. No production-code correction, new migration, security-policy relaxation or artificial feature PR was required.
-
-Phase 7, new architecture initiatives, production Action enablement and changes to the accepted ServicePrincipal/local-permission contract are outside this closure.
+Phase 7, cross-cluster Goal orchestration beyond the accepted Phase 6 boundary, and any production Action activation remain separate work. DCO remains unchanged.

@@ -2,7 +2,7 @@
 
 - Статус: Implemented
 - Статус решения: Accepted
-- Принятие: 2026-12-26; архитектор подтвердил архитектурное решение. Реализация и PostgreSQL integration coverage находятся в PR #437; финальный CI gate PR остаётся обязательным до merge.
+- Принятие: 2026-12-26; архитектор подтвердил архитектурное решение. Реализация и PostgreSQL integration coverage merged в PR #437; полный CI PR прошёл. Этот ADR не включает production mutating Actions и не меняет пустой Action allowlist.
 - Дата: 2026-12-23, редакция 2026-12-26
 - Связано: ADR-0037, ADR-0038, ADR-0045, ADR-0047, ADR-0063, ADR-0071, ADR-0072, ADR-0073, ADR-0080 (Team ownership)
 

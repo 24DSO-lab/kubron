@@ -705,3 +705,22 @@ The original CodeQL `Useless conditional` alert text was `This use of variable '
 Regular verification on this workstation: `go test -count=1 ./internal/desktopremote` and `go vet ./internal/desktopremote` passed. `go test -race` could not run because cgo is disabled and no C compiler is available. After installing the lockfile dependencies, the full frontend suite passed (105 files, 1,122 tests), `npm run build` passed, and `npm run i18n:check` passed. The full Go, race, lint and CodeQL jobs are verified by CI on the PR head.
 
 Organization-owned Runs, Steps and Policy/Profile/Binding visibility remain the only exposed scopes. Team-owned visibility is not implemented. Configuration mutation routes do not exist. Production ReceiptProcessor, Trigger ingress and Inbox worker remain disabled because no accepted background-ServicePrincipal contract satisfies `RequiredLocalPermissions: operate`; ADR-0077 remains Proposed and the production Action allowlist remains empty. No migrations were added.
+
+## Current re-audit — 2026-12-26
+
+This addendum supersedes the earlier readiness snapshots in this historical discovery document. The previous NOT READY verdict described an earlier `refactor` tree and must not be used as the current implementation status.
+
+**Current result: Lane F implementation is complete for the accepted Phase 6 boundary.**
+
+- ADR-0075 native Desktop-to-Server transport is Accepted and implemented. Desktop uses the protected remote transport; local Desktop identity, kubeconfig and local Kubernetes permissions are not server authorization evidence.
+- Protected Run/Step observation routes and allowlisted DTOs are implemented. The server derives owner scope from persisted Run/Plan records and the authenticated actor; Desktop-supplied tenant/Team/Cluster values cannot expand scope.
+- Team-owned Run/Step and Parent/child visibility use current Team membership and exact Team role. Organization Admin does not inherit Team visibility. Membership revocation is observed on the next authorization check; directory outage fails closed.
+- Team-owned Autonomy configuration reads use the same live owner authorization. Team-owned configuration writes are intentionally not added. Existing Organization-owned configuration writes remain governed by ADR-0079 and Organization Admin/Critical Audit.
+- Desktop Run/Step observation consumes the server-returned owner metadata. Parent/child observation suppresses inaccessible child IDs, cluster identifiers, states, aggregate outcomes and evidence.
+- Cluster Kill Switch and Rollout read/write authorization resolves the persisted Cluster owner; Team read requires `read`, mutation requires `cluster.manage`. Organization-owned behavior remains Organization-admin-only.
+- No Desktop-local Autonomous worker or daemon is introduced. Phase 6 server-owned Autonomous execution remains a Web Runtime responsibility.
+- OS credential-vault platform acceptance: the product decision accepts Windows Credential Manager, macOS Keychain and Linux Secret Service. The recorded automated live-vault CI evidence is Windows; this statement is product acceptance, not a claim that macOS/Linux live-vault jobs ran.
+
+PR #422 full CI passed on its head (`97d3c8071c81d1cabed28e946b2ef084f72b67f7`), including PostgreSQL 16, Go race, frontend, Teams E2E, HA and Playwright/kind. CodeQL, Firefox CSP and Keycloak workflows also passed. The current Team ownership security review is recorded in ADR-0080 and its status update was merged in PR #446.
+
+**Conclusion:** the earlier gaps for Team owner resolution, protected Run/Step APIs, and configuration/observation parity are closed. Lane F is complete within the accepted boundary. Team-owned configuration mutation and Desktop-local Autonomous execution remain explicit non-goals, not unfinished Lane F work. Live production mutating Action activation is tracked separately in the integrated Phase 6 acceptance report.

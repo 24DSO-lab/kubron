@@ -76,3 +76,15 @@
 ## Implementation status (2026-12-26)
 
 The shared machine-code path is implemented: `internal/apierr` defines the stable code set and Wails envelope; `server.MapError` emits matching Web codes; the frontend normalizes Desktop envelopes and makes decisions by code. Go contract tests cover sentinel/code parity and foreign-text isolation, and frontend tests cover normalization. The remaining check is a manual smoke test in a running packaged Desktop application and `wails dev`, whose IPC path differs from the unit-test boundary. Keep this ADR In Progress until that release-level check is recorded.
+
+### Manual Wails smoke checklist — remaining acceptance item
+
+Run the same scenario in both a packaged Desktop build and `wails dev`, because their IPC paths differ:
+
+1. Start Kubron with a test cluster whose authentication flow presents a credential challenge.
+2. Open the cluster sign-in dialog and submit an intentionally invalid credential response once.
+3. Confirm the UI displays the localized credential-rejected message; the password/secret inputs are cleared; the challenge dialog remains open for retry; the application session is not logged out; and no raw JSON envelope (`{"v":1,"code":...}`) is shown to the user.
+4. Retry with a valid test credential and confirm the cluster connection completes normally.
+5. Record the tested commit, OS, packaged-build result and `wails dev` result. Do not include credential values, tokens or other secrets in the evidence.
+
+Until both IPC paths have been observed in a running Desktop process, keep this ADR In Progress. Unit tests for `apierr.Envelope`, frontend `normalizeError`, and CI compilation are necessary but are not substitutes for this smoke check.
