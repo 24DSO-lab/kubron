@@ -37,8 +37,12 @@ func NewWebExecutionIdentityService(pg *pgstore.Store) (*identity.Service, error
 
 type webIdentityAdminAuthorizer struct{ app *App }
 
-func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, actor identity.ActorRef, _ identity.AdminAction, owner identity.OwnerScope) error {
-	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || actor.Kind != identity.ActorUser {
+func (w webIdentityAdminAuthorizer) authorizeOwner(ctx context.Context, actor identity.ActorRef, owner identity.OwnerScope) error {
+	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || actor.Kind != identity.ActorUser || owner.Validate() != nil {
+		return identity.ErrForbidden
+	}
+	pg, ok := w.app.postgresStore()
+	if !ok || owner.OrgID != pg.OrgID() {
 		return identity.ErrForbidden
 	}
 	user, err := w.app.auth.Current()
@@ -59,6 +63,51 @@ func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, 
 	if err != nil {
 		return identity.ErrForbidden
 	}
+	return nil
+}
+
+func (w webIdentityAdminAuthorizer) AuthorizeIdentityAdmin(ctx context.Context, actor identity.ActorRef, _ identity.AdminAction, owner identity.OwnerScope) error {
+	return w.authorizeOwner(ctx, actor, owner)
+}
+
+func (w webIdentityAdminAuthorizer) AuthorizeGrantAdmin(ctx context.Context, actor identity.ActorRef, principal identity.PrincipalRef, action authorization.AdminAction) error {
+	switch action {
+	case authorization.AdminGrantCreate, authorization.AdminGrantUpdate, authorization.AdminGrantRevoke:
+	default:
+		return identity.ErrForbidden
+	}
+	owner, err := principal.Owner()
+	if err != nil {
+		return identity.ErrForbidden
+	}
+	return w.authorizeOwner(ctx, actor, owner)
+}
+
+func (w webIdentityAdminAuthorizer) AuthorizeDelegationAdmin(ctx context.Context, actor identity.ActorRef, ownerTeamID string, action authorization.AdminAction) error {
+	switch action {
+	case authorization.AdminDelegationCreate, authorization.AdminDelegationUpdate, authorization.AdminDelegationSuspend, authorization.AdminDelegationRevoke:
+	default:
+		return identity.ErrForbidden
+	}
+	if ctx.Err() != nil || w.app == nil || w.app.auth == nil || actor.Kind != identity.ActorUser || !identity.ValidID(ownerTeamID) {
+		return identity.ErrForbidden
+	}
+	pg, ok := w.app.postgresStore()
+	if !ok {
+		return identity.ErrForbidden
+	}
+	user, err := w.app.auth.Current()
+	if err != nil || user == nil || user.ID != actor.ID || user.Disabled || user.MustChangePassword {
+		return identity.ErrForbidden
+	}
+	// Delegation is always issued by the owning Team. Organization Admin is not a substitute.
+	if _, orgAdmin := w.app.auth.Check(auth.PermUsersManage); orgAdmin == nil {
+		return identity.ErrForbidden
+	}
+	if err := w.app.auth.AuthorizeTeam(auth.PermClusterManage, ownerTeamID); err != nil {
+		return identity.ErrForbidden
+	}
+	_ = pg // confirms the active Web session is backed by the organization PostgreSQL store.
 	return nil
 }
 
