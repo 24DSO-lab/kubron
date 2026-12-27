@@ -104,7 +104,7 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 	provenance := plan.Provenance{Initiator: plan.ActorRef{Kind: "service", ID: "processor-1"},
 		TriggerKind: plan.TriggerKindAutonomous, TriggerRef: "trigger-1"}
 	autonomous := &plan.AutonomousProvenance{
-		Receipt: plan.ReceiptProvenance{ID: "receipt-1", State: string(trigger.ReceiptProcessing)},
+		Receipt: plan.ReceiptProvenance{ID: "receipt-1", State: string(trigger.ReceiptProcessing), FencingEpoch: 1},
 		Target:  target, Action: action,
 	}
 	committed := plan.Plan{Owner: owner, Payload: plan.Payload{
@@ -112,6 +112,7 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 	}}
 	currentAutonomous := *autonomous
 	currentAutonomous.Receipt.State = string(trigger.ReceiptCompleted)
+	currentAutonomous.Receipt.FencingEpoch = 2
 	current := plan.AutonomousPlanFacts{
 		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: owner, Provenance: provenance, Autonomous: &currentAutonomous},
 		Target:           exact,
@@ -121,6 +122,7 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 	}
 	tests := map[string]func(*plan.AutonomousPlanFacts){
 		"source revision": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
+		"fencing epoch rollback": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.FencingEpoch = 0 },
 		"target uid":      func(f *plan.AutonomousPlanFacts) { f.Target.UID = "uid-2" },
 		"policy":          func(f *plan.AutonomousPlanFacts) { f.Policy.Decision = "autonomous" },
 		"operation action": func(f *plan.AutonomousPlanFacts) {
