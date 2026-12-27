@@ -24,7 +24,8 @@ func TestDesktopAutonomousEvidenceCompositionFailsClosedWithoutPreflight(t *test
 	}
 }
 
-func TestDesktopReceiptHandoffMustMatchCompletedPlanAndRun(t *testing.T) {
+func TestDesktopReceiptHandoffMustMatchCommittedPlanAndRun(t *testing.T) {
+	now := time.Now().UTC()
 	planDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	receipt := trigger.Receipt{
 		OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
@@ -33,41 +34,59 @@ func TestDesktopReceiptHandoffMustMatchCompletedPlanAndRun(t *testing.T) {
 		SourcePrincipal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
 		SourceMutationID: "source-mutation", SourceAuditID: "source-audit",
 		SourcePrincipalAuditID: "principal-audit", EventType: "deployment.changed", EventVersion: "1",
-		ObservedAt: time.Now().UTC(), TargetReference: trigger.TargetReference{Reference: "target-1"},
+		ObservedAt: now, TargetReference: trigger.TargetReference{Reference: "target-1"},
 		CorrelationID: "correlation-1", State: trigger.ReceiptCompleted,
 		PlanID: "plan-1", PlanDigest: planDigest, RunID: "run-1",
 	}
 	committed := plan.Plan{ID: "plan-1", Digest: planDigest}
-	if !desktopReceiptHandoffMatches(receipt, committed, "run-1") {
+	if !desktopReceiptHandoffMatches(receipt, committed, "run-1", now) {
 		t.Fatal("the exact completed receipt handoff was rejected")
 	}
 
-	tests := map[string]func(*trigger.Receipt, *plan.Plan, *string){
-		"receipt still processing": func(r *trigger.Receipt, _ *plan.Plan, _ *string) {
+	// A processing receipt is a valid transitional state only while its fenced lease
+	// is live and before it records a terminal handoff. The SecurityGate independently
+	// binds the already committed Run provenance to this exact Plan.
+	processing := receipt
+	processing.State = trigger.ReceiptProcessing
+	processing.PlanID, processing.PlanDigest, processing.RunID = "", "", ""
+	processing.LeaseOwner = "worker-1"
+	processing.LeaseUntil = now.Add(time.Minute)
+	processing.FencingEpoch = 1
+	if !desktopReceiptHandoffMatches(processing, committed, "run-1", now) {
+		t.Fatal("a live fenced processing receipt without a premature handoff was rejected")
+	}
+
+	tests := map[string]func(*trigger.Receipt, *plan.Plan, *string, *time.Time){
+		"expired processing lease": func(r *trigger.Receipt, _ *plan.Plan, _ *string, n *time.Time) {
 			r.State = trigger.ReceiptProcessing
-			r.LeaseOwner = "worker-1"
-			r.LeaseUntil = time.Now().UTC().Add(time.Minute)
-			r.FencingEpoch = 1
+			r.LeaseOwner, r.LeaseUntil, r.FencingEpoch = "worker-1", n.Add(-time.Second), 1
+			r.PlanID, r.PlanDigest, r.RunID = "", "", ""
 		},
-		"Plan ID mismatch": func(r *trigger.Receipt, p *plan.Plan, _ *string) { p.ID = "other-plan" },
-		"Plan digest mismatch": func(r *trigger.Receipt, p *plan.Plan, _ *string) {
+		"processing receipt with premature handoff": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) {
+			r.State = trigger.ReceiptProcessing
+			r.LeaseOwner, r.LeaseUntil, r.FencingEpoch = "worker-1", time.Now().UTC().Add(time.Minute), 1
+			r.PlanID, r.PlanDigest, r.RunID = "plan-1", planDigest, "run-1"
+		},
+		"Plan ID mismatch": func(_ *trigger.Receipt, p *plan.Plan, _ *string, _ *time.Time) { p.ID = "other-plan" },
+		"Plan digest mismatch": func(_ *trigger.Receipt, p *plan.Plan, _ *string, _ *time.Time) {
 			p.Digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		},
-		"Run ID mismatch": func(r *trigger.Receipt, _ *plan.Plan, runID *string) { *runID = "other-run" },
-		"receipt Plan mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string) { r.PlanID = "other-plan" },
-		"receipt digest mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string) {
+		"Run ID mismatch": func(_ *trigger.Receipt, _ *plan.Plan, runID *string, _ *time.Time) { *runID = "other-run" },
+		"receipt Plan mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) { r.PlanID = "other-plan" },
+		"receipt digest mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) {
 			r.PlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		},
-		"receipt Run mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string) { r.RunID = "other-run" },
-		"missing Run": func(r *trigger.Receipt, _ *plan.Plan, _ *string) { r.RunID = "" },
+		"receipt Run mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) { r.RunID = "other-run" },
+		"missing Run": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) { r.RunID = "" },
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
 			gotReceipt := receipt
 			gotPlan := committed
 			gotRunID := "run-1"
-			mutate(&gotReceipt, &gotPlan, &gotRunID)
-			if desktopReceiptHandoffMatches(gotReceipt, gotPlan, gotRunID) {
+			gotNow := now
+			mutate(&gotReceipt, &gotPlan, &gotRunID, &gotNow)
+			if desktopReceiptHandoffMatches(gotReceipt, gotPlan, gotRunID, gotNow) {
 				t.Fatal("mismatched or incomplete receipt handoff was accepted")
 			}
 		})
