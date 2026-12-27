@@ -33,6 +33,7 @@ type DesktopFactRevalidatorDeps struct {
 	Outcomes       interface {
 		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
 	}
+	ProcessingAuthorization authorization.Evaluator
 }
 
 // UserStore is the interface for background user lookups during fact revalidation.
@@ -85,6 +86,7 @@ type DesktopFactRevalidator struct {
 	outcomes       interface {
 		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
 	}
+	processingAuthorization authorization.Evaluator
 }
 
 // NewDesktopFactRevalidator creates a new Desktop fact revalidator.
@@ -102,6 +104,7 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 		profiles:       deps.Profiles,
 		bindings:       deps.Bindings,
 		outcomes:       deps.Outcomes,
+		processingAuthorization: deps.ProcessingAuthorization,
 	}
 }
 
@@ -418,7 +421,50 @@ func (r *DesktopFactRevalidator) validateAutonomousProcessor(ctx context.Context
 		outcome.ResourceRevision != current.Revision || outcome.Validate() != nil {
 		return fmt.Errorf("%w: processor identity audit is unconfirmed", plan.ErrForbidden)
 	}
+	a := p.Payload.Autonomous
+	if r.processingAuthorization == nil || a.ProcessingAuthorization.Validate(a.ProcessorPrincipal) != nil {
+		return unavailable("processor processing authorization is unavailable")
+	}
+	targetRef := authorization.TargetRef{ClusterID: a.Target.ClusterID, Group: a.Target.APIGroup, Version: a.Target.APIVersion,
+		Resource: a.Target.APIResource, Namespace: a.Target.Namespace, Name: a.Target.Name, UID: a.Target.UID}
+	decision, err := authorization.EvaluatePhase6ProcessingGrant(ctx, r.processingAuthorization, ref, p.Owner.OrganizationID, targetRef)
+	if err != nil || !desktopProcessingAuthorizationMatches(decision, a.ProcessingAuthorization) {
+		return fmt.Errorf("%w: processor processing Grant or Delegation changed", plan.ErrForbidden)
+	}
 	return nil
+}
+
+func desktopProcessingAuthorizationMatches(decision authorization.GrantDecision, expected plan.ProcessingAuthorizationProvenance) bool {
+	if !decision.Granted || decision.PrincipalRevision != expected.PrincipalRevision ||
+		len(decision.GrantIDs) == 0 || len(decision.GrantIDs) != len(decision.GrantRevisions) {
+		return false
+	}
+	actual := plan.ProcessingAuthorizationProvenance{
+		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
+		PrincipalRevision: decision.PrincipalRevision,
+	}
+	for i, id := range decision.GrantIDs {
+		actual.Grants = append(actual.Grants, plan.AuthorizationRevision{ID: id, Revision: decision.GrantRevisions[i]})
+	}
+	if decision.DelegationID != "" || decision.DelegationRevision != 0 {
+		if decision.DelegationID == "" || decision.DelegationRevision == 0 {
+			return false
+		}
+		actual.Delegation = &plan.AuthorizationRevision{ID: decision.DelegationID, Revision: decision.DelegationRevision}
+	}
+	actual = actual.Canonical()
+	expected = expected.Canonical()
+	if actual.OperationID != expected.OperationID || actual.ActionID != expected.ActionID ||
+		actual.PrincipalRevision != expected.PrincipalRevision || len(actual.Grants) != len(expected.Grants) ||
+		(actual.Delegation == nil) != (expected.Delegation == nil) {
+		return false
+	}
+	for i := range actual.Grants {
+		if actual.Grants[i] != expected.Grants[i] {
+			return false
+		}
+	}
+	return actual.Delegation == nil || *actual.Delegation == *expected.Delegation
 }
 
 // validateAutonomousLocalPermission proves the exact short-lived Operate grant used by
