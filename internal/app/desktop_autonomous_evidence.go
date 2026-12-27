@@ -111,6 +111,18 @@ func newDesktopAutonomousEvidenceSource(receipts desktopAutonomousEvidenceReader
 	}, nil
 }
 
+// desktopReceiptHandoffMatches prevents an otherwise valid receipt from being reused
+// for a different committed Plan or Run. Autonomous dispatch is eligible only after
+// the Trigger worker has durably completed the exact Plan/Run handoff.
+func desktopReceiptHandoffMatches(receipt trigger.Receipt, committed plan.Plan, runID string) bool {
+	return receipt.ValidateSnapshot() == nil &&
+		receipt.State == trigger.ReceiptCompleted &&
+		receipt.PlanID == committed.ID &&
+		receipt.PlanDigest == committed.Digest &&
+		receipt.RunID == runID &&
+		committed.ID != "" && committed.Digest != "" && runID != ""
+}
+
 func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.Context,
 	req securitygate.AutonomousEvidenceRequest) (securitygate.AutonomousEvidence, error) {
 	deny := func() (securitygate.AutonomousEvidence, error) {
@@ -130,6 +142,9 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 	receipt, err := s.receipts.GetReceiptByID(ctx, req.Owner.OrganizationID, a.Receipt.ID)
 	if err != nil {
 		return securitygate.AutonomousEvidence{}, err
+	}
+	if !desktopReceiptHandoffMatches(receipt, req.Plan, req.RunID) {
+		return deny()
 	}
 	processingFacts, err := s.receipts.VerifyProcessing(ctx, req.Owner, a.Receipt.ID)
 	if err != nil {
