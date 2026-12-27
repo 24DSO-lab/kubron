@@ -1591,9 +1591,10 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 }
 
 // validateAutonomousProcessingAuthorizationTx verifies the exact processing Grant and optional
-// Team Delegation captured by the Evaluator. It runs under the Organization fence held by CommitPlan:
-// every identity/Grant/Delegation mutation advances that fence, while this function rechecks expiry,
-// state, target scope, permission pair and Critical Audit using the same transaction as the Plan insert.
+// Team Delegation captured by the Evaluator. CommitAutonomousPlan holds the Organization fence
+// exclusively; ValidateForExecution calls this in a read-only snapshot and checks the fence before
+// and after the complete revision vector. Every identity/Grant/Delegation mutation advances that
+// fence, so this function needs no row-locking clause and can be shared by both paths.
 func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx, p plan.Plan, processor identity.PrincipalRef, proof plan.ProcessingAuthorizationProvenance) error {
 	a := p.Payload.Autonomous
 	if a == nil || processor.Validate() != nil || processor.Kind != identity.PrincipalService ||
@@ -1607,8 +1608,7 @@ func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx,
 	var processorState, processorOwnerKind, processorOwnerTeam, processorAuditID string
 	processorErr := tx.QueryRow(ctx, `SELECT revision,state,owner_kind,owner_team_id,document->>'LastAuditEventID'
 		FROM technical_identities
-		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''
-		FOR SHARE`, processor.ID, processor.OrgID).Scan(
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''`, processor.ID, processor.OrgID).Scan(
 		&processorRevision, &processorState, &processorOwnerKind, &processorOwnerTeam, &processorAuditID)
 	if errors.Is(processorErr, pgx.ErrNoRows) {
 		return plan.ErrForbidden
