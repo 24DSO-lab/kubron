@@ -17,9 +17,11 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -203,6 +205,7 @@ type d3KubeAPI struct {
 	rbacError           atomic.Bool
 	rbacIncomplete      atomic.Bool
 	ignoreUpdate        atomic.Bool
+	targetUID           atomic.Value
 	auditConfirmed      func() bool
 	unconfirmedDispatch atomic.Int32
 }
@@ -210,6 +213,7 @@ type d3KubeAPI struct {
 func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kubernetes.Clientset, *d3KubeAPI) {
 	t.Helper()
 	state := &d3KubeAPI{auditConfirmed: confirmed}
+	state.targetUID.Store("deployment-uid-d3")
 	state.replicas.Store(2)
 	state.resourceVersion.Store(41)
 	state.rbacAllowed.Store(true)
@@ -229,6 +233,17 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			_ = json.NewEncoder(w).Encode(authorizationv1.SelfSubjectAccessReview{
 				TypeMeta: metav1.TypeMeta{APIVersion: "authorization.k8s.io/v1", Kind: "SelfSubjectAccessReview"},
 				Status:   authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: evaluationError},
+			})
+		case strings.HasSuffix(r.URL.Path, "/deployments/api") && r.Method == http.MethodGet:
+			replicas := int32(state.replicas.Load())
+			_ = json.NewEncoder(w).Encode(appsv1.Deployment{
+				TypeMeta: metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "api", Namespace: "production", UID: types.UID(state.targetUID.Load().(string)),
+					ResourceVersion: fmt.Sprint(state.resourceVersion.Load()),
+				},
+				Spec: appsv1.DeploymentSpec{Replicas: &replicas},
+				Status: appsv1.DeploymentStatus{Replicas: replicas},
 			})
 		case strings.Contains(r.URL.Path, "/horizontalpodautoscalers"):
 			_ = json.NewEncoder(w).Encode(autoscalingv1.HorizontalPodAutoscalerList{
@@ -271,7 +286,7 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 func d3Scale(state *d3KubeAPI) *autoscalingv1.Scale {
 	return &autoscalingv1.Scale{
 		TypeMeta: metav1.TypeMeta{APIVersion: "autoscaling/v1", Kind: "Scale"},
-		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "production", UID: "deployment-uid-d3",
+		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "production", UID: types.UID(state.targetUID.Load().(string)),
 			ResourceVersion: fmt.Sprint(state.resourceVersion.Load())},
 		Spec: autoscalingv1.ScaleSpec{Replicas: state.replicas.Load()},
 	}
