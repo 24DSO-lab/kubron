@@ -323,6 +323,10 @@ func (r d3AuditOverride) GetOutcome(ctx context.Context, orgID, eventID string) 
 
 type d3Fixture struct {
 	t            *testing.T
+	root         string
+	sealer       *credential.Sealer
+	keyring      *secretbox.Keyring
+	catalog      *actioncatalog.Catalog
 	app          *App
 	user         *auth.UserInfo
 	actor        identity.ActorRef
@@ -567,10 +571,15 @@ users:
 	}
 
 	runID := d3CreateRunIn(t, graph, committed)
-	f := &d3Fixture{t: t, app: a, user: user, actor: actor, identities: ids, broker: broker,
+	f := &d3Fixture{t: t, root: root, sealer: sealer, keyring: keyring, catalog: catalog,
+		app: a, user: user, actor: actor, identities: ids, broker: broker,
 		grantService: grantService, grant: grant, principal: principal, binding: binding,
 		group: group, snapshot: snapshot, committed: committed, runID: runID}
-	t.Cleanup(func() { a.shutdown(context.Background()) })
+	t.Cleanup(func() {
+		if f.app != nil {
+			f.app.shutdown(context.Background())
+		}
+	})
 	return f
 }
 
