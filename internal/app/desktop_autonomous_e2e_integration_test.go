@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -92,7 +91,7 @@ func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
 		BudgetRules: []autonomy.BudgetRule{{
 			SchemaVersion: 1, ID: "d3-policy-attempt-budget", Owner: owner, Scope: policy.Scope,
 			Dimension: autonomy.BudgetActionAttempts, Limit: 5,
-			Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
+			Window:   autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
 			Revision: 1, PolicyRef: policy.ID, PolicyRevision: policy.Revision + 1,
 			Lifecycle: autonomy.Active, Provenance: policy.Provenance,
 		}},
@@ -185,7 +184,7 @@ func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (
 		Actions: []authorization.OperationAction{{
 			OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
 		}},
-		Targets: authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		Targets:   authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
 		ExpiresAt: expires, MutationID: "d3-autonomous-processing-grant",
 	})
 	if err != nil {
@@ -216,7 +215,7 @@ func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (
 			}},
 		},
 		TargetBindings: map[string]trigger.TargetBinding{"target-ref": {SnapshotRef: d3SnapshotID}},
-		MaxEventAge: time.Hour, RateLimitPerMinute: 10, State: trigger.SourceEnabled, Revision: 1,
+		MaxEventAge:    time.Hour, RateLimitPerMinute: 10, State: trigger.SourceEnabled, Revision: 1,
 		CreatedAt: now.Add(-time.Minute), UpdatedAt: now,
 		MutationID: "d3-autonomous-source-mutation", LastAuditEventID: "d3-autonomous-source-audit",
 	}
@@ -259,7 +258,7 @@ func d3SignedTriggerEnvelopeForID(t *testing.T, source trigger.Source, privateKe
 		OrganizationID: source.OrganizationID, TriggerID: triggerID,
 		EventType: "deployment.changed", EventVersion: "1", ObservedAt: time.Now().UTC(),
 		TargetReference: trigger.TargetReference{Reference: "target-ref"},
-		CorrelationID: "d3-autonomous-correlation",
+		CorrelationID:   "d3-autonomous-correlation",
 	}
 	fields := [][]byte{
 		[]byte(envelope.ProtocolVersion), []byte(envelope.KeyID), []byte(envelope.SourceID),
@@ -353,7 +352,6 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 		t.Fatalf("dispatch ordering/audit proof failed: adapter=%d kube=%d", got, state.unconfirmedDispatch.Load())
 	}
 }
-
 
 type d3CrashAfterHandoffProcessor struct {
 	inner   trigger.ReceiptProcessor
@@ -477,7 +475,6 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	}
 }
 
-
 type d3MismatchedHandoffProcessor struct {
 	inner trigger.ReceiptProcessor
 	field string
@@ -598,11 +595,11 @@ func d3ChangeScalePolicyBudget(t *testing.T, f *d3Fixture) {
 
 func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 	cases := []struct {
-		name          string
-		afterHandoff  bool
+		name            string
+		afterHandoff    bool
 		handoffMismatch string
-		mutateBefore  func(*testing.T, *d3Fixture, *d3KubeAPI, trigger.Source, identity.Identity, authorization.Grant, authorization.LocalPermissionGrant)
-		mutateAfter   func(*testing.T, *d3Fixture, *d3KubeAPI, *trigger.Receipt)
+		mutateBefore    func(*testing.T, *d3Fixture, *d3KubeAPI, trigger.Source, identity.Identity, authorization.Grant, authorization.LocalPermissionGrant)
+		mutateAfter     func(*testing.T, *d3Fixture, *d3KubeAPI, *trigger.Receipt)
 	}{
 		{name: "missing processor configuration", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
 			t.Setenv(desktopTriggerProcessorPrincipalEnv, "")
@@ -840,4 +837,3 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 		t.Fatalf("stopped Rollout path mutated Kubernetes %d time(s)", got)
 	}
 }
-
