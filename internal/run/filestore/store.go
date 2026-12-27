@@ -44,6 +44,13 @@ type stepOutcomeHook interface {
 	PrepareStepOutcome(context.Context, run.Step, time.Time) (filejournal.Change, bool, error)
 }
 
+// autonomousRunValidator is the final persistence-boundary check for a trigger-backed Run.
+// Implementations must re-read the receipt, Source, processor identity and authorization
+// while the shared Phase 3 revision fence is held.
+type autonomousRunValidator interface {
+	ValidateAutonomousRun(context.Context, run.CreateRunRequest) error
+}
+
 type Store struct {
 	root          string
 	coord         *revisioncoord.Coordinator
@@ -57,6 +64,7 @@ type Store struct {
 	mu            sync.Mutex
 	poisoned      bool
 	outcomeHook   stepOutcomeHook
+	autonomousRunValidator autonomousRunValidator
 	stopReader    run.StopStateReader
 }
 
@@ -189,6 +197,24 @@ func (s *Store) SetStepOutcomeHook(hook stepOutcomeHook) error {
 		return run.ErrUnavailable
 	}
 	s.outcomeHook = hook
+	return nil
+}
+
+// SetAutonomousRunValidator binds the final receipt/processor/authorization check.
+ // It must be installed before any Autonomous Run can be persisted. Without it, Autonomous
+ // CreateRun requests are rejected rather than relying only on service-layer preflight.
+func (s *Store) SetAutonomousRunValidator(validator interface {
+	ValidateAutonomousRun(context.Context, run.CreateRunRequest) error
+}) error {
+	if s == nil || validator == nil {
+		return run.ErrUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.autonomousRunValidator != nil {
+		return run.ErrUnavailable
+	}
+	s.autonomousRunValidator = validator
 	return nil
 }
 
@@ -605,6 +631,18 @@ func (s *Store) ResolveCreateRunIdempotency(ctx context.Context, owner run.Owner
 		return run.CreateRunReceipt{}, run.ErrInvalid
 	}
 	return transact(s, ctx, func(d *stateDoc) (run.CreateRunReceipt, bool, error) {
+		// Run.AutonomousRunService performs an application preflight, but that is not
+		// the durable persistence boundary. Revalidate under this same shared fence,
+		// including idempotent readback, so a reclaimed receipt or revoked processor
+		// cannot race CreateRun. No configured validator means deny.
+		if req.Autonomous != nil {
+			if s.autonomousRunValidator == nil {
+				return run.CreateRunReceipt{}, false, run.ErrUnavailable
+			}
+			if err := s.autonomousRunValidator.ValidateAutonomousRun(ctx, req); err != nil {
+				return run.CreateRunReceipt{}, false, err
+			}
+		}
 		for _, rec := range d.Creates {
 			if idemKey(rec.Owner, rec.Key) == idemKey(owner, key) {
 				if rec.Digest != digest {
