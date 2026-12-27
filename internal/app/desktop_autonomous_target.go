@@ -56,7 +56,7 @@ type desktopPlanBoundPrincipalTargetReader struct {
 	timeout     time.Duration
 }
 
-type desktopdesktopPlanBoundPrincipalTargetReaderDeps struct {
+type desktopPlanBoundPrincipalTargetReaderDeps struct {
 	Identities  desktopAutonomousIdentityReader
 	Credentials desktopAutonomousCredentialReader
 	Broker      credential.Broker
@@ -65,7 +65,7 @@ type desktopdesktopPlanBoundPrincipalTargetReaderDeps struct {
 	Timeout     time.Duration
 }
 
-func NewdesktopPlanBoundPrincipalTargetReader(d desktopdesktopPlanBoundPrincipalTargetReaderDeps) (*desktopPlanBoundPrincipalTargetReader, error) {
+func newDesktopPlanBoundPrincipalTargetReader(d desktopPlanBoundPrincipalTargetReaderDeps) (*desktopPlanBoundPrincipalTargetReader, error) {
 	if d.Identities == nil || d.Credentials == nil || d.Broker == nil || d.Connections == nil {
 		return nil, trigger.ErrUnavailable
 	}
@@ -194,14 +194,14 @@ type desktopAutonomousTargetResolver struct {
 	timeout   time.Duration
 }
 
-type desktopdesktopAutonomousTargetResolverDeps struct {
+type desktopAutonomousTargetResolverDeps struct {
 	Snapshots desktopAutonomousSnapshotReader
 	Owners    target.OwnershipResolver
 	Objects   desktopAutonomousPrincipalObjectReader
 	Timeout   time.Duration
 }
 
-func NewdesktopAutonomousTargetResolver(d desktopdesktopAutonomousTargetResolverDeps) (*desktopAutonomousTargetResolver, error) {
+func newDesktopAutonomousTargetResolver(d desktopAutonomousTargetResolverDeps) (*desktopAutonomousTargetResolver, error) {
 	if d.Snapshots == nil || d.Owners == nil || d.Objects == nil {
 		return nil, trigger.ErrUnavailable
 	}
