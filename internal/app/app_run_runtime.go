@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -130,13 +131,17 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			boundaryTrust := desktopDispatchBoundaryTrust{
 				graph: graph, revalidator: revalidator, identities: identities, deploymentID: desktopDeploymentID,
 			}
+			budget, budgetErr := newDesktopAutonomousBudget(graph.Budgets, graph.Plans, time.Now)
+			if budgetErr != nil {
+				slog.Warn("run engine: Desktop Autonomous Budget lifecycle unavailable; Autonomous dispatch remains fail-closed", "error", budgetErr)
+			}
 			boundary, boundaryErr := runfile.NewDispatchBoundaryRepository(graph.Runs, graph.Budgets, boundaryTrust)
-			if boundaryErr == nil {
+			if boundaryErr == nil && budgetErr == nil {
 				deps.Boundary = boundary
 				deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, identities: identities, controls: graph.Controls}
-				deps.Budget = desktopManualBudget{}
+				deps.Budget = budget
 			} else {
-				slog.Warn("run engine: Desktop atomic dispatch boundary unavailable; dispatch remains fail-closed", "error", boundaryErr)
+				slog.Warn("run engine: Desktop atomic dispatch boundary unavailable; dispatch remains fail-closed", "error", errors.Join(boundaryErr, budgetErr))
 			}
 		} else {
 			slog.Warn("run engine: Desktop catalog version unavailable for dispatch trust; dispatch remains fail-closed", "error", catalogErr)
