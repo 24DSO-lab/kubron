@@ -246,7 +246,7 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 					Name: "api", Namespace: "production", UID: types.UID(state.targetUID.Load().(string)),
 					ResourceVersion: fmt.Sprint(state.resourceVersion.Load()),
 				},
-				Spec: appsv1.DeploymentSpec{Replicas: &replicas},
+				Spec:   appsv1.DeploymentSpec{Replicas: &replicas},
 				Status: appsv1.DeploymentStatus{Replicas: replicas},
 			})
 		case strings.Contains(r.URL.Path, "/horizontalpodautoscalers"):
