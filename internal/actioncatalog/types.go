@@ -210,13 +210,13 @@ type ActionDefinition struct {
 	// execution. Nil means the Action is not eligible for autonomous execution.
 	// It never changes the ordinary/manual Approvals contract.
 	AutonomousApprovals *ApprovalRequirements `json:"autonomousApprovals,omitempty"`
-	Retry           RetryClass                 `json:"retry,omitempty"`
-	Idempotency     *ContractRef               `json:"idempotency,omitempty"`
-	Verification    *ContractRef               `json:"verification,omitempty"`
-	Recovery        *RecoveryContract          `json:"recovery,omitempty"`
-	Budget          *ExecutionBudget           `json:"budget,omitempty"`
-	Audit           *AuditRequirements         `json:"audit,omitempty"`
-	CrossFieldRules []CrossFieldRule           `json:"crossFieldRules,omitempty"`
+	Retry               RetryClass            `json:"retry,omitempty"`
+	Idempotency         *ContractRef          `json:"idempotency,omitempty"`
+	Verification        *ContractRef          `json:"verification,omitempty"`
+	Recovery            *RecoveryContract     `json:"recovery,omitempty"`
+	Budget              *ExecutionBudget      `json:"budget,omitempty"`
+	Audit               *AuditRequirements    `json:"audit,omitempty"`
+	CrossFieldRules     []CrossFieldRule      `json:"crossFieldRules,omitempty"`
 }
 
 type OperationDefinition struct {
