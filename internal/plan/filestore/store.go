@@ -95,6 +95,7 @@ type approvalIdem struct {
 
 var _ plan.DraftRepository = (*Store)(nil)
 var _ plan.CommitRepository = (*Store)(nil)
+var _ plan.AutonomousCommitRepository = (*Store)(nil)
 
 // Open initializes the journal and completes recovery before the repository is returned.
 // A coordinator and revision validator are mandatory: without them CommitPlan fails closed.
@@ -337,10 +338,13 @@ func (s *Store) CommitAutonomousPlan(ctx context.Context, req plan.AutonomousCom
 	}
 	var out plan.CommitReceipt
 	err := s.with(ctx, func(locked context.Context) error {
-		if s.autonomousCommitValidator == nil {
+		s.mu.Lock()
+		validator := s.autonomousCommitValidator
+		s.mu.Unlock()
+		if validator == nil {
 			return plan.ErrUnavailable
 		}
-		if err := s.autonomousCommitValidator.ValidateAutonomousPlan(locked, req); err != nil {
+		if err := validator.ValidateAutonomousPlan(locked, req); err != nil {
 			return err
 		}
 		var err error
