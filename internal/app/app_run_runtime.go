@@ -120,6 +120,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
 		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
 		ProcessingAuthorization: a.planGrantEvaluator,
+		TargetOwners:            store.NewTargetOwnership(a.store),
 	}
 	// The Desktop control store and Run/Budget repositories share one durable revision
 	// coordinator. Dispatch re-resolves the committed Plan and D1 identity while that
@@ -135,6 +136,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 				Graph: graph, UserStore: a.auth, CatalogVersion: catalogVersion, FenceValidator: fenceValidator,
 				Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy, Outcomes: recorder,
 				ProcessingAuthorization: a.planGrantEvaluator,
+				TargetOwners:            store.NewTargetOwnership(a.store),
 			})
 			identities := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
 				store.NewTargetOwnership(a.store), a.planGrantEvaluator)

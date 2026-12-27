@@ -25,6 +25,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/run/worker"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
 	triggerfile "github.com/24DSO-lab/kubron/internal/trigger/filestore"
 )
 
@@ -291,6 +292,7 @@ type DesktopRunRuntimeDeps struct {
 	Bindings                AutonomyBindingLister
 	Recorder                audit.CriticalRecorder
 	ProcessingAuthorization authorization.Evaluator
+	TargetOwners            target.OwnershipResolver
 	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
 	// It is optional only for non-Scale configurations; Scale is denied without it.
 	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
@@ -354,6 +356,7 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		Bindings:                d.Bindings,
 		Outcomes:                d.Recorder,
 		ProcessingAuthorization: d.ProcessingAuthorization,
+		TargetOwners:            d.TargetOwners,
 	})
 	inner, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {

@@ -16,7 +16,9 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
@@ -135,6 +137,7 @@ func (f *revalFixture) rebuild() {
 		Graph: f.pa.graph, CurrentUser: func() (*auth.UserInfo, error) { return a.auth.Current() }, UserStore: a.auth,
 		Autonomy: f.pa.graph.Autonomy, Profiles: f.pa.graph.Autonomy, Bindings: f.pa.graph.Autonomy,
 		Recorder: recorder, Catalog: f.catalog,
+		TargetOwners: store.NewTargetOwnership(a.store),
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -147,7 +150,49 @@ func (f *revalFixture) rebuild() {
 			CurrentUser: func() (*auth.UserInfo, error) { return a.auth.Current() }, RequireLocalUser: true,
 			CatalogVersion: f.catalog.Version, SkipFenceRevision: true},
 		Autonomy: f.pa.graph.Autonomy, Profiles: f.pa.graph.Autonomy, Bindings: f.pa.graph.Autonomy,
+		TargetOwners: store.NewTargetOwnership(a.store), Outcomes: recorder,
 	})
+}
+
+func TestDesktopAutonomousLocalPermissionIsRevalidated(t *testing.T) {
+	f := newRevalFixture(t)
+	a := f.pa.app
+	principal, err := a.CreateDesktopTriggerProcessorPrincipal("local-perm-principal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := a.CreateDesktopLocalPermissionGrant(principal.ID, "c1", time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "local-perm-create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := f.plan
+	p.Payload.Autonomous = &plan.AutonomousProvenance{
+		SourcePrincipal: plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: principal.ID, Revision: principal.Revision},
+		Target:          autonomy.TargetRef{ClusterID: "c1"},
+	}
+	check := func(revision uint64) error {
+		return f.pa.graph.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+			return f.reval.validateAutonomousLocalPermission(ctx, p, grant.ID, revision)
+		})
+	}
+	if err := check(grant.Revision); err != nil {
+		t.Fatalf("active, audited grant should validate: %v", err)
+	}
+	revoked, err := a.RevokeDesktopLocalPermissionGrant(grant.ID, grant.Revision, "local-perm-revoke")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := check(grant.Revision); err == nil {
+		t.Fatal("revoked or revision-changed LocalPermissionGrant was accepted")
+	}
+	if err := check(revoked.Revision); err == nil {
+		t.Fatal("revoked LocalPermissionGrant was accepted at its new revision")
+	}
+
+	expired, err := a.CreateDesktopLocalPermissionGrant(principal.ID, "c1", time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), "local-perm-expired")
+	if err == nil {
+		t.Fatalf("expired grant creation should fail closed at service: %+v", expired)
+	}
 }
 
 func (f *revalFixture) full() error {
@@ -210,6 +255,7 @@ func (f *revalFixture) sessionlessDirect() error {
 		FenceValidator: plan.SharedFenceRevisionValidator{Coordinator: f.pa.graph.Coord, CurrentUser: lookup,
 			RequireLocalUser: true, CatalogVersion: f.catalog.Version, SkipFenceRevision: true},
 		Autonomy: f.pa.graph.Autonomy, Profiles: f.pa.graph.Autonomy, Bindings: f.pa.graph.Autonomy,
+		TargetOwners: store.NewTargetOwnership(a.store),
 	})
 	return f.pa.graph.Coord.WithExclusive(context.Background(), func(locked context.Context) error {
 		return r.ValidateForExecution(locked, desktopLocalOwner, f.plan)

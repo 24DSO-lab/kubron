@@ -16,6 +16,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 	runworker "github.com/24DSO-lab/kubron/internal/run/worker"
+	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -77,6 +78,7 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 		Graph: graph, UserStore: a.auth, CatalogVersion: catalogVersion, FenceValidator: fenceValidator,
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy, Outcomes: recorder,
 		ProcessingAuthorization: a.planGrantEvaluator,
+		TargetOwners:            store.NewTargetOwnership(a.store),
 	})
 	if err := graph.Runs.SetAutonomousRunValidator(desktopAutonomousRunCommitValidator{
 		verifier: verifier, targets: targets, authorization: a.planGrantEvaluator,
