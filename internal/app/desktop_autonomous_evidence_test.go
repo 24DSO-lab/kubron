@@ -33,7 +33,7 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 		TriggerKind: plan.TriggerKindAutonomous, TriggerRef: "trigger-1"}
 	autonomous := &plan.AutonomousProvenance{
 		Receipt: plan.ReceiptProvenance{ID: "receipt-1", State: string(trigger.ReceiptProcessing)},
-		Target: target, Action: action,
+		Target:  target, Action: action,
 	}
 	committed := plan.Plan{Owner: owner, Payload: plan.Payload{
 		Target: plan.TargetBinding{}, Provenance: provenance, Autonomous: autonomous,
@@ -42,7 +42,7 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 	currentAutonomous.Receipt.State = string(trigger.ReceiptCompleted)
 	current := plan.AutonomousPlanFacts{
 		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: owner, Provenance: provenance, Autonomous: &currentAutonomous},
-		Target: exact,
+		Target:           exact,
 	}
 	if !sameCurrentDesktopAutonomousPlanFacts(committed, current) {
 		t.Fatal("matching current facts with completed receipt were rejected")
