@@ -631,18 +631,6 @@ func (s *Store) ResolveCreateRunIdempotency(ctx context.Context, owner run.Owner
 		return run.CreateRunReceipt{}, run.ErrInvalid
 	}
 	return transact(s, ctx, func(d *stateDoc) (run.CreateRunReceipt, bool, error) {
-		// Run.AutonomousRunService performs an application preflight, but that is not
-		// the durable persistence boundary. Revalidate under this same shared fence,
-		// including idempotent readback, so a reclaimed receipt or revoked processor
-		// cannot race CreateRun. No configured validator means deny.
-		if req.Autonomous != nil {
-			if s.autonomousRunValidator == nil {
-				return run.CreateRunReceipt{}, false, run.ErrUnavailable
-			}
-			if err := s.autonomousRunValidator.ValidateAutonomousRun(ctx, req); err != nil {
-				return run.CreateRunReceipt{}, false, err
-			}
-		}
 		for _, rec := range d.Creates {
 			if idemKey(rec.Owner, rec.Key) == idemKey(owner, key) {
 				if rec.Digest != digest {
@@ -672,6 +660,18 @@ func (s *Store) CreateRun(ctx context.Context, req run.CreateRunRequest) (run.Cr
 		return run.CreateRunReceipt{}, err
 	}
 	return transact(s, ctx, func(d *stateDoc) (run.CreateRunReceipt, bool, error) {
+		// Run.AutonomousRunService performs an application preflight, but that is not
+		// the durable persistence boundary. Revalidate under this same shared fence,
+		// including idempotent readback, so a reclaimed receipt or revoked processor
+		// cannot race CreateRun. No configured validator means deny.
+		if req.Autonomous != nil {
+			if s.autonomousRunValidator == nil {
+				return run.CreateRunReceipt{}, false, run.ErrUnavailable
+			}
+			if err := s.autonomousRunValidator.ValidateAutonomousRun(ctx, req); err != nil {
+				return run.CreateRunReceipt{}, false, err
+			}
+		}
 		for _, rec := range d.Creates {
 			if idemKey(rec.Owner, rec.Key) == idemKey(req.Run.Owner(), req.IdempotencyKey) {
 				if rec.Digest != req.RequestDigest {
