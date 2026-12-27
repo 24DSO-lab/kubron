@@ -206,6 +206,10 @@ type ActionDefinition struct {
 	Preconditions   []ContractRef              `json:"preconditions,omitempty"`
 	Postconditions  []ContractRef              `json:"postconditions,omitempty"`
 	Approvals       *ApprovalRequirements      `json:"approvals,omitempty"`
+	// AutonomousApprovals is an explicit catalog-owned approval floor for Autonomous
+	// execution. Nil means the Action is not eligible for autonomous execution.
+	// It never changes the ordinary/manual Approvals contract.
+	AutonomousApprovals *ApprovalRequirements `json:"autonomousApprovals,omitempty"`
 	Retry           RetryClass                 `json:"retry,omitempty"`
 	Idempotency     *ContractRef               `json:"idempotency,omitempty"`
 	Verification    *ContractRef               `json:"verification,omitempty"`
