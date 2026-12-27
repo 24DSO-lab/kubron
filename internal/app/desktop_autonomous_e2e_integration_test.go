@@ -866,3 +866,65 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 		t.Fatalf("stopped Rollout path mutated Kubernetes %d time(s)", got)
 	}
 }
+
+
+func d3ReopenApplication(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit) *phase3file.Store {
+	t.Helper()
+	ctx := context.Background()
+	if f.app != nil {
+		f.app.shutdown(ctx)
+	}
+	opened := openProductionPlanApp(t, f.root, f.sealer, f.catalog, "", d3AdminPassword)
+	a := opened.app
+	f.app = a
+	if _, err := a.auth.Login(ctx, "admin", d3AdminPassword); err != nil {
+		t.Fatalf("restore Desktop administrator session after restart: %v", err)
+	}
+	user, err := a.auth.Current()
+	if err != nil {
+		t.Fatalf("read Desktop user after restart: %v", err)
+	}
+	f.user = user
+	f.actor = identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
+
+	baseBroker, err := BuildBroker(BrokerOptions{
+		Desktop: true, Keyring: f.keyring, Store: opened.graph.Credentials,
+		Challenges: credential.NewMemoryChallengeStore(), Audit: a.criticalAudit, DataDir: f.root,
+	})
+	if err != nil {
+		t.Fatalf("rebuild production credential broker after restart: %v", err)
+	}
+	f.broker = &d3Broker{Service: baseBroker}
+	a.broker = f.broker
+	a.initPlan()
+	if a.planErr != nil || a.planService == nil || a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
+		t.Fatalf("recompose production Plan services after restart: %v", a.planErr)
+	}
+	owners := store.NewTargetOwnership(a.store)
+	ids, err := identity.NewService(opened.graph.Identity, a.criticalAudit,
+		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: owners})
+	if err != nil {
+		t.Fatalf("rebuild identity service after restart: %v", err)
+	}
+	f.identities = ids
+	f.principal, err = ids.Resolve(ctx, f.principal.Ref)
+	if err != nil {
+		t.Fatalf("resolve persisted Source principal after restart: %v", err)
+	}
+	f.grantService, err = authorization.NewService(opened.graph.Authorization, opened.graph.Authorization, a.criticalAudit,
+		d3GrantAdmin{}, desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: owners, coord: opened.graph.Coord},
+		desktopIdentityStateReader{identities: ids})
+	if err != nil {
+		t.Fatalf("rebuild authorization service after restart: %v", err)
+	}
+	if opened.graph.Triggers == nil {
+		if err := opened.graph.OpenTriggers(a.criticalAudit); err != nil {
+			t.Fatalf("reopen durable Trigger inbox after application restart: %v", err)
+		}
+	}
+	// Preserve the test's audit-order observer while switching its durable backend
+	// to the newly opened Critical Audit journal.
+	recorder.CriticalRecorder = a.criticalAudit
+	return opened.graph
+}
+
