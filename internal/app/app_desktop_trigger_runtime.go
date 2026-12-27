@@ -158,10 +158,8 @@ func (v desktopAutonomousPlanCommitValidator) ValidateAutonomousPlan(ctx context
 		exact.Name != autonomous.Target.Name || exact.UID != autonomous.Target.UID {
 		return plan.ErrForbidden
 	}
-	decision, err := authorization.EvaluatePhase6ProcessingGrant(ctx, v.authorization,
-		identity.PrincipalRef{Kind: identity.PrincipalService, ID: req.Processor.ID, OrgID: owner.OrganizationID},
-		owner.OrganizationID, authorization.TargetRef{ClusterID: exact.ClusterID})
-	if err != nil || !decision.Granted || decision.PrincipalRevision != req.Processor.Revision {
+	if err := validateDesktopProcessingAuthorization(ctx, v.authorization, req.Processor, owner.OrganizationID,
+		authorization.TargetRef{ClusterID: exact.ClusterID}, autonomous.ProcessingAuthorization); err != nil {
 		return plan.ErrForbidden
 	}
 	return nil
@@ -217,11 +215,24 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 		exact.Name != autonomous.Target.Name || exact.UID != autonomous.Target.UID {
 		return run.ErrForbidden
 	}
-	decision, err := authorization.EvaluatePhase6ProcessingGrant(ctx, v.authorization,
-		identity.PrincipalRef{Kind: identity.PrincipalService, ID: autonomous.ProcessorPrincipal.ID, OrgID: owner.OrganizationID},
-		owner.OrganizationID, authorization.TargetRef{ClusterID: exact.ClusterID})
-	if err != nil || !decision.Granted || decision.PrincipalRevision != autonomous.ProcessorPrincipal.Revision {
+	if err := validateDesktopProcessingAuthorization(ctx, v.authorization, autonomous.ProcessorPrincipal, owner.OrganizationID,
+		authorization.TargetRef{ClusterID: exact.ClusterID}, autonomous.ProcessingAuthorization); err != nil {
 		return run.ErrForbidden
+	}
+	return nil
+}
+
+func validateDesktopProcessingAuthorization(ctx context.Context, evaluator authorization.Evaluator,
+	processor plan.PrincipalProvenance, organizationID string, targetRef authorization.TargetRef,
+	expected plan.ProcessingAuthorizationProvenance) error {
+	if processor.Kind != string(identity.PrincipalService) || !identity.ValidID(processor.ID) || processor.Revision == 0 ||
+		expected.Validate(processor) != nil {
+		return authorization.ErrForbidden
+	}
+	decision, err := authorization.EvaluatePhase6ProcessingGrant(ctx, evaluator,
+		identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: organizationID}, organizationID, targetRef)
+	if err != nil || !desktopProcessingAuthorizationMatches(decision, expected) {
+		return authorization.ErrForbidden
 	}
 	return nil
 }

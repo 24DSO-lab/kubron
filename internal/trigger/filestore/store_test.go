@@ -8,6 +8,8 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +100,47 @@ type shouldNotProcessReceipt struct{ called bool }
 func (p *shouldNotProcessReceipt) ProcessReceipt(context.Context, trigger.ProcessingContext) (trigger.Handoff, error) {
 	p.called = true
 	return trigger.Handoff{}, errors.New("disabled Source reached processor")
+}
+
+type persistedHandoff struct {
+	PlanID     string `json:"plan_id"`
+	PlanDigest string `json:"plan_digest"`
+	RunID      string `json:"run_id"`
+	Creates    int    `json:"creates"`
+}
+
+type crashAfterHandoffProcessor struct {
+	path      string
+	crashOnce bool
+}
+
+func (p *crashAfterHandoffProcessor) ProcessReceipt(_ context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
+	var durable persistedHandoff
+	if raw, err := os.ReadFile(p.path); err == nil {
+		if err := json.Unmarshal(raw, &durable); err != nil {
+			return trigger.Handoff{}, err
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		durable = persistedHandoff{PlanID: "plan-crash-recovery", PlanDigest: "sha256:" + strings.Repeat("c", 64),
+			RunID: "run-crash-recovery", Creates: 1}
+		raw, err := json.Marshal(durable)
+		if err != nil {
+			return trigger.Handoff{}, err
+		}
+		if err := os.WriteFile(p.path, raw, 0o600); err != nil {
+			return trigger.Handoff{}, err
+		}
+	} else {
+		return trigger.Handoff{}, err
+	}
+	if p.crashOnce {
+		p.crashOnce = false
+		return trigger.Handoff{}, errors.New("simulated process crash after durable Plan/Run handoff")
+	}
+	if processing.Receipt().State != trigger.ReceiptProcessing {
+		return trigger.Handoff{}, trigger.ErrConflict
+	}
+	return trigger.Handoff{PlanID: durable.PlanID, PlanDigest: durable.PlanDigest, RunID: durable.RunID}, nil
 }
 
 func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
@@ -191,6 +234,54 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	}
 	if _, err := store.Claim(ctx, event.OrganizationID, event.SourceID, event.TriggerID, "other-worker", time.Minute); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("completed receipt must not be reclaimed: %v", err)
+	}
+	// Simulate a process crash after durable Plan/Run creation but before the receipt's
+	// Completed transition. The receipt store is reopened only after its lease expires;
+	// the second processor instance must replay the persisted handoff IDs.
+	recoveryEvent := event
+	recoveryEvent.TriggerID = "trigger-crash-recovery"
+	recoveryEvent.CorrelationID = "correlation-crash-recovery"
+	recoveryEvent.PayloadDigest = "sha256:" + strings.Repeat("e", 64)
+	if _, err := store.Accept(ctx, recoveryEvent); err != nil {
+		t.Fatalf("accept crash-recovery receipt: %v", err)
+	}
+	handoffPath := filepath.Join(root, "persisted-plan-run.json")
+	firstWorker := trigger.Worker{Ingress: &trigger.Ingress{Registry: store, Inbox: store, Now: func() time.Time { return now }},
+		Pending: store, Processor: &crashAfterHandoffProcessor{path: handoffPath, crashOnce: true},
+		WorkerID: "desktop-worker-crash-1", Lease: time.Minute, BatchSize: 10}
+	if _, err := firstWorker.Tick(ctx); !errors.Is(err, trigger.ErrUnavailable) {
+		t.Fatalf("crash after Plan/Run persistence should leave receipt incomplete: %v", err)
+	}
+	processingReceipt, err := store.GetReceiptByID(ctx, recoveryEvent.OrganizationID,
+		trigger.ReceiptID(recoveryEvent.OrganizationID, recoveryEvent.SourceID, recoveryEvent.TriggerID))
+	if err != nil || processingReceipt.State != trigger.ReceiptProcessing || processingReceipt.PlanID != "" || processingReceipt.RunID != "" {
+		t.Fatalf("receipt must remain processing when crash interrupts completion: %+v %v", processingReceipt, err)
+	}
+	now = now.Add(2 * time.Minute)
+	if err := store.Close(); err != nil {
+		t.Fatalf("close store at simulated process exit: %v", err)
+	}
+	store, err = Open(root, root, coord, principals, auditLog, auditLog)
+	if err != nil {
+		t.Fatalf("reopen receipt store after simulated crash: %v", err)
+	}
+	store.clock = func() time.Time { return now }
+	manager.Repository = store
+	recoveryWorker := trigger.Worker{Ingress: &trigger.Ingress{Registry: store, Inbox: store, Now: func() time.Time { return now }},
+		Pending: store, Processor: &crashAfterHandoffProcessor{path: handoffPath},
+		WorkerID: "desktop-worker-crash-2", Lease: time.Minute, BatchSize: 10}
+	if processed, err := recoveryWorker.Tick(ctx); err != nil || processed != 1 {
+		t.Fatalf("retry after receipt lease expiry = (%d, %v)", processed, err)
+	}
+	recovered, err := store.GetReceiptByID(ctx, recoveryEvent.OrganizationID,
+		trigger.ReceiptID(recoveryEvent.OrganizationID, recoveryEvent.SourceID, recoveryEvent.TriggerID))
+	if err != nil || recovered.State != trigger.ReceiptCompleted || recovered.FencingEpoch != 2 ||
+		recovered.PlanID != "plan-crash-recovery" || recovered.RunID != "run-crash-recovery" {
+		t.Fatalf("recovered receipt did not bind the original durable Plan/Run: %+v %v", recovered, err)
+	}
+	var durable persistedHandoff
+	if raw, err := os.ReadFile(handoffPath); err != nil || json.Unmarshal(raw, &durable) != nil || durable.Creates != 1 {
+		t.Fatalf("Plan/Run persistence was duplicated after recovery: %+v err=%v", durable, err)
 	}
 	secondEvent := event
 	secondEvent.TriggerID = "trigger-disabled-source"

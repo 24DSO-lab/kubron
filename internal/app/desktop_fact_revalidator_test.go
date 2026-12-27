@@ -16,6 +16,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -137,7 +138,8 @@ func (f *revalFixture) rebuild() {
 		Graph: f.pa.graph, CurrentUser: func() (*auth.UserInfo, error) { return a.auth.Current() }, UserStore: a.auth,
 		Autonomy: f.pa.graph.Autonomy, Profiles: f.pa.graph.Autonomy, Bindings: f.pa.graph.Autonomy,
 		Recorder: recorder, Catalog: f.catalog,
-		TargetOwners: store.NewTargetOwnership(a.store),
+		TargetOwners:            store.NewTargetOwnership(a.store),
+		ProcessingAuthorization: a.planGrantEvaluator,
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -151,7 +153,80 @@ func (f *revalFixture) rebuild() {
 			CatalogVersion: f.catalog.Version, SkipFenceRevision: true},
 		Autonomy: f.pa.graph.Autonomy, Profiles: f.pa.graph.Autonomy, Bindings: f.pa.graph.Autonomy,
 		TargetOwners: store.NewTargetOwnership(a.store), Outcomes: recorder,
+		ProcessingAuthorization: a.planGrantEvaluator,
 	})
+}
+
+func TestDesktopPlanAndRunCommitAuthorizationRecheckProcessingGrant(t *testing.T) {
+	f := newRevalFixture(t)
+	a := f.pa.app
+	recorder, err := store.OpenCriticalRecorder(store.NewFile(f.root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identities, err := a.newDesktopIdentityService(f.pa.graph, recorder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes, ok := recorder.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("production Critical Audit recorder does not expose outcomes")
+	}
+	owners := store.NewTargetOwnership(a.store)
+	evaluator, err := authorization.NewEvaluator(authorization.Deps{
+		Grants: f.pa.graph.Authorization, Delegations: f.pa.graph.Authorization,
+		Owners:          desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: owners, coord: f.pa.graph.Coord},
+		Principals:      desktopIdentityStateReader{identities: identities},
+		PrincipalOwners: desktopPrincipalOwners{identities: identities},
+		Actions:         desktopActionFactsResolver{catalog: a.planCatalog},
+		Outcomes:        outcomes, Clock: authorization.ClockFunc(time.Now),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal, err := a.CreateDesktopTriggerProcessorPrincipal("processing-grant-principal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1",
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "processing-grant-active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	processor := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: principal.ID, Revision: principal.Revision}
+	expected := plan.ProcessingAuthorizationProvenance{
+		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
+		PrincipalRevision: principal.Revision, Grants: []plan.AuthorizationRevision{{ID: grant.ID, Revision: grant.Revision}},
+	}
+	check := func() error {
+		return f.pa.graph.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+			return validateDesktopProcessingAuthorization(ctx, evaluator, processor, target.LocalOrgID,
+				authorization.TargetRef{ClusterID: "c1"}, expected)
+		})
+	}
+	if err := check(); err != nil {
+		t.Fatalf("current Processing Grant should authorize Plan/Run commit: %v", err)
+	}
+	if _, err := a.RevokeDesktopTriggerProcessingGrant(grant.ID, grant.Revision, "processing-grant-revoke"); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err == nil {
+		t.Fatal("revoked or revision-changed Processing Grant authorized a commit")
+	}
+
+	expiresAt := time.Now().UTC().Add(4 * time.Second).Truncate(time.Second)
+	expiring, err := a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1", expiresAt.Format(time.RFC3339), "processing-grant-expiring")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected.Grants = []plan.AuthorizationRevision{{ID: expiring.ID, Revision: expiring.Revision}}
+	if err := check(); err != nil {
+		t.Fatalf("unexpired Processing Grant should authorize a commit: %v", err)
+	}
+	time.Sleep(time.Until(expiresAt) + 25*time.Millisecond)
+	if err := check(); err == nil {
+		t.Fatal("expired Processing Grant authorized a commit")
+	}
 }
 
 func TestDesktopAutonomousLocalPermissionIsRevalidated(t *testing.T) {
