@@ -235,13 +235,13 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 	if err != nil {
 		return AutonomousPlanFacts{}, ErrUnavailable
 	}
-	approvals, err := desktopApprovalRequirementsForActions([]actioncatalog.ActionFacts{actionFacts}, decision)
+	approvals, err := autonomousApprovalRequirementsForActions([]actioncatalog.ActionFacts{actionFacts}, decision)
 	if err != nil {
 		return AutonomousPlanFacts{}, err
 	}
 	// The same Catalog contract check CommitPlan applies: Plan eligibility, target constraints,
 	// capabilities, execution budget, Approval floor and strict inputs.
-	if err := ValidateCommitAction(r.d.Catalog.Catalog, normalized, inputs[0], resolved, approvals); err != nil {
+	if err := ValidateAutonomousCommitAction(r.d.Catalog.Catalog, normalized, inputs[0], resolved, approvals); err != nil {
 		return AutonomousPlanFacts{}, err
 	}
 	budgets := make([]BudgetProvenance, 0, len(decision.Effective.BudgetRules))
