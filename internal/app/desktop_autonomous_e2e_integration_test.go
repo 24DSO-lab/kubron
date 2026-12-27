@@ -116,7 +116,9 @@ func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
 	}
 }
 
-func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (ed25519.PrivateKey, *trigger.Ingress, trigger.Source) {
+func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (
+	ed25519.PrivateKey, *trigger.Ingress, trigger.Source, identity.Identity, authorization.Grant, authorization.LocalPermissionGrant,
+) {
 	t.Helper()
 	ctx := context.Background()
 	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
@@ -146,20 +148,22 @@ func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (e
 		t.Fatalf("compose production Desktop processor authorization service: %v", err)
 	}
 	expires := time.Now().UTC().Add(time.Hour)
-	if _, err := authorizationService.CreateGrant(ctx, authorization.CreateGrantRequest{
+	processingGrant, err := authorizationService.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: actor, Principal: processor.Ref,
 		Actions: []authorization.OperationAction{{
 			OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
 		}},
 		Targets: authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
 		ExpiresAt: expires, MutationID: "d3-autonomous-processing-grant",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("grant exact Trigger processing authority to the processor principal: %v", err)
 	}
-	if _, err := authorizationService.CreateLocalPermissionGrant(ctx, authorization.CreateLocalPermissionGrantRequest{
+	localPermission, err := authorizationService.CreateLocalPermissionGrant(ctx, authorization.CreateLocalPermissionGrantRequest{
 		Actor: actor, Principal: f.principal.Ref, ClusterID: d3ClusterID,
 		ExpiresAt: expires, MutationID: "d3-autonomous-source-operate",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("grant exact Source principal the required local operate permission: %v", err)
 	}
 
@@ -209,7 +213,7 @@ users:
 	if err := f.app.store.Clusters().Save(&k8s.ClusterMeta{ID: d3ClusterID, Environment: "test"}, kubeconfig); err != nil {
 		t.Fatalf("point production Desktop Target reader at the test Kubernetes API: %v", err)
 	}
-	return privateKey, &trigger.Ingress{Registry: graph.Triggers, Inbox: graph.Triggers}, source
+	return privateKey, &trigger.Ingress{Registry: graph.Triggers, Inbox: graph.Triggers}, source, processor, processingGrant, localPermission
 }
 
 func d3SignedTriggerEnvelope(t *testing.T, source trigger.Source, privateKey ed25519.PrivateKey) []byte {
@@ -282,7 +286,7 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
 	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
 	defer server.Close()
-	privateKey, ingress, source := d3PrepareAutonomousTrigger(t, f, server.URL)
+	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
 		t.Fatalf("authenticate and durably accept production signed Trigger: %v", err)
 	}
