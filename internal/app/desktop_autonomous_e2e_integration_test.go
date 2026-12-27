@@ -333,6 +333,7 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 		committed.Payload.Autonomous.Rollout == nil || committed.Payload.Autonomous.Rollout.Revision == 0 ||
 		committed.Payload.Autonomous.Rollout.Stage != string(autonomy.RolloutCanary) ||
 		committed.Payload.Autonomous.Rollout.Target.UID != "deployment-uid-d3" ||
+		committed.Payload.Approvals.Quorum != 0 ||
 		len(committed.Payload.Autonomous.Budgets) != 2 || len(committed.Payload.Identities) != 1 {
 		t.Fatalf("durable Plan does not preserve independent identity, Budget and Rollout provenance: %+v", committed.Payload)
 	}
