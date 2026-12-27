@@ -275,4 +275,3 @@ func TestActionFactsForIDsCannotMutateTrustedAutonomousApprovalContract(t *testi
 		t.Fatalf("caller mutation changed the ordinary manual approval floor: %+v", fresh.Approvals)
 	}
 }
-
