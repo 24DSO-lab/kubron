@@ -21,7 +21,7 @@ import (
 // target identity, rollout stop criteria and time-window evidence from trusted local sources.
 // A missing implementation is a hard deny; callers must never construct one from RPC facts.
 type DispatchTrust interface {
-	ValidateDispatch(context.Context, run.DispatchBoundaryCommand, time.Time, bool) (run.DispatchEvidence, error)
+	ValidateDispatch(context.Context, run.DispatchBoundaryCommand, run.Step, time.Time, bool) (run.DispatchEvidence, error)
 }
 
 type dispatchBoundaryRecord struct {
@@ -176,7 +176,7 @@ func (r *DispatchBoundaryRepository) CommitDispatchBoundary(ctx context.Context,
 				return run.ErrDispatchDenied
 			}
 		}
-		evidence, err := r.trust.ValidateDispatch(locked, cmd, now, stopped)
+		evidence, err := r.trust.ValidateDispatch(locked, cmd, step, now, stopped)
 		if err != nil {
 			return errors.Join(run.ErrDispatchDenied, err)
 		}
