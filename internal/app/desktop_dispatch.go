@@ -127,7 +127,17 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	if matches != 1 {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
-	identity, err := desktopIdentityForStep(p, cmd.Facts.Cluster, "")
+	// Re-read the authoritative Step inside the same shared revision fence. The
+	// Plan is immutable, but the Step carries the exact identity-binding reference
+	// selected when the Run manifest was created. Resolving merely "the identity for
+	// this cluster" would not prove that this particular Step is bound to it.
+	step, err := r.graph.Runs.GetStep(ctx, cmd.Owner, cmd.StepID)
+	if err != nil || step.RunID() != cmd.RunID || step.ActionID() != cmd.Facts.ActionID ||
+		step.ActionVersion() != cmd.Facts.ActionVersion || step.ClusterID() != cmd.Facts.Cluster ||
+		step.IdentityBindingRef() == "" {
+		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+	}
+	identity, err := desktopIdentityForStep(p, cmd.Facts.Cluster, step.IdentityBindingRef())
 	if err != nil {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
