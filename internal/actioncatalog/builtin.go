@@ -119,6 +119,11 @@ func NewBuiltinCatalog() (*Catalog, error) {
 			Quorum:                               1,
 			RequireApproverDistinctFromInitiator: true,
 		},
+		// Autonomous execution has a separate, reviewed catalog contract: the
+		// source, processor, exact target, Policy, Budget, Critical Audit and
+		// dispatch evidence are all independently revalidated. Manual Plans keep
+		// the one-human-approval floor above.
+		AutonomousApprovals: &ApprovalRequirements{},
 		Retry:        RetryAfterReconciliation,
 		Idempotency:  &ContractRef{ID: "deployment.scale.idempotency", Version: 1},
 		Verification: &ContractRef{ID: "deployment.scale.verify", Version: 1},
