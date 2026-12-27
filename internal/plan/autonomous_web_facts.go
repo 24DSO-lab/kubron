@@ -43,6 +43,8 @@ type AutonomousWebFactsDeps struct {
 	Catalog          CatalogAdapter
 	DeploymentID     string
 	Clock            func() time.Time
+	// FenceDomain is "organization" for Web and "local" for standalone Desktop.
+	FenceDomain      string
 }
 
 // AutonomousWebFactsResolver resolves one exact Action for one Source ServicePrincipal. The
@@ -57,6 +59,12 @@ func NewAutonomousWebFactsResolver(d AutonomousWebFactsDeps) (*AutonomousWebFact
 	}
 	if d.Clock == nil {
 		d.Clock = time.Now
+	}
+	if d.FenceDomain == "" {
+		d.FenceDomain = "organization"
+	}
+	if d.FenceDomain != "organization" && d.FenceDomain != "local" {
+		return nil, ErrInvalid
 	}
 	return &AutonomousWebFactsResolver{d: d}, nil
 }
@@ -281,7 +289,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		Identities: []IdentityBinding{identityBinding},
 		Provenance: Provenance{Initiator: ActorRef{Kind: req.Processor.Kind, ID: req.Processor.ID},
 			TriggerKind: TriggerKindAutonomous, TriggerRef: receipt.TriggerID, CreatedAt: now},
-		Revisions: RevisionVector{FenceDomain: "organization", FenceRevision: before, Items: revisions}.canonical(),
+		Revisions: RevisionVector{FenceDomain: r.d.FenceDomain, FenceRevision: before, Items: revisions}.canonical(),
 		Policy:    desktopAggregateActionDecisions(decision.ActionDecisions, policyRefs, profileRefs, bindingRefs),
 		Approvals: approvals, Expiry: ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)},
 		Autonomous: prov,
