@@ -270,13 +270,6 @@ func (a *App) startDesktopTriggerRuntimeLocked(graph *phase3file.Store, recorder
 	a.startDesktopTriggerWorkerLocked(worker.Tick, worker.WorkerID)
 }
 
-func (a *App) startDesktopTriggerWorker(worker *trigger.Worker) {
-	if a == nil || worker == nil || worker.Validate() != nil {
-		return
-	}
-	a.startDesktopTriggerTick(worker.Tick, worker.WorkerID)
-}
-
 func (a *App) startDesktopTriggerTick(tick func(context.Context) (int, error), workerID string) {
 	if a == nil {
 		return
