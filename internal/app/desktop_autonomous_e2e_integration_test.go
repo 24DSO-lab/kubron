@@ -25,6 +25,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -426,14 +427,9 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 		t.Fatalf("durable Run missing after receipt-worker crash: %v", err)
 	}
 
-	// Reopen the Trigger persistence and compose a fresh worker, exactly as startup recovery does.
-	if err := graph.Triggers.Close(); err != nil {
-		t.Fatalf("close Trigger store at crash boundary: %v", err)
-	}
-	graph.Triggers = nil
-	if err := graph.OpenTriggers(recorder); err != nil {
-		t.Fatalf("reopen durable Trigger store: %v", err)
-	}
+	// Simulate process loss: close every File-backed repository, then reopen the complete
+	// Desktop application, including Plan, Run, Trigger, Budget, controls and Critical Audit.
+	graph = d3ReopenApplication(t, f, recorder)
 	time.Sleep(150 * time.Millisecond) // let the abandoned 100ms lease expire
 	recoveredWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
 	if err != nil {
