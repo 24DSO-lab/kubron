@@ -906,7 +906,7 @@ func d3ReopenApplication(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit)
 	if f.app != nil {
 		f.app.shutdown(ctx)
 	}
-	opened := openProductionPlanApp(t, f.root, f.sealer, f.catalog, "", d3AdminPassword)
+	opened := openProductionPlanApp(t, f.root, f.sealer, f.catalog, "admin", d3AdminPassword)
 	a := opened.app
 	f.app = a
 	user, err := a.auth.Current()
