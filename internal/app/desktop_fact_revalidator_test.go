@@ -688,6 +688,9 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recompose Processing Grant evaluator after reopen: %v", err)
 	}
+	// Recapture the reopened Trigger store before rebinding the commit validators below:
+	// the validators close over ingress, which still points at the pre-restart (closed) store.
+	ingress = &trigger.Ingress{Registry: f.pa.graph.Triggers, Inbox: f.pa.graph.Triggers}
 	planValidator = desktopAutonomousPlanCommitValidator{verifier: desktopTestProcessingVerifier{facts}, targets: resolve, authorization: evaluator}
 	runValidator = desktopAutonomousRunCommitValidator{verifier: desktopTestProcessingVerifier{facts}, targets: resolve,
 		authorization: evaluator, ingress: ingress, receipts: f.pa.graph.Triggers, revalidator: desktopTestScheduledRevalidator{}}
@@ -702,7 +705,6 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		t.Fatalf("Processing Grant decision changed after reopen: decision=%+v decisionErr=%v principal=%+v principalErr=%v grant=%+v grantErr=%v expected=%+v",
 			decision, decisionErr, storedPrincipal, principalErr, storedGrant, grantErr, expected)
 	}
-	ingress = &trigger.Ingress{Registry: f.pa.graph.Triggers, Inbox: f.pa.graph.Triggers}
 	processorVerifier, err = phase6handoff.NewProcessingVerifier(f.pa.graph.Triggers, f.pa.graph.Triggers,
 		identities, outcomes, map[string]string{target.LocalOrgID: principal.ID})
 	if err != nil {
