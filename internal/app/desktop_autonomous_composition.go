@@ -7,7 +7,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -95,16 +94,16 @@ func (a *App) newDesktopAutonomousTargetResolver(graph *phase3file.Store, record
 		return nil, err
 	}
 	objects, err := newDesktopPlanBoundPrincipalTargetReader(desktopPlanBoundPrincipalTargetReaderDeps{
-		Identities: identities,
+		Identities:  identities,
 		Credentials: desktopPrincipalCredentialReader{store: graph.Credentials, outcomes: outcomes},
-		Broker: a.broker, Connections: a.k8sMgr, Timeout: 25 * time.Second,
+		Broker:      a.broker, Connections: a.k8sMgr, Timeout: 25 * time.Second,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return newDesktopAutonomousTargetResolver(desktopAutonomousTargetResolverDeps{
 		Snapshots: desktopPlanSnapshotResolver{graph: graph},
-		Owners: store.NewTargetOwnership(a.store), Objects: objects, Timeout: 30 * time.Second,
+		Owners:    store.NewTargetOwnership(a.store), Objects: objects, Timeout: 30 * time.Second,
 	})
 }
 
@@ -126,7 +125,7 @@ func (a *App) newDesktopAutonomousFactsResolver(graph *phase3file.Store, recorde
 			return graph.Coord.Current(ctx)
 		},
 		Snapshots: desktopPlanSnapshotResolver{graph: graph},
-		Owners: store.NewTargetOwnership(a.store),
+		Owners:    store.NewTargetOwnership(a.store),
 		Identities: func() *identity.Service {
 			ids, identityErr := a.newDesktopIdentityService(graph, recorder)
 			if identityErr != nil {
@@ -165,7 +164,7 @@ func (a *App) newDesktopAutonomousPlanService(graph *phase3file.Store, recorder 
 		Drafts: graph.Plans, Commits: graph.Plans, AutonomousCommits: graph.Plans,
 		Catalog: plan.CatalogAdapter{Catalog: a.planCatalog}, Targets: targets, Facts: facts,
 		ProcessingAuthorization: a.planGrantEvaluator,
-		ProcessorPrincipals: map[string]string{target.LocalOrgID: processorPrincipalID},
-		Audit: recorder, Clock: time.Now, FenceDomain: "local",
+		ProcessorPrincipals:     map[string]string{target.LocalOrgID: processorPrincipalID},
+		Audit:                   recorder, Clock: time.Now, FenceDomain: "local",
 	})
 }
