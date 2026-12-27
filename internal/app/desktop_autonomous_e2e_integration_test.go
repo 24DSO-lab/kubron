@@ -873,9 +873,6 @@ func d3ReopenApplication(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit)
 	opened := openProductionPlanApp(t, f.root, f.sealer, f.catalog, "", d3AdminPassword)
 	a := opened.app
 	f.app = a
-	if _, err := a.auth.Login(ctx, "admin", d3AdminPassword); err != nil {
-		t.Fatalf("restore Desktop administrator session after restart: %v", err)
-	}
 	user, err := a.auth.Current()
 	if err != nil {
 		t.Fatalf("read Desktop user after restart: %v", err)
