@@ -17,8 +17,8 @@ func TestDesktopProcessingAuthorizationMatchesExactCurrentDecision(t *testing.T)
 		DelegationID: "delegation-a", DelegationRevision: 4,
 	}
 	expected := plan.ProcessingAuthorizationProvenance{
-		OperationID: authorization.ProcessingOperationID,
-		ActionID: authorization.ProcessingActionID,
+		OperationID:       authorization.ProcessingOperationID,
+		ActionID:          authorization.ProcessingActionID,
 		PrincipalRevision: 7,
 		Grants: []plan.AuthorizationRevision{
 			{ID: "grant-a", Revision: 2},
@@ -31,10 +31,10 @@ func TestDesktopProcessingAuthorizationMatchesExactCurrentDecision(t *testing.T)
 	}
 	tests := map[string]func(*authorization.GrantDecision){
 		"principal revision": func(d *authorization.GrantDecision) { d.PrincipalRevision++ },
-		"grant revision": func(d *authorization.GrantDecision) { d.GrantRevisions[0]++ },
-		"grant identity": func(d *authorization.GrantDecision) { d.GrantIDs[0] = "foreign-grant" },
+		"grant revision":     func(d *authorization.GrantDecision) { d.GrantRevisions[0]++ },
+		"grant identity":     func(d *authorization.GrantDecision) { d.GrantIDs[0] = "foreign-grant" },
 		"missing delegation": func(d *authorization.GrantDecision) { d.DelegationID, d.DelegationRevision = "", 0 },
-		"ungranted": func(d *authorization.GrantDecision) { d.Granted = false },
+		"ungranted":          func(d *authorization.GrantDecision) { d.Granted = false },
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
