@@ -220,11 +220,16 @@ type desktopCrashAfterProductionHandoff struct {
 type desktopCaptureHandoffError struct {
 	inner trigger.ReceiptProcessor
 	err   error
+	cause error
 }
 
 func (p *desktopCaptureHandoffError) ProcessReceipt(ctx context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
 	handoff, err := p.inner.ProcessReceipt(ctx, processing)
 	p.err = err
+	var permanent *trigger.PermanentError
+	if errors.As(err, &permanent) {
+		p.cause = permanent.Cause
+	}
 	return handoff, err
 }
 
@@ -722,8 +727,8 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	recoveredCrash, err := f.pa.graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, crashReceiptID)
 	if err != nil || recoveredCrash.State != trigger.ReceiptCompleted || recoveredCrash.PlanID != crashingProcessor.handoff.PlanID ||
 		recoveredCrash.RunID != crashingProcessor.handoff.RunID {
-		t.Fatalf("recovery did not complete receipt with the original real Plan/Run IDs: %+v first=%+v processorErr=%v err=%v",
-			recoveredCrash, crashingProcessor.handoff, recoveryProcessor.err, err)
+		t.Fatalf("recovery did not complete receipt with the original real Plan/Run IDs: %+v first=%+v processorErr=%v processorCause=%v err=%v",
+			recoveredCrash, crashingProcessor.handoff, recoveryProcessor.err, recoveryProcessor.cause, err)
 	}
 	allRuns, _, err := f.pa.graph.Runs.ListRuns(context.Background(), run.OwnerScope{Kind: plan.OwnerOrganization,
 		OrganizationID: target.LocalOrgID}, run.RunFilter{}, run.PageCursor{}, 10)
