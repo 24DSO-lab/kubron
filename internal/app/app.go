@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -25,12 +26,14 @@ type App struct {
 	processDeps
 
 	// ── Принадлежат только корневому экземпляру: вид их не получает ───────────────────────────────────────────
-	fileProcessLock  interface{ Close() error }
-	fileOwnershipErr error
-	runRuntime       *RunRuntime            // Desktop Run Engine workers; owned by the process, not by a window
-	triggerRuntime   *desktopTriggerRuntime // local Trigger receipt processor; owned by the process, not by a window
-	scheduleCancel   context.CancelFunc
-	scheduleDone     chan struct{}
+	fileProcessLock    interface{ Close() error }
+	fileOwnershipErr   error
+	runRuntime         *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
+	triggerLifecycleMu sync.Mutex
+	triggerRuntime     *desktopTriggerRuntime // local Trigger receipt processor; owned by the process, not by a window
+	triggerStopping    bool
+	scheduleCancel     context.CancelFunc
+	scheduleDone       chan struct{}
 
 	// ── Принадлежат виду: корень и каждая веб-сессия имеют свои (NewSessionView создаёт их заново) ──────────────
 	k8sMgr *k8s.Manager // активный кластер, терминалы, логи вида; пул подключений общий
@@ -104,7 +107,7 @@ func (a *App) shutdown(_ context.Context) {
 	a.CancelSSOLogin()
 	a.pfMgr.StopAll()
 	a.stopScheduleRuntime()
-	a.stopDesktopTriggerRuntime() // stop new Run handoffs before draining the Run Engine
+	a.stopDesktopTriggerRuntime() // wait for every receipt operation before tearing down its dependencies
 	a.stopRunRuntime()            // before the repositories and the data-root lock go away
 	if graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store }); ok {
 		if graph := graphStore.Phase3Graph(); graph != nil {

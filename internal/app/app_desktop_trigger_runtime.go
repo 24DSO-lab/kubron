@@ -41,9 +41,9 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 		a.planCatalog == nil || a.planGrantEvaluator == nil {
 		return nil, trigger.ErrUnavailable
 	}
-	processorID := os.Getenv(desktopTriggerProcessorPrincipalEnv)
-	if !identity.ValidID(processorID) {
-		return nil, trigger.ErrUnauthenticated
+	processorID, err := desktopTriggerProcessorPrincipalID()
+	if err != nil {
+		return nil, err
 	}
 	ids, err := a.newDesktopIdentityService(graph, recorder)
 	if err != nil {
@@ -65,9 +65,26 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 	if err != nil {
 		return nil, err
 	}
+	if a.auth == nil {
+		return nil, trigger.ErrUnavailable
+	}
+	catalogVersion, err := a.planCatalog.Version()
+	if err != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	fenceValidator := plan.SharedFenceRevisionValidator{
+		Coordinator: graph.Coord, CurrentUser: a.auth.Current, RequireLocalUser: false,
+		CatalogVersion: func() (string, error) { return catalogVersion, nil }, SkipFenceRevision: true,
+	}
+	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
+		Graph: graph, UserStore: a.auth, CatalogVersion: catalogVersion, FenceValidator: fenceValidator,
+		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy, Outcomes: recorder,
+		ProcessingAuthorization: a.planGrantEvaluator,
+	})
 	if err := graph.Runs.SetAutonomousRunValidator(desktopAutonomousRunCommitValidator{
 		verifier: verifier, targets: targets, authorization: a.planGrantEvaluator,
 		ingress: &trigger.Ingress{Registry: graph.Triggers, Inbox: graph.Triggers}, receipts: graph.Triggers,
+		revalidator: revalidator,
 	}); err != nil {
 		return nil, err
 	}
@@ -100,6 +117,14 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 		return nil, err
 	}
 	return worker, nil
+}
+
+func desktopTriggerProcessorPrincipalID() (string, error) {
+	processorID := os.Getenv(desktopTriggerProcessorPrincipalEnv)
+	if !identity.ValidID(processorID) {
+		return "", trigger.ErrUnauthenticated
+	}
+	return processorID, nil
 }
 
 // desktopAutonomousPlanCommitValidator is invoked under the Plan File Store's shared revision fence.
@@ -150,10 +175,13 @@ type desktopAutonomousRunCommitValidator struct {
 	authorization authorization.Evaluator
 	ingress       *trigger.Ingress
 	receipts      trigger.ReceiptReaderByID
+	revalidator   interface {
+		ValidateScheduledForExecution(context.Context, plan.OwnerScope, plan.Plan) error
+	}
 }
 
 func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.Context, req run.CreateRunRequest) error {
-	if v.verifier == nil || v.targets == nil || v.authorization == nil || v.ingress == nil || v.receipts == nil || ctx == nil || ctx.Err() != nil ||
+	if v.verifier == nil || v.targets == nil || v.authorization == nil || v.ingress == nil || v.receipts == nil || v.revalidator == nil || ctx == nil || ctx.Err() != nil ||
 		req.Autonomous == nil || req.Plan.Payload.Autonomous == nil {
 		return run.ErrForbidden
 	}
@@ -170,6 +198,12 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 	}
 	receipt, err := v.receipts.GetReceiptByID(ctx, owner.OrganizationID, autonomous.Receipt.ID)
 	if err != nil || receipt.State != trigger.ReceiptProcessing || receipt.FencingEpoch != facts.FencingEpoch {
+		return run.ErrForbidden
+	}
+	// Re-resolve the committed Plan's entire revision vector inside the same File fence.
+	// This includes processing and LocalPermissionGrant state, and deliberately omits
+	// only the local interactive creator identity for autonomous technical Plans.
+	if err := v.revalidator.ValidateScheduledForExecution(ctx, req.Plan.Owner, req.Plan); err != nil {
 		return run.ErrForbidden
 	}
 	processing, err := v.ingress.ProcessingContext(ctx, receipt)
@@ -215,7 +249,17 @@ func verifyDesktopTriggerProcessorPrincipal(ctx context.Context, identities inte
 }
 
 func (a *App) startDesktopTriggerRuntime(graph *phase3file.Store, recorder audit.CriticalRecorder) {
-	if a == nil || a.triggerRuntime != nil || a.runRuntime == nil || a.webPlan {
+	if a == nil {
+		return
+	}
+	a.triggerLifecycleMu.Lock()
+	defer a.triggerLifecycleMu.Unlock()
+	a.startDesktopTriggerRuntimeLocked(graph, recorder)
+}
+
+// startDesktopTriggerRuntimeLocked must be called with triggerLifecycleMu held.
+func (a *App) startDesktopTriggerRuntimeLocked(graph *phase3file.Store, recorder audit.CriticalRecorder) {
+	if a.triggerStopping || a.triggerRuntime != nil || a.runRuntime == nil || a.webPlan {
 		return
 	}
 	worker, err := a.composeDesktopTriggerWorker(graph, recorder)
@@ -223,11 +267,28 @@ func (a *App) startDesktopTriggerRuntime(graph *phase3file.Store, recorder audit
 		slog.Warn("Desktop Trigger processing is disabled; trusted processor composition is unavailable", "error", err)
 		return
 	}
-	a.startDesktopTriggerWorker(worker)
+	a.startDesktopTriggerWorkerLocked(worker.Tick, worker.WorkerID)
 }
 
 func (a *App) startDesktopTriggerWorker(worker *trigger.Worker) {
-	if a == nil || a.triggerRuntime != nil || a.runRuntime == nil || a.webPlan || worker == nil || worker.Validate() != nil {
+	if a == nil || worker == nil || worker.Validate() != nil {
+		return
+	}
+	a.startDesktopTriggerTick(worker.Tick, worker.WorkerID)
+}
+
+func (a *App) startDesktopTriggerTick(tick func(context.Context) (int, error), workerID string) {
+	if a == nil {
+		return
+	}
+	a.triggerLifecycleMu.Lock()
+	defer a.triggerLifecycleMu.Unlock()
+	a.startDesktopTriggerWorkerLocked(tick, workerID)
+}
+
+// startDesktopTriggerWorkerLocked must be called with triggerLifecycleMu held.
+func (a *App) startDesktopTriggerWorkerLocked(tick func(context.Context) (int, error), workerID string) {
+	if a.triggerStopping || a.triggerRuntime != nil || a.runRuntime == nil || a.webPlan || tick == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -235,10 +296,15 @@ func (a *App) startDesktopTriggerWorker(worker *trigger.Worker) {
 	a.triggerRuntime = runtime
 	go func() {
 		defer close(runtime.done)
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				slog.Error("Desktop Trigger receipt processor stopped after panic", "worker", workerID, "panic", recovered)
+			}
+		}()
 		ticker := time.NewTicker(desktopTriggerPollInterval)
 		defer ticker.Stop()
 		for {
-			if _, tickErr := worker.Tick(ctx); tickErr != nil && ctx.Err() == nil {
+			if _, tickErr := tick(ctx); tickErr != nil && ctx.Err() == nil {
 				slog.Warn("Desktop Trigger receipt processing tick failed", "error", tickErr)
 			}
 			select {
@@ -248,21 +314,32 @@ func (a *App) startDesktopTriggerWorker(worker *trigger.Worker) {
 			}
 		}
 	}()
-	slog.Info("Desktop Trigger receipt processor started", "worker", worker.WorkerID)
+	slog.Info("Desktop Trigger receipt processor started", "worker", workerID)
 }
 
 func (a *App) stopDesktopTriggerRuntime() {
-	if a == nil || a.triggerRuntime == nil {
+	if a == nil {
 		return
 	}
+	a.triggerLifecycleMu.Lock()
+	a.triggerStopping = true
 	runtime := a.triggerRuntime
-	a.triggerRuntime = nil
+	a.triggerLifecycleMu.Unlock()
+	if runtime == nil {
+		return
+	}
 	runtime.cancel()
 	timer := time.NewTimer(desktopTriggerStopTimeout)
 	defer timer.Stop()
 	select {
 	case <-runtime.done:
 	case <-timer.C:
-		slog.Warn("Desktop Trigger receipt processor stop timed out; lease recovery will resume on next launch")
+		slog.Warn("Desktop Trigger receipt processor exceeded shutdown deadline; waiting for the in-flight operation before closing dependencies")
+		<-runtime.done
 	}
+	a.triggerLifecycleMu.Lock()
+	if a.triggerRuntime == runtime {
+		a.triggerRuntime = nil
+	}
+	a.triggerLifecycleMu.Unlock()
 }

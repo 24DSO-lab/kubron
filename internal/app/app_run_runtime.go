@@ -34,7 +34,15 @@ type desktopRunRuntimeTestOptions struct {
 }
 
 func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
-	if a == nil || a.runRuntime != nil || a.webPlan || a.auth == nil || a.planCatalog == nil || a.store == nil {
+	if a == nil {
+		return
+	}
+	// Serialize process runtime startup with Desktop shutdown. The lifecycle lock stays
+	// held through trigger composition so shutdown cannot release its dependencies while
+	// a late startup is still building the receipt worker.
+	a.triggerLifecycleMu.Lock()
+	defer a.triggerLifecycleMu.Unlock()
+	if a.triggerStopping || a.runRuntime != nil || a.webPlan || a.auth == nil || a.planCatalog == nil || a.store == nil {
 		return
 	}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
@@ -165,7 +173,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	}
 	a.runRuntime = rt
 	slog.Info("run engine workers started", "worker", rt.WorkerID(), "allowed_actions", rt.AllowedActions())
-	a.startDesktopTriggerRuntime(graph, recorder)
+	a.startDesktopTriggerRuntimeLocked(graph, recorder)
 }
 
 // stopRunRuntime stops the workers. It is idempotent and safe when they never started.
