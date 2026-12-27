@@ -317,7 +317,7 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
 	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
 	defer server.Close()
-	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
+	privateKey, ingress, source, processor, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
 		t.Fatalf("authenticate and durably accept production signed Trigger: %v", err)
 	}
@@ -327,9 +327,15 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 	receipt, committed, current := d3AwaitAutonomousRun(t, f, receiptID)
 	if committed.Payload.Autonomous == nil || committed.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous ||
 		committed.Payload.Autonomous.Source.ID != source.ID ||
+		committed.Payload.Autonomous.ProcessorPrincipal.ID != processor.Ref.ID ||
 		committed.Payload.Autonomous.ProcessorPrincipal.ID == f.principal.Ref.ID ||
-		committed.Payload.Identities[0].PrincipalRef == "" {
+		len(committed.Payload.Identities) != 1 {
 		t.Fatalf("durable Plan does not preserve independent Source/processor/Execution Identity provenance: %+v", committed.Payload)
+	}
+	executionPrincipal, err := base64.RawURLEncoding.DecodeString(committed.Payload.Identities[0].PrincipalRef)
+	if err != nil || !bytes.Equal(executionPrincipal, []byte(string(f.principal.Ref.Kind)+"\x00"+f.principal.Ref.ID)) {
+		t.Fatalf("Run execution identity is not the committed Source principal: principal=%q err=%v",
+			committed.Payload.Identities[0].PrincipalRef, err)
 	}
 	if receipt.PlanID != committed.ID || receipt.PlanDigest != committed.Digest || receipt.RunID != string(current.ID()) {
 		t.Fatalf("completed receipt handoff differs from committed Plan/Run: receipt=%+v plan=%s/%s run=%s",
