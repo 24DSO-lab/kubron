@@ -699,7 +699,7 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 		}},
 		{name: "changed Source MappingDigest after Plan commit", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
 			graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
-			source, err := graph.Triggers.GetSourceByKeyID(context.Background(), target.LocalOrgID, d3AutonomousKeyID)
+			source, err := graph.Triggers.GetSourceByKeyID(context.Background(), d3AutonomousKeyID)
 			if err != nil {
 				t.Fatalf("read Source for post-commit mutation: %v", err)
 			}
