@@ -70,7 +70,7 @@ type AutonomousServiceDeps struct {
 	Clock                   ServiceClock
 	// FenceDomain selects the backend's authoritative revision fence. Web defaults to
 	// "organization"; standalone Desktop must explicitly select "local".
-	FenceDomain             string
+	FenceDomain string
 }
 
 // AutonomousService creates Autonomous Plans through the same Draft → Commit pipeline as
