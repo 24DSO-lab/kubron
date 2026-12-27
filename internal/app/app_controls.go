@@ -7,8 +7,11 @@ import (
 	"context"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/autonomy/controlfile"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
@@ -72,4 +75,72 @@ func (a desktopControlsAccess) AuthorizeRollout(ctx context.Context, actor auton
 		return autonomy.ErrForbidden
 	}
 	return a.ownsCluster(ctx, scope.OrganizationID, scope.ClusterID)
+}
+
+func (a *App) desktopControlsFacade() (*controlfile.Facade, autonomy.Actor, error) {
+	actor, err := a.autonomyActor()
+	if err != nil {
+		return nil, autonomy.Actor{}, autonomy.ErrUnauthenticated
+	}
+	if a == nil || a.store == nil {
+		return nil, autonomy.Actor{}, autonomy.ErrUnavailable
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok {
+		return nil, autonomy.Actor{}, autonomy.ErrUnavailable
+	}
+	graph := graphStore.Phase3Graph()
+	if graph == nil || graph.Controls == nil {
+		return nil, autonomy.Actor{}, autonomy.ErrUnavailable
+	}
+	recorder := a.criticalAudit
+	if recorder == nil {
+		recorder, err = store.OpenCriticalRecorder(a.store)
+		if err != nil {
+			return nil, autonomy.Actor{}, autonomy.ErrUnavailable
+		}
+		a.criticalAudit = recorder
+	}
+	if err := graph.Controls.SetAuditReader(recorder, target.LocalOrgID); err != nil {
+		return nil, autonomy.Actor{}, autonomy.ErrUnavailable
+	}
+	facade, err := graph.Controls.NewFacade(desktopControlsAccess{app: a}, recorder, desktopDeploymentID, target.LocalOrgID)
+	if err != nil {
+		return nil, autonomy.Actor{}, err
+	}
+	return facade, actor, nil
+}
+
+func (a *App) SetSafetySwitch(ctx context.Context, scope autonomy.KillSwitchScope, active bool,
+	expectedRevision uint64, reasonCode string) (autonomy.KillSwitchRecord, error) {
+	facade, actor, err := a.desktopControlsFacade()
+	if err != nil {
+		return autonomy.KillSwitchRecord{}, err
+	}
+	return facade.SetSafetySwitch(ctx, actor, scope, active, expectedRevision, reasonCode)
+}
+
+func (a *App) ReadSafetySwitch(ctx context.Context, scope autonomy.KillSwitchScope) (autonomy.KillSwitchRecord, error) {
+	facade, actor, err := a.desktopControlsFacade()
+	if err != nil {
+		return autonomy.KillSwitchRecord{}, err
+	}
+	return facade.ReadSafetySwitch(ctx, actor, scope)
+}
+
+func (a *App) SetReleaseGuard(ctx context.Context, config autonomy.RolloutConfig,
+	expectedRevision uint64, reasonCode string) (autonomy.RolloutRecord, error) {
+	facade, actor, err := a.desktopControlsFacade()
+	if err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	return facade.SetReleaseGuard(ctx, actor, config, expectedRevision, reasonCode)
+}
+
+func (a *App) ReadReleaseGuard(ctx context.Context, scope autonomy.RolloutScope) (autonomy.RolloutRecord, error) {
+	facade, actor, err := a.desktopControlsFacade()
+	if err != nil {
+		return autonomy.RolloutRecord{}, err
+	}
+	return facade.ReadReleaseGuard(ctx, actor, scope)
 }
