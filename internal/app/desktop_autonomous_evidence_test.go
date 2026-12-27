@@ -107,14 +107,18 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 		Receipt: plan.ReceiptProvenance{ID: "receipt-1", State: string(trigger.ReceiptProcessing), FencingEpoch: 1},
 		Target:  target, Action: action,
 	}
+	targetBinding := plan.TargetBinding{
+		SnapshotRef: "snapshot-1", SnapshotDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		TargetGroupID: "group-1", TargetGroupRevision: 1,
+	}
 	committed := plan.Plan{Owner: owner, Payload: plan.Payload{
-		Target: plan.TargetBinding{}, Provenance: provenance, Autonomous: autonomous,
+		Target: targetBinding, Provenance: provenance, Autonomous: autonomous,
 	}}
 	currentAutonomous := *autonomous
 	currentAutonomous.Receipt.State = string(trigger.ReceiptCompleted)
 	currentAutonomous.Receipt.FencingEpoch = 2
 	current := plan.AutonomousPlanFacts{
-		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: owner, Provenance: provenance, Autonomous: &currentAutonomous},
+		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: owner, Target: targetBinding, Provenance: provenance, Autonomous: &currentAutonomous},
 		Target:           exact,
 	}
 	if !sameCurrentDesktopAutonomousPlanFacts(committed, current) {
@@ -123,6 +127,9 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 	tests := map[string]func(*plan.AutonomousPlanFacts){
 		"owner changed": func(f *plan.AutonomousPlanFacts) {
 			f.Owner = plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-2"}
+		},
+		"Target Group ownership changed": func(f *plan.AutonomousPlanFacts) {
+			f.TrustedPlanFacts.Target.TargetGroupID = "foreign-group"
 		},
 		"source revision": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
 		"fencing epoch rollback": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.FencingEpoch = 0 },
