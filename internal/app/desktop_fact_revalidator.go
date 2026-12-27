@@ -536,7 +536,7 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 	if autonomous {
 		a := p.Payload.Autonomous
 		if a == nil || a.ProcessorPrincipal.Kind != string(identity.PrincipalService) ||
-			!validID(a.ProcessorPrincipal.ID) || a.ProcessorPrincipal.Revision == 0 ||
+			!identity.ValidID(a.ProcessorPrincipal.ID) || a.ProcessorPrincipal.Revision == 0 ||
 			p.Payload.Provenance.Initiator != (plan.ActorRef{Kind: a.ProcessorPrincipal.Kind, ID: a.ProcessorPrincipal.ID}) {
 			return nil, "", "", unavailable("Autonomous Plan has no valid processor principal")
 		}
