@@ -187,6 +187,7 @@ type ActionFacts struct {
 	RequiredLocalPermissions []string
 	Targets                  *TargetConstraints
 	Approvals                *ApprovalRequirements
+	AutonomousApprovals      *ApprovalRequirements
 	Budget                   *ExecutionBudget
 	Audit                    *AuditRequirements
 }
@@ -261,6 +262,14 @@ func (d Definition) validate() error {
 	}
 	if a.Approvals != nil {
 		if err := validateApprovals(*a.Approvals); err != nil {
+			return err
+		}
+	}
+	if a.AutonomousApprovals != nil {
+		if a.Execution != ExecutionMutating || a.Approvals == nil {
+			return invalid("action.autonomous_approvals")
+		}
+		if err := validateApprovals(*a.AutonomousApprovals); err != nil {
 			return err
 		}
 	}
