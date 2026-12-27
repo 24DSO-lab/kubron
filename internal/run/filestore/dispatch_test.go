@@ -19,7 +19,7 @@ import (
 
 type allowFileDispatchTrust struct{}
 
-func (allowFileDispatchTrust) ValidateDispatch(_ context.Context, _ run.DispatchBoundaryCommand, _ time.Time, _ bool) (run.DispatchEvidence, error) {
+func (allowFileDispatchTrust) ValidateDispatch(_ context.Context, _ run.DispatchBoundaryCommand, _ run.Step, _ time.Time, _ bool) (run.DispatchEvidence, error) {
 	return run.DispatchEvidence{OrganizationFence: 1}, nil
 }
 
