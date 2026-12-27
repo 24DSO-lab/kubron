@@ -518,6 +518,14 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 	default:
 		return fmt.Errorf("%w: unsupported Policy decision version", plan.ErrUnavailable)
 	}
+	if p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
+		a := p.Payload.Autonomous
+		if a == nil || a.ProcessorPrincipal.Kind != string(identity.PrincipalService) ||
+			a.ProcessorPrincipal.ID == "" || a.ProcessorPrincipal.Revision == 0 {
+			return fmt.Errorf("%w: missing Autonomous processor principal revision", plan.ErrUnavailable)
+		}
+		expected["processor-principal/"+a.ProcessorPrincipal.ID] = a.ProcessorPrincipal.Revision
+	}
 	identityBindings := make(map[string]plan.IdentityBinding, len(p.Payload.Identities))
 	principalBindings := make(map[string]identity.PrincipalRef, len(p.Payload.Identities))
 	for _, binding := range p.Payload.Identities {
@@ -829,6 +837,16 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 				return fmt.Errorf("%w: invalid authorization Delegation document %q", plan.ErrUnavailable, item.Ref)
 			}
 			validDelegations = append(validDelegations, delegation)
+		case "processor-principal":
+			a := p.Payload.Autonomous
+			if p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous || a == nil ||
+				item.Ref != a.ProcessorPrincipal.ID || item.Value != a.ProcessorPrincipal.Revision {
+				return plan.ErrConflict
+			}
+			processor := identity.PrincipalRef{Kind: identity.PrincipalService, ID: item.Ref, OrgID: owner.OrganizationID}
+			if err := validateAutonomousProcessingAuthorizationTx(ctx, tx, p, processor, a.ProcessingAuthorization); err != nil {
+				return err
+			}
 		case "local-permission":
 			if p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous || localPermissionValidator == nil {
 				return plan.ErrConflict
