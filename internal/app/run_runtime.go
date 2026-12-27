@@ -288,8 +288,8 @@ type DesktopRunRuntimeDeps struct {
 	// Profiles is the ProfileLister+ProfileRepository for autonomy profile revalidation.
 	Profiles AutonomyProfileLister
 	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
-	Bindings AutonomyBindingLister
-	Recorder audit.CriticalRecorder
+	Bindings                AutonomyBindingLister
+	Recorder                audit.CriticalRecorder
 	ProcessingAuthorization authorization.Evaluator
 	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
 	// It is optional only for non-Scale configurations; Scale is denied without it.
