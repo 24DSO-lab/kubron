@@ -223,3 +223,63 @@ func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing
 			err, mismatched.reads, mismatched.checks)
 	}
 }
+
+func TestReadConsistentDesktopReceiptEvidenceRejectsMismatchedProcessorFacts(t *testing.T) {
+	now := time.Now().UTC()
+	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	receipt := trigger.Receipt{
+		ID: trigger.ReceiptID("org-1", "source-1", "trigger-1"), OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
+		PayloadDigest: digest, SourceType: "webhook", KeyID: "key-1",
+		SourceRevision: 1, MappingDigest: digest,
+		SourcePrincipal:  identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
+		SourceMutationID: "source-mutation", SourceAuditID: "source-audit",
+		SourcePrincipalAuditID: "principal-audit", EventType: "deployment.changed", EventVersion: "1",
+		ObservedAt: now, TargetReference: trigger.TargetReference{Reference: "target-1"},
+		CorrelationID: "correlation-1", State: trigger.ReceiptCompleted,
+		PlanID: "plan-1", PlanDigest: digest, RunID: "run-1", FencingEpoch: 7,
+	}
+	receiptDigest, err := trigger.ReceiptDigest(receipt)
+	if err != nil {
+		t.Fatalf("digest completed receipt: %v", err)
+	}
+	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	committed := plan.Plan{ID: receipt.PlanID, Digest: receipt.PlanDigest}
+	baseFacts := run.AutonomousProcessingFacts{
+		Owner: owner, ReceiptID: receipt.ID, ReceiptDigest: receiptDigest,
+		ReceiptState: string(trigger.ReceiptCompleted), ReceiptPlanID: receipt.PlanID,
+		ReceiptPlanDigest: receipt.PlanDigest, ReceiptRunID: receipt.RunID,
+		FencingEpoch: receipt.FencingEpoch, ReceiptLeaseUntil: receipt.LeaseUntil,
+	}
+	tests := map[string]func(*run.AutonomousProcessingFacts){
+		"foreign owner": func(f *run.AutonomousProcessingFacts) {
+			f.Owner = run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-2"}
+		},
+		"receipt identity": func(f *run.AutonomousProcessingFacts) { f.ReceiptID = "other-receipt" },
+		"receipt digest": func(f *run.AutonomousProcessingFacts) { f.ReceiptDigest = digest },
+		"fencing epoch": func(f *run.AutonomousProcessingFacts) { f.FencingEpoch++ },
+		"receipt state": func(f *run.AutonomousProcessingFacts) { f.ReceiptState = string(trigger.ReceiptProcessing) },
+		"Plan identity": func(f *run.AutonomousProcessingFacts) { f.ReceiptPlanID = "other-plan" },
+		"Plan digest": func(f *run.AutonomousProcessingFacts) { f.ReceiptPlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+		"Run identity": func(f *run.AutonomousProcessingFacts) { f.ReceiptRunID = "other-run" },
+		"lease snapshot": func(f *run.AutonomousProcessingFacts) { f.ReceiptLeaseUntil = now.Add(time.Second) },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			facts := baseFacts
+			mutate(&facts)
+			reader := &desktopReceiptEvidenceSequence{
+				receipts: []trigger.Receipt{receipt},
+				facts:    []run.AutonomousProcessingFacts{facts},
+			}
+			if _, _, err := readConsistentDesktopReceiptEvidence(
+				context.Background(), reader, owner, receipt.ID, committed, receipt.RunID, now,
+			); !errors.Is(err, run.ErrForbidden) {
+				t.Fatalf("mismatched processor facts were not denied: %v", err)
+			}
+			if reader.reads != 3 || reader.checks != 3 {
+				t.Fatalf("mismatch retry was not bounded to three paired reads: reads=%d checks=%d", reader.reads, reader.checks)
+			}
+		})
+	}
+}
+
