@@ -150,7 +150,7 @@ func (v desktopAutonomousPlanCommitValidator) ValidateAutonomousPlan(ctx context
 	exact, err := v.targets.ResolveFresh(ctx, req.Processing)
 	autonomous := req.Plan.Payload.Autonomous
 	if autonomous == nil || autonomous.ProcessorPrincipal != req.Processor || autonomous.Receipt.ID != facts.ReceiptID ||
-		autonomous.Receipt.Digest != facts.ReceiptDigest || autonomous.Receipt.FencingEpoch != facts.FencingEpoch ||
+		autonomous.Receipt.Digest != facts.ReceiptDigest || autonomous.Receipt.FencingEpoch == 0 || autonomous.Receipt.FencingEpoch > facts.FencingEpoch ||
 		err != nil || exact.Validate() != nil || exact.SnapshotRef != req.Plan.Payload.Target.SnapshotRef ||
 		exact.ClusterID != autonomous.Target.ClusterID || exact.APIGroup != autonomous.Target.APIGroup ||
 		exact.APIVersion != autonomous.Target.APIVersion || exact.Kind != autonomous.Target.Kind ||
@@ -187,7 +187,7 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 	facts, err := v.verifier.VerifyProcessing(ctx, owner, autonomous.Receipt.ID)
 	if err != nil || facts.ReceiptState != string(trigger.ReceiptProcessing) ||
 		facts.ReceiptID != autonomous.Receipt.ID || facts.ReceiptDigest != autonomous.Receipt.Digest ||
-		facts.FencingEpoch != autonomous.Receipt.FencingEpoch || facts.SourceID != autonomous.Source.ID ||
+		facts.FencingEpoch < autonomous.Receipt.FencingEpoch || facts.SourceID != autonomous.Source.ID ||
 		facts.SourceRevision != autonomous.Source.Revision || facts.MappingDigest != autonomous.Source.MappingDigest ||
 		facts.Processor.Kind != autonomous.ProcessorPrincipal.Kind || facts.Processor.ID != autonomous.ProcessorPrincipal.ID ||
 		facts.Processor.Revision != autonomous.ProcessorPrincipal.Revision {

@@ -35,6 +35,7 @@ type DesktopFactRevalidatorDeps struct {
 	}
 	ProcessingAuthorization authorization.Evaluator
 	TargetOwners            target.OwnershipResolver
+	Clock                   func() time.Time
 }
 
 // UserStore is the interface for background user lookups during fact revalidation.
@@ -89,6 +90,7 @@ type DesktopFactRevalidator struct {
 	}
 	processingAuthorization authorization.Evaluator
 	targetOwners            target.OwnershipResolver
+	clock                   func() time.Time
 }
 
 // NewDesktopFactRevalidator creates a new Desktop fact revalidator.
@@ -96,6 +98,9 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 	if deps.Graph == nil || deps.UserStore == nil || deps.FenceValidator == nil ||
 		deps.Autonomy == nil || deps.Profiles == nil || deps.Bindings == nil {
 		panic("desktop fact revalidator: Graph, UserStore, FenceValidator, Autonomy, Profiles, Bindings are required")
+	}
+	if deps.Clock == nil {
+		deps.Clock = time.Now
 	}
 	return &DesktopFactRevalidator{
 		graph:                   deps.Graph,
@@ -108,6 +113,7 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 		outcomes:                deps.Outcomes,
 		processingAuthorization: deps.ProcessingAuthorization,
 		targetOwners:            deps.TargetOwners,
+		clock:                   deps.Clock,
 	}
 }
 
@@ -483,7 +489,7 @@ func (r *DesktopFactRevalidator) validateAutonomousLocalPermission(ctx context.C
 		grant.Principal.Kind != identity.PrincipalService || grant.Principal.ID != p.Payload.Autonomous.SourcePrincipal.ID ||
 		grant.Principal.OrgID != p.Owner.OrganizationID || grant.Principal.TeamID != "" ||
 		grant.PrincipalRevision != p.Payload.Autonomous.SourcePrincipal.Revision ||
-		grant.ClusterID != p.Payload.Autonomous.Target.ClusterID || !grant.ExpiresAt.After(time.Now().UTC()) {
+		grant.ClusterID != p.Payload.Autonomous.Target.ClusterID || !grant.ExpiresAt.After(r.clock().UTC()) {
 		return fmt.Errorf("%w: local permission grant changed or expired", plan.ErrForbidden)
 	}
 	owner, err := r.targetOwners.ResolveClusterOwner(ctx, grant.ClusterID)

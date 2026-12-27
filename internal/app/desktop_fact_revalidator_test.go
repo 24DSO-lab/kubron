@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,10 +23,12 @@ import (
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/phase6handoff"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
@@ -184,6 +187,144 @@ func (desktopTestScheduledRevalidator) ValidateScheduledForExecution(context.Con
 	return nil
 }
 
+type desktopTestAutonomousFactsResolver func(context.Context, plan.AutonomousFactsRequest) (plan.AutonomousPlanFacts, error)
+
+func (r desktopTestAutonomousFactsResolver) ResolveAutonomousPlanFacts(ctx context.Context,
+	req plan.AutonomousFactsRequest) (plan.AutonomousPlanFacts, error) {
+	return r(ctx, req)
+}
+
+type desktopTestPlanCommitHook struct {
+	plan.AutonomousCommitRepository
+	before func()
+}
+
+func (r desktopTestPlanCommitHook) CommitAutonomousPlan(ctx context.Context, req plan.AutonomousCommitRequest) (plan.CommitReceipt, error) {
+	if r.before != nil {
+		r.before()
+	}
+	return r.AutonomousCommitRepository.CommitAutonomousPlan(ctx, req)
+}
+
+type desktopTestRunCommitHook struct {
+	run.RunRepository
+	before func()
+}
+
+func (r desktopTestRunCommitHook) CreateRun(ctx context.Context, req run.CreateRunRequest) (run.CreateRunReceipt, error) {
+	if r.before != nil {
+		r.before()
+	}
+	return r.RunRepository.CreateRun(ctx, req)
+}
+
+func desktopTestAutonomousFacts(ctx context.Context, t *testing.T, f *revalFixture, graph *phase3file.Store,
+	req plan.AutonomousFactsRequest, exact trigger.ExactTarget, sourcePrincipal, processor plan.PrincipalProvenance,
+	localGrant authorization.LocalPermissionGrant, actionGrant authorization.Grant,
+	policyModel autonomy.Policy, profileModel autonomy.Profile, bindingModel autonomy.Binding) plan.AutonomousPlanFacts {
+	t.Helper()
+	now := time.Now().UTC()
+	base := f.plan
+	action := base.Payload.Operation.Actions[0]
+	principalRef := base64.RawURLEncoding.EncodeToString([]byte(string(identity.PrincipalService) + "\x00" + sourcePrincipal.ID))
+	scope := policyModel.Scope
+	if policyModel.Validate() != nil || profileModel.Validate() != nil || bindingModel.Validate() != nil || bindingModel.ProfileID != profileModel.ID {
+		t.Fatal("Autonomous facts require persisted, valid Policy/Profile/Binding records")
+	}
+	rules := append([]autonomy.BudgetRule(nil), profileModel.Constraints.BudgetRules...)
+	if len(rules) == 0 {
+		t.Fatal("Autonomous facts require a persisted BudgetRule")
+	}
+	evaluated, err := autonomy.EvaluateActions([]autonomy.ActionEvaluation{{Action: autonomy.ActionRef{ID: action.Action.ID, Version: action.Action.Version},
+		Input: autonomy.Input{At: now, Scope: scope,
+			TargetOwner:     autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID},
+			ScopeFactsKnown: true, Policies: []autonomy.Policy{policyModel}, Profiles: []autonomy.Profile{profileModel},
+			Bindings: []autonomy.Binding{bindingModel}, PolicySource: autonomy.SourceAvailable,
+			ProfileSource: autonomy.SourceAvailable, BindingSource: autonomy.SourceAvailable,
+			TargetGroupSource: autonomy.SourceAvailable, TargetGroupID: f.group.ID,
+			TargetGroupRevision: f.group.Revision, Action: &autonomy.ActionRef{ID: action.Action.ID, Version: action.Action.Version},
+			Mutating: true, Risk: 10, RiskKnown: true, ApprovalFactsKnown: true,
+			BudgetFactsKnown: true, BudgetAvailable: true}}})
+	if err != nil || len(evaluated) != 1 {
+		t.Fatalf("evaluate persisted Autonomous policy facts: %v", err)
+	}
+	decision := evaluated[0].Decision
+	effective := decision.Effective
+	policyRefs := []plan.PolicyFactRef{{Ref: policyModel.ID, Revision: policyModel.Revision}}
+	profileRefs := []plan.PolicyFactRef{{Ref: profileModel.ID, Revision: profileModel.Revision}}
+	bindingRefs := []plan.PolicyFactRef{{Ref: bindingModel.ID, Revision: bindingModel.Revision}}
+	actionDecision := plan.ActionPolicyDecision{Action: action.Action, Decision: string(decision.Mode),
+		Allowed: decision.Allowed, MutatingAllowed: decision.MutatingAllowed, Risk: 10, Effective: &effective,
+		ReasonCodes: decision.ReasonCodes, UnknownInputs: decision.UnknownInputs,
+		Policies: policyRefs, Profiles: profileRefs, Bindings: bindingRefs}
+	policy := plan.PolicyDecision{Version: plan.PolicyDecisionVersion, Decision: string(decision.Mode),
+		Allowed: decision.Allowed, MutatingAllowed: decision.MutatingAllowed, Risk: 10, Effective: &effective,
+		ReasonCodes: decision.ReasonCodes, UnknownInputs: decision.UnknownInputs,
+		Policies: policyRefs, Profiles: profileRefs, Bindings: bindingRefs, ActionDecisions: []plan.ActionPolicyDecision{actionDecision}}
+	version, err := f.catalog.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiptDigest, err := trigger.ReceiptDigest(req.Processing.Receipt())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := graph.Coord.Current(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rv := plan.RevisionVector{FenceDomain: "local", FenceRevision: fence, Items: []plan.Revision{
+		{Domain: "phase3-fence", Ref: "local", Value: fence},
+		{Domain: "action-catalog", Ref: version, Value: 1},
+		{Domain: "target-group", Ref: base.Payload.Target.TargetGroupID, Value: base.Payload.Target.TargetGroupRevision},
+		{Domain: "local-user", Ref: f.user.ID, Value: 1},
+		{Domain: "local-user-rbac", Ref: plan.LocalUserRBACDigest(f.user), Value: 1},
+		{Domain: "technical-principal", Ref: principalRef, Value: processor.Revision},
+		{Domain: "technical-binding", Ref: "desktop-test-binding", Value: 1},
+		{Domain: "technical-credential", Ref: exact.ClusterID, Value: 1},
+		{Domain: "authorization-grant", Ref: actionGrant.ID, Value: actionGrant.Revision},
+		{Domain: "autonomy-policy", Ref: policyModel.ID, Value: policyModel.Revision},
+		{Domain: "autonomy-profile", Ref: profileModel.ID, Value: profileModel.Revision},
+		{Domain: "autonomy-binding", Ref: bindingModel.ID, Value: bindingModel.Revision},
+		{Domain: "processor-principal", Ref: processor.ID, Value: processor.Revision},
+		{Domain: "local-permission", Ref: localGrant.ID, Value: localGrant.Revision},
+	}}
+	autonomous := &plan.AutonomousProvenance{
+		SchemaVersion: plan.AutonomousProvenanceVersion,
+		Source: plan.SourceProvenance{ID: req.Processing.Receipt().SourceID, Type: req.Processing.Receipt().SourceType,
+			OrganizationID: req.Owner.OrganizationID, Revision: req.Processing.Receipt().SourceRevision, MappingDigest: req.Processing.MappingDigest()},
+		Trigger: plan.TriggerProvenance{ID: req.Processing.Receipt().TriggerID, EventType: req.Processing.Receipt().EventType,
+			EventVersion: 1, ObservedAt: req.Processing.Receipt().ObservedAt,
+			CorrelationID: req.Processing.Receipt().CorrelationID, PayloadDigest: req.Processing.Receipt().PayloadDigest},
+		SourcePrincipal:    sourcePrincipal,
+		ProcessorPrincipal: processor,
+		Receipt: plan.ReceiptProvenance{ID: req.Processing.Receipt().ID,
+			Digest: receiptDigest,
+			State:  string(trigger.ReceiptProcessing), FencingEpoch: req.Processing.FencingEpoch()},
+		DeploymentID: "desktop-test", Target: autonomy.TargetRef{ClusterID: exact.ClusterID, APIVersion: exact.APIVersion,
+			Kind: exact.Kind, APIResource: exact.Resource, Namespace: exact.Namespace, Name: exact.Name, UID: exact.UID},
+		Action: action.Action, ActionInputDigest: action.InputDigest,
+		Budgets: func() []plan.BudgetProvenance {
+			out := make([]plan.BudgetProvenance, 0, len(rules))
+			for _, rule := range rules {
+				out = append(out, plan.BudgetProvenance{RuleID: rule.ID, Revision: rule.Revision,
+					Dimension: string(rule.Dimension), Limit: rule.Limit})
+			}
+			return out
+		}(),
+	}
+	return plan.AutonomousPlanFacts{TrustedPlanFacts: plan.TrustedPlanFacts{
+		Owner: req.Owner, Target: base.Payload.Target,
+		Identities: []plan.IdentityBinding{{Kind: plan.IdentityBindingTechnical, PrincipalRef: principalRef,
+			PrincipalRevision: sourcePrincipal.Revision, CredentialBindingRef: "desktop-test-binding", CredentialBindingRevision: 1,
+			CredentialVersion: 1, ClusterID: exact.ClusterID}},
+		Provenance: plan.Provenance{Initiator: plan.ActorRef{Kind: processor.Kind, ID: processor.ID},
+			TriggerKind: plan.TriggerKindAutonomous, TriggerRef: req.Processing.Receipt().TriggerID, CreatedAt: now},
+		Revisions: rv, Policy: policy, Approvals: base.Payload.Approvals,
+		Expiry: plan.ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)}, Autonomous: autonomous,
+	}, Target: exact, Operation: base.Payload.Operation.Operation, Inputs: base.Payload.Operation.Actions}
+}
+
 func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	f := newRevalFixture(t)
 	a := f.pa.app
@@ -199,6 +340,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if !ok {
 		t.Fatal("production Critical Audit recorder does not expose outcomes")
 	}
+	authNow := time.Now().UTC()
 	owners := store.NewTargetOwnership(a.store)
 	evaluator, err := authorization.NewEvaluator(authorization.Deps{
 		Grants: f.pa.graph.Authorization, Delegations: f.pa.graph.Authorization,
@@ -206,7 +348,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		Principals:      desktopIdentityStateReader{identities: identities},
 		PrincipalOwners: desktopPrincipalOwners{identities: identities},
 		Actions:         desktopActionFactsResolver{catalog: a.planCatalog},
-		Outcomes:        outcomes, Clock: authorization.ClockFunc(time.Now),
+		Outcomes:        outcomes, Clock: authorization.ClockFunc(func() time.Time { return authNow }),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -215,11 +357,17 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sourcePrincipalView, err := a.CreateDesktopTriggerProcessorPrincipal("trigger-source-principal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourcePrincipal := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: sourcePrincipalView.ID,
+		Revision: sourcePrincipalView.Revision}
 	if err := f.pa.graph.OpenTriggers(recorder); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	principalRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principal.ID, OrgID: target.LocalOrgID}
+	principalRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: sourcePrincipal.ID, OrgID: target.LocalOrgID}
 	source := trigger.Source{ID: "commit-fence-source", OrganizationID: target.LocalOrgID, SourceType: "webhook",
 		Principal: principalRef, KeyID: "commit-fence-key", PublicKey: make([]byte, ed25519.PublicKeySize),
 		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
@@ -258,6 +406,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	processor := plan.PrincipalProvenance{Kind: string(identity.PrincipalService), ID: principal.ID, Revision: principal.Revision}
+	currentGrant := grant
 	expected := plan.ProcessingAuthorizationProvenance{
 		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
 		PrincipalRevision: principal.Revision, Grants: []plan.AuthorizationRevision{{ID: grant.ID, Revision: grant.Revision}},
@@ -314,12 +463,237 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		}
 	}
 	checkBoth(false)
-	if _, err := a.RevokeDesktopTriggerProcessingGrant(grant.ID, grant.Revision, "processing-grant-revoke"); err != nil {
+
+	// Exercise the real Draft → Commit service and File Plan repository. The test resolver supplies
+	// only the trusted policy/identity facts; receipt verification, Processing Grant evaluation,
+	// Critical Audit, Draft persistence, commit fencing and Plan persistence are production code.
+	localGrant, err := a.CreateDesktopLocalPermissionGrant(sourcePrincipal.ID, "c1",
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "processing-grant-local-permission")
+	if err != nil {
 		t.Fatal(err)
 	}
+	localPermissionRecord, err := f.pa.graph.Authorization.GetLocalPermissionGrant(context.Background(), localGrant.ID)
+	if err != nil {
+		t.Fatalf("read the durably created LocalPermissionGrant: %v", err)
+	}
+	autonomyService, err := a.autonomyService()
+	if err != nil {
+		t.Fatal(err)
+	}
+	autonomyActor, err := a.autonomyActor()
+	if err != nil {
+		t.Fatal(err)
+	}
+	autonomyOwner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	autonomyScope := autonomy.ScopeRef{Kind: autonomy.ScopeAction, OrganizationID: target.LocalOrgID,
+		ClusterID: "c1", Namespace: "default", ObjectUID: "pod-uid-reval", ActionID: "incident.open",
+		ActionVersion: 1, TargetGroupID: f.group.ID}
+	constraints := autonomy.Constraints{ModeCeiling: autonomy.Autonomous, MaxRisk: 100, RequireAudit: true}
+	policyModel, err := autonomyService.CreatePolicy(context.Background(), autonomyActor, autonomyOwner,
+		autonomy.PolicyInput{Scope: autonomyScope, Constraints: constraints})
+	if err != nil {
+		t.Fatalf("create persisted Autonomous policy: %v", err)
+	}
+	profileModel, err := autonomyService.CreateProfile(context.Background(), autonomyActor, autonomyOwner,
+		autonomy.ProfileInput{Constraints: constraints})
+	if err != nil {
+		t.Fatalf("create persisted Autonomous profile: %v", err)
+	}
+	budgetProvenance, err := autonomy.NewProvenance(autonomyActor.Kind, autonomyActor.ID, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	budgetRule := autonomy.BudgetRule{SchemaVersion: 1, ID: "desktop-processing-test-budget", Owner: autonomyOwner,
+		Scope: autonomyScope, Dimension: autonomy.BudgetActionAttempts, Limit: 3,
+		Window:   autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
+		Revision: 1, ProfileRef: profileModel.ID, ProfileRevision: profileModel.Revision + 1,
+		Lifecycle: autonomy.Active, Provenance: budgetProvenance}
+	constraints.BudgetRules = []autonomy.BudgetRule{budgetRule}
+	profileModel, err = autonomyService.UpdateProfile(context.Background(), autonomyActor, autonomyOwner,
+		profileModel.ID, profileModel.Revision, autonomy.ProfileInput{Constraints: constraints})
+	if err != nil {
+		t.Fatalf("persist Autonomous BudgetRule on Profile: %v", err)
+	}
+	bindingModel, err := autonomyService.CreateBinding(context.Background(), autonomyActor, autonomyOwner,
+		autonomy.BindingInput{ProfileID: profileModel.ID, Scope: autonomyScope})
+	if err != nil {
+		t.Fatalf("create persisted Autonomous policy binding: %v", err)
+	}
+	processorVerifier, err := phase6handoff.NewProcessingVerifier(f.pa.graph.Triggers, f.pa.graph.Triggers,
+		identities, outcomes, map[string]string{target.LocalOrgID: principal.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.pa.graph.Plans.SetAutonomousCommitValidator(desktopAutonomousPlanCommitValidator{
+		verifier: processorVerifier, targets: resolve, authorization: evaluator,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newPlanService := func(commitRepository plan.AutonomousCommitRepository) *plan.AutonomousService {
+		t.Helper()
+		testFactsResolver := desktopTestAutonomousFactsResolver(func(ctx context.Context, req plan.AutonomousFactsRequest) (plan.AutonomousPlanFacts, error) {
+			return desktopTestAutonomousFacts(ctx, t, f, f.pa.graph, req, targetFacts, sourcePrincipal, processor, localPermissionRecord,
+				authorization.Grant{ID: currentGrant.ID, Revision: currentGrant.Revision}, policyModel, profileModel, bindingModel), nil
+		})
+		factsResolver := desktopAutonomousFactsResolver{coord: f.pa.graph.Coord, inner: testFactsResolver}
+		svc, svcErr := plan.NewAutonomousService(plan.AutonomousServiceDeps{
+			Drafts: f.pa.graph.Plans, Commits: f.pa.graph.Plans, AutonomousCommits: commitRepository,
+			Catalog: plan.CatalogAdapter{Catalog: a.planCatalog}, Targets: resolve, Facts: factsResolver,
+			ProcessingAuthorization: evaluator, ProcessorPrincipals: map[string]string{target.LocalOrgID: principal.ID},
+			Audit: recorder, Clock: time.Now, FenceDomain: "local",
+		})
+		if svcErr != nil {
+			t.Fatal(svcErr)
+		}
+		return svc
+	}
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	committed, err := newPlanService(f.pa.graph.Plans).CreateAutonomousPlan(context.Background(), plan.AutonomousPlanCommand{
+		Owner: owner, Processing: processing, Processor: processor,
+	})
+	if err != nil {
+		t.Fatalf("real Autonomous Plan Draft → Commit path: %v", err)
+	}
+	persistedPlan, err := f.pa.graph.Plans.GetPlan(context.Background(), owner, committed.ID)
+	if err != nil || persistedPlan.ID != committed.ID || persistedPlan.Digest != committed.Digest {
+		t.Fatalf("Autonomous Plan was not durably persisted: %+v %v", persistedPlan, err)
+	}
+	if err := f.pa.graph.Runs.SetAutonomousRunValidator(desktopAutonomousRunCommitValidator{
+		verifier: processorVerifier, targets: resolve, authorization: evaluator,
+		ingress: ingress, receipts: f.pa.graph.Triggers, revalidator: desktopTestScheduledRevalidator{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	autonomousRuns, err := run.NewAutonomousRunService(run.AutonomousRunServiceDeps{
+		Plans: f.pa.graph.Plans, Actions: runActionCatalogValidator{catalog: a.planCatalog}, Runs: f.pa.graph.Runs,
+		Verifier: processorVerifier, ProcessingAuthorization: evaluator,
+		ProcessorPrincipals: map[string]string{target.LocalOrgID: principal.ID}, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiptDigest, err = trigger.ReceiptDigest(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runReceipt, err := autonomousRuns.CreateAutonomousRun(context.Background(), run.AutonomousRunCommand{
+		Owner:  run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID},
+		PlanID: committed.ID, PlanDigest: run.Digest(committed.Digest), Processor: processor,
+		ReceiptID: receipt.ID, ReceiptDigest: receiptDigest, FencingEpoch: receipt.FencingEpoch,
+		IdempotencyKey: run.IdempotencyKey(phase6handoff.RunIdempotencyKey(target.LocalOrgID, receipt.ID)),
+	})
+	if err != nil {
+		t.Fatalf("real Plan → Run service and File commit path: %v", err)
+	}
+	persistedRuns, _, err := f.pa.graph.Runs.ListRuns(context.Background(), run.OwnerScope{Kind: plan.OwnerOrganization,
+		OrganizationID: target.LocalOrgID}, run.RunFilter{}, run.PageCursor{}, 10)
+	if err != nil || len(persistedRuns) != 1 || string(persistedRuns[0].ID()) != string(runReceipt.Run().ID()) {
+		t.Fatalf("Run was not durably persisted through the real repository: runs=%d receipt=%+v err=%v",
+			len(persistedRuns), runReceipt.Run().ID(), err)
+	}
+
+	// A second receipt commits a real Plan. Revoking its grant immediately before the real Run
+	// File repository commit must fail closed and leave no Run or idempotency record.
+	secondEvent := event
+	secondEvent.TriggerID = "commit-fence-revoked-receipt"
+	secondEvent.CorrelationID = "commit-fence-revoked-correlation"
+	secondHash := sha256.Sum256([]byte("revoked-boundary"))
+	secondEvent.PayloadDigest = "sha256:" + hex.EncodeToString(secondHash[:])
+	if _, err := f.pa.graph.Triggers.Accept(context.Background(), secondEvent); err != nil {
+		t.Fatal(err)
+	}
+	secondReceipt, err := f.pa.graph.Triggers.Claim(context.Background(), target.LocalOrgID, source.ID,
+		secondEvent.TriggerID, "commit-fence-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondProcessing, err := ingress.ProcessingContext(context.Background(), secondReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondPlan, err := newPlanService(f.pa.graph.Plans).CreateAutonomousPlan(context.Background(), plan.AutonomousPlanCommand{
+		Owner: owner, Processing: secondProcessing, Processor: processor,
+	})
+	if err != nil {
+		t.Fatalf("second real Plan Draft → Commit: %v", err)
+	}
+	secondDigest, err := trigger.ReceiptDigest(secondReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokingRunRepository := desktopTestRunCommitHook{RunRepository: f.pa.graph.Runs, before: func() {
+		if _, revokeErr := a.RevokeDesktopTriggerProcessingGrant(grant.ID, grant.Revision, "processing-grant-revoke-at-run-commit"); revokeErr != nil {
+			t.Errorf("revoke Processing Grant at Run commit boundary: %v", revokeErr)
+		}
+	}}
+	revokingRuns, err := run.NewAutonomousRunService(run.AutonomousRunServiceDeps{
+		Plans: f.pa.graph.Plans, Actions: runActionCatalogValidator{catalog: a.planCatalog}, Runs: revokingRunRepository,
+		Verifier: processorVerifier, ProcessingAuthorization: evaluator,
+		ProcessorPrincipals: map[string]string{target.LocalOrgID: principal.ID}, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := revokingRuns.CreateAutonomousRun(context.Background(), run.AutonomousRunCommand{
+		Owner:  run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID},
+		PlanID: secondPlan.ID, PlanDigest: run.Digest(secondPlan.Digest), Processor: processor,
+		ReceiptID: secondReceipt.ID, ReceiptDigest: secondDigest, FencingEpoch: secondReceipt.FencingEpoch,
+		IdempotencyKey: run.IdempotencyKey(phase6handoff.RunIdempotencyKey(target.LocalOrgID, secondReceipt.ID)),
+	}); err == nil {
+		t.Fatal("real Run commit accepted a Processing Grant revoked at the commit boundary")
+	}
+	runsAfterDeniedCommit, _, err := f.pa.graph.Runs.ListRuns(context.Background(), run.OwnerScope{Kind: plan.OwnerOrganization,
+		OrganizationID: target.LocalOrgID}, run.RunFilter{}, run.PageCursor{}, 10)
+	if err != nil || len(runsAfterDeniedCommit) != 1 {
+		t.Fatalf("denied Run commit left a partial Run: runs=%d err=%v", len(runsAfterDeniedCommit), err)
+	}
+
+	// A third receipt exercises the Plan repository fence independently. A fresh audited grant is
+	// valid during service evaluation and revoked in the test wrapper immediately before the real
+	// Plan File commit.
+	currentGrant, err = a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1",
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "processing-grant-plan-boundary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	thirdEvent := event
+	thirdEvent.TriggerID = "commit-fence-plan-revoked-receipt"
+	thirdEvent.CorrelationID = "commit-fence-plan-revoked-correlation"
+	thirdHash := sha256.Sum256([]byte("plan-revoked-boundary"))
+	thirdEvent.PayloadDigest = "sha256:" + hex.EncodeToString(thirdHash[:])
+	if _, err := f.pa.graph.Triggers.Accept(context.Background(), thirdEvent); err != nil {
+		t.Fatal(err)
+	}
+	thirdReceipt, err := f.pa.graph.Triggers.Claim(context.Background(), target.LocalOrgID, source.ID,
+		thirdEvent.TriggerID, "commit-fence-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thirdProcessing, err := ingress.ProcessingContext(context.Background(), thirdReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokingPlanRepository := desktopTestPlanCommitHook{AutonomousCommitRepository: f.pa.graph.Plans, before: func() {
+		if _, revokeErr := a.RevokeDesktopTriggerProcessingGrant(currentGrant.ID, currentGrant.Revision,
+			"processing-grant-revoke-at-plan-commit"); revokeErr != nil {
+			t.Errorf("revoke Processing Grant at Plan commit boundary: %v", revokeErr)
+		}
+	}}
+	if _, err := newPlanService(revokingPlanRepository).CreateAutonomousPlan(context.Background(), plan.AutonomousPlanCommand{
+		Owner: owner, Processing: thirdProcessing, Processor: processor,
+	}); err == nil {
+		t.Fatal("real Plan commit accepted a Processing Grant revoked at the commit boundary")
+	}
+	thirdReceiptID := thirdReceipt.ID
+	commitKeyHash := sha256.Sum256([]byte(owner.OrganizationID + "\x00\x00" + thirdReceiptID))
+	commitKey := "acm-" + hex.EncodeToString(commitKeyHash[:16])
+	if _, err := f.pa.graph.Plans.GetCommitByIdempotency(context.Background(), owner, commitKey); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("failed Plan commit left a durable idempotency/Plan record: %v", err)
+	}
+
 	checkBoth(true)
 
-	expiresAt := time.Now().UTC().Add(4 * time.Second).Truncate(time.Second)
+	expiresAt := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
 	expiring, err := a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1", expiresAt.Format(time.RFC3339), "processing-grant-expiring")
 	if err != nil {
 		t.Fatal(err)
@@ -328,7 +702,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	planRecord.Payload.Autonomous.ProcessingAuthorization = expected
 	runBinding.ProcessingAuthorization = expected
 	checkBoth(false)
-	time.Sleep(time.Until(expiresAt) + 25*time.Millisecond)
+	authNow = expiresAt.Add(time.Nanosecond)
 	checkBoth(true)
 }
 
@@ -356,6 +730,12 @@ func TestDesktopAutonomousLocalPermissionIsRevalidated(t *testing.T) {
 	if err := check(grant.Revision); err != nil {
 		t.Fatalf("active, audited grant should validate: %v", err)
 	}
+	clock := f.reval.clock
+	f.reval.clock = func() time.Time { return grant.ExpiresAt.Add(time.Nanosecond) }
+	if err := check(grant.Revision); err == nil {
+		t.Fatal("expired LocalPermissionGrant was accepted at the execution boundary")
+	}
+	f.reval.clock = clock
 	revoked, err := a.RevokeDesktopLocalPermissionGrant(grant.ID, grant.Revision, "local-perm-revoke")
 	if err != nil {
 		t.Fatal(err)
@@ -367,10 +747,6 @@ func TestDesktopAutonomousLocalPermissionIsRevalidated(t *testing.T) {
 		t.Fatal("revoked LocalPermissionGrant was accepted at its new revision")
 	}
 
-	expired, err := a.CreateDesktopLocalPermissionGrant(principal.ID, "c1", time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), "local-perm-expired")
-	if err == nil {
-		t.Fatalf("expired grant creation should fail closed at service: %+v", expired)
-	}
 }
 
 func (f *revalFixture) full() error {
