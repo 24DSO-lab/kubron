@@ -269,6 +269,7 @@ type DesktopRunRuntimeDeps struct {
 	Boundary           run.AtomicDispatchBoundaryRepository
 	Trust              engine.DispatchTrustResolver
 	Budget             engine.BudgetLifecycle
+	AutonomousEvidence securitygate.AutonomousEvidenceSource
 	// testRegistry is an unexported integration-test seam and overrides productionRegistry.
 	testRegistry *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
@@ -362,6 +363,6 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		scheduledAuthorizer: desktopScheduleRunAuthorizer{repo: g.Schedules, plans: g.Plans}}
 	return runRuntimeParts{
 		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, KubernetesRBAC: d.KubernetesRBAC, Audit: d.Recorder, Catalog: d.Catalog,
-		Boundary: d.Boundary, Trust: d.Trust, Budget: d.Budget,
+		Boundary: d.Boundary, Trust: d.Trust, Budget: d.Budget, AutonomousEvidence: d.AutonomousEvidence,
 	}, nil
 }
