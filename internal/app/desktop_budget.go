@@ -154,6 +154,15 @@ func desktopAttemptReservationKeys(p plan.Plan, runID, stepID, attemptID string)
 	if action.Validate() != nil {
 		return nil, guardrails.ErrInvalid
 	}
+	target := guardrails.TargetIdentity{
+		ClusterID: p.Payload.Autonomous.Target.ClusterID, APIGroup: p.Payload.Autonomous.Target.APIGroup,
+		APIVersion: p.Payload.Autonomous.Target.APIVersion, Kind: p.Payload.Autonomous.Target.Kind,
+		APIResource: p.Payload.Autonomous.Target.APIResource, Namespace: p.Payload.Autonomous.Target.Namespace,
+		Name: p.Payload.Autonomous.Target.Name, UID: p.Payload.Autonomous.Target.UID,
+	}
+	if target.Validate() != nil {
+		return nil, guardrails.ErrInvalid
+	}
 	base := guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: owner, RunOwner: owner,
 		PlanID: p.ID, PlanDigest: p.Digest, RunID: runID, StepID: stepID, AttemptID: attemptID}
 	var keys []guardrails.ReservationKey
