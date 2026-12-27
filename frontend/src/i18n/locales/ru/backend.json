@@ -1573,9 +1573,9 @@
   "orchestrationIdempotencyConflict": "конфликт идемпотентности оркестрации",
   "orchestrationLeaseFenced": "аренда координатора утратила силу",
   "orchestrationChildPlanNotPrepared": "дочерний план ещё не подготовлен",
-  "processorIdentityChangedOrInactive": "идентификатор процессора изменён или неактивен",
-  "processorIdentityAuditIsUnconfirmed": "аудит идентификатора процессора не подтверждён",
-  "localPermissionGrantChangedOrExpired": "локальное разрешение изменено или истекло",
-  "localPermissionClusterOwnershipChanged": "владелец кластера для локального разрешения изменился",
-  "localPermissionAuditIsUnconfirmed": "аудит локального разрешения не подтверждён"
+  "processorIdentityChangedOrInactive": "{p0}: идентификатор процессора изменён или неактивен",
+  "processorIdentityAuditIsUnconfirmed": "{p0}: аудит идентификатора процессора не подтверждён",
+  "localPermissionGrantChangedOrExpired": "{p0}: локальное разрешение изменено или истекло",
+  "localPermissionClusterOwnershipChanged": "{p0}: владелец кластера для локального разрешения изменился",
+  "localPermissionAuditIsUnconfirmed": "{p0}: аудит локального разрешения не подтверждён"
 }
