@@ -287,7 +287,7 @@ func TestAutonomousPlanCommitFreshThenReplayReturnsTheSamePlan(t *testing.T) {
 
 func TestAutonomousPlanExecutionRevalidatesProcessorPrincipalRevision(t *testing.T) {
 	t.Parallel()
-	e := newAutoEnv(t, "processor-execution-revision")
+	e := newAutoEnv(t, "proc-exec")
 	ctx := context.Background()
 	p, err := e.svc.CreateAutonomousPlan(ctx, e.command)
 	if err != nil {
