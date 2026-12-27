@@ -733,7 +733,29 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recompose production handoff processor after reopen: %v", err)
 	}
-	time.Sleep(150 * time.Millisecond) // let the durable receipt lease expire before recovery
+	// Wait for the persisted lease to become reclaimable. A fixed sleep is brittle under
+	// -race because the amount of time spent rebuilding the production graph varies.
+	recoveryDeadline := time.Now().Add(2 * time.Second)
+	for {
+		pending, pendingErr := f.pa.graph.Triggers.ListPending(context.Background(), 10)
+		if pendingErr != nil {
+			t.Fatalf("list durable receipts while waiting for recovery lease: %v", pendingErr)
+		}
+		reclaimable := false
+		for _, candidate := range pending {
+			if candidate.ID == crashReceiptID {
+				reclaimable = true
+				break
+			}
+		}
+		if reclaimable {
+			break
+		}
+		if time.Now().After(recoveryDeadline) {
+			t.Fatalf("crashed receipt did not become reclaimable after lease expiry: %+v", crashReceipt)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	recoveryProcessor := &desktopCaptureHandoffError{inner: productionProcessor}
 	recoveryWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: recoveryProcessor,
 		WorkerID: "desktop-crash-recovery", Lease: 100 * time.Millisecond, BatchSize: 10}
