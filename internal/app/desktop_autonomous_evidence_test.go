@@ -173,7 +173,7 @@ func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing
 		ID: trigger.ReceiptID("org-1", "source-1", "trigger-1"), OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
 		PayloadDigest: digest, SourceType: "webhook", KeyID: "key-1",
 		SourceRevision: 1, MappingDigest: digest,
-		SourcePrincipal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
+		SourcePrincipal:  identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
 		SourceMutationID: "source-mutation", SourceAuditID: "source-audit",
 		SourcePrincipalAuditID: "principal-audit", EventType: "deployment.changed", EventVersion: "1",
 		ObservedAt: now, TargetReference: trigger.TargetReference{Reference: "target-1"},
@@ -197,7 +197,7 @@ func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing
 	}
 	reader := &desktopReceiptEvidenceSequence{
 		receipts: []trigger.Receipt{processing, completed},
-		facts: []run.AutonomousProcessingFacts{facts, facts},
+		facts:    []run.AutonomousProcessingFacts{facts, facts},
 	}
 	committed := plan.Plan{ID: completed.PlanID, Digest: completed.PlanDigest}
 	gotReceipt, gotFacts, err := readConsistentDesktopReceiptEvidence(
@@ -214,7 +214,7 @@ func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing
 
 	mismatched := &desktopReceiptEvidenceSequence{
 		receipts: []trigger.Receipt{processing, processing, processing},
-		facts: []run.AutonomousProcessingFacts{facts, facts, facts},
+		facts:    []run.AutonomousProcessingFacts{facts, facts, facts},
 	}
 	if _, _, err := readConsistentDesktopReceiptEvidence(
 		context.Background(), mismatched, owner, completed.ID, committed, completed.RunID, now,
@@ -223,4 +223,3 @@ func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing
 			err, mismatched.reads, mismatched.checks)
 	}
 }
-
