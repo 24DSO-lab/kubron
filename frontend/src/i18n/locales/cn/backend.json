@@ -1577,5 +1577,7 @@
   "processorIdentityAuditIsUnconfirmed": "{p0}: 处理器身份审计尚未确认",
   "localPermissionGrantChangedOrExpired": "{p0}: 本地权限已更改或已过期",
   "localPermissionClusterOwnershipChanged": "{p0}: 本地权限对应的集群所有权已更改",
-  "localPermissionAuditIsUnconfirmed": "{p0}: 本地权限审计尚未确认"
+  "localPermissionAuditIsUnconfirmed": "{p0}: 本地权限审计尚未确认",
+  "processorProcessingGrantOrDelegationChanged": "{p0}: 处理器处理授权或委派已更改",
+  "missingAutonomousProcessorPrincipalRevision": "{p0}: 缺少 Autonomous 处理器身份版本"
 }
