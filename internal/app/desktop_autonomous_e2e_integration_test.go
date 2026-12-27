@@ -106,7 +106,7 @@ func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
 		BudgetRules: []autonomy.BudgetRule{{
 			SchemaVersion: 1, ID: "d3-profile-attempt-budget", Owner: owner, Scope: binding.Scope,
 			Dimension: autonomy.BudgetActionAttempts, Limit: 5,
-			Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
+			Window:   autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
 			Revision: 1, ProfileRef: profile.ID, ProfileRevision: profile.Revision + 1,
 			Lifecycle: autonomy.Active, Provenance: profile.Provenance,
 		}},
@@ -592,12 +592,12 @@ func d3ChangeScalePolicyBudget(t *testing.T, f *d3Fixture) {
 
 func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 	cases := []struct {
-		name            string
+		name                string
 		afterHandoff        bool
 		mutateBeforeCompose bool
 		handoffMismatch     string
-		mutateBefore    func(*testing.T, *d3Fixture, *d3KubeAPI, trigger.Source, identity.Identity, authorization.Grant, authorization.LocalPermissionGrant)
-		mutateAfter     func(*testing.T, *d3Fixture, *d3KubeAPI, *trigger.Receipt)
+		mutateBefore        func(*testing.T, *d3Fixture, *d3KubeAPI, trigger.Source, identity.Identity, authorization.Grant, authorization.LocalPermissionGrant)
+		mutateAfter         func(*testing.T, *d3Fixture, *d3KubeAPI, *trigger.Receipt)
 	}{
 		{name: "missing processor configuration", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
 			t.Setenv(desktopTriggerProcessorPrincipalEnv, "")
@@ -868,7 +868,6 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 	}
 }
 
-
 func d3ReopenApplication(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit) *phase3file.Store {
 	t.Helper()
 	ctx := context.Background()
@@ -925,4 +924,3 @@ func d3ReopenApplication(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit)
 	recorder.CriticalRecorder = a.criticalAudit
 	return opened.graph
 }
-
