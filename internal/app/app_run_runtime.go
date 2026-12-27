@@ -12,6 +12,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
+	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -103,8 +104,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	// Desktop registers the same exact Scale Action as Web, but only after its own trusted
 	// Plan-bound client provider and immutable File-backed snapshot resolver are available.
 	// Manual dispatch uses the File-backed controls guard and atomic Run/Budget/receipt boundary.
-	// Autonomous Plans remain blocked until the local trigger/receipt processor and complete
-	// AutonomousEvidence source are composed.
+	// Autonomous dispatch additionally requires the complete File-backed evidence source below.
 	var desktopRegistry *production.Registry
 	if reviewer != nil {
 		clients, err := a.newDesktopPlanBoundClientProvider(graph, a.k8sMgr)
@@ -141,8 +141,18 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			})
 			identities := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
 				store.NewTargetOwnership(a.store), a.planGrantEvaluator)
+			var autonomousEvidence securitygate.AutonomousEvidenceSource
+			if desktopRegistry != nil && graph.Triggers != nil && graph.Controls != nil {
+				evidence, evidenceErr := a.newDesktopAutonomousEvidence(graph, recorder, desktopRegistry.Preflight())
+				if evidenceErr != nil {
+					slog.Warn("run engine: Desktop Autonomous evidence source unavailable; Autonomous dispatch remains fail-closed", "error", evidenceErr)
+				} else {
+					autonomousEvidence = evidence
+				}
+			}
 			boundaryTrust := desktopDispatchBoundaryTrust{
-				graph: graph, revalidator: revalidator, identities: identities, deploymentID: desktopDeploymentID,
+				graph: graph, revalidator: revalidator, identities: identities,
+				deploymentID: desktopDeploymentID, autonomousEvidence: autonomousEvidence,
 			}
 			budget, budgetErr := newDesktopAutonomousBudget(graph.Budgets, graph.Plans, time.Now)
 			if budgetErr != nil {
@@ -151,8 +161,9 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			boundary, boundaryErr := runfile.NewDispatchBoundaryRepository(graph.Runs, graph.Budgets, boundaryTrust)
 			if boundaryErr == nil && budgetErr == nil {
 				deps.Boundary = boundary
-				deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, identities: identities, controls: graph.Controls}
+				deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, identities: identities, controls: graph.Controls, autonomousEvidence: autonomousEvidence}
 				deps.Budget = budget
+				deps.AutonomousEvidence = autonomousEvidence
 			} else {
 				slog.Warn("run engine: Desktop atomic dispatch boundary unavailable; dispatch remains fail-closed", "error", errors.Join(boundaryErr, budgetErr))
 			}
