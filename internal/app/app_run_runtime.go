@@ -40,8 +40,9 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	// Serialize process runtime startup with Desktop shutdown. The lifecycle lock stays
 	// held through trigger composition so shutdown cannot release its dependencies while
 	// a late startup is still building the receipt worker.
-	a.triggerLifecycleMu.Lock()
-	defer a.triggerLifecycleMu.Unlock()
+	lifecycleMu := a.triggerLifecycleLock()
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
 	if a.triggerStopping || a.runRuntime != nil || a.webPlan || a.auth == nil || a.planCatalog == nil || a.store == nil {
 		return
 	}

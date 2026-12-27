@@ -29,7 +29,7 @@ type App struct {
 	fileProcessLock    interface{ Close() error }
 	fileOwnershipErr   error
 	runRuntime         *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
-	triggerLifecycleMu sync.Mutex
+	triggerLifecycleMu *sync.Mutex
 	triggerRuntime     *desktopTriggerRuntime // local Trigger receipt processor; owned by the process, not by a window
 	triggerStopping    bool
 	scheduleCancel     context.CancelFunc
@@ -71,6 +71,20 @@ type App struct {
 	planCancel          context.CancelFunc
 }
 
+var triggerLifecycleInitMu sync.Mutex
+
+func (a *App) triggerLifecycleLock() *sync.Mutex {
+	if a == nil {
+		return nil
+	}
+	triggerLifecycleInitMu.Lock()
+	defer triggerLifecycleInitMu.Unlock()
+	if a.triggerLifecycleMu == nil {
+		a.triggerLifecycleMu = &sync.Mutex{}
+	}
+	return a.triggerLifecycleMu
+}
+
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:
 // она не должна попадать в привязки Wails и RPC.
 func SetStore(a *App, st store.Store) { a.store = st }
@@ -89,13 +103,14 @@ func NewApp(p Platform) *App {
 	}
 	mgr := k8s.NewManager()
 	a := &App{
-		platform:   p,
-		k8sMgr:     mgr,
-		pfMgr:      k8s.NewPortForwardManager(mgr),
-		conn:       signin.NewState(),
-		rev:        &revocations{},
-		bugReport:  newBugReportService(),
-		desktopSSO: &desktopSSOState{settings: defaultDesktopSSOSettings()},
+		platform:           p,
+		triggerLifecycleMu: &sync.Mutex{},
+		k8sMgr:             mgr,
+		pfMgr:              k8s.NewPortForwardManager(mgr),
+		conn:               signin.NewState(),
+		rev:                &revocations{},
+		bugReport:          newBugReportService(),
+		desktopSSO:         &desktopSSOState{settings: defaultDesktopSSOSettings()},
 	}
 	a.pfMgr.SetObserver(a.portForwardObserver())
 	a.configureTerminals()

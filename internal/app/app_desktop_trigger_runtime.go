@@ -251,8 +251,9 @@ func (a *App) startDesktopTriggerRuntime(graph *phase3file.Store, recorder audit
 	if a == nil {
 		return
 	}
-	a.triggerLifecycleMu.Lock()
-	defer a.triggerLifecycleMu.Unlock()
+	lifecycleMu := a.triggerLifecycleLock()
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
 	a.startDesktopTriggerRuntimeLocked(graph, recorder)
 }
 
@@ -280,8 +281,9 @@ func (a *App) startDesktopTriggerTick(tick func(context.Context) (int, error), w
 	if a == nil {
 		return
 	}
-	a.triggerLifecycleMu.Lock()
-	defer a.triggerLifecycleMu.Unlock()
+	lifecycleMu := a.triggerLifecycleLock()
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
 	a.startDesktopTriggerWorkerLocked(tick, workerID)
 }
 
@@ -320,10 +322,11 @@ func (a *App) stopDesktopTriggerRuntime() {
 	if a == nil {
 		return
 	}
-	a.triggerLifecycleMu.Lock()
+	lifecycleMu := a.triggerLifecycleLock()
+	lifecycleMu.Lock()
 	a.triggerStopping = true
 	runtime := a.triggerRuntime
-	a.triggerLifecycleMu.Unlock()
+	lifecycleMu.Unlock()
 	if runtime == nil {
 		return
 	}
@@ -336,9 +339,9 @@ func (a *App) stopDesktopTriggerRuntime() {
 		slog.Warn("Desktop Trigger receipt processor exceeded shutdown deadline; waiting for the in-flight operation before closing dependencies")
 		<-runtime.done
 	}
-	a.triggerLifecycleMu.Lock()
+	lifecycleMu.Lock()
 	if a.triggerRuntime == runtime {
 		a.triggerRuntime = nil
 	}
-	a.triggerLifecycleMu.Unlock()
+	lifecycleMu.Unlock()
 }
