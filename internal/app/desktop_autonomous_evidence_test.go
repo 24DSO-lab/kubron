@@ -256,11 +256,13 @@ func TestReadConsistentDesktopReceiptEvidenceRejectsMismatchedProcessorFacts(t *
 		},
 		"receipt identity": func(f *run.AutonomousProcessingFacts) { f.ReceiptID = "other-receipt" },
 		"receipt digest": func(f *run.AutonomousProcessingFacts) { f.ReceiptDigest = digest },
-		"fencing epoch": func(f *run.AutonomousProcessingFacts) { f.FencingEpoch++ },
-		"receipt state": func(f *run.AutonomousProcessingFacts) { f.ReceiptState = string(trigger.ReceiptProcessing) },
-		"Plan identity": func(f *run.AutonomousProcessingFacts) { f.ReceiptPlanID = "other-plan" },
-		"Plan digest": func(f *run.AutonomousProcessingFacts) { f.ReceiptPlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
-		"Run identity": func(f *run.AutonomousProcessingFacts) { f.ReceiptRunID = "other-run" },
+		"fencing epoch":  func(f *run.AutonomousProcessingFacts) { f.FencingEpoch++ },
+		"receipt state":  func(f *run.AutonomousProcessingFacts) { f.ReceiptState = string(trigger.ReceiptProcessing) },
+		"Plan identity":  func(f *run.AutonomousProcessingFacts) { f.ReceiptPlanID = "other-plan" },
+		"Plan digest": func(f *run.AutonomousProcessingFacts) {
+			f.ReceiptPlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		},
+		"Run identity":   func(f *run.AutonomousProcessingFacts) { f.ReceiptRunID = "other-run" },
 		"lease snapshot": func(f *run.AutonomousProcessingFacts) { f.ReceiptLeaseUntil = now.Add(time.Second) },
 	}
 	for name, mutate := range tests {
@@ -282,4 +284,3 @@ func TestReadConsistentDesktopReceiptEvidenceRejectsMismatchedProcessorFacts(t *
 		})
 	}
 }
-
