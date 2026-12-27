@@ -14,6 +14,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -89,21 +90,15 @@ func TestDesktopTriggerProcessorRequiresAuditedOrganizationServicePrincipal(t *t
 	}
 }
 
-type desktopTriggerCloseProbe struct{ closed chan struct{} }
-
-func (p *desktopTriggerCloseProbe) Close() error {
-	select {
-	case <-p.closed:
-	default:
-		close(p.closed)
-	}
-	return nil
-}
-
 func TestDesktopTriggerShutdownWaitsForInFlightReceiptBeforeTeardown(t *testing.T) {
 	root := t.TempDir()
-	graph, err := phase3file.OpenRepositories(root, credential.NewSealer(nil))
+	lock, err := fileprocesslock.Open(root)
 	if err != nil {
+		t.Fatal(err)
+	}
+	graph, err := phase3file.OpenRepositoriesWithLock(root, credential.NewSealer(nil), lock)
+	if err != nil {
+		_ = lock.Close()
 		t.Fatal(err)
 	}
 	st := store.WithPhase3Graph(store.NewFile(root), graph)
@@ -121,8 +116,7 @@ func TestDesktopTriggerShutdownWaitsForInFlightReceiptBeforeTeardown(t *testing.
 		t.Fatal("Desktop Trigger graph is not initialized")
 	}
 	a.criticalAudit = recorder
-	probe := &desktopTriggerCloseProbe{closed: make(chan struct{})}
-	a.fileProcessLock = probe
+	SetFileProcessLock(a, lock)
 	// This zero-value runtime is only the startup readiness token for the worker lifecycle;
 	// it is cleared after the receipt worker starts because the shutdown ordering under test
 	// is the Trigger worker's ownership of graph/audit/process-lock dependencies.
@@ -147,10 +141,9 @@ func TestDesktopTriggerShutdownWaitsForInFlightReceiptBeforeTeardown(t *testing.
 		t.Fatal("shutdown tore dependencies down before the in-flight receipt operation ended")
 	case <-time.After(desktopTriggerStopTimeout + 150*time.Millisecond):
 	}
-	select {
-	case <-probe.closed:
+	if reopened, err := fileprocesslock.Open(root); err == nil {
+		_ = reopened.Close()
 		t.Fatal("process lock released while the receipt worker was still using dependencies")
-	default:
 	}
 	if _, err := graph.Triggers.ListPending(context.Background(), 1); err != nil {
 		t.Fatalf("Trigger graph was closed before worker completion: %v", err)
@@ -166,10 +159,12 @@ func TestDesktopTriggerShutdownWaitsForInFlightReceiptBeforeTeardown(t *testing.
 	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown did not continue teardown after the receipt operation completed")
 	}
-	select {
-	case <-probe.closed:
-	default:
-		t.Fatal("shutdown did not release process lock after worker completion")
+	reopened, err := fileprocesslock.Open(root)
+	if err != nil {
+		t.Fatalf("shutdown did not release process lock after worker completion: %v", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatalf("close reopened process lock: %v", err)
 	}
 	newRecorder, err := store.OpenCriticalRecorder(st)
 	if err != nil || newRecorder == recorder {
@@ -179,7 +174,11 @@ func TestDesktopTriggerShutdownWaitsForInFlightReceiptBeforeTeardown(t *testing.
 
 func TestDesktopTriggerStartupGatesDuplicatesAndPanic(t *testing.T) {
 	var calls atomic.Int32
-	tick := func(context.Context) (int, error) { calls.Add(1); return 0, nil }
+	tick := func(ctx context.Context) (int, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
 
 	web := NewApp(nil)
 	web.runRuntime = &RunRuntime{}

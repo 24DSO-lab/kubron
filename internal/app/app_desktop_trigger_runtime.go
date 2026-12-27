@@ -37,8 +37,8 @@ type desktopTriggerRuntime struct {
 // It receives the existing File repositories and services; it has no Runner or dispatch capability.
 func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audit.CriticalRecorder) (*trigger.Worker, error) {
 	if a == nil || graph == nil || graph.Triggers == nil || graph.Plans == nil || graph.Runs == nil ||
-		graph.Identity == nil || graph.Authorization == nil || graph.Coord == nil || recorder == nil ||
-		a.planCatalog == nil || a.planGrantEvaluator == nil {
+		graph.Identity == nil || graph.Authorization == nil || graph.Autonomy == nil || graph.Coord == nil ||
+		recorder == nil || a.auth == nil || a.planCatalog == nil || a.planGrantEvaluator == nil {
 		return nil, trigger.ErrUnavailable
 	}
 	processorID, err := desktopTriggerProcessorPrincipalID()
@@ -64,9 +64,6 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 	targets, err := a.newDesktopAutonomousTargetResolver(graph, recorder)
 	if err != nil {
 		return nil, err
-	}
-	if a.auth == nil {
-		return nil, trigger.ErrUnavailable
 	}
 	catalogVersion, err := a.planCatalog.Version()
 	if err != nil {
