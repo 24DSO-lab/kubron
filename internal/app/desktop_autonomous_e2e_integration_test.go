@@ -547,7 +547,7 @@ func d3WaitRunDenied(t *testing.T, f *d3Fixture, receipt trigger.Receipt) run.Ru
 			return false
 		}
 		switch current.State() {
-		case run.RunBlocked, run.RunFailed, run.RunUnknown, run.RunCancelled, run.RunExpired:
+		case run.RunBlocked, run.RunFailed, run.RunUnknown, run.RunCancelled, run.RunExpired, run.RunInterrupted:
 			return true
 		default:
 			return false
