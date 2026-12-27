@@ -44,7 +44,7 @@ type AutonomousWebFactsDeps struct {
 	DeploymentID     string
 	Clock            func() time.Time
 	// FenceDomain is "organization" for Web and "local" for standalone Desktop.
-	FenceDomain      string
+	FenceDomain string
 }
 
 // AutonomousWebFactsResolver resolves one exact Action for one Source ServicePrincipal. The
