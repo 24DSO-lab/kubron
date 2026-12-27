@@ -101,25 +101,9 @@ func desktopAttemptReservationCommand(req engine.AttemptBudgetRequest, at time.T
 		req.Step.InputDigest != planned.InputDigest || req.Attempt.InputDigest != req.Step.InputDigest {
 		return guardrails.ReservationCommand{}, guardrails.ErrInvalid
 	}
-	effective := p.Payload.Policy.Effective
-	if p.Payload.Policy.Version == plan.PolicyDecisionVersion {
-		matched := false
-		for _, decision := range p.Payload.Policy.ActionDecisions {
-			if decision.Action == planned.Action {
-				if decision.Effective == nil {
-					return guardrails.ReservationCommand{}, guardrails.ErrUnavailable
-				}
-				effective, matched = decision.Effective, true
-				break
-			}
-		}
-		if !matched {
-			return guardrails.ReservationCommand{}, guardrails.ErrUnavailable
-		}
-	}
-	owner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(p.Owner.Kind), OrganizationID: p.Owner.OrganizationID, TeamID: p.Owner.TeamID}
-	if owner.Validate() != nil {
-		return guardrails.ReservationCommand{}, guardrails.ErrInvalid
+	effective, owner, policyRevision, err := desktopAttemptBudgetPolicy(p)
+	if err != nil {
+		return guardrails.ReservationCommand{}, err
 	}
 	target := guardrails.TargetIdentity{
 		ClusterID: p.Payload.Autonomous.Target.ClusterID, APIGroup: p.Payload.Autonomous.Target.APIGroup,
@@ -134,24 +118,11 @@ func desktopAttemptReservationCommand(req engine.AttemptBudgetRequest, at time.T
 	if action.Validate() != nil {
 		return guardrails.ReservationCommand{}, guardrails.ErrInvalid
 	}
-	var policyRevision uint64
 	var charges []guardrails.BudgetCharge
 	for _, rule := range effective.BudgetRules {
 		if rule.Dimension != autonomy.BudgetActionAttempts {
 			continue
 		}
-		if rule.Validate() != nil || rule.Scope.Kind == autonomy.ScopeTargetGroup ||
-			rule.Owner.Kind == autonomy.OwnerTeam && owner.Kind != autonomy.OwnerTeam {
-			return guardrails.ReservationCommand{}, guardrails.ErrUnavailable
-		}
-		revision := rule.PolicyRevision
-		if revision == 0 {
-			revision = rule.ProfileRevision
-		}
-		if revision == 0 || policyRevision != 0 && policyRevision != revision {
-			return guardrails.ReservationCommand{}, guardrails.ErrUnavailable
-		}
-		policyRevision = revision
 		window, err := guardrails.ResolveBudgetWindow(rule, at)
 		if err != nil {
 			return guardrails.ReservationCommand{}, guardrails.ErrUnavailable
@@ -174,24 +145,11 @@ func desktopAttemptReservationKeys(p plan.Plan, runID, stepID, attemptID string)
 		runID == "" || stepID == "" || attemptID == "" || len(p.Payload.Operation.Actions) != 1 {
 		return nil, guardrails.ErrUnavailable
 	}
-	effective := p.Payload.Policy.Effective
+	effective, owner, _, err := desktopAttemptBudgetPolicy(p)
+	if err != nil {
+		return nil, err
+	}
 	planned := p.Payload.Operation.Actions[0]
-	if p.Payload.Policy.Version == plan.PolicyDecisionVersion {
-		matched := false
-		for _, decision := range p.Payload.Policy.ActionDecisions {
-			if decision.Action == planned.Action && decision.Effective != nil {
-				effective, matched = decision.Effective, true
-				break
-			}
-		}
-		if !matched {
-			return nil, guardrails.ErrUnavailable
-		}
-	}
-	owner := autonomy.OwnerScope{Kind: autonomy.OwnerKind(p.Owner.Kind), OrganizationID: p.Owner.OrganizationID, TeamID: p.Owner.TeamID}
-	if owner.Validate() != nil {
-		return nil, guardrails.ErrInvalid
-	}
 	action := autonomy.ActionRef{ID: planned.Action.ID, Version: planned.Action.Version}
 	if action.Validate() != nil {
 		return nil, guardrails.ErrInvalid
@@ -202,9 +160,6 @@ func desktopAttemptReservationKeys(p plan.Plan, runID, stepID, attemptID string)
 	for _, rule := range effective.BudgetRules {
 		if rule.Dimension != autonomy.BudgetActionAttempts {
 			continue
-		}
-		if rule.Validate() != nil || rule.Scope.Kind == autonomy.ScopeTargetGroup {
-			return nil, guardrails.ErrUnavailable
 		}
 		key := base
 		key.Owner, key.BudgetID, key.BudgetRevision, key.Dimension = rule.Owner, rule.ID, rule.Revision, rule.Dimension
@@ -218,4 +173,62 @@ func desktopAttemptReservationKeys(p plan.Plan, runID, stepID, attemptID string)
 		return nil, guardrails.ErrUnavailable
 	}
 	return keys, nil
+}
+
+
+// desktopAttemptBudgetPolicy is the shared provenance validator for reservation and settlement.
+// A reservation cannot be created under rules that settlement would later interpret differently.
+func desktopAttemptBudgetPolicy(p plan.Plan) (*autonomy.EffectiveConstraints, autonomy.OwnerScope, uint64, error) {
+	if p.Validate() != nil || p.Payload.Autonomous == nil || p.Payload.Policy.Effective == nil ||
+		len(p.Payload.Operation.Actions) != 1 {
+		return nil, autonomy.OwnerScope{}, 0, guardrails.ErrUnavailable
+	}
+	planned := p.Payload.Operation.Actions[0]
+	effective := p.Payload.Policy.Effective
+	if p.Payload.Policy.Version == plan.PolicyDecisionVersion {
+		matched := false
+		for _, decision := range p.Payload.Policy.ActionDecisions {
+			if decision.Action != planned.Action {
+				continue
+			}
+			if decision.Effective == nil {
+				return nil, autonomy.OwnerScope{}, 0, guardrails.ErrUnavailable
+			}
+			effective, matched = decision.Effective, true
+			break
+		}
+		if !matched {
+			return nil, autonomy.OwnerScope{}, 0, guardrails.ErrUnavailable
+		}
+	}
+	owner := autonomy.OwnerScope{
+		Kind: autonomy.OwnerKind(p.Owner.Kind), OrganizationID: p.Owner.OrganizationID, TeamID: p.Owner.TeamID,
+	}
+	if owner.Validate() != nil {
+		return nil, autonomy.OwnerScope{}, 0, guardrails.ErrInvalid
+	}
+	var policyRevision uint64
+	rules := 0
+	for _, rule := range effective.BudgetRules {
+		if rule.Dimension != autonomy.BudgetActionAttempts {
+			continue
+		}
+		rules++
+		if rule.Validate() != nil || rule.Scope.Kind == autonomy.ScopeTargetGroup ||
+			rule.Owner.Kind == autonomy.OwnerTeam && owner.Kind != autonomy.OwnerTeam {
+			return nil, autonomy.OwnerScope{}, 0, guardrails.ErrUnavailable
+		}
+		revision := rule.PolicyRevision
+		if revision == 0 {
+			revision = rule.ProfileRevision
+		}
+		if revision == 0 || policyRevision != 0 && policyRevision != revision {
+			return nil, autonomy.OwnerScope{}, 0, guardrails.ErrUnavailable
+		}
+		policyRevision = revision
+	}
+	if rules == 0 {
+		return nil, autonomy.OwnerScope{}, 0, guardrails.ErrUnavailable
+	}
+	return effective, owner, policyRevision, nil
 }
