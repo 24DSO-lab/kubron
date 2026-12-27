@@ -189,6 +189,16 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	if err != nil || completed.State != trigger.ReceiptCompleted || completed.RunID != "run-1" {
 		t.Fatalf("complete durable Plan/Run handoff: %+v %v", completed, err)
 	}
+	// A Run worker may have read the live processing receipt immediately before
+	// the Trigger worker commits the Plan/Run handoff. EvidenceContext must accept
+	// only this same-epoch monotonic completion and return the completed snapshot.
+	completedEvidence, err := ingress.EvidenceContext(ctx, claimed)
+	if err != nil || completedEvidence.Receipt().State != trigger.ReceiptCompleted ||
+		completedEvidence.Receipt().PlanID != "plan-1" || completedEvidence.Receipt().RunID != "run-1" ||
+		completedEvidence.FencingEpoch() != claimed.FencingEpoch {
+		t.Fatalf("EvidenceContext must observe same-epoch completed handoff after processing snapshot: %+v %v",
+			completedEvidence.Receipt(), err)
+	}
 	if _, err := store.Claim(ctx, event.OrganizationID, event.SourceID, event.TriggerID, "other-worker", time.Minute); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("completed receipt must not be reclaimed: %v", err)
 	}
