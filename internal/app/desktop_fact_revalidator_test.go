@@ -211,6 +211,25 @@ type desktopTestRunCommitHook struct {
 	before func()
 }
 
+type desktopCrashAfterProductionHandoff struct {
+	inner   trigger.ReceiptProcessor
+	first   bool
+	handoff trigger.Handoff
+}
+
+func (p *desktopCrashAfterProductionHandoff) ProcessReceipt(ctx context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
+	handoff, err := p.inner.ProcessReceipt(ctx, processing)
+	if err != nil {
+		return trigger.Handoff{}, err
+	}
+	if p.first {
+		p.first = false
+		p.handoff = handoff
+		return trigger.Handoff{}, trigger.ErrUnavailable // simulated process loss after real durable Run commit
+	}
+	return handoff, nil
+}
+
 func (r desktopTestRunCommitHook) CreateRun(ctx context.Context, req run.CreateRunRequest) (run.CreateRunReceipt, error) {
 	if r.before != nil {
 		r.before()
@@ -592,6 +611,50 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 			len(persistedRuns), runReceipt.Run().ID(), err)
 	}
 
+	// Crash recovery uses the production handoff processor and the real File Plan/Run stores.
+	// The wrapper fails only after ProcessReceipt has committed both durable entities; the new
+	// Worker must replay their idempotency keys and then complete the durable receipt.
+	crashEvent := event
+	crashEvent.TriggerID = "commit-fence-crash-after-run"
+	crashEvent.CorrelationID = "commit-fence-crash-correlation"
+	crashHash := sha256.Sum256([]byte("crash-after-run-commit"))
+	crashEvent.PayloadDigest = "sha256:" + hex.EncodeToString(crashHash[:])
+	if _, err := f.pa.graph.Triggers.Accept(context.Background(), crashEvent); err != nil {
+		t.Fatal(err)
+	}
+	productionProcessor, err := phase6handoff.New(newPlanService(f.pa.graph.Plans), autonomousRuns, processorVerifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashingProcessor := &desktopCrashAfterProductionHandoff{inner: productionProcessor, first: true}
+	crashWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: crashingProcessor,
+		WorkerID: "desktop-crash-first", Lease: 100 * time.Millisecond, BatchSize: 10}
+	if _, err := crashWorker.Tick(context.Background()); !errors.Is(err, trigger.ErrUnavailable) {
+		t.Fatalf("simulated crash after real Run commit: %v", err)
+	}
+	crashReceiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, crashEvent.TriggerID)
+	crashReceipt, err := f.pa.graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, crashReceiptID)
+	if err != nil || crashReceipt.State != trigger.ReceiptProcessing {
+		t.Fatalf("receipt should remain incomplete after simulated process crash: %+v %v", crashReceipt, err)
+	}
+	time.Sleep(150 * time.Millisecond) // let the actual File store lease expire before a distinct Worker retries
+	recoveryWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: productionProcessor,
+		WorkerID: "desktop-crash-recovery", Lease: 100 * time.Millisecond, BatchSize: 10}
+	if processed, err := recoveryWorker.Tick(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("production handoff recovery = (%d, %v)", processed, err)
+	}
+	recoveredCrash, err := f.pa.graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, crashReceiptID)
+	if err != nil || recoveredCrash.State != trigger.ReceiptCompleted || recoveredCrash.PlanID != crashingProcessor.handoff.PlanID ||
+		recoveredCrash.RunID != crashingProcessor.handoff.RunID {
+		t.Fatalf("recovery did not complete receipt with the original real Plan/Run IDs: %+v first=%+v err=%v",
+			recoveredCrash, crashingProcessor.handoff, err)
+	}
+	allRuns, _, err := f.pa.graph.Runs.ListRuns(context.Background(), run.OwnerScope{Kind: plan.OwnerOrganization,
+		OrganizationID: target.LocalOrgID}, run.RunFilter{}, run.PageCursor{}, 10)
+	if err != nil || len(allRuns) != 2 {
+		t.Fatalf("crash retry created a duplicate Run: count=%d err=%v", len(allRuns), err)
+	}
+
 	// A second receipt commits a real Plan. Revoking its grant immediately before the real Run
 	// File repository commit must fail closed and leave no Run or idempotency record.
 	secondEvent := event
@@ -691,14 +754,114 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		t.Fatalf("failed Plan commit left a durable idempotency/Plan record: %v", err)
 	}
 
+	// Processing Grant expiry is checked at the real Plan persistence boundary too. The
+	// service sees the Grant while it is active; the repository hook advances the evaluator
+	// clock before File Store's transaction-bound validator runs.
+	authNow = time.Now().UTC()
+	_, err = a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1",
+		authNow.Add(time.Hour).Format(time.RFC3339), "processing-grant-plan-expiry-boundary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planExpiryEvent := event
+	planExpiryEvent.TriggerID = "commit-fence-plan-expired-receipt"
+	planExpiryEvent.CorrelationID = "commit-fence-plan-expired-correlation"
+	planExpiryHash := sha256.Sum256([]byte("plan-expired-boundary"))
+	planExpiryEvent.PayloadDigest = "sha256:" + hex.EncodeToString(planExpiryHash[:])
+	if _, err := f.pa.graph.Triggers.Accept(context.Background(), planExpiryEvent); err != nil {
+		t.Fatal(err)
+	}
+	planExpiryReceipt, err := f.pa.graph.Triggers.Claim(context.Background(), target.LocalOrgID, source.ID,
+		planExpiryEvent.TriggerID, "commit-fence-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planExpiryProcessing, err := ingress.ProcessingContext(context.Background(), planExpiryReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredPlanRepository := desktopTestPlanCommitHook{AutonomousCommitRepository: f.pa.graph.Plans, before: func() {
+		authNow = time.Now().UTC().Add(2 * time.Hour)
+	}}
+	if _, err := newPlanService(expiredPlanRepository).CreateAutonomousPlan(context.Background(), plan.AutonomousPlanCommand{
+		Owner: owner, Processing: planExpiryProcessing, Processor: processor,
+	}); err == nil {
+		t.Fatal("real Plan commit accepted an expired Processing Grant")
+	}
+	planExpiryCommitHash := sha256.Sum256([]byte(owner.OrganizationID + "\x00\x00" + planExpiryReceipt.ID))
+	planExpiryCommitKey := "acm-" + hex.EncodeToString(planExpiryCommitHash[:16])
+	if _, err := f.pa.graph.Plans.GetCommitByIdempotency(context.Background(), owner, planExpiryCommitKey); !errors.Is(err, plan.ErrNotFound) {
+		t.Fatalf("expired Plan commit left a durable idempotency/Plan record: %v", err)
+	}
+
+	// Processing Grant expiry is exercised at the real Run persistence boundary as well. The
+	// service preflight sees a live Grant; the repository hook advances the evaluator clock before
+	// File Store's transaction-bound validator runs.
+	authNow = time.Now().UTC()
+	currentGrant, err = a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1",
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "processing-grant-run-expiry-boundary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiryEvent := event
+	expiryEvent.TriggerID = "commit-fence-run-expired-receipt"
+	expiryEvent.CorrelationID = "commit-fence-run-expired-correlation"
+	expiryHash := sha256.Sum256([]byte("run-expired-boundary"))
+	expiryEvent.PayloadDigest = "sha256:" + hex.EncodeToString(expiryHash[:])
+	if _, err := f.pa.graph.Triggers.Accept(context.Background(), expiryEvent); err != nil {
+		t.Fatal(err)
+	}
+	expiryReceipt, err := f.pa.graph.Triggers.Claim(context.Background(), target.LocalOrgID, source.ID,
+		expiryEvent.TriggerID, "commit-fence-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiryProcessing, err := ingress.ProcessingContext(context.Background(), expiryReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiryPlan, err := newPlanService(f.pa.graph.Plans).CreateAutonomousPlan(context.Background(), plan.AutonomousPlanCommand{
+		Owner: owner, Processing: expiryProcessing, Processor: processor,
+	})
+	if err != nil {
+		t.Fatalf("Plan before Run Grant expiry: %v", err)
+	}
+	expiryDigest, err := trigger.ReceiptDigest(expiryReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredRunRepository := desktopTestRunCommitHook{RunRepository: f.pa.graph.Runs, before: func() {
+		authNow = time.Now().UTC().Add(2 * time.Hour)
+	}}
+	expiredRuns, err := run.NewAutonomousRunService(run.AutonomousRunServiceDeps{
+		Plans: f.pa.graph.Plans, Actions: runActionCatalogValidator{catalog: a.planCatalog}, Runs: expiredRunRepository,
+		Verifier: processorVerifier, ProcessingAuthorization: evaluator,
+		ProcessorPrincipals: map[string]string{target.LocalOrgID: principal.ID}, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := expiredRuns.CreateAutonomousRun(context.Background(), run.AutonomousRunCommand{
+		Owner:  run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID},
+		PlanID: expiryPlan.ID, PlanDigest: run.Digest(expiryPlan.Digest), Processor: processor,
+		ReceiptID: expiryReceipt.ID, ReceiptDigest: expiryDigest, FencingEpoch: expiryReceipt.FencingEpoch,
+		IdempotencyKey: run.IdempotencyKey(phase6handoff.RunIdempotencyKey(target.LocalOrgID, expiryReceipt.ID)),
+	}); err == nil {
+		t.Fatal("real Run commit accepted an expired Processing Grant")
+	}
+
 	checkBoth(true)
 
+	authNow = time.Now().UTC()
 	expiresAt := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
 	expiring, err := a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1", expiresAt.Format(time.RFC3339), "processing-grant-expiring")
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected.Grants = []plan.AuthorizationRevision{{ID: expiring.ID, Revision: expiring.Revision}}
+	expected.Grants = []plan.AuthorizationRevision{
+		{ID: currentGrant.ID, Revision: currentGrant.Revision},
+		{ID: expiring.ID, Revision: expiring.Revision},
+	}
 	planRecord.Payload.Autonomous.ProcessingAuthorization = expected
 	runBinding.ProcessingAuthorization = expected
 	checkBoth(false)
