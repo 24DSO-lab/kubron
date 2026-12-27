@@ -881,3 +881,38 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 
 var _ planidentity.PlanConnectionManager = (*d3PlanManager)(nil)
 var _ scale.PlanBoundK8sClientGetter = (*planidentity.ClientProvider)(nil)
+
+
+func TestDesktopAutonomousEvidenceProductionCompositionUsesTrustedFileGraph(t *testing.T) {
+	f := newD3Fixture(t)
+	ctx := context.Background()
+	processor, err := f.identities.Create(ctx, identity.CreateRequest{
+		Actor: f.actor, Kind: identity.PrincipalService, OrgID: target.LocalOrgID,
+		DisplayName: "desktop-d3-autonomous-processor", MutationID: "d3-autonomous-processor-create",
+	})
+	if err != nil {
+		t.Fatalf("create Organization-owned Autonomous processor principal: %v", err)
+	}
+	outcomes, ok := f.app.criticalAudit.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("Critical Audit recorder does not expose authoritative outcomes")
+	}
+	if err := verifyDesktopTriggerProcessorPrincipal(ctx, f.identities, outcomes, processor.Ref.ID); err != nil {
+		t.Fatalf("verify audited Autonomous processor principal: %v", err)
+	}
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, processor.Ref.ID)
+
+	server, _, _, registry, _ := d3ManagerAndRegistry(t, f, func() bool { return true })
+	defer server.Close()
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	evidence, err := f.app.newDesktopAutonomousEvidence(graph, f.app.criticalAudit, registry.Preflight())
+	if err != nil {
+		t.Fatalf("compose production Desktop Autonomous evidence from the File graph and typed Scale preflight: %v", err)
+	}
+	if evidence == nil {
+		t.Fatal("production Desktop Autonomous evidence composition returned nil")
+	}
+	if _, err := f.app.newDesktopAutonomousEvidence(graph, f.app.criticalAudit, nil); err == nil {
+		t.Fatal("production evidence composition accepted a missing typed Scale preflight")
+	}
+}
