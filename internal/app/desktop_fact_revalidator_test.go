@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,9 +23,11 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 // revalFixture is the production Desktop composition (real File graph, real auth service, real Target,
@@ -157,7 +160,31 @@ func (f *revalFixture) rebuild() {
 	})
 }
 
-func TestDesktopPlanAndRunCommitAuthorizationRecheckProcessingGrant(t *testing.T) {
+type desktopTestTriggerAuthorizer struct{}
+
+func (desktopTestTriggerAuthorizer) AuthorizeTriggerSourceMutation(context.Context, identity.ActorRef, string, string) error {
+	return nil
+}
+
+type desktopTestProcessingVerifier struct{ facts run.AutonomousProcessingFacts }
+
+func (v desktopTestProcessingVerifier) VerifyProcessing(context.Context, run.OwnerScope, string) (run.AutonomousProcessingFacts, error) {
+	return v.facts, nil
+}
+
+type desktopTestExactTarget struct{ target trigger.ExactTarget }
+
+func (r desktopTestExactTarget) ResolveFresh(context.Context, trigger.ProcessingContext) (trigger.ExactTarget, error) {
+	return r.target, nil
+}
+
+type desktopTestScheduledRevalidator struct{}
+
+func (desktopTestScheduledRevalidator) ValidateScheduledForExecution(context.Context, plan.OwnerScope, plan.Plan) error {
+	return nil
+}
+
+func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	f := newRevalFixture(t)
 	a := f.pa.app
 	recorder, err := store.OpenCriticalRecorder(store.NewFile(f.root))
@@ -188,6 +215,43 @@ func TestDesktopPlanAndRunCommitAuthorizationRecheckProcessingGrant(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := f.pa.graph.OpenTriggers(recorder); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	principalRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principal.ID, OrgID: target.LocalOrgID}
+	source := trigger.Source{ID: "commit-fence-source", OrganizationID: target.LocalOrgID, SourceType: "webhook",
+		Principal: principalRef, KeyID: "commit-fence-key", PublicKey: make([]byte, ed25519.PublicKeySize),
+		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
+		Mappings: map[string][]trigger.ActionCandidate{"deployment.changed@1": {{CatalogID: "incident.open", Version: 1,
+			OperationID: "incident.investigate", OperationVersion: 1, InputTemplate: json.RawMessage(`{}`)}}},
+		TargetBindings: map[string]trigger.TargetBinding{"target-ref": {SnapshotRef: f.snapshotRef}},
+		MaxEventAge:    time.Hour, RateLimitPerMinute: 10, State: trigger.SourceEnabled, Revision: 1,
+		CreatedAt: now, UpdatedAt: now, MutationID: "commit-fence-source-create", LastAuditEventID: "commit-fence-source-audit"}
+	manager := trigger.RegistryManager{Authorizer: desktopTestTriggerAuthorizer{}, Repository: f.pa.graph.Triggers, Audit: recorder}
+	if _, err := manager.Put(context.Background(), source, 0, identity.ActorRef{Kind: identity.ActorUser, ID: f.user.ID},
+		source.MutationID, source.LastAuditEventID); err != nil {
+		t.Fatal(err)
+	}
+	payloadHash := sha256.Sum256([]byte("payload"))
+	event := trigger.Trigger{SourceID: source.ID, SourceType: source.SourceType, OrganizationID: source.OrganizationID,
+		TriggerID: "commit-fence-receipt", EventType: "deployment.changed", EventVersion: "1", ObservedAt: now,
+		TargetReference: trigger.TargetReference{Reference: "target-ref"}, CorrelationID: "commit-fence-correlation",
+		PayloadDigest:  "sha256:" + hex.EncodeToString(payloadHash[:]),
+		SourceRevision: source.Revision, KeyID: source.KeyID, AuthenticatedAt: now}
+	receipt, err := f.pa.graph.Triggers.Accept(context.Background(), event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err = f.pa.graph.Triggers.Claim(context.Background(), target.LocalOrgID, source.ID, event.TriggerID, "commit-fence-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingress := &trigger.Ingress{Registry: f.pa.graph.Triggers, Inbox: f.pa.graph.Triggers}
+	processing, err := ingress.ProcessingContext(context.Background(), receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	grant, err := a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1",
 		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "processing-grant-active")
 	if err != nil {
@@ -198,21 +262,62 @@ func TestDesktopPlanAndRunCommitAuthorizationRecheckProcessingGrant(t *testing.T
 		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
 		PrincipalRevision: principal.Revision, Grants: []plan.AuthorizationRevision{{ID: grant.ID, Revision: grant.Revision}},
 	}
-	check := func() error {
-		return f.pa.graph.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
-			return validateDesktopProcessingAuthorization(ctx, evaluator, processor, target.LocalOrgID,
-				authorization.TargetRef{ClusterID: "c1"}, expected)
+	targetFacts := trigger.ExactTarget{SnapshotRef: f.snapshotRef, ClusterID: "c1", APIVersion: "v1", Kind: "Pod",
+		Resource: "pods", Namespace: "default", Name: "api", UID: "pod-uid-reval"}
+	receiptDigest, err := trigger.ReceiptDigest(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := run.AutonomousProcessingFacts{Owner: run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID},
+		TriggerID: receipt.TriggerID, SourceID: receipt.SourceID, SourceType: receipt.SourceType, SourceEnabled: true,
+		SourceRevision: receipt.SourceRevision, MappingDigest: processing.MappingDigest(), ReceiptID: receipt.ID,
+		ReceiptDigest: receiptDigest, ReceiptState: string(trigger.ReceiptProcessing), FencingEpoch: receipt.FencingEpoch,
+		Processor: processor, ProcessorAuthorized: true}
+	resolve := desktopTestExactTarget{target: targetFacts}
+	planRecord := f.plan
+	planRecord.Payload.Autonomous = &plan.AutonomousProvenance{
+		SchemaVersion: plan.AutonomousProvenanceVersion,
+		Source: plan.SourceProvenance{ID: receipt.SourceID, Type: receipt.SourceType, OrganizationID: receipt.OrganizationID,
+			Revision: receipt.SourceRevision, MappingDigest: processing.MappingDigest()},
+		Trigger: plan.TriggerProvenance{ID: receipt.TriggerID, EventType: receipt.EventType, EventVersion: 1,
+			ObservedAt: receipt.ObservedAt, CorrelationID: receipt.CorrelationID, PayloadDigest: receipt.PayloadDigest},
+		SourcePrincipal: processor, ProcessorPrincipal: processor,
+		Receipt: plan.ReceiptProvenance{ID: receipt.ID, Digest: receiptDigest, State: string(trigger.ReceiptProcessing), FencingEpoch: receipt.FencingEpoch},
+		Target: autonomy.TargetRef{ClusterID: targetFacts.ClusterID, APIVersion: targetFacts.APIVersion, Kind: targetFacts.Kind,
+			APIResource: targetFacts.Resource, Namespace: targetFacts.Namespace, Name: targetFacts.Name, UID: targetFacts.UID},
+		ProcessingAuthorization: expected,
+	}
+	planRecord.Payload.Provenance.TriggerKind = plan.TriggerKindAutonomous
+	planRecord.Payload.Provenance.TriggerRef = receipt.TriggerID
+	planRecord.Payload.Autonomous.ProcessingAuthorization = expected
+	planValidator := desktopAutonomousPlanCommitValidator{verifier: desktopTestProcessingVerifier{facts}, targets: resolve, authorization: evaluator}
+	runBinding := &run.AutonomousRunBinding{SourceID: receipt.SourceID, SourceRevision: receipt.SourceRevision,
+		MappingDigest: processing.MappingDigest(), ReceiptID: receipt.ID, ReceiptDigest: receiptDigest,
+		FencingEpoch: receipt.FencingEpoch, Processor: processor, ProcessingAuthorization: expected}
+	runValidator := desktopAutonomousRunCommitValidator{verifier: desktopTestProcessingVerifier{facts}, targets: resolve,
+		authorization: evaluator, ingress: ingress, receipts: f.pa.graph.Triggers, revalidator: desktopTestScheduledRevalidator{}}
+	checkBoth := func(wantErr bool) {
+		t.Helper()
+		planErr := f.pa.graph.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+			return planValidator.ValidateAutonomousPlan(ctx, plan.AutonomousCommitRequest{
+				CommitRequest: plan.CommitRequest{Plan: planRecord}, Processing: processing, Processor: processor,
+			})
 		})
+		if (planErr != nil) != wantErr {
+			t.Fatalf("Plan commit validator error = %v, wantErr=%t", planErr, wantErr)
+		}
+		runErr := f.pa.graph.Coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+			return runValidator.ValidateAutonomousRun(ctx, run.CreateRunRequest{Plan: planRecord, Autonomous: runBinding})
+		})
+		if (runErr != nil) != wantErr {
+			t.Fatalf("Run commit validator error = %v, wantErr=%t", runErr, wantErr)
+		}
 	}
-	if err := check(); err != nil {
-		t.Fatalf("current Processing Grant should authorize Plan/Run commit: %v", err)
-	}
+	checkBoth(false)
 	if _, err := a.RevokeDesktopTriggerProcessingGrant(grant.ID, grant.Revision, "processing-grant-revoke"); err != nil {
 		t.Fatal(err)
 	}
-	if err := check(); err == nil {
-		t.Fatal("revoked or revision-changed Processing Grant authorized a commit")
-	}
+	checkBoth(true)
 
 	expiresAt := time.Now().UTC().Add(4 * time.Second).Truncate(time.Second)
 	expiring, err := a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1", expiresAt.Format(time.RFC3339), "processing-grant-expiring")
@@ -220,13 +325,11 @@ func TestDesktopPlanAndRunCommitAuthorizationRecheckProcessingGrant(t *testing.T
 		t.Fatal(err)
 	}
 	expected.Grants = []plan.AuthorizationRevision{{ID: expiring.ID, Revision: expiring.Revision}}
-	if err := check(); err != nil {
-		t.Fatalf("unexpired Processing Grant should authorize a commit: %v", err)
-	}
+	planRecord.Payload.Autonomous.ProcessingAuthorization = expected
+	runBinding.ProcessingAuthorization = expected
+	checkBoth(false)
 	time.Sleep(time.Until(expiresAt) + 25*time.Millisecond)
-	if err := check(); err == nil {
-		t.Fatal("expired Processing Grant authorized a commit")
-	}
+	checkBoth(true)
 }
 
 func TestDesktopAutonomousLocalPermissionIsRevalidated(t *testing.T) {
