@@ -315,7 +315,7 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 	f := newD3Fixture(t)
 	d3EnableAutonomousScalePolicy(t, f)
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
-	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
+	server, _, state := newD3KubeAPI(t, recorder.actionConfirmed.Load)
 	defer server.Close()
 	privateKey, ingress, source, processor, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
@@ -456,6 +456,9 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	// Desktop application, including Plan, Run, Trigger, Budget, controls and Critical Audit.
 	graph = d3ReopenApplication(t, f, recorder)
 	time.Sleep(5100 * time.Millisecond) // let the abandoned five-second lease expire
+	// Rebuild the Plan-bound Kubernetes Client Provider and typed adapter from the reopened app.
+	client := d3KubeClientForServer(t, server.URL)
+	manager, registry, adapter := d3ManagerAndRegistryForClient(t, f, client, recorder.actionConfirmed.Load)
 	recoveredWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
 	if err != nil {
 		t.Fatalf("compose replacement production Trigger worker: %v", err)
