@@ -170,7 +170,7 @@ func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing
 	now := time.Now().UTC()
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	completed := trigger.Receipt{
-		ID: "receipt-1", OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
+		ID: trigger.ReceiptID("org-1", "source-1", "trigger-1"), OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
 		PayloadDigest: digest, SourceType: "webhook", KeyID: "key-1",
 		SourceRevision: 1, MappingDigest: digest,
 		SourcePrincipal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
@@ -210,6 +210,17 @@ func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing
 		reader.reads != 2 || reader.checks != 2 {
 		t.Fatalf("expected second consistent completed snapshot, receipt=%+v facts=%+v reads=%d checks=%d",
 			gotReceipt, gotFacts, reader.reads, reader.checks)
+	}
+
+	mismatched := &desktopReceiptEvidenceSequence{
+		receipts: []trigger.Receipt{processing, processing, processing},
+		facts: []run.AutonomousProcessingFacts{facts, facts, facts},
+	}
+	if _, _, err := readConsistentDesktopReceiptEvidence(
+		context.Background(), mismatched, owner, completed.ID, committed, completed.RunID, now,
+	); !errors.Is(err, run.ErrForbidden) || mismatched.reads != 3 || mismatched.checks != 3 {
+		t.Fatalf("persistent receipt/facts mismatch was not bounded and denied: err=%v reads=%d checks=%d",
+			err, mismatched.reads, mismatched.checks)
 	}
 }
 
