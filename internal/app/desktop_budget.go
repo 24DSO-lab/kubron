@@ -184,7 +184,6 @@ func desktopAttemptReservationKeys(p plan.Plan, runID, stepID, attemptID string)
 	return keys, nil
 }
 
-
 // desktopAttemptBudgetPolicy is the shared provenance validator for reservation and settlement.
 // A reservation cannot be created under rules that settlement would later interpret differently.
 func desktopAttemptBudgetPolicy(p plan.Plan) (*autonomy.EffectiveConstraints, autonomy.OwnerScope, uint64, error) {
