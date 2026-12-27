@@ -575,11 +575,7 @@ users:
 		app: a, user: user, actor: actor, identities: ids, broker: broker,
 		grantService: grantService, grant: grant, principal: principal, binding: binding,
 		group: group, snapshot: snapshot, committed: committed, runID: runID}
-	t.Cleanup(func() {
-		if f.app != nil {
-			f.app.shutdown(context.Background())
-		}
-	})
+
 	return f
 }
 
