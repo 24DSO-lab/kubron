@@ -445,6 +445,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 
 type d3MismatchedHandoffProcessor struct {
 	inner trigger.ReceiptProcessor
+	field string
 }
 
 func (p d3MismatchedHandoffProcessor) ProcessReceipt(ctx context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
@@ -452,7 +453,14 @@ func (p d3MismatchedHandoffProcessor) ProcessReceipt(ctx context.Context, proces
 	if err != nil {
 		return handoff, err
 	}
-	handoff.PlanID = "substituted-plan"
+	switch p.field {
+	case "plan_id":
+		handoff.PlanID = "substituted-plan"
+	case "plan_digest":
+		handoff.PlanDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+	case "run_id":
+		handoff.RunID = "substituted-run"
+	}
 	return handoff, nil
 }
 
@@ -557,6 +565,7 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 	cases := []struct {
 		name          string
 		afterHandoff  bool
+		handoffMismatch string
 		mutateBefore  func(*testing.T, *d3Fixture, *d3KubeAPI, trigger.Source, identity.Identity, authorization.Grant, authorization.LocalPermissionGrant)
 		mutateAfter   func(*testing.T, *d3Fixture, *d3KubeAPI, *trigger.Receipt)
 	}{
@@ -621,6 +630,9 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 			state.replicas.Store(4)
 			state.resourceVersion.Add(1)
 		}},
+		{name: "receipt Plan ID conflict", afterHandoff: true, handoffMismatch: "plan_id"},
+		{name: "receipt Plan digest conflict", afterHandoff: true, handoffMismatch: "plan_digest"},
+		{name: "receipt Run ID conflict", afterHandoff: true, handoffMismatch: "run_id"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -634,6 +646,9 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 				t.Fatalf("accept signed Trigger: %v", err)
 			}
 			worker := d3RunWorkerForTrigger(t, f, recorder)
+			if tc.handoffMismatch != "" {
+				worker.Processor = d3MismatchedHandoffProcessor{inner: worker.Processor, field: tc.handoffMismatch}
+			}
 			if tc.mutateBefore != nil {
 				tc.mutateBefore(t, f, state, source, processor, processingGrant, localPermission)
 			}
