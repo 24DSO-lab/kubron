@@ -170,7 +170,7 @@ func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing
 	now := time.Now().UTC()
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	completed := trigger.Receipt{
-		OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
+		ID: "receipt-1", OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
 		PayloadDigest: digest, SourceType: "webhook", KeyID: "key-1",
 		SourceRevision: 1, MappingDigest: digest,
 		SourcePrincipal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
