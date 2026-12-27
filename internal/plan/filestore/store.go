@@ -332,9 +332,9 @@ func (s *Store) SetAutonomousCommitValidator(validator interface {
 // CommitPlan journals the Plan and idempotency record together. It deliberately refuses
 // Autonomous writes until a production validator has been composed.
 func (s *Store) CommitAutonomousPlan(ctx context.Context, req plan.AutonomousCommitRequest) (plan.CommitReceipt, error) {
-	if s == nil || req.CommitRequest.Plan.Validate() != nil ||
-		req.CommitRequest.Plan.Payload.Autonomous == nil ||
-		req.CommitRequest.Plan.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous {
+	if s == nil || req.Plan.Validate() != nil ||
+		req.Plan.Payload.Autonomous == nil ||
+		req.Plan.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous {
 		return plan.CommitReceipt{}, plan.ErrInvalid
 	}
 	var out plan.CommitReceipt
