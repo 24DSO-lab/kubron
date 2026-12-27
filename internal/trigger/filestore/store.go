@@ -710,9 +710,11 @@ func (s *Store) Claim(ctx context.Context, orgID, sourceID, triggerID, worker st
 			return readErr
 		}
 		r := entry.Receipt
-		if err := s.sourceMatchesReceipt(locked, r); err != nil {
-			return err
-		}
+		// Claim is the durable fencing boundary, not the authorization decision. A
+		// disabled/revoked/changed Source must still be claimable so the worker can
+		// record a terminal rejection under this epoch instead of leaving it pending
+		// forever. ProcessingContext performs the authoritative Source check before
+		// any Plan/Run operation.
 		now := s.now().UTC()
 		if r.State != trigger.ReceiptAccepted &&
 			!(r.State == trigger.ReceiptProcessing && !r.LeaseUntil.After(now)) {
@@ -766,8 +768,10 @@ func (s *Store) finish(ctx context.Context, orgID, sourceID, triggerID, worker s
 			return readErr
 		}
 		r := entry.Receipt
-		if err := s.sourceMatchesReceipt(locked, r); err != nil {
-			return err
+		if state == trigger.ReceiptCompleted {
+			if err := s.sourceMatchesReceipt(locked, r); err != nil {
+				return err
+			}
 		}
 		if r.State == state {
 			if state == trigger.ReceiptCompleted && r.PlanID == planID && r.PlanDigest == planDigest && r.RunID == runID ||

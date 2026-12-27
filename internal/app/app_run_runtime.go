@@ -165,6 +165,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	}
 	a.runRuntime = rt
 	slog.Info("run engine workers started", "worker", rt.WorkerID(), "allowed_actions", rt.AllowedActions())
+	a.startDesktopTriggerRuntime(graph, recorder)
 }
 
 // stopRunRuntime stops the workers. It is idempotent and safe when they never started.

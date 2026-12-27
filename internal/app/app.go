@@ -27,7 +27,8 @@ type App struct {
 	// ── Принадлежат только корневому экземпляру: вид их не получает ───────────────────────────────────────────
 	fileProcessLock  interface{ Close() error }
 	fileOwnershipErr error
-	runRuntime       *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
+	runRuntime       *RunRuntime            // Desktop Run Engine workers; owned by the process, not by a window
+	triggerRuntime   *desktopTriggerRuntime // local Trigger receipt processor; owned by the process, not by a window
 	scheduleCancel   context.CancelFunc
 	scheduleDone     chan struct{}
 
@@ -103,7 +104,8 @@ func (a *App) shutdown(_ context.Context) {
 	a.CancelSSOLogin()
 	a.pfMgr.StopAll()
 	a.stopScheduleRuntime()
-	a.stopRunRuntime() // before the repositories and the data-root lock go away
+	a.stopDesktopTriggerRuntime() // stop new Run handoffs before draining the Run Engine
+	a.stopRunRuntime()            // before the repositories and the data-root lock go away
 	if graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store }); ok {
 		if graph := graphStore.Phase3Graph(); graph != nil {
 			if err := graph.Close(); err != nil {
