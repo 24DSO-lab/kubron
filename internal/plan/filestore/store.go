@@ -309,6 +309,7 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 	}
 	return err
 }
+
 // SetAutonomousCommitValidator installs the mandatory transaction-fenced proof for
 // trigger-backed Plan commits. It is a startup-only dependency; absence denies Autonomous.
 func (s *Store) SetAutonomousCommitValidator(validator interface {
