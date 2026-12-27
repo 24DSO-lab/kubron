@@ -97,7 +97,7 @@ type desktopDispatchBoundaryTrust struct {
 
 var _ runfile.DispatchTrust = desktopDispatchBoundaryTrust{}
 
-func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, _ time.Time, stopped bool) (runDomain.DispatchEvidence, error) {
+func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, committedStep runDomain.Step, _ time.Time, stopped bool) (runDomain.DispatchEvidence, error) {
 	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil || r.revalidator == nil ||
 		r.identities == nil || !r.graph.Coord.Held(ctx) || ctx.Err() != nil ||
 		cmd.Autonomous || cmd.Facts.DeploymentID != r.deploymentID {
@@ -127,7 +127,7 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	if matches != 1 {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
-	identity, err := desktopDispatchIdentityForStep(ctx, r.graph.Runs, p, cmd)
+	identity, err := desktopDispatchIdentityForStep(committedStep, p, cmd)
 	if err != nil {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
@@ -162,22 +162,10 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	return runDomain.DispatchEvidence{ControlsProof: proof, OrganizationFence: fence}, nil
 }
 
-type desktopDispatchStepReader interface {
-	GetStep(context.Context, runDomain.OwnerScope, runDomain.StepID) (runDomain.Step, error)
-}
-
-// desktopDispatchIdentityForStep independently binds the dispatch to the immutable Run
-// manifest entry. The Plan's cluster identity alone is insufficient: the Step's exact
-// binding reference is part of the committed execution identity.
-func desktopDispatchIdentityForStep(ctx context.Context, steps desktopDispatchStepReader, p plan.Plan,
-	cmd runDomain.DispatchBoundaryCommand) (plan.IdentityBinding, error) {
-	if ctx == nil || ctx.Err() != nil || steps == nil || !p.Owner.Equal(cmd.Owner) ||
-		cmd.RunID == "" || cmd.StepID == "" || cmd.Facts.ActionID == "" ||
-		cmd.Facts.ActionVersion == 0 || cmd.Facts.Cluster == "" {
-		return plan.IdentityBinding{}, runDomain.ErrDispatchDenied
-	}
-	step, err := steps.GetStep(ctx, cmd.Owner, cmd.StepID)
-	if err != nil || !step.Owner().Equal(cmd.Owner) || step.RunID() != cmd.RunID ||
+// desktopDispatchIdentityForStep binds dispatch to the immutable Run manifest entry
+// already read by the atomic repository while holding its Run/Step transaction lock.
+func desktopDispatchIdentityForStep(step runDomain.Step, p plan.Plan, cmd runDomain.DispatchBoundaryCommand) (plan.IdentityBinding, error) {
+	if !step.Owner().Equal(cmd.Owner) || step.RunID() != cmd.RunID ||
 		step.ActionID() != cmd.Facts.ActionID || step.ActionVersion() != cmd.Facts.ActionVersion ||
 		step.ClusterID() != cmd.Facts.Cluster || step.IdentityBindingRef() == "" {
 		return plan.IdentityBinding{}, runDomain.ErrDispatchDenied
@@ -188,7 +176,6 @@ func desktopDispatchIdentityForStep(ctx context.Context, steps desktopDispatchSt
 	}
 	return identity, nil
 }
-
 func desktopIdentityForStep(p plan.Plan, clusterID, bindingRef string) (plan.IdentityBinding, error) {
 	var found plan.IdentityBinding
 	matches := 0
