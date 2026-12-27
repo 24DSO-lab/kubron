@@ -662,6 +662,25 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 			state.replicas.Store(4)
 			state.resourceVersion.Add(1)
 		}},
+		{name: "changed Source MappingDigest after Plan commit", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
+			graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+			source, err := graph.Triggers.GetSourceByKeyID(context.Background(), target.LocalOrgID, d3AutonomousKeyID)
+			if err != nil {
+				t.Fatalf("read Source for post-commit mutation: %v", err)
+			}
+			d3UpdateTriggerSource(t, f, source, func(next *trigger.Source) {
+				next.Mappings["deployment.changed@1"][0].InputTemplate = json.RawMessage(`{"expectedReplicas":2,"replicas":4}`)
+			})
+		}},
+		{name: "changed Target UID after Plan commit", afterHandoff: true, mutateAfter: func(t *testing.T, _ *d3Fixture, state *d3KubeAPI, _ *trigger.Receipt) {
+			state.targetUID.Store("replacement-deployment-uid")
+		}},
+		{name: "changed Source principal revision after Plan commit", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
+			if _, err := f.identities.UpdateDisplayName(context.Background(), f.actor, f.principal.Ref,
+				f.principal.Revision, "desktop-d3-source-revised"); err != nil {
+				t.Fatalf("change Source principal revision: %v", err)
+			}
+		}},
 		{name: "receipt Plan ID conflict", afterHandoff: true, handoffMismatch: "plan_id"},
 		{name: "receipt Plan digest conflict", afterHandoff: true, handoffMismatch: "plan_digest"},
 		{name: "receipt Run ID conflict", afterHandoff: true, handoffMismatch: "run_id"},
