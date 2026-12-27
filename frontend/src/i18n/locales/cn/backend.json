@@ -1572,5 +1572,10 @@
   "orchestrationInvalid": "编排契约无效",
   "orchestrationIdempotencyConflict": "编排幂等性冲突",
   "orchestrationLeaseFenced": "协调器租约已失效",
-  "orchestrationChildPlanNotPrepared": "子计划尚未准备好"
+  "orchestrationChildPlanNotPrepared": "子计划尚未准备好",
+  "processorIdentityChangedOrInactive": "处理器身份已更改或未激活",
+  "processorIdentityAuditIsUnconfirmed": "处理器身份审计尚未确认",
+  "localPermissionGrantChangedOrExpired": "本地权限已更改或已过期",
+  "localPermissionClusterOwnershipChanged": "本地权限对应的集群所有权已更改",
+  "localPermissionAuditIsUnconfirmed": "本地权限审计尚未确认"
 }
