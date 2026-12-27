@@ -121,7 +121,7 @@ func (c *Catalog) ActionFactsForIDs(operationID, actionID string) (ActionFacts, 
 	if !found {
 		return ActionFacts{}, ErrNotFound
 	}
-	action := c.actions[actionRef]
+	action := cloneAction(c.actions[actionRef])
 	return ActionFacts{
 		Historical: c.historical, Operation: opRef, Action: actionRef,
 		Execution: action.Execution, Risk: action.Risk, RequiredCapabilities: actionCapabilities(action),
