@@ -68,6 +68,9 @@ type AutonomousServiceDeps struct {
 	ProcessorPrincipals     map[string]string
 	Audit                   CriticalAudit
 	Clock                   ServiceClock
+	// FenceDomain selects the backend's authoritative revision fence. Web defaults to
+	// "organization"; standalone Desktop must explicitly select "local".
+	FenceDomain             string
 }
 
 // AutonomousService creates Autonomous Plans through the same Draft → Commit pipeline as
@@ -81,6 +84,7 @@ type AutonomousService struct {
 	targets             trigger.TargetResolver
 	processingAuthz     authorization.Evaluator
 	processorPrincipals map[string]string
+	fenceDomain         string
 }
 
 func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
@@ -89,6 +93,12 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 	}
 	if d.Clock == nil {
 		d.Clock = time.Now
+	}
+	if d.FenceDomain == "" {
+		d.FenceDomain = "organization"
+	}
+	if d.FenceDomain != "organization" && d.FenceDomain != "local" {
+		return nil, invalid("autonomous_service_fence_domain")
 	}
 	// access is intentionally nil: the interactive Authorizer is never consulted. Authority comes
 	// from the verified processing context, the configured Organization processor and its explicit
@@ -105,7 +115,7 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 	base := &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, audit: d.Audit, clock: d.Clock}
 	return &AutonomousService{
 		base: base, auto: d.AutonomousCommits, facts: d.Facts, targets: d.Targets,
-		processingAuthz: d.ProcessingAuthorization, processorPrincipals: principals,
+		processingAuthz: d.ProcessingAuthorization, processorPrincipals: principals, fenceDomain: d.FenceDomain,
 	}, nil
 }
 
@@ -186,7 +196,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	// Delegation and technical-identity mutation advances that same fence. The commit compares
 	// this snapshot while holding the fence FOR UPDATE, closing revocation races between this
 	// fresh Evaluator decision and the durable Plan insert.
-	if facts.Revisions.FenceDomain != "organization" || facts.Revisions.FenceRevision == 0 {
+	if facts.Revisions.FenceDomain != s.fenceDomain || facts.Revisions.FenceRevision == 0 {
 		return Plan{}, ErrUnavailable
 	}
 	processor := identity.PrincipalRef{
