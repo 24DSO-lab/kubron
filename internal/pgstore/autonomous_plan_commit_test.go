@@ -285,6 +285,28 @@ func TestAutonomousPlanCommitFreshThenReplayReturnsTheSamePlan(t *testing.T) {
 	}
 }
 
+func TestAutonomousPlanExecutionRevalidatesProcessorPrincipalRevision(t *testing.T) {
+	t.Parallel()
+	e := newAutoEnv(t, "processor-execution-revision")
+	ctx := context.Background()
+	p, err := e.svc.CreateAutonomousPlan(ctx, e.command)
+	if err != nil {
+		t.Fatalf("commit Autonomous Plan: %v", err)
+	}
+	if err := e.repo.ValidateForExecution(ctx, e.owner, p); err != nil {
+		t.Fatalf("fresh processor principal revision should validate: %v", err)
+	}
+	if _, err := e.s.pool.Exec(ctx, `UPDATE technical_identities
+		SET revision=revision+1, document=jsonb_set(document,'{Revision}',to_jsonb(revision+1))
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''`,
+		e.command.Processor.ID, e.owner.OrganizationID); err != nil {
+		t.Fatalf("advance processor principal revision: %v", err)
+	}
+	if err := e.repo.ValidateForExecution(ctx, e.owner, p); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("stale processor principal revision must deny execution: %v", err)
+	}
+}
+
 func TestAutonomousPlanCannotBeCommittedThroughTheGenericPath(t *testing.T) {
 	t.Parallel()
 	e := newAutoEnv(t, "generic")
