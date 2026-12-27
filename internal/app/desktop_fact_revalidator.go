@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -27,6 +29,9 @@ type DesktopFactRevalidatorDeps struct {
 	Autonomy       AutonomyPolicyLister
 	Profiles       AutonomyProfileLister
 	Bindings       AutonomyBindingLister
+	Outcomes       interface {
+		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
+	}
 }
 
 // UserStore is the interface for background user lookups during fact revalidation.
@@ -76,6 +81,9 @@ type DesktopFactRevalidator struct {
 	autonomy       AutonomyPolicyLister
 	profiles       AutonomyProfileLister
 	bindings       AutonomyBindingLister
+	outcomes       interface {
+		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
+	}
 }
 
 // NewDesktopFactRevalidator creates a new Desktop fact revalidator.
@@ -92,6 +100,7 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 		autonomy:       deps.Autonomy,
 		profiles:       deps.Profiles,
 		bindings:       deps.Bindings,
+		outcomes:       deps.Outcomes,
 	}
 }
 
@@ -388,6 +397,60 @@ func (r *DesktopFactRevalidator) validateAutonomyBinding(ctx context.Context, f 
 	return nil
 }
 
+
+// validateAutonomousProcessor independently proves the Organization-owned processor identity
+// and its last successful Critical Audit outcome; it never relies on the Run initiator alone.
+func (r *DesktopFactRevalidator) validateAutonomousProcessor(ctx context.Context, p plan.Plan, id string, revision uint64) error {
+	if r == nil || r.graph == nil || r.graph.Identity == nil || r.outcomes == nil ||
+		p.Payload.Autonomous == nil || id != p.Payload.Autonomous.ProcessorPrincipal.ID ||
+		revision != p.Payload.Autonomous.ProcessorPrincipal.Revision || revision == 0 {
+		return unavailable("processor identity evidence is unavailable")
+	}
+	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: id, OrgID: p.Owner.OrganizationID}
+	current, err := r.graph.Identity.Get(ctx, ref)
+	if err != nil || current.Validate() != nil || current.Ref != ref || current.State != identity.IdentityActive ||
+		current.Owner.Kind != identity.OwnerOrganization || current.Owner.OrgID != p.Owner.OrganizationID ||
+		current.Owner.TeamID != "" || current.Revision != revision || current.LastAuditEventID == "" {
+		return fmt.Errorf("%w: processor identity changed or inactive", plan.ErrForbidden)
+	}
+	outcome, err := r.outcomes.GetOutcome(ctx, p.Owner.OrganizationID, current.LastAuditEventID)
+	if err != nil || outcome.EventID != current.LastAuditEventID || outcome.Result != audit.CriticalSucceeded ||
+		outcome.ResourceRevision != current.Revision || outcome.Validate() != nil {
+		return fmt.Errorf("%w: processor identity audit is unconfirmed", plan.ErrForbidden)
+	}
+	return nil
+}
+
+// validateAutonomousLocalPermission proves the exact short-lived Operate grant used by
+// the Source ServicePrincipal. The grant ID/revision are Plan-bound and re-read on every check.
+func (r *DesktopFactRevalidator) validateAutonomousLocalPermission(ctx context.Context, p plan.Plan, id string, revision uint64) error {
+	if r == nil || r.graph == nil || r.graph.Authorization == nil || r.graph.Target == nil ||
+		r.outcomes == nil || p.Payload.Autonomous == nil || !validID(id) || revision == 0 {
+		return unavailable("local permission evidence is unavailable")
+	}
+	grant, err := r.graph.Authorization.GetLocalPermissionGrant(ctx, id)
+	if err != nil || grant.Validate() != nil || grant.ID != id || grant.Revision != revision ||
+		grant.State != authorization.LocalPermissionActive || grant.Permission != auth.PermOperate ||
+		grant.Principal.Kind != identity.PrincipalService || grant.Principal.ID != p.Payload.Autonomous.SourcePrincipal.ID ||
+		grant.Principal.OrgID != p.Owner.OrganizationID || grant.Principal.TeamID != "" ||
+		grant.PrincipalRevision != p.Payload.Autonomous.SourcePrincipal.Revision ||
+		grant.ClusterID != p.Payload.Autonomous.Target.ClusterID || !grant.ExpiresAt.After(time.Now().UTC()) {
+		return fmt.Errorf("%w: local permission grant changed or expired", plan.ErrForbidden)
+	}
+	viewer := target.Viewer{Scopes: []target.OwnerScope{target.OrganizationOwner(p.Owner.OrganizationID)}}
+	group, err := r.graph.Target.GetGroup(ctx, viewer, grant.ClusterID)
+	if err != nil || group.ID != grant.ClusterID || group.State != target.GroupActive ||
+		group.Owner.OrgID != grant.Principal.OrgID || group.Owner.TeamID != grant.TeamID {
+		return fmt.Errorf("%w: local permission cluster ownership changed", plan.ErrForbidden)
+	}
+	outcome, err := r.outcomes.GetOutcome(ctx, p.Owner.OrganizationID, grant.LastAuditEventID)
+	if err != nil || outcome.EventID != grant.LastAuditEventID || outcome.Result != audit.CriticalSucceeded ||
+		outcome.ResourceRevision != grant.Revision || outcome.Validate() != nil {
+		return fmt.Errorf("%w: local permission audit is unconfirmed", plan.ErrForbidden)
+	}
+	return nil
+}
+
 func autonomyLocalOwner() autonomy.OwnerScope {
 	return autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
 }
@@ -468,6 +531,18 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 			return nil, "", "", stale("unsupported identity kind on Desktop")
 		}
 	}
+	autonomous := p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous
+	if autonomous {
+		a := p.Payload.Autonomous
+		if a == nil || a.ProcessorPrincipal.Kind != string(identity.PrincipalService) ||
+			!validID(a.ProcessorPrincipal.ID) || a.ProcessorPrincipal.Revision == 0 ||
+			p.Payload.Provenance.Initiator != (plan.ActorRef{Kind: a.ProcessorPrincipal.Kind, ID: a.ProcessorPrincipal.ID}) {
+			return nil, "", "", unavailable("Autonomous Plan has no valid processor principal")
+		}
+		if err := add("processor-principal", a.ProcessorPrincipal.ID, a.ProcessorPrincipal.Revision); err != nil {
+			return nil, "", "", err
+		}
+	}
 	if !technical {
 		if err := add("local-user", userID, 1); err != nil {
 			return nil, "", "", err
@@ -485,7 +560,7 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 			return nil, "", "", err
 		}
 	} else {
-		if !scheduled {
+		if !scheduled && !autonomous {
 			initiator := p.Payload.Provenance.Initiator
 			if initiator.Kind != "user" || initiator.Validate() != nil {
 				return nil, "", "", stale("technical Plan has no valid local initiator")
@@ -517,13 +592,31 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 				if item.Domain == "grant" || item.Domain == "authorization-grant" {
 					grantCount++
 				}
+			case "local-permission":
+				if !autonomous {
+					return nil, "", "", unavailable("local permission is valid only for Autonomous Plans")
+				}
+				if err := add(item.Domain, item.Ref, item.Value); err != nil {
+					return nil, "", "", err
+				}
+			}
+		}
+		if autonomous {
+			localPermissionCount := 0
+			for _, item := range rv.Items {
+				if item.Domain == "local-permission" {
+					localPermissionCount++
+				}
+			}
+			if localPermissionCount != 1 {
+				return nil, "", "", unavailable("Autonomous Plan must bind exactly one local permission grant")
 			}
 		}
 		if grantCount == 0 {
 			return nil, "", "", unavailable("technical Plan has no grant revisions")
 		}
 	}
-	if !scheduled && (userID == "" || rbac == "") {
+	if !scheduled && !autonomous && (userID == "" || rbac == "") {
 		return nil, "", "", unavailable("Plan has no initiator RBAC binding")
 	}
 	pol := p.Payload.Policy
@@ -655,6 +748,10 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 			ferr = r.ValidateFact(ctx, securitygate.AutonomyBindingFact{BindingID: item.Ref, Revision: item.Value})
 		case "technical-principal", "technical-binding", "technical-credential", "grant", "authorization-grant", "delegation", "authorization-delegation":
 			// Re-resolved by the shared D1 Plan-bound reviewer after this complete vector check.
+		case "processor-principal":
+			ferr = r.validateAutonomousProcessor(ctx, p, item.Ref, item.Value)
+		case "local-permission":
+			ferr = r.validateAutonomousLocalPermission(ctx, p, item.Ref, item.Value)
 		default:
 			ferr = unavailable("unknown revision domain %s", item.Domain)
 		}
@@ -667,7 +764,7 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 			return unavailable("required revision item %s is missing", key)
 		}
 	}
-	if !scheduled && (userID == "" || rbacDigest == "") {
+	if !scheduled && p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous && (userID == "" || rbacDigest == "") {
 		return unavailable("missing RBAC digest")
 	}
 	// Local-user credentials are checked here. Technical identity, credential, grants and
