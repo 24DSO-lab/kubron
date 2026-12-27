@@ -89,35 +89,38 @@ type autonomousGrantEvaluator struct {
 	principal identity.PrincipalRef
 }
 
-func TestBuiltinCatalogHasNoCurrentlyAdmissibleAutonomousAction(t *testing.T) {
+func TestBuiltinCatalogSeparatesManualAndAutonomousScaleApprovalContracts(t *testing.T) {
 	catalog, err := actioncatalog.NewBuiltinCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := []struct {
-		operation  string
-		action     string
-		execution  actioncatalog.ExecutionClass
-		permission string
-	}{
-		{operation: "incident.investigate", action: "incident.open", execution: actioncatalog.ExecutionPlanning, permission: "read"},
-		{operation: "kubernetes.deployment.scale", action: "kubernetes.deployment.scale", execution: actioncatalog.ExecutionMutating, permission: "operate"},
+	incident, err := catalog.ActionFacts(actioncatalog.Ref{ID: "incident.investigate", Version: 1},
+		actioncatalog.Ref{ID: "incident.open", Version: 1})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		facts, err := catalog.ActionFacts(actioncatalog.Ref{ID: tc.operation, Version: 1}, actioncatalog.Ref{ID: tc.action, Version: 1})
-		if err != nil {
-			t.Fatalf("resolve built-in Action %s: %v", tc.action, err)
-		}
-		if facts.Execution != tc.execution || len(facts.RequiredLocalPermissions) != 1 || facts.RequiredLocalPermissions[0] != tc.permission {
-			t.Fatalf("built-in Action contract changed unexpectedly for %s: execution=%s localPermissions=%v",
-				tc.action, facts.Execution, facts.RequiredLocalPermissions)
-		}
-		if facts.Execution == actioncatalog.ExecutionMutating && len(facts.RequiredLocalPermissions) == 0 {
-			t.Fatalf("%s unexpectedly became eligible for autonomous facts without a reviewed local-permission contract", tc.action)
-		}
+	if incident.AutonomousApprovals != nil {
+		t.Fatal("planning-only incident Action must not acquire an Autonomous execution contract")
+	}
+	scale, err := catalog.ActionFacts(actioncatalog.Ref{ID: "kubernetes.deployment.scale", Version: 1},
+		actioncatalog.Ref{ID: "kubernetes.deployment.scale", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scale.Execution != actioncatalog.ExecutionMutating ||
+		len(scale.RequiredLocalPermissions) != 1 || scale.RequiredLocalPermissions[0] != "operate" {
+		t.Fatalf("Scale Action contract changed unexpectedly: %+v", scale)
+	}
+	if scale.Approvals == nil || scale.Approvals.Quorum != 1 ||
+		!scale.Approvals.RequireApproverDistinctFromInitiator {
+		t.Fatalf("manual Scale must retain its separate-human approval floor: %+v", scale.Approvals)
+	}
+	if scale.AutonomousApprovals == nil || scale.AutonomousApprovals.Quorum != 0 ||
+		scale.AutonomousApprovals.RequireApproverDistinctFromInitiator ||
+		scale.AutonomousApprovals.RequireDistinctApprovers {
+		t.Fatalf("Scale Autonomous contract must be explicitly cataloged and independently bounded: %+v", scale.AutonomousApprovals)
 	}
 }
-
 func (e *autonomousGrantEvaluator) EvaluateKubronGrant(_ context.Context, req authorization.GrantRequest) (authorization.GrantDecision, error) {
 	e.principal = req.Principal
 	if !e.granted {
