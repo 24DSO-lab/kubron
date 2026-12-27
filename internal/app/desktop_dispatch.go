@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
 
@@ -26,6 +27,7 @@ type desktopDispatchTrustResolver struct {
 	controls     interface {
 		EvaluateKillSwitchControls(context.Context, autonomy.DispatchFacts, *autonomy.ControlsProof) (autonomy.ControlsProof, error)
 	}
+	autonomousEvidence securitygate.AutonomousEvidenceSource
 }
 
 var _ engine.DispatchTrustResolver = desktopDispatchTrustResolver{}
@@ -34,13 +36,42 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if r.identities == nil || r.deploymentID == "" || ctx == nil || ctx.Err() != nil {
 		return engine.DispatchTrust{}, autonomy.ErrUnavailable
 	}
-	// The Desktop trigger inbox/evidence verifier is deliberately not substituted with a
-	// local-user or server identity. Autonomous provenance stays denied until its local
-	// processor/receipt verifier is composed.
-	if claim.Plan.Payload.Autonomous != nil || claim.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
-		return engine.DispatchTrust{}, autonomy.ErrUnavailable
-	}
 	p := claim.Plan
+	isAutonomous := p.Payload.Autonomous != nil || p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous
+	if isAutonomous {
+		if r.autonomousEvidence == nil || p.Payload.Autonomous == nil ||
+			p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous {
+			return engine.DispatchTrust{}, autonomy.ErrUnavailable
+		}
+		evidence, err := r.autonomousEvidence.ResolveAutonomousEvidence(ctx, securitygate.AutonomousEvidenceRequest{
+			Owner: p.Owner, Plan: p, RunID: claim.Run.ID, StepID: step.ID, Action: step.Action,
+			ClusterID: step.ClusterID, BeforeDispatch: true,
+		})
+		if err != nil {
+			return engine.DispatchTrust{}, errors.Join(autonomy.ErrUnavailable, err)
+		}
+		profileID, profileRevision, err := desktopDispatchProfile(p.Payload.Policy)
+		if err != nil {
+			return engine.DispatchTrust{}, err
+		}
+		facts := autonomy.DispatchFacts{
+			DeploymentID: evidence.DeploymentID, Organization: p.Owner.OrganizationID,
+			Cluster: evidence.Target.ClusterID, ActionID: step.Action.ID, ActionVersion: step.Action.Version,
+			Target: evidence.Target, ProfileID: profileID, ProfileRevision: profileRevision,
+		}
+		if err := facts.Validate(); err != nil || !evidence.ClusterOwned || !evidence.TargetOwned ||
+			evidence.Target != p.Payload.Autonomous.Target {
+			return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
+		}
+		if r.controls == nil {
+			return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
+		}
+		proof, err := r.controls.EvaluateKillSwitchControls(ctx, facts, nil)
+		if err != nil {
+			return engine.DispatchTrust{}, err
+		}
+		return engine.DispatchTrust{Facts: facts, ExpectedControls: &proof, Autonomous: true}, nil
+	}
 	if p.Validate() != nil || !p.Owner.Equal(claim.Run.Owner) || step.RunID != claim.Run.ID ||
 		int(step.Ordinal) >= len(p.Payload.Operation.Actions) {
 		return engine.DispatchTrust{}, engine.ErrIntegrity
@@ -93,24 +124,34 @@ type desktopDispatchBoundaryTrust struct {
 	revalidator  *DesktopFactRevalidator
 	identities   *planidentity.Resolver
 	deploymentID string
+	autonomousEvidence securitygate.AutonomousEvidenceSource
 }
 
 var _ runfile.DispatchTrust = desktopDispatchBoundaryTrust{}
 
 func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, committedStep runDomain.Step, _ time.Time, stopped bool) (runDomain.DispatchEvidence, error) {
-	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil || r.revalidator == nil ||
+	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil ||
 		r.identities == nil || !r.graph.Coord.Held(ctx) || ctx.Err() != nil ||
-		cmd.Autonomous || cmd.Facts.DeploymentID != r.deploymentID {
+		cmd.Facts.DeploymentID != r.deploymentID {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
 	owner := plan.OwnerScope{Kind: plan.OwnerKind(cmd.Owner.Kind), OrganizationID: cmd.Owner.OrganizationID, TeamID: cmd.Owner.TeamID}
 	p, err := r.graph.Plans.GetPlan(ctx, owner, cmd.PlanID)
-	if err != nil || p.Validate() != nil || !p.Owner.Equal(owner) || p.Digest != string(cmd.PlanDigest) ||
-		p.Payload.Autonomous != nil || p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous {
+	if err != nil || p.Validate() != nil || !p.Owner.Equal(owner) || p.Digest != string(cmd.PlanDigest) {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
-	if err := r.revalidator.ValidateForExecution(ctx, owner, p); err != nil {
-		return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
+	if cmd.Autonomous {
+		if p.Payload.Autonomous == nil || p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous ||
+			r.autonomousEvidence == nil || !cmd.RequireBudget {
+			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		}
+	} else {
+		if p.Payload.Autonomous != nil || p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous || r.revalidator == nil {
+			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		}
+		if err := r.revalidator.ValidateForExecution(ctx, owner, p); err != nil {
+			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
+		}
 	}
 	if cmd.Facts.Organization != owner.OrganizationID || cmd.Facts.ActionID == "" || cmd.Facts.ActionVersion == 0 ||
 		cmd.Facts.Cluster == "" || cmd.Facts.Target.ClusterID != cmd.Facts.Cluster {
@@ -142,6 +183,21 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	profileID, profileRevision, err := desktopDispatchProfile(p.Payload.Policy)
 	if err != nil || wantTarget != cmd.Facts.Target || profileID != cmd.Facts.ProfileID || profileRevision != cmd.Facts.ProfileRevision {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+	}
+	if cmd.Autonomous {
+		evidence, evidenceErr := r.autonomousEvidence.ResolveAutonomousEvidence(ctx, securitygate.AutonomousEvidenceRequest{
+			Owner: owner, Plan: p, RunID: cmd.RunID, StepID: cmd.StepID, Action: action,
+			ClusterID: cmd.Facts.Cluster, BeforeDispatch: true,
+		})
+		if evidenceErr != nil || !evidence.ClusterOwned || !evidence.TargetOwned ||
+			evidence.Target != p.Payload.Autonomous.Target ||
+			evidence.DeploymentID != cmd.Facts.DeploymentID ||
+			evidence.PrincipalRef != identity.PrincipalRef ||
+			evidence.PrincipalRevision != identity.PrincipalRevision ||
+			evidence.CredentialBindingRef != identity.CredentialBindingRef ||
+			evidence.CredentialBindingRevision != identity.CredentialBindingRevision {
+			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		}
 	}
 	var proof autonomy.ControlsProof
 	if cmd.ExpectedControls != nil {
