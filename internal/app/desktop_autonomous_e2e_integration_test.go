@@ -1,0 +1,318 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
+)
+
+const (
+	d3AutonomousSourceID = "d3-autonomous-source"
+	d3AutonomousKeyID    = "d3-autonomous-key"
+	d3AutonomousEventID  = "d3-autonomous-event"
+)
+
+func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
+	t.Helper()
+	ctx := context.Background()
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	policies, err := graph.Autonomy.ListPolicies(ctx, owner, true)
+	if err != nil {
+		t.Fatalf("list Desktop autonomy policies: %v", err)
+	}
+	profiles, err := graph.Autonomy.ListProfiles(ctx, owner, true)
+	if err != nil {
+		t.Fatalf("list Desktop autonomy profiles: %v", err)
+	}
+	bindings, err := graph.Autonomy.ListBindings(ctx, owner, true)
+	if err != nil {
+		t.Fatalf("list Desktop autonomy bindings: %v", err)
+	}
+	var policy *autonomy.Policy
+	for i := range policies {
+		if policies[i].Scope.ActionID == "kubernetes.deployment.scale" {
+			policy = &policies[i]
+			break
+		}
+	}
+	if policy == nil {
+		t.Fatal("D3 fixture did not persist its exact Scale Action Policy")
+	}
+	var binding *autonomy.Binding
+	for i := range bindings {
+		if bindings[i].Scope.ActionID == "kubernetes.deployment.scale" {
+			binding = &bindings[i]
+			break
+		}
+	}
+	if binding == nil {
+		t.Fatal("D3 fixture did not persist its exact Scale Action Profile binding")
+	}
+	var profile *autonomy.Profile
+	for i := range profiles {
+		if profiles[i].ID == binding.ProfileID {
+			profile = &profiles[i]
+			break
+		}
+	}
+	if profile == nil {
+		t.Fatal("D3 fixture's bound Profile is missing")
+	}
+	actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: f.user.ID}
+	now := time.Now().UTC()
+	policyConstraints := autonomy.Constraints{
+		ModeCeiling: autonomy.Autonomous, MaxRisk: 100,
+		RequireVerification: true, RequireRecovery: true, RequireAudit: true,
+		BudgetRules: []autonomy.BudgetRule{{
+			SchemaVersion: 1, ID: "d3-policy-attempt-budget", Owner: owner, Scope: policy.Scope,
+			Dimension: autonomy.BudgetActionAttempts, Limit: 5,
+			Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
+			Revision: 1, PolicyRef: policy.ID, PolicyRevision: policy.Revision + 1,
+			Lifecycle: autonomy.Active, Provenance: policy.Provenance,
+		}},
+	}
+	if _, err := f.app.autonomy.UpdatePolicy(ctx, actor, owner, policy.ID, policy.Revision,
+		autonomy.PolicyInput{Scope: policy.Scope, Constraints: policyConstraints}); err != nil {
+		t.Fatalf("raise exact Scale Policy to Autonomous with a versioned attempt Budget: %v", err)
+	}
+	profileConstraints := autonomy.Constraints{
+		ModeCeiling: autonomy.Autonomous, MaxRisk: 100,
+		RequireVerification: true, RequireRecovery: true, RequireAudit: true,
+		BudgetRules: []autonomy.BudgetRule{{
+			SchemaVersion: 1, ID: "d3-profile-attempt-budget", Owner: owner, Scope: binding.Scope,
+			Dimension: autonomy.BudgetActionAttempts, Limit: 5,
+			Window: autonomy.BudgetWindow{Kind: autonomy.BudgetWindowFixed, Duration: time.Hour},
+			Revision: 1, ProfileRef: profile.ID, ProfileRevision: profile.Revision + 1,
+			Lifecycle: autonomy.Active, Provenance: profile.Provenance,
+		}},
+	}
+	if _, err := f.app.autonomy.UpdateProfile(ctx, actor, owner, profile.ID, profile.Revision,
+		autonomy.ProfileInput{Constraints: profileConstraints}); err != nil {
+		t.Fatalf("raise bound Scale Profile to Autonomous with a versioned attempt Budget: %v", err)
+	}
+	_ = now
+}
+
+func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (ed25519.PrivateKey, *trigger.Ingress, trigger.Source) {
+	t.Helper()
+	ctx := context.Background()
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	if graph.Triggers == nil {
+		if err := graph.OpenTriggers(f.app.criticalAudit); err != nil {
+			t.Fatalf("open production Desktop Trigger store: %v", err)
+		}
+	}
+	processor, err := f.identities.Create(ctx, identity.CreateRequest{
+		Actor: f.actor, Kind: identity.PrincipalService, OrgID: target.LocalOrgID,
+		DisplayName: "desktop-d3-autonomous-processor", MutationID: "d3-autonomous-processor-create",
+	})
+	if err != nil {
+		t.Fatalf("create audited Organization processor principal: %v", err)
+	}
+	outcomes, ok := f.app.criticalAudit.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("Critical Audit recorder does not expose authoritative outcomes")
+	}
+	if err := verifyDesktopTriggerProcessorPrincipal(ctx, f.identities, outcomes, processor.Ref.ID); err != nil {
+		t.Fatalf("verify processor principal: %v", err)
+	}
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, processor.Ref.ID)
+
+	authorizationService, actor, err := f.app.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		t.Fatalf("compose production Desktop processor authorization service: %v", err)
+	}
+	expires := time.Now().UTC().Add(time.Hour)
+	if _, err := authorizationService.CreateGrant(ctx, authorization.CreateGrantRequest{
+		Actor: actor, Principal: processor.Ref,
+		Actions: []authorization.OperationAction{{
+			OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
+		}},
+		Targets: authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		ExpiresAt: expires, MutationID: "d3-autonomous-processing-grant",
+	}); err != nil {
+		t.Fatalf("grant exact Trigger processing authority to the processor principal: %v", err)
+	}
+	if _, err := authorizationService.CreateLocalPermissionGrant(ctx, authorization.CreateLocalPermissionGrantRequest{
+		Actor: actor, Principal: f.principal.Ref, ClusterID: d3ClusterID,
+		ExpiresAt: expires, MutationID: "d3-autonomous-source-operate",
+	}); err != nil {
+		t.Fatalf("grant exact Source principal the required local operate permission: %v", err)
+	}
+
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate Trigger signing key: %v", err)
+	}
+	now := time.Now().UTC()
+	source := trigger.Source{
+		ID: d3AutonomousSourceID, OrganizationID: target.LocalOrgID, SourceType: "kubernetes",
+		Principal: f.principal.Ref, KeyID: d3AutonomousKeyID, PublicKey: publicKey,
+		AllowedEvents: []trigger.EventVersion{{Type: "deployment.changed", Version: "1"}},
+		Mappings: map[string][]trigger.ActionCandidate{
+			"deployment.changed@1": {{
+				CatalogID: "kubernetes.deployment.scale", Version: 1,
+				OperationID: "kubernetes.deployment.scale", OperationVersion: 1,
+				InputTemplate: json.RawMessage(\`{"expectedReplicas":2,"replicas":3}\`),
+			}},
+		},
+		TargetBindings: map[string]trigger.TargetBinding{"target-ref": {SnapshotRef: d3SnapshotID}},
+		MaxEventAge: time.Hour, RateLimitPerMinute: 10, State: trigger.SourceEnabled, Revision: 1,
+		CreatedAt: now.Add(-time.Minute), UpdatedAt: now,
+		MutationID: "d3-autonomous-source-mutation", LastAuditEventID: "d3-autonomous-source-audit",
+	}
+	manager := trigger.RegistryManager{
+		Authorizer: desktopTriggerSourceAccess{app: f.app}, Repository: graph.Triggers, Audit: f.app.criticalAudit,
+	}
+	if _, err := manager.Put(ctx, source, 0, f.actor, source.MutationID, source.LastAuditEventID); err != nil {
+		t.Fatalf("create audited production Trigger Source: %v", err)
+	}
+	kubeconfig := []byte(fmt.Sprintf(\`apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: %s
+  name: d3-cluster
+contexts:
+- context:
+    cluster: d3-cluster
+    user: d3-user
+  name: d3-context
+current-context: d3-context
+users:
+- name: d3-user
+  user:
+    token: test-only\`, apiServer))
+	if err := f.app.store.Clusters().Save(&k8s.ClusterMeta{ID: d3ClusterID, Environment: "test"}, kubeconfig); err != nil {
+		t.Fatalf("point production Desktop Target reader at the test Kubernetes API: %v", err)
+	}
+	return privateKey, &trigger.Ingress{Registry: graph.Triggers, Inbox: graph.Triggers}, source
+}
+
+func d3SignedTriggerEnvelope(t *testing.T, source trigger.Source, privateKey ed25519.PrivateKey) []byte {
+	t.Helper()
+	envelope := trigger.Envelope{
+		ProtocolVersion: trigger.ProtocolVersion, KeyID: source.KeyID, SourceID: source.ID,
+		OrganizationID: source.OrganizationID, TriggerID: d3AutonomousEventID,
+		EventType: "deployment.changed", EventVersion: "1", ObservedAt: time.Now().UTC(),
+		TargetReference: trigger.TargetReference{Reference: "target-ref"},
+		CorrelationID: "d3-autonomous-correlation",
+	}
+	fields := [][]byte{
+		[]byte(envelope.ProtocolVersion), []byte(envelope.KeyID), []byte(envelope.SourceID),
+		[]byte(envelope.OrganizationID), []byte(envelope.TriggerID), []byte(envelope.EventType),
+		[]byte(envelope.EventVersion), []byte(envelope.ObservedAt.UTC().Format(time.RFC3339Nano)),
+		[]byte(envelope.TargetReference.Reference), []byte(envelope.CorrelationID),
+	}
+	appendFields := func(dst *bytes.Buffer, values [][]byte) {
+		for _, field := range values {
+			var size [4]byte
+			binary.BigEndian.PutUint32(size[:], uint32(len(field)))
+			dst.Write(size[:])
+			dst.Write(field)
+		}
+	}
+	var digestInput bytes.Buffer
+	digestInput.WriteString("kubron/trigger/payload/v1\x00")
+	appendFields(&digestInput, fields)
+	sum := sha256.Sum256(digestInput.Bytes())
+	envelope.PayloadDigest = "sha256:" + hex.EncodeToString(sum[:])
+	var signatureInput bytes.Buffer
+	signatureInput.WriteString("kubron/trigger/signature/v1\x00")
+	appendFields(&signatureInput, fields)
+	appendFields(&signatureInput, [][]byte{[]byte(envelope.PayloadDigest)})
+	envelope.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(privateKey, signatureInput.Bytes()))
+	raw, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatalf("marshal signed Trigger envelope: %v", err)
+	}
+	return raw
+}
+
+func d3AwaitAutonomousRun(t *testing.T, f *d3Fixture, receiptID string) (trigger.Receipt, plan.Plan, run.Run) {
+	t.Helper()
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	var receipt trigger.Receipt
+	var committed plan.Plan
+	var current run.Run
+	rrEventually(t, "production Autonomous Trigger handoff and Desktop Scale Run to finish", func() bool {
+		var err error
+		receipt, err = graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
+		if err != nil || receipt.State != trigger.ReceiptCompleted || receipt.PlanID == "" || receipt.RunID == "" {
+			return false
+		}
+		committed, err = graph.Plans.GetPlan(context.Background(),
+			plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}, receipt.PlanID)
+		if err != nil {
+			return false
+		}
+		current, err = graph.Runs.GetRun(context.Background(),
+			run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}, run.RunID(receipt.RunID))
+		return err == nil && current.State() == run.RunSucceeded
+	})
+	return receipt, committed, current
+}
+
+func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
+	f := newD3Fixture(t)
+	d3EnableAutonomousScalePolicy(t, f)
+	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
+	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
+	defer server.Close()
+	privateKey, ingress, source := d3PrepareAutonomousTrigger(t, f, server.URL)
+	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
+		t.Fatalf("authenticate and durably accept production signed Trigger: %v", err)
+	}
+	f.start(t, state, manager, registry, recorder)
+
+	receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
+	receipt, committed, current := d3AwaitAutonomousRun(t, f, receiptID)
+	if committed.Payload.Autonomous == nil || committed.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous ||
+		committed.Payload.Autonomous.Source.ID != source.ID ||
+		committed.Payload.Autonomous.ProcessorPrincipal.ID == f.principal.Ref.ID ||
+		committed.Payload.Identities[0].PrincipalRef == "" {
+		t.Fatalf("durable Plan does not preserve independent Source/processor/Execution Identity provenance: %+v", committed.Payload)
+	}
+	if receipt.PlanID != committed.ID || receipt.PlanDigest != committed.Digest || receipt.RunID != string(current.ID()) {
+		t.Fatalf("completed receipt handoff differs from committed Plan/Run: receipt=%+v plan=%s/%s run=%s",
+			receipt, committed.ID, committed.Digest, current.ID())
+	}
+	if got := adapter.preflights.Load(); got != 1 {
+		t.Fatalf("typed Scale ActionPreflight calls = %d, want 1", got)
+	}
+	if got := adapter.dispatches.Load(); got != 1 {
+		t.Fatalf("typed Scale Adapter Dispatch calls = %d, want 1", got)
+	}
+	if got := state.updates.Load(); got != 1 || state.replicas.Load() != 3 {
+		t.Fatalf("Kubernetes Scale mutation count/value = %d/%d, want 1/3", got, state.replicas.Load())
+	}
+	if got := adapter.orderViolations.Load(); got != 0 || state.unconfirmedDispatch.Load() != 0 {
+		t.Fatalf("dispatch ordering/audit proof failed: adapter=%d kube=%d", got, state.unconfirmedDispatch.Load())
+	}
+}
