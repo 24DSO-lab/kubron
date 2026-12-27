@@ -882,7 +882,6 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 var _ planidentity.PlanConnectionManager = (*d3PlanManager)(nil)
 var _ scale.PlanBoundK8sClientGetter = (*planidentity.ClientProvider)(nil)
 
-
 func TestDesktopAutonomousEvidenceProductionCompositionUsesTrustedFileGraph(t *testing.T) {
 	f := newD3Fixture(t)
 	ctx := context.Background()
