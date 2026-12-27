@@ -441,3 +441,281 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	}
 }
 
+
+type d3MismatchedHandoffProcessor struct {
+	inner trigger.ReceiptProcessor
+}
+
+func (p d3MismatchedHandoffProcessor) ProcessReceipt(ctx context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
+	handoff, err := p.inner.ProcessReceipt(ctx, processing)
+	if err != nil {
+		return handoff, err
+	}
+	handoff.PlanID = "substituted-plan"
+	return handoff, nil
+}
+
+func d3UpdateTriggerSource(t *testing.T, f *d3Fixture, source trigger.Source, mutate func(*trigger.Source)) trigger.Source {
+	t.Helper()
+	source.Revision++
+	source.UpdatedAt = time.Now().UTC()
+	source.MutationID = fmt.Sprintf("d3-autonomous-source-mutation-%d", source.Revision)
+	source.LastAuditEventID = fmt.Sprintf("d3-autonomous-source-audit-%d", source.Revision)
+	mutate(&source)
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	manager := trigger.RegistryManager{
+		Authorizer: desktopTriggerSourceAccess{app: f.app}, Repository: graph.Triggers, Audit: f.app.criticalAudit,
+	}
+	updated, err := manager.Put(context.Background(), source, source.Revision-1, f.actor, source.MutationID, source.LastAuditEventID)
+	if err != nil {
+		t.Fatalf("mutate audited Trigger Source revision: %v", err)
+	}
+	return updated
+}
+
+func d3RunWorkerForTrigger(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit) *trigger.Worker {
+	t.Helper()
+	f.app.criticalAudit = recorder
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	worker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	if err != nil {
+		t.Fatalf("compose production Trigger worker: %v", err)
+	}
+	return worker
+}
+
+func d3AssertNoKubernetesMutation(t *testing.T, state *d3KubeAPI, adapter *d3CountingScaleAdapter) {
+	t.Helper()
+	if got := adapter.dispatches.Load(); got != 0 {
+		t.Fatalf("denied Autonomous path invoked Runner %d time(s)", got)
+	}
+	if got := state.updates.Load(); got != 0 {
+		t.Fatalf("denied Autonomous path mutated Kubernetes %d time(s)", got)
+	}
+	if got := state.unconfirmedDispatch.Load(); got != 0 {
+		t.Fatalf("denied Autonomous path dispatched without Critical Audit %d time(s)", got)
+	}
+}
+
+func d3WaitRunDenied(t *testing.T, f *d3Fixture, receipt trigger.Receipt) run.Run {
+	t.Helper()
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	var current run.Run
+	rrEventually(t, "Autonomous Run to be blocked by current SecurityGate evidence", func() bool {
+		var err error
+		current, err = graph.Runs.GetRun(context.Background(), owner, run.RunID(receipt.RunID))
+		if err != nil {
+			return false
+		}
+		switch current.State() {
+		case run.RunBlocked, run.RunFailed, run.RunUnknown, run.RunCancelled, run.RunExpired:
+			return true
+		default:
+			return false
+		}
+	})
+	if current.State() == run.RunSucceeded {
+		t.Fatal("denied Autonomous Run unexpectedly succeeded")
+	}
+	return current
+}
+
+func d3ChangeScalePolicyBudget(t *testing.T, f *d3Fixture) {
+	t.Helper()
+	ctx := context.Background()
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	owner := autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	policies, err := graph.Autonomy.ListPolicies(ctx, owner, true)
+	if err != nil {
+		t.Fatalf("list Scale Policies for Budget mutation: %v", err)
+	}
+	for _, policy := range policies {
+		if policy.Scope.ActionID != "kubernetes.deployment.scale" {
+			continue
+		}
+		if len(policy.Constraints.BudgetRules) != 1 {
+			t.Fatalf("expected one committed Policy Budget rule, got %d", len(policy.Constraints.BudgetRules))
+		}
+		constraints := policy.Constraints
+		constraints.BudgetRules = append([]autonomy.BudgetRule(nil), constraints.BudgetRules...)
+		constraints.BudgetRules[0].Limit++
+		constraints.BudgetRules[0].Revision++
+		constraints.BudgetRules[0].PolicyRevision = policy.Revision + 1
+		actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: f.user.ID}
+		if _, err := f.app.autonomy.UpdatePolicy(ctx, actor, owner, policy.ID, policy.Revision,
+			autonomy.PolicyInput{Scope: policy.Scope, Constraints: constraints}); err != nil {
+			t.Fatalf("change Policy Budget after Plan/Run commit: %v", err)
+		}
+		return
+	}
+	t.Fatal("Scale Policy not found for Budget mutation")
+}
+
+func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
+	cases := []struct {
+		name          string
+		afterHandoff  bool
+		mutateBefore  func(*testing.T, *d3Fixture, *d3KubeAPI, trigger.Source, identity.Identity, authorization.Grant, authorization.LocalPermissionGrant)
+		mutateAfter   func(*testing.T, *d3Fixture, *d3KubeAPI, *trigger.Receipt)
+	}{
+		{name: "missing processor configuration", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
+			t.Setenv(desktopTriggerProcessorPrincipalEnv, "")
+		}},
+		{name: "revoked Source and Mapping revision", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, source trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
+			d3UpdateTriggerSource(t, f, source, func(next *trigger.Source) { next.State = "revoked" })
+		}},
+		{name: "changed MappingDigest", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, source trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
+			d3UpdateTriggerSource(t, f, source, func(next *trigger.Source) {
+				next.Mappings["deployment.changed@1"][0].InputTemplate = json.RawMessage(\`{"expectedReplicas":2,"replicas":4}\`)
+			})
+		}},
+		{name: "revoked processor principal", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, processor identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
+			if _, err := f.identities.Suspend(context.Background(), identity.TransitionRequest{
+				Actor: f.actor, Ref: processor.Ref, ExpectedRevision: processor.Revision,
+				MutationID: "d3-autonomous-processor-suspend",
+			}); err != nil {
+				t.Fatalf("suspend processor principal: %v", err)
+			}
+		}},
+		{name: "revoked processing Grant", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, grant authorization.Grant, _ authorization.LocalPermissionGrant) {
+			service, actor, err := f.app.desktopProcessorAuthorizationService(context.Background())
+			if err != nil {
+				t.Fatalf("compose authorization service: %v", err)
+			}
+			if _, err := service.RevokeGrant(context.Background(), authorization.RevokeGrantRequest{
+				Actor: actor, ID: grant.ID, ExpectedRevision: grant.Revision, MutationID: "d3-autonomous-processing-revoke",
+			}); err != nil {
+				t.Fatalf("revoke processing Grant: %v", err)
+			}
+		}},
+		{name: "revoked Source Action Grant", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
+			if _, err := f.grantService.RevokeGrant(context.Background(), authorization.RevokeGrantRequest{
+				Actor: f.actor, ID: f.grant.ID, ExpectedRevision: f.grant.Revision, MutationID: "d3-autonomous-action-grant-revoke",
+			}); err != nil {
+				t.Fatalf("revoke Source Action Grant: %v", err)
+			}
+		}},
+		{name: "revoked local operate grant", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, _ authorization.Grant, local authorization.LocalPermissionGrant) {
+			service, actor, err := f.app.desktopProcessorAuthorizationService(context.Background())
+			if err != nil {
+				t.Fatalf("compose authorization service: %v", err)
+			}
+			if _, err := service.RevokeLocalPermissionGrant(context.Background(), authorization.RevokeLocalPermissionGrantRequest{
+				Actor: actor, ID: local.ID, ExpectedRevision: local.Revision, MutationID: "d3-autonomous-local-operate-revoke",
+			}); err != nil {
+				t.Fatalf("revoke local operate grant: %v", err)
+			}
+		}},
+		{name: "changed live Target UID", mutateBefore: func(t *testing.T, _ *d3Fixture, state *d3KubeAPI, _ trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
+			state.targetUID.Store("replacement-deployment-uid")
+		}},
+		{name: "stale credential version", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
+			f.broker.versionErr = credential.ErrVersionConflict
+		}},
+		{name: "changed Budget rules", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
+			d3ChangeScalePolicyBudget(t, f)
+		}},
+		{name: "stale typed Scale preflight", afterHandoff: true, mutateAfter: func(t *testing.T, _ *d3Fixture, state *d3KubeAPI, _ *trigger.Receipt) {
+			state.replicas.Store(4)
+			state.resourceVersion.Add(1)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newD3Fixture(t)
+			d3EnableAutonomousScalePolicy(t, f)
+			recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
+			server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
+			defer server.Close()
+			privateKey, ingress, source, processor, processingGrant, localPermission := d3PrepareAutonomousTrigger(t, f, server.URL)
+			if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
+				t.Fatalf("accept signed Trigger: %v", err)
+			}
+			worker := d3RunWorkerForTrigger(t, f, recorder)
+			if tc.mutateBefore != nil {
+				tc.mutateBefore(t, f, state, source, processor, processingGrant, localPermission)
+			}
+			if tc.name == "missing processor configuration" {
+				graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+				if _, err := f.app.composeDesktopTriggerWorker(graph, recorder); err == nil {
+					t.Fatal("missing processor configuration unexpectedly composed a Trigger worker")
+				}
+				d3AssertNoKubernetesMutation(t, state, adapter)
+				return
+			}
+			if tc.afterHandoff {
+				processed, err := worker.Tick(context.Background())
+				if err != nil || processed != 1 {
+					t.Fatalf("production Trigger worker did not commit Plan/Run handoff: processed=%d err=%v", processed, err)
+				}
+				receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
+				receipt, err := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Triggers.GetReceiptByID(
+					context.Background(), target.LocalOrgID, receiptID)
+				if err != nil || receipt.State != trigger.ReceiptCompleted || receipt.PlanID == "" || receipt.RunID == "" {
+					t.Fatalf("read completed Autonomous handoff before denial mutation: receipt=%+v err=%v", receipt, err)
+				}
+				if tc.mutateAfter != nil {
+					tc.mutateAfter(t, f, state, &receipt)
+				}
+				d3StartRunOnly(t, f, state, manager, registry, recorder)
+				d3WaitRunDenied(t, f, receipt)
+			} else {
+				_, _ = worker.Tick(context.Background())
+				receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
+				receipt, err := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Triggers.GetReceiptByID(
+					context.Background(), target.LocalOrgID, receiptID)
+				if err != nil {
+					t.Fatalf("read denied Trigger receipt: %v", err)
+				}
+				if receipt.PlanID != "" || receipt.RunID != "" {
+					t.Fatalf("denied receipt unexpectedly acquired a Plan/Run handoff: %+v", receipt)
+				}
+			}
+			d3AssertNoKubernetesMutation(t, state, adapter)
+		})
+	}
+}
+
+func TestDesktopAutonomousExpiredReceiptLeaseCannotCommitWithStaleFencingEpoch(t *testing.T) {
+	f := newD3Fixture(t)
+	d3EnableAutonomousScalePolicy(t, f)
+	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
+	server, state, _, _, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
+	defer server.Close()
+	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
+	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
+		t.Fatalf("accept signed Trigger: %v", err)
+	}
+	f.app.criticalAudit = recorder
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	staleWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	if err != nil {
+		t.Fatalf("compose first Trigger worker: %v", err)
+	}
+	staleWorker.Lease = 30 * time.Millisecond
+	staleBatch, err := staleWorker.ClaimPending(context.Background())
+	if err != nil {
+		t.Fatalf("first worker claim: %v", err)
+	}
+	time.Sleep(45 * time.Millisecond)
+	currentWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	if err != nil {
+		t.Fatalf("compose replacement Trigger worker: %v", err)
+	}
+	currentBatch, err := currentWorker.ClaimPending(context.Background())
+	if err != nil {
+		t.Fatalf("replacement worker claim: %v", err)
+	}
+	if processed, err := staleWorker.ProcessClaimed(context.Background(), staleBatch); err == nil || processed != 0 {
+		t.Fatalf("stale fencing epoch was not rejected: processed=%d err=%v", processed, err)
+	}
+	receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
+	receipt, err := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
+	if err != nil || receipt.State != trigger.ReceiptProcessing || receipt.FencingEpoch < 2 {
+		t.Fatalf("receipt did not retain the replacement worker's fenced claim: receipt=%+v err=%v", receipt, err)
+	}
+	_ = currentBatch // deliberately not processed: this test isolates stale-epoch denial.
+	d3AssertNoKubernetesMutation(t, state, adapter)
+}
+
