@@ -229,19 +229,20 @@ func TestAutonomousExecutionIdentityRejectsForeignOrganization(t *testing.T) {
 	}
 }
 
-func TestAutonomousWebFactsResolverSupportsExplicitLocalFence(t *testing.T) {
-	resolver, _, _, _ := autonomousExecutionFixture(t, true, "valid")
-	deps := resolver.d
-	deps.FenceDomain = "local"
-	local, err := NewAutonomousWebFactsResolver(deps)
-	if err != nil {
-		t.Fatalf("explicit Desktop local fence must be accepted: %v", err)
-	}
-	if local.d.FenceDomain != "local" {
-		t.Fatalf("local fence domain was not retained: %q", local.d.FenceDomain)
-	}
-	deps.FenceDomain = "unknown"
-	if _, err := NewAutonomousWebFactsResolver(deps); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("unknown fence domains must be rejected, got %v", err)
+func TestAutonomousFenceDomainValidation(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+		ok    bool
+	}{
+		{input: "", want: "organization", ok: true},
+		{input: "organization", want: "organization", ok: true},
+		{input: "local", want: "local", ok: true},
+		{input: "unknown", ok: false},
+	} {
+		got, err := normalizeAutonomousFenceDomain(tc.input)
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Fatalf("normalizeAutonomousFenceDomain(%q) = %q, %v; want %q, ok=%v", tc.input, got, err, tc.want, tc.ok)
+		}
 	}
 }
