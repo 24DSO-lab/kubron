@@ -275,16 +275,21 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			http.NotFound(w, r)
 		}
 	}))
+	client := d3KubeClientForServer(t, server.URL)
+	return server, client, state
+}
+
+func d3KubeClientForServer(t *testing.T, serverURL string) *kubernetes.Clientset {
+	t.Helper()
 	// client-go sends built-in types as protobuf by default; this fake API decodes JSON only.
 	client, err := kubernetes.NewForConfig(&rest.Config{
-		Host:          server.URL,
+		Host:          serverURL,
 		ContentConfig: rest.ContentConfig{ContentType: "application/json"},
 	})
 	if err != nil {
-		server.Close()
 		t.Fatal(err)
 	}
-	return server, client, state
+	return client
 }
 
 func d3Scale(state *d3KubeAPI) *autoscalingv1.Scale {
@@ -623,15 +628,21 @@ func (f *d3Fixture) start(t *testing.T, state *d3KubeAPI, manager *d3PlanManager
 func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*httptest.Server, *d3KubeAPI, *d3PlanManager, *production.Registry, *d3CountingScaleAdapter) {
 	t.Helper()
 	server, client, state := newD3KubeAPI(t, confirmed)
+	manager, registry, adapter := d3ManagerAndRegistryForClient(t, f, client, confirmed)
+	return server, state, manager, registry, adapter
+}
+
+func d3ManagerAndRegistryForClient(t *testing.T, f *d3Fixture, client *kubernetes.Clientset, confirmed func() bool) (*d3PlanManager, *production.Registry, *d3CountingScaleAdapter) {
+	t.Helper()
 	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client}}
-	provider, err := f.app.newDesktopPlanBoundClientProvider(f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph(), manager)
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	provider, err := f.app.newDesktopPlanBoundClientProvider(graph, manager)
 	if err != nil {
 		t.Fatalf("compose production Plan-bound Client Provider: %v", err)
 	}
 	recordingProvider := &d3RecordingClientProvider{inner: provider}
 	adapter := &d3CountingScaleAdapter{auditConfirmed: confirmed, clients: recordingProvider,
-		ScaleAdapter: scale.NewScaleAdapter(recordingProvider,
-			desktopPlanSnapshotResolver{graph: f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()})}
+		ScaleAdapter: scale.NewScaleAdapter(recordingProvider, desktopPlanSnapshotResolver{graph: graph})}
 	registry, err := production.NewRegistry(production.Entry{
 		Action:  plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
 		Adapter: adapter,
@@ -639,7 +650,7 @@ func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*h
 	if err != nil {
 		t.Fatalf("compose typed Scale Adapter test registry: %v", err)
 	}
-	return server, state, manager, registry, adapter
+	return manager, registry, adapter
 }
 
 func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testing.T) {
