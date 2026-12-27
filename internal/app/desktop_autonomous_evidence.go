@@ -112,8 +112,8 @@ func newDesktopAutonomousEvidenceSource(receipts desktopAutonomousEvidenceReader
 }
 
 // desktopReceiptHandoffMatches prevents an otherwise valid receipt from being reused
-// for a different committed Plan or Run. Autonomous dispatch is eligible only after
-// the Trigger worker has durably completed the exact Plan/Run handoff.
+// for a different committed Plan or Run. It accepts either the live fenced processing
+// window (before terminal fields are written) or the exact completed handoff.
 func desktopReceiptHandoffMatches(receipt trigger.Receipt, committed plan.Plan, runID string, now time.Time) bool {
 	if receipt.ValidateSnapshot() != nil || committed.ID == "" || committed.Digest == "" || runID == "" || now.IsZero() {
 		return false
