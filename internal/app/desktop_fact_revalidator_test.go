@@ -217,6 +217,17 @@ type desktopCrashAfterProductionHandoff struct {
 	handoff trigger.Handoff
 }
 
+type desktopCaptureHandoffError struct {
+	inner trigger.ReceiptProcessor
+	err   error
+}
+
+func (p *desktopCaptureHandoffError) ProcessReceipt(ctx context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
+	handoff, err := p.inner.ProcessReceipt(ctx, processing)
+	p.err = err
+	return handoff, err
+}
+
 func (p *desktopCrashAfterProductionHandoff) ProcessReceipt(ctx context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
 	handoff, err := p.inner.ProcessReceipt(ctx, processing)
 	if err != nil {
@@ -702,7 +713,8 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		t.Fatalf("recompose production handoff processor after reopen: %v", err)
 	}
 	time.Sleep(150 * time.Millisecond) // let the durable receipt lease expire before recovery
-	recoveryWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: productionProcessor,
+	recoveryProcessor := &desktopCaptureHandoffError{inner: productionProcessor}
+	recoveryWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: recoveryProcessor,
 		WorkerID: "desktop-crash-recovery", Lease: 100 * time.Millisecond, BatchSize: 10}
 	if processed, err := recoveryWorker.Tick(context.Background()); err != nil || processed != 1 {
 		t.Fatalf("production handoff recovery = (%d, %v)", processed, err)
@@ -710,8 +722,8 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	recoveredCrash, err := f.pa.graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, crashReceiptID)
 	if err != nil || recoveredCrash.State != trigger.ReceiptCompleted || recoveredCrash.PlanID != crashingProcessor.handoff.PlanID ||
 		recoveredCrash.RunID != crashingProcessor.handoff.RunID {
-		t.Fatalf("recovery did not complete receipt with the original real Plan/Run IDs: %+v first=%+v err=%v",
-			recoveredCrash, crashingProcessor.handoff, err)
+		t.Fatalf("recovery did not complete receipt with the original real Plan/Run IDs: %+v first=%+v processorErr=%v err=%v",
+			recoveredCrash, crashingProcessor.handoff, recoveryProcessor.err, err)
 	}
 	allRuns, _, err := f.pa.graph.Runs.ListRuns(context.Background(), run.OwnerScope{Kind: plan.OwnerOrganization,
 		OrganizationID: target.LocalOrgID}, run.RunFilter{}, run.PageCursor{}, 10)
