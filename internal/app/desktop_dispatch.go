@@ -142,8 +142,11 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	}
 	if cmd.Autonomous {
 		if p.Payload.Autonomous == nil || p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous ||
-			r.autonomousEvidence == nil || !cmd.RequireBudget {
+			r.autonomousEvidence == nil || !cmd.RequireBudget || r.revalidator == nil {
 			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		}
+		if err := r.revalidator.ValidateForExecution(ctx, owner, p); err != nil {
+			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
 		}
 	} else {
 		if p.Payload.Autonomous != nil || p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous || r.revalidator == nil {
