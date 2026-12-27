@@ -345,14 +345,14 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 	}
 	// Per-fact revalidator for full 7-domain + catalog + autonomy validation against phase3file graph.
 	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
-		Graph:          g,
-		UserStore:      d.UserStore,
-		CatalogVersion: catalogVersion,
-		FenceValidator: fenceValidator,
-		Autonomy:       d.Autonomy,
-		Profiles:       d.Profiles,
-		Bindings:       d.Bindings,
-		Outcomes:       d.Recorder,
+		Graph:                   g,
+		UserStore:               d.UserStore,
+		CatalogVersion:          catalogVersion,
+		FenceValidator:          fenceValidator,
+		Autonomy:                d.Autonomy,
+		Profiles:                d.Profiles,
+		Bindings:                d.Bindings,
+		Outcomes:                d.Recorder,
 		ProcessingAuthorization: d.ProcessingAuthorization,
 	})
 	inner, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
