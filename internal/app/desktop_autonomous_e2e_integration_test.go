@@ -321,7 +321,7 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
 		t.Fatalf("authenticate and durably accept production signed Trigger: %v", err)
 	}
-	f.start(t, state, manager, registry, recorder)
+	reviewer := f.start(t, state, manager, registry, recorder)
 
 	receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
 	receipt, committed, current := d3AwaitAutonomousRun(t, f, receiptID)
@@ -329,8 +329,10 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 		committed.Payload.Autonomous.Source.ID != source.ID ||
 		committed.Payload.Autonomous.ProcessorPrincipal.ID != processor.Ref.ID ||
 		committed.Payload.Autonomous.ProcessorPrincipal.ID == f.principal.Ref.ID ||
-		len(committed.Payload.Identities) != 1 {
-		t.Fatalf("durable Plan does not preserve independent Source/processor/Execution Identity provenance: %+v", committed.Payload)
+		committed.Payload.Autonomous.Rollout == nil || committed.Payload.Autonomous.Rollout.Revision == 0 ||
+		committed.Payload.Autonomous.Rollout.Stage != string(autonomy.RolloutCanary) ||
+		len(committed.Payload.Autonomous.Budgets) != 2 || len(committed.Payload.Identities) != 1 {
+		t.Fatalf("durable Plan does not preserve independent identity, Budget and Rollout provenance: %+v", committed.Payload)
 	}
 	executionPrincipal, err := base64.RawURLEncoding.DecodeString(committed.Payload.Identities[0].PrincipalRef)
 	if err != nil || !bytes.Equal(executionPrincipal, []byte(string(f.principal.Ref.Kind)+"\x00"+f.principal.Ref.ID)) {
@@ -352,6 +354,15 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 	}
 	if got := adapter.orderViolations.Load(); got != 0 || state.unconfirmedDispatch.Load() != 0 {
 		t.Fatalf("dispatch ordering/audit proof failed: adapter=%d kube=%d", got, state.unconfirmedDispatch.Load())
+	}
+	reviews := reviewer.snapshot()
+	if len(reviews) < 2 {
+		t.Fatalf("production Autonomous SecurityGate did not revalidate Kubernetes RBAC twice: %d", len(reviews))
+	}
+	for _, review := range reviews {
+		if !review.AllAllowed {
+			t.Fatalf("production Autonomous SecurityGate did not obtain independent Kubernetes Authorization evidence: %+v", review)
+		}
 	}
 }
 
