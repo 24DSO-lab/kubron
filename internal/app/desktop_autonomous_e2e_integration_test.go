@@ -316,7 +316,7 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 	f := newD3Fixture(t)
 	d3EnableAutonomousScalePolicy(t, f)
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
-	server, _, state := newD3KubeAPI(t, recorder.actionConfirmed.Load)
+	server, state, manager, registry, _ := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
 	defer server.Close()
 	privateKey, ingress, source, processor, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
