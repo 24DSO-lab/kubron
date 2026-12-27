@@ -612,7 +612,7 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 		}},
 		{name: "changed MappingDigest", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, source trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
 			d3UpdateTriggerSource(t, f, source, func(next *trigger.Source) {
-				next.Mappings["deployment.changed@1"][0].InputTemplate = json.RawMessage(\`{"expectedReplicas":2,"replicas":4}\`)
+				next.Mappings["deployment.changed@1"][0].InputTemplate = json.RawMessage(`{"expectedReplicas":2,"replicas":4}`)
 			})
 		}},
 		{name: "revoked processor principal", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, processor identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
