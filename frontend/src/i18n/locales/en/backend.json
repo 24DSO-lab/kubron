@@ -1573,9 +1573,9 @@
   "orchestrationIdempotencyConflict": "orchestration idempotency conflict",
   "orchestrationLeaseFenced": "coordinator lease fenced",
   "orchestrationChildPlanNotPrepared": "child plan has not been prepared",
-  "processorIdentityChangedOrInactive": "processor identity changed or inactive",
-  "processorIdentityAuditIsUnconfirmed": "processor identity audit is unconfirmed",
-  "localPermissionGrantChangedOrExpired": "local permission grant changed or expired",
-  "localPermissionClusterOwnershipChanged": "local permission cluster ownership changed",
-  "localPermissionAuditIsUnconfirmed": "local permission audit is unconfirmed"
+  "processorIdentityChangedOrInactive": "{p0}: processor identity changed or inactive",
+  "processorIdentityAuditIsUnconfirmed": "{p0}: processor identity audit is unconfirmed",
+  "localPermissionGrantChangedOrExpired": "{p0}: local permission grant changed or expired",
+  "localPermissionClusterOwnershipChanged": "{p0}: local permission cluster ownership changed",
+  "localPermissionAuditIsUnconfirmed": "{p0}: local permission audit is unconfirmed"
 }
