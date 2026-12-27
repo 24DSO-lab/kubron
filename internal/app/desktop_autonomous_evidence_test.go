@@ -255,10 +255,10 @@ func TestReadConsistentDesktopReceiptEvidenceRejectsMismatchedProcessorFacts(t *
 			f.Owner = run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-2"}
 		},
 		"receipt identity": func(f *run.AutonomousProcessingFacts) { f.ReceiptID = "other-receipt" },
-		"receipt digest": func(f *run.AutonomousProcessingFacts) { f.ReceiptDigest = digest },
-		"fencing epoch":  func(f *run.AutonomousProcessingFacts) { f.FencingEpoch++ },
-		"receipt state":  func(f *run.AutonomousProcessingFacts) { f.ReceiptState = string(trigger.ReceiptProcessing) },
-		"Plan identity":  func(f *run.AutonomousProcessingFacts) { f.ReceiptPlanID = "other-plan" },
+		"receipt digest":   func(f *run.AutonomousProcessingFacts) { f.ReceiptDigest = digest },
+		"fencing epoch":    func(f *run.AutonomousProcessingFacts) { f.FencingEpoch++ },
+		"receipt state":    func(f *run.AutonomousProcessingFacts) { f.ReceiptState = string(trigger.ReceiptProcessing) },
+		"Plan identity":    func(f *run.AutonomousProcessingFacts) { f.ReceiptPlanID = "other-plan" },
 		"Plan digest": func(f *run.AutonomousProcessingFacts) {
 			f.ReceiptPlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		},
