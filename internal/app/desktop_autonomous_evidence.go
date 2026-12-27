@@ -1,0 +1,246 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"reflect"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/run/engine"
+	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
+	"github.com/24DSO-lab/kubron/internal/trigger"
+)
+
+// desktopAutonomousEvidenceReader joins the durable File receipt readback with the
+// independent processor/source verifier. Neither side accepts worker- or UI-supplied facts.
+type desktopAutonomousEvidenceReader interface {
+	GetReceiptByID(context.Context, string, string) (trigger.Receipt, error)
+	VerifyProcessing(context.Context, run.OwnerScope, string) (run.AutonomousProcessingFacts, error)
+}
+
+type desktopAutonomousRolloutReader interface {
+	StopState(context.Context, autonomy.RolloutScope, uint64) (autonomy.RolloutStopState, error)
+}
+
+type desktopAutonomousActionPreconditions struct {
+	preflight engine.ActionPreflight
+	clock     func() time.Time
+}
+
+func newDesktopAutonomousActionPreconditions(preflight engine.ActionPreflight, clock func() time.Time) (*desktopAutonomousActionPreconditions, error) {
+	if preflight == nil {
+		return nil, trigger.ErrUnavailable
+	}
+	if clock == nil {
+		clock = time.Now
+	}
+	return &desktopAutonomousActionPreconditions{preflight: preflight, clock: clock}, nil
+}
+
+func (v *desktopAutonomousActionPreconditions) VerifyAutonomousActionPreconditions(ctx context.Context, p plan.Plan,
+	runID, stepID string, action plan.ActionRef) (time.Time, error) {
+	if v == nil || v.preflight == nil || v.clock == nil || ctx == nil || ctx.Err() != nil ||
+		p.Validate() != nil || p.Payload.Autonomous == nil || p.ID == "" || p.Digest == "" ||
+		runID == "" || stepID == "" || action.Validate() != nil || action != p.Payload.Autonomous.Action ||
+		len(p.Payload.Operation.Actions) != 1 || p.Payload.Operation.Actions[0].Action != action {
+		return time.Time{}, run.ErrForbidden
+	}
+	if action.ID != engine.KubernetesDeploymentScaleActionID || action.Version != engine.KubernetesDeploymentScaleActionVersion {
+		return time.Time{}, trigger.ErrUnavailable
+	}
+	identity, ok := desktopAutonomousIdentityForCluster(p, p.Payload.Autonomous.Target.ClusterID)
+	if !ok || identity.Kind == plan.IdentityBindingLocalUser || identity.Validate() != nil {
+		return time.Time{}, run.ErrForbidden
+	}
+	input := p.Payload.Operation.Actions[0]
+	call := engine.ActionCall{
+		Owner: p.Owner, RunID: runID, StepID: stepID, Action: action,
+		CanonicalInputs: append([]byte(nil), input.CanonicalInputs...), InputDigest: input.InputDigest,
+		Target: p.Payload.Target, Identity: identity,
+	}
+	observed, err := v.preflight.PreflightDeploymentScale(ctx, call)
+	if err != nil {
+		return time.Time{}, trigger.ErrUnavailable
+	}
+	now := v.clock().UTC()
+	if engine.ValidateDeploymentScalePreflight(call, observed, now) != nil {
+		return time.Time{}, run.ErrForbidden
+	}
+	return observed.ObservedAt.UTC(), nil
+}
+
+// desktopAutonomousEvidenceSource resolves the complete production evidence contract from
+// the Desktop File graph. Construction requires every dependency; no stub or degraded mode exists.
+type desktopAutonomousEvidenceSource struct {
+	receipts      desktopAutonomousEvidenceReader
+	ingress       *trigger.Ingress
+	targets       *desktopAutonomousTargetResolver
+	facts         plan.AutonomousFactsResolver
+	preconditions interface {
+		VerifyAutonomousActionPreconditions(context.Context, plan.Plan, string, string, plan.ActionRef) (time.Time, error)
+	}
+	rollouts desktopAutonomousRolloutReader
+	clock   func() time.Time
+}
+
+func newDesktopAutonomousEvidenceSource(receipts desktopAutonomousEvidenceReader, ingress *trigger.Ingress,
+	targets *desktopAutonomousTargetResolver, facts plan.AutonomousFactsResolver,
+	preconditions interface {
+		VerifyAutonomousActionPreconditions(context.Context, plan.Plan, string, string, plan.ActionRef) (time.Time, error)
+	}, rollouts desktopAutonomousRolloutReader, clock func() time.Time) (*desktopAutonomousEvidenceSource, error) {
+	if receipts == nil || ingress == nil || ingress.Registry == nil || ingress.Inbox == nil ||
+		targets == nil || facts == nil || preconditions == nil || rollouts == nil {
+		return nil, run.ErrUnavailable
+	}
+	if clock == nil {
+		clock = time.Now
+	}
+	return &desktopAutonomousEvidenceSource{
+		receipts: receipts, ingress: ingress, targets: targets, facts: facts,
+		preconditions: preconditions, rollouts: rollouts, clock: clock,
+	}, nil
+}
+
+func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.Context,
+	req securitygate.AutonomousEvidenceRequest) (securitygate.AutonomousEvidence, error) {
+	deny := func() (securitygate.AutonomousEvidence, error) {
+		return securitygate.AutonomousEvidence{}, run.ErrForbidden
+	}
+	if s == nil || s.receipts == nil || s.ingress == nil || s.targets == nil || s.facts == nil ||
+		s.preconditions == nil || s.rollouts == nil || s.clock == nil || ctx == nil || ctx.Err() != nil ||
+		req.Owner.Validate() != nil || req.Plan.Validate() != nil || req.Plan.Payload.Autonomous == nil ||
+		req.RunID == "" || req.StepID == "" || req.Action.Validate() != nil ||
+		req.Action != req.Plan.Payload.Autonomous.Action || req.ClusterID != req.Plan.Payload.Autonomous.Target.ClusterID {
+		return deny()
+	}
+	a := *req.Plan.Payload.Autonomous
+	if a.Receipt.ID == "" || a.Source.OrganizationID != req.Owner.OrganizationID {
+		return deny()
+	}
+	receipt, err := s.receipts.GetReceiptByID(ctx, req.Owner.OrganizationID, a.Receipt.ID)
+	if err != nil {
+		return securitygate.AutonomousEvidence{}, err
+	}
+	processingFacts, err := s.receipts.VerifyProcessing(ctx, req.Owner, a.Receipt.ID)
+	if err != nil {
+		return securitygate.AutonomousEvidence{}, err
+	}
+	receiptDigest, digestErr := trigger.ReceiptDigest(receipt)
+	if digestErr != nil || !processingFacts.Owner.Equal(req.Owner) ||
+		processingFacts.ReceiptID != a.Receipt.ID || processingFacts.Processor != a.ProcessorPrincipal ||
+		!processingFacts.ProcessorAuthorized || processingFacts.ReceiptDigest != receiptDigest ||
+		receiptDigest != a.Receipt.Digest || processingFacts.FencingEpoch != receipt.FencingEpoch ||
+		processingFacts.ReceiptState != string(receipt.State) || processingFacts.ReceiptPlanID != receipt.PlanID ||
+		processingFacts.ReceiptPlanDigest != receipt.PlanDigest || processingFacts.ReceiptRunID != receipt.RunID ||
+		!processingFacts.ReceiptLeaseUntil.Equal(receipt.LeaseUntil) {
+		return deny()
+	}
+	processing, err := s.ingress.EvidenceContext(ctx, receipt)
+	if err != nil {
+		return deny()
+	}
+	exact, err := s.targets.ResolveFresh(ctx, processing)
+	if err != nil || exact.Validate() != nil || exact.SnapshotRef != req.Plan.Payload.Target.SnapshotRef ||
+		desktopAutonomyTarget(exact) != a.Target {
+		return deny()
+	}
+	currentFacts, err := s.facts.ResolveAutonomousPlanFacts(ctx, plan.AutonomousFactsRequest{
+		Owner: req.Owner, Processing: processing, Processor: a.ProcessorPrincipal, Target: exact,
+	})
+	if err != nil || !sameCurrentDesktopAutonomousPlanFacts(req.Plan, currentFacts) {
+		return deny()
+	}
+	preconditionsAt, err := s.preconditions.VerifyAutonomousActionPreconditions(ctx, req.Plan, req.RunID, req.StepID, req.Action)
+	if err != nil {
+		return deny()
+	}
+	var rollout *securitygate.RolloutEvidence
+	if a.Rollout != nil {
+		scope := autonomy.RolloutScope{
+			DeploymentID: a.DeploymentID, OrganizationID: req.Owner.OrganizationID, ClusterID: a.Target.ClusterID,
+		}
+		state, stateErr := s.rollouts.StopState(ctx, scope, a.Rollout.Revision)
+		if stateErr != nil || state.Scope != scope || state.RolloutRevision != a.Rollout.Revision {
+			return deny()
+		}
+		rollout = &securitygate.RolloutEvidence{RolloutProvenance: *a.Rollout, Stopped: state.Stopped}
+	}
+	if err := ctx.Err(); err != nil {
+		return securitygate.AutonomousEvidence{}, err
+	}
+	now := s.clock().UTC().Round(0)
+	if now.IsZero() {
+		return deny()
+	}
+	var timeWindow *plan.TimeWindowProvenance
+	if a.TimeWindow != nil {
+		copy := *a.TimeWindow
+		timeWindow = &copy
+	}
+	identity, ok := desktopAutonomousIdentityForCluster(req.Plan, a.Target.ClusterID)
+	if !ok || identity.Kind == plan.IdentityBindingLocalUser {
+		return deny()
+	}
+	return securitygate.AutonomousEvidence{
+		CheckedAt: now, DeploymentID: a.DeploymentID, ClusterOwned: true,
+		SourceID: processingFacts.SourceID, SourceType: processingFacts.SourceType,
+		SourceEnabled: processingFacts.SourceEnabled, SourceRevision: processingFacts.SourceRevision,
+		MappingDigest: processingFacts.MappingDigest, ReceiptID: processingFacts.ReceiptID,
+		ReceiptDigest: processingFacts.ReceiptDigest, ReceiptState: processingFacts.ReceiptState,
+		ReceiptLeaseUntil: processingFacts.ReceiptLeaseUntil, ReceiptPlanID: processingFacts.ReceiptPlanID,
+		ReceiptPlanDigest: processingFacts.ReceiptPlanDigest, ReceiptRunID: processingFacts.ReceiptRunID,
+		FencingEpoch: processingFacts.FencingEpoch, Processor: processingFacts.Processor,
+		ProcessorAuthorized: processingFacts.ProcessorAuthorized, Target: a.Target, TargetOwned: true,
+		PreconditionsCheckedAt: preconditionsAt, Budgets: append([]plan.BudgetProvenance(nil), a.Budgets...),
+		TimeWindow: timeWindow, Rollout: rollout, PrincipalRef: identity.PrincipalRef,
+		PrincipalRevision: identity.PrincipalRevision, CredentialBindingRef: identity.CredentialBindingRef,
+		CredentialBindingRevision: identity.CredentialBindingRevision,
+	}, nil
+}
+
+func sameCurrentDesktopAutonomousPlanFacts(committed plan.Plan, current plan.AutonomousPlanFacts) bool {
+	if current.Autonomous == nil || committed.Payload.Autonomous == nil ||
+		!current.Owner.Equal(committed.Owner) ||
+		!reflect.DeepEqual(current.TrustedPlanFacts.Target, committed.Payload.Target) ||
+		!reflect.DeepEqual(current.Identities, committed.Payload.Identities) ||
+		!reflect.DeepEqual(current.Revisions, committed.Payload.Revisions) ||
+		!reflect.DeepEqual(current.Policy, committed.Payload.Policy) ||
+		!reflect.DeepEqual(current.Approvals, committed.Payload.Approvals) ||
+		current.Provenance.Initiator != committed.Payload.Provenance.Initiator ||
+		current.Provenance.TriggerKind != committed.Payload.Provenance.TriggerKind ||
+		current.Provenance.TriggerRef != committed.Payload.Provenance.TriggerRef ||
+		current.Operation != committed.Payload.Operation.Operation ||
+		!reflect.DeepEqual(current.Inputs, committed.Payload.Operation.Actions) ||
+		current.Target.Validate() != nil || desktopAutonomyTarget(current.Target) != committed.Payload.Autonomous.Target {
+		return false
+	}
+	currentProvenance := *current.Autonomous
+	currentProvenance.Receipt.State = committed.Payload.Autonomous.Receipt.State
+	return reflect.DeepEqual(currentProvenance, *committed.Payload.Autonomous)
+}
+
+func desktopAutonomyTarget(target trigger.ExactTarget) autonomy.TargetRef {
+	return autonomy.TargetRef{
+		ClusterID: target.ClusterID, APIGroup: target.APIGroup, APIVersion: target.APIVersion,
+		Kind: target.Kind, APIResource: target.Resource, Namespace: target.Namespace, Name: target.Name, UID: target.UID,
+	}
+}
+
+func desktopAutonomousIdentityForCluster(p plan.Plan, clusterID string) (plan.IdentityBinding, bool) {
+	var found plan.IdentityBinding
+	count := 0
+	for _, identity := range p.Payload.Identities {
+		if identity.ClusterID == clusterID {
+			found = identity
+			count++
+		}
+	}
+	return found, count == 1
+}
+
+var _ securitygate.AutonomousEvidenceSource = (*desktopAutonomousEvidenceSource)(nil)
