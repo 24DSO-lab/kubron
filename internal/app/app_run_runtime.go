@@ -120,7 +120,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		catalogVersion, catalogErr := a.planCatalog.Version()
 		if catalogErr == nil {
 			fenceValidator := plan.SharedFenceRevisionValidator{
-				Coordinator: graph.Coord, CurrentUser: a.auth.Current, RequireLocalUser: true,
+				Coordinator: graph.Coord, CurrentUser: a.auth.Current, RequireLocalUser: false,
 				CatalogVersion: func() (string, error) { return catalogVersion, nil }, SkipFenceRevision: true,
 			}
 			revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
