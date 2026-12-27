@@ -185,21 +185,41 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 		return deny()
 	}
 	now := s.clock().UTC().Round(0)
-	receipt, processingFacts, err := readConsistentDesktopReceiptEvidence(
-		ctx, s.receipts, req.Owner, a.Receipt.ID, req.Plan, req.RunID, now,
-	)
-	if err != nil {
-		if errors.Is(err, run.ErrForbidden) {
+	var receipt trigger.Receipt
+	var processingFacts run.AutonomousProcessingFacts
+	var processing trigger.ProcessingContext
+	consistentEvidence := false
+	for attempt := 0; attempt < 3; attempt++ {
+		receipt, processingFacts, err = readConsistentDesktopReceiptEvidence(
+			ctx, s.receipts, req.Owner, a.Receipt.ID, req.Plan, req.RunID, now,
+		)
+		if err != nil {
+			if errors.Is(err, run.ErrForbidden) {
+				return deny()
+			}
+			return securitygate.AutonomousEvidence{}, err
+		}
+		if processingFacts.Processor != a.ProcessorPrincipal || !processingFacts.ProcessorAuthorized ||
+			processingFacts.ReceiptDigest != a.Receipt.Digest {
 			return deny()
 		}
-		return securitygate.AutonomousEvidence{}, err
+		processing, err = s.ingress.EvidenceContext(ctx, receipt)
+		if err != nil {
+			return deny()
+		}
+		observedReceipt := processing.Receipt()
+		if observedReceipt.SameProcessingSnapshot(receipt) {
+			consistentEvidence = true
+			break
+		}
+		// EvidenceContext can observe the Worker completing the handoff after our
+		// paired read. Re-read both authorities against that completed snapshot.
+		if receipt.State != trigger.ReceiptProcessing || observedReceipt.State != trigger.ReceiptCompleted ||
+			!observedReceipt.SameAcceptedSnapshot(receipt) || observedReceipt.FencingEpoch != receipt.FencingEpoch {
+			return deny()
+		}
 	}
-	if processingFacts.Processor != a.ProcessorPrincipal || !processingFacts.ProcessorAuthorized ||
-		processingFacts.ReceiptDigest != a.Receipt.Digest {
-		return deny()
-	}
-	processing, err := s.ingress.EvidenceContext(ctx, receipt)
-	if err != nil {
+	if !consistentEvidence {
 		return deny()
 	}
 	exact, err := s.targets.ResolveFresh(ctx, processing)
