@@ -249,10 +249,14 @@ users:
 }
 
 func d3SignedTriggerEnvelope(t *testing.T, source trigger.Source, privateKey ed25519.PrivateKey) []byte {
+	return d3SignedTriggerEnvelopeForID(t, source, privateKey, d3AutonomousEventID)
+}
+
+func d3SignedTriggerEnvelopeForID(t *testing.T, source trigger.Source, privateKey ed25519.PrivateKey, triggerID string) []byte {
 	t.Helper()
 	envelope := trigger.Envelope{
 		ProtocolVersion: trigger.ProtocolVersion, KeyID: source.KeyID, SourceID: source.ID,
-		OrganizationID: source.OrganizationID, TriggerID: d3AutonomousEventID,
+		OrganizationID: source.OrganizationID, TriggerID: triggerID,
 		EventType: "deployment.changed", EventVersion: "1", ObservedAt: time.Now().UTC(),
 		TargetReference: trigger.TargetReference{Reference: "target-ref"},
 		CorrelationID: "d3-autonomous-correlation",
