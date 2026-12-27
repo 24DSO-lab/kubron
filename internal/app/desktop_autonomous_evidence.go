@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"time"
 
@@ -111,6 +112,40 @@ func newDesktopAutonomousEvidenceSource(receipts desktopAutonomousEvidenceReader
 	}, nil
 }
 
+// readConsistentDesktopReceiptEvidence joins two independent durable reads. The
+// processor verifier reads the receipt again while checking Source, identities and Audit;
+// if the Worker completes the handoff between those reads, retry the pair so both sides
+// describe the same immutable receipt revision. Any persistent mismatch remains denied.
+func readConsistentDesktopReceiptEvidence(ctx context.Context, reader desktopAutonomousEvidenceReader,
+	owner run.OwnerScope, receiptID string, committed plan.Plan, runID string, now time.Time) (trigger.Receipt, run.AutonomousProcessingFacts, error) {
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if ctx == nil || ctx.Err() != nil {
+			if ctx == nil {
+				return trigger.Receipt{}, run.AutonomousProcessingFacts{}, run.ErrForbidden
+			}
+			return trigger.Receipt{}, run.AutonomousProcessingFacts{}, ctx.Err()
+		}
+		receipt, err := reader.GetReceiptByID(ctx, owner.OrganizationID, receiptID)
+		if err != nil {
+			return trigger.Receipt{}, run.AutonomousProcessingFacts{}, err
+		}
+		facts, err := reader.VerifyProcessing(ctx, owner, receiptID)
+		if err != nil {
+			return trigger.Receipt{}, run.AutonomousProcessingFacts{}, err
+		}
+		digest, digestErr := trigger.ReceiptDigest(receipt)
+		if digestErr == nil && desktopReceiptHandoffMatches(receipt, committed, runID, now) &&
+			facts.Owner.Equal(owner) && facts.ReceiptID == receiptID && facts.ReceiptDigest == digest &&
+			facts.FencingEpoch == receipt.FencingEpoch && facts.ReceiptState == string(receipt.State) &&
+			facts.ReceiptPlanID == receipt.PlanID && facts.ReceiptPlanDigest == receipt.PlanDigest &&
+			facts.ReceiptRunID == receipt.RunID && facts.ReceiptLeaseUntil.Equal(receipt.LeaseUntil) {
+			return receipt, facts, nil
+		}
+	}
+	return trigger.Receipt{}, run.AutonomousProcessingFacts{}, run.ErrForbidden
+}
+
 // desktopReceiptHandoffMatches prevents an otherwise valid receipt from being reused
 // for a different committed Plan or Run. It accepts either the live fenced processing
 // window (before terminal fields are written) or the exact completed handoff.
@@ -149,26 +184,18 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 	if a.Receipt.ID == "" || a.Source.OrganizationID != req.Owner.OrganizationID {
 		return deny()
 	}
-	receipt, err := s.receipts.GetReceiptByID(ctx, req.Owner.OrganizationID, a.Receipt.ID)
-	if err != nil {
-		return securitygate.AutonomousEvidence{}, err
-	}
 	now := s.clock().UTC().Round(0)
-	if !desktopReceiptHandoffMatches(receipt, req.Plan, req.RunID, now) {
-		return deny()
-	}
-	processingFacts, err := s.receipts.VerifyProcessing(ctx, req.Owner, a.Receipt.ID)
+	receipt, processingFacts, err := readConsistentDesktopReceiptEvidence(
+		ctx, s.receipts, req.Owner, a.Receipt.ID, req.Plan, req.RunID, now,
+	)
 	if err != nil {
+		if errors.Is(err, run.ErrForbidden) {
+			return deny()
+		}
 		return securitygate.AutonomousEvidence{}, err
 	}
-	receiptDigest, digestErr := trigger.ReceiptDigest(receipt)
-	if digestErr != nil || !processingFacts.Owner.Equal(req.Owner) ||
-		processingFacts.ReceiptID != a.Receipt.ID || processingFacts.Processor != a.ProcessorPrincipal ||
-		!processingFacts.ProcessorAuthorized || processingFacts.ReceiptDigest != receiptDigest ||
-		receiptDigest != a.Receipt.Digest || processingFacts.FencingEpoch != receipt.FencingEpoch ||
-		processingFacts.ReceiptState != string(receipt.State) || processingFacts.ReceiptPlanID != receipt.PlanID ||
-		processingFacts.ReceiptPlanDigest != receipt.PlanDigest || processingFacts.ReceiptRunID != receipt.RunID ||
-		!processingFacts.ReceiptLeaseUntil.Equal(receipt.LeaseUntil) {
+	if processingFacts.Processor != a.ProcessorPrincipal || !processingFacts.ProcessorAuthorized ||
+		processingFacts.ReceiptDigest != a.Receipt.Digest {
 		return deny()
 	}
 	processing, err := s.ingress.EvidenceContext(ctx, receipt)
