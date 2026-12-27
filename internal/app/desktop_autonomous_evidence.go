@@ -135,7 +135,7 @@ func readConsistentDesktopReceiptEvidence(ctx context.Context, reader desktopAut
 			return trigger.Receipt{}, run.AutonomousProcessingFacts{}, err
 		}
 		digest, digestErr := trigger.ReceiptDigest(receipt)
-		if digestErr == nil && desktopReceiptHandoffMatches(receipt, committed, runID, now) &&
+		if digestErr == nil && receipt.ID == receiptID && desktopReceiptHandoffMatches(receipt, committed, runID, now) &&
 			facts.Owner.Equal(owner) && facts.ReceiptID == receiptID && facts.ReceiptDigest == digest &&
 			facts.FencingEpoch == receipt.FencingEpoch && facts.ReceiptState == string(receipt.State) &&
 			facts.ReceiptPlanID == receipt.PlanID && facts.ReceiptPlanDigest == receipt.PlanDigest &&
