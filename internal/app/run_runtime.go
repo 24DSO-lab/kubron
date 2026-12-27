@@ -350,6 +350,7 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		Autonomy:       d.Autonomy,
 		Profiles:       d.Profiles,
 		Bindings:       d.Bindings,
+		Outcomes:       d.Recorder,
 	})
 	inner, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {
