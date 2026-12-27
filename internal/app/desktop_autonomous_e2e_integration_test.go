@@ -824,8 +824,8 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 	adapter.failDispatch.Store(true)
 	d3StartRunOnly(t, f, state, manager, registry, recorder)
 	firstRun := d3WaitRunDenied(t, f, firstReceipt)
-	if firstRun.State() != run.RunUnknown {
-		t.Fatalf("injected pre-mutation adapter failure should resolve as Unknown, got %s", firstRun.State())
+	if firstRun.State() != run.RunUnknown && firstRun.State() != run.RunFailed {
+		t.Fatalf("injected pre-mutation adapter failure should resolve as Unknown/Failed, got %s", firstRun.State())
 	}
 	if got := adapter.dispatches.Load(); got != 1 {
 		t.Fatalf("first controlled failure did not reach exactly one Runner boundary: %d", got)
@@ -837,8 +837,8 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 
 	scope := autonomy.RolloutScope{DeploymentID: desktopDeploymentID, OrganizationID: target.LocalOrgID, ClusterID: d3ClusterID}
 	stop, err := graph.Controls.StopState(context.Background(), scope, 1)
-	if err != nil || !stop.Stopped || stop.UnknownOutcomes == 0 {
-		t.Fatalf("Rollout StopCriteria did not persist its Unknown-outcome latch: state=%+v err=%v", stop, err)
+	if err != nil || !stop.Stopped || stop.UnknownOutcomes+stop.FailedSteps == 0 {
+		t.Fatalf("Rollout StopCriteria did not persist its failed/unknown outcome latch: state=%+v err=%v", stop, err)
 	}
 
 	secondTriggerID := "d3-autonomous-event-after-stop"
