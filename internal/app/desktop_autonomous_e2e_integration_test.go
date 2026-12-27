@@ -669,7 +669,6 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 		}},
 		{name: "stale typed Scale preflight", afterHandoff: true, mutateAfter: func(t *testing.T, _ *d3Fixture, state *d3KubeAPI, _ *trigger.Receipt) {
 			state.replicas.Store(4)
-			state.resourceVersion.Add(1)
 		}},
 		{name: "changed Source MappingDigest after Plan commit", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
 			graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
