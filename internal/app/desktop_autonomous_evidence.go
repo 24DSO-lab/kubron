@@ -114,13 +114,23 @@ func newDesktopAutonomousEvidenceSource(receipts desktopAutonomousEvidenceReader
 // desktopReceiptHandoffMatches prevents an otherwise valid receipt from being reused
 // for a different committed Plan or Run. Autonomous dispatch is eligible only after
 // the Trigger worker has durably completed the exact Plan/Run handoff.
-func desktopReceiptHandoffMatches(receipt trigger.Receipt, committed plan.Plan, runID string) bool {
-	return receipt.ValidateSnapshot() == nil &&
-		receipt.State == trigger.ReceiptCompleted &&
-		receipt.PlanID == committed.ID &&
-		receipt.PlanDigest == committed.Digest &&
-		receipt.RunID == runID &&
-		committed.ID != "" && committed.Digest != "" && runID != ""
+func desktopReceiptHandoffMatches(receipt trigger.Receipt, committed plan.Plan, runID string, now time.Time) bool {
+	if receipt.ValidateSnapshot() != nil || committed.ID == "" || committed.Digest == "" || runID == "" || now.IsZero() {
+		return false
+	}
+	switch receipt.State {
+	case trigger.ReceiptProcessing:
+		// The Plan and Run are already durable before the Worker can complete the receipt.
+		// The SecurityGate separately binds the Run provenance to this Plan; while the
+		// worker owns a live fenced lease, the receipt must not yet claim a handoff.
+		return receipt.LeaseUntil.After(now) && receipt.PlanID == "" &&
+			receipt.PlanDigest == "" && receipt.RunID == ""
+	case trigger.ReceiptCompleted:
+		return receipt.LeaseUntil.IsZero() && receipt.PlanID == committed.ID &&
+			receipt.PlanDigest == committed.Digest && receipt.RunID == runID
+	default:
+		return false
+	}
 }
 
 func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.Context,
@@ -143,7 +153,8 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 	if err != nil {
 		return securitygate.AutonomousEvidence{}, err
 	}
-	if !desktopReceiptHandoffMatches(receipt, req.Plan, req.RunID) {
+	now := s.clock().UTC().Round(0)
+	if !desktopReceiptHandoffMatches(receipt, req.Plan, req.RunID, now) {
 		return deny()
 	}
 	processingFacts, err := s.receipts.VerifyProcessing(ctx, req.Owner, a.Receipt.ID)
@@ -192,10 +203,6 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 	}
 	if err := ctx.Err(); err != nil {
 		return securitygate.AutonomousEvidence{}, err
-	}
-	now := s.clock().UTC().Round(0)
-	if now.IsZero() {
-		return deny()
 	}
 	var timeWindow *plan.TimeWindowProvenance
 	if a.TimeWindow != nil {
