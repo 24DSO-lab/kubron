@@ -415,7 +415,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
 	server, _, state := newD3KubeAPI(t, recorder.actionConfirmed.Load)
 	defer server.Close()
-	privateKey, ingress, source := d3PrepareAutonomousTrigger(t, f, server.URL)
+	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
 		t.Fatalf("accept signed Trigger before simulated crash: %v", err)
 	}
