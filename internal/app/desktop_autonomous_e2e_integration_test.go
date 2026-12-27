@@ -138,7 +138,7 @@ func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
 		}},
 		Stop: autonomy.StopCriteria{MaxFailedSteps: 1, MaxUnknownOutcomes: 1, WindowSeconds: 60},
 	}
-	if _, err := controls.SetRollout(ctx, actor, rolloutConfig, 0, "desktop_autonomous_e2e"); err != nil {
+	if _, err := controls.SetRollout(ctx, actor, rolloutConfig, 0, "desktop-autonomous-e2e"); err != nil {
 		t.Fatalf("create audited exact-target Canary Rollout: %v", err)
 	}
 }
