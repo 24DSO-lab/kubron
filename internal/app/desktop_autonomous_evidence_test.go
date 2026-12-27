@@ -131,10 +131,10 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 		"Target Group ownership changed": func(f *plan.AutonomousPlanFacts) {
 			f.TrustedPlanFacts.Target.TargetGroupID = "foreign-group"
 		},
-		"source revision": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
+		"source revision":        func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
 		"fencing epoch rollback": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.FencingEpoch = 0 },
-		"target uid":      func(f *plan.AutonomousPlanFacts) { f.Target.UID = "uid-2" },
-		"policy":          func(f *plan.AutonomousPlanFacts) { f.Policy.Decision = "autonomous" },
+		"target uid":             func(f *plan.AutonomousPlanFacts) { f.Target.UID = "uid-2" },
+		"policy":                 func(f *plan.AutonomousPlanFacts) { f.Policy.Decision = "autonomous" },
 		"operation action": func(f *plan.AutonomousPlanFacts) {
 			f.Inputs = []plan.ActionInput{{Action: action, SchemaVersion: 1, CanonicalInputs: []byte("{}"),
 				InputDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
