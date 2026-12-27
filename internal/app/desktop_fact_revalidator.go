@@ -11,10 +11,10 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -397,7 +397,6 @@ func (r *DesktopFactRevalidator) validateAutonomyBinding(ctx context.Context, f 
 	}
 	return nil
 }
-
 
 // validateAutonomousProcessor independently proves the Organization-owned processor identity
 // and its last successful Critical Audit outcome; it never relies on the Run initiator alone.
