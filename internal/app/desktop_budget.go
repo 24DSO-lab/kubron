@@ -19,8 +19,8 @@ import (
 // It owns no ledger or alternate state machine; reservation keys are reconstructed from the
 // immutable Plan and exact Run/Step/Attempt identity for both reserve and settlement.
 type desktopAutonomousBudget struct {
-	store  *budgetfile.Store
-	plans  interface {
+	store *budgetfile.Store
+	plans interface {
 		GetPlan(context.Context, plan.OwnerScope, string) (plan.Plan, error)
 	}
 	clock func() time.Time
