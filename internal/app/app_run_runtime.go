@@ -124,7 +124,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			}
 			revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
 				Graph: graph, UserStore: a.auth, CatalogVersion: catalogVersion, FenceValidator: fenceValidator,
-				Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
+				Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy, Outcomes: recorder,
 			})
 			identities := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
 				store.NewTargetOwnership(a.store), a.planGrantEvaluator)
