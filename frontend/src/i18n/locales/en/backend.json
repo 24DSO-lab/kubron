@@ -1572,5 +1572,10 @@
   "orchestrationInvalid": "invalid orchestration contract",
   "orchestrationIdempotencyConflict": "orchestration idempotency conflict",
   "orchestrationLeaseFenced": "coordinator lease fenced",
-  "orchestrationChildPlanNotPrepared": "child plan has not been prepared"
+  "orchestrationChildPlanNotPrepared": "child plan has not been prepared",
+  "processorIdentityChangedOrInactive": "processor identity changed or inactive",
+  "processorIdentityAuditIsUnconfirmed": "processor identity audit is unconfirmed",
+  "localPermissionGrantChangedOrExpired": "local permission grant changed or expired",
+  "localPermissionClusterOwnershipChanged": "local permission cluster ownership changed",
+  "localPermissionAuditIsUnconfirmed": "local permission audit is unconfirmed"
 }
