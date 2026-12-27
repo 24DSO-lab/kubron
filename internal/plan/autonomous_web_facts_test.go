@@ -228,3 +228,20 @@ func TestAutonomousExecutionIdentityRejectsForeignOrganization(t *testing.T) {
 		t.Fatalf("foreign Organization must fail closed, got %v", err)
 	}
 }
+
+func TestAutonomousWebFactsResolverSupportsExplicitLocalFence(t *testing.T) {
+	resolver, _, _, _ := autonomousExecutionFixture(t, true, "valid")
+	deps := resolver.d
+	deps.FenceDomain = "local"
+	local, err := NewAutonomousWebFactsResolver(deps)
+	if err != nil {
+		t.Fatalf("explicit Desktop local fence must be accepted: %v", err)
+	}
+	if local.d.FenceDomain != "local" {
+		t.Fatalf("local fence domain was not retained: %q", local.d.FenceDomain)
+	}
+	deps.FenceDomain = "unknown"
+	if _, err := NewAutonomousWebFactsResolver(deps); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("unknown fence domains must be rejected, got %v", err)
+	}
+}
