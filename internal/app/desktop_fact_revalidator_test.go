@@ -239,10 +239,10 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		TargetReference: trigger.TargetReference{Reference: "target-ref"}, CorrelationID: "commit-fence-correlation",
 		PayloadDigest:  "sha256:" + hex.EncodeToString(payloadHash[:]),
 		SourceRevision: source.Revision, KeyID: source.KeyID, AuthenticatedAt: now}
-	receipt, err := f.pa.graph.Triggers.Accept(context.Background(), event)
-	if err != nil {
+	if _, err := f.pa.graph.Triggers.Accept(context.Background(), event); err != nil {
 		t.Fatal(err)
 	}
+	var receipt trigger.Receipt
 	receipt, err = f.pa.graph.Triggers.Claim(context.Background(), target.LocalOrgID, source.ID, event.TriggerID, "commit-fence-worker", time.Minute)
 	if err != nil {
 		t.Fatal(err)
