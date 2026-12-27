@@ -17,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	appsv1 "k8s.io/api/apps/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -85,7 +83,6 @@ func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
 		t.Fatal("D3 fixture's bound Profile is missing")
 	}
 	actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: f.user.ID}
-	now := time.Now().UTC()
 	policyConstraints := autonomy.Constraints{
 		ModeCeiling: autonomy.Autonomous, MaxRisk: 100,
 		RequireVerification: true, RequireRecovery: true, RequireAudit: true,
@@ -116,7 +113,6 @@ func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
 		autonomy.ProfileInput{Constraints: profileConstraints}); err != nil {
 		t.Fatalf("raise bound Scale Profile to Autonomous with a versioned attempt Budget: %v", err)
 	}
-	_ = now
 }
 
 func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (ed25519.PrivateKey, *trigger.Ingress, trigger.Source) {
@@ -179,7 +175,7 @@ func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (e
 			"deployment.changed@1": {{
 				CatalogID: "kubernetes.deployment.scale", Version: 1,
 				OperationID: "kubernetes.deployment.scale", OperationVersion: 1,
-				InputTemplate: json.RawMessage(\`{"expectedReplicas":2,"replicas":3}\`),
+				InputTemplate: json.RawMessage(`{"expectedReplicas":2,"replicas":3}`),
 			}},
 		},
 		TargetBindings: map[string]trigger.TargetBinding{"target-ref": {SnapshotRef: d3SnapshotID}},
@@ -193,7 +189,7 @@ func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (e
 	if _, err := manager.Put(ctx, source, 0, f.actor, source.MutationID, source.LastAuditEventID); err != nil {
 		t.Fatalf("create audited production Trigger Source: %v", err)
 	}
-	kubeconfig := []byte(fmt.Sprintf(\`apiVersion: v1
+	kubeconfig := []byte(fmt.Sprintf(`apiVersion: v1
 kind: Config
 clusters:
 - cluster:
@@ -208,7 +204,7 @@ current-context: d3-context
 users:
 - name: d3-user
   user:
-    token: test-only\`, apiServer))
+    token: test-only`, apiServer))
 	if err := f.app.store.Clusters().Save(&k8s.ClusterMeta{ID: d3ClusterID, Environment: "test"}, kubeconfig); err != nil {
 		t.Fatalf("point production Desktop Target reader at the test Kubernetes API: %v", err)
 	}
