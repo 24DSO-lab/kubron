@@ -902,9 +902,14 @@ func TestDesktopAutonomousEvidenceProductionCompositionUsesTrustedFileGraph(t *t
 	}
 	t.Setenv(desktopTriggerProcessorPrincipalEnv, processor.Ref.ID)
 
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	if graph.Triggers == nil {
+		if err := graph.OpenTriggers(f.app.criticalAudit); err != nil {
+			t.Fatalf("open the production File Trigger inbox: %v", err)
+		}
+	}
 	server, _, _, registry, _ := d3ManagerAndRegistry(t, f, func() bool { return true })
 	defer server.Close()
-	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 	evidence, err := f.app.newDesktopAutonomousEvidence(graph, f.app.criticalAudit, registry.Preflight())
 	if err != nil {
 		t.Fatalf("compose production Desktop Autonomous evidence from the File graph and typed Scale preflight: %v", err)
