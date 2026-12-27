@@ -208,6 +208,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 
 	revisions := append([]Revision(nil), identityRevisions...)
 	revisions = append(revisions, localPermissionRevisions...)
+	revisions = append(revisions, Revision{Domain: "processor-principal", Ref: req.Processor.ID, Value: req.Processor.Revision})
 	for i, id := range grant.GrantIDs {
 		revisions = append(revisions, Revision{Domain: "grant", Ref: id, Value: grant.GrantRevisions[i]})
 	}
