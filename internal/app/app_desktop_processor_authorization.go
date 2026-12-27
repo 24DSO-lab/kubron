@@ -119,11 +119,11 @@ func (a *App) desktopProcessorAuthorizationService(ctx context.Context) (*author
 // CreateDesktopTriggerProcessorPrincipal creates a real, audited Organization-owned ServicePrincipal.
 // The returned ID can be set as KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID after its processing grant is issued.
 func (a *App) CreateDesktopTriggerProcessorPrincipal(mutationID string) (TechnicalIdentityView, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if a == nil || a.authz(auth.PermClusterManage) != nil {
+	if err := a.authz(auth.PermClusterManage); err != nil {
 		return TechnicalIdentityView{}, identity.ErrForbidden
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
 	if !ok || graphStore.Phase3Graph() == nil || a.criticalAudit == nil {
 		return TechnicalIdentityView{}, identity.ErrUnavailable
@@ -142,11 +142,11 @@ func (a *App) CreateDesktopTriggerProcessorPrincipal(mutationID string) (Technic
 
 // RevokeDesktopTriggerProcessorPrincipal permanently revokes one exact processor identity with Critical Audit and CAS.
 func (a *App) RevokeDesktopTriggerProcessorPrincipal(principalID string, expectedRevision uint64, mutationID string) (TechnicalIdentityView, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if a == nil || a.authz(auth.PermClusterManage) != nil {
+	if err := a.authz(auth.PermClusterManage); err != nil {
 		return TechnicalIdentityView{}, identity.ErrForbidden
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
 	if !ok || graphStore.Phase3Graph() == nil || a.criticalAudit == nil {
 		return TechnicalIdentityView{}, identity.ErrUnavailable
@@ -179,6 +179,9 @@ func (a *App) desktopProcessorIdentityService(ctx context.Context, graph *phase3
 
 // CreateDesktopTriggerProcessingGrant explicitly authorizes one processor principal for receipt processing on one cluster.
 func (a *App) CreateDesktopTriggerProcessingGrant(principalID, clusterID string, expiresAt string, mutationID string) (AuthorizationGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
@@ -202,6 +205,9 @@ func (a *App) CreateDesktopTriggerProcessingGrant(principalID, clusterID string,
 
 // RevokeDesktopTriggerProcessingGrant revokes the exact processing grant through the audited CAS service.
 func (a *App) RevokeDesktopTriggerProcessingGrant(id string, expectedRevision uint64, mutationID string) (AuthorizationGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
@@ -218,6 +224,9 @@ func (a *App) RevokeDesktopTriggerProcessingGrant(id string, expectedRevision ui
 
 // CreateDesktopLocalPermissionGrant issues a short-lived operate grant through the existing LocalPermissionGrant service.
 func (a *App) CreateDesktopLocalPermissionGrant(principalID, clusterID string, expiresAt string, mutationID string) (DesktopLocalPermissionGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopLocalPermissionGrantView{}, authorization.ErrForbidden
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
@@ -240,6 +249,9 @@ func (a *App) CreateDesktopLocalPermissionGrant(principalID, clusterID string, e
 
 // RevokeDesktopLocalPermissionGrant revokes one exact grant using the existing durable CAS and Critical Audit lifecycle.
 func (a *App) RevokeDesktopLocalPermissionGrant(id string, expectedRevision uint64, mutationID string) (DesktopLocalPermissionGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopLocalPermissionGrantView{}, authorization.ErrForbidden
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
