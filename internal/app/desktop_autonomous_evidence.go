@@ -200,7 +200,8 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 			return securitygate.AutonomousEvidence{}, err
 		}
 		if processingFacts.Processor != a.ProcessorPrincipal || !processingFacts.ProcessorAuthorized ||
-			processingFacts.ReceiptDigest != a.Receipt.Digest {
+			processingFacts.ReceiptDigest != a.Receipt.Digest ||
+			processingFacts.FencingEpoch != a.Receipt.FencingEpoch {
 			return deny()
 		}
 		processing, err = s.ingress.EvidenceContext(ctx, receipt)
