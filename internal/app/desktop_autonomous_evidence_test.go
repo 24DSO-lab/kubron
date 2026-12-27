@@ -121,6 +121,9 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 		t.Fatal("matching current facts with completed receipt were rejected")
 	}
 	tests := map[string]func(*plan.AutonomousPlanFacts){
+		"owner changed": func(f *plan.AutonomousPlanFacts) {
+			f.Owner = plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-2"}
+		},
 		"source revision": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Source.Revision++ },
 		"fencing epoch rollback": func(f *plan.AutonomousPlanFacts) { f.Autonomous.Receipt.FencingEpoch = 0 },
 		"target uid":      func(f *plan.AutonomousPlanFacts) { f.Target.UID = "uid-2" },
