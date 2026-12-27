@@ -770,3 +770,74 @@ func TestDesktopAutonomousExpiredReceiptLeaseCannotCommitWithStaleFencingEpoch(t
 	d3AssertNoKubernetesMutation(t, state, adapter)
 }
 
+func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *testing.T) {
+	f := newD3Fixture(t)
+	d3EnableAutonomousScalePolicy(t, f)
+	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
+	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
+	defer server.Close()
+	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
+
+	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
+		t.Fatalf("accept first signed Trigger: %v", err)
+	}
+	firstWorker := d3RunWorkerForTrigger(t, f, recorder)
+	if processed, err := firstWorker.Tick(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("create first durable Autonomous Plan/Run: processed=%d err=%v", processed, err)
+	}
+	firstReceiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	firstReceipt, err := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, firstReceiptID)
+	if err != nil || firstReceipt.State != trigger.ReceiptCompleted || firstReceipt.RunID == "" {
+		t.Fatalf("first Autonomous handoff is not complete: receipt=%+v err=%v", firstReceipt, err)
+	}
+
+	// Fail the first invocation before it reaches the typed Kubernetes adapter. The
+	// Unknown outcome must trip the configured StopCriteria and must not mutate K8s.
+	adapter.failDispatch.Store(true)
+	d3StartRunOnly(t, f, state, manager, registry, recorder)
+	firstRun := d3WaitRunDenied(t, f, firstReceipt)
+	if firstRun.State() != run.RunUnknown {
+		t.Fatalf("injected pre-mutation adapter failure should resolve as Unknown, got %s", firstRun.State())
+	}
+	if got := adapter.dispatches.Load(); got != 1 {
+		t.Fatalf("first controlled failure did not reach exactly one Runner boundary: %d", got)
+	}
+	if got := state.updates.Load(); got != 0 {
+		t.Fatalf("pre-mutation adapter failure changed Kubernetes %d time(s)", got)
+	}
+	f.app.stopRunRuntime()
+
+	scope := autonomy.RolloutScope{DeploymentID: desktopDeploymentID, OrganizationID: target.LocalOrgID, ClusterID: d3ClusterID}
+	stop, err := graph.Controls.StopState(context.Background(), scope, 1)
+	if err != nil || !stop.Stopped || stop.UnknownOutcomes == 0 {
+		t.Fatalf("Rollout StopCriteria did not persist its Unknown-outcome latch: state=%+v err=%v", stop, err)
+	}
+
+	secondTriggerID := "d3-autonomous-event-after-stop"
+	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelopeForID(t, source, privateKey, secondTriggerID)); err != nil {
+		t.Fatalf("accept second signed Trigger after Rollout stop: %v", err)
+	}
+	secondWorker := d3RunWorkerForTrigger(t, f, recorder)
+	if processed, err := secondWorker.Tick(context.Background()); err != nil || processed != 1 {
+		t.Fatalf("create second durable Autonomous Plan/Run: processed=%d err=%v", processed, err)
+	}
+	secondReceiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, secondTriggerID)
+	secondReceipt, err := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, secondReceiptID)
+	if err != nil || secondReceipt.State != trigger.ReceiptCompleted || secondReceipt.RunID == "" {
+		t.Fatalf("second Autonomous handoff is not complete: receipt=%+v err=%v", secondReceipt, err)
+	}
+
+	d3StartRunOnly(t, f, state, manager, registry, recorder)
+	secondRun := d3WaitRunDenied(t, f, secondReceipt)
+	if secondRun.State() != run.RunBlocked && secondRun.State() != run.RunFailed {
+		t.Fatalf("stopped Rollout did not block the subsequent Run: %s", secondRun.State())
+	}
+	if got := adapter.dispatches.Load(); got != 1 {
+		t.Fatalf("stopped Rollout allowed another Runner invocation: count=%d", got)
+	}
+	if got := state.updates.Load(); got != 0 {
+		t.Fatalf("stopped Rollout path mutated Kubernetes %d time(s)", got)
+	}
+}
+
