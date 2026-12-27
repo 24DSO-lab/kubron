@@ -14,6 +14,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
@@ -289,6 +290,7 @@ type DesktopRunRuntimeDeps struct {
 	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
 	Bindings AutonomyBindingLister
 	Recorder audit.CriticalRecorder
+	ProcessingAuthorization authorization.Evaluator
 	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
 	// It is optional only for non-Scale configurations; Scale is denied without it.
 	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
@@ -351,6 +353,7 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		Profiles:       d.Profiles,
 		Bindings:       d.Bindings,
 		Outcomes:       d.Recorder,
+		ProcessingAuthorization: d.ProcessingAuthorization,
 	})
 	inner, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {
