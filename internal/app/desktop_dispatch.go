@@ -127,17 +127,7 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	if matches != 1 {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
-	// Re-read the authoritative Step inside the same shared revision fence. The
-	// Plan is immutable, but the Step carries the exact identity-binding reference
-	// selected when the Run manifest was created. Resolving merely "the identity for
-	// this cluster" would not prove that this particular Step is bound to it.
-	step, err := r.graph.Runs.GetStep(ctx, cmd.Owner, cmd.StepID)
-	if err != nil || step.RunID() != cmd.RunID || step.ActionID() != cmd.Facts.ActionID ||
-		step.ActionVersion() != cmd.Facts.ActionVersion || step.ClusterID() != cmd.Facts.Cluster ||
-		step.IdentityBindingRef() == "" {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
-	}
-	identity, err := desktopIdentityForStep(p, cmd.Facts.Cluster, step.IdentityBindingRef())
+	identity, err := desktopDispatchIdentityForStep(ctx, r.graph.Runs, p, cmd)
 	if err != nil {
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
@@ -170,6 +160,33 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
 	}
 	return runDomain.DispatchEvidence{ControlsProof: proof, OrganizationFence: fence}, nil
+}
+
+type desktopDispatchStepReader interface {
+	GetStep(context.Context, runDomain.OwnerScope, runDomain.StepID) (runDomain.Step, error)
+}
+
+// desktopDispatchIdentityForStep independently binds the dispatch to the immutable Run
+// manifest entry. The Plan's cluster identity alone is insufficient: the Step's exact
+// binding reference is part of the committed execution identity.
+func desktopDispatchIdentityForStep(ctx context.Context, steps desktopDispatchStepReader, p plan.Plan,
+	cmd runDomain.DispatchBoundaryCommand) (plan.IdentityBinding, error) {
+	if ctx == nil || ctx.Err() != nil || steps == nil || !p.Owner.Equal(cmd.Owner) ||
+		cmd.RunID == "" || cmd.StepID == "" || cmd.Facts.ActionID == "" ||
+		cmd.Facts.ActionVersion == 0 || cmd.Facts.Cluster == "" {
+		return plan.IdentityBinding{}, runDomain.ErrDispatchDenied
+	}
+	step, err := steps.GetStep(ctx, cmd.Owner, cmd.StepID)
+	if err != nil || !step.Owner().Equal(cmd.Owner) || step.RunID() != cmd.RunID ||
+		step.ActionID() != cmd.Facts.ActionID || step.ActionVersion() != cmd.Facts.ActionVersion ||
+		step.ClusterID() != cmd.Facts.Cluster || step.IdentityBindingRef() == "" {
+		return plan.IdentityBinding{}, runDomain.ErrDispatchDenied
+	}
+	identity, err := desktopIdentityForStep(p, cmd.Facts.Cluster, step.IdentityBindingRef())
+	if err != nil {
+		return plan.IdentityBinding{}, runDomain.ErrDispatchDenied
+	}
+	return identity, nil
 }
 
 func desktopIdentityForStep(p plan.Plan, clusterID, bindingRef string) (plan.IdentityBinding, error) {
