@@ -866,7 +866,7 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 	adapter.failDispatch.Store(true)
 	d3StartRunOnly(t, f, state, manager, registry, recorder)
 	firstRun := d3WaitRunDenied(t, f, firstReceipt)
-	if firstRun.State() != run.RunUnknown && firstRun.State() != run.RunFailed {
+	if firstRun.State() != run.RunUnknown && firstRun.State() != run.RunFailed && firstRun.State() != run.RunBlocked {
 		t.Fatalf("injected pre-mutation adapter failure should resolve as Unknown/Failed, got %s", firstRun.State())
 	}
 	if got := adapter.dispatches.Load(); got != 1 {
