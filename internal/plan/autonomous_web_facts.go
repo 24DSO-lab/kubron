@@ -39,6 +39,7 @@ type AutonomousWebFactsDeps struct {
 	Grants           authorization.Evaluator
 	LocalPermissions authorization.LocalPermissionGrantBackend
 	Autonomy         WebPlanAutonomy
+	Rollouts         autonomy.RolloutStore
 	Outcomes         authorization.OutcomeReader
 	Catalog          CatalogAdapter
 	DeploymentID     string
@@ -264,6 +265,47 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		timeWindow = &TimeWindowProvenance{RuleRef: window.ID, RuleRevision: window.Revision,
 			TimeZone: window.TimeZone, TZDataVersion: autonomy.PinnedTimeZoneDatabaseID}
 	}
+	var rollout *RolloutProvenance
+	if r.d.Rollouts != nil {
+		scope := autonomy.RolloutScope{DeploymentID: r.d.DeploymentID, OrganizationID: req.Owner.OrganizationID, ClusterID: tid.ClusterID}
+		record, readErr := r.d.Rollouts.Read(ctx, scope)
+		if readErr != nil || record.Revision == 0 || record.Validate() != nil || record.Config.Scope != scope ||
+			record.Config.Stage == autonomy.RolloutObserveOnly {
+			return AutonomousPlanFacts{}, ErrForbidden
+		}
+		rolloutTarget := autonomy.TargetRef{ClusterID: tid.ClusterID, APIGroup: tid.Group, APIVersion: tid.Version,
+			Kind: tid.Kind, APIResource: tid.Resource, Namespace: tid.Namespace, Name: tid.Name, UID: tid.UID}
+		actionAllowed, targetAllowed := false, false
+		for _, candidate := range record.Config.Actions {
+			if candidate == (autonomy.ActionRef{ID: action.ID, Version: action.Version}) {
+				actionAllowed = true
+				break
+			}
+		}
+		for _, candidate := range record.Config.Targets {
+			if candidate == rolloutTarget {
+				targetAllowed = true
+				break
+			}
+		}
+		if !actionAllowed || !targetAllowed {
+			return AutonomousPlanFacts{}, ErrForbidden
+		}
+		if record.Config.Stage == autonomy.RolloutControlledExpansion {
+			basisMatched := false
+			for _, profile := range applicableProfiles {
+				if profile.ID == record.Config.Basis.ProfileID && profile.Revision == record.Config.Basis.ProfileRevision {
+					basisMatched = true
+					break
+				}
+			}
+			if !basisMatched {
+				return AutonomousPlanFacts{}, ErrForbidden
+			}
+		}
+		rollout = &RolloutProvenance{ID: scope.Key(), Revision: record.Revision, Stage: string(record.Config.Stage), Target: rolloutTarget}
+		revisions = append(revisions, Revision{Domain: "rollout", Ref: scope.Key(), Value: record.Revision})
+	}
 	triggerEvent := req.Processing.Trigger()
 	eventVersion, err := strconv.ParseUint(triggerEvent.EventVersion, 10, 32)
 	if err != nil || eventVersion == 0 {
@@ -285,7 +327,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		DeploymentID:       r.d.DeploymentID,
 		Target: autonomy.TargetRef{ClusterID: tid.ClusterID, APIGroup: tid.Group, APIVersion: tid.Version,
 			Kind: tid.Kind, APIResource: tid.Resource, Namespace: tid.Namespace, Name: tid.Name, UID: tid.UID},
-		Action: action, ActionInputDigest: inputs[0].InputDigest, Budgets: budgets, TimeWindow: timeWindow,
+		Action: action, ActionInputDigest: inputs[0].InputDigest, Budgets: budgets, TimeWindow: timeWindow, Rollout: rollout,
 	}
 	after, err := r.d.Fence(ctx, req.Owner.OrganizationID)
 	if err != nil || after == 0 {
