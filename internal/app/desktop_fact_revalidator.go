@@ -14,6 +14,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -425,7 +426,7 @@ func (r *DesktopFactRevalidator) validateAutonomousProcessor(ctx context.Context
 // the Source ServicePrincipal. The grant ID/revision are Plan-bound and re-read on every check.
 func (r *DesktopFactRevalidator) validateAutonomousLocalPermission(ctx context.Context, p plan.Plan, id string, revision uint64) error {
 	if r == nil || r.graph == nil || r.graph.Authorization == nil || r.graph.Target == nil ||
-		r.outcomes == nil || p.Payload.Autonomous == nil || !validID(id) || revision == 0 {
+		r.outcomes == nil || p.Payload.Autonomous == nil || !identity.ValidID(id) || revision == 0 {
 		return unavailable("local permission evidence is unavailable")
 	}
 	grant, err := r.graph.Authorization.GetLocalPermissionGrant(ctx, id)
