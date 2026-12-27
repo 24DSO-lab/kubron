@@ -16,6 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/credential"
+	"github.com/24DSO-lab/kubron/internal/secretbox"
+	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -301,11 +305,31 @@ func TestNoLocalAuthorityOrBypassForAutonomyControls(t *testing.T) {
 
 func TestDesktopSafetySwitchFacadeIsSessionBoundAndAudited(t *testing.T) {
 	ctx := context.Background()
-	a := startedDesktop(t)
-	_, err := a.auth.Setup("admin", testPass)
+	root := t.TempDir()
+	k8s.SetKubronDir(root)
+	t.Cleanup(func() { k8s.SetKubronDir("") })
+
+	key, err := secrets.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
+	key.ID = "desktop-controls-test-key"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealer := credential.NewSealer(envelope)
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := openProductionPlanApp(t, root, sealer, catalog, "", "desktop-controls-test-password")
+	a := fixture.app
+
 	scope := autonomy.KillSwitchScope{Kind: autonomy.KillScopeGlobal, DeploymentID: desktopDeploymentID}
 	created, err := a.SetSafetySwitch(ctx, scope, true, 0, "incident.test")
 	if err != nil || !created.Active || created.Revision != 1 {
