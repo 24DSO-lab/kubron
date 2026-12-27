@@ -596,8 +596,9 @@ func d3ChangeScalePolicyBudget(t *testing.T, f *d3Fixture) {
 func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 	cases := []struct {
 		name            string
-		afterHandoff    bool
-		handoffMismatch string
+		afterHandoff        bool
+		mutateBeforeCompose bool
+		handoffMismatch     string
 		mutateBefore    func(*testing.T, *d3Fixture, *d3KubeAPI, trigger.Source, identity.Identity, authorization.Grant, authorization.LocalPermissionGrant)
 		mutateAfter     func(*testing.T, *d3Fixture, *d3KubeAPI, *trigger.Receipt)
 	}{
@@ -618,6 +619,17 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 				MutationID: "d3-autonomous-processor-suspend",
 			}); err != nil {
 				t.Fatalf("suspend processor principal: %v", err)
+			}
+		}},
+		{name: "missing processing Grant", mutateBeforeCompose: true, mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, grant authorization.Grant, _ authorization.LocalPermissionGrant) {
+			service, actor, err := f.app.desktopProcessorAuthorizationService(context.Background())
+			if err != nil {
+				t.Fatalf("compose authorization service: %v", err)
+			}
+			if _, err := service.RevokeGrant(context.Background(), authorization.RevokeGrantRequest{
+				Actor: actor, ID: grant.ID, ExpectedRevision: grant.Revision, MutationID: "d3-autonomous-processing-missing",
+			}); err != nil {
+				t.Fatalf("remove processing Grant before worker composition: %v", err)
 			}
 		}},
 		{name: "revoked processing Grant", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, grant authorization.Grant, _ authorization.LocalPermissionGrant) {
@@ -696,11 +708,14 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 			if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
 				t.Fatalf("accept signed Trigger: %v", err)
 			}
+			if tc.mutateBeforeCompose && tc.mutateBefore != nil {
+				tc.mutateBefore(t, f, state, source, processor, processingGrant, localPermission)
+			}
 			worker := d3RunWorkerForTrigger(t, f, recorder)
 			if tc.handoffMismatch != "" {
 				worker.Processor = d3MismatchedHandoffProcessor{inner: worker.Processor, field: tc.handoffMismatch}
 			}
-			if tc.mutateBefore != nil {
+			if !tc.mutateBeforeCompose && tc.mutateBefore != nil {
 				tc.mutateBefore(t, f, state, source, processor, processingGrant, localPermission)
 			}
 			if tc.name == "missing processor configuration" {
