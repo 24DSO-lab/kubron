@@ -443,8 +443,13 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	if _, err := graph.Plans.GetPlan(context.Background(), owner, crashing.handoff.PlanID); err != nil {
 		t.Fatalf("durable Autonomous Plan missing after receipt-worker crash: %v", err)
 	}
-	if _, err := graph.Runs.GetRun(context.Background(), run.OwnerScope(owner), run.RunID(crashing.handoff.RunID)); err != nil {
+	durableRun, err := graph.Runs.GetRun(context.Background(), run.OwnerScope(owner), run.RunID(crashing.handoff.RunID))
+	if err != nil {
 		t.Fatalf("durable Run missing after receipt-worker crash: %v", err)
+	}
+	durableStepIDs := durableRun.StepIDs()
+	if len(durableStepIDs) != 1 {
+		t.Fatalf("expected exactly one durable Step before crash, got %v", durableStepIDs)
 	}
 
 	// Simulate process loss: close every File-backed repository, then reopen the complete
@@ -477,6 +482,10 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	if committed.ID != crashing.handoff.PlanID || current.ID() != run.RunID(crashing.handoff.RunID) {
 		t.Fatalf("recovery substituted Plan/Run identity: plan=%s run=%s original=%+v",
 			committed.ID, current.ID(), crashing.handoff)
+	}
+	recoveredStepIDs := current.StepIDs()
+	if len(recoveredStepIDs) != 1 || recoveredStepIDs[0] != durableStepIDs[0] {
+		t.Fatalf("recovery created or substituted Run Steps: before=%v after=%v", durableStepIDs, recoveredStepIDs)
 	}
 	if got := adapter.dispatches.Load(); got != 1 {
 		t.Fatalf("Runner invocation count after receipt replay = %d, want exactly one", got)
