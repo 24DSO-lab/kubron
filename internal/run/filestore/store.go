@@ -659,7 +659,7 @@ func (s *Store) CreateRun(ctx context.Context, req run.CreateRunRequest) (run.Cr
 	if err := req.Validate(); err != nil {
 		return run.CreateRunReceipt{}, err
 	}
-	return transact(s, ctx, func(d *stateDoc) (run.CreateRunReceipt, bool, error) {
+	return transactWithContext(s, ctx, func(lockCtx context.Context, d *stateDoc) (run.CreateRunReceipt, bool, error) {
 		// Run.AutonomousRunService performs an application preflight, but that is not
 		// the durable persistence boundary. Revalidate under this same shared fence,
 		// including idempotent readback, so a reclaimed receipt or revoked processor
@@ -668,7 +668,7 @@ func (s *Store) CreateRun(ctx context.Context, req run.CreateRunRequest) (run.Cr
 			if s.autonomousRunValidator == nil {
 				return run.CreateRunReceipt{}, false, run.ErrUnavailable
 			}
-			if err := s.autonomousRunValidator.ValidateAutonomousRun(ctx, req); err != nil {
+			if err := s.autonomousRunValidator.ValidateAutonomousRun(lockCtx, req); err != nil {
 				return run.CreateRunReceipt{}, false, err
 			}
 		}

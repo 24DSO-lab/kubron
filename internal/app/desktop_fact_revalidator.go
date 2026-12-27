@@ -34,6 +34,8 @@ type DesktopFactRevalidatorDeps struct {
 		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
 	}
 	ProcessingAuthorization authorization.Evaluator
+	TargetOwners            target.OwnershipResolver
+	Clock                   func() time.Time
 }
 
 // UserStore is the interface for background user lookups during fact revalidation.
@@ -87,6 +89,8 @@ type DesktopFactRevalidator struct {
 		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
 	}
 	processingAuthorization authorization.Evaluator
+	targetOwners            target.OwnershipResolver
+	clock                   func() time.Time
 }
 
 // NewDesktopFactRevalidator creates a new Desktop fact revalidator.
@@ -94,6 +98,9 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 	if deps.Graph == nil || deps.UserStore == nil || deps.FenceValidator == nil ||
 		deps.Autonomy == nil || deps.Profiles == nil || deps.Bindings == nil {
 		panic("desktop fact revalidator: Graph, UserStore, FenceValidator, Autonomy, Profiles, Bindings are required")
+	}
+	if deps.Clock == nil {
+		deps.Clock = time.Now
 	}
 	return &DesktopFactRevalidator{
 		graph:                   deps.Graph,
@@ -105,6 +112,8 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 		bindings:                deps.Bindings,
 		outcomes:                deps.Outcomes,
 		processingAuthorization: deps.ProcessingAuthorization,
+		targetOwners:            deps.TargetOwners,
+		clock:                   deps.Clock,
 	}
 }
 
@@ -470,7 +479,7 @@ func desktopProcessingAuthorizationMatches(decision authorization.GrantDecision,
 // validateAutonomousLocalPermission proves the exact short-lived Operate grant used by
 // the Source ServicePrincipal. The grant ID/revision are Plan-bound and re-read on every check.
 func (r *DesktopFactRevalidator) validateAutonomousLocalPermission(ctx context.Context, p plan.Plan, id string, revision uint64) error {
-	if r == nil || r.graph == nil || r.graph.Authorization == nil || r.graph.Target == nil ||
+	if r == nil || r.graph == nil || r.graph.Authorization == nil || r.targetOwners == nil ||
 		r.outcomes == nil || p.Payload.Autonomous == nil || !identity.ValidID(id) || revision == 0 {
 		return unavailable("local permission evidence is unavailable")
 	}
@@ -480,13 +489,11 @@ func (r *DesktopFactRevalidator) validateAutonomousLocalPermission(ctx context.C
 		grant.Principal.Kind != identity.PrincipalService || grant.Principal.ID != p.Payload.Autonomous.SourcePrincipal.ID ||
 		grant.Principal.OrgID != p.Owner.OrganizationID || grant.Principal.TeamID != "" ||
 		grant.PrincipalRevision != p.Payload.Autonomous.SourcePrincipal.Revision ||
-		grant.ClusterID != p.Payload.Autonomous.Target.ClusterID || !grant.ExpiresAt.After(time.Now().UTC()) {
+		grant.ClusterID != p.Payload.Autonomous.Target.ClusterID || !grant.ExpiresAt.After(r.clock().UTC()) {
 		return fmt.Errorf("%w: local permission grant changed or expired", plan.ErrForbidden)
 	}
-	viewer := target.Viewer{Scopes: []target.OwnerScope{target.OrganizationOwner(p.Owner.OrganizationID)}}
-	group, err := r.graph.Target.GetGroup(ctx, viewer, grant.ClusterID)
-	if err != nil || group.ID != grant.ClusterID || group.State != target.GroupActive ||
-		group.Owner.OrgID != grant.Principal.OrgID || group.Owner.TeamID != grant.TeamID {
+	owner, err := r.targetOwners.ResolveClusterOwner(ctx, grant.ClusterID)
+	if err != nil || owner.OrgID != grant.Principal.OrgID || owner.TeamID != grant.TeamID {
 		return fmt.Errorf("%w: local permission cluster ownership changed", plan.ErrForbidden)
 	}
 	outcome, err := r.outcomes.GetOutcome(ctx, p.Owner.OrganizationID, grant.LastAuditEventID)

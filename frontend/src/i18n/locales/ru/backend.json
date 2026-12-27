@@ -1579,5 +1579,11 @@
   "localPermissionClusterOwnershipChanged": "{p0}: владелец кластера для локального разрешения изменился",
   "localPermissionAuditIsUnconfirmed": "{p0}: аудит локального разрешения не подтверждён",
   "processorProcessingGrantOrDelegationChanged": "{p0}: разрешение или делегирование процессора изменилось",
-  "missingAutonomousProcessorPrincipalRevision": "{p0}: отсутствует ревизия процессорной identity Autonomous"
+  "missingAutonomousProcessorPrincipalRevision": "{p0}: отсутствует ревизия процессорной identity Autonomous",
+  "autonomousProcessingEvidenceMismatch": "{p0}: расхождение доказательств автономной обработки",
+  "committedPlanReceiptProvenanceMismatch": "{p0}: происхождение receipt зафиксированного Plan не совпадает",
+  "processingGrantRevalidationFailed": "{p0}: повторная проверка processing Grant не пройдена: {p1}",
+  "malformedProcessingAuthorizationProvenance": "{p0}: некорректное происхождение авторизации обработки",
+  "processingGrantEvaluatorDenied": "{p0}: оценщик Processing Grant отклонил решение ({p1})",
+  "processingGrantDecisionDiffersFromProvenance": "{p0}: решение Processing Grant отличается от зафиксированного происхождения (grants={p1}, revisions={p2}, expected={p3})"
 }

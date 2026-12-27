@@ -93,6 +93,13 @@ func (allowSourceMutation) AuthorizeTriggerSourceMutation(context.Context, ident
 	return nil
 }
 
+type shouldNotProcessReceipt struct{ called bool }
+
+func (p *shouldNotProcessReceipt) ProcessReceipt(context.Context, trigger.ProcessingContext) (trigger.Handoff, error) {
+	p.called = true
+	return trigger.Handoff{}, errors.New("disabled Source reached processor")
+}
+
 func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -185,6 +192,13 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	if _, err := store.Claim(ctx, event.OrganizationID, event.SourceID, event.TriggerID, "other-worker", time.Minute); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("completed receipt must not be reclaimed: %v", err)
 	}
+	secondEvent := event
+	secondEvent.TriggerID = "trigger-disabled-source"
+	secondEvent.PayloadDigest = "sha256:" + strings.Repeat("d", 64)
+	secondReceipt, err := store.Accept(ctx, secondEvent)
+	if err != nil || secondReceipt.State != trigger.ReceiptAccepted {
+		t.Fatalf("accept second receipt before disabling Source: %+v %v", secondReceipt, err)
+	}
 	source.State, source.Revision = trigger.SourceRevoked, 2
 	source.UpdatedAt, source.MutationID, source.LastAuditEventID = now.Add(time.Second), "mut-source-revoke", "evt-source-revoke"
 	if _, err := manager.Put(ctx, source, 1, actor, source.MutationID, source.LastAuditEventID); err != nil {
@@ -192,6 +206,17 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	}
 	if _, err := store.GetSourceByKeyID(ctx, source.KeyID); !errors.Is(err, trigger.ErrSourceDisabled) {
 		t.Fatalf("revoked source must not authenticate new events: %v", err)
+	}
+	processor := &shouldNotProcessReceipt{}
+	worker := &trigger.Worker{Ingress: &trigger.Ingress{Registry: store, Inbox: store}, Pending: store,
+		Processor: processor, WorkerID: "desktop-worker", Lease: time.Minute, BatchSize: 10}
+	processed, err := worker.Tick(ctx)
+	if err != nil || processed != 1 || processor.called {
+		t.Fatalf("disabled Source receipt must be terminally rejected before processing: processed=%d called=%t err=%v", processed, processor.called, err)
+	}
+	rejected, err := store.GetReceiptByID(ctx, event.OrganizationID, secondReceipt.ID)
+	if err != nil || rejected.State != trigger.ReceiptRejected || rejected.ReasonCode != "source_unavailable" {
+		t.Fatalf("disabled Source receipt must persist a terminal rejection: %+v %v", rejected, err)
 	}
 	source.State, source.Revision = trigger.SourceEnabled, 3
 	source.UpdatedAt, source.MutationID, source.LastAuditEventID = now.Add(2*time.Second), "mut-source-restore", "evt-source-restore"

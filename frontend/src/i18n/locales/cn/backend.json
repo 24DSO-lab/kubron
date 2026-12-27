@@ -1579,5 +1579,11 @@
   "localPermissionClusterOwnershipChanged": "{p0}: 本地权限对应的集群所有权已更改",
   "localPermissionAuditIsUnconfirmed": "{p0}: 本地权限审计尚未确认",
   "processorProcessingGrantOrDelegationChanged": "{p0}: 处理器处理授权或委派已更改",
-  "missingAutonomousProcessorPrincipalRevision": "{p0}: 缺少 Autonomous 处理器身份版本"
+  "missingAutonomousProcessorPrincipalRevision": "{p0}: 缺少 Autonomous 处理器身份版本",
+  "autonomousProcessingEvidenceMismatch": "{p0}：自主处理证据不匹配",
+  "committedPlanReceiptProvenanceMismatch": "{p0}：已提交 Plan 的 receipt 来源不匹配",
+  "processingGrantRevalidationFailed": "{p0}：processing Grant 重新验证失败：{p1}",
+  "malformedProcessingAuthorizationProvenance": "{p0}：处理授权来源格式错误",
+  "processingGrantEvaluatorDenied": "{p0}：Processing Grant 评估器拒绝（{p1}）",
+  "processingGrantDecisionDiffersFromProvenance": "{p0}：Processing Grant 决策与已提交的来源不一致（grants={p1}，revisions={p2}，expected={p3}）"
 }

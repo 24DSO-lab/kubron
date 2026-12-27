@@ -783,33 +783,35 @@ type constraintsDTO struct {
 }
 
 type grantDTO struct {
-	ID               string         `json:"id"`
-	Principal        principalDTO   `json:"principal"`
-	Actions          []actionDTO    `json:"actions"`
-	Targets          scopeDTO       `json:"targets"`
-	Constraints      constraintsDTO `json:"constraints"`
-	State            string         `json:"state"`
-	Revision         uint64         `json:"revision"`
-	ExpiresAt        time.Time      `json:"expires_at"`
-	CreatedBy        actorDTO       `json:"created_by"`
-	LastMutationID   string         `json:"last_mutation_id"`
-	LastAuditEventID string         `json:"last_audit_event_id"`
+	ID                string         `json:"id"`
+	Principal         principalDTO   `json:"principal"`
+	PrincipalRevision uint64         `json:"principal_revision"`
+	Actions           []actionDTO    `json:"actions"`
+	Targets           scopeDTO       `json:"targets"`
+	Constraints       constraintsDTO `json:"constraints"`
+	State             string         `json:"state"`
+	Revision          uint64         `json:"revision"`
+	ExpiresAt         time.Time      `json:"expires_at"`
+	CreatedBy         actorDTO       `json:"created_by"`
+	LastMutationID    string         `json:"last_mutation_id"`
+	LastAuditEventID  string         `json:"last_audit_event_id"`
 }
 
 type delegationDTO struct {
-	ID               string         `json:"id"`
-	OrgID            string         `json:"org_id"`
-	OwnerTeamID      string         `json:"owner_team_id"`
-	ServicePrincipal principalDTO   `json:"service_principal"`
-	Actions          []actionDTO    `json:"actions"`
-	Targets          scopeDTO       `json:"targets"`
-	Constraints      constraintsDTO `json:"constraints"`
-	State            string         `json:"state"`
-	Revision         uint64         `json:"revision"`
-	ExpiresAt        time.Time      `json:"expires_at"`
-	CreatedBy        actorDTO       `json:"created_by"`
-	LastMutationID   string         `json:"last_mutation_id"`
-	LastAuditEventID string         `json:"last_audit_event_id"`
+	ID                string         `json:"id"`
+	OrgID             string         `json:"org_id"`
+	OwnerTeamID       string         `json:"owner_team_id"`
+	ServicePrincipal  principalDTO   `json:"service_principal"`
+	PrincipalRevision uint64         `json:"principal_revision"`
+	Actions           []actionDTO    `json:"actions"`
+	Targets           scopeDTO       `json:"targets"`
+	Constraints       constraintsDTO `json:"constraints"`
+	State             string         `json:"state"`
+	Revision          uint64         `json:"revision"`
+	ExpiresAt         time.Time      `json:"expires_at"`
+	CreatedBy         actorDTO       `json:"created_by"`
+	LastMutationID    string         `json:"last_mutation_id"`
+	LastAuditEventID  string         `json:"last_audit_event_id"`
 }
 
 type localPermissionDTO struct {
@@ -898,7 +900,7 @@ func encodeSnapshot(s *snapshot) ([]byte, error) {
 	for _, g := range s.grants {
 		g = g.Canonical()
 		doc.Grants = append(doc.Grants, grantDTO{
-			ID: g.ID, Principal: toPrincipalDTO(g.Principal), Actions: toActionsDTO(g.Actions),
+			ID: g.ID, Principal: toPrincipalDTO(g.Principal), PrincipalRevision: g.PrincipalRevision, Actions: toActionsDTO(g.Actions),
 			Targets: toScopeDTO(g.Targets), Constraints: toConstraintsDTO(g.Constraints),
 			State: string(g.State), Revision: g.Revision, ExpiresAt: g.ExpiresAt,
 			CreatedBy:      actorDTO{Kind: string(g.CreatedBy.Kind), ID: g.CreatedBy.ID},
@@ -908,7 +910,7 @@ func encodeSnapshot(s *snapshot) ([]byte, error) {
 	for _, d := range s.delegations {
 		d = d.Canonical()
 		doc.Delegations = append(doc.Delegations, delegationDTO{
-			ID: d.ID, OrgID: d.OrgID, OwnerTeamID: d.OwnerTeamID, ServicePrincipal: toPrincipalDTO(d.ServicePrincipal),
+			ID: d.ID, OrgID: d.OrgID, OwnerTeamID: d.OwnerTeamID, ServicePrincipal: toPrincipalDTO(d.ServicePrincipal), PrincipalRevision: d.PrincipalRevision,
 			Actions: toActionsDTO(d.Actions), Targets: toScopeDTO(d.Targets), Constraints: toConstraintsDTO(d.Constraints),
 			State: string(d.State), Revision: d.Revision, ExpiresAt: d.ExpiresAt,
 			CreatedBy:      actorDTO{Kind: string(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
@@ -958,7 +960,7 @@ func decodeSnapshot(data []byte) (*snapshot, error) {
 			return nil, err
 		}
 		g := Grant{
-			ID: d.ID, Principal: fromPrincipalDTO(d.Principal), Actions: fromActionsDTO(d.Actions),
+			ID: d.ID, Principal: fromPrincipalDTO(d.Principal), PrincipalRevision: d.PrincipalRevision, Actions: fromActionsDTO(d.Actions),
 			Targets: fromScopeDTO(d.Targets), Constraints: c, State: GrantState(d.State), Revision: d.Revision,
 			ExpiresAt: d.ExpiresAt, CreatedBy: identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},
 			LastMutationID: d.LastMutationID, LastAuditEventID: d.LastAuditEventID,
@@ -977,7 +979,7 @@ func decodeSnapshot(data []byte) (*snapshot, error) {
 			return nil, err
 		}
 		dl := Delegation{
-			ID: d.ID, OrgID: d.OrgID, OwnerTeamID: d.OwnerTeamID, ServicePrincipal: fromPrincipalDTO(d.ServicePrincipal),
+			ID: d.ID, OrgID: d.OrgID, OwnerTeamID: d.OwnerTeamID, ServicePrincipal: fromPrincipalDTO(d.ServicePrincipal), PrincipalRevision: d.PrincipalRevision,
 			Actions: fromActionsDTO(d.Actions), Targets: fromScopeDTO(d.Targets), Constraints: c,
 			State: DelegationState(d.State), Revision: d.Revision, ExpiresAt: d.ExpiresAt,
 			CreatedBy:      identity.ActorRef{Kind: identity.ActorKind(d.CreatedBy.Kind), ID: d.CreatedBy.ID},

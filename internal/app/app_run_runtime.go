@@ -34,7 +34,16 @@ type desktopRunRuntimeTestOptions struct {
 }
 
 func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
-	if a == nil || a.runRuntime != nil || a.webPlan || a.auth == nil || a.planCatalog == nil || a.store == nil {
+	if a == nil {
+		return
+	}
+	// Serialize process runtime startup with Desktop shutdown. The lifecycle lock stays
+	// held through trigger composition so shutdown cannot release its dependencies while
+	// a late startup is still building the receipt worker.
+	lifecycleMu := a.triggerLifecycleLock()
+	lifecycleMu.Lock()
+	defer lifecycleMu.Unlock()
+	if a.triggerStopping || a.runRuntime != nil || a.webPlan || a.auth == nil || a.planCatalog == nil || a.store == nil {
 		return
 	}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
@@ -112,6 +121,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
 		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
 		ProcessingAuthorization: a.planGrantEvaluator,
+		TargetOwners:            store.NewTargetOwnership(a.store),
 	}
 	// The Desktop control store and Run/Budget repositories share one durable revision
 	// coordinator. Dispatch re-resolves the committed Plan and D1 identity while that
@@ -127,6 +137,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 				Graph: graph, UserStore: a.auth, CatalogVersion: catalogVersion, FenceValidator: fenceValidator,
 				Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy, Outcomes: recorder,
 				ProcessingAuthorization: a.planGrantEvaluator,
+				TargetOwners:            store.NewTargetOwnership(a.store),
 			})
 			identities := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
 				store.NewTargetOwnership(a.store), a.planGrantEvaluator)
@@ -165,6 +176,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	}
 	a.runRuntime = rt
 	slog.Info("run engine workers started", "worker", rt.WorkerID(), "allowed_actions", rt.AllowedActions())
+	a.startDesktopTriggerRuntimeLocked(graph, recorder)
 }
 
 // stopRunRuntime stops the workers. It is idempotent and safe when they never started.

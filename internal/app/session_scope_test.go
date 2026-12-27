@@ -25,7 +25,9 @@ const (
 var appFieldOwners = map[string]fieldOwner{
 	"processDeps": ownerProcess,
 
-	"fileProcessLock": ownerRoot, "fileOwnershipErr": ownerRoot, "runRuntime": ownerRoot, "scheduleCancel": ownerRoot, "scheduleDone": ownerRoot,
+	"fileProcessLock": ownerRoot, "fileOwnershipErr": ownerRoot, "runRuntime": ownerRoot,
+	"triggerLifecycleMu": ownerRoot, "triggerRuntime": ownerRoot, "triggerStopping": ownerRoot,
+	"scheduleCancel": ownerRoot, "scheduleDone": ownerRoot,
 	"planTrustedIdentity": ownerRoot, "planGrantEvaluator": ownerRoot,
 
 	"k8sMgr": ownerView, "pfMgr": ownerView, "auth": ownerView, "conn": ownerView, "desktopSSO": ownerView,

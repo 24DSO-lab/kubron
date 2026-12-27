@@ -1,0 +1,271 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/store"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
+)
+
+const desktopTriggerProcessorDisplayName = "Kubron Desktop Trigger Processor"
+
+// DesktopLocalPermissionGrantView excludes the Critical Audit and mutation identifiers.
+type DesktopLocalPermissionGrantView struct {
+	ID                string
+	Revision          uint64
+	Principal         identity.PrincipalRef
+	PrincipalRevision uint64
+	Permission        string
+	ClusterID         string
+	TeamID            string
+	State             string
+	ExpiresAt         time.Time
+	CreatedBy         identity.ActorRef
+}
+
+func desktopLocalPermissionGrantView(g authorization.LocalPermissionGrant) DesktopLocalPermissionGrantView {
+	return DesktopLocalPermissionGrantView{ID: g.ID, Revision: g.Revision, Principal: g.Principal,
+		PrincipalRevision: g.PrincipalRevision, Permission: string(g.Permission), ClusterID: g.ClusterID,
+		TeamID: g.TeamID, State: string(g.State), ExpiresAt: g.ExpiresAt, CreatedBy: g.CreatedBy}
+}
+
+type desktopProcessorAuthorizationAdmin struct{ app *App }
+
+func (a desktopProcessorAuthorizationAdmin) authorize(ctx context.Context, actor identity.ActorRef, principal identity.PrincipalRef) error {
+	if a.app == nil || a.app.auth == nil || ctx == nil || ctx.Err() != nil || actor.Kind != identity.ActorUser ||
+		principal.Validate() != nil || principal.OrgID != target.LocalOrgID || principal.TeamID != "" {
+		return authorization.ErrForbidden
+	}
+	user, err := a.app.auth.Current()
+	if err != nil || user == nil || user.ID != actor.ID || user.Disabled || user.MustChangePassword || !user.Role.Has(auth.PermClusterManage) {
+		return authorization.ErrForbidden
+	}
+	return nil
+}
+
+func (a desktopProcessorAuthorizationAdmin) AuthorizeGrantAdmin(ctx context.Context, actor identity.ActorRef,
+	principal identity.PrincipalRef, _ authorization.AdminAction) error {
+	return a.authorize(ctx, actor, principal)
+}
+
+func (a desktopProcessorAuthorizationAdmin) AuthorizeDelegationAdmin(context.Context, identity.ActorRef, string, authorization.AdminAction) error {
+	return authorization.ErrForbidden
+}
+
+func (a desktopProcessorAuthorizationAdmin) AuthorizeLocalPermissionGrant(ctx context.Context, actor identity.ActorRef,
+	principal identity.PrincipalRef, clusterID, ownerTeamID string, _ authorization.LocalPermissionAdminAction, createdBy identity.ActorRef) error {
+	if err := a.authorize(ctx, actor, principal); err != nil || !identity.ValidID(clusterID) || ownerTeamID != "" {
+		return authorization.ErrForbidden
+	}
+	if createdBy.Kind != "" && createdBy.Validate() != nil {
+		return authorization.ErrForbidden
+	}
+	if a.app.store == nil || store.NewTargetOwnership(a.app.store) == nil {
+		return authorization.ErrUnavailable
+	}
+	owner, err := store.NewTargetOwnership(a.app.store).ResolveClusterOwner(ctx, clusterID)
+	if err != nil || owner.OrgID != target.LocalOrgID || owner.TeamID != "" {
+		return authorization.ErrForbidden
+	}
+	return nil
+}
+
+func (a *App) desktopProcessorAuthorizationService(ctx context.Context) (*authorization.Service, identity.ActorRef, error) {
+	if a == nil || a.auth == nil || ctx == nil || ctx.Err() != nil || a.store == nil || a.criticalAudit == nil {
+		return nil, identity.ActorRef{}, authorization.ErrUnavailable
+	}
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return nil, identity.ActorRef{}, authorization.ErrForbidden
+	}
+	user, err := a.auth.Current()
+	if err != nil || user == nil || user.Disabled || user.MustChangePassword {
+		return nil, identity.ActorRef{}, authorization.ErrForbidden
+	}
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
+	if actor.Validate() != nil {
+		return nil, identity.ActorRef{}, authorization.ErrForbidden
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil {
+		return nil, identity.ActorRef{}, authorization.ErrUnavailable
+	}
+	graph := graphStore.Phase3Graph()
+	if graph.Authorization == nil || graph.Identity == nil || graph.Coord == nil {
+		return nil, identity.ActorRef{}, authorization.ErrUnavailable
+	}
+	ids, err := a.newDesktopIdentityService(graph, a.criticalAudit)
+	if err != nil {
+		return nil, identity.ActorRef{}, authorization.ErrUnavailable
+	}
+	owners := desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: store.NewTargetOwnership(a.store), coord: graph.Coord}
+	admin := desktopProcessorAuthorizationAdmin{app: a}
+	svc, err := authorization.NewService(graph.Authorization, graph.Authorization, a.criticalAudit, admin, owners,
+		desktopIdentityStateReader{identities: ids}, authorization.WithLocalPermissionBackend(graph.Authorization),
+		authorization.WithLocalPermissionAdminAuthorizer(admin))
+	if err != nil {
+		return nil, identity.ActorRef{}, err
+	}
+	return svc, actor, nil
+}
+
+// CreateDesktopTriggerProcessorPrincipal creates a real, audited Organization-owned ServicePrincipal.
+// The returned ID can be set as KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID after its processing grant is issued.
+func (a *App) CreateDesktopTriggerProcessorPrincipal(mutationID string) (TechnicalIdentityView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return TechnicalIdentityView{}, identity.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil || a.criticalAudit == nil {
+		return TechnicalIdentityView{}, identity.ErrUnavailable
+	}
+	ids, actor, err := a.desktopProcessorIdentityService(ctx, graphStore.Phase3Graph())
+	if err != nil {
+		return TechnicalIdentityView{}, err
+	}
+	created, err := ids.Create(ctx, identity.CreateRequest{Actor: actor, Kind: identity.PrincipalService,
+		OrgID: target.LocalOrgID, DisplayName: desktopTriggerProcessorDisplayName, MutationID: mutationID})
+	if err != nil {
+		return TechnicalIdentityView{}, err
+	}
+	return technicalIdentityView(created), nil
+}
+
+// RevokeDesktopTriggerProcessorPrincipal permanently revokes one exact processor identity with Critical Audit and CAS.
+func (a *App) RevokeDesktopTriggerProcessorPrincipal(principalID string, expectedRevision uint64, mutationID string) (TechnicalIdentityView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return TechnicalIdentityView{}, identity.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil || a.criticalAudit == nil {
+		return TechnicalIdentityView{}, identity.ErrUnavailable
+	}
+	ids, actor, err := a.desktopProcessorIdentityService(ctx, graphStore.Phase3Graph())
+	if err != nil {
+		return TechnicalIdentityView{}, err
+	}
+	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	revoked, err := ids.Revoke(ctx, identity.TransitionRequest{Actor: actor, Ref: ref,
+		ExpectedRevision: expectedRevision, MutationID: mutationID})
+	if err != nil {
+		return TechnicalIdentityView{}, err
+	}
+	return technicalIdentityView(revoked), nil
+}
+
+func (a *App) desktopProcessorIdentityService(ctx context.Context, graph *phase3file.Store) (*identity.Service, identity.ActorRef, error) {
+	if a == nil || graph == nil || a.auth == nil || a.criticalAudit == nil {
+		return nil, identity.ActorRef{}, identity.ErrUnavailable
+	}
+	user, err := a.auth.Current()
+	if err != nil || user == nil || user.Disabled || user.MustChangePassword || !user.Role.Has(auth.PermClusterManage) {
+		return nil, identity.ActorRef{}, identity.ErrForbidden
+	}
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
+	ids, err := a.newDesktopIdentityService(graph, a.criticalAudit)
+	return ids, actor, err
+}
+
+// CreateDesktopTriggerProcessingGrant explicitly authorizes one processor principal for receipt processing on one cluster.
+func (a *App) CreateDesktopTriggerProcessingGrant(principalID, clusterID string, expiresAt string, mutationID string) (AuthorizationGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	expiry, err := time.Parse(time.RFC3339, expiresAt)
+	if err != nil {
+		return AuthorizationGrantView{}, authorization.ErrInvalid
+	}
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	grant, err := svc.CreateGrant(ctx, authorization.CreateGrantRequest{Actor: actor, Principal: principal,
+		Actions:   []authorization.OperationAction{{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID}},
+		Targets:   authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{clusterID}},
+		ExpiresAt: expiry, MutationID: mutationID})
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	return authorizationGrantView(grant), nil
+}
+
+// RevokeDesktopTriggerProcessingGrant revokes the exact processing grant through the audited CAS service.
+func (a *App) RevokeDesktopTriggerProcessingGrant(id string, expectedRevision uint64, mutationID string) (AuthorizationGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	grant, err := svc.RevokeGrant(ctx, authorization.RevokeGrantRequest{Actor: actor, ID: id,
+		ExpectedRevision: expectedRevision, MutationID: mutationID})
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	return authorizationGrantView(grant), nil
+}
+
+// CreateDesktopLocalPermissionGrant issues a short-lived operate grant through the existing LocalPermissionGrant service.
+func (a *App) CreateDesktopLocalPermissionGrant(principalID, clusterID string, expiresAt string, mutationID string) (DesktopLocalPermissionGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopLocalPermissionGrantView{}, authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		return DesktopLocalPermissionGrantView{}, err
+	}
+	expiry, err := time.Parse(time.RFC3339, expiresAt)
+	if err != nil {
+		return DesktopLocalPermissionGrantView{}, authorization.ErrInvalid
+	}
+	grant, err := svc.CreateLocalPermissionGrant(ctx, authorization.CreateLocalPermissionGrantRequest{
+		Actor: actor, Principal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID},
+		ClusterID: clusterID, ExpiresAt: expiry, MutationID: mutationID,
+	})
+	if err != nil {
+		return DesktopLocalPermissionGrantView{}, err
+	}
+	return desktopLocalPermissionGrantView(grant), nil
+}
+
+// RevokeDesktopLocalPermissionGrant revokes one exact grant using the existing durable CAS and Critical Audit lifecycle.
+func (a *App) RevokeDesktopLocalPermissionGrant(id string, expectedRevision uint64, mutationID string) (DesktopLocalPermissionGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopLocalPermissionGrantView{}, authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		return DesktopLocalPermissionGrantView{}, err
+	}
+	grant, err := svc.RevokeLocalPermissionGrant(ctx, authorization.RevokeLocalPermissionGrantRequest{
+		Actor: actor, ID: id, ExpectedRevision: expectedRevision, MutationID: mutationID,
+	})
+	if err != nil {
+		return DesktopLocalPermissionGrantView{}, err
+	}
+	return desktopLocalPermissionGrantView(grant), nil
+}
+
+var _ authorization.LocalPermissionAdminAuthorizer = desktopProcessorAuthorizationAdmin{}
+var _ authorization.AdminAuthorizer = desktopProcessorAuthorizationAdmin{}
