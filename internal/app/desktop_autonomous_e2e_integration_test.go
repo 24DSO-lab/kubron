@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -312,3 +313,127 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 		t.Fatalf("dispatch ordering/audit proof failed: adapter=%d kube=%d", got, state.unconfirmedDispatch.Load())
 	}
 }
+
+
+type d3CrashAfterHandoffProcessor struct {
+	inner   trigger.ReceiptProcessor
+	calls   atomic.Int32
+	handoff trigger.Handoff
+}
+
+func (p *d3CrashAfterHandoffProcessor) ProcessReceipt(ctx context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
+	handoff, err := p.inner.ProcessReceipt(ctx, processing)
+	if err != nil {
+		return handoff, err
+	}
+	p.handoff = handoff
+	if p.calls.Add(1) == 1 {
+		// Simulate process loss after both durable writes but before Worker.Complete.
+		return trigger.Handoff{}, trigger.ErrUnavailable
+	}
+	return handoff, nil
+}
+
+func d3StartRunOnly(t *testing.T, f *d3Fixture, state *d3KubeAPI, manager *d3PlanManager,
+	registry *production.Registry, recorder *d3RecordingAudit) *d3RecordingReviewer {
+	t.Helper()
+	reviewer := &d3RecordingReviewer{auditConfirmed: recorder.actionConfirmed.Load}
+	f.app.criticalAudit = recorder
+	f.app.startRunRuntime(desktopRunRuntimeTestOptions{
+		registry: registry, manager: manager,
+		tuning: RunRuntimeTuning{PollInterval: 20 * time.Millisecond},
+		wrapReviewer: func(inner engineReviewer) engineReviewer {
+			reviewer.inner = inner
+			return reviewer
+		},
+		disableTriggerRuntime: true,
+	})
+	if f.app.runRuntime == nil {
+		t.Fatal("App.startRunRuntime did not start the production-composed Desktop Run Engine")
+	}
+	return reviewer
+}
+
+func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithoutDuplicateRunner(t *testing.T) {
+	f := newD3Fixture(t)
+	d3EnableAutonomousScalePolicy(t, f)
+	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
+	server, state, manager, registry, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
+	defer server.Close()
+	privateKey, ingress, source := d3PrepareAutonomousTrigger(t, f, server.URL)
+	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
+		t.Fatalf("accept signed Trigger before simulated crash: %v", err)
+	}
+
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	f.app.criticalAudit = recorder
+	worker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	if err != nil {
+		t.Fatalf("compose production Trigger worker before crash: %v", err)
+	}
+	worker.Lease = 100 * time.Millisecond
+	crashing := &d3CrashAfterHandoffProcessor{inner: worker.Processor}
+	worker.Processor = crashing
+	if processed, err := worker.Tick(context.Background()); err == nil || processed != 0 {
+		t.Fatalf("crash injection did not interrupt after durable handoff: processed=%d err=%v", processed, err)
+	}
+	if crashing.handoff.Validate() != nil {
+		t.Fatalf("Plan/Run were not durably created before simulated crash: %+v", crashing.handoff)
+	}
+	receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
+	receipt, err := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
+	if err != nil || receipt.State != trigger.ReceiptProcessing || receipt.PlanID != "" || receipt.RunID != "" {
+		t.Fatalf("crash point must leave only the processing receipt incomplete: receipt=%+v err=%v", receipt, err)
+	}
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	if _, err := graph.Plans.GetPlan(context.Background(), owner, crashing.handoff.PlanID); err != nil {
+		t.Fatalf("durable Autonomous Plan missing after receipt-worker crash: %v", err)
+	}
+	if _, err := graph.Runs.GetRun(context.Background(), run.OwnerScope(owner), run.RunID(crashing.handoff.RunID)); err != nil {
+		t.Fatalf("durable Run missing after receipt-worker crash: %v", err)
+	}
+
+	// Reopen the Trigger persistence and compose a fresh worker, exactly as startup recovery does.
+	if err := graph.Triggers.Close(); err != nil {
+		t.Fatalf("close Trigger store at crash boundary: %v", err)
+	}
+	graph.Triggers = nil
+	if err := graph.OpenTriggers(recorder); err != nil {
+		t.Fatalf("reopen durable Trigger store: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond) // let the abandoned 100ms lease expire
+	recoveredWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	if err != nil {
+		t.Fatalf("compose replacement production Trigger worker: %v", err)
+	}
+	recovered := 0
+	rrEventually(t, "replacement Trigger worker to replay the same durable Plan/Run and complete receipt", func() bool {
+		processed, tickErr := recoveredWorker.Tick(context.Background())
+		if tickErr != nil {
+			return false
+		}
+		recovered += processed
+		return recovered == 1
+	})
+	receipt, err = graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
+	if err != nil || receipt.State != trigger.ReceiptCompleted ||
+		receipt.PlanID != crashing.handoff.PlanID || receipt.PlanDigest != crashing.handoff.PlanDigest ||
+		receipt.RunID != crashing.handoff.RunID {
+		t.Fatalf("recovery did not complete the exact original handoff: receipt=%+v err=%v original=%+v",
+			receipt, err, crashing.handoff)
+	}
+
+	d3StartRunOnly(t, f, state, manager, registry, recorder)
+	_, committed, current := d3AwaitAutonomousRun(t, f, receiptID)
+	if committed.ID != crashing.handoff.PlanID || current.ID() != run.RunID(crashing.handoff.RunID) {
+		t.Fatalf("recovery substituted Plan/Run identity: plan=%s run=%s original=%+v",
+			committed.ID, current.ID(), crashing.handoff)
+	}
+	if got := adapter.dispatches.Load(); got != 1 {
+		t.Fatalf("Runner invocation count after receipt replay = %d, want exactly one", got)
+	}
+	if got := state.updates.Load(); got != 1 || state.replicas.Load() != 3 {
+		t.Fatalf("Kubernetes mutation count/value after crash recovery = %d/%d, want 1/3", got, state.replicas.Load())
+	}
+}
+
