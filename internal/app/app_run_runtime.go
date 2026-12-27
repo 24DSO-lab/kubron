@@ -28,10 +28,10 @@ const desktopRunStopTimeout = 5 * time.Second
 // runtime is stopped only by shutdown. A failure leaves nothing running and is logged; the
 // rest of the application is unaffected because nothing else depends on the runtime.
 type desktopRunRuntimeTestOptions struct {
-	registry             *production.Registry
-	manager              planidentity.PlanConnectionManager
-	tuning               RunRuntimeTuning
-	wrapReviewer         func(engineReviewer) engineReviewer
+	registry              *production.Registry
+	manager               planidentity.PlanConnectionManager
+	tuning                RunRuntimeTuning
+	wrapReviewer          func(engineReviewer) engineReviewer
 	disableTriggerRuntime bool
 }
 
