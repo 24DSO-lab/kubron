@@ -52,20 +52,20 @@ type autonomousRunValidator interface {
 }
 
 type Store struct {
-	root          string
-	coord         *revisioncoord.Coordinator
-	journal       *filejournal.Journal
-	now           func() time.Time
-	recoveryLease time.Duration
-	processLock   *fileprocesslock.Lock
-	ownsLock      bool
-	closeMu       sync.Mutex
-	closed        bool
-	mu            sync.Mutex
-	poisoned      bool
-	outcomeHook   stepOutcomeHook
+	root                   string
+	coord                  *revisioncoord.Coordinator
+	journal                *filejournal.Journal
+	now                    func() time.Time
+	recoveryLease          time.Duration
+	processLock            *fileprocesslock.Lock
+	ownsLock               bool
+	closeMu                sync.Mutex
+	closed                 bool
+	mu                     sync.Mutex
+	poisoned               bool
+	outcomeHook            stepOutcomeHook
 	autonomousRunValidator autonomousRunValidator
-	stopReader    run.StopStateReader
+	stopReader             run.StopStateReader
 }
 
 type stateDoc struct {
@@ -201,8 +201,8 @@ func (s *Store) SetStepOutcomeHook(hook stepOutcomeHook) error {
 }
 
 // SetAutonomousRunValidator binds the final receipt/processor/authorization check.
- // It must be installed before any Autonomous Run can be persisted. Without it, Autonomous
- // CreateRun requests are rejected rather than relying only on service-layer preflight.
+// It must be installed before any Autonomous Run can be persisted. Without it, Autonomous
+// CreateRun requests are rejected rather than relying only on service-layer preflight.
 func (s *Store) SetAutonomousRunValidator(validator interface {
 	ValidateAutonomousRun(context.Context, run.CreateRunRequest) error
 }) error {
