@@ -685,7 +685,7 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 		}},
 		{name: "changed Source principal revision after Plan commit", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
 			if _, err := f.identities.UpdateDisplayName(context.Background(), f.actor, f.principal.Ref,
-				f.principal.Revision, "desktop-d3-source-revised"); err != nil {
+				f.principal.Revision, "desktop-d3-source-revised", "d3-autonomous-source-identity-revision"); err != nil {
 				t.Fatalf("change Source principal revision: %v", err)
 			}
 		}},
