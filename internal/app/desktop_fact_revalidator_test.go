@@ -637,7 +637,71 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil || crashReceipt.State != trigger.ReceiptProcessing {
 		t.Fatalf("receipt should remain incomplete after simulated process crash: %+v %v", crashReceipt, err)
 	}
-	time.Sleep(150 * time.Millisecond) // let the actual File store lease expire before a distinct Worker retries
+
+	// Simulate a Desktop process restart: close the old graph's process-owned stores and reopen
+	// a fresh graph over the same root before constructing the recovery worker.
+	if err := f.pa.graph.Close(); err != nil {
+		t.Fatalf("close File graph after simulated process crash: %v", err)
+	}
+	f.pa = openProductionPlanApp(t, f.root, rrSealer(t), f.catalog, f.user.Username, lifecyclePassword)
+	a = f.pa.app
+	recorder, err = store.OpenCriticalRecorder(store.NewFile(f.root))
+	if err != nil {
+		t.Fatalf("reopen Critical Audit recorder: %v", err)
+	}
+	identities, err = a.newDesktopIdentityService(f.pa.graph, recorder)
+	if err != nil {
+		t.Fatalf("reopen Desktop identity service: %v", err)
+	}
+	outcomes, ok = recorder.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("reopened Critical Audit recorder does not expose outcomes")
+	}
+	if err := f.pa.graph.OpenTriggers(recorder); err != nil {
+		t.Fatalf("reopen Trigger File store: %v", err)
+	}
+	owners = store.NewTargetOwnership(a.store)
+	evaluator, err = authorization.NewEvaluator(authorization.Deps{
+		Grants: f.pa.graph.Authorization, Delegations: f.pa.graph.Authorization,
+		Owners:          desktopAuthorizationOwners{clusters: a.store.Clusters(), owners: owners, coord: f.pa.graph.Coord},
+		Principals:      desktopIdentityStateReader{identities: identities},
+		PrincipalOwners: desktopPrincipalOwners{identities: identities},
+		Actions:         desktopActionFactsResolver{catalog: a.planCatalog},
+		Outcomes:        outcomes, Clock: authorization.ClockFunc(func() time.Time { return authNow }),
+	})
+	if err != nil {
+		t.Fatalf("recompose Processing Grant evaluator after reopen: %v", err)
+	}
+	ingress = &trigger.Ingress{Registry: f.pa.graph.Triggers, Inbox: f.pa.graph.Triggers}
+	processorVerifier, err = phase6handoff.NewProcessingVerifier(f.pa.graph.Triggers, f.pa.graph.Triggers,
+		identities, outcomes, map[string]string{target.LocalOrgID: principal.ID})
+	if err != nil {
+		t.Fatalf("recompose receipt verifier after reopen: %v", err)
+	}
+	if err := f.pa.graph.Plans.SetAutonomousCommitValidator(desktopAutonomousPlanCommitValidator{
+		verifier: processorVerifier, targets: resolve, authorization: evaluator,
+	}); err != nil {
+		t.Fatalf("rebind Plan commit validator after reopen: %v", err)
+	}
+	if err := f.pa.graph.Runs.SetAutonomousRunValidator(desktopAutonomousRunCommitValidator{
+		verifier: processorVerifier, targets: resolve, authorization: evaluator,
+		ingress: ingress, receipts: f.pa.graph.Triggers, revalidator: desktopTestScheduledRevalidator{},
+	}); err != nil {
+		t.Fatalf("rebind Run commit validator after reopen: %v", err)
+	}
+	autonomousRuns, err = run.NewAutonomousRunService(run.AutonomousRunServiceDeps{
+		Plans: f.pa.graph.Plans, Actions: runActionCatalogValidator{catalog: a.planCatalog}, Runs: f.pa.graph.Runs,
+		Verifier: processorVerifier, ProcessingAuthorization: evaluator,
+		ProcessorPrincipals: map[string]string{target.LocalOrgID: principal.ID}, Clock: time.Now,
+	})
+	if err != nil {
+		t.Fatalf("recompose Autonomous Run service after reopen: %v", err)
+	}
+	productionProcessor, err = phase6handoff.New(newPlanService(f.pa.graph.Plans), autonomousRuns, processorVerifier)
+	if err != nil {
+		t.Fatalf("recompose production handoff processor after reopen: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond) // let the durable receipt lease expire before recovery
 	recoveryWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: productionProcessor,
 		WorkerID: "desktop-crash-recovery", Lease: 100 * time.Millisecond, BatchSize: 10}
 	if processed, err := recoveryWorker.Tick(context.Background()); err != nil || processed != 1 {
