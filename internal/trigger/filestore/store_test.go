@@ -232,6 +232,9 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	if _, err := store.GetSourceByKeyID(ctx, source.KeyID); !errors.Is(err, trigger.ErrSourceDisabled) {
 		t.Fatalf("revoked source must not authenticate new events: %v", err)
 	}
+	if _, err := ingress.EvidenceContext(ctx, claimed); !errors.Is(err, trigger.ErrSourceDisabled) {
+		t.Fatalf("completed receipt evidence must still deny a revoked Source: %v", err)
+	}
 	processor := &shouldNotProcessReceipt{}
 	worker := &trigger.Worker{Ingress: &trigger.Ingress{Registry: store, Inbox: store}, Pending: store,
 		Processor: processor, WorkerID: "desktop-worker", Lease: time.Minute, BatchSize: 10}
