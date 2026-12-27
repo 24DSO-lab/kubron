@@ -1577,5 +1577,7 @@
   "processorIdentityAuditIsUnconfirmed": "{p0}: аудит идентификатора процессора не подтверждён",
   "localPermissionGrantChangedOrExpired": "{p0}: локальное разрешение изменено или истекло",
   "localPermissionClusterOwnershipChanged": "{p0}: владелец кластера для локального разрешения изменился",
-  "localPermissionAuditIsUnconfirmed": "{p0}: аудит локального разрешения не подтверждён"
+  "localPermissionAuditIsUnconfirmed": "{p0}: аудит локального разрешения не подтверждён",
+  "processorProcessingGrantOrDelegationChanged": "{p0}: разрешение или делегирование процессора изменилось",
+  "missingAutonomousProcessorPrincipalRevision": "{p0}: отсутствует ревизия процессорной identity Autonomous"
 }
