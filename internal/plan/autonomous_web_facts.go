@@ -60,13 +60,24 @@ func NewAutonomousWebFactsResolver(d AutonomousWebFactsDeps) (*AutonomousWebFact
 	if d.Clock == nil {
 		d.Clock = time.Now
 	}
-	if d.FenceDomain == "" {
-		d.FenceDomain = "organization"
-	}
-	if d.FenceDomain != "organization" && d.FenceDomain != "local" {
-		return nil, ErrInvalid
+	var err error
+	d.FenceDomain, err = normalizeAutonomousFenceDomain(d.FenceDomain)
+	if err != nil {
+		return nil, err
 	}
 	return &AutonomousWebFactsResolver{d: d}, nil
+}
+
+// normalizeAutonomousFenceDomain keeps backend selection explicit while preserving the
+// existing Web default for callers that predate standalone Desktop composition.
+func normalizeAutonomousFenceDomain(domain string) (string, error) {
+	if domain == "" {
+		return "organization", nil
+	}
+	if domain != "organization" && domain != "local" {
+		return "", ErrInvalid
+	}
+	return domain, nil
 }
 
 func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Context, req AutonomousFactsRequest) (AutonomousPlanFacts, error) {
