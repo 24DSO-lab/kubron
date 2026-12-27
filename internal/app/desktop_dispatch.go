@@ -13,9 +13,9 @@ import (
 	"github.com/24DSO-lab/kubron/internal/planidentity"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
+	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	runfile "github.com/24DSO-lab/kubron/internal/run/filestore"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
-	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 )
 
@@ -120,10 +120,10 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 }
 
 type desktopDispatchBoundaryTrust struct {
-	graph        *phase3file.Store
-	revalidator  *DesktopFactRevalidator
-	identities   *planidentity.Resolver
-	deploymentID string
+	graph              *phase3file.Store
+	revalidator        *DesktopFactRevalidator
+	identities         *planidentity.Resolver
+	deploymentID       string
 	autonomousEvidence securitygate.AutonomousEvidenceSource
 }
 
@@ -186,7 +186,7 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	}
 	if cmd.Autonomous {
 		evidence, evidenceErr := r.autonomousEvidence.ResolveAutonomousEvidence(ctx, securitygate.AutonomousEvidenceRequest{
-			Owner: owner, Plan: p, RunID: cmd.RunID, StepID: cmd.StepID, Action: action,
+			Owner: owner, Plan: p, RunID: string(cmd.RunID), StepID: string(cmd.StepID), Action: action,
 			ClusterID: cmd.Facts.Cluster, BeforeDispatch: true,
 		})
 		if evidenceErr != nil || !evidence.ClusterOwned || !evidence.TargetOwned ||
