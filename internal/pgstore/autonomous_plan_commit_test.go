@@ -135,6 +135,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 		return plan.AutonomousPlanFacts{}, err
 	}
 	revisions := f.execution.apply(f.base.Revisions)
+	revisions.Items = append(revisions.Items, plan.Revision{Domain: "processor-principal", Ref: req.Processor.ID, Value: req.Processor.Revision})
 	revisions.FenceRevision = fence
 	action := f.base.Operation.Actions[0]
 	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "attempts", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: f.owner.OrganizationID},
