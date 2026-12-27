@@ -209,6 +209,11 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 	if _, err := ingress.EvidenceContext(ctx, prematureCompleted); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("EvidenceContext accepted a caller-supplied completed snapshot: %v", err)
 	}
+	wrongReceiptID := claimed
+	wrongReceiptID.ID = "different-receipt"
+	if _, err := ingress.EvidenceContext(ctx, wrongReceiptID); !errors.Is(err, trigger.ErrInvalid) {
+		t.Fatalf("EvidenceContext accepted a substituted receipt identity: %v", err)
+	}
 	if _, err := store.Claim(ctx, event.OrganizationID, event.SourceID, event.TriggerID, "other-worker", time.Minute); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("completed receipt must not be reclaimed: %v", err)
 	}
