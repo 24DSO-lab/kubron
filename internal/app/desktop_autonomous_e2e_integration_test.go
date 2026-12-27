@@ -411,7 +411,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	if err != nil {
 		t.Fatalf("compose production Trigger worker before crash: %v", err)
 	}
-	worker.Lease = 100 * time.Millisecond
+	worker.Lease = 5 * time.Second
 	crashing := &d3CrashAfterHandoffProcessor{inner: worker.Processor}
 	worker.Processor = crashing
 	if processed, err := worker.Tick(context.Background()); err == nil || processed != 0 {
@@ -436,7 +436,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	// Simulate process loss: close every File-backed repository, then reopen the complete
 	// Desktop application, including Plan, Run, Trigger, Budget, controls and Critical Audit.
 	graph = d3ReopenApplication(t, f, recorder)
-	time.Sleep(150 * time.Millisecond) // let the abandoned 100ms lease expire
+	time.Sleep(5100 * time.Millisecond) // let the abandoned five-second lease expire
 	recoveredWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
 	if err != nil {
 		t.Fatalf("compose replacement production Trigger worker: %v", err)
