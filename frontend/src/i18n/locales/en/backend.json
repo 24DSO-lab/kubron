@@ -1577,5 +1577,7 @@
   "processorIdentityAuditIsUnconfirmed": "{p0}: processor identity audit is unconfirmed",
   "localPermissionGrantChangedOrExpired": "{p0}: local permission grant changed or expired",
   "localPermissionClusterOwnershipChanged": "{p0}: local permission cluster ownership changed",
-  "localPermissionAuditIsUnconfirmed": "{p0}: local permission audit is unconfirmed"
+  "localPermissionAuditIsUnconfirmed": "{p0}: local permission audit is unconfirmed",
+  "processorProcessingGrantOrDelegationChanged": "{p0}: processor processing Grant or Delegation changed",
+  "missingAutonomousProcessorPrincipalRevision": "{p0}: missing Autonomous processor principal revision"
 }
