@@ -185,6 +185,7 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 		return deny()
 	}
 	now := s.clock().UTC().Round(0)
+	var err error
 	var receipt trigger.Receipt
 	var processingFacts run.AutonomousProcessingFacts
 	var processing trigger.ProcessingContext
