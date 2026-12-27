@@ -115,6 +115,36 @@ func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
 		autonomy.ProfileInput{Constraints: profileConstraints}); err != nil {
 		t.Fatalf("raise bound Scale Profile to Autonomous with a versioned attempt Budget: %v", err)
 	}
+	auditReader, ok := f.app.criticalAudit.(interface {
+		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
+		ListPending(context.Context, string, int) ([]audit.CriticalIntent, error)
+	})
+	if !ok {
+		t.Fatal("Critical Audit recorder does not expose rollout outcome reads")
+	}
+	if err := graph.Controls.SetAuditReader(auditReader, target.LocalOrgID); err != nil {
+		t.Fatalf("bind Critical Audit reader to Desktop rollout controls: %v", err)
+	}
+	controls, err := graph.Controls.Service(desktopControlsAccess{app: f.app}, f.app.criticalAudit,
+		desktopDeploymentID, target.LocalOrgID)
+	if err != nil {
+		t.Fatalf("compose production Desktop rollout controls service: %v", err)
+	}
+	rolloutScope := autonomy.RolloutScope{
+		DeploymentID: desktopDeploymentID, OrganizationID: target.LocalOrgID, ClusterID: d3ClusterID,
+	}
+	rolloutConfig := autonomy.RolloutConfig{
+		Scope: rolloutScope, Stage: autonomy.RolloutCanary,
+		Actions: []autonomy.ActionRef{{ID: "kubernetes.deployment.scale", Version: 1}},
+		Targets: []autonomy.TargetRef{{
+			ClusterID: d3ClusterID, APIGroup: "apps", APIVersion: "v1", Kind: "Deployment",
+			APIResource: "deployments", Namespace: "production", Name: "api", UID: "deployment-uid-d3",
+		}},
+		Stop: autonomy.StopCriteria{MaxFailedSteps: 1, MaxUnknownOutcomes: 1, WindowSeconds: 60},
+	}
+	if _, err := controls.SetRollout(ctx, actor, rolloutConfig, 0, "desktop_autonomous_e2e"); err != nil {
+		t.Fatalf("create audited exact-target Canary Rollout: %v", err)
+	}
 }
 
 func d3PrepareAutonomousTrigger(t *testing.T, f *d3Fixture, apiServer string) (
