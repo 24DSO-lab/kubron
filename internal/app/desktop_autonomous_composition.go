@@ -110,7 +110,7 @@ func (a *App) newDesktopAutonomousTargetResolver(graph *phase3file.Store, record
 
 func (a *App) newDesktopAutonomousFactsResolver(graph *phase3file.Store, recorder audit.CriticalRecorder) (plan.AutonomousFactsResolver, error) {
 	if a == nil || graph == nil || graph.Coord == nil || graph.Target == nil || graph.Identity == nil ||
-		graph.Credentials == nil || graph.Authorization == nil || graph.Autonomy == nil ||
+		graph.Credentials == nil || graph.Authorization == nil || graph.Autonomy == nil || graph.Controls == nil ||
 		a.store == nil || a.planCatalog == nil || a.planGrantEvaluator == nil || recorder == nil {
 		return nil, plan.ErrUnavailable
 	}
