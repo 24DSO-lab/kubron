@@ -111,6 +111,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		Graph:              graph, TriggerStore: graph.Triggers, CurrentUser: a.auth.Current, UserStore: a.auth,
 		Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy,
 		Recorder: recorder, Catalog: a.planCatalog, KubernetesRBAC: reviewer,
+		ProcessingAuthorization: a.planGrantEvaluator,
 	}
 	// The Desktop control store and Run/Budget repositories share one durable revision
 	// coordinator. Dispatch re-resolves the committed Plan and D1 identity while that
@@ -125,6 +126,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
 				Graph: graph, UserStore: a.auth, CatalogVersion: catalogVersion, FenceValidator: fenceValidator,
 				Autonomy: graph.Autonomy, Profiles: graph.Autonomy, Bindings: graph.Autonomy, Outcomes: recorder,
+				ProcessingAuthorization: a.planGrantEvaluator,
 			})
 			identities := planidentity.NewResolver(desktopPlanSnapshotResolver{graph: graph}, a.planTrustedIdentity,
 				store.NewTargetOwnership(a.store), a.planGrantEvaluator)
