@@ -199,6 +199,16 @@ func TestFileTriggerRegistryInboxAndReceiptRecovery(t *testing.T) {
 		t.Fatalf("EvidenceContext must observe same-epoch completed handoff after processing snapshot: %+v %v",
 			completedEvidence.Receipt(), err)
 	}
+	staleEpoch := claimed
+	staleEpoch.FencingEpoch++
+	if _, err := ingress.EvidenceContext(ctx, staleEpoch); !errors.Is(err, trigger.ErrConflict) {
+		t.Fatalf("EvidenceContext accepted completion under a different fencing epoch: %v", err)
+	}
+	prematureCompleted := claimed
+	prematureCompleted.State = trigger.ReceiptCompleted
+	if _, err := ingress.EvidenceContext(ctx, prematureCompleted); !errors.Is(err, trigger.ErrConflict) {
+		t.Fatalf("EvidenceContext accepted a caller-supplied completed snapshot: %v", err)
+	}
 	if _, err := store.Claim(ctx, event.OrganizationID, event.SourceID, event.TriggerID, "other-worker", time.Minute); !errors.Is(err, trigger.ErrConflict) {
 		t.Fatalf("completed receipt must not be reclaimed: %v", err)
 	}
