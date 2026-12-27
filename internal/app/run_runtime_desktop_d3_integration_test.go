@@ -108,6 +108,7 @@ type d3CountingScaleAdapter struct {
 	clients         *d3RecordingClientProvider
 	preflights      atomic.Int32
 	dispatches      atomic.Int32
+	failDispatch    atomic.Bool
 	orderViolations atomic.Int32
 }
 
@@ -121,6 +122,9 @@ func (a *d3CountingScaleAdapter) Dispatch(ctx context.Context, call engine.Actio
 		a.orderViolations.Add(1)
 	}
 	a.dispatches.Add(1)
+	if a.failDispatch.Load() {
+		return engine.InvocationResult{}, errors.New("test: adapter transport failed before Kubernetes mutation")
+	}
 	return a.ScaleAdapter.Dispatch(ctx, call)
 }
 
