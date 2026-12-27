@@ -6,8 +6,10 @@ package app
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -19,6 +21,56 @@ func TestDesktopAutonomousEvidenceCompositionFailsClosedWithoutPreflight(t *test
 	}
 	if _, err := newDesktopAutonomousEvidenceSource(nil, nil, nil, nil, nil, nil, nil); !errors.Is(err, run.ErrUnavailable) {
 		t.Fatalf("evidence source without trusted providers returned %v", err)
+	}
+}
+
+func TestDesktopReceiptHandoffMustMatchCompletedPlanAndRun(t *testing.T) {
+	planDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	receipt := trigger.Receipt{
+		OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
+		PayloadDigest: planDigest, SourceType: "webhook", KeyID: "key-1",
+		SourceRevision: 1, MappingDigest: planDigest,
+		SourcePrincipal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
+		SourceMutationID: "source-mutation", SourceAuditID: "source-audit",
+		SourcePrincipalAuditID: "principal-audit", EventType: "deployment.changed", EventVersion: "1",
+		ObservedAt: time.Now().UTC(), TargetReference: trigger.TargetReference{Reference: "target-1"},
+		CorrelationID: "correlation-1", State: trigger.ReceiptCompleted,
+		PlanID: "plan-1", PlanDigest: planDigest, RunID: "run-1",
+	}
+	committed := plan.Plan{ID: "plan-1", Digest: planDigest}
+	if !desktopReceiptHandoffMatches(receipt, committed, "run-1") {
+		t.Fatal("the exact completed receipt handoff was rejected")
+	}
+
+	tests := map[string]func(*trigger.Receipt, *plan.Plan, *string){
+		"receipt still processing": func(r *trigger.Receipt, _ *plan.Plan, _ *string) {
+			r.State = trigger.ReceiptProcessing
+			r.LeaseOwner = "worker-1"
+			r.LeaseUntil = time.Now().UTC().Add(time.Minute)
+			r.FencingEpoch = 1
+		},
+		"Plan ID mismatch": func(r *trigger.Receipt, p *plan.Plan, _ *string) { p.ID = "other-plan" },
+		"Plan digest mismatch": func(r *trigger.Receipt, p *plan.Plan, _ *string) {
+			p.Digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		},
+		"Run ID mismatch": func(r *trigger.Receipt, _ *plan.Plan, runID *string) { *runID = "other-run" },
+		"receipt Plan mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string) { r.PlanID = "other-plan" },
+		"receipt digest mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string) {
+			r.PlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		},
+		"receipt Run mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string) { r.RunID = "other-run" },
+		"missing Run": func(r *trigger.Receipt, _ *plan.Plan, _ *string) { r.RunID = "" },
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			gotReceipt := receipt
+			gotPlan := committed
+			gotRunID := "run-1"
+			mutate(&gotReceipt, &gotPlan, &gotRunID)
+			if desktopReceiptHandoffMatches(gotReceipt, gotPlan, gotRunID) {
+				t.Fatal("mismatched or incomplete receipt handoff was accepted")
+			}
+		})
 	}
 }
 
