@@ -90,7 +90,7 @@ type desktopAutonomousEvidenceSource struct {
 		VerifyAutonomousActionPreconditions(context.Context, plan.Plan, string, string, plan.ActionRef) (time.Time, error)
 	}
 	rollouts desktopAutonomousRolloutReader
-	clock   func() time.Time
+	clock    func() time.Time
 }
 
 func newDesktopAutonomousEvidenceSource(receipts desktopAutonomousEvidenceReader, ingress *trigger.Ingress,
@@ -249,7 +249,6 @@ func desktopAutonomousIdentityForCluster(p plan.Plan, clusterID string) (plan.Id
 }
 
 var _ securitygate.AutonomousEvidenceSource = (*desktopAutonomousEvidenceSource)(nil)
-
 
 // desktopAutonomousEvidenceReaderAdapter combines the independent File receipt readback
 // and processor verifier without weakening either source's contract.
