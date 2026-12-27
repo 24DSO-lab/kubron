@@ -1572,5 +1572,10 @@
   "orchestrationInvalid": "недопустимый контракт оркестрации",
   "orchestrationIdempotencyConflict": "конфликт идемпотентности оркестрации",
   "orchestrationLeaseFenced": "аренда координатора утратила силу",
-  "orchestrationChildPlanNotPrepared": "дочерний план ещё не подготовлен"
+  "orchestrationChildPlanNotPrepared": "дочерний план ещё не подготовлен",
+  "processorIdentityChangedOrInactive": "идентификатор процессора изменён или неактивен",
+  "processorIdentityAuditIsUnconfirmed": "аудит идентификатора процессора не подтверждён",
+  "localPermissionGrantChangedOrExpired": "локальное разрешение изменено или истекло",
+  "localPermissionClusterOwnershipChanged": "владелец кластера для локального разрешения изменился",
+  "localPermissionAuditIsUnconfirmed": "аудит локального разрешения не подтверждён"
 }
