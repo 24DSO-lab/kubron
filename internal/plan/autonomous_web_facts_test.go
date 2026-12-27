@@ -249,3 +249,30 @@ func TestAutonomousFenceDomainValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestActionFactsForIDsCannotMutateTrustedAutonomousApprovalContract(t *testing.T) {
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := catalog.ActionFactsForIDs("kubernetes.deployment.scale", "kubernetes.deployment.scale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.AutonomousApprovals == nil {
+		t.Fatal("Scale Action must expose its explicit Autonomous approval contract")
+	}
+	facts.AutonomousApprovals.Quorum = 99
+	fresh, err := catalog.ActionFacts(actioncatalog.Ref{ID: "kubernetes.deployment.scale", Version: 1},
+		actioncatalog.Ref{ID: "kubernetes.deployment.scale", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.AutonomousApprovals == nil || fresh.AutonomousApprovals.Quorum != 0 {
+		t.Fatalf("caller mutated the trusted catalog's Autonomous approval floor: %+v", fresh.AutonomousApprovals)
+	}
+	if fresh.Approvals == nil || fresh.Approvals.Quorum != 1 {
+		t.Fatalf("caller mutation changed the ordinary manual approval floor: %+v", fresh.Approvals)
+	}
+}
+
