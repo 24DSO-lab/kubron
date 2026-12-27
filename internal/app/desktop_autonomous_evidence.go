@@ -8,11 +8,16 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/phase6handoff"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
@@ -244,3 +249,74 @@ func desktopAutonomousIdentityForCluster(p plan.Plan, clusterID string) (plan.Id
 }
 
 var _ securitygate.AutonomousEvidenceSource = (*desktopAutonomousEvidenceSource)(nil)
+
+
+// desktopAutonomousEvidenceReaderAdapter combines the independent File receipt readback
+// and processor verifier without weakening either source's contract.
+type desktopAutonomousEvidenceReaderAdapter struct {
+	receipts interface {
+		GetReceiptByID(context.Context, string, string) (trigger.Receipt, error)
+	}
+	verifier interface {
+		VerifyProcessing(context.Context, run.OwnerScope, string) (run.AutonomousProcessingFacts, error)
+	}
+}
+
+func (r desktopAutonomousEvidenceReaderAdapter) GetReceiptByID(ctx context.Context, organizationID, receiptID string) (trigger.Receipt, error) {
+	if r.receipts == nil {
+		return trigger.Receipt{}, run.ErrUnavailable
+	}
+	return r.receipts.GetReceiptByID(ctx, organizationID, receiptID)
+}
+
+func (r desktopAutonomousEvidenceReaderAdapter) VerifyProcessing(ctx context.Context, owner run.OwnerScope, receiptID string) (run.AutonomousProcessingFacts, error) {
+	if r.verifier == nil {
+		return run.AutonomousProcessingFacts{}, run.ErrUnavailable
+	}
+	return r.verifier.VerifyProcessing(ctx, owner, receiptID)
+}
+
+// newDesktopAutonomousEvidence composes only the existing File-backed authorities and the
+// production registry's typed Scale preflight. Missing configuration leaves Autonomous denied.
+func (a *App) newDesktopAutonomousEvidence(graph *phase3file.Store, recorder audit.CriticalRecorder,
+	preflight engine.ActionPreflight) (securitygate.AutonomousEvidenceSource, error) {
+	if a == nil || graph == nil || graph.Triggers == nil || graph.Controls == nil ||
+		graph.Identity == nil || recorder == nil || a.store == nil || a.broker == nil ||
+		a.k8sMgr == nil || a.planCatalog == nil || a.planGrantEvaluator == nil {
+		return nil, run.ErrUnavailable
+	}
+	processorID, err := desktopTriggerProcessorPrincipalID()
+	if err != nil {
+		return nil, err
+	}
+	ids, err := a.newDesktopIdentityService(graph, recorder)
+	if err != nil {
+		return nil, run.ErrUnavailable
+	}
+	outcomes, ok := recorder.(authorization.OutcomeReader)
+	if !ok || outcomes == nil {
+		return nil, run.ErrUnavailable
+	}
+	verifier, err := phase6handoff.NewProcessingVerifier(graph.Triggers, graph.Triggers, ids, outcomes,
+		map[string]string{target.LocalOrgID: processorID})
+	if err != nil {
+		return nil, err
+	}
+	targets, err := a.newDesktopAutonomousTargetResolver(graph, recorder)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := a.newDesktopAutonomousFactsResolver(graph, recorder)
+	if err != nil {
+		return nil, err
+	}
+	preconditions, err := newDesktopAutonomousActionPreconditions(preflight, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	return newDesktopAutonomousEvidenceSource(
+		desktopAutonomousEvidenceReaderAdapter{receipts: graph.Triggers, verifier: verifier},
+		&trigger.Ingress{Registry: graph.Triggers, Inbox: graph.Triggers},
+		targets, facts, preconditions, graph.Controls, time.Now,
+	)
+}
