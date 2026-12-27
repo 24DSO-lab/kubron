@@ -702,6 +702,25 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 				t.Fatalf("change Source principal revision: %v", err)
 			}
 		}},
+		{name: "changed Rollout revision after Plan commit", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
+			ctx := context.Background()
+			graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+			scope := autonomy.RolloutScope{DeploymentID: desktopDeploymentID, OrganizationID: target.LocalOrgID, ClusterID: d3ClusterID}
+			record, err := graph.Controls.RolloutStore().Read(ctx, scope)
+			if err != nil || record.Revision == 0 {
+				t.Fatalf("read Rollout for post-commit revision change: record=%+v err=%v", record, err)
+			}
+			record.Config.Stop.MaxUnknownOutcomes++
+			controls, err := graph.Controls.Service(desktopControlsAccess{app: f.app}, f.app.criticalAudit,
+				desktopDeploymentID, target.LocalOrgID)
+			if err != nil {
+				t.Fatalf("compose Rollout controls service: %v", err)
+			}
+			actor := autonomy.Actor{Kind: autonomy.ActorUser, ID: f.user.ID}
+			if _, err := controls.SetRollout(ctx, actor, record.Config, record.Revision, "desktop-autonomous-e2e-revision"); err != nil {
+				t.Fatalf("revise Rollout after Plan commit: %v", err)
+			}
+		}},
 		{name: "receipt Plan ID conflict", afterHandoff: true, handoffMismatch: "plan_id"},
 		{name: "receipt Plan digest conflict", afterHandoff: true, handoffMismatch: "plan_digest"},
 		{name: "receipt Run ID conflict", afterHandoff: true, handoffMismatch: "run_id"},
