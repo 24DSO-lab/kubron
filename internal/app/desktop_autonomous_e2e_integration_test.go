@@ -254,7 +254,7 @@ func d3SignedTriggerEnvelopeForID(t *testing.T, source trigger.Source, privateKe
 		OrganizationID: source.OrganizationID, TriggerID: triggerID,
 		EventType: "deployment.changed", EventVersion: "1", ObservedAt: time.Now().UTC(),
 		TargetReference: trigger.TargetReference{Reference: "target-ref"},
-		CorrelationID:   "d3-autonomous-correlation",
+		CorrelationID:   "d3-autonomous-correlation-" + triggerID,
 	}
 	fields := [][]byte{
 		[]byte(envelope.ProtocolVersion), []byte(envelope.KeyID), []byte(envelope.SourceID),
