@@ -4,6 +4,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -139,3 +140,76 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 		})
 	}
 }
+
+type desktopReceiptEvidenceSequence struct {
+	receipts []trigger.Receipt
+	facts    []run.AutonomousProcessingFacts
+	reads    int
+	checks   int
+}
+
+func (s *desktopReceiptEvidenceSequence) GetReceiptByID(_ context.Context, _, _ string) (trigger.Receipt, error) {
+	index := s.reads
+	s.reads++
+	if index >= len(s.receipts) {
+		index = len(s.receipts) - 1
+	}
+	return s.receipts[index], nil
+}
+
+func (s *desktopReceiptEvidenceSequence) VerifyProcessing(_ context.Context, _ run.OwnerScope, _ string) (run.AutonomousProcessingFacts, error) {
+	index := s.checks
+	s.checks++
+	if index >= len(s.facts) {
+		index = len(s.facts) - 1
+	}
+	return s.facts[index], nil
+}
+
+func TestReadConsistentDesktopReceiptEvidenceRetriesHandoffTransition(t *testing.T) {
+	now := time.Now().UTC()
+	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	completed := trigger.Receipt{
+		OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
+		PayloadDigest: digest, SourceType: "webhook", KeyID: "key-1",
+		SourceRevision: 1, MappingDigest: digest,
+		SourcePrincipal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
+		SourceMutationID: "source-mutation", SourceAuditID: "source-audit",
+		SourcePrincipalAuditID: "principal-audit", EventType: "deployment.changed", EventVersion: "1",
+		ObservedAt: now, TargetReference: trigger.TargetReference{Reference: "target-1"},
+		CorrelationID: "correlation-1", State: trigger.ReceiptCompleted,
+		PlanID: "plan-1", PlanDigest: digest, RunID: "run-1", FencingEpoch: 1,
+	}
+	processing := completed
+	processing.State = trigger.ReceiptProcessing
+	processing.PlanID, processing.PlanDigest, processing.RunID = "", "", ""
+	processing.LeaseOwner, processing.LeaseUntil = "worker-1", now.Add(time.Minute)
+	receiptDigest, err := trigger.ReceiptDigest(completed)
+	if err != nil {
+		t.Fatalf("digest completed receipt: %v", err)
+	}
+	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
+	facts := run.AutonomousProcessingFacts{
+		Owner: owner, ReceiptID: completed.ID, ReceiptDigest: receiptDigest,
+		ReceiptState: string(trigger.ReceiptCompleted), ReceiptPlanID: completed.PlanID,
+		ReceiptPlanDigest: completed.PlanDigest, ReceiptRunID: completed.RunID,
+		FencingEpoch: completed.FencingEpoch, ReceiptLeaseUntil: completed.LeaseUntil,
+	}
+	reader := &desktopReceiptEvidenceSequence{
+		receipts: []trigger.Receipt{processing, completed},
+		facts: []run.AutonomousProcessingFacts{facts, facts},
+	}
+	committed := plan.Plan{ID: completed.PlanID, Digest: completed.PlanDigest}
+	gotReceipt, gotFacts, err := readConsistentDesktopReceiptEvidence(
+		context.Background(), reader, owner, completed.ID, committed, completed.RunID, now,
+	)
+	if err != nil {
+		t.Fatalf("handoff transition should be retried against a consistent snapshot: %v", err)
+	}
+	if gotReceipt.State != trigger.ReceiptCompleted || gotFacts.ReceiptState != string(trigger.ReceiptCompleted) ||
+		reader.reads != 2 || reader.checks != 2 {
+		t.Fatalf("expected second consistent completed snapshot, receipt=%+v facts=%+v reads=%d checks=%d",
+			gotReceipt, gotFacts, reader.reads, reader.checks)
+	}
+}
+
