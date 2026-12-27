@@ -28,10 +28,11 @@ const desktopRunStopTimeout = 5 * time.Second
 // runtime is stopped only by shutdown. A failure leaves nothing running and is logged; the
 // rest of the application is unaffected because nothing else depends on the runtime.
 type desktopRunRuntimeTestOptions struct {
-	registry     *production.Registry
-	manager      planidentity.PlanConnectionManager
-	tuning       RunRuntimeTuning
-	wrapReviewer func(engineReviewer) engineReviewer
+	registry             *production.Registry
+	manager              planidentity.PlanConnectionManager
+	tuning               RunRuntimeTuning
+	wrapReviewer         func(engineReviewer) engineReviewer
+	disableTriggerRuntime bool
 }
 
 func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
@@ -172,9 +173,11 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		}
 	}
 	tuning := RunRuntimeTuning{}
+	disableTriggerRuntime := false
 	if len(testOptions) == 1 {
 		tuning = testOptions[0].tuning
 		deps.testRegistry = testOptions[0].registry
+		disableTriggerRuntime = testOptions[0].disableTriggerRuntime
 	}
 	rt, err := NewDesktopRunRuntime(deps, tuning)
 	if err != nil {
@@ -187,7 +190,9 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	}
 	a.runRuntime = rt
 	slog.Info("run engine workers started", "worker", rt.WorkerID(), "allowed_actions", rt.AllowedActions())
-	a.startDesktopTriggerRuntimeLocked(graph, recorder)
+	if !disableTriggerRuntime {
+		a.startDesktopTriggerRuntimeLocked(graph, recorder)
+	}
 }
 
 // stopRunRuntime stops the workers. It is idempotent and safe when they never started.
