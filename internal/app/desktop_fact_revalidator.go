@@ -96,14 +96,14 @@ func NewDesktopFactRevalidator(deps DesktopFactRevalidatorDeps) *DesktopFactReva
 		panic("desktop fact revalidator: Graph, UserStore, FenceValidator, Autonomy, Profiles, Bindings are required")
 	}
 	return &DesktopFactRevalidator{
-		graph:          deps.Graph,
-		userStore:      deps.UserStore,
-		catalogVersion: deps.CatalogVersion,
-		fenceValidator: deps.FenceValidator,
-		autonomy:       deps.Autonomy,
-		profiles:       deps.Profiles,
-		bindings:       deps.Bindings,
-		outcomes:       deps.Outcomes,
+		graph:                   deps.Graph,
+		userStore:               deps.UserStore,
+		catalogVersion:          deps.CatalogVersion,
+		fenceValidator:          deps.FenceValidator,
+		autonomy:                deps.Autonomy,
+		profiles:                deps.Profiles,
+		bindings:                deps.Bindings,
+		outcomes:                deps.Outcomes,
 		processingAuthorization: deps.ProcessingAuthorization,
 	}
 }
