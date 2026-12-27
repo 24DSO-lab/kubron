@@ -776,4 +776,53 @@ func desktopApprovalRequirementsForActions(actionFacts []actioncatalog.ActionFac
 	return out.canonical(), nil
 }
 
+func autonomousApprovalRequirementsForActions(actionFacts []actioncatalog.ActionFacts, decision PolicyDecision) (ApprovalRequirements, error) {
+	var out ApprovalRequirements
+	var allowedKinds []string
+	hasAllowedKinds := false
+	if len(actionFacts) == 0 {
+		return ApprovalRequirements{}, ErrForbidden
+	}
+	for _, facts := range actionFacts {
+		contract := facts.AutonomousApprovals
+		if facts.Execution != actioncatalog.ExecutionMutating || contract == nil {
+			return ApprovalRequirements{}, ErrForbidden
+		}
+		if contract.Quorum > out.Quorum {
+			out.Quorum = contract.Quorum
+		}
+		out.RequireApproverDistinctFromInitiator = out.RequireApproverDistinctFromInitiator || contract.RequireApproverDistinctFromInitiator
+		out.RequireDistinctApprovers = out.RequireDistinctApprovers || contract.RequireDistinctApprovers
+		if len(contract.AllowedApproverKinds) > 0 {
+			next := uniqueSorted(contract.AllowedApproverKinds)
+			if !hasAllowedKinds {
+				allowedKinds, hasAllowedKinds = next, true
+			} else {
+				set := map[string]bool{}
+				for _, value := range next {
+					set[value] = true
+				}
+				filtered := []string{}
+				for _, value := range allowedKinds {
+					if set[value] {
+						filtered = append(filtered, value)
+					}
+				}
+				allowedKinds = filtered
+				if len(allowedKinds) == 0 {
+					return ApprovalRequirements{}, ErrForbidden
+				}
+			}
+		}
+		out.RequiredScopes = append(out.RequiredScopes, contract.RequiredScopes...)
+	}
+	if hasAllowedKinds {
+		out.AllowedApproverKinds = allowedKinds
+	}
+	if decision.Effective != nil {
+		out.RequiredScopes = append(out.RequiredScopes, decision.Effective.RequiredApprovals...)
+	}
+	return out.canonical(), nil
+}
+
 var _ TrustedPlanFactsResolver = (*DesktopTrustedPlanFactsResolver)(nil)
