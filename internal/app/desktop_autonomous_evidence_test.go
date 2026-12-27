@@ -31,7 +31,7 @@ func TestDesktopReceiptHandoffMustMatchCommittedPlanAndRun(t *testing.T) {
 		OrganizationID: "org-1", SourceID: "source-1", TriggerID: "trigger-1",
 		PayloadDigest: planDigest, SourceType: "webhook", KeyID: "key-1",
 		SourceRevision: 1, MappingDigest: planDigest,
-		SourcePrincipal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
+		SourcePrincipal:  identity.PrincipalRef{Kind: identity.PrincipalService, ID: "source-principal", OrgID: "org-1"},
 		SourceMutationID: "source-mutation", SourceAuditID: "source-audit",
 		SourcePrincipalAuditID: "principal-audit", EventType: "deployment.changed", EventVersion: "1",
 		ObservedAt: now, TargetReference: trigger.TargetReference{Reference: "target-1"},
@@ -71,13 +71,13 @@ func TestDesktopReceiptHandoffMustMatchCommittedPlanAndRun(t *testing.T) {
 		"Plan digest mismatch": func(_ *trigger.Receipt, p *plan.Plan, _ *string, _ *time.Time) {
 			p.Digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		},
-		"Run ID mismatch": func(_ *trigger.Receipt, _ *plan.Plan, runID *string, _ *time.Time) { *runID = "other-run" },
+		"Run ID mismatch":       func(_ *trigger.Receipt, _ *plan.Plan, runID *string, _ *time.Time) { *runID = "other-run" },
 		"receipt Plan mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) { r.PlanID = "other-plan" },
 		"receipt digest mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) {
 			r.PlanDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		},
 		"receipt Run mismatch": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) { r.RunID = "other-run" },
-		"missing Run": func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) { r.RunID = "" },
+		"missing Run":          func(r *trigger.Receipt, _ *plan.Plan, _ *string, _ *time.Time) { r.RunID = "" },
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
