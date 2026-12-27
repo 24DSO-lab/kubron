@@ -296,6 +296,13 @@ func sameCurrentDesktopAutonomousPlanFacts(committed plan.Plan, current plan.Aut
 		return false
 	}
 	currentProvenance := *current.Autonomous
+	committedEpoch := committed.Payload.Autonomous.Receipt.FencingEpoch
+	if committedEpoch == 0 || currentProvenance.Receipt.FencingEpoch < committedEpoch {
+		return false
+	}
+	// Receipt leases may be reclaimed after a crash. The Plan remains immutable and
+	// retains its original epoch; current evidence may advance monotonically, never roll back.
+	currentProvenance.Receipt.FencingEpoch = committedEpoch
 	currentProvenance.Receipt.State = committed.Payload.Autonomous.Receipt.State
 	return reflect.DeepEqual(currentProvenance, *committed.Payload.Autonomous)
 }
