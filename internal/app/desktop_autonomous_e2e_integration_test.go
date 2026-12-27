@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/credential"
@@ -115,14 +114,10 @@ func d3EnableAutonomousScalePolicy(t *testing.T, f *d3Fixture) {
 		autonomy.ProfileInput{Constraints: profileConstraints}); err != nil {
 		t.Fatalf("raise bound Scale Profile to Autonomous with a versioned attempt Budget: %v", err)
 	}
-	auditReader, ok := f.app.criticalAudit.(interface {
-		GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
-		ListPending(context.Context, string, int) ([]audit.CriticalIntent, error)
-	})
-	if !ok {
-		t.Fatal("Critical Audit recorder does not expose rollout outcome reads")
+	if f.app.criticalAudit == nil {
+		t.Fatal("Critical Audit recorder is required for audited Rollout setup")
 	}
-	if err := graph.Controls.SetAuditReader(auditReader, target.LocalOrgID); err != nil {
+	if err := graph.Controls.SetAuditReader(f.app.criticalAudit, target.LocalOrgID); err != nil {
 		t.Fatalf("bind Critical Audit reader to Desktop rollout controls: %v", err)
 	}
 	controls, err := graph.Controls.Service(desktopControlsAccess{app: f.app}, f.app.criticalAudit,
