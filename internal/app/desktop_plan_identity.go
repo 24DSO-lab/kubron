@@ -179,6 +179,19 @@ func (r desktopActionFactsResolver) ResolveActionFacts(ctx context.Context, oper
 
 // newDesktopPlanIdentityServices composes D1 trusted identity and grant/delegation evaluation
 // over the one process-owned Phase 3 graph. It runs before Plan and Run services are exposed.
+func (a *App) newDesktopIdentityService(graph *phase3file.Store, recorder audit.CriticalRecorder) (*identity.Service, error) {
+	if a == nil || graph == nil || graph.Identity == nil || graph.Coord == nil || recorder == nil || a.store == nil {
+		return nil, plan.ErrUnavailable
+	}
+	owners := store.NewTargetOwnership(a.store)
+	ids, err := identity.NewService(graph.Identity, recorder,
+		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: owners})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder audit.CriticalRecorder) (*planidentity.TrustedResolver, authorization.Evaluator, error) {
 	if a == nil || graph == nil || graph.Identity == nil || graph.Authorization == nil ||
 		graph.Credentials == nil || graph.Coord == nil || recorder == nil ||
@@ -186,8 +199,7 @@ func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder a
 		return nil, nil, plan.ErrUnavailable
 	}
 	owners := store.NewTargetOwnership(a.store)
-	ids, err := identity.NewService(graph.Identity, recorder,
-		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: owners})
+	ids, err := a.newDesktopIdentityService(graph, recorder)
 	if err != nil {
 		return nil, nil, err
 	}
