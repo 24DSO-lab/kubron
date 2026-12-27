@@ -43,14 +43,14 @@ type Options struct {
 }
 
 type Store struct {
-	root      string
-	coord     *revisioncoord.Coordinator
-	journal   *filejournal.Journal
-	revisions revisionValidator
+	root                      string
+	coord                     *revisioncoord.Coordinator
+	journal                   *filejournal.Journal
+	revisions                 revisionValidator
 	autonomousCommitValidator autonomousCommitValidator
-	now       func() time.Time
-	mu        sync.Mutex
-	poisoned  atomic.Bool
+	now                       func() time.Time
+	mu                        sync.Mutex
+	poisoned                  atomic.Bool
 }
 
 type draftDoc struct {
